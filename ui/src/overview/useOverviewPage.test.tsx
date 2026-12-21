@@ -1,15 +1,16 @@
-import { LinkProvider, type LinkHandler } from '@omniviewdev/kit';
+import type { Cell } from '@omniviewdev/kit';
 import type { ContextV1, DetailKvSection, DetailListSection, DetailPageViewV1, DetailTableSection } from '@omniviewdev/runtime/ui/pages/v1';
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, render, renderHook } from '@testing-library/react';
-import { Activity, type ReactNode } from 'react';
+import { Activity } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { KINDS, detailTarget } from '../kinds';
 import { cronJobDefinition } from '../kinds/cronjobs/definition';
 import { daemonSetDefinition } from '../kinds/daemonsets/definition';
 import { deploymentDefinition } from '../kinds/deployments/definition';
+import { valueText } from '../kinds/detail/testing';
 import { jobDefinition } from '../kinds/jobs/definition';
 import { listPage } from '../kinds/list';
 import { namespaceDefinition } from '../kinds/namespaces/definition';
@@ -115,14 +116,9 @@ function fail(type: string, error: unknown): void {
 
 // --- what the page hands the host ---------------------------------------------------------------------------------------------------------------------------------
 
-const handler: LinkHandler = { hrefOf: ({ page, params }) => `#/${page}?${new URLSearchParams(params).toString()}`, onOpen: () => undefined };
-
-/** What a node draws as, in text: the page's titles and cells are links and glyphs, and the tests read what they say. */
-function say(node: ReactNode): string {
-  const { container, unmount } = render(<LinkProvider handler={handler}><span>{node}</span></LinkProvider>);
-  const text = container.textContent ?? '';
-  unmount();
-  return text;
+/** What a cell or a line says, in text: the page's titles and values are cells, and the tests read their words. */
+function say(value: Cell | string | undefined): string {
+  return value === undefined ? '' : typeof value === 'string' ? value : valueText(value);
 }
 
 const overview = ({ source }: DetailPageViewV1) => {
@@ -136,7 +132,7 @@ const overview = ({ source }: DetailPageViewV1) => {
 const attention = (page: DetailPageViewV1) => overview(page).sections.find((section) => section.id === 'attention') as DetailListSection | undefined;
 const workloads = (page: DetailPageViewV1) => overview(page).sections.find((section) => section.id === 'workloads') as DetailTableSection<WorkloadRow> | undefined;
 const cluster = (page: DetailPageViewV1) => overview(page).sections.find((section) => section.id === 'cluster') as DetailKvSection;
-const clusterRow = (page: DetailPageViewV1, id: string) => say(cluster(page).rows.find((row) => row.id === id)?.value);
+const clusterRow = (page: DetailPageViewV1, id: string) => say(cluster(page).rows.find((row) => row.id === id)?.cell);
 const titles = (page: DetailPageViewV1) => attention(page)?.rows.map((row) => say(row.title));
 
 const OBSERVED = '2026-11-25T11:56:00.000Z';
@@ -518,7 +514,8 @@ describe('what the page says of a cluster', () => {
       'kubernetes.server': { state: 'unavailable', error: { code: 'NOT_REPORTED', message: 'The server did not report this fact.' } },
     });
 
-    expect(clusterRow(result.current, 'version')).toBe('v1.35.0 · last read 4 min ago');
+    expect(clusterRow(result.current, 'version')).toBe('v1.35.0');
+    expect(cluster(result.current).rows.find((row) => row.id === 'version')?.cell).toMatchObject({ kind: 'status', role: 'attention', tip: expect.stringContaining('Last read') });
     expect(clusterRow(result.current, 'api-server')).toBe('Not reported by the server');
     expect(result.current.source.view?.facts).toEqual([]);
   });
@@ -608,8 +605,11 @@ describe('a cluster that stops answering under the open page', () => {
       }
     });
 
-    expect(clusterRow(result.current, 'nodes')).toBe('3+ · 2 of the first 3 ready · could not be refreshed');
-    expect(clusterRow(result.current, 'namespaces')).toBe('12+ · could not be refreshed');
+    expect(clusterRow(result.current, 'nodes')).toBe('3+ · 2 of the first 3 ready');
+    expect(clusterRow(result.current, 'namespaces')).toBe('12+');
+    // What could not be refreshed is said in the tip of the link: a link cell has no second part for words after it.
+    expect(cluster(result.current).rows.find((row) => row.id === 'nodes')?.cell).toMatchObject({ kind: 'ref', tip: 'could not be refreshed' });
+    expect(cluster(result.current).rows.find((row) => row.id === 'namespaces')?.cell).toMatchObject({ kind: 'ref', tip: 'could not be refreshed' });
     const row = (id: string) => workloads(result.current)?.rows.find((candidate) => candidate.id === id);
     expect(row('statefulsets')).toMatchObject({ status: { label: 'Read failed' }, total: { kind: 'text', text: 'Not available' }, failing: { kind: 'text', text: 'Not available' } });
     expect(row('pods')).toMatchObject({ status: { label: 'Needs attention' }, total: { text: '4+' }, failing: { kind: 'link', text: '2+' } });

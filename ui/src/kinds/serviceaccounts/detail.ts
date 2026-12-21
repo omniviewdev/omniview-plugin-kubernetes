@@ -1,7 +1,11 @@
+import type { DetailListRow } from '@omniviewdev/runtime/ui/pages/v1';
+
+import type { Resolve } from '../definition';
 import { annotationModels, labelModels } from '../detail/metadata';
 import { detailMeta } from '../detail/object';
-import { facts, listOf, overviewModel, presentSections, textFact, type KindOverview, type OverviewListRow } from '../detail/overview';
+import { facts, listOf, overviewModel, presentSections, textFact, type KindOverview } from '../detail/overview';
 import { helmReleaseFact, managedByFact, ownerFact } from '../detail/provenance';
+import { refCell } from '../display';
 import { bodyOf, flag, isObject, objects, text, type Json } from '../object';
 
 import { serviceAccountRow } from './row';
@@ -13,12 +17,12 @@ import { serviceAccountRow } from './row';
 const NOTHING: Json = {};
 
 /** The Secrets a list of references names, once each, as the rows of a list: a link to each. */
-const secretRows = (id: string, namespace: string | undefined, list: unknown): readonly OverviewListRow[] => {
+const secretRows = (id: string, namespace: string | undefined, list: unknown, resolve: Resolve | undefined): readonly DetailListRow[] => {
   const names = [...new Set((objects(list) ?? []).flatMap((entry) => text(entry.name) ?? []))];
-  return names.map((name) => ({ id: `${id}-${name}`, title: { kind: 'ref', ref: { kind: 'Secret', name, ...(namespace === undefined ? {} : { namespace }) }, text: name } }));
+  return names.map((name) => ({ id: `${id}-${name}`, title: refCell({ kind: 'Secret', name, ...(namespace === undefined ? {} : { namespace }) }, name, 'No Secret', resolve) }));
 };
 
-export const serviceAccountOverview = overviewModel((host): KindOverview => {
+export const serviceAccountOverview = overviewModel((host, resolve): KindOverview => {
   const row = serviceAccountRow(host);
   const body = bodyOf(host);
   const { metadata, secrets, imagePullSecrets, automountServiceAccountToken } = isObject(body) ? body : NOTHING;
@@ -33,11 +37,11 @@ export const serviceAccountOverview = overviewModel((host): KindOverview => {
       textFact('automount', 'Automount token', !stated ? undefined : automount === false ? 'No' : 'Yes', stated && automount === undefined ? { tip: 'The account does not say: the token is mounted unless a Pod says otherwise.' } : {}),
       managedByFact(meta),
       helmReleaseFact(meta),
-      ownerFact(meta),
+      ownerFact(meta, resolve),
     ),
     sections: presentSections(
-      listOf('imagePullSecrets', 'Image pull secrets', secretRows('pull', meta.namespace, imagePullSecrets), { priority: 20 }),
-      listOf('tokenSecrets', 'Token secrets', secretRows('token', meta.namespace, secrets), { priority: 22 }),
+      listOf('imagePullSecrets', 'Image pull secrets', secretRows('pull', meta.namespace, imagePullSecrets, resolve), { priority: 20 }),
+      listOf('tokenSecrets', 'Token secrets', secretRows('token', meta.namespace, secrets, resolve), { priority: 22 }),
     ),
     conditions: [],
     labels: labelModels(meta.labels),

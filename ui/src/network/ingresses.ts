@@ -1,3 +1,4 @@
+import type { DetailListRow, DetailListSection } from '@omniviewdev/runtime/ui/pages/v1';
 import type { HistoryHostV1, ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import { useMemo } from 'react';
 
@@ -5,7 +6,9 @@ import { followsChanges } from '../history/follow';
 import { followedOf } from '../history/recording';
 import { useNamed } from '../history/useNamed';
 import { useRecording } from '../history/useRecording';
-import type { OverviewList, OverviewListRow } from '../kinds/detail/overview';
+import type { Resolve } from '../kinds/definition';
+import { notesFirst } from '../kinds/detail/overview';
+import { refCell } from '../kinds/display';
 import { USES, type User } from '../related/usedBy';
 import { useUsedBy, type UsedByRead } from '../related/useUsedBy';
 
@@ -39,46 +42,46 @@ export type IngressesState =
   | { readonly kind: 'clearing' }
   | { readonly kind: 'read'; readonly read: UsedByRead };
 
-const say = (id: string, title: string, detail: string): OverviewListRow => ({ id, title: { kind: 'text', text: title }, detail });
+const say = (id: string, title: string, detail: string): DetailListRow => ({ id, title: { kind: 'text', text: title }, detail });
 
 const sentence = (ways: readonly string[]): string | undefined => {
   const said = ways.join(' \u00b7 ');
   return said === '' ? undefined : `${said.charAt(0).toUpperCase()}${said.slice(1)}`;
 };
 
-function rowOf(user: User, words: IngressWords): OverviewListRow {
+function rowOf(user: User, words: IngressWords, resolve: Resolve | undefined): DetailListRow {
   // What the Ingress does with the object, in its plugin's words (`Routes to this Service`).
   const ways = sentence(user.uses);
   return {
     id: user.id,
-    title: { kind: 'ref', ref: { kind: 'Ingress', name: user.name, ...(user.namespace === '' ? {} : { namespace: user.namespace }) }, text: user.name },
+    title: refCell({ kind: 'Ingress', name: user.name, ...(user.namespace === '' ? {} : { namespace: user.namespace }) }, user.name, 'No Ingress', resolve),
     ...(ways === undefined ? {} : { detail: `${ways} ${words.relation}` }),
   };
 }
 
 /** The list of the Ingresses, or nothing when the page has no history to draw it from. */
-export function ingressesSection(state: IngressesState, words: IngressWords, retry: () => void): OverviewList | undefined {
+export function ingressesSection(state: IngressesState, words: IngressWords, retry: () => void, resolve?: Resolve): DetailListSection | undefined {
   if (state.kind === 'absent') {
     return undefined;
   }
 
   const base = { kind: 'list', id: 'ingresses', title: words.title, placement: 'main', priority: 30 } as const;
   if (state.kind === 'cannot') {
-    return { ...base, count: null, rows: [say('cannot', "Can't tell which Ingresses", `Ingresses ${words.where} are not being read in this connection (it may not be allowed to list them), so one that uses this would not show here.`)] };
+    return { ...base, rows: [say('cannot', "Can't tell which Ingresses", `Ingresses ${words.where} are not being read in this connection (it may not be allowed to list them), so one that uses this would not show here.`)] };
   }
 
   if (state.kind === 'clearing') {
-    return { ...base, count: null, rows: [say('clearing', 'The history is being cleared', 'The Ingresses come back when it has finished.')] };
+    return { ...base, rows: [say('clearing', 'The history is being cleared', 'The Ingresses come back when it has finished.')] };
   }
 
   const { read } = state;
   switch (read.kind) {
     case 'loading':
-      return { ...base, count: null, rows: [say('loading', 'Reading Ingresses', 'Looking at what the history knows.')] };
+      return { ...base, rows: [say('loading', 'Reading Ingresses', 'Looking at what the history knows.')] };
     case 'starting':
-      return { ...base, count: null, rows: [say('starting', 'Not read yet', 'The history is about to read these resources.')] };
+      return { ...base, rows: [say('starting', 'Not read yet', 'The history is about to read these resources.')] };
     case 'failed':
-      return { ...base, count: null, rows: [say('failed', "Couldn't read which Ingresses", 'Asking again may help.')], action: { label: 'Retry', onSelect: retry } };
+      return { ...base, rows: [say('failed', "Couldn't read which Ingresses", 'Asking again may help.')], action: { label: 'Retry', onSelect: retry } };
     case 'ready':
       break;
   }
@@ -88,15 +91,12 @@ export function ingressesSection(state: IngressesState, words: IngressWords, ret
   if (users.length === 0) {
     return whole
       ? { ...base, count: 0, rows: [say('none', words.none, words.noneDetail)] }
-      : { ...base, count: null, rows: [say('incomplete', 'Nothing found so far', unobserved ? `Part of the connection was not observed, so an Ingress may use this.` : 'The answer was cut, so an Ingress may use this.')] };
+      : { ...base, rows: [say('incomplete', 'Nothing found so far', unobserved ? `Part of the connection was not observed, so an Ingress may use this.` : 'The answer was cut, so an Ingress may use this.')] };
   }
 
-  const rows = users.map((user) => rowOf(user, words));
-  if (!whole) {
-    rows.push(say('incomplete', unobserved ? 'More may use this' : 'More use this', unobserved ? 'Part of the connection was not observed, so this list may be incomplete.' : 'The answer was cut at the history\u2019s bound.'));
-  }
-
-  return { ...base, ...(whole ? { count: users.length } : { count: null }), rows };
+  const notes = whole ? [] : [say('incomplete', unobserved ? 'More may use this' : 'More use this', unobserved ? 'Part of the connection was not observed, so this list may be incomplete.' : 'The answer was cut at the history\u2019s bound.')];
+  const rows = notesFirst(notes, users.map((user) => rowOf(user, words, resolve)), whole);
+  return { ...base, ...(whole ? { count: users.length } : {}), rows };
 }
 
 /**

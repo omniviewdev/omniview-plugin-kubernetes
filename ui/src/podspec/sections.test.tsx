@@ -1,7 +1,6 @@
-import { LinkProvider, type LinkHandler } from '@omniviewdev/kit';
 import type { DetailSection } from '@omniviewdev/runtime/ui/pages/v1';
 import { resourceVisualKey } from '@omniviewdev/runtime/ui/v2';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { detailTarget } from '../kinds';
@@ -139,8 +138,6 @@ describe('the references of the Volumes section', () => {
       { name: 'token', projected: { sources: [{ serviceAccountToken: { path: 'token' } }] } },
     ],
   };
-  const handler: LinkHandler = { hrefOf: ({ page, params }) => `#/${page}?${new URLSearchParams(params).toString()}`, onOpen: () => undefined };
-
   afterEach(cleanup);
 
   it('are links to the pages of a Secret, a PersistentVolumeClaim, a StorageClass and a ServiceAccount, with the identity the page names the object by', () => {
@@ -148,18 +145,15 @@ describe('the references of the Volumes section', () => {
     if (volumes?.kind !== 'table') throw new Error('the template has a Volumes table');
     const source = volumes.columns.find((column) => column.id === 'source');
     if (source === undefined) throw new Error('the Volumes table has a Source column');
-    render(
-      <LinkProvider handler={handler}>
-        {volumes.rows.map((row) => (
-          <div key={row.key}>{source.cell(row)}</div>
-        ))}
-      </LinkProvider>,
-    );
-    expect(screen.getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
-      ['Secret credentials', '#/secret?namespace=checkout&name=credentials'],
-      ['PersistentVolumeClaim orders-data', '#/persistentvolumeclaim?namespace=checkout&name=orders-data'],
-      ['StorageClass fast', '#/storageclass?name=fast'],
-      ['Service account Token', '#/serviceaccount?namespace=checkout&name=deployer'],
+    const targets = volumes.rows.flatMap((row) => {
+      const cell = source.cell(row);
+      return cell.kind === 'tags' ? cell.items.flatMap((item) => (item.to === undefined ? [] : [item.to])) : [];
+    });
+    expect(targets).toEqual([
+      { page: 'secret', params: { namespace: 'checkout', name: 'credentials' } },
+      { page: 'persistentvolumeclaim', params: { namespace: 'checkout', name: 'orders-data' } },
+      { page: 'storageclass', params: { name: 'fast' } },
+      { page: 'serviceaccount', params: { namespace: 'checkout', name: 'deployer' } },
     ]);
   });
 });

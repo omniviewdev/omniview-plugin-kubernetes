@@ -1,14 +1,16 @@
-import type { DetailKvSection, DetailSection, DetailTagsSection, DetailView } from '@omniviewdev/runtime/ui/pages/v1';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { LinkProvider } from '@omniviewdev/kit';
+import { CellView, LinkProvider, type Cell } from '@omniviewdev/kit';
+import type { DetailKvSection, DetailSection, DetailTagsSection, DetailView } from '@omniviewdev/runtime/ui/pages/v1';
+import { admitCell } from '@omniviewdev/runtime/ui/testing';
 import { cleanup, render } from '@testing-library/react';
-import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { detailTarget } from '../../kinds';
+import { blank } from '../../kinds/display';
 import { hostRecord } from '../../kinds/testing';
+import { imageTail } from '../../podspec/containers';
 import { podDetail } from '../data/object';
 
 import { podOverview } from './model';
@@ -81,15 +83,15 @@ const detailsOf = (view: DetailView): DetailKvSection => {
 };
 
 /** A cell as the table draws it, rendered alone: the container of its own render, so each cell is read apart from the others. */
-const draw = (node: ReactNode): HTMLElement =>
+const draw = (cell: Cell): HTMLElement =>
   render(
     <LinkProvider handler={{ hrefOf: (target) => `#/${target.page}`, onOpen: vi.fn() }}>
-      <div>{node}</div>
+      <div><CellView cell={cell} /></div>
     </LinkProvider>,
   ).container;
 
 /** The cells of one row of a table, by column. */
-function cellsOf(view: DetailView, id: string, row: number): Record<string, ReactNode> {
+function cellsOf(view: DetailView, id: string, row: number): Record<string, Cell> {
   const table = tableOf(view, id);
   const data: unknown = table.rows[row];
   if (data === undefined) {
@@ -165,7 +167,7 @@ describe('the Overview', () => {
 
   it('opens with sections only: the summary line is gone, and the restarts it said are the Details card\'s Restarts row', () => {
     expect(overviewOf(view)).not.toHaveProperty('summary');
-    expect(detailsOf(view).rows.find((row) => row.id === 'restarts')).toMatchObject({ label: 'Restarts', value: '0' });
+    expect(detailsOf(view).rows.find((row) => row.id === 'restarts')).toMatchObject({ label: 'Restarts', cell: { kind: 'text', text: '0' } });
   });
 
   it('is one tab, the Overview, with no count, when the page gives no Containers tab, and has the sections that have something to say, in the order of the design', () => {
@@ -192,7 +194,7 @@ describe('the Overview', () => {
     const details = detailsOf(view);
     expect(details).toMatchObject({ kind: 'kv', title: 'Details', columns: 2 });
     expect(details.rows.map((row) => row.id)).toEqual(['node', 'podIP', 'hostIP', 'qos', 'serviceAccount', 'created', 'restarts']);
-    expect(details.rows.find((row) => row.id === 'podIP')).toMatchObject({ label: 'Pod IP', value: '10.244.0.20', mono: true });
+    expect(details.rows.find((row) => row.id === 'podIP')).toMatchObject({ label: 'Pod IP', cell: { kind: 'text', text: '10.244.0.20', mono: true } });
   });
 
   it('counts the labels and the annotations, and shows ten of the one and six of the other before "Show all"', () => {
@@ -276,27 +278,32 @@ describe('the cells of the containers table', () => {
 
   it('draws a Pod that has not started as dashes that say what is missing: no readiness, no restarts', () => {
     const cells = cellsOf(viewOf(fixture('unschedulable')), 'containers', 0);
-    expect(draw(cells.ready).querySelector('[role="img"]')).toHaveAccessibleName('No readiness');
-    expect(draw(cells.restarts).querySelector('[role="img"]')).toHaveAccessibleName('No restarts');
+    expect(cells.ready).toEqual({ kind: 'none', reason: 'No readiness' });
+    expect(cells.restarts).toEqual({ kind: 'none', reason: 'No restarts' });
     const state = draw(cells.state);
     expect(state).toHaveTextContent('Pending');
     expect(state.querySelector('[data-ov-role="progress"]')).not.toBeNull();
   });
 
-  it('draws the image cut in the middle, whole to a screen reader and in the full-name signal, and the ports and quantities in the code face', () => {
+  it('says the image and the ports in the code face, and the quantities as words', () => {
     const cells = cellsOf(viewOf(rich), 'containers', 0);
-    const image = draw(cells.image);
-    expect(image).toHaveTextContent('busybox:1.37.0');
-    expect(image.querySelector('[data-ov-full]')).toHaveAttribute('data-ov-full', 'busybox:1.37.0');
-    expect(draw(cells.ports)).toHaveTextContent('http 8080/TCP, 9090/UDP');
+    expect(cells.image).toEqual({ kind: 'text', text: 'busybox:1.37.0', mono: true });
+    expect(cells.ports).toEqual({ kind: 'text', text: 'http 8080/TCP, 9090/UDP', mono: true });
     expect(draw(cells.resources)).toHaveTextContent('100–500 mCPU · 64–128 MiB');
-    expect(draw(cells.ports).querySelector('[data-ov-tip]')).toHaveAttribute('data-ov-tip', 'http 8080/TCP, 9090/UDP');
+  });
+
+  it('keeps the tag of an image and the end of a mount path whole when the host cuts them in the middle', () => {
+    const view = viewOf(rich);
+    const image = tableOf(view, 'containers').columns.find((column) => column.id === 'image');
+    const row: unknown = tableOf(view, 'containers').rows[0];
+    expect(image?.keepEnd?.(row as never)).toBe(imageTail('busybox:1.37.0'));
+    expect(tableOf(view, 'volumes').columns.find((column) => column.id === 'path')?.keepEnd?.(undefined as never)).toBe(20);
   });
 
   it('draws a container with no ports as a dash, not as an empty cell', () => {
     const cells = cellsOf(viewOf(rich), 'containers', 1);
-    expect(draw(cells.ports).querySelector('[role="img"]')).toHaveAccessibleName('No ports');
-    expect(draw(cells.resources).querySelector('[role="img"]')).toHaveAccessibleName('No resources');
+    expect(cells.ports).toEqual({ kind: 'none', reason: 'No ports' });
+    expect(cells.resources).toEqual({ kind: 'none', reason: 'No resources' });
   });
 
   it('draws a waiting container whose reason the table has no role for as work under way, as the mock does', () => {
@@ -332,28 +339,25 @@ describe('the cells of the volumes and conditions tables', () => {
     expect(tableOf(viewOf(rich), 'volumes').rows).toHaveLength(5);
   });
 
-  it('draws the kind of a volume as a glyph and one compact word, with the whole name in the tip', () => {
+  it('says the kind of a volume as one compact word with its glyph', () => {
     const claim = { metadata: { name: 'c', namespace: 'n' }, spec: { containers: [{ name: 'c', volumeMounts: [{ name: 'd', mountPath: '/d' }] }], volumes: [{ name: 'd', persistentVolumeClaim: { claimName: 'data' } }] } };
-    const type = draw(volumeCells(viewOf(claim), 0).type);
-    expect(type).toHaveTextContent('PVC');
-    expect(type.querySelector('[data-ov-part="kind-label"]')).toHaveAttribute('data-ov-tip', 'PersistentVolumeClaim');
-    expect(type.querySelector('svg')).toHaveAttribute('data-ov-glyph', 'hard-drive-download');
+    expect(volumeCells(viewOf(claim), 0).type).toEqual({ kind: 'tags', items: [{ text: 'PVC', icon: 'hard-drive-download' }] });
   });
 
   it('draws what a source names as chips, and a link only where the plugin has a page for the kind: a ConfigMap is one, and so is a Secret', () => {
     const view = viewOf(rich);
-    const config = draw(volumeCells(view, 0).source);
-    expect(config.querySelectorAll('[data-ov-part="resource-chip"]')).toHaveLength(1);
-    expect(config.querySelector('a')).toHaveTextContent('rich-config');
-    const secret = draw(volumeCells(view, 4).source);
-    expect(secret).toHaveTextContent('rich-secret');
-    expect(secret.querySelector('a')).toHaveTextContent('rich-secret');
+    const config = volumeCells(view, 0).source;
+    expect(config).toMatchObject({ kind: 'tags', items: [{ text: expect.stringContaining('rich-config'), to: { page: 'configmap' } }] });
+    const secret = volumeCells(view, 4).source;
+    expect(secret).toMatchObject({ kind: 'tags', items: [{ text: expect.stringContaining('rich-secret'), to: { page: 'secret' } }] });
   });
 
-  it('draws a medium and a limit as muted text and not as chips: a chip is for a thing', () => {
-    const cache = draw(volumeCells(viewOf(rich), 3).source);
-    expect(cache.querySelectorAll('[data-ov-part="resource-chip"]')).toHaveLength(0);
-    expect(cache).toHaveTextContent('Memory · 64 MiB limit');
+  it('says a medium and a limit in the tags of the source, with no destination: they are facts and not things', () => {
+    const cache = volumeCells(viewOf(rich), 3).source;
+    if (cache.kind !== 'tags') throw new Error('a source is tags');
+    expect(cache.items.map((item) => item.text).join(' ')).toContain('Memory');
+    expect(cache.items.map((item) => item.text).join(' ')).toContain('64 MiB limit');
+    expect(cache.items.every((item) => item.to === undefined)).toBe(true);
   });
 
   it('draws the source of a volume that is a path as text, with its type in the tip, and where it is mounted', () => {
@@ -362,45 +366,40 @@ describe('the cells of the volumes and conditions tables', () => {
       spec: { containers: [{ name: 'c', volumeMounts: [{ name: 'h', mountPath: '/h' }] }], volumes: [{ name: 'h', hostPath: { path: '/var/log', type: 'Directory' } }] },
     };
     const cells = volumeCells(viewOf(host), 0);
-    const source = draw(cells.source);
-    expect(source.querySelectorAll('[data-ov-part="resource-chip"]')).toHaveLength(0);
-    expect(source).toHaveTextContent('/var/log');
-    expect(source.querySelector('[data-ov-tip]')).toHaveAttribute('data-ov-tip', 'Type Directory');
-    expect(draw(cells.path)).toHaveTextContent('/h');
-    expect(draw(cells.type)).toHaveTextContent('HostPath');
+    expect(cells.source).toMatchObject({ kind: 'tags', items: [{ text: expect.stringContaining('/var/log') }, { text: 'Type Directory' }] });
+    expect(cells.path).toEqual({ kind: 'text', text: '/h', mono: true });
+    expect(cells.type).toMatchObject({ kind: 'tags', items: [{ text: 'HostPath' }] });
   });
 
   it('draws each mount as a container, a path in the code face and an access: read only with a lock in words a screen reader reads, and read and write', () => {
     const view = viewOf(rich);
     const first = volumeCells(view, 0);
-    expect(draw(first.container)).toHaveTextContent('app');
-    expect(draw(first.path)).toHaveTextContent('/etc/app');
-    expect(draw(first.access).querySelector('[data-ov-part="access-chip"]')).toHaveAttribute('data-ov-mode', 'read-only');
-    expect(draw(volumeCells(view, 1).access).querySelector('[data-ov-part="access-chip"]')).toHaveAttribute('data-ov-mode', 'read-write');
+    expect(first.container).toMatchObject({ kind: 'text', text: 'app' });
+    expect(first.path).toEqual({ kind: 'text', text: '/etc/app', mono: true });
+    expect(first.access).toEqual({ kind: 'tags', items: [{ text: 'Read only', icon: 'lock' }] });
+    expect(volumeCells(view, 1).access).toEqual({ kind: 'tags', items: [{ text: 'Read and write' }] });
     // an init container says so in the tip of its name
-    expect(draw(volumeCells(view, 2).container).querySelector('[data-ov-tip]')).toHaveAttribute('data-ov-tip', 'Init container');
+    expect(volumeCells(view, 2).container).toMatchObject({ tip: 'Init container' });
   });
 
   it('draws the path inside the volume that a mount takes as a muted suffix, with its words for a screen reader', () => {
     const sub = { metadata: { name: 's', namespace: 'n' }, spec: { containers: [{ name: 'c', volumeMounts: [{ name: 'd', mountPath: '/var/lib/db', subPath: 'pgdata' }] }], volumes: [{ name: 'd', emptyDir: {} }] } };
-    const path = draw(volumeCells(viewOf(sub), 0).path);
-    expect(path).toHaveTextContent('/var/lib/db');
-    expect(path).toHaveTextContent('sub path pgdata');
+    expect(volumeCells(viewOf(sub), 0).path).toEqual({ kind: 'text', text: '/var/lib/db \u203a pgdata', mono: true, tip: 'Sub path pgdata' });
   });
 
   it('says a second mount of a volume with the name in the muted colour and without its type and its source, which the first row says', () => {
     const second = volumeCells(viewOf(rich), 2);
-    expect(draw(second.name)).toHaveTextContent('work');
-    expect(draw(second.type).firstElementChild).toBeEmptyDOMElement();
-    expect(draw(second.source).firstElementChild).toBeEmptyDOMElement();
-    expect(draw(volumeCells(viewOf(rich), 1).name)).toHaveTextContent('work');
+    expect(second.name).toEqual({ kind: 'text', text: '\u21b3 work' });
+    expect(second.type).toEqual(blank);
+    expect(second.source).toEqual(blank);
+    expect(volumeCells(viewOf(rich), 1).name).toEqual({ kind: 'text', text: 'work' });
   });
 
   it('draws a volume that nothing mounts as one row with a dash for its mount', () => {
     const idle = { metadata: { name: 'i', namespace: 'n' }, spec: { containers: [{ name: 'c' }], volumes: [{ name: 'idle', emptyDir: {} }] } };
     const cells = volumeCells(viewOf(idle), 0);
-    expect(draw(cells.path).querySelector('[role="img"]')).toHaveAccessibleName('Not mounted');
-    expect(draw(cells.access).firstElementChild).toBeEmptyDOMElement();
+    expect(cells.path).toEqual({ kind: 'none', reason: 'Not mounted' });
+    expect(cells.access).toEqual(blank);
   });
 
   it('draws a condition with the glyph of its role, its message in the tip, and when it changed', () => {
@@ -410,7 +409,68 @@ describe('the cells of the volumes and conditions tables', () => {
     expect(type.querySelector('[data-ov-role="attention"]')).not.toBeNull();
     expect(draw(cells.status)).toHaveTextContent('False');
     expect(draw(cells.reason)).toHaveTextContent('Unschedulable');
-    expect(draw(cells.changed).querySelector('[data-ov-tip]')).toHaveAttribute('data-ov-tip', '2026-11-17 02:01 UTC');
+    expect(cells.changed).toMatchObject({ kind: 'age' });
+  });
+});
+
+describe('the host admits every cell of the page', () => {
+  const everyCell = (view: DetailView): readonly Cell[] =>
+    sectionsOf(view).flatMap((candidate) => {
+      if (candidate.kind === 'kv') {
+        return candidate.rows.map((row) => row.cell);
+      }
+
+      if (candidate.kind === 'table') {
+        return candidate.rows.flatMap((row: unknown) => candidate.columns.map((column) => (column.cell as (row: unknown) => Cell)(row)));
+      }
+
+      return [];
+    });
+
+  it('has no cell the vocabulary refuses, for a Pod with every table and for ones that crash, wait and end', () => {
+    for (const object of [rich, fixture('crashloop'), fixture('unschedulable'), fixture('terminating')]) {
+      const cells = everyCell(viewOf(object));
+      expect(cells.length).toBeGreaterThan(0);
+      for (const cell of cells) {
+        expect(admitCell(cell), JSON.stringify(cell)).toEqual(cell);
+      }
+    }
+  });
+
+  it('admits the mark of none the continuation rows of the Volumes table draw as nothing', () => {
+    expect(admitCell(blank)).toEqual(blank);
+  });
+
+  it('says what a source says beyond its name as chips of their own: the type of a host path, the audience of a token, the access a claim asks for', () => {
+    const pod = {
+      metadata: { name: 's', namespace: 'n' },
+      spec: {
+        containers: [{ name: 'c', volumeMounts: [{ name: 'h', mountPath: '/h' }, { name: 't', mountPath: '/t' }] }],
+        volumes: [
+          { name: 'h', hostPath: { path: '/var/log', type: 'Directory' } },
+          { name: 't', projected: { sources: [{ serviceAccountToken: { audience: 'vault', path: 'token' } }] } },
+        ],
+      },
+    };
+    const source = (row: number) => {
+      const cell = cellsOf(viewOf(pod), 'volumes', row).source;
+      return cell.kind === 'tags' ? cell.items.map((item) => item.text) : [];
+    };
+    expect(source(0)).toEqual(['/var/log', 'Type Directory']);
+    expect(source(1)).toContain('Audience vault');
+  });
+
+  it('draws an image reference of 160 characters, whole, with its tag kept when the host cuts it in the middle', () => {
+    const imageOf = (length: number) => `registry.example.com/${'x'.repeat(length - 'registry.example.com/'.length - ':1.0'.length)}:1.0`;
+    const podOf = (image: string) => ({ metadata: { name: 'long', namespace: 'n' }, spec: { containers: [{ name: 'c', image }] } });
+    const image = imageOf(160);
+    expect(image).toHaveLength(160);
+    const view = viewOf(podOf(image));
+    const cell = cellsOf(view, 'containers', 0).image;
+    expect(cell).toEqual({ kind: 'text', text: image, mono: true });
+    expect(admitCell(cell)).toEqual(cell);
+    const column = tableOf(view, 'containers').columns.find((candidate) => candidate.id === 'image');
+    expect(column?.keepEnd?.(tableOf(view, 'containers').rows[0] as never)).toBe(imageTail(image));
   });
 });
 

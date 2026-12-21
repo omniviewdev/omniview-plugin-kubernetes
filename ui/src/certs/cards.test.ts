@@ -1,6 +1,6 @@
+import type { DetailKvRow, DetailKvSection, DetailListSection, DetailSection } from '@omniviewdev/runtime/ui/pages/v1';
 import { describe, expect, it } from 'vitest';
 
-import type { DetailFact, OverviewCard, OverviewList, OverviewSection } from '../kinds/detail/overview';
 import { valueText } from '../kinds/detail/testing';
 
 import { bundlesSection, certificateSection, periodsOf, registriesSection, tokenSection } from './cards';
@@ -11,30 +11,30 @@ import { inspectionOf } from './testing';
 const DAY = 86_400_000;
 // After the start of every golden that was made for the day they were written, and before the end of each.
 const NOW = Date.UTC(2027, 0, 1);
-const VIEWER = { open: () => undefined, layer: undefined };
+const VIEWER = { open: () => undefined };
 
-const cardOf = (section: OverviewSection | undefined): OverviewCard => {
-  if (section?.kind !== 'card') {
+const cardOf = (section: DetailSection | undefined): DetailKvSection => {
+  if (section?.kind !== 'kv') {
     throw new Error('Expected a card.');
   }
 
   return section;
 };
-const listOf = (section: OverviewSection | undefined): OverviewList => {
+const listOf = (section: DetailSection | undefined): DetailListSection => {
   if (section?.kind !== 'list') {
     throw new Error('Expected a list.');
   }
 
   return section;
 };
-const rowOf = (section: OverviewCard, id: string): DetailFact | undefined => section.rows.find((row) => row.id === id);
-const textOf = (section: OverviewCard, id: string): string | undefined => {
+const rowOf = (section: DetailKvSection, id: string): DetailKvRow | undefined => section.rows.find((row) => row.id === id);
+const textOf = (section: DetailKvSection, id: string): string | undefined => {
   const row = rowOf(section, id);
-  return row === undefined ? undefined : valueText(row.value);
+  return row === undefined ? undefined : valueText(row.cell);
 };
-const stateOf = (section: OverviewCard, id: string) => {
-  const value = rowOf(section, id)?.value;
-  return value?.kind === 'status' ? { word: value.word, role: value.role, tip: value.tip } : undefined;
+const stateOf = (section: DetailKvSection, id: string) => {
+  const value = rowOf(section, id)?.cell;
+  return value?.kind === 'status' ? { word: value.label, role: value.role, tip: value.tip } : undefined;
 };
 
 describe('the certificate of a TLS Secret', () => {
@@ -53,14 +53,13 @@ describe('the certificate of a TLS Secret', () => {
     expect(stateOf(card, 'key')).toMatchObject({ word: 'Matches', role: 'healthy' });
   });
 
-  it('opens the viewer from its heading, and holds the viewer it opens', () => {
-    const layer = 'a sheet';
+  it('opens the viewer from its heading, and holds no surface of its own: the sheet it opens is the page\'s layer', () => {
     const opened: string[] = [];
-    const withViewer = cardOf(certificateSection(inspectionOf('tls-pair'), NOW, { open: () => { opened.push('open'); }, layer }, 'tls.crt'));
+    const withViewer = cardOf(certificateSection(inspectionOf('tls-pair'), NOW, { open: () => { opened.push('open'); } }, 'tls.crt'));
     expect(withViewer.action?.label).toBe('View certificate');
     withViewer.action?.onSelect();
     expect(opened).toEqual(['open']);
-    expect(withViewer.layer).toBe(layer);
+    expect(withViewer).not.toHaveProperty('layer');
   });
 });
 
@@ -189,7 +188,7 @@ describe('the certificates of a ConfigMap', () => {
     const answer = inspectionOf('chain-real');
     const ends = answer.sources.flatMap(({ bundle }) => bundle.blocks.flatMap((block) => (block.kind === 'certificate' ? [block.certificate.notAfter] : [])));
     const card = cardOf(bundlesSection(answer, Math.min(...ends) - DAY, VIEWER));
-    expect(card.rows.some((row) => row.value.kind === 'status' && row.value.word === 'Expires soon')).toBe(true);
+    expect(card.rows.some((row) => row.cell.kind === 'status' && row.cell.label === 'Expires soon')).toBe(true);
   });
 
   it('has no card for an object whose keys hold none', () => {

@@ -10,6 +10,9 @@ import type { KindStatus } from './status';
 
 export const none = (reason: string): Cell => ({ kind: 'none', reason });
 
+/** A cell that draws nothing: the row of a table that says nothing in a column (the other mounts of a volume, the verbs a rule does not name). It is the contract's mark of none, not a dash: a dash says a value is missing. */
+export const blank: Cell = { kind: 'mark', state: 'none' };
+
 export const mono = (text: string): Cell => ({ kind: 'text', text, mono: true });
 
 /** A text, or a dash that says why where the object states none. `code` draws it in the code face: an address, a port. */

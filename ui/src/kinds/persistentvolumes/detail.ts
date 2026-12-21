@@ -41,7 +41,7 @@ const SOURCES = [
   'portworxVolume', 'quobyte', 'rbd', 'scaleIO', 'storageos', 'vsphereVolume',
 ] as const;
 
-export const persistentVolumeOverview = overviewModel((host): KindOverview => {
+export const persistentVolumeOverview = overviewModel((host, resolve): KindOverview => {
   const row = persistentVolumeRow(host);
   const body = bodyOf(host);
   const { metadata, spec, status } = isObject(body) ? body : NOTHING;
@@ -60,8 +60,8 @@ export const persistentVolumeOverview = overviewModel((host): KindOverview => {
       textFact('capacity', 'Capacity', row.capacity === undefined ? undefined : bytesText(row.capacity)),
       tagsFact('accessModes', 'Access modes', modes.map((mode) => ({ key: mode }))),
       textFact('reclaimPolicy', 'Reclaim policy', text(volume.persistentVolumeReclaimPolicy)),
-      refFact('storageClass', 'Storage class', row.storageClass === undefined ? undefined : { kind: 'StorageClass', name: row.storageClass }, { text: row.storageClass }),
-      claim === undefined ? textFact('claim', 'Claim', row.claim) : refFact('claim', 'Claim', claim, { text: `${claim.namespace}/${claim.name}` }),
+      refFact('storageClass', 'Storage class', row.storageClass === undefined ? undefined : { kind: 'StorageClass', name: row.storageClass }, { text: row.storageClass, resolve }),
+      claim === undefined ? textFact('claim', 'Claim', row.claim) : refFact('claim', 'Claim', claim, { text: `${claim.namespace}/${claim.name}`, resolve }),
       textFact('volumeMode', 'Volume mode', text(volume.volumeMode)),
       textFact('source', 'Source type', SOURCES.find((source) => isObject(volume[source]))),
       // Why a volume is Failed, or Released and not yet reclaimed, as the cluster says it.

@@ -1,10 +1,11 @@
+import type { DetailKvRow } from '@omniviewdev/runtime/ui/pages/v1';
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 import { podSpecModel } from '../../podspec/model';
 import type { PodSpecDetail } from '../../podspec/object';
 import { annotationModels, labelModels } from '../detail/metadata';
 import { detailMeta, templateSpecOf, type DetailMeta } from '../detail/object';
-import { facts, momentFact, overviewModel, textFact, type DetailFact, type KindOverview } from '../detail/overview';
+import { facts, momentFact, overviewModel, textFact, type KindOverview } from '../detail/overview';
 import { describeCron } from '../detail/text';
 import { timeOf } from '../fields';
 import { bodyOf, count, flag, isObject, objects, text, type Json } from '../object';
@@ -55,7 +56,7 @@ export function cronJobDetail(host: HostRecord): CronJobDetail {
 }
 
 /** The schedule in the mock's words, with the expression as its tip, or, for one it has no words for, the expression itself in mono: the cell always shows what the API says. */
-function scheduleFact(schedule: string | undefined): DetailFact | undefined {
+function scheduleFact(schedule: string | undefined): DetailKvRow | undefined {
   if (schedule === undefined || schedule === '') {
     return undefined;
   }

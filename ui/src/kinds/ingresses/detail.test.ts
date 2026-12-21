@@ -53,13 +53,13 @@ describe('the rules of an Ingress', () => {
   it('draw a Service as a link to it in the Ingress\'s namespace, with the port the rule names, and a resource backend as words that go nowhere', () => {
     const rows = list(WEB, 'routes')?.rows ?? [];
     expect(rows.map((row) => [row.title, row.detail, row.meta])).toEqual([
-      [{ kind: 'text', text: 'web.example.test/api', mono: true }, 'Prefix: the path and everything under it', { kind: 'ref', ref: { kind: 'Service', name: 'web', namespace: 'shop' }, text: 'web:80' }],
-      [{ kind: 'text', text: 'web.example.test/', mono: true }, 'Prefix: the path and everything under it', { kind: 'ref', ref: { kind: 'Service', name: 'web', namespace: 'shop' }, text: 'web:http' }],
+      [{ kind: 'text', text: 'web.example.test/api', mono: true }, 'Prefix: the path and everything under it', { kind: 'ref', text: 'web:80' }],
+      [{ kind: 'text', text: 'web.example.test/', mono: true }, 'Prefix: the path and everything under it', { kind: 'ref', text: 'web:http' }],
       [{ kind: 'text', text: 'web.example.test/files', mono: true }, 'Exact: this path only', { kind: 'text', text: 'StorageBucket assets' }],
-      [{ kind: 'text', text: '*/', mono: true }, 'Implementation specific: the controller decides', { kind: 'ref', ref: { kind: 'Service', name: 'any', namespace: 'shop' }, text: 'any' }],
-      [{ kind: 'text', text: 'Any other request' }, 'Default backend', { kind: 'ref', ref: { kind: 'Service', name: 'orphan', namespace: 'shop' }, text: 'orphan:80' }],
+      [{ kind: 'text', text: '*/', mono: true }, 'Implementation specific: the controller decides', { kind: 'ref', text: 'any' }],
+      [{ kind: 'text', text: 'Any other request' }, 'Default backend', { kind: 'ref', text: 'orphan:80' }],
     ]);
-    expect(list(WEB, 'routes')?.count).toBeUndefined();
+    expect(list(WEB, 'routes')?.count).toBe(5);
   });
 
   it('are not drawn for an Ingress that has no path and no default backend: a rule with a host only routes nowhere', () => {
@@ -80,7 +80,7 @@ describe('the TLS sections of an Ingress', () => {
       { hosts: [], secretName: undefined },
     ]);
     expect(list(WEB, 'tls')?.rows).toEqual([
-      { id: 'tls-0', title: { kind: 'ref', ref: { kind: 'Secret', name: 'web-tls', namespace: 'shop' }, text: 'web-tls' }, detail: 'web.example.test, www.example.test' },
+      { id: 'tls-0', title: { kind: 'ref', text: 'web-tls' }, detail: 'web.example.test, www.example.test' },
       { id: 'tls-1', title: { kind: 'text', text: 'Controller default certificate' }, detail: 'plain.example.test' },
       { id: 'tls-2', title: { kind: 'text', text: 'Controller default certificate' }, detail: 'Every host the Ingress serves' },
     ]);
@@ -94,7 +94,7 @@ describe('the TLS sections of an Ingress', () => {
 describe('the Details of an Ingress', () => {
   it('say the class as a link and the addresses the controller gave', () => {
     const overview = ingressOverview(record(WEB));
-    expect(overview.details.find((fact) => fact.id === 'class')?.value).toEqual({ kind: 'ref', ref: { kind: 'IngressClass', name: 'nginx' }, text: 'nginx' });
+    expect(overview.details.find((fact) => fact.id === 'class')?.cell).toEqual({ kind: 'ref', text: 'nginx' });
     expect(rowOf(overview, 'Address')).toBe('10.0.0.7, lb.example.test');
     expect(overview.state).toBeUndefined();
   });
@@ -107,6 +107,6 @@ describe('the Details of an Ingress', () => {
   it('say the class an older Ingress names by the annotation the API deprecated, and say where it came from', () => {
     const old = { metadata: { name: 'x', namespace: 'shop', annotations: { 'kubernetes.io/ingress.class': 'traefik' } }, spec: {} };
     const fact = ingressOverview(record(old)).details.find((candidate) => candidate.id === 'class');
-    expect(fact?.value).toMatchObject({ kind: 'text', text: 'traefik', tip: expect.stringContaining('deprecated') });
+    expect(fact?.cell).toMatchObject({ kind: 'text', text: 'traefik', tip: expect.stringContaining('deprecated') });
   });
 });

@@ -1,7 +1,6 @@
 import { useState } from 'react';
 
-import type { KindSectionsInput } from '../kinds/definition';
-import type { OverviewSection } from '../kinds/detail/overview';
+import type { KindSections, KindSectionsInput } from '../kinds/definition';
 
 import { useBoundTo } from './boundTo';
 import { accessSection, boundSection } from './sections';
@@ -23,18 +22,18 @@ function useExpansion(shown: KindSectionsInput['shown']): { readonly expanded: b
 }
 
 /** The Access card of a ServiceAccount: the bindings that name it, and the role of each. */
-export function useAccessSections({ pluginID, shown, record, target, onRefresh }: KindSectionsInput): readonly OverviewSection[] {
+export function useAccessSections({ pluginID, shown, record, target, onRefresh, resolve }: KindSectionsInput): KindSections {
   // `record` and `target` are present only while the page can name the object's current version: nothing is read without both.
   const { read, retry, live } = useAccessRead(pluginID, shown, target === undefined ? undefined : record, onRefresh);
   const { expanded, toggle } = useExpansion(shown);
   // Nothing is said before the page has the object: a card that reads nothing has nothing to say.
-  return shown === undefined ? [] : [accessSection(read, { live, expanded, toggle, retry })];
+  return { sections: shown === undefined ? [] : [accessSection(read, { live, expanded, toggle, retry, resolve })] };
 }
 
 /** The Bound to card of a Role or a ClusterRole: the subjects of the bindings that grant it. */
-export function useBoundSections({ pluginID, record, onRefresh }: KindSectionsInput): readonly OverviewSection[] {
+export function useBoundSections({ pluginID, record, onRefresh, resolve }: KindSectionsInput): KindSections {
   // Bound and drawn against `record`, the object the page may read at its current version: `shown` is display data the page keeps while it reads again, and the page may no longer be authorized to read what it shows.
   const { read, retry } = useBoundTo(pluginID, record, onRefresh);
   const { expanded, toggle } = useExpansion(record);
-  return record === undefined ? [] : [boundSection(read, { expanded, toggle, retry })];
+  return { sections: record === undefined ? [] : [boundSection(read, { expanded, toggle, retry, resolve })] };
 }

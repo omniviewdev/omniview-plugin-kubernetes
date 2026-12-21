@@ -86,8 +86,8 @@ describe('a Namespace that is being deleted (terminating)', () => {
 
   it('says the deletion as an instant, and the finalizers as chips with no value', () => {
     const [finalizers, deleting] = namespaceOverview(record(object)).details;
-    expect(finalizers?.value).toEqual({ kind: 'tags', items: [{ key: 'kubernetes' }] });
-    expect(deleting?.value).toEqual({ kind: 'moment', at: Date.parse('2026-11-21T08:24:03Z') });
+    expect(finalizers?.cell).toEqual({ kind: 'tags', items: [{ text: 'kubernetes' }] });
+    expect(deleting?.cell).toEqual({ kind: 'age', at: Date.parse('2026-11-21T08:24:03Z') });
   });
 
   it('says every finalizer the object holds, in its order', () => {

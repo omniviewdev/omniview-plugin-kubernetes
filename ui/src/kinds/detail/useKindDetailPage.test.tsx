@@ -509,8 +509,8 @@ describe('useKindDetailPage: the Containers tab', () => {
 });
 
 describe('useKindDetailPage: sections a kind adds from its backend', () => {
-  const section = { kind: 'card', id: 'access', title: 'Access', rows: [{ id: 'row', label: 'Bindings', value: { kind: 'text', text: '2' } }] } as const;
-  const useSections = vi.fn<NonNullable<KindDetail['useSections']>>(() => [section]);
+  const section = { kind: 'kv', id: 'access', title: 'Access', rows: [{ id: 'row', label: 'Bindings', cell: { kind: 'text', text: '2' } }] } as const;
+  const useSections = vi.fn<NonNullable<KindDetail['useSections']>>(() => ({ sections: [section] }));
   const WITH = { ...DEPLOYMENT, detail: { ...DEPLOYMENT.detail, useSections } } as DetailedKind;
   const target = { targetId: 'target' } as never;
 
@@ -518,7 +518,7 @@ describe('useKindDetailPage: sections a kind adds from its backend', () => {
     useKindObject.mockReturnValue(view({ readableRecord: RECORD, readableTarget: target }));
     const overview = mount({}, WITH).result.current.source.view?.tabs.overview;
     expect(overview?.kind === 'overview' && overview.sections.map(({ id }) => id)).toEqual(['access']);
-    expect(useSections).toHaveBeenLastCalledWith({ pluginID: 'kubernetes', shown: RECORD, record: RECORD, target, onRefresh: expect.any(Function) });
+    expect(useSections).toHaveBeenLastCalledWith({ pluginID: 'kubernetes', shown: RECORD, record: RECORD, target, resolve, onRefresh: expect.any(Function) });
   });
 
   it('lets the hook hear the person\'s Refresh, before the object is read again: a read that nothing follows is read again with it, and nothing hears it once it has let go', async () => {
@@ -539,11 +539,11 @@ describe('useKindDetailPage: sections a kind adds from its backend', () => {
   it('gives the hook no record until the page can name the object\'s version, and still runs it', () => {
     useKindObject.mockReturnValue(view({ readableRecord: undefined, readableTarget: undefined }));
     mount({}, WITH);
-    expect(useSections).toHaveBeenLastCalledWith({ pluginID: 'kubernetes', shown: RECORD, record: undefined, target: undefined, onRefresh: expect.any(Function) });
+    expect(useSections).toHaveBeenLastCalledWith({ pluginID: 'kubernetes', shown: RECORD, record: undefined, target: undefined, resolve, onRefresh: expect.any(Function) });
     cleanup();
     useKindObject.mockReturnValue(view({ readableRecord: RECORD, readableTarget: target }));
     mount({ params: { namespace: 'checkout', name: 'cart-api', connection: 'kind-a' } }, WITH);
-    expect(useSections).toHaveBeenLastCalledWith({ pluginID: 'kubernetes', shown: RECORD, record: undefined, target: undefined, onRefresh: expect.any(Function) });
+    expect(useSections).toHaveBeenLastCalledWith({ pluginID: 'kubernetes', shown: RECORD, record: undefined, target: undefined, resolve, onRefresh: expect.any(Function) });
   });
 
   it('adds nothing for a kind that has none', () => {

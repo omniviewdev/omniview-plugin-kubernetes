@@ -1,7 +1,9 @@
 import { useBinding, type BindingProjection, type DataPhase, type HostRecord, type ObjectBinding } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useMemo, useState } from 'react';
 
-import { card, presentSections, textFact, type OverviewSection } from '../kinds/detail/overview';
+import { useFreshAnswer } from '../graphRefresh';
+import type { KindSections } from '../kinds/definition';
+import { card, presentSections, textFact } from '../kinds/detail/overview';
 import { useNow } from '../overview/useNow';
 
 import { certificateFactsSection, type Viewer } from './cards';
@@ -32,15 +34,18 @@ export type CertificateFactsInput = {
   readonly enabled: boolean;
 };
 
-export function useCertificateFactsSections({ pluginID, record, enabled }: CertificateFactsInput): readonly OverviewSection[] {
+export function useCertificateFactsSections({ pluginID, record, enabled }: CertificateFactsInput): KindSections {
   const route = record?.route;
   const reference = record?.record.reference;
   const binding = useMemo<ObjectBinding | undefined>(
     () => (enabled && route !== undefined && reference !== undefined ? { source: 'object', plugin: pluginID, subject: { route, reference } } : undefined),
     [enabled, pluginID, route, reference],
   );
-  const { data, state, refresh } = useBinding(binding, PROJECTION);
-  const certificate = useMemo(() => certificateFactsOf(data?.facts), [data]);
+  const { data, state: bound, generation, refresh } = useBinding(binding, PROJECTION);
+  // What the runtime keeps after the host took its answer back (`replaced`, `not-found`, `denied`) is no answer until a new delivery: nothing of it is decoded, drawn or opened.
+  const identity = JSON.stringify([reference?.address, reference?.incarnation]);
+  const { answer, state } = useFreshAnswer(identity, data, bound, generation);
+  const certificate = useMemo(() => certificateFactsOf(answer?.facts), [answer]);
   const now = useNow((at) => nextChange(certificate === undefined ? [] : [{ notBefore: certificate.notBefore, notAfter: certificate.notAfter }], at));
   // The viewer is open for one incarnation of the object: an object made again under its name is another object, and the viewer of the one before does not come back for it.
   const [opened, setOpened] = useState<string>();
@@ -49,9 +54,14 @@ export function useCertificateFactsSections({ pluginID, record, enabled }: Certi
   }, [refresh]);
   const incarnation = reference?.incarnation ?? '';
   const name = reference?.address.id ?? '';
-  const open = opened === incarnation;
   const { phase } = state;
-  return useMemo(() => {
+  // The viewer is offered by the card of the facts, and only while that card is drawn with its control: the facts are held, or the read is whole. Withdrawn, it closes and its state is cleared, so it is not open again when the facts return.
+  const offered = binding !== undefined && (certificate !== undefined || phase === 'ready');
+  const open = offered && opened === incarnation;
+  if (opened !== undefined && !open) {
+    setOpened(undefined);
+  }
+  const sections = useMemo(() => {
     if (binding === undefined) {
       return [];
     }
@@ -59,7 +69,7 @@ export function useCertificateFactsSections({ pluginID, record, enabled }: Certi
     // What was drawn stays drawn when a later read fails, as the host keeps the record: the facts of a record it still holds are the last it confirmed.
     if (certificate === undefined) {
       if (phase === 'ready') {
-        return presentSections(certificateFactsSection(undefined, now, viewerOf(pluginID, record, name, open, setOpened, incarnation)));
+        return presentSections(certificateFactsSection(undefined, now, viewerOf(setOpened, incarnation)));
       }
 
       const unread = UNREAD[phase];
@@ -68,14 +78,13 @@ export function useCertificateFactsSections({ pluginID, record, enabled }: Certi
         : presentSections(card('certificate', 'Certificate', [textFact('unread', 'Certificate', unread.words)], { placement: 'main', priority: 15, ...(unread.retry ? { action: { label: 'Retry', onSelect: retry } } : {}) }));
     }
 
-    return presentSections(certificateFactsSection(certificate, now, viewerOf(pluginID, record, name, open, setOpened, incarnation)));
-  }, [binding, certificate, phase, now, pluginID, record, name, open, incarnation, retry]);
+    return presentSections(certificateFactsSection(certificate, now, viewerOf(setOpened, incarnation)));
+  }, [binding, certificate, phase, now, incarnation, retry]);
+  // The sheet is the page's to mount, once, in its layer.
+  return { sections, ...(open ? { layer: <InspectedSheet pluginID={pluginID} record={record} sourceKey={KEY} object={name} onClose={() => { setOpened(undefined); }} /> } : {}) };
 }
 
-/** The control that opens the viewer and the surface it opens, for the one incarnation the card is of. */
-function viewerOf(pluginID: string, record: HostRecord | undefined, name: string, open: boolean, setOpened: (incarnation: string | undefined) => void, incarnation: string): Viewer {
-  return {
-    open: () => { setOpened(incarnation); },
-    layer: open ? <InspectedSheet pluginID={pluginID} record={record} sourceKey={KEY} object={name} onClose={() => { setOpened(undefined); }} /> : undefined,
-  };
+/** The control that opens the viewer, for the one incarnation the card is of. */
+function viewerOf(setOpened: (incarnation: string | undefined) => void, incarnation: string): Viewer {
+  return { open: () => { setOpened(incarnation); } };
 }

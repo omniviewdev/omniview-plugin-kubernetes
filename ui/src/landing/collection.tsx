@@ -1,8 +1,6 @@
-import { Avatar, MissingValue, ResourceCard, type DataTableColumn } from '@omniviewdev/kit';
+import { Avatar, CellView, MissingValue, ResourceCard, type DataTableColumn } from '@omniviewdev/kit';
 import { connectionVisualKey } from '@omniviewdev/runtime/ui/v2';
 import type { ReactNode } from 'react';
-
-import { Since } from '../kinds/detail/cells';
 
 import { lineOf, toneOf, type ConnectionRow } from './model';
 import { environmentWord } from './organization/environments';
@@ -67,7 +65,7 @@ export function allColumns({ plugin, menu, open, folders = [] }: CollectionInput
     { id: 'pinned', header: 'Pinned', fit: 'fixed', width: 90, defaultHidden: true, cell: (row) => (row.pinned ? 'Pinned' : <MissingValue name="Not pinned" />) },
     { id: 'tags', header: 'Tags', fit: 'flex', trail: COUNT, defaultHidden: true, text: (row) => row.tags?.[0] ?? '', cell: (row) => (row.tags === undefined ? null : <Many items={row.tags} none="No tags" />) },
     { id: 'folders', header: 'Folders', fit: 'flex', trail: COUNT, defaultHidden: true, text: (row) => foldersOf(row)[0] ?? '', cell: (row) => <Many items={foldersOf(row)} none="No folders" /> },
-    { id: 'opened', header: 'Last opened', fit: 'fixed', width: 110, defaultHidden: true, cell: (row) => (row.opened === undefined ? <MissingValue name="Never opened" /> : <Since at={row.opened} />) },
+    { id: 'opened', header: 'Last opened', fit: 'fixed', width: 110, defaultHidden: true, cell: (row) => (row.opened === undefined ? <MissingValue name="Never opened" /> : <CellView cell={{ kind: 'age', at: row.opened }} />) },
     { id: 'actions', header: 'Actions', hideHeader: true, fit: 'fixed', width: 184, align: 'end', cell: (row) => <RowActions plugin={plugin} row={row} open={open} menu={menu} /> },
   ];
 }

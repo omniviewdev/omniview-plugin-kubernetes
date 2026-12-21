@@ -85,16 +85,16 @@ describe('a CronJob that states every optional row of the Details card (more/for
 
   it('keeps the schedule in words as the tip of the expression, and a schedule it has no words for as the expression itself, in mono, with no second row', () => {
     const words = cronJobOverview(record(found('more/suspended').object)).details.find((fact) => fact.id === 'schedule');
-    expect(words?.value).toEqual({ kind: 'text', text: 'Every day at 03:00', tip: '0 3 * * *' });
+    expect(words?.cell).toEqual({ kind: 'text', text: 'Every day at 03:00', tip: '0 3 * * *' });
     const odd = cronJobOverview(record(found('detail/office-hours').object));
-    expect(odd.details.find((fact) => fact.id === 'schedule')?.value).toEqual({ kind: 'text', text: '0 9-17 * * 1-5', mono: true });
+    expect(odd.details.find((fact) => fact.id === 'schedule')?.cell).toEqual({ kind: 'text', text: '0 9-17 * * 1-5', mono: true });
     expect(odd.details.some((fact) => fact.id === 'cron')).toBe(false);
   });
 
   it('draws the Cron expression in mono, the last schedule as a moment, and no row for a zone, a last schedule or a history the object does not state', () => {
     const overview = cronJobOverview(record(found('more/forbid').object));
-    expect(overview.details.find((fact) => fact.id === 'cron')?.value).toMatchObject({ kind: 'text', mono: true });
-    expect(overview.details.find((fact) => fact.id === 'last')?.value).toEqual({ kind: 'moment', at: Date.parse('2026-11-21T08:24:00Z') });
+    expect(overview.details.find((fact) => fact.id === 'cron')?.cell).toMatchObject({ kind: 'text', mono: true });
+    expect(overview.details.find((fact) => fact.id === 'last')?.cell).toEqual({ kind: 'age', at: Date.parse('2026-11-21T08:24:00Z') });
     expect(overview.details.some((fact) => fact.id === 'zone')).toBe(false);
     const bare = rows({ metadata: { name: 'x' }, spec: { schedule: '0 0 * * *', successfulJobsHistoryLimit: 3 }, status: {} });
     expect(bare.map(([label]) => label)).toEqual(['Schedule', 'Cron expression', 'Active Jobs']);
@@ -131,7 +131,7 @@ describe('every CronJob of the fixture, against `kubectl describe` and the objec
     const shown = (label: string) => rows(object).find(([name]) => name === label)?.[1];
 
     it(`${id}: the Cron expression is describe's Schedule, and the Concurrency policy and the History limits are describe's`, () => {
-      expect(cronJobOverview(record(object)).details.find((fact) => fact.id === 'cron' || (fact.id === 'schedule' && fact.value.kind === 'text' && fact.value.mono === true))?.value).toMatchObject({ text: fields.get('Schedule') });
+      expect(cronJobOverview(record(object)).details.find((fact) => fact.id === 'cron' || (fact.id === 'schedule' && fact.cell.kind === 'text' && fact.cell.mono === true))?.cell).toMatchObject({ text: fields.get('Schedule') });
       expect(shown('Concurrency policy')).toBe(fields.get('Concurrency Policy'));
       expect(shown('History limits')).toBe(`${fields.get('Successful Job History Limit')} successful · ${fields.get('Failed Job History Limit')} failed`);
     });

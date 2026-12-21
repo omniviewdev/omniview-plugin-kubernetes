@@ -81,8 +81,8 @@ describe('the rules of a policy', () => {
 
 describe('the Details of a policy', () => {
   it('say the pod selector as chips, and the empty selector as the words for every Pod: it is the one that selects them all', () => {
-    const chips = networkPolicyOverview(record(policy({ podSelector: { matchLabels: { app: 'web' }, matchExpressions: [{ key: 'tier', operator: 'In', values: ['front'] }] } }))).details.find((fact) => fact.id === 'selector')?.value;
-    expect(chips).toEqual({ kind: 'tags', items: [{ key: 'app', value: 'web' }, { key: 'tier In (front)' }] });
+    const chips = networkPolicyOverview(record(policy({ podSelector: { matchLabels: { app: 'web' }, matchExpressions: [{ key: 'tier', operator: 'In', values: ['front'] }] } }))).details.find((fact) => fact.id === 'selector')?.cell;
+    expect(chips).toEqual({ kind: 'tags', items: [{ text: 'app', value: 'web' }, { text: 'tier In (front)' }] });
     expect(rowOf(networkPolicyOverview(record(policy({ podSelector: {} }))), 'Pod selector')).toBe('Every Pod in the namespace');
     expect(rowOf(networkPolicyOverview(record(policy({ policyTypes: ['Ingress', 'Egress'], podSelector: {} }))), 'Policy types')).toBe('Ingress, Egress');
   });

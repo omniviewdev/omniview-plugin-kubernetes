@@ -1,5 +1,5 @@
 import type { Cell, IconName, KindTileTone, LinkTarget, PageOperation } from '@omniviewdev/kit';
-import type { ListFilterCatalog, MenuOutlet, ConnectionSettingsV1, DetailTab, DetailView, PanelHostV1, RouteV1 } from '@omniviewdev/runtime/ui/pages/v1';
+import type { ListFilterCatalog, MenuOutlet, ConnectionSettingsV1, DetailSection, DetailTab, DetailView, PanelHostV1, RouteV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { typeVisualKey, type HistoryHostV1, type HostRecord, type ResolvedResourceTarget, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import type { ComponentType, ReactNode } from 'react';
 
@@ -8,7 +8,7 @@ import type { TemplateSubject } from '../podspec/subject';
 import type { KindUsedBy } from '../related/plan';
 
 import type { DataSpec } from './data/spec';
-import type { KindOverview, ObjectRef, OverviewSection } from './detail/overview';
+import type { KindOverview, ObjectRef } from './detail/overview';
 
 // What a kind of Kubernetes object is, to the plugin's list pages: the shape of the mock's definition record (docs/ui-next/slices/1a-pods-list.md 2.4; MOCK k8s-resource-definitions.js:1053-1086;
 // ch17 K60 and K61). ONE generic list page (`list.tsx`) draws any kind from its definition and reads it through ONE data hook (`useKindRows.ts`); the page and the hook know no kind, and a
@@ -157,11 +157,19 @@ export type KindSectionsInput = {
   readonly shown: HostRecord | undefined;
   readonly record: HostRecord | undefined;
   readonly target: ResolvedResourceTarget | undefined;
+  /** Where an object's page is: a section that names another object makes its cell a link where this answers, and plain text where it does not. */
+  readonly resolve?: Resolve | undefined;
   /**
    * Subscribes `listener` to the person's Refresh of the page, which it calls each time Refresh is pressed, and returns what unsubscribes it. A section whose read nothing follows asks the host to read it again with the object: the page's Refresh
    * reads the object's collection, and a read of the backend that nothing follows would stay as it was read.
    */
   readonly onRefresh?: ((listener: () => void | Promise<void>) => () => void) | undefined;
+};
+
+/** What a kind's `useSections` answers: the sections it adds (the contract's, with cells for rows) and the sheet or dialog they open, which the page mounts once in its layer. */
+export type KindSections = {
+  readonly sections: readonly DetailSection[];
+  readonly layer?: ReactNode;
 };
 
 export type DetailTabContribution = {
@@ -183,7 +191,7 @@ export type KindDetail = {
   /** Fixed route parameters of a detail page shared by more than one kind. */
   readonly params?: Readonly<Record<string, string>>;
   /** What the page says of the object the record holds: its header, Details rows, Conditions, Labels and Annotations. A pure function of the record. */
-  readonly overview?: (record: HostRecord) => KindOverview;
+  readonly overview?: (record: HostRecord, resolve?: Resolve) => KindOverview;
   /** An object-specific first tab. Only its selected, current version may feed the component; the Overview remains available beside it. */
   readonly primaryTab?: DetailTabContribution;
   /** A selected, current-object tab that follows Overview and any template content. */
@@ -203,7 +211,7 @@ export type KindDetail = {
    * `record` and `target` are undefined until the page has read the object and can name its current version (the same fence as a tab's). A kind never reads a list of other objects here: a fact about other objects is the backend's or the host history's to
    * state. What the hook returns is drawn after the kind's own sections, by the one generic view.
    */
-  readonly useSections?: (input: KindSectionsInput) => readonly OverviewSection[];
+  readonly useSections?: (input: KindSectionsInput) => KindSections;
   /** This page places the host's confirmed Delete control in the danger slot. */
   readonly hostDelete?: true;
   /**

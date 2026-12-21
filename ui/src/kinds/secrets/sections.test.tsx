@@ -1,3 +1,4 @@
+import type { DetailSection } from '@omniviewdev/runtime/ui/pages/v1';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { jsonToValue, type HostRecord } from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, render, renderHook, screen } from '@testing-library/react';
@@ -6,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CERTIFICATE_FACTS } from '../../certs/facts';
 import { dataState, fakeBindings, wireOf, type FakeBindings } from '../../certs/testing';
-import type { OverviewSection } from '../detail/overview';
 import { hostRecord } from '../testing';
 
 import { useSecretSections } from './sections';
@@ -33,24 +33,20 @@ function mount(record: HostRecord | undefined) {
   return renderHook((input: { record: HostRecord | undefined }) => useSecretSections({ history: undefined, pluginID: 'kubernetes', record: input.record, target: undefined }), { initialProps: { record } });
 }
 
-const sectionIds = (sections: readonly OverviewSection[]) => sections.map(({ id }) => id);
-const find = (sections: readonly OverviewSection[], id: string) => sections.find((section) => section.id === id);
+const sectionIds = (sections: readonly DetailSection[]) => sections.map(({ id }) => id);
+const find = (sections: readonly DetailSection[], id: string) => sections.find((section) => section.id === id);
 const reads = () => fake.asked.filter(({ binding }) => binding.source === 'read');
 const objects = () => fake.asked.filter(({ binding }) => binding.source === 'object');
 /** Presses the control in the heading of a card. */
-const select = (section: OverviewSection | undefined): void => {
-  if (section?.kind === 'card') {
+const select = (section: DetailSection | undefined): void => {
+  if (section?.kind === 'kv') {
     section.action?.onSelect();
   }
 };
 /** The surface the card of a section holds, when it holds one. */
-const layerOf = (sections: readonly OverviewSection[], id: string) => {
-  const section = find(sections, id);
-  return section?.kind === 'card' ? section.layer : undefined;
-};
-const rowOf = (sections: readonly OverviewSection[], card: string, row: string) => {
+const rowOf = (sections: readonly DetailSection[], card: string, row: string) => {
   const section = find(sections, card);
-  return section?.kind === 'card' ? section.rows.find(({ id }) => id === row)?.value : undefined;
+  return section?.kind === 'kv' ? section.rows.find(({ id }) => id === row)?.cell : undefined;
 };
 
 beforeEach(() => {
@@ -69,7 +65,7 @@ describe('which Secrets are asked about, and how', () => {
     expect(objects()[0]?.binding).toEqual({ source: 'object', plugin: 'kubernetes', subject: { route: record.route, reference: record.record.reference } });
     expect(objects()[0]?.projection).toEqual({ fields: ['/type'], facts: [...CERTIFICATE_FACTS] });
     expect(reads()).toEqual([]);
-    expect(sectionIds(result.current)).toEqual(['certificate']);
+    expect(sectionIds(result.current.sections)).toEqual(['certificate']);
   });
 
   it.each([
@@ -82,41 +78,41 @@ describe('which Secrets are asked about, and how', () => {
     const { result } = mount(record);
     expect(reads()[0]?.binding).toEqual({ source: 'read', plugin: 'kubernetes', action: 'kubernetes.data-inspect.v1', target: { route: record.route, reference: record.record.reference }, params: jsonToValue({}) });
     expect(objects()).toEqual([]);
-    expect(sectionIds(result.current)).toEqual(ids);
+    expect(sectionIds(result.current.sections)).toEqual(ids);
   });
 
   it.each(['Opaque', 'kubernetes.io/basic-auth', 'kubernetes.io/ssh-auth', undefined])('%s: is not asked about', (type) => {
     const { result } = mount(secret(type));
     expect(fake.asked).toEqual([]);
-    expect(result.current).toEqual([]);
+    expect(result.current.sections).toEqual([]);
   });
 
   it('asks nothing until the page holds the Secret', () => {
     const { result } = mount(undefined);
     expect(fake.asked).toEqual([]);
-    expect(result.current).toEqual([]);
+    expect(result.current.sections).toEqual([]);
   });
 
   it('draws nothing while the answer is on its way', () => {
-    expect(mount(tls()).result.current).toEqual([]);
-    expect(mount(secret('kubernetes.io/dockerconfigjson')).result.current).toEqual([]);
+    expect(mount(tls()).result.current.sections).toEqual([]);
+    expect(mount(secret('kubernetes.io/dockerconfigjson')).result.current.sections).toEqual([]);
   });
 });
 
 describe('the certificate of a TLS Secret, from the facts of its record', () => {
   const card = (facts: HostRecord['facts']) => {
     fake.serve('object', { data: tls(facts), state: dataState('ready') });
-    return find(mount(tls(facts)).result.current, 'certificate');
+    return find(mount(tls(facts)).result.current.sections, 'certificate');
   };
 
   it('says who it was issued to and by, whether it is valid and until when, the chain, and whether the private key belongs to it', () => {
-    expect(card(FACTS)).toMatchObject({ kind: 'card', title: 'Certificate chain', action: { label: 'View certificate' } });
-    const sections = mount(tls()).result.current;
+    expect(card(FACTS)).toMatchObject({ kind: 'kv', title: 'Certificate chain', action: { label: 'View certificate' } });
+    const sections = mount(tls()).result.current.sections;
     expect(rowOf(sections, 'certificate', 'issued-to')).toMatchObject({ kind: 'text', text: 'shop.example.com' });
     expect(rowOf(sections, 'certificate', 'issued-by')).toMatchObject({ kind: 'text', text: 'Acme Root CA' });
-    expect(rowOf(sections, 'certificate', 'status')).toMatchObject({ kind: 'status', word: 'Valid' });
+    expect(rowOf(sections, 'certificate', 'status')).toMatchObject({ kind: 'status', label: 'Valid' });
     expect(rowOf(sections, 'certificate', 'chain')).toMatchObject({ kind: 'text', text: '2 certificates from the leaf' });
-    expect(rowOf(sections, 'certificate', 'key')).toMatchObject({ kind: 'status', word: 'Matches', role: 'healthy' });
+    expect(rowOf(sections, 'certificate', 'key')).toMatchObject({ kind: 'status', label: 'Matches', role: 'healthy' });
   });
 
   it.each([
@@ -125,21 +121,21 @@ describe('the certificate of a TLS Secret, from the facts of its record', () => 
   ])('says a private key that is %s in words, and never calls it a match: a key the plugin could not check is not checked, whatever the reason', (keyMatch, word, role) => {
     const facts = { ...FACTS, certKeyMatch: keyMatch } as unknown as HostRecord['facts'];
     fake.serve('object', { data: tls(facts), state: dataState('ready') });
-    expect(rowOf(mount(tls(facts)).result.current, 'certificate', 'key')).toMatchObject({ kind: 'status', word, role });
+    expect(rowOf(mount(tls(facts)).result.current.sections, 'certificate', 'key')).toMatchObject({ kind: 'status', label: word, role });
   });
 
   it('changes with the facts the host tells when the certificate is rotated, and draws nothing of what it was: no read is made for it', () => {
     fake.serve('object', { data: tls(), state: dataState('ready') });
     const { result, rerender } = mount(tls());
-    expect(rowOf(result.current, 'certificate', 'issued-to')).toMatchObject({ text: 'shop.example.com' });
+    expect(rowOf(result.current.sections, 'certificate', 'issued-to')).toMatchObject({ text: 'shop.example.com' });
 
     const rotated = { ...FACTS, certSubject: 'shop.example.org', certIssuer: 'Acme Issuing CA', certChainLength: 1, certKeyMatch: false } as const;
     fake.serve('object', { data: tls(rotated), state: dataState('ready') });
     rerender({ record: tls(rotated) });
-    expect(find(result.current, 'certificate')).toMatchObject({ title: 'Certificate' });
-    expect(rowOf(result.current, 'certificate', 'issued-to')).toMatchObject({ text: 'shop.example.org' });
-    expect(rowOf(result.current, 'certificate', 'issued-by')).toMatchObject({ text: 'Acme Issuing CA' });
-    expect(rowOf(result.current, 'certificate', 'key')).toMatchObject({ word: 'Does not match' });
+    expect(find(result.current.sections, 'certificate')).toMatchObject({ title: 'Certificate' });
+    expect(rowOf(result.current.sections, 'certificate', 'issued-to')).toMatchObject({ text: 'shop.example.org' });
+    expect(rowOf(result.current.sections, 'certificate', 'issued-by')).toMatchObject({ text: 'Acme Issuing CA' });
+    expect(rowOf(result.current.sections, 'certificate', 'key')).toMatchObject({ label: 'Does not match' });
     expect(reads()).toEqual([]);
   });
 
@@ -147,10 +143,10 @@ describe('the certificate of a TLS Secret, from the facts of its record', () => 
     for (const chain of [1, undefined]) {
       const facts = { ...FACTS, certChainLength: chain, certKeyMatch: undefined } as unknown as HostRecord['facts'];
       fake.serve('object', { data: tls(facts), state: dataState('ready') });
-      const sections = mount(tls(facts)).result.current;
+      const sections = mount(tls(facts)).result.current.sections;
       expect(find(sections, 'certificate')).toMatchObject({ title: 'Certificate' });
       expect(rowOf(sections, 'certificate', 'chain')).toBeUndefined();
-      expect(rowOf(sections, 'certificate', 'key')).toMatchObject({ kind: 'status', word: 'Not checked' });
+      expect(rowOf(sections, 'certificate', 'key')).toMatchObject({ kind: 'status', label: 'Not checked' });
     }
   });
 
@@ -160,8 +156,8 @@ describe('the certificate of a TLS Secret, from the facts of its record', () => 
     ['an instant that is no number', { ...FACTS, certNotAfter: 'tomorrow' }],
     ['a chain of no certificates', { ...FACTS, certChainLength: 0 }],
   ])('says that tls.crt holds no certificate that could be summarized, for %s, and opens the viewer, which shows what it holds', (_what, facts) => {
-    const sections = (fake.serve('object', { data: tls(facts as HostRecord['facts']), state: dataState('ready') }), mount(tls(facts as HostRecord['facts'])).result.current);
-    expect(find(sections, 'certificate')).toMatchObject({ kind: 'card', rows: [{ id: 'unread', value: { kind: 'text', text: 'tls.crt holds no certificate that could be summarized' } }], action: { label: 'View details' } });
+    const sections = (fake.serve('object', { data: tls(facts as HostRecord['facts']), state: dataState('ready') }), mount(tls(facts as HostRecord['facts'])).result.current.sections);
+    expect(find(sections, 'certificate')).toMatchObject({ kind: 'kv', rows: [{ id: 'unread', cell: { kind: 'text', text: 'tls.crt holds no certificate that could be summarized' } }], action: { label: 'View details' } });
   });
 });
 
@@ -170,12 +166,12 @@ describe('the viewer a card opens', () => {
     fake.serve('object', { data: tls(), state: dataState('ready') });
     fake.serve('read', { data: jsonToValue(wireOf('tls-pair') as never), state: dataState('ready') });
     const { result } = mount(tls());
-    const card = find(result.current, 'certificate');
-    expect(layerOf(result.current, 'certificate')).toBeUndefined();
+    const card = find(result.current.sections, 'certificate');
+    expect(result.current.layer).toBeUndefined();
     expect(reads()).toEqual([]);
 
     act(() => { select(card); });
-    const layer = layerOf(result.current, 'certificate');
+    const layer = result.current.layer;
     if (!isValidElement<{ readonly onClose: () => void }>(layer)) {
       throw new Error('The card holds no viewer.');
     }
@@ -186,18 +182,57 @@ describe('the viewer a card opens', () => {
     expect(reads().map(({ binding }) => binding)).toEqual(expect.arrayContaining([expect.objectContaining({ source: 'read', action: 'kubernetes.data-inspect.v1', target: expect.objectContaining({ reference: tls().record.reference }) })]));
 
     act(() => { layer.props.onClose(); });
-    expect(layerOf(result.current, 'certificate')).toBeUndefined();
+    expect(result.current.layer).toBeUndefined();
+  });
+
+  it('closes, and does not come back, when the facts it opened from are withdrawn while the Secret itself stays readable', () => {
+    fake.serve('object', { data: tls(), state: dataState('ready') });
+    const { result, rerender } = mount(tls());
+    act(() => { select(find(result.current.sections, 'certificate')); });
+    expect(result.current.layer).toBeDefined();
+
+    fake.serve('object', { data: undefined, state: dataState('denied', { freshness: 'stale', coverage: 'unknown' }) });
+    rerender({ record: tls() });
+    expect(result.current.layer).toBeUndefined();
+
+    fake.serve('object', { data: tls(), state: dataState('ready'), generation: 1 });
+    rerender({ record: tls() });
+    expect(find(result.current.sections, 'certificate')).toBeDefined();
+    expect(result.current.layer).toBeUndefined();
+  });
+
+  it('draws nothing of retained facts after the host took its answer back, through a recovery of the status alone, until a new delivery', () => {
+    fake.serve('object', { data: tls(), state: dataState('ready'), generation: 1 });
+    const { result, rerender } = mount(tls());
+    act(() => { select(find(result.current.sections, 'certificate')); });
+    expect(result.current.layer).toBeDefined();
+
+    // The runtime keeps its data through `replaced`: what it kept is not an answer.
+    fake.serve('object', { data: tls(), state: dataState('replaced', { freshness: 'stale', coverage: 'unknown' }), generation: 1 });
+    rerender({ record: tls() });
+    expect(find(result.current.sections, 'certificate')).toMatchObject({ rows: [{ cell: { text: 'The object changed' } }] });
+    expect(result.current.layer).toBeUndefined();
+
+    fake.serve('object', { data: tls(), state: dataState('ready'), generation: 1 });
+    rerender({ record: tls() });
+    expect(find(result.current.sections, 'certificate')).toBeUndefined();
+    expect(result.current.layer).toBeUndefined();
+
+    fake.serve('object', { data: tls(), state: dataState('ready'), generation: 2 });
+    rerender({ record: tls() });
+    expect(find(result.current.sections, 'certificate')).toMatchObject({ title: 'Certificate chain' });
+    expect(result.current.layer).toBeUndefined();
   });
 
   it('is not open for the object that took its name: an object made again is another object', () => {
     fake.serve('object', { data: tls(), state: dataState('ready') });
     const { result, rerender } = mount(tls(FACTS, 'u1'));
-    act(() => { select(find(result.current, 'certificate')); });
-    expect(layerOf(result.current, 'certificate')).toBeDefined();
+    act(() => { select(find(result.current.sections, 'certificate')); });
+    expect(result.current.layer).toBeDefined();
 
     rerender({ record: tls(FACTS, 'u2') });
-    expect(find(result.current, 'certificate')).toBeDefined();
-    expect(layerOf(result.current, 'certificate')).toBeUndefined();
+    expect(find(result.current.sections, 'certificate')).toBeDefined();
+    expect(result.current.layer).toBeUndefined();
   });
 });
 
@@ -210,25 +245,25 @@ describe('when the answer does not come', () => {
     ['not-found', 'The object changed', undefined],
   ] as const)('a TLS Secret that is %s says so in the card of what it would have said, and offers Retry only where asking again can help', (phase, words, action) => {
     fake.serve('object', { data: undefined, state: dataState(phase, { freshness: 'stale', coverage: 'unknown' }) });
-    const card = find(mount(tls()).result.current, 'certificate');
-    expect(card).toMatchObject({ kind: 'card', title: 'Certificate', rows: [{ label: 'Certificate', value: { kind: 'text', text: words } }] });
-    expect(card?.kind === 'card' && card.action?.label).toBe(action);
+    const card = find(mount(tls()).result.current.sections, 'certificate');
+    expect(card).toMatchObject({ kind: 'kv', title: 'Certificate', rows: [{ label: 'Certificate', cell: { kind: 'text', text: words } }] });
+    expect(card?.kind === 'kv' && card.action?.label).toBe(action);
   });
 
   it('asks the host to read again when the person presses Retry, and the host\'s answer is what is drawn', () => {
     fake.serve('object', { data: undefined, state: dataState('failed', { freshness: 'stale', coverage: 'unknown' }) });
     const { result, rerender } = mount(tls());
-    act(() => { select(find(result.current, 'certificate')); });
+    act(() => { select(find(result.current.sections, 'certificate')); });
     expect(fake.refresh).toHaveBeenCalledTimes(1);
 
     fake.serve('object', { data: tls(), state: dataState('ready') });
     rerender({ record: tls() });
-    expect(find(result.current, 'certificate')).toMatchObject({ title: 'Certificate chain' });
+    expect(find(result.current.sections, 'certificate')).toMatchObject({ title: 'Certificate chain' });
   });
 
   it('keeps the card of the facts the host still holds when a later read fails: what was drawn stays drawn', () => {
     fake.serve('object', { data: tls(), state: dataState('failed', { freshness: 'stale', coverage: 'unknown' }) });
-    expect(find(mount(tls()).result.current, 'certificate')).toMatchObject({ title: 'Certificate chain' });
+    expect(find(mount(tls()).result.current.sections, 'certificate')).toMatchObject({ title: 'Certificate chain' });
   });
 
   it.each([
@@ -236,7 +271,7 @@ describe('when the answer does not come', () => {
     ['kubernetes.io/service-account-token', 'token', 'Token'],
   ])('%s says it under the title %s', (type, id, title) => {
     fake.serve('read', { data: undefined, state: dataState('denied', { freshness: 'stale', coverage: 'unknown' }) });
-    expect(find(mount(secret(type)).result.current, id)).toMatchObject({ kind: 'card', title });
+    expect(find(mount(secret(type)).result.current.sections, id)).toMatchObject({ kind: 'kv', title });
   });
 });
 
@@ -249,13 +284,13 @@ describe('the clock', () => {
       fake.serve('object', { data: tls(), state: dataState('ready') });
       const { result } = mount(tls());
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-      const status = () => rowOf(result.current, 'certificate', 'status');
-      expect(status()).toMatchObject({ word: 'Expires soon', tip: 'Expires in 1 minute' });
+      const status = () => rowOf(result.current.sections, 'certificate', 'status');
+      expect(status()).toMatchObject({ label: 'Expires soon', tip: 'Expires in 1 minute' });
       // One look for each of the page's own timers: it sets the next when it has drawn.
       await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
-      expect(status()).toMatchObject({ word: 'Expires soon', tip: 'Expires in less than a minute' });
+      expect(status()).toMatchObject({ label: 'Expires soon', tip: 'Expires in less than a minute' });
       await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
-      expect(status()).toMatchObject({ word: 'Expired' });
+      expect(status()).toMatchObject({ label: 'Expired' });
     } finally {
       vi.useRealTimers();
     }

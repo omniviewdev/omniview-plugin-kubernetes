@@ -1,7 +1,7 @@
 import { SectionCard } from '@omniviewdev/kit';
 
+import type { Resolve } from '../../../kinds/definition';
 import type { FactRow } from '../../facts';
-import type { Resolve } from '../../sections';
 
 import { Facts } from './Facts';
 

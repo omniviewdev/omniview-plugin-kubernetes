@@ -26,27 +26,27 @@ describe('the page of a RoleBinding', () => {
   it('says the role it grants as a link to a Role of its own namespace, and where it grants it', () => {
     const overview = roleBinding(binding);
     expect(rowsOf(overview).map(([label, text]) => `${label}: ${text}`).slice(0, 2)).toEqual(['Role: Role pod-reader', 'Grants in: Namespace team']);
-    expect(overview.details[0]?.value).toEqual({ kind: 'ref', ref: { kind: 'Role', name: 'pod-reader', namespace: 'team' }, text: 'Role pod-reader' });
+    expect(overview.details[0]?.cell).toEqual({ kind: 'ref', text: 'Role pod-reader' });
   });
 
   it('links a ClusterRole by its name alone, and says that its rules apply in the namespace of the binding only', () => {
     const overview = roleBinding({ ...binding, roleRef: { apiGroup: rbac, kind: 'ClusterRole', name: 'view' } });
-    expect(overview.details[0]?.value).toEqual({ kind: 'ref', ref: { kind: 'ClusterRole', name: 'view' }, text: 'ClusterRole view' });
-    expect(overview.details[1]).toMatchObject({ label: 'Grants in', value: { tip: expect.stringContaining('only in this namespace') } });
+    expect(overview.details[0]?.cell).toEqual({ kind: 'ref', text: 'ClusterRole view' });
+    expect(overview.details[1]).toMatchObject({ label: 'Grants in', cell: { tip: expect.stringContaining('only in this namespace') } });
   });
 
   it('does not link a role of another API group or a kind it has no page for: it says its words', () => {
-    expect(roleBinding({ ...binding, roleRef: { apiGroup: 'other.io', kind: 'Role', name: 'x' } }).details[0]?.value).toEqual({ kind: 'text', text: 'Role x' });
-    expect(roleBinding({ ...binding, roleRef: { apiGroup: rbac, kind: 'Mystery', name: 'x' } }).details[0]?.value).toEqual({ kind: 'text', text: 'Mystery x' });
+    expect(roleBinding({ ...binding, roleRef: { apiGroup: 'other.io', kind: 'Role', name: 'x' } }).details[0]?.cell).toEqual({ kind: 'text', text: 'Role x' });
+    expect(roleBinding({ ...binding, roleRef: { apiGroup: rbac, kind: 'Mystery', name: 'x' } }).details[0]?.cell).toEqual({ kind: 'text', text: 'Mystery x' });
   });
 
   it('lists each subject: a ServiceAccount is a link to the account in its namespace (the binding\'s when it names none), a User or a Group is its name', () => {
     const rows = subjectRows(roleBinding(binding));
-    expect(rows.map((row) => (row.title.kind === 'ref' ? row.title.ref : row.title.kind === 'text' ? row.title.text : ''))).toEqual([
-      { kind: 'ServiceAccount', name: 'runner', namespace: 'ci' },
+    expect(rows.map((row) => (row.title.kind === 'ref' || row.title.kind === 'text' ? row.title.text : ''))).toEqual([
+      'ci/runner',
       'ada',
       'devs',
-      { kind: 'ServiceAccount', name: 'local', namespace: 'team' },
+      'team/local',
     ]);
     expect(rows.map((row) => row.detail)).toEqual(['ServiceAccount', 'User', 'Group', 'ServiceAccount']);
   });
@@ -83,12 +83,12 @@ describe('the page of a ClusterRoleBinding', () => {
   it('grants in every namespace and the cluster, and links its ClusterRole', () => {
     const overview = clusterBinding({ metadata: { name: 'admins' }, roleRef: { apiGroup: rbac, kind: 'ClusterRole', name: 'cluster-admin' }, subjects: [{ kind: 'Group', name: 'system:masters' }] });
     expect(rowOf(overview, 'Grants in')).toBe('Every namespace and the cluster');
-    expect(overview.details[0]?.value).toEqual({ kind: 'ref', ref: { kind: 'ClusterRole', name: 'cluster-admin' }, text: 'ClusterRole cluster-admin' });
+    expect(overview.details[0]?.cell).toEqual({ kind: 'ref', text: 'ClusterRole cluster-admin' });
     expect(subjectRows(overview).map((row) => row.detail)).toEqual(['Group']);
   });
 
   it('links a ServiceAccount subject by the namespace the subject names', () => {
     const [row] = subjectRows(clusterBinding({ metadata: { name: 'b' }, subjects: [{ kind: 'ServiceAccount', name: 'a', namespace: 'kube-system' }] }));
-    expect(row?.title).toMatchObject({ kind: 'ref', ref: { kind: 'ServiceAccount', name: 'a', namespace: 'kube-system' } });
+    expect(row?.title).toMatchObject({ kind: 'ref', text: 'kube-system/a' });
   });
 });

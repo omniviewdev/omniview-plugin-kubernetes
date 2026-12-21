@@ -1,31 +1,14 @@
-import { LinkProvider, type LinkHandler } from '@omniviewdev/kit';
 import type { DetailKvSection, DetailListSection, DetailSection, DetailTableSection, DetailView } from '@omniviewdev/runtime/ui/pages/v1';
-import { act, cleanup, render, screen } from '@testing-library/react';
-import type { ReactNode } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { admitCell } from '@omniviewdev/runtime/ui/testing';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { AttentionRow, ClusterRow, OverviewModel, WorkloadRow } from './model';
 import { overviewView } from './view';
 
-// The overview as the host draws it (the contribution contract's `DetailView`), from the overview as data: the header's chip and facts, the Overview tab's three sections. The model says what
-// each section holds; this says how each is drawn, from the kit's atoms, and nothing else.
+// The overview as the host draws it (the contribution contract's `DetailView`), from the overview as data: the header's chip and facts, the Overview tab's three sections. The model says what each section holds; this says which cell
+// each row has, and nothing else: the host checks and draws the cells.
 
 const NOW = Date.UTC(2026, 10, 25, 12, 0, 0);
-
-const handler: LinkHandler = {
-  hrefOf: ({ page, params }) => `#/kubernetes/${page}?${new URLSearchParams(params).toString()}`,
-  onOpen: () => undefined,
-};
-const linked = (node: ReactNode) => <LinkProvider handler={handler}>{node}</LinkProvider>;
-
-beforeEach(() => {
-  vi.useFakeTimers({ now: NOW });
-});
-
-afterEach(() => {
-  cleanup();
-  vi.useRealTimers();
-});
 
 const ATTENTION: readonly AttentionRow[] = [
   { id: 'pods:CrashLoopBackOff', severity: 'error', title: '3 Pods in CrashLoopBackOff', detail: { text: 'api-1, api-2 and 1 more' }, to: { page: 'pods' } },
@@ -114,7 +97,7 @@ describe('the page: the header and the sections', () => {
     expect(sections.map((candidate) => candidate.id)).toEqual(['cluster']);
   });
 
-  it('places the cards of other plugins after its own sections when the page gives a placement (the connection as the scope key, the card point with the cluster\'s facts), and places nothing without one', () => {
+  it('places the cards of other plugins after its own sections when the page gives a placement, and places nothing without one', () => {
     const placement = { extensionScopeKey: 'kind-a', outlets: [{ point: 'cluster-overview', context: { kubernetesVersion: 'v1.31.4' } }] };
     const placed = overviewView(model(), placement);
 
@@ -124,6 +107,19 @@ describe('the page: the header and the sections', () => {
     const bare = overviewView(model());
     expect(bare).not.toHaveProperty('extensionScopeKey');
     expect(overview(bare)).not.toHaveProperty('outlets');
+  });
+
+  it('is made of cells the host admits: every cell of every section is one of the vocabulary', () => {
+    const view = overviewView(model());
+    const cells = [
+      ...listOf(view).rows.flatMap((row) => [row.title, ...(row.meta === undefined ? [] : [row.meta])]),
+      ...WORKLOADS.flatMap((row) => tableOf(view).columns.map((column) => column.cell(row))),
+      ...kvOf(view).rows.map((row) => row.cell),
+    ];
+    expect(cells.length).toBeGreaterThan(0);
+    for (const cell of cells) {
+      expect(typeof admitCell(cell)).toBe('object');
+    }
   });
 });
 
@@ -137,43 +133,44 @@ describe('Needs attention', () => {
     expect(listOf(overviewView(model())).rows.map((row) => row.id)).toEqual(ATTENTION.map((row) => row.id));
   });
 
-  it('draws the title of a row that goes somewhere as a link to it, and the title of one that goes nowhere as text', () => {
+  it('leads each row with the glyph and word of its severity (the kit\'s error and warning roles), and the row that goes somewhere is one link to it, drawn by the host around the title', () => {
     const { rows } = listOf(overviewView(model()));
-    render(linked(<ul>{rows.map((row) => <li key={row.id}>{row.title}</li>)}</ul>));
 
-    expect(screen.getByRole('link', { name: '3 Pods in CrashLoopBackOff' })).toHaveAttribute('href', '#/kubernetes/pods?');
-    expect(screen.getByRole('link', { name: '1 Deployment partially ready' })).toHaveAttribute('href', '#/kubernetes/deployment?namespace=shop&name=api');
-    expect(screen.getByText('Jobs can\'t be listed')).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Jobs can\'t be listed' })).toBeNull();
+    expect(rows.map((row) => row.lead)).toEqual([
+      { kind: 'status', label: 'Error', role: 'error' },
+      { kind: 'status', label: 'Attention', role: 'attention' },
+      { kind: 'status', label: 'Attention', role: 'attention' },
+      { kind: 'status', label: 'Attention', role: 'attention' },
+    ]);
+    expect(rows.map((row) => row.title)).toEqual([
+      { kind: 'text', text: '3 Pods in CrashLoopBackOff' },
+      { kind: 'text', text: '1 Deployment partially ready' },
+      { kind: 'text', text: 'Jobs can\'t be listed' },
+      { kind: 'text', text: '2 API groups are unavailable' },
+    ]);
+    expect(rows.map((row) => row.to)).toEqual([{ page: 'pods' }, { page: 'deployment', params: { namespace: 'shop', name: 'api' } }, undefined, undefined]);
   });
 
-  it('draws the detail under the title, and none for a row that has none', () => {
-    const { rows } = listOf(overviewView(model({ attention: { rows: [{ ...ATTENTION[0] as AttentionRow, detail: undefined }, ATTENTION[1] as AttentionRow], count: 4, retry: undefined } })));
+  it('says the detail under the title, and none for a row that has none', () => {
+    const { rows } = listOf(overviewView(model({ attention: { rows: [{ ...(ATTENTION[0] as AttentionRow), detail: undefined }, ATTENTION[1] as AttentionRow], count: 4, retry: undefined } })));
 
     expect(rows[0]?.detail).toBeUndefined();
-    render(<div>{rows[1]?.detail}</div>);
-    expect(screen.getByText('api · shop · 1 of 3 ready')).toBeInTheDocument();
+    expect(rows[1]?.detail).toBe('api · shop · 1 of 3 ready');
   });
 
-  it('says a stale fact is stale, and when it was read, and keeps that current as time goes by', () => {
+  it('says a stale fact is stale, and when it was read: the age of the read is the row\'s value, kept current by the host\'s one clock, and the instant is in the row\'s tip', () => {
     const { rows } = listOf(overviewView(model()));
-    render(<div>{rows[3]?.detail}</div>);
 
-    expect(screen.getByText('metrics.k8s.io/v1beta1 and 1 more · last read 4 min ago')).toBeInTheDocument();
-    act(() => {
-      vi.advanceTimersByTime(60_000);
-    });
-    expect(screen.getByText('metrics.k8s.io/v1beta1 and 1 more · last read 5 min ago')).toBeInTheDocument();
+    expect(rows[3]).toMatchObject({ detail: 'metrics.k8s.io/v1beta1 and 1 more', meta: { kind: 'age', at: NOW - 4 * 60_000 }, tip: 'Not current: last read 2026-11-25 11:56 UTC' });
+    expect(rows[0]?.meta).toBeUndefined();
+    expect(rows[0]?.tip).toBeUndefined();
   });
 
-  it('gives each row a glyph of its severity: the kit\'s error and warning glyphs, and nothing else says it by colour alone (the title says what is wrong)', () => {
-    const { rows } = listOf(overviewView(model()));
-    const { container } = render(<div>{rows.map((row) => <span key={row.id} data-row={row.id}>{row.icon}</span>)}</div>);
-    const glyph = (id: string) => container.querySelector(`[data-row="${id}"] svg`);
+  it('says a stale fact whose time is not known is stale, with a dash that says so', () => {
+    const stale = { ...(ATTENTION[3] as AttentionRow), detail: { text: 'x', stale: { at: undefined } } };
+    const { rows } = listOf(overviewView(model({ attention: { rows: [stale], count: 1, retry: undefined } })));
 
-    expect(glyph('pods:CrashLoopBackOff')).not.toBeNull();
-    expect(glyph('deployments:Partially ready')).not.toBeNull();
-    expect(glyph('pods:CrashLoopBackOff')?.outerHTML).not.toBe(glyph('deployments:Partially ready')?.outerHTML);
+    expect(rows[0]).toMatchObject({ meta: { kind: 'none' }, tip: 'Not current: last read at an unknown time' });
   });
 
   it('offers Retry in the heading when the model has one to offer, and asks it when it is chosen', () => {
@@ -201,18 +198,15 @@ describe('Workloads', () => {
   };
   const row = (id: string): WorkloadRow => WORKLOADS.find((candidate) => candidate.id === id) as WorkloadRow;
 
-  it('has the columns of the mock\'s table: Kind, Status, Total and Failing, the kind in the identity column and the numbers at the end', () => {
+  it('has the columns of the mock\'s table: Kind, Status, Total and Failing, the numbers at the end', () => {
     const { columns } = tableOf(overviewView(model()));
 
-    expect(columns.map((column) => [column.id, column.header, column.fit, column.align])).toEqual([
-      ['kind', 'Kind', 'id', undefined],
-      ['status', 'Status', 'fixed', undefined],
-      ['total', 'Total', 'fixed', 'end'],
-      ['failing', 'Failing', 'fixed', 'end'],
+    expect(columns.map((column) => [column.id, column.header, column.width, column.align])).toEqual([
+      ['kind', 'Kind', undefined, undefined],
+      ['status', 'Status', 157, undefined],
+      ['total', 'Total', 96, 'end'],
+      ['failing', 'Failing', 120, 'end'],
     ]);
-    for (const column of columns.filter((candidate) => candidate.fit === 'fixed')) {
-      expect(column.width, column.id).toBeGreaterThan(0);
-    }
   });
 
   it('has a row for each of the model\'s, keyed by its kind\'s page', () => {
@@ -223,32 +217,25 @@ describe('Workloads', () => {
   });
 
   it('draws the kind as a link to its list', () => {
-    render(linked(<>{cell('kind', row('pods'))}</>));
-
-    expect(screen.getByRole('link', { name: 'Pods' })).toHaveAttribute('href', '#/kubernetes/pods?');
+    expect(cell('kind', row('pods'))).toEqual({ kind: 'ref', text: 'Pods', to: { page: 'pods' } });
   });
 
   it('draws the status with the glyph of its role and its word: never a colour alone', () => {
-    const { container } = render(<>{cell('status', row('pods'))}{cell('status', row('jobs'))}{cell('status', row('cronjobs'))}</>);
-
-    expect(container.querySelector('[data-ov-role="error"]')).toHaveTextContent('Needs attention');
-    expect(container.querySelector('[data-ov-role="progress"]')).toHaveTextContent('Loading');
-    expect(container.querySelector('[data-ov-role="healthy"]')).toHaveTextContent('Healthy');
+    expect([cell('status', row('pods')), cell('status', row('jobs')), cell('status', row('cronjobs'))]).toEqual([
+      { kind: 'status', label: 'Needs attention', role: 'error' },
+      { kind: 'status', label: 'Loading', role: 'progress' },
+      { kind: 'status', label: 'Healthy', role: 'healthy' },
+    ]);
   });
 
   it('draws a number as text, a count of what fails as a link to the list, and a state in words', () => {
-    render(linked(<><span>{cell('total', row('pods'))}</span><span>{cell('failing', row('pods'))}</span><span>{cell('failing', row('cronjobs'))}</span></>));
-
-    expect(screen.getByText('5,025')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: '3' })).toHaveAttribute('href', '#/kubernetes/pods?');
-    expect(screen.getByText('None failing')).toBeInTheDocument();
+    expect(cell('total', row('pods'))).toEqual({ kind: 'text', text: '5,025' });
+    expect(cell('failing', row('pods'))).toEqual({ kind: 'ref', text: '3', to: { page: 'pods' } });
+    expect(cell('failing', row('cronjobs'))).toEqual({ kind: 'text', text: 'None failing' });
   });
 
   it('draws what is not loaded yet as a dash that says so, never as a zero', () => {
-    render(<>{cell('total', row('jobs'))}</>);
-
-    expect(screen.getByRole('img', { name: /Not loaded yet/ })).toBeInTheDocument();
-    expect(screen.queryByText('0')).toBeNull();
+    expect(cell('total', row('jobs'))).toEqual({ kind: 'none', reason: 'Not loaded yet' });
   });
 
   it('offers Retry in the heading when the model has one, and asks it', () => {
@@ -263,6 +250,8 @@ describe('Workloads', () => {
 });
 
 describe('Cluster', () => {
+  const cells = (rows: readonly ClusterRow[]) => kvOf(overviewView(model({ cluster: rows }))).rows.map((row) => row.cell);
+
   it('is two columns of facts, with a label track that holds `Kubernetes version`, the rows the model says', () => {
     const kv = kvOf(overviewView(model()));
 
@@ -271,66 +260,36 @@ describe('Cluster', () => {
     expect(kv.rows.map((row) => [row.id, row.label])).toEqual([['version', 'Kubernetes version'], ['nodes', 'Nodes'], ['namespaces', 'Namespaces'], ['api-server', 'API server']]);
   });
 
-  it('puts the address in the code face across the whole row, and no other row', () => {
+  it('spans the whole row for the address, and no other row, and draws it in the code face', () => {
     const { rows } = kvOf(overviewView(model()));
 
-    expect(rows.map((row) => [row.id, row.mono ?? false, row.wide ?? false])).toEqual([['version', false, false], ['nodes', false, false], ['namespaces', false, false], ['api-server', true, true]]);
-  });
-
-  it('draws a value that is text with the whole of it in the tip when the text is cut', () => {
-    const { rows } = kvOf(overviewView(model()));
-    const { container } = render(<div>{rows[0]?.value}</div>);
-
-    expect(screen.getByText('v1.31.4')).toBeInTheDocument();
-    expect(container.querySelector('[data-ov-tip="v1.31.4-eks-aeac579"]')).not.toBeNull();
+    expect(rows.map((row) => [row.id, row.wide ?? false])).toEqual([['version', false], ['nodes', false], ['namespaces', false], ['api-server', true]]);
+    expect(rows[0]?.cell).toEqual({ kind: 'text', text: 'v1.31.4', tip: 'v1.31.4-eks-aeac579' });
   });
 
   it('draws a count as a link to its list', () => {
-    const { rows } = kvOf(overviewView(model()));
-    render(linked(<div>{rows[1]?.value}</div>));
-
-    expect(screen.getByRole('link', { name: '3 · 2 ready' })).toHaveAttribute('href', '#/kubernetes/nodes?');
+    expect(cells(CLUSTER)[1]).toEqual({ kind: 'ref', text: '3 · 2 ready', to: { page: 'nodes' } });
   });
 
-  it('draws a count that could not be refreshed as the link and the note after it, in one line: `3 · 3 ready · could not be refreshed`', () => {
+  it('keeps the link of a count that could not be refreshed, and says so in its tip', () => {
     const nodes: ClusterRow = { id: 'nodes', label: 'Nodes', value: { kind: 'link', text: '3 · 3 ready', to: { page: 'nodes' }, note: 'could not be refreshed' } };
-    const { rows } = kvOf(overviewView(model({ cluster: [nodes] })));
-    const { container } = render(linked(<div>{rows[0]?.value}</div>));
 
-    expect(screen.getByRole('link', { name: '3 · 3 ready' })).toHaveAttribute('href', '#/kubernetes/nodes?');
-    expect(container).toHaveTextContent('3 · 3 ready · could not be refreshed');
+    expect(cells([nodes])[0]).toEqual({ kind: 'ref', text: '3 · 3 ready', to: { page: 'nodes' }, tip: 'could not be refreshed' });
   });
 
-  it('draws what is on its way as the loading state, in the kit\'s progress glyph and its word', () => {
-    const { rows } = kvOf(overviewView(model()));
-    const { container } = render(<div>{rows[2]?.value}</div>);
-
-    expect(container.querySelector('[data-ov-role="progress"]')).toHaveTextContent('Loading');
-    expect(container.querySelector('[data-ov-part="pending"] [data-ov-role="progress"]')).not.toBeNull();
+  it('draws what is on its way as the loading state, in the progress role and its word', () => {
+    expect(cells(CLUSTER)[2]).toEqual({ kind: 'status', label: 'Loading', role: 'progress' });
   });
 
-  it('says a stale value is stale, and when it was read, kept current: `https://10.0.0.1:6443 · last read 4 min ago`', () => {
-    const { rows } = kvOf(overviewView(model()));
-    render(<div>{rows[3]?.value}</div>);
-
-    expect(screen.getByText('https://10.0.0.1:6443 · last read 4 min ago')).toBeInTheDocument();
-    act(() => {
-      vi.advanceTimersByTime(3 * 60_000);
-    });
-    expect(screen.getByText('https://10.0.0.1:6443 · last read 7 min ago')).toBeInTheDocument();
+  it('says a stale value is not current: an attention state with the instant it was last read in its tip', () => {
+    expect(cells(CLUSTER)[3]).toEqual({ kind: 'status', label: 'https://10.0.0.1:6443', role: 'attention', tip: 'Last read 2026-11-25 11:56 UTC' });
   });
 
   it('says a stale value whose time is not known is stale, and says so', () => {
-    const { rows } = kvOf(overviewView(model({ cluster: [{ id: 'version', label: 'Kubernetes version', value: { kind: 'stale', text: 'v1.35.0', at: undefined } }] })));
-    render(<div>{rows[0]?.value}</div>);
-
-    expect(screen.getByText('v1.35.0 · last read at an unknown time')).toBeInTheDocument();
+    expect(cells([{ id: 'version', label: 'Kubernetes version', value: { kind: 'stale', text: 'v1.35.0', at: undefined } }])[0]).toEqual({ kind: 'status', label: 'v1.35.0', role: 'attention', tip: 'Last read at an unknown time' });
   });
 
   it('says in words a fact that is not known: not a dash, and not a value', () => {
-    const { rows } = kvOf(overviewView(model({ cluster: [{ id: 'version', label: 'Kubernetes version', value: { kind: 'words', text: 'Not reported by the server' } }] })));
-    render(<div>{rows[0]?.value}</div>);
-
-    expect(screen.getByText('Not reported by the server')).toBeInTheDocument();
+    expect(cells([{ id: 'version', label: 'Kubernetes version', value: { kind: 'words', text: 'Not reported by the server' } }])[0]).toEqual({ kind: 'text', text: 'Not reported by the server' });
   });
 });

@@ -80,9 +80,9 @@ describe('a DaemonSet that says every optional row of the Details card (detail/s
 
   it('draws the Node selector as chips, spans the whole width for the selector only, and names the service account as an object', () => {
     const { details } = daemonSetOverview(record(object));
-    expect(details.find((fact) => fact.label === 'Node selector')?.value.kind).toBe('tags');
+    expect(details.find((fact) => fact.label === 'Node selector')?.cell.kind).toBe('tags');
     expect(details.filter((fact) => fact.wide === true).map((fact) => fact.label)).toEqual(['Selector']);
-    expect(details.find((fact) => fact.label === 'Service account')?.value).toEqual({ kind: 'ref', ref: { kind: 'ServiceAccount', name: 'builder', namespace: 'detail' }, text: 'builder' });
+    expect(details.find((fact) => fact.label === 'Service account')?.cell).toEqual({ kind: 'ref', text: 'builder' });
   });
 });
 
@@ -95,7 +95,7 @@ describe('a DaemonSet that runs on every node (detail/surging)', () => {
       ['Update strategy', 'Rolling update · max surge 1, max unavailable 0'],
       ['Selector', 'app=surging'],
     ]);
-    expect(details[1]?.value).toEqual({ kind: 'text', text: 'All nodes' });
+    expect(details[1]?.cell).toEqual({ kind: 'text', text: 'All nodes' });
   });
 
   it('says All nodes too for a template that holds an empty Node selector, and for one that holds no template at all', () => {
@@ -212,7 +212,7 @@ describe('the Node selector, the counts and the selector, against `kubectl descr
 
     it(`${id}: the Selector row is describe's selector, chip for chip`, () => {
       const fact = daemonSetOverview(record(object)).details.find((candidate) => candidate.label === 'Selector');
-      const shown = fact?.value.kind === 'tags' ? fact.value.items.map((item) => (item.value === undefined ? item.key : `${item.key}=${item.value}`)) : [];
+      const shown = fact?.cell.kind === 'tags' ? fact.cell.items.map((item) => (item.value === undefined ? item.text : `${item.text}=${item.value}`)) : [];
       expect(shown.sort()).toEqual((fields.get('Selector') ?? '').split(',').sort());
     });
 

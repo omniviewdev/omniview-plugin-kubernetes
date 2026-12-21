@@ -8,7 +8,7 @@ const marks = (rules: unknown, label: string) => Object.fromEntries(Object.entri
 
 describe('the rules of a role as a matrix of resources against verbs', () => {
   it('has a column for the seven verbs the API reads and writes, and marks each verb a rule gives a resource', () => {
-    expect(rulesMatrix([])?.columns).toEqual(VERBS);
+    expect(rulesMatrix([])?.columns.slice(1).map((column) => column.id)).toEqual(VERBS);
     expect(marks([rule({ verbs: ['get', 'list', 'watch'] })], 'pods')).toEqual({ get: 'all', list: 'all', watch: 'all' });
   });
 
