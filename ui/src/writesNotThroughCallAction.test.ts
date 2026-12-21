@@ -5,7 +5,6 @@ import { dataActions } from './kinds/data/save';
 import { hostRecord } from './kinds/testing';
 import { askNetwork, SERVICE_ENDPOINTS_ACTION } from './network/read';
 import { secretReader } from './podspec/reveal';
-import { readAccess } from './rbac/accessRead';
 import { readPermissions } from './rbac/read';
 import { readWorkloadPermissions } from './rbac/workloadRead';
 
@@ -40,8 +39,7 @@ async function dispatchEverything(): Promise<void> {
   await askNetwork('kubernetes', record, SERVICE_ENDPOINTS_ACTION, signal).catch(ignore);
   await secretReader('kubernetes')({ route, reference, key: 'k', version: '' }, signal).catch(ignore);
   await readPermissions('kubernetes', route, reference, QUERY, '', [], signal).catch(ignore);
-  await readWorkloadPermissions('kubernetes', route, reference, { ...QUERY, scope: 'all', sources: [] } as never, '', [], signal, false).catch(ignore);
-  await readAccess(route, reference, '1', signal).catch(ignore);
+  await readWorkloadPermissions('kubernetes', route, reference, { ...QUERY, scope: 'all', sources: [] } as never, '', [], signal).catch(ignore);
   await dataActions('kubernetes', route, reference).access(signal).catch(ignore);
   await dataActions('kubernetes', route, reference).update('1', [], signal).catch(ignore);
 }

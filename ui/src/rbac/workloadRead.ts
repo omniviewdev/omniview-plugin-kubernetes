@@ -1,6 +1,8 @@
 import type { AccessRoute, ResourceReference } from '@omniviewdev/runtime/ui/v2';
 
-import { callPermissionAction, decodePermissionGrid, object, permissionTarget, strings, type PermissionContext, type PermissionGrid, type PermissionQuery, type PermissionRow } from './read';
+import { callPermissionAction, decodePermissionGrid, object, permissionInput, permissionTarget, strings, type PermissionContext, type PermissionGrid, type PermissionQuery, type PermissionRow } from './read';
+
+export const WORKLOAD_RBAC_ACTION = 'kubernetes.workload-rbac-permissions.v1';
 
 export type WorkloadSelection =
   | { readonly scope: 'namespace'; readonly namespace: string }
@@ -33,8 +35,6 @@ export interface WorkloadContext extends PermissionContext {
   readonly sources: readonly GrantSource[];
   readonly roleSources: RoleSources;
   readonly issues: readonly CoverageIssue[];
-  readonly watchRevision?: string;
-  readonly watchIncomplete: boolean;
   /** Null permits namespace discovery. Otherwise the connection admits only these namespaces. */
   readonly namespaceBounds: readonly string[] | null;
 }
@@ -113,20 +113,33 @@ function matchesNamespaces(value: unknown, query: WorkloadSelection): boolean {
   }
 }
 
-export async function readWorkloadPermissions(pluginID: string, route: AccessRoute, reference: ResourceReference, query: WorkloadQuery, cursor: string, collapsedGroups: readonly string[], signal: AbortSignal, refresh: boolean): Promise<PermissionGrid<WorkloadRow, WorkloadContext>> {
+/** What a workload review adds to the window of a query: the scope it is read in, and the bound roles it is narrowed to. */
+function workloadExtra(query: WorkloadQuery) {
   const { scope, sources: roleIDs } = query;
   const namespace = scope === 'namespace' ? query.namespace : '';
-  const result = await callPermissionAction(pluginID, route, reference, 'kubernetes.workload-rbac-permissions.v1', query, cursor, collapsedGroups, signal, {
-    scope, ...(namespace && { namespace }), ...(scope === 'namespaces' && { namespaces: query.namespaces }), ...(roleIDs.length > 0 && { sources: roleIDs }), ...(refresh && { refresh }),
-  });
+  return { scope, ...(namespace && { namespace }), ...(scope === 'namespaces' && { namespaces: query.namespaces }), ...(roleIDs.length > 0 && { sources: roleIDs }) };
+}
+
+/**
+ * The input of the review that only says which rules the grants are read from: the first window of one target for the account of the object in a scope, with none of the filters of the Permissions tab. The rules do not depend on
+ * what the tab shows, so the host's one run of it is the word for every window of every query in the scope.
+ */
+export function workloadRevisionInput(version: string, selection: WorkloadSelection): Readonly<Record<string, unknown>> {
+  const query: WorkloadQuery = { resourceVersion: version, mode: 'declared', domain: 'resources', search: '', filters: [], sources: [], ...selection };
+  return permissionInput(query, '', [], { ...workloadExtra(query), pageSize: 1 });
+}
+
+export async function readWorkloadPermissions(pluginID: string, route: AccessRoute, reference: ResourceReference, query: WorkloadQuery, cursor: string, collapsedGroups: readonly string[], signal: AbortSignal): Promise<PermissionGrid<WorkloadRow, WorkloadContext>> {
+  const { scope } = query;
+  const namespace = scope === 'namespace' ? query.namespace : '';
+  const result = await callPermissionAction(pluginID, route, reference, WORKLOAD_RBAC_ACTION, query, cursor, collapsedGroups, signal, workloadExtra(query));
   if (!object(result) || result.scope !== scope || result.namespace !== namespace || !matchesNamespaces(result.namespaces, query) || typeof result.rulesRevision !== 'string' || !result.rulesRevision ||
-    (result.watchRevision !== undefined && (typeof result.watchRevision !== 'string' || !/^[^:\s]+:(?:0|[1-9]\d*)$/u.test(result.watchRevision))) ||
-    typeof result.watchIncomplete !== 'boolean' || !resourceName(result.serviceAccount) || (result.namespaceBounds !== null && !strings(result.namespaceBounds)) ||
+    !resourceName(result.serviceAccount) || (result.namespaceBounds !== null && !strings(result.namespaceBounds)) ||
     !Array.isArray(result.sources) || !result.sources.every(source) || !Array.isArray(result.issues) || !result.issues.every(issue) ||
     !Array.isArray(result.nameSets) || !result.nameSets.every(nameSet) || !roleBindings(result.roleSources, result.sources)) {
     throw new TypeError('Invalid workload permission scope or evidence.');
   }
-  const { nameSets, roleSources, rulesRevision, serviceAccount, sources, issues, watchRevision, watchIncomplete, namespaceBounds } = result;
+  const { nameSets, roleSources, rulesRevision, serviceAccount, sources, issues, namespaceBounds } = result;
   const grid = decodePermissionGrid(result, query, values => workloadRows(values, nameSets, roleSources));
-  return { ...grid, context: { rulesRevision, serviceAccount, sources, roleSources, issues, ...(watchRevision !== undefined && { watchRevision }), watchIncomplete, namespaceBounds } };
+  return { ...grid, context: { rulesRevision, serviceAccount, sources, roleSources, issues, namespaceBounds } };
 }

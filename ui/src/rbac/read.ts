@@ -75,11 +75,18 @@ export const permissionTarget = (value: unknown): value is Omit<PermissionRow, '
 
 const permissionRow = (value: unknown): value is PermissionRow => permissionTarget(value) && grantMap(value.cells);
 
-export async function callPermissionAction(pluginID: string, route: AccessRoute, reference: ResourceReference, action: string, query: PermissionQuery, cursor: string, collapsedGroups: readonly string[], signal: AbortSignal, extra?: Readonly<Record<string, string | number | boolean | readonly string[]>>): Promise<unknown> {
+type ExtraInput = Readonly<Record<string, string | number | boolean | readonly string[]>>;
+
+/** The input of a permission action for one window of a query: only what differs from the action's defaults is sent. `extra` is what the action adds to the window (a scope, a page size). */
+export function permissionInput(query: PermissionQuery, cursor: string, collapsedGroups: readonly string[], extra?: ExtraInput): Readonly<Record<string, unknown>> {
   const { resourceVersion, mode, domain, search, groups, filters } = query;
-  const input = { resourceVersion, pageSize: WINDOW_SIZE, ...(mode === 'all' && { mode }), ...(domain === 'urls' && { domain }),
+  return { resourceVersion, pageSize: WINDOW_SIZE, ...(mode === 'all' && { mode }), ...(domain === 'urls' && { domain }),
     ...(search && { search }), ...(groups?.length && { groups }), ...(filters.length > 0 && { filters }),
     ...(collapsedGroups.length > 0 && { collapsedGroups }), ...(cursor && { cursor }), ...extra };
+}
+
+export async function callPermissionAction(pluginID: string, route: AccessRoute, reference: ResourceReference, action: string, query: PermissionQuery, cursor: string, collapsedGroups: readonly string[], signal: AbortSignal, extra?: ExtraInput): Promise<unknown> {
+  const input = permissionInput(query, cursor, collapsedGroups, extra);
   return valueToJSON(await callAction({ pluginID, signal, request: { route, reference, action, input: jsonToValue(input) } }));
 }
 

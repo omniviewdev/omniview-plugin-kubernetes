@@ -13,6 +13,7 @@ import styles from './Permissions.module.css';
 import { noSelection, type PermissionFilter, type PermissionMode } from './read';
 import { usePermissionFrame, usePermissionMetadata } from './usePermissionFrame';
 import { groupID, type ReadWindow } from './usePermissionWindow';
+import { useRulesRevision } from './useRulesRevision';
 import { grantMark, issueText, qualifiedName, roleDirectory } from './workloadEvidence';
 import { readWorkloadPermissions, type GrantSource, type RoleSources, type WorkloadContext, type WorkloadQuery, type WorkloadRow, type WorkloadSelection } from './workloadRead';
 
@@ -112,8 +113,7 @@ function Scoped({ pluginID, record, target, subject, version, ownNamespace }: Pr
   const [draft, setDraft] = useState('');
   const [search, setSearch] = useState('');
   const [collapsed, setCollapsed] = useState(noGroups);
-  const [reload, setReload] = useState<{ readonly attempt: number; readonly authority: string; readonly query: WorkloadQuery }>();
-  const refreshed = useRef<typeof reload>(undefined);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const next = draft.trim();
     if (next === search) return;
@@ -123,25 +123,25 @@ function Scoped({ pluginID, record, target, subject, version, ownNamespace }: Pr
 
   const { route, record: { reference } } = record;
   const connectionID = route.connection;
-  const { generation, inventory, watchRevision, unavailable } = usePermissionMetadata(pluginID, connectionID, true);
+  const { generation, inventory } = usePermissionMetadata(pluginID, connectionID);
   const selectionScope = useMemo<WorkloadSelection>(() => cluster ? { scope: 'cluster' }
     : namespaces.length === 0 ? { scope: 'all-namespaces' }
     : namespaces.length === 1 ? { scope: 'namespace', namespace: namespaces[0] }
     : { scope: 'namespaces', namespaces }, [cluster, namespaces]);
   const authority = useMemo(() => JSON.stringify([target.targetId, target.catalogRevision, version, selectionScope]),
     [target.targetId, target.catalogRevision, version, selectionScope]);
-  const read: ReadWindow<WorkloadQuery, WorkloadRow, WorkloadContext> = (request, cursor, folded, signal, initial) => {
-    const force = initial && reload?.authority === authority && reload.query === request && refreshed.current !== reload;
-    if (force) refreshed.current = reload;
-    return readWorkloadPermissions(pluginID, route, reference, request, cursor, folded, signal, force);
-  };
+  const rules = useRulesRevision({ pluginID, record, version, selection: selectionScope });
+  const read: ReadWindow<WorkloadQuery, WorkloadRow, WorkloadContext> = (request, cursor, folded, signal) => readWorkloadPermissions(pluginID, route, reference, request, cursor, folded, signal);
   const query = useMemo<WorkloadQuery>(() => ({ resourceVersion: version, mode, search, groups, filters, sources: roleIDs, domain: 'resources', ...selectionScope }),
     [version, mode, search, groups, filters, roleIDs, selectionScope]);
   const urlQuery = useMemo<WorkloadQuery | undefined>(() => cluster ? { resourceVersion: version, scope: 'cluster', mode: 'declared', search, filters, sources: roleIDs, domain: 'urls' } : undefined,
     [cluster, version, search, filters, roleIDs]);
-  const attempt = reload?.attempt ?? 0;
-  const refresh = () => setReload(previous => ({ attempt: (previous?.attempt ?? 0) + 1, authority, query }));
-  const frame = usePermissionFrame({ authority, query, urlQuery, generation, inventory, watchRevision, attempt, read, collapsed });
+  // A person's Refresh reads every window again and asks the host to read the review again: the rules are the host's to follow, and this is how a person asks when it does not.
+  const refresh = () => {
+    setAttempt(count => count + 1);
+    rules.refresh();
+  };
+  const frame = usePermissionFrame({ authority, query, urlQuery, generation, inventory, rules: rules.revision, ruleDelivery: rules.generation, withdrawn: rules.withdrawn, attempt, read, collapsed });
   const { query: shown, resourceView, urlView, failure } = frame;
   const { scope, sources: shownRoles } = shown;
   const blocking = failure && !resourceView?.rows.length && !urlView?.rows.length ? failure : undefined;
@@ -208,7 +208,8 @@ function Scoped({ pluginID, record, target, subject, version, ownNamespace }: Pr
   const compact = showResources && showURLs && resourceView ? !resourceView.nextCursor && resourceView.rows.length < resourceView.urlCount ? 'resources' : 'urls' : undefined;
   const narrowed = shownRoles.length > 0 || !!shown.groups?.length || shown.filters.length > 0 || shown.search !== '';
   const clear = () => { setRoleIDs(noSelection); setGroups(noSelection); setFilters(noSelection); setDraft(''); setSearch(''); };
-  const snapshot = !blocking && context && (context.watchIncomplete || unavailable);
+  const snapshot = !blocking && context && !rules.following && !rules.pending;
+  const unconfirmed = !blocking && !failure && frame.unconfirmed;
 
   return <div className={styles.workspace} ref={workspace} onFocusCapture={event => {
     heldFocus.current = event.target instanceof HTMLElement ? event.target : null;
@@ -222,7 +223,7 @@ function Scoped({ pluginID, record, target, subject, version, ownNamespace }: Pr
         <WorkloadScopeControls pluginID={pluginID} connectionID={connectionID} ownNamespace={ownNamespace} namespaceBounds={namespaceBounds}
           unavailable={!!blocking} chosen={namespaces} cluster={cluster} onChange={changeNamespaces} onCluster={toggleCluster} />
         <SegmentedControl label="Permission targets" value={mode} options={modes} onValueChange={setMode} />
-        {snapshot && !failure && <IconButton icon="refresh" label="Refresh grants" onClick={refresh} />}
+        {(snapshot || unconfirmed) && !failure && <IconButton icon="refresh" label="Refresh grants" onClick={refresh} />}
       </WorkspaceToolbar>
     </div>
     <div className={styles.toolbar}>
@@ -245,12 +246,13 @@ function Scoped({ pluginID, record, target, subject, version, ownNamespace }: Pr
           next={frame.urlNext} />
       </div>}
     </div>
-    {((failure && !blocking) || (!blocking && (incomplete || resourceView?.discoveryIncomplete || snapshot))) && <div className={styles.feedback}>
+    {((failure && !blocking) || (!blocking && (incomplete || resourceView?.discoveryIncomplete || snapshot || unconfirmed))) && <div className={styles.feedback}>
       {failure && !blocking && <PermissionProblem problem={failure} partial retry={refresh} workload />}
       {!blocking && issues && incomplete && <Notice tone="warning" live="status" title="RBAC data is incomplete"
         details={{ label: 'Unread RBAC data', text: issues.map(issueText).join('; ') }}>Some bindings or roles could not be read. Missing grants are unknown.</Notice>}
       {!blocking && resourceView?.discoveryIncomplete && <Notice tone="warning" live="status">API discovery is incomplete. Some resources and operations may be missing.</Notice>}
       {snapshot && <Text variant="caption" tone="muted">Live permission updates are unavailable. Showing a snapshot.</Text>}
+      {unconfirmed && <Notice tone="warning" live="status">These grants could not be confirmed against the current rules. Refresh to read them again.</Notice>}
     </div>}
   </div>;
 }

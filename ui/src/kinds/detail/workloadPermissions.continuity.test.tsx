@@ -27,7 +27,6 @@ const version = '27';
 const uid = 'deployment-1';
 const type = 'k8s:apps/deployments';
 const catalogRevision = 'api-v1';
-const watchRevision = '11:4';
 const record = hostRecord({
   kind: 'Deployment', metadata: { name, namespace, uid, resourceVersion: version },
   spec: { template: { spec: { serviceAccountName: 'worker' } } },
@@ -80,7 +79,7 @@ function grants(row: string, scope: 'namespace' | 'cluster', domain: 'resources'
     cells: { get: null }, operations: urls ? {} : { get: 'served' }, coverage: {}, evidence: { get: { [binding.roleID]: null } },
   }];
   return runtime.jsonToValue({
-    resourceVersion: version, catalogRevision, watchRevision, rulesRevision: 'rules-1', discoveryIncomplete: false, watchIncomplete: false,
+    resourceVersion: version, catalogRevision, rulesRevision: 'rules-1', discoveryIncomplete: false,
     scope, namespace: scope === 'cluster' ? '' : namespace, namespaces: scope === 'cluster' ? [] : [namespace],
     serviceAccount: { namespace, name: 'worker' }, sources: [binding], roleSources: { [binding.roleID]: [binding.id] },
     nameSets: [], namespaceBounds: null, issues: [], nextCursor: '', groups: [''], urlCount: scope === 'cluster' ? 1 : 0,
@@ -105,7 +104,6 @@ it('keeps the mounted Permissions frame through background reads and replaces it
     vi.mocked(runtime.useConnectionMetadata).mockReturnValue({ supported: true, transportAvailable: true, isLoading: false, refresh: settle, snapshot: {
       connectionID: route.connection, generation: 'connection-1', revision: 'metadata-1', active: true, refreshing: false, entries: {
         'kubernetes.discovery.inventory_revision': { state: 'current', value: catalogRevision, observedAt: '2026-12-10T10:00:00Z' },
-        'kubernetes.rbac.workload_revision': { state: 'current', value: watchRevision, observedAt: '2026-12-10T10:00:00Z' },
       },
     } });
     publishWorkload();

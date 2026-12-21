@@ -3,8 +3,7 @@ import { useMemo, useState } from 'react';
 
 import { useFreshAnswer, useSnapshotRefresh, WITHDRAWN } from '../graphRefresh';
 
-import type { Subject } from './accessRead';
-import type { BackendRead } from './useBackendRead';
+import type { BackendRead, Subject } from './accessRead';
 
 // Who a Role or a ClusterRole is bound to, from the graph the host keeps: the page's own `neighbourhood` binding one step UP the `uses` relationship the plugin declares from a RoleBinding and a ClusterRoleBinding to the role their `roleRef` names, with the facts the plugin
 // records of a binding (`facts/links.go`): `subjects` (the first 64 as `Kind/namespace/name`), `subjectCount` (how many the binding names) and `subjectsCut` (true when any is missing from the list). RBAC types are not recorded by the history: the host reads them live. The answer is a snapshot (the host never follows a plugin page's graph binding): the page reads again on its Refresh and when the role changes. The plugin's backend reads no list of bindings for it.
