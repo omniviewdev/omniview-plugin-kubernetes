@@ -122,18 +122,6 @@ func (api *nativeChunkAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		end := start + sort.Search(len(candidates)-start, func(i int) bool { return candidates[start+i].GetNamespace() != namespace })
 		candidates = candidates[start:end]
 	}
-	matchLabels := !selector.Empty()
-	matchFields := !api.ignoreFieldSelector && !fieldSelector.Empty()
-	if matchLabels || matchFields {
-		var matches []*unstructured.Unstructured
-		for _, object := range candidates {
-			if (!matchLabels || selector.Matches(labels.Set(object.GetLabels()))) &&
-				(!matchFields || fieldSelector.Matches(fields.Set{"metadata.name": object.GetName(), "metadata.namespace": object.GetNamespace()})) {
-				matches = append(matches, object)
-			}
-		}
-		candidates = matches
-	}
 	var pinned, reported string
 	if token := query.Get("continue"); token != "" {
 		raw, err := base64.RawURLEncoding.DecodeString(token)
@@ -161,6 +149,24 @@ func (api *nativeChunkAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if api.perResponse > 0 && api.perResponse < count {
 			count = api.perResponse
 		}
+	}
+	// Start at the continuation key and look just one match beyond the
+	// response to decide whether another token is needed.
+	matchLabels := !selector.Empty()
+	matchFields := !api.ignoreFieldSelector && !fieldSelector.Empty()
+	if matchLabels || matchFields {
+		var matches []*unstructured.Unstructured
+		for _, object := range candidates {
+			if (!matchLabels || selector.Matches(labels.Set(object.GetLabels()))) &&
+				(!matchFields || fieldSelector.Matches(fields.Set{"metadata.name": object.GetName(), "metadata.namespace": object.GetNamespace()})) {
+				matches = append(matches, object)
+				if len(matches) > count {
+					break
+				}
+			}
+		}
+		candidates = matches
+		count = min(count, len(matches))
 	}
 	list := nativeTestList(candidates[:count]...)
 	list.SetResourceVersion(reported)
@@ -334,6 +340,7 @@ func nativeChunkExpected(objects []*unstructured.Unstructured, keep func(*unstru
 func nativeChunkCeilDiv(total, size int) int { return (total + size - 1) / size }
 
 func TestNativeEnumerateSizesEachListToTheRoomLeftInThePage(t *testing.T) {
+	t.Parallel()
 	namespaces20 := nativeChunkNamespaces(20)
 	uneven := []nativeChunkPopulation{{"team-a", 3}, {"team-b", 0}, {"team-c", 17}, {"team-d", 1}, {"team-e", 0}, {"team-f", 40}, {"team-g", 2}}
 	unevenNamespaces := []string{"team-a", "team-b", "team-c", "team-d", "team-e", "team-f", "team-g"}
@@ -362,6 +369,7 @@ func TestNativeEnumerateSizesEachListToTheRoomLeftInThePage(t *testing.T) {
 	for _, test := range scenarios {
 		for _, pageSize := range test.sizes {
 			t.Run(fmt.Sprintf("%s/page size %d", test.name, pageSize), func(t *testing.T) {
+				t.Parallel()
 				objects := nativeChunkObjects(test.populations...)
 				var keep func(*unstructured.Unstructured) bool
 				if test.selector != "" {
@@ -388,6 +396,7 @@ func TestNativeEnumerateSizesEachListToTheRoomLeftInThePage(t *testing.T) {
 }
 
 func TestNativeEnumerateOneThousandObjectsNeedsFewLists(t *testing.T) {
+	t.Parallel()
 	t.Run("one chain with the maximum page size", func(t *testing.T) {
 		objects := nativeChunkObjects(nativeChunkPopulation{"", 1000})
 		api := newNativeChunkAPI(t, objects...)
@@ -540,7 +549,7 @@ func TestNativeEnumerateFailsClosedWhenContinuedListIgnoresLimit(t *testing.T) {
 // node budget so retries don't repeatedly encode hundreds of thousands of
 // nodes. SingleItemSnapshotContinuation and IndividuallyOversizedObject
 // exercise the SDK limit through the public entry point.
-const nativeChunkNodeBudget = 16384
+const nativeChunkNodeBudget = 4096
 
 func nativeChunkEnumerate(client dynamic.Interface, namespaced bool, request resourcev2.EnumerateRequest) (resourcev2.SourcePage, error) {
 	return nativeEnumerate(context.Background(), nil, client, nativeTestGVR, namespaced, request, nativeTestRepresentation(), "", nativeChunkNodeBudget)
@@ -563,10 +572,11 @@ func requireNativeChunkWire(t *testing.T, page resourcev2.SourcePage) {
 }
 
 func TestNativeEnumerateWireBudgetEndsPageWithoutLosingObjects(t *testing.T) {
+	t.Parallel()
 	t.Run("one chain", func(t *testing.T) {
 		var objects []*unstructured.Unstructured
 		for i := range 7 {
-			objects = append(objects, nativeChunkBig("", fmt.Sprintf("big-%d", i), 2500))
+			objects = append(objects, nativeChunkBig("", fmt.Sprintf("big-%d", i), 550))
 		}
 		api := newNativeChunkAPI(t, objects...)
 		client := nativeChunkClient(t, api, nil)
@@ -597,10 +607,10 @@ func TestNativeEnumerateWireBudgetEndsPageWithoutLosingObjects(t *testing.T) {
 	t.Run("page that already holds records", func(t *testing.T) {
 		var objects []*unstructured.Unstructured
 		for i := range 2 {
-			objects = append(objects, nativeChunkBig("a", fmt.Sprintf("big-%d", i), 2500))
+			objects = append(objects, nativeChunkBig("a", fmt.Sprintf("big-%d", i), 550))
 		}
 		for i := range 5 {
-			objects = append(objects, nativeChunkBig("b", fmt.Sprintf("big-%d", i), 2500))
+			objects = append(objects, nativeChunkBig("b", fmt.Sprintf("big-%d", i), 550))
 		}
 		api := newNativeChunkAPI(t, objects...)
 		client := nativeChunkClient(t, api, nil)
@@ -624,7 +634,7 @@ func TestNativeEnumerateWireBudgetEndsPageWithoutLosingObjects(t *testing.T) {
 	t.Run("one object per page", func(t *testing.T) {
 		var objects []*unstructured.Unstructured
 		for _, name := range []string{"a", "b", "c"} {
-			objects = append(objects, nativeChunkBig("", name, 4400))
+			objects = append(objects, nativeChunkBig("", name, 1100))
 		}
 		api := newNativeChunkAPI(t, objects...)
 		client := nativeChunkClient(t, api, nil)
@@ -641,7 +651,7 @@ func TestNativeEnumerateWireBudgetEndsPageWithoutLosingObjects(t *testing.T) {
 func TestNativeEnumerateRepeatedListReplacesTheOneItCouldNotUse(t *testing.T) {
 	var objects []*unstructured.Unstructured
 	for _, name := range []string{"a", "b", "c"} {
-		objects = append(objects, nativeChunkBig("", name, 4400))
+		objects = append(objects, nativeChunkBig("", name, 1100))
 	}
 	api := newNativeChunkAPI(t, objects...)
 	client := nativeChunkClient(t, api, nil)
@@ -664,9 +674,10 @@ func TestNativeEnumerateRepeatedListReplacesTheOneItCouldNotUse(t *testing.T) {
 }
 
 func TestNativeEnumerateIndividuallyOversizedObject(t *testing.T) {
+	t.Parallel()
 	objects := []*unstructured.Unstructured{
 		nativeChunkBig("", "a", 100), nativeChunkBig("", "b", 100),
-		nativeChunkBig("", "huge", 140000), nativeChunkBig("", "z", 100),
+		nativeChunkBig("", "huge", resourcev2.MaxValueNodes/2), nativeChunkBig("", "z", 100),
 	}
 	api := newNativeChunkAPI(t, objects...)
 	client := nativeChunkClient(t, api, nil)
@@ -766,6 +777,7 @@ func TestNativeEnumerateHalvesListsThatExceedTheResponseBudget(t *testing.T) {
 // hold exactly the expected objects, once each and in order. The seeds are
 // fixed and only the PCG stream is used, so every run is the same.
 func TestNativeEnumerateRandomLayoutsLoseNoObjects(t *testing.T) {
+	t.Parallel()
 	narrowedSeeds := 0
 	for seed := range 48 {
 		t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
@@ -801,7 +813,7 @@ func TestNativeEnumerateRandomLayoutsLoseNoObjects(t *testing.T) {
 				scope = nativeTestOneOf(picked...)
 			}
 			// Heavy seeds put three neighbours that cannot share a page in the scope:
-			// each body spends about 5,600 of the 16,384 nodes a page may hold.
+			// each body spends over a third of the page's node budget.
 			heavy := draw(4) == 0
 			selector := ""
 			if !heavy && draw(4) == 0 {
@@ -822,7 +834,7 @@ func TestNativeEnumerateRandomLayoutsLoseNoObjects(t *testing.T) {
 				if len(inScope) >= 3 {
 					first := draw(len(inScope) - 2)
 					for _, object := range inScope[first : first+3] {
-						object.Object["data"] = make([]any, 2750+draw(125))
+						object.Object["data"] = make([]any, nativeChunkNodeBudget/6+1+draw(32))
 					}
 				}
 			}
