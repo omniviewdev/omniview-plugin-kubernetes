@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/omniview/kubernetes/pkg/diag"
+	"github.com/omniview/kubernetes/pkg/internal/checktrace"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -457,6 +458,7 @@ func nativeClusterIdentity(ctx context.Context, client kubernetes.Interface) (*s
 	var uid string
 	err := retryNativeRequest(ctx, func() error {
 		namespace, err := client.CoreV1().Namespaces().Get(ctx, "kube-system", metav1.GetOptions{})
+		checktrace.FinishTypedRead(ctx)
 		if err == nil {
 			uid = string(namespace.UID)
 		}

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/omniview/kubernetes/pkg/internal/checktrace"
 	"github.com/omniview/kubernetes/pkg/utils/tie"
 )
 
@@ -48,7 +49,7 @@ func (t *resourceResponseTransport) roundTripWriteObserved(req *http.Request) (*
 	switch req.Method {
 	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
 	default:
-		return base.RoundTrip(req)
+		return checktrace.RoundTrip(base, req)
 	}
 	attempt, _ := req.Context().Value(resourceWriteAttemptKey{}).(*ResourceWriteAttempt)
 	if attempt == nil || attempt.transport != t {
