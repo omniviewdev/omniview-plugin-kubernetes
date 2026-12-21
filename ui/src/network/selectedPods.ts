@@ -1,12 +1,12 @@
 import { useBinding, type DataState, type GraphAnswers, type HostRecord, type PluginGraphBinding } from '@omniviewdev/runtime/ui/v2';
 import { useMemo, useState } from 'react';
 
-import { followsWalk, TRANSIENT, useFreshAnswer, useSnapshotRefresh, WITHDRAWN } from '../graphRefresh';
+import { TRANSIENT, useFreshAnswer, useSnapshotRefresh, WITHDRAWN } from '../graphRefresh';
 
 import type { NetworkRead } from './useNetworkRead';
 
 // The Pods a Service or a NetworkPolicy selects, from the graph the host keeps: the page's own `neighbourhood` binding, one step down the `selects` relationship the plugin declares (`resourcers/relationships.go`: a Service's `spec.selector`, a NetworkPolicy's pod
-// selector), with the Pods' phase and `podReady` facts and the first hop counted by `podReady`. The host follows it (a Pod made, deleted, relabelled or that became ready is a new answer) where it can; a window that is not followed says so in the section, and reads again
+// selector), with the Pods' phase and `podReady` facts and the first hop counted by `podReady`. The answer is a snapshot (the host never follows a plugin page's graph binding): the page offers its explicit refresh, and reads again
 // on the page's Refresh and when the object changes. The plugin's backend reads no list of Pods for it.
 //
 // "Ready" is the Pod's Ready CONDITION (`podReady`), which readiness gates can hold false while every container is ready. A Pod that reports no condition has no fact: its readiness is unknown, never false, and a count of ready Pods is said only when every Pod's
@@ -43,8 +43,6 @@ export type SelectedPods =
       readonly incomplete: boolean;
       /** How many Pods the answer names (at most `MAX_NODES - 1`). The rows are the first of them, which are the first of what the host read and not of the cluster when this is under `total`. */
       readonly read: number;
-      /** The host keeps the answer current. When it does not (a window it does not follow), the answer is what was read. */
-      readonly followed: boolean;
       /** The host cut the walk (a bound of the neighbourhood), whether or not it gave a total of its own. */
       readonly cut: boolean;
       /** The host could not read it again: this is the last answer it gave. */
@@ -82,7 +80,7 @@ function readyOf(answer: Neighbourhood, pods: readonly PodRow[], total: { readon
 }
 
 /** What the host's answer says of the Pods around one object: the nodes one step down `selects`, and their count. */
-export function selectedPodsOf(answer: Neighbourhood, state: Pick<DataState, 'freshness' | 'coverage'>): SelectedPods {
+export function selectedPodsOf(answer: Neighbourhood, state: Pick<DataState, 'coverage'>): SelectedPods {
   const pods = answer.nodes
     .filter((node) => node.depth === 1 && node.stub === undefined && node.resource.reference.address.type === POD_TYPE)
     .map((node): PodRow => ({
@@ -102,7 +100,6 @@ export function selectedPodsOf(answer: Neighbourhood, state: Pick<DataState, 'fr
     incomplete,
     read: pods.length,
     cut: answer.truncation.truncated,
-    followed: followsWalk(state),
     refreshFailed: false,
     items: pods.slice(0, SHOWN_PODS),
   };
@@ -146,11 +143,11 @@ export function useSelectedPods(
       : { source: 'graph', read: 'neighbourhood', request: { target: { pluginID: plugin, route, reference }, up: 0, down: 1, relationships: ['selects'], attributes: ['phase', 'podReady'], counts: true, countBy: 'podReady', maxNodes: MAX_NODES } }),
     [plugin, route, reference, selects],
   );
-  const { data, state: bound, refresh } = useBinding(binding);
-  const { run, rejected } = useSnapshotRefresh({ refresh, followed: binding === undefined || followsWalk(bound), revision: record?.record.sourceRevision, onRefresh, answer: data });
+  const { data, state: bound, generation, refresh } = useBinding(binding);
+  const { run, rejected } = useSnapshotRefresh({ refresh, revision: record?.record.sourceRevision, onRefresh, answer: data });
   const identity = JSON.stringify([reference?.address, reference?.incarnation]);
   // What the binding still carries after the host took its answer back is no answer until a fresh delivery.
-  const { answer, state, reopen, declined } = useFreshAnswer(identity, data, bound, refresh);
+  const { answer, state } = useFreshAnswer(identity, data, bound, generation);
   const fresh = useMemo<NetworkRead<SelectedPods>>(() => readOf(answer, state), [answer, state]);
   const [held, setHeld] = useState<Held | undefined>(undefined);
   if (fresh.kind === 'ready' && fresh.value.state === 'ok' && state.phase === 'ready' && (held?.identity !== identity || held.value !== fresh.value)) {
@@ -169,14 +166,14 @@ export function useSelectedPods(
 
     // Only a failure of a read the page was authorized for (the host's `failed` and `unavailable`) keeps the last answer, said to be one that could not be refreshed.
     if (fresh.kind === 'failed' && held?.identity === identity && TRANSIENT.includes(state.phase)) {
-      return { kind: 'ready', value: { ...held.value, followed: false, refreshFailed: true } };
+      return { kind: 'ready', value: { ...held.value, refreshFailed: true } };
     }
 
     if (rejected && fresh.kind === 'ready' && fresh.value.state === 'ok') {
-      return { kind: 'ready', value: { ...fresh.value, followed: false, refreshFailed: true } };
+      return { kind: 'ready', value: { ...fresh.value, refreshFailed: true } };
     }
 
     return fresh;
   }, [selects, fresh, held, identity, state.phase, rejected]);
-  return { read, retry: declined ? reopen : run };
+  return { read, retry: run };
 }

@@ -158,15 +158,11 @@ describe('the Bound to card of a role', () => {
     expect(section.count).toBe(12);
   });
 
-  it('keeps what is not whole in view when nothing was found: the snapshot, the coverage and the subjects left out are rows beside the qualified conclusion', () => {
-    const none = list(boundSection(ready(answer([], { whole: false })), state({ live: false })));
-    expect(none.rows.map((row) => row.id)).toEqual(['none', 'incomplete', 'snapshot']);
+  it('keeps what is not whole in view when nothing was found: the coverage is a row beside the qualified conclusion', () => {
+    const none = list(boundSection(ready(answer([], { whole: false })), state()));
+    expect(none.rows.map((row) => row.id)).toEqual(['none', 'incomplete']);
     expect(title(none.rows[0] as OverviewList['rows'][number])).toBe('No binding found in what was read');
     expect(none.count).toBeNull();
-
-    const snapshot = list(boundSection(ready(answer([])), state({ live: false })));
-    expect(snapshot.rows.map((row) => row.id)).toEqual(['none', 'snapshot']);
-    expect(title(snapshot.rows[0] as OverviewList['rows'][number])).toBe('No binding grants this role');
   });
 
   it('keeps the last answer beside a refresh that failed, with a note and Retry', () => {
@@ -191,9 +187,9 @@ describe('the Bound to card of a role', () => {
     expect(section.rows.at(-1)).toMatchObject({ id: 'incomplete' });
   });
 
-  it('says that the answer is a snapshot when the host does not keep it current', () => {
+  it('says nothing about live following: the page is a snapshot and offers its Refresh', () => {
     const section = list(boundSection(ready(answer([bound(obj('RoleBinding', 'one', 'team'), [obj('User', 'a')])])), state({ live: false })));
-    expect(section.rows.at(-1)).toMatchObject({ id: 'snapshot' });
+    expect(section.rows.map((row) => row.id)).not.toContain('snapshot');
   });
 
   it('says that nothing grants the role only of a whole answer', () => {

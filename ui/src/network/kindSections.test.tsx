@@ -26,7 +26,7 @@ afterEach(cleanup);
 beforeEach(() => {
   calls.mockReset();
   graph.mockReset();
-  graph.mockReturnValue({ data: PODS, state: ready, refresh: vi.fn(async () => undefined) } as never);
+  graph.mockReturnValue({ data: PODS, state: ready, generation: 1, refresh: vi.fn(async () => undefined) } as never);
 });
 
 const identified = (object: unknown, type: string): HostRecord => {
@@ -97,10 +97,10 @@ describe('the section of a NetworkPolicy', () => {
     expect(result.current).toMatchObject([{ id: 'pods', title: 'Selected Pods', count: 1 }]);
   });
 
-  it('says that the answer is a snapshot in a window the host does not follow', () => {
-    graph.mockReturnValue({ data: PODS, state: { ...ready, freshness: 'stale' }, refresh: vi.fn(async () => undefined) } as never);
+  it('says nothing about live following, whatever the binding\'s freshness says', () => {
+    graph.mockReturnValue({ data: PODS, state: { ...ready, freshness: 'stale' }, generation: 1, refresh: vi.fn(async () => undefined) } as never);
     const { result } = renderHook(() => usePolicySections({ history: undefined, pluginID: 'kubernetes', record: policy() }));
 
-    expect((result.current[0] as OverviewList).rows.at(-1)?.title).toMatchObject({ text: 'Not kept current' });
+    expect((result.current[0] as OverviewList).rows.map((row) => row.id)).not.toContain('snapshot');
   });
 });

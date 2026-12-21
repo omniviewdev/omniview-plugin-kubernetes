@@ -76,9 +76,15 @@ describe('the bindings of a role, read through the graph', () => {
   const binding = vi.mocked(runtime.useBinding);
   const refresh = vi.fn(async () => undefined);
   const role = hostRecord({ apiVersion: 'rbac.authorization.k8s.io/v1', kind: 'Role', metadata: { name: 'read', namespace: 'team', uid: 'u1' } }, 'row:read', 'k8s:rbac.authorization.k8s.io/roles');
-  const held = (data: Answer | undefined, state: Partial<runtime.DataState>) => binding.mockReturnValue({ data, state: { ...live, ...state }, refresh } as never);
+  // The delivery the data came from, as the vendored runtime says it: it goes up when the host delivers an answer, equal or not after a non-ready state, and never for a status alone.
+  let generation = 1;
+  const delivered = () => {
+    generation += 1;
+  };
+  const held = (data: Answer | undefined, state: Partial<runtime.DataState>) => binding.mockReturnValue({ data, state: { ...live, ...state }, generation, refresh } as never);
 
   beforeEach(() => {
+    generation = 1;
     binding.mockReset();
     refresh.mockReset();
     refresh.mockResolvedValue(undefined);
@@ -155,22 +161,21 @@ describe('the bindings of a role, read through the graph', () => {
     rerender();
     expect(result.current.read).toEqual({ kind: 'failed', failure: 'failed' });
 
-    // `ready` alone is no delivery: the host asked again once, and the rows stay hidden until the answer comes.
+    // `ready` with no delivery since the withdrawal (the generation has not moved) is no fresh answer: nothing is drawn, and nothing is asked of the host by this.
     held(old, {});
     rerender();
     expect(result.current.read).toEqual({ kind: 'loading' });
-    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(refresh).not.toHaveBeenCalled();
 
-    // The host's reset and the answer that follows it (a new generation) are a fresh delivery, equal to the old or not.
-    held(old, { phase: 'loading', freshness: 'stale', coverage: 'unknown' });
-    rerender();
+    // A delivery since the withdrawal is fresh, equal to the old data or not.
+    delivered();
     held(old, {});
     rerender();
     expect(result.current.read).toMatchObject({ kind: 'ready', value: { bindings: [{ name: 'a' }] } });
-    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(refresh).not.toHaveBeenCalled();
   });
 
-  it('shows nothing of a same-generation `replaced` → `ready` status that brought no data, asks the host again exactly once, and shows the new delivery', () => {
+  it('shows nothing of a same-generation `replaced` → `ready` status that brought no delivery, however often it renders, and shows the new delivery', () => {
     const old = answer([node(RB, 'a', -1, 'team', whole(['User//ada']))]);
     held(old, {});
     const { result, rerender } = renderHook(() => useBoundTo('kubernetes', role));
@@ -183,12 +188,26 @@ describe('the bindings of a role, read through the graph', () => {
     rerender();
 
     expect(result.current.read).toEqual({ kind: 'loading' });
-    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(refresh).not.toHaveBeenCalled();
 
+    delivered();
     held(answer([node(RB, 'b', -1, 'team', whole(['User//grace']))]), {});
     rerender();
     expect(result.current.read).toMatchObject({ kind: 'ready', value: { bindings: [{ name: 'b' }] } });
-    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('draws an equal answer that is a new delivery after a withdrawal: the data is the same object, the generation moved', () => {
+    const old = answer([node(RB, 'a', -1, 'team', whole(['User//ada']))]);
+    held(old, {});
+    const { result, rerender } = renderHook(() => useBoundTo('kubernetes', role));
+
+    held(old, { phase: 'denied', freshness: 'stale', coverage: 'unknown' });
+    rerender();
+    delivered();
+    held(old, {});
+    rerender();
+
+    expect(result.current.read).toMatchObject({ kind: 'ready', value: { bindings: [{ name: 'a' }] } });
   });
 
   it('shows a delivery that follows a denial at once when the host dropped the data, with no refresh of its own', () => {
@@ -197,34 +216,12 @@ describe('the bindings of a role, read through the graph', () => {
 
     held(undefined, { phase: 'denied', freshness: 'stale', coverage: 'unknown' });
     rerender();
+    delivered();
     held(answer([node(RB, 'b', -1, 'team', whole(['User//grace']))]), {});
     rerender();
 
     expect(result.current.read).toMatchObject({ kind: 'ready', value: { bindings: [{ name: 'b' }] } });
     expect(refresh).not.toHaveBeenCalled();
-  });
-
-  it('says it failed, and asks again on Retry, when the host declines the one refresh after a withdrawal', async () => {
-    const old = answer([node(RB, 'a', -1, 'team', whole(['User//ada']))]);
-    held(old, {});
-    refresh.mockRejectedValueOnce(new Error('declined'));
-    const { result, rerender } = renderHook(() => useBoundTo('kubernetes', role));
-
-    held(old, { phase: 'replaced', freshness: 'stale', coverage: 'unknown' });
-    rerender();
-    await act(async () => {
-      held(old, {});
-      rerender();
-      await Promise.resolve();
-    });
-    expect(result.current.read).toEqual({ kind: 'failed', failure: 'failed' });
-
-    await act(async () => {
-      result.current.retry();
-      await Promise.resolve();
-    });
-    expect(refresh).toHaveBeenCalledTimes(2);
-    expect(result.current.read).toEqual({ kind: 'loading' });
   });
 
   it('keeps the last answer for a transient failure: failed or unavailable', () => {
@@ -235,11 +232,6 @@ describe('the bindings of a role, read through the graph', () => {
     rerender();
 
     expect(result.current.read).toMatchObject({ kind: 'failed', failure: 'failed', value: { bindings: [{ name: 'a' }] } });
-  });
-
-  it('is a snapshot whatever the binding says: the host does not yet guarantee the watches of the neighbours', () => {
-    held(answer([]), {});
-    expect(renderHook(() => useBoundTo('kubernetes', role)).result.current.live).toBe(false);
   });
 
   it('says the last answer could not be refreshed when the host rejects the refresh, though the binding says nothing new', async () => {
@@ -272,7 +264,7 @@ describe('the bindings of a role, read through the graph', () => {
     expect(result.current.read).toMatchObject({ kind: 'failed', failure: 'failed', value: { bindings: [{ name: 'a' }] } });
   });
 
-  it('reads again on the page\'s Refresh and when the role has a new revision, a binding that says live too', () => {
+  it('reads again on the page\'s Refresh and when the role has a new revision, whatever the binding says of freshness', () => {
     const listeners = new Set<() => void>();
     const onRefresh = (listener: () => void) => {
       listeners.add(listener);

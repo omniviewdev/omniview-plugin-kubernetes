@@ -1,14 +1,13 @@
 import { useBinding, type DataState, type GraphAnswers, type HostRecord, type PluginGraphBinding } from '@omniviewdev/runtime/ui/v2';
 import { useMemo, useState } from 'react';
 
-import { followsWalk, useFreshAnswer, useSnapshotRefresh, WITHDRAWN } from '../graphRefresh';
+import { useFreshAnswer, useSnapshotRefresh, WITHDRAWN } from '../graphRefresh';
 
 import type { Subject } from './accessRead';
 import type { BackendRead } from './useBackendRead';
 
 // Who a Role or a ClusterRole is bound to, from the graph the host keeps: the page's own `neighbourhood` binding one step UP the `uses` relationship the plugin declares from a RoleBinding and a ClusterRoleBinding to the role their `roleRef` names, with the facts the plugin
-// records of a binding (`facts/links.go`): `subjects` (the first 64 as `Kind/namespace/name`), `subjectCount` (how many the binding names) and `subjectsCut` (true when any is missing from the list). RBAC types are not recorded by the history: the host reads them live, and
-// follows them where it can; a window it does not follow says it is a snapshot, and reads again on the page's Refresh and when the role changes. The plugin's backend reads no list of bindings for it.
+// records of a binding (`facts/links.go`): `subjects` (the first 64 as `Kind/namespace/name`), `subjectCount` (how many the binding names) and `subjectsCut` (true when any is missing from the list). RBAC types are not recorded by the history: the host reads them live. The answer is a snapshot (the host never follows a plugin page's graph binding): the page reads again on its Refresh and when the role changes. The plugin's backend reads no list of bindings for it.
 //
 // Completeness is the plugin's flag and nothing else: a list is never judged whole by its length or its encoded size. A binding that states no flag is cut.
 
@@ -113,13 +112,13 @@ function readOf(answer: Neighbourhood | undefined, state: DataState): BackendRea
 type Held = { readonly identity: string; readonly value: RoleBindings };
 
 /**
- * The bindings that grant the role of `record`, kept current by the host. Nothing is read before the page holds the object. `live` says the host follows the answer. A read the host could not repeat keeps the last answer beside the failure.
+ * The bindings that grant the role of `record`, kept current by the host. Nothing is read before the page holds the object. A read the host could not repeat keeps the last answer beside the failure.
  */
 export function useBoundTo(
   plugin: string,
   record: HostRecord | undefined,
   onRefresh?: (listener: () => void) => () => void,
-): { readonly read: BackendRead<RoleBindings>; readonly retry: () => void; readonly live: boolean } {
+): { readonly read: BackendRead<RoleBindings>; readonly retry: () => void } {
   const route = record?.route;
   const reference = record?.record.reference;
   const binding = useMemo<Extract<PluginGraphBinding, { readonly read: 'neighbourhood' }> | undefined>(
@@ -128,12 +127,11 @@ export function useBoundTo(
       : { source: 'graph', read: 'neighbourhood', request: { target: { pluginID: plugin, route, reference }, up: 1, down: 0, relationships: [USES], attributes: ['subjects', 'subjectCount', 'subjectsCut'], maxNodes: MAX_NODES } }),
     [plugin, route, reference],
   );
-  const { data, state: bound, refresh } = useBinding(binding);
-  const live = followsWalk(bound);
-  const { run, rejected } = useSnapshotRefresh({ refresh, followed: live || binding === undefined, revision: record?.record.sourceRevision, onRefresh, answer: data });
+  const { data, state: bound, generation, refresh } = useBinding(binding);
+  const { run, rejected } = useSnapshotRefresh({ refresh, revision: record?.record.sourceRevision, onRefresh, answer: data });
   const identity = JSON.stringify([reference?.address, reference?.incarnation]);
   // What the binding still carries after the host took its answer back is no answer until a fresh delivery.
-  const { answer, state, reopen, declined } = useFreshAnswer(identity, data, bound, refresh);
+  const { answer, state } = useFreshAnswer(identity, data, bound, generation);
   const fresh = useMemo(() => readOf(answer, state), [answer, state]);
   const [held, setHeld] = useState<Held | undefined>(undefined);
   if (fresh.kind === 'ready' && state.phase === 'ready' && (held?.identity !== identity || held.value !== fresh.value)) {
@@ -158,5 +156,5 @@ export function useBoundTo(
 
     return fresh;
   }, [fresh, held, identity, state.phase, rejected]);
-  return { read, retry: declined ? reopen : run, live };
+  return { read, retry: run };
 }

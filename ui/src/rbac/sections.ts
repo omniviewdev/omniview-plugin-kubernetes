@@ -194,7 +194,7 @@ function boundRows(bindings: readonly BoundBinding[]): { readonly rows: readonly
 }
 
 /** The card of a Role or a ClusterRole: who the bindings that grant it bind it to. */
-export function boundSection(read: BackendRead<RoleBindings>, { live, expanded, toggle, retry }: SectionState): OverviewSection {
+export function boundSection(read: BackendRead<RoleBindings>, { expanded, toggle, retry }: Pick<SectionState, 'expanded' | 'toggle' | 'retry'>): OverviewSection {
   const ID = 'boundTo';
   const TITLE = 'Bound to';
   const PRIORITY = 24;
@@ -215,7 +215,6 @@ export function boundSection(read: BackendRead<RoleBindings>, { live, expanded, 
   const extra = [
     ...(value.whole ? [] : [say('incomplete', 'Some bindings could not be read', 'The host did not read every RoleBinding and ClusterRoleBinding of the cluster: what is said here is of what it read.')]),
     ...warnings,
-    ...notes([], live),
     ...refreshFailed,
   ];
   const retryAction = read.kind === 'failed' ? { label: 'Retry', onSelect: retry } : undefined;

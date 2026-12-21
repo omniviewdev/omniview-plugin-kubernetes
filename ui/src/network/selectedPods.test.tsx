@@ -47,10 +47,6 @@ describe('what the host says of the Pods around an object', () => {
     expect(pods.cut).toBe(false);
   });
 
-  it('are a snapshot whatever the binding says: until the host guarantees the watches of the neighbours, a `live` state is no promise', () => {
-    expect(ok(selectedPodsOf(answer([{ name: 'a' }]), live)).followed).toBe(false);
-  });
-
   it('say that the host cut the walk, whether or not it gave a total', () => {
     const cut = ok(selectedPodsOf(answer([{ name: 'a' }], { truncation: { truncated: true, causes: ['nodes'] } }), live));
     expect(cut.cut).toBe(true);
@@ -115,9 +111,15 @@ describe('the Pods an object selects, read through the graph', () => {
     const record = hostRecord({ apiVersion: 'v1', kind: 'Service', metadata: { name: 'web', namespace: 'shop', uid: 'u1', resourceVersion: revision }, spec: { selector: { app: 'web' } } }, 'row:web', 'k8s:/services');
     return { ...record, record: { ...record.record, sourceRevision: revision } };
   };
-  const held = (data: Answer | undefined, state: Partial<runtime.DataState>) => binding.mockReturnValue({ data, state: { ...live, ...state }, refresh } as never);
+  // The delivery the data came from, as the vendored runtime says it: it goes up when the host delivers an answer, equal or not after a non-ready state, and never for a status alone.
+  let generation = 1;
+  const delivered = () => {
+    generation += 1;
+  };
+  const held = (data: Answer | undefined, state: Partial<runtime.DataState>) => binding.mockReturnValue({ data, state: { ...live, ...state }, generation, refresh } as never);
 
   beforeEach(() => {
+    generation = 1;
     binding.mockReset();
     refresh.mockReset();
     refresh.mockResolvedValue(undefined);
@@ -170,7 +172,7 @@ describe('the Pods an object selects, read through the graph', () => {
     held(undefined, { phase: 'failed', freshness: 'stale', coverage: 'unknown' });
     rerender();
 
-    expect(result.current.read).toMatchObject({ kind: 'ready', value: { total: 1, refreshFailed: true, followed: false } });
+    expect(result.current.read).toMatchObject({ kind: 'ready', value: { total: 1, refreshFailed: true } });
   });
 
   it('drops the rows at once when the host denies after an answer, and a later transient failure does not bring them back', () => {
@@ -221,21 +223,21 @@ describe('the Pods an object selects, read through the graph', () => {
     rerender();
     expect(result.current.read).toEqual({ kind: 'failed' });
 
-    // `ready` alone is no delivery: the host asked again once, and the rows stay hidden until the answer comes.
+    // `ready` with no delivery since the withdrawal (the generation has not moved) is no fresh answer: nothing is drawn, and nothing is asked of the host by this.
     held(old, {});
     rerender();
     expect(result.current.read).toEqual({ kind: 'loading' });
-    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(refresh).not.toHaveBeenCalled();
 
-    held(old, { phase: 'loading', freshness: 'stale', coverage: 'unknown' });
-    rerender();
+    // A delivery since the withdrawal is fresh, equal to the old data or not.
+    delivered();
     held(old, {});
     rerender();
     expect(result.current.read).toMatchObject({ kind: 'ready', value: { total: 1 } });
-    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(refresh).not.toHaveBeenCalled();
   });
 
-  it('shows nothing of a same-generation `replaced` → `ready` status that brought no data, asks the host again exactly once, and shows the new delivery', () => {
+  it('shows nothing of a same-generation `replaced` → `ready` status that brought no delivery, however often it renders, and shows the new delivery', () => {
     const old = answer([{ name: 'a', podReady: true }]);
     held(old, {});
     const record = service();
@@ -249,36 +251,27 @@ describe('the Pods an object selects, read through the graph', () => {
     rerender();
 
     expect(result.current.read).toEqual({ kind: 'loading' });
-    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(refresh).not.toHaveBeenCalled();
 
+    delivered();
     held(answer([{ name: 'b', podReady: false }]), {});
     rerender();
     expect(result.current.read).toMatchObject({ kind: 'ready', value: { total: 1, items: [{ name: 'b' }] } });
-    expect(refresh).toHaveBeenCalledTimes(1);
   });
 
-  it('says it failed, and asks again on Retry, when the host declines the one refresh after a withdrawal', async () => {
+  it('draws an equal answer that is a new delivery after a withdrawal: the data is the same object, the generation moved', () => {
     const old = answer([{ name: 'a', podReady: true }]);
     held(old, {});
-    refresh.mockRejectedValueOnce(new Error('declined'));
     const record = service();
     const { result, rerender } = renderHook(() => useSelectedPods('kubernetes', record, true));
 
     held(old, { phase: 'replaced', freshness: 'stale', coverage: 'unknown' });
     rerender();
-    await act(async () => {
-      held(old, {});
-      rerender();
-      await Promise.resolve();
-    });
-    expect(result.current.read).toEqual({ kind: 'failed' });
+    delivered();
+    held(old, {});
+    rerender();
 
-    await act(async () => {
-      result.current.retry();
-      await Promise.resolve();
-    });
-    expect(refresh).toHaveBeenCalledTimes(2);
-    expect(result.current.read).toEqual({ kind: 'loading' });
+    expect(result.current.read).toMatchObject({ kind: 'ready', value: { total: 1 } });
   });
 
   it('is not told a refresh failed by a late rejection of an earlier refresh that a newer one has outlived', async () => {
@@ -378,7 +371,7 @@ describe('the Pods an object selects, read through the graph', () => {
   describe('a snapshot, whatever the binding says of following', () => {
     const stale = { freshness: 'stale', coverage: 'complete' } as const;
 
-    it('is read again on the page\'s Refresh, a binding that says live too', () => {
+    it('is read again on the page\'s Refresh, whatever the binding says of freshness', () => {
       const listeners = new Set<() => void>();
       const onRefresh = (listener: () => void) => {
         listeners.add(listener);
@@ -415,7 +408,7 @@ describe('the Pods an object selects, read through the graph', () => {
       expect(refresh).toHaveBeenCalledTimes(1);
     });
 
-    it('is read again for a new revision when the binding says live', () => {
+    it('is read again for a new revision whatever the binding says of freshness', () => {
       held(answer([{ name: 'a' }]), {});
       let record = service('1');
       const { rerender } = renderHook(() => useSelectedPods('kubernetes', record, true));

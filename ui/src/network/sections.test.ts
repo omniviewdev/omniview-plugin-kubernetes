@@ -81,7 +81,7 @@ describe('the Pods a selector finds', () => {
   });
 
   it('say the last answer, and offer Retry, when the host could not read it again', () => {
-    const section = list(ready(pods({ refreshFailed: true, followed: false })));
+    const section = list(ready(pods({ refreshFailed: true })));
     expect(texts(section)).toContain("Couldn't read it again");
     section.action?.onSelect();
     expect(retry).toHaveBeenCalled();
@@ -94,10 +94,8 @@ describe('the Pods a selector finds', () => {
     expect(section.rows.find((row) => row.id === 'more')).toMatchObject({ title: { text: '998 more (at least)' } });
   });
 
-  it('say that the answer is a snapshot when the host does not keep it current', () => {
-    const section = list(ready(pods({ followed: false })));
-    expect(texts(section).at(-1)).toBe('Not kept current');
-    expect(texts(list(ready(pods())))).not.toContain('Not kept current');
+  it('say nothing about live following: the page is a snapshot and offers its Refresh', () => {
+    expect(list(ready(pods())).rows.map((row) => row.id)).not.toContain('snapshot');
   });
 
   it('are the words for a selector that finds none, with a count of zero that the answer made', () => {
