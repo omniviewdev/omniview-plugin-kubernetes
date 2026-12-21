@@ -1,6 +1,7 @@
 package kubeauth
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"errors"
@@ -309,18 +310,32 @@ func TestResourceFiniteHTTPBoundary(t *testing.T) {
 					io.WriteString(w, "short")
 					return
 				}
-				var out io.Writer = w
-				if strings.HasPrefix(mode, "gzip") {
-					w.Header().Set("Content-Encoding", "gzip")
-					gz := gzip.NewWriter(w)
-					defer gz.Close()
-					out = gz
-				}
-				if strings.Contains(mode, "oversize") {
-					io.CopyN(out, endlessResourceBytes{}, ResourceResponseLimit+1)
+				if mode == "gzip-oversize" {
+					if err := writeOversizeGzip(w, "", ""); err != nil {
+						t.Errorf("serve compressed response: %v", err)
+					}
 					return
 				}
-				io.WriteString(out, "finite")
+				if mode == "oversize" {
+					if _, err := io.CopyN(w, endlessResourceBytes{}, ResourceResponseLimit+1); err != nil {
+						t.Errorf("serve oversized response: %v", err)
+					}
+					return
+				}
+				if mode == "gzip" {
+					w.Header().Set("Content-Encoding", "gzip")
+					gz := gzip.NewWriter(w)
+					if _, err := io.WriteString(gz, "finite"); err != nil {
+						t.Errorf("write gzip response: %v", err)
+					}
+					if err := gz.Close(); err != nil {
+						t.Errorf("finish gzip response: %v", err)
+					}
+					return
+				}
+				if _, err := io.WriteString(w, "finite"); err != nil {
+					t.Errorf("write response: %v", err)
+				}
 			}))
 			defer server.Close()
 			req, err := http.NewRequestWithContext(context.Background(), "GET", server.URL, nil)
@@ -352,6 +367,43 @@ func TestResourceFiniteHTTPBoundary(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Repeat a gzip member instead of compressing 32 MiB of identical data for
+// each request. The decoded payload still exceeds the real limit by one byte.
+func writeOversizeGzip(w http.ResponseWriter, prefix, suffix string) error {
+	w.Header().Set("Content-Encoding", "gzip")
+	const chunk = 256 << 10
+	var member bytes.Buffer
+	gz := gzip.NewWriter(&member)
+	if _, err := io.CopyN(gz, endlessResourceBytes{}, chunk); err != nil {
+		return err
+	}
+	if err := gz.Close(); err != nil {
+		return err
+	}
+	if prefix != "" {
+		gz.Reset(w)
+		if _, err := io.WriteString(gz, prefix); err != nil {
+			return err
+		}
+		if err := gz.Close(); err != nil {
+			return err
+		}
+	}
+	for range ResourceResponseLimit / chunk {
+		if _, err := w.Write(member.Bytes()); err != nil {
+			return err
+		}
+	}
+	gz.Reset(w)
+	if _, err := io.CopyN(gz, endlessResourceBytes{}, ResourceResponseLimit%chunk+1); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(gz, suffix); err != nil {
+		return err
+	}
+	return gz.Close()
 }
 
 type endlessResourceBytes struct{}
@@ -388,34 +440,45 @@ func TestResourceHTTPContextCancellation(t *testing.T) {
 func TestResourceWatchFrameBoundary(t *testing.T) {
 	for _, mode := range []string{"many", "oversize", "gzip-oversize", "truncated", "unsupported"} {
 		t.Run(mode, func(t *testing.T) {
-			frame := `{"type":"ADDED","object":{"quoted":"brace } and quote \" and slash \\","data":"` + strings.Repeat("x", 65536) + `"}}`
+			frame := `{"type":"ADDED","object":{"quoted":"brace } and quote \" and slash \\","data":"` + strings.Repeat("x", 65536) + `"}}` + "\n"
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				if mode == "unsupported" {
 					w.Header().Set("Content-Type", "application/vnd.kubernetes.protobuf")
 					return
 				}
-				var out io.Writer = w
+				const prefix = `{"type":"ADDED","object":{"data":"`
 				if mode == "gzip-oversize" {
-					w.Header().Set("Content-Encoding", "gzip")
-					gz := gzip.NewWriter(w)
-					defer gz.Close()
-					out = gz
+					// The client can close as soon as it detects an oversized frame.
+					if err := writeOversizeGzip(w, prefix, `"}}`); err != nil && r.Context().Err() == nil {
+						t.Errorf("serve compressed watch: %v", err)
+					}
+					return
 				}
 				if mode == "many" {
 					for range 513 {
-						if _, err := io.WriteString(out, frame+"\n"); err != nil {
+						if _, err := io.WriteString(w, frame); err != nil {
 							return
 						}
 					}
 					return
 				}
-				io.WriteString(out, `{"type":"ADDED","object":{"data":"`)
+				if _, err := io.WriteString(w, prefix); err != nil {
+					t.Errorf("write watch prefix: %v", err)
+					return
+				}
 				if mode == "truncated" {
 					return
 				}
-				io.CopyN(out, endlessResourceBytes{}, ResourceResponseLimit+1)
-				io.WriteString(out, `"}}`)
+				if _, err := io.CopyN(w, endlessResourceBytes{}, ResourceResponseLimit+1); err != nil {
+					if r.Context().Err() == nil {
+						t.Errorf("write oversized watch: %v", err)
+					}
+					return
+				}
+				if _, err := io.WriteString(w, `"}}`); err != nil && r.Context().Err() == nil {
+					t.Errorf("finish oversized watch: %v", err)
+				}
 			}))
 			defer server.Close()
 			req, err := http.NewRequest("GET", server.URL+"?watch=true", nil)
@@ -439,7 +502,7 @@ func TestResourceWatchFrameBoundary(t *testing.T) {
 			n, err := io.CopyBuffer(struct{ io.Writer }{io.Discard}, response.Body, make([]byte, 4093))
 			switch mode {
 			case "many":
-				want := int64((len(frame) + 1) * 513)
+				want := int64(len(frame) * 513)
 				if err != nil || n != want || n <= ResourceResponseLimit {
 					t.Fatalf("watch bytes %d/%d, error %v", n, want, err)
 				}

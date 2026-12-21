@@ -113,12 +113,26 @@ func (api *nativeChunkAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	var candidates []*unstructured.Unstructured
-	for _, object := range api.objects {
-		if (namespace == "" || object.GetNamespace() == namespace) && selector.Matches(labels.Set(object.GetLabels())) &&
-			(api.ignoreFieldSelector || fieldSelector.Matches(fields.Set{"metadata.name": object.GetName(), "metadata.namespace": object.GetNamespace()})) {
-			candidates = append(candidates, object)
+	// Objects are sorted by namespace and name. Don't scan unrelated
+	// namespaces or construct label and field sets for unfiltered Lists.
+	candidates := api.objects
+	if namespace != "" {
+		prefix := namespace + "/"
+		start := sort.Search(len(candidates), func(i int) bool { return nativeChunkKey(candidates[i]) >= prefix })
+		end := start + sort.Search(len(candidates)-start, func(i int) bool { return candidates[start+i].GetNamespace() != namespace })
+		candidates = candidates[start:end]
+	}
+	matchLabels := !selector.Empty()
+	matchFields := !api.ignoreFieldSelector && !fieldSelector.Empty()
+	if matchLabels || matchFields {
+		var matches []*unstructured.Unstructured
+		for _, object := range candidates {
+			if (!matchLabels || selector.Matches(labels.Set(object.GetLabels()))) &&
+				(!matchFields || fieldSelector.Matches(fields.Set{"metadata.name": object.GetName(), "metadata.namespace": object.GetNamespace()})) {
+				matches = append(matches, object)
+			}
 		}
+		candidates = matches
 	}
 	var pinned, reported string
 	if token := query.Get("continue"); token != "" {
@@ -161,11 +175,11 @@ func (api *nativeChunkAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	assert.NoError(api.t, json.NewEncoder(w).Encode(list))
 }
 
-// served returns a copy of the Lists answered so far.
+// Requests are append-only. Limit capacity so callers cannot overwrite later requests.
 func (api *nativeChunkAPI) served() []nativeChunkRequest {
 	api.mu.Lock()
 	defer api.mu.Unlock()
-	return append([]nativeChunkRequest(nil), api.requests...)
+	return api.requests[:len(api.requests):len(api.requests)]
 }
 
 func nativeChunkClient(t *testing.T, api *nativeChunkAPI, wrap func(http.RoundTripper) http.RoundTripper) dynamic.Interface {
@@ -522,9 +536,16 @@ func TestNativeEnumerateFailsClosedWhenContinuedListIgnoresLimit(t *testing.T) {
 	assert.Equal(t, "RESOURCE_LIMIT", resourcev2.ErrorCode(err))
 }
 
-// nativeChunkBig returns a widget whose body spends two of the 262,144 nodes a
-// response may hold on every element; 40,000 elements let three widgets share a
-// page and 70,000 let one.
+// Each array element spends two wire nodes. Exercise paging with a smaller
+// node budget so retries don't repeatedly encode hundreds of thousands of
+// nodes. SingleItemSnapshotContinuation and IndividuallyOversizedObject
+// exercise the SDK limit through the public entry point.
+const nativeChunkNodeBudget = 16384
+
+func nativeChunkEnumerate(client dynamic.Interface, namespaced bool, request resourcev2.EnumerateRequest) (resourcev2.SourcePage, error) {
+	return nativeEnumerate(context.Background(), nil, client, nativeTestGVR, namespaced, request, nativeTestRepresentation(), "", nativeChunkNodeBudget)
+}
+
 func nativeChunkBig(namespace, name string, elements int) *unstructured.Unstructured {
 	object := nativeTestObject(name, namespace)
 	object.Object["data"] = make([]any, elements)
@@ -545,7 +566,7 @@ func TestNativeEnumerateWireBudgetEndsPageWithoutLosingObjects(t *testing.T) {
 	t.Run("one chain", func(t *testing.T) {
 		var objects []*unstructured.Unstructured
 		for i := range 7 {
-			objects = append(objects, nativeChunkBig("", fmt.Sprintf("big-%d", i), 40000))
+			objects = append(objects, nativeChunkBig("", fmt.Sprintf("big-%d", i), 2500))
 		}
 		api := newNativeChunkAPI(t, objects...)
 		client := nativeChunkClient(t, api, nil)
@@ -553,7 +574,7 @@ func TestNativeEnumerateWireBudgetEndsPageWithoutLosingObjects(t *testing.T) {
 		request.PageSize = 16
 		run := nativeChunkFollow(t, api, func(cursor *string) (resourcev2.SourcePage, error) {
 			request.Cursor = cursor
-			page, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, false, request, nativeTestRepresentation())
+			page, err := nativeChunkEnumerate(client, false, request)
 			if err == nil {
 				requireNativeChunkWire(t, page)
 			}
@@ -576,10 +597,10 @@ func TestNativeEnumerateWireBudgetEndsPageWithoutLosingObjects(t *testing.T) {
 	t.Run("page that already holds records", func(t *testing.T) {
 		var objects []*unstructured.Unstructured
 		for i := range 2 {
-			objects = append(objects, nativeChunkBig("a", fmt.Sprintf("big-%d", i), 40000))
+			objects = append(objects, nativeChunkBig("a", fmt.Sprintf("big-%d", i), 2500))
 		}
 		for i := range 5 {
-			objects = append(objects, nativeChunkBig("b", fmt.Sprintf("big-%d", i), 40000))
+			objects = append(objects, nativeChunkBig("b", fmt.Sprintf("big-%d", i), 2500))
 		}
 		api := newNativeChunkAPI(t, objects...)
 		client := nativeChunkClient(t, api, nil)
@@ -587,7 +608,7 @@ func TestNativeEnumerateWireBudgetEndsPageWithoutLosingObjects(t *testing.T) {
 		request.PageSize = 16
 		run := nativeChunkFollow(t, api, func(cursor *string) (resourcev2.SourcePage, error) {
 			request.Cursor = cursor
-			page, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, request, nativeTestRepresentation())
+			page, err := nativeChunkEnumerate(client, true, request)
 			if err == nil {
 				requireNativeChunkWire(t, page)
 			}
@@ -603,7 +624,7 @@ func TestNativeEnumerateWireBudgetEndsPageWithoutLosingObjects(t *testing.T) {
 	t.Run("one object per page", func(t *testing.T) {
 		var objects []*unstructured.Unstructured
 		for _, name := range []string{"a", "b", "c"} {
-			objects = append(objects, nativeChunkBig("", name, 70000))
+			objects = append(objects, nativeChunkBig("", name, 4400))
 		}
 		api := newNativeChunkAPI(t, objects...)
 		client := nativeChunkClient(t, api, nil)
@@ -611,7 +632,7 @@ func TestNativeEnumerateWireBudgetEndsPageWithoutLosingObjects(t *testing.T) {
 		request.PageSize = 256
 		run := nativeChunkFollow(t, api, func(cursor *string) (resourcev2.SourcePage, error) {
 			request.Cursor = cursor
-			return NativeEnumerate(context.Background(), nil, client, nativeTestGVR, false, request, nativeTestRepresentation())
+			return nativeChunkEnumerate(client, false, request)
 		})
 		assert.Equal(t, [][]string{{"/a"}, {"/b"}, {"/c"}}, run.pages)
 	})
@@ -620,7 +641,7 @@ func TestNativeEnumerateWireBudgetEndsPageWithoutLosingObjects(t *testing.T) {
 func TestNativeEnumerateRepeatedListReplacesTheOneItCouldNotUse(t *testing.T) {
 	var objects []*unstructured.Unstructured
 	for _, name := range []string{"a", "b", "c"} {
-		objects = append(objects, nativeChunkBig("", name, 70000))
+		objects = append(objects, nativeChunkBig("", name, 4400))
 	}
 	api := newNativeChunkAPI(t, objects...)
 	client := nativeChunkClient(t, api, nil)
@@ -637,7 +658,7 @@ func TestNativeEnumerateRepeatedListReplacesTheOneItCouldNotUse(t *testing.T) {
 	request.PageSize = 256
 	run := nativeChunkFollow(t, api, func(cursor *string) (resourcev2.SourcePage, error) {
 		request.Cursor = cursor
-		return NativeEnumerate(context.Background(), nil, client, nativeTestGVR, false, request, nativeTestRepresentation())
+		return nativeChunkEnumerate(client, false, request)
 	})
 	assert.Equal(t, []string{"/b", "/c"}, run.flatten())
 }
@@ -780,7 +801,7 @@ func TestNativeEnumerateRandomLayoutsLoseNoObjects(t *testing.T) {
 				scope = nativeTestOneOf(picked...)
 			}
 			// Heavy seeds put three neighbours that cannot share a page in the scope:
-			// each body spends about 90,000 of the 262,144 nodes a page may hold.
+			// each body spends about 5,600 of the 16,384 nodes a page may hold.
 			heavy := draw(4) == 0
 			selector := ""
 			if !heavy && draw(4) == 0 {
@@ -801,7 +822,7 @@ func TestNativeEnumerateRandomLayoutsLoseNoObjects(t *testing.T) {
 				if len(inScope) >= 3 {
 					first := draw(len(inScope) - 2)
 					for _, object := range inScope[first : first+3] {
-						object.Object["data"] = make([]any, 44000+draw(2000))
+						object.Object["data"] = make([]any, 2750+draw(125))
 					}
 				}
 			}
@@ -816,6 +837,9 @@ func TestNativeEnumerateRandomLayoutsLoseNoObjects(t *testing.T) {
 			client := nativeChunkClient(t, api, wrap)
 			target := nativeTestEnumerate(scope).Target
 			run := nativeChunkFollow(t, api, func(cursor *string) (resourcev2.SourcePage, error) {
+				if heavy {
+					return nativeChunkEnumerate(client, true, resourcev2.EnumerateRequest{Target: target, PageSize: uint32(pageSize), Cursor: cursor})
+				}
 				if selector == "" {
 					return NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, resourcev2.EnumerateRequest{Target: target, PageSize: uint32(pageSize), Cursor: cursor}, nativeTestRepresentation())
 				}
