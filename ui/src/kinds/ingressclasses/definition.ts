@@ -20,6 +20,7 @@ export const ingressClassDefinition: KindDefinition<IngressClassRow> = {
   identity,
   type: typeOf(identity),
   kind: 'IngressClass',
+  shortNames: [],
   namespaced: false,
   nouns: { one: 'IngressClass', other: 'IngressClasses' },
   page: 'ingressclasses',

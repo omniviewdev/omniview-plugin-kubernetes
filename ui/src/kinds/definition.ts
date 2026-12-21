@@ -95,6 +95,11 @@ export type KindDefinition<TRow extends KindRow> = {
   readonly namespaced: boolean;
   /** The Kubernetes Kind, singular as the API spells it ("Pod"). */
   readonly kind: string;
+  /**
+   * The short names kubectl accepts for the kind (`kubectl get po`), which the API server's discovery says for the resource (`shortNames`): the sidebar gives them to the palette as the entry's keywords. They are held here
+   * and not read from the catalog because the sidebar needs them before any connection exists. A kind that has none says `[]`. At most eight, each of 1 to 16 lower-case letters or digits, none twice.
+   */
+  readonly shortNames: readonly string[];
   /** What the user calls one and many of them (K61.1): the page's heading, its tab and its sidebar entry, the footer's count. */
   readonly nouns: { readonly one: string; readonly other: string };
   /** The id of the list page that shows the kind: the key of `contributionV1.pages` and the id of its sidebar entry. */

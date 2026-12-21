@@ -130,6 +130,7 @@ export const podDefinition: KindDefinition<PodRow> & { readonly detail: KindDeta
   identity,
   type: typeOf(identity),
   kind: 'Pod',
+  shortNames: ['po'],
   namespaced: true,
   nouns: { one: 'Pod', other: 'Pods' },
   page: 'pods',

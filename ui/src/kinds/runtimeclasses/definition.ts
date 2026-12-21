@@ -20,6 +20,7 @@ export const runtimeClassDefinition: KindDefinition<RuntimeClassRow> = {
   identity,
   type: typeOf(identity),
   kind: 'RuntimeClass',
+  shortNames: [],
   namespaced: false,
   nouns: { one: 'RuntimeClass', other: 'RuntimeClasses' },
   page: 'runtimeclasses',

@@ -27,6 +27,7 @@ export const clusterRoleBindingDefinition: KindDefinition<ClusterRoleBindingRow>
   identity,
   type: typeOf(identity),
   kind: 'ClusterRoleBinding',
+  shortNames: [],
   namespaced: false,
   nouns: { one: 'ClusterRoleBinding', other: 'ClusterRoleBindings' },
   page: 'clusterrolebindings',

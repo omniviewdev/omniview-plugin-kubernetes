@@ -69,6 +69,7 @@ export const persistentVolumeClaimDefinition: KindDefinition<PersistentVolumeCla
   identity,
   type: typeOf(identity),
   kind: 'PersistentVolumeClaim',
+  shortNames: ['pvc'],
   namespaced: true,
   nouns: { one: 'PersistentVolumeClaim', other: 'PersistentVolumeClaims' },
   page: 'persistentvolumeclaims',

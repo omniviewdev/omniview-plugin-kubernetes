@@ -39,6 +39,7 @@ export const podDisruptionBudgetDefinition: KindDefinition<PodDisruptionBudgetRo
   identity,
   type: typeOf(identity),
   kind: 'PodDisruptionBudget',
+  shortNames: ['pdb'],
   namespaced: true,
   nouns: { one: 'PodDisruptionBudget', other: 'PodDisruptionBudgets' },
   page: 'poddisruptionbudgets',

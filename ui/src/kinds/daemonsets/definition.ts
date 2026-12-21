@@ -23,6 +23,7 @@ export const daemonSetDefinition: KindDefinition<DaemonSetRow> = {
   identity,
   type: typeOf(identity),
   kind: 'DaemonSet',
+  shortNames: ['ds'],
   namespaced: true,
   nouns: { one: 'DaemonSet', other: 'DaemonSets' },
   page: 'daemonsets',

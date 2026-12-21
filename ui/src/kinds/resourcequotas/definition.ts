@@ -23,6 +23,7 @@ export const resourceQuotaDefinition: KindDefinition<ResourceQuotaRow> = {
   identity,
   type: typeOf(identity),
   kind: 'ResourceQuota',
+  shortNames: ['quota'],
   namespaced: true,
   nouns: { one: 'ResourceQuota', other: 'ResourceQuotas' },
   page: 'resourcequotas',

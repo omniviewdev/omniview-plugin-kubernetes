@@ -20,6 +20,7 @@ export const endpointSliceDefinition: KindDefinition<EndpointSliceRow> = {
   identity,
   type: typeOf(identity),
   kind: 'EndpointSlice',
+  shortNames: [],
   namespaced: true,
   nouns: { one: 'EndpointSlice', other: 'EndpointSlices' },
   page: 'endpointslices',

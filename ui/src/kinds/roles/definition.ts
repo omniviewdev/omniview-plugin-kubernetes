@@ -17,6 +17,7 @@ export const roleDefinition: KindDefinition<RoleRow> = {
   identity,
   type: typeOf(identity),
   kind: 'Role',
+  shortNames: [],
   namespaced: true,
   nouns: { one: 'Role', other: 'Roles' },
   page: 'roles',

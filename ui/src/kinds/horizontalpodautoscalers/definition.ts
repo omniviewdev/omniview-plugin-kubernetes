@@ -74,6 +74,7 @@ export const horizontalPodAutoscalerDefinition: KindDefinition<HorizontalPodAuto
   identity,
   type: typeOf(identity),
   kind: 'HorizontalPodAutoscaler',
+  shortNames: ['hpa'],
   namespaced: true,
   nouns: { one: 'HorizontalPodAutoscaler', other: 'HorizontalPodAutoscalers' },
   page: 'horizontalpodautoscalers',

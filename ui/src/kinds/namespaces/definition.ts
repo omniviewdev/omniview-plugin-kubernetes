@@ -50,6 +50,7 @@ export const namespaceDefinition: KindDefinition<NamespaceRow> = {
   identity,
   type: typeOf(identity),
   kind: 'Namespace',
+  shortNames: ['ns'],
   namespaced: false,
   nouns: { one: 'Namespace', other: 'Namespaces' },
   page: 'namespaces',

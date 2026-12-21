@@ -3,7 +3,6 @@ import type { PageV1, PaletteResourceAddressV1, PaletteV1, SidebarNodeV1 } from 
 
 import { discoveredApiGroup, discoveredDetail } from '../discovered/catalog';
 import { OVERVIEW_ENTRY } from '../overview/entry';
-import { SHORT_NAMES } from '../palette/shortNames';
 import type { SidebarCounts } from '../sidebar/count';
 
 import { clusterRoleBindingDefinition } from './clusterrolebindings/definition';
@@ -124,9 +123,9 @@ export function kindsOnScreen(open: readonly string[]): readonly AnyKind[] {
 
 /**
  * The other names a kind's page is known by, which the palette finds it by (the contract's sidebar `keywords`, C1e): the Kind as the API spells it (`Pod`, for a person who types the singular) and the short names `kubectl`
- * accepts (`po`; `palette/shortNames.ts`, held to a real server's discovery). One word each, and at most two for any kind here, within the contract's eight; `list` is not one (as an alias of every kind it would be an exact name of all of them).
+ * accepts (`po`; the kind's `shortNames`, held to a real server's discovery by `index.test.ts`). One word each, and at most two for any kind here, within the contract's eight; `list` is not one (as an alias of every kind it would be an exact name of all of them).
  */
-const keywordsOf = (kind: AnyKind): readonly string[] => [kind.kind, ...(SHORT_NAMES[kind.type] ?? [])];
+const keywordsOf = (kind: AnyKind): readonly string[] => [kind.kind, ...kind.shortNames];
 
 const entryOf = (kind: AnyKind, counts: SidebarCounts | undefined): SidebarNodeV1 => ({
   id: kind.page,

@@ -72,6 +72,7 @@ export const storageClassDefinition: KindDefinition<StorageClassRow> = {
   identity,
   type: typeOf(identity),
   kind: 'StorageClass',
+  shortNames: ['sc'],
   namespaced: false,
   nouns: { one: 'StorageClass', other: 'StorageClasses' },
   page: 'storageclasses',
