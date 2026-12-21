@@ -21,7 +21,7 @@ export function useNodeShell({ name, panel, settings, route: { page, connection 
   const terminal = panel?.terminal;
   const witness = terminal && record ? extensionRootOf(record) : undefined;
   const os = record === undefined ? undefined : nodeDetail(record).metadata.labels['kubernetes.io/os'];
-  // The page holds the dialog in a row of the Details card (`../detail/view.tsx`): a Node with none has no place to draw it, so the command is not offered.
+  // A Node with no Details rows says too little to be asked about: the command is not offered.
   const placed = record !== undefined && nodeOverview(record).details.length > 0;
   const reason = terminal === undefined ? 'Not in this version' : witness === undefined ? 'Not connected' : os !== undefined && os !== 'linux' ? 'Linux nodes only' : placed ? undefined : 'No node info';
   const [asking, setAsking] = useState<ConfirmationTarget>();

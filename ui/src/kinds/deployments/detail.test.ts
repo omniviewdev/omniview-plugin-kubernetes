@@ -88,7 +88,7 @@ describe('a Deployment that states every optional row of the Details card (detai
 
   it('says what the Service account is as plain text: the plugin has no page of that kind, so there is no link to nowhere', () => {
     const fact = deploymentOverview(record(object)).details.find((candidate) => candidate.label === 'Service account');
-    expect(fact?.value).toMatchObject({ kind: 'ref', ref: { kind: 'ServiceAccount', name: 'builder', namespace: 'detail' }, text: 'builder' });
+    expect(fact?.cell).toEqual({ kind: 'ref', text: 'builder' });
   });
 
   it('has the Available and Progressing conditions, as the object states them', () => {
@@ -217,7 +217,7 @@ describe('the strategy, the selector and the counts, against `kubectl describe`'
 
     it(`${id}: the Selector row is describe's selector, chip for chip`, () => {
       const items = deploymentOverview(record(object)).details.find((fact) => fact.label === 'Selector');
-      const shown = items?.value.kind === 'tags' ? items.value.items.map((item) => (item.value === undefined ? item.key : `${item.key}=${item.value}`)) : [];
+      const shown = items?.cell.kind === 'tags' ? items.cell.items.map((item) => (item.value === undefined ? item.text : `${item.text}=${item.value}`)) : [];
       // kubectl joins the requirements with commas, writes `!key` for DoesNotExist and `key in (a,b)` with the values sorted.
       const requirements = (fields.get('Selector') ?? '').split(/,(?![^(]*\))/);
       const normal = (text: string) => text.replace(/^!(.+)$/, '$1 DoesNotExist').replace(/ (in|notin) \(([^)]*)\)$/, (_, operator: string, values: string) => ` ${operator === 'in' ? 'In' : 'NotIn'} (${values.split(',').sort().join(', ')})`);

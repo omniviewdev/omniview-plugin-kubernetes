@@ -96,11 +96,11 @@ describe('each state of the rule, as the rows say it', () => {
   it('says a Job that runs by what it has done of what it wants, and for how long it has run', () => {
     const { object } = found('states/running');
     expect(jobOverview(record(object)).state).toEqual({ word: 'Running', role: 'running' });
-    expect(jobOverview(record(object)).details.map((fact) => [fact.label, fact.value])).toEqual([
+    expect(jobOverview(record(object)).details.map((fact) => [fact.label, fact.cell])).toEqual([
       ['Completions', { kind: 'text', text: '0/1' }],
       ['Parallelism', { kind: 'text', text: '1' }],
       ['Backoff limit', { kind: 'text', text: '6' }],
-      ['Duration', { kind: 'running', since: at('2026-11-21T08:23:18Z') }],
+      ['Duration', { kind: 'elapsed', since: at('2026-11-21T08:23:18Z') }],
     ]);
   });
 
@@ -156,7 +156,7 @@ describe('a Job a CronJob made', () => {
   it('names the CronJob that controls it as an object of its namespace, between the backoff limit and the rest', () => {
     for (const [id, name] of [['more/done-29920824', 'done'], ['more/forbid-29920824', 'forbid']] as const) {
       const fact = jobOverview(record(found(id).object)).details.find((candidate) => candidate.label === 'Owner');
-      expect(fact?.value, id).toEqual({ kind: 'ref', ref: { kind: 'CronJob', name, namespace: 'more' }, text: `CronJob ${name}` });
+      expect(fact?.cell, id).toEqual({ kind: 'ref', text: `CronJob ${name}` });
       expect(rows(found(id).object).map(([label]) => label).slice(0, 4), id).toEqual(['Completions', 'Parallelism', 'Backoff limit', 'Owner']);
     }
   });
@@ -177,20 +177,20 @@ describe('the time a Job started, and how long it has run', () => {
 
   it('says when it started only when that is a minute or more after it was made: a Job starts a moment after, and the age says so', () => {
     expect(rows(startedAfter(59_000)).map(([label]) => label)).not.toContain('Started');
-    expect(jobOverview(record(startedAfter(60_000))).details.find((fact) => fact.label === 'Started')?.value).toEqual({ kind: 'moment', at: created + 60_000 });
+    expect(jobOverview(record(startedAfter(60_000))).details.find((fact) => fact.label === 'Started')?.cell).toEqual({ kind: 'age', at: created + 60_000 });
     expect(rows(startedAfter(90_000)).map(([label]) => label)).toEqual(['Completions', 'Parallelism', 'Backoff limit', 'Started', 'Duration']);
   });
 
   it('says the time since the start while it runs, in epoch milliseconds, and the time it took, as words, once it is over', () => {
-    expect(jobOverview(record(startedAfter(90_000))).details.find((fact) => fact.label === 'Duration')?.value).toEqual({ kind: 'running', since: created + 90_000 });
+    expect(jobOverview(record(startedAfter(90_000))).details.find((fact) => fact.label === 'Duration')?.cell).toEqual({ kind: 'elapsed', since: created + 90_000 });
     const { object: done } = found('batch/nightly-report');
-    expect(jobOverview(record(done)).details.find((fact) => fact.label === 'Duration')?.value).toEqual({ kind: 'text', text: '9 s' });
+    expect(jobOverview(record(done)).details.find((fact) => fact.label === 'Duration')?.cell).toEqual({ kind: 'text', text: '9 s' });
   });
 
   it('says when a finished Job started, with the instant in milliseconds, when it started late', () => {
     const { object: done } = found('batch/nightly-report');
     const late = { ...done, status: { ...done.status, startTime: '2026-11-21T08:25:00Z', completionTime: '2026-11-21T08:26:00Z' } };
-    expect(jobOverview(record(late)).details.find((fact) => fact.label === 'Started')?.value).toEqual({ kind: 'moment', at: at('2026-11-21T08:25:00Z') });
+    expect(jobOverview(record(late)).details.find((fact) => fact.label === 'Started')?.cell).toEqual({ kind: 'age', at: at('2026-11-21T08:25:00Z') });
     expect(duration(late)).toBe('1 min');
   });
 });
@@ -275,7 +275,7 @@ describe('the rows of each Job, against `kubectl describe`', () => {
       }
 
       const [kind, name] = controlled.split('/');
-      expect(fact?.value).toEqual({ kind: 'ref', ref: { kind, name, namespace: object.metadata.namespace }, text: `${kind} ${name}` });
+      expect(fact?.cell).toEqual({ kind: 'ref', text: `${kind} ${name}` });
     });
 
     it(`${id}: the labels are the object's, and the annotations are the object's with every credential and the last applied configuration masked`, () => {

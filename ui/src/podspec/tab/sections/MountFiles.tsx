@@ -1,9 +1,9 @@
 import { MissingValue, ResourceChip } from '@omniviewdev/kit';
 
+import type { Resolve } from '../../../kinds/definition';
 import { previewOf } from '../../env';
 import type { MountFile } from '../../mountFiles';
 import { useObjectVisual } from '../../objectVisual';
-import type { Resolve } from '../../sections';
 import { lookOf } from '../../volumes';
 
 import { CoveredValue, type CoveredValueProps } from './CoveredValue';

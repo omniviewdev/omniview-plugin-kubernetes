@@ -1,8 +1,8 @@
 import { SectionCard } from '@omniviewdev/kit';
 
+import type { Resolve } from '../../../kinds/definition';
 import type { FactRow } from '../../facts';
 import type { PortRow } from '../../ports';
-import type { Resolve } from '../../sections';
 import type { PaneAction } from '../actions';
 
 import { Facts } from './Facts';

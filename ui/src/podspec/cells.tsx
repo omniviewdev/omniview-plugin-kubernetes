@@ -1,92 +1,16 @@
-import {
-  AccessChip,
-  ChipRow,
-  KindLabel,
-  MiddleEllipsis,
-  MissingValue,
-  ResourceChip,
-  ResourceGlyph,
-  Stack,
-  tip,
-  type ChipRowItem,
-  type LinkTarget,
-} from '@omniviewdev/kit';
+import { ChipRow, KindLabel, MiddleEllipsis, MissingValue, ResourceChip, tip, type ChipRowItem, type LinkTarget } from '@omniviewdev/kit';
 
 import type { ObjectRef } from '../kinds/detail/overview';
 
 import styles from './cells.module.css';
-import type { ContainerKind, ContainerRow } from './containers';
 import { chromeOf } from './measure';
 import { useObjectVisual, type ObjectVisualOf } from './objectVisual';
 import type { VolumeRow, VolumeSource } from './volumes';
 
-// What the cells of the tables of a template draw: the containers' and the volumes'. `sections.tsx` chooses the cell for a column; this file decides how it is drawn, from the kit's atoms.
+// What the Mounts section of the Containers tab draws for a volume's type and source, from the kit's atoms. (The tables of the Overview say the same in cells: `sections.tsx`.)
 
 /** Where a reference to another object goes, or undefined when the plugin has no page for its kind. */
 type Resolve = (ref: ObjectRef) => LinkTarget | undefined;
-
-/** A run of text that may be longer than its column: one line, whole in the tip. A missing one is the dash, named for what is missing. */
-export function Run({ text, name, mono = false, tip: said = text }: { readonly text: string | undefined; readonly name: string; readonly mono?: boolean; readonly tip?: string | undefined }) {
-  if (text === undefined) {
-    return <MissingValue name={name} />;
-  }
-
-  return (
-    <span className={mono ? `${styles.clip} ${styles.mono}` : styles.clip} data-ov-tip={said}>
-      {text}
-    </span>
-  );
-}
-
-/** A container's name after its glyph: the visual the window's store holds for it (its image's project, say), else the generic container glyph. */
-export function ContainerNameCell({ row }: { readonly row: ContainerRow }) {
-  return (
-    <Stack direction="row" gap={6} align="center">
-      <ResourceGlyph visual={row.visual} fallback="box" size={16} label={`${row.name} container`} />
-      <MiddleEllipsis>{row.name}</MiddleEllipsis>
-    </Stack>
-  );
-}
-
-/** The image in the code face, cut in the middle: its name and tag stay whole, the registry and the path give way first. */
-export function ImageCell({ row }: { readonly row: ContainerRow }) {
-  if (row.image === undefined) {
-    return <MissingValue name="No image" />;
-  }
-
-  return (
-    <div className={styles.mono}>
-      <MiddleEllipsis tail={row.imageTail}>{row.image}</MiddleEllipsis>
-    </div>
-  );
-}
-
-export function ReadyCell({ ready }: { readonly ready: boolean | undefined }) {
-  // A bare Yes or No is a plain word, never a state (design 13 SR2).
-  return ready === undefined ? <MissingValue name="No readiness" /> : ready ? 'Yes' : 'No';
-}
-
-// --- the volumes ------------------------------------------------------------------------------------------------------------------------------------------------------
-
-/** What an init or a debug container is called in the tip of its name: a regular one says nothing. */
-const CONTAINER_WORDS: Readonly<Partial<Record<ContainerKind, string>>> = { init: 'Init container', ephemeral: 'Debug container' };
-
-
-/**
- * The name of a volume. The first row of a volume says it as the name of the row; the row of another mount of the same volume says it again in the muted colour, so a row that scrolls into view alone still says whose
- * mount it is, and a screen reader reads each row whole.
- */
-export function VolumeNameCell({ row }: { readonly row: VolumeRow }) {
-  // The mark says "the same volume as the row above" without the colour: in a theme where muted text is hardly different from plain text, the repeated name would read as the first row of another volume.
-  return row.first ? (
-    row.volume
-  ) : (
-    <span className={styles.continued}>
-      <span aria-hidden="true">{'\u21b3 '}</span>
-      {row.volume}
-    </span>
-  );
-}
 
 /** The kind of a volume, as its glyph and one compact word, on the first row of it. */
 export function VolumeTypeCell({ row }: { readonly row: VolumeRow }) {
@@ -146,44 +70,4 @@ export function VolumeSourceCell({ row, resolve }: { readonly row: VolumeRow; re
   }
 
   return <ChipRow items={row.sources.map((source) => sourceItem(source, resolve, visualOf))} />;
-}
-
-/** The container that mounts the volume here. An init or a debug container says so in the tip of its name. */
-export function MountContainerCell({ row }: { readonly row: VolumeRow }) {
-  const { mount } = row;
-  if (mount === undefined) {
-    return null;
-  }
-
-  return <MiddleEllipsis {...tip(CONTAINER_WORDS[mount.kind])}>{mount.container}</MiddleEllipsis>;
-}
-
-/**
- * Where the container mounts it, in the code face. A long path gives way in the middle of its start, and what stays whole is its last segments, never part of a word. The path inside the volume that is mounted (`subPath`) is
- * a muted suffix that stays whole, after a mark that is not the one the facts use, with its words for a screen reader; a volume that nothing mounts says so with a dash.
- */
-export function MountPathCell({ row }: { readonly row: VolumeRow }) {
-  const { mount } = row;
-  if (mount === undefined) {
-    return <MissingValue name="Not mounted" />;
-  }
-
-  return (
-    <div className={`${styles.mono} ${styles.pathline}`}>
-      <MiddleEllipsis path>{mount.path}</MiddleEllipsis>
-      {mount.subPath === undefined ? null : (
-        <span className={styles.suffix} {...tip(`Sub path ${mount.subPath}`)}>
-          <span aria-hidden="true">{'\u203a '}</span>
-          <span className={styles.hidden}>sub path </span>
-          {mount.subPath}
-        </span>
-      )}
-    </div>
-  );
-}
-
-/** How the container mounts it: read only with a lock, or read and write. */
-export function MountAccessCell({ row }: { readonly row: VolumeRow }) {
-  const { mount } = row;
-  return mount === undefined ? null : <AccessChip mode={mount.readOnly ? 'read-only' : 'read-write'} />;
 }

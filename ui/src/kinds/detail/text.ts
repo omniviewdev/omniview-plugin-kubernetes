@@ -6,6 +6,26 @@ import type { TagItem } from '@omniviewdev/kit';
 /** `10 revisions`, `1 key`: the number, grouped by thousands, and its noun, plural unless it is one. */
 export const counted = (value: number, word: string): string => `${value.toLocaleString('en-US')} ${word}${value === 1 ? '' : 's'}`;
 
+/** `a, b, c, +2 more ports`: the first `shown` of the items, then how many were left out, so that what a bound cuts is said and never silently lost. */
+export function firstOf(items: readonly string[], shown: number, noun: string, separator = ', '): string {
+  const all = items.join(separator);
+  if (items.length <= shown && all.length <= TEXT_ROOM) {
+    return all;
+  }
+
+  // Whole items only, and the suffix kept inside the room the host keeps: the host clips what is past it, and the count must not be what it clips.
+  const suffix = (left: number): string => `${separator}+${left.toLocaleString('en-US')} more ${noun}`;
+  let kept = Math.min(shown, items.length);
+  while (kept > 1 && items.slice(0, kept).join(separator).length + suffix(items.length - kept).length > TEXT_ROOM) {
+    kept -= 1;
+  }
+
+  return `${items.slice(0, kept).join(separator)}${suffix(items.length - kept)}`;
+}
+
+/** The longest a text of a cell or a row's line is before the host clips it. */
+const TEXT_ROOM = 512;
+
 /** The longest title the host reads (its contract, K2c-2): a longer one is dropped and the page says "not found" for a deleted object. */
 const MAX_TITLE = 120;
 const DELETED = ' was deleted';

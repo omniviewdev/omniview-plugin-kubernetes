@@ -1,65 +1,47 @@
-import { CellView, MissingValue, type DataTableColumn, type LinkTarget } from '@omniviewdev/kit';
-import type { DetailSection, DetailTableSection } from '@omniviewdev/runtime/ui/pages/v1';
+import type { Cell } from '@omniviewdev/kit';
+import type { DetailSection, DetailTableColumn, DetailTableSection } from '@omniviewdev/runtime/ui/pages/v1';
 
-import type { ObjectRef } from '../kinds/detail/overview';
-import { stateCell } from '../kinds/display';
+import type { Resolve } from '../kinds/definition';
+import { blank as BLANK, none, stateCell } from '../kinds/display';
 
-import {
-  ContainerNameCell,
-  ImageCell,
-  MountAccessCell,
-  MountContainerCell,
-  MountPathCell,
-  ReadyCell,
-  Run,
-  VolumeNameCell,
-  VolumeSourceCell,
-  VolumeTypeCell,
-} from './cells';
 import { CONTAINER_KIND_TITLES, type ContainerKind, type ContainerRow } from './containers';
-import { sourceRun } from './measure';
 import type { PodSpecModel } from './model';
-import type { VolumeRow, VolumesModel } from './volumes';
+import type { VolumeRow, VolumeSource, VolumesModel } from './volumes';
 
-// The tables that a template draws, as the sections of an Overview (the contribution contract's `DetailTableSection`): its containers, its init and debug containers, and its volumes. The Pod's page and the pages of the
-// workloads that make Pods draw them from here, each from its own rows, so they are the same tables wherever they are. What a table says is the model's (`model.ts`); this file decides how it is drawn.
+// The tables that a template draws, as the sections of an Overview (the contribution contract's `DetailTableSection`, whose cells are the vocabulary `omniview.cell/v1`): its containers, its init and debug containers, and its
+// volumes. The Pod's page and the pages of the workloads that make Pods draw them from here, each from its own rows, so they are the same tables wherever they are. What a table says is the model's (`model.ts`); this file decides
+// which cell each column has.
 
-/** Where a reference to another object goes, or undefined when the plugin has no page for its kind: the plugin's one answer, which every page asks. */
-export type Resolve = (ref: ObjectRef) => LinkTarget | undefined;
+/** What a muted word says of a container that is not a regular one, in the tip of its name. */
+const CONTAINER_WORDS: Readonly<Partial<Record<ContainerKind, string>>> = { init: 'Init container', ephemeral: 'Debug container' };
 
 // --- the containers ---------------------------------------------------------------------------------------------------------------------------------------------------
 
-const columnsOfContainers = new Map<string, ReadonlyArray<DataTableColumn<ContainerRow>>>();
+const text = (value: string | undefined, reason: string, mono = false, tip?: string): Cell =>
+  value === undefined ? none(reason) : { kind: 'text', text: value, ...(mono ? { mono: true as const } : {}), ...(tip === undefined ? {} : { tip }) };
+
+const columnsOfContainers = new Map<string, ReadonlyArray<DetailTableColumn<ContainerRow>>>();
 
 /**
  * The columns of a table of containers. The Ports and Resources columns are drawn only when some row has something to put in them (a column that says nothing in any row is not drawn, as in the mock), and an init or a debug
- * container has no Ready. The image keeps what is left of the row (its name and tag stay whole when it is cut) and measures in the code face it is drawn in; the quantities and the states have the widths of their formats, and
- * a longer run is cut with its whole text in the tip. A table of the containers of a template (`status` false) has no State, Ready or Restarts: it runs nothing, so it has nothing to say of them. A table keeps the identity of
- * its columns across renders, so each combination is built once.
+ * container has no Ready. The quantities and the states have the widths of their formats. A table of the containers of a template (`status` false) has no State, Ready or Restarts: it runs nothing, so it has nothing to say of
+ * them. A table keeps the identity of its columns across renders, so each combination is built once.
  */
-function containerColumns(kind: ContainerKind, ports: boolean, resources: boolean, status: boolean): ReadonlyArray<DataTableColumn<ContainerRow>> {
+function containerColumns(kind: ContainerKind, ports: boolean, resources: boolean, status: boolean): ReadonlyArray<DetailTableColumn<ContainerRow>> {
   const id = `${kind}:${String(ports)}:${String(resources)}:${String(status)}`;
   let columns = columnsOfContainers.get(id);
   if (columns === undefined) {
     columns = [
-      { id: 'name', header: 'Name', fit: 'id', lead: 22, text: (row) => row.name, cell: (row) => <ContainerNameCell row={row} /> },
-      { id: 'image', header: 'Image', fit: 'flex', text: (row) => [{ text: row.image ?? '', font: 'mono' }], keepEnd: (row) => row.imageTail, cell: (row) => <ImageCell row={row} /> },
-      ...(ports
-        ? [{ id: 'ports', header: 'Ports', fit: 'flex' as const, text: (row: ContainerRow) => [{ text: row.ports ?? '', font: 'mono' as const }], cell: (row: ContainerRow) => <Run text={row.ports} name="No ports" mono /> }]
-        : []),
-      ...(resources ? [{ id: 'resources', header: 'Resources', fit: 'flex' as const, text: (row: ContainerRow) => row.resources ?? '', cell: (row: ContainerRow) => <Run text={row.resources} name="No resources" /> }] : []),
+      { id: 'name', header: 'Name', cell: (row) => text(row.name, 'No name', false, CONTAINER_WORDS[row.kind]) },
+      { id: 'image', header: 'Image', keepEnd: (row) => row.imageTail, cell: (row) => text(row.image, 'No image', true) },
+      ...(ports ? [{ id: 'ports', header: 'Ports', cell: (row: ContainerRow) => text(row.ports, 'No ports', true) }] : []),
+      ...(resources ? [{ id: 'resources', header: 'Resources', cell: (row: ContainerRow) => text(row.resources, 'No resources') }] : []),
       ...(status
         ? [
-          { id: 'state', header: 'State', fit: 'fixed' as const, width: 116, cell: (row: ContainerRow) => <CellView cell={stateCell(row.state, 'No state')} /> },
-          ...(kind === 'regular' ? [{ id: 'ready', header: 'Ready', fit: 'fixed' as const, width: 56, cell: (row: ContainerRow) => <ReadyCell ready={row.ready} /> }] : []),
-          {
-            id: 'restarts',
-            header: 'Restarts',
-            fit: 'fixed' as const,
-            width: 112,
-            align: 'end' as const,
-            cell: (row: ContainerRow) => (row.restarts === undefined ? <MissingValue name="No restarts" /> : <Run text={row.restarts.text} name="No restarts" tip={row.restarts.tip ?? row.restarts.text} />),
-          },
+          { id: 'state', header: 'State', width: 116, cell: (row: ContainerRow) => stateCell(row.state, 'No state') },
+          // A bare Yes or No is a plain word, never a state (design 13 SR2): the bool cell with its own words reads so.
+          ...(kind === 'regular' ? [{ id: 'ready', header: 'Ready', width: 56, cell: (row: ContainerRow): Cell => (row.ready === undefined ? none('No readiness') : { kind: 'bool', value: row.ready }) }] : []),
+          { id: 'restarts', header: 'Restarts', width: 112, align: 'end' as const, cell: (row: ContainerRow) => (row.restarts === undefined ? none('No restarts') : text(row.restarts.text, 'No restarts', false, row.restarts.tip ?? row.restarts.text)) },
         ]
         : []),
     ];
@@ -84,27 +66,46 @@ function containersSection(id: string, title: string, priority: number, kind: Co
 
 // --- the volumes ------------------------------------------------------------------------------------------------------------------------------------------------------
 
-/** The mount path and the path inside the volume after it, for the measure of the column. */
-const pathText = (row: VolumeRow): string => (row.mount === undefined ? '' : `${row.mount.path}${row.mount.subPath === undefined ? '' : ` \u203a ${row.mount.subPath}`}`);
+/** What a volume's source names: a chip for each thing it names (a link when the plugin has a page for its kind) and for each fact it says. */
+function sourceCell(row: VolumeRow, resolve: Resolve): Cell {
+  if (!row.first) {
+    return BLANK;
+  }
 
-/** The columns of the Volumes table, kept by the plugin's resolver (the cells of the Source column ask it) and by whether the mounts say their container. */
-const columnsOfVolumes = new WeakMap<Resolve, readonly [ReadonlyArray<DataTableColumn<VolumeRow>>, ReadonlyArray<DataTableColumn<VolumeRow>>]>();
+  if (row.sources.length === 0) {
+    return none('No source');
+  }
+
+  return {
+    kind: 'tags',
+    // What a source says beyond its name (the type of a host path, the audience of a token, the access a claim asks for) is a chip of its own, beside it: a chip has no tip to hold it.
+    items: row.sources.flatMap((source: VolumeSource) => {
+      const to = source.ref === undefined ? undefined : resolve(source.ref);
+      return [{ text: source.text, ...(source.icon === undefined ? {} : { icon: source.icon }), ...(to === undefined ? {} : { to }) }, ...(source.tip === undefined ? [] : source.tip.split(' \u00b7 ').map((part) => ({ text: part })))];
+    }),
+  };
+}
+
+/** The mount path and the path inside the volume after it. */
+const pathText = (row: VolumeRow): string | undefined => (row.mount === undefined ? undefined : `${row.mount.path}${row.mount.subPath === undefined ? '' : ` \u203a ${row.mount.subPath}`}`);
+
+const columnsOfVolumes = new WeakMap<Resolve, readonly [ReadonlyArray<DetailTableColumn<VolumeRow>>, ReadonlyArray<DetailTableColumn<VolumeRow>>]>();
 
 /**
  * A row for each place a volume is mounted: a volume that is mounted twice is two rows, the second saying only its mount, so each mount is one line of a container, a path and an access, and a table of one-line rows draws
- * any number of them. No column has a sort key: a sort would scatter the rows of a volume. The Container column is drawn only when the template has more than one container, as the mock says its container then. The Source
- * column is as wide as its widest row needs (`sourceRun`: the words, and the room the chips take), and a row that has less room shows what fits and a `+N` chip for the rest.
+ * any number of them. The Container column is drawn only when the template has more than one container, as the mock says its container then.
  */
-function volumeColumns(resolve: Resolve, containers: boolean): ReadonlyArray<DataTableColumn<VolumeRow>> {
+function volumeColumns(resolve: Resolve, containers: boolean): ReadonlyArray<DetailTableColumn<VolumeRow>> {
   let kept = columnsOfVolumes.get(resolve);
   if (kept === undefined) {
-    const build = (withContainer: boolean): ReadonlyArray<DataTableColumn<VolumeRow>> => [
-      { id: 'name', header: 'Name', fit: 'id', text: (row) => (row.first ? row.volume : `\u21b3 ${row.volume}`), cell: (row) => <VolumeNameCell row={row} /> },
-      { id: 'type', header: 'Type', fit: 'fixed', width: 120, cell: (row) => <VolumeTypeCell row={row} /> },
-      { id: 'source', header: 'Source', fit: 'flex', text: (row) => [sourceRun(row)], cell: (row) => <VolumeSourceCell row={row} resolve={resolve} /> },
-      ...(withContainer ? [{ id: 'container', header: 'Container', fit: 'flex' as const, text: (row: VolumeRow) => row.mount?.container ?? '', cell: (row: VolumeRow) => <MountContainerCell row={row} /> }] : []),
-      { id: 'path', header: 'Mounted at', fit: 'flex', text: (row) => [{ text: pathText(row), font: 'mono' }], keepEnd: () => 20, cell: (row) => <MountPathCell row={row} /> },
-      { id: 'access', header: 'Access', fit: 'fixed', width: 72, cell: (row) => <MountAccessCell row={row} /> },
+    const build = (withContainer: boolean): ReadonlyArray<DetailTableColumn<VolumeRow>> => [
+      // The mark says "the same volume as the row above" without the colour.
+      { id: 'name', header: 'Name', cell: (row) => ({ kind: 'text', text: row.first ? row.volume : `\u21b3 ${row.volume}` }) },
+      { id: 'type', header: 'Type', width: 120, cell: (row) => (row.first ? { kind: 'tags', items: [{ text: row.mark.word, icon: row.mark.icon }] } : BLANK) },
+      { id: 'source', header: 'Source', cell: (row) => sourceCell(row, resolve) },
+      ...(withContainer ? [{ id: 'container', header: 'Container', cell: (row: VolumeRow): Cell => (row.mount === undefined ? BLANK : text(row.mount.container, 'No container', false, CONTAINER_WORDS[row.mount.kind])) }] : []),
+      { id: 'path', header: 'Mounted at', keepEnd: () => 20, cell: (row) => (row.mount === undefined ? none('Not mounted') : text(pathText(row), 'Not mounted', true, row.mount.subPath === undefined ? undefined : `Sub path ${row.mount.subPath}`)) },
+      { id: 'access', header: 'Access', width: 72, cell: (row) => (row.mount === undefined ? BLANK : { kind: 'tags', items: [{ text: row.mount.readOnly ? 'Read only' : 'Read and write', ...(row.mount.readOnly ? { icon: 'lock' as const } : {}) }] }) },
     ];
     kept = [build(false), build(true)];
     columnsOfVolumes.set(resolve, kept);

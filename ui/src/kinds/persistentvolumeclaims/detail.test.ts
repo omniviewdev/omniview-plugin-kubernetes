@@ -34,12 +34,13 @@ describe('the page of a PersistentVolumeClaim', () => {
   });
 
   it('refers to the volume and the class, so that both are links to the pages of the plugin', () => {
-    const refs = persistentVolumeClaimOverview(record(bound)).details.flatMap((fact) => (fact.value.kind === 'ref' ? [fact.value.ref] : []));
+    const refs: Array<{ readonly kind: string; readonly name: string; readonly namespace?: string | undefined }> = [];
+    persistentVolumeClaimOverview(record(bound), (ref) => { refs.push(ref); return undefined; });
     expect(refs).toEqual([{ kind: 'PersistentVolume', name: 'pvc-1234' }, { kind: 'StorageClass', name: 'fast' }]);
   });
 
   it('links the Volume field to the page of the PersistentVolume, by its name alone, and the class to the page of the StorageClass', () => {
-    const targets = persistentVolumeClaimOverview(record(bound)).details.flatMap((fact) => (fact.value.kind === 'ref' ? [[fact.label, detailTarget(fact.value.ref)] as const] : []));
+    const targets = persistentVolumeClaimOverview(record(bound), detailTarget).details.flatMap((fact) => (fact.cell.kind === 'ref' ? [[fact.label, fact.cell.to] as const] : []));
     expect(targets).toEqual([
       ['Volume', { page: 'persistentvolume', params: { name: 'pvc-1234' } }],
       ['Storage class', { page: 'storageclass', params: { name: 'fast' } }],
@@ -53,8 +54,7 @@ describe('the page of a PersistentVolumeClaim', () => {
   });
 
   it('says where a claim was made from and which Node a late binding chose, and who made and keeps it, and links the Node and the owner', () => {
-    const overview = persistentVolumeClaimOverview(
-      record({
+    const overviewHost = record({
         metadata: {
           ...metadata,
           annotations: { 'volume.beta.kubernetes.io/storage-provisioner': 'old.csi', 'volume.kubernetes.io/selected-node': 'node-a', 'meta.helm.sh/release-name': 'shop' },
@@ -63,8 +63,8 @@ describe('the page of a PersistentVolumeClaim', () => {
         },
         spec: { storageClassName: 'fast', dataSourceRef: { kind: 'VolumeSnapshot', name: 'nightly' }, resources: { requests: { storage: '1Gi' } } },
         status: { phase: 'Pending' },
-      }),
-    );
+    });
+    const overview = persistentVolumeClaimOverview(overviewHost);
     expect(rowsOf(overview)).toEqual([
       ['Storage class', 'fast'],
       ['Requested', '1 GiB'],
@@ -75,7 +75,8 @@ describe('the page of a PersistentVolumeClaim', () => {
       ['Helm release', 'shop'],
       ['Owner', 'StatefulSet db'],
     ]);
-    const refs = overview.details.flatMap((fact) => (fact.value.kind === 'ref' ? [fact.value.ref] : []));
+    const refs: Array<{ readonly kind: string; readonly name: string; readonly namespace?: string | undefined }> = [];
+    persistentVolumeClaimOverview(overviewHost, (ref) => { refs.push(ref); return undefined; });
     expect(refs).toEqual([{ kind: 'StorageClass', name: 'fast' }, { kind: 'Node', name: 'node-a' }, { kind: 'StatefulSet', name: 'db', namespace: 'shop' }]);
   });
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { aggregationCard, aggregateToTags, selectorTags } from './aggregation';
 
-const rowsOf = (card: ReturnType<typeof aggregationCard>) => card?.rows.map((row) => [row.label, row.value.kind === 'tags' ? row.value.items.map((tag) => (tag.value === undefined ? tag.key : `${tag.key}=${tag.value}`)) : row.value.kind === 'text' ? row.value.text : '']);
+const rowsOf = (card: ReturnType<typeof aggregationCard>) => card?.rows.map((row) => [row.label, row.cell.kind === 'tags' ? row.cell.items.map((tag) => (tag.value === undefined ? tag.text : `${tag.text}=${tag.value}`)) : row.cell.kind === 'text' ? row.cell.text : '']);
 
 describe('the aggregation of a ClusterRole', () => {
   it('says the labels a selector requires and what its expressions ask', () => {

@@ -1,8 +1,8 @@
 import { Chip, KeyValue, Link, Meter, Notice, SectionCard, type KeyValueRow } from '@omniviewdev/kit';
 
+import type { Resolve } from '../../../kinds/definition';
 import type { PodAffinityRow, Placement } from '../../scheduling';
 import { placementIsEmpty } from '../../scheduling';
-import type { Resolve } from '../../sections';
 
 import styles from './sections.module.css';
 

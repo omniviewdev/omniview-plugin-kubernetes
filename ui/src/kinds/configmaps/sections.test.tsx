@@ -41,8 +41,8 @@ it('asks for a ConfigMap that holds a certificate, and says for each key how man
   const asked = fake.asked.map(({ binding }) => binding);
   expect(asked[0]).toMatchObject({ source: 'read', plugin: 'kubernetes', action: 'kubernetes.data-inspect.v1', target: { route: { connection: 'kind-test' }, reference: { incarnation: 'u1' } }, params: jsonToValue({}) });
   expect(asked.every((binding) => binding.source === 'read')).toBe(true);
-  expect(result.current.map(({ id }) => id)).toEqual(['certificates']);
-  expect(result.current[0]).toMatchObject({ kind: 'card', title: 'Certificates', action: { label: 'View certificates' } });
+  expect(result.current.sections.map(({ id }) => id)).toEqual(['certificates']);
+  expect(result.current.sections[0]).toMatchObject({ kind: 'kv', title: 'Certificates', action: { label: 'View certificates' } });
 });
 
 it.each([
@@ -52,5 +52,5 @@ it.each([
 ])('does not read a ConfigMap with %s', (_what, data) => {
   const { result } = mount(data);
   expect(fake.asked).toEqual([]);
-  expect(result.current).toEqual([]);
+  expect(result.current.sections).toEqual([]);
 });

@@ -1,6 +1,7 @@
 import type { TagItem } from '@omniviewdev/kit';
+import type { DetailKvSection } from '@omniviewdev/runtime/ui/pages/v1';
 
-import { card, tagsFact, textFact, type OverviewCard } from '../detail/overview';
+import { card, tagsFact, textFact } from '../detail/overview';
 import { isObject, objects, text } from '../object';
 
 // What a ClusterRole says of aggregation, from its own fields: the selectors of its `aggregationRule` (the roles whose rules the control plane copies into it) and the labels that offer its own rules to other roles
@@ -38,7 +39,7 @@ export const aggregateToTags = (labels: Readonly<Record<string, string>>): reado
     .map(([key, value]) => ({ key, value }));
 
 /** The card of aggregation, or nothing for a role that has no part in it. */
-export function aggregationCard(body: unknown, labels: Readonly<Record<string, string>>): OverviewCard | undefined {
+export function aggregationCard(body: unknown, labels: Readonly<Record<string, string>>): DetailKvSection | undefined {
   const rule = isObject(body) && isObject(body.aggregationRule) ? body.aggregationRule : undefined;
   const selectors = (rule === undefined ? [] : (objects(rule.clusterRoleSelectors) ?? [])).map(selectorTags);
   return card(

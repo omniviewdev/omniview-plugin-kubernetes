@@ -1,8 +1,10 @@
+import type { DetailListRow } from '@omniviewdev/runtime/ui/pages/v1';
+
 import { annotationModels, labelModels } from '../detail/metadata';
 import { detailMeta, selectorOf } from '../detail/object';
-import { facts, listOf, overviewModel, presentSections, tagsFact, textFact, type KindOverview, type OverviewListRow } from '../detail/overview';
+import { facts, listOf, overviewModel, presentSections, tagsFact, textFact, type KindOverview } from '../detail/overview';
 import { helmReleaseFact, managedByFact, ownerFact } from '../detail/provenance';
-import { selectorItems, type SelectorDetail } from '../detail/text';
+import { firstOf, selectorItems, type SelectorDetail } from '../detail/text';
 import { bodyOf, count, isObject, objects, text, type Json } from '../object';
 
 import { networkPolicyRow } from './row';
@@ -89,16 +91,20 @@ const peerText = (peer: PolicyPeer): string => {
   }
 };
 
+/** How many peers and ports a rule says before it says how many more: its ports are what restrict it, so they are the last thing it would drop without a word. */
+const SHOWN_PEERS = 6;
+const SHOWN_PORTS = 16;
+
 const portText = ({ protocol, port, endPort }: PolicyPort): string =>
   port === undefined ? `${protocol} any port` : `${protocol} ${port}${endPort === undefined ? '' : `\u2013${endPort}`}`;
 
 /** The row of a rule: who first (`From` or `To`, or the words for a rule that names nobody), the ports in the line under it. */
-export function ruleRow(rule: PolicyRule, index: number, side: 'from' | 'to'): OverviewListRow {
+export function ruleRow(rule: PolicyRule, index: number, side: 'from' | 'to'): DetailListRow {
   const word = side === 'from' ? 'From' : 'To';
   return {
     id: `${side}-${index}`,
-    title: { kind: 'text', text: rule.peers.length === 0 ? (side === 'from' ? 'From any source' : 'To any destination') : `${word} ${rule.peers.map(peerText).join('; ')}` },
-    detail: rule.ports.length === 0 ? 'On every port' : `On ${rule.ports.map(portText).join(', ')}`,
+    title: { kind: 'text', text: rule.peers.length === 0 ? (side === 'from' ? 'From any source' : 'To any destination') : `${word} ${firstOf(rule.peers.map(peerText), SHOWN_PEERS, 'peers', '; ')}` },
+    detail: rule.ports.length === 0 ? 'On every port' : `On ${firstOf(rule.ports.map(portText), SHOWN_PORTS, 'ports')}`,
   };
 }
 
@@ -108,13 +114,13 @@ export function policyTypes(types: unknown, hasEgress: boolean): readonly string
   return stated.length === 0 ? ['Ingress', ...(hasEgress ? ['Egress'] : [])] : stated;
 }
 
-const denied = (side: 'from' | 'to'): OverviewListRow =>
+const denied = (side: 'from' | 'to'): DetailListRow =>
   side === 'from'
     ? { id: 'deny-from', title: { kind: 'text', text: 'Denies all ingress' }, detail: 'No rule allows traffic to the selected Pods.' }
     : { id: 'deny-to', title: { kind: 'text', text: 'Denies all egress' }, detail: 'No rule allows traffic from the selected Pods.' };
 
 /** The rows of one direction, and how many rules the policy states there: a denial is a row and no rule, so the heading counts none. */
-function rulesOf(types: readonly string[], direction: string, rules: unknown, side: 'from' | 'to'): { readonly rows: readonly OverviewListRow[]; readonly count: number } {
+function rulesOf(types: readonly string[], direction: string, rules: unknown, side: 'from' | 'to'): { readonly rows: readonly DetailListRow[]; readonly count: number } {
   const parsed = policyRules(rules, side);
   if (parsed.length > 0) {
     return { rows: parsed.map((rule, index) => ruleRow(rule, index, side)), count: parsed.length };
@@ -123,7 +129,7 @@ function rulesOf(types: readonly string[], direction: string, rules: unknown, si
   return { rows: types.includes(direction) ? [denied(side)] : [], count: 0 };
 }
 
-export const networkPolicyOverview = overviewModel((host): KindOverview => {
+export const networkPolicyOverview = overviewModel((host, resolve): KindOverview => {
   const row = networkPolicyRow(host);
   const body = bodyOf(host);
   const { metadata, spec } = isObject(body) ? body : NOTHING;
@@ -143,7 +149,7 @@ export const networkPolicyOverview = overviewModel((host): KindOverview => {
       textFact('types', 'Policy types', types.join(', ')),
       managedByFact(meta),
       helmReleaseFact(meta),
-      ownerFact(meta),
+      ownerFact(meta, resolve),
     ),
     sections: presentSections(
       listOf('ingress', 'Ingress rules', ingress.rows, { count: ingress.count, priority: 24 }),

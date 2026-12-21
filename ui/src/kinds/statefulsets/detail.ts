@@ -77,7 +77,7 @@ function replicasOf({ ready }: StatefulSetRow, { metadata, status }: StatefulSet
   return `${ready.ready}/${ready.total} ready · ${behind}`;
 }
 
-export const statefulSetOverview = overviewModel((host): KindOverview => {
+export const statefulSetOverview = overviewModel((host, resolve): KindOverview => {
   const row = statefulSetRow(host);
   const detail = statefulSetDetail(host);
   const { metadata, spec, status } = detail;
@@ -89,12 +89,12 @@ export const statefulSetOverview = overviewModel((host): KindOverview => {
     template: podSpecModel(spec.template, metadata.namespace, host.addressKey),
     details: facts(
       textFact('replicas', 'Replicas', replicasOf(row, detail)),
-      refFact('service', 'Service', service === undefined ? undefined : { kind: 'Service', name: service, namespace: metadata.namespace }, { text: service }),
+      refFact('service', 'Service', service === undefined ? undefined : { kind: 'Service', name: service, namespace: metadata.namespace }, { text: service, resolve }),
       textFact('strategy', 'Update strategy', strategyText(spec.strategy)),
       textFact('management', 'Pod management', spec.podManagementPolicy),
       textFact('retention', 'Claim retention', retentionText(spec.retention)),
       textFact('revision', 'Revision', status?.updateRevision, { mono: true }),
-      refFact('serviceAccount', 'Service account', account === undefined ? undefined : { kind: 'ServiceAccount', name: account, namespace: metadata.namespace }, { text: account }),
+      refFact('serviceAccount', 'Service account', account === undefined ? undefined : { kind: 'ServiceAccount', name: account, namespace: metadata.namespace }, { text: account, resolve }),
       tagsFact('selector', 'Selector', selectorItems(spec.selector), { wide: true }),
     ),
     conditions: conditionRows(status?.conditions),

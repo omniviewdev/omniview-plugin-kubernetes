@@ -1,7 +1,7 @@
 import type { LinkTarget } from '@omniviewdev/kit';
 import type { DetailListSection } from '@omniviewdev/runtime/ui/pages/v1';
 
-import type { ObjectRef } from '../kinds/detail/overview';
+import { notesFirst, viewAll, type ObjectRef } from '../kinds/detail/overview';
 
 import { POD_USERS } from './plan';
 import type { User } from './usedBy';
@@ -49,7 +49,7 @@ export type UsedByCard = {
 
 type Row = DetailListSection['rows'][number];
 
-const say = (id: string, title: string, detail: string): Row => ({ id, title, detail });
+const say = (id: string, title: string, detail: string): Row => ({ id, title: { kind: 'text', text: title }, detail });
 
 const pods = (count: number): string => `${count.toLocaleString('en-US')} ${count === 1 ? 'Pod' : 'Pods'}`;
 
@@ -60,10 +60,10 @@ function rowOf(user: User, { kindName, resolve, qualified }: Pick<UsedByCard, 'k
   const said = [...user.uses, ...(user.pods === 0 && user.own && Object.hasOwn(WORKLOADS, user.type) ? ['no Pods running'] : [])].join(' · ');
   const row = {
     id: user.id,
-    title: qualified && user.namespace !== '' ? `${kind} ${user.namespace}/${user.name}` : `${kind} ${user.name}`,
+    title: { kind: 'text', text: qualified && user.namespace !== '' ? `${kind} ${user.namespace}/${user.name}` : `${kind} ${user.name}` },
     ...(said === '' ? {} : { detail: `${said.charAt(0).toUpperCase()}${said.slice(1)}` }),
-    ...(user.pods === 0 ? {} : { meta: pods(user.pods) }),
-  };
+    ...(user.pods === 0 ? {} : { meta: { kind: 'text', text: pods(user.pods) } }),
+  } satisfies Row;
   return target === undefined ? row : { ...row, to: target };
 }
 
@@ -100,11 +100,9 @@ export function usedBySection(card: UsedByCard): DetailListSection {
   }
 
   const shown = expanded ? users : users.slice(0, SHOWN);
-  const rows = shown.map((user) => rowOf(user, card));
-  if (!whole) {
-    rows.push(say('incomplete', unobserved ? 'More may use this' : 'More use this', unobserved ? `Part of ${scope} was not observed, so this list may be incomplete.` : 'The answer was cut at the history\u2019s bound.'));
-  }
+  const notes = whole ? [] : [say('incomplete', unobserved ? 'More may use this' : 'More use this', unobserved ? `Part of ${scope} was not observed, so this list may be incomplete.` : 'The answer was cut at the history\u2019s bound.')];
+  const rows = notesFirst(notes, shown.map((user) => rowOf(user, card)), whole);
 
-  const action = users.length > SHOWN ? { label: expanded ? 'Show fewer' : `View all ${users.length.toLocaleString('en-US')}`, onSelect: card.toggle } : undefined;
+  const action = users.length > SHOWN ? { label: expanded ? 'Show fewer' : viewAll(users.length, notes.length, true), onSelect: card.toggle } : undefined;
   return { ...base, ...(whole ? { count: users.length } : {}), rows, ...(action === undefined ? {} : { action }) };
 }

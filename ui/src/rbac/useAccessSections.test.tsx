@@ -25,13 +25,13 @@ describe('the Bound to card of a role', () => {
     const { result } = renderHook(() => useBoundSections({ history: undefined, pluginID: 'kubernetes', shown: role, record: undefined, target: undefined }));
 
     expect(binding).toHaveBeenLastCalledWith(undefined);
-    expect(result.current).toEqual([]);
+    expect(result.current.sections).toEqual([]);
   });
 
   it('is drawn, and bound, once the page holds the record', () => {
     const { result } = renderHook(() => useBoundSections({ history: undefined, pluginID: 'kubernetes', shown: role, record: role, target: undefined }));
 
     expect(binding).toHaveBeenLastCalledWith(expect.objectContaining({ source: 'graph', read: 'neighbourhood', request: expect.objectContaining({ target: expect.objectContaining({ reference: role.record.reference }) }) }));
-    expect(result.current).toHaveLength(1);
+    expect(result.current.sections).toHaveLength(1);
   });
 });

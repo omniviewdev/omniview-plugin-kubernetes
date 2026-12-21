@@ -1,6 +1,6 @@
+import type { DetailKvSection, DetailListSection } from '@omniviewdev/runtime/ui/pages/v1';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { OverviewCard, OverviewList } from '../kinds/detail/overview';
 
 import type { EndpointCounts } from './read';
 import { endpointsSection, selectedPodsSection } from './sections';
@@ -13,8 +13,8 @@ const words = { namespace: 'shop', subject: 'Service' };
 const retry = vi.fn();
 const ready = <T>(value: T): NetworkRead<T> => ({ kind: 'ready', value });
 const pods = (over: Partial<Extract<SelectedPods, { state: 'ok' }>> = {}): SelectedPods => ({ state: 'ok', total: 2, ready: 1, truncated: false, incomplete: false, cut: false, read: 2, refreshFailed: false, items: [{ name: 'a', phase: 'Running', ready: true }, { name: 'b', phase: 'Running', ready: false }], ...over });
-const list = (read: NetworkRead<SelectedPods | undefined>): OverviewList => selectedPodsSection('pods', 'Selected Pods', read, words, retry);
-const texts = (section: OverviewList) => section.rows.map((row) => (row.title.kind === 'text' ? row.title.text : row.title.kind === 'ref' ? row.title.text : '?'));
+const list = (read: NetworkRead<SelectedPods | undefined>): DetailListSection => selectedPodsSection('pods', 'Selected Pods', read, words, retry);
+const texts = (section: DetailListSection) => section.rows.map((row) => (row.title.kind === 'text' ? row.title.text : row.title.kind === 'ref' ? row.title.text : '?'));
 
 describe('the Pods a selector finds', () => {
   it('are how many are ready, then a row for each, a link to the Pod with its phase, and whether it is ready, counted in the heading', () => {
@@ -22,8 +22,8 @@ describe('the Pods a selector finds', () => {
     expect(section.count).toBe(2);
     expect(texts(section)).toEqual(['1 of 2 ready', 'a', 'b']);
     expect(section.rows.slice(1)).toEqual([
-      { id: 'pod/a', title: { kind: 'ref', ref: { kind: 'Pod', name: 'a', namespace: 'shop' }, text: 'a' }, detail: 'Running', meta: { kind: 'text', text: 'Ready' } },
-      { id: 'pod/b', title: { kind: 'ref', ref: { kind: 'Pod', name: 'b', namespace: 'shop' }, text: 'b' }, detail: 'Running', meta: { kind: 'text', text: 'Not ready' } },
+      { id: 'pod/a', title: { kind: 'ref', text: 'a' }, detail: 'Running', meta: { kind: 'text', text: 'Ready' } },
+      { id: 'pod/b', title: { kind: 'ref', text: 'b' }, detail: 'Running', meta: { kind: 'text', text: 'Not ready' } },
     ]);
   });
 
@@ -63,7 +63,7 @@ describe('the Pods a selector finds', () => {
     const cap = section.rows.find((row) => row.id === 'cap');
     expect(cap?.title).toMatchObject({ text: 'The host stopped reading at 2 Pods' });
     expect(cap?.detail).toContain('first of what the host read');
-    expect(section.count).toBeNull();
+    expect(section.count).toBeUndefined();
   });
 
   it('say how many rows are listed from the rows there are, whatever the limit of the delivery was', () => {
@@ -90,7 +90,7 @@ describe('the Pods a selector finds', () => {
 
   it('have no count when the host says its count is a lower bound: the number is of what it reached, not of the cluster', () => {
     const section = list(ready(pods({ total: 1000, ready: undefined, truncated: true, incomplete: true })));
-    expect(section.count).toBeNull();
+    expect(section.count).toBeUndefined();
     expect(section.rows.find((row) => row.id === 'more')).toMatchObject({ title: { text: '998 more (at least)' } });
   });
 
@@ -117,33 +117,33 @@ describe('the Pods a selector finds', () => {
 
   it('are no zero when the host says that none was found but that it did not look at everything: the list says so in a row of its own, and draws no ready summary', () => {
     const section = list(ready(pods({ total: 0, ready: undefined, items: [], incomplete: true, read: 0 })));
-    expect(section.count).toBeNull();
+    expect(section.count).toBeUndefined();
     expect(texts(section)).toEqual(['Not every Pod could be read']);
   });
 
   it('keeps an incomplete answer visible beside the Pods it has, and counts no one of the warnings as a Pod', () => {
     const section = list(ready(pods({ incomplete: true, ready: undefined })));
     expect(texts(section)).toContain('Not every Pod could be read');
-    expect(section.count).toBeNull();
+    expect(section.count).toBeUndefined();
   });
 
   it('say that the object has no selector', () => {
     const section = list(ready(undefined));
     expect(texts(section)).toEqual(['No selector']);
-    expect(section.count).toBeNull();
+    expect(section.count).toBeUndefined();
   });
 
   it('say that a read is on its way, and draw no count', () => {
     const section = list({ kind: 'loading' });
     expect(texts(section)).toEqual(['Reading Pods']);
-    expect(section.count).toBeNull();
+    expect(section.count).toBeUndefined();
   });
 
   it('say what the credential may not list as that and never as none, with no Retry (asking again would be refused again)', () => {
     const section = list(ready({ state: 'forbidden' }));
     expect(texts(section)).toEqual(["Can't tell which Pods"]);
     expect(section.rows[0]?.detail).toContain('may not list Pods in shop');
-    expect(section.count).toBeNull();
+    expect(section.count).toBeUndefined();
     expect(section.action).toBeUndefined();
   });
 
@@ -157,7 +157,7 @@ describe('the Pods a selector finds', () => {
 
 describe('the endpoints of a Service', () => {
   const counts = (over: Partial<Extract<EndpointCounts, { state: 'ok' }>> = {}): EndpointCounts => ({ state: 'ok', total: 3, ready: 3, notReady: 0, terminating: 0, slices: 1, truncated: false, ...over });
-  const rows = (section: OverviewCard | OverviewList) => (section.kind === 'card' ? section.rows.map((row) => [row.label, row.value.kind === 'text' ? row.value.text : '?']) : []);
+  const rows = (section: DetailKvSection | DetailListSection) => (section.kind === 'kv' ? section.rows.map((row) => [row.label, row.cell.kind === 'text' ? row.cell.text : '?']) : []);
 
   it('are ready out of all, with the not ready and the terminating only when there are some', () => {
     expect(rows(endpointsSection(ready(counts()), words, retry))).toEqual([['Ready', '3 of 3'], ['EndpointSlices', '1 slice']]);
@@ -172,15 +172,16 @@ describe('the endpoints of a Service', () => {
     const empty = counts({ total: 0, ready: 0, slices: 0 });
     const noSlice = endpointsSection(ready(empty), words, retry);
     expect(rows(noSlice)).toEqual([['Endpoints', 'None']]);
-    expect(noSlice.kind === 'card' && noSlice.rows[0]?.value).toMatchObject({ tip: 'No EndpointSlice names this Service.' });
+    expect(noSlice.kind === 'kv' && noSlice.rows[0]?.cell).toMatchObject({ tip: 'No EndpointSlice names this Service.' });
     const noEndpoint = endpointsSection(ready(counts({ total: 0, ready: 0 })), words, retry);
-    expect(noEndpoint.kind === 'card' && noEndpoint.rows[0]?.value).toMatchObject({ tip: 'Its EndpointSlices list no endpoint.' });
+    expect(noEndpoint.kind === 'kv' && noEndpoint.rows[0]?.cell).toMatchObject({ tip: 'Its EndpointSlices list no endpoint.' });
   });
 
   it('say that a read is on its way, that the credential may not list EndpointSlices, and that a read failed, never as a count', () => {
     expect(rows(endpointsSection({ kind: 'loading' }, words, retry))).toEqual([['Endpoints', 'Reading\u2026']]);
     const forbidden = endpointsSection(ready({ state: 'forbidden' }), words, retry);
-    expect(forbidden).toMatchObject({ kind: 'list', count: null, rows: [{ title: { text: "Can't tell its endpoints" }, detail: 'This connection may not list EndpointSlices in shop.' }] });
+    expect(forbidden).toMatchObject({ kind: 'list', rows: [{ title: { text: "Can't tell its endpoints" }, detail: 'This connection may not list EndpointSlices in shop.' }] });
+    expect(forbidden).not.toHaveProperty('count');
     const failed = endpointsSection({ kind: 'failed' }, words, retry);
     expect(failed).toMatchObject({ kind: 'list', rows: [{ title: { text: "Couldn't read its endpoints" }, detail: 'The cluster did not answer. Press Retry.' }], action: { label: 'Retry' } });
   });

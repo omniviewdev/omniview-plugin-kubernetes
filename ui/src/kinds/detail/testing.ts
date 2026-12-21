@@ -1,6 +1,9 @@
+import type { Cell } from '@omniviewdev/kit';
+
 import type { CapturedObject } from '../testing';
 
-import type { DetailValue, KindOverview } from './overview';
+
+import type { KindOverview } from './overview';
 
 // Test support only: nothing in the pages imports this file. The goldens of the detail pages (`hack/kinds-capture/capture-detail.mjs`): each kind's fixture is every object of a real cluster as
 // `kubectl get -o json` prints it, and, beside it, what `kubectl describe` prints of it. A test holds a page's Details rows to the object field for field, and to `describe` where a row is a derived value.
@@ -18,21 +21,23 @@ export function parseDetailFixture<TObject extends CapturedObject = CapturedObje
   return capture;
 }
 
-/** A value of the Details card as a person reads it, in text: chips as `key=value`, a link or a moment by its words. */
-export function valueText(value: DetailValue): string {
-  switch (value.kind) {
-    case 'text': return value.text;
-    case 'tags': return value.items.map((item) => (item.value === undefined ? item.key : `${item.key}=${item.value}`)).join(', ');
-    case 'ref': return value.text;
-    case 'moment': return `at ${new Date(value.at).toISOString()}`;
-    case 'running': return `since ${new Date(value.since).toISOString()}`;
-    case 'status': return value.word;
+/** A cell of the Details card as a person reads it, in text: chips as `key=value`, a link or a moment by its words. */
+export function valueText(cell: Cell): string {
+  switch (cell.kind) {
+    case 'text': return cell.text;
+    case 'tags': return cell.items.map((item) => (item.value === undefined ? item.text : `${item.text}=${item.value}`)).join(', ');
+    case 'ref': return cell.text;
+    case 'age': return `at ${new Date(cell.at).toISOString()}`;
+    case 'elapsed': return `since ${new Date(cell.since).toISOString()}`;
+    case 'status': return cell.label;
+    case 'none': return '';
+    default: return cell.kind;
   }
 }
 
 /** The Details card as label and text, in the order the page draws it. */
 export function rowsOf(overview: KindOverview): ReadonlyArray<readonly [label: string, text: string]> {
-  return overview.details.map((fact) => [fact.label, valueText(fact.value)] as const);
+  return overview.details.map((fact) => [fact.label, valueText(fact.cell)] as const);
 }
 
 /** One row of the Details card by its label, as a person reads it; undefined when the page has no such row. */

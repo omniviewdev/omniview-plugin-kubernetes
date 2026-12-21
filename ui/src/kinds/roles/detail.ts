@@ -2,10 +2,10 @@ import { useMemo, useState } from 'react';
 
 import { Permissions } from '../../rbac/Permissions';
 import { useBoundSections } from '../../rbac/useAccessSections';
-import type { KindDetail, KindSectionsInput } from '../definition';
+import type { KindDetail, KindSections, KindSectionsInput } from '../definition';
 import { annotationModels, labelModels } from '../detail/metadata';
 import { detailMeta } from '../detail/object';
-import { facts, overviewModel, presentSections, textFact, type OverviewSection } from '../detail/overview';
+import { facts, overviewModel, presentSections, textFact } from '../detail/overview';
 import { timeOf } from '../fields';
 import { bodyOf, isObject } from '../object';
 
@@ -22,8 +22,8 @@ const rulesOfBody = (host: Parameters<typeof bodyOf>[0]): unknown => {
 };
 
 /** The rules of the role the page draws, as the matrix of the Overview, and the card of who it is bound to: the first is a way of reading the record, and the second is the graph's, a snapshot read again on the page's Refresh. */
-function useRoleSections(input: KindSectionsInput): readonly OverviewSection[] {
-  const bound = useBoundSections(input);
+function useRoleSections(input: KindSectionsInput): KindSections {
+  const { sections: bound } = useBoundSections(input);
   const { shown } = input;
   const matrix = useMemo(() => (shown === undefined ? undefined : rulesMatrix(rulesOfBody(shown))), [shown]);
   const identity = shown?.addressKey ?? '';
@@ -32,7 +32,7 @@ function useRoleSections(input: KindSectionsInput): readonly OverviewSection[] {
   const toggle = () => {
     setExpansion((held) => ({ identity, all: held.identity === identity ? !held.all : true }));
   };
-  return [...(matrix === undefined || matrix.rows.length === 0 ? [] : [shownRules(matrix, expanded, toggle)]), ...bound];
+  return { sections: [...(matrix === undefined || matrix.rows.length === 0 ? [] : [shownRules(matrix, expanded, toggle)]), ...bound] };
 }
 
 export const roleDetail = {

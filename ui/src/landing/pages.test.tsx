@@ -1,8 +1,8 @@
-import type { ConnectionsViewV1, ConnectionV1, CustomPageContextV1, InspectRecordV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { inspect } from 'node:util';
 
 import { InspectorPanel, LinkProvider, MenuHost, type LinkHandler } from '@omniviewdev/kit';
 import { connectionActions } from '@omniviewdev/kubernetes-extension-points';
+import type { ConnectionsViewV1, ConnectionV1, CustomPageContextV1, InspectRecordV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import type * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, isInaccessible, render, screen, within } from '@testing-library/react';
 import { Profiler, useSyncExternalStore } from 'react';
@@ -2635,7 +2635,7 @@ describe('the columns of the table of all the connections', () => {
     const [tags, folders] = [column('Tags')[0], column('Folders')[0]];
     expect([tags.textContent, tags.querySelector('[data-ov-tip]')?.getAttribute('data-ov-tip'), within(tags).getByText('+2')]).toEqual(['prod, payments, eu+2', 'prod, payments, eu', expect.anything()]);
     expect([folders.textContent, folders.querySelector('[data-ov-tip]')?.getAttribute('data-ov-tip')]).toEqual(['Fleet, EKS+1', 'Fleet, EKS']);
-    expect(within(column('Last opened')[0]).getByText('3d')).toHaveAttribute('data-ov-tip', expect.stringMatching(/ UTC$/));
+    expect(within(column('Last opened')[0]).getByText('3d').closest('[data-ov-tip]')).toHaveAttribute('data-ov-tip', expect.stringMatching(/ UTC/));
     for (const [label, none] of [['Tags', 'No tags'], ['Folders', 'No folders'], ['Last opened', 'Never opened']] as const) {
       expect(column(label).slice(1).map((cell) => within(cell).getByRole('img', { name: none }))).toHaveLength(2);
     }

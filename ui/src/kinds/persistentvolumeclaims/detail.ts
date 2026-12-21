@@ -19,7 +19,7 @@ const SELECTED_NODE = 'volume.kubernetes.io/selected-node';
 
 const NOTHING: Json = {};
 
-export const persistentVolumeClaimOverview = overviewModel((host): KindOverview => {
+export const persistentVolumeClaimOverview = overviewModel((host, resolve): KindOverview => {
   const row = persistentVolumeClaimRow(host);
   const body = bodyOf(host);
   const { metadata, spec, status } = isObject(body) ? body : NOTHING;
@@ -38,18 +38,18 @@ export const persistentVolumeClaimOverview = overviewModel((host): KindOverview 
     state: row.status,
     createdAt: row.createdAt,
     details: facts(
-      refFact('volume', 'Volume', row.volume === undefined ? undefined : { kind: 'PersistentVolume', name: row.volume }, { text: row.volume }),
-      refFact('storageClass', 'Storage class', row.storageClass === undefined ? undefined : { kind: 'StorageClass', name: row.storageClass }, { text: row.storageClass }),
+      refFact('volume', 'Volume', row.volume === undefined ? undefined : { kind: 'PersistentVolume', name: row.volume }, { text: row.volume, resolve }),
+      refFact('storageClass', 'Storage class', row.storageClass === undefined ? undefined : { kind: 'StorageClass', name: row.storageClass }, { text: row.storageClass, resolve }),
       textFact('capacity', 'Capacity', row.capacity === undefined ? undefined : bytesText(row.capacity)),
       textFact('requested', 'Requested', requested === undefined ? undefined : bytesText(requested)),
       tagsFact('accessModes', 'Access modes', modes.map((mode) => ({ key: mode }))),
       textFact('volumeMode', 'Volume mode', text(claim.volumeMode)),
       textFact('provisioner', 'Provisioner', provisioner),
-      refFact('node', 'Selected node', selectedNode === undefined || selectedNode === '' ? undefined : { kind: 'Node', name: selectedNode }, { text: selectedNode }),
+      refFact('node', 'Selected node', selectedNode === undefined || selectedNode === '' ? undefined : { kind: 'Node', name: selectedNode }, { text: selectedNode, resolve }),
       textFact('source', 'Created from', originKind === undefined || originName === undefined ? undefined : `${originKind} ${originName}`),
       managedByFact(meta),
       helmReleaseFact(meta),
-      ownerFact(meta),
+      ownerFact(meta, resolve),
     ),
     conditions: conditionRows(conditionInputs(observed.conditions)),
     labels: labelModels(meta.labels),

@@ -1,10 +1,9 @@
-import { useMemo } from 'react';
+import { createElement, Fragment, useMemo } from 'react';
 
 import { certificateSection, registriesSection, tokenSection } from '../../certs/cards';
 import { useCertificateFactsSections } from '../../certs/useCertificateFactsSections';
 import { useCertificateSections, type CertificateSectionsInput } from '../../certs/useCertificateSections';
-import type { KindSectionsInput } from '../definition';
-import type { OverviewSection } from '../detail/overview';
+import type { KindSections, KindSectionsInput } from '../definition';
 
 import { secretRow } from './row';
 
@@ -33,10 +32,13 @@ const secretSections: CertificateSectionsInput['build'] = (inspection, now, view
   inspection.token === undefined ? undefined : tokenSection(inspection.token, now),
 ];
 
-export function useSecretSections({ pluginID, record }: KindSectionsInput): readonly OverviewSection[] {
+export function useSecretSections({ pluginID, record }: KindSectionsInput): KindSections {
   const type = useMemo(() => (record === undefined ? undefined : secretRow(record).type), [record]);
   const tls = useCertificateFactsSections({ pluginID, record, enabled: type === TLS });
   const unread = type === TOKEN ? UNREAD.token : type !== undefined && (PULL as readonly string[]).includes(type) ? UNREAD.pull : undefined;
   const inspected = useCertificateSections({ pluginID, record, enabled: unread !== undefined, primaryKey: TLS_CERTIFICATE, build: secretSections, unread: unread ?? NOTHING });
-  return useMemo(() => (tls.length === 0 ? inspected : inspected.length === 0 ? tls : [...tls, ...inspected]), [tls, inspected]);
+  const sections = useMemo(() => (tls.sections.length === 0 ? inspected.sections : inspected.sections.length === 0 ? tls.sections : [...tls.sections, ...inspected.sections]), [tls.sections, inspected.sections]);
+  // The two viewers are the page's to mount, once, in its layer.
+  const layer = tls.layer === undefined || inspected.layer === undefined ? (tls.layer ?? inspected.layer) : createElement(Fragment, null, tls.layer, inspected.layer);
+  return layer === undefined ? { sections } : { sections, layer };
 }

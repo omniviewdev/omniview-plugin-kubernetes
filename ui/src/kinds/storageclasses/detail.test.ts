@@ -35,7 +35,7 @@ describe('the page of a StorageClass', () => {
 
   it('shows the provisioner\'s own parameters as written, sorted, and the mount options; nothing when there are none', () => {
     const overview = storageClassOverview(record({ metadata, provisioner: 'x', parameters: { type: 'gp3', encrypted: 'true' }, mountOptions: ['debug', 'nfsvers=4'] }));
-    expect(overview.sections).toMatchObject([{ kind: 'card', id: 'parameters', title: 'Parameters', rows: [{ label: 'encrypted', value: { text: 'true' } }, { label: 'type', value: { text: 'gp3' } }] }]);
+    expect(overview.sections).toMatchObject([{ kind: 'kv', id: 'parameters', title: 'Parameters', rows: [{ label: 'encrypted', cell: { text: 'true' } }, { label: 'type', cell: { text: 'gp3' } }] }]);
     expect(rowsOf(overview).find(([label]) => label === 'Mount options')?.[1]).toBe('debug, nfsvers=4');
     expect(storageClassOverview(record({ metadata, provisioner: 'x' })).sections).toEqual([]);
   });

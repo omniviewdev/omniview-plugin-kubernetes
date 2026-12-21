@@ -6,8 +6,7 @@ import { decodeServiceEndpoints, SERVICE_ENDPOINTS_ACTION } from '../../network/
 import { endpointsSection, selectedPodsSection } from '../../network/sections';
 import { useSelectedPods } from '../../network/selectedPods';
 import { mapRead, useNetworkRead } from '../../network/useNetworkRead';
-import type { KindSectionsInput } from '../definition';
-import type { OverviewSection } from '../detail/overview';
+import type { KindSections, KindSectionsInput } from '../definition';
 
 import { serviceDetail } from './detail';
 
@@ -20,23 +19,24 @@ import { serviceDetail } from './detail';
 //     its walk keeps outgoing edges before incoming ones, so a Service that selects many Pods can lose every Ingress there (see `network/ingresses.ts`).
 // An ExternalName Service selects no Pod and has no endpoints: the page asks nothing for it. A Service with no selector selects no Pod, and is never every Pod.
 
-export function useServiceSections({ history, pluginID, record, onRefresh }: KindSectionsInput): readonly OverviewSection[] {
+export function useServiceSections({ history, pluginID, record, onRefresh, resolve }: KindSectionsInput): KindSections {
   const spec = useMemo(() => (record === undefined ? undefined : serviceDetail(record).spec), [record]);
   const external = spec?.type === 'ExternalName';
   const { read, retry } = useNetworkRead({ pluginID, record, action: SERVICE_ENDPOINTS_ACTION, decode: decodeServiceEndpoints, enabled: spec !== undefined && !external, history });
   const { read: podsRead, retry: retryPods } = useSelectedPods(pluginID, record, spec?.selector !== undefined && !external, onRefresh);
   const { state: ingresses, retry: retryIngresses } = useIngresses(history, record?.record.reference);
-  return useMemo(() => {
+  const sections = useMemo(() => {
     if (record === undefined) {
       return [];
     }
 
     const namespace = namespaceOf(record);
     const words = { namespace, subject: 'Service' };
-    const routed = ingressesSection(ingresses, { title: 'Ingresses', relation: 'this Service', none: 'No Ingress routes to this Service', noneDetail: `No Ingress in ${namespace} names it as a backend.`, where: `in ${namespace}` }, retryIngresses);
+    const routed = ingressesSection(ingresses, { title: 'Ingresses', relation: 'this Service', none: 'No Ingress routes to this Service', noneDetail: `No Ingress in ${namespace} names it as a backend.`, where: `in ${namespace}` }, retryIngresses, resolve);
     const network = external
       ? []
-      : [endpointsSection(mapRead(read, (value) => value.endpoints), words, retry), selectedPodsSection('pods', 'Selected Pods', podsRead, words, retryPods)];
+      : [endpointsSection(mapRead(read, (value) => value.endpoints), words, retry), selectedPodsSection('pods', 'Selected Pods', podsRead, words, retryPods, resolve)];
     return routed === undefined ? network : [...network, routed];
-  }, [record, external, read, retry, podsRead, retryPods, ingresses, retryIngresses]);
+  }, [record, external, read, retry, podsRead, retryPods, ingresses, retryIngresses, resolve]);
+  return { sections };
 }

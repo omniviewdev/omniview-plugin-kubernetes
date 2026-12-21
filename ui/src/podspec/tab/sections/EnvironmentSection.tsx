@@ -1,10 +1,10 @@
 import { Chip, DataTable, Icon, Popover, QuickFilters, ResourceChip, SearchField, SectionCard, tip, type DataTableColumn, type IconName } from '@omniviewdev/kit';
 import { useMemo, type ReactNode } from 'react';
 
+import type { Resolve } from '../../../kinds/definition';
 import { filterEnv, sourceObjectOf, type EnvFilter, type EnvModel, type EnvOrigin, type EnvRow, type EnvShadow, type EnvSource, type EnvValue } from '../../env';
 import { useObjectVisual } from '../../objectVisual';
 import type { ReadSecret } from '../../reveal';
-import type { Resolve } from '../../sections';
 import { lookOf } from '../../volumes';
 
 import { CoveredValue, type CoveredValueProps } from './CoveredValue';

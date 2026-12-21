@@ -13,7 +13,7 @@ const GOLDEN_FILES = import.meta.glob<unknown>('./fixtures/*.json', { eager: tru
 export const dataState = (phase: DataPhase, over: Partial<DataState> = {}): DataState => ({ phase, freshness: 'live', coverage: 'complete', source: { owner: 'test', key: 'test-key' }, ...over });
 
 /** What a fake `useBinding` tells for the bindings of one source: held, so that nothing in it changes unless a test serves another, as the runtime's does not. */
-export type FakeAnswer = { readonly data?: unknown; readonly state: DataState };
+export type FakeAnswer = { readonly data?: unknown; readonly state: DataState; /** The delivery the data came from; goes up on each delivered answer. */ readonly generation?: number };
 
 /** A binding a render asked the fake for, with the projection of its reader. */
 export type FakeAsk = { readonly binding: Binding; readonly projection: BindingProjection | undefined };
@@ -34,12 +34,12 @@ export function fakeBindings() {
     },
     use: (binding: Binding | undefined, projection?: BindingProjection) => {
       if (binding === undefined) {
-        return { data: undefined, state: dataState('idle'), refresh };
+        return { data: undefined, state: dataState('idle'), generation: 0, refresh };
       }
 
       asked.push({ binding, projection });
       const answer = answers[binding.source];
-      return { data: answer?.data, state: answer?.state ?? dataState('loading'), refresh };
+      return { data: answer?.data, state: answer?.state ?? dataState('loading'), generation: answer?.generation ?? 0, refresh };
     },
   };
 }

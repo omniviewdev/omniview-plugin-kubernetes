@@ -64,7 +64,7 @@ describe('when the section is drawn', () => {
 
     const section = ingressesSection(result.current.state, words, retry);
     expect(titles(section)).toEqual(["Can't tell which Ingresses"]);
-    expect(section?.count).toBeNull();
+    expect(section?.count).toBeUndefined();
     expect(history.readsOf('neighbourhood')).toHaveLength(0);
   });
 
@@ -90,8 +90,8 @@ describe('what the section says as the answers come', () => {
     const section = ingressesSection(result.current.state, words, retry);
     expect(section?.count).toBe(2);
     expect(section?.rows).toEqual([
-      { id: expect.any(String), title: { kind: 'ref', ref: { kind: 'Ingress', name: 'bare', namespace: 'shop' }, text: 'bare' }, detail: 'Routes to this Service' },
-      { id: expect.any(String), title: { kind: 'ref', ref: { kind: 'Ingress', name: 'web', namespace: 'shop' }, text: 'web' }, detail: 'Routes to this Service' },
+      { id: expect.any(String), title: { kind: 'ref', text: 'bare' }, detail: 'Routes to this Service' },
+      { id: expect.any(String), title: { kind: 'ref', text: 'web' }, detail: 'Routes to this Service' },
     ]);
   });
 
@@ -113,8 +113,8 @@ describe('what the section says as the answers come', () => {
 
     await answer(history, 0, { ...routedBy(['web']), coverage: { ...routedBy([]).coverage, partial: true } });
     let section = ingressesSection(result.current.state, words, retry);
-    expect(section?.count).toBeNull();
-    expect(titles(section)).toEqual(['web', 'More may use this']);
+    expect(section?.count).toBeUndefined();
+    expect(titles(section)).toEqual(['More may use this', 'web']);
 
     await act(async () => {
       history.change({ data: true });
@@ -122,7 +122,7 @@ describe('what the section says as the answers come', () => {
     await answer(history, 1, { ...routedBy([]), truncation: { truncated: true, causes: ['nodes'] } });
     section = ingressesSection(result.current.state, words, retry);
     expect(titles(section)).toEqual(['Nothing found so far']);
-    expect(section?.count).toBeNull();
+    expect(section?.count).toBeUndefined();
   });
 
   it('is updated when the host tells that the history changed: an Ingress that comes and one that goes, one read at a time', async () => {

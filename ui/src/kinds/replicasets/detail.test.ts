@@ -47,11 +47,7 @@ describe('a ReplicaSet its Deployment owns', () => {
       ['Service account', 'cart'],
       ['Selector', 'app=cart-api'],
     ]);
-    expect(page.details[1]?.value).toEqual({
-      kind: 'ref',
-      ref: { kind: 'Deployment', name: 'cart-api', namespace: 'checkout' },
-      text: 'Deployment cart-api',
-    });
+    expect(page.details[1]?.cell).toEqual({ kind: 'ref', text: 'Deployment cart-api' });
     expect(page.details.filter((fact) => fact.wide === true).map((fact) => fact.label)).toEqual(['Selector']);
   });
 });

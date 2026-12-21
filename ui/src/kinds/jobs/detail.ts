@@ -61,7 +61,7 @@ function tookOf({ status, startedAt, finishedAt }: JobRow): string | undefined {
 /** The Pod page's time-free rule (`../pod/overview/model.ts` STARTED_AFTER_MS): a Job starts a moment after it is made, and the header's age already says so. */
 const STARTED_AFTER_MS = 60_000;
 
-export const jobOverview = overviewModel((host): KindOverview => {
+export const jobOverview = overviewModel((host, resolve): KindOverview => {
   const row = jobRow(host);
   const detail = jobDetail(host);
   const { metadata, spec, conditions } = detail;
@@ -76,7 +76,7 @@ export const jobOverview = overviewModel((host): KindOverview => {
       textFact('completions', 'Completions', row.completions === undefined ? undefined : completionsText(row.completions)),
       textFact('parallelism', 'Parallelism', spec.parallelism === undefined ? undefined : String(spec.parallelism)),
       textFact('backoff', 'Backoff limit', spec.backoffLimit === undefined ? undefined : String(spec.backoffLimit)),
-      refFact('owner', 'Owner', owner === undefined ? undefined : { kind: owner.kind, name: owner.name, namespace: metadata.namespace }),
+      refFact('owner', 'Owner', owner === undefined ? undefined : { kind: owner.kind, name: owner.name, namespace: metadata.namespace }, { resolve }),
       momentFact('started', 'Started', late ? startedAt : undefined),
       runningFact('duration', 'Duration', row.status?.word === 'Running' ? startedAt : undefined),
       textFact('duration', 'Duration', tookOf(row)),

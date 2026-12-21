@@ -1,7 +1,7 @@
 import { compactAge, useAge, type LinkTarget } from '@omniviewdev/kit';
 import type { ContextV1, DetailPageViewV1, DetailSource, DetailState } from '@omniviewdev/runtime/ui/pages/v1';
 import { resourceVisualKey } from '@omniviewdev/runtime/ui/v2';
-import { useEffect, useMemo } from 'react';
+import { createElement, Fragment, useEffect, useMemo } from 'react';
 
 import { connectionFace, namespacesFace, useChosenConnection } from '../../connection';
 import { useCapabilities } from '../../extensions/capabilities';
@@ -11,12 +11,12 @@ import type { TemplateSubject } from '../../podspec/subject';
 import { containersTab } from '../../podspec/tab/view';
 import { usedByPlan } from '../../related/plan';
 import { useRelatedSections } from '../../related/useRelatedSections';
-import type { KindDetail, KindSessions, KindRow, KindDefinition } from '../definition';
+import type { KindDetail, KindSections, KindSessions, KindRow, KindDefinition } from '../definition';
 import { DELETION_IN_PROGRESS, deletionInProgress, detailDeleteCommand } from '../delete';
 import type { KindFailureKind } from '../state';
 
 import type { useDetailEditor } from './editor/useDetailEditor';
-import type { KindOverview, ObjectRef, OverviewSection } from './overview';
+import type { KindOverview, ObjectRef } from './overview';
 import { deletedTitle } from './text';
 import { useKindObject, type KindObjectView } from './useKindObject';
 import { useRefreshes } from './useRefreshes';
@@ -33,11 +33,11 @@ export type DetailedKind<TRow extends KindRow = KindRow> = KindDefinition<TRow> 
 export const hasOverview = <TRow extends KindRow>(kind: KindDefinition<TRow>): kind is DetailedKind<TRow> => kind.detail?.overview !== undefined;
 
 const NO_SESSIONS: KindSessions = {};
-const NO_SECTIONS: readonly OverviewSection[] = [];
+const NO_SECTIONS: KindSections = { sections: [] };
 
 /** Keep the same session hook throughout the life of a page. */
 const noSessions = (): KindSessions => NO_SESSIONS;
-const noSections = (): readonly OverviewSection[] => NO_SECTIONS;
+const noSections = (): KindSections => NO_SECTIONS;
 
 // The factory chooses one source hook for the life of the page, like it does for sessions.
 const usePlainSource = (source: DetailSource): Pick<DetailPageViewV1, 'source'> => ({ source });
@@ -146,8 +146,8 @@ export function useKindDetailPage(
     (route.connection === undefined || connection.pending || connection.chosen !== undefined);
   const { overview: overviewOf, podTemplate: podTemplateOf } = kind.detail;
   const { overview, template } = useMemo<{ readonly overview?: KindOverview; readonly template?: TemplateSubject }>(
-    () => (record === undefined ? {} : { overview: overviewOf(record), template: podTemplateOf?.(record) }),
-    [overviewOf, podTemplateOf, record],
+    () => (record === undefined ? {} : { overview: overviewOf(record, resolve), template: podTemplateOf?.(record) }),
+    [overviewOf, podTemplateOf, record, resolve],
   );
   const age = useAge(overview?.createdAt, compactAge);
   const status: DetailState = named
@@ -201,15 +201,18 @@ export function useKindDetailPage(
     shown: record,
     record: readable ? view.readableRecord : undefined,
     target: readable ? view.readableTarget : undefined,
+    resolve,
     onRefresh,
   });
-  const shown = overview !== undefined && added.length > 0 ? { ...overview, sections: [...(overview.sections ?? []), ...added] } : overview;
+  const shown = overview !== undefined && added.sections.length > 0 ? { ...overview, sections: [...(overview.sections ?? []), ...added.sections] } : overview;
+  // The sheets and dialogs of the page (the command's dialog, the viewer a card opens) are mounted once, in the page's layer.
+  const layer = sessions.dialog === undefined && added.layer === undefined ? undefined : createElement(Fragment, null, sessions.dialog, added.layer);
   const ordinary =
     shown !== undefined && (status.kind === 'ready' || status.kind === 'failed')
       ? detailView(shown, {
           kind: kind.kind, namespace, age, resolve, visual, containers,
           commands: danger === undefined ? sessions.commands : { ...sessions.commands, danger },
-          dialog: sessions.dialog,
+          layer,
           operation: sessions.operation ?? (terminating ? DELETION_IN_PROGRESS : undefined),
           ownerTabs: primaryTab && objectTabContent(primaryTab, plugin, view, readableRoute, connection.unambiguous),
           secondaryTabs: secondaryTab && objectTabContent(secondaryTab, plugin, view, readableRoute, connection.unambiguous),
