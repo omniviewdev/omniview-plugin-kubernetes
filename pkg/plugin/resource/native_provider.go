@@ -295,8 +295,18 @@ func (p *kubernetesProvider) nativeKinds(connection string) *facts.Kinds {
 // Registrations and declarations are immutable for a snapshot. Refreshes and
 // reconnects install new snapshots; every read still takes a live SDK lease.
 func (p *kubernetesProvider) Catalog(ctx context.Context, request resourcev2.CatalogRequest) (resourcev2.Catalog, error) {
+	catalog, err := p.ImmutableCatalog(ctx, request)
+	if err != nil {
+		return resourcev2.Catalog{}, err
+	}
+	return *catalog, nil
+}
+
+// ImmutableCatalog returns the SDK projection owned by the live native snapshot.
+func (p *kubernetesProvider) ImmutableCatalog(ctx context.Context, request resourcev2.CatalogRequest) (*resourcev2.Catalog, error) {
 	if request.Refresh {
-		return p.Controller.Catalog(ctx, request)
+		catalog, err := p.Controller.Catalog(ctx, request)
+		return &catalog, err
 	}
 	started := time.Now()
 	var admitted *resourcev2.Catalog
@@ -337,9 +347,9 @@ func (p *kubernetesProvider) Catalog(ctx context.Context, request resourcev2.Cat
 	})
 	diag.CatalogRead(time.Since(started), cached, err)
 	if err != nil {
-		return resourcev2.Catalog{}, err
+		return nil, err
 	}
-	return *admitted, nil
+	return admitted, nil
 }
 
 func (p *kubernetesProvider) catalog(ctx context.Context, request resourcev2.CatalogRequest) (catalog resourcev2.Catalog, err error) {

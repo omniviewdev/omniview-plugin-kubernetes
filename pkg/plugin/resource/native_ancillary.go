@@ -99,7 +99,7 @@ func (p *kubernetesProvider) WatchScopeValues(ctx context.Context, route resourc
 		}()
 		syncCtx, stopSync := context.WithTimeout(ctx, scopeWatchSyncTimeout)
 		defer stopSync()
-		if !cache.WaitForCacheSync(syncCtx.Done(), lease.HasSynced) {
+		if !lease.WaitForSync(syncCtx) {
 			if ctx.Err() != nil {
 				return nil
 			}

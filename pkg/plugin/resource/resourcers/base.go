@@ -25,7 +25,6 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/rest"
@@ -679,40 +678,25 @@ func (s *KubernetesResourcerBase[T]) Source(ctx context.Context, client *clients
 			}
 		}
 	}()
-	probe := func(ctx context.Context, namespace string, options metav1.ListOptions) error {
-		native := client.DynamicClient.Resource(s.resourceType)
-		if namespace == "" {
-			_, err := native.List(ctx, options)
+	probe := clients.WithListProbe(func(err error) error {
+		failureCause = err
+		if errors.Is(err, context.Canceled) {
 			return err
 		}
-		_, err := native.Namespace(namespace).List(ctx, options)
-		return err
-	}
+		classified := classifyWatchError(err)
+		c := diag.ClassifyError(err, false)
+		snapshotSpan.AddEvent("probe_failed", trace.WithAttributes(attribute.String("error.class", c.Class), attribute.String("k8s.reason", c.Reason), attribute.String("watch.code", classified.code)))
+		sourceLog.Warnw("source probe failed", append([]any{"watch_code", classified.code}, c.LogFields()...)...)
+		return resource.NewError(classified.code, classified.message)
+	})
 	for _, namespace := range namespaces {
 		for _, name := range names {
-			// The probe asks what the informer will ask, so a server that cannot answer the selector fails here, classified, not in the reflector's retries.
-			options := metav1.ListOptions{Limit: 1}
-			if name != "" {
-				if options.FieldSelector, err = clients.NameSelector(name); err != nil {
-					return err
-				}
-			}
-			err = probe(ctx, namespace, options)
+			lease, err := client.AcquireInformer(ctx, namespace, s.resourceType, registered, clients.ObjectName(name), probe)
 			if err != nil {
-				failureCause = err
-				if errors.Is(err, context.Canceled) {
-					return err
+				if failureCause == nil {
+					failureCause = err
+					sourceLog.Warnw("source informer acquisition failed", diag.ClassifyError(err, false).LogFields()...)
 				}
-				classified := classifyWatchError(err)
-				c := diag.ClassifyError(err, false)
-				snapshotSpan.AddEvent("probe_failed", trace.WithAttributes(attribute.String("error.class", c.Class), attribute.String("k8s.reason", c.Reason), attribute.String("watch.code", classified.code)))
-				sourceLog.Warnw("source probe failed", append([]any{"watch_code", classified.code}, c.LogFields()...)...)
-				return resource.NewError(classified.code, classified.message)
-			}
-			lease, err := client.AcquireInformer(ctx, namespace, s.resourceType, registered, clients.ObjectName(name))
-			if err != nil {
-				failureCause = err
-				sourceLog.Warnw("source informer acquisition failed", diag.ClassifyError(err, false).LogFields()...)
 				return err
 			}
 			leases = append(leases, lease)
@@ -721,7 +705,7 @@ func (s *KubernetesResourcerBase[T]) Source(ctx context.Context, client *clients
 	syncCtx, stopSync := context.WithTimeout(ctx, 30*time.Second)
 	defer stopSync()
 	for _, lease := range leases {
-		if !cache.WaitForCacheSync(syncCtx.Done(), lease.HasSynced) {
+		if !lease.WaitForSync(syncCtx) {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
