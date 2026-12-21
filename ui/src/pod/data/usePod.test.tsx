@@ -296,7 +296,7 @@ describe('when the Pod is not there', () => {
     answer({ object: record, read: 'denied', error: FORBIDDEN, generation: 1 });
     rerender({});
     expect(result.current.pod).toBeUndefined();
-    expect(result.current.state).toEqual({ kind: 'denied', message: 'no access' });
+    expect(result.current.state).toEqual({ kind: 'denied', message: 'Access to this data was refused.' });
 
     answer({ object: record, generation: 1 });
     rerender({});
@@ -335,20 +335,20 @@ describe('the connection and the read, as the Pods list words them', () => {
 
   it('files a refusal of the read as the state, and keeps the Pod beside a failure that is only a failed read', () => {
     answer({ read: 'denied', error: FORBIDDEN });
-    expect(render().result.current.state).toEqual({ kind: 'denied', message: 'no access' });
+    expect(render().result.current.state).toEqual({ kind: 'denied', message: 'Access to this data was refused.' });
     cleanup();
 
     answer({ object: pod('cart-api'), read: 'unavailable', error: UNAVAILABLE });
     const { result } = render();
     expect(result.current.state).toEqual({ kind: 'loaded' });
-    expect(result.current.failure).toEqual({ kind: 'unreachable', message: 'the cluster did not answer' });
+    expect(result.current.failure).toEqual({ kind: 'unreachable', message: 'Check the cluster connection and try again.' });
     expect(result.current.pod?.metadata.name).toBe('cart-api');
   });
 
-  it('says a read that failed, with the host\'s own words', () => {
+  it('offers safe recovery guidance instead of forwarding the read error', () => {
     answer({ object: pod('cart-api'), read: 'failed', error: BROKEN });
 
-    expect(render().result.current.failure).toEqual({ kind: 'failed', message: 'source down' });
+    expect(render().result.current.failure).toEqual({ kind: 'failed', message: 'This data could not be read. Check the connection and try again.' });
   });
 });
 
