@@ -1575,9 +1575,9 @@ to use a production cluster.
 
 ### Releasing
 
-Commit matching versions in `plugin.yaml`, `plugin.json`, `.package/plugin.yaml`
-and `ui/package.json` before creating a `vX.Y.Z` tag (or dispatching the release
-workflow with `X.Y.Z`).
+Commit matching versions in `plugin.yaml`, `plugin.json` and `ui/package.json`
+before creating a `vX.Y.Z` tag (or dispatching the release workflow with
+`X.Y.Z`).
 The release workflow checks those committed values; it never pushes version
 changes back to `main`. The Go module and UI lockfile must resolve published
 dependencies without a sibling checkout or workspace replacements. Local
