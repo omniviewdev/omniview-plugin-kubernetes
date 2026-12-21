@@ -28,8 +28,10 @@ type nativeTraffic struct {
 	mu          sync.Mutex
 	lists       []string
 	watches     []string
-	listed      int
-	streamed    int
+	// gets are the objects read by name, as namespace/name.
+	gets     []string
+	listed   int
+	streamed int
 }
 
 // awaitWatches waits until count more WATCH streams are registered. A source's snapshot is complete when its LISTs have answered, and each
@@ -53,6 +55,13 @@ func (n *nativeTraffic) asked() (lists, watches []string) {
 	return append([]string(nil), n.lists...), append([]string(nil), n.watches...)
 }
 
+// got returns every object the server was asked for by name (a GET), as namespace/name, in the order it was asked.
+func (n *nativeTraffic) got() []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return append([]string(nil), n.gets...)
+}
+
 // answered counts the objects the server put on the wire: the items of its LIST answers, and the events of its watch streams.
 func (n *nativeTraffic) answered() (listed, streamed int) {
 	n.mu.Lock()
@@ -71,6 +80,12 @@ func serveFieldSelectors(t testing.TB, client *clients.ClientSet, gvr schema.Gro
 	matches := func(selector fields.Selector, object metav1.Object) bool {
 		return selector.Matches(fields.Set{"metadata.name": object.GetName(), "metadata.namespace": object.GetNamespace()})
 	}
+	native.PrependReactor("get", gvr.Resource, func(action k8stesting.Action) (bool, runtime.Object, error) {
+		traffic.mu.Lock()
+		traffic.gets = append(traffic.gets, action.GetNamespace()+"/"+action.(k8stesting.GetAction).GetName())
+		traffic.mu.Unlock()
+		return false, nil, nil
+	})
 	native.PrependReactor("list", gvr.Resource, func(action k8stesting.Action) (bool, runtime.Object, error) {
 		selector := action.(k8stesting.ListAction).GetListRestrictions().Fields
 		everything, err := native.Tracker().List(gvr, schema.GroupVersionKind{Group: gvr.Group, Version: gvr.Version, Kind: kind}, action.GetNamespace())

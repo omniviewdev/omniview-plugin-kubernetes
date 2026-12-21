@@ -99,15 +99,21 @@ func (s openedSource) names() []string {
 // openSource runs the source of base over scope until its snapshot is complete and returns the snapshot.
 func openSource(t *testing.T, base *KubernetesResourcerBase[MetaAccessor], cs *clients.ClientSet, scope resource.QueryScope) openedSource {
 	t.Helper()
+	target := testWatchTarget()
+	target.Scope = scope
+	return openSourceRequest(t, base, cs, resource.SourceRequest{Target: target, Representation: testWatchRepresentation(), Limits: resource.SourceLimits{MaxBatchItems: resource.MaxSourceBatchItems}})
+}
+
+// openSourceRequest runs the source of base for request until its snapshot is complete and returns the snapshot.
+func openSourceRequest(t *testing.T, base *KubernetesResourcerBase[MetaAccessor], cs *clients.ClientSet, request resource.SourceRequest) openedSource {
+	t.Helper()
 	emitter := &sourceTestEmitter{events: make(chan sourceTestEvent, 64)}
 	ctx, cancel := context.WithCancel(context.Background())
 	finished := make(chan struct{})
 	var sourceErr error
-	target := testWatchTarget()
-	target.Scope = scope
 	go func() {
 		defer close(finished)
-		sourceErr = base.Source(ctx, cs, resource.SourceRequest{Target: target, Representation: testWatchRepresentation(), Limits: resource.SourceLimits{MaxBatchItems: resource.MaxSourceBatchItems}}, emitter)
+		sourceErr = base.Source(ctx, cs, request, emitter)
 	}()
 	t.Cleanup(func() {
 		cancel()
