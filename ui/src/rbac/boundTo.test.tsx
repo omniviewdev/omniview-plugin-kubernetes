@@ -80,7 +80,8 @@ describe('the bindings of a role, read through the graph', () => {
 
   beforeEach(() => {
     binding.mockReset();
-    refresh.mockClear();
+    refresh.mockReset();
+    refresh.mockResolvedValue(undefined);
     held(undefined, { phase: 'loading', freshness: 'stale', coverage: 'unknown' });
   });
   afterEach(cleanup);
@@ -154,10 +155,76 @@ describe('the bindings of a role, read through the graph', () => {
     rerender();
     expect(result.current.read).toEqual({ kind: 'failed', failure: 'failed' });
 
-    // A fresh answer, even one equal to the old, is drawn.
+    // `ready` alone is no delivery: the host asked again once, and the rows stay hidden until the answer comes.
+    held(old, {});
+    rerender();
+    expect(result.current.read).toEqual({ kind: 'loading' });
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    // The host's reset and the answer that follows it (a new generation) are a fresh delivery, equal to the old or not.
+    held(old, { phase: 'loading', freshness: 'stale', coverage: 'unknown' });
+    rerender();
     held(old, {});
     rerender();
     expect(result.current.read).toMatchObject({ kind: 'ready', value: { bindings: [{ name: 'a' }] } });
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows nothing of a same-generation `replaced` → `ready` status that brought no data, asks the host again exactly once, and shows the new delivery', () => {
+    const old = answer([node(RB, 'a', -1, 'team', whole(['User//ada']))]);
+    held(old, {});
+    const { result, rerender } = renderHook(() => useBoundTo('kubernetes', role));
+
+    held(old, { phase: 'replaced', freshness: 'stale', coverage: 'unknown' });
+    rerender();
+    held(old, {});
+    rerender();
+    rerender();
+    rerender();
+
+    expect(result.current.read).toEqual({ kind: 'loading' });
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    held(answer([node(RB, 'b', -1, 'team', whole(['User//grace']))]), {});
+    rerender();
+    expect(result.current.read).toMatchObject({ kind: 'ready', value: { bindings: [{ name: 'b' }] } });
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows a delivery that follows a denial at once when the host dropped the data, with no refresh of its own', () => {
+    held(answer([node(RB, 'a', -1, 'team', whole(['User//ada']))]), {});
+    const { result, rerender } = renderHook(() => useBoundTo('kubernetes', role));
+
+    held(undefined, { phase: 'denied', freshness: 'stale', coverage: 'unknown' });
+    rerender();
+    held(answer([node(RB, 'b', -1, 'team', whole(['User//grace']))]), {});
+    rerender();
+
+    expect(result.current.read).toMatchObject({ kind: 'ready', value: { bindings: [{ name: 'b' }] } });
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it('says it failed, and asks again on Retry, when the host declines the one refresh after a withdrawal', async () => {
+    const old = answer([node(RB, 'a', -1, 'team', whole(['User//ada']))]);
+    held(old, {});
+    refresh.mockRejectedValueOnce(new Error('declined'));
+    const { result, rerender } = renderHook(() => useBoundTo('kubernetes', role));
+
+    held(old, { phase: 'replaced', freshness: 'stale', coverage: 'unknown' });
+    rerender();
+    await act(async () => {
+      held(old, {});
+      rerender();
+      await Promise.resolve();
+    });
+    expect(result.current.read).toEqual({ kind: 'failed', failure: 'failed' });
+
+    await act(async () => {
+      result.current.retry();
+      await Promise.resolve();
+    });
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(result.current.read).toEqual({ kind: 'loading' });
   });
 
   it('keeps the last answer for a transient failure: failed or unavailable', () => {

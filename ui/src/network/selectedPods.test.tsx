@@ -119,7 +119,8 @@ describe('the Pods an object selects, read through the graph', () => {
 
   beforeEach(() => {
     binding.mockReset();
-    refresh.mockClear();
+    refresh.mockReset();
+    refresh.mockResolvedValue(undefined);
     held(undefined, { phase: 'loading', freshness: 'stale', coverage: 'unknown' });
   });
   afterEach(cleanup);
@@ -220,9 +221,64 @@ describe('the Pods an object selects, read through the graph', () => {
     rerender();
     expect(result.current.read).toEqual({ kind: 'failed' });
 
+    // `ready` alone is no delivery: the host asked again once, and the rows stay hidden until the answer comes.
+    held(old, {});
+    rerender();
+    expect(result.current.read).toEqual({ kind: 'loading' });
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    held(old, { phase: 'loading', freshness: 'stale', coverage: 'unknown' });
+    rerender();
     held(old, {});
     rerender();
     expect(result.current.read).toMatchObject({ kind: 'ready', value: { total: 1 } });
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows nothing of a same-generation `replaced` → `ready` status that brought no data, asks the host again exactly once, and shows the new delivery', () => {
+    const old = answer([{ name: 'a', podReady: true }]);
+    held(old, {});
+    const record = service();
+    const { result, rerender } = renderHook(() => useSelectedPods('kubernetes', record, true));
+
+    held(old, { phase: 'replaced', freshness: 'stale', coverage: 'unknown' });
+    rerender();
+    held(old, {});
+    rerender();
+    rerender();
+    rerender();
+
+    expect(result.current.read).toEqual({ kind: 'loading' });
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    held(answer([{ name: 'b', podReady: false }]), {});
+    rerender();
+    expect(result.current.read).toMatchObject({ kind: 'ready', value: { total: 1, items: [{ name: 'b' }] } });
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('says it failed, and asks again on Retry, when the host declines the one refresh after a withdrawal', async () => {
+    const old = answer([{ name: 'a', podReady: true }]);
+    held(old, {});
+    refresh.mockRejectedValueOnce(new Error('declined'));
+    const record = service();
+    const { result, rerender } = renderHook(() => useSelectedPods('kubernetes', record, true));
+
+    held(old, { phase: 'replaced', freshness: 'stale', coverage: 'unknown' });
+    rerender();
+    await act(async () => {
+      held(old, {});
+      rerender();
+      await Promise.resolve();
+    });
+    expect(result.current.read).toEqual({ kind: 'failed' });
+
+    await act(async () => {
+      result.current.retry();
+      await Promise.resolve();
+    });
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(result.current.read).toEqual({ kind: 'loading' });
   });
 
   it('is not told a refresh failed by a late rejection of an earlier refresh that a newer one has outlived', async () => {

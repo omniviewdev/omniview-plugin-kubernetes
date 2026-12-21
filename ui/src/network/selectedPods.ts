@@ -1,7 +1,7 @@
 import { useBinding, type DataState, type GraphAnswers, type HostRecord, type PluginGraphBinding } from '@omniviewdev/runtime/ui/v2';
 import { useMemo, useState } from 'react';
 
-import { followsWalk, TRANSIENT, useSnapshotRefresh, useWithdrawn, WITHDRAWN } from '../graphRefresh';
+import { followsWalk, TRANSIENT, useFreshAnswer, useSnapshotRefresh, WITHDRAWN } from '../graphRefresh';
 
 import type { NetworkRead } from './useNetworkRead';
 
@@ -146,12 +146,11 @@ export function useSelectedPods(
       : { source: 'graph', read: 'neighbourhood', request: { target: { pluginID: plugin, route, reference }, up: 0, down: 1, relationships: ['selects'], attributes: ['phase', 'podReady'], counts: true, countBy: 'podReady', maxNodes: MAX_NODES } }),
     [plugin, route, reference, selects],
   );
-  const { data, state, refresh } = useBinding(binding);
-  const { run, rejected } = useSnapshotRefresh({ refresh, followed: binding === undefined || followsWalk(state), revision: record?.record.sourceRevision, onRefresh, answer: data });
+  const { data, state: bound, refresh } = useBinding(binding);
+  const { run, rejected } = useSnapshotRefresh({ refresh, followed: binding === undefined || followsWalk(bound), revision: record?.record.sourceRevision, onRefresh, answer: data });
   const identity = JSON.stringify([reference?.address, reference?.incarnation]);
-  // What the binding still carries after the host took its answer back is no answer.
-  const withdrawn = useWithdrawn(identity, state);
-  const answer = withdrawn ? undefined : data;
+  // What the binding still carries after the host took its answer back is no answer until a fresh delivery.
+  const { answer, state, reopen, declined } = useFreshAnswer(identity, data, bound, refresh);
   const fresh = useMemo<NetworkRead<SelectedPods>>(() => readOf(answer, state), [answer, state]);
   const [held, setHeld] = useState<Held | undefined>(undefined);
   if (fresh.kind === 'ready' && fresh.value.state === 'ok' && state.phase === 'ready' && (held?.identity !== identity || held.value !== fresh.value)) {
@@ -179,5 +178,5 @@ export function useSelectedPods(
 
     return fresh;
   }, [selects, fresh, held, identity, state.phase, rejected]);
-  return { read, retry: run };
+  return { read, retry: declined ? reopen : run };
 }

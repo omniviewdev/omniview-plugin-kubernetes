@@ -1,7 +1,7 @@
 import { useBinding, type DataState, type GraphAnswers, type HostRecord, type PluginGraphBinding } from '@omniviewdev/runtime/ui/v2';
 import { useMemo, useState } from 'react';
 
-import { followsWalk, useSnapshotRefresh, useWithdrawn, WITHDRAWN } from '../graphRefresh';
+import { followsWalk, useFreshAnswer, useSnapshotRefresh, WITHDRAWN } from '../graphRefresh';
 
 import type { Subject } from './accessRead';
 import type { BackendRead } from './useBackendRead';
@@ -128,13 +128,12 @@ export function useBoundTo(
       : { source: 'graph', read: 'neighbourhood', request: { target: { pluginID: plugin, route, reference }, up: 1, down: 0, relationships: [USES], attributes: ['subjects', 'subjectCount', 'subjectsCut'], maxNodes: MAX_NODES } }),
     [plugin, route, reference],
   );
-  const { data, state, refresh } = useBinding(binding);
-  const live = followsWalk(state);
+  const { data, state: bound, refresh } = useBinding(binding);
+  const live = followsWalk(bound);
   const { run, rejected } = useSnapshotRefresh({ refresh, followed: live || binding === undefined, revision: record?.record.sourceRevision, onRefresh, answer: data });
   const identity = JSON.stringify([reference?.address, reference?.incarnation]);
-  // What the binding still carries after the host took its answer back is no answer.
-  const withdrawn = useWithdrawn(identity, state);
-  const answer = withdrawn ? undefined : data;
+  // What the binding still carries after the host took its answer back is no answer until a fresh delivery.
+  const { answer, state, reopen, declined } = useFreshAnswer(identity, data, bound, refresh);
   const fresh = useMemo(() => readOf(answer, state), [answer, state]);
   const [held, setHeld] = useState<Held | undefined>(undefined);
   if (fresh.kind === 'ready' && state.phase === 'ready' && (held?.identity !== identity || held.value !== fresh.value)) {
@@ -159,5 +158,5 @@ export function useBoundTo(
 
     return fresh;
   }, [fresh, held, identity, state.phase, rejected]);
-  return { read, retry: run, live };
+  return { read, retry: declined ? reopen : run, live };
 }

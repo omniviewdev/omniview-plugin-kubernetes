@@ -1,5 +1,5 @@
 import type { DataState } from '@omniviewdev/runtime/ui/v2';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 // What a `neighbourhood` binding does about reading again. THE ONE SWITCH is here.
 //
@@ -13,21 +13,78 @@ export const WITHDRAWN: readonly DataState['phase'][] = ['denied', 'not-found', 
 /** The host could not read again what the page may read: it may work next time. */
 export const TRANSIENT: readonly DataState['phase'][] = ['failed', 'unavailable'];
 
+type Latch = {
+  readonly identity: string;
+  /** The data the binding carried when the withdrawal was seen. */
+  readonly stale: unknown;
+  /** The host was asked once to read again, after the state came back to `ready` with nothing new. */
+  readonly reopened: boolean;
+  /** After that read, the state went out of `ready` (the host's reset). */
+  readonly passed: boolean;
+  /** The host declined that read. */
+  readonly declined: boolean;
+};
+
 /**
- * Whether the data a binding carries is withdrawn. The vendored runtime keeps the data of a graph view through `replaced`, through a reset (`loading`) and through a failure, and clears it only for a denial and a `not-found` status, so a page that drew it
- * would draw rows the host took back. Once a withdrawal is seen, the data is ignored until the state is `ready` again: the host's `ready` after a withdrawal is a new view's first answer, which starts from no data. (The data's identity cannot say it: an equal
- * answer is the same object.) The latch is of one object: another identity starts clean.
+ * What a binding says after the host took its answer back (`denied`, `not-found`, `replaced`). The vendored runtime keeps the data of a graph view through `replaced`, through a reset (`loading`) and through a failure, and clears it only for a denial and a
+ * `not-found` status, and its adapter accepts a same-generation `replaced` → `ready` status without replacing the data: so `ready` is no proof of a fresh answer, and an equal answer is the same object, so identity says a new answer only when it differs. (The
+ * binding's result exposes no generation or sequence: a `BindingResult.generation` of the host would replace the reopening below.)
+ *
+ * Once a withdrawal is seen, the data is ignored (`answer` is undefined) until a FRESH DELIVERY: data that is not the data the withdrawal found, or, when the state comes back to `ready` with nothing new, one read of the host's own (`refresh`, once for the
+ * withdrawal) after which the state leaves `ready` (its reset) and returns. Meanwhile the state says `loading`; if the host declines the read it says `failed`, and `reopen` asks again. The latch is of one object: another identity starts clean.
  */
-export function useWithdrawn(identity: string, { phase }: Pick<DataState, 'phase'>): boolean {
-  const [latched, setLatched] = useState<string | undefined>(undefined);
-  const now = WITHDRAWN.includes(phase);
-  if (now && latched !== identity) {
-    setLatched(identity);
-  } else if (phase === 'ready' && latched !== undefined) {
-    setLatched(undefined);
+export function useFreshAnswer<T>(identity: string, data: T | undefined, state: DataState, refresh: () => Promise<void>): { readonly answer: T | undefined; readonly state: DataState; readonly reopen: () => void; readonly declined: boolean } {
+  const [latch, setLatch] = useState<Latch | undefined>(undefined);
+  // One more for each time the host is asked to read again; the effect below makes the read for the newest.
+  const [ticket, setTicket] = useState(0);
+  const { phase } = state;
+  const withdrawnNow = WITHDRAWN.includes(phase);
+  const mine = latch?.identity === identity ? latch : undefined;
+  let next: Latch | undefined | 'keep' = 'keep';
+  if (latch !== undefined && mine === undefined) {
+    next = withdrawnNow ? { identity, stale: data, reopened: false, passed: false, declined: false } : undefined;
+  } else if (withdrawnNow && (mine === undefined || mine.reopened)) {
+    next = { identity, stale: data, reopened: false, passed: false, declined: false };
+  } else if (mine !== undefined) {
+    if (phase === 'ready' && data !== undefined && data !== mine.stale) {
+      next = undefined;
+    } else if (phase === 'ready' && mine.reopened && mine.passed) {
+      next = undefined;
+    } else if (phase !== 'ready' && mine.reopened && !mine.passed) {
+      next = { ...mine, passed: true };
+    } else if (phase === 'ready' && !mine.reopened) {
+      // `ready` came back with nothing new: the host is asked once to read again.
+      next = { ...mine, reopened: true, passed: false, declined: false };
+      setTicket(ticket + 1);
+    }
+  } else if (withdrawnNow) {
+    next = { identity, stale: data, reopened: false, passed: false, declined: false };
   }
 
-  return phase !== 'ready' && (now || latched === identity);
+  if (next !== 'keep') {
+    setLatch(next);
+  }
+
+  const released = mine !== undefined && next === undefined;
+  const blocked = withdrawnNow || (mine !== undefined && !released);
+  const asked = useRef(0);
+  useEffect(() => {
+    if (ticket === asked.current) {
+      return;
+    }
+
+    asked.current = ticket;
+    refresh().catch(() => {
+      setLatch((held) => (held === undefined ? held : { ...held, declined: true }));
+    });
+  }, [ticket, refresh]);
+
+  const reopen = useCallback(() => {
+    setLatch((held) => (held === undefined ? held : { ...held, reopened: false, passed: false, declined: false }));
+  }, []);
+  const declined = blocked && mine?.declined === true;
+  const shown = useMemo<DataState>(() => (blocked && phase === 'ready' ? { ...state, phase: declined ? 'failed' : 'loading' } : state), [blocked, phase, declined, state]);
+  return { answer: blocked ? undefined : data, state: shown, reopen, declined };
 }
 
 /** Whether the host keeps the answer of a neighbourhood walk current. Only the host's word AND the guarantee above say yes. */
