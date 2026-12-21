@@ -171,9 +171,11 @@ type Native struct {
 	template    []string
 	workload    bool
 	secret      bool
-	status      statusFunc // nil for a kind that declares no status facts
-	links       linkFunc   // nil for a kind whose only link is its controller
-	kinds       *Kinds
+	// summaries remembers the certificate summaries of a TLS Secret's data (a Secret kind's only): one cache for each connection, as the Native is. Nil for any other kind.
+	summaries *summaryCache
+	status    statusFunc // nil for a kind that declares no status facts
+	links     linkFunc   // nil for a kind whose only link is its controller
+	kinds     *Kinds
 }
 
 // NewNative returns the facts of the kind a group and resource name serve.
@@ -181,11 +183,30 @@ type Native struct {
 func NewNative(group, resourceName, kind string, kinds *Kinds) *Native {
 	key := groupResource{group, resourceName}
 	template, workload := podTemplates[key]
-	return &Native{
+	native := &Native{
 		group: resource.StringFact(group), kind: resource.StringFact(kind),
 		fields: Fields(group, resourceName), template: template, workload: workload,
 		secret: key == secrets, status: statusKinds[key].derive, links: linkKinds[key].derive, kinds: kinds,
 	}
+	if native.secret {
+		native.summaries = newSummaryCache()
+	}
+	return native
+}
+
+// Retire drops what the kind remembered of its objects, and it remembers nothing after: the connection whose catalog built it has stopped. An extractor of the kind that is still deriving derives as before, and keeps nothing.
+func (n *Native) Retire() {
+	if n != nil && n.summaries != nil {
+		n.summaries.retire()
+	}
+}
+
+// Remembered is how many summaries of an object's data the kind keeps, which is none for a kind that keeps none and for a kind that was retired.
+func (n *Native) Remembered() int {
+	if n == nil || n.summaries == nil {
+		return 0
+	}
+	return n.summaries.size()
 }
 
 // For returns the extractor for the objects of one source or read: links name
@@ -235,7 +256,7 @@ func (x *Extractor) Extract(object *unstructured.Unstructured, derived *resource
 		if secretType, ok := object.Object["type"].(string); ok && len(secretType) <= resource.MaxFactTextBytes {
 			facts[SecretType] = resource.StringFact(secretType)
 			if secretType == tlsSecretType {
-				certificateFacts(object.Object, facts)
+				certificateFacts(n.summaries, object.Object, facts)
 			}
 		}
 	case n.workload:

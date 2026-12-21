@@ -21,8 +21,8 @@ export type CertificateFacts = {
 };
 
 /**
- * The certificate a record's facts describe, and nothing for a record that carries none: a Secret that holds no certificate that could be read, a reader that did not name the facts, or a host that told none. A fact of another shape than the
- * plugin gives it is no fact, so that nothing a person sees rests on a value that cannot be what it was meant to be.
+ * The certificate a record's facts describe, and nothing for a record that carries none: a Secret that holds no certificate that could be summarized (none that could be read, one over a bound, or no one certificate that is clearly the leaf), a reader
+ * that did not name the facts, or a host that told none. A fact of another shape than the plugin gives it is no fact, so that nothing a person sees rests on a value that cannot be what it was meant to be.
  */
 export function certificateFactsOf(facts: HostRecord['facts']): CertificateFacts | undefined {
   const subject = facts?.certSubject;

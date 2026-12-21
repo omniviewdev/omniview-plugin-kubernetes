@@ -159,9 +159,9 @@ describe('the certificate of a TLS Secret, from the facts of its record', () => 
     ['a subject that is no text', { ...FACTS, certSubject: 7 }],
     ['an instant that is no number', { ...FACTS, certNotAfter: 'tomorrow' }],
     ['a chain of no certificates', { ...FACTS, certChainLength: 0 }],
-  ])('says that tls.crt holds no certificate that could be read, for %s, and opens the viewer, which says why', (_what, facts) => {
+  ])('says that tls.crt holds no certificate that could be summarized, for %s, and opens the viewer, which shows what it holds', (_what, facts) => {
     const sections = (fake.serve('object', { data: tls(facts as HostRecord['facts']), state: dataState('ready') }), mount(tls(facts as HostRecord['facts'])).result.current);
-    expect(find(sections, 'certificate')).toMatchObject({ kind: 'card', rows: [{ id: 'unread', value: { kind: 'text', text: 'tls.crt holds no certificate that could be read' } }], action: { label: 'View details' } });
+    expect(find(sections, 'certificate')).toMatchObject({ kind: 'card', rows: [{ id: 'unread', value: { kind: 'text', text: 'tls.crt holds no certificate that could be summarized' } }], action: { label: 'View details' } });
   });
 });
 

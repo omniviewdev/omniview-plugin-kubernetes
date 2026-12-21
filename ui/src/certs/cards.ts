@@ -130,11 +130,12 @@ const KEY_WORDS = {
 
 /**
  * The certificate of a TLS Secret as its record's facts say it (`facts.ts`): who it was issued to and by, whether it is valid and until when, how many certificates the key holds, and whether the private key belongs to it. The names it is valid for and
- * its public key are the viewer's. `certificate` is absent for a Secret whose record holds no certificate that could be read, and the card says so, with the control that opens the viewer, which says why.
+ * its public key are the viewer's. `certificate` is absent for a Secret whose record holds no certificate that could be summarized (none that could be read, one over a bound, or no one certificate that is clearly the leaf), and the card says so, with
+ * the control that opens the viewer, which shows what the key holds.
  */
 export function certificateFactsSection(certificate: CertificateFacts | undefined, now: number, viewer: Viewer): OverviewCard | undefined {
   if (certificate === undefined) {
-    return card('certificate', 'Certificate', [textFact('unread', 'Certificate', `${TLS_CERTIFICATE} holds no certificate that could be read`)], {
+    return card('certificate', 'Certificate', [textFact('unread', 'Certificate', `${TLS_CERTIFICATE} holds no certificate that could be summarized`)], {
       placement: 'main',
       priority: 15,
       action: { label: 'View details', onSelect: viewer.open },

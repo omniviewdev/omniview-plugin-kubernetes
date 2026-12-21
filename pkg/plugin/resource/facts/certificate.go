@@ -3,6 +3,8 @@ package facts
 import (
 	"bytes"
 	"crypto"
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -28,7 +30,8 @@ import (
 // belongs to it. Everything else a certificate says is the viewer's (`kubernetes.data-inspect.v1`), which reads the Secret itself, under the person's own permission to get it, when a person opens it.
 //
 // A fact is made only where it can be said. A value over a bound, a certificate that does not parse, a key that cannot be told is no error of the row: the fact is absent. A private key is never a fact: the match is a boolean, and
-// nothing else of the key (its kind, its size, why it could not be read) leaves this file.
+// nothing else of the key (its kind, its size, why it could not be read) leaves this file. Every certificate fact is of one certain leaf: when more than one certificate of `tls.crt` issues none of the others, or every one issues another, it is
+// not clear which is the leaf, and none of the six is said.
 const (
 	CertSubject     = "certSubject"
 	CertIssuer      = "certIssuer"
@@ -64,7 +67,7 @@ const (
 // certificateFields declare the facts of a TLS Secret's certificate. History records none: a Secret is a sensitive kind (History), and a fact says what the certificate says of itself, for whoever reads the Secret's record now. The two
 // instants are milliseconds since the epoch, and what they mean now is for the reader's clock.
 var certificateFields = []resource.FactField{
-	{Name: CertSubject, Kind: resource.FactKindString, Track: resource.FactTrackNone, Description: "Who the leaf certificate of a TLS Secret was issued to: its common name, else its organization, else its organizational unit, else its name as written."},
+	{Name: CertSubject, Kind: resource.FactKindString, Track: resource.FactTrackNone, Description: "Who the leaf certificate of a TLS Secret was issued to: its common name, else its organization, else its organizational unit, else its name as written. None of the certificate facts is present when it is not clear which certificate of tls.crt is the leaf."},
 	{Name: CertIssuer, Kind: resource.FactKindString, Track: resource.FactTrackNone, Description: "Who issued the leaf certificate of a TLS Secret, named as its subject is."},
 	{Name: CertNotBefore, Kind: resource.FactKindNumber, Track: resource.FactTrackNone, Description: "When the leaf certificate of a TLS Secret becomes valid, in milliseconds since the epoch."},
 	{Name: CertNotAfter, Kind: resource.FactKindNumber, Track: resource.FactTrackNone, Description: "When the leaf certificate of a TLS Secret stops being valid, in milliseconds since the epoch."},
@@ -83,57 +86,92 @@ type certificateSummary struct {
 	keyKnown, keyMatches bool
 }
 
-// summariesComputed counts the summaries that were computed and not found in the cache: what a test reads to know that a change of a Secret's metadata did not parse its data again.
-var summariesComputed atomic.Int64
-
-// summaries remembers the summary of each value of a TLS Secret's data that was read lately, by the digest of the data. A Secret changes far more often than its data does (its metadata, its status, a controller's annotation), and a
-// summary is a function of the data alone, so a change that leaves the data as it was finds its summary here and parses nothing. Two generations bound it: when the current one is full it becomes the previous, and what is not asked
-// for in a whole generation goes.
-var summaries summaryCache
-
+// summaryCache remembers the summary of each value of a TLS Secret's data that was read lately. A Secret changes far more often than its data does (its metadata, its status, a controller's annotation), and a summary is a function of the
+// data alone, so a change that leaves the data as it was finds its summary here and parses nothing. Two generations bound it: when the current one is full it becomes the previous, and the previous goes.
+//
+// A cache belongs to one connection: the catalog of the connection makes it with the facts of the Secret kind (`Native`), no other connection finds what it holds, and `Native.Retire` drops it when the connection stops. It keeps no digest of any value:
+// an entry is named by the HMAC-SHA-256 of the values under a key that is random for this cache, made when the cache is and held nowhere else (never logged, persisted or shared), so that what is kept cannot be used to check a guess of a
+// certificate or of a key; and what an entry holds is the summary, which has no byte of a key.
 type summaryCache struct {
-	mu                sync.Mutex
+	mu sync.Mutex
+	// secret is the key of the HMAC, and nil once the cache is retired.
+	secret            []byte
 	current, previous map[[sha256.Size]byte]certificateSummary
+	// computed counts the summaries that were computed and not found in the cache: what a test reads to know that a change of a Secret's metadata did not parse its data again.
+	computed atomic.Int64
+}
+
+func newSummaryCache() *summaryCache {
+	secret := make([]byte, sha256.Size)
+	_, _ = rand.Read(secret) // it fails only by stopping the program: the system has no randomness
+	return &summaryCache{secret: secret}
 }
 
 func (c *summaryCache) of(certificates, key string) certificateSummary {
-	digest := digestOf(certificates, key)
 	c.mu.Lock()
-	summary, found := c.current[digest]
+	secret := c.secret
+	c.mu.Unlock()
+	if secret == nil {
+		c.computed.Add(1)
+		return summarize(certificates, key) // retired: what is read is not kept
+	}
+	name := macOf(secret, certificates, key)
+	c.mu.Lock()
+	summary, found := c.current[name]
 	if !found {
-		summary, found = c.previous[digest]
+		summary, found = c.previous[name]
 	}
 	c.mu.Unlock()
 	if found {
 		return summary
 	}
+	c.computed.Add(1)
 	summary = summarize(certificates, key)
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.secret == nil {
+		return summary // retired while it was read
+	}
 	if c.current == nil || len(c.current) >= summaryCacheEntries {
 		c.previous, c.current = c.current, make(map[[sha256.Size]byte]certificateSummary, summaryCacheEntries)
 	}
-	c.current[digest] = summary
-	c.mu.Unlock()
+	c.current[name] = summary
 	return summary
 }
 
-// digestOf is the SHA-256 of the two values, each with its length, so that no two pairs of values give one digest by moving a byte from one to the other.
-func digestOf(certificates, key string) [sha256.Size]byte {
-	hash := sha256.New()
+// retire drops what the cache holds and its key, and it keeps nothing after: a value that is asked for is summarized and not remembered.
+func (c *summaryCache) retire() {
+	c.mu.Lock()
+	c.secret, c.current, c.previous = nil, nil, nil
+	c.mu.Unlock()
+}
+
+// size is how many summaries the cache holds.
+func (c *summaryCache) size() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.current) + len(c.previous)
+}
+
+// macOf names a pair of values for the cache: the HMAC-SHA-256 of the two under the key of the cache, each with its length, so that no two pairs of values share a name by moving a byte from one to the other.
+func macOf(secret []byte, certificates, key string) [sha256.Size]byte {
+	mac := hmac.New(sha256.New, secret)
 	var size [8]byte
 	for _, text := range [...]string{certificates, key} {
 		binary.BigEndian.PutUint64(size[:], uint64(len(text)))
-		_, _ = hash.Write(size[:])
-		_, _ = io.WriteString(hash, text)
+		_, _ = mac.Write(size[:])
+		_, _ = io.WriteString(mac, text)
 	}
-	return [sha256.Size]byte(hash.Sum(nil))
+	return [sha256.Size]byte(mac.Sum(nil))
 }
 
 // certificateFacts adds the facts of the certificate that the TLS Secret an object is holds, when `tls.crt` holds one that can be summarized: nothing is added for a value that holds none, that is over a bound or that does not parse.
 //
-// The values are read from the object that the source already holds in memory, which the Secret's projection has not yet cut (resourcers.ProjectObject cuts it where a record's body is made), and the plugin issues no read of
-// the Secret to make them: they are what the person's own list and watch delivered. A summary is made once for each value of the data, whatever the number of changes of the Secret's metadata.
-func certificateFacts(object map[string]any, facts map[string]resource.FactValue) {
+// Facts are derived only from data the cluster already returned to this person's own credentials in the list or watch (Kubernetes returns Secret data to anyone who may list Secrets); the plugin makes no further request, so the facts widen nothing; a metadata-only listing yields no facts.
+//
+// The values are read from the object that the source already holds in memory, which the Secret's projection has not yet cut (resourcers.ProjectObject cuts it where a record's body is made). A summary is made once for each value of the data, whatever
+// the number of changes of the Secret's metadata, and is kept by the cache of the connection.
+func certificateFacts(cache *summaryCache, object map[string]any, facts map[string]resource.FactValue) {
 	data, _ := object["data"].(map[string]any)
 	certificates, _ := data[tlsCertificateKey].(string)
 	if certificates == "" || len(certificates) > maxCertificateText {
@@ -143,7 +181,7 @@ func certificateFacts(object map[string]any, facts map[string]resource.FactValue
 	if len(key) > maxKeyText {
 		key = "" // over a bound: the key is not checked, and what the certificate says is still said
 	}
-	summary := summaries.of(certificates, key)
+	summary := cache.of(certificates, key)
 	if !summary.ok {
 		return
 	}
@@ -161,12 +199,14 @@ func certificateFacts(object map[string]any, facts map[string]resource.FactValue
 
 // summarize reads the data of a TLS Secret: the certificates of `tls.crt`, and `tls.key` for whether it belongs to the leaf. It parses certificates and makes no signature check and no hash of one.
 func summarize(certificates, key string) certificateSummary {
-	summariesComputed.Add(1)
 	read, ok := certificatesOf(certificates)
 	if !ok {
 		return certificateSummary{}
 	}
-	leaf, chain := leafAndChain(read)
+	leaf, chain, certain := leafAndChain(read)
+	if !certain {
+		return certificateSummary{} // which certificate is the leaf is not clear: none is said to be, and nothing is said of any
+	}
 	summary := certificateSummary{
 		ok: true, subject: titleOf(leaf.Subject, leaf.RawSubject), issuer: titleOf(leaf.Issuer, leaf.RawIssuer),
 		notBefore: leaf.NotBefore.UnixMilli(), notAfter: leaf.NotAfter.UnixMilli(), chain: chain,
@@ -219,23 +259,29 @@ func issues(parent, child *x509.Certificate) bool {
 	return len(child.AuthorityKeyId) == 0 || len(parent.SubjectKeyId) == 0 || bytes.Equal(child.AuthorityKeyId, parent.SubjectKeyId)
 }
 
-// leafAndChain picks the leaf of the certificates and says how many of them make its chain. Copies of one certificate count once. The leaf is the first certificate that issues none of the others, so that a bundle in either order, with
-// the root or without it, has the same leaf; certificates that are unrelated to it are not part of its chain. The chain is the path from the leaf by the issuer that each names, up to a certificate that names itself or one whose issuer
-// is not in the bundle. Its length is zero (not said) when the path is not clear: a certificate with two issuers in the bundle, or a path that comes back on itself.
-func leafAndChain(read []*x509.Certificate) (leaf *x509.Certificate, length int) {
+// leafAndChain picks the leaf of the certificates and says how many of them make its chain. Copies of one certificate count once. The leaf is the one certificate that issues none of the others, so that a bundle in either order, with the root
+// or without it, has the same leaf. It is certain only then: when two or more certificates issue none of the others (a certificate that has nothing to do with the leaf is one) or every one issues another, no certificate is picked, and certain
+// is false. The chain is the path from the leaf by the issuer that each names, up to a certificate that names itself or one whose issuer is not in the bundle. Its length is zero (not said) when the path is not clear: a certificate with two
+// issuers in the bundle, or a path that comes back on itself.
+func leafAndChain(read []*x509.Certificate) (leaf *x509.Certificate, length int, certain bool) {
 	unique := make([]*x509.Certificate, 0, len(read))
 	for _, certificate := range read {
 		if !slices.ContainsFunc(unique, func(seen *x509.Certificate) bool { return bytes.Equal(seen.Raw, certificate.Raw) }) {
 			unique = append(unique, certificate)
 		}
 	}
-	index := slices.IndexFunc(unique, func(candidate *x509.Certificate) bool {
-		return !slices.ContainsFunc(unique, func(other *x509.Certificate) bool { return issues(candidate, other) })
-	})
-	if index < 0 {
-		return unique[0], 0 // every certificate issues another: no leaf is clear, and no chain
+	for _, candidate := range unique {
+		if slices.ContainsFunc(unique, func(other *x509.Certificate) bool { return issues(candidate, other) }) {
+			continue
+		}
+		if leaf != nil {
+			return nil, 0, false // a second certificate that issues none of the others
+		}
+		leaf = candidate
 	}
-	leaf = unique[index]
+	if leaf == nil {
+		return nil, 0, false // every certificate issues another
+	}
 	path := []*x509.Certificate{leaf}
 	for current := leaf; !bytes.Equal(current.RawIssuer, current.RawSubject); {
 		var issuers []*x509.Certificate
@@ -246,14 +292,14 @@ func leafAndChain(read []*x509.Certificate) (leaf *x509.Certificate, length int)
 		}
 		switch {
 		case len(issuers) == 0:
-			return leaf, len(path)
+			return leaf, len(path), true
 		case len(issuers) > 1 || slices.Contains(path, issuers[0]):
-			return leaf, 0
+			return leaf, 0, true
 		}
 		current = issuers[0]
 		path = append(path, current)
 	}
-	return leaf, len(path)
+	return leaf, len(path), true
 }
 
 // privateKeyMatches says whether the private key in a value is the private half of the leaf's public key. known is false when that cannot be said, and says nothing of why: there is no key block, a passphrase protects it, it is over a

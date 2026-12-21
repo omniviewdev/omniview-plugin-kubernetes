@@ -6,10 +6,12 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"encoding/pem"
 	"math/big"
@@ -182,12 +184,11 @@ func TestTLSSecretFactsAreOfTheLeafWhateverOrderTheCertificatesAreIn(t *testing.
 	}
 }
 
-// The chain is the path from the leaf by the issuer each certificate names: copies of one certificate and certificates that have nothing to do with it do not lengthen it, and a path that is not clear is not said.
+// The chain is the path from the leaf by the issuer each certificate names: copies of one certificate do not lengthen it, and a path that is not clear is not said.
 func TestChainLengthIsTheUnambiguousPathFromTheLeaf(t *testing.T) {
 	root := certIssue(t, pkix.Name{CommonName: "Root"}, certFrom, certUntil, true, nil)
 	middle := certIssue(t, pkix.Name{CommonName: "Middle"}, certFrom, certUntil, true, &root)
 	leaf := certIssue(t, pkix.Name{CommonName: "leaf.example.com"}, certFrom, certUntil, false, &middle)
-	stranger := certIssue(t, pkix.Name{CommonName: "Stranger"}, certFrom, certUntil, true, nil)
 
 	// Two authorities with one name and no key identifier to tell them apart: either may have issued the leaf.
 	twinA := certIssue(t, pkix.Name{CommonName: "Twin CA"}, certFrom, certUntil, true, nil)
@@ -201,14 +202,13 @@ func TestChainLengthIsTheUnambiguousPathFromTheLeaf(t *testing.T) {
 		crt  []byte
 		want float64 // zero: the fact is absent
 	}{
-		"the leaf alone":                             {leaf.pem(), 1},
-		"the leaf and the one that issued it":        {joined(leaf.pem(), middle.pem()), 2},
-		"the whole chain":                            {joined(leaf.pem(), middle.pem(), root.pem()), 3},
-		"the whole chain, the root first":            {joined(root.pem(), middle.pem(), leaf.pem()), 3},
-		"copies of a certificate count once":         {joined(leaf.pem(), middle.pem(), leaf.pem(), middle.pem()), 2},
-		"a certificate that is no part of its chain": {joined(leaf.pem(), stranger.pem(), middle.pem(), root.pem()), 3},
-		"a self-issued certificate is the top":       {root.pem(), 1},
-		"two issuers that cannot be told apart":      {joined(twinLeaf.pem(), twinA.pem(), twinB.pem()), 0},
+		"the leaf alone":                        {leaf.pem(), 1},
+		"the leaf and the one that issued it":   {joined(leaf.pem(), middle.pem()), 2},
+		"the whole chain":                       {joined(leaf.pem(), middle.pem(), root.pem()), 3},
+		"the whole chain, the root first":       {joined(root.pem(), middle.pem(), leaf.pem()), 3},
+		"copies of a certificate count once":    {joined(leaf.pem(), middle.pem(), leaf.pem(), middle.pem()), 2},
+		"a self-issued certificate is the top":  {root.pem(), 1},
+		"two issuers that cannot be told apart": {joined(twinLeaf.pem(), twinA.pem(), twinB.pem()), 0},
 	} {
 		facts := factsOf(t, tlsOf(t, test.crt, nil))
 		got, found := factNumber(t, facts, CertChainLength)
@@ -217,6 +217,41 @@ func TestChainLengthIsTheUnambiguousPathFromTheLeaf(t *testing.T) {
 		}
 		if !has(facts, CertSubject) {
 			t.Errorf("%s: what the leaf says of itself is said whether or not the chain is clear", name)
+		}
+	}
+}
+
+// Every certificate fact is of one certain leaf. When more than one certificate issues none of the others (a certificate that has nothing to do with the leaf is one) the first is not picked, and when every one issues another there is none: no certificate
+// fact is said, the key match and the chain length with the subject, the issuer and the validity. The same bundle without the extra certificate has its leaf.
+func TestNoCertificateFactIsSaidWhenItIsNotClearWhichCertificateIsTheLeaf(t *testing.T) {
+	root := certIssue(t, pkix.Name{CommonName: "Root"}, certFrom, certUntil, true, nil)
+	middle := certIssue(t, pkix.Name{CommonName: "Middle"}, certFrom, certUntil, true, &root)
+	leaf := certIssue(t, pkix.Name{CommonName: "leaf.example.com"}, certFrom, certUntil, false, &middle)
+	other := certIssue(t, pkix.Name{CommonName: "other.example.com"}, certFrom, certUntil, false, &root)
+	stranger := certIssue(t, pkix.Name{CommonName: "Stranger"}, certFrom, certUntil, true, nil)
+
+	// Two certificates that each name the other as their issuer: every one issues another, and none is the leaf.
+	pairKey := certKey(t)
+	base := certIssueWith(t, pairKey, pkix.Name{CommonName: "B"}, certFrom, certUntil, true, nil)
+	a := certIssue(t, pkix.Name{CommonName: "A"}, certFrom, certUntil, true, &base)
+	b := certIssueWith(t, pairKey, pkix.Name{CommonName: "B"}, certFrom, certUntil, true, &a)
+
+	whole := joined(leaf.pem(), middle.pem(), root.pem())
+	if !has(factsOf(t, tlsOf(t, whole, leaf.keyPEM(t))), CertSubject) {
+		t.Fatal("the control has no leaf: a chain of one leaf is certain")
+	}
+	for name, crt := range map[string][]byte{
+		"a certificate that has nothing to do with the leaf, after it":  joined(whole, stranger.pem()),
+		"a certificate that has nothing to do with the leaf, before it": joined(stranger.pem(), whole),
+		"two end certificates and no chain":                             joined(leaf.pem(), other.pem()),
+		"two end certificates and the chain of one":                     joined(other.pem(), leaf.pem(), middle.pem(), root.pem()),
+		"two certificates that name each other as their issuer":         joined(a.pem(), b.pem()),
+	} {
+		facts := factsOf(t, tlsOf(t, crt, leaf.keyPEM(t)))
+		for _, declared := range certificateFields {
+			if has(facts, declared.Name) {
+				t.Errorf("%s: %s is said though it is not clear which certificate is the leaf", name, declared.Name)
+			}
 		}
 	}
 }
@@ -338,7 +373,7 @@ func TestSecretWithNoReadableCertificateHasNoCertificateFacts(t *testing.T) {
 		"not a TLS Secret":       secretOf(t, "Opaque", map[string][]byte{"tls.crt": leaf.pem(), "tls.key": leaf.keyPEM(t)}),
 		"a service account CA":   secretOf(t, "kubernetes.io/service-account-token", map[string][]byte{"ca.crt": leaf.pem()}),
 		"a value that is no b64": object(t, map[string]any{"apiVersion": "v1", "kind": "Secret", "type": "kubernetes.io/tls", "metadata": map[string]any{"name": "x"}, "data": map[string]any{"tls.crt": "***"}}),
-		"no data at all":         object(t, map[string]any{"apiVersion": "v1", "kind": "Secret", "type": "kubernetes.io/tls", "metadata": map[string]any{"name": "x"}}),
+		"metadata only, as a metadata-only listing returns a Secret": object(t, map[string]any{"apiVersion": "v1", "kind": "Secret", "type": "kubernetes.io/tls", "metadata": map[string]any{"name": "x"}}),
 	} {
 		facts := factsOf(t, secret)
 		for _, declared := range certificateFields {
@@ -352,8 +387,10 @@ func TestSecretWithNoReadableCertificateHasNoCertificateFacts(t *testing.T) {
 // A summary is made once for each value of the data. A change of a Secret's metadata (a label, an annotation, its managed fields) leaves its data as it was and finds the summary it made; a change of the data makes another.
 func TestASummaryIsMadeOnceForEachValueOfTheData(t *testing.T) {
 	secret, leaf, _ := tlsSecret(t)
-	extractor := NewNative("", "secrets", "Secret", testKinds()).For("kubernetes", "cluster")
-	before := summariesComputed.Load()
+	native := NewNative("", "secrets", "Secret", testKinds())
+	extractor := native.For("kubernetes", "cluster")
+	computed := &native.summaries.computed
+	before := computed.Load()
 	resource.Derive[*unstructured.Unstructured](extractor, secret)
 	for _, label := range []string{"a", "b", "c"} {
 		changed := secret.DeepCopy()
@@ -361,29 +398,120 @@ func TestASummaryIsMadeOnceForEachValueOfTheData(t *testing.T) {
 		changed.SetResourceVersion(label)
 		resource.Derive[*unstructured.Unstructured](extractor, changed)
 	}
-	if got := summariesComputed.Load() - before; got != 1 {
+	if got := computed.Load() - before; got != 1 {
 		t.Fatalf("%d summaries for one value of the data, want 1", got)
 	}
 
 	rotated := certIssue(t, pkix.Name{CommonName: "shop.example.com"}, certFrom, certUntil.Add(24*time.Hour), false, nil)
 	resource.Derive[*unstructured.Unstructured](extractor, tlsOf(t, rotated.pem(), rotated.keyPEM(t)))
 	resource.Derive[*unstructured.Unstructured](extractor, tlsOf(t, leaf.pem(), nil))
-	if got := summariesComputed.Load() - before; got != 3 {
+	if got := computed.Load() - before; got != 3 {
 		t.Fatalf("%d summaries after two other values, want 3", got)
 	}
 
 	// What has nothing to say is remembered as well: a Secret that holds no certificate is not parsed again for a change of its metadata.
 	nothing := tlsOf(t, []byte("hello"), nil)
 	resource.Derive[*unstructured.Unstructured](extractor, nothing)
-	mark := summariesComputed.Load()
+	mark := computed.Load()
 	resource.Derive[*unstructured.Unstructured](extractor, nothing.DeepCopy())
-	if summariesComputed.Load() != mark {
+	if computed.Load() != mark {
 		t.Error("a value with nothing to say was summarized again")
 	}
 }
 
+// A cache belongs to one connection: the catalog of each connection makes the facts of the Secret kind, with a cache of its own, so that what one connection read is read again by another.
+func TestTwoConnectionsShareNoSummaries(t *testing.T) {
+	secret, _, _ := tlsSecret(t)
+	first, second := NewNative("", "secrets", "Secret", testKinds()), NewNative("", "secrets", "Secret", testKinds())
+	for _, native := range []*Native{first, second, first, second} {
+		resource.Derive[*unstructured.Unstructured](native.For("kubernetes", "cluster"), secret)
+	}
+	for name, native := range map[string]*Native{"first": first, "second": second} {
+		if got := native.summaries.computed.Load(); got != 1 {
+			t.Errorf("the %s connection made %d summaries of one value, want 1: it reads what it has not read, and not again what it has", name, got)
+		}
+		if native.Remembered() != 1 {
+			t.Errorf("the %s connection remembers %d summaries, want 1", name, native.Remembered())
+		}
+	}
+}
+
+// What the cache keeps names an entry by an HMAC under a key of its own, and never by a digest that anyone can compute: two caches name one value differently, and none names it by the SHA-256 of it, which would let a guess of a certificate or of a key
+// be checked against what is kept.
+func TestTheCacheNamesWhatItKeepsByAKeyOfItsOwn(t *testing.T) {
+	_, leaf, _ := tlsSecret(t)
+	crt, key := base64.StdEncoding.EncodeToString(leaf.pem()), base64.StdEncoding.EncodeToString(leaf.keyPEM(t))
+	named := func() [sha256.Size]byte {
+		t.Helper()
+		cache := newSummaryCache()
+		cache.of(crt, key)
+		cache.mu.Lock()
+		defer cache.mu.Unlock()
+		if len(cache.current) != 1 {
+			t.Fatalf("a cache asked for one value holds %d", len(cache.current))
+		}
+		for name := range cache.current {
+			return name
+		}
+		return [sha256.Size]byte{}
+	}
+	first, second := named(), named()
+	if first == second {
+		t.Error("two caches name one value alike: the key of a cache is not its own")
+	}
+	var prefixed []byte
+	for _, text := range []string{crt, key} {
+		prefixed = binary.BigEndian.AppendUint64(prefixed, uint64(len(text)))
+		prefixed = append(prefixed, text...)
+	}
+	for what, digest := range map[string][sha256.Size]byte{
+		"the digest of the two values":                  sha256.Sum256([]byte(crt + key)),
+		"the digest of the two values with their sizes": sha256.Sum256(prefixed),
+		"the digest of the key":                         sha256.Sum256([]byte(key)),
+		"the digest of the certificate":                 sha256.Sum256([]byte(crt)),
+	} {
+		if first == digest || second == digest {
+			t.Errorf("an entry is named by %s", what)
+		}
+	}
+}
+
+// A kind whose connection stopped remembers nothing: what it held is gone, and what is asked for after is summarized and not kept.
+func TestRetiringAKindDropsItsSummariesAndKeepsNoMore(t *testing.T) {
+	secret, _, _ := tlsSecret(t)
+	native := NewNative("", "secrets", "Secret", testKinds())
+	extractor := native.For("kubernetes", "cluster")
+	resource.Derive[*unstructured.Unstructured](extractor, secret)
+	if native.Remembered() != 1 {
+		t.Fatalf("%d summaries remembered, want 1", native.Remembered())
+	}
+
+	native.Retire()
+	if native.Remembered() != 0 {
+		t.Fatalf("%d summaries remembered after the kind was retired", native.Remembered())
+	}
+	// An extractor that is still deriving derives as before, and keeps nothing.
+	computed := native.summaries.computed.Load()
+	derived := resource.Derive[*unstructured.Unstructured](extractor, secret.DeepCopy())
+	resource.Derive[*unstructured.Unstructured](extractor, secret.DeepCopy())
+	if !has(derived.Facts, CertSubject) {
+		t.Error("a kind that was retired derives no facts")
+	}
+	if got := native.summaries.computed.Load() - computed; got != 2 || native.Remembered() != 0 {
+		t.Errorf("after the kind was retired %d summaries were made for two derivations and %d are remembered, want 2 and 0", got, native.Remembered())
+	}
+
+	// A kind that keeps nothing, and no kind at all, are retired as well.
+	var none *Native
+	none.Retire()
+	NewNative("apps", "deployments", "Deployment", testKinds()).Retire()
+	if none.Remembered() != 0 || NewNative("apps", "deployments", "Deployment", testKinds()).Remembered() != 0 {
+		t.Error("a kind that keeps no summaries remembers some")
+	}
+}
+
 func TestTheSummaryCacheIsBoundedByTwoGenerations(t *testing.T) {
-	var cache summaryCache
+	cache := newSummaryCache()
 	for i := range 3*summaryCacheEntries + 1 {
 		cache.of(strings.Repeat("a", i+1), "")
 	}
