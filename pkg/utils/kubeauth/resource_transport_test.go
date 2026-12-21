@@ -463,12 +463,22 @@ func TestResourceWatchFrameBoundary(t *testing.T) {
 					}
 					return
 				}
-				io.WriteString(w, prefix)
+				if _, err := io.WriteString(w, prefix); err != nil {
+					t.Errorf("write watch prefix: %v", err)
+					return
+				}
 				if mode == "truncated" {
 					return
 				}
-				io.CopyN(w, endlessResourceBytes{}, ResourceResponseLimit+1)
-				io.WriteString(w, `"}}`)
+				if _, err := io.CopyN(w, endlessResourceBytes{}, ResourceResponseLimit+1); err != nil {
+					if r.Context().Err() == nil {
+						t.Errorf("write oversized watch: %v", err)
+					}
+					return
+				}
+				if _, err := io.WriteString(w, `"}}`); err != nil && r.Context().Err() == nil {
+					t.Errorf("finish oversized watch: %v", err)
+				}
 			}))
 			defer server.Close()
 			req, err := http.NewRequest("GET", server.URL+"?watch=true", nil)
