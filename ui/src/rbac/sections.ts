@@ -219,7 +219,8 @@ export function boundSection(read: BackendRead<RoleBindings>, { live, expanded, 
     ...refreshFailed,
   ];
   const retryAction = read.kind === 'failed' ? { label: 'Retry', onSelect: retry } : undefined;
-  if (rows.length === 0) {
+  // A binding whose subjects are all cut has no row and is still a binding: the conclusion "nothing grants the role" is of the bindings there are.
+  if (value.bindings.length === 0) {
     if (whole && extra.length === 0) {
       return stated(ID, TITLE, PRIORITY, say('none', 'No binding grants this role', 'No RoleBinding or ClusterRoleBinding names it.'));
     }

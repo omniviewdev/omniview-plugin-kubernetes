@@ -1,6 +1,5 @@
 import type { ShellCount } from '@omniviewdev/runtime/ui/pages/v1';
 
-import { sumCounts } from './count';
 import { getOpenCounts, openKey, openKeyParts } from './openCounts';
 import { ALL_NAMESPACES, countScopes, type NamespaceScope } from './scope';
 
@@ -47,16 +46,25 @@ export function forgetSidebarCounts(): void {
 
 /**
  * The last number the plugin has for how many objects a kind has in a scope, from an open list of it or from the sidebar's own answers, or `undefined` when it has none (nothing counted it, or it cannot count it). It reads and schedules nothing: it says
- * what is known, as a person who looks at the sidebar would. An estimate is its number.
+ * what is known, as a lower bound: the sum of what is known of each part, which is the size of the kind when every part is known and at least that when some is not. It is for a size guard and never for drawing.
  */
 export function lastCount(plugin: string, connection: string, kind: { readonly type: string; readonly namespaced: boolean }, scope: NamespaceScope): number | undefined {
   const counted = kind.namespaced ? scope : ALL_NAMESPACES;
   const listed = getOpenCounts().get(openKey(plugin, connection, kind.type, counted));
-  const count = listed !== undefined ? listed : sumCounts(countScopes(counted).map((part) => {
+  if (listed !== undefined) {
+    return listed === null ? undefined : typeof listed === 'number' ? listed : listed.value;
+  }
+
+  // At least this many, whatever the display could draw: what is known of each part (an exact number, or a lower bound) is summed on its own, and a part that is not known adds nothing. One unknown namespace does not discard another's known size.
+  let known: number | undefined;
+  for (const part of countScopes(counted)) {
     const key = openKey(plugin, connection, kind.type, part);
     const answer = answers.get(key);
-    // A part that is a lower bound has no number to draw, and a size to know: at least that many, which is enough to leave a large kind unread.
-    return answer === null ? bounds.get(key) ?? null : answer;
-  }));
-  return count === null ? undefined : typeof count === 'number' ? count : count.value;
+    const size = typeof answer === 'number' ? answer : typeof answer === 'object' && answer !== null ? answer.value : bounds.get(key);
+    if (size !== undefined) {
+      known = (known ?? 0) + size;
+    }
+  }
+
+  return known;
 }

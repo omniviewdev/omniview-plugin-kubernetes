@@ -1,7 +1,7 @@
 import { useBinding, type DataState, type GraphAnswers, type HostRecord, type PluginGraphBinding } from '@omniviewdev/runtime/ui/v2';
-import { useCallback, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 
-import { useSnapshotRefresh } from '../graphRefresh';
+import { followsWalk, useSnapshotRefresh } from '../graphRefresh';
 
 import type { Subject } from './accessRead';
 import type { BackendRead } from './useBackendRead';
@@ -101,14 +101,17 @@ function readOf(answer: Neighbourhood | undefined, state: DataState): BackendRea
       return { kind: 'failed', failure: 'denied' };
     // The host says `not-found` for a history it does not hold, an object it withholds and an incarnation that does not match: none of them says the role is gone.
     case 'not-found':
-      return { kind: 'failed', failure: 'unavailable', ...kept };
+      return { kind: 'failed', failure: 'unavailable' };
     case 'replaced':
-      return { kind: 'failed', failure: 'changed', ...kept };
+      return { kind: 'failed', failure: 'changed' };
     case 'failed':
     case 'unavailable':
       return { kind: 'failed', failure: 'failed', ...kept };
   }
 }
+
+/** The host took the answer back: the person may not read it, or it holds no such object. Nothing it gave before is kept. */
+const WITHDRAWN: readonly DataState['phase'][] = ['denied', 'not-found', 'replaced'];
 
 type Held = { readonly identity: string; readonly value: RoleBindings };
 
@@ -129,8 +132,8 @@ export function useBoundTo(
     [plugin, route, reference],
   );
   const { data, state, refresh } = useBinding(binding);
-  const live = state.freshness === 'live';
-  useSnapshotRefresh({ refresh, followed: live || binding === undefined, revision: record?.record.sourceRevision, onRefresh });
+  const live = followsWalk(state);
+  const { run, rejected } = useSnapshotRefresh({ refresh, followed: live || binding === undefined, revision: record?.record.sourceRevision, onRefresh, answer: data });
   const identity = JSON.stringify([reference?.address, reference?.incarnation]);
   const fresh = useMemo(() => readOf(data, state), [data, state]);
   const [held, setHeld] = useState<Held | undefined>(undefined);
@@ -138,12 +141,23 @@ export function useBoundTo(
     setHeld({ identity, value: fresh.value });
   }
 
-  const read = useMemo<BackendRead<RoleBindings>>(
-    () => (fresh.kind === 'failed' && fresh.value === undefined && held?.identity === identity ? { ...fresh, value: held.value } : fresh),
-    [fresh, held, identity],
-  );
-  const retry = useCallback(() => {
-    refresh().catch(() => undefined);
-  }, [refresh]);
-  return { read, retry, live };
+  // The host withdrew the answer or denied it: the cached rows are dropped at once, and no later failure brings them back.
+  if (held !== undefined && WITHDRAWN.includes(state.phase)) {
+    setHeld(undefined);
+  }
+
+  const read = useMemo<BackendRead<RoleBindings>>(() => {
+    // Only a failure of a read the page was authorized for (`failed`, `unavailable`) keeps the last answer beside it.
+    if (fresh.kind === 'failed' && fresh.value === undefined && held?.identity === identity && !WITHDRAWN.includes(state.phase)) {
+      return { ...fresh, value: held.value };
+    }
+
+    // A read the host rejected over the answer the page holds: the answer stays, with the failure beside it.
+    if (rejected && fresh.kind === 'ready') {
+      return { kind: 'failed', failure: 'failed', value: fresh.value };
+    }
+
+    return fresh;
+  }, [fresh, held, identity, state.phase, rejected]);
+  return { read, retry: run, live };
 }

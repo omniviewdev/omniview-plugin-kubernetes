@@ -141,6 +141,15 @@ describe('the Bound to card of a role', () => {
     expect(expanded.rows.at(-1)).toMatchObject({ id: 'cut' });
   });
 
+  it('is not "no binding found" for a binding whose every subject is cut: it is a binding, and the warning says what is missing', () => {
+    const section = list(boundSection(ready(answer([bound(obj('RoleBinding', 'hidden', 'team'), [], true, 3)])), state()));
+
+    expect(section.rows.map((row) => row.id)).toEqual(['cut']);
+    expect(section.rows.map(title)).not.toContain('No binding found in what was read');
+    expect(section.rows[0]?.detail).toContain('team/hidden: 3 more');
+    expect(section.count).toBeNull();
+  });
+
   it('numbers the action of a whole answer, and counts the items only', () => {
     const subjects = Array.from({ length: 12 }, (_, index) => obj('User', `u${String(index)}`));
     const section = list(boundSection(ready(answer([bound(obj('RoleBinding', 'many', 'team'), subjects)])), state()));

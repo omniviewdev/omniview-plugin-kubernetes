@@ -43,8 +43,17 @@ describe('what the host says of the Pods around an object', () => {
     expect(pods.items).toEqual([{ name: 'web-a', phase: 'Running', ready: true }, { name: 'web-b', phase: 'Running', ready: false }]);
     expect(pods.total).toBe(2);
     expect(pods.ready).toBe(1);
-    expect(pods.followed).toBe(true);
     expect(pods.incomplete).toBe(false);
+    expect(pods.cut).toBe(false);
+  });
+
+  it('are a snapshot whatever the binding says: until the host guarantees the watches of the neighbours, a `live` state is no promise', () => {
+    expect(ok(selectedPodsOf(answer([{ name: 'a' }]), live)).followed).toBe(false);
+  });
+
+  it('say that the host cut the walk, whether or not it gave a total', () => {
+    const cut = ok(selectedPodsOf(answer([{ name: 'a' }], { truncation: { truncated: true, causes: ['nodes'] } }), live));
+    expect(cut.cut).toBe(true);
   });
 
   it('are not ready for a Pod whose Ready condition is false, and a Pod with no condition is unknown, never false', () => {
@@ -97,9 +106,6 @@ describe('what the host says of the Pods around an object', () => {
     expect(pods.read).toBe(SHOWN_PODS + 5);
   });
 
-  it('say that the answer is not kept current when the host does not follow it', () => {
-    expect(ok(selectedPodsOf(answer([{ name: 'a' }]), { ...live, freshness: 'stale' })).followed).toBe(false);
-  });
 });
 
 describe('the Pods an object selects, read through the graph', () => {
@@ -166,6 +172,67 @@ describe('the Pods an object selects, read through the graph', () => {
     expect(result.current.read).toMatchObject({ kind: 'ready', value: { total: 1, refreshFailed: true, followed: false } });
   });
 
+  it('drops the rows at once when the host denies after an answer, and a later transient failure does not bring them back', () => {
+    held(answer([{ name: 'a', podReady: true }]), {});
+    const record = service();
+    const { result, rerender } = renderHook(() => useSelectedPods('kubernetes', record, true));
+    expect(result.current.read).toMatchObject({ kind: 'ready', value: { total: 1 } });
+
+    held(undefined, { phase: 'denied', freshness: 'stale', coverage: 'unknown' });
+    rerender();
+    expect(result.current.read).toEqual({ kind: 'ready', value: { state: 'forbidden' } });
+
+    held(undefined, { phase: 'failed', freshness: 'stale', coverage: 'unknown' });
+    rerender();
+    expect(result.current.read).toEqual({ kind: 'failed' });
+  });
+
+  it.each(['not-found', 'replaced'] as const)('drops the rows at once when the host says %s after an answer: they are not kept as a last answer', (phase) => {
+    held(answer([{ name: 'a', podReady: true }]), {});
+    const record = service();
+    const { result, rerender } = renderHook(() => useSelectedPods('kubernetes', record, true));
+
+    held(undefined, { phase, freshness: 'stale', coverage: 'unknown' });
+    rerender();
+    expect(result.current.read).toEqual({ kind: 'failed' });
+
+    held(undefined, { phase: 'failed', freshness: 'stale', coverage: 'unknown' });
+    rerender();
+    expect(result.current.read).toEqual({ kind: 'failed' });
+  });
+
+  it('keeps the last answer for a transient failure, whichever it is: failed or unavailable', () => {
+    held(answer([{ name: 'a', podReady: true }]), {});
+    const record = service();
+    const { result, rerender } = renderHook(() => useSelectedPods('kubernetes', record, true));
+
+    held(undefined, { phase: 'unavailable', freshness: 'stale', coverage: 'unknown' });
+    rerender();
+
+    expect(result.current.read).toMatchObject({ kind: 'ready', value: { total: 1, refreshFailed: true } });
+  });
+
+  it('says the last answer could not be refreshed when the host rejects the refresh, though the binding says nothing new', async () => {
+    held(answer([{ name: 'a', podReady: true }]), {});
+    refresh.mockRejectedValueOnce(new Error('transport'));
+    const record = service();
+    const { result } = renderHook(() => useSelectedPods('kubernetes', record, true));
+    expect(result.current.read).toMatchObject({ kind: 'ready', value: { refreshFailed: false } });
+
+    await act(async () => {
+      result.current.retry();
+      await Promise.resolve();
+    });
+
+    expect(result.current.read).toMatchObject({ kind: 'ready', value: { total: 1, refreshFailed: true } });
+
+    await act(async () => {
+      result.current.retry();
+      await Promise.resolve();
+    });
+    expect(result.current.read).toMatchObject({ kind: 'ready', value: { total: 1, refreshFailed: false } });
+  });
+
   it('says what the person may not list as that, and never as none', () => {
     held(undefined, { phase: 'denied', freshness: 'stale', coverage: 'unknown' });
     const record = service();
@@ -206,10 +273,10 @@ describe('the Pods an object selects, read through the graph', () => {
     expect(result.current.read).toBe(first);
   });
 
-  describe('a snapshot the host does not follow', () => {
+  describe('a snapshot, whatever the binding says of following', () => {
     const stale = { freshness: 'stale', coverage: 'complete' } as const;
 
-    it('is read again on the page\'s Refresh, and a followed one is not', () => {
+    it('is read again on the page\'s Refresh, a binding that says live too', () => {
       const listeners = new Set<() => void>();
       const onRefresh = (listener: () => void) => {
         listeners.add(listener);
@@ -227,7 +294,11 @@ describe('the Pods an object selects, read through the graph', () => {
 
       held(answer([{ name: 'a' }]), {});
       renderHook(() => useSelectedPods('kubernetes', record, true, onRefresh));
-      expect(listeners.size).toBe(1);
+      expect(listeners.size).toBe(2);
+      act(() => {
+        for (const listener of listeners) listener();
+      });
+      expect(refresh).toHaveBeenCalledTimes(3);
     });
 
     it('is read again when the object has a new revision under the same identity (a selector that was edited), and not on the first render', () => {
@@ -242,7 +313,7 @@ describe('the Pods an object selects, read through the graph', () => {
       expect(refresh).toHaveBeenCalledTimes(1);
     });
 
-    it('is not read again for a revision when the host follows it', () => {
+    it('is read again for a new revision when the binding says live', () => {
       held(answer([{ name: 'a' }]), {});
       let record = service('1');
       const { rerender } = renderHook(() => useSelectedPods('kubernetes', record, true));
@@ -250,7 +321,7 @@ describe('the Pods an object selects, read through the graph', () => {
       record = service('2');
       rerender();
 
-      expect(refresh).not.toHaveBeenCalled();
+      expect(refresh).toHaveBeenCalledTimes(1);
     });
   });
 });

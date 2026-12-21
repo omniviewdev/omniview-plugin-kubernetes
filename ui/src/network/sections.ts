@@ -1,7 +1,7 @@
 import type { DetailFact, DetailValue, OverviewCard, OverviewList, OverviewListRow } from '../kinds/detail/overview';
 
 import type { EndpointCounts } from './read';
-import { SHOWN_PODS, type SelectedPods } from './selectedPods';
+import type { SelectedPods } from './selectedPods';
 import type { NetworkRead } from './useNetworkRead';
 
 // The sections of the Overview of a Service and of a NetworkPolicy that are about other objects, as plain data: the Pods the object's selector finds (the graph's answer, `selectedPods.ts`), and the readiness of a Service's endpoints (the backend's, `read.ts`). Pure: the
@@ -70,13 +70,14 @@ export function selectedPodsSection(id: string, title: string, read: NetworkRead
     meta: text(podWord(pod)),
   }));
   if (pods.total > pods.items.length) {
-    const capped = pods.read < pods.total;
+    // The host's own word that it cut the walk, or a total over what it read, says the rows are the first of what it read; and how many are listed is how many there are, whatever the limit of the delivery was.
+    const capped = pods.cut || pods.read < pods.total;
     rows.push(say(
       'more',
       `${(pods.total - pods.items.length).toLocaleString('en-US')} more${pods.truncated ? ' (at least)' : ''}`,
       capped
-        ? `The host read the first ${pods.read.toLocaleString('en-US')} Pods and lists the first ${SHOWN_PODS.toLocaleString('en-US')} of those, in name order: they are not the first of all of them.`
-        : `The first ${SHOWN_PODS.toLocaleString('en-US')} are listed, in name order.`,
+        ? `The host read the first ${pods.read.toLocaleString('en-US')} Pods and lists the first ${pods.items.length.toLocaleString('en-US')} of those, in name order: they are not the first of all of them.`
+        : `The first ${pods.items.length.toLocaleString('en-US')} are listed, in name order.`,
     ));
   }
 

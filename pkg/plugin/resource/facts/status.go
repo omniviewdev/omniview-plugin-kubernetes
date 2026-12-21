@@ -37,8 +37,8 @@ var (
 	// The binding extractor also makes the grants links, in the same pass.
 	bindingFields = []resource.FactField{
 		{Name: Subjects, Kind: resource.FactKindStrings, Track: resource.FactTrackChanges, Description: "Up to 64 binding subjects as Kind/namespace/name, in declaration order."},
-		{Name: SubjectCount, Kind: resource.FactKindNumber, Track: resource.FactTrackChanges, Description: "How many named subjects (a kind and a name) the binding holds, whatever the subjects fact kept."},
-		{Name: SubjectsCut, Kind: resource.FactKindBool, Track: resource.FactTrackChanges, Description: "True when a named subject of the binding is missing from the subjects fact (more than 64, a text over the bound, or no room in the recorded size)."},
+		{Name: SubjectCount, Kind: resource.FactKindNumber, Track: resource.FactTrackChanges, Description: "How many entries the binding's subjects hold, whatever the subjects fact kept (an entry with no kind or no name counts: it is missing from the fact)."},
+		{Name: SubjectsCut, Kind: resource.FactKindBool, Track: resource.FactTrackChanges, Description: "True when an entry of the binding's subjects is missing from the subjects fact (more than 64, a text over the bound, no room in the recorded size, or an entry with no kind or no name)."},
 	}
 	// History's sensitive policy overrides the track: this time is available on
 	// the observation only. No data key or value is read.

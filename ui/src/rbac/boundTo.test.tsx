@@ -106,13 +106,6 @@ describe('the bindings of a role, read through the graph', () => {
     expect(again.result.current.read).toMatchObject({ kind: 'ready', value: { bindings: [{ name: 'a' }] } });
   });
 
-  it('says whether the host keeps the answer current', () => {
-    held(answer([]), {});
-    expect(renderHook(() => useBoundTo('kubernetes', role)).result.current.live).toBe(true);
-
-    held(answer([]), { freshness: 'stale' });
-    expect(renderHook(() => useBoundTo('kubernetes', role)).result.current.live).toBe(false);
-  });
 
   it.each([
     ['denied', 'denied'],
@@ -127,6 +120,55 @@ describe('the bindings of a role, read through the graph', () => {
     expect(result.current.read).toEqual({ kind: 'failed', failure });
   });
 
+  it.each(['denied', 'not-found', 'replaced'] as const)('drops the cached bindings at once when the host says %s after an answer, and a later transient failure does not bring them back', (phase) => {
+    held(answer([node(RB, 'a', -1, 'team', whole(['User//ada']))]), {});
+    const { result, rerender } = renderHook(() => useBoundTo('kubernetes', role));
+    expect(result.current.read.kind).toBe('ready');
+
+    held(undefined, { phase, freshness: 'stale', coverage: 'unknown' });
+    rerender();
+    expect(result.current.read.kind).toBe('failed');
+    expect(result.current.read).not.toHaveProperty('value');
+
+    held(undefined, { phase: 'failed', freshness: 'stale', coverage: 'unknown' });
+    rerender();
+    expect(result.current.read).toEqual({ kind: 'failed', failure: 'failed' });
+  });
+
+  it('keeps the last answer for a transient failure: failed or unavailable', () => {
+    held(answer([node(RB, 'a', -1, 'team', whole(['User//ada']))]), {});
+    const { result, rerender } = renderHook(() => useBoundTo('kubernetes', role));
+
+    held(undefined, { phase: 'unavailable', freshness: 'stale', coverage: 'unknown' });
+    rerender();
+
+    expect(result.current.read).toMatchObject({ kind: 'failed', failure: 'failed', value: { bindings: [{ name: 'a' }] } });
+  });
+
+  it('is a snapshot whatever the binding says: the host does not yet guarantee the watches of the neighbours', () => {
+    held(answer([]), {});
+    expect(renderHook(() => useBoundTo('kubernetes', role)).result.current.live).toBe(false);
+  });
+
+  it('says the last answer could not be refreshed when the host rejects the refresh, though the binding says nothing new', async () => {
+    held(answer([node(RB, 'a', -1, 'team', whole(['User//ada']))]), {});
+    refresh.mockRejectedValueOnce(new Error('transport'));
+    const { result } = renderHook(() => useBoundTo('kubernetes', role));
+    expect(result.current.read.kind).toBe('ready');
+
+    await act(async () => {
+      result.current.retry();
+      await Promise.resolve();
+    });
+    expect(result.current.read).toMatchObject({ kind: 'failed', failure: 'failed', value: { bindings: [{ name: 'a' }] } });
+
+    await act(async () => {
+      result.current.retry();
+      await Promise.resolve();
+    });
+    expect(result.current.read.kind).toBe('ready');
+  });
+
   it('keeps the last answer beside a refresh that failed', () => {
     held(answer([node(RB, 'a', -1, 'team', whole(['User//ada']))]), {});
     const { result, rerender } = renderHook(() => useBoundTo('kubernetes', role));
@@ -138,7 +180,7 @@ describe('the bindings of a role, read through the graph', () => {
     expect(result.current.read).toMatchObject({ kind: 'failed', failure: 'failed', value: { bindings: [{ name: 'a' }] } });
   });
 
-  it('reads a snapshot again on the page\'s Refresh and when the role has a new revision, and never for a followed answer', () => {
+  it('reads again on the page\'s Refresh and when the role has a new revision, a binding that says live too', () => {
     const listeners = new Set<() => void>();
     const onRefresh = (listener: () => void) => {
       listeners.add(listener);
@@ -162,8 +204,8 @@ describe('the bindings of a role, read through the graph', () => {
     refresh.mockClear();
     current = revised('3');
     rerender();
-    expect(refresh).not.toHaveBeenCalled();
-    expect(listeners.size).toBe(0);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(listeners.size).toBe(1);
   });
 
   it('asks the host again on Retry', async () => {

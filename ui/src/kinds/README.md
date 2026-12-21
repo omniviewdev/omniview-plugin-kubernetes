@@ -42,7 +42,7 @@ The acquisition rule of the bounded first set, its measurement, and the capture 
 
 ## The sidebar's counts (`ui/src/sidebar/`)
 
-Each entry of a kind in the sidebar draws how many objects the kind has: a number (`1,234`), an approximate one for an estimate (`~1,234`, named "about 1,234") or nothing (the slot is held, empty, so a count that arrives moves no label). The static skeleton (`sidebarNodes()`) declares `count: null` on every entry of a kind, which the host reads at admission (a host that predates the slot refuses a `null` count by name), and the sidebar's hook (`useNodes`, `sidebar/useSidebarNodes.ts`) answers the same nodes with the counts once it knows the connection. A group has no count.
+Each entry of a kind in the sidebar draws how many objects the kind has: a number (`1,234`) or nothing (the slot is held, empty, so a count that arrives moves no label). The static skeleton (`sidebarNodes()`) declares `count: null` on every entry of a kind, which the host reads at admission (a host that predates the slot refuses a `null` count by name), and the sidebar's hook (`useNodes`, `sidebar/useSidebarNodes.ts`) answers the same nodes with the counts once it knows the connection. A group has no count.
 
 | File | What |
 |---|---|

@@ -135,8 +135,9 @@ func (x *Extractor) grantLinks(object, metadata map[string]any, derived *resourc
 	remaining := maxSubjectBytes - 1 // opening bracket; charge each item its comma or closing bracket
 	linkAccounts := known && target.Namespaced
 	var seen map[[2]string]struct{}
-	named := 0 // subjects with a kind and a name, whatever the fact kept
+	named := 0 // every entry of the binding's subjects, whatever the fact kept: an entry the fact cannot say is missing from it, and so is a cut
 	for _, value := range subjects {
+		named++
 		subject, _ := value.(map[string]any)
 		kind, _ := subject["kind"].(string)
 		name, _ := subject["name"].(string)
@@ -144,7 +145,6 @@ func (x *Extractor) grantLinks(object, metadata map[string]any, derived *resourc
 		if kind == "" || name == "" {
 			continue
 		}
-		named++
 		if !linkAccounts && (remaining == 0 || len(names) == resource.MaxFactListItems) {
 			continue // only counted: nothing more to keep or to link
 		}

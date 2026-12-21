@@ -1,7 +1,7 @@
 import { useBinding, type DataState, type GraphAnswers, type HostRecord, type PluginGraphBinding } from '@omniviewdev/runtime/ui/v2';
-import { useCallback, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 
-import { useSnapshotRefresh } from '../graphRefresh';
+import { followsWalk, useSnapshotRefresh } from '../graphRefresh';
 
 import type { NetworkRead } from './useNetworkRead';
 
@@ -45,6 +45,8 @@ export type SelectedPods =
       readonly read: number;
       /** The host keeps the answer current. When it does not (a window it does not follow), the answer is what was read. */
       readonly followed: boolean;
+      /** The host cut the walk (a bound of the neighbourhood), whether or not it gave a total of its own. */
+      readonly cut: boolean;
       /** The host could not read it again: this is the last answer it gave. */
       readonly refreshFailed: boolean;
       /** The first Pods in name order: the counts are of all of them. */
@@ -99,7 +101,8 @@ export function selectedPodsOf(answer: Neighbourhood, state: Pick<DataState, 'fr
     truncated: total.atLeast,
     incomplete,
     read: pods.length,
-    followed: state.freshness === 'live',
+    cut: answer.truncation.truncated,
+    followed: followsWalk(state),
     refreshFailed: false,
     items: pods.slice(0, SHOWN_PODS),
   };
@@ -123,6 +126,11 @@ function readOf(answer: Neighbourhood | undefined, state: DataState): NetworkRea
   }
 }
 
+/** The host took the answer back: the person may not read it, or it holds no such object. */
+const WITHDRAWN: readonly DataState['phase'][] = ['denied', 'not-found', 'replaced'];
+/** The host could not read again what the page may read: it may work next time. */
+const TRANSIENT: readonly DataState['phase'][] = ['failed', 'unavailable'];
+
 type Held = { readonly identity: string; readonly value: Extract<SelectedPods, { state: 'ok' }> };
 
 /**
@@ -144,7 +152,7 @@ export function useSelectedPods(
     [plugin, route, reference, selects],
   );
   const { data, state, refresh } = useBinding(binding);
-  useSnapshotRefresh({ refresh, followed: state.freshness === 'live' || binding === undefined, revision: record?.record.sourceRevision, onRefresh });
+  const { run, rejected } = useSnapshotRefresh({ refresh, followed: binding === undefined || followsWalk(state), revision: record?.record.sourceRevision, onRefresh, answer: data });
   const identity = JSON.stringify([reference?.address, reference?.incarnation]);
   const fresh = useMemo<NetworkRead<SelectedPods>>(() => readOf(data, state), [data, state]);
   const [held, setHeld] = useState<Held | undefined>(undefined);
@@ -152,19 +160,26 @@ export function useSelectedPods(
     setHeld({ identity, value: fresh.value });
   }
 
+  // The host withdrew the answer or denied it: the rows it gave are not the page's to keep, and no later failure brings them back.
+  if (held !== undefined && WITHDRAWN.includes(state.phase)) {
+    setHeld(undefined);
+  }
+
   const read = useMemo<NetworkRead<SelectedPods | undefined>>(() => {
     if (!selects) {
       return { kind: 'ready', value: undefined };
     }
 
-    if (fresh.kind === 'failed' && held?.identity === identity) {
+    // Only a failure of a read the page was authorized for (the host's `failed` and `unavailable`) keeps the last answer, said to be one that could not be refreshed.
+    if (fresh.kind === 'failed' && held?.identity === identity && TRANSIENT.includes(state.phase)) {
       return { kind: 'ready', value: { ...held.value, followed: false, refreshFailed: true } };
     }
 
+    if (rejected && fresh.kind === 'ready' && fresh.value.state === 'ok') {
+      return { kind: 'ready', value: { ...fresh.value, followed: false, refreshFailed: true } };
+    }
+
     return fresh;
-  }, [selects, fresh, held, identity]);
-  const retry = useCallback(() => {
-    refresh().catch(() => undefined);
-  }, [refresh]);
-  return { read, retry };
+  }, [selects, fresh, held, identity, state.phase, rejected]);
+  return { read, retry: run };
 }

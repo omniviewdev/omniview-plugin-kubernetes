@@ -204,6 +204,23 @@ describe('useSidebarCounts: the connection', () => {
     expect(lastCount('kubernetes', 'kind-a', { type: NODES?.type ?? '', namespaced: false }, ALL_NAMESPACES)).toBe(9);
   });
 
+  it('keeps the lower bound of one namespace when another is unknown: the prefetch guard holds for a choice of several', () => {
+    fake.count(PODS?.type ?? '', { n: 50_000, atLeast: true }, 'a');
+    fake.count(PODS?.type ?? '', { reason: 'pending' }, 'b');
+    const { result } = mount({ open: ['workloads'], scope: some('a', 'b') });
+
+    expect(countOf(result.current, PODS)).toBeNull();
+    expect(lastCount('kubernetes', 'kind-a', { type: PODS?.type ?? '', namespaced: true }, some('a', 'b'))).toBe(50_000);
+  });
+
+  it('sums what is known of several namespaces as a lower bound: an exact part and a bounded part', () => {
+    fake.count(PODS?.type ?? '', { n: 1500 }, 'a');
+    fake.count(PODS?.type ?? '', { n: 900, atLeast: true }, 'b');
+    mount({ open: ['workloads'], scope: some('a', 'b') });
+
+    expect(lastCount('kubernetes', 'kind-a', { type: PODS?.type ?? '', namespaced: true }, some('a', 'b'))).toBe(2400);
+  });
+
   it('keeps the size of a collection the host only bounded, so that a hover does not read it, and draws no number for it', () => {
     fake.count(PODS?.type ?? '', { n: 50_000, atLeast: true });
     const { result } = mount({ open: ['workloads'] });

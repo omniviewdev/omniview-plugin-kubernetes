@@ -12,7 +12,7 @@ import type { NetworkRead } from './useNetworkRead';
 const words = { namespace: 'shop', subject: 'Service' };
 const retry = vi.fn();
 const ready = <T>(value: T): NetworkRead<T> => ({ kind: 'ready', value });
-const pods = (over: Partial<Extract<SelectedPods, { state: 'ok' }>> = {}): SelectedPods => ({ state: 'ok', total: 2, ready: 1, truncated: false, incomplete: false, read: 2, followed: true, refreshFailed: false, items: [{ name: 'a', phase: 'Running', ready: true }, { name: 'b', phase: 'Running', ready: false }], ...over });
+const pods = (over: Partial<Extract<SelectedPods, { state: 'ok' }>> = {}): SelectedPods => ({ state: 'ok', total: 2, ready: 1, truncated: false, incomplete: false, cut: false, read: 2, followed: true, refreshFailed: false, items: [{ name: 'a', phase: 'Running', ready: true }, { name: 'b', phase: 'Running', ready: false }], ...over });
 const list = (read: NetworkRead<SelectedPods | undefined>): OverviewList => selectedPodsSection('pods', 'Selected Pods', read, words, retry);
 const texts = (section: OverviewList) => section.rows.map((row) => (row.title.kind === 'text' ? row.title.text : row.title.kind === 'ref' ? row.title.text : '?'));
 
@@ -44,6 +44,25 @@ describe('the Pods a selector finds', () => {
     expect(section.count).toBe(600);
     expect(section.rows.find((row) => row.id === 'more')?.detail).toContain('read the first 249 Pods');
     expect(section.rows.find((row) => row.id === 'more')?.detail).toContain('not the first of all of them');
+  });
+
+  it('say the cap of a truncated answer that has no total of its own: the rows are the first of what the host read, and 50 are not claimed', () => {
+    const items = Array.from({ length: SHOWN_PODS }, (_, index) => ({ name: `p${String(index)}`, phase: 'Running', ready: true }));
+    const section = list(ready(pods({ total: 249, read: 249, truncated: true, incomplete: true, cut: true, ready: undefined, items })));
+    const more = section.rows.find((row) => row.id === 'more');
+
+    expect(more?.title).toMatchObject({ text: '199 more (at least)' });
+    expect(more?.detail).toContain('read the first 249 Pods');
+    expect(more?.detail).toContain('not the first of all of them');
+  });
+
+  it('say how many rows are listed from the rows there are, whatever the limit of the delivery was', () => {
+    const items = Array.from({ length: 20 }, (_, index) => ({ name: `p${String(index)}`, phase: 'Running', ready: true }));
+    const section = list(ready(pods({ total: 30, read: 30, ready: undefined, items })));
+    const more = section.rows.find((row) => row.id === 'more');
+
+    expect(more?.detail).toBe('The first 20 are listed, in name order.');
+    expect(more?.detail).not.toContain('50');
   });
 
   it('say a readiness summary only when it is known, and never over no Pod', () => {

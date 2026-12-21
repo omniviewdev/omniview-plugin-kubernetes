@@ -150,7 +150,9 @@ func TestBindingSubjectsSayWhenTheyAreCut(t *testing.T) {
 	}{
 		{"none", nil, false, 0, 0},
 		{"whole", []any{subject("User", "ada", ""), subject("Group", "devs", "")}, false, 2, 2},
-		{"unnamed subjects are no subject", []any{subject("User", "", ""), subject("", "x", ""), subject("User", "ada", "")}, false, 1, 1},
+		// An entry the fact cannot say (no kind, no name, not an object) is a subject that is missing from it: counted, and cut.
+		{"unnamed subjects are counted and cut", []any{subject("User", "", ""), subject("", "x", ""), subject("User", "ada", "")}, true, 3, 1},
+		{"an entry that is no object is counted and cut", []any{"garbage", subject("User", "ada", "")}, true, 2, 1},
 		{"more than the list holds", many, true, resource.MaxFactListItems + 3, resource.MaxFactListItems},
 		{"one text over the bound is skipped and the rest kept", []any{subject("User", strings.Repeat("a", resource.MaxFactTextBytes), ""), subject("User", "ada", "")}, true, 2, 1},
 	} {
