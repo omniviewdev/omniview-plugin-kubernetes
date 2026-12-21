@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { KindSort } from '../definition';
-import { sortRows } from '../sort';
+import { createRowSorter } from '../sort';
 import { hostRecord } from '../testing';
 
 import { podDefinition } from './definition';
@@ -33,7 +33,7 @@ function make(key: string, shape: Shape): PodRow {
 }
 
 const names = (rows: readonly PodRow[]) => rows.map((row) => row.name);
-const sorted = (rows: readonly PodRow[], id: KindSort['id'], direction: KindSort['direction'] = 'asc') => names(sortRows(podDefinition.fields, rows, { id, direction }));
+const sorted = (rows: readonly PodRow[], id: KindSort['id'], direction: KindSort['direction'] = 'asc') => names(createRowSorter(podDefinition.fields, { id, direction })(rows));
 
 describe('sortRows, by the Pod columns', () => {
   it('orders names as people read them: digits as numbers', () => {
@@ -46,8 +46,8 @@ describe('sortRows, by the Pod columns', () => {
   it('breaks a tie by the host key, ascending, in both directions', () => {
     const rows = [make('row:b', { name: 'same' }), make('row:a', { name: 'same' })];
 
-    expect(sortRows(podDefinition.fields, rows, { id: 'name', direction: 'asc' }).map((row) => row.key)).toEqual(['row:a', 'row:b']);
-    expect(sortRows(podDefinition.fields, rows, { id: 'name', direction: 'desc' }).map((row) => row.key)).toEqual(['row:a', 'row:b']);
+    expect(createRowSorter(podDefinition.fields, { id: 'name', direction: 'asc' })(rows).map((row) => row.key)).toEqual(['row:a', 'row:b']);
+    expect(createRowSorter(podDefinition.fields, { id: 'name', direction: 'desc' })(rows).map((row) => row.key)).toEqual(['row:a', 'row:b']);
   });
 
   it('puts the unhealthiest first in Ready, ascending (the mock: a ratio sorts by its fraction)', () => {
@@ -94,7 +94,7 @@ describe('sortRows, by the Pod columns', () => {
     const rows = [make('k1', { name: 'b' }), make('k2', { name: 'a' })];
     const copy = [...rows];
 
-    sortRows(podDefinition.fields, rows, { id: 'name', direction: 'asc' });
+    createRowSorter(podDefinition.fields, { id: 'name', direction: 'asc' })(rows);
 
     expect(rows).toEqual(copy);
   });
