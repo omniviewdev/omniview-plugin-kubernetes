@@ -29,6 +29,7 @@ import {
   setValue,
   standingOf,
   type Draft,
+  type Problem,
 } from './draft';
 import { storedContent } from './entries';
 import { EntryCard, type Inspect, type Ops, type Row, type SecretLink } from './EntryCard';
@@ -149,6 +150,11 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
   );
   const problems = useMemo(() => (draft === undefined || data === undefined ? [] : problemsOf(draft, data)), [draft, data]);
   const replaced = draft !== undefined && incarnation !== undefined && draft.incarnation !== incarnation;
+  // What stops a save: the draft's own problems, and an object that was replaced under its name. A review sheet that was open when it happened would otherwise send the old edits to the new object.
+  const stops = useMemo<readonly Problem[]>(
+    () => (replaced ? [{ id: undefined, kind: 'replaced', message: 'Another object took this name. Your edits belong to the one before.' }, ...problems] : problems),
+    [replaced, problems],
+  );
   const locked = data?.immutable === true ? 'Immutable' : access === 'denied' ? 'No update access' : replaced ? 'Object replaced' : saving ? 'Saving' : undefined;
   const reasons = savingFiles();
   const dirty = isDirty(draft);
@@ -316,7 +322,7 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
   };
 
   const save = () => {
-    if (draft === undefined || problems.length > 0 || saving) {
+    if (draft === undefined || stops.length > 0 || saving) {
       return;
     }
 
@@ -328,15 +334,25 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
         (result) => {
           // Unlock in the same update that exposes the conflict actions.
           setSaving(false);
-          if (result.status === 'saved') {
-            store.write(undefined);
-            setEditing(new Set());
-            setReviewing(false);
-            setOutcome({ kind: 'saved' });
-          } else {
-            store.write(markConflicts(draft, result.keys, result.version));
-            setReviewing(false);
-            setOutcome({ kind: 'conflict', keys: result.keys.length });
+          switch (result.status) {
+            case 'saved':
+              store.write(undefined);
+              setEditing(new Set());
+              setReviewing(false);
+              setOutcome({ kind: 'saved' });
+              break;
+            case 'conflict':
+              store.write(markConflicts(draft, result.keys, result.version));
+              setReviewing(false);
+              setOutcome({ kind: 'conflict', keys: result.keys.length });
+              break;
+            case 'failed':
+              // Not approved, refused or failed: the draft is kept, and nothing here asks again.
+              setOutcome({ kind: 'failed', failure: result.failure });
+              break;
+            case 'cancelled':
+              // The host stopped the call: nothing changed, the draft is kept and the person may save again.
+              break;
           }
         },
         (error: unknown) => {
@@ -433,7 +449,7 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
         <ReviewSheet
           noun={spec.noun}
           items={reviewOf(draft, data)}
-          problems={problems}
+          problems={stops}
           covered={covered}
           saving={saving}
           error={outcome?.kind === 'failed' ? outcome.failure.message : undefined}

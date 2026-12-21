@@ -14,7 +14,7 @@ import { createDraftStore, type DraftStore } from './store';
 // The Data tab of a Secret: the page holds the name and the size of each key and no value (the plugin's backend sends no more), so every key is covered until a press of Reveal reads that one key, a key is edited
 // after it was read (and replaced, without being read, in the kit's masked field), and a save names only the keys the person changed, each against the value they saw. What these tests hold the page to: no value on it
 // before a press, none after the tab is left, no value of a key nobody asked for in anything it sends, and the words of each refusal.
-vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => ({ ...(await importActual<typeof runtime>()), callAction: vi.fn() }));
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => ({ ...(await importActual<typeof runtime>()), callAction: vi.fn(), runAction: vi.fn() }));
 vi.mock('@omniviewdev/kit', async (importOriginal) => {
   // A mock factory runs while the imports of this file are still being bound, so the stand-ins cannot be imported statically.
   const { SourceStandIn, DiffStandIn } = await import('./testing');
@@ -22,6 +22,7 @@ vi.mock('@omniviewdev/kit', async (importOriginal) => {
 });
 
 const call = vi.mocked(runtime.callAction);
+const run = vi.mocked(runtime.runAction);
 const spec: DataSpec = { noun: 'Secret', covered: true, dataOf: secretData };
 
 /** What the cluster holds: the page is never given these, and a press of Reveal asks for one. */
@@ -36,7 +37,8 @@ const sentinels = Object.values(HELD);
 type Served = { access?: boolean; update?: unknown; reveal?: unknown };
 let served: Served = {};
 const requests = () => call.mock.calls.map(([options]) => options.request);
-const updates = () => requests().filter((request) => request.action === 'kubernetes.data-update.v1');
+// A save is a write: it goes through `runAction`.
+const updates = () => run.mock.calls.map(([options]) => options.request);
 const reveals = () => requests().filter((request) => request.action === 'kubernetes.secret-value.v1');
 /** The key a request asks for. */
 const keyOf = (input: runtime.Value | undefined): string => {
@@ -52,12 +54,12 @@ const UNAVAILABLE = Object.assign(new Error('unavailable'), { type: runtime.Erro
 beforeEach(() => {
   served = {};
   call.mockReset();
+  run.mockReset();
+  run.mockImplementation(async () => ({ status: 'ok', value: runtime.jsonToValue((served.update ?? { status: 'saved', resourceVersion: '8' }) as never) }));
   call.mockImplementation(async ({ request }) => {
     switch (request.action) {
       case 'kubernetes.data-access.v1':
         return runtime.jsonToValue({ update: served.access ?? true });
-      case 'kubernetes.data-update.v1':
-        return runtime.jsonToValue(served.update ?? { status: 'saved', resourceVersion: '8' });
       case 'kubernetes.secret-value.v1': {
         if (served.reveal instanceof Error) {
           throw served.reveal;
