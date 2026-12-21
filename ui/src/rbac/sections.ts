@@ -1,8 +1,7 @@
 import type { DetailValue, OverviewCard, OverviewList, OverviewListRow, OverviewSection, SectionAction } from '../kinds/detail/overview';
 
-import type { Access, AccountBinding, CoverageIssue, RbacObject, Subject } from './accessRead';
+import type { Access, AccountBinding, BackendRead, CoverageIssue, RbacObject, ReadFailure, Subject } from './accessRead';
 import type { BoundBinding, RoleBindings } from './boundTo';
-import type { BackendRead, ReadFailure } from './useBackendRead';
 
 // The Overview cards that say who is bound to what: "Access" on a ServiceAccount (the bindings that name it and the role each grants) and "Bound to" on a Role or a ClusterRole (the subjects of the bindings that grant it). Pure: the page's hook gives
 // them what the backend answered and the state they act on, and draws what they return. A read that has not answered, one that failed and an answer that could not read a part of the cluster are each said in words and never drawn as an empty list: a card
@@ -140,7 +139,7 @@ export function accessSection(read: BackendRead<Access>, { live, expanded, toggl
   const whole = value.issues.length === 0;
   const rows = accountRows(value.bindings);
   const refreshFailed = read.kind === 'failed' ? [say('refresh', "Couldn't read it again", failureWords(read.failure, 'access').detail)] : [];
-  const extra = [...notes(value.issues, live && !value.watchIncomplete), ...refreshFailed];
+  const extra = [...notes(value.issues, live), ...refreshFailed];
   if (rows.length === 0) {
     return stated(ID, TITLE, PRIORITY, say('none', whole ? 'No binding names this account' : 'No binding found', whole ? 'No RoleBinding or ClusterRoleBinding gives it a role.' : issueNote(value.issues)), read.kind === 'failed' ? { label: 'Retry', onSelect: retry } : undefined);
   }
