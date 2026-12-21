@@ -134,6 +134,33 @@ describe('the rules the review was read from', () => {
     expect(result.current).toMatchObject({ withdrawn: undefined, revision: 'rbac-a', following: true });
   });
 
+  it.each([
+    ['loading', {}],
+    ['unavailable', {}],
+    ['failed', { error: { code: 'UNAVAILABLE', message: 'x' } }],
+    ['failed', { error: { code: 'TIMEOUT', message: 'x' } }],
+    ['ready', {}],
+  ] as const)('keeps the grants withdrawn through %s %j until the generation moves past the withdrawal', (phase, over) => {
+    deliver({ data: answer('rbac-a'), state: dataState('ready'), generation: 3 });
+    const { result, rerender } = mount();
+    deliver({ data: answer('rbac-a'), state: dataState('denied'), generation: 3 });
+    rerender({ record, selection: shop });
+    expect(result.current.withdrawn).toBe('denied');
+
+    deliver({ data: answer('rbac-a'), state: dataState(phase, over as Partial<runtime.DataState>), generation: 3 });
+    rerender({ record, selection: shop });
+    expect(result.current).toMatchObject({ withdrawn: 'denied', revision: undefined, following: false });
+
+    // A later run that fails for a transient reason, or is loading again, releases nothing either.
+    deliver({ data: answer('rbac-a'), state: dataState('loading'), generation: 3 });
+    rerender({ record, selection: shop });
+    expect(result.current.withdrawn).toBe('denied');
+
+    deliver({ data: answer('rbac-b'), state: dataState('ready'), generation: 4 });
+    rerender({ record, selection: shop });
+    expect(result.current).toMatchObject({ withdrawn: undefined, revision: 'rbac-b', generation: 4 });
+  });
+
   it('tells no revision for an answer that does not say one', () => {
     deliver({ data: { rows: [] }, state: dataState('ready') });
     expect(mount().result.current.revision).toBeUndefined();

@@ -107,5 +107,7 @@ export function useAccessRead(
 
     return fresh;
   }, [fresh, held, identity, state.phase, rejected]);
-  return { read, retry: run, live: state.phase === 'ready' && state.freshness === 'live' };
+  // Current only when the host says the run is followed and the review says it follows every kind it reads: a kind that is read and not followed would look current for ever.
+  const value = read.kind === 'loading' ? undefined : read.value;
+  return { read, retry: run, live: state.phase === 'ready' && state.freshness === 'live' && value?.followsAll === true };
 }

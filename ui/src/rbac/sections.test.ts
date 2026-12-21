@@ -8,7 +8,7 @@ import { accessSection, boundSection, issueWords, SHOWN, type SectionState } fro
 
 const state = (over: Partial<SectionState> = {}): SectionState => ({ live: true, expanded: false, toggle: vi.fn(), retry: vi.fn(), ...over });
 const obj = (kind: string, name: string, namespace = ''): RbacObject => ({ kind, namespace, name });
-const access = (bindings: readonly AccountBinding[], over: Partial<Access> = {}): Access => ({ account: { namespace: 'team', name: 'runner' }, bindings, issues: [], ...over });
+const access = (bindings: readonly AccountBinding[], over: Partial<Access> = {}): Access => ({ account: { namespace: 'team', name: 'runner' }, bindings, issues: [], followsAll: true, ...over });
 const grant = (binding: RbacObject, role: RbacObject, via: RbacObject = obj('ServiceAccount', 'runner', 'team')): AccountBinding => ({ id: `${binding.kind}/${binding.namespace}/${binding.name}`, binding, role, via });
 const ready = <T>(value: T): BackendRead<T> => ({ kind: 'ready', value });
 const list = (section: OverviewSection): OverviewList => {

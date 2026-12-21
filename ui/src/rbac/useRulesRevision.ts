@@ -68,24 +68,26 @@ export function useRulesRevision({ pluginID, record, version, selection }: {
   const json = useMemo(() => (ready && answer !== undefined ? valueToJSON(answer) : undefined), [ready, answer]);
   const revision = object(json) && typeof json.rulesRevision === 'string' && json.rulesRevision !== '' ? json.rulesRevision : undefined;
   const followsAll = object(json) && json.followsAll === true;
-  // Why the grants were withdrawn is kept for the readiness the runtime still reports before the host delivers: a ready state on a delivery that is not new says `loading` here, and the reason has not changed.
-  const [why, setWhy] = useState<{ readonly identity: string; readonly failure: Failure } | undefined>(undefined);
+  // A withdrawal holds through every state the runtime tells (loading, unavailable, a transient failure, a ready state on the same delivery) until a delivery moves the binding's `generation` past the one it was seen at: only a delivery says the host stands behind an answer again.
+  const [why, setWhy] = useState<{ readonly identity: string; readonly generation: number; readonly failure: Failure } | undefined>(undefined);
   const now = binding === undefined ? undefined : withdrawal(state.phase, mayBeRefusal(state));
-  if (now !== undefined && (why?.identity !== identity || why.failure !== now)) {
-    setWhy({ identity, failure: now });
-  } else if (now === undefined && why !== undefined && (why.identity !== identity || (state.phase === 'ready' && told.phase === 'ready'))) {
+  const mine = why?.identity === identity ? why : undefined;
+  if (now !== undefined) {
+    if (mine === undefined || mine.failure !== now || generation > mine.generation) {
+      setWhy({ identity, generation: mine === undefined ? generation : Math.max(generation, mine.generation), failure: now });
+    }
+  } else if (why !== undefined && (mine === undefined || generation > mine.generation)) {
     setWhy(undefined);
   }
 
-  const latched = binding !== undefined && state.phase === 'ready' && told.phase !== 'ready';
-  const withdrawn = now ?? (latched && why?.identity === identity ? why.failure : undefined);
+  const withdrawn = now ?? (mine !== undefined && generation <= mine.generation ? mine.failure : undefined);
   const ask = useCallback(() => {
     refresh().catch(() => undefined);
   }, [refresh]);
   return {
-    revision,
-    generation: revision === undefined ? undefined : generation,
-    following: revision !== undefined && followsAll && told.freshness === 'live',
+    revision: withdrawn === undefined ? revision : undefined,
+    generation: revision === undefined || withdrawn !== undefined ? undefined : generation,
+    following: withdrawn === undefined && revision !== undefined && followsAll && told.freshness === 'live',
     pending: binding !== undefined && withdrawn === undefined && (told.phase === 'idle' || told.phase === 'loading'),
     withdrawn,
     refresh: ask,

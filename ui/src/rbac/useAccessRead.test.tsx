@@ -24,7 +24,9 @@ function account(name = 'runner', uid = 'uid-1', version = '5'): runtime.HostRec
 }
 
 const object = (kind: string, name: string, namespace = '') => ({ kind, namespace, name });
-const answer = (...roles: string[]) => ({
+const answer = (...roles: string[]) => answerOf(true, ...roles);
+const answerOf = (followsAll: boolean, ...roles: string[]) => ({
+  followsAll,
   serviceAccount: { name: 'runner', namespace: 'team' },
   sources: roles.map((role) => ({ id: `RoleBinding/team/${role}`, roleID: `Role/team/${role}`, binding: object('RoleBinding', role, 'team'), role: object('Role', role, 'team'), via: object('ServiceAccount', 'runner', 'team') })),
   issues: [],
@@ -83,6 +85,25 @@ describe('the Access card of a ServiceAccount, read through the host', () => {
     rerender(bound(account()));
     expect(roles(result.current.read)).toEqual(['reader', 'writer']);
     expect(result.current.live).toBe(true);
+  });
+
+  it('is live only when the review says it follows every kind it reads and the host says the read is followed', () => {
+    delivered(answerOf(false, 'reader'));
+    const { result, rerender } = mount(bound(account()));
+    expect(roles(result.current.read)).toEqual(['reader']);
+    expect(result.current.live).toBe(false);
+
+    delivered({ ...answerOf(true, 'reader'), followsAll: undefined });
+    rerender(bound(account()));
+    expect(result.current.live).toBe(false);
+
+    delivered(answerOf(true, 'reader'));
+    rerender(bound(account()));
+    expect(result.current.live).toBe(true);
+
+    delivered(answerOf(true, 'reader'), { freshness: 'stale' });
+    rerender(bound(account()));
+    expect(result.current.live).toBe(false);
   });
 
   it('says it is a snapshot when the host does not keep the review current', () => {

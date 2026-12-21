@@ -28,6 +28,8 @@ export type Access = {
   readonly account: { readonly namespace: string; readonly name: string };
   readonly bindings: readonly AccountBinding[];
   readonly issues: readonly CoverageIssue[];
+  /** The review follows every kind of RBAC object it reads. When it does not (a connection that serves only some of them), a kind it reads is not followed and the answer cannot be called current. */
+  readonly followsAll: boolean;
 };
 
 /** A subject of a binding, as the API names it. A User or a Group has no namespace. */
@@ -63,5 +65,5 @@ export function decodeAccess(result: unknown): Access {
     const { id, binding, role, via } = source;
     return { id, binding, role, via };
   });
-  return { account: { namespace: result.serviceAccount.namespace, name: result.serviceAccount.name }, bindings, issues: result.issues };
+  return { account: { namespace: result.serviceAccount.namespace, name: result.serviceAccount.name }, bindings, issues: result.issues, followsAll: result.followsAll === true };
 }

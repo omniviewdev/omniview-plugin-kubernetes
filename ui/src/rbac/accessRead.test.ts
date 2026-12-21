@@ -10,6 +10,7 @@ const accessAnswer = (over: Record<string, unknown> = {}) => ({
   sources: [{ id: 'RoleBinding/team/reader', roleID: 'Role/team/pod-reader', binding: object('RoleBinding', 'reader', 'team'), role: object('Role', 'pod-reader', 'team'), via: object('ServiceAccount', 'runner', 'team') }],
   issues: [{ ...object('RoleBinding', ''), reason: 'forbidden' }],
   rulesRevision: 'rbac-a',
+  followsAll: true,
   rows: [],
   ...over,
 });
@@ -24,7 +25,13 @@ describe('the bindings that name a ServiceAccount', () => {
       account: { namespace: 'team', name: 'runner' },
       bindings: [{ id: 'RoleBinding/team/reader', binding: object('RoleBinding', 'reader', 'team'), role: object('Role', 'pod-reader', 'team'), via: object('ServiceAccount', 'runner', 'team') }],
       issues: [{ ...object('RoleBinding', ''), reason: 'forbidden' }],
+      followsAll: true,
     });
+  });
+
+  it('says the review follows every kind it reads only when the answer says so', () => {
+    expect(decodeAccess(JSON.parse(JSON.stringify(accessAnswer({ followsAll: false })))).followsAll).toBe(false);
+    expect(decodeAccess(JSON.parse(JSON.stringify(accessAnswer({ followsAll: undefined })))).followsAll).toBe(false);
   });
 
   it.each([
