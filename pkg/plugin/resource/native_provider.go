@@ -2,7 +2,6 @@ package resource
 
 import (
 	"context"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -34,7 +33,6 @@ type nativeCatalogSnapshot struct {
 	watchScope        resourcev2.QueryScope
 	generation        *nativeCatalogGeneration
 	rbacTargets       rbacTargetCatalog
-	workloadRBAC      *workloadRBACState
 	environmentFacts  []resourcev2.EnvironmentIdentity
 	release           nativeRelease
 	schemas           *nativeSchemaState
@@ -180,7 +178,6 @@ func (p *kubernetesProvider) startNativeConnection(ctx context.Context, connecti
 		previousLoad.cancel()
 	}
 	if previousSnapshot != nil {
-		previousSnapshot.workloadRBAC.retire()
 		previousSnapshot.retireFacts()
 		p.retireNativeSchemas(previousSnapshot.schemas)
 	}
@@ -203,28 +200,10 @@ func (p *kubernetesProvider) startNativeConnection(ctx context.Context, connecti
 	}
 	snapshot.nextRefresh = time.Now().Add(nativeCatalogRefreshInterval)
 	snapshot.schemas = newNativeSchemaState(ctx)
-	p.installNativeCatalogLocked(connection.ID, snapshot)
+	p.catalogs[connection.ID] = snapshot
 	p.followCatalogHealLocked(ctx, connection.ID, snapshot)
 	p.mu.Unlock()
 	return nil
-}
-
-// Only snapshots with the same admitted namespace scope share workload RBAC
-// reads and watch leases. Discovery-only changes keep the scope's observation.
-func (p *kubernetesProvider) installNativeCatalogLocked(id string, snapshot *nativeCatalogSnapshot) {
-	var epoch uint64
-	if previous := p.catalogs[id]; previous != nil && previous.workloadRBAC != nil {
-		if previous.generation == snapshot.generation && reflect.DeepEqual(previous.watchScope, snapshot.watchScope) {
-			snapshot.workloadRBAC = previous.workloadRBAC
-		} else {
-			epoch = previous.workloadRBAC.epoch + 1
-			previous.workloadRBAC.retire()
-		}
-	}
-	if snapshot.workloadRBAC == nil {
-		snapshot.workloadRBAC = newWorkloadRBACState(epoch)
-	}
-	p.catalogs[id] = snapshot
 }
 
 func (p *kubernetesProvider) retireNativeCatalog(connectionID string, client *clients.ClientSet) bool {
@@ -244,7 +223,6 @@ func (p *kubernetesProvider) retireNativeCatalog(connectionID string, client *cl
 		load.cancel()
 	}
 	if snapshot != nil {
-		snapshot.workloadRBAC.retire()
 		snapshot.retireFacts()
 		p.retireNativeSchemas(snapshot.schemas)
 	}

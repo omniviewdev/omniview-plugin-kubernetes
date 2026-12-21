@@ -103,6 +103,60 @@ func TestNamespaceSummaryOfAConnectionThatServesNoCountedKindFollowsNothing(t *t
 	require.NoError(t, sdkaction.Validate(summary))
 }
 
+// workloadRBACActionOf assembles the catalog of a connection that serves the given core and RBAC resources, and returns the workload permissions action that the type offers.
+func workloadRBACActionOf(t *testing.T, typ string, core []metav1.APIResource, rbac ...metav1.APIResource) sdkaction.Descriptor {
+	t.Helper()
+	lists := []*metav1.APIResourceList{{GroupVersion: "v1", APIResources: core}}
+	if len(rbac) != 0 {
+		lists = append(lists, &metav1.APIResourceList{GroupVersion: "rbac.authorization.k8s.io/v1", APIResources: rbac})
+	}
+	snapshot, err := assembleActionBaselineCatalog(t.Context(), newActionBaselineProvider(t), nativeDiscovery{lists: lists}, nil)
+	require.NoError(t, err)
+	binding, ok := snapshot.bindings[typ]
+	require.True(t, ok, "the connection serves %s", typ)
+	index := slices.IndexFunc(binding.Actions, func(descriptor sdkaction.Descriptor) bool { return descriptor.ID == workloadRBACAction })
+	require.GreaterOrEqual(t, index, 0, "%s offers %s", typ, workloadRBACAction)
+	return binding.Actions[index]
+}
+
+// The review of a workload's or an account's permissions follows the four kinds of RBAC object everywhere, so that a host reads it again when a Role, a ClusterRole or one of their bindings is
+// added, changed or removed, and never on a timer. It is declared for the kinds the connection serves: a host refuses to open a binding whose action follows a type the connection does not have.
+func TestWorkloadRBACFollowsTheRBACKindsTheConnectionServes(t *testing.T) {
+	core := []metav1.APIResource{resourceOf("pods", "Pod", true), resourceOf("serviceaccounts", "ServiceAccount", true)}
+	all := []metav1.APIResource{
+		resourceOf("clusterrolebindings", "ClusterRoleBinding", false),
+		resourceOf("roles", "Role", true),
+		resourceOf("clusterroles", "ClusterRole", false),
+		resourceOf("rolebindings", "RoleBinding", true),
+	}
+	for _, typ := range []string{"k8s:/pods", "k8s:/serviceaccounts"} {
+		review := workloadRBACActionOf(t, typ, core, all...)
+		require.NotNil(t, review.Follows, typ)
+		require.Equal(t, []string{
+			"k8s:rbac.authorization.k8s.io/roles", "k8s:rbac.authorization.k8s.io/rolebindings",
+			"k8s:rbac.authorization.k8s.io/clusterroles", "k8s:rbac.authorization.k8s.io/clusterrolebindings",
+		}, review.Follows.Types, "%s: the four kinds, in a fixed order", typ)
+		require.Equal(t, sdkaction.FollowEverywhere, review.Follows.Where, typ)
+		require.False(t, review.Follows.Self, "%s: the review is bound to the version of the object, so a new version is a new read, not a followed one", typ)
+		require.EqualValues(t, 1000, review.MinIntervalMs, typ)
+		require.Equal(t, sdkaction.EffectRead, review.Effect)
+		require.NoError(t, sdkaction.Validate(review))
+	}
+}
+
+func TestWorkloadRBACFollowsOnlyTheRBACKindsTheConnectionHas(t *testing.T) {
+	core := []metav1.APIResource{resourceOf("pods", "Pod", true)}
+	review := workloadRBACActionOf(t, "k8s:/pods", core, resourceOf("roles", "Role", true), resourceOf("rolebindings", "RoleBinding", true))
+	require.NotNil(t, review.Follows)
+	require.Equal(t, []string{"k8s:rbac.authorization.k8s.io/roles", "k8s:rbac.authorization.k8s.io/rolebindings"}, review.Follows.Types)
+	require.NoError(t, sdkaction.Validate(review))
+
+	bare := workloadRBACActionOf(t, "k8s:/pods", core)
+	require.Nil(t, bare.Follows, "a declaration that names nothing to follow is refused by the SDK")
+	require.Zero(t, bare.MinIntervalMs, "an interval means nothing without a follow")
+	require.NoError(t, sdkaction.Validate(bare))
+}
+
 // The viewer's action follows the object it is declared for, and its interval is the SDK's default.
 func TestDataInspectFollowsTheObjectItDescribes(t *testing.T) {
 	descriptor := dataInspectDescriptor()

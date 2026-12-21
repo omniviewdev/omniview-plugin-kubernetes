@@ -132,7 +132,7 @@ func TestStoppingAConnectionDropsWhatTheFactsOfItsSecretsRemembered(t *testing.T
 	for id, client := range clientsOf {
 		native := facts.NewNative("", "secrets", "Secret", facts.NewKinds(1))
 		secrets[id] = native
-		provider.installNativeCatalogLocked(id, &nativeCatalogSnapshot{generation: &nativeCatalogGeneration{client: client}, bindings: map[string]nativeType{"k8s:/secrets": {Facts: native}}})
+		provider.catalogs[id] = &nativeCatalogSnapshot{generation: &nativeCatalogGeneration{client: client}, bindings: map[string]nativeType{"k8s:/secrets": {Facts: native}}}
 		resourcev2.Derive[*unstructured.Unstructured](native.For("kubernetes", id), secret)
 		require.Equal(t, 1, native.Remembered(), "connection %s read its Secret", id)
 	}
