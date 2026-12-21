@@ -27,7 +27,7 @@ import { useOverviewPage } from './useOverviewPage';
 
 // The overview's one data hook (the contribution contract's `usePage` of an overview page): which connection it reads, the nine kinds it reads and the connection's facts, and the state it hands the host. The runtime is
 // a fake that keeps count of the reads it is asked for (`sidebar/testing.ts`): a read starts when a request key appears, is in flight until the test answers it, and is dropped, cancelled if it is in flight, when
-// its last observer goes, as the real `useResources` does with `gcTime: 0`. What is under test is what the page opens and hands the host; what each section says of what it is given is `model.test.ts`, and how it
+// its last observer goes, as the real binding does when its last reader leaves. What is under test is what the page opens and hands the host; what each section says of what it is given is `model.test.ts`, and how it
 // draws is `view.test.tsx`. The factory loads the fakes itself: `vi.mock` is hoisted above the imports of this file, which a static import of the fakes could not be seen from.
 vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();

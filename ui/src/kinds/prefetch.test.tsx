@@ -25,7 +25,6 @@ vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
     useConnections: vi.fn(),
     useResourceTypes: vi.fn(),
     useResolvedResourceTarget: vi.fn(),
-    useResources: vi.fn(),
     useBinding: vi.fn(),
   };
 });
@@ -33,7 +32,6 @@ vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
 const readiness = vi.mocked(runtime.useConnectionReadiness);
 const resourceTypes = vi.mocked(runtime.useResourceTypes);
 const resolvedTarget = vi.mocked(runtime.useResolvedResourceTarget);
-const resources = vi.mocked(runtime.useResources);
 const bindings = vi.mocked(runtime.useBinding);
 const connections = vi.mocked(runtime.useConnections);
 
@@ -46,15 +44,8 @@ const catalog = ['k8s:/pods', 'k8s:apps/deployments', 'k8s:/nodes'].map((type) =
   capabilities: [{ operation: 'enumerate', scope: [] }, { operation: 'sourceUpdates', scope: [] }],
 }));
 /** A binding whose answer has not come: nothing held, and the first answer on its way. */
-const waiting = { data: [], state: { phase: 'loading', freshness: 'stale', coverage: 'unknown', source: { owner: 'sessions', key: 'k' } }, refresh: vi.fn(async () => undefined) };
-const idle = {
-  resources: { data: undefined, error: null, isFetching: false, isSuccess: false, refetch: vi.fn(async () => undefined) },
-  source: undefined,
-  isLive: false,
-  isSynced: false,
-  isAcquiredRequestCurrent: true,
-  isSyncing: false,
-};
+const waiting = () => waitingList;
+const waitingList = { data: [], state: { phase: 'loading', freshness: 'stale', coverage: 'unknown', source: { owner: 'sessions', key: 'k' } }, generation: 0, refresh: vi.fn(async () => undefined) };
 
 const context = (page = 'pods', params: Record<string, string> = {}, scope?: ContextV1['scope']): ContextV1 => ({ plugin: 'kubernetes', route: { page, connection: 'kind-a', params }, scope });
 
@@ -63,8 +54,7 @@ beforeEach(() => {
   readiness.mockReturnValue({ phase: 'connected', connect, retry: vi.fn() } as never);
   resourceTypes.mockReturnValue({ resourceTypes: { data: catalog, error: null, refetch: vi.fn() } } as never);
   resolvedTarget.mockReturnValue({ data: { targetId: 'target-1', target, catalogRevision: 'epoch/catalog' }, error: null, refetch: vi.fn() } as never);
-  resources.mockReturnValue(idle as never);
-  bindings.mockReturnValue(waiting as never);
+  bindings.mockImplementation(waiting as never);
   connections.mockReturnValue({ connections: { data: [{ id: 'kind-a', name: 'kind-a' }], isPending: false } } as never);
 });
 
@@ -80,7 +70,6 @@ const asked = () => ({
   catalog: resourceTypes.mock.lastCall?.[0],
   target: resolvedTarget.mock.lastCall?.[0],
   binding: bindings.mock.lastCall?.[0],
-  collection: resources.mock.calls.filter(([options]) => options.collection === true).at(-1)?.[0],
 });
 
 describe('the list read ahead', () => {
@@ -124,9 +113,6 @@ describe('the list read ahead', () => {
     renderHook(() => { usePrefetchKind(podDefinition, context()); });
 
     expect(asked().readiness).toMatchObject({ enabled: false });
-    for (const [options] of resources.mock.calls) {
-      expect(options.request).toBeUndefined();
-    }
     for (const [binding] of bindings.mock.calls) {
       expect(binding).toBeUndefined();
     }
@@ -153,7 +139,7 @@ describe('the list read ahead', () => {
 
       resetOpenCounts();
       vi.clearAllMocks();
-      bindings.mockReturnValue(waiting as never);
+      bindings.mockImplementation(waiting as never);
       renderHook(() => { usePrefetchKind(podDefinition, context()); });
       expect(asked().binding).toMatchObject({ source: 'resources', type: 'k8s:/pods', first: 'page' });
     });
@@ -177,10 +163,12 @@ describe('the page of one object read ahead', () => {
 
     renderHook(() => useKindObject(deploymentDefinition, { pluginID: 'kubernetes', connectionID: 'kind-a', namespace: 'checkout', name: 'cart-api' }));
 
-    expect(prefetched.target?.scope).toEqual([
+    const scope = [
       { dimension: 'namespace', match: 'oneOf', values: ['checkout'] },
       { dimension: 'name', match: 'oneOf', values: ['cart-api'] },
-    ]);
+    ];
+    expect(prefetched.target?.scope).toEqual(scope);
+    expect(prefetched.binding).toMatchObject({ source: 'resources', plugin: 'kubernetes', connection: 'kind-a', type: 'k8s:apps/deployments', scope });
     expect(prefetched).toEqual(asked());
   });
 
@@ -191,7 +179,7 @@ describe('the page of one object read ahead', () => {
     vi.clearAllMocks();
     renderHook(() => { usePrefetchObject(deploymentDefinition, context('deployment', { name: 'cart-api' })); });
     expect(asked().readiness).toMatchObject({ enabled: false });
-    expect(asked().collection).toMatchObject({ request: undefined });
+    expect(asked().binding).toBeUndefined();
   });
 
   it('never connects and never publishes a count', () => {

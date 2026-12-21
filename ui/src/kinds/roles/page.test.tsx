@@ -16,7 +16,7 @@ import { roleDefinition } from './definition';
 vi.mock('@omniviewdev/runtime/ui/v2', async (original) => ({
   ...await original<typeof runtime>(),
   useConnections: vi.fn(), useConnectionReadiness: vi.fn(), useConnectionMetadata: vi.fn(),
-  useResolvedResourceTarget: vi.fn(), useResources: vi.fn(), useResourceTypes: vi.fn(), callAction: vi.fn(),
+  useResolvedResourceTarget: vi.fn(), useBinding: vi.fn(), useResourceTypes: vi.fn(), callAction: vi.fn(),
 }));
 
 // This file is about the Permissions tab: the Overview's cards that read the backend for who a role is bound to are `rbac/useAccessSections.test.tsx`'s.
@@ -37,6 +37,10 @@ function record(kind: typeof roleDefinition | typeof clusterRoleDefinition, uid 
   return host;
 }
 
+// What the host tells of the binding of the object's collection (one name), one delivery for each publication; the runtime keeps the records through a status that takes the object back (a denial).
+let delivery = 0;
+const ofObject = (asked: runtime.Binding | undefined): asked is runtime.ResourcesBinding => asked?.source === 'resources' && asked.scope?.some((constraint) => constraint.dimension === 'name') === true;
+
 function publish(host: runtime.HostRecord, { live = true, readable = true, deleted = false, denied = false, epoch = 'one' } = {}) {
   const { address } = host.record.reference;
   const scope = [...address.scope, { dimension: 'name', value: address.id }].map(({ dimension, value }) => ({ dimension, match: 'oneOf' as const, values: [value] }));
@@ -47,12 +51,20 @@ function publish(host: runtime.HostRecord, { live = true, readable = true, delet
   const capabilities = (live ? ['enumerate', 'sourceUpdates'] : ['enumerate']).map(operation => ({ operation, scope: [] }));
   vi.mocked(runtime.useResourceTypes).mockReturnValue({ resourceTypes: { data: [{ type: address.type, capabilities }] } } as never);
   vi.mocked(runtime.useResolvedResourceTarget).mockReturnValue({ data: target } as never);
-  const data = { records: deleted ? [] : [host], view: { viewGeneration: epoch, readableGeneration: readable ? epoch : undefined } };
-  const error = denied ? { type: 'omniview:resource/forbidden', status: 403, title: 'Forbidden', detail: 'Access denied.' } : null;
-  vi.mocked(runtime.useResources).mockReturnValue({
-    resources: { data, error, isSuccess: !denied }, acquired: { page: data }, isLive: live, isSynced: true, isAcquiredRequestCurrent: true,
-  } as never);
+  delivery += 1;
+  // A record the host cannot vouch for (`readable: false`) is one it cannot read again right now: `unavailable`, which keeps the record beside the failure. A deleted object has left the snapshot.
+  const phase = denied ? 'denied' : readable ? 'ready' : 'unavailable';
+  const state = {
+    phase, freshness: live ? 'live' : 'stale', coverage: 'complete', source: { owner: 'test', key: 'key' },
+    ...(denied ? { error: { code: 'FORBIDDEN', message: 'Access denied.' } } : readable ? {} : { error: { code: 'UNAVAILABLE', message: 'The cluster did not answer.' } }),
+  };
+  const idle = { phase: 'idle', freshness: 'stale', coverage: 'unknown', source: { owner: 'test', key: 'key' } };
+  vi.mocked(runtime.useBinding).mockImplementation(((asked: runtime.Binding | undefined) => (ofObject(asked)
+    ? { data: deleted ? [] : [host], state, generation: delivery, refresh: async () => undefined }
+    : { data: undefined, state: idle, generation: 0, refresh: async () => undefined })) as never);
 }
+
+const objectBindings = () => vi.mocked(runtime.useBinding).mock.calls.filter(([asked]) => ofObject(asked));
 
 function grid(resourceVersion: string, resource: string, names: readonly string[] | null = null) {
   return runtime.jsonToValue({ resourceVersion, catalogRevision: 'inventory', discoveryIncomplete: false, nextCursor: '', groups: [''], urlCount: 0, columns: ['get'], rows: [{ id: resource, group: '', resource, nonResourceURL: '', cells: { get: names }, operations: { get: 'served' } }], urlColumns: [], urlRows: [] });
@@ -116,7 +128,7 @@ it.each([roleDefinition, clusterRoleDefinition])('opens $kind grants from its ac
     { dimension: 'name', match: 'oneOf', values: [name] },
   ];
   expect(runtime.useResolvedResourceTarget).toHaveBeenCalledWith(expect.objectContaining({ type: kind.type, scope, enabled: true }));
-  expect(runtime.useResources).toHaveBeenCalledWith(expect.objectContaining({ live: kind.namespaced }));
+  expect(runtime.useBinding).toHaveBeenCalledWith(expect.objectContaining({ source: 'resources', plugin, connection: host.route.connection, type: kind.type, scope }));
   expect(call).toHaveBeenCalledWith(expect.objectContaining({ pluginID: plugin, request: {
     route: host.route, reference: host.record.reference, action: 'kubernetes.rbac-permissions.v1', input: runtime.jsonToValue({ resourceVersion: '17', pageSize: 32 }),
   } }));
@@ -167,7 +179,7 @@ it('drops grants on a retained watch image and reads the replacement, even if it
 it('does not read a same-named Role in another connection after the named connection disappears', () => {
   publish(record(roleDefinition));
   render(<Page route={{ ...roleRoute, connection: 'removed' }} />);
-  expect(runtime.useResources).toHaveBeenLastCalledWith(expect.objectContaining({ request: undefined }));
+  expect(objectBindings()).toEqual([]);
   expect(screen.queryByRole('table')).not.toBeInTheDocument();
   expect(call).not.toHaveBeenCalled();
 });
@@ -183,7 +195,8 @@ it('discards a pending result after the watch loses access, even while the recor
   view.rerender(<Page route={roleRoute} />);
   expect(signal?.aborted).toBe(true);
   await act(async () => { resolve(grid('17', 'secrets')); });
-  expect(screen.getByRole('alert')).toHaveTextContent('Permissions unavailable');
+  // The host took the object back with the denial, though the runtime keeps its record: the page is the denial and holds nothing of the object.
+  expect(screen.getByRole('status')).toHaveTextContent('denied');
   expect(screen.queryByRole('table')).not.toBeInTheDocument();
   expect(call).toHaveBeenCalledTimes(1);
 });
