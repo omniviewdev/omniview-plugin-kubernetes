@@ -49,9 +49,18 @@ export function selectedPodsSection(id: string, title: string, read: NetworkRead
     return { ...base, count: null, rows: [say(pods.state, said, detail)], ...(pods.state === 'failed' ? { action: { label: 'Retry', onSelect: retry } } : {}) };
   }
 
-  const snapshot = pods.followed ? [] : [say('snapshot', 'Not kept current', 'Live updates are unavailable. This is a snapshot.')];
-  if (pods.total === 0 && !pods.truncated) {
-    return { ...base, count: 0, rows: [say('empty', `No Pod in ${words.namespace} matches`, `The selector finds no Pod.`), ...snapshot] };
+  // What is not whole about the answer is a row of its own, visible whatever else the list says, and never a Pod.
+  const notes = [
+    ...(pods.incomplete ? [say('incomplete', 'Not every Pod could be read', `The host's answer may not hold every Pod in ${words.namespace}: what is said here is of what it read.`)] : []),
+    ...(pods.followed ? [] : [say('snapshot', 'Not kept current', 'Live updates are unavailable. This is a snapshot.')]),
+    ...(pods.refreshFailed ? [say('refresh', "Couldn't read it again", 'This is the last answer the host gave. Asking again may help.')] : []),
+  ];
+  const action = pods.refreshFailed ? { action: { label: 'Retry', onSelect: retry } } : {};
+  if (pods.total === 0) {
+    // None found is said only of an answer that read everything: an incomplete one that found none says what it could not read, and no zero.
+    return pods.incomplete
+      ? { ...base, count: null, rows: notes, ...action }
+      : { ...base, count: 0, rows: [say('empty', `No Pod in ${words.namespace} matches`, `The selector finds no Pod.`), ...notes], ...action };
   }
 
   const rows: OverviewListRow[] = pods.items.map((pod) => ({
@@ -61,11 +70,19 @@ export function selectedPodsSection(id: string, title: string, read: NetworkRead
     meta: text(podWord(pod)),
   }));
   if (pods.total > pods.items.length) {
-    rows.push(say('more', `${(pods.total - pods.items.length).toLocaleString('en-US')} more${pods.truncated ? ' (at least)' : ''}`, `The first ${SHOWN_PODS.toLocaleString('en-US')} are listed, in name order.`));
+    const capped = pods.read < pods.total;
+    rows.push(say(
+      'more',
+      `${(pods.total - pods.items.length).toLocaleString('en-US')} more${pods.truncated ? ' (at least)' : ''}`,
+      capped
+        ? `The host read the first ${pods.read.toLocaleString('en-US')} Pods and lists the first ${SHOWN_PODS.toLocaleString('en-US')} of those, in name order: they are not the first of all of them.`
+        : `The first ${SHOWN_PODS.toLocaleString('en-US')} are listed, in name order.`,
+    ));
   }
 
-  const summary = pods.ready === undefined ? [] : [say('ready', `${pods.ready.toLocaleString('en-US')} of ${pods.total.toLocaleString('en-US')}${pods.truncated ? '+' : ''} ready`, 'The Pods that pass their readiness check take traffic.')];
-  return { ...base, count: pods.truncated ? null : pods.total, rows: [...summary, ...rows, ...snapshot] };
+  // A summary of readiness is said only when every Pod's readiness is known (`ready` is undefined otherwise), and never over a total that is no count.
+  const summary = pods.ready === undefined ? [] : [say('ready', `${pods.ready.toLocaleString('en-US')} of ${pods.total.toLocaleString('en-US')} ready`, 'The Pods whose Ready condition is true take traffic.')];
+  return { ...base, count: pods.incomplete ? null : pods.total, rows: [...summary, ...rows, ...notes], ...action };
 }
 
 const fact = (id: string, label: string, value: string, tip?: string): DetailFact => ({ id, label, value: { kind: 'text', text: value, ...(tip === undefined ? {} : { tip }) } });

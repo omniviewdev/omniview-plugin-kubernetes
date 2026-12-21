@@ -100,7 +100,7 @@ describe('the Access card of a ServiceAccount', () => {
 });
 
 describe('the Bound to card of a role', () => {
-  const bound = (binding: RbacObject, subjects: BoundBinding['subjects'], cut = false): BoundBinding => ({ kind: binding.kind as BoundBinding['kind'], namespace: binding.namespace, name: binding.name, subjects, cut });
+  const bound = (binding: RbacObject, subjects: BoundBinding['subjects'], cut = false, count: number | undefined = cut ? undefined : subjects.length): BoundBinding => ({ kind: binding.kind as BoundBinding['kind'], namespace: binding.namespace, name: binding.name, subjects, cut, count });
   const answer = (bindings: readonly BoundBinding[], over: Partial<RoleBindings> = {}): RoleBindings => ({ bindings, whole: true, ...over });
 
   it('lists a row for each subject of each binding: a ServiceAccount is a link, a User and a Group are names, and the binding is a link at the end', () => {
@@ -115,10 +115,65 @@ describe('the Bound to card of a role', () => {
     expect(section.rows[0]?.detail).toBe('Namespace team');
   });
 
-  it('says a binding with no subjects has none, and that a binding may name more subjects than the host recorded', () => {
+  it('says a binding with no subjects has none, and that a binding may name more subjects than the host recorded, in one warning that is no item', () => {
     const section = list(boundSection(ready(answer([bound(obj('RoleBinding', 'empty', 'team'), []), bound(obj('RoleBinding', 'crowd', 'team'), [obj('User', 'a')], true), bound(obj('RoleBinding', 'unrecorded', 'team'), [], true)])), state()));
-    expect(section.rows.map(title)).toEqual(['No subjects', 'User a', 'More subjects may not be listed', 'Subjects are not recorded']);
+    expect(section.rows.map(title)).toEqual(['No subjects', 'User a', 'Some subjects are not listed']);
+    expect(section.rows.at(-1)?.detail).toContain('team/crowd: more than listed; team/unrecorded: more than listed');
     expect(section.count).toBeNull();
+  });
+
+  it('says how many subjects are not listed when the plugin counted them', () => {
+    const section = list(boundSection(ready(answer([bound(obj('RoleBinding', 'crowd', 'team'), [obj('User', 'a')], true, 40)])), state()));
+    expect(section.rows.at(-1)?.detail).toContain('team/crowd: 39 more');
+  });
+
+  it('keeps the warning of a cut visible when the list is collapsed, counts it as no item and numbers no action of an answer that is not whole', () => {
+    const subjects = Array.from({ length: 64 }, (_, index) => obj('User', `u${String(index)}`));
+    const section = list(boundSection(ready(answer([bound(obj('RoleBinding', 'crowd', 'team'), subjects, true, 80)])), state()));
+
+    expect(section.rows).toHaveLength(SHOWN + 1);
+    expect(section.rows.at(-1)).toMatchObject({ id: 'cut' });
+    expect(section.action?.label).toBe('View all');
+    expect(section.count).toBeNull();
+
+    const expanded = list(boundSection(ready(answer([bound(obj('RoleBinding', 'crowd', 'team'), subjects, true, 80)])), state({ expanded: true })));
+    expect(expanded.rows).toHaveLength(65);
+    expect(expanded.rows.at(-1)).toMatchObject({ id: 'cut' });
+  });
+
+  it('numbers the action of a whole answer, and counts the items only', () => {
+    const subjects = Array.from({ length: 12 }, (_, index) => obj('User', `u${String(index)}`));
+    const section = list(boundSection(ready(answer([bound(obj('RoleBinding', 'many', 'team'), subjects)])), state()));
+
+    expect(section.action?.label).toBe('View all 12');
+    expect(section.count).toBe(12);
+  });
+
+  it('keeps what is not whole in view when nothing was found: the snapshot, the coverage and the subjects left out are rows beside the qualified conclusion', () => {
+    const none = list(boundSection(ready(answer([], { whole: false })), state({ live: false })));
+    expect(none.rows.map((row) => row.id)).toEqual(['none', 'incomplete', 'snapshot']);
+    expect(title(none.rows[0] as OverviewList['rows'][number])).toBe('No binding found in what was read');
+    expect(none.count).toBeNull();
+
+    const snapshot = list(boundSection(ready(answer([])), state({ live: false })));
+    expect(snapshot.rows.map((row) => row.id)).toEqual(['none', 'snapshot']);
+    expect(title(snapshot.rows[0] as OverviewList['rows'][number])).toBe('No binding grants this role');
+  });
+
+  it('keeps the last answer beside a refresh that failed, with a note and Retry', () => {
+    const last = answer([bound(obj('RoleBinding', 'one', 'team'), [obj('User', 'a')])]);
+    const section = list(boundSection({ kind: 'failed', failure: 'failed', value: last }, state()));
+
+    expect(section.rows.map(title)).toContain('User a');
+    expect(section.rows.map((row) => row.id)).toContain('refresh');
+    expect(section.action?.label).toBe('Retry');
+  });
+
+  it('says a graph answer that is not available in neutral words, with Retry, and never says the role was deleted', () => {
+    const section = boundSection({ kind: 'failed', failure: 'unavailable' }, state());
+
+    expect(words(section)[0]).toBe('The bindings are not available');
+    expect(section.kind === 'card' ? section.action?.label : undefined).toBe('Retry');
   });
 
   it('says that the host did not read everything when its answer is not whole, and draws no count for it', () => {
@@ -134,7 +189,6 @@ describe('the Bound to card of a role', () => {
 
   it('says that nothing grants the role only of a whole answer', () => {
     expect(words(boundSection(ready(answer([])), state()))).toEqual(['No binding grants this role']);
-    expect(words(boundSection(ready(answer([], { whole: false })), state()))).toEqual(['No binding found']);
   });
 
   it('is a clusterwide binding\'s subject said as cluster-wide', () => {

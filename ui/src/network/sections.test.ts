@@ -12,7 +12,7 @@ import type { NetworkRead } from './useNetworkRead';
 const words = { namespace: 'shop', subject: 'Service' };
 const retry = vi.fn();
 const ready = <T>(value: T): NetworkRead<T> => ({ kind: 'ready', value });
-const pods = (over: Partial<Extract<SelectedPods, { state: 'ok' }>> = {}): SelectedPods => ({ state: 'ok', total: 2, ready: 1, truncated: false, followed: true, items: [{ name: 'a', phase: 'Running', ready: true }, { name: 'b', phase: 'Running', ready: false }], ...over });
+const pods = (over: Partial<Extract<SelectedPods, { state: 'ok' }>> = {}): SelectedPods => ({ state: 'ok', total: 2, ready: 1, truncated: false, incomplete: false, read: 2, followed: true, refreshFailed: false, items: [{ name: 'a', phase: 'Running', ready: true }, { name: 'b', phase: 'Running', ready: false }], ...over });
 const list = (read: NetworkRead<SelectedPods | undefined>): OverviewList => selectedPodsSection('pods', 'Selected Pods', read, words, retry);
 const texts = (section: OverviewList) => section.rows.map((row) => (row.title.kind === 'text' ? row.title.text : row.title.kind === 'ref' ? row.title.text : '?'));
 
@@ -39,8 +39,28 @@ describe('the Pods a selector finds', () => {
     expect(section.rows.find((row) => row.id === 'more')).toMatchObject({ title: { text: '68 more' } });
   });
 
+  it('say when the rows are the first of what the host read and not of all of them', () => {
+    const section = list(ready(pods({ total: 600, read: 249, ready: undefined, items: Array.from({ length: SHOWN_PODS }, (_, index) => ({ name: `p${String(index)}`, phase: 'Running', ready: true })) })));
+    expect(section.count).toBe(600);
+    expect(section.rows.find((row) => row.id === 'more')?.detail).toContain('read the first 249 Pods');
+    expect(section.rows.find((row) => row.id === 'more')?.detail).toContain('not the first of all of them');
+  });
+
+  it('say a readiness summary only when it is known, and never over no Pod', () => {
+    expect(texts(list(ready(pods({ ready: undefined }))))).not.toContain('1 of 2 ready');
+    expect(texts(list(ready(pods({ total: 0, ready: 0, items: [] }))))).toEqual(['No Pod in shop matches']);
+  });
+
+  it('say the last answer, and offer Retry, when the host could not read it again', () => {
+    const section = list(ready(pods({ refreshFailed: true, followed: false })));
+    expect(texts(section)).toContain("Couldn't read it again");
+    section.action?.onSelect();
+    expect(retry).toHaveBeenCalled();
+    expect(texts(section)).toContain('a');
+  });
+
   it('have no count when the host says its count is a lower bound: the number is of what it reached, not of the cluster', () => {
-    const section = list(ready(pods({ total: 1000, ready: undefined, truncated: true })));
+    const section = list(ready(pods({ total: 1000, ready: undefined, truncated: true, incomplete: true })));
     expect(section.count).toBeNull();
     expect(section.rows.find((row) => row.id === 'more')).toMatchObject({ title: { text: '998 more (at least)' } });
   });
@@ -57,10 +77,16 @@ describe('the Pods a selector finds', () => {
     expect(texts(section)).toEqual(['No Pod in shop matches']);
   });
 
-  it('are no zero when the host says that none was found but that it did not look at everything', () => {
-    const section = list(ready(pods({ total: 0, ready: undefined, items: [], truncated: true })));
+  it('are no zero when the host says that none was found but that it did not look at everything: the list says so in a row of its own, and draws no ready summary', () => {
+    const section = list(ready(pods({ total: 0, ready: undefined, items: [], incomplete: true, read: 0 })));
     expect(section.count).toBeNull();
-    expect(texts(section)).not.toContain('No Pod in shop matches');
+    expect(texts(section)).toEqual(['Not every Pod could be read']);
+  });
+
+  it('keeps an incomplete answer visible beside the Pods it has, and counts no one of the warnings as a Pod', () => {
+    const section = list(ready(pods({ incomplete: true, ready: undefined })));
+    expect(texts(section)).toContain('Not every Pod could be read');
+    expect(section.count).toBeNull();
   });
 
   it('say that the object has no selector', () => {

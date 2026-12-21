@@ -8,10 +8,11 @@ import { selectedPodsOf, SHOWN_PODS, useSelectedPods, type SelectedPods } from '
 
 vi.mock('@omniviewdev/runtime/ui/v2', async (original) => ({ ...(await original<typeof runtime>()), useBinding: vi.fn() }));
 
-// The Pods an object selects, as the host's graph says them: what is asked (one step down `selects`, the Pods' phase and readiness, the first hop counted by `ready`), and what the page makes of each state the host can be in. The host is the test's.
+// The Pods an object selects, as the host's graph says them: what is asked (one step down `selects`, the Pods' phase and Ready condition, the first hop counted by it), and what the page makes of each state the host can be in. The host is the test's.
+// "Ready" is the Pod's Ready CONDITION (`podReady`), never "every container is ready", and a Pod that reports none is unknown, never not ready.
 
 type Answer = runtime.GraphAnswers['neighbourhood'];
-type PodSpec = { readonly name: string; readonly phase?: string; readonly ready?: boolean; readonly depth?: number };
+type PodSpec = { readonly name: string; readonly phase?: string; readonly podReady?: boolean; readonly depth?: number };
 
 const reference = (type: string, id: string) => ({ address: { provider: 'kubernetes', authority: 'local:a', type, scope: [{ dimension: 'namespace', value: 'shop' }], id } });
 const node = (type: string, id: string, depth: number, attributes?: Record<string, unknown>) => ({
@@ -23,7 +24,7 @@ const node = (type: string, id: string, depth: number, attributes?: Record<strin
 });
 const count = (n: number, atLeast = false) => ({ n, atLeast });
 const answer = (pods: readonly PodSpec[], over: Partial<Answer> = {}): Answer => ({
-  nodes: [node('k8s:/services', 'web', 0), ...pods.map((pod) => node('k8s:/pods', pod.name, pod.depth ?? 1, { ...(pod.phase === undefined ? {} : { phase: pod.phase }), ...(pod.ready === undefined ? {} : { ready: pod.ready }) }))],
+  nodes: [node('k8s:/services', 'web', 0), ...pods.map((pod) => node('k8s:/pods', pod.name, pod.depth ?? 1, { ...(pod.phase === undefined ? {} : { phase: pod.phase }), ...(pod.podReady === undefined ? {} : { podReady: pod.podReady }) }))],
   edges: [],
   coverage: { partial: false, unobserved: [], unobservedTotal: 0, historyStart: '', beforeHistoryStart: false },
   truncation: { truncated: false, causes: [] },
@@ -36,37 +37,55 @@ const ok = (value: SelectedPods) => {
 };
 
 describe('what the host says of the Pods around an object', () => {
-  it('are the Pods one step down, in name order, with their phase and readiness, and the Pod it asks about is none of them', () => {
-    const pods = ok(selectedPodsOf(answer([{ name: 'web-b', phase: 'Running', ready: false }, { name: 'web-a', phase: 'Running', ready: true }, { name: 'up', depth: -1 }]), live));
+  it('are the Pods one step down, in name order, with their phase and Ready condition, and the Pod it asks about is none of them', () => {
+    const pods = ok(selectedPodsOf(answer([{ name: 'web-b', phase: 'Running', podReady: false }, { name: 'web-a', phase: 'Running', podReady: true }, { name: 'up', depth: -1 }]), live));
 
     expect(pods.items).toEqual([{ name: 'web-a', phase: 'Running', ready: true }, { name: 'web-b', phase: 'Running', ready: false }]);
     expect(pods.total).toBe(2);
+    expect(pods.ready).toBe(1);
     expect(pods.followed).toBe(true);
+    expect(pods.incomplete).toBe(false);
   });
 
-  it('take the host\'s count of the first hop when it has one, and the count by ready with it', () => {
-    const pods = ok(selectedPodsOf(answer([{ name: 'a', ready: true }], { counts: { total: count(300), byRelationship: [], byAttribute: [{ value: true, count: count(200) }, { value: false, count: count(100) }] } }), live));
+  it('are not ready for a Pod whose Ready condition is false, and a Pod with no condition is unknown, never false', () => {
+    const pods = ok(selectedPodsOf(answer([{ name: 'a', podReady: false }, { name: 'b' }]), live));
 
-    expect(pods).toMatchObject({ total: 300, ready: 200, truncated: false });
+    expect(pods.items.map((pod) => pod.ready)).toEqual([false, undefined]);
+    expect(pods.ready).toBeUndefined();
+  });
+
+  it('say how many are ready only when every Pod\'s readiness is known', () => {
+    expect(ok(selectedPodsOf(answer([{ name: 'a', podReady: true }, { name: 'b', podReady: false }]), live)).ready).toBe(1);
+    expect(ok(selectedPodsOf(answer([{ name: 'a', podReady: true }, { name: 'b' }]), live)).ready).toBeUndefined();
+  });
+
+  it('take the host\'s count of the first hop when it has one, and the count by the Ready condition with it', () => {
+    const pods = ok(selectedPodsOf(answer([{ name: 'a', podReady: true }], { counts: { total: count(300), byRelationship: [], byAttribute: [{ value: true, count: count(200) }, { value: false, count: count(100) }] } }), live));
+
+    expect(pods).toMatchObject({ total: 300, ready: 200, truncated: false, read: 1 });
     expect(pods.items).toHaveLength(1);
   });
 
-  it('say that a count is a lower bound when the host says it is, and never count the ready of a total it did not finish', () => {
-    const pods = ok(selectedPodsOf(answer([{ name: 'a', ready: true }], { counts: { total: count(250, true), byRelationship: [], byAttribute: [{ value: true, count: count(100, true) }] } }), live));
+  it('say no count of ready when the host counted some Pods under "no condition", or its count is a lower bound', () => {
+    const unknown = ok(selectedPodsOf(answer([{ name: 'a', podReady: true }], { counts: { total: count(300), byRelationship: [], byAttribute: [{ value: true, count: count(200) }, { value: false, count: count(90) }, { count: count(10) }] } }), live));
+    expect(unknown).toMatchObject({ total: 300, ready: undefined });
 
-    expect(pods).toMatchObject({ total: 250, ready: undefined, truncated: true });
+    const bound = ok(selectedPodsOf(answer([{ name: 'a', podReady: true }], { counts: { total: count(250, true), byRelationship: [], byAttribute: [{ value: true, count: count(100, true) }] } }), live));
+    expect(bound).toMatchObject({ total: 250, ready: undefined, truncated: true, incomplete: true });
   });
 
   it('count the nodes themselves when the host holds no count, as a lower bound when its walk was cut', () => {
-    const whole = ok(selectedPodsOf(answer([{ name: 'a', ready: true }, { name: 'b', ready: false }]), live));
-    expect(whole).toMatchObject({ total: 2, ready: 1, truncated: false });
+    const whole = ok(selectedPodsOf(answer([{ name: 'a', podReady: true }, { name: 'b', podReady: false }]), live));
+    expect(whole).toMatchObject({ total: 2, ready: 1, truncated: false, incomplete: false });
 
-    const cut = ok(selectedPodsOf(answer([{ name: 'a', ready: true }], { truncation: { truncated: true, causes: ['nodes'] } }), live));
-    expect(cut).toMatchObject({ total: 1, ready: undefined, truncated: true });
+    const cut = ok(selectedPodsOf(answer([{ name: 'a', podReady: true }], { truncation: { truncated: true, causes: ['nodes'] } }), live));
+    expect(cut).toMatchObject({ total: 1, ready: undefined, truncated: true, incomplete: true });
   });
 
-  it('are not a whole count when the host says its coverage is partial', () => {
-    expect(ok(selectedPodsOf(answer([{ name: 'a' }]), { ...live, coverage: 'partial' })).truncated).toBe(true);
+  it('are incomplete when the host says its coverage is partial, and say no ready count for it', () => {
+    const pods = ok(selectedPodsOf(answer([{ name: 'a', podReady: true }]), { ...live, coverage: 'partial' }));
+
+    expect(pods).toMatchObject({ incomplete: true, ready: undefined });
   });
 
   it('list the first of a long answer and count all of it', () => {
@@ -75,6 +94,7 @@ describe('what the host says of the Pods around an object', () => {
 
     expect(pods.items).toHaveLength(SHOWN_PODS);
     expect(pods.total).toBe(SHOWN_PODS + 5);
+    expect(pods.read).toBe(SHOWN_PODS + 5);
   });
 
   it('say that the answer is not kept current when the host does not follow it', () => {
@@ -85,7 +105,10 @@ describe('what the host says of the Pods around an object', () => {
 describe('the Pods an object selects, read through the graph', () => {
   const binding = vi.mocked(runtime.useBinding);
   const refresh = vi.fn(async () => undefined);
-  const service = hostRecord({ apiVersion: 'v1', kind: 'Service', metadata: { name: 'web', namespace: 'shop', uid: 'u1' }, spec: { selector: { app: 'web' } } }, 'row:web', 'k8s:/services');
+  const service = (revision = '1'): runtime.HostRecord => {
+    const record = hostRecord({ apiVersion: 'v1', kind: 'Service', metadata: { name: 'web', namespace: 'shop', uid: 'u1', resourceVersion: revision }, spec: { selector: { app: 'web' } } }, 'row:web', 'k8s:/services');
+    return { ...record, record: { ...record.record, sourceRevision: revision } };
+  };
   const held = (data: Answer | undefined, state: Partial<runtime.DataState>) => binding.mockReturnValue({ data, state: { ...live, ...state }, refresh } as never);
 
   beforeEach(() => {
@@ -95,13 +118,14 @@ describe('the Pods an object selects, read through the graph', () => {
   });
   afterEach(cleanup);
 
-  it('asks one step down `selects`, with the Pods\' phase and readiness, the first hop counted by ready, and nothing else', () => {
-    renderHook(() => useSelectedPods('kubernetes', service, true));
+  it('asks one step down `selects`, with the Pods\' phase and Ready condition, the first hop counted by it, and nothing else', () => {
+    const record = service();
+    renderHook(() => useSelectedPods('kubernetes', record, true));
 
     expect(binding).toHaveBeenLastCalledWith(expect.objectContaining({
       source: 'graph',
       read: 'neighbourhood',
-      request: expect.objectContaining({ target: { pluginID: 'kubernetes', route: service.route, reference: service.record.reference }, up: 0, down: 1, relationships: ['selects'], attributes: ['phase', 'ready'], counts: true, countBy: 'ready' }),
+      request: expect.objectContaining({ target: { pluginID: 'kubernetes', route: record.route, reference: record.record.reference }, up: 0, down: 1, relationships: ['selects'], attributes: ['phase', 'podReady'], counts: true, countBy: 'podReady' }),
     }));
   });
 
@@ -109,34 +133,51 @@ describe('the Pods an object selects, read through the graph', () => {
     renderHook(() => useSelectedPods('kubernetes', undefined, true));
     expect(binding).toHaveBeenLastCalledWith(undefined);
 
-    const { result } = renderHook(() => useSelectedPods('kubernetes', service, false));
+    const record = service();
+    const { result } = renderHook(() => useSelectedPods('kubernetes', record, false));
     expect(binding).toHaveBeenLastCalledWith(undefined);
     expect(result.current.read).toEqual({ kind: 'ready', value: undefined });
   });
 
   it('is loading until the host answers', () => {
-    const { result } = renderHook(() => useSelectedPods('kubernetes', service, true));
+    const record = service();
+    const { result } = renderHook(() => useSelectedPods('kubernetes', record, true));
 
     expect(result.current.read).toEqual({ kind: 'loading' });
   });
 
   it('keeps the answer it holds while the host reads again', () => {
-    held(answer([{ name: 'a', ready: true }]), { phase: 'loading', freshness: 'stale', coverage: 'unknown' });
-    const { result } = renderHook(() => useSelectedPods('kubernetes', service, true));
+    held(answer([{ name: 'a', podReady: true }]), { phase: 'loading', freshness: 'stale', coverage: 'unknown' });
+    const record = service();
+    const { result } = renderHook(() => useSelectedPods('kubernetes', record, true));
 
     expect(result.current.read).toMatchObject({ kind: 'ready', value: { state: 'ok', total: 1 } });
   });
 
+  it('keeps the last answer, said to be one the host could not read again, when a refresh fails', () => {
+    held(answer([{ name: 'a', podReady: true }]), {});
+    const record = service();
+    const { result, rerender } = renderHook(() => useSelectedPods('kubernetes', record, true));
+    expect(result.current.read).toMatchObject({ kind: 'ready', value: { total: 1, refreshFailed: false } });
+
+    held(undefined, { phase: 'failed', freshness: 'stale', coverage: 'unknown' });
+    rerender();
+
+    expect(result.current.read).toMatchObject({ kind: 'ready', value: { total: 1, refreshFailed: true, followed: false } });
+  });
+
   it('says what the person may not list as that, and never as none', () => {
     held(undefined, { phase: 'denied', freshness: 'stale', coverage: 'unknown' });
-    const { result } = renderHook(() => useSelectedPods('kubernetes', service, true));
+    const record = service();
+    const { result } = renderHook(() => useSelectedPods('kubernetes', record, true));
 
     expect(result.current.read).toEqual({ kind: 'ready', value: { state: 'forbidden' } });
   });
 
-  it.each(['failed', 'unavailable', 'not-found', 'replaced'] as const)('says failed for a binding that is %s, and Retry asks the host again', async (phase) => {
+  it.each(['failed', 'unavailable', 'not-found', 'replaced'] as const)('says failed for a binding that is %s with no answer held, and Retry asks the host again', async (phase) => {
     held(undefined, { phase, freshness: 'stale', coverage: 'unknown' });
-    const { result } = renderHook(() => useSelectedPods('kubernetes', service, true));
+    const record = service();
+    const { result } = renderHook(() => useSelectedPods('kubernetes', record, true));
 
     expect(result.current.read).toEqual({ kind: 'failed' });
     await act(async () => {
@@ -148,18 +189,68 @@ describe('the Pods an object selects, read through the graph', () => {
 
   it('says failed for a ready binding with no answer, and not a count of none', () => {
     held(undefined, { phase: 'ready' });
-    const { result } = renderHook(() => useSelectedPods('kubernetes', service, true));
+    const record = service();
+    const { result } = renderHook(() => useSelectedPods('kubernetes', record, true));
 
     expect(result.current.read).toEqual({ kind: 'failed' });
   });
 
   it('is the same read for as long as the host tells nothing new', () => {
     held(answer([{ name: 'a' }]), {});
-    const { result, rerender } = renderHook(() => useSelectedPods('kubernetes', service, true));
+    const record = service();
+    const { result, rerender } = renderHook(() => useSelectedPods('kubernetes', record, true));
     const first = result.current.read;
 
     rerender();
 
     expect(result.current.read).toBe(first);
+  });
+
+  describe('a snapshot the host does not follow', () => {
+    const stale = { freshness: 'stale', coverage: 'complete' } as const;
+
+    it('is read again on the page\'s Refresh, and a followed one is not', () => {
+      const listeners = new Set<() => void>();
+      const onRefresh = (listener: () => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      };
+      held(answer([{ name: 'a' }]), stale);
+      const record = service();
+      renderHook(() => useSelectedPods('kubernetes', record, true, onRefresh));
+      expect(listeners.size).toBe(1);
+
+      act(() => {
+        for (const listener of listeners) listener();
+      });
+      expect(refresh).toHaveBeenCalledTimes(1);
+
+      held(answer([{ name: 'a' }]), {});
+      renderHook(() => useSelectedPods('kubernetes', record, true, onRefresh));
+      expect(listeners.size).toBe(1);
+    });
+
+    it('is read again when the object has a new revision under the same identity (a selector that was edited), and not on the first render', () => {
+      held(answer([{ name: 'a' }]), stale);
+      let record = service('1');
+      const { rerender } = renderHook(() => useSelectedPods('kubernetes', record, true));
+      expect(refresh).not.toHaveBeenCalled();
+
+      record = service('2');
+      rerender();
+
+      expect(refresh).toHaveBeenCalledTimes(1);
+    });
+
+    it('is not read again for a revision when the host follows it', () => {
+      held(answer([{ name: 'a' }]), {});
+      let record = service('1');
+      const { rerender } = renderHook(() => useSelectedPods('kubernetes', record, true));
+
+      record = service('2');
+      rerender();
+
+      expect(refresh).not.toHaveBeenCalled();
+    });
   });
 });

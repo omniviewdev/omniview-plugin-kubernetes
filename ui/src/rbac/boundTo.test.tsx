@@ -21,40 +21,49 @@ const node = (type: string, id: string, depth: number, namespace?: string, attri
   ...(attributes === undefined ? {} : { attributes }),
 });
 const answer = (nodes: readonly unknown[], over: Partial<Answer> = {}): Answer => ({ nodes: [node('k8s:rbac.authorization.k8s.io/roles', 'read', 0, 'team'), ...nodes], edges: [], coverage: { partial: false, unobserved: [], unobservedTotal: 0 }, truncation: { truncated: false, causes: [] }, ...over }) as unknown as Answer;
+/** The facts the plugin writes of a binding that left no subject out. */
+const whole = (subjects: readonly string[]) => ({ subjects, subjectCount: subjects.length, subjectsCut: false });
 const live = { phase: 'ready', freshness: 'live', coverage: 'complete', source: { owner: 'graph', key: 'k' } } as runtime.DataState;
 
 describe('the bindings the host says grant a role', () => {
   it('are the RoleBindings and ClusterRoleBindings one step up, by scope and name, with their subjects as the plugin records them', () => {
-    const { bindings, whole } = roleBindingsOf(answer([
-      node(CRB, 'everyone', -1, undefined, { subjects: ['Group//system:authenticated'] }),
-      node(RB, 'b', -1, 'team', { subjects: ['ServiceAccount/ci/runner', 'User//ada', 'Group//devs'] }),
-      node(RB, 'a', -1, 'team', { subjects: [] }),
+    const { bindings, whole: complete } = roleBindingsOf(answer([
+      node(CRB, 'everyone', -1, undefined, whole(['Group//system:authenticated'])),
+      node(RB, 'b', -1, 'team', whole(['ServiceAccount/ci/runner', 'User//ada', 'Group//devs'])),
+      node(RB, 'a', -1, 'team', whole([])),
       node('k8s:/pods', 'not-a-binding', 1),
     ]), live);
 
-    expect(whole).toBe(true);
+    expect(complete).toBe(true);
     expect(bindings.map((binding) => [binding.kind, binding.namespace, binding.name])).toEqual([['ClusterRoleBinding', '', 'everyone'], ['RoleBinding', 'team', 'a'], ['RoleBinding', 'team', 'b']]);
     expect(bindings[2]?.subjects).toEqual([{ kind: 'ServiceAccount', namespace: 'ci', name: 'runner' }, { kind: 'User', namespace: '', name: 'ada' }, { kind: 'Group', namespace: '', name: 'devs' }]);
     expect(bindings.map((binding) => binding.cut)).toEqual([false, false, false]);
   });
 
   it('keep a name that holds a slash whole', () => {
-    const { bindings } = roleBindingsOf(answer([node(RB, 'a', -1, 'team', { subjects: ['User//oidc:team/ada'] })]), live);
+    const { bindings } = roleBindingsOf(answer([node(RB, 'a', -1, 'team', whole(['User//oidc:team/ada']))]), live);
 
     expect(bindings[0]?.subjects).toEqual([{ kind: 'User', namespace: '', name: 'oidc:team/ada' }]);
   });
 
-  it('may name more subjects than the fact holds when the fact is as long as the plugin writes it, and when it names none at all', () => {
+  it('trust the plugin\'s flag and nothing inferred: a list of 64 that the flag says is whole is whole, and a short list that the flag says is cut is cut', () => {
     const sixtyFour = Array.from({ length: 64 }, (_, index) => `User//u${String(index)}`);
-    const heavy = Array.from({ length: 9 }, (_, index) => `User//${'x'.repeat(90)}${String(index)}`);
     const { bindings } = roleBindingsOf(answer([
-      node(RB, 'full', -1, 'team', { subjects: sixtyFour }),
-      node(RB, 'bytes', -1, 'team', { subjects: heavy }),
-      node(RB, 'none', -1, 'team', {}),
-      node(RB, 'short', -1, 'team', { subjects: ['User//ada'] }),
+      node(RB, 'exactly64', -1, 'team', whole(sixtyFour)),
+      node(RB, 'oversized', -1, 'team', { subjects: ['User//ada'], subjectCount: 2, subjectsCut: true }),
+      node(RB, 'noflag', -1, 'team', { subjects: ['User//ada'] }),
+      node(RB, 'nofacts', -1, 'team', {}),
+      node(RB, 'short', -1, 'team', whole(['User//ada'])),
     ]), live);
 
-    expect(Object.fromEntries(bindings.map((binding) => [binding.name, binding.cut]))).toEqual({ full: true, bytes: true, none: true, short: false });
+    expect(Object.fromEntries(bindings.map((binding) => [binding.name, binding.cut]))).toEqual({ exactly64: false, oversized: true, noflag: true, nofacts: true, short: false });
+    expect(bindings.find((binding) => binding.name === 'oversized')?.count).toBe(2);
+  });
+
+  it('are cut for a subject the page cannot read, whatever the flag says', () => {
+    const { bindings } = roleBindingsOf(answer([node(RB, 'odd', -1, 'team', { subjects: ['User//ada', 'garbage'], subjectCount: 2, subjectsCut: false })]), live);
+
+    expect(bindings[0]).toMatchObject({ cut: true, subjects: [{ name: 'ada' }] });
   });
 
   it('are not the whole of what the host reads when its coverage is partial or its walk was cut', () => {
@@ -81,7 +90,7 @@ describe('the bindings of a role, read through the graph', () => {
     expect(binding).toHaveBeenLastCalledWith(expect.objectContaining({
       source: 'graph',
       read: 'neighbourhood',
-      request: expect.objectContaining({ target: { pluginID: 'kubernetes', route: role.route, reference: role.record.reference }, up: 1, down: 0, relationships: ['uses'], attributes: ['subjects'] }),
+      request: expect.objectContaining({ target: { pluginID: 'kubernetes', route: role.route, reference: role.record.reference }, up: 1, down: 0, relationships: ['uses'], attributes: ['subjects', 'subjectCount', 'subjectsCut'] }),
     }));
 
     renderHook(() => useBoundTo('kubernetes', undefined));
@@ -92,7 +101,7 @@ describe('the bindings of a role, read through the graph', () => {
     const { result } = renderHook(() => useBoundTo('kubernetes', role));
     expect(result.current.read).toEqual({ kind: 'loading' });
 
-    held(answer([node(RB, 'a', -1, 'team', { subjects: ['User//ada'] })]), { phase: 'loading', freshness: 'stale', coverage: 'unknown' });
+    held(answer([node(RB, 'a', -1, 'team', whole(['User//ada']))]), { phase: 'loading', freshness: 'stale', coverage: 'unknown' });
     const again = renderHook(() => useBoundTo('kubernetes', role));
     expect(again.result.current.read).toMatchObject({ kind: 'ready', value: { bindings: [{ name: 'a' }] } });
   });
@@ -109,13 +118,52 @@ describe('the bindings of a role, read through the graph', () => {
     ['denied', 'denied'],
     ['failed', 'failed'],
     ['unavailable', 'failed'],
-    ['not-found', 'removed'],
+    ['not-found', 'unavailable'],
     ['replaced', 'changed'],
-  ] as const)('says a binding that is %s as %s, never as no binding', (phase, failure) => {
+  ] as const)('says a binding that is %s as %s, never as no binding and never as a deleted role', (phase, failure) => {
     held(undefined, { phase, freshness: 'stale', coverage: 'unknown' });
     const { result } = renderHook(() => useBoundTo('kubernetes', role));
 
     expect(result.current.read).toEqual({ kind: 'failed', failure });
+  });
+
+  it('keeps the last answer beside a refresh that failed', () => {
+    held(answer([node(RB, 'a', -1, 'team', whole(['User//ada']))]), {});
+    const { result, rerender } = renderHook(() => useBoundTo('kubernetes', role));
+    expect(result.current.read.kind).toBe('ready');
+
+    held(undefined, { phase: 'failed', freshness: 'stale', coverage: 'unknown' });
+    rerender();
+
+    expect(result.current.read).toMatchObject({ kind: 'failed', failure: 'failed', value: { bindings: [{ name: 'a' }] } });
+  });
+
+  it('reads a snapshot again on the page\'s Refresh and when the role has a new revision, and never for a followed answer', () => {
+    const listeners = new Set<() => void>();
+    const onRefresh = (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    };
+    const revised = (revision: string): runtime.HostRecord => ({ ...role, record: { ...role.record, sourceRevision: revision } });
+    held(answer([]), { freshness: 'stale' });
+    let current = revised('1');
+    const { rerender } = renderHook(() => useBoundTo('kubernetes', current, onRefresh));
+
+    act(() => {
+      for (const listener of listeners) listener();
+    });
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    current = revised('2');
+    rerender();
+    expect(refresh).toHaveBeenCalledTimes(2);
+
+    held(answer([]), {});
+    refresh.mockClear();
+    current = revised('3');
+    rerender();
+    expect(refresh).not.toHaveBeenCalled();
+    expect(listeners.size).toBe(0);
   });
 
   it('asks the host again on Retry', async () => {

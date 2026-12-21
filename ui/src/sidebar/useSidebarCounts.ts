@@ -17,8 +17,9 @@ import { ALL_NAMESPACES, countScopes, isNamespaced, MAX_NAMESPACE_READS, namespa
 // What a count says is what the host says, and nothing the plugin adds:
 //   - a number is drawn only for a count that the host says is exact. A count that a bound stopped (`atLeast`: the sidebar has no "N+") and one that the host has no count for (a type the history does not count, one that is still being read, one the person may not
 //     list) draw nothing: the slot is held, and no zero stands for a number that is not known. A kind with no object is counted, and is a zero.
-//   - THE HOST FOLLOWS. No timer asks and the plugin names no change event: a count changes when the host tells the binding a new answer, which it does when a population changes, for a recorded population in every window and, for one the history does not record, in the
-//     person's own native window. A window that is not followed (a browser window: the state is not `live`) draws what was read; the plugin reads it again when a group is opened, which is a person looking at the counts again (the host reads an upstream again at most once in 5 s).
+//   - NO TIMER, NO CHANGE EVENT, AND NO CLAIM OF LIVE. A count is drawn as the host last answered. The host's watch of a find that counts names the root and not the types it counts, so the state's `live` is no promise that a count is told when it changes: the
+//     plugin reads every answer again when a group is opened, which is a person looking at the counts again (the host reads an upstream again at most once in 5 s), and draws what it has until the host answers.
+//   - a count that a bound stopped draws nothing, and its size is kept apart (`countMemory.ts`) so that a hover does not read a collection that is known to be large.
 //   - only the kinds on screen are counted: the top level (Nodes, Namespaces), which always is, and the groups the host says are open (`open`). A group that is opened changes the request of the bindings, and the numbers that were drawn stay drawn while the host answers.
 //   - an open list of a kind says its own count (`openCounts.ts`: it is the very source the list shows, and the same number the person sees in its footer), whatever the graph says.
 
@@ -50,13 +51,16 @@ type CountBinding = { readonly namespace: string | undefined; readonly types: re
 /** What a slot's binding says of the kinds it counts, by the `openKey` of each; `undefined` while nothing is said (the binding is on its way, or not open). */
 type SlotRead = {
   readonly counts: ReadonlyMap<string, ShellCount | null> | undefined;
-  /** The host answered and does not keep the answer current (a window that does not follow): it is read again when a group is opened. */
+  /** The parts whose count the host said is a lower bound, by key: at least this many. Never drawn; kept as size evidence (`countMemory.ts`). */
+  readonly lower: ReadonlyMap<string, number> | undefined;
+  /** The host answered: the answer is read again when a group is opened. */
   readonly behind: (() => Promise<void>) | undefined;
 };
 
 const NO_ENTRIES: readonly CountEntry[] = [];
 const NO_COUNTS: SidebarCounts = new Map();
 const NO_ANSWERS: ReadonlyMap<string, ShellCount | null> = new Map();
+const NO_LOWER: ReadonlyMap<string, number> = new Map();
 const NO_BINDINGS: readonly CountBinding[] = [];
 
 /** The most bindings a sidebar holds: the one that is of no namespace, and one for each namespace of a choice (`MAX_NAMESPACE_READS`). */
@@ -123,13 +127,18 @@ function countOf(row: FindCounts[number] | undefined): ShellCount | null {
   return count.n;
 }
 
-function readOf(plugin: string, connection: string, part: CountBinding, answer: GraphAnswers['find'] | undefined, { phase, freshness }: DataState, retry: () => Promise<void>): SlotRead {
+function readOf(plugin: string, connection: string, part: CountBinding, answer: GraphAnswers['find'] | undefined, { phase }: DataState, retry: () => Promise<void>): SlotRead {
   const scope: NamespaceScope = part.namespace === undefined ? ALL_NAMESPACES : { kind: 'oneOf', namespaces: [part.namespace] };
   const said = (count: (type: string) => ShellCount | null): ReadonlyMap<string, ShellCount | null> => new Map(part.types.map((type) => [openKey(plugin, connection, type, scope), count(type)] as const));
   switch (phase) {
     case 'ready': {
       const rows = answer?.counts;
-      return { counts: said((type) => countOf(rows?.find((row) => row.type === type))), behind: freshness === 'live' ? undefined : retry };
+      const lower = new Map(part.types.flatMap((type) => {
+        const count = rows?.find((row) => row.type === type)?.count;
+        return count?.atLeast === true && Number.isSafeInteger(count.n) && count.n >= 0 ? [[openKey(plugin, connection, type, scope), count.n] as const] : [];
+      }));
+      // Every answer is a snapshot to read again when a group is opened, whatever the state says of following: the host's watch of a find that counts names the root and not the types it counts, so a `live` state is not a promise that a count is told when it changes.
+      return { counts: said((type) => countOf(rows?.find((row) => row.type === type))), lower, behind: retry };
     }
     // A kind the person may not list, and a read that failed, draw no number. They are not held: what the host cannot confirm is not drawn as a count.
     case 'denied':
@@ -137,10 +146,10 @@ function readOf(plugin: string, connection: string, part: CountBinding, answer: 
     case 'unavailable':
     case 'not-found':
     case 'replaced':
-      return { counts: said(() => null), behind: undefined };
+      return { counts: said(() => null), lower: undefined, behind: undefined };
     case 'idle':
     case 'loading':
-      return { counts: undefined, behind: undefined };
+      return { counts: undefined, lower: undefined, behind: undefined };
   }
 }
 
@@ -159,7 +168,7 @@ function useCountSlot(plugin: string, connection: string | undefined, part: Coun
     return { source: 'graph', read: 'find', request };
   }, [plugin, connection, part]);
   const { data, state, refresh } = useBinding(binding);
-  return useMemo(() => (part === undefined || connection === undefined ? { counts: undefined, behind: undefined } : readOf(plugin, connection, part, data, state, refresh)), [plugin, connection, part, data, state, refresh]);
+  return useMemo(() => (part === undefined || connection === undefined ? { counts: undefined, lower: undefined, behind: undefined } : readOf(plugin, connection, part, data, state, refresh)), [plugin, connection, part, data, state, refresh]);
 }
 
 /**
@@ -240,16 +249,26 @@ export function useSidebarCounts({ plugin, connection, open, scope }: SidebarCou
 
     return merged;
   }, [r0, r1, r2, r3, r4, r5, r6, r7, r8]);
+  const lowers = useMemo(() => {
+    const merged = new Map<string, number>();
+    for (const read of [r0, r1, r2, r3, r4, r5, r6, r7, r8]) {
+      for (const [key, n] of read.lower ?? NO_LOWER) {
+        merged.set(key, n);
+      }
+    }
+
+    return merged;
+  }, [r0, r1, r2, r3, r4, r5, r6, r7, r8]);
   const behind = useMemo(() => [r0, r1, r2, r3, r4, r5, r6, r7, r8].flatMap((read) => (read.behind === undefined ? [] : [read.behind])), [r0, r1, r2, r3, r4, r5, r6, r7, r8]);
 
   // What the host last said is what the sidebar keeps when it is mounted again, and what a prefetch asks (`countMemory.ts`).
   useEffect(() => {
     for (const [key, count] of answers) {
-      rememberCount(key, count);
+      rememberCount(key, count, lowers.get(key));
     }
-  }, [answers]);
+  }, [answers, lowers]);
 
-  // A window that does not follow its connection is told no change: a group that is opened is a person looking at the counts again, so what is not followed is read again (the host reads an upstream at most once in 5 s, and says so when it declines).
+  // A group that is opened is a person looking at the counts again: every answer is read again (the host reads an upstream at most once in 5 s, and says so when it declines).
   const groups = useRef(open);
   const stale = useRef(behind);
   useEffect(() => {

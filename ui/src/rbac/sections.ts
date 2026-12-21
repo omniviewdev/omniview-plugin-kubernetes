@@ -33,6 +33,8 @@ function failureWords(failure: ReadFailure, what: string): { readonly title: str
       return { title: 'The object was deleted', detail: 'It no longer exists in the cluster.', retry: false };
     case 'changed':
       return { title: 'The object changed', detail: 'It is read again when the page shows its new version.', retry: true };
+    case 'unavailable':
+      return { title: `The ${what} are not available`, detail: 'The host has no answer for this object right now (it may not record it, may not be allowed to show part of it, or may hold another version). Asking again may help.', retry: true };
     case 'failed':
       return { title: `Couldn't read ${what}`, detail: 'Asking again may help.', retry: true };
   }
@@ -159,9 +161,13 @@ function subjectTitle(subject: Subject, binding: RbacObject): DetailValue {
   return { kind: 'text', text: `${subject.kind} ${subject.name}` };
 }
 
-/** One row for each subject of each binding, a subject that two bindings name once for each, with its binding a link at the end. */
-function boundRows(bindings: readonly BoundBinding[]): { readonly rows: readonly OverviewListRow[]; readonly whole: boolean } {
+/**
+ * One row for each subject of each binding, a subject that two bindings name once for each, with its binding a link at the end; and, apart from them, the one warning that says which bindings name subjects that are not listed. A warning is no row of the list: it is
+ * never counted as an item, and a collapsed list never hides it.
+ */
+function boundRows(bindings: readonly BoundBinding[]): { readonly rows: readonly OverviewListRow[]; readonly warnings: readonly OverviewListRow[]; readonly whole: boolean } {
   const rows: OverviewListRow[] = [];
+  const cut: string[] = [];
   let whole = true;
   for (const binding of bindings) {
     const meta = refOf(binding);
@@ -175,14 +181,16 @@ function boundRows(bindings: readonly BoundBinding[]): { readonly rows: readonly
       rows.push({ id: `${binding.kind}/${qualified(binding)}/${subject.kind}/${subject.namespace}/${subject.name}`, title: subjectTitle(subject, binding), detail: place, meta });
     }
 
-    // The host records a prefix of a binding's subjects, and says no more: a binding that may name more is said to, and is no whole list.
+    // The plugin records a prefix of a binding's subjects and says, in a flag of its own, whether any was left out: a binding with the flag (or without a word of it) is no whole list.
     if (binding.cut) {
       whole = false;
-      rows.push({ id: `${binding.kind}/${qualified(binding)}/more`, title: { kind: 'text', text: binding.subjects.length === 0 ? 'Subjects are not recorded' : 'More subjects may not be listed' }, detail: place, meta });
+      const missing = binding.count === undefined ? undefined : binding.count - binding.subjects.length;
+      cut.push(`${qualified(binding)}: ${missing !== undefined && missing > 0 ? `${group(missing)} more` : 'more than listed'}`);
     }
   }
 
-  return { rows, whole };
+  const warnings = cut.length === 0 ? [] : [say('cut', 'Some subjects are not listed', `The host records only part of the subjects of a binding. ${cut.join('; ')}.`)];
+  return { rows, warnings, whole };
 }
 
 /** The card of a Role or a ClusterRole: who the bindings that grant it bind it to. */
@@ -200,15 +208,29 @@ export function boundSection(read: BackendRead<RoleBindings>, { live, expanded, 
     return stated(ID, TITLE, PRIORITY, say('failed', words.title, words.detail), words.retry ? { label: 'Retry', onSelect: retry } : undefined);
   }
 
-  const { rows, whole: untruncated } = boundRows(value.bindings);
+  const { rows, warnings, whole: untruncated } = boundRows(value.bindings);
   const whole = untruncated && value.whole;
   const refreshFailed = read.kind === 'failed' ? [say('refresh', "Couldn't read it again", failureWords(read.failure, 'bindings').detail)] : [];
-  const extra = [...(value.whole ? [] : [say('incomplete', 'Some bindings could not be read', 'The host did not read every RoleBinding and ClusterRoleBinding of the cluster.')]), ...notes([], live), ...refreshFailed];
+  // Every warning is a row of its own, outside the rows that collapse and never an item: coverage, subjects left out, a snapshot, a refresh that failed.
+  const extra = [
+    ...(value.whole ? [] : [say('incomplete', 'Some bindings could not be read', 'The host did not read every RoleBinding and ClusterRoleBinding of the cluster: what is said here is of what it read.')]),
+    ...warnings,
+    ...notes([], live),
+    ...refreshFailed,
+  ];
+  const retryAction = read.kind === 'failed' ? { label: 'Retry', onSelect: retry } : undefined;
   if (rows.length === 0) {
-    return stated(ID, TITLE, PRIORITY, say('none', whole ? 'No binding grants this role' : 'No binding found', whole ? 'No RoleBinding or ClusterRoleBinding names it.' : 'The host did not read every RoleBinding and ClusterRoleBinding of the cluster.'), read.kind === 'failed' ? { label: 'Retry', onSelect: retry } : undefined);
+    if (whole && extra.length === 0) {
+      return stated(ID, TITLE, PRIORITY, say('none', 'No binding grants this role', 'No RoleBinding or ClusterRoleBinding names it.'));
+    }
+
+    // Nothing found is a conclusion of what was read: it is qualified, and what is not whole stays in view beside it.
+    const none = say('none', whole ? 'No binding grants this role' : 'No binding found in what was read', whole ? 'No RoleBinding or ClusterRoleBinding names it.' : 'This is not shown to be every binding there is.');
+    return listing(ID, TITLE, PRIORITY, [none, ...extra], null, retryAction);
   }
 
   const shown = expanded ? rows : rows.slice(0, SHOWN);
-  const action = rows.length > SHOWN ? { label: expanded ? 'Show fewer' : `View all ${group(rows.length)}`, onSelect: toggle } : read.kind === 'failed' ? { label: 'Retry', onSelect: retry } : undefined;
+  // A number on the action is a claim of the whole: an answer that is not whole says "View all" and no number.
+  const action = rows.length > SHOWN ? { label: expanded ? 'Show fewer' : whole ? `View all ${group(rows.length)}` : 'View all', onSelect: toggle } : retryAction;
   return listing(ID, TITLE, PRIORITY, [...shown, ...extra], whole ? rows.length : null, action);
 }

@@ -141,13 +141,15 @@ describe('useSidebarCounts: a window that does not follow', () => {
     expect(fake.refetch).toHaveBeenCalledTimes(1);
   });
 
-  it('never reads again for a window the host follows', () => {
+  it('claims no live count even when the host says the binding is live: the host\'s watch of a count does not name the types it counts, so it reads again when a group is opened', () => {
     fake.count(PODS?.type ?? '', { n: 4 });
+    fake.graphState(dataStates.ready({ live: true }));
     const { rerender } = mount({ open: ['workloads'] });
+    expect(fake.refetch).not.toHaveBeenCalled();
 
     rerender({ open: ['workloads', 'config'] });
 
-    expect(fake.refetch).not.toHaveBeenCalled();
+    expect(fake.refetch).toHaveBeenCalled();
   });
 });
 
@@ -193,13 +195,26 @@ describe('useSidebarCounts: the connection', () => {
     expect(countOf(result.current, PODS)).toBe(4);
   });
 
-  it('says to a prefetch what it last knew of a kind, and nothing for what was not exact', () => {
+  it('says to a prefetch what it last knew of a kind: an exact number, and a lower bound for what was only bounded', () => {
     fake.count(PODS?.type ?? '', { n: 3000 });
     fake.count(NODES?.type ?? '', { n: 9, atLeast: true });
     mount({ open: ['workloads'] });
 
     expect(lastCount('kubernetes', 'kind-a', { type: PODS?.type ?? '', namespaced: true }, ALL_NAMESPACES)).toBe(3000);
-    expect(lastCount('kubernetes', 'kind-a', { type: NODES?.type ?? '', namespaced: false }, ALL_NAMESPACES)).toBeUndefined();
+    expect(lastCount('kubernetes', 'kind-a', { type: NODES?.type ?? '', namespaced: false }, ALL_NAMESPACES)).toBe(9);
+  });
+
+  it('keeps the size of a collection the host only bounded, so that a hover does not read it, and draws no number for it', () => {
+    fake.count(PODS?.type ?? '', { n: 50_000, atLeast: true });
+    const { result } = mount({ open: ['workloads'] });
+
+    expect(countOf(result.current, PODS)).toBeNull();
+    expect(lastCount('kubernetes', 'kind-a', { type: PODS?.type ?? '', namespaced: true }, ALL_NAMESPACES)).toBe(50_000);
+
+    act(() => {
+      fake.count(PODS?.type ?? '', { n: 120 });
+    });
+    expect(lastCount('kubernetes', 'kind-a', { type: PODS?.type ?? '', namespaced: true }, ALL_NAMESPACES)).toBe(120);
   });
 });
 

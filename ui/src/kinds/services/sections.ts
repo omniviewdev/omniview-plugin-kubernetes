@@ -20,11 +20,11 @@ import { serviceDetail } from './detail';
 //     its walk keeps outgoing edges before incoming ones, so a Service that selects many Pods can lose every Ingress there (see `network/ingresses.ts`).
 // An ExternalName Service selects no Pod and has no endpoints: the page asks nothing for it. A Service with no selector selects no Pod, and is never every Pod.
 
-export function useServiceSections({ history, pluginID, record }: KindSectionsInput): readonly OverviewSection[] {
+export function useServiceSections({ history, pluginID, record, onRefresh }: KindSectionsInput): readonly OverviewSection[] {
   const spec = useMemo(() => (record === undefined ? undefined : serviceDetail(record).spec), [record]);
   const external = spec?.type === 'ExternalName';
   const { read, retry } = useNetworkRead({ pluginID, record, action: SERVICE_ENDPOINTS_ACTION, decode: decodeServiceEndpoints, enabled: spec !== undefined && !external, history });
-  const { read: podsRead, retry: retryPods } = useSelectedPods(pluginID, record, spec?.selector !== undefined && !external);
+  const { read: podsRead, retry: retryPods } = useSelectedPods(pluginID, record, spec?.selector !== undefined && !external, onRefresh);
   const { state: ingresses, retry: retryIngresses } = useIngresses(history, record?.record.reference);
   return useMemo(() => {
     if (record === undefined) {

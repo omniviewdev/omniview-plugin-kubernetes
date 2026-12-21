@@ -10,10 +10,17 @@ import { ALL_NAMESPACES, countScopes, type NamespaceScope } from './scope';
 
 /** The last answer for each part of a count, by `openKey` of the part: a number, or `null` for a part that was read and has no number to say (a lower bound, a type the history does not count, a refusal). */
 const answers = new Map<string, ShellCount | null>();
+/** The size evidence of a part whose count the host said is a lower bound: at least this many. It is never drawn; it keeps the prefetch's size guard for a collection too large to count. */
+const bounds = new Map<string, number>();
 
-/** Remembers what the host last said of one part of a count. */
-export function rememberCount(key: string, count: ShellCount | null): void {
+/** Remembers what the host last said of one part of a count: a number, or none, and a lower bound when the host gave one. */
+export function rememberCount(key: string, count: ShellCount | null, atLeast?: number): void {
   answers.set(key, count);
+  if (atLeast === undefined) {
+    bounds.delete(key);
+  } else {
+    bounds.set(key, atLeast);
+  }
 }
 
 /** What the sidebar last had for one part of a count, or `undefined` when it never had one. */
@@ -27,6 +34,7 @@ export function forgetConnectionCounts(plugin: string, connection: string): void
     const owner = openKeyParts(key);
     if (owner.plugin === plugin && owner.connection === connection) {
       answers.delete(key);
+      bounds.delete(key);
     }
   }
 }
@@ -34,6 +42,7 @@ export function forgetConnectionCounts(plugin: string, connection: string): void
 /** Forgets every number. For tests, which share this module. */
 export function forgetSidebarCounts(): void {
   answers.clear();
+  bounds.clear();
 }
 
 /**
@@ -43,6 +52,11 @@ export function forgetSidebarCounts(): void {
 export function lastCount(plugin: string, connection: string, kind: { readonly type: string; readonly namespaced: boolean }, scope: NamespaceScope): number | undefined {
   const counted = kind.namespaced ? scope : ALL_NAMESPACES;
   const listed = getOpenCounts().get(openKey(plugin, connection, kind.type, counted));
-  const count = listed !== undefined ? listed : sumCounts(countScopes(counted).map((part) => answers.get(openKey(plugin, connection, kind.type, part))));
+  const count = listed !== undefined ? listed : sumCounts(countScopes(counted).map((part) => {
+    const key = openKey(plugin, connection, kind.type, part);
+    const answer = answers.get(key);
+    // A part that is a lower bound has no number to draw, and a size to know: at least that many, which is enough to leave a large kind unread.
+    return answer === null ? bounds.get(key) ?? null : answer;
+  }));
   return count === null ? undefined : typeof count === 'number' ? count : count.value;
 }

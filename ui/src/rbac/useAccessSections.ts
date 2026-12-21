@@ -33,8 +33,8 @@ export function useAccessSections({ pluginID, shown, record, target }: KindSecti
 }
 
 /** The Bound to card of a Role or a ClusterRole: the subjects of the bindings that grant it. */
-export function useBoundSections({ pluginID, shown }: KindSectionsInput): readonly OverviewSection[] {
-  const { read, retry, live } = useBoundTo(pluginID, shown);
+export function useBoundSections({ pluginID, shown, onRefresh }: KindSectionsInput): readonly OverviewSection[] {
+  const { read, retry, live } = useBoundTo(pluginID, shown, onRefresh);
   const { expanded, toggle } = useExpansion(shown);
   return shown === undefined ? [] : [boundSection(read, { live, expanded, toggle, retry })];
 }

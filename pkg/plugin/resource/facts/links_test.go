@@ -123,6 +123,54 @@ func TestBindingSubjectsFitRecordedJSON(t *testing.T) {
 	}
 }
 
+// The flag is the one word of completeness: it is set whenever a named subject is missing from the fact, whatever dropped it, and the count is the original one.
+func TestBindingSubjectsSayWhenTheyAreCut(t *testing.T) {
+	cutOf := func(list ...any) (bool, float64, int) {
+		facts := derive(t, rbac, "rolebindings", "RoleBinding", object(t, binding("RoleBinding", "shop", list...))).Facts
+		cut, ok := factBool(t, facts, SubjectsCut)
+		if !ok {
+			t.Fatal("a binding states whether its subjects are cut")
+		}
+		count, ok := factNumber(t, facts, SubjectCount)
+		if !ok {
+			t.Fatal("a binding states how many subjects it holds")
+		}
+		return cut, count, len(facts[Subjects].Strings)
+	}
+	many := make([]any, 0, resource.MaxFactListItems+3)
+	for i := range resource.MaxFactListItems + 3 {
+		many = append(many, subject("User", fmt.Sprintf("u%d", i), ""))
+	}
+	for _, tc := range []struct {
+		name  string
+		list  []any
+		cut   bool
+		count float64
+		kept  int
+	}{
+		{"none", nil, false, 0, 0},
+		{"whole", []any{subject("User", "ada", ""), subject("Group", "devs", "")}, false, 2, 2},
+		{"unnamed subjects are no subject", []any{subject("User", "", ""), subject("", "x", ""), subject("User", "ada", "")}, false, 1, 1},
+		{"more than the list holds", many, true, resource.MaxFactListItems + 3, resource.MaxFactListItems},
+		{"one text over the bound is skipped and the rest kept", []any{subject("User", strings.Repeat("a", resource.MaxFactTextBytes), ""), subject("User", "ada", "")}, true, 2, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if cut, count, kept := cutOf(tc.list...); cut != tc.cut || count != tc.count || kept != tc.kept {
+				t.Errorf("cut = %t, count = %v, kept = %d; want %t, %v, %d", cut, count, kept, tc.cut, tc.count, tc.kept)
+			}
+		})
+	}
+
+	// Subjects that overrun the recorded size are dropped for size, and say so.
+	var heavy []any
+	for i := range 9 {
+		heavy = append(heavy, subject("User", strings.Repeat("x", 120)+fmt.Sprint(i), ""))
+	}
+	if cut, count, kept := cutOf(heavy...); !cut || count != 9 || kept >= 9 {
+		t.Errorf("size cut: cut = %t, count = %v, kept = %d", cut, count, kept)
+	}
+}
+
 func TestSubjectBoundDoesNotCutGrants(t *testing.T) {
 	list := []any{subject("User", strings.Repeat("a", resource.MaxFactTextBytes), "")}
 	want := make([]string, resource.MaxFactListItems)

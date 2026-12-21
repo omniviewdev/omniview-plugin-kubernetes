@@ -1,12 +1,16 @@
 import { useBinding, type DataState, type GraphAnswers, type HostRecord, type PluginGraphBinding } from '@omniviewdev/runtime/ui/v2';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
+
+import { useSnapshotRefresh } from '../graphRefresh';
 
 import type { Subject } from './accessRead';
 import type { BackendRead } from './useBackendRead';
 
-// Who a Role or a ClusterRole is bound to, from the graph the host keeps: the page's own `neighbourhood` binding one step UP the `uses` relationship the plugin declares from a RoleBinding and a ClusterRoleBinding to the role their `roleRef` names, with the `subjects` fact the
-// plugin records of a binding (`facts/links.go`: the first 64 subjects as `Kind/namespace/name`, in a fact of at most 1 KiB). RBAC types are not recorded by the history: the host reads them live, and follows them in the person's own native window; in a browser window the state is not
-// `live` and the card says it is a snapshot. The plugin's backend reads no list of bindings for it.
+// Who a Role or a ClusterRole is bound to, from the graph the host keeps: the page's own `neighbourhood` binding one step UP the `uses` relationship the plugin declares from a RoleBinding and a ClusterRoleBinding to the role their `roleRef` names, with the facts the plugin
+// records of a binding (`facts/links.go`): `subjects` (the first 64 as `Kind/namespace/name`), `subjectCount` (how many the binding names) and `subjectsCut` (true when any is missing from the list). RBAC types are not recorded by the history: the host reads them live, and
+// follows them where it can; a window it does not follow says it is a snapshot, and reads again on the page's Refresh and when the role changes. The plugin's backend reads no list of bindings for it.
+//
+// Completeness is the plugin's flag and nothing else: a list is never judged whole by its length or its encoded size. A binding that states no flag is cut.
 
 /** The relationship a binding holds to the role it names. */
 const USES = 'uses';
@@ -14,18 +18,16 @@ const USES = 'uses';
 /** The most bindings an answer holds: the bound of a neighbourhood. */
 const MAX_NODES = 250;
 
-/** The most subjects the plugin records of a binding (`resource.MaxFactListItems`), and the bytes of the fact (`maxSubjectBytes`) with room for one more subject (`resource.MaxFactTextBytes` and the comma and quotes). */
-const MAX_SUBJECTS = 64;
-const SUBJECT_BYTES = 1024 - (256 + 3);
-
 /** A binding that grants the role, and the subjects of it the plugin recorded. */
 export type BoundBinding = {
   readonly kind: 'RoleBinding' | 'ClusterRoleBinding';
   readonly namespace: string;
   readonly name: string;
   readonly subjects: readonly Subject[];
-  /** The binding may name more subjects than the fact holds: the fact is a prefix of at most 64 subjects and 1 KiB, and says no more. A binding with no fact at all is cut. */
+  /** A subject of the binding is missing from `subjects`, as the plugin says it (`subjectsCut`). Without the plugin's word, it is true. */
   readonly cut: boolean;
+  /** How many subjects the binding names, as the plugin counted them (`subjectCount`), when it says. */
+  readonly count: number | undefined;
 };
 
 /** What the graph says of the bindings of a role. */
@@ -55,16 +57,18 @@ function subjectOf(text: string): Subject | undefined {
   return kind === '' || name === '' ? undefined : { kind, namespace: text.slice(first + 1, second), name };
 }
 
-const bytesOf = (subjects: readonly string[]): number => new TextEncoder().encode(JSON.stringify(subjects)).length;
-
-/** The subjects of a binding, and whether the fact may be a prefix of them. A fact of a shape the plugin does not write is none, and a binding with none is cut. */
-function subjectsOf(fact: unknown): { readonly subjects: readonly Subject[]; readonly cut: boolean } {
-  if (!Array.isArray(fact) || !fact.every((item): item is string => typeof item === 'string')) {
-    return { subjects: [], cut: true };
+/** The subjects of a binding, and whether any is missing: the plugin's flag, and nothing it infers. A fact of a shape the plugin does not write, or no flag at all, is a binding that is cut. */
+function subjectsOf(facts: Readonly<Record<string, unknown>> | undefined): Pick<BoundBinding, 'subjects' | 'cut' | 'count'> {
+  const list = facts?.subjects;
+  const cut = facts?.subjectsCut;
+  const count = facts?.subjectCount;
+  if (!Array.isArray(list) || !list.every((item): item is string => typeof item === 'string')) {
+    return { subjects: [], cut: true, count: undefined };
   }
 
-  const subjects = fact.flatMap((item) => subjectOf(item) ?? []);
-  return { subjects, cut: subjects.length !== fact.length || fact.length >= MAX_SUBJECTS || bytesOf(fact) > SUBJECT_BYTES };
+  const subjects = list.flatMap((item) => subjectOf(item) ?? []);
+  const named = typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 ? count : undefined;
+  return { subjects, cut: cut !== false || subjects.length !== list.length, count: named };
 }
 
 /** The bindings one step up from the role, in the order the cluster would list them: scope, then name. */
@@ -76,7 +80,7 @@ export function roleBindingsOf(answer: Neighbourhood, { coverage }: Pick<DataSta
       return [];
     }
 
-    return [{ kind, namespace: scope.find((entry) => entry.dimension === 'namespace')?.value ?? '', name: id, ...subjectsOf(node.attributes?.subjects) }];
+    return [{ kind, namespace: scope.find((entry) => entry.dimension === 'namespace')?.value ?? '', name: id, ...subjectsOf(node.attributes) }];
   });
   bindings.sort((a, b) => a.namespace.localeCompare(b.namespace, 'en') || a.name.localeCompare(b.name, 'en'));
   return { bindings, whole: coverage === 'complete' && !answer.truncation.truncated };
@@ -85,6 +89,7 @@ export function roleBindingsOf(answer: Neighbourhood, { coverage }: Pick<DataSta
 const LOADING = { kind: 'loading' } as const;
 
 function readOf(answer: Neighbourhood | undefined, state: DataState): BackendRead<RoleBindings> {
+  const kept = answer === undefined ? {} : { value: roleBindingsOf(answer, state) };
   switch (state.phase) {
     case 'idle':
     case 'loading':
@@ -94,30 +99,51 @@ function readOf(answer: Neighbourhood | undefined, state: DataState): BackendRea
       return answer === undefined ? { kind: 'failed', failure: 'failed' } : { kind: 'ready', value: roleBindingsOf(answer, state) };
     case 'denied':
       return { kind: 'failed', failure: 'denied' };
+    // The host says `not-found` for a history it does not hold, an object it withholds and an incarnation that does not match: none of them says the role is gone.
     case 'not-found':
-      return { kind: 'failed', failure: 'removed' };
+      return { kind: 'failed', failure: 'unavailable', ...kept };
     case 'replaced':
-      return { kind: 'failed', failure: 'changed' };
+      return { kind: 'failed', failure: 'changed', ...kept };
     case 'failed':
     case 'unavailable':
-      return { kind: 'failed', failure: 'failed' };
+      return { kind: 'failed', failure: 'failed', ...kept };
   }
 }
 
-/** The bindings that grant the role of `record`, kept current by the host. Nothing is read before the page holds the object. `live` says the host follows the answer. */
-export function useBoundTo(plugin: string, record: HostRecord | undefined): { readonly read: BackendRead<RoleBindings>; readonly retry: () => void; readonly live: boolean } {
+type Held = { readonly identity: string; readonly value: RoleBindings };
+
+/**
+ * The bindings that grant the role of `record`, kept current by the host. Nothing is read before the page holds the object. `live` says the host follows the answer. A read the host could not repeat keeps the last answer beside the failure.
+ */
+export function useBoundTo(
+  plugin: string,
+  record: HostRecord | undefined,
+  onRefresh?: (listener: () => void) => () => void,
+): { readonly read: BackendRead<RoleBindings>; readonly retry: () => void; readonly live: boolean } {
   const route = record?.route;
   const reference = record?.record.reference;
   const binding = useMemo<Extract<PluginGraphBinding, { readonly read: 'neighbourhood' }> | undefined>(
     () => (route === undefined || reference === undefined
       ? undefined
-      : { source: 'graph', read: 'neighbourhood', request: { target: { pluginID: plugin, route, reference }, up: 1, down: 0, relationships: [USES], attributes: ['subjects'], maxNodes: MAX_NODES } }),
+      : { source: 'graph', read: 'neighbourhood', request: { target: { pluginID: plugin, route, reference }, up: 1, down: 0, relationships: [USES], attributes: ['subjects', 'subjectCount', 'subjectsCut'], maxNodes: MAX_NODES } }),
     [plugin, route, reference],
   );
   const { data, state, refresh } = useBinding(binding);
-  const read = useMemo(() => readOf(data, state), [data, state]);
+  const live = state.freshness === 'live';
+  useSnapshotRefresh({ refresh, followed: live || binding === undefined, revision: record?.record.sourceRevision, onRefresh });
+  const identity = JSON.stringify([reference?.address, reference?.incarnation]);
+  const fresh = useMemo(() => readOf(data, state), [data, state]);
+  const [held, setHeld] = useState<Held | undefined>(undefined);
+  if (fresh.kind === 'ready' && state.phase === 'ready' && (held?.identity !== identity || held.value !== fresh.value)) {
+    setHeld({ identity, value: fresh.value });
+  }
+
+  const read = useMemo<BackendRead<RoleBindings>>(
+    () => (fresh.kind === 'failed' && fresh.value === undefined && held?.identity === identity ? { ...fresh, value: held.value } : fresh),
+    [fresh, held, identity],
+  );
   const retry = useCallback(() => {
     refresh().catch(() => undefined);
   }, [refresh]);
-  return { read, retry, live: state.freshness === 'live' };
+  return { read, retry, live };
 }

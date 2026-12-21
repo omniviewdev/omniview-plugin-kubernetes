@@ -9,7 +9,7 @@ import { supersedes, usePermissionMetadata } from './usePermissionFrame';
 // answer that says what the last said keeps the last. The metadata is read with the page's own, so a connection whose facts are not delivered says so (`live: false`) and the page shows a snapshot, never a claim that it follows.
 
 /** Why a read gave nothing: the viewer may not read it (`denied`), the session ended (`sign-in`), the object is gone (`removed`) or changed under the read (`changed`), or the read failed (`failed`). */
-export type ReadFailure = 'denied' | 'sign-in' | 'removed' | 'changed' | 'failed';
+export type ReadFailure = 'denied' | 'sign-in' | 'removed' | 'changed' | 'unavailable' | 'failed';
 
 export type BackendRead<T> =
   | { readonly kind: 'loading' }
