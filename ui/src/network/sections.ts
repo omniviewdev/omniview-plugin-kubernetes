@@ -25,7 +25,7 @@ const PLACE = { main: { placement: 'main', priority: 24 }, pods: { placement: 'm
 const refusal = (state: 'forbidden' | 'failed', cannotTell: string, listed: string, { namespace }: NetworkWords): { readonly title: string; readonly detail: string } =>
   state === 'forbidden'
     ? { title: `Can't tell ${cannotTell}`, detail: `This connection may not list ${listed} in ${namespace}.` }
-    : { title: `Couldn't read ${cannotTell}`, detail: 'The cluster did not answer. It is asked again when something changes, or press Retry.' };
+    : { title: `Couldn't read ${cannotTell}`, detail: 'The cluster did not answer. Press Retry, or Refresh the page.' };
 
 const podWord = ({ phase, ready }: { readonly phase: string; readonly ready: boolean | undefined }): string => (phase === 'Terminating' ? 'Terminating' : ready === true ? 'Ready' : ready === false && phase === 'Running' ? 'Not ready' : phase === '' ? 'Unknown' : phase);
 
@@ -64,7 +64,8 @@ export function selectedPodsSection(id: string, title: string, read: NetworkRead
   }
 
   const rows: OverviewListRow[] = pods.items.map((pod) => ({
-    id: pod.name,
+    // A Pod's key lives in its own namespace: a Pod may be named like one of the rows the list makes itself (`refresh`, `more`, `cap`), and a duplicate key could leave a withdrawn row mounted.
+    id: `pod/${pod.name}`,
     title: { kind: 'ref', ref: { kind: 'Pod', name: pod.name, namespace: words.namespace }, text: pod.name },
     ...(pod.phase === '' ? {} : { detail: pod.phase }),
     meta: text(podWord(pod)),

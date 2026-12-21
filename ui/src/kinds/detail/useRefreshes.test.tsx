@@ -44,6 +44,42 @@ describe('the page\'s Refresh', () => {
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
+  it('announces the refresh done only when every listener\'s own read is done: a pending card keeps it pending', async () => {
+    const card = Promise.withResolvers<void>();
+    const { result } = renderHook(() => useRefreshes(() => Promise.resolve()));
+    result.current.onRefresh(() => card.promise);
+    let done = false;
+
+    const pressed = result.current.refresh().then(() => {
+      done = true;
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(done).toBe(false);
+
+    card.resolve();
+    await act(async () => {
+      await pressed;
+    });
+    expect(done).toBe(true);
+  });
+
+  it('announces a refresh whose card failed as a failure, after the page and the other cards were read', async () => {
+    const other = vi.fn();
+    const refresh = vi.fn(() => Promise.resolve());
+    const { result } = renderHook(() => useRefreshes(refresh));
+    result.current.onRefresh(() => Promise.reject(new Error('card')));
+    result.current.onRefresh(other);
+
+    await act(async () => {
+      await expect(result.current.refresh()).rejects.toThrow('card');
+    });
+    expect(other).toHaveBeenCalledTimes(1);
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
   it('lets a refusal of the page\'s read reach the person who pressed it, after every listener was told', async () => {
     const heard = vi.fn();
     const { result } = renderHook(() => useRefreshes(() => Promise.reject(new Error('too soon'))));

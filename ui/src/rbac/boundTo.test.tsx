@@ -292,6 +292,42 @@ describe('the bindings of a role, read through the graph', () => {
     expect(listeners.size).toBe(1);
   });
 
+  it('does not bring the old bindings back when the binding went away and the same object comes back with a failed read', () => {
+    held(answer([node(RB, 'a', -1, 'team', whole(['User//ada']))]), {});
+    let current: runtime.HostRecord | undefined = role;
+    const { result, rerender } = renderHook(() => useBoundTo('kubernetes', current));
+    expect(result.current.read.kind).toBe('ready');
+
+    current = undefined;
+    held(undefined, { phase: 'idle', freshness: 'stale', coverage: 'unknown' });
+    rerender();
+
+    current = role;
+    held(undefined, { phase: 'failed', freshness: 'stale', coverage: 'unknown' });
+    rerender();
+
+    expect(result.current.read).toEqual({ kind: 'failed', failure: 'failed' });
+  });
+
+  it('hands the page\'s Refresh the outcome of its own read: a failure is a rejection, so the page does not announce a success', async () => {
+    const listeners = new Set<() => Promise<void> | void>();
+    const onRefresh = (listener: () => Promise<void> | void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    };
+    held(answer([]), {});
+    refresh.mockRejectedValueOnce(new Error('declined'));
+    renderHook(() => useBoundTo('kubernetes', role, onRefresh));
+
+    const [listener] = [...listeners];
+    await act(async () => {
+      await expect(listener?.()).rejects.toThrow('declined');
+    });
+    await act(async () => {
+      await expect(listener?.()).resolves.toBeUndefined();
+    });
+  });
+
   it('is not told a refresh failed by a late rejection of an earlier refresh that a newer one has outlived', async () => {
     held(answer([node(RB, 'a', -1, 'team', whole(['User//ada']))]), {});
     const first = Promise.withResolvers<undefined>();

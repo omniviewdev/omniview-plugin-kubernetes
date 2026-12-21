@@ -51,8 +51,8 @@ export type SnapshotRefresh = {
   readonly refresh: () => Promise<void>;
   /** The revision of the object the binding is rooted at, which changes when the object does under one identity. */
   readonly revision: string | undefined;
-  /** The page's subscription to its Refresh (`KindSectionsInput.onRefresh`). */
-  readonly onRefresh: ((listener: () => void) => () => void) | undefined;
+  /** The page's subscription to its Refresh (`KindSectionsInput.onRefresh`): the listener hands back the outcome of the read, which the page waits for. */
+  readonly onRefresh: ((listener: () => void | Promise<void>) => () => void) | undefined;
   /** The answer the binding holds: a rejection is of the read made over this answer, and a new answer is a new word of the host. */
   readonly answer: unknown;
 };
@@ -61,30 +61,7 @@ const NONE = Symbol('no rejection');
 
 /** Reads again, and says whether the last read of this answer was rejected. `run` is what Retry calls. */
 export function useSnapshotRefresh({ refresh, revision, onRefresh, answer }: SnapshotRefresh): { readonly run: () => void; readonly rejected: boolean } {
-  const latest = useRef<unknown>(answer);
-  useEffect(() => {
-    latest.current = answer;
-  }, [answer]);
-  const [rejectedFor, setRejectedFor] = useState<unknown>(NONE);
-  // Each read is told by its own completion, and only the latest read's completion counts: a rejection that comes late, after a newer read, says nothing of the answer the newer read gave.
-  const issued = useRef(0);
-  const run = useCallback(() => {
-    issued.current += 1;
-    const mine = issued.current;
-    refresh().then(
-      () => {
-        if (mine === issued.current) {
-          setRejectedFor(NONE);
-        }
-      },
-      () => {
-        if (mine === issued.current) {
-          setRejectedFor(latest.current);
-        }
-      },
-    );
-  }, [refresh]);
-
+  const { run, runForPage, rejected } = useReads(refresh, answer);
   const last = useRef(revision);
   useEffect(() => {
     if (last.current === revision) {
@@ -100,8 +77,42 @@ export function useSnapshotRefresh({ refresh, revision, onRefresh, answer }: Sna
       return undefined;
     }
 
-    return onRefresh(run);
-  }, [onRefresh, run]);
+    return onRefresh(runForPage);
+  }, [onRefresh, runForPage]);
 
-  return { run, rejected: rejectedFor !== NONE && rejectedFor === answer };
+  return { run, rejected };
+}
+
+/**
+ * The reads a card makes, each told by its own completion, and only the latest read's completion counts for what the card says: a rejection that comes late, after a newer read, says nothing of the answer the newer read gave. `runForPage` is the same read
+ * handing back its outcome, for the page's Refresh to wait for: it rejects when this read was rejected, so the page does not announce a success while a card's read failed.
+ */
+function useReads(refresh: () => Promise<void>, answer: unknown): { readonly run: () => void; readonly runForPage: () => Promise<void>; readonly rejected: boolean } {
+  const latest = useRef<unknown>(answer);
+  useEffect(() => {
+    latest.current = answer;
+  }, [answer]);
+  const [rejectedFor, setRejectedFor] = useState<unknown>(NONE);
+  const issued = useRef(0);
+  const runForPage = useCallback(async () => {
+    issued.current += 1;
+    const mine = issued.current;
+    try {
+      await refresh();
+    } catch (error: unknown) {
+      if (mine === issued.current) {
+        setRejectedFor(latest.current);
+      }
+
+      throw error;
+    }
+
+    if (mine === issued.current) {
+      setRejectedFor(NONE);
+    }
+  }, [refresh]);
+  const run = useCallback(() => {
+    runForPage().catch(() => undefined);
+  }, [runForPage]);
+  return { run, runForPage, rejected: rejectedFor !== NONE && rejectedFor === answer };
 }

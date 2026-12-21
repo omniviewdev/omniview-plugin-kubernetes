@@ -10,14 +10,14 @@ import { getOpenCounts, openKey, subscribeOpenCounts, type OpenCounts } from './
 import { ALL_NAMESPACES, countScopes, isNamespaced, MAX_NAMESPACE_READS, namespacesOf, scopeKey, scopeOfKey, type NamespaceScope } from './scope';
 
 // The counts of the sidebar's entries, read from the graph the host keeps (`useBinding({ source: 'graph', read: 'find' })` with the find's count mode): ONE binding counts every kind that is on screen in one namespace of the connection (or in every namespace), so
-// a sidebar of every namespace holds one binding, and a choice of N namespaces holds N + 1: the one that counts the kinds that live in no namespace, and one for each namespace for the kinds that do. The host holds one upstream, and so one watch, for each, in a
-// window that may hold 64 watches (`graphquery.MaxWatchesWindow`) and 256 views (`viewdata.MaxWindowViews`); the choice is capped at `MAX_NAMESPACE_READS` namespaces, so a sidebar holds at most 9 of each. A hook cannot run in a loop, so the bindings go through
+// a sidebar of every namespace holds one binding, and a choice of N namespaces holds N + 1: the one that counts the kinds that live in no namespace, and one for each namespace for the kinds that do. The host holds one upstream, and so one view, for each, in a
+// window that may hold 256 views (`viewdata.MaxWindowViews`); the choice is capped at `MAX_NAMESPACE_READS` namespaces, so a sidebar holds at most 9 of each. A hook cannot run in a loop, so the bindings go through
 // NINE SLOTS written out below as nine calls of one hook: the first is the one that is not of a namespace.
 //
 // What a count says is what the host says, and nothing the plugin adds:
 //   - a number is drawn only for a count that the host says is exact. A count that a bound stopped (`atLeast`: the sidebar has no "N+") and one that the host has no count for (a type the history does not count, one that is still being read, one the person may not
 //     list) draw nothing: the slot is held, and no zero stands for a number that is not known. A kind with no object is counted, and is a zero.
-//   - NO TIMER, NO CHANGE EVENT, AND NO CLAIM OF LIVE. A count is drawn as the host last answered. The host's watch of a find that counts names the root and not the types it counts, so the state's `live` is no promise that a count is told when it changes: the
+//   - NO TIMER, NO CHANGE EVENT, AND NO CLAIM OF LIVE. A count is drawn as the host last answered. A plugin page's graph binding is a snapshot the host does not follow, so a count is not told when it changes: the
 //     plugin reads every answer again when a group is opened, which is a person looking at the counts again (the host reads an upstream again at most once in 5 s), and draws what it has until the host answers.
 //   - a count that a bound stopped draws nothing, and its size is kept apart (`countMemory.ts`) so that a hover does not read a collection that is known to be large.
 //   - only the kinds on screen are counted: the top level (Nodes, Namespaces), which always is, and the groups the host says are open (`open`). A group that is opened changes the request of the bindings, and the numbers that were drawn stay drawn while the host answers.

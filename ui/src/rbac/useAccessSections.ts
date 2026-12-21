@@ -9,7 +9,7 @@ import { accessSection, boundSection } from './sections';
 import { useBackendRead } from './useBackendRead';
 
 // The hooks of the Overview cards that say who is bound to what (`./sections.ts`): a ServiceAccount's Access and a Role's or a ClusterRole's Bound to. The Access card reads the plugin's backend for the object the page draws and keeps the answer current by the backend's own
-// revision (`./useBackendRead.ts`); the Bound to card is the graph's (`./boundTo.ts`), which the host follows. Each owns the one thing its card acts on, whether it shows all its rows. The page never reads a list of bindings, roles or accounts.
+// revision (`./useBackendRead.ts`); the Bound to card is the graph's (`./boundTo.ts`), a snapshot that is read again on the page's Refresh. Each owns the one thing its card acts on, whether it shows all its rows. The page never reads a list of bindings, roles or accounts.
 
 const same = <T>(a: T, b: T): boolean => JSON.stringify(a) === JSON.stringify(b);
 
@@ -33,8 +33,9 @@ export function useAccessSections({ pluginID, shown, record, target }: KindSecti
 }
 
 /** The Bound to card of a Role or a ClusterRole: the subjects of the bindings that grant it. */
-export function useBoundSections({ pluginID, shown, onRefresh }: KindSectionsInput): readonly OverviewSection[] {
-  const { read, retry } = useBoundTo(pluginID, shown, onRefresh);
-  const { expanded, toggle } = useExpansion(shown);
-  return shown === undefined ? [] : [boundSection(read, { expanded, toggle, retry })];
+export function useBoundSections({ pluginID, record, onRefresh }: KindSectionsInput): readonly OverviewSection[] {
+  // Bound and drawn against `record`, the object the page may read at its current version: `shown` is display data the page keeps while it reads again, and the page may no longer be authorized to read what it shows.
+  const { read, retry } = useBoundTo(pluginID, record, onRefresh);
+  const { expanded, toggle } = useExpansion(record);
+  return record === undefined ? [] : [boundSection(read, { expanded, toggle, retry })];
 }

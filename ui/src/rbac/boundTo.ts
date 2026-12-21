@@ -112,7 +112,7 @@ function readOf(answer: Neighbourhood | undefined, state: DataState): BackendRea
 type Held = { readonly identity: string; readonly value: RoleBindings };
 
 /**
- * The bindings that grant the role of `record`, kept current by the host. Nothing is read before the page holds the object. A read the host could not repeat keeps the last answer beside the failure.
+ * The bindings that grant the role of `record`, as a snapshot. Nothing is read before the page holds the object, and it is read again on the page's Refresh and when the role's own revision changes. A read the host could not repeat keeps the last answer beside the failure.
  */
 export function useBoundTo(
   plugin: string,
@@ -134,12 +134,10 @@ export function useBoundTo(
   const { answer, state } = useFreshAnswer(identity, data, bound, generation);
   const fresh = useMemo(() => readOf(answer, state), [answer, state]);
   const [held, setHeld] = useState<Held | undefined>(undefined);
-  if (fresh.kind === 'ready' && state.phase === 'ready' && (held?.identity !== identity || held.value !== fresh.value)) {
+  if (binding !== undefined && fresh.kind === 'ready' && state.phase === 'ready' && (held?.identity !== identity || held.value !== fresh.value)) {
     setHeld({ identity, value: fresh.value });
-  }
-
-  // The host withdrew the answer or denied it: the cached rows are dropped at once, and no later failure brings them back.
-  if (held !== undefined && WITHDRAWN.includes(state.phase)) {
+  } else if (held !== undefined && (binding === undefined || held.identity !== identity || WITHDRAWN.includes(state.phase))) {
+    // The binding went away or is another object's (a disconnect, an authorization that lapsed), or the host withdrew the answer or denied it: the cached rows are dropped at once, and no later failure brings them back.
     setHeld(undefined);
   }
 

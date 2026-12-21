@@ -12,7 +12,7 @@ import type { NetworkRead } from './useNetworkRead';
 const words = { namespace: 'shop', subject: 'Service' };
 const retry = vi.fn();
 const ready = <T>(value: T): NetworkRead<T> => ({ kind: 'ready', value });
-const pods = (over: Partial<Extract<SelectedPods, { state: 'ok' }>> = {}): SelectedPods => ({ state: 'ok', total: 2, ready: 1, truncated: false, incomplete: false, cut: false, read: 2, followed: true, refreshFailed: false, items: [{ name: 'a', phase: 'Running', ready: true }, { name: 'b', phase: 'Running', ready: false }], ...over });
+const pods = (over: Partial<Extract<SelectedPods, { state: 'ok' }>> = {}): SelectedPods => ({ state: 'ok', total: 2, ready: 1, truncated: false, incomplete: false, cut: false, read: 2, refreshFailed: false, items: [{ name: 'a', phase: 'Running', ready: true }, { name: 'b', phase: 'Running', ready: false }], ...over });
 const list = (read: NetworkRead<SelectedPods | undefined>): OverviewList => selectedPodsSection('pods', 'Selected Pods', read, words, retry);
 const texts = (section: OverviewList) => section.rows.map((row) => (row.title.kind === 'text' ? row.title.text : row.title.kind === 'ref' ? row.title.text : '?'));
 
@@ -22,8 +22,8 @@ describe('the Pods a selector finds', () => {
     expect(section.count).toBe(2);
     expect(texts(section)).toEqual(['1 of 2 ready', 'a', 'b']);
     expect(section.rows.slice(1)).toEqual([
-      { id: 'a', title: { kind: 'ref', ref: { kind: 'Pod', name: 'a', namespace: 'shop' }, text: 'a' }, detail: 'Running', meta: { kind: 'text', text: 'Ready' } },
-      { id: 'b', title: { kind: 'ref', ref: { kind: 'Pod', name: 'b', namespace: 'shop' }, text: 'b' }, detail: 'Running', meta: { kind: 'text', text: 'Not ready' } },
+      { id: 'pod/a', title: { kind: 'ref', ref: { kind: 'Pod', name: 'a', namespace: 'shop' }, text: 'a' }, detail: 'Running', meta: { kind: 'text', text: 'Ready' } },
+      { id: 'pod/b', title: { kind: 'ref', ref: { kind: 'Pod', name: 'b', namespace: 'shop' }, text: 'b' }, detail: 'Running', meta: { kind: 'text', text: 'Not ready' } },
     ]);
   });
 
@@ -92,6 +92,17 @@ describe('the Pods a selector finds', () => {
     const section = list(ready(pods({ total: 1000, ready: undefined, truncated: true, incomplete: true })));
     expect(section.count).toBeNull();
     expect(section.rows.find((row) => row.id === 'more')).toMatchObject({ title: { text: '998 more (at least)' } });
+  });
+
+  it('keep a Pod\'s key apart from the keys of the rows the list makes itself: a Pod named like one never shares its key', () => {
+    const names = ['refresh', 'incomplete', 'cap', 'more', 'ready', 'empty', 'none', 'loading', 'snapshot'];
+    const items = names.map((name) => ({ name, phase: 'Running', ready: true }));
+    const section = list(ready(pods({ total: 400, read: 249, cut: true, incomplete: true, truncated: true, refreshFailed: true, ready: undefined, items })));
+
+    const ids = section.rows.map((row) => row.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.filter((id) => id.startsWith('pod/'))).toHaveLength(names.length);
+    expect(ids).toEqual(expect.arrayContaining(['refresh', 'incomplete', 'cap', 'more']));
   });
 
   it('say nothing about live following: the page is a snapshot and offers its Refresh', () => {

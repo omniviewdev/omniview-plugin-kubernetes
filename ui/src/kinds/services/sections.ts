@@ -12,8 +12,8 @@ import type { OverviewSection } from '../detail/overview';
 import { serviceDetail } from './detail';
 
 // What a Service's Overview says of OTHER objects, from the backend and from the host's history, and how each follows them:
-//   Selected Pods: the page's own `neighbourhood` binding, one step down the `selects` relationship of the Service, with the Pods' phase and readiness (`network/selectedPods.ts`). The host follows it: a Pod made, deleted, relabelled or that became ready is a new answer,
-//     and a window the host does not follow says so in the list.
+//   Selected Pods: the page's own `neighbourhood` binding, one step down the `selects` relationship of the Service, with the Pods' phase and readiness (`network/selectedPods.ts`). It is a snapshot: the host does not follow it, and the card reads it again on the page's
+//     Refresh, when the Service's own revision changes, and on Retry.
 //   Endpoints: the plugin's backend lists the EndpointSlices that name the Service and answers counts (`network/read.ts`): the conditions of an endpoint are inside a slice, and no relationship says them. The page asks when it holds the Service, again when the Service changes,
 //     and again when the host's history of the connection says that something changed (a Pod made, deleted or relabelled, a replica that became ready), and on no other cause. Without the history it follows the Service only.
 //   Ingresses: the history's neighbourhood of the Service, one step up the `routes to` edges the plugin declares from each Ingress backend, followed by the same signal (`network/ingresses.ts`). The host's Relationships section lists them too, under "Used by", but

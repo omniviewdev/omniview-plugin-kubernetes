@@ -150,12 +150,10 @@ export function useSelectedPods(
   const { answer, state } = useFreshAnswer(identity, data, bound, generation);
   const fresh = useMemo<NetworkRead<SelectedPods>>(() => readOf(answer, state), [answer, state]);
   const [held, setHeld] = useState<Held | undefined>(undefined);
-  if (fresh.kind === 'ready' && fresh.value.state === 'ok' && state.phase === 'ready' && (held?.identity !== identity || held.value !== fresh.value)) {
+  if (binding !== undefined && fresh.kind === 'ready' && fresh.value.state === 'ok' && state.phase === 'ready' && (held?.identity !== identity || held.value !== fresh.value)) {
     setHeld({ identity, value: fresh.value });
-  }
-
-  // The host withdrew the answer or denied it: the rows it gave are not the page's to keep, and no later failure brings them back.
-  if (held !== undefined && WITHDRAWN.includes(state.phase)) {
+  } else if (held !== undefined && (binding === undefined || held.identity !== identity || WITHDRAWN.includes(state.phase))) {
+    // The binding went away or is another object's (a disconnect, an authorization that lapsed), or the host withdrew the answer or denied it: the rows it gave are not the page's to keep, and no later failure brings them back.
     setHeld(undefined);
   }
 

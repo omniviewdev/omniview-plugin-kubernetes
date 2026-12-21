@@ -274,6 +274,25 @@ describe('the Pods an object selects, read through the graph', () => {
     expect(result.current.read).toMatchObject({ kind: 'ready', value: { total: 1 } });
   });
 
+  it('does not bring the old rows back when the binding went away and the same object comes back with a failed read', () => {
+    held(answer([{ name: 'a', podReady: true }]), {});
+    let record: runtime.HostRecord | undefined = service();
+    const { result, rerender } = renderHook(() => useSelectedPods('kubernetes', record, true));
+    expect(result.current.read).toMatchObject({ kind: 'ready', value: { total: 1 } });
+
+    // The page no longer holds the object (a disconnect, or an authorization that lapsed): the binding goes.
+    record = undefined;
+    held(undefined, { phase: 'idle', freshness: 'stale', coverage: 'unknown' });
+    rerender();
+
+    // The same UID comes back, and the host's first word is a failure.
+    record = service();
+    held(undefined, { phase: 'failed', freshness: 'stale', coverage: 'unknown' });
+    rerender();
+
+    expect(result.current.read).toEqual({ kind: 'failed' });
+  });
+
   it('is not told a refresh failed by a late rejection of an earlier refresh that a newer one has outlived', async () => {
     held(answer([{ name: 'a', podReady: true }]), {});
     const first = Promise.withResolvers<undefined>();
@@ -394,6 +413,26 @@ describe('the Pods an object selects, read through the graph', () => {
         for (const listener of listeners) listener();
       });
       expect(refresh).toHaveBeenCalledTimes(3);
+    });
+
+    it('hands the page\'s Refresh the outcome of its own read: a failure is a rejection, so the page does not announce a success', async () => {
+      const listeners = new Set<() => Promise<void> | void>();
+      const onRefresh = (listener: () => Promise<void> | void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      };
+      held(answer([{ name: 'a' }]), stale);
+      refresh.mockRejectedValueOnce(new Error('declined'));
+      const record = service();
+      renderHook(() => useSelectedPods('kubernetes', record, true, onRefresh));
+
+      const [listener] = [...listeners];
+      await act(async () => {
+        await expect(listener?.()).rejects.toThrow('declined');
+      });
+      await act(async () => {
+        await expect(listener?.()).resolves.toBeUndefined();
+      });
     });
 
     it('is read again when the object has a new revision under the same identity (a selector that was edited), and not on the first render', () => {
