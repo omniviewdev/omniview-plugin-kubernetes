@@ -11,7 +11,7 @@ import (
 )
 
 // acquirePoint is AcquireInformer for a point read (object_point.go). One acquisition of a key starts its informer, from its own readPoint, and
-// the key is reserved while it does: another waits, then joins the running informer with a GET of its own (joinPoint). classify is the
+// the key is reserved while it does: another waits, then joins the running informer after a GET of its own (joinPoint). classify is the
 // acquisition's probe classifier.
 func (cs *ClientSet) acquirePoint(ctx context.Context, key informerKey, selector string, handler cache.ResourceEventHandler, classify func(error) error) (*InformerLease, error) {
 	for {
@@ -50,7 +50,11 @@ func (cs *ClientSet) acquirePoint(ctx context.Context, key informerKey, selector
 			}
 			continue
 		case source != nil:
-			return cs.joinPoint(ctx, source, key, handler, classify)
+			lease, err := cs.joinPoint(ctx, source, key, handler, classify)
+			if errors.Is(err, errPointReleased) {
+				continue
+			}
+			return lease, err
 		}
 		source = &informerSource{key: key, starting: make(chan struct{}), stopCh: make(chan struct{}), done: make(chan struct{}), failed: make(chan struct{})}
 		cs.informers[key] = source
@@ -150,39 +154,27 @@ func (cs *ClientSet) failPoint(source *informerSource, err error) {
 	informerWarn("point informer refused while it recovered", source.key, diag.ClassifyError(err, false).LogFields()...)
 }
 
-// joinPoint joins a running point informer: its handler holds what the informer tells it until the acquisition's own GET answers, from which
-// its snapshot starts (pointJoin). The GET is the acquisition's own authorization check. It is called with informersMu held, and releases it.
+// joinPoint joins a running point informer. Its GET is the acquisition's own authorization check and nothing else: what the lease is shown is the
+// informer's state, the current one first and every change after, as every other lease is. It is called with informersMu held, and releases it.
+// errPointReleased says that the informer stopped while the GET ran: the caller looks again.
 func (cs *ClientSet) joinPoint(ctx context.Context, source *informerSource, key informerKey, handler cache.ResourceEventHandler, classify func(error) error) (*InformerLease, error) {
-	join := &pointJoin{next: handler}
-	registration, err := source.informer.AddEventHandler(join)
+	cs.informersMu.Unlock()
+	if _, err := getPoint(ctx, cs.DynamicClient.Resource(key.resource).Namespace(key.namespace), key); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, classify(err)
+	}
+	cs.informersMu.Lock()
+	defer cs.informersMu.Unlock()
+	if source.retiring || cs.informers[key] != source {
+		return nil, errPointReleased
+	}
+	registration, err := source.informer.AddEventHandler(handler)
 	if err != nil {
-		cs.informersMu.Unlock()
 		informerWarn("informer handler registration failed", key, diag.ClassifyError(err, false).LogFields()...)
 		return nil, err
 	}
 	source.leases++
-	cs.informersMu.Unlock()
-	lease := &InformerLease{Informer: source.informer, registration: registration, client: cs, key: key, source: source}
-	fail := func(err error) (*InformerLease, error) {
-		if closeErr := lease.Close(); closeErr != nil {
-			informerWarn("informer lease close failed", key, diag.ClassifyError(closeErr, false).LogFields()...)
-		}
-		return nil, err
-	}
-	// The cache as it is now reaches the handler first; the GET that follows is after it.
-	if !lease.WaitForSync(ctx) {
-		if failure := lease.Failure(); failure != nil {
-			return fail(classify(failure))
-		}
-		return fail(ctx.Err())
-	}
-	object, err := getPoint(ctx, cs.DynamicClient.Resource(key.resource).Namespace(key.namespace), key)
-	if err != nil {
-		if ctx.Err() != nil {
-			return fail(ctx.Err())
-		}
-		return fail(classify(err))
-	}
-	join.settle(object)
-	return lease, nil
+	return &InformerLease{Informer: source.informer, registration: registration, client: cs, key: key, source: source}, nil
 }
