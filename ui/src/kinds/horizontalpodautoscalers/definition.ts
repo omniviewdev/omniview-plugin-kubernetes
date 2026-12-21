@@ -23,7 +23,8 @@ const identity = {
 const filters = resourceFilters(horizontalPodAutoscalerRecord, [
   {
     id: 'state',
-    label: 'State',
+    label: 'Status',
+    aliases: ['State'],
     visual: { icon: 'activity', tone: 'purple' },
     description: 'Match the scaling state reported by the controller.',
     kind: 'choice',

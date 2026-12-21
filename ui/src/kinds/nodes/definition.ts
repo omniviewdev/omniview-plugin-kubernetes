@@ -18,7 +18,8 @@ const filters = resourceFilters(
   [
     {
       id: 'state',
-      label: 'State',
+      label: 'Status',
+      aliases: ['State', 'Condition'],
       visual: { icon: 'activity', tone: 'purple' },
       description: 'Match the displayed node state. NotReady takes precedence over a cordon.',
       kind: 'choice',

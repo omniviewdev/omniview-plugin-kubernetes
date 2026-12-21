@@ -18,7 +18,8 @@ const NO_SCHEDULE = 'The CronJob states no schedule.';
 const filters = resourceFilters(cronJobRecord, [
   {
     id: 'state',
-    label: 'State',
+    label: 'Status',
+    aliases: ['State'],
     visual: { icon: 'activity', tone: 'purple' },
     description: 'Match whether the CronJob is active or suspended.',
     kind: 'choice',

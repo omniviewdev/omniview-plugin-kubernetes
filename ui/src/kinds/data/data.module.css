@@ -221,7 +221,7 @@
   block-size: clamp(10rem, 40dvh, 28rem);
   min-inline-size: 0;
   overflow: hidden;
-  border: 1px solid var(--ov-border-control);
+  border: 1px solid var(--ov-border-rest);
   border-radius: var(--ov-radius-control);
 }
 

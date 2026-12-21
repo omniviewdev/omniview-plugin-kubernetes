@@ -84,7 +84,7 @@ export const networkPolicyDefinition: KindDefinition<NetworkPolicyRow> = {
         paths: ['/spec/policyTypes'],
         read: (_row, body) => readPolicyDirection(body, 'Egress'),
       },
-    ], { pinned: ['ingress', 'egress', 'labels', 'annotations'] }),
+    ], { pinned: ['ingress', 'egress'] }),
   },
   fields: [
     {
