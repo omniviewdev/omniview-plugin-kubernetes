@@ -63,3 +63,4 @@ func testWatchTarget() resource.ReadTarget {
 func testWatchRepresentation() resource.Representation {
 	return resource.Representation{ID: "native", Revision: "test-schema-revision"}
 }
+
