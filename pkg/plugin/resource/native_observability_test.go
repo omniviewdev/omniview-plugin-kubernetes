@@ -62,7 +62,7 @@ func TestNativeGetRequestSpanRedactsCustomResourceAndStatusBody(t *testing.T) {
 	spans := exporter.GetSpans()
 	require.Len(t, spans, 2)
 	request, get := spans[0], spans[1]
-	require.Equal(t, "kubernetes.resource.request", request.Name)
+	require.Equal(t, "resource.provider.request", request.Name)
 	require.Equal(t, get.SpanContext.SpanID(), request.Parent.SpanID())
 	attrs := spanAttributes(request)
 	require.Equal(t, "get", attrs["omniview.op.name"])

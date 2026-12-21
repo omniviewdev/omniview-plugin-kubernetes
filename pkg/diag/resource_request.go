@@ -55,7 +55,7 @@ func readKind(gvr schema.GroupVersionResource) string {
 
 // Stop at headers. In particular, a successful watch can own its body for hours.
 func (r *resourceRead) roundTrip(base http.RoundTripper, req *http.Request) (*http.Response, error) {
-	ctx, span := otel.Tracer(TracerName).Start(req.Context(), "kubernetes.resource.request", trace.WithSpanKind(trace.SpanKindClient))
+	ctx, span := otel.Tracer(TracerName).Start(req.Context(), "resource.provider.request", trace.WithSpanKind(trace.SpanKindClient))
 	defer span.End()
 	attempt := r.attempt.Add(1)
 	resp, err := base.RoundTrip(req.WithContext(ctx))

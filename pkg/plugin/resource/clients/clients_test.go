@@ -130,7 +130,7 @@ func TestInformerRequestSpansFollowOpenerThroughRetryAndWatchHeaders(t *testing.
 	spans := exporter.GetSpans()
 	require.Len(t, spans, 3)
 	for i, span := range spans {
-		require.Equal(t, "kubernetes.resource.request", span.Name)
+		require.Equal(t, "resource.provider.request", span.Name)
 		require.Equal(t, parent.SpanContext().TraceID(), span.SpanContext.TraceID())
 		require.Equal(t, parent.SpanContext().SpanID(), span.Parent.SpanID())
 		attrs := map[string]any{}

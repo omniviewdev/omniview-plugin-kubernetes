@@ -13,7 +13,7 @@ import { POINTS_OWNER, resolvePluginId } from '../vite/pluginId.ts';
 //   - it is a SystemJS bundle (`System.register`), and `assets/entry.js` is there: the one file the host fetches;
 //   - every dependency it declares is a file of its own or a name the host shares (ui/vendor/shared-specifiers.json: React, the kit and the runtime's
 //     curated `ui/v2` entry): not the runtime's main entry, not the previous UI library, not anything the build bundled in by mistake;
-//   - it exports `contributionV1`, the contribution contract's version 1;
+//   - it exports `contributionV1` and the resource telemetry aliases;
 //   - no stylesheet is left beside it (the host loads the entry only; the build folds the CSS into it), and the folded CSS is in the plugin layer;
 //   - only the canonical build advertises points, and the catalogue is one the host's own decoder (the runtime's `internal/extensions-v1`) accepts for the installed ID
 //     `kubernetes`. No contributor role or binding is packaged with the owner.
@@ -29,7 +29,7 @@ const REGISTRATION = /System\.register\(\s*(?:(['"])(?:(?!\1).)*\1\s*,\s*)?\[([^
 const QUOTED = /(['"])((?:(?!\1).)*)\1/g;
 // The `system` format exports through the first parameter of the registered function, which a minifier renames: `x("contributionV1", value)`, or
 // `x({ contributionV1: value })` when a module exports several names.
-const EXPORTS_CONTRIBUTION = /[\w$]\(\s*(?:(['"])contributionV1\1\s*,|\{[^}]*\bcontributionV1\b)/;
+const ENTRY_EXPORTS = ['contributionV1', 'resourceTelemetryKinds'];
 const isLocal = (specifier) => specifier.startsWith('.') || specifier.startsWith('/');
 
 const problems = [];
@@ -110,8 +110,9 @@ for (const name of bundles) {
   }
 
   if (name === 'entry.js') {
-    if (!EXPORTS_CONTRIBUTION.test(source)) {
-      problems.push('entry.js: does not export contributionV1');
+    for (const key of ENTRY_EXPORTS) {
+      const exported = new RegExp(String.raw`[\w$]\(\s*(?:(['"])${key}\1\s*,|\{[^}]*\b${key}\b)`);
+      if (!exported.test(source)) problems.push(`entry.js: does not export ${key}`);
     }
     if (source.includes('data-omniview-plugin-css') && !source.includes('@layer ov.plugin {')) {
       problems.push(
@@ -128,5 +129,5 @@ if (problems.length > 0) {
 }
 
 console.log(
-  `Checked ${bundles.length} bundle file(s) in ${directory}: imports [${[...imported].sort().join(', ')}], exports contributionV1.`,
+  `Checked ${bundles.length} bundle file(s) in ${directory}: imports [${[...imported].sort().join(', ')}], exports ${ENTRY_EXPORTS.join(', ')}.`,
 );
