@@ -74,6 +74,12 @@ func (b *responseBody) Close() error {
 	return err
 }
 
+// StartDecode times explicit Result.Into calls without attaching response data.
+func StartDecode(ctx context.Context) trace.Span {
+	_, span := diag.Tracer().Start(ctx, "kubernetes.connection.decode")
+	return span
+}
+
 // The generated Namespace.Get hides Result.Into. Measure the client-go tail
 // from the bounded body close through the typed decode, including its buffered
 // copy and status handling. A failed send has no body and no decode phase.

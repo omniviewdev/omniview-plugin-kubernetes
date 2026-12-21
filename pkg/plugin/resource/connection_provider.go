@@ -239,7 +239,7 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 	response := client.DiscoveryClient.RESTClient().Get().AbsPath("/apis").Do(ctx)
 	var decode trace.Span
 	if body, _ := response.Raw(); len(body) != 0 && trace.SpanFromContext(ctx).IsRecording() {
-		_, decode = diag.Tracer().Start(ctx, "kubernetes.connection.decode")
+		decode = checktrace.StartDecode(ctx)
 	}
 	err := response.Into(&metav1.APIGroupList{})
 	if decode != nil {

@@ -16,6 +16,7 @@ import (
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -140,6 +141,18 @@ func TestConnectionCheckPhases(t *testing.T) {
 					encoded, err := json.Marshal([]any{span.Name, span.Attributes, span.Events, span.Status})
 					require.NoError(t, err)
 					require.NotContains(t, string(encoded), "private-")
+					if span.Name != "kubernetes.connection.check" {
+						require.Empty(t, span.Attributes, span.Name)
+						if tc.retry && span.Name == "kubernetes.connection.identity" {
+							require.Len(t, span.Events, 1)
+							require.Equal(t, "request.retry", span.Events[0].Name)
+							require.ElementsMatch(t, []attribute.KeyValue{
+								attribute.Int("attempt", 1), attribute.String("reason", "server_error"),
+							}, span.Events[0].Attributes)
+						} else {
+							require.Empty(t, span.Events, span.Name)
+						}
+					}
 					key := parents[span.Parent.SpanID()] + "/" + parents[span.SpanContext.SpanID()]
 					got[key] = append(got[key], span.EndTime.Sub(span.StartTime))
 				}
