@@ -12,6 +12,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/diag"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -20,7 +21,6 @@ import (
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
@@ -258,7 +258,7 @@ func (cs *ClientSet) AcquireInformer(ctx context.Context, namespace string, gvr 
 		if cs.DynamicClient == nil {
 			return nil, fmt.Errorf("native informer client is unavailable")
 		}
-		initial, err = cs.DynamicClient.Resource(gvr).Namespace(namespace).List(ctx, metav1.ListOptions{Limit: 1, FieldSelector: selector})
+		initial, err = cs.DynamicClient.Resource(gvr).Namespace(namespace).List(diag.ResourceRead(ctx, gvr, "list"), metav1.ListOptions{Limit: 1, FieldSelector: selector})
 		if err != nil {
 			return nil, opts.probeError(err)
 		}
@@ -300,7 +300,7 @@ func (cs *ClientSet) AcquireInformer(ctx context.Context, namespace string, gvr 
 			continue
 		}
 		if source == nil {
-			informer := newSourceInformer(cs.DynamicClient, key, selector, initial)
+			informer := newSourceInformer(cs.DynamicClient, key, selector, initial, trace.SpanContextFromContext(ctx))
 			source = &informerSource{key: key, informer: informer, stopCh: make(chan struct{}), done: make(chan struct{})}
 			// Setting a handler replaces the default one, which does the logging and the backoff: keep it, and count what it sees.
 			if err := source.informer.SetWatchErrorHandlerWithContext(func(ctx context.Context, r *cache.Reflector, err error) {
@@ -346,15 +346,19 @@ type probedListWatch struct{ *cache.ListWatch }
 
 func (*probedListWatch) IsWatchListSemanticsUnSupported() bool { return true }
 
-func newSourceInformer(client dynamic.Interface, key informerKey, selector string, initial *unstructured.UnstructuredList) cache.SharedIndexInformer {
+func newSourceInformer(client dynamic.Interface, key informerKey, selector string, initial *unstructured.UnstructuredList, parent trace.SpanContext) cache.SharedIndexInformer {
 	indexers := cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc}
 	if selector == "" || initial == nil || initial.GetContinue() != "" || initial.GetResourceVersion() == "" || initial.GetResourceVersion() == "0" {
-		narrow := func(options *metav1.ListOptions) { options.FieldSelector = selector }
-		return dynamicinformer.NewFilteredDynamicInformer(client, key.resource, key.namespace, DefaultResyncPeriod, indexers, narrow).Informer()
+		initial = nil
 	}
 
+	// The informer outlives any one lease. Keep only its opener's span context;
+	// cancellation and deadlines must still come from the reflector.
+	read := func(ctx context.Context, op string) context.Context {
+		return diag.ResourceRead(trace.ContextWithSpanContext(ctx, parent), key.resource, op)
+	}
 	native := client.Resource(key.resource).Namespace(key.namespace)
-	lw := &probedListWatch{&cache.ListWatch{
+	callbacks := &cache.ListWatch{
 		ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
 			if initial != nil {
 				list := initial
@@ -362,13 +366,19 @@ func newSourceInformer(client dynamic.Interface, key informerKey, selector strin
 				return list, nil
 			}
 			options.FieldSelector = selector
-			return native.List(ctx, options)
+			return native.List(read(ctx, "list"), options)
 		},
 		WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
 			options.FieldSelector = selector
-			return native.Watch(ctx, options)
+			return native.Watch(read(ctx, "watch"), options)
 		},
-	}}
+	}
+	var lw cache.ListerWatcher
+	if initial != nil {
+		lw = &probedListWatch{callbacks}
+	} else {
+		lw = cache.ToListWatcherWithWatchListSemantics(callbacks, client)
+	}
 	return cache.NewSharedIndexInformerWithOptions(lw, &unstructured.Unstructured{}, cache.SharedIndexInformerOptions{
 		ResyncPeriod: DefaultResyncPeriod, Indexers: indexers, ObjectDescription: key.resource.String(),
 	})

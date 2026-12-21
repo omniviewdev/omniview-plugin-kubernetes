@@ -222,6 +222,14 @@ describe('detailState: the object\'s page, in the words of the object', () => {
   const words = { kind: 'Deployment', plural: 'Deployments', name: 'cart-api', namespace: 'checkout' };
   const state = (over: Partial<read.KindObjectView>, who = words) => detailState(view(over), who);
 
+  it('keeps a read trace after the object was shown and on a refusal', () => {
+    const traceId = '0123456789abcdef0123456789abcdef';
+    expect(state({ failure: { kind: 'failed', traceId } })).toMatchObject({ kind: 'failed', traceId, retry: expect.any(Function) });
+    const denied = state({ state: { kind: 'denied', traceId }, record: undefined });
+    expect(denied).toMatchObject({ kind: 'denied', traceId });
+    expect(denied).not.toHaveProperty('retry');
+  });
+
   it('is loading while the connection or the read is on its way, and a stopped connection is a wait too', () => {
     for (const kind of ['connecting', 'disconnected', 'loading'] as const) {
       expect(state({ state: { kind }, record: undefined })).toEqual({ kind: 'loading' });

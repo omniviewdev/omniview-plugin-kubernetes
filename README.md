@@ -757,8 +757,11 @@ The SDK serves profiling on a loopback-only endpoint. Treat profile files as sen
 
 When host telemetry is enabled, each Kubernetes informer source emits a
 `kubernetes.source.snapshot` span. The span ends when its initial snapshot
-finishes; it does not remain open for the lifetime of the watch. The
-`k8s.resource` attribute identifies the resource type, not a cluster or object.
+finishes; it does not remain open for the lifetime of the watch.
+`kubernetes.resource.request` shows each GET, LIST or WATCH attempt through
+response headers, including retries and HTTP status when available. Resource
+kinds outside the built-in allowlist appear as `other`. These spans omit
+cluster and object names, request URLs and API error messages.
 
 SDK v0.19.1 adds the host's optional Client ID to plugin trace resources as
 `omniview.client.id` and to Pyroscope profiles as `omniview_client_id`.

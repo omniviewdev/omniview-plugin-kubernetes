@@ -1,7 +1,6 @@
 # Registry fragment of the Kubernetes plugin (plan 03 section 2.6): the spans, span attributes and metrics
 # the plugin emits. Span names are under "kubernetes."; the plugin declares no omniview.* key
-# except the two that K5 names (omniview.k8s.scope, omniview.action.mode). The keys the core
-# registry owns (omniview.op.name, omniview.resource.kind_class, omniview.count_bucket) are
+# except the two that K5 names (omniview.k8s.scope, omniview.action.mode). Core registry keys are
 # repeated so that the fragment is valid alone; the host merges the values of omniview.op.name.
 #
 # pkg/diag.TestSpanInventoryIsDeclared holds this file to the code and to
@@ -193,12 +192,41 @@ attributes:
     class: technical
     owner: kubernetes
     note: "scope class of a request: the cluster, one namespace, or all namespaces; never a namespace name"
-  omniview.op.name:
-    type: enum
-    values: [other, cordon, uncordon, drain, add-taint, remove-taint, get-conditions, trigger, suspend, resume, pause, scale, restart, rollout-restart, exec]
+  http.request.method:
+    type: string
     class: technical
     owner: core
-    note: "the declared action of kubernetes.action, else other; extends the core enum"
+    max_len: 16
+  http.response.status_code:
+    type: int
+    class: technical
+    owner: core
+  plugin_id:
+    type: string
+    class: technical
+    owner: core
+    max_len: 64
+  omniview.error.code:
+    type: string
+    class: technical
+    owner: core
+    max_len: 64
+  omniview.outcome:
+    type: enum
+    values: [success, error, canceled, timeout]
+    class: technical
+    owner: core
+  omniview.resource.kind:
+    type: enum
+    values: [pod, deployment, cronjob, statefulset, daemonset, replicaset, job, service, namespace, node, other]
+    class: technical
+    owner: core
+  omniview.op.name:
+    type: enum
+    values: [other, cordon, uncordon, drain, add-taint, remove-taint, get-conditions, trigger, suspend, resume, pause, scale, restart, rollout-restart, exec, get, list, watch]
+    class: technical
+    owner: core
+    note: "the declared action or native read operation, else other; extends the core enum"
   omniview.resource.kind_class:
     type: enum
     values: [core, apps, batch, networking, storage, rbac, crd, other]
@@ -689,6 +717,12 @@ spans:
     sampling: always_keep_errors
     sources: [plugin]
     attributes: [continued, count, duration_ms, error.class, error.reason, error.type, items, k8s.reason, k8s.status_code, names, namespaces, omniview.count_bucket, omniview.k8s.scope, omniview.resource.kind_class, outcome]
+  kubernetes.resource.request:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [attempt, error.type, http.request.method, http.response.status_code, omniview.error.code, omniview.op.name, omniview.outcome, omniview.resource.kind, plugin_id]
   kubernetes.resource.mutate:
     owner: kubernetes
     expires: never
