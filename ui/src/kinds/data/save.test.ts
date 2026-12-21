@@ -145,7 +145,6 @@ describe('the calls', () => {
     ['FORBIDDEN', 'forbidden', 'You may not update this'],
     ['NOT_FOUND', 'gone', 'It no longer exists'],
     ['UNSUPPORTED', 'immutable', 'This cannot be changed'],
-    ['RESOURCE_LIMIT', 'limit', 'Over 1 MiB'],
     ['INVALID_REQUEST', 'invalid', 'The cluster refused it'],
   ])('answers an error of class %s as %s, in the page\'s words and not the host\'s', async (code, kind, message) => {
     run.mockResolvedValue({ status: 'error', code, message: 'The host said something.' });
@@ -157,6 +156,13 @@ describe('the calls', () => {
     await expect(dataActions('kubernetes', ROUTE, REFERENCE).update('7', NONE, undefined)).resolves.toEqual({ status: 'failed', failure: { kind: 'unavailable', message: 'The cluster did not answer in time.' } });
     run.mockResolvedValue({ status: 'error', code: 'TIMEOUT', message: '' });
     await expect(dataActions('kubernetes', ROUTE, REFERENCE).update('7', NONE, undefined)).resolves.toEqual({ status: 'failed', failure: { kind: 'unavailable', message: 'Not saved' } });
+  });
+
+  it('shows the host\'s sentence for RESOURCE_LIMIT, which the host also gives for its own quota of runs, and never says the payload was too big', async () => {
+    run.mockResolvedValue({ status: 'error', code: 'RESOURCE_LIMIT', message: 'Too many actions are running.' });
+    await expect(dataActions('kubernetes', ROUTE, REFERENCE).update('7', NONE, undefined)).resolves.toEqual({ status: 'failed', failure: { kind: 'limit', message: 'Too many actions are running.' } });
+    run.mockResolvedValue({ status: 'error', code: 'RESOURCE_LIMIT', message: '' });
+    await expect(dataActions('kubernetes', ROUTE, REFERENCE).update('7', NONE, undefined)).resolves.toEqual({ status: 'failed', failure: { kind: 'limit', message: 'Not saved' } });
   });
 
   it('says so, and runs nothing, on a host whose runtime has no runAction', async () => {

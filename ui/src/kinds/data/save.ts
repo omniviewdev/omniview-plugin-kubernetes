@@ -93,10 +93,18 @@ export function failureOf(error: unknown): Failure {
   return failureOfClass(code, status);
 }
 
-/** What an `error` outcome of `runAction` says: its class in this page's words, and for a class the page has no words for the host's own public sentence, as it gave it. */
+/**
+ * What an `error` outcome of `runAction` says: its class in this page's words, and for a class the page has no words for the host's own public sentence, as it gave it. `RESOURCE_LIMIT` is one of those: the host gives it for its own quota of runs and
+ * prompts as well as for a payload that is too big, and the page measures the payload itself before it sends (`problemsOf`: "Over 1 MiB"), so a limit that comes back is said in the host's sentence and never as a size.
+ */
 function failureOfOutcome({ code, message }: Extract<ActionOutcome, { readonly status: 'error' }>): Failure {
+  const sentence = message === '' ? 'Not saved' : message;
+  if (code === 'RESOURCE_LIMIT') {
+    return { kind: 'limit', message: sentence };
+  }
+
   const failure = failureOfClass(code, undefined);
-  return failure.kind === 'unavailable' && message !== '' ? { kind: 'unavailable', message } : failure;
+  return failure.kind === 'unavailable' ? { kind: 'unavailable', message: sentence } : failure;
 }
 
 function failureOfClass(code: string | undefined, status: number | undefined): Failure {

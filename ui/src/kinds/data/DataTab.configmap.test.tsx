@@ -357,7 +357,6 @@ describe('the review and the save', () => {
 
   it.each([
     ['FORBIDDEN', 'You may not update this'],
-    ['RESOURCE_LIMIT', 'Over 1 MiB'],
   ])('says a refusal of class %s in its own words and keeps the draft', async (code, words) => {
     const { store } = await edited();
     run.mockResolvedValue({ status: 'error', code, message: 'what the cluster said' });
@@ -365,6 +364,16 @@ describe('the review and the save', () => {
     press('Save', screen.getByRole('dialog'));
     await waitFor(() => { expect(within(screen.getByRole('dialog')).getByRole('alert')).toHaveTextContent(words); });
     expect(screen.queryByText(/what the cluster said/u)).not.toBeInTheDocument();
+    expect(store.dirty()).toBe(true);
+  });
+
+  it('does not say "Over 1 MiB" for a RESOURCE_LIMIT the host gave for its own quota of runs: a save the page measured as small shows the host\'s sentence', async () => {
+    const { store } = await edited();
+    run.mockResolvedValue({ status: 'error', code: 'RESOURCE_LIMIT', message: 'Too many actions are running. Try again shortly.' });
+    press('Review changes');
+    press('Save', screen.getByRole('dialog'));
+    await waitFor(() => { expect(within(screen.getByRole('dialog')).getByRole('alert')).toHaveTextContent('Too many actions are running. Try again shortly.'); });
+    expect(screen.queryByText(/Over 1 MiB/u)).not.toBeInTheDocument();
     expect(store.dirty()).toBe(true);
   });
 
@@ -439,6 +448,25 @@ describe('what the cluster does meanwhile', () => {
     fireEvent.change(within(card('greeting')).getByRole('textbox', { name: 'Value of greeting' }), { target: { value: 'bonjour' } });
     again(configMapRecord({ data: { 'app.yaml': 'x', blank: '' }, binaryData: BINARY, version: '9' }));
     expect(within(card('greeting')).getByText('Removed in the cluster')).toBeInTheDocument();
+  });
+
+  it('stops an open review sheet whose object was replaced: nothing is sent, the sheet says so, and the draft is kept to copy', async () => {
+    const { again, store } = open();
+    await settled();
+    press('Edit greeting');
+    fireEvent.change(within(card('greeting')).getByRole('textbox', { name: 'Value of greeting' }), { target: { value: 'bonjour' } });
+    press('Review changes');
+    again(configMapRecord({ data: DATA, binaryData: BINARY, uid: 'uid-other', version: '1' }));
+    await act(async () => { await Promise.resolve(); });
+
+    const sheet = screen.getByRole('dialog', { name: 'Review changes' });
+    expect(within(sheet).getAllByRole('alert')[0]).toHaveTextContent('Another object took this name');
+    expect(within(sheet).getByRole('button', { name: 'Save' })).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Save' }));
+    await act(async () => { await Promise.resolve(); });
+    expect(updates()).toHaveLength(0);
+    expect(store.dirty()).toBe(true);
+    expect(within(sheet).getByLabelText('After').textContent).toBe('bonjour');
   });
 
   it('says when another object has taken the name, and does not let the draft be saved over it', async () => {
