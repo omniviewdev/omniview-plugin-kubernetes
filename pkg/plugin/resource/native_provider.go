@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/diag"
+	"github.com/omniview/kubernetes/pkg/internal/checktrace"
 	"github.com/omniview/kubernetes/pkg/plugin/credentials"
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
@@ -18,6 +19,7 @@ import (
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/telemetry"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
+	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 )
 
@@ -513,7 +515,9 @@ func (p *kubernetesProvider) checkConnection(ctx context.Context, connection typ
 		// No identity was observed at start, so there is nothing to compare.
 		return status, nil
 	}
-	identity, err := nativeClusterIdentity(ctx, client.KubeClient)
+	ctx, identitySpan := diag.Tracer().Start(ctx, "kubernetes.connection.identity")
+	defer func() { identitySpan.End(trace.WithTimestamp(time.Now())) }()
+	identity, err := nativeClusterIdentity(checktrace.WithOperation(ctx), client.KubeClient)
 	if err != nil {
 		// An unreadable identity is reported as retryable and is never taken
 		// for a different one; only a UID that was read and differs resets.

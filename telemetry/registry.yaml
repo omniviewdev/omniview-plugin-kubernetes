@@ -425,12 +425,54 @@ spans:
     sampling: always_keep_errors
     sources: [plugin]
     attributes: [auth.strategy, error.class, error.reason, error.type, k8s.reason, k8s.status_code, operation, outcome]
+  kubernetes.connection.backoff:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: []
   kubernetes.connection.check:
     owner: kubernetes
     expires: never
     sampling: always_keep_errors
     sources: [plugin]
     attributes: [cause, error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome, status]
+  kubernetes.connection.decode:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: []
+  kubernetes.connection.identity:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: []
+  kubernetes.connection.limiter:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: []
+  kubernetes.connection.request:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: []
+  kubernetes.connection.response:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: []
+  kubernetes.connection.retry:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: []
   kubernetes.data.access:
     owner: kubernetes
     expires: never

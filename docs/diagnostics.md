@@ -28,6 +28,17 @@ Attribute values come from these closed sets. Never record cluster, namespace, r
 
 For CPU, heap, goroutine, mutex and block profiles, and the deterministic benchmarks, see [profiling.md](profiling.md).
 
+## Connection checks
+
+In a recorded trace, `kubernetes.connection.check` covers discovery. A sibling
+`kubernetes.connection.identity` checks the cluster UID only when discovery
+succeeds and the connection has a previous identity. Compare `limiter` (client
+throttling), `request` (through response headers), `response` (body read) and
+`decode` under each span. Identity decode includes client-side buffering and
+status handling. `retry` marks a repeated request; `backoff` measures provider
+retry delays, not server-directed waits. These spans do not record the UID,
+request URL or body. Native CRUD calls retain their `kubernetes.resource.*` spans.
+
 ## Relationship reads
 
 One graph walk can request declarations for every kind in the connection, including kinds with no edges. `relationships.declarations` counts calls that reached the provider, not edges or objects scanned. The SDK checks the catalog revision before and after each call. A stale revision can therefore fail before the declaration counter moves.
