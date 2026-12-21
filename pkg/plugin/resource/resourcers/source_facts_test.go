@@ -32,6 +32,12 @@ func TestSourceObservationDerivesFactsOnUpsertOnly(t *testing.T) {
 		len(upsert.Derived.Parts) != 1 || len(upsert.Derived.Links) != 1 || upsert.Derived.Links[0].UID != "rs-uid" {
 		t.Fatalf("upsert derived facts = %+v", upsert.Derived)
 	}
+	// The tombstone's body is neither sent nor needed to retire the observed UID.
+	var nested any = "value"
+	for range resource.MaxValueDepth + 1 {
+		nested = []any{nested}
+	}
+	pod.Object["spec"] = nested
 	removal, err := sourceObservation(gvr, target, representation, extractor, sourceEvent{kind: "delete", object: pod})
 	if err != nil {
 		t.Fatal(err)
