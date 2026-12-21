@@ -34,6 +34,7 @@ runs:
         echo "path=$path" >> "$GITHUB_OUTPUT"
         echo "key=kube-go-v1-$ImageOS-$RUNNER_ARCH-$(go env GOVERSION)-$PROFILE-$DEPS" >> "$GITHUB_OUTPUT"
     - id: restore
+      if: ${{ github.event_name != 'pull_request' }}
       uses: actions/cache/restore@v4
       with:
         key: ${{ steps.config.outputs.key }}
