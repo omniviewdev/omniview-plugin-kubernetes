@@ -721,7 +721,7 @@ func (s *KubernetesResourcerBase[T]) Source(ctx context.Context, client *clients
 			}
 		}
 	}()
-	probe := clients.WithListProbe(func(err error) error {
+	classify := func(err error) error {
 		failureCause = err
 		if errors.Is(err, context.Canceled) {
 			return err
@@ -731,8 +731,8 @@ func (s *KubernetesResourcerBase[T]) Source(ctx context.Context, client *clients
 		snapshotSpan.AddEvent("probe_failed", trace.WithAttributes(attribute.String("error.class", c.Class), attribute.String("k8s.reason", c.Reason), attribute.String("watch.code", classified.code)))
 		sourceLog.Warnw("source probe failed", append([]any{"watch_code", classified.code}, c.LogFields()...)...)
 		return resource.NewError(classified.code, classified.message)
-	})
-	options := []clients.InformerOption{probe}
+	}
+	options := []clients.InformerOption{clients.WithListProbe(classify)}
 	if request.Point != nil {
 		// The scope names the point (the SDK checks it): one namespace, or none, and its name. It is read by GET and followed by a WATCH of its name, never listed.
 		options = append(options, clients.Point())
@@ -756,8 +756,16 @@ func (s *KubernetesResourcerBase[T]) Source(ctx context.Context, client *clients
 	}
 	syncCtx, stopSync := context.WithTimeout(ctx, 30*time.Second)
 	defer stopSync()
+	// A point informer that meets a refusal while it recovers stops, and tells its leases: the follow ends with the refusal.
+	var refused <-chan struct{}
+	if request.Point != nil && len(leases) == 1 {
+		refused = leases[0].Failed()
+	}
 	for _, lease := range leases {
 		if !lease.WaitForSync(syncCtx) {
+			if failure := lease.Failure(); failure != nil {
+				return classify(failure)
+			}
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -849,6 +857,8 @@ func (s *KubernetesResourcerBase[T]) Source(ctx context.Context, client *clients
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-refused:
+			return classify(leases[0].Failure())
 		case <-unhealthy:
 			snapshotSpan.AddEvent("source.continuity_lost")
 			sourceLog.Warnw("source continuity lost; Kubernetes API health probes failed repeatedly", "reason", "health_probe_failed")

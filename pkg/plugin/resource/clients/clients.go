@@ -2,7 +2,6 @@ package clients
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -86,6 +85,8 @@ type informerKey struct {
 	// name is empty for the objects of the namespace and otherwise the one object the source lists and watches.
 	name     string
 	resource schema.GroupVersionResource
+	// point says the informer reads its object by point (Point): a GET and a WATCH, which recovers by reading again, never a LIST.
+	point bool
 }
 
 type informerSource struct {
@@ -99,6 +100,11 @@ type informerSource struct {
 	retiring bool
 	// release, when set, frees what the informer's ListerWatcher holds once the informer has stopped.
 	release func()
+	// starting, while not nil, says that an acquisition reserved the key and is starting its informer; it is closed when it has, or gave up.
+	starting chan struct{}
+	// failed is closed, with failure, when the informer met a refusal it does not retry (a point informer's); every lease is told.
+	failed  chan struct{}
+	failure error
 }
 
 // activeInformerSources counts native sources across every ClientSet in the
@@ -170,7 +176,19 @@ func (l *InformerLease) WaitForSync(ctx context.Context) bool {
 		return true
 	case <-ctx.Done():
 		return false
+	case <-l.source.failed:
+		return false
 	}
+}
+
+// Failed is closed when the informer met a refusal it does not retry; Failure is that refusal.
+func (l *InformerLease) Failed() <-chan struct{} { return l.source.failed }
+
+// Failure is the refusal that closed Failed, or nil.
+func (l *InformerLease) Failure() error {
+	l.client.informersMu.Lock()
+	defer l.client.informersMu.Unlock()
+	return l.source.failure
 }
 
 func (l *InformerLease) Close() error {
@@ -267,40 +285,23 @@ func (cs *ClientSet) AcquireInformer(ctx context.Context, namespace string, gvr 
 			return nil, err
 		}
 	}
-	if opts.point && (key.name == "" || opts.probeError == nil) {
-		return nil, fmt.Errorf("a point read needs an object name and a probe")
+	if opts.point {
+		if key.name == "" || opts.probeError == nil {
+			return nil, fmt.Errorf("a point read needs an object name and a probe")
+		}
+		key.point = true
+		return cs.acquirePoint(ctx, key, selector, handler, opts.probeError)
 	}
 	var initial *unstructured.UnstructuredList
-	// pending is the watch a point read opened before its GET, for the informer it starts.
-	var pending watch.Interface
 	if opts.probeError != nil {
 		if cs.DynamicClient == nil {
 			return nil, fmt.Errorf("native informer client is unavailable")
 		}
-		if opts.point {
-			cs.informersMu.Lock()
-			running := cs.informers[key]
-			joining := running != nil && !running.retiring
-			cs.informersMu.Unlock()
-			initial, pending, err = readPoint(ctx, cs.DynamicClient, key, selector, !joining)
-			var refused *WatchRefusedError
-			if errors.As(err, &refused) {
-				refused.Err = opts.probeError(refused.Err)
-				return nil, refused
-			}
-		} else {
-			initial, err = cs.DynamicClient.Resource(gvr).Namespace(namespace).List(diag.ResourceRead(ctx, gvr, "list"), metav1.ListOptions{Limit: 1, FieldSelector: selector})
-		}
+		initial, err = cs.DynamicClient.Resource(gvr).Namespace(namespace).List(diag.ResourceRead(ctx, gvr, "list"), metav1.ListOptions{Limit: 1, FieldSelector: selector})
 		if err != nil {
 			return nil, opts.probeError(err)
 		}
 	}
-	// A watch the acquisition opened and no informer took is stopped.
-	defer func() {
-		if pending != nil {
-			pending.Stop()
-		}
-	}()
 	for {
 		cs.informersMu.Lock()
 		if err := ctx.Err(); err != nil {
@@ -320,10 +321,6 @@ func (cs *ClientSet) AcquireInformer(ctx context.Context, namespace string, gvr 
 		if source != nil && source.retiring {
 			// A replacement must not start with data from before retirement.
 			initial = nil
-			if pending != nil {
-				pending.Stop()
-				pending = nil
-			}
 			done := source.done
 			cs.informersMu.Unlock()
 			_, end := retireSpan(ctx, key, "reacquire_wait", 0)
@@ -342,20 +339,8 @@ func (cs *ClientSet) AcquireInformer(ctx context.Context, namespace string, gvr 
 			continue
 		}
 		if source == nil {
-			var informer cache.SharedIndexInformer
-			var release func()
-			if opts.point {
-				// A point read's first list is its own read only with the watch that came before it.
-				if pending == nil {
-					initial = nil
-				}
-				var lw *pointListWatch
-				informer, lw = newPointInformer(cs.DynamicClient, key, selector, initial, pending, trace.SpanContextFromContext(ctx))
-				pending, release = nil, lw.release
-			} else {
-				informer = newSourceInformer(cs.DynamicClient, key, selector, initial, trace.SpanContextFromContext(ctx))
-			}
-			source = &informerSource{key: key, informer: informer, stopCh: make(chan struct{}), done: make(chan struct{}), release: release}
+			informer := newSourceInformer(cs.DynamicClient, key, selector, initial, trace.SpanContextFromContext(ctx))
+			source = &informerSource{key: key, informer: informer, stopCh: make(chan struct{}), done: make(chan struct{}), failed: make(chan struct{})}
 			// Setting a handler replaces the default one, which does the logging and the backoff: keep it, and count what it sees.
 			if err := source.informer.SetWatchErrorHandlerWithContext(func(ctx context.Context, r *cache.Reflector, err error) {
 				diag.WatchError(err)
