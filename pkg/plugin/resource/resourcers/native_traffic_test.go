@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/stretchr/testify/require"
@@ -20,11 +21,29 @@ import (
 // nativeTraffic is what an emulated API server was asked for and what it answered. It is the evidence that a
 // narrowed source asks the server for one object, instead of asking for a namespace and discarding what it does not want.
 type nativeTraffic struct {
-	mu       sync.Mutex
-	lists    []string
-	watches  []string
-	listed   int
-	streamed int
+	// established gets one value each time the fake has registered a WATCH stream: from then on the stream sees every event, as a real
+	// API server's watch does from the resourceVersion of the list before it. A fake watch sees no event that came before it was
+	// registered, so a test that changes an object right after the source's snapshot waits here first.
+	established chan struct{}
+	mu          sync.Mutex
+	lists       []string
+	watches     []string
+	listed      int
+	streamed    int
+}
+
+// awaitWatches waits until count more WATCH streams are registered. A source's snapshot is complete when its LISTs have answered, and each
+// informer's WATCH follows its LIST: a change made between the two is in neither, which a real server does not do (its watch starts at the
+// resourceVersion of the list before it), so a test changes objects only once the streams are there.
+func (n *nativeTraffic) awaitWatches(t testing.TB, count int) {
+	t.Helper()
+	for range count {
+		select {
+		case <-n.established:
+		case <-time.After(10 * time.Second):
+			t.Fatal("timed out waiting for the watch to be established")
+		}
+	}
 }
 
 // asked returns the field selector of every LIST and WATCH the server received, in the order it received them.
@@ -48,7 +67,7 @@ func serveFieldSelectors(t testing.TB, client *clients.ClientSet, gvr schema.Gro
 	t.Helper()
 	native, ok := client.DynamicClient.(*fakedynamic.FakeDynamicClient)
 	require.True(t, ok)
-	traffic := &nativeTraffic{}
+	traffic := &nativeTraffic{established: make(chan struct{}, 64)}
 	matches := func(selector fields.Selector, object metav1.Object) bool {
 		return selector.Matches(fields.Set{"metadata.name": object.GetName(), "metadata.namespace": object.GetNamespace()})
 	}
@@ -84,6 +103,10 @@ func serveFieldSelectors(t testing.TB, client *clients.ClientSet, gvr schema.Gro
 		traffic.mu.Lock()
 		traffic.watches = append(traffic.watches, selector.String())
 		traffic.mu.Unlock()
+		select {
+		case traffic.established <- struct{}{}:
+		default:
+		}
 		return true, watch.Filter(upstream, func(event watch.Event) (watch.Event, bool) {
 			object, ok := event.Object.(metav1.Object)
 			if !ok || !matches(selector, object) {
