@@ -116,7 +116,7 @@ func TestNamedProbeStartsWatchAtCompleteListRevision(t *testing.T) {
 			options := []InformerOption{ObjectName("api"), WithListProbe(func(err error) error { return err })}
 			lease, err := client.AcquireInformer(t.Context(), "team-a", podsGVR, cache.ResourceEventHandlerFuncs{}, options...)
 			require.NoError(t, err)
-			defer lease.Close()
+			t.Cleanup(func() { require.NoError(t, lease.Close()) })
 			w := receiveNativeWatch(t, started)
 			require.Equal(t, "metadata.name=api", w.selector)
 			actions := native.Actions()
