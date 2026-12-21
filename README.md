@@ -1419,7 +1419,8 @@ the matching host backend. Registry-only CI consumes the published packages
 through the checked-in frozen lockfile, without a source-workspace fallback.
 The published runtime and Vite plugin must match; host application builds use the host lockfile.
 The backend replaces grpc-go with `github.com/omniviewdev/grpc-go` at
-`v1.85.1-0.20261107225428-6ba964c95af2` for source-session receive controls.
+`v1.85.1-0.20261221014652-618d09a45119` for source-session receive controls
+and recovery after a server write failure.
 The shared partial-status row has a tracked transient layout limitation:
 [`omniviewdev/ui#117`](https://github.com/omniviewdev/ui/issues/117).
 No Kubernetes-specific CSS or copied panel composition hides that gap.
