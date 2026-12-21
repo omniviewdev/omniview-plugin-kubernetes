@@ -103,6 +103,7 @@ export const jobDefinition: KindDefinition<JobRow> = {
   identity,
   type: typeOf(identity),
   kind: 'Job',
+  shortNames: [],
   namespaced: true,
   nouns: { one: 'Job', other: 'Jobs' },
   page: 'jobs',

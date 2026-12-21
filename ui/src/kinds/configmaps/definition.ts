@@ -18,6 +18,7 @@ export const configMapDefinition: KindDefinition<ConfigMapRow> = {
   identity,
   type: typeOf(identity),
   kind: 'ConfigMap',
+  shortNames: ['cm'],
   namespaced: true,
   nouns: { one: 'ConfigMap', other: 'ConfigMaps' },
   page: 'configmaps',

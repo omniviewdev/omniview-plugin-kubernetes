@@ -43,6 +43,7 @@ function kindOf(resource: ResourceType): DiscoveredKind {
   const namespaced = resource.identityDimensions.some(({ name }) => name === 'namespace');
   return {
     kind: resource.displayName,
+    shortNames: [],
     type: resource.type,
     identity: { group: resource.type.slice(4, slash), resource: resource.type.slice(slash + 1), version: resource.defaultRepresentation?.split('/').at(-1) ?? '' },
     namespaced,

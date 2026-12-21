@@ -72,6 +72,7 @@ export const cronJobDefinition: KindDefinition<CronJobRow> = {
   identity,
   type: typeOf(identity),
   kind: 'CronJob',
+  shortNames: ['cj'],
   namespaced: true,
   nouns: { one: 'CronJob', other: 'CronJobs' },
   page: 'cronjobs',

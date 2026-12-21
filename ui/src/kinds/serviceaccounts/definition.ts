@@ -22,6 +22,7 @@ export const serviceAccountDefinition: KindDefinition<ServiceAccountRow> = {
   identity,
   type: typeOf(identity),
   kind: 'ServiceAccount',
+  shortNames: ['sa'],
   namespaced: true,
   nouns: { one: 'ServiceAccount', other: 'ServiceAccounts' },
   page: 'serviceaccounts',

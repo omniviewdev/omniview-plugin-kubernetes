@@ -93,7 +93,7 @@ moved here with its tests: the branch's history has the move byte for byte, then
 
 **The palette.** The plugin registers no palette provider. Its kinds are rows of the host's own "Go to", and each sidebar entry carries the words a person types for it as `keywords`
 (the Kind, `Pod`, and the `kubectl` short names, `po`, `svc`, `deploy`, `cm`, `ns`: `ui/src/kinds/index.ts`), which the host ranks as a name. The short names are in
-`ui/src/palette/shortNames.ts`, held by `shortNames.test.ts` to a real server's API discovery (the catalog does not carry them). A host that predates the keywords loads the
+each kind's definition (`shortNames`, in `ui/src/kinds/<kind>/definition.ts`), held by `ui/src/kinds/index.test.ts` to a real server's API discovery (`ui/src/palette/fixtures/discovery.json`). A host that predates the keywords loads the
 plugin and ignores them. Resource search will be a `search` provider of the plugin's, later.
 
 **Resource actions.** Omniview projects the backend action catalog into resource menus,

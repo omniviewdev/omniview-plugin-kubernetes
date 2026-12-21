@@ -6,7 +6,7 @@ import { isIconName } from '@omniviewdev/kit';
 import { describe, expect, it } from 'vitest';
 
 import { OVERVIEW_ENTRY, OVERVIEW_PAGE, OVERVIEW_TILE } from '../overview/entry';
-import { SHORT_NAMES } from '../palette/shortNames';
+import discovery from '../palette/fixtures/discovery.json';
 
 import { GENERIC_TILE, typeOf } from './definition';
 import { listDefinition } from './list';
@@ -167,7 +167,7 @@ describe("the sidebar of the mock (K61.2): the kinds this plugin lists so far, i
       icon: kind.tile.icon,
       visual: `type:kubernetes/${kind.type}`,
       count: null,
-      keywords: [kind.kind, ...(SHORT_NAMES[kind.type] ?? [])],
+      keywords: [kind.kind, ...kind.shortNames],
     });
     expect(sidebarNodes()).toEqual([
       OVERVIEW_ENTRY,
@@ -683,8 +683,57 @@ describe('the registry as a whole', () => {
   });
 });
 
+// The short names kubectl accepts for a kind (`kubectl get po`, `svc`, `deploy`) are the API server's: each resource's discovery entry says them (`shortNames`). The kind definitions hold them, because the sidebar
+// needs them before any connection exists and the plugin's Go catalog has no static types to hold them. This is what holds the definitions to the server. The fixture is the discovery document of each group the
+// plugin lists, as a real API server answered it, cut to what is read here. To make it again from a cluster:
+//
+//   for each of /api/v1 /apis/apps/v1 /apis/batch/v1 /apis/autoscaling/v2 /apis/policy/v1 /apis/networking.k8s.io/v1 /apis/discovery.k8s.io/v1 /apis/storage.k8s.io/v1 /apis/rbac.authorization.k8s.io/v1 /apis/scheduling.k8s.io/v1 /apis/node.k8s.io/v1:
+//     kubectl --context <cluster> get --raw <path>   ->   groupVersions[<path>] = its `resources` without the subresources (names holding `/`), each as { name, kind, namespaced, shortNames } (`[]` when it has none)
+//   server = `kubectl --context <cluster> version -o json`'s serverVersion.gitVersion; source = the sentence the fixture holds.
+describe('the short names of the kinds', () => {
+  type Resource = { readonly name: string; readonly kind: string; readonly namespaced: boolean; readonly shortNames: readonly string[] };
+  const groupVersions: Readonly<Record<string, readonly Resource[]>> = discovery.groupVersions;
+
+  /** The discovery path of a kind's group and version: the core group is `/api/<version>`, the others `/apis/<group>/<version>`. */
+  const pathOf = ({ group, version }: { readonly group: string; readonly version: string }): string =>
+    group === '' ? `/api/${version}` : `/apis/${group}/${version}`;
+
+  const served = (kind: (typeof KINDS)[number]): Resource | undefined =>
+    groupVersions[pathOf(kind.identity)]?.find((resource) => resource.name === kind.identity.resource);
+
+  it("are read from a real server's discovery: the fixture holds every kind the plugin lists, under the version the plugin reads it at", () => {
+    expect(discovery.server).toMatch(/^v1\./);
+    for (const kind of KINDS) {
+      const resource = served(kind);
+      expect(resource, kind.type).toBeDefined();
+      expect(resource?.kind, kind.type).toBe(kind.kind);
+    }
+  });
+
+  it.each(KINDS.map((kind) => [kind.nouns.other, kind] as const))('are exactly what the server says for %s', (_name, kind) => {
+    expect(kind.shortNames, kind.type).toEqual(served(kind)?.shortNames);
+  });
+
+  it('say something for the ones kubectl users type: po, deploy, svc, cm, ns', () => {
+    const byPage = Object.fromEntries(KINDS.map((kind) => [kind.page, kind.shortNames]));
+
+    expect(byPage).toMatchObject({ pods: ['po'], deployments: ['deploy'], services: ['svc'], configmaps: ['cm'], namespaces: ['ns'] });
+  });
+
+  // The SDK's rule for a resource type's short names (`^[a-z0-9]{1,16}$`, at most eight, none twice): the catalog reports the same words later, so the definitions keep inside it now.
+  it("keep inside the SDK's rule for a short name: at most eight, each 1 to 16 lower-case letters or digits, none twice", () => {
+    for (const kind of KINDS) {
+      expect(kind.shortNames.length, kind.type).toBeLessThanOrEqual(8);
+      for (const name of kind.shortNames) {
+        expect(name, kind.type).toMatch(/^[a-z0-9]{1,16}$/);
+      }
+      expect(new Set(kind.shortNames).size, kind.type).toBe(kind.shortNames.length);
+    }
+  });
+});
+
 // The words the palette finds a kind's page by (the contract's sidebar `keywords`, C1e): the Kind and kubectl's short names, on the entry of each kind. The host reads at most eight, each one word of 1 to 32 characters, and leaves
-// out one that is not valid with a problem for the plugin's author, so the plugin keeps inside that. (`palette/shortNames.test.ts` holds the short names themselves to a real server's discovery.)
+// out one that is not valid with a problem for the plugin's author, so the plugin keeps inside that. (The describe above holds the short names themselves to a real server's discovery.)
 describe("sidebarNodes: the keywords of the entries (the palette's aliases)", () => {
   const leavesOf = (nodes: readonly SidebarNodeV1[]): readonly SidebarNodeV1[] =>
     nodes.flatMap((node) => (node.children === undefined ? [node] : leavesOf(node.children)));
@@ -695,8 +744,48 @@ describe("sidebarNodes: the keywords of the entries (the palette's aliases)", ()
     expect(entries.map((entry) => entry.id)).toContain(OVERVIEW_PAGE);
     for (const kind of KINDS) {
       const entry = entries.find((candidate) => candidate.id === kind.page);
-      expect(entry?.keywords, kind.page).toEqual([kind.kind, ...(SHORT_NAMES[kind.type] ?? [])]);
+      expect(entry?.keywords, kind.page).toEqual([kind.kind, ...kind.shortNames]);
     }
+  });
+
+  // A golden written out by hand, before the short names moved from a table in `palette/` into the definitions: the sidebar's keywords, and so the palette's aliases, are exactly what they were.
+  it('is word for word what the sidebar said before the short names moved into the kind definitions', () => {
+    const keywords = Object.fromEntries(entries.map((entry) => [entry.id, entry.keywords]));
+
+    expect(keywords).toEqual({
+      [OVERVIEW_PAGE]: ['cluster', 'summary', 'health'],
+      nodes: ['Node', 'no'],
+      namespaces: ['Namespace', 'ns'],
+      pods: ['Pod', 'po'],
+      deployments: ['Deployment', 'deploy'],
+      statefulsets: ['StatefulSet', 'sts'],
+      daemonsets: ['DaemonSet', 'ds'],
+      replicasets: ['ReplicaSet', 'rs'],
+      jobs: ['Job'],
+      cronjobs: ['CronJob', 'cj'],
+      configmaps: ['ConfigMap', 'cm'],
+      secrets: ['Secret'],
+      resourcequotas: ['ResourceQuota', 'quota'],
+      limitranges: ['LimitRange', 'limits'],
+      horizontalpodautoscalers: ['HorizontalPodAutoscaler', 'hpa'],
+      poddisruptionbudgets: ['PodDisruptionBudget', 'pdb'],
+      priorityclasses: ['PriorityClass', 'pc'],
+      runtimeclasses: ['RuntimeClass'],
+      services: ['Service', 'svc'],
+      endpoints: ['Endpoints', 'ep'],
+      endpointslices: ['EndpointSlice'],
+      ingresses: ['Ingress', 'ing'],
+      ingressclasses: ['IngressClass'],
+      networkpolicies: ['NetworkPolicy', 'netpol'],
+      persistentvolumes: ['PersistentVolume', 'pv'],
+      persistentvolumeclaims: ['PersistentVolumeClaim', 'pvc'],
+      storageclasses: ['StorageClass', 'sc'],
+      serviceaccounts: ['ServiceAccount', 'sa'],
+      roles: ['Role'],
+      clusterroles: ['ClusterRole'],
+      rolebindings: ['RoleBinding'],
+      clusterrolebindings: ['ClusterRoleBinding'],
+    });
   });
 
   it('says the words users type: po, deploy, svc, cm, ns, sts, ds, pvc', () => {

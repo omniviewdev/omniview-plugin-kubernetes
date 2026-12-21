@@ -21,6 +21,7 @@ export const roleBindingDefinition: KindDefinition<RoleBindingRow> = {
   identity,
   type: typeOf(identity),
   kind: 'RoleBinding',
+  shortNames: [],
   namespaced: true,
   nouns: { one: 'RoleBinding', other: 'RoleBindings' },
   page: 'rolebindings',

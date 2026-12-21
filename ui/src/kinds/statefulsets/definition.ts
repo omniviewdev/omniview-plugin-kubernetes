@@ -21,6 +21,7 @@ export const statefulSetDefinition: KindDefinition<StatefulSetRow> = {
   identity,
   type: typeOf(identity),
   kind: 'StatefulSet',
+  shortNames: ['sts'],
   namespaced: true,
   nouns: { one: 'StatefulSet', other: 'StatefulSets' },
   page: 'statefulsets',

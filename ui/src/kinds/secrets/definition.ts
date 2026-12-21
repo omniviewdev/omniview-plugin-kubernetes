@@ -16,6 +16,7 @@ export const secretDefinition: KindDefinition<SecretRow> = {
   identity,
   type: typeOf(identity),
   kind: 'Secret',
+  shortNames: [],
   namespaced: true,
   nouns: { one: 'Secret', other: 'Secrets' },
   page: 'secrets',

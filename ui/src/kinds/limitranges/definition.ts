@@ -21,6 +21,7 @@ export const limitRangeDefinition: KindDefinition<LimitRangeRow> = {
   identity,
   type: typeOf(identity),
   kind: 'LimitRange',
+  shortNames: ['limits'],
   namespaced: true,
   nouns: { one: 'LimitRange', other: 'LimitRanges' },
   page: 'limitranges',

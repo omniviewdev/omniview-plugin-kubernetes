@@ -32,6 +32,7 @@ export const deploymentDefinition: KindDefinition<DeploymentRow> = {
   identity,
   type: typeOf(identity),
   kind: 'Deployment',
+  shortNames: ['deploy'],
   namespaced: true,
   nouns: { one: 'Deployment', other: 'Deployments' },
   page: 'deployments',

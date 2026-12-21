@@ -44,6 +44,7 @@ export const networkPolicyDefinition: KindDefinition<NetworkPolicyRow> = {
   identity,
   type: typeOf(identity),
   kind: 'NetworkPolicy',
+  shortNames: ['netpol'],
   namespaced: true,
   nouns: { one: 'NetworkPolicy', other: 'NetworkPolicies' },
   page: 'networkpolicies',

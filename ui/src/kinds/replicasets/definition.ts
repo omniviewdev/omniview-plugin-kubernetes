@@ -24,6 +24,7 @@ export const replicaSetDefinition: KindDefinition<ReplicaSetRow> = {
   identity,
   type: typeOf(identity),
   kind: 'ReplicaSet',
+  shortNames: ['rs'],
   namespaced: true,
   nouns: { one: 'ReplicaSet', other: 'ReplicaSets' },
   page: 'replicasets',

@@ -73,6 +73,7 @@ export const persistentVolumeDefinition: KindDefinition<PersistentVolumeRow> = {
   identity,
   type: typeOf(identity),
   kind: 'PersistentVolume',
+  shortNames: ['pv'],
   namespaced: false,
   nouns: { one: 'PersistentVolume', other: 'PersistentVolumes' },
   page: 'persistentvolumes',
