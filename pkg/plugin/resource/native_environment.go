@@ -56,6 +56,16 @@ type nativeIdentity struct {
 	environment []resourcev2.EnvironmentIdentity
 	// release is the release of the API server, which decides whether the catalog offers a preview.
 	release nativeRelease
+	// serving is who serves the group versions, which decides what declares a dry run and a patch.
+	serving nativeServing
+}
+
+// servingOf is nil safe: a catalog assembled without identity knows only the built-in groups.
+func (i *nativeIdentity) servingOf() nativeServing {
+	if i == nil {
+		return nativeServing{}
+	}
+	return i.serving
 }
 
 // parts is nil safe: a catalog assembled without identity declares none.

@@ -180,7 +180,8 @@ func TestNativeCatalogWatchPublishesInventoryWithoutEnumerationAndStops(t *testi
 	fixture.mu.Lock()
 	fixture.hook = func(w http.ResponseWriter, r *http.Request) bool {
 		path := r.URL.Path
-		if path != crds && path != services {
+		// The catalog reads who serves each group version with a list; the watch is what this test gates.
+		if (path != crds && path != services) || r.URL.Query().Get("watch") != "true" {
 			return false
 		}
 		opened <- request{path, r.URL.Query().Get("watch"), r.Header.Get("Accept")}

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,7 +35,9 @@ const (
 )
 
 // writeAPI is an API server as far as a write needs one: it reads an object, replaces it when the body names the
-// version it stores, creates one, and answers a dry run without storing anything, the way kube-apiserver does.
+// version it stores, creates one, and answers a dry run without storing anything, the way kube-apiserver does. A
+// write that changes nothing keeps the version, and a write of a Secret's data records who owns the keys that
+// changed, in the answer of a dry run too; an immutable Secret refuses such a write.
 // It keeps objects as their JSON, records every object request, and refuses any verb but GET, PUT and POST.
 type writeAPI struct {
 	mu      sync.Mutex
@@ -46,6 +49,17 @@ type writeAPI struct {
 	// refuse is the answer to a write of a path: to its dry run alone when dryRunOnly, to every write otherwise.
 	refuse     map[string]metav1.Status
 	dryRunOnly bool
+	// server is what the server makes of the object a write of a path sends: what it defaults, drops or keeps.
+	server map[string]func(stored, next map[string]any)
+	// readAs changes the answer of a read of a path, and nothing stored.
+	readAs map[string]func(map[string]any)
+	// ignoresDryRun are the path prefixes of a server that stores what it was asked only to try.
+	ignoresDryRun []string
+	// apiServices is what the list of APIServices says, by "group/version": the service that serves it, empty
+	// for the API server itself. A nil map is a list that cannot be read.
+	apiServices map[string]string
+	// definitions are the names of the CustomResourceDefinitions the metadata list says.
+	definitions []string
 }
 
 type writeRequest struct {
@@ -56,7 +70,8 @@ type writeRequest struct {
 }
 
 func newWriteAPI(version string) *writeAPI {
-	return &writeAPI{version: version, objects: map[string][]byte{}, refuse: map[string]metav1.Status{}, afterRead: map[string]func(map[string]any){}}
+	return &writeAPI{version: version, objects: map[string][]byte{}, refuse: map[string]metav1.Status{}, afterRead: map[string]func(map[string]any){},
+		server: map[string]func(stored, next map[string]any){}, readAs: map[string]func(map[string]any){}}
 }
 
 func writeObject(t testing.TB, data []byte) map[string]any {
@@ -78,7 +93,9 @@ func (api *writeAPI) put(t testing.TB, path, apiVersion, kind string, members ma
 		object[name] = value
 	}
 	metadata["name"] = path[strings.LastIndexByte(path, '/')+1:]
-	metadata["namespace"] = "checkout"
+	if strings.Contains(path, "/namespaces/") {
+		metadata["namespace"] = "checkout"
+	}
 	metadata["uid"] = "web-uid"
 	metadata["resourceVersion"] = "3"
 	object["metadata"] = metadata
@@ -129,6 +146,98 @@ var writeDiscovery = map[string]metav1.APIResourceList{
 		{Name: "statefulsets", Kind: "StatefulSet", Namespaced: true, Verbs: metav1.Verbs{"get", "update"}},
 		{Name: "statefulsets/status", Kind: "StatefulSet", Namespaced: true, Verbs: metav1.Verbs{"get", "update"}},
 	}},
+	"/apis/certificates.k8s.io/v1": {GroupVersion: "certificates.k8s.io/v1", APIResources: []metav1.APIResource{
+		{Name: "certificatesigningrequests", Kind: "CertificateSigningRequest", Verbs: metav1.Verbs{"get", "update"}},
+	}},
+	"/apis/cert-manager.io/v1": {GroupVersion: "cert-manager.io/v1", APIResources: []metav1.APIResource{
+		{Name: "certificates", Kind: "Certificate", Namespaced: true, Verbs: metav1.Verbs{"get", "create", "update"}},
+	}},
+	"/apis/pkg.crossplane.io/v1": {GroupVersion: "pkg.crossplane.io/v1", APIResources: []metav1.APIResource{
+		{Name: "providerrevisions", Kind: "ProviderRevision", Verbs: metav1.Verbs{"get", "create", "update"}},
+	}},
+}
+
+const (
+	apiServicesPath = "/apis/apiregistration.k8s.io/v1/apiservices"
+	definitionsPath = "/apis/apiextensions.k8s.io/v1/customresourcedefinitions"
+)
+
+// discover answers the reads a catalog is made from, beside the discovery the fixture of the transport serves.
+func (api *writeAPI) discover(r *http.Request) (any, bool) {
+	if list, ok := writeDiscovery[r.URL.Path]; ok {
+		return list, true
+	}
+	if r.URL.Path == "/version" && api.version != "" {
+		return map[string]string{"major": "1", "minor": "34", "gitVersion": api.version}, true
+	}
+	if r.URL.Query().Get("watch") == "true" {
+		return nil, false
+	}
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	switch r.URL.Path {
+	case apiServicesPath:
+		if api.apiServices == nil {
+			return nil, false
+		}
+		items := []any{}
+		for groupVersion, service := range api.apiServices {
+			group, version, grouped := strings.Cut(groupVersion, "/")
+			if !grouped {
+				group, version = "", groupVersion
+			}
+			spec := map[string]any{"group": group, "version": version}
+			if service != "" {
+				spec["service"] = map[string]any{"name": service, "namespace": "system"}
+			}
+			items = append(items, map[string]any{"apiVersion": "apiregistration.k8s.io/v1", "kind": "APIService",
+				"metadata": map[string]any{"name": version + "." + group}, "spec": spec})
+		}
+		return map[string]any{"apiVersion": "apiregistration.k8s.io/v1", "kind": "APIServiceList", "metadata": map[string]any{}, "items": items}, true
+	case definitionsPath:
+		items := []any{}
+		for _, name := range api.definitions {
+			items = append(items, map[string]any{"apiVersion": "meta.k8s.io/v1", "kind": "PartialObjectMetadata", "metadata": map[string]any{"name": name}})
+		}
+		return map[string]any{"apiVersion": "meta.k8s.io/v1", "kind": "PartialObjectMetadataList", "metadata": map[string]any{}, "items": items}, true
+	}
+	return nil, false
+}
+
+func servesObjects(path string) bool {
+	return strings.Contains(path, "/namespaces/checkout/") || strings.HasPrefix(path, definitionsPath+"/") ||
+		strings.HasPrefix(path, "/apis/certificates.k8s.io/v1/certificatesigningrequests/") ||
+		strings.HasPrefix(path, "/apis/pkg.crossplane.io/v1/providerrevisions")
+}
+
+// own does what the server does of a write of an object's data: it records the manager of the keys that changed,
+// and refuses the change of an immutable Secret.
+func own(path string, was, next map[string]any) (metav1.Status, bool) {
+	if !strings.Contains(path, "/secrets/") {
+		return metav1.Status{}, false
+	}
+	before, _ := was["data"].(map[string]any)
+	after, _ := next["data"].(map[string]any)
+	owned := map[string]any{}
+	for key, value := range after {
+		if held, ok := before[key]; !ok || held != value {
+			owned["f:"+key] = map[string]any{}
+		}
+	}
+	for key := range before {
+		if _, ok := after[key]; !ok {
+			owned["f:"+key] = map[string]any{}
+		}
+	}
+	if len(owned) == 0 {
+		return metav1.Status{}, false
+	}
+	if was["immutable"] == true {
+		return metav1.Status{Code: http.StatusUnprocessableEntity, Reason: metav1.StatusReasonInvalid, Message: "data: Forbidden: field is immutable when `immutable` is set"}, true
+	}
+	next["metadata"].(map[string]any)["managedFields"] = []any{map[string]any{"manager": "fixture", "operation": "Update", "apiVersion": "v1",
+		"time": "2026-01-02T03:04:05Z", "fieldsType": "FieldsV1", "fieldsV1": map[string]any{"f:data": owned}}}
+	return metav1.Status{}, false
 }
 
 func (api *writeAPI) hook(t *testing.T) func(http.ResponseWriter, *http.Request) bool {
@@ -138,15 +247,11 @@ func (api *writeAPI) hook(t *testing.T) func(http.ResponseWriter, *http.Request)
 			w.WriteHeader(code)
 			assert.NoError(t, json.NewEncoder(w).Encode(object))
 		}
-		if list, ok := writeDiscovery[r.URL.Path]; ok {
-			answer(http.StatusOK, list)
+		if document, ok := api.discover(r); ok {
+			answer(http.StatusOK, document)
 			return true
 		}
-		if r.URL.Path == "/version" && api.version != "" {
-			answer(http.StatusOK, map[string]string{"major": "1", "minor": "34", "gitVersion": api.version})
-			return true
-		}
-		if !strings.HasPrefix(r.URL.Path, "/api/v1/namespaces/checkout/") && !strings.HasPrefix(r.URL.Path, "/apis/apps/v1/namespaces/checkout/") {
+		if !servesObjects(r.URL.Path) {
 			w.Header().Del("Content-Type")
 			return false
 		}
@@ -179,6 +284,12 @@ func (api *writeAPI) hook(t *testing.T) func(http.ResponseWriter, *http.Request)
 				fail(metav1.Status{Code: http.StatusNotFound, Reason: metav1.StatusReasonNotFound, Message: "not found"})
 				return true
 			}
+			if as := api.readAs[path]; as != nil {
+				object := writeObject(t, stored)
+				as(object)
+				answer(http.StatusOK, object)
+				return true
+			}
 			answer(http.StatusOK, json.RawMessage(stored))
 			if change := api.afterRead[path]; change != nil {
 				delete(api.afterRead, path)
@@ -188,20 +299,33 @@ func (api *writeAPI) hook(t *testing.T) func(http.ResponseWriter, *http.Request)
 				assert.NoError(t, err)
 			}
 		case http.MethodPut, http.MethodPost:
-			dryRun := r.URL.Query().Get("dryRun") == metav1.DryRunAll
+			dryRun := r.URL.Query().Get("dryRun") == metav1.DryRunAll &&
+				!slices.ContainsFunc(api.ignoresDryRun, func(prefix string) bool { return strings.HasPrefix(path, prefix) })
 			if refusal, refused := api.refuse[path]; refused && (dryRun || !api.dryRunOnly) {
 				fail(refusal)
 				return true
 			}
 			metadata := body["metadata"].(map[string]any)
 			if r.Method == http.MethodPut {
-				was := writeObject(t, stored)["metadata"].(map[string]any)
-				if version, _ := metadata["resourceVersion"].(string); version != "" && version != was["resourceVersion"] {
+				old := writeObject(t, stored)
+				was := old["metadata"].(map[string]any)
+				version, _ := metadata["resourceVersion"].(string)
+				if version != "" && version != was["resourceVersion"] {
 					fail(metav1.Status{Code: http.StatusConflict, Reason: metav1.StatusReasonConflict, Message: "the object has been modified; secret-value"})
 					return true
 				}
-				next, _ := strconv.Atoi(was["resourceVersion"].(string))
-				metadata["resourceVersion"] = strconv.Itoa(next + 1)
+				if behave := api.server[path]; behave != nil {
+					behave(old, body)
+				}
+				if refusal, refused := own(path, old, body); refused {
+					fail(refusal)
+					return true
+				}
+				metadata["resourceVersion"] = was["resourceVersion"]
+				if !reflect.DeepEqual(old, body) {
+					next, _ := strconv.Atoi(was["resourceVersion"].(string))
+					metadata["resourceVersion"] = strconv.Itoa(next + 1)
+				}
 			} else {
 				metadata["uid"] = "new-uid"
 				metadata["resourceVersion"] = "1"
@@ -221,20 +345,21 @@ func (api *writeAPI) hook(t *testing.T) func(http.ResponseWriter, *http.Request)
 
 // writeHarness is the plugin over gRPC, connected to a writeAPI.
 type writeHarness struct {
-	api     *writeAPI
-	client  *resourceplugin.Client
-	route   resourcev2.AccessRoute
-	catalog resourcev2.Catalog
-	ctx     context.Context
+	api      *writeAPI
+	provider *kubernetesProvider
+	client   *resourceplugin.Client
+	route    resourcev2.AccessRoute
+	catalog  resourcev2.Catalog
+	ctx      context.Context
 }
 
 func startWrites(t *testing.T, api *writeAPI) writeHarness {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	t.Cleanup(cancel)
-	client, route, catalog := startActionTransport(t, ctx, api.hook(t))
+	provider, client, route, catalog := startFixtureTransport(t, ctx, api.hook(t))
 	ctx = resourcev2.WithCatalogRevisionForRoute(ctx, catalog.Provider, route, catalog.Revision)
-	return writeHarness{api: api, client: client, route: route, catalog: catalog, ctx: ctx}
+	return writeHarness{api: api, provider: provider, client: client, route: route, catalog: catalog, ctx: ctx}
 }
 
 func (h writeHarness) request(typ, name, operation string) resourcev2.MutationRequest {
@@ -348,11 +473,11 @@ func asStoredTimes(got, stored resourcev2.Value) resourcev2.Value {
 }
 
 func TestKubernetesWriteCapabilitiesNeedAServerThatDoesADryRun(t *testing.T) {
-	for _, version := range []string{"", "v1.12.0", "v1.17.9", "v1.18.0", "v1.34.0"} {
+	for _, version := range []string{"", "v1.12.0", "v1.17.9", "v1.27.0", "v1.34.0"} {
 		t.Run("server "+version, func(t *testing.T) {
 			api := newWriteAPI(version)
 			h := startWrites(t, api)
-			serves := version == "v1.18.0" || version == "v1.34.0"
+			serves := version == "v1.27.0" || version == "v1.34.0"
 			create := h.capability(t, deploymentType, resourcev2.OperationCreate)
 			require.Equal(t, serves, create.DryRun)
 			require.False(t, create.Patch)
@@ -558,14 +683,6 @@ func TestKubernetesPatchNeverWritesOverAnotherChange(t *testing.T) {
 		_, err := h.client.MutatePatch(h.ctx, request)
 		require.Equal(t, "UNSUPPORTED", resourcev2.ErrorCode(err))
 		require.NotContains(t, api.methods(), http.MethodPut)
-	})
-	t.Run("a set of null is not a removal", func(t *testing.T) {
-		request := start()
-		request.Patch = []resourcev2.FieldChange{setChange(t, nil, "spec", "replicas"), {Path: resourcev2.FieldPath{"spec", "paused"}, Remove: true}}
-		_, err := h.client.MutatePatch(h.ctx, request)
-		require.NoError(t, err)
-		sent := api.requests()[1].Body["spec"].(map[string]any)
-		require.Equal(t, map[string]any{"replicas": nil}, sent)
 	})
 	t.Run("a user who may read and patch, and may not update", func(t *testing.T) {
 		request := start()

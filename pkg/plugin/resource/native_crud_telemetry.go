@@ -22,6 +22,14 @@ type nativeCRUDCall struct {
 	id         string
 	startedAt  time.Time
 	isMutation bool
+	// dryRun is a write that was only tried: it is no write, and its failure is no failed write.
+	dryRun bool
+}
+
+// tried marks the call as a dry run.
+func (c *nativeCRUDCall) tried() {
+	c.dryRun = true
+	c.span.SetAttributes(attribute.Bool("dry_run", true))
 }
 
 // nativeCRUDVerb maps a mutation operation to a span verb from a closed set.
@@ -83,8 +91,14 @@ func (c *nativeCRUDCall) end(err error, extra ...attribute.KeyValue) {
 		fields = append(fields, string(kv.Key), kv.Value.AsInterface())
 	}
 	fields = append(fields, class.LogFields()...)
+	if c.dryRun {
+		fields = append(fields, "dry_run", true)
+	}
 	log := zap.S().Named("native")
 	switch {
+	case class.Outcome == "failure" && c.dryRun:
+		log.Debugw("native resource dry run failed", object...)
+		log.Warnw("native resource dry run failed", fields...)
 	case class.Outcome == "failure" && c.isMutation:
 		log.Debugw("native resource mutation failed", object...)
 		log.Errorw("native resource mutation failed", fields...)

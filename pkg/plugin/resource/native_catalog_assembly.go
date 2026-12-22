@@ -22,7 +22,7 @@ import (
 // from local metadata. API groups that did not answer do not declare support.
 func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connectionID string, bindings map[string]nativeType, identity *nativeIdentity, watchScope resourcev2.QueryScope) (*nativeCatalogSnapshot, error) {
 	identityHint, environment := identity.parts()
-	release := identity.releaseOf()
+	release, serving := identity.releaseOf(), identity.servingOf()
 	route := resourcev2.AccessRoute{Connection: connectionID}
 	registrations := make(map[string]resourcev2.Registration[clients.ClientSet], len(bindings))
 	kinds := facts.NewKinds(len(bindings))
@@ -79,15 +79,17 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 				binding.Descriptor.Capabilities[index].Scope = served
 			}
 		}
-		// A server that is not known to honour a dry run is offered none, and no patch. A patch reads the object first.
+		// A server that is not known to honour a dry run is offered none, and no patch: an old one, and another than the
+		// API server (native_serving.go). A patch reads the object first.
+		local := serving.local(binding.GVR)
 		for index := range binding.Descriptor.Capabilities {
 			capability := &binding.Descriptor.Capabilities[index]
 			switch capability.Operation {
 			case resourcev2.OperationCreate:
-				capability.DryRun = release.servesDryRun()
+				capability.DryRun = local && release.servesDryRun()
 			case resourcev2.OperationMutationUpdate:
-				capability.DryRun = release.servesDryRun()
-				capability.Patch = release.servesDryRun() && verbSliceContains(binding.API.Verbs, "get")
+				capability.DryRun = local && release.servesDryRun()
+				capability.Patch = local && release.servesPatch() && verbSliceContains(binding.API.Verbs, "get")
 			}
 		}
 		bindings[token] = binding
