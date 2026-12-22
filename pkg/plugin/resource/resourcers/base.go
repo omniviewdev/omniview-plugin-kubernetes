@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/diag"
@@ -206,11 +205,74 @@ func compactWatchRecord(record resource.Record, binding resource.Representation)
 	return resource.CompactSourceRecord(record), nil
 }
 
-const sourceQueueCapacity = 4096
+// sourceQueueCapacity bounds the events that wait for the host. An entry is a pointer to an object the informer mostly holds as well.
+const sourceQueueCapacity = 1 << 14
+
+// sourceChangeWindow is the least time between two messages of changes: what arrives meanwhile goes together.
+const sourceChangeWindow = 50 * time.Millisecond
 
 type sourceEvent struct {
 	kind   string
 	object *unstructured.Unstructured
+}
+
+// sourceQueue holds the events of one source until they are sent, in order of arrival. Changes of one object that follow each other become its last
+// state. A creation, a deletion and another incarnation always stay events of their own.
+type sourceQueue struct {
+	capacity int
+	// ready holds a signal while there are events to take, or the queue overflowed.
+	ready chan struct{}
+
+	mu         sync.Mutex
+	events     []sourceEvent
+	last       map[string]int // the index in events of each object's last event
+	overflowed bool
+}
+
+func newSourceQueue(capacity int) *sourceQueue {
+	return &sourceQueue{capacity: capacity, ready: make(chan struct{}, 1), last: make(map[string]int)}
+}
+
+// put adds an event. After an overflow the source is resetting, and further events are dropped.
+func (q *sourceQueue) put(event sourceEvent) {
+	key := event.object.GetNamespace() + "/" + event.object.GetName()
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.overflowed {
+		return
+	}
+	diag.WatchEvent(event.kind)
+	i, waiting := q.last[key]
+	switch {
+	case waiting && event.kind == "update" && q.events[i].kind != "delete" && q.events[i].object.GetUID() == event.object.GetUID():
+		q.events[i].object = event.object
+	case len(q.events) == q.capacity:
+		q.overflowed = true
+		diag.SourceEventDropped(diag.DropQueueOverflow)
+	default:
+		q.last[key] = len(q.events)
+		q.events = append(q.events, event)
+	}
+	select {
+	case q.ready <- struct{}{}:
+	default:
+	}
+}
+
+// take removes and returns every waiting event.
+func (q *sourceQueue) take() []sourceEvent {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	events := q.events
+	q.events, q.last = nil, make(map[string]int)
+	diag.SourceQueueDepth(len(events))
+	return events
+}
+
+func (q *sourceQueue) overflow() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.overflowed
 }
 
 func sourceChange(gvr schema.GroupVersionResource, target resource.ReadTarget, representation resource.Representation, extractor *facts.Extractor, event sourceEvent) (resource.SourceChange, error) {
@@ -246,10 +308,10 @@ func sourceObservation(gvr schema.GroupVersionResource, target resource.ReadTarg
 	return result, nil
 }
 
-func makeSourceHandler(ctx context.Context, events chan<- sourceEvent, overflow *atomic.Bool) cache.ResourceEventHandlerFuncs {
+func makeSourceHandler(ctx context.Context, queue *sourceQueue) cache.ResourceEventHandlerFuncs {
 	enqueue := func(obj interface{}, kind string) {
-		// Events after cancellation or overflow are intentionally dropped: the session is ending or already resetting.
-		if ctx.Err() != nil || overflow.Load() {
+		// Events after cancellation are intentionally dropped: the session is ending.
+		if ctx.Err() != nil {
 			return
 		}
 		u, ok := obj.(*unstructured.Unstructured)
@@ -265,12 +327,7 @@ func makeSourceHandler(ctx context.Context, events chan<- sourceEvent, overflow 
 				return
 			}
 		}
-		select {
-		case events <- sourceEvent{kind: kind, object: u}:
-		default:
-			overflow.Store(true)
-			diag.SourceEventDropped(diag.DropQueueOverflow)
-		}
+		queue.put(sourceEvent{kind: kind, object: u})
 	}
 	return cache.ResourceEventHandlerFuncs{
 		AddFunc: func(obj interface{}) { enqueue(obj, "add") },
@@ -685,9 +742,8 @@ func (s *KubernetesResourcerBase[T]) Source(ctx context.Context, client *clients
 	if len(names) == 0 {
 		names = []string{""}
 	}
-	events := make(chan sourceEvent, sourceQueueCapacity)
-	var overflow atomic.Bool
-	handler := makeSourceHandler(ctx, events, &overflow)
+	queue := newSourceQueue(sourceQueueCapacity)
+	handler := makeSourceHandler(ctx, queue)
 	// Initial delivery can exceed the live-change queue. Retain its shared cache
 	// pointers directly; handler HasSynced guarantees all initial adds finished.
 	var initialMu sync.Mutex
@@ -777,17 +833,16 @@ func (s *KubernetesResourcerBase[T]) Source(ctx context.Context, client *clients
 	reset := func() error {
 		snapshotSpan.AddEvent("overflow")
 		sourceLog.Warnw("source event queue overflowed; requesting reset", "reason", "queue_overflow", "capacity", sourceQueueCapacity)
-		return emit.Reset(ctx, resource.SourceResetOverflow, "informer event queue exceeded 4096 items")
+		return emit.Reset(ctx, resource.SourceResetOverflow, fmt.Sprintf("informer event queue exceeded %d items", sourceQueueCapacity))
 	}
-	if overflow.Load() {
+	if queue.overflow() {
 		return reset()
 	}
 	initialMu.Lock()
 	staging := initial
 	initial = nil
 	initialMu.Unlock()
-	for n := len(events); n > 0; n-- {
-		event := <-events
+	for _, event := range queue.take() {
 		key := event.object.GetNamespace() + "/" + event.object.GetName()
 		if event.kind == "delete" {
 			delete(staging, key)
@@ -810,7 +865,7 @@ func (s *KubernetesResourcerBase[T]) Source(ctx context.Context, client *clients
 		}
 		batch = append(batch, item)
 		if len(batch) == resource.MaxSourceBatchItems {
-			if overflow.Load() {
+			if queue.overflow() {
 				return reset()
 			}
 			if err := emit.Snapshot(ctx, batch); err != nil {
@@ -819,7 +874,7 @@ func (s *KubernetesResourcerBase[T]) Source(ctx context.Context, client *clients
 			batch = make([]resource.SourceObservation, 0, resource.MaxSourceBatchItems)
 		}
 	}
-	if overflow.Load() {
+	if queue.overflow() {
 		return reset()
 	}
 	if len(batch) != 0 {
@@ -827,7 +882,7 @@ func (s *KubernetesResourcerBase[T]) Source(ctx context.Context, client *clients
 			return err
 		}
 	}
-	if overflow.Load() {
+	if queue.overflow() {
 		return reset()
 	}
 	coverage := resource.SourceCoverage{
@@ -850,10 +905,9 @@ func (s *KubernetesResourcerBase[T]) Source(ctx context.Context, client *clients
 		return err
 	}
 	defer releaseHealth()
+	ready := (<-chan struct{})(queue.ready)
+	var window <-chan time.Time
 	for {
-		if overflow.Load() {
-			return reset()
-		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -863,22 +917,31 @@ func (s *KubernetesResourcerBase[T]) Source(ctx context.Context, client *clients
 			snapshotSpan.AddEvent("source.continuity_lost")
 			sourceLog.Warnw("source continuity lost; Kubernetes API health probes failed repeatedly", "reason", "health_probe_failed")
 			return emit.Reset(ctx, resource.SourceResetContinuityLost, "Kubernetes API is unreachable; informer events are not being delivered")
-		case first := <-events:
-			diag.WatchEvent(first.kind)
-			diag.SourceQueueDepth(len(events))
-			change, err := sourceChange(s.resourceType, request.Target, request.Representation, extractor, first)
-			if errors.Is(err, errSourceBindingChanged) {
-				return emit.Reset(ctx, resource.SourceResetBindingChanged, "Source binding changed.")
+		case <-window:
+			ready, window = queue.ready, nil
+		case <-ready:
+			for events := range slices.Chunk(queue.take(), resource.MaxSourceBatchItems) {
+				changes := make([]resource.SourceChange, len(events))
+				for i, event := range events {
+					changes[i], err = sourceChange(s.resourceType, request.Target, request.Representation, extractor, event)
+					if errors.Is(err, errSourceBindingChanged) {
+						return emit.Reset(ctx, resource.SourceResetBindingChanged, "Source binding changed.")
+					}
+					if err != nil {
+						return err
+					}
+				}
+				if queue.overflow() {
+					return reset()
+				}
+				if err := emit.Changes(ctx, changes, nil); err != nil {
+					return err
+				}
 			}
-			if err != nil {
-				return err
-			}
-			if overflow.Load() {
+			if queue.overflow() {
 				return reset()
 			}
-			if err := emit.Changes(ctx, []resource.SourceChange{change}, nil); err != nil {
-				return err
-			}
+			ready, window = nil, time.After(sourceChangeWindow)
 		}
 	}
 }

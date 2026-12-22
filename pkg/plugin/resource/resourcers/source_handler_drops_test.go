@@ -2,7 +2,6 @@ package resourcers
 
 import (
 	"context"
-	"sync/atomic"
 	"testing"
 
 	sdkdiag "github.com/omniviewdev/plugin-sdk/pkg/diagnostics"
@@ -40,9 +39,8 @@ func TestSourceHandlerCountsWhatItDrops(t *testing.T) {
 		}
 	}
 
-	var overflow atomic.Bool
-	events := make(chan sourceEvent, 1)
-	handler := makeSourceHandler(context.Background(), events, &overflow)
+	queue := newSourceQueue(1)
+	handler := makeSourceHandler(context.Background(), queue)
 
 	handler.OnAdd("not an object", false)                                            // unexpected object type
 	handler.OnDelete(cache.DeletedFinalStateUnknown{Key: "a", Obj: "not an object"}) // unexpected tombstone type
@@ -52,11 +50,11 @@ func TestSourceHandlerCountsWhatItDrops(t *testing.T) {
 	expect("queue_overflow", 0)
 
 	handler.OnAdd(pod, false) // fills the queue of one
-	if overflow.Load() {
+	if queue.overflow() {
 		t.Fatal("the queue overflowed before it was full")
 	}
 	handler.OnAdd(pod, false) // does not fit
-	if !overflow.Load() {
+	if !queue.overflow() {
 		t.Fatal("overflow was not flagged")
 	}
 	expect("queue_overflow", 1)

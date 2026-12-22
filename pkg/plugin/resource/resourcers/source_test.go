@@ -8,6 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
@@ -15,7 +16,9 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
 	fakedynamic "k8s.io/client-go/dynamic/fake"
 	k8stesting "k8s.io/client-go/testing"
@@ -421,4 +424,93 @@ func TestSourceCanonicalConversionErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+// liveSource runs a Source over the fake cluster until its snapshot ended, and
+// returns the emitter that its changes arrive at.
+func liveSource(t *testing.T, cs *clients.ClientSet) *sourceTestEmitter {
+	t.Helper()
+	emitter := &sourceTestEmitter{events: make(chan sourceTestEvent, 64)}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		done <- newBaseResourcer().Source(ctx, cs, resource.SourceRequest{
+			Target: testWatchTarget(), Representation: testWatchRepresentation(),
+			Limits: resource.SourceLimits{MaxBatchItems: resource.MaxSourceBatchItems},
+		}, emitter)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	for !nextSourceTestEvent(t, emitter).boundary {
+	}
+	return emitter
+}
+
+// TestSourceSendsABurstOfChangesTogether verifies that more changes at once than
+// the old queue held reach the host within one window, in order, with no reset.
+func TestSourceSendsABurstOfChangesTogether(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const burst = 5000
+		cs := newFakeClientSet(defaultGVRListKinds())
+		tracker := cs.DynamicClient.(*fakedynamic.FakeDynamicClient).Tracker()
+		emitter := liveSource(t, cs)
+		started := time.Now()
+		for i := range burst {
+			require.NoError(t, tracker.Create(testGVR, newTestPod(fmt.Sprintf("pod-%05d", i), "default"), "default"))
+			if i%50 == 0 {
+				synctest.Wait() // the fake watch holds 100 events
+			}
+		}
+		messages, next := 0, 0
+		for next < burst {
+			event := nextSourceTestEvent(t, emitter)
+			require.Nil(t, event.reset)
+			messages++
+			for _, change := range event.changes {
+				require.Equal(t, fmt.Sprintf("pod-%05d", next), change.Observation.Record.Reference.Address.ID)
+				next++
+			}
+		}
+		require.LessOrEqual(t, time.Since(started), sourceChangeWindow)
+		require.LessOrEqual(t, messages, 1+burst/resource.MaxSourceBatchItems+1)
+	})
+}
+
+// TestSourceKeepsADeleteAndRecreateApart verifies what one window may merge: the
+// states of one object, and never its creation or its deletion.
+func TestSourceKeepsADeleteAndRecreateApart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pod := func(uid, version string) *unstructured.Unstructured {
+			u := newTestPod("db-0", "default")
+			u.SetUID(types.UID(uid))
+			u.SetResourceVersion(version)
+			return u
+		}
+		cs := newFakeClientSet(defaultGVRListKinds(), pod("first", "1"))
+		tracker := cs.DynamicClient.(*fakedynamic.FakeDynamicClient).Tracker()
+		emitter := liveSource(t, cs)
+		// An isolated change is sent at once, and opens the window.
+		require.NoError(t, tracker.Update(testGVR, pod("first", "2"), "default"))
+		synctest.Wait()
+		require.Len(t, emitter.events, 1)
+		require.Equal(t, "2", *nextSourceTestEvent(t, emitter).changes[0].Observation.Record.SourceRevision)
+
+		require.NoError(t, tracker.Update(testGVR, pod("first", "3"), "default"))
+		require.NoError(t, tracker.Update(testGVR, pod("first", "4"), "default"))
+		require.NoError(t, tracker.Delete(testGVR, "default", "db-0"))
+		require.NoError(t, tracker.Create(testGVR, pod("second", "5"), "default"))
+		require.NoError(t, tracker.Update(testGVR, pod("second", "6"), "default"))
+		synctest.Wait()
+		require.Empty(t, emitter.events, "the window is still open")
+
+		changes := nextSourceTestEvent(t, emitter).changes
+		require.Len(t, changes, 3)
+		require.Equal(t, "4", *changes[0].Observation.Record.SourceRevision)
+		require.Equal(t, resource.SourceChangeRemove, changes[1].Kind)
+		require.Equal(t, "first", *changes[1].Reference.Incarnation)
+		require.Equal(t, "second", *changes[2].Observation.Record.Reference.Incarnation)
+		require.Equal(t, "6", *changes[2].Observation.Record.SourceRevision)
+	})
 }
