@@ -151,6 +151,70 @@ func TestNativeDefinitionWatchHoldsOnlyWhatItCanVouchFor(t *testing.T) {
 	})
 }
 
+// A definition that appears or goes is a change of the catalog whether or not any snapshot ever completes: publishing hints and saying so are apart.
+func TestNativeDefinitionWatchSignalsWithoutBookmarks(t *testing.T) {
+	widgets := definitionObject(t, refreshDefinition("widgets", map[string]string{"v1": "One"}))
+	scriptedDefinitionWatch(t, func(watched *scriptedDefinitions, holds func() []string, signals func() int32) {
+		watched.open()
+		stream := watched.stream()
+		synctest.Wait()
+		for _, change := range []func(){
+			func() { stream.Add(widgets.DeepCopy()) },
+			func() { stream.Modify(widgets.DeepCopy()) },
+			func() { stream.Delete(widgets.DeepCopy()) },
+		} {
+			before := signals()
+			change()
+			synctest.Wait()
+			require.Greater(t, signals(), before)
+			require.Empty(t, holds())
+		}
+		stream.Stop()
+		requireSnapshotRequest(t, watched.open())
+		watched.stream().Stop()
+	})
+}
+
+// What was held before a gap goes when the snapshot that should replace it fails or ends without completing.
+func TestNativeDefinitionWatchForgetsWhatItCannotResynchronise(t *testing.T) {
+	widgets := definitionObject(t, refreshDefinition("widgets", map[string]string{"v1": "One"}))
+	for name, fail := range map[string]func(*scriptedDefinitions){
+		"the watch does not open": func(watched *scriptedDefinitions) {
+			watched.answers <- apierrors.NewServiceUnavailable("not now")
+		},
+		"the watch ends first": func(watched *scriptedDefinitions) {
+			stream := watched.stream()
+			stream.Add(widgets.DeepCopy())
+			stream.Stop()
+		},
+		"the watch reports an error": func(watched *scriptedDefinitions) {
+			watched.stream().Error(&apierrors.NewInternalError(context.DeadlineExceeded).ErrStatus)
+		},
+		"the watch never completes": func(watched *scriptedDefinitions) {
+			watched.stream() // the attempt's own deadline ends it
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			scriptedDefinitionWatch(t, func(watched *scriptedDefinitions, holds func() []string, signals func() int32) {
+				watched.open()
+				first := watched.stream()
+				first.Add(widgets.DeepCopy())
+				first.Action(watch.Bookmark, definitionBookmark("10", true))
+				synctest.Wait()
+				first.Error(&apierrors.NewResourceExpired("too old").ErrStatus)
+				requireSnapshotRequest(t, watched.open())
+				require.Equal(t, []string{"widgets"}, holds())
+				before := signals()
+				fail(watched)
+				requireSnapshotRequest(t, watched.open())
+				require.Empty(t, holds())
+				require.Greater(t, signals(), before)
+				watched.stream()
+			})
+		})
+	}
+}
+
 // A server without initial events answers a watch from now with what there is and then its bookmarks: the first one ends the snapshot.
 func TestNativeDefinitionWatchWithoutInitialEvents(t *testing.T) {
 	widgets := definitionObject(t, refreshDefinition("widgets", map[string]string{"v1": "One"}))

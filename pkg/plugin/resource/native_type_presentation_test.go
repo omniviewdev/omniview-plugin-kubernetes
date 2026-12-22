@@ -17,6 +17,8 @@ import (
 	resourceplugin "github.com/omniviewdev/plugin-sdk/pkg/resource/v2/plugin"
 	resourcepb "github.com/omniviewdev/plugin-sdk/proto/resource/v2"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 	"google.golang.org/protobuf/proto"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -272,6 +274,57 @@ func TestNativeCatalogPresentationIsBudgetedAcrossTypes(t *testing.T) {
 	require.Less(t, hinted, definitions)
 }
 
+// The room presentations may take is what the catalog leaves of a frame, so that they are never why a catalog cannot be read. The kinds are read-only: 6,000 of them leave a
+// catalog that the frame holds, with little room to spare.
+func TestNativeCatalogPresentationFitsBesideALargeCatalog(t *testing.T) {
+	const definitions = 6000
+	list := &metav1.APIResourceList{GroupVersion: "example.com/v1"}
+	hints := &nativeCRDHints{}
+	template := definitionObject(t, `{"metadata":{"name":"x"},"spec":{"versions":[{"name":"v1","served":true,"additionalPrinterColumns":[{"name":"N","type":"string","jsonPath":".metadata.name"}]}]}}`)
+	for i := range definitions {
+		plural := fmt.Sprintf("widgets%04d", i)
+		list.APIResources = append(list.APIResources, metav1.APIResource{Name: plural, Kind: fmt.Sprintf("Widget%04d", i), Namespaced: true, Verbs: metav1.Verbs{"get", "list", "watch"}})
+		template.SetName(plural + ".example.com")
+		hints.observe(watch.Added, template)
+	}
+	core := &metav1.APIResourceList{GroupVersion: "v1", APIResources: []metav1.APIResource{{Name: "pods", Kind: "Pod", Namespaced: true, Verbs: metav1.Verbs{"get", "list", "watch"}}}}
+	bindings, err := buildNativeTypes(t.Context(), nativeDiscovery{lists: []*metav1.APIResourceList{core, list}})
+	require.NoError(t, err)
+	hints.apply(bindings)
+	provider := refreshTestProvider()
+	observed, logs := observer.New(zap.WarnLevel)
+	provider.logger = zap.New(observed).Sugar()
+	snapshot, err := provider.assembleNativeCatalog(t.Context(), "route", bindings, nil, nativeTestAny())
+	require.NoError(t, err)
+
+	encoded, err := resourcev2.ToProtoCatalog(snapshot.catalog)
+	require.NoError(t, err)
+	response := &resourcepb.Response{Version: contract.ResourceWire, Result: &resourcepb.Response_Catalog{Catalog: encoded}}
+	data, err := proto.Marshal(response)
+	require.NoError(t, err)
+	require.NoError(t, resourceplugin.ValidateWire(data, response.ProtoReflect().Descriptor()))
+	_, err = resourcev2.FromProtoCatalog(encoded)
+	require.NoError(t, err)
+
+	require.NotNil(t, presentationOf(t, snapshot.catalog, "k8s:/pods").ConditionsField, "a built-in type keeps its hints")
+	without, grouped := 0, 0
+	for token, binding := range snapshot.bindings {
+		presentation := presentationOf(t, snapshot.catalog, token)
+		require.Equal(t, presentation, binding.Descriptor.Presentation, token)
+		if presentation != nil && presentation.Group != "" {
+			grouped++
+		}
+		if presentation == nil || (binding.Definition != nil && len(presentation.Columns) == 0) {
+			without++
+		}
+	}
+	require.Greater(t, grouped, 1000, "the room that is left is used")
+	require.Less(t, grouped, definitions)
+	entries := logs.FilterMessageSnippet("presentation").All()
+	require.Len(t, entries, 1)
+	require.EqualValues(t, without, entries[0].ContextMap()["types"])
+}
+
 func definitionWatchClient(t *testing.T, handler http.HandlerFunc) *clients.ClientSet {
 	t.Helper()
 	server := httptest.NewServer(handler)
@@ -308,8 +361,9 @@ func TestNativeDefinitionWatchReadsWholeDefinitions(t *testing.T) {
 		case <-watchCtx.Done():
 		}
 	})
-	// The first signal covers the gap before the watch opened, and the second is the completed snapshot's.
+	// The first signal covers the gap before the watch opened, the second is the definition's and the third the completed snapshot's.
 	receiveNativeCatalogWatch(t, ctx, signals)
+	require.Zero(t, receiveNativeCatalogWatch(t, ctx, signals))
 	require.Equal(t, 1, receiveNativeCatalogWatch(t, ctx, signals))
 	request := receiveNativeCatalogWatch(t, ctx, requests)
 	require.Equal(t, "/apis/apiextensions.k8s.io/v1/customresourcedefinitions", request.URL.Path)

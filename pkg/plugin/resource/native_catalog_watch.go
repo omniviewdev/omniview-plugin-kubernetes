@@ -135,9 +135,12 @@ var errNativeInitialEventsUnserved = errors.New("the server does not serve a wat
 
 // watchNativeRegistration watches one resource until ctx ends.
 //
+// Every object added, changed or deleted is signalled as it is read, whatever becomes of the hints.
+//
 // With hints, it also keeps them true. A watch with no revision to resume from begins with a snapshot: the objects there are, as the watch's initial events, ended by a bookmark.
 // Only a completed snapshot replaces what is held, because a deletion that was missed is in no later event, and only after one is the watch resumed from a revision. A server
-// without initial events sends the same objects to a watch from now, and its first bookmark ends them. Nothing here lists. A refusal forgets the hints.
+// without initial events sends the same objects to a watch from now, and its first bookmark ends them. Nothing here lists. A refusal forgets the hints, and so does an attempt at
+// a snapshot that does not complete one.
 func watchNativeRegistration(ctx context.Context, resource nativeWatcher, signal func(), hints *nativeCRDHints) {
 	timeout := int64(nativeRegistrationWatchTimeout / time.Second)
 	var version string
@@ -165,6 +168,10 @@ func watchNativeRegistration(ctx context.Context, resource nativeWatcher, signal
 			initialEvents = false
 			continue
 		}
+		// An attempt at a snapshot that failed, or ran out its time without completing one, leaves nothing to vouch for what was held.
+		if snapshot != nil && version == "" && hints.clear() {
+			signal()
+		}
 		delay := nativeCatalogRefreshInterval
 		switch {
 		case apierrors.IsForbidden(err), apierrors.IsUnauthorized(err), apierrors.IsNotFound(err), apierrors.IsMethodNotSupported(err), apierrors.IsNotAcceptable(err):
@@ -187,8 +194,8 @@ func watchNativeRegistration(ctx context.Context, resource nativeWatcher, signal
 	}
 }
 
-// readNativeRegistrationWatch reads one stream to its end and says which revision to resume from. While snapshot is set nothing it reads is used, neither a hint nor a revision,
-// until the bookmark that completes it.
+// readNativeRegistrationWatch reads one stream to its end and says which revision to resume from. While snapshot is set no hint and no revision it reads is used until the
+// bookmark that completes it.
 func readNativeRegistrationWatch(ctx context.Context, stream watch.Interface, version string, signal func(), hints, snapshot *nativeCRDHints, initialEvents bool) (string, error) {
 	defer stream.Stop()
 	for {
@@ -207,6 +214,7 @@ func readNativeRegistrationWatch(ctx context.Context, stream watch.Interface, ve
 				switch {
 				case event.Type != watch.Bookmark:
 					snapshot.observe(event.Type, event.Object)
+					signal()
 				case accessErr != nil || (initialEvents && object.GetAnnotations()[metav1.InitialEventsAnnotationKey] != "true"):
 					return version, errNativeInitialEventsUnserved
 				default:

@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 // Each native type declares how a host that reads type presentation draws it with no screen of its own (resourcev2.TypePresentation; the SDK sends it only to a host that
@@ -14,12 +16,11 @@ import (
 // nativeCustomResourcesGroup is the grouping word of a type outside the built-in groups, which the plugin's sidebar reads. A host reads none of it.
 const nativeCustomResourcesGroup = "custom-resources"
 
-// What the presentations of all types of one catalog may add to it. The transport refuses a whole catalog of more than 262,144 messages, 1,048,576 fields or 32 MiB, and each
-// type's own bounds allow a cluster of many definitions to pass those, so presentations take at most a quarter of the first two and an eighth of the last.
+// What is kept free of a frame beside the catalog and its presentations: the envelope of the response, and what the SDK's controller adds to the catalog it serves.
 const (
-	nativeCatalogHintNodes  = 1 << 16
-	nativeCatalogHintFields = 1 << 18
-	nativeCatalogHintBytes  = 4 << 20
+	nativeCatalogReserveNodes  = 1 << 14
+	nativeCatalogReserveFields = 1 << 16
+	nativeCatalogReserveBytes  = 1 << 20
 )
 
 var (
@@ -89,10 +90,61 @@ func nativeTypePresentation(binding nativeType) *resourcev2.TypePresentation {
 	return presentation
 }
 
-// nativeCatalogPresentations is the presentation of each type of a catalog, within the catalog's budget, and how many types went without their hints. The built-in types come
-// first and then the others by definition name. Every type takes its base first, so that the grouping word outlasts the hints; then each takes its hints, until the first whose
-// hints do not fit, after which none does.
-func nativeCatalogPresentations(bindings map[string]nativeType) (map[string]*resourcev2.TypePresentation, int) {
+// nativeCatalogRoom is what a catalog that declares no presentation leaves of the frame that carries it. The transport refuses a whole catalog of more than
+// resourcev2.MaxValueNodes messages, resourcev2.MaxWireFields fields or resourcev2.MaxMessageBytes, and each type's own bounds allow a cluster of many definitions to pass
+// those, so presentations take only what is left. A catalog that is over a bound without any leaves none.
+func nativeCatalogRoom(catalog resourcev2.Catalog) nativePresentationCost {
+	encoded, err := resourcev2.ToProtoCatalog(catalog)
+	if err != nil {
+		return nativePresentationCost{}
+	}
+	var used nativePresentationCost
+	used.count(encoded.ProtoReflect())
+	return nativePresentationCost{
+		nodes:  resourcev2.MaxValueNodes - nativeCatalogReserveNodes - used.nodes,
+		fields: resourcev2.MaxWireFields - nativeCatalogReserveFields - used.fields,
+		bytes:  resourcev2.MaxMessageBytes - nativeCatalogReserveBytes - proto.Size(encoded),
+	}
+}
+
+// count adds a message and everything in it, as the transport counts a frame: every message, and every occurrence of a field.
+func (c *nativePresentationCost) count(message protoreflect.Message) {
+	c.nodes++
+	message.Range(func(field protoreflect.FieldDescriptor, value protoreflect.Value) bool {
+		switch {
+		case field.IsMap():
+			entries := value.Map()
+			// Each entry is a message of a key and a value.
+			c.nodes += entries.Len()
+			c.fields += 3 * entries.Len()
+			if field.MapValue().Kind() == protoreflect.MessageKind {
+				entries.Range(func(_ protoreflect.MapKey, entry protoreflect.Value) bool {
+					c.count(entry.Message())
+					return true
+				})
+			}
+		case field.IsList():
+			list := value.List()
+			c.fields += list.Len()
+			if field.Kind() == protoreflect.MessageKind {
+				for i := range list.Len() {
+					c.count(list.Get(i).Message())
+				}
+			}
+		default:
+			c.fields++
+			if field.Kind() == protoreflect.MessageKind {
+				c.count(value.Message())
+			}
+		}
+		return true
+	})
+}
+
+// nativeCatalogPresentations is the presentation of each type that fits in room, and how many types went without theirs or without its hints. The built-in types take theirs
+// whole and first. Then, by definition name, each other type takes its base, so that the grouping word outlasts the hints, and after all of those each takes its hints. The
+// first that does not fit ends the taking.
+func nativeCatalogPresentations(bindings map[string]nativeType, room nativePresentationCost) (map[string]*resourcev2.TypePresentation, int) {
 	type named struct {
 		token, name string
 		custom      bool
@@ -111,29 +163,39 @@ func nativeCatalogPresentations(bindings map[string]nativeType) (map[string]*res
 		return strings.Compare(a.name, b.name)
 	})
 
-	budget := nativePresentationCost{nodes: nativeCatalogHintNodes, fields: nativeCatalogHintFields, bytes: nativeCatalogHintBytes}
 	presentations := make(map[string]*resourcev2.TypePresentation, len(order))
-	for _, typ := range order {
+	custom := len(order)
+	for i, typ := range order {
+		if typ.custom {
+			custom = i
+			break
+		}
+		if full := nativeTypePresentation(bindings[typ.token]); room.take(nativeCostOf(full)) {
+			presentations[typ.token] = full
+		}
+	}
+	for _, typ := range order[custom:] {
 		base := nativeBasePresentation(bindings[typ.token])
-		if !budget.take(nativeCostOf(base)) {
+		if !room.take(nativeCostOf(base)) {
 			break
 		}
 		presentations[typ.token] = base
 	}
-	left, spent := 0, false
-	for _, typ := range order {
+	left, spent := len(order)-len(presentations), false
+	for _, typ := range order[custom:] {
 		base := presentations[typ.token]
+		if base == nil {
+			break
+		}
 		full := nativeTypePresentation(bindings[typ.token])
 		if len(full.Columns) == 0 && len(full.StatusField) == 0 && full.ConditionsField == nil {
 			continue
 		}
-		if base != nil && !spent {
-			extra, paid := nativeCostOf(full), nativeCostOf(base)
-			extra.nodes, extra.fields, extra.bytes = extra.nodes-paid.nodes, extra.fields-paid.fields, extra.bytes-paid.bytes
-			if budget.take(extra) {
-				presentations[typ.token] = full
-				continue
-			}
+		extra, paid := nativeCostOf(full), nativeCostOf(base)
+		extra.nodes, extra.fields, extra.bytes = extra.nodes-paid.nodes, extra.fields-paid.fields, extra.bytes-paid.bytes
+		if !spent && room.take(extra) {
+			presentations[typ.token] = full
+			continue
 		}
 		spent = true
 		left++
@@ -141,7 +203,7 @@ func nativeCatalogPresentations(bindings map[string]nativeType) (map[string]*res
 	return presentations, left
 }
 
-// nativePresentationCost is what a presentation adds to an encoded catalog: protobuf messages, field occurrences and, roughly, bytes.
+// nativePresentationCost is what something takes of an encoded frame: protobuf messages, field occurrences and bytes.
 type nativePresentationCost struct{ nodes, fields, bytes int }
 
 func (c *nativePresentationCost) take(cost nativePresentationCost) bool {
