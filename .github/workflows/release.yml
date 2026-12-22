@@ -165,7 +165,7 @@ jobs:
           exit 1
 
       - name: Publish to marketplace
-        uses: omniviewdev/publish-plugin-action@46937e6bdf076c997b76fb01fc7770c7074d9d9c # v1.3.0
+        uses: omniviewdev/publish-plugin-action@bd520291372f64151dae3486d03c719dcb645a21 # v1.4.0
         with:
           api-key: ${{ secrets.OMNIVIEW_API_KEY }}
           api-url: ${{ vars.OMNIVIEW_API_URL }}
@@ -173,6 +173,7 @@ jobs:
           plugin-id: kubernetes
           version: ${{ needs.build.outputs.version }}
           min-ide-version: "0.36.0"
+          changelog-file: release-notes/${{ needs.build.outputs.version }}.md
           artifact-path: dist/
           architectures: ${{ needs.build.outputs.platforms }}
 
