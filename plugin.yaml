@@ -28,6 +28,10 @@ capabilities:
     - metric
     - visuals
     - credential
+    - checks
+checks:
+    packs:
+        - checks/workloads.yaml
 telemetry:
     ui:
         spans:

@@ -1,8 +1,7 @@
-import { isCancelledError, type GraphHistoryNeighbourhood, type HistoryHostV1, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
+import { isCancelledError, sameNeighbourhood, type GraphHistoryNeighbourhood, type HistoryHostV1, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useState } from 'react';
 
 import { follow } from '../history/follow';
-import { sameNeighbourhood } from '../history/refresh';
 import { isUnavailable } from '../history/unavailable';
 
 import { MAX_NODES, OWNS, UP, USES, usedByOf, type UsedBy } from './usedBy';

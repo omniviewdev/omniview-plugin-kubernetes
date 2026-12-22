@@ -1,10 +1,11 @@
+import { sceneOf } from '@omniviewdev/runtime/ui/v2';
 import { describe, expect, it } from 'vitest';
 
 import { momentText } from './format';
 import { historyBanner, historyMarks, topologyBanner, topologyMarks } from './marks';
 import type { Followed } from './recording';
 import { COVERAGE, POD, POD_REFERENCE, at, neighbourhoodOf } from './testing';
-import { sceneOf } from './topology';
+import { TOPOLOGY_SCENE } from './topology';
 import type { Topology } from './useTopology';
 import type { VersionsRead } from './useVersions';
 import { HISTORY, MARKS, TOPOLOGY } from './words';
@@ -86,7 +87,8 @@ const SKIPPED = { skipped: [{ plugin: 'example', connection: 'north', reason: 'n
 /** A Topology as the builders read it: the time, the graph of a read whose coverage is as given, and a strip whose changes are as given. */
 function topologyOf(time: string, coverage: Partial<typeof COVERAGE> = {}, changes: Topology['axis']['changes'] = { kind: 'loading' }): Pick<Topology, 'at' | 'axis' | 'graph' | 'setAt' | 'retryAxis'> {
   const neighbourhood = neighbourhoodOf([{ reference: POD_REFERENCE, depth: 0 }], [], { coverage: { ...COVERAGE, ...coverage } });
-  return { at: time, graph: { kind: 'ready', scene: sceneOf(neighbourhood, kindName), neighbourhood }, axis: { coverage: { kind: 'loading' }, changes }, setAt: () => undefined, retryAxis: () => undefined };
+  const scene = sceneOf(neighbourhood, { ...TOPOLOGY_SCENE, kindName });
+  return { at: time, graph: { kind: 'ready', scene, neighbourhood }, axis: { coverage: { kind: 'loading' }, changes }, setAt: () => undefined, retryAxis: () => undefined };
 }
 
 describe('the banner of the Topology tab', () => {

@@ -1,11 +1,10 @@
-import { changeDensityOf, changeTimes, instantFromMillis, observedBandsOf, undatedChangeTimes, type RangePresetValue, type TimeBand, type TimeBucket, type TimeSpan, type TimeZoneMode } from '@omniviewdev/kit';
-import { coverageUnitsOf, isCancelledError, type GraphHistoryNeighbourhood, type HistoryHostV1, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
+import { changeDensityOf, changeTimes, instantFromMillis, observedBandsOf, parseInstant, undatedChangeTimes, type GraphFlowDirection, type GraphStructureControls, type RangePresetValue, type TimeBand, type TimeBucket, type TimeSpan, type TimeZoneMode } from '@omniviewdev/kit';
+import { coverageUnitsOf, graphLenses, graphLensChoices, isCancelledError, offeredGraphLenses, sameNeighbourhood, sceneOf, settledMillis, type GraphHistoryNeighbourhood, type GraphHistoryResource, type HistoryHostV1, type ResourceReference, type Scene } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { stripOf } from './axis';
 import { follow } from './follow';
-import { sameNeighbourhood, settledMillis } from './refresh';
-import { sceneOf, type Scene } from './topology';
+import { TOPOLOGY_GROUPS, TOPOLOGY_SCENE } from './topology';
 import { isUnavailable } from './unavailable';
 
 /** How far around the object the tab reads, in relationships each way: the rings the canvas draws. */
@@ -17,10 +16,12 @@ const MAX_NODES = 60;
 /** The most changes the strip's bars are made from: one page. A range with more says so and draws no bars. */
 const CHANGES_LIMIT = 500;
 
+const KIT = { parseInstant };
+
 /** What a read is while the host answers that it is not reading the kind just now (`UNAVAILABLE`): it is read again by the next change the host tells of, and it is neither a failure nor an empty answer. */
 type Starting = { readonly kind: 'starting' };
 
-export type GraphRead = { readonly kind: 'loading' } | Starting | { readonly kind: 'failed' } | { readonly kind: 'ready'; readonly scene: Scene; readonly neighbourhood: GraphHistoryNeighbourhood };
+export type GraphRead = { readonly kind: 'loading' } | Starting | { readonly kind: 'failed' } | { readonly kind: 'ready'; readonly scene: Scene<GraphHistoryResource>; readonly neighbourhood: GraphHistoryNeighbourhood };
 
 type CoverageRead = { readonly kind: 'loading' } | Starting | { readonly kind: 'failed' } | { readonly kind: 'ready'; readonly bands: readonly TimeBand[] | undefined };
 type ChangesRead =
@@ -59,6 +60,83 @@ const LOADING = { kind: 'loading' } as const;
 const STARTING: Starting = { kind: 'starting' };
 const AXIS_LOADING: AxisRead = { coverage: LOADING, changes: LOADING };
 
+type Drawing = {
+  readonly graph: GraphRead;
+  readonly structure: GraphStructureControls;
+  readonly direction: GraphFlowDirection;
+  readonly onDirectionChange: (direction: GraphFlowDirection) => void;
+  readonly onCollapse: (id: string, collapsed: boolean) => void;
+  readonly fit: string;
+};
+
+/** The history and its current drawing, with choices local to this tab. */
+export type TopologyView = Topology & Drawing;
+
+/** The frames a person closed in one drawing. Another drawing starts with every frame open. */
+type Closed = { readonly drawing: string; readonly ids: ReadonlySet<string> };
+
+/**
+ * Only the drawing depends on these choices. The read, the populations of the strip and the follow subscription stay the same: Rings and Structure draw the one answer, and the lens, the grouping and the direction ask the host for nothing. The lenses on offer are
+ * the runtime's for what reaches the object, so that this tab and the Graph page offer the same.
+ */
+function useDrawing(read: GraphRead, kindName: (type: string) => string): Drawing {
+  const [layout, setLayout] = useState<GraphStructureControls['layout']>('flow');
+  const [lensId, setLensId] = useState(graphLenses.ownership.id);
+  const [group, setGroup] = useState('default');
+  const [directions, setDirections] = useState<Readonly<Partial<Record<string, GraphFlowDirection>>>>({});
+  const [closed, setClosed] = useState<Closed | undefined>(undefined);
+  const neighbourhood = read.kind === 'ready' ? read.neighbourhood : undefined;
+  const choices = useMemo(() => graphLensChoices(neighbourhood), [neighbourhood]);
+  const lens = choices.find((option) => option.id === lensId) ?? graphLenses.ownership;
+  const flow = useMemo(() => {
+    if (neighbourhood === undefined || layout === 'rings') {
+      return undefined;
+    }
+
+    const groupBy = TOPOLOGY_GROUPS.find((option) => option.value === group)?.groupBy;
+    return sceneOf(neighbourhood, { ...TOPOLOGY_SCENE, kindName, layout, lens, groupBy });
+  }, [neighbourhood, layout, lens, group, kindName]);
+  const lensOptions = useMemo(() => offeredGraphLenses(choices, flow?.centreRoles, lens).map(({ id, label }) => ({ value: id, label })), [choices, flow, lens]);
+  // The centre, the lens and the grouping make another drawing. A read made again, a list selection or a frame that opens do not.
+  const fit = flow === undefined ? String(DEPTH) : JSON.stringify([flow.centreId, lens.id, group]);
+  const ids = closed?.drawing === fit ? closed.ids : undefined;
+  const graph = useMemo(() => {
+    if (read.kind !== 'ready' || flow === undefined) {
+      return read;
+    }
+
+    const groups = ids === undefined ? flow.groups : flow.groups.map((frame) => (ids.has(frame.id) ? { ...frame, collapsed: true } : frame));
+    return { ...read, scene: groups === flow.groups ? flow : { ...flow, groups } };
+  }, [read, flow, ids]);
+
+  return {
+    graph,
+    structure: {
+      layout,
+      onLayoutChange: setLayout,
+      lens: { value: lens.id, options: lensOptions, onValueChange: setLensId },
+      groupBy: { value: group, options: TOPOLOGY_GROUPS, onValueChange: setGroup },
+    },
+    // The person's direction is kept apart from the lens's, and each lens keeps its own.
+    direction: directions[lens.id] ?? flow?.direction ?? lens.direction,
+    onDirectionChange: (direction) => {
+      setDirections((held) => ({ ...held, [lens.id]: direction }));
+    },
+    onCollapse: (id, collapse) => {
+      // Keep the ids of the frames that this drawing has, so that a frame that has left it does not grow the set for ever.
+      const next = new Set<string>();
+      for (const frame of flow?.groups ?? []) {
+        if (frame.id === id ? collapse : ids?.has(frame.id)) {
+          next.add(frame.id);
+        }
+      }
+
+      setClosed(next.size === 0 ? undefined : { drawing: fit, ids: next });
+    },
+    fit,
+  };
+}
+
 /**
  * What the Topology tab reads: the resources around the object and the relationships between them, live or as of an instant, and what the strip under it needs (which stretches were observed, and the changes in the range). The live graph is read
  * again when the host says that the history changed, and on no other cause: no timer reads the history, one read is in flight and any number of changes that come meanwhile are one more, and none is made while the host says the tab is not told of
@@ -66,7 +144,7 @@ const AXIS_LOADING: AxisRead = { coverage: LOADING, changes: LOADING };
  * again for each live answer, and when its range moves. A read that is replaced ends, one that fails is `failed` with a retry of its own (and the next change reads it again), and a read that was cut is said to be. A read the host answers `UNAVAILABLE` is
  * `starting`, and the next change reads it again; what is already drawn stays drawn meanwhile. An answer that says what the last said keeps the last, so that nothing that is drawn is made again for it.
  */
-export function useTopology({ history, reference, historyStart, kindName }: { readonly history: HistoryHostV1; readonly reference: ResourceReference; readonly historyStart: string; readonly kindName: (type: string) => string }): Topology {
+export function useTopology({ history, reference, historyStart, kindName }: { readonly history: HistoryHostV1; readonly reference: ResourceReference; readonly historyStart: string; readonly kindName: (type: string) => string }): TopologyView {
   const key = JSON.stringify(reference.address);
   const [at, setAt] = useState('live');
   const [chosen, setPreset] = useState<RangePresetValue>('24h');
@@ -88,10 +166,10 @@ export function useTopology({ history, reference, historyStart, kindName }: { re
             (neighbourhood) => {
               setGraphHeld((held) => {
                 const was = held.key === key && held.at === at && held.read.kind === 'ready' ? held.read : undefined;
-                return was !== undefined && sameNeighbourhood(was.neighbourhood, neighbourhood) ? held : { key, at, read: { kind: 'ready', scene: sceneOf(neighbourhood, kindName), neighbourhood } };
+                return was !== undefined && sameNeighbourhood(was.neighbourhood, neighbourhood) ? held : { key, at, read: { kind: 'ready', scene: sceneOf(neighbourhood, { ...TOPOLOGY_SCENE, kindName }), neighbourhood } };
               });
               if (at === 'live') {
-                setNowMs(settledMillis(neighbourhood) ?? Date.now());
+                setNowMs(settledMillis(neighbourhood, KIT) ?? Date.now());
                 setAnswers((count) => count + 1);
               }
             },
@@ -119,7 +197,7 @@ export function useTopology({ history, reference, historyStart, kindName }: { re
 
   const { presets, preset, range, bucketMinutes, start } = stripOf(chosen, now, historyStart);
   const { from, to } = range;
-  const units = useMemo(() => (graph.kind === 'ready' ? coverageUnitsOf(graph.neighbourhood.nodes.map((node) => node.resource.reference.address)).units : []), [graph]);
+  const units = useMemo(() => (graph.kind === 'ready' ? coverageUnitsOf(Array.from(graph.scene.byId.values(), (node) => node.resource.reference.address)).units : []), [graph]);
   // The strip is asked again when the range moves and for each live answer, and what it drew stays until the answer comes: only a new object, a new set of populations or a new preset starts it over.
   const axisKey = JSON.stringify([key, units, preset]);
 
@@ -186,5 +264,6 @@ export function useTopology({ history, reference, historyStart, kindName }: { re
     setAttempt((held) => ({ ...held, axis: held.axis + 1 }));
   }, [axisKey]);
 
-  return { graph, axis, at, busy, now, range, bucketMinutes, preset, presets, zone, following: at === 'live', setAt, setPreset, setZone, retryGraph, retryAxis };
+  const drawing = useDrawing(graph, kindName);
+  return { ...drawing, axis, at, busy, now, range, bucketMinutes, preset, presets, zone, following: at === 'live', setAt, setPreset, setZone, retryGraph, retryAxis };
 }

@@ -294,6 +294,32 @@ func TestControllerLinkNamesOnlyTheSingleController(t *testing.T) {
 	}
 }
 
+func TestCreationTimeUsesObjectMetadataOnly(t *testing.T) {
+	pod := podWithStatus(map[string]any{"startTime": "1970-01-01T00:00:10Z"}, "")
+	metadata := pod["metadata"].(map[string]any)
+	for _, stamp := range []any{nil, "", "not a time", "0001-01-01T00:00:00Z", "1970-01-01T00:00:00Z"} {
+		metadata["creationTimestamp"] = stamp
+		values := derive(t, "", "pods", "Pod", object(t, pod)).Facts
+		if _, present := values[CreatedAt]; present {
+			t.Errorf("creationTimestamp %v produced a creation time", stamp)
+		}
+	}
+	metadata["creationTimestamp"] = "1970-01-01T01:00:02.345+01:00"
+	values := derive(t, "", "pods", "Pod", object(t, pod)).Facts
+	if ms, ok := factNumber(t, values, CreatedAt); !ok || ms != 2345 {
+		t.Errorf("createdAt = %v, %t; want 2345", ms, ok)
+	}
+	if ms, ok := factNumber(t, values, StartedAt); !ok || ms != 10000 {
+		t.Errorf("startedAt = %v, %t; want 10000", ms, ok)
+	}
+
+	custom := object(t, map[string]any{"apiVersion": "example.com/v1", "kind": "Widget", "metadata": metadata})
+	values = derive(t, "example.com", "widgets", "Widget", custom).Facts
+	if ms, ok := factNumber(t, values, CreatedAt); !ok || ms != 2345 {
+		t.Errorf("custom resource createdAt = %v, %t; want 2345", ms, ok)
+	}
+}
+
 func TestSecretTypeWithoutValues(t *testing.T) {
 	secret := object(t, map[string]any{"apiVersion": "v1", "kind": "Secret", "type": "kubernetes.io/tls", "metadata": map[string]any{"name": "tls", "namespace": "web"}, "data": map[string]any{"tls.key": "c2VjcmV0"}})
 	derived := derive(t, "", "secrets", "Secret", secret)

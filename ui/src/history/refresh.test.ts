@@ -1,6 +1,7 @@
+import { parseInstant } from '@omniviewdev/kit';
+import { sameNeighbourhood, settledMillis } from '@omniviewdev/runtime/ui/v2';
 import { describe, expect, it } from 'vitest';
 
-import { sameNeighbourhood, settledMillis } from './refresh';
 import { COVERAGE, DEPLOYMENT_REFERENCE, POD_REFERENCE, REPLICA_SET, at, neighbourhoodOf, referenceOf } from './testing';
 
 const SET = referenceOf(REPLICA_SET, 'web-7d');
@@ -33,12 +34,12 @@ describe('whether a read says what the last said', () => {
 
 describe('what an answer is complete up to', () => {
   it('is the instant it names, in milliseconds', () => {
-    expect(settledMillis(neighbourhoodOf([POD_NODE], [], { settled: at('2026-12-05T00:00:30Z') }))).toBe(Date.parse('2026-12-05T00:00:30Z'));
-    expect(settledMillis({ settled: '1796428500123456' })).toBe(1_796_428_500_123);
+    expect(settledMillis(neighbourhoodOf([POD_NODE], [], { settled: at('2026-12-05T00:00:30Z') }), { parseInstant })).toBe(Date.parse('2026-12-05T00:00:30Z'));
+    expect(settledMillis({ settled: '1796428500123456' }, { parseInstant })).toBe(1_796_428_500_123);
   });
 
   it('is nothing when the host names none, and is never the clock', () => {
-    expect(settledMillis(neighbourhoodOf([POD_NODE]))).toBeUndefined();
-    expect(settledMillis(neighbourhoodOf([POD_NODE], [], { settled: '' }))).toBeUndefined();
+    expect(settledMillis(neighbourhoodOf([POD_NODE]), { parseInstant })).toBeUndefined();
+    expect(settledMillis(neighbourhoodOf([POD_NODE], [], { settled: '' }), { parseInstant })).toBeUndefined();
   });
 });

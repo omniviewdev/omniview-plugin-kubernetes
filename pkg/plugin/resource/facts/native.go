@@ -36,6 +36,7 @@ const (
 	DesiredReplicas = "desiredReplicas"
 	ReadyReplicas   = "readyReplicas"
 	Ready           = "ready"
+	CreatedAt       = "createdAt"
 	StartedAt       = "startedAt"
 	Subjects        = "subjects"
 	SubjectCount    = "subjectCount"
@@ -89,6 +90,7 @@ var (
 	nativeFields = []resource.FactField{
 		{Name: Group, Kind: resource.FactKindString, Track: resource.FactTrackNone, Description: "API group of the object; empty for the core group."},
 		{Name: Kind, Kind: resource.FactKindString, Track: resource.FactTrackNone, Description: "Kind of the object."},
+		{Name: CreatedAt, Kind: resource.FactKindNumber, Track: resource.FactTrackLatest, Description: "Object metadata.creationTimestamp, in Unix milliseconds."},
 	}
 	// A rollout changes the images, which is the event worth a timeline. The
 	// primary image follows them, so it is kept as the last value a version saw.
@@ -236,6 +238,12 @@ func (x *Extractor) Fields() []resource.FactField { return slices.Clone(x.native
 func (x *Extractor) Extract(object *unstructured.Unstructured, derived *resource.DerivedFacts) {
 	n := x.native
 	size := len(n.fields)
+	metadata, _ := object.Object["metadata"].(map[string]any)
+	created, valid := timestamp(metadata["creationTimestamp"])
+	hasCreation := valid && created > 0
+	if !hasCreation {
+		size--
+	}
 	if n.workload {
 		size-- // Image belongs to each part, not the object.
 		if n.template == nil {
@@ -248,8 +256,10 @@ func (x *Extractor) Extract(object *unstructured.Unstructured, derived *resource
 	}
 	facts := make(map[string]resource.FactValue, size)
 	facts[Group], facts[Kind] = n.group, n.kind
+	if hasCreation {
+		facts[CreatedAt] = numberFact(created)
+	}
 	derived.Facts = facts
-	metadata, _ := object.Object["metadata"].(map[string]any)
 	x.controller(metadata, derived)
 	if n.links != nil {
 		n.links(x, object.Object, metadata, derived)

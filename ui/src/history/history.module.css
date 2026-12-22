@@ -16,9 +16,10 @@
 .toolbar {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--ov-spacing-12);
+  gap: var(--ov-spacing-8) var(--ov-spacing-12);
   min-block-size: var(--ov-control-height);
 }
 

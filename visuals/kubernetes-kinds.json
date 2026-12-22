@@ -231,6 +231,15 @@
   "rules": [
     {"id": "secret/tls", "target": {"provider": "kubernetes", "type": "k8s:/secrets"}, "when": [{"field": "secretType", "op": "eq", "value": "kubernetes.io/tls"}], "style": {"asset": "key", "tone": "teal"}}
   ],
+  "graph": {
+    "types": [
+      {"target": {"provider": "kubernetes", "type": "k8s:apps/deployments"}, "tier": 0,
+        "chips": [{"fact": "readyReplicas"}, {"fact": "desiredReplicas"}]},
+      {"target": {"provider": "kubernetes", "type": "k8s:apps/replicasets"}, "tier": 1},
+      {"target": {"provider": "kubernetes", "type": "k8s:/pods"}, "tier": 2,
+        "fold": {"atLeast": 3}, "chips": [{"fact": "restarts", "attentionAbove": 0}]}
+    ]
+  },
   "provenance": {
     "glyphs": {
       "kubernetesIcons": {
