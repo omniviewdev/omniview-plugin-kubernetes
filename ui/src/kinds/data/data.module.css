@@ -62,7 +62,7 @@
   min-inline-size: 0;
   border: 1px solid var(--ov-border-subtle);
   border-radius: var(--ov-radius-island);
-  background: var(--ov-bg-island);
+  background: var(--ov-surface-content-cover);
 }
 
 .card[data-state="edited"],
@@ -251,7 +251,7 @@
   padding: var(--ov-spacing-8) var(--ov-spacing-12);
   border: 1px solid var(--ov-accent);
   border-radius: var(--ov-radius-island);
-  background: var(--ov-bg-popup);
+  background: var(--ov-surface-sheet-raised-cover);
   box-shadow: var(--ov-shadow-popup);
 }
 
