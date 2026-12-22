@@ -45,22 +45,31 @@ const (
 	patchOtherObject  = "The cluster answered another object than the one asked."
 )
 
+// nativeServerMetadata are the places of an object's metadata the cluster writes and a person
+// never does. A type's presentation declares them read-only and a patch leaves them as they are.
+var nativeServerMetadata = []resourcev2.FieldPath{
+	{"metadata", "managedFields"}, {"metadata", "generation"}, {"metadata", "resourceVersion"}, {"metadata", "uid"},
+	{"metadata", "creationTimestamp"}, {"metadata", "selfLink"}, {"metadata", "deletionTimestamp"}, {"metadata", "deletionGracePeriodSeconds"},
+}
+
 // patchPinnedPaths are the places a patch leaves as they are: what names the object, and what
-// the cluster writes of its version, its deletion and its field owners. A change of
-// metadata.resourceVersion would take the condition off the update, and the server ignores or
-// restores a change of the others while it stores the rest.
-var patchPinnedPaths = [...]resourcev2.FieldPath{
-	{"apiVersion"}, {"kind"},
-	{"metadata", "name"}, {"metadata", "namespace"}, {"metadata", "uid"},
-	{"metadata", "resourceVersion"}, {"metadata", "generation"}, {"metadata", "creationTimestamp"},
-	{"metadata", "deletionTimestamp"}, {"metadata", "deletionGracePeriodSeconds"}, {"metadata", "managedFields"},
+// the cluster writes of its metadata. A change of metadata.resourceVersion would take the
+// condition off the update, and the server ignores or restores a change of the others while it
+// stores the rest.
+var patchPinnedPaths = append([]resourcev2.FieldPath{{"apiVersion"}, {"kind"}, {"metadata", "name"}, {"metadata", "namespace"}}, nativeServerMetadata...)
+
+// nativeStatusSubresource says whether the kind's status has a subresource of its own, which
+// alone writes it.
+func nativeStatusSubresource(binding nativeType) bool {
+	_, ok := binding.Subresources["status"]
+	return ok
 }
 
 // nativeKeptMembers are the members of an object of the kind that its update ignores: a status
 // with a subresource of its own, and the spec of a CertificateSigningRequest.
 func nativeKeptMembers(binding nativeType) []string {
 	var kept []string
-	if _, ok := binding.Subresources["status"]; ok {
+	if nativeStatusSubresource(binding) {
 		kept = append(kept, "status")
 	}
 	if binding.GVR.Group == "certificates.k8s.io" && binding.GVR.Resource == "certificatesigningrequests" {
@@ -264,7 +273,7 @@ func applyFieldPatch(object map[string]any, patch []resourcev2.FieldChange) erro
 	if len(conflicts) != 0 {
 		return &resourcev2.ResourceOperationError{Code: "CONFLICT", Message: "The Kubernetes object is not as the change expects.", Fields: resourcev2.ConflictFields(patchMoved, conflicts...)}
 	}
-	var pinned [len(patchPinnedPaths)]any
+	pinned := make([]any, len(patchPinnedPaths))
 	for i, path := range patchPinnedPaths {
 		pinned[i], _, _ = patchPlace(object, path)
 	}

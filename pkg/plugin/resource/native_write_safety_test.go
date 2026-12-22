@@ -292,6 +292,7 @@ func TestKubernetesPatchRefusesWhatTheServerKeeps(t *testing.T) {
 		setChange(t, "2026-01-02T03:04:05Z", "metadata", "deletionTimestamp"),
 		setChange(t, int64(0), "metadata", "deletionGracePeriodSeconds"),
 		setChange(t, []any{}, "metadata", "managedFields"),
+		setChange(t, "/api/v1/web", "metadata", "selfLink"),
 	} {
 		api.put(t, path, "apps/v1", "Deployment", deploymentMembers())
 		api.reset()

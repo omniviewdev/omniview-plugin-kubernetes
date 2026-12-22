@@ -26,13 +26,11 @@ const (
 var (
 	nativeCreatedField = resourcev2.FieldPath{"metadata", "creationTimestamp"}
 	nativePhaseField   = resourcev2.FieldPath{"status", "phase"}
-	// The paths the server owns: a person never writes them, and a diff of an edit leaves them out.
-	nativeReadOnlyPaths = []resourcev2.FieldPath{
-		{"status"}, {"metadata", "uid"}, {"metadata", "resourceVersion"}, {"metadata", "generation"},
-		nativeCreatedField, {"metadata", "managedFields"}, {"metadata", "selfLink"},
-	}
-	nativeConditionsPath    = resourcev2.FieldPath{"status", "conditions"}
-	nativeBuiltinConditions = &resourcev2.ConditionsHint{
+	// The paths the server owns: a person never writes them, and a diff of an edit leaves them out. A status is one of them only
+	// where a subresource of its own writes it.
+	nativeReadOnlyWithStatus = append([]resourcev2.FieldPath{{"status"}}, nativeServerMetadata...)
+	nativeConditionsPath     = resourcev2.FieldPath{"status", "conditions"}
+	nativeBuiltinConditions  = &resourcev2.ConditionsHint{
 		Path: nativeConditionsPath, Type: "type", Status: "status", Reason: "reason", Message: "message", Time: "lastTransitionTime",
 	}
 )
@@ -58,9 +56,12 @@ var nativeBuiltinStatus = map[[2]string]struct{ phase, conditions bool }{
 	{"policy", "poddisruptionbudgets"}:                    {conditions: true},
 }
 
-// nativeBasePresentation is what a type declares whatever the cluster says of it: where its creation time is, what the server owns and its grouping word.
+// nativeBasePresentation is what a type declares whatever its definition says of it: where its creation time is, what the server owns and its grouping word.
 func nativeBasePresentation(binding nativeType) *resourcev2.TypePresentation {
-	presentation := &resourcev2.TypePresentation{CreatedField: nativeCreatedField, ReadOnlyPaths: nativeReadOnlyPaths}
+	presentation := &resourcev2.TypePresentation{CreatedField: nativeCreatedField, ReadOnlyPaths: nativeServerMetadata}
+	if nativeStatusSubresource(binding) {
+		presentation.ReadOnlyPaths = nativeReadOnlyWithStatus
+	}
 	if !nativeBuiltinGroup(binding.GVR.Group) {
 		presentation.Group = nativeCustomResourcesGroup
 	}
