@@ -18,7 +18,8 @@ const filters = resourceFilters(
   [
     {
       id: 'state',
-      label: 'State',
+      label: 'Status',
+      aliases: ['State', 'Condition'],
       visual: { icon: 'activity', tone: 'purple' },
       description: 'Match the displayed node state. NotReady takes precedence over a cordon.',
       kind: 'choice',
@@ -75,6 +76,7 @@ export const nodeDefinition: KindDefinition<NodeRow> = {
   identity,
   type: typeOf(identity),
   kind: 'Node',
+  shortNames: ['no'],
   namespaced: false,
   nouns: { one: 'Node', other: 'Nodes' },
   page: 'nodes',

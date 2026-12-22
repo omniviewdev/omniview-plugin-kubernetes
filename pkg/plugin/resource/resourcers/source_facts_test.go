@@ -24,19 +24,31 @@ func TestSourceObservationDerivesFactsOnUpsertOnly(t *testing.T) {
 		"spec": map[string]any{"containers": []any{map[string]any{"name": "web", "image": "nginx:1.27"}}},
 	}}
 	gvr := schema.GroupVersionResource{Version: "v1", Resource: "pods"}
-	upsert, err := sourceObservation(gvr, target, representation, extractor, sourceEvent{kind: "update", object: pod})
+	update, err := sourceChange(gvr, target, representation, extractor, sourceEvent{kind: "update", object: pod})
 	if err != nil {
 		t.Fatal(err)
+	}
+	upsert := update.Observation
+	if upsert == nil {
+		t.Fatal("missing upsert observation")
 	}
 	if upsert.Derived == nil || *upsert.Derived.Facts[facts.PrimaryImage].String != "docker.io/library/nginx" ||
 		len(upsert.Derived.Parts) != 1 || len(upsert.Derived.Links) != 1 || upsert.Derived.Links[0].UID != "rs-uid" {
 		t.Fatalf("upsert derived facts = %+v", upsert.Derived)
 	}
-	removal, err := sourceObservation(gvr, target, representation, extractor, sourceEvent{kind: "delete", object: pod})
+	// The tombstone's body is neither sent nor needed to retire the observed UID.
+	var nested any = "value"
+	for range resource.MaxValueDepth + 1 {
+		nested = []any{nested}
+	}
+	pod.Object["spec"] = nested
+	removal, err := sourceChange(gvr, target, representation, extractor, sourceEvent{kind: "delete", object: pod})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if removal.Derived != nil {
-		t.Fatal("a removal derived facts")
+	if removal.Observation != nil || removal.Kind != resource.SourceChangeRemove || removal.Reference == nil ||
+		removal.Reference.Incarnation == nil || *removal.Reference.Incarnation != "pod-uid" ||
+		removal.SourceRevision == nil || *removal.SourceRevision != "7" {
+		t.Fatalf("unexpected removal: %+v", removal)
 	}
 }

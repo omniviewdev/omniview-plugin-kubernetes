@@ -21,7 +21,8 @@ const filters = resourceFilters(
   [
     {
       id: 'state',
-      label: 'State',
+      label: 'Status',
+      aliases: ['State'],
       visual: { icon: 'activity', tone: 'purple' },
       description: 'Match the displayed claim state.',
       kind: 'choice',
@@ -68,6 +69,7 @@ export const persistentVolumeClaimDefinition: KindDefinition<PersistentVolumeCla
   identity,
   type: typeOf(identity),
   kind: 'PersistentVolumeClaim',
+  shortNames: ['pvc'],
   namespaced: true,
   nouns: { one: 'PersistentVolumeClaim', other: 'PersistentVolumeClaims' },
   page: 'persistentvolumeclaims',

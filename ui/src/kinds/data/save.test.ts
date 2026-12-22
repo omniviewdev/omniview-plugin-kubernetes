@@ -6,10 +6,15 @@ import type { Change } from './draft';
 import { DATA_ACCESS_ACTION, DATA_UPDATE_ACTION, dataActions, failureOf, resultOf, saveInput } from './save';
 
 // What a save says to the plugin's action, and what the page makes of the answer and of a refusal. The input is held to the shape the Go side declares (`editor_data_update.go`, whose tests check the same JSON against the
-// descriptor's schema), and a refusal is said in the words of its class.
-vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => ({ ...(await importActual<typeof runtime>()), callAction: vi.fn() }));
+// descriptor's schema), and a refusal is said in the words of its class. A save is a write, so it runs through the host's `runAction` and hears one of its four outcomes; the access check is a read and stays on `callAction`.
+const older = vi.hoisted(() => ({ host: false }));
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
+  const run = vi.fn();
+  return { ...(await importActual<typeof runtime>()), callAction: vi.fn(), get runAction() { return older.host ? undefined : run; } };
+});
 
 const call = vi.mocked(runtime.callAction);
+const run = vi.mocked(runtime.runAction);
 
 const ROUTE = { connection: 'kind-a' };
 const REFERENCE = {
@@ -97,21 +102,73 @@ describe('why a save did not happen', () => {
   });
 });
 
+const ok = (answer: unknown): runtime.ActionOutcome => ({ status: 'ok', value: runtime.jsonToValue(answer as never) });
+const NONE: readonly Change[] = [{ op: 'remove', key: 'old', base: undefined, force: false }];
+
 describe('the calls', () => {
   beforeEach(() => {
     call.mockReset();
+    run.mockReset();
+    older.host = false;
   });
 
-  it('runs the update for the object the page read, against its incarnation, and answers what it says', async () => {
-    call.mockResolvedValue(runtime.jsonToValue({ status: 'saved', resourceVersion: '8' }));
+  it('runs the update through the host\'s runAction, for the object the page read, against its incarnation, and answers what it says', async () => {
+    run.mockResolvedValue(ok({ status: 'saved', resourceVersion: '8' }));
     const controller = new AbortController();
-    const changes: readonly Change[] = [{ op: 'remove', key: 'old', base: undefined, force: false }];
-    await expect(dataActions('kubernetes', ROUTE, REFERENCE).update('7', changes, controller.signal)).resolves.toEqual({ status: 'saved', version: '8' });
-    expect(call).toHaveBeenCalledWith({
+    await expect(dataActions('kubernetes', ROUTE, REFERENCE).update('7', NONE, controller.signal)).resolves.toEqual({ status: 'saved', version: '8' });
+    expect(run).toHaveBeenCalledWith({
       pluginID: 'kubernetes',
       signal: controller.signal,
-      request: { route: ROUTE, reference: REFERENCE, action: DATA_UPDATE_ACTION, input: runtime.jsonToValue(saveInput('7', changes)) },
+      request: { route: ROUTE, reference: REFERENCE, action: DATA_UPDATE_ACTION, input: runtime.jsonToValue(saveInput('7', NONE)) },
     });
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it('answers a conflict the action reports, with the keys that differ', async () => {
+    run.mockResolvedValue(ok({ status: 'conflict', resourceVersion: '9', keys: ['a'] }));
+    await expect(dataActions('kubernetes', ROUTE, REFERENCE).update('7', NONE, undefined)).resolves.toEqual({ status: 'conflict', version: '9', keys: ['a'] });
+  });
+
+  it('answers that the person did not approve the save when the host says denied, as "Not approved", and asks nothing again', async () => {
+    run.mockResolvedValue({ status: 'denied' });
+    await expect(dataActions('kubernetes', ROUTE, REFERENCE).update('7', NONE, undefined)).resolves.toEqual({ status: 'failed', failure: { kind: 'declined', message: 'Not approved' } });
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('answers that nothing changed when the host says the call was cancelled', async () => {
+    run.mockResolvedValue({ status: 'cancelled' });
+    await expect(dataActions('kubernetes', ROUTE, REFERENCE).update('7', NONE, undefined)).resolves.toEqual({ status: 'cancelled' });
+  });
+
+  it.each([
+    ['CONFLICT', 'replaced', 'It changed while saving'],
+    ['FORBIDDEN', 'forbidden', 'You may not update this'],
+    ['NOT_FOUND', 'gone', 'It no longer exists'],
+    ['UNSUPPORTED', 'immutable', 'This cannot be changed'],
+    ['INVALID_REQUEST', 'invalid', 'The cluster refused it'],
+  ])('answers an error of class %s as %s, in the page\'s words and not the host\'s', async (code, kind, message) => {
+    run.mockResolvedValue({ status: 'error', code, message: 'The host said something.' });
+    await expect(dataActions('kubernetes', ROUTE, REFERENCE).update('7', NONE, undefined)).resolves.toEqual({ status: 'failed', failure: { kind, message } });
+  });
+
+  it('shows the host\'s public sentence as it was given for a class the page has no words for, and "Not saved" when there is none', async () => {
+    run.mockResolvedValue({ status: 'error', code: 'TIMEOUT', message: 'The cluster did not answer in time.' });
+    await expect(dataActions('kubernetes', ROUTE, REFERENCE).update('7', NONE, undefined)).resolves.toEqual({ status: 'failed', failure: { kind: 'unavailable', message: 'The cluster did not answer in time.' } });
+    run.mockResolvedValue({ status: 'error', code: 'TIMEOUT', message: '' });
+    await expect(dataActions('kubernetes', ROUTE, REFERENCE).update('7', NONE, undefined)).resolves.toEqual({ status: 'failed', failure: { kind: 'unavailable', message: 'Not saved' } });
+  });
+
+  it('shows the host\'s sentence for RESOURCE_LIMIT, which the host also gives for its own quota of runs, and never says the payload was too big', async () => {
+    run.mockResolvedValue({ status: 'error', code: 'RESOURCE_LIMIT', message: 'Too many actions are running.' });
+    await expect(dataActions('kubernetes', ROUTE, REFERENCE).update('7', NONE, undefined)).resolves.toEqual({ status: 'failed', failure: { kind: 'limit', message: 'Too many actions are running.' } });
+    run.mockResolvedValue({ status: 'error', code: 'RESOURCE_LIMIT', message: '' });
+    await expect(dataActions('kubernetes', ROUTE, REFERENCE).update('7', NONE, undefined)).resolves.toEqual({ status: 'failed', failure: { kind: 'limit', message: 'Not saved' } });
+  });
+
+  it('says so, and runs nothing, on a host whose runtime has no runAction', async () => {
+    older.host = true;
+    await expect(dataActions('kubernetes', ROUTE, REFERENCE).update('7', NONE, undefined)).resolves.toEqual({ status: 'failed', failure: { kind: 'unavailable', message: 'Saving needs a newer Omniview' } });
+    expect(call).not.toHaveBeenCalled();
   });
 
   it('asks whether the person may update, and nothing else', async () => {
@@ -121,15 +178,15 @@ describe('the calls', () => {
   });
 
   it('refuses an answer that is not the one the action declares', async () => {
-    call.mockResolvedValue(runtime.jsonToValue({ status: 'merged' }));
+    run.mockResolvedValue(ok({ status: 'merged' }));
     await expect(dataActions('kubernetes', ROUTE, REFERENCE).update('7', [], undefined)).rejects.toBeInstanceOf(TypeError);
     call.mockResolvedValue(runtime.jsonToValue({ update: 'yes' }));
     await expect(dataActions('kubernetes', ROUTE, REFERENCE).access()).rejects.toBeInstanceOf(TypeError);
   });
 
-  it('lets the host\'s refusal through as it came, so that its class can be read', async () => {
+  it('lets the host\'s refusal of a read through as it came, so that its class can be read', async () => {
     const failure = refusal('FORBIDDEN', runtime.ErrorTypes.RESOURCE_FORBIDDEN, 403);
     call.mockRejectedValue(failure);
-    await expect(dataActions('kubernetes', ROUTE, REFERENCE).update('7', [], undefined)).rejects.toBe(failure);
+    await expect(dataActions('kubernetes', ROUTE, REFERENCE).access()).rejects.toBe(failure);
   });
 });

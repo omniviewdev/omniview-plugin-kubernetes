@@ -93,7 +93,7 @@ moved here with its tests: the branch's history has the move byte for byte, then
 
 **The palette.** The plugin registers no palette provider. Its kinds are rows of the host's own "Go to", and each sidebar entry carries the words a person types for it as `keywords`
 (the Kind, `Pod`, and the `kubectl` short names, `po`, `svc`, `deploy`, `cm`, `ns`: `ui/src/kinds/index.ts`), which the host ranks as a name. The short names are in
-`ui/src/palette/shortNames.ts`, held by `shortNames.test.ts` to a real server's API discovery (the catalog does not carry them). A host that predates the keywords loads the
+each kind's definition (`shortNames`, in `ui/src/kinds/<kind>/definition.ts`), held by `ui/src/kinds/index.test.ts` to a real server's API discovery (`ui/src/palette/fixtures/discovery.json`). A host that predates the keywords loads the
 plugin and ignores them. Resource search will be a `search` provider of the plugin's, later.
 
 **Resource actions.** Omniview projects the backend action catalog into resource menus,
@@ -543,7 +543,7 @@ Native and Helm resource sidebars and drawer factories register through `extensi
 
 Standard resource YAML drawers submit through the resource-v2 mutation hook using the original contextual route, reference, known incarnation, and observed revision. The editor requires catalog-advertised `mutationUpdate` support for the exact scope; the catalog's `update` capability describes advisory watch updates, not writes. Missing identity, unavailable catalog metadata, and non-mutating resources cannot submit. YAML integers retain their exact values through tagged Value conversion. Pending writes reject duplicate submits, parse and native failures retain the draft, and only a successful native mutation replaces the dirty baseline with the returned record. Target/reference changes retire the old editor state, so late results cannot overwrite another resource. Successful writes use the runtime's canonical resource-query invalidation.
 
-Relationships are declared in the SDK's vocabulary and read by the host's one extractor from the body of each object; the plugin resolves none on request (`ResolveRelationships` answers `UNSUPPORTED`). The declarations (`resourcers/relationships.go`) are owner references (the owned object holds `owns`), what a Pod spec reads (the account it runs as, the claims, ConfigMaps and Secrets its volumes and variables name, what it pulls images with, its Node), selectors (a Service's, a NetworkPolicy's, a PodDisruptionBudget's), the Service an EndpointSlice is `member_of` and the Pods its endpoints `expose`, the Deployment or StatefulSet an HPA `manages`, the Role or ClusterRole a binding `uses` (by `roleRef.kind`), the Service a TargetGroupBinding of the AWS load balancer controller `uses` (`spec.serviceRef.name`), the Pods a SecurityGroupPolicy `selects` (`spec.podSelector`), and what an Ingress routes to. What no path in the body says is a derived link of the facts of its kind (`resource/facts`): every object holds `owns` for its single controlling owner, a StatefulSet `uses` the claims its templates make (`<template>-<name>-<ordinal>`), a binding holds `kubernetes.grants` for each ServiceAccount among its subjects, and a Helm release holds `member_of` for each member it rendered. The host records a link only for a type that holds a declaration, so a kind that needs links has one too. A relation of the plugin's own is named under its ID (`pkg/pluginid`), which the host checks. `TestTheRelationshipsTheHostIsGivenAreTheGolden` holds all of this, for every type of a catalog and the links of a small cluster, as `testdata/relationships/relationships.golden.json`.
+Relationships are declared in the SDK's vocabulary and read by the host's one extractor from the body of each object; the plugin resolves none on request. The declarations (`resourcers/relationships.go`) are owner references (the owned object holds `owns`), what a Pod spec reads (the account it runs as, the claims, ConfigMaps and Secrets its volumes and variables name, what it pulls images with, its Node), selectors (a Service's, a NetworkPolicy's, a PodDisruptionBudget's), the Service an EndpointSlice is `member_of` and the Pods its endpoints `expose`, the Deployment or StatefulSet an HPA `manages`, the Role or ClusterRole a binding `uses` (by `roleRef.kind`), the Service a TargetGroupBinding of the AWS load balancer controller `uses` (`spec.serviceRef.name`), the Pods a SecurityGroupPolicy `selects` (`spec.podSelector`), and what an Ingress routes to. What no path in the body says is a derived link of the facts of its kind (`resource/facts`): every object holds `owns` for its single controlling owner, a StatefulSet `uses` the claims its templates make (`<template>-<name>-<ordinal>`), a binding holds `kubernetes.grants` for each ServiceAccount among its subjects, and a Helm release holds `member_of` for each member it rendered. The host records a link only for a type that holds a declaration, so a kind that needs links has one too. A relation of the plugin's own is named under its ID (`pkg/pluginid`), which the host checks. `TestTheRelationshipsTheHostIsGivenAreTheGolden` holds all of this, for every type of a catalog and the links of a small cluster, as `testdata/relationships/relationships.golden.json`.
 
 The graph records changes to a Pod's `ready` (all regular containers ready, once any report) and `startedAt` (`status.startTime` in Unix milliseconds). RoleBindings and ClusterRoleBindings list up to 64 `subjects` as `Kind/namespace/name` within 1 KiB of JSON; users and groups have an empty namespace. The list is independent of the links to ServiceAccounts. A ConfigMap observation can report `dataChangedAt`, the latest `managedFields` time for `f:data`, in Unix milliseconds. It reads no data keys or values. **ConfigMaps remain sensitive:** history records neither the timestamp nor any label or fact. A Secret never derives this timestamp.
 
@@ -757,8 +757,11 @@ The SDK serves profiling on a loopback-only endpoint. Treat profile files as sen
 
 When host telemetry is enabled, each Kubernetes informer source emits a
 `kubernetes.source.snapshot` span. The span ends when its initial snapshot
-finishes; it does not remain open for the lifetime of the watch. The
-`k8s.resource` attribute identifies the resource type, not a cluster or object.
+finishes; it does not remain open for the lifetime of the watch.
+`kubernetes.resource.request` shows each GET, LIST or WATCH attempt through
+response headers, including retries and HTTP status when available. Resource
+kinds outside the built-in allowlist appear as `other`. These spans omit
+cluster and object names, request URLs and API error messages.
 
 SDK v0.19.1 adds the host's optional Client ID to plugin trace resources as
 `omniview.client.id` and to Pyroscope profiles as `omniview_client_id`.
@@ -1419,7 +1422,10 @@ the matching host backend. Registry-only CI consumes the published packages
 through the checked-in frozen lockfile, without a source-workspace fallback.
 The published runtime and Vite plugin must match; host application builds use the host lockfile.
 The backend replaces grpc-go with `github.com/omniviewdev/grpc-go` at
-`v1.85.1-0.20261107225428-6ba964c95af2` for source-session receive controls.
+`v1.85.1-0.20261221020036-f971715c210a` for source-session receive controls
+and recovery after a server write failure. With local diagnostics enabled,
+the SDK can save a bounded writer-failure report in the plugin crash directory.
+Set `OMNIVIEW_FLIGHT_RECORDER=off` to disable that capture.
 The shared partial-status row has a tracked transient layout limitation:
 [`omniviewdev/ui#117`](https://github.com/omniviewdev/ui/issues/117).
 No Kubernetes-specific CSS or copied panel composition hides that gap.
@@ -1472,9 +1478,10 @@ Node versions that also expose process-global Web Storage.
 
 ### Frontend lint contract
 
-ESLint 10 retains type-aware typescript-eslint checks through the JavaScript
-TypeScript 6 API (`typescript` aliases `@typescript/typescript6`), while `tsc`
-uses the native TypeScript 7 compiler. Do not suppress unsupported-version warnings.
+Run `pnpm lint` from `ui/` to check both rule sets in parallel. Oxlint runs
+JavaScript and TypeScript checks, including type-aware checks on production
+sources. ESLint runs the React, import, accessibility and view rules with a
+content cache. `pnpm lint:fix` runs both fixers in sequence.
 React checks map explicitly to `@eslint-react`; import and accessibility checks
 use `import-x` and `jsx-a11y-x`. Current React Hooks/compiler diagnostics cover
 compiled sources without enabling a broader React preset.
@@ -1495,7 +1502,7 @@ node --test ui/scripts/eslint/*.test.mjs
 ```
 
 For live feedback on an edited plugin view, run `pnpm lint:views src/rbac/Permissions.tsx` from `ui/`.
-The full CI config and this syntax-only config both use `@omniviewdev/vite-plugin/eslint`.
+The full ESLint config and the view-only config both use `@omniviewdev/vite-plugin/eslint`.
 Both check `src/**/*.{ts,tsx}` except `*.test.ts` / `*.test.tsx` files.
 The guards flag native `<select>` elements and background-fetch checks that hide readable content.
 The fast command does not load a TypeScript project, run tests, or start a browser.
@@ -1568,9 +1575,9 @@ to use a production cluster.
 
 ### Releasing
 
-Commit matching versions in `plugin.yaml`, `plugin.json`, `.package/plugin.yaml`
-and `ui/package.json` before creating a `vX.Y.Z` tag (or dispatching the release
-workflow with `X.Y.Z`).
+Commit matching versions in `plugin.yaml`, `plugin.json` and `ui/package.json`
+before creating a `vX.Y.Z` tag (or dispatching the release workflow with
+`X.Y.Z`).
 The release workflow checks those committed values; it never pushes version
 changes back to `main`. The Go module and UI lockfile must resolve published
 dependencies without a sibling checkout or workspace replacements. Local

@@ -9,7 +9,11 @@ import { persistentVolumeClaimOf, persistentVolumeOverview } from './detail';
 
 const record = (object: unknown) => hostRecord(object, undefined, persistentVolumeDefinition.type);
 const metadata = { name: 'pvc-1234', creationTimestamp: '2026-11-17T20:00:00Z', labels: { tier: 'data' }, annotations: { 'pv.kubernetes.io/provisioned-by': 'ebs.csi.aws.com' } };
-const refsOf = (object: unknown) => persistentVolumeOverview(record(object)).details.flatMap((fact) => (fact.value.kind === 'ref' ? [fact.value.ref] : []));
+const refsOf = (object: unknown) => {
+  const refs: Array<{ readonly kind: string; readonly name: string; readonly namespace?: string | undefined }> = [];
+  persistentVolumeOverview(record(object), (ref) => { refs.push(ref); return undefined; });
+  return refs;
+};
 
 describe('the page of a PersistentVolume', () => {
   const bound = {
@@ -48,7 +52,7 @@ describe('the page of a PersistentVolume', () => {
   });
 
   it('links the claim to the page of the PersistentVolumeClaim in its namespace, and the class to the page of the StorageClass', () => {
-    const targets = persistentVolumeOverview(record(bound)).details.flatMap((fact) => (fact.value.kind === 'ref' ? [[fact.label, detailTarget(fact.value.ref)] as const] : []));
+    const targets = persistentVolumeOverview(record(bound), detailTarget).details.flatMap((fact) => (fact.cell.kind === 'ref' ? [[fact.label, fact.cell.to] as const] : []));
     expect(targets).toEqual([
       ['Storage class', { page: 'storageclass', params: { name: 'fast' } }],
       ['Claim', { page: 'persistentvolumeclaim', params: { namespace: 'shop', name: 'data' } }],

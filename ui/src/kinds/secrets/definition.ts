@@ -16,6 +16,7 @@ export const secretDefinition: KindDefinition<SecretRow> = {
   identity,
   type: typeOf(identity),
   kind: 'Secret',
+  shortNames: [],
   namespaced: true,
   nouns: { one: 'Secret', other: 'Secrets' },
   page: 'secrets',
@@ -34,6 +35,7 @@ export const secretDefinition: KindDefinition<SecretRow> = {
       {
         id: 'type',
         label: 'Type',
+        aliases: ['Kind'],
         visual: { icon: 'key-round', tone: 'blue' },
         description: 'Match the exact Secret type, including custom types.',
         kind: 'string',
@@ -56,7 +58,7 @@ export const secretDefinition: KindDefinition<SecretRow> = {
           return flag.value ? 'true' : 'false';
         },
       },
-    ], { hiddenAnnotationKeys: ['kubectl.kubernetes.io/last-applied-configuration'] }),
+    ], { pinned: ['type'], hiddenAnnotationKeys: ['kubectl.kubernetes.io/last-applied-configuration'] }),
   },
   fields: [
     {

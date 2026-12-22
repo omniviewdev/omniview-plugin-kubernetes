@@ -17,7 +17,6 @@ import { podDefinition } from '../kinds/pods/definition';
 import { statefulSetDefinition } from '../kinds/statefulsets/definition';
 import { settled, useKindRows, type KindView } from '../kinds/useKindRows';
 import { ALL_NAMESPACES } from '../sidebar/scope';
-import { useCountChanges } from '../sidebar/useCountChanges';
 import { useNamespaceScope } from '../sidebar/useNamespaceScope';
 
 import { claimRule, daemonSetRule, failingOf, jobRule, nextStuck, nodeRule, observe, podRule, workloadRule, type KindWords, type Observation, type Rule } from './assess';
@@ -81,16 +80,6 @@ export function useOverviewPage({ plugin, route, scope: selection }: ContextV1):
   const claims = useKindRows(persistentVolumeClaimDefinition, options);
   const nodes = useKindRows(nodeDefinition, options);
   const namespaces = useKindRows(namespaceDefinition, options);
-  // The nine views follow the cluster. When one of them counts a number of objects that is not the sidebar's, the kind changed (also while no page held it open), and the sidebar, which reads its own count of a kind once and never by the clock, is told and reads it again (`sidebar/useCountChanges.ts`).
-  useCountChanges(plugin, connectionID, podDefinition, narrowed, pods);
-  useCountChanges(plugin, connectionID, deploymentDefinition, narrowed, deployments);
-  useCountChanges(plugin, connectionID, statefulSetDefinition, narrowed, statefulSets);
-  useCountChanges(plugin, connectionID, daemonSetDefinition, narrowed, daemonSets);
-  useCountChanges(plugin, connectionID, jobDefinition, narrowed, jobs);
-  useCountChanges(plugin, connectionID, cronJobDefinition, narrowed, cronJobs);
-  useCountChanges(plugin, connectionID, persistentVolumeClaimDefinition, narrowed, claims);
-  useCountChanges(plugin, connectionID, nodeDefinition, narrowed, nodes);
-  useCountChanges(plugin, connectionID, namespaceDefinition, narrowed, namespaces);
   // The facts of a connection are read for one that is connected: a stopped connection has none to say, and a read of them never starts it.
   const metadata = useConnectionMetadata({ pluginID: plugin, connectionID, enabled: connected });
 
@@ -133,7 +122,12 @@ export function useOverviewPage({ plugin, route, scope: selection }: ContextV1):
   const nodeCount = nodeCountOf(inputs.nodes);
   const placement = connectionID === undefined ? undefined : clusterPlacement(connectionID, clusterOverviewFacts(connection.chosen?.labels ?? {}, { snapshot, transportAvailable, supported, isLoading, error }, nodeCount));
   const refresh = async (): Promise<void> => {
-    await Promise.all([...reads.map(({ view, observation }) => (observation.problem?.retry ?? view.refresh)()), settled(async () => metadata.refresh())]);
+    // Every read is asked, and the refresh is over when the last has answered. A read whose request the host could not take rejects (`KindView.refresh`), and the page says that the refresh did not finish.
+    const answers = await Promise.allSettled([...reads.map(({ view, observation }) => (observation.problem?.retry ?? view.refresh)()), settled(async () => metadata.refresh())]);
+    const refused = answers.find((answer) => answer.status === 'rejected');
+    if (refused !== undefined) {
+      throw refused.reason;
+    }
   };
   // The facts are refreshing while a refresh runs on facts that are on screen; the first observation of a connection is not a refresh of anything.
   const refreshing = reads.some(({ view }) => view.refreshing) || (snapshot?.refreshing === true && Object.keys(snapshot.entries).length > 0);

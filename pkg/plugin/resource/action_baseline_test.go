@@ -160,7 +160,7 @@ func TestActionBaselineKubernetesCatalogFixture(t *testing.T) {
 	wantCounts := map[string]int{
 		"k8s:/configmaps": 1, "k8s:/nodes": 7, "k8s:/pods": 5, "k8s:/secrets": 3, "k8s:/serviceaccounts": 3,
 		"k8s:apps/daemonsets": 4, "k8s:apps/deployments": 10, "k8s:apps/statefulsets": 8, "k8s:batch/cronjobs": 5,
-		"k8s:rbac.authorization.k8s.io/roles": 3, "k8s:rbac.authorization.k8s.io/clusterroles": 3,
+		"k8s:rbac.authorization.k8s.io/roles": 2, "k8s:rbac.authorization.k8s.io/clusterroles": 2,
 		"k8s:authentication.k8s.io/tokenreviews": 1, "k8s:certificates.k8s.io/certificatesigningrequests": 2,
 		"k8s:cert-manager.io/certificates": 2, "k8s:pkg.crossplane.io/providerrevisions": 3, "k8s:metrics.k8s.io/pods": 2,
 		helm.ReleaseType: 13, helm.RepositoryType: 3, helm.ChartType: 4, auditType: 0,
@@ -203,9 +203,9 @@ func TestActionBaselineKubernetesCatalogFixture(t *testing.T) {
 	require.Len(t, fixture.Actions, 19)
 	require.Len(t, fixture.ConnectionActions, 4)
 	require.Empty(t, fixture.PluginActions)
-	require.Len(t, ids, 54)
-	require.Equal(t, map[sdkaction.Scope]int{sdkaction.ScopeInstance: 63, sdkaction.ScopeType: 19, sdkaction.ScopeConnection: 4}, scopes)
-	require.Equal(t, map[sdkaction.Effect]int{sdkaction.EffectRead: 52, sdkaction.EffectWrite: 25, sdkaction.EffectDestructive: 9}, effects)
+	require.Len(t, ids, 53)
+	require.Equal(t, map[sdkaction.Scope]int{sdkaction.ScopeInstance: 61, sdkaction.ScopeType: 19, sdkaction.ScopeConnection: 4}, scopes)
+	require.Equal(t, map[sdkaction.Effect]int{sdkaction.EffectRead: 50, sdkaction.EffectWrite: 25, sdkaction.EffectDestructive: 9}, effects)
 	require.Equal(t, 4, streaming)
 
 	for id, types := range map[string][]string{
@@ -291,7 +291,7 @@ func actionBaselineRBACFixture(t testing.TB, pageSize int) (rbacConsumer, resour
 		},
 	}
 	discovery := []*metav1.APIResourceList{{GroupVersion: actionBaselineRBACGroup + "/v1", APIResources: apis}}
-	consumer := newRBACConsumerWithDiscovery(t, metav1.Verbs{"get"}, discovery, role)
+	consumer := newRBACConsumerWithTargets(t, metav1.Verbs{"get"}, nil, discovery, role)
 	request := consumer.request(t, "roles", role.Name, role.Namespace)
 	request.Input = editorTestValue(t, map[string]any{
 		"resourceVersion": role.ResourceVersion, "mode": "all", "group": actionBaselineRBACGroup, "pageSize": pageSize,

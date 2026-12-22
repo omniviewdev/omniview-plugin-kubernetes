@@ -87,13 +87,13 @@ describe('a StatefulSet that states every optional row of the Details card (deta
   it('spans the whole width for the selector only, and says the revision as an identifier', () => {
     const { details } = statefulSetOverview(record(object));
     expect(details.filter((fact) => fact.wide === true).map((fact) => fact.label)).toEqual(['Selector']);
-    expect(details.find((fact) => fact.label === 'Revision')?.value).toMatchObject({ kind: 'text', mono: true });
+    expect(details.find((fact) => fact.label === 'Revision')?.cell).toMatchObject({ kind: 'text', mono: true });
   });
 
   it('names the governing Service and the service account as objects of the namespace, drawn with the name alone', () => {
     const { details } = statefulSetOverview(record(object));
-    expect(details.find((fact) => fact.label === 'Service')?.value).toEqual({ kind: 'ref', ref: { kind: 'Service', name: 'ordered-db', namespace: 'detail' }, text: 'ordered-db' });
-    expect(details.find((fact) => fact.label === 'Service account')?.value).toEqual({ kind: 'ref', ref: { kind: 'ServiceAccount', name: 'builder', namespace: 'detail' }, text: 'builder' });
+    expect(details.find((fact) => fact.label === 'Service')?.cell).toEqual({ kind: 'ref', text: 'ordered-db' });
+    expect(details.find((fact) => fact.label === 'Service account')?.cell).toEqual({ kind: 'ref', text: 'builder' });
   });
 });
 
@@ -233,7 +233,7 @@ describe('the strategy, the selector and the counts, against `kubectl describe`'
 
     it(`${id}: the Selector row is describe's selector, chip for chip`, () => {
       const fact = statefulSetOverview(record(object)).details.find((candidate) => candidate.label === 'Selector');
-      const shown = fact?.value.kind === 'tags' ? fact.value.items.map((item) => (item.value === undefined ? item.key : `${item.key}=${item.value}`)) : [];
+      const shown = fact?.cell.kind === 'tags' ? fact.cell.items.map((item) => (item.value === undefined ? item.text : `${item.text}=${item.value}`)) : [];
       expect(shown.sort()).toEqual((fields.get('Selector') ?? '').split(',').sort());
     });
 

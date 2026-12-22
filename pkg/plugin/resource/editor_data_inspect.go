@@ -39,7 +39,9 @@ import (
 //   - The trail of a call is ids and an outcome, never a key's name or a value.
 //   - It is not offered to agents (it is a hidden protocol, and says so) and needs no confirmation: what it hands out is what a certificate's holder gives to anyone who connects.
 //
-// The SDK has no subscribable action, so a page asks again when the object's revision changes (`ui/src/certs/useInspection.ts`).
+// It follows the object it is declared for (`Follows.Self`): a read binding of the host runs it again when the object has a new revision, so a certificate that is rotated in the cluster is the
+// one an open viewer shows. The summary of a TLS Secret's certificate on its Overview is not read through this action: it is the facts of the record (`facts/certificate.go`), and this action is
+// read for the viewer, for the Data tab and for the Overview cards of the other keys it describes (a pull Secret, a service account token, a ConfigMap that holds a bundle).
 const dataInspectAction = "kubernetes.data-inspect.v1"
 
 const (
@@ -53,7 +55,7 @@ func dataInspectDescriptor() sdkaction.Descriptor {
 	return sdkaction.Descriptor{
 		ID:           dataInspectAction,
 		Label:        "Describe what the keys hold",
-		Description:  "Reads this ConfigMap or Secret and describes what its keys hold that is public: certificates and their chain, certificate requests, public keys, what kind of private key a key holds (never the key), the registries of a pull Secret (never a password) and the claims of a service account token (never the token).",
+		Description:  "Describes what the keys of this ConfigMap or Secret hold that is public. It reads certificates and their chain, certificate requests, public keys, what kind of private key a key holds (never the key), the registries of a pull Secret (never a password) and the claims of a service account token (never the token).",
 		Icon:         "shield-check",
 		Group:        "inspection",
 		Order:        80,
@@ -62,6 +64,7 @@ func dataInspectDescriptor() sdkaction.Descriptor {
 		Hidden:       true,
 		Presentation: &sdkaction.Presentation{Agent: ptr.To(false)},
 		Idempotent:   true,
+		Follows:      &sdkaction.Follows{Self: true},
 		ParamsSchema: &sdkaction.Schema{AdditionalProperties: ptr.To(false)},
 		OutputSchema: &sdkaction.Schema{
 			Properties: map[string]sdkaction.SchemaProperty{

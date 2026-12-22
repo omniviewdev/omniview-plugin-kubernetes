@@ -9,6 +9,7 @@ import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { fakeBindings } from '../certs/testing';
 import { kindPages } from '../kinds';
 import { configMapDefinition } from '../kinds/configmaps/definition';
 import { deploymentDefinition } from '../kinds/deployments/definition';
@@ -20,6 +21,7 @@ vi.mock('@omniviewdev/runtime/ui/v2', async (load) => ({
   ...(await load<typeof runtime>()),
   useConnections: () => ({ connections: { data: [{ id: 'west', name: 'West' }] } }),
   useConnectionMetadata: vi.fn(),
+  useBinding: vi.fn(),
   extensionRootOf: vi.fn(),
 }));
 vi.mock('../kinds/detail/useKindObject', () => ({ useKindObject: vi.fn() }));
@@ -27,7 +29,11 @@ afterEach(() => {
   cleanup();
   vi.resetAllMocks();
 });
-beforeEach(() => know());
+beforeEach(() => {
+  know();
+  // The ConfigMap page names what its keys hold through `useBinding`; this file is about the menus, so that read is on its way.
+  vi.mocked(runtime.useBinding).mockImplementation(fakeBindings().use as never);
+});
 
 const identity = { name: 'api', namespace: 'team' };
 const managerLabel = 'extensions.omniview.dev/managed-by';

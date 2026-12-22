@@ -22,6 +22,28 @@ const testCacheDirectory =
 const testRequire = createRequire(createRequire(import.meta.url).resolve('@testing-library/react'));
 const renderRequire = createRequire(testRequire.resolve('react-dom/client'));
 
+// TSX suites render components. These TypeScript suites also mount React hooks.
+const browserTests = [
+  'src/**/*.{test,spec}.tsx',
+  'src/connection.test.ts',
+  'src/forward/{service,useForward,workload}.test.ts',
+  'src/history/follow.test.ts',
+  'src/kinds/data/useDiagnostics.test.ts',
+  'src/landing/organization/{identities,store}.test.ts',
+  'src/pod/forward/command.test.ts',
+  'src/podspec/tab/useRevision.test.ts',
+  'src/rbac/usePermissionWindow.test.ts',
+  'src/writesNotThroughCallAction.test.ts',
+];
+
+// The runtime checks the prototype of certificate fixtures. Structured clones
+// cross VM realms, so run these through native forks rather than relaxing admission.
+const nativeBrowserTests = [
+  'src/certs/useInspectionRead.test.tsx',
+  'src/kinds/{configmaps,secrets}/sections.test.tsx',
+  'src/kinds/data/DataTab.certificate.test.tsx',
+];
+
 export default defineConfig({
   cacheDir: join(testCacheDirectory, 'vite'),
   resolve: {
@@ -41,10 +63,36 @@ export default defineConfig({
   ],
   test: {
     fsModuleCachePath: join(testCacheDirectory, 'transforms'),
-    include: ['src/**/*.{test,spec}.{ts,tsx}'],
     globals: true,
-    environment: 'jsdom',
-    setupFiles: ['./src/test-setup.ts'],
     css: false,
+    pool: 'vmForks',
+    projects: [
+      {
+        test: {
+          name: 'node',
+          include: ['src/**/*.{test,spec}.ts'],
+          exclude: browserTests,
+          environment: 'node',
+        },
+      },
+      {
+        test: {
+          name: 'browser',
+          include: browserTests,
+          exclude: nativeBrowserTests,
+          environment: 'jsdom',
+          setupFiles: ['./src/test-setup.ts'],
+        },
+      },
+      {
+        test: {
+          name: 'native-browser',
+          include: nativeBrowserTests,
+          pool: 'forks',
+          environment: 'jsdom',
+          setupFiles: ['./src/test-setup.ts'],
+        },
+      },
+    ],
   },
 });

@@ -1,8 +1,10 @@
-import type { ReactNode } from 'react';
+import type { DetailKvRow, DetailKvSection, DetailListRow, DetailSection } from '@omniviewdev/runtime/ui/pages/v1';
 
-import { card, listOf, textFact, type DetailFact, type OverviewCard, type OverviewListRow, type OverviewSection } from '../kinds/detail/overview';
+import { card, cellFact, listOf, textFact } from '../kinds/detail/overview';
+import { stateCell } from '../kinds/display';
 
 import { chainEntries, keyWords, nameTitle } from './describe';
+import type { CertificateFacts } from './facts';
 import { alternativeNames } from './general';
 import type { Block, Certificate, Inspection, PullSecret, Registry, Source, TokenClaims } from './model';
 import { instantWords, validityLine, validityOf, VALIDITY_ROLES, VALIDITY_WORDS, worstState, type ValidityState } from './validity';
@@ -11,12 +13,12 @@ import { instantWords, validityLine, validityOf, VALIDITY_ROLES, VALIDITY_WORDS,
 // holds and nothing of which kind of object it is; the kind that asks decides which objects ask (`../kinds/secrets/sections.ts`). A private key is only ever its kind and whether it belongs to the certificate; a registry is its host and user; a
 // token is its claims. Nothing secret is in the answer, so nothing is held back here.
 
-/** What a card that opens the viewer is given: the control that opens it, and the sheet it opens. */
-export type Viewer = { readonly open: () => void; readonly layer: ReactNode };
+/** What a card that opens the viewer is given: the control that opens it. The sheet it opens is the page's own layer (`KindSections.layer`). */
+export type Viewer = { readonly open: () => void };
 
 const plural = (count: number, one: string): string => `${String(count)} ${one}${count === 1 ? '' : 's'}`;
 
-const stateFact = (id: string, label: string, state: ValidityState, tip: string): DetailFact => ({ id, label, value: { kind: 'status', word: VALIDITY_WORDS[state], role: VALIDITY_ROLES[state], tip } });
+const stateFact = (id: string, label: string, state: ValidityState, tip: string): DetailKvRow => cellFact(id, label, stateCell({ word: VALIDITY_WORDS[state], role: VALIDITY_ROLES[state], tip }, label));
 
 /** The certificates of every source, for the clock: what has to be looked at again when a validity turns. */
 export function periodsOf(inspection: Inspection | undefined): ReadonlyArray<{ readonly notBefore: number; readonly notAfter: number }> {
@@ -41,7 +43,7 @@ function primaryOf(inspection: Inspection, primaryKey: string | undefined): Sour
 }
 
 /** What the person is shown a key by: the names a certificate is valid for, the first few of them, and all of them in the tip. */
-function namesFact(certificate: Certificate): DetailFact | undefined {
+function namesFact(certificate: Certificate): DetailKvRow | undefined {
   const names = alternativeNames(certificate.extensions)?.names ?? [];
   if (names.length === 0) {
     return undefined;
@@ -54,7 +56,7 @@ function namesFact(certificate: Certificate): DetailFact | undefined {
 }
 
 /** Whether the private key read with the certificate belongs to it, as a state: nothing when the answer holds no private key. */
-function keyFact(inspection: Inspection, source: Source, leaf: Block): DetailFact | undefined {
+function keyFact(inspection: Inspection, source: Source, leaf: Block): DetailKvRow | undefined {
   for (const where of inspection.sources) {
     for (const block of where.bundle.blocks) {
       if (block.kind !== 'privateKey') {
@@ -63,14 +65,14 @@ function keyFact(inspection: Inspection, source: Source, leaf: Block): DetailFac
 
       const { privateKey } = block;
       if (privateKey.matches.some((match) => (match.key ?? where.key) === source.key && match.block === leaf.index)) {
-        return { id: 'key', label: 'Private key', value: { kind: 'status', word: 'Matches', role: 'healthy', tip: `${where.key} holds the private key of this certificate.` } };
+        return cellFact('key', 'Private key', stateCell({ word: 'Matches', role: 'healthy', tip: `${where.key} holds the private key of this certificate.` }, 'Private key'));
       }
 
       if (privateKey.sha256 === undefined) {
-        return { id: 'key', label: 'Private key', value: { kind: 'status', word: 'Not checked', role: 'attention', tip: `${where.key} is protected by a passphrase: whose key it is cannot be told.` } };
+        return cellFact('key', 'Private key', stateCell({ word: 'Not checked', role: 'attention', tip: `${where.key} is protected by a passphrase: whose key it is cannot be told.` }, 'Private key'));
       }
 
-      return { id: 'key', label: 'Private key', value: { kind: 'status', word: 'Does not match', role: 'error', tip: `${where.key} is not the private key of this certificate.` } };
+      return cellFact('key', 'Private key', stateCell({ word: 'Does not match', role: 'error', tip: `${where.key} is not the private key of this certificate.` }, 'Private key'));
     }
   }
 
@@ -81,7 +83,7 @@ function keyFact(inspection: Inspection, source: Source, leaf: Block): DetailFac
 const leafOf = (source: Source): { readonly block: Block; readonly certificate: Certificate } | undefined => certificatesOf(source)[0];
 
 /** The certificate a Secret holds (TLS, or any key that holds one): who it was issued to and by, whether it is valid, the names it is valid for, and whether the private key belongs to it. */
-export function certificateSection(inspection: Inspection, now: number, viewer: Viewer, primaryKey?: string): OverviewCard | undefined {
+export function certificateSection(inspection: Inspection, now: number, viewer: Viewer, primaryKey?: string): DetailKvSection | undefined {
   const source = primaryOf(inspection, primaryKey);
   const leaf = source === undefined ? undefined : leafOf(source);
   if (source === undefined || leaf === undefined) {
@@ -92,7 +94,7 @@ export function certificateSection(inspection: Inspection, now: number, viewer: 
       : card('certificate', 'Certificate', [textFact('unread', 'Certificate', named.bundle.skipped > 0 || named.bundle.blocks.length > 0 ? `${named.key} could not be read as a certificate` : `${named.key} holds no certificate`)], {
           placement: 'main',
           priority: 15,
-          ...(named.bundle.blocks.length > 0 || named.bundle.skipped > 0 ? { action: { label: 'View details', onSelect: viewer.open }, layer: viewer.layer } : {}),
+          ...(named.bundle.blocks.length > 0 || named.bundle.skipped > 0 ? { action: { label: 'View details', onSelect: viewer.open } } : {}),
         });
   }
 
@@ -112,13 +114,56 @@ export function certificateSection(inspection: Inspection, now: number, viewer: 
       chain.length > 1 ? textFact('chain', 'Chain', `${plural(chain.length, 'certificate')} in ${source.key}`) : undefined,
       keyFact(inspection, source, leaf.block),
     ],
-    { columns: 2, placement: 'main', priority: 15, action: { label: 'View certificate', onSelect: viewer.open }, layer: viewer.layer },
+    { columns: 2, placement: 'main', priority: 15, action: { label: 'View certificate', onSelect: viewer.open } },
+  );
+}
+
+/** The key of a TLS Secret that holds its certificate and the key that holds its private key: the card says which it read. */
+const TLS_CERTIFICATE = 'tls.crt';
+const TLS_PRIVATE_KEY = 'tls.key';
+
+const KEY_WORDS = {
+  matches: { word: 'Matches', role: 'healthy', tip: `${TLS_PRIVATE_KEY} holds the private key of this certificate.` },
+  differs: { word: 'Does not match', role: 'error', tip: `${TLS_PRIVATE_KEY} is not the private key of this certificate.` },
+  // The plugin says nothing of why it could not tell (no key, a passphrase, a key it could not read), and neither does the card.
+  unchecked: { word: 'Not checked', role: 'attention', tip: 'Whether the private key belongs to this certificate could not be checked.' },
+} as const;
+
+/**
+ * The certificate of a TLS Secret as its record's facts say it (`facts.ts`): who it was issued to and by, whether it is valid and until when, how many certificates the key holds, and whether the private key belongs to it. The names it is valid for and
+ * its public key are the viewer's. `certificate` is absent for a Secret whose record holds no certificate that could be summarized (none that could be read, one over a bound, or no one certificate that is clearly the leaf), and the card says so, with
+ * the control that opens the viewer, which shows what the key holds.
+ */
+export function certificateFactsSection(certificate: CertificateFacts | undefined, now: number, viewer: Viewer): DetailKvSection | undefined {
+  if (certificate === undefined) {
+    return card('certificate', 'Certificate', [textFact('unread', 'Certificate', `${TLS_CERTIFICATE} holds no certificate that could be summarized`)], {
+      placement: 'main',
+      priority: 15,
+      action: { label: 'View details', onSelect: viewer.open },
+    });
+  }
+
+  const validity = validityOf(certificate.notBefore, certificate.notAfter, now);
+  const key = KEY_WORDS[certificate.keyMatch === undefined ? 'unchecked' : certificate.keyMatch ? 'matches' : 'differs'];
+  const chain = certificate.chainLength ?? 1;
+  return card(
+    'certificate',
+    chain > 1 ? 'Certificate chain' : 'Certificate',
+    [
+      textFact('issued-to', 'Issued to', certificate.subject),
+      textFact('issued-by', 'Issued by', certificate.issuer),
+      stateFact('status', 'Status', validity.state, validityLine(validity, certificate.notBefore, now)),
+      textFact('expires', 'Valid until', instantWords(certificate.notAfter)),
+      chain > 1 ? textFact('chain', 'Chain', `${plural(chain, 'certificate')} from the leaf`) : undefined,
+      cellFact('key', 'Private key', stateCell({ word: key.word, role: key.role, tip: key.tip }, 'Private key')),
+    ],
+    { columns: 2, placement: 'main', priority: 15, action: { label: 'View certificate', onSelect: viewer.open } },
   );
 }
 
 /** What each key of a ConfigMap that holds certificates says: how many, and the state of the first to end. */
-export function bundlesSection(inspection: Inspection, now: number, viewer: Viewer): OverviewCard | undefined {
-  const rows = inspection.sources.flatMap((source): DetailFact[] => {
+export function bundlesSection(inspection: Inspection, now: number, viewer: Viewer): DetailKvSection | undefined {
+  const rows = inspection.sources.flatMap((source): DetailKvRow[] => {
     const certificates = certificatesOf(source);
     if (certificates.length === 0) {
       return [];
@@ -130,7 +175,7 @@ export function bundlesSection(inspection: Inspection, now: number, viewer: View
     const tip = first === undefined ? plural(certificates.length, 'certificate') : `${plural(certificates.length, 'certificate')}. ${nameTitle(first.certificate.subject)}: ${validityLine(first, first.certificate.notBefore, now)}`;
     return [stateFact(`bundle-${source.key}`, source.key, worst, tip)];
   });
-  return card('certificates', 'Certificates', rows, { columns: 1, placement: 'main', priority: 15, action: { label: 'View certificates', onSelect: viewer.open }, layer: viewer.layer });
+  return card('certificates', 'Certificates', rows, { columns: 1, placement: 'main', priority: 15, action: { label: 'View certificates', onSelect: viewer.open } });
 }
 
 const CREDENTIAL_WORDS: Readonly<Record<Registry['credential'], string>> = { password: 'Password', token: 'Token', none: 'No credential' };
@@ -141,7 +186,7 @@ const PULL_PROBLEMS: Readonly<Record<NonNullable<PullSecret['problem']>, string>
   'no-registries': 'The key names no registry.',
 };
 
-function registryRow(registry: Registry): OverviewListRow {
+function registryRow(registry: Registry): DetailListRow {
   const signedIn = registry.username === undefined ? undefined : `Signs in as ${registry.username}`;
   return {
     id: registry.server,
@@ -152,7 +197,7 @@ function registryRow(registry: Registry): OverviewListRow {
 }
 
 /** The registries a pull Secret has credentials for, and the user of each. Never a password, an auth value or a token: the answer holds none. */
-export function registriesSection(pull: PullSecret): OverviewSection | undefined {
+export function registriesSection(pull: PullSecret): DetailSection | undefined {
   if (pull.registries.length === 0) {
     return card('registries', 'Registries', [textFact('problem', 'Registries', pull.problem === undefined ? 'None' : PULL_PROBLEMS[pull.problem])], { placement: 'main', priority: 15 });
   }
@@ -163,7 +208,7 @@ export function registriesSection(pull: PullSecret): OverviewSection | undefined
 const TOKEN_PROBLEMS: Readonly<Record<NonNullable<TokenClaims['problem']>, string>> = { empty: 'The key holds nothing.', 'not-a-token': 'The key does not hold a token.' };
 
 /** What a service account token says of itself: who it is for, who made it, and when it ends. The token is not in the answer, and its signature is not checked. */
-export function tokenSection(token: TokenClaims, now: number): OverviewCard | undefined {
+export function tokenSection(token: TokenClaims, now: number): DetailKvSection | undefined {
   if (token.problem !== undefined) {
     return card('token', 'Token', [textFact('problem', 'Token', TOKEN_PROBLEMS[token.problem])], { placement: 'main', priority: 15 });
   }

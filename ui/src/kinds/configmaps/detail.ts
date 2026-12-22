@@ -12,7 +12,7 @@ import { configMapRow } from './row';
 
 const NOTHING: Json = {};
 
-export const configMapOverview = overviewModel((host): KindOverview => {
+export const configMapOverview = overviewModel((host, resolve): KindOverview => {
   const row = configMapRow(host);
   const body = bodyOf(host);
   const { metadata, immutable } = isObject(body) ? body : NOTHING;
@@ -28,7 +28,7 @@ export const configMapOverview = overviewModel((host): KindOverview => {
       textFact('immutable', 'Immutable', flag(immutable) === true ? 'Yes' : undefined),
       managedByFact(meta),
       helmReleaseFact(meta),
-      ownerFact(meta),
+      ownerFact(meta, resolve),
     ),
     conditions: [],
     labels: labelModels(meta.labels),

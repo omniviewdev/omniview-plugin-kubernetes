@@ -12,7 +12,7 @@ import { fieldsOf } from './fields';
 import { FieldTree } from './FieldTree';
 import { GeneralTab } from './GeneralTab';
 import type { Block, Certificate, Source } from './model';
-import type { InspectionRead } from './useInspection';
+import type { InspectionRead } from './useInspectionRead';
 import { nextChange, validityOf, type ValidityState } from './validity';
 import { ValidityStatus } from './ValidityStatus';
 
@@ -20,7 +20,7 @@ import { ValidityStatus } from './ValidityStatus';
 // (every field it has, with every extension and every OID the backend could not name, and a button that copies each value). A certificate can be exported as PEM, one or the whole chain. It shows PUBLIC material only: the backend never sends a private
 // key (it says what kind one is and which certificate it belongs to), so there is nothing here to hide and no confirmation to ask.
 //
-// The sheet follows the object: `read` is the hook's (`useInspection`), which asks again when the object changes, so a certificate that is rotated in the cluster is the certificate the open sheet shows. What the person chose (a key, a block, a tab) stays
+// The sheet follows the object: `read` is the hook's (`useInspectionRead`), which the host runs again when the object changes, so a certificate that is rotated in the cluster is the certificate the open sheet shows. What the person chose (a key, a block, a tab) stays
 // chosen while the answer changes, and falls back to the first one the new answer has when it is gone.
 
 type TabId = 'general' | 'details';

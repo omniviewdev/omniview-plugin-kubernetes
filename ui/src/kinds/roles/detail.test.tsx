@@ -1,16 +1,16 @@
+import type { DetailSection } from '@omniviewdev/runtime/ui/pages/v1';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { clusterRoleDefinition } from '../clusterroles/definition';
-import type { OverviewSection } from '../detail/overview';
 import { rowOf, rowsOf } from '../detail/testing';
 import { hostRecord } from '../testing';
 
 import { roleDefinition } from './definition';
 import { SHOWN } from './matrix';
 
-const bound: OverviewSection = { kind: 'card', id: 'boundTo', title: 'Bound to', rows: [] };
-vi.mock('../../rbac/useAccessSections', () => ({ useBoundSections: vi.fn(() => [bound]), useAccessSections: () => [] }));
+const bound: DetailSection = { kind: 'kv', id: 'boundTo', title: 'Bound to', rows: [] };
+vi.mock('../../rbac/useAccessSections', () => ({ useBoundSections: vi.fn(() => ({ sections: [bound] })), useAccessSections: () => ({ sections: [] }) }));
 vi.mock('../../rbac/Permissions', () => ({ Permissions: () => null }));
 
 const { useSections, overview } = roleDefinition.detail ?? {};
@@ -51,20 +51,20 @@ describe('the page of a Role and a ClusterRole', () => {
 describe('the sections of a Role', () => {
   it('draws the rules of the record the page shows, then who the role is bound to', () => {
     const { result } = renderHook(() => useSections!(input(record({ metadata: { name: 'r' }, rules: [rule(['pods'])] }))));
-    expect(result.current.map((section) => section.id)).toEqual(['rules', 'boundTo']);
+    expect(result.current.sections.map((section) => section.id)).toEqual(['rules', 'boundTo']);
   });
 
   it('draws no table for a role with no rules, and none before the page has the record, but still the bound card when it has one', () => {
-    expect(renderHook(() => useSections!(input(record({ metadata: { name: 'r' }, rules: [] })))).result.current.map((section) => section.id)).toEqual(['boundTo']);
-    expect(renderHook(() => useSections!(input(undefined))).result.current.map((section) => section.id)).toEqual(['boundTo']);
+    expect(renderHook(() => useSections!(input(record({ metadata: { name: 'r' }, rules: [] })))).result.current.sections.map((section) => section.id)).toEqual(['boundTo']);
+    expect(renderHook(() => useSections!(input(undefined))).result.current.sections.map((section) => section.id)).toEqual(['boundTo']);
   });
 
   it('shows the first rules and all of them after View all, and folds them again for another object', () => {
     const first = record({ metadata: { name: 'r' }, rules: manyRules }, roleDefinition.type, 'row:r');
     const { result, rerender } = renderHook((props: ReturnType<typeof input>) => useSections!(props), { initialProps: input(first) });
-    const rows = () => (result.current[0]?.kind === 'matrix' ? result.current[0].rows.length : -1);
+    const rows = () => (result.current.sections[0]?.kind === 'table' ? result.current.sections[0].rows.length : -1);
     expect(rows()).toBe(SHOWN);
-    act(() => { result.current[0]?.action?.onSelect(); });
+    act(() => { result.current.sections[0]?.action?.onSelect(); });
     expect(rows()).toBe(SHOWN + 2);
     // The same object read again keeps its rows open; another object starts folded.
     rerender(input(record({ metadata: { name: 'r' }, rules: manyRules }, roleDefinition.type, 'row:r')));

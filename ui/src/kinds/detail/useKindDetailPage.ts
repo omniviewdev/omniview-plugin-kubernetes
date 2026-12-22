@@ -1,7 +1,7 @@
 import { compactAge, useAge, type LinkTarget } from '@omniviewdev/kit';
 import type { ContextV1, DetailPageViewV1, DetailSource, DetailState } from '@omniviewdev/runtime/ui/pages/v1';
 import { resourceVisualKey } from '@omniviewdev/runtime/ui/v2';
-import { useEffect, useMemo } from 'react';
+import { createElement, Fragment, useEffect, useMemo } from 'react';
 
 import { connectionFace, namespacesFace, useChosenConnection } from '../../connection';
 import { useCapabilities } from '../../extensions/capabilities';
@@ -11,14 +11,15 @@ import type { TemplateSubject } from '../../podspec/subject';
 import { containersTab } from '../../podspec/tab/view';
 import { usedByPlan } from '../../related/plan';
 import { useRelatedSections } from '../../related/useRelatedSections';
-import type { KindDetail, KindSessions, KindRow, KindDefinition } from '../definition';
+import type { KindDetail, KindSections, KindSessions, KindRow, KindDefinition } from '../definition';
 import { DELETION_IN_PROGRESS, deletionInProgress, detailDeleteCommand } from '../delete';
 import type { KindFailureKind } from '../state';
 
 import type { useDetailEditor } from './editor/useDetailEditor';
-import type { KindOverview, ObjectRef, OverviewSection } from './overview';
+import type { KindOverview, ObjectRef } from './overview';
 import { deletedTitle } from './text';
 import { useKindObject, type KindObjectView } from './useKindObject';
+import { useRefreshes } from './useRefreshes';
 import { detailView, objectTabContent } from './view';
 
 // The page of one object's data hook, for every kind (the contribution contract's `usePage` of a detail page): which connection it reads, the object and the state it is in, and the scope it sits in. The
@@ -32,11 +33,11 @@ export type DetailedKind<TRow extends KindRow = KindRow> = KindDefinition<TRow> 
 export const hasOverview = <TRow extends KindRow>(kind: KindDefinition<TRow>): kind is DetailedKind<TRow> => kind.detail?.overview !== undefined;
 
 const NO_SESSIONS: KindSessions = {};
-const NO_SECTIONS: readonly OverviewSection[] = [];
+const NO_SECTIONS: KindSections = { sections: [] };
 
 /** Keep the same session hook throughout the life of a page. */
 const noSessions = (): KindSessions => NO_SESSIONS;
-const noSections = (): readonly OverviewSection[] => NO_SECTIONS;
+const noSections = (): KindSections => NO_SECTIONS;
 
 // The factory chooses one source hook for the life of the page, like it does for sessions.
 const usePlainSource = (source: DetailSource): Pick<DetailPageViewV1, 'source'> => ({ source });
@@ -67,19 +68,22 @@ function sentence(kind: Exclude<KindFailureKind | 'not-found', 'denied'>, { kind
 const whereOf = ({ namespace }: ObjectWords): string => (namespace === undefined ? 'this cluster' : `namespace ${namespace}`);
 
 function failed(kind: KindFailureKind | 'not-found', message: string | undefined, view: KindObjectView, words: ObjectWords): DetailState {
+  const traceId = view.state.kind === 'loaded' ? view.failure?.traceId : view.state.traceId;
+  const trace = traceId ? { traceId } : undefined;
   if (kind === 'denied') {
-    return { kind: 'failed', message: `You do not have permission to read ${words.kind} ${words.name} in ${whereOf(words)}.` };
+    return { kind: 'failed', message: `You do not have permission to read ${words.kind} ${words.name} in ${whereOf(words)}.`, ...trace };
   }
 
-  const said = kind === 'failed' && message !== undefined && message !== '' ? message : sentence(kind, words);
+  const said = (kind === 'failed' || traceId !== undefined) && message ? message : sentence(kind, words);
   // Where asking again cannot help (a cluster that serves no such kind, a connection that is gone) a Retry would be a button that does nothing.
   if (kind === 'unsupported' || kind === 'not-found') {
-    return { kind: 'failed', message: said };
+    return { kind: 'failed', message: said, ...trace };
   }
 
   return {
     kind: 'failed',
     message: said,
+    ...trace,
     retry: () => {
       void view.retry();
     },
@@ -105,7 +109,7 @@ export function detailState(view: KindObjectView, words: ObjectWords): DetailSta
       // A failure that came after the object is kept beside it: the page keeps showing it and says so in the header.
       return failure === undefined ? { kind: 'ready' } : failed(failure.kind, failure.message, view, words);
     case 'denied':
-      return { kind: 'denied', message: `You do not have permission to read ${words.kind} ${words.name} in ${whereOf(words)}.` };
+      return { kind: 'denied', message: `You do not have permission to read ${words.kind} ${words.name} in ${whereOf(words)}.`, ...(state.traceId && { traceId: state.traceId }) };
     case 'unsupported':
       return failed('unsupported', undefined, view, words);
     case 'needs-sign-in':
@@ -145,8 +149,8 @@ export function useKindDetailPage(
     (route.connection === undefined || connection.pending || connection.chosen !== undefined);
   const { overview: overviewOf, podTemplate: podTemplateOf } = kind.detail;
   const { overview, template } = useMemo<{ readonly overview?: KindOverview; readonly template?: TemplateSubject }>(
-    () => (record === undefined ? {} : { overview: overviewOf(record), template: podTemplateOf?.(record) }),
-    [overviewOf, podTemplateOf, record],
+    () => (record === undefined ? {} : { overview: overviewOf(record, resolve), template: podTemplateOf?.(record) }),
+    [overviewOf, podTemplateOf, record, resolve],
   );
   const age = useAge(overview?.createdAt, compactAge);
   const status: DetailState = named
@@ -192,20 +196,26 @@ export function useKindDetailPage(
   const placement = object && placeExtensions?.(object, capabilities);
   // What the backend says of the object, for a kind that has such sections: read only while the page can name the object's current version, as a tab is.
   const readable = readableRoute && connection.unambiguous && view.readableRecord !== undefined && view.readableTarget !== undefined;
+  // The person's Refresh reads the object's collection, and it is heard by the sections whose reads nothing follows, so that they are read again with it.
+  const { onRefresh, refresh } = useRefreshes(view.refresh);
   const added = (kind.detail.useSections ?? noSections)({
     history: context.history,
     pluginID: plugin,
     shown: record,
     record: readable ? view.readableRecord : undefined,
     target: readable ? view.readableTarget : undefined,
+    resolve,
+    onRefresh,
   });
-  const shown = overview !== undefined && added.length > 0 ? { ...overview, sections: [...(overview.sections ?? []), ...added] } : overview;
+  const shown = overview !== undefined && added.sections.length > 0 ? { ...overview, sections: [...(overview.sections ?? []), ...added.sections] } : overview;
+  // The sheets and dialogs of the page (the command's dialog, the viewer a card opens) are mounted once, in the page's layer.
+  const layer = sessions.dialog === undefined && added.layer === undefined ? undefined : createElement(Fragment, null, sessions.dialog, added.layer);
   const ordinary =
     shown !== undefined && (status.kind === 'ready' || status.kind === 'failed')
       ? detailView(shown, {
           kind: kind.kind, namespace, age, resolve, visual, containers,
           commands: danger === undefined ? sessions.commands : { ...sessions.commands, danger },
-          dialog: sessions.dialog,
+          layer,
           operation: sessions.operation ?? (terminating ? DELETION_IN_PROGRESS : undefined),
           ownerTabs: primaryTab && objectTabContent(primaryTab, plugin, view, readableRoute, connection.unambiguous),
           secondaryTabs: secondaryTab && objectTabContent(secondaryTab, plugin, view, readableRoute, connection.unambiguous),
@@ -216,7 +226,7 @@ export function useKindDetailPage(
     // The object is on screen while it is read, and after a failure that came once it was: a failure does not take away what was shown.
     view: ordinary && placement ? { ...ordinary, ...placement } : ordinary,
     refreshing: view.refreshing,
-    refresh: view.refresh,
+    refresh,
   };
   const edited = useSource(source, view, kind, context, selected, current && connection.unambiguous);
   // The history's tabs, where the window has a history of this connection and the host records the kind: the view's `extraTabs`.

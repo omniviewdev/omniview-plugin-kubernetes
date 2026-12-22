@@ -42,6 +42,11 @@ func newRBACConsumer(t *testing.T, roleVerbs metav1.Verbs, objects ...runtime.Ob
 
 func newRBACConsumerWithDiscovery(t testing.TB, roleVerbs metav1.Verbs, extra []*metav1.APIResourceList, objects ...runtime.Object) rbacConsumer {
 	t.Helper()
+	return newRBACConsumerWithTargets(t, roleVerbs, extra, nil, objects...)
+}
+
+func newRBACConsumerWithTargets(t testing.TB, roleVerbs metav1.Verbs, extra, targetsOnly []*metav1.APIResourceList, objects ...runtime.Object) rbacConsumer {
+	t.Helper()
 	ctx := t.Context()
 	scheme := runtime.NewScheme()
 	require.NoError(t, rbacv1.AddToScheme(scheme))
@@ -61,6 +66,8 @@ func newRBACConsumerWithDiscovery(t testing.TB, roleVerbs metav1.Verbs, extra []
 	provider := &kubernetesProvider{logger: zap.NewNop().Sugar()}
 	snapshot, err := provider.assembleNativeCatalog(ctx, connection.ID, bindings, nil, nativeTestAny())
 	require.NoError(t, err)
+	// Include permission-only targets without registering each as an SDK type.
+	discovery.lists = append(discovery.lists, targetsOnly...)
 	snapshot.rbacTargets, err = buildRBACTargetCatalog(ctx, discovery, nil, nil)
 	require.NoError(t, err)
 	provider.catalogs = map[string]*nativeCatalogSnapshot{connection.ID: snapshot}

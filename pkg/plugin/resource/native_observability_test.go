@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"testing"
 
+	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
@@ -18,6 +21,8 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/rest"
 	clienttesting "k8s.io/client-go/testing"
 )
 
@@ -40,6 +45,38 @@ func spanAttributes(span tracetest.SpanStub) map[string]string {
 		attributes[string(attr.Key)] = attr.Value.String()
 	}
 	return attributes
+}
+
+func TestNativeGetRequestSpanRedactsCustomResourceAndStatusBody(t *testing.T) {
+	exporter := captureSpans(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Forbidden","message":"canary-error","code":403}`))
+	}))
+	defer server.Close()
+	client, err := dynamic.NewForConfig(&rest.Config{Host: server.URL, WrapTransport: diag.Transport})
+	require.NoError(t, err)
+	_, err = NativeGet(t.Context(), nil, client, nativeTestGVR, true, nativeTestGet("canary-namespace"), nativeTestRepresentation())
+	require.Error(t, err)
+	spans := exporter.GetSpans()
+	require.Len(t, spans, 2)
+	request, get := spans[0], spans[1]
+	require.Equal(t, "kubernetes.resource.request", request.Name)
+	require.Equal(t, get.SpanContext.SpanID(), request.Parent.SpanID())
+	attrs := spanAttributes(request)
+	require.Equal(t, "get", attrs["omniview.op.name"])
+	require.Equal(t, "other", attrs["omniview.resource.kind"])
+	require.Equal(t, "FORBIDDEN", attrs["omniview.error.code"])
+	require.Equal(t, "forbidden", attrs["error.type"])
+	require.Equal(t, "403", attrs["http.response.status_code"])
+	require.Empty(t, request.Events)
+	encoded, err := json.Marshal(request.Attributes)
+	require.NoError(t, err)
+	for _, private := range []string{"canary", "native-name", nativeTestGVR.Group, nativeTestGVR.Resource, server.URL} {
+		require.NotContains(t, string(encoded), private)
+		require.NotContains(t, request.Status.Description, private)
+	}
 }
 
 func TestNativeGetSpanClassifiesFailureWithoutProviderText(t *testing.T) {

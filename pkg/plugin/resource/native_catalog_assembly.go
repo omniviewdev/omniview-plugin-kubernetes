@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
@@ -22,7 +23,7 @@ import (
 // from local metadata. API groups that did not answer do not declare support.
 func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connectionID string, bindings map[string]nativeType, identity *nativeIdentity, watchScope resourcev2.QueryScope) (*nativeCatalogSnapshot, error) {
 	identityHint, environment := identity.parts()
-	release := identity.releaseOf()
+	release, serving := identity.releaseOf(), identity.servingOf()
 	route := resourcev2.AccessRoute{Connection: connectionID}
 	registrations := make(map[string]resourcev2.Registration[clients.ClientSet], len(bindings))
 	kinds := facts.NewKinds(len(bindings))
@@ -56,6 +57,12 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 			binding.Actions = descriptors
 		}
 		binding.Actions = append(binding.Actions, editorActionDescriptors(binding)...)
+		if binding.Descriptor.Type == namespaceType {
+			followNamespaceSummary(binding.Actions, bindings)
+		}
+		if supportsWorkloadRBAC(binding) {
+			followWorkloadRBAC(binding.Actions, bindings)
+		}
 		served := nativeServedScope(binding.API.Namespaced, watchScope)
 		if len(binding.Actions) != 0 {
 			binding.Descriptor.Capabilities = append(binding.Descriptor.Capabilities, resourcev2.Capability{Operation: resourcev2.OperationAction, Scope: served})
@@ -65,12 +72,26 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 		binding.Descriptor.NativeAuthorityHint = identityHint
 		binding.Descriptor.Environment = cloneNativeEnvironment(environment)
 		binding.Descriptor.Keys = p.keysOf(token, binding.GVR.Group)
+		binding.Descriptor.Presentation = nil
 		if verbSliceContains(binding.API.Verbs, "list") && verbSliceContains(binding.API.Verbs, "watch") {
 			binding.Descriptor.Capabilities = append(binding.Descriptor.Capabilities, resourcev2.Capability{Operation: resourcev2.OperationSourceUpdates, Scope: served, Guarantee: resourcev2.ContinuityBestEffort})
 		}
 		if binding.API.Namespaced {
 			for index := range binding.Descriptor.Capabilities {
 				binding.Descriptor.Capabilities[index].Scope = served
+			}
+		}
+		// A server that is not known to honour a dry run is offered none, and no patch: an old one, and another than the
+		// API server (native_serving.go). A patch reads the object first.
+		local := serving.local(binding.GVR)
+		for index := range binding.Descriptor.Capabilities {
+			capability := &binding.Descriptor.Capabilities[index]
+			switch capability.Operation {
+			case resourcev2.OperationCreate:
+				capability.DryRun = local && release.servesDryRun()
+			case resourcev2.OperationMutationUpdate:
+				capability.DryRun = local && release.servesDryRun()
+				capability.Patch = local && release.servesPatch() && verbSliceContains(binding.API.Verbs, "get")
 			}
 		}
 		bindings[token] = binding
@@ -100,6 +121,7 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 	}
 	catalog.Types = append(catalog.Types, auditResourceType())
 	snapshot := &nativeCatalogSnapshot{bindings: bindings, registrations: registrations, helmActions: helmActions, identityHint: identityHint, kinds: kinds}
+	p.presentNativeTypes(&catalog, bindings)
 
 	// Use catalog type order and each declaration's order. The revision itself
 	// and discovery's refresh key are not inputs to the digest.
@@ -138,6 +160,25 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 	}
 	snapshot.catalog = catalog
 	return snapshot, nil
+}
+
+// presentNativeTypes gives the native types of a catalog their presentations, in the room the rest of the catalog leaves.
+func (p *kubernetesProvider) presentNativeTypes(catalog *resourcev2.Catalog, bindings map[string]nativeType) {
+	// The revision is a digest of the catalog with its presentations: it is measured with a stand-in of the same length.
+	measured := *catalog
+	measured.Revision = strings.Repeat("0", 2*sha256.Size)
+	presentations, left := nativeCatalogPresentations(bindings, nativeCatalogRoom(measured))
+	if left != 0 {
+		providerLog(p).Warnw("presentation hints left out: the catalog leaves them no room", "types", left)
+	}
+	for i := range catalog.Types {
+		token := catalog.Types[i].Type
+		if presentation := presentations[token]; presentation != nil {
+			binding := bindings[token]
+			catalog.Types[i].Presentation, binding.Descriptor.Presentation = presentation, presentation
+			bindings[token] = binding
+		}
+	}
 }
 
 // keysOf returns the keys a type declares: its row of the table, or, for a discovered type the table has no row for, the keys of its API group (resourcers.GroupKeys).

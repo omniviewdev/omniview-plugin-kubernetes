@@ -189,7 +189,10 @@ func TestRBACPermissionsIncludesAggregatedSubresourceWithoutResponseKind(t *test
 }
 
 func TestRBACPermissionsRejectsOversizedDiscoveredAxisOnlyInItsScope(t *testing.T) {
-	verbs := make(metav1.Verbs, resourcev2.MaxValueNodes+1)
+	// Exceed the axis limit by one after merging the default columns.
+	// The advertised get already belongs to those defaults.
+	const customVerbs = rbacPermissionsMaxVerbs - len(rbacResourceVerbs) + 1
+	verbs := make(metav1.Verbs, 1+customVerbs)
 	verbs[0] = "get"
 	for i := range verbs[1:] {
 		verbs[i+1] = "custom-" + strconv.FormatInt(int64(i), 36)
@@ -238,7 +241,7 @@ func TestRBACPermissionsRefreshFencesPagesAndRetainsPartialUncertainty(t *testin
 	client.KubeClient = kube
 	scheme := runtime.NewScheme()
 	require.NoError(t, rbacv1.AddToScheme(scheme))
-	client.DynamicClient = dynamicfake.NewSimpleDynamicClient(scheme, role)
+	client.DynamicClient = dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme, map[schema.GroupVersionResource]string{nativeAPIServiceResource: "APIServiceList"}, role)
 	provider := refreshTestProvider()
 	ctx, connection := refreshTestContext("rbac-refresh")
 	require.NoError(t, provider.startNativeConnection(ctx, connection, client))

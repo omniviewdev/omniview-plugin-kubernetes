@@ -18,7 +18,8 @@ const identity = { group: 'batch', version: 'v1', resource: 'jobs' } as const;
 const filters = resourceFilters(jobRecord, [
   {
     id: 'state',
-    label: 'State',
+    label: 'Status',
+    aliases: ['State'],
     visual: { icon: 'activity', tone: 'purple' },
     description: 'Match the reported state of the Job.',
     kind: 'choice',
@@ -102,6 +103,7 @@ export const jobDefinition: KindDefinition<JobRow> = {
   identity,
   type: typeOf(identity),
   kind: 'Job',
+  shortNames: [],
   namespaced: true,
   nouns: { one: 'Job', other: 'Jobs' },
   page: 'jobs',

@@ -12,7 +12,7 @@ import { createDraftStore, type DraftStore } from './store';
 // The Data tab of a ConfigMap as a person meets it: every key a card with its type and size, its value drawn in the colours of its type, a draft that starts with the first edit and is written through the plugin's
 // `kubernetes.data-update.v1` against the version and the values the person saw, and what the page says when the cluster has moved under it or may not be written. The kit's Monaco surfaces are stood in by plain controls that
 // drive the same props: the kit tests the editors.
-vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => ({ ...(await importActual<typeof runtime>()), callAction: vi.fn() }));
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => ({ ...(await importActual<typeof runtime>()), callAction: vi.fn(), runAction: vi.fn() }));
 vi.mock('@omniviewdev/kit', async (importOriginal) => {
   // A mock factory runs while the imports of this file are still being bound, so the stand-ins cannot be imported statically.
   const { SourceStandIn, DiffStandIn } = await import('./testing');
@@ -20,6 +20,7 @@ vi.mock('@omniviewdev/kit', async (importOriginal) => {
 });
 
 const call = vi.mocked(runtime.callAction);
+const run = vi.mocked(runtime.runAction);
 const spec: DataSpec = { noun: 'ConfigMap', covered: false, dataOf: configMapData };
 
 const DATA = {
@@ -33,11 +34,14 @@ const BINARY = { blob: btoa(String.fromCharCode(0xff, 0x00, 0xfe, 0x80)) };
 type Served = { access?: boolean | 'fail'; update?: unknown };
 let served: Served = {};
 const requests = () => call.mock.calls.map(([options]) => options.request);
-const updates = () => requests().filter((request) => request.action === 'kubernetes.data-update.v1');
+// A save is a write: it goes through `runAction`, and no write goes through `callAction`.
+const updates = () => run.mock.calls.map(([options]) => options.request);
 
 beforeEach(() => {
   served = {};
   call.mockReset();
+  run.mockReset();
+  run.mockImplementation(async () => ({ status: 'ok', value: runtime.jsonToValue((served.update ?? { status: 'saved', resourceVersion: '8' }) as never) }));
   call.mockImplementation(async ({ request }) => {
     if (request.action === 'kubernetes.data-access.v1') {
       if (served.access === 'fail') {
@@ -45,10 +49,6 @@ beforeEach(() => {
       }
 
       return runtime.jsonToValue({ update: served.access ?? true });
-    }
-
-    if (request.action === 'kubernetes.data-update.v1') {
-      return runtime.jsonToValue(served.update ?? { status: 'saved', resourceVersion: '8' });
     }
 
     throw new Error(`unexpected ${request.action}`);
@@ -356,23 +356,66 @@ describe('the review and the save', () => {
   });
 
   it.each([
-    ['FORBIDDEN', runtime.ErrorTypes.RESOURCE_FORBIDDEN, 403, 'You may not update this'],
-    ['RESOURCE_LIMIT', runtime.ErrorTypes.RESOURCE_LIMIT, 429, 'Over 1 MiB'],
-    ['UNAVAILABLE', runtime.ErrorTypes.CONNECTION_FAILED, 503, 'Not saved'],
-  ])('says a refusal of class %s in its own words and keeps the draft', async (code, type, status, words) => {
+    ['FORBIDDEN', 'You may not update this'],
+  ])('says a refusal of class %s in its own words and keeps the draft', async (code, words) => {
     const { store } = await edited();
-    call.mockImplementation(async ({ request }) => {
-      if (request.action === 'kubernetes.data-access.v1') {
-        return runtime.jsonToValue({ update: true });
-      }
-
-      throw Object.assign(new Error('what the cluster said'), { type, code, status, title: 'Title', detail: 'what the cluster said', recovery: 'none' });
-    });
+    run.mockResolvedValue({ status: 'error', code, message: 'what the cluster said' });
     press('Review changes');
     press('Save', screen.getByRole('dialog'));
     await waitFor(() => { expect(within(screen.getByRole('dialog')).getByRole('alert')).toHaveTextContent(words); });
     expect(screen.queryByText(/what the cluster said/u)).not.toBeInTheDocument();
     expect(store.dirty()).toBe(true);
+  });
+
+  it('does not say "Over 1 MiB" for a RESOURCE_LIMIT the host gave for its own quota of runs: a save the page measured as small shows the host\'s sentence', async () => {
+    const { store } = await edited();
+    run.mockResolvedValue({ status: 'error', code: 'RESOURCE_LIMIT', message: 'Too many actions are running. Try again shortly.' });
+    press('Review changes');
+    press('Save', screen.getByRole('dialog'));
+    await waitFor(() => { expect(within(screen.getByRole('dialog')).getByRole('alert')).toHaveTextContent('Too many actions are running. Try again shortly.'); });
+    expect(screen.queryByText(/Over 1 MiB/u)).not.toBeInTheDocument();
+    expect(store.dirty()).toBe(true);
+  });
+
+  it('shows the host\'s own sentence for a class the page has no words for, and keeps the draft', async () => {
+    const { store } = await edited();
+    run.mockResolvedValue({ status: 'error', code: 'UNAVAILABLE', message: 'The cluster did not answer.' });
+    press('Review changes');
+    press('Save', screen.getByRole('dialog'));
+    await waitFor(() => { expect(within(screen.getByRole('dialog')).getByRole('alert')).toHaveTextContent('The cluster did not answer.'); });
+    expect(store.dirty()).toBe(true);
+  });
+
+  it('says "Not approved" when the person did not approve the save, keeps the draft, and does not ask again by itself', async () => {
+    const { store } = await edited();
+    run.mockResolvedValue({ status: 'denied' });
+    press('Review changes');
+    press('Save', screen.getByRole('dialog'));
+    await waitFor(() => { expect(within(screen.getByRole('dialog')).getByRole('alert')).toHaveTextContent('Not approved'); });
+    expect(store.dirty()).toBe(true);
+    await act(async () => { await Promise.resolve(); });
+    expect(updates()).toHaveLength(1);
+    expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save' })).not.toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('says nothing, keeps the draft and lets it be saved again when the host cancelled the call', async () => {
+    const { store } = await edited();
+    run.mockResolvedValue({ status: 'cancelled' });
+    press('Review changes');
+    press('Save', screen.getByRole('dialog'));
+    await waitFor(() => { expect(updates()).toHaveLength(1); });
+    await act(async () => { await Promise.resolve(); });
+    expect(within(screen.getByRole('dialog')).queryByRole('alert')).not.toBeInTheDocument();
+    expect(store.dirty()).toBe(true);
+    expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save' })).not.toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('writes nothing through callAction: the only host calls it makes besides the update are reads', async () => {
+    await edited();
+    press('Review changes');
+    press('Save', screen.getByRole('dialog'));
+    await waitFor(() => { expect(updates()).toHaveLength(1); });
+    expect(call.mock.calls.map(([options]) => options.request.action).filter((action) => action !== 'kubernetes.data-access.v1')).toEqual([]);
   });
 });
 
@@ -405,6 +448,25 @@ describe('what the cluster does meanwhile', () => {
     fireEvent.change(within(card('greeting')).getByRole('textbox', { name: 'Value of greeting' }), { target: { value: 'bonjour' } });
     again(configMapRecord({ data: { 'app.yaml': 'x', blank: '' }, binaryData: BINARY, version: '9' }));
     expect(within(card('greeting')).getByText('Removed in the cluster')).toBeInTheDocument();
+  });
+
+  it('stops an open review sheet whose object was replaced: nothing is sent, the sheet says so, and the draft is kept to copy', async () => {
+    const { again, store } = open();
+    await settled();
+    press('Edit greeting');
+    fireEvent.change(within(card('greeting')).getByRole('textbox', { name: 'Value of greeting' }), { target: { value: 'bonjour' } });
+    press('Review changes');
+    again(configMapRecord({ data: DATA, binaryData: BINARY, uid: 'uid-other', version: '1' }));
+    await act(async () => { await Promise.resolve(); });
+
+    const sheet = screen.getByRole('dialog', { name: 'Review changes' });
+    expect(within(sheet).getAllByRole('alert')[0]).toHaveTextContent('Another object took this name');
+    expect(within(sheet).getByRole('button', { name: 'Save' })).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Save' }));
+    await act(async () => { await Promise.resolve(); });
+    expect(updates()).toHaveLength(0);
+    expect(store.dirty()).toBe(true);
+    expect(within(sheet).getByLabelText('After').textContent).toBe('bonjour');
   });
 
   it('says when another object has taken the name, and does not let the draft be saved over it', async () => {

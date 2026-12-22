@@ -1,7 +1,7 @@
-import type { HostSourceStatus } from '@omniviewdev/runtime/ui/v2';
+import type { DataState, HostSourceStatus } from '@omniviewdev/runtime/ui/v2';
 import { describe, expect, it } from 'vitest';
 
-import { connectionState, readKindState, type KindReads } from './state';
+import { connectionState, kindFailure, readKindState, stateFailure, type KindReads } from './state';
 
 // What the runtime hooks return for each state of a connection, captured on 2026-11-16 from the real host (server mode, the Kubernetes
 // plugin 0.21.2, kind v1.35) through a kubeconfig with four contexts: a good one, a bogus token, a service account with no rights, and
@@ -15,11 +15,15 @@ const connected: KindReads = {
   message: undefined,
   catalog: { loaded: true, offersType: true, error: null },
   target: NOTHING,
-  read: { error: null, source: undefined },
+  read: { failure: undefined },
   rows: 0,
   complete: false,
 };
-const reads = (change: Partial<KindReads>): KindReads => ({ ...connected, ...change });
+/** What the error of a read and the status of its source say went wrong: the error, or the error its source status holds (a source that fails after it opened says so in its status, not in the error of the read). */
+const readFailure = (error: unknown, source: HostSourceStatus | undefined) => kindFailure(error) ?? kindFailure(source?.state === 'failed' ? source.error : undefined);
+/** What a test changes. */
+type Change = Partial<Omit<KindReads, 'read'>> & { readonly read?: { readonly error: unknown; readonly source: HostSourceStatus | undefined } };
+const reads = ({ read, ...change }: Change): KindReads => ({ ...connected, ...change, ...(read === undefined ? {} : { read: { failure: readFailure(read.error, read.source) } }) });
 
 // An error as the Wails transport and the host deliver it: the host's complete error envelope.
 const envelope = (status: number, type: string, code?: string) => ({ type, title: 'x', status, detail: 'The operation could not be completed.', ...(code ? { code } : {}) });
@@ -27,6 +31,39 @@ const FORBIDDEN = envelope(403, 'omniview:resource/forbidden', 'FORBIDDEN');
 const UNAUTHORIZED = envelope(401, 'omniview:resource/unauthorized', 'UNAUTHORIZED');
 const UNAVAILABLE = envelope(503, 'omniview:connection/failed', 'UNAVAILABLE');
 const BROKEN = envelope(500, 'omniview:internal', 'INTERNAL');
+
+// What the state of a binding says went wrong, in the host's words (`DataState`): a list reads through a binding, and the host files the failure by its own table.
+describe('the state of a binding (useBinding)', () => {
+  const state = (phase: DataState['phase'], error?: DataState['error']): DataState => ({ phase, freshness: 'stale', coverage: 'unknown', source: { owner: 'sessions', key: 'k' }, ...(error === undefined ? {} : { error }) });
+
+  it('says nothing for a binding that is on its way, ready, or not open', () => {
+    for (const phase of ['idle', 'loading', 'ready'] as const) {
+      expect(stateFailure(state(phase))).toBeUndefined();
+    }
+  });
+
+  it('files a denial as a refusal, except one that says the person must sign in', () => {
+    const refused = stateFailure(state('denied', { code: 'FORBIDDEN', message: 'text of the error' }));
+    expect(refused).toEqual({ kind: 'denied', message: expect.any(String) });
+    expect(refused?.message).not.toContain('text of the error');
+    expect(stateFailure(state('denied', { code: 'UNAUTHORIZED', message: 'text of the error' }))).toMatchObject({ kind: 'needs-sign-in' });
+  });
+
+  it('files a source that cannot be reached as unreachable, a refused type as unsupported, and any other failure as a failure', () => {
+    expect(stateFailure(state('unavailable', { code: 'UNAVAILABLE', message: 'This data cannot be reached right now.' }))).toMatchObject({ kind: 'unreachable' });
+    expect(stateFailure(state('failed', { code: 'UNSUPPORTED', message: 'This binding is not read through useBinding.' }))).toMatchObject({ kind: 'unsupported' });
+    expect(stateFailure(state('failed', { code: 'INTERNAL', message: 'This data could not be read.' }))).toMatchObject({ kind: 'failed' });
+    expect(stateFailure(state('not-found'))).toMatchObject({ kind: 'failed' });
+  });
+
+  it('is what a list says of its read: rows kept beside the failure, and the failure alone when there are none', () => {
+    const failure = stateFailure(state('unavailable', { code: 'UNAVAILABLE', message: 'This data cannot be reached right now.' }));
+
+    expect(readKindState(reads({ rows: 12, complete: true, read: { error: null, source: undefined } })).failure).toBeUndefined();
+    expect(readKindState({ ...connected, rows: 12, complete: true, read: { failure } })).toMatchObject({ state: { kind: 'loaded' }, failure: { kind: 'unreachable' } });
+    expect(readKindState({ ...connected, read: { failure } }).state).toMatchObject({ kind: 'unreachable' });
+  });
+});
 
 describe('the connection, before anything is read (useConnectionReadiness)', () => {
   const state = (phase: KindReads['phase'], message?: string) => readKindState(reads({ phase, message })).state;

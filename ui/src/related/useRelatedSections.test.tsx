@@ -5,9 +5,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { CONFIG_MAP, DEPLOYMENT, POD, REPLICA_SET, infoOf, neighbourhoodOf, recordedOf, referenceOf } from '../history/testing';
 
-import { POD_USERS, STORAGE_USERS, type UsedByPlan } from './plan';
+import type { UsedByPlan } from './plan';
 import { SHOWN } from './section';
-import { POD_TYPE } from './usedBy';
 import { useRelatedSections } from './useRelatedSections';
 
 // What the page of an object adds to its Overview from the host's history: the Used by card, live. The history is the runtime's test double, which answers what the test says when it says it. What is under test is when the card is drawn (a handle, a kind
@@ -24,7 +23,7 @@ const contextOf = (history: HistoryHostV1 | undefined): ContextV1 => ({ plugin: 
 
 type Mounted = { readonly history: HistoryHostV1 | undefined; readonly reference: ResourceReference | undefined; readonly source: DetailSource; readonly usedBy: boolean; readonly plan?: UsedByPlan };
 
-const planOf = (reference: ResourceReference): UsedByPlan => ({ up: 3, follows: [POD_TYPE], users: POD_USERS, scope: 'shop', subject: 'this ConfigMap', reference, qualified: false });
+const planOf = (reference: ResourceReference): UsedByPlan => ({ scope: 'shop', subject: 'this ConfigMap', reference, qualified: false });
 
 function mount(over: Partial<Mounted> = {}) {
   const props: Mounted = { history: undefined, reference: CONFIG, source: sourceOf(), usedBy: true, ...over };
@@ -85,7 +84,7 @@ describe('when the card is drawn', () => {
     await know(history);
 
     expect(result.current.view?.tabs.overview).toMatchObject({ kind: 'overview', sections: [OWN, { id: 'usedby', kind: 'list', title: 'Used by', placement: 'aside' }] });
-    expect(card(result.current)?.rows).toMatchObject([{ id: 'loading', title: 'Reading what uses this' }]);
+    expect(card(result.current)?.rows).toMatchObject([{ id: 'loading', title: { text: 'Reading what uses this' } }]);
     expect(history.readsOf('neighbourhood')).toHaveLength(1);
     expect(history.readsOf('neighbourhood')[0]?.request).toEqual({ reference: CONFIG, up: 3, down: 0, relationships: ['uses', 'owns'], maxNodes: 250 });
   });
@@ -110,13 +109,25 @@ describe('when the card is drawn', () => {
     expect(unshown.readsOf('neighbourhood')).toHaveLength(0);
   });
 
+  it('reads nothing of the history for a kind that has no such card: not what it records, not what uses the object, and it listens to nothing', async () => {
+    const history = createHistoryDouble();
+    const { result } = mount({ history: history.host, usedBy: false });
+
+    await act(async () => Promise.resolve());
+
+    expect(card(result.current)).toBeUndefined();
+    expect(history.readsOf('info')).toHaveLength(0);
+    expect(history.readsOf('neighbourhood')).toHaveLength(0);
+    expect(history.listening()).toEqual({ changes: 0, live: 0 });
+  });
+
   it('is a can\'t tell, and nothing is read, when the host does not read Pods: it is never a zero', async () => {
     const history = createHistoryDouble();
     const { result } = mount({ history: history.host });
 
     await know(history, infoOf([recordedOf(CONFIG_MAP, { details: 'sensitive' }), recordedOf(POD, { state: 'stopped' })]));
 
-    expect(card(result.current)).toMatchObject({ rows: [{ id: 'cannot', title: "Can't tell what uses this ConfigMap" }] });
+    expect(card(result.current)).toMatchObject({ rows: [{ id: 'cannot', title: { text: "Can't tell what uses this ConfigMap" } }] });
     expect(card(result.current)?.count).toBeUndefined();
     expect(history.readsOf('neighbourhood')).toHaveLength(0);
   });
@@ -140,7 +151,7 @@ describe('what the card says as the answers come', () => {
 
     await answer(history, 0, api(['api-7d9-a', 'api-7d9-b']));
 
-    expect(card(result.current)).toMatchObject({ count: 1, rows: [{ title: 'Deployment api', meta: '2 Pods' }] });
+    expect(card(result.current)).toMatchObject({ count: 1, rows: [{ title: { text: 'Deployment api' }, meta: { text: '2 Pods' } }] });
   });
 
   it('follows the Pods that come and go: it reads again when the host says the history changed, and says the new number', async () => {
@@ -148,7 +159,7 @@ describe('what the card says as the answers come', () => {
     const { result } = mount({ history: history.host });
     await know(history);
     await answer(history, 0, api(['api-7d9-a']));
-    expect(card(result.current)?.rows).toMatchObject([{ meta: '1 Pod' }]);
+    expect(card(result.current)?.rows).toMatchObject([{ meta: { text: '1 Pod' } }]);
 
     await act(async () => {
       history.change({ data: true });
@@ -156,17 +167,17 @@ describe('what the card says as the answers come', () => {
     });
     expect(history.readsOf('neighbourhood')).toHaveLength(2);
     // The second read has not answered: what is drawn stays drawn.
-    expect(card(result.current)?.rows).toMatchObject([{ meta: '1 Pod' }]);
+    expect(card(result.current)?.rows).toMatchObject([{ meta: { text: '1 Pod' } }]);
 
     await answer(history, 1, api(['api-7d9-a', 'api-7d9-b', 'api-7d9-c']));
-    expect(card(result.current)?.rows).toMatchObject([{ meta: '3 Pods' }]);
+    expect(card(result.current)?.rows).toMatchObject([{ meta: { text: '3 Pods' } }]);
 
     await act(async () => {
       history.change({ data: true });
       await Promise.resolve();
     });
     await answer(history, 2, neighbourhoodOf([{ reference: CONFIG, depth: 0 }]));
-    expect(card(result.current)).toMatchObject({ count: 0, rows: [{ id: 'none', title: 'Not used by any Pod in shop' }] });
+    expect(card(result.current)).toMatchObject({ count: 0, rows: [{ id: 'none', title: { text: 'Not used by any Pod in shop' } }] });
   });
 
   it('does not read again for a change that is not of the history\'s data or of what it records', async () => {
@@ -191,7 +202,7 @@ describe('what the card says as the answers come', () => {
     await answer(history, 0, neighbourhoodOf([{ reference: CONFIG, depth: 0 }], [], { coverage: { partial: true, unobserved: [], unobservedTotal: 1, historyStart: '', beforeHistoryStart: false, skipped: [] } }));
 
     expect(card(result.current)?.count).toBeUndefined();
-    expect(card(result.current)?.rows).toMatchObject([{ id: 'incomplete', title: 'Nothing found so far' }]);
+    expect(card(result.current)?.rows).toMatchObject([{ id: 'incomplete', title: { text: 'Nothing found so far' } }]);
   });
 
   it('says the read failed with a Retry that reads again, and says not read yet for a kind the host is about to read', async () => {
@@ -221,7 +232,7 @@ describe('what the card says as the answers come', () => {
     });
     expect(history.readsOf('neighbourhood')).toHaveLength(3);
     await answer(history, 2, api(['api-7d9-a']));
-    expect(card(result.current)?.rows).toMatchObject([{ title: 'Deployment api' }]);
+    expect(card(result.current)?.rows).toMatchObject([{ title: { text: 'Deployment api' } }]);
   });
 
   it('shows the first rows, offers all of them and goes back, and begins closed again for another object', async () => {
@@ -271,7 +282,7 @@ describe('what the card says as the answers come', () => {
   });
 });
 
-describe('the card of the object another is bound to, and of a class that claims and volumes use', () => {
+describe('the card of the object another is bound to', () => {
   const PVC = 'k8s:/persistentvolumeclaims';
   const PV = 'k8s:/persistentvolumes';
   const CLAIM = referenceOf(PVC, 'data');
@@ -286,22 +297,6 @@ describe('the card of the object another is bound to, and of a class that claims
     expect(history.readsOf('neighbourhood')[0]?.request).toEqual({ reference: CLAIM, up: 3, down: 0, relationships: ['uses', 'owns'], maxNodes: 250 });
     expect(card(result.current)?.rows).toMatchObject([{ id: 'loading' }]);
     await answer(history, 0, neighbourhoodOf([{ reference: CLAIM, depth: 0 }], []));
-    expect(card(result.current)).toMatchObject({ count: 0, rows: [{ title: 'Not used by any Pod in shop', detail: 'No Pod or workload in shop refers to claim shop/data.' }] });
-  });
-
-  it('reads as far up as the kind says, and says it cannot tell when the host reads one of the kinds of user and not the other', async () => {
-    const history = createHistoryDouble();
-    const storage: UsedByPlan = { ...planOf(referenceOf('k8s:storage.k8s.io/storageclasses', 'fast', '')), up: 1, follows: [PVC, PV], users: STORAGE_USERS, scope: 'this cluster', qualified: true };
-    const reading = mount({ history: history.host, reference: storage.reference, plan: storage });
-    const half = createHistoryDouble();
-    const cannot = mount({ history: half.host, reference: storage.reference, plan: storage });
-
-    await know(history, infoOf([recordedOf('k8s:storage.k8s.io/storageclasses'), recordedOf(PVC), recordedOf(PV)]));
-    await know(half, infoOf([recordedOf('k8s:storage.k8s.io/storageclasses'), recordedOf(PVC), recordedOf(PV, { state: 'stopped' })]));
-
-    expect(history.readsOf('neighbourhood')[0]?.request).toMatchObject({ up: 1 });
-    expect(card(reading.result.current)?.rows).toMatchObject([{ id: 'loading', detail: 'Looking at the claims and volumes in this cluster.' }]);
-    expect(half.readsOf('neighbourhood')).toHaveLength(0);
-    expect(card(cannot.result.current)?.rows).toMatchObject([{ id: 'cannot', title: "Can't tell what uses this ConfigMap" }]);
+    expect(card(result.current)).toMatchObject({ count: 0, rows: [{ title: { text: 'Not used by any Pod in shop' }, detail: 'No Pod or workload in shop refers to claim shop/data.' }] });
   });
 });

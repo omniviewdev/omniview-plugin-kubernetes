@@ -29,14 +29,15 @@ describe('the page of a ServiceAccount', () => {
   });
 
   it('refers to each Secret in the namespace of the account, which is a link: a Secret has a page', () => {
-    const refs = serviceAccountOverview(record(account)).sections?.flatMap((section) => (section.kind === 'list' ? section.rows.flatMap((row) => (row.title.kind === 'ref' ? [row.title.ref] : [])) : []));
+    const refs: Array<{ readonly kind: string; readonly name: string; readonly namespace?: string | undefined }> = [];
+    serviceAccountOverview(record(account), (ref) => { refs.push(ref); return undefined; });
     expect(refs).toEqual([{ kind: 'Secret', name: 'registry', namespace: 'ci' }, { kind: 'Secret', name: 'second', namespace: 'ci' }, { kind: 'Secret', name: 'builder-token', namespace: 'ci' }]);
   });
 
   it('says that the token is mounted when the account does not say, and says that it is the platform\'s word', () => {
     const [fact] = serviceAccountOverview(record({ metadata })).details;
-    expect(fact).toMatchObject({ label: 'Automount token', value: { kind: 'text', text: 'Yes', tip: expect.stringContaining('does not say') } });
-    expect(serviceAccountOverview(record({ metadata, automountServiceAccountToken: true })).details[0]?.value).toEqual({ kind: 'text', text: 'Yes' });
+    expect(fact).toMatchObject({ label: 'Automount token', cell: { kind: 'text', text: 'Yes', tip: expect.stringContaining('does not say') } });
+    expect(serviceAccountOverview(record({ metadata, automountServiceAccountToken: true })).details[0]?.cell).toEqual({ kind: 'text', text: 'Yes' });
   });
 
   it('adds no list for what the account does not name', () => {
@@ -48,7 +49,7 @@ describe('the page of a ServiceAccount', () => {
       record({ metadata: { ...metadata, labels: { 'app.kubernetes.io/managed-by': 'Helm', 'helm.sh/chart': 'ci-1.0.0' }, annotations: { 'meta.helm.sh/release-name': 'ci', 'meta.helm.sh/release-namespace': 'ci' }, ownerReferences: [{ kind: 'Deployment', name: 'operator', controller: true }] } }),
     );
     expect(rowsOf(overview)).toEqual([['Automount token', 'Yes'], ['Managed by', 'Helm'], ['Helm release', 'ci'], ['Owner', 'Deployment operator']]);
-    expect(overview.details.find((fact) => fact.id === 'helmRelease')?.value).toMatchObject({ tip: 'Chart ci-1.0.0 · Release namespace ci' });
+    expect(overview.details.find((fact) => fact.id === 'helmRelease')?.cell).toMatchObject({ tip: 'Chart ci-1.0.0 · Release namespace ci' });
   });
 
   it('reads an object of another shape as an empty account, never an error and never a made up setting', () => {

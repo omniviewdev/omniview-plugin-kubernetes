@@ -13,6 +13,8 @@ type DeclaredScalarField<TRow> = {
 };
 type FilterOptions = Pick<ListFilterCatalog<unknown>, 'primary' | 'pinned' | 'legacy'> & {
   readonly hiddenAnnotationKeys?: readonly string[];
+  /** Offer the top-level `data` keys as a presence-only keyed field (ConfigMap). Values are never read. */
+  readonly dataKeys?: { readonly label: string; readonly description: string; readonly aliases?: readonly string[] };
 };
 
 type MapRecord = HostRecord['record'] & { readonly body: MapBody };
@@ -112,7 +114,10 @@ function isTagKey(key: string, annotation: boolean): boolean {
 const EMPTY_TAG_NAMES: readonly string[] = [];
 const EMPTY_TAG_KEYS = { names: EMPTY_TAG_NAMES, complete: true };
 const PARTIAL_TAG_KEYS = { names: EMPTY_TAG_NAMES, complete: false };
-const TAG_FIELDS = ['labels', 'annotations'] as const;
+// ConfigMap keys: alphanumerics, dash, underscore and dot, at most 253 characters.
+const DATA_KEY = /^[-._a-zA-Z0-9]{1,253}$/;
+/** The state of a kind is its most frequent filter: the one field pinned when a kind does not say otherwise. Labels and annotations are on every object and are never pinned by default. */
+export const STATUS_FIELD = 'state';
 
 type KeyedField<TRow> = Extract<ListFilterField<TRow>, { kind: 'keyed' }>;
 function* tagNames(
@@ -128,17 +133,23 @@ function* tagNames(
 
 function tagField<TRow>(
   recordOf: RecordOf<TRow>,
-  id: typeof TAG_FIELDS[number],
-  presentation: Pick<KeyedField<TRow>, 'label' | 'visual' | 'description'>,
+  id: 'labels' | 'annotations' | 'data',
+  presentation: Pick<KeyedField<TRow>, 'label' | 'visual' | 'description' | 'aliases'>,
   hidden?: ReadonlySet<string>,
 ): KeyedField<TRow> {
-  const mapPath = `/metadata/${id}`;
+  const data = id === 'data';
+  const mapPath = data ? '/data' : `/metadata/${id}`;
   const entryPath = `${mapPath}/`;
   const annotation = id === 'annotations';
-  const mode = annotation ? 'presence' : 'values';
-  const keyMode = (key: string) => !hidden?.has(key) && isTagKey(key, annotation) ? mode : 'hidden';
+  const mode = id === 'labels' ? 'values' : 'presence';
+  const validKey = (key: string) => data ? DATA_KEY.test(key) : isTagKey(key, annotation);
+  const keyMode = (key: string) => !hidden?.has(key) && validKey(key) ? mode : 'hidden';
 
   function tags(body: MapBody): ValueMap | undefined | null {
+    if (data) {
+      const map = Object.hasOwn(body.value, 'data') ? body.value.data : undefined;
+      return map === undefined ? undefined : map.kind === 'map' ? map.value : null;
+    }
     const metadata = Object.hasOwn(body.value, 'metadata') ? body.value.metadata : undefined;
     if (metadata === undefined) return undefined;
     if (metadata.kind !== 'map') return null;
@@ -200,17 +211,22 @@ export function resourceFilters<TRow>(
   fields: readonly DeclaredScalarField<TRow>[],
   options: FilterOptions = {},
 ): ListFilterCatalog<TRow> {
-  const { legacy, hiddenAnnotationKeys } = options;
+  const { legacy, hiddenAnnotationKeys, dataKeys } = options;
   const primary = options.primary ?? fields[0]?.id ?? 'labels';
   const catalog = fields.map<ListFilterField<TRow>>((field) => scalarField(recordOf, field));
+  if (dataKeys !== undefined) {
+    catalog.push(tagField(recordOf, 'data', { ...dataKeys, visual: { icon: 'file-cog', tone: 'blue' } }));
+  }
   catalog.push(
     tagField(recordOf, 'labels', {
       label: 'Labels',
+      aliases: ['Label', 'Tags', 'Selector'],
       visual: { icon: 'bookmark', tone: 'teal' },
       description: 'Match label keys or their exact values.',
     }),
     tagField(recordOf, 'annotations', {
       label: 'Annotations',
+      aliases: ['Annotation', 'Notes'],
       visual: { icon: 'scroll-text', tone: 'orange' },
       description: 'Match whether an annotation key is present or missing.',
     }, hiddenAnnotationKeys?.length ? new Set(hiddenAnnotationKeys) : undefined),
@@ -218,7 +234,7 @@ export function resourceFilters<TRow>(
   return {
     fields: catalog,
     primary,
-    pinned: options.pinned ?? [primary, ...TAG_FIELDS.filter((id) => id !== primary)],
+    pinned: options.pinned ?? (fields[0]?.id === STATUS_FIELD ? [STATUS_FIELD] : []),
     ...(legacy === undefined ? {} : { legacy }),
   };
 }

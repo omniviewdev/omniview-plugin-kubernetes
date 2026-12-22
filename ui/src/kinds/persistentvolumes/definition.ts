@@ -21,7 +21,8 @@ const filters = resourceFilters(
   [
     {
       id: 'state',
-      label: 'State',
+      label: 'Status',
+      aliases: ['State'],
       visual: { icon: 'activity', tone: 'purple' },
       description: 'Match the displayed volume state.',
       kind: 'choice',
@@ -72,6 +73,7 @@ export const persistentVolumeDefinition: KindDefinition<PersistentVolumeRow> = {
   identity,
   type: typeOf(identity),
   kind: 'PersistentVolume',
+  shortNames: ['pv'],
   namespaced: false,
   nouns: { one: 'PersistentVolume', other: 'PersistentVolumes' },
   page: 'persistentvolumes',

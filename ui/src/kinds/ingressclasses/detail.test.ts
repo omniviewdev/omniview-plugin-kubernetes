@@ -23,7 +23,7 @@ describe('the Details of an IngressClass', () => {
   it('say the parameters by kind and name, with the namespace when the reference is namespaced', () => {
     const cluster = ingressClassOverview(record(klass({}, { controller: 'x', parameters: { apiGroup: 'example.com', kind: 'Params', name: 'cfg', scope: 'Cluster' } })));
     expect(rowOf(cluster, 'Parameters')).toBe('Params cfg');
-    expect(cluster.details.find((fact) => fact.id === 'parameters')?.value).toMatchObject({ tip: 'API group example.com' });
+    expect(cluster.details.find((fact) => fact.id === 'parameters')?.cell).toMatchObject({ tip: 'API group example.com' });
     expect(rowOf(ingressClassOverview(record(klass({}, { controller: 'x', parameters: { kind: 'Params', name: 'cfg', scope: 'Namespace', namespace: 'ops' } }))), 'Parameters')).toBe('Params ops/cfg');
     expect(rowOf(ingressClassOverview(record(klass({}, { controller: 'x', parameters: { kind: 'Params' } }))), 'Parameters')).toBeUndefined();
   });

@@ -1,16 +1,15 @@
 import { useMemo } from 'react';
 
-import type { KindSectionsInput } from '../definition';
-import type { OverviewSection } from '../detail/overview';
+import type { KindSections, KindSectionsInput } from '../definition';
 
 import { namespaceSections } from './sections';
 import { useNamespaceSummary } from './useNamespaceSummary';
 
-const NONE: readonly OverviewSection[] = [];
+const NONE: KindSections = { sections: [] };
 
 /** The sections a Namespace's Overview adds: what it holds, from the backend, kept as `useNamespaceSummary` keeps it. None until the page can name the Namespace's current version. */
-export function useNamespaceSections({ pluginID, history, record }: KindSectionsInput): readonly OverviewSection[] {
-  const { read, retry } = useNamespaceSummary(pluginID, history, record);
+export function useNamespaceSections({ pluginID, record, onRefresh, resolve }: KindSectionsInput): KindSections {
+  const { read, retry } = useNamespaceSummary(pluginID, record, onRefresh);
   const namespace = record?.record.reference.address.id;
-  return useMemo(() => (namespace === undefined ? NONE : namespaceSections({ read, namespace, retry })), [read, namespace, retry]);
+  return useMemo(() => (namespace === undefined ? NONE : { sections: namespaceSections({ read, namespace, retry, resolve }) }), [read, namespace, retry, resolve]);
 }

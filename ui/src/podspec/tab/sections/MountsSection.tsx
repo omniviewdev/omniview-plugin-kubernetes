@@ -1,9 +1,9 @@
 import { AccessChip, Chip, Icon, MiddleEllipsis, PathTree, SectionCard, tip, type PathTreeColumn } from '@omniviewdev/kit';
 
+import type { Resolve } from '../../../kinds/definition';
 import { VolumeSourceCell, VolumeTypeCell } from '../../cells';
 import type { MountAccess, MountMark, MountRow, MountsModel } from '../../mounts';
 import type { ReadSecret } from '../../reveal';
-import type { Resolve } from '../../sections';
 
 import { MountFiles, type FileCovering } from './MountFiles';
 import styles from './sections.module.css';

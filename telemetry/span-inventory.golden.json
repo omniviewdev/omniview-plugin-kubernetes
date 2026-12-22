@@ -84,6 +84,13 @@
       ]
     },
     {
+      "name": "kubernetes.connection.backoff",
+      "files": [
+        "pkg/internal/checktrace/checktrace.go"
+      ],
+      "attributes": []
+    },
+    {
       "name": "kubernetes.connection.check",
       "files": [
         "pkg/plugin/resource/connection_provider.go"
@@ -98,6 +105,48 @@
         "outcome",
         "status"
       ]
+    },
+    {
+      "name": "kubernetes.connection.decode",
+      "files": [
+        "pkg/internal/checktrace/checktrace.go"
+      ],
+      "attributes": []
+    },
+    {
+      "name": "kubernetes.connection.identity",
+      "files": [
+        "pkg/plugin/resource/native_provider.go"
+      ],
+      "attributes": []
+    },
+    {
+      "name": "kubernetes.connection.limiter",
+      "files": [
+        "pkg/internal/checktrace/checktrace.go"
+      ],
+      "attributes": []
+    },
+    {
+      "name": "kubernetes.connection.request",
+      "files": [
+        "pkg/internal/checktrace/checktrace.go"
+      ],
+      "attributes": []
+    },
+    {
+      "name": "kubernetes.connection.response",
+      "files": [
+        "pkg/internal/checktrace/checktrace.go"
+      ],
+      "attributes": []
+    },
+    {
+      "name": "kubernetes.connection.retry",
+      "files": [
+        "pkg/internal/checktrace/checktrace.go"
+      ],
+      "attributes": []
     },
     {
       "name": "kubernetes.data.access",
@@ -635,6 +684,7 @@
       "attributes": [
         "continued",
         "count",
+        "dry_run",
         "duration_ms",
         "error.class",
         "error.reason",
@@ -658,6 +708,7 @@
       "attributes": [
         "continued",
         "count",
+        "dry_run",
         "duration_ms",
         "error.class",
         "error.reason",
@@ -681,6 +732,7 @@
       "attributes": [
         "continued",
         "count",
+        "dry_run",
         "duration_ms",
         "error.class",
         "error.reason",
@@ -704,6 +756,7 @@
       "attributes": [
         "continued",
         "count",
+        "dry_run",
         "duration_ms",
         "error.class",
         "error.reason",
@@ -727,6 +780,7 @@
       "attributes": [
         "continued",
         "count",
+        "dry_run",
         "duration_ms",
         "error.class",
         "error.reason",
@@ -743,6 +797,23 @@
       ]
     },
     {
+      "name": "kubernetes.resource.request",
+      "files": [
+        "pkg/diag/resource_request.go"
+      ],
+      "attributes": [
+        "attempt",
+        "error.type",
+        "http.request.method",
+        "http.response.status_code",
+        "omniview.error.code",
+        "omniview.op.name",
+        "omniview.outcome",
+        "omniview.resource.kind",
+        "plugin_id"
+      ]
+    },
+    {
       "name": "kubernetes.resource.update",
       "files": [
         "pkg/plugin/resource/native_crud_telemetry.go"
@@ -750,6 +821,7 @@
       "attributes": [
         "continued",
         "count",
+        "dry_run",
         "duration_ms",
         "error.class",
         "error.reason",

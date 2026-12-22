@@ -135,16 +135,18 @@ func (x *Extractor) grantLinks(object, metadata map[string]any, derived *resourc
 	remaining := maxSubjectBytes - 1 // opening bracket; charge each item its comma or closing bracket
 	linkAccounts := known && target.Namespaced
 	var seen map[[2]string]struct{}
+	named := 0 // every entry of the binding's subjects, whatever the fact kept: an entry the fact cannot say is missing from it, and so is a cut
 	for _, value := range subjects {
-		if !linkAccounts && (remaining == 0 || len(names) == resource.MaxFactListItems) {
-			break
-		}
+		named++
 		subject, _ := value.(map[string]any)
 		kind, _ := subject["kind"].(string)
 		name, _ := subject["name"].(string)
 		namespace, _ := subject["namespace"].(string)
 		if kind == "" || name == "" {
 			continue
+		}
+		if !linkAccounts && (remaining == 0 || len(names) == resource.MaxFactListItems) {
+			continue // only counted: nothing more to keep or to link
 		}
 		if kind == "ServiceAccount" && namespace == "" {
 			namespace = bindingNamespace
@@ -178,4 +180,7 @@ func (x *Extractor) grantLinks(object, metadata map[string]any, derived *resourc
 		linkAccounts = len(seen) < maxKindLinks
 	}
 	derived.Facts[Subjects] = resource.StringsFact(names)
+	// The one word of completeness: a UI trusts this flag and never the length of the list or its encoding.
+	derived.Facts[SubjectCount] = resource.NumberFact(float64(named))
+	derived.Facts[SubjectsCut] = resource.BoolFact(len(names) < named)
 }

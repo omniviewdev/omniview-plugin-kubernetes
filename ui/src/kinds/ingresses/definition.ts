@@ -14,6 +14,7 @@ export const ingressDefinition: KindDefinition<IngressRow> = {
   identity,
   type: typeOf(identity),
   kind: 'Ingress',
+  shortNames: ['ing'],
   namespaced: true,
   nouns: { one: 'Ingress', other: 'Ingresses' },
   page: 'ingresses',

@@ -4,7 +4,7 @@ import { ALL_NAMESPACES, MAX_NAMESPACE_READS, type NamespaceScope } from '../sid
 
 import type { PodRow } from './pods/row';
 import { connectionSentence, kindFilterListSource, kindListSource } from './source';
-import type { KindFailure as PodsFailure, KindState as PodsState } from './state';
+import { readKindState, stateFailure, type KindFailure as PodsFailure, type KindState as PodsState } from './state';
 import type { KindReadView, KindView } from './useKindRows';
 
 type PodsView = KindView<PodRow>;
@@ -201,6 +201,20 @@ describe('kindFilterListSource: evidence failures', () => {
   const stale: KindReadView<PodRow>['filtering'] = {
     contextKey: 'bound', access: 'stale', received: 'snapshot', enumeration: 'unknown',
   };
+
+  it.each([0, 1])('carries a binding trace through the filtered list with %i retained rows', (rows) => {
+    const traceId = '1234567890abcdef1234567890abcdef';
+    const error = { code: 'sourceViewSyncFailed', message: 'private backend details', traceId };
+    const failure = stateFailure({ phase: 'failed', freshness: 'stale', coverage: 'unknown', source: { owner: 'sessions', key: 'test' }, error });
+    const result = readKindState({
+      phase: 'connected', message: undefined, catalog: { loaded: true, offersType: true, error: undefined },
+      read: { failure }, rows, complete: false,
+    });
+    const filtering = rows ? stale : { ...stale, access: 'unavailable', received: 'none' } as const;
+    const source = kindFilterListSource({ ...retained, ...result, filtering }, 'Pods');
+    expect(source.state).toMatchObject({ kind: 'failed', traceId, retry: expect.any(Function) });
+    expect(JSON.stringify(source.state)).not.toContain('private');
+  });
 
   it('gives the last rows of a stale reply, never as complete, and keeps a failure beside them with its Retry', async () => {
     const retry = vi.fn(async () => undefined);

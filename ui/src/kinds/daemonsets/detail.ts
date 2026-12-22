@@ -1,4 +1,5 @@
 import type { TagItem } from '@omniviewdev/kit';
+import type { DetailKvRow } from '@omniviewdev/runtime/ui/pages/v1';
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 import { podSpecModel } from '../../podspec/model';
@@ -6,7 +7,7 @@ import type { PodSpecDetail } from '../../podspec/object';
 import { conditionRows, type ConditionInput } from '../detail/conditions';
 import { annotationModels, labelModels } from '../detail/metadata';
 import { conditionInputs, detailMeta, podTemplateOf, selectorOf, templateSpecOf, statusBehind, strategyOf, type DetailMeta } from '../detail/object';
-import { facts, overviewModel, refFact, tagsFact, textFact, type DetailFact, type KindOverview } from '../detail/overview';
+import { facts, overviewModel, refFact, tagsFact, textFact, type KindOverview } from '../detail/overview';
 import { selectorItems, strategyText, UPDATE_NOT_OBSERVED, type SelectorDetail, type StrategyDetail } from '../detail/text';
 import { bodyOf, count, isObject, type Json } from '../object';
 
@@ -57,7 +58,7 @@ export function daemonSetDetail(host: HostRecord): DaemonSetDetail {
 const EVERY_NODE = 'All nodes';
 
 /** The Node selector as the mock says it: the labels a Node must carry as chips, and `All nodes` for a DaemonSet that asks for none (it then runs one Pod on every node). */
-function nodeSelectorFact(labels: Readonly<Record<string, string>> | undefined): DetailFact | undefined {
+function nodeSelectorFact(labels: Readonly<Record<string, string>> | undefined): DetailKvRow | undefined {
   const items: readonly TagItem[] = Object.entries(labels ?? {}).map(([key, value]) => ({ key, value }));
   return items.length === 0 ? textFact('nodeSelector', 'Node selector', EVERY_NODE) : tagsFact('nodeSelector', 'Node selector', items);
 }
@@ -71,7 +72,7 @@ function nodesOf({ desired, ready, updated }: DaemonSetRow, behind: boolean): st
   return desired === undefined || ready === undefined || updated === undefined ? undefined : `${ready}/${desired} ready · ${behind ? UPDATE_NOT_OBSERVED : `${updated} up to date`}`;
 }
 
-export const daemonSetOverview = overviewModel((host): KindOverview => {
+export const daemonSetOverview = overviewModel((host, resolve): KindOverview => {
   const row = daemonSetRow(host);
   const { metadata, spec, status } = daemonSetDetail(host);
   const account = spec.serviceAccountName;
@@ -85,7 +86,7 @@ export const daemonSetOverview = overviewModel((host): KindOverview => {
       nodeSelectorFact(spec.nodeSelector),
       textFact('strategy', 'Update strategy', strategyText(spec.strategy)),
       textFact('misscheduled', 'Misscheduled', misscheduled === undefined || misscheduled <= 0 ? undefined : String(misscheduled)),
-      refFact('serviceAccount', 'Service account', account === undefined ? undefined : { kind: 'ServiceAccount', name: account, namespace: metadata.namespace }, { text: account }),
+      refFact('serviceAccount', 'Service account', account === undefined ? undefined : { kind: 'ServiceAccount', name: account, namespace: metadata.namespace }, { text: account, resolve }),
       tagsFact('selector', 'Selector', selectorItems(spec.selector), { wide: true }),
     ),
     conditions: conditionRows(status?.conditions),

@@ -1,7 +1,13 @@
+import type { Cell } from '@omniviewdev/kit';
+import type { DetailListRow } from '@omniviewdev/runtime/ui/pages/v1';
+
+import type { Resolve } from '../definition';
 import { annotationModels, labelModels } from '../detail/metadata';
 import { detailMeta, type DetailMeta } from '../detail/object';
-import { facts, listOf, overviewModel, presentSections, refFact, textFact, type DetailValue, type KindOverview, type OverviewListRow } from '../detail/overview';
+import { facts, listOf, overviewModel, presentSections, refFact, textFact, type KindOverview } from '../detail/overview';
 import { helmReleaseFact, managedByFact, ownerFact } from '../detail/provenance';
+import { firstOf } from '../detail/text';
+import { refCell } from '../display';
 import { bodyOf, count, isObject, objects, text, type Json } from '../object';
 
 import { ingressRow } from './row';
@@ -84,10 +90,10 @@ export function ingressTls(spec: unknown): readonly IngressTls[] {
 /** The Service and its port, in the words of the host table: `api:80`, `web:http`. */
 export const backendText = (backend: IngressBackend): string => (backend.kind === 'resource' ? backend.text : backend.port === undefined ? backend.name : `${backend.name}:${backend.port}`);
 
-function backendValue(backend: IngressBackend, namespace: string | undefined): DetailValue {
+function backendValue(backend: IngressBackend, namespace: string | undefined, resolve: Resolve | undefined): Cell {
   return backend.kind === 'resource'
     ? { kind: 'text', text: backend.text }
-    : { kind: 'ref', ref: { kind: 'Service', name: backend.name, ...(namespace === undefined ? {} : { namespace }) }, text: backendText(backend) };
+    : refCell({ kind: 'Service', name: backend.name, ...(namespace === undefined ? {} : { namespace }) }, backendText(backend), 'No backend', resolve);
 }
 
 /** What a request for a host and a path is called: `shop.example.test/api`, `*` for any host. */
@@ -99,35 +105,35 @@ const PATH_TYPES: Readonly<Record<string, string>> = {
   ImplementationSpecific: 'Implementation specific: the controller decides',
 };
 
-export const routeRows = (routes: readonly IngressRoute[], namespace: string | undefined): readonly OverviewListRow[] =>
+export const routeRows = (routes: readonly IngressRoute[], namespace: string | undefined, resolve?: Resolve): readonly DetailListRow[] =>
   routes.map((route, index) => ({
     id: `route-${index}`,
     title: route.fallback ? { kind: 'text', text: 'Any other request' } : { kind: 'text', text: requestText(route), mono: true },
     detail: route.fallback ? 'Default backend' : route.pathType === undefined ? undefined : PATH_TYPES[route.pathType] ?? route.pathType,
-    meta: backendValue(route.backend, namespace),
+    meta: backendValue(route.backend, namespace, resolve),
   }));
 
-export const tlsRows = (tls: readonly IngressTls[], namespace: string | undefined): readonly OverviewListRow[] =>
+export const tlsRows = (tls: readonly IngressTls[], namespace: string | undefined, resolve?: Resolve): readonly DetailListRow[] =>
   tls.map((entry, index) => ({
     id: `tls-${index}`,
     title: entry.secretName === undefined
       ? { kind: 'text', text: 'Controller default certificate' }
-      : { kind: 'ref', ref: { kind: 'Secret', name: entry.secretName, ...(namespace === undefined ? {} : { namespace }) }, text: entry.secretName },
-    detail: entry.hosts.length === 0 ? 'Every host the Ingress serves' : entry.hosts.join(', '),
+      : refCell({ kind: 'Secret', name: entry.secretName, ...(namespace === undefined ? {} : { namespace }) }, entry.secretName, 'No Secret', resolve),
+    detail: entry.hosts.length === 0 ? 'Every host the Ingress serves' : firstOf(entry.hosts, 8, 'hosts'),
   }));
 
 /** The class as the object says it: `spec.ingressClassName`, else the annotation that older Ingresses carry (`kubernetes.io/ingress.class`, deprecated in the API but still read by controllers). */
 const LEGACY_CLASS = 'kubernetes.io/ingress.class';
 
-function classFact(meta: DetailMeta, name: string | undefined) {
+function classFact(meta: DetailMeta, name: string | undefined, resolve: Resolve | undefined) {
   if (name !== undefined && name !== '') {
-    return refFact('class', 'Class', { kind: 'IngressClass', name }, { text: name });
+    return refFact('class', 'Class', { kind: 'IngressClass', name }, { text: name, resolve });
   }
 
   return textFact('class', 'Class', meta.annotations[LEGACY_CLASS], { tip: 'Named by the annotation kubernetes.io/ingress.class, which the API deprecated for spec.ingressClassName.' });
 }
 
-export const ingressOverview = overviewModel((host): KindOverview => {
+export const ingressOverview = overviewModel((host, resolve): KindOverview => {
   const row = ingressRow(host);
   const body = bodyOf(host);
   const { metadata, spec } = isObject(body) ? body : NOTHING;
@@ -137,15 +143,15 @@ export const ingressOverview = overviewModel((host): KindOverview => {
     state: undefined,
     createdAt: row.createdAt,
     details: facts(
-      classFact(meta, row.className),
+      classFact(meta, row.className, resolve),
       textFact('address', 'Address', addresses.length === 0 ? 'Not assigned yet' : addresses.join(', '), addresses.length === 0 ? { tip: 'No controller has given the Ingress an address.' } : { mono: true }),
       managedByFact(meta),
       helmReleaseFact(meta),
-      ownerFact(meta),
+      ownerFact(meta, resolve),
     ),
     sections: presentSections(
-      listOf('routes', 'Rules', routeRows(ingressRoutes(spec), meta.namespace), { priority: 20 }),
-      listOf('tls', 'TLS', tlsRows(ingressTls(spec), meta.namespace), { priority: 22 }),
+      listOf('routes', 'Rules', routeRows(ingressRoutes(spec), meta.namespace, resolve), { priority: 20 }),
+      listOf('tls', 'TLS', tlsRows(ingressTls(spec), meta.namespace, resolve), { priority: 22 }),
     ),
     conditions: [],
     labels: labelModels(meta.labels),

@@ -18,6 +18,7 @@ export const configMapDefinition: KindDefinition<ConfigMapRow> = {
   identity,
   type: typeOf(identity),
   kind: 'ConfigMap',
+  shortNames: ['cm'],
   namespaced: true,
   nouns: { one: 'ConfigMap', other: 'ConfigMaps' },
   page: 'configmaps',
@@ -49,7 +50,13 @@ export const configMapDefinition: KindDefinition<ConfigMapRow> = {
           return flag.value ? 'true' : 'false';
         },
       },
-    ]),
+    ], {
+      dataKeys: {
+        label: 'Data key',
+        aliases: ['Key', 'Keys', 'Entry'],
+        description: 'Match whether a data key is present or missing. Values are never read.',
+      },
+    }),
   },
   fields: [
     {

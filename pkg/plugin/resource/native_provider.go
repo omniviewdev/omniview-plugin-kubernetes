@@ -2,13 +2,13 @@ package resource
 
 import (
 	"context"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/diag"
+	"github.com/omniview/kubernetes/pkg/internal/checktrace"
 	"github.com/omniview/kubernetes/pkg/plugin/credentials"
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
@@ -19,6 +19,7 @@ import (
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/telemetry"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
+	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 )
 
@@ -34,9 +35,9 @@ type nativeCatalogSnapshot struct {
 	watchScope        resourcev2.QueryScope
 	generation        *nativeCatalogGeneration
 	rbacTargets       rbacTargetCatalog
-	workloadRBAC      *workloadRBACState
 	environmentFacts  []resourcev2.EnvironmentIdentity
 	release           nativeRelease
+	serving           nativeServing
 	schemas           *nativeSchemaState
 	discoveryRevision string
 	nextRefresh       time.Time
@@ -61,6 +62,23 @@ type nativeCatalogLoad struct {
 type nativeCatalogGeneration struct {
 	client   *clients.ClientSet
 	metadata nativeCatalogMetadata // protected by kubernetesProvider.mu
+
+	reviewsOnce sync.Once
+	reviews     chan struct{} // one slot for each review reading the connection's RBAC
+
+	// hints is what the connection's definition watch read (native_printer_columns.go).
+	hints nativeCRDHints
+}
+
+// admitReview waits for one of the connection's workloadRBACMaxReviews slots and returns what gives it back. A caller that is cancelled while it waits gives up and reads nothing.
+func (g *nativeCatalogGeneration) admitReview(ctx context.Context) (func(), error) {
+	g.reviewsOnce.Do(func() { g.reviews = make(chan struct{}, workloadRBACMaxReviews) })
+	select {
+	case g.reviews <- struct{}{}:
+		return func() { <-g.reviews }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 type kubernetesProvider struct {
@@ -180,7 +198,7 @@ func (p *kubernetesProvider) startNativeConnection(ctx context.Context, connecti
 		previousLoad.cancel()
 	}
 	if previousSnapshot != nil {
-		previousSnapshot.workloadRBAC.retire()
+		previousSnapshot.retireFacts()
 		p.retireNativeSchemas(previousSnapshot.schemas)
 	}
 	defer func() {
@@ -202,28 +220,10 @@ func (p *kubernetesProvider) startNativeConnection(ctx context.Context, connecti
 	}
 	snapshot.nextRefresh = time.Now().Add(nativeCatalogRefreshInterval)
 	snapshot.schemas = newNativeSchemaState(ctx)
-	p.installNativeCatalogLocked(connection.ID, snapshot)
+	p.catalogs[connection.ID] = snapshot
 	p.followCatalogHealLocked(ctx, connection.ID, snapshot)
 	p.mu.Unlock()
 	return nil
-}
-
-// Only snapshots with the same admitted namespace scope share workload RBAC
-// reads and watch leases. Discovery-only changes keep the scope's observation.
-func (p *kubernetesProvider) installNativeCatalogLocked(id string, snapshot *nativeCatalogSnapshot) {
-	var epoch uint64
-	if previous := p.catalogs[id]; previous != nil && previous.workloadRBAC != nil {
-		if previous.generation == snapshot.generation && reflect.DeepEqual(previous.watchScope, snapshot.watchScope) {
-			snapshot.workloadRBAC = previous.workloadRBAC
-		} else {
-			epoch = previous.workloadRBAC.epoch + 1
-			previous.workloadRBAC.retire()
-		}
-	}
-	if snapshot.workloadRBAC == nil {
-		snapshot.workloadRBAC = newWorkloadRBACState(epoch)
-	}
-	p.catalogs[id] = snapshot
 }
 
 func (p *kubernetesProvider) retireNativeCatalog(connectionID string, client *clients.ClientSet) bool {
@@ -243,10 +243,17 @@ func (p *kubernetesProvider) retireNativeCatalog(connectionID string, client *cl
 		load.cancel()
 	}
 	if snapshot != nil {
-		snapshot.workloadRBAC.retire()
+		snapshot.retireFacts()
 		p.retireNativeSchemas(snapshot.schemas)
 	}
 	return true
+}
+
+// retireFacts drops what the facts of the catalog's kinds remembered of the connection's objects: the connection stopped, or is starting again. Nothing is shared with another connection, whose catalog made its own.
+func (s *nativeCatalogSnapshot) retireFacts() {
+	for _, binding := range s.bindings {
+		binding.Facts.Retire()
+	}
 }
 
 // nativeNameDimension selects the objects of a read by name, within the namespaces it covers. It is a query dimension of every native kind and never an identity
@@ -295,8 +302,18 @@ func (p *kubernetesProvider) nativeKinds(connection string) *facts.Kinds {
 // Registrations and declarations are immutable for a snapshot. Refreshes and
 // reconnects install new snapshots; every read still takes a live SDK lease.
 func (p *kubernetesProvider) Catalog(ctx context.Context, request resourcev2.CatalogRequest) (resourcev2.Catalog, error) {
+	catalog, err := p.ImmutableCatalog(ctx, request)
+	if err != nil {
+		return resourcev2.Catalog{}, err
+	}
+	return *catalog, nil
+}
+
+// ImmutableCatalog returns the SDK projection owned by the live native snapshot.
+func (p *kubernetesProvider) ImmutableCatalog(ctx context.Context, request resourcev2.CatalogRequest) (*resourcev2.Catalog, error) {
 	if request.Refresh {
-		return p.Controller.Catalog(ctx, request)
+		catalog, err := p.Controller.Catalog(ctx, request)
+		return &catalog, err
 	}
 	started := time.Now()
 	var admitted *resourcev2.Catalog
@@ -337,9 +354,9 @@ func (p *kubernetesProvider) Catalog(ctx context.Context, request resourcev2.Cat
 	})
 	diag.CatalogRead(time.Since(started), cached, err)
 	if err != nil {
-		return resourcev2.Catalog{}, err
+		return nil, err
 	}
-	return *admitted, nil
+	return admitted, nil
 }
 
 func (p *kubernetesProvider) catalog(ctx context.Context, request resourcev2.CatalogRequest) (catalog resourcev2.Catalog, err error) {
@@ -411,9 +428,16 @@ func (p *kubernetesProvider) nativeRegistration(route resourcev2.AccessRoute, bi
 		}
 	}
 	if verbSliceContains(binding.API.Verbs, "create") || verbSliceContains(binding.API.Verbs, "update") || verbSliceContains(binding.API.Verbs, "delete") {
-		registration.Mutate = func(ctx context.Context, client *clients.ClientSet, request resourcev2.MutationRequest) (resourcev2.Record, error) {
-			return NativeMutate(ctx, binding.Facts, client.DynamicClient, binding.GVR, binding.API.Namespaced, binding.API.Verbs, request, representation)
+		kept := nativeKeptMembers(binding)
+		mutate := func(ctx context.Context, client *clients.ClientSet, request resourcev2.MutationRequest) (resourcev2.Record, error) {
+			if err := checkPatchOfKeptMembers(kept, request.Patch); err != nil {
+				return resourcev2.Record{}, err
+			}
+			return NativeMutate(ctx, binding.Facts, client.DynamicClient, binding.GVR, binding.API.Kind, binding.API.Namespaced, binding.API.Verbs, request, representation)
 		}
+		// The SDK picks the handler by what the request asks and admits it by what the capability declares
+		// (assembleNativeCatalog); NativeMutate reads the same request.
+		registration.Mutate, registration.MutateDryRun, registration.MutatePatch = mutate, mutate, mutate
 	}
 	registration.Action = func(ctx context.Context, client *clients.ClientSet, request resourcev2.ActionRequest) (resourcev2.Value, error) {
 		if delegated, ok := ctx.Value(actionAdmissionKey{}).(*bool); ok {
@@ -422,11 +446,11 @@ func (p *kubernetesProvider) nativeRegistration(route resourcev2.AccessRoute, bi
 		if request.Action == rbacPermissionsAction {
 			return p.rbacPermissionsAction(ctx, client, binding, request)
 		}
-		if request.Action == roleBindingsAction {
-			return p.roleBindingsAction(ctx, client, binding, request)
-		}
 		if request.Action == namespaceSummaryAction {
 			return p.namespaceSummaryAction(ctx, client, binding, request)
+		}
+		if request.Action == namespaceLimitsAction {
+			return p.namespaceLimitsAction(ctx, client, binding, request)
 		}
 		if request.Action == workloadRBACAction {
 			return p.workloadRBACAction(ctx, client, binding, request)
@@ -502,7 +526,9 @@ func (p *kubernetesProvider) checkConnection(ctx context.Context, connection typ
 		// No identity was observed at start, so there is nothing to compare.
 		return status, nil
 	}
-	identity, err := nativeClusterIdentity(ctx, client.KubeClient)
+	ctx, identitySpan := diag.Tracer().Start(ctx, "kubernetes.connection.identity")
+	defer func() { identitySpan.End(trace.WithTimestamp(time.Now())) }()
+	identity, err := nativeClusterIdentity(checktrace.WithOperation(ctx), client.KubeClient)
 	if err != nil {
 		// An unreadable identity is reported as retryable and is never taken
 		// for a different one; only a UID that was read and differs resets.

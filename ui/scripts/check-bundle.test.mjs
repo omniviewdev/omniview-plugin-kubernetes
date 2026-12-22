@@ -180,7 +180,7 @@ test("refuses a catalogue the host's own decoder refuses, which the shape check 
     ],
     [
       { ...catalogue, points: [{ ...point, placement: 'nowhere' }] },
-      /placement: expected detail-tab or sidebar for a view/,
+      /placement: expected detail-tab or sidebar or settings-editor or settings-page for a view/,
     ],
   ]) {
     const result = await check({ ...ordinary, 'extensions.v1.json': JSON.stringify(corrupted) });

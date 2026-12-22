@@ -12,11 +12,8 @@ import (
 	"testing"
 
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
-	resourceplugin "github.com/omniviewdev/plugin-sdk/pkg/resource/v2/plugin"
-	resourcepb "github.com/omniviewdev/plugin-sdk/proto/resource/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -442,6 +439,7 @@ func TestNativeEnumerateRejectsUnboundedAndStalledResponses(t *testing.T) {
 }
 
 func TestNativeEnumerateCompleteUnpaginatedLists(t *testing.T) {
+	t.Parallel()
 	t.Run("entire list fits", func(t *testing.T) {
 		client := nativeTestClient()
 		client.PrependReactor("list", "widgets", func(action clienttesting.Action) (bool, runtime.Object, error) {
@@ -507,8 +505,11 @@ func TestNativeEnumerateCompleteUnpaginatedLists(t *testing.T) {
 	})
 	t.Run("complete list over wire budget fails closed", func(t *testing.T) {
 		first, second := nativeTestObject("a", "ns"), nativeTestObject("b", "ns")
-		first.Object["data"] = make([]any, 70000)
-		second.Object["data"] = make([]any, 70000)
+		// Each null costs two wire nodes. The bodies alone fill the SDK
+		// budget, so their envelopes put the complete list over it.
+		data := make([]any, resourcev2.MaxValueNodes/4)
+		first.Object["data"] = data
+		second.Object["data"] = data
 		client := nativeTestClient()
 		client.PrependReactor("list", "widgets", func(action clienttesting.Action) (bool, runtime.Object, error) {
 			return true, nativeTestList(first, second), nil
@@ -540,7 +541,11 @@ func TestNativeReadsEnforceResourceWireBudgets(t *testing.T) {
 }
 
 func TestNativeEnumerateSingleItemSnapshotContinuation(t *testing.T) {
-	large := make([]any, 70000)
+	t.Parallel()
+	// Only b needs to be large. Leave room for its envelope, but not
+	// for either neighbour, at the real SDK limit of two nodes per null.
+	small := make([]any, 512)
+	large := make([]any, resourcev2.MaxValueNodes/2-len(small))
 	var tokens, limits []string
 	var mutex sync.Mutex
 	client := nativeTestHTTPClient(t, func(request *http.Request) *unstructured.UnstructuredList {
@@ -560,7 +565,10 @@ func TestNativeEnumerateSingleItemSnapshotContinuation(t *testing.T) {
 			t.Error("unexpected continuation")
 		}
 		object := nativeTestObject(name, "ns")
-		object.Object["data"] = large
+		object.Object["data"] = small
+		if name == "b" {
+			object.Object["data"] = large
+		}
 		list := nativeTestList(object)
 		if name != "c" {
 			list.SetContinue("next-" + name)
@@ -574,12 +582,7 @@ func TestNativeEnumerateSingleItemSnapshotContinuation(t *testing.T) {
 		page, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, request, nativeTestRepresentation())
 		require.NoError(t, err)
 		require.Len(t, page.Records, 1)
-		wirePage, err := resourcev2.ToProtoSourcePage(page)
-		require.NoError(t, err)
-		response := &resourcepb.Response{Version: resourcev2.WireVersion, Result: &resourcepb.Response_Page{Page: wirePage}}
-		wire, err := proto.Marshal(response)
-		require.NoError(t, err)
-		require.NoError(t, resourceplugin.ValidateWire(wire, response.ProtoReflect().Descriptor()))
+		requireNativeChunkWire(t, page)
 		names = append(names, page.Records[0].Reference.Address.ID)
 		if page.NextCursor == nil {
 			break

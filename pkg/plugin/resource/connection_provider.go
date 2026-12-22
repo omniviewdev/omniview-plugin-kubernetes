@@ -14,9 +14,11 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 
 	"github.com/omniview/kubernetes/pkg/diag"
+	"github.com/omniview/kubernetes/pkg/internal/checktrace"
 	"github.com/omniview/kubernetes/pkg/plugin/credentials"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/sensitive"
@@ -177,7 +179,7 @@ func (p *kubeConnectionProvider) CheckConnection(ctx context.Context, conn *type
 	if conn != nil {
 		connectionID = conn.ID
 	}
-	result, cause, err := p.checkConnection(ctx, conn, client)
+	result, cause, err := p.checkConnection(checktrace.WithOperation(ctx), conn, client)
 	if err == nil {
 		diag.ConnectionChecked(connectionID, result.Status)
 	}
@@ -234,8 +236,15 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 		Status:     types.ConnectionStatusUnknown,
 	}
 
-	groups := &metav1.APIGroupList{}
-	err := client.DiscoveryClient.RESTClient().Get().AbsPath("/apis").Do(ctx).Into(groups)
+	response := client.DiscoveryClient.RESTClient().Get().AbsPath("/apis").Do(ctx)
+	var decode trace.Span
+	if body, _ := response.Raw(); len(body) != 0 && trace.SpanFromContext(ctx).IsRecording() {
+		decode = checktrace.StartDecode(ctx)
+	}
+	err := response.Into(&metav1.APIGroupList{})
+	if decode != nil {
+		decode.End()
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return result, "canceled", ctx.Err()

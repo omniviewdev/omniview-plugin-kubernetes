@@ -33,8 +33,8 @@ func Install() func() {
 }
 
 // sink is a logr.LogSink over the SDK logger. klog verbosity V(0) maps to
-// Info and every higher verbosity to Debug; klog has already applied its own -v
-// threshold before it asks the sink. The logger is resolved on every call so a
+// Info and enabled higher levels to Debug. Contextual loggers call this sink
+// directly, bypassing klog's -v check. The logger is resolved on every call so a
 // later logging.SetDefault applies.
 type sink struct {
 	resolve func() logging.Logger
@@ -60,6 +60,11 @@ func levelOf(v int) logging.Level {
 }
 
 func (s *sink) Enabled(v int) bool {
+	// client-go formats request and response bodies at V(8). Never enable
+	// those, even if the process verbosity exceeds the plugin's settings.
+	if v >= 8 || (v > 0 && !klog.V(klog.Level(v)).Enabled()) {
+		return false
+	}
 	return s.logger().Enabled(context.Background(), levelOf(v))
 }
 

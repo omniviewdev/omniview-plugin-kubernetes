@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/diag"
+	"github.com/omniview/kubernetes/pkg/internal/checktrace"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/telemetry"
 	"go.opentelemetry.io/otel/attribute"
@@ -147,7 +148,10 @@ func buildResourceKubeClients(ctx context.Context, kubeconfigPath, kubeContext s
 	client.Transport = &resourceResponseTransport{
 		base: client.Transport, lifetime: ctx, apiServer: apiServer, finiteTimeout: ResourceRequestTimeout,
 	}
-	clientset, err := kubernetes.NewForConfigAndClient(config, client)
+	// Share the bucket without instrumenting streaming or dynamic clients.
+	checkConfig := *config
+	checkConfig.RateLimiter = checktrace.Limiter{RateLimiter: config.RateLimiter}
+	clientset, err := kubernetes.NewForConfigAndClient(&checkConfig, client)
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +163,7 @@ func buildResourceKubeClients(ctx context.Context, kubeconfigPath, kubeContext s
 	}
 	progress.done("dynamic")
 	progress.step("discovery")
-	disco, err := discovery.NewDiscoveryClientForConfigAndClient(config, client)
+	disco, err := discovery.NewDiscoveryClientForConfigAndClient(&checkConfig, client)
 	if err != nil {
 		return nil, err
 	}
@@ -288,7 +292,11 @@ func (t *resourceResponseTransport) RoundTrip(req *http.Request) (*http.Response
 	if decoded != nil {
 		defer decoded.Close()
 	}
-	body, err := io.ReadAll(io.LimitReader(reader, ResourceResponseLimit+1))
+	length := response.ContentLength
+	if decoded != nil {
+		length = -1 // compressed length says nothing about decoded size
+	}
+	body, err := readFiniteBody(reader, length)
 	if err != nil {
 		return nil, err
 	}
@@ -305,6 +313,19 @@ func (t *resourceResponseTransport) RoundTrip(req *http.Request) (*http.Response
 	response.ContentLength = int64(len(body))
 	response.Header.Del("Content-Length")
 	return response, nil
+}
+
+// Read through EOF even when Content-Length is wrong. Reserve one extra
+// ReadFrom block for the EOF probe, avoiding growth and a final copy for
+// medium discovery responses. Never reserve large buffers on headers alone.
+func readFiniteBody(r io.Reader, length int64) ([]byte, error) {
+	limited := io.LimitReader(r, ResourceResponseLimit+1)
+	if length < 1024 || length > 256<<10 {
+		return io.ReadAll(limited)
+	}
+	buf := bytes.NewBuffer(make([]byte, 0, int(length)+bytes.MinRead))
+	_, err := buf.ReadFrom(limited)
+	return buf.Bytes(), err
 }
 
 // These built-in POSTs evaluate a review without persisting it. Do not exempt

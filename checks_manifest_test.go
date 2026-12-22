@@ -10,6 +10,7 @@ import (
 	"github.com/omniviewdev/plugin-sdk/pkg/check"
 	"github.com/omniviewdev/plugin-sdk/pkg/config"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"github.com/omniviewdev/plugin-sdk/pkg/types/capability"
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v3"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -21,7 +22,7 @@ func TestWorkloadChecksManifest(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, manifest.Close()) })
 	var meta config.PluginMeta
 	require.NoError(t, meta.Load(manifest))
-	require.Contains(t, meta.Capabilities, config.ChecksCapability)
+	require.Contains(t, meta.Capabilities, string(capability.Checks))
 	require.NotNil(t, meta.Checks)
 	require.Equal(t, []string{"checks/workloads.yaml"}, meta.Checks.Packs)
 

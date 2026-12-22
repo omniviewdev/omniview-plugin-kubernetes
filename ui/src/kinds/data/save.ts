@@ -1,4 +1,5 @@
-import { callAction, ErrorTypes, jsonToValue, parseAppError, valueToJSON, type AccessRoute, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
+import * as host from '@omniviewdev/runtime/ui/v2';
+import { callAction, ErrorTypes, jsonToValue, parseAppError, valueToJSON, type AccessRoute, type ActionOutcome, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
 
 import { isObject } from '../object';
 
@@ -7,8 +8,9 @@ import { bytesOfContent, textOfContent, type Content } from './content';
 import { encodingOf, type Change } from './draft';
 
 // What the page asks of the plugin's backend to change the data of an object, and what it hears back. The new UI's runtime entry has no write of the SDK's `update` operation, so a save is the plugin's own action,
-// `kubernetes.data-update.v1` (`pkg/plugin/resource/editor_data_update.go`), which reads the object itself and changes the keys it is told to, each against the value the person saw of it. A refusal is said in the words of its
-// class, never in the words the cluster sent.
+// `kubernetes.data-update.v1` (`pkg/plugin/resource/editor_data_update.go`), which reads the object itself and changes the keys it is told to, each against the value the person saw of it. The save is a write, so it runs through the host's
+// `runAction`, which asks the person when the action needs it and records the write, and answers one of four outcomes; the check of access is a read and stays on `callAction`. A refusal is said in the words of its class, never in the words the
+// cluster sent.
 
 export const DATA_UPDATE_ACTION = 'kubernetes.data-update.v1';
 export const DATA_ACCESS_ACTION = 'kubernetes.data-access.v1';
@@ -45,7 +47,11 @@ export const saveInput = (version: string, changes: readonly Change[]): Json => 
 
 export type SaveResult =
   | { readonly status: 'saved'; readonly version: string }
-  | { readonly status: 'conflict'; readonly version: string; readonly keys: readonly string[] };
+  | { readonly status: 'conflict'; readonly version: string; readonly keys: readonly string[] }
+  /** The save did not happen, or its outcome is not known to have happened, for this reason. The draft is kept. */
+  | { readonly status: 'failed'; readonly failure: Failure }
+  /** The host stopped the call: nothing is said of it, and the draft is kept. */
+  | { readonly status: 'cancelled' };
 
 /** The answer of the action as a result, or undefined for an answer that is not the one the action declares. */
 export function resultOf(answer: unknown): SaveResult | undefined {
@@ -84,6 +90,24 @@ export function failureOf(error: unknown): Failure {
     return { kind: 'cancelled', message: 'Cancelled' };
   }
 
+  return failureOfClass(code, status);
+}
+
+/**
+ * What an `error` outcome of `runAction` says: its class in this page's words, and for a class the page has no words for the host's own public sentence, as it gave it. `RESOURCE_LIMIT` is one of those: the host gives it for its own quota of runs and
+ * prompts as well as for a payload that is too big, and the page measures the payload itself before it sends (`problemsOf`: "Over 1 MiB"), so a limit that comes back is said in the host's sentence and never as a size.
+ */
+function failureOfOutcome({ code, message }: Extract<ActionOutcome, { readonly status: 'error' }>): Failure {
+  const sentence = message === '' ? 'Not saved' : message;
+  if (code === 'RESOURCE_LIMIT') {
+    return { kind: 'limit', message: sentence };
+  }
+
+  const failure = failureOfClass(code, undefined);
+  return failure.kind === 'unavailable' ? { kind: 'unavailable', message: sentence } : failure;
+}
+
+function failureOfClass(code: string | undefined, status: number | undefined): Failure {
   switch (code) {
     case 'DECLINED':
       return { kind: 'declined', message: 'Not approved' };
@@ -106,6 +130,7 @@ export function failureOf(error: unknown): Failure {
 
 /** What a page asks of the backend for one object: the host's one-shot call, which keeps nothing of the answer. */
 export type DataActions = {
+  /** Runs the save through the host: it answers what came of it, and rejects only for an answer that is not the one the action declares. */
   readonly update: (version: string, changes: readonly Change[], signal?: AbortSignal) => Promise<SaveResult>;
   /** Whether the cluster lets the person update the object. */
   readonly access: (signal?: AbortSignal) => Promise<boolean>;
@@ -116,12 +141,29 @@ export function dataActions(pluginID: string, route: AccessRoute, reference: Res
     valueToJSON(await callAction({ pluginID, ...(signal === undefined ? {} : { signal }), request: { route, reference, action, input: jsonToValue(input) } }));
   return {
     update: async (version, changes, signal) => {
-      const result = resultOf(await run(DATA_UPDATE_ACTION, saveInput(version, changes), signal));
-      if (result === undefined) {
-        throw new TypeError('The answer is not the one the action declares.');
+      // A host older than the one that serves `runAction` has no way to run a write that the person approves: the page says so, and sends nothing. It is read from the namespace, so that a runtime without the name still loads.
+      if (typeof host.runAction !== 'function') {
+        return { status: 'failed', failure: { kind: 'unavailable', message: 'Saving needs a newer Omniview' } };
       }
 
-      return result;
+      const outcome = await host.runAction({ pluginID, ...(signal === undefined ? {} : { signal }), request: { route, reference, action: DATA_UPDATE_ACTION, input: jsonToValue(saveInput(version, changes)) } });
+      switch (outcome.status) {
+        case 'denied':
+          // The person did not approve it, or declined a moment ago: the same call answers so for a short time, and nothing here asks again.
+          return { status: 'failed', failure: { kind: 'declined', message: 'Not approved' } };
+        case 'cancelled':
+          return { status: 'cancelled' };
+        case 'error':
+          return { status: 'failed', failure: failureOfOutcome(outcome) };
+        case 'ok': {
+          const result = resultOf(valueToJSON(outcome.value));
+          if (result === undefined) {
+            throw new TypeError('The answer is not the one the action declares.');
+          }
+
+          return result;
+        }
+      }
     },
     access: async (signal) => {
       const answer = await run(DATA_ACCESS_ACTION, {}, signal);

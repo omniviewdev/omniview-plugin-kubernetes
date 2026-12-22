@@ -86,16 +86,15 @@ describe('a choice above the cap, when the read of every namespace is refused', 
   it('distinguishes an empty scoped preview from loading and discards its binding on fallback', async () => {
     const { result } = mount(oneOf(...NINE));
     const source = () => kindFilterListSource(result.current, 'Pods');
-    const widePage = fake.pending((read) => !read.collection && read.pageSize > 1)[0] as FakeRead;
+    const widePage = fake.pending((read) => read.collection && read.pageSize > 1)[0] as FakeRead;
 
     act(() => {
-      fake.answer(widePage, { nextCursor: 'more', count: { kind: 'estimate', value: '1000' }, records: [pod('other-scope', 'elsewhere')] });
+      fake.page(widePage, [pod('other-scope', 'elsewhere')]);
     });
     await waitFor(() => expect(source().filtering.received).toBe('page'));
     const wideKey = source().filtering.contextKey;
     expect(source()).toMatchObject({ rows: [], complete: false, state: { kind: 'ready' },
       filtering: { received: 'page', enumeration: 'partial', access: 'readable' } });
-    expect(result.current.firstCount).toBeUndefined();
 
     await refuse(sources()[0]);
     expect(source()).toMatchObject({ rows: [], filtering: { received: 'none' } });

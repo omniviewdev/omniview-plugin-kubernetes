@@ -27,6 +27,7 @@ export const serviceDefinition: KindDefinition<ServiceRow> = {
   identity,
   type: typeOf(identity),
   kind: 'Service',
+  shortNames: ['svc'],
   namespaced: true,
   nouns: { one: 'Service', other: 'Services' },
   page: 'services',
@@ -52,6 +53,7 @@ export const serviceDefinition: KindDefinition<ServiceRow> = {
       {
         id: 'type',
         label: 'Type',
+        aliases: ['Kind', 'Exposure'],
         visual: { icon: 'waypoints', tone: 'blue' },
         description: 'Match the Service type declared in its spec.',
         kind: 'choice',
@@ -80,7 +82,7 @@ export const serviceDefinition: KindDefinition<ServiceRow> = {
           return type === 'ExternalName' ? 'no' : undefined;
         },
       },
-    ]),
+    ], { pinned: ['type'] }),
     // The menu of a Service's row: the `service-actions` point and the facts of the row's own Service, made when the row's menu opens from the record the row came from (`rowMenu`: located the way its page locates it, so a row and the page say the same of the same Service).
     rowOutlet: (row) => rowMenu(serviceRecord(row), row, serviceDefinition, serviceMenu),
     useRowFacts: useRowCapabilities,

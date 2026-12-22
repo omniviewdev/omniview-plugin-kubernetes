@@ -20,8 +20,6 @@ import (
 	"github.com/omniview/kubernetes/pkg/pluginid"
 	"github.com/omniview/kubernetes/pkg/utils"
 	logging "github.com/omniviewdev/plugin-sdk/log"
-	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
-	"github.com/omniviewdev/plugin-sdk/settings"
 
 	"github.com/omniviewdev/plugin-sdk/pkg/sdk"
 
@@ -67,68 +65,8 @@ func main() {
 	diag.EnableProfiling(os.Getenv)
 
 	plugin := sdk.NewPlugin(sdk.PluginOpts{
-		ID: pluginid.ID,
-		Settings: []settings.Setting{
-			{
-				ID:          "kubeconfigs",
-				Label:       "Kubeconfigs",
-				Description: "A list of available Kubeconfigs to use",
-				Type:        settings.Text,
-				Default:     []string{"~/.kube/config"},
-				// A change re-runs connection discovery: new contexts appear and removed ones go, with no restart.
-				Effects: []settings.Effect{settings.EffectConnectionDiscovery},
-				FileSelection: &settings.SettingFileSelection{
-					Enabled:      true,
-					AllowFolders: false,
-					Multiple:     true,
-					DefaultPath:  "~/.kube",
-				},
-			},
-			klogconfig.Setting(),
-			resourcev2.ConnectionAcquisitionTimeoutSetting(),
-			{
-				ID:          "layout",
-				Label:       "Layout",
-				Description: "The layout to use for the cluster resource sidebar",
-				Type:        settings.Text,
-				Default:     "modern",
-				Options: []settings.SettingOption{
-					{
-						Label:       "Modern",
-						Description: "A modern, pregrouped layout for those familiar with Kubernetes Dashboard",
-						Value:       "modern",
-					},
-					{
-						Label:       "Full",
-						Description: "Layout showing all resources available in the cluster",
-						Value:       "full",
-					},
-				},
-			},
-			{
-				ID:          "prometheus_service_name",
-				Label:       "Prometheus Service Name",
-				Description: "Override the Kubernetes service name for Prometheus (auto-detected by default)",
-				Type:        settings.Text,
-				Default:     "prometheus-server",
-			},
-			{
-				ID:          "prometheus_service_namespace",
-				Label:       "Prometheus Service Namespace",
-				Description: "Override the namespace where Prometheus is deployed (auto-detected by default)",
-				Type:        settings.Text,
-				Default:     "monitoring",
-			},
-			{
-				ID:          "prometheus_service_port",
-				Label:       "Prometheus Service Port",
-				Description: "The port on the Prometheus service for the HTTP API",
-				Type:        settings.Integer,
-				Default:     9090,
-			},
-			exec.NodeShellImageSetting(),
-			exec.NodeShellNamespaceSetting(),
-		},
+		ID:            pluginid.ID,
+		SettingsPages: settingsPages(),
 	})
 
 	// sdk.NewPlugin has installed the SDK logger and its level. Route zap's

@@ -25,7 +25,6 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/rest"
@@ -165,12 +164,7 @@ func classifyTransientWatchError(err error) (watchErrorClassification, bool) {
 	return watchErrorClassification{}, false
 }
 
-// watchRecord is the record of one object of a source. It is made from the object the kind's projection sends (ProjectObject), never from the object itself, and its coverage says what that leaves out.
-func watchRecord(gvr schema.GroupVersionResource, target resource.ReadTarget, representation resource.Representation, u *unstructured.Unstructured) (resource.Record, error) {
-	body, err := resource.ValueFromNative(ProjectObject(gvr, u.Object))
-	if err != nil {
-		return resource.Record{}, err
-	}
+func watchIdentity(target resource.ReadTarget, u *unstructured.Unstructured) (resource.ResourceReference, *string) {
 	address := resource.ResourceAddress{Provider: target.Provider, Authority: target.Authority, Type: target.Type, ID: u.GetName(), Scope: []resource.ScopeEntry{}}
 	if namespace := u.GetNamespace(); namespace != "" {
 		address.Scope = []resource.ScopeEntry{{Dimension: "namespace", Value: namespace}}
@@ -179,14 +173,24 @@ func watchRecord(gvr schema.GroupVersionResource, target resource.ReadTarget, re
 	if uid := string(u.GetUID()); uid != "" {
 		ref.Incarnation = &uid
 	}
+	if revision := u.GetResourceVersion(); revision != "" {
+		return ref, &revision
+	}
+	return ref, nil
+}
+
+// watchRecord is the record of one object of a source. It is made from the object the kind's projection sends (ProjectObject), never from the object itself, and its coverage says what that leaves out.
+func watchRecord(gvr schema.GroupVersionResource, target resource.ReadTarget, representation resource.Representation, u *unstructured.Unstructured) (resource.Record, error) {
+	body, err := resource.ValueFromNative(ProjectObject(gvr, u.Object))
+	if err != nil {
+		return resource.Record{}, err
+	}
+	ref, revision := watchIdentity(target, u)
 	coverage := resource.Coverage{Kind: "complete", Paths: []string{}}
 	if limited, reason := ProjectionLimits(gvr); len(limited) != 0 {
 		coverage = resource.Coverage{Kind: "partial", Paths: limited, Reason: reason}
 	}
-	record := resource.Record{Reference: ref, Body: body, Representation: representation, Coverage: coverage}
-	if revision := u.GetResourceVersion(); revision != "" {
-		record.SourceRevision = &revision
-	}
+	record := resource.Record{Reference: ref, SourceRevision: revision, Body: body, Representation: representation, Coverage: coverage}
 	if err := resource.ValidateRecord(record); err != nil {
 		return resource.Record{}, err
 	}
@@ -209,11 +213,21 @@ type sourceEvent struct {
 	object *unstructured.Unstructured
 }
 
-// sourceObservation builds the observation of one source event: the record,
-// its metadata and, for an object the source upserts, the facts derived from
-// the native object while it is in memory. A removal needs no facts.
-func sourceObservation(gvr schema.GroupVersionResource, target resource.ReadTarget, representation resource.Representation, extractor *facts.Extractor, event sourceEvent) (resource.SourceObservation, error) {
-	record, err := watchRecord(gvr, target, representation, event.object)
+func sourceChange(gvr schema.GroupVersionResource, target resource.ReadTarget, representation resource.Representation, extractor *facts.Extractor, event sourceEvent) (resource.SourceChange, error) {
+	if event.kind == "delete" {
+		// The SDK emitter validates the removal's reference, scope and revision. No body crosses this boundary.
+		ref, revision := watchIdentity(target, event.object)
+		return resource.SourceChange{Kind: resource.SourceChangeRemove, Reference: &ref, SourceRevision: revision}, nil
+	}
+	item, err := sourceObservation(gvr, target, representation, extractor, event.object)
+	if err != nil {
+		return resource.SourceChange{}, err
+	}
+	return resource.SourceChange{Kind: resource.SourceChangeUpsert, Observation: &item}, nil
+}
+
+func sourceObservation(gvr schema.GroupVersionResource, target resource.ReadTarget, representation resource.Representation, extractor *facts.Extractor, object *unstructured.Unstructured) (resource.SourceObservation, error) {
+	record, err := watchRecord(gvr, target, representation, object)
 	if err != nil {
 		return resource.SourceObservation{}, err
 	}
@@ -222,12 +236,12 @@ func sourceObservation(gvr schema.GroupVersionResource, target resource.ReadTarg
 		return resource.SourceObservation{}, err
 	}
 	result := resource.SourceObservation{Record: compact}
-	metadata := extractMetadata(event.object)
+	metadata := extractMetadata(object)
 	if len(metadata.Labels) != 0 || metadata.CreatedAt != nil {
 		result.Metadata = &metadata
 	}
-	if extractor != nil && event.kind != "delete" {
-		result.Derived = resource.Derive(extractor, event.object)
+	if extractor != nil {
+		result.Derived = resource.Derive(extractor, object)
 	}
 	return result, nil
 }
@@ -578,10 +592,38 @@ func newSourceHealthProbe(client *clients.ClientSet) (func(context.Context) erro
 	}, nil
 }
 
+// refusedPoint ends the follow of a point whose object could be read and whose watch the API server refused: the object the GET read (or none) is the
+// complete snapshot, which the reader may have, and the refusal ends the source, which cannot follow it. Nothing is opened again: the host is told
+// the denial once.
+func (s *KubernetesResourcerBase[T]) refusedPoint(ctx context.Context, request resource.SourceRequest, emit resource.SourceEmitter, refused *clients.WatchRefusedError) error {
+	if refused.Object != nil {
+		var extractor *facts.Extractor
+		if s.facts != nil {
+			extractor = s.facts.For(request.Target.Provider, request.Target.Authority)
+		}
+		item, err := sourceObservation(s.resourceType, request.Target, request.Representation, extractor, refused.Object)
+		if errors.Is(err, errSourceBindingChanged) {
+			return emit.Reset(ctx, resource.SourceResetBindingChanged, "Source binding changed.")
+		}
+		if err != nil {
+			return err
+		}
+		if err := emit.Snapshot(ctx, []resource.SourceObservation{item}); err != nil {
+			return err
+		}
+	}
+	coverage := resource.SourceCoverage{Enumeration: resource.EnumerationExhausted, Consistency: resource.ConsistencyPointInTime, Limitations: []string{}}
+	if err := emit.EndSnapshot(ctx, coverage, resource.ContinuityBestEffort); err != nil {
+		return err
+	}
+	return refused.Err
+}
+
 // Source leases informer handlers for one source session. The namespace and name constraints of its scope select what it follows: a name is narrowed by the API server
-// (one native LIST and WATCH of that object, shared by every session of it), not read from the namespace and filtered here.
+// (one native LIST and WATCH of that object, shared by every session of it), not read from the namespace and filtered here. A point read (SourceRequest.Point) is
+// read by GET and followed by a WATCH of its name (clients.Point), so it needs get and watch on that one object and never list.
 func (s *KubernetesResourcerBase[T]) Source(ctx context.Context, client *clients.ClientSet, request resource.SourceRequest, emit resource.SourceEmitter) (retErr error) {
-	_, snapshotSpan := diag.Tracer().Start(ctx, "kubernetes.source.snapshot")
+	ctx, snapshotSpan := diag.Tracer().Start(ctx, "kubernetes.source.snapshot")
 	snapshotSpan.SetAttributes(diag.KindClass(s.resourceType.Group))
 	sourceLog := s.log.With("resource_type", s.resourceType.Resource)
 	snapshotStart := time.Now()
@@ -679,40 +721,34 @@ func (s *KubernetesResourcerBase[T]) Source(ctx context.Context, client *clients
 			}
 		}
 	}()
-	probe := func(ctx context.Context, namespace string, options metav1.ListOptions) error {
-		native := client.DynamicClient.Resource(s.resourceType)
-		if namespace == "" {
-			_, err := native.List(ctx, options)
+	classify := func(err error) error {
+		failureCause = err
+		if errors.Is(err, context.Canceled) {
 			return err
 		}
-		_, err := native.Namespace(namespace).List(ctx, options)
-		return err
+		classified := classifyWatchError(err)
+		c := diag.ClassifyError(err, false)
+		snapshotSpan.AddEvent("probe_failed", trace.WithAttributes(attribute.String("error.class", c.Class), attribute.String("k8s.reason", c.Reason), attribute.String("watch.code", classified.code)))
+		sourceLog.Warnw("source probe failed", append([]any{"watch_code", classified.code}, c.LogFields()...)...)
+		return resource.NewError(classified.code, classified.message)
+	}
+	options := []clients.InformerOption{clients.WithListProbe(classify)}
+	if request.Point != nil {
+		// The scope names the point (the SDK checks it): one namespace, or none, and its name. It is read by GET and followed by a WATCH of its name, never listed.
+		options = append(options, clients.Point())
 	}
 	for _, namespace := range namespaces {
 		for _, name := range names {
-			// The probe asks what the informer will ask, so a server that cannot answer the selector fails here, classified, not in the reflector's retries.
-			options := metav1.ListOptions{Limit: 1}
-			if name != "" {
-				if options.FieldSelector, err = clients.NameSelector(name); err != nil {
-					return err
-				}
+			lease, err := client.AcquireInformer(ctx, namespace, s.resourceType, registered, append(options, clients.ObjectName(name))...)
+			var refused *clients.WatchRefusedError
+			if errors.As(err, &refused) {
+				return s.refusedPoint(ctx, request, emit, refused)
 			}
-			err = probe(ctx, namespace, options)
 			if err != nil {
-				failureCause = err
-				if errors.Is(err, context.Canceled) {
-					return err
+				if failureCause == nil {
+					failureCause = err
+					sourceLog.Warnw("source informer acquisition failed", diag.ClassifyError(err, false).LogFields()...)
 				}
-				classified := classifyWatchError(err)
-				c := diag.ClassifyError(err, false)
-				snapshotSpan.AddEvent("probe_failed", trace.WithAttributes(attribute.String("error.class", c.Class), attribute.String("k8s.reason", c.Reason), attribute.String("watch.code", classified.code)))
-				sourceLog.Warnw("source probe failed", append([]any{"watch_code", classified.code}, c.LogFields()...)...)
-				return resource.NewError(classified.code, classified.message)
-			}
-			lease, err := client.AcquireInformer(ctx, namespace, s.resourceType, registered, clients.ObjectName(name))
-			if err != nil {
-				failureCause = err
-				sourceLog.Warnw("source informer acquisition failed", diag.ClassifyError(err, false).LogFields()...)
 				return err
 			}
 			leases = append(leases, lease)
@@ -720,8 +756,16 @@ func (s *KubernetesResourcerBase[T]) Source(ctx context.Context, client *clients
 	}
 	syncCtx, stopSync := context.WithTimeout(ctx, 30*time.Second)
 	defer stopSync()
+	// A point informer that meets a refusal while it recovers stops, and tells its leases: the follow ends with the refusal.
+	var refused <-chan struct{}
+	if request.Point != nil && len(leases) == 1 {
+		refused = leases[0].Failed()
+	}
 	for _, lease := range leases {
-		if !cache.WaitForCacheSync(syncCtx.Done(), lease.HasSynced) {
+		if !lease.WaitForSync(syncCtx) {
+			if failure := lease.Failure(); failure != nil {
+				return classify(failure)
+			}
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -755,12 +799,9 @@ func (s *KubernetesResourcerBase[T]) Source(ctx context.Context, client *clients
 	if s.facts != nil {
 		extractor = s.facts.For(request.Target.Provider, request.Target.Authority)
 	}
-	observation := func(event sourceEvent) (resource.SourceObservation, error) {
-		return sourceObservation(s.resourceType, request.Target, request.Representation, extractor, event)
-	}
 	batch := make([]resource.SourceObservation, 0, resource.MaxSourceBatchItems)
 	for _, u := range staging {
-		item, err := observation(sourceEvent{kind: "add", object: u})
+		item, err := sourceObservation(s.resourceType, request.Target, request.Representation, extractor, u)
 		if err != nil {
 			if errors.Is(err, errSourceBindingChanged) {
 				return emit.Reset(ctx, resource.SourceResetBindingChanged, "Source binding changed.")
@@ -816,6 +857,8 @@ func (s *KubernetesResourcerBase[T]) Source(ctx context.Context, client *clients
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-refused:
+			return classify(leases[0].Failure())
 		case <-unhealthy:
 			snapshotSpan.AddEvent("source.continuity_lost")
 			sourceLog.Warnw("source continuity lost; Kubernetes API health probes failed repeatedly", "reason", "health_probe_failed")
@@ -823,18 +866,12 @@ func (s *KubernetesResourcerBase[T]) Source(ctx context.Context, client *clients
 		case first := <-events:
 			diag.WatchEvent(first.kind)
 			diag.SourceQueueDepth(len(events))
-			item, err := observation(first)
+			change, err := sourceChange(s.resourceType, request.Target, request.Representation, extractor, first)
 			if errors.Is(err, errSourceBindingChanged) {
 				return emit.Reset(ctx, resource.SourceResetBindingChanged, "Source binding changed.")
 			}
 			if err != nil {
 				return err
-			}
-			var change resource.SourceChange
-			if first.kind == "delete" {
-				change = resource.SourceChange{Kind: resource.SourceChangeRemove, Reference: &item.Record.Reference, SourceRevision: item.Record.SourceRevision}
-			} else {
-				change = resource.SourceChange{Kind: resource.SourceChangeUpsert, Observation: &item}
 			}
 			if overflow.Load() {
 				return reset()

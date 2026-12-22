@@ -75,11 +75,11 @@ describe('a Service that states every optional row of the Details card (detail/s
 
   it('draws the addresses in mono, the type as plain text, and the selector across the whole width as chips', () => {
     const { details } = serviceOverview(record(object));
-    expect(details.find((fact) => fact.id === 'clusterIP')?.value).toEqual({ kind: 'text', text: '10.96.191.169', mono: true });
-    expect(details.find((fact) => fact.id === 'external')?.value).toEqual({ kind: 'text', text: '203.0.113.10', mono: true });
-    expect(details.find((fact) => fact.id === 'type')?.value).toEqual({ kind: 'text', text: 'LoadBalancer' });
+    expect(details.find((fact) => fact.id === 'clusterIP')?.cell).toEqual({ kind: 'text', text: '10.96.191.169', mono: true });
+    expect(details.find((fact) => fact.id === 'external')?.cell).toEqual({ kind: 'text', text: '203.0.113.10', mono: true });
+    expect(details.find((fact) => fact.id === 'type')?.cell).toEqual({ kind: 'text', text: 'LoadBalancer' });
     expect(details.filter((fact) => fact.wide === true).map((fact) => fact.label)).toEqual(['Selector']);
-    expect(details.find((fact) => fact.id === 'selector')?.value).toEqual({ kind: 'tags', items: [{ key: 'app', value: 'annotated' }, { key: 'tier', value: 'backend' }] });
+    expect(details.find((fact) => fact.id === 'selector')?.cell).toEqual({ kind: 'tags', items: [{ text: 'app', value: 'annotated' }, { text: 'tier', value: 'backend' }] });
   });
 
   it('has the labels and annotations of the object, and the others\' values masked by the shared rule', () => {
@@ -93,14 +93,14 @@ describe('a Service that states every optional row of the Details card (detail/s
 describe('the Services of the other shapes', () => {
   it('says a headless Service\'s cluster address in words, not in mono, and a pending LoadBalancer has no external address', () => {
     const headless = serviceOverview(record(found('detail/ordered-db').object)).details.find((fact) => fact.id === 'clusterIP');
-    expect(headless?.value).toEqual({ kind: 'text', text: 'None (headless)' });
+    expect(headless?.cell).toEqual({ kind: 'text', text: 'None (headless)' });
     expect(rows(found('more/lb').object).map(([label]) => label)).toEqual(['Type', 'Cluster IP', 'Selector']);
   });
 
   it('says an ExternalName Service by its name, labelled External name, and has no cluster address: the API serves none', () => {
     expect(rows(found('more/external').object)).toEqual([['Type', 'ExternalName'], ['External name', 'example.com']]);
     const fact = serviceOverview(record(found('more/external').object)).details.find((candidate) => candidate.id === 'external');
-    expect(fact?.value).toEqual({ kind: 'text', text: 'example.com', mono: true });
+    expect(fact?.cell).toEqual({ kind: 'text', text: 'example.com', mono: true });
   });
 
   it('has no Selector row for a Service that states none', () => {

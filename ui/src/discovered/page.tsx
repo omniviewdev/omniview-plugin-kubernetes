@@ -43,6 +43,7 @@ function kindOf(resource: ResourceType): DiscoveredKind {
   const namespaced = resource.identityDimensions.some(({ name }) => name === 'namespace');
   return {
     kind: resource.displayName,
+    shortNames: [],
     type: resource.type,
     identity: { group: resource.type.slice(4, slash), resource: resource.type.slice(slash + 1), version: resource.defaultRepresentation?.split('/').at(-1) ?? '' },
     namespaced,
@@ -98,6 +99,7 @@ function discoveredColumns(kind: KindDefinition<KindRow>): readonly DataTableCol
 
 /** The columns of a table whose choices the host has not read yet: none. The data view draws a table's header while its rows load, and the choice decides which columns that is, so the header is drawn once it is read and is never the defaults that the person's choice then changes. */
 const UNREAD: readonly DataTableColumn<KindRow>[] = [];
+const rowKey = (row: KindRow) => row.key;
 
 function DiscoveredList({ kind, context }: { readonly kind: KindDefinition<KindRow>; readonly context: CustomPageContextV1 }) {
   // Custom pages draw their own table and do not have host list action surfaces.
@@ -119,7 +121,7 @@ function DiscoveredList({ kind, context }: { readonly kind: KindDefinition<KindR
           {null}
         </WorkspaceToolbar>
       ) : undefined}
-      table={{ rows: source.rows, columns: choice.waiting ? UNREAD : columns, layout: choice.layout, onLayoutChange: choice.onLayoutChange, getRowKey: (row) => row.key, rowsAreImmutable: true, rowGlyph: 20 }}
+      table={{ rows: source.rows, columns: choice.waiting ? UNREAD : columns, layout: choice.layout, onLayoutChange: choice.onLayoutChange, getRowKey: rowKey, rowsAreImmutable: true, rowGlyph: 20 }}
       footer={{ shown: source.rows.length, total: source.complete ? { kind: 'exact', value: source.rows.length } : { kind: 'unknown' }, noun: 'resource', plural: 'resources' }}
     />
   );

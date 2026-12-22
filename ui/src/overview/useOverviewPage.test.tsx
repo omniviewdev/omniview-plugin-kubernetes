@@ -1,15 +1,16 @@
-import { LinkProvider, type LinkHandler } from '@omniviewdev/kit';
+import type { Cell } from '@omniviewdev/kit';
 import type { ContextV1, DetailKvSection, DetailListSection, DetailPageViewV1, DetailTableSection } from '@omniviewdev/runtime/ui/pages/v1';
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, render, renderHook } from '@testing-library/react';
-import { Activity, type ReactNode } from 'react';
+import { Activity } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { KINDS, detailTarget } from '../kinds';
 import { cronJobDefinition } from '../kinds/cronjobs/definition';
 import { daemonSetDefinition } from '../kinds/daemonsets/definition';
 import { deploymentDefinition } from '../kinds/deployments/definition';
+import { valueText } from '../kinds/detail/testing';
 import { jobDefinition } from '../kinds/jobs/definition';
 import { listPage } from '../kinds/list';
 import { namespaceDefinition } from '../kinds/namespaces/definition';
@@ -27,7 +28,7 @@ import { useOverviewPage } from './useOverviewPage';
 
 // The overview's one data hook (the contribution contract's `usePage` of an overview page): which connection it reads, the nine kinds it reads and the connection's facts, and the state it hands the host. The runtime is
 // a fake that keeps count of the reads it is asked for (`sidebar/testing.ts`): a read starts when a request key appears, is in flight until the test answers it, and is dropped, cancelled if it is in flight, when
-// its last observer goes, as the real `useResources` does with `gcTime: 0`. What is under test is what the page opens and hands the host; what each section says of what it is given is `model.test.ts`, and how it
+// its last observer goes, as the real binding does when its last reader leaves. What is under test is what the page opens and hands the host; what each section says of what it is given is `model.test.ts`, and how it
 // draws is `view.test.tsx`. The factory loads the fakes itself: `vi.mock` is hoisted above the imports of this file, which a static import of the fakes could not be seen from.
 vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
@@ -115,14 +116,9 @@ function fail(type: string, error: unknown): void {
 
 // --- what the page hands the host ---------------------------------------------------------------------------------------------------------------------------------
 
-const handler: LinkHandler = { hrefOf: ({ page, params }) => `#/${page}?${new URLSearchParams(params).toString()}`, onOpen: () => undefined };
-
-/** What a node draws as, in text: the page's titles and cells are links and glyphs, and the tests read what they say. */
-function say(node: ReactNode): string {
-  const { container, unmount } = render(<LinkProvider handler={handler}><span>{node}</span></LinkProvider>);
-  const text = container.textContent ?? '';
-  unmount();
-  return text;
+/** What a cell or a line says, in text: the page's titles and values are cells, and the tests read their words. */
+function say(value: Cell | string | undefined): string {
+  return value === undefined ? '' : typeof value === 'string' ? value : valueText(value);
 }
 
 const overview = ({ source }: DetailPageViewV1) => {
@@ -136,7 +132,7 @@ const overview = ({ source }: DetailPageViewV1) => {
 const attention = (page: DetailPageViewV1) => overview(page).sections.find((section) => section.id === 'attention') as DetailListSection | undefined;
 const workloads = (page: DetailPageViewV1) => overview(page).sections.find((section) => section.id === 'workloads') as DetailTableSection<WorkloadRow> | undefined;
 const cluster = (page: DetailPageViewV1) => overview(page).sections.find((section) => section.id === 'cluster') as DetailKvSection;
-const clusterRow = (page: DetailPageViewV1, id: string) => say(cluster(page).rows.find((row) => row.id === id)?.value);
+const clusterRow = (page: DetailPageViewV1, id: string) => say(cluster(page).rows.find((row) => row.id === id)?.cell);
 const titles = (page: DetailPageViewV1) => attention(page)?.rows.map((row) => say(row.title));
 
 const OBSERVED = '2026-11-25T11:56:00.000Z';
@@ -162,24 +158,22 @@ describe('the reads the page opens, and when', () => {
     }
   });
 
-  it('opens, on a connected cluster, a collection and a first page of 256 for each of the nine kinds it reads, and nothing else: the cost of the page', () => {
+  it('opens, on a connected cluster, one binding of the collection of each of the nine kinds it reads, and nothing else: the early first page is told by the same read, never a second one', () => {
     mount();
 
-    const collections = fake.reads.filter((read) => read.collection);
-    const firsts = fake.reads.filter((read) => !read.collection);
-    expect(collections.map((read) => read.type).sort()).toEqual([...TYPES].sort());
-    expect(firsts.map((read) => read.type).sort()).toEqual([...TYPES].sort());
-    expect(fake.reads.every((read) => read.pageSize === 256 && read.connection === 'kind-a')).toBe(true);
-    expect(fake.reads).toHaveLength(18);
-    expect(fake.counts()).toEqual([]);
+    expect(fake.reads.map((read) => read.type).sort()).toEqual([...TYPES].sort());
+    expect(fake.reads.every((read) => read.collection && read.pageSize === 256 && read.connection === 'kind-a')).toBe(true);
+    expect(fake.reads).toHaveLength(9);
+    expect(hooks.useBinding).toHaveBeenCalledWith(expect.objectContaining({ source: 'resources', plugin: 'kubernetes', connection: 'kind-a', first: 'page' }));
+    expect(fake.graphs).toEqual([]);
   });
 
-  it('keeps the nine collections and lets the first pages go once the collections have answered: a first page is read only until the whole set is here', () => {
+  it('keeps the nine reads once they have answered: the snapshot replaces the page and no read is dropped', () => {
     mount();
     answer();
 
     expect(fake.reads.filter((read) => read.observers > 0).map((read) => [read.collection, read.pageSize])).toEqual(Array.from({ length: 9 }, () => [true, 256]));
-    expect(fake.cancelled().every((read) => !read.collection)).toBe(true);
+    expect(fake.cancelled()).toEqual([]);
   });
 
   it('reads the connection\'s state, the catalog and the facts for the page, not for each kind: the arguments are the same for every kind', () => {
@@ -197,10 +191,12 @@ describe('the reads the page opens, and when', () => {
   it('reads through the plugin id the host installed the plugin under', () => {
     mount({ ...CONTEXT, plugin: 'kubernetes-qa' });
 
-    for (const hook of [hooks.useConnectionReadiness, hooks.useResourceTypes, hooks.useResolvedResourceTarget, hooks.useResources]) {
+    for (const hook of [hooks.useConnectionReadiness, hooks.useResourceTypes, hooks.useResolvedResourceTarget]) {
       expect(hook).toHaveBeenCalledWith(expect.objectContaining({ pluginID: 'kubernetes-qa' }));
       expect(hook).not.toHaveBeenCalledWith(expect.objectContaining({ pluginID: 'kubernetes' }));
     }
+    expect(hooks.useBinding).toHaveBeenCalledWith(expect.objectContaining({ plugin: 'kubernetes-qa' }));
+    expect(hooks.useBinding).not.toHaveBeenCalledWith(expect.objectContaining({ plugin: 'kubernetes' }));
     expect(hooks.useConnectionMetadata).toHaveBeenCalledWith({ pluginID: 'kubernetes-qa', connectionID: 'kind-a', enabled: true });
   });
 
@@ -220,7 +216,7 @@ describe('the reads the page opens, and when', () => {
     act(() => {
       fake.set({ phase: 'connected' });
     });
-    expect(fake.reads).toHaveLength(18);
+    expect(fake.reads).toHaveLength(9);
     expect(hooks.useConnectionMetadata).toHaveBeenLastCalledWith({ pluginID: 'kubernetes', connectionID: 'kind-a', enabled: true });
   });
 
@@ -251,13 +247,13 @@ describe('the reads the page opens, and when', () => {
 
   it('drops every read when the page goes: what is in flight is cancelled, and nothing is left observed', () => {
     const { unmount } = mount();
-    expect(fake.pending()).toHaveLength(18);
+    expect(fake.pending()).toHaveLength(9);
 
     unmount();
 
     expect(fake.reads.every((read) => read.observers === 0)).toBe(true);
     expect(fake.pending()).toEqual([]);
-    expect(fake.cancelled()).toHaveLength(18);
+    expect(fake.cancelled()).toHaveLength(9);
   });
 
   // The host keeps the pages of the tabs that are not shown mounted and hidden, in React's `Activity` (`ui-next/shell/tabs/PageHost.tsx`): a hidden page keeps its state and its effects are stopped, which is what stops its reads.
@@ -268,14 +264,14 @@ describe('the reads the page opens, and when', () => {
       </Activity>
     );
     const { rerender } = render(page('visible'));
-    expect(fake.pending()).toHaveLength(18);
+    expect(fake.pending()).toHaveLength(9);
 
     rerender(page('hidden'));
     expect(fake.pending()).toEqual([]);
     expect(fake.reads.every((read) => read.observers === 0)).toBe(true);
 
     rerender(page('visible'));
-    expect(fake.pending()).toHaveLength(18);
+    expect(fake.pending()).toHaveLength(9);
   });
 });
 
@@ -460,16 +456,16 @@ describe('what the page says of a cluster', () => {
     facts();
     const healthy = { metadata: { name: 'db', namespace: 'shop' }, spec: { replicas: 1 }, status: { readyReplicas: 1, availableReplicas: 1, updatedReplicas: 1 } };
     const firsts = { ...TROUBLE, [statefulSetDefinition.type]: records(statefulSetDefinition.type, [healthy]) };
-    // The first pages answer and the collections do not: the first set is on screen, and says how many the kind holds.
+    // The early first pages are told and the snapshots are not: the head of each list is on screen, and says no count of the kind.
     act(() => {
-      for (const read of fake.pending((candidate) => !candidate.collection)) {
-        fake.answer(read, { records: firsts[read.type] ?? [], count: { kind: 'exact', value: '5025' } });
+      for (const read of fake.pending()) {
+        fake.page(read, firsts[read.type] ?? []);
       }
     });
 
     const row = (id: string) => workloads(result.current)?.rows.find((candidate) => candidate.id === id);
-    expect(row('pods')).toMatchObject({ status: { role: 'error', label: 'Needs attention' }, total: { text: '5,025' }, failing: { kind: 'link', text: '2+' } });
-    expect(row('statefulsets')).toMatchObject({ status: { role: 'progress', label: 'Loading' }, total: { text: '5,025' }, failing: { kind: 'text', text: 'Not checked' } });
+    expect(row('pods')).toMatchObject({ status: { role: 'error', label: 'Needs attention' }, total: { text: '4+' }, failing: { kind: 'link', text: '2+' } });
+    expect(row('statefulsets')).toMatchObject({ status: { role: 'progress', label: 'Loading' }, total: { text: '1+' }, failing: { kind: 'text', text: 'Not checked' } });
   });
 
   it('does not mention a kind the cluster does not serve', () => {
@@ -518,7 +514,8 @@ describe('what the page says of a cluster', () => {
       'kubernetes.server': { state: 'unavailable', error: { code: 'NOT_REPORTED', message: 'The server did not report this fact.' } },
     });
 
-    expect(clusterRow(result.current, 'version')).toBe('v1.35.0 · last read 4 min ago');
+    expect(clusterRow(result.current, 'version')).toBe('v1.35.0');
+    expect(cluster(result.current).rows.find((row) => row.id === 'version')?.cell).toMatchObject({ kind: 'status', role: 'attention', tip: expect.stringContaining('Last read') });
     expect(clusterRow(result.current, 'api-server')).toBe('Not reported by the server');
     expect(result.current.source.view?.facts).toEqual([]);
   });
@@ -580,8 +577,8 @@ describe('what the page gives the cards of other plugins', () => {
     const first = mount();
     facts();
     act(() => {
-      for (const read of fake.pending((candidate) => !candidate.collection)) {
-        fake.answer(read, { records: TROUBLE[read.type] ?? [], count: { kind: 'exact', value: '3' } });
+      for (const read of fake.pending()) {
+        fake.page(read, TROUBLE[read.type] ?? []);
       }
     });
     expect(cards(first.result.current)?.[0]?.context).not.toHaveProperty('nodeCount');
@@ -595,8 +592,8 @@ describe('what the page gives the cards of other plugins', () => {
   });
 });
 
-// What the runtime does with a refresh that fails: its query keeps the data of the last good read and says the failure beside it (`useResources`), so a page that is open when its control plane stops answering still holds
-// every row it had, each kind with a failure beside it. Those rows are what was last seen and never what is: the page says so, and says nothing is checked that was not read.
+// What the runtime does with a read that fails: its binding keeps the rows of the last good read and says the failure beside them, so a page that is open when its control plane stops answering still holds every row it had, each kind with a failure
+// beside it. Those rows are what was last seen and never what is, and the host vouches for none of them: the page says at least that many, says they could not be refreshed, and says nothing is checked that was not read.
 describe('a cluster that stops answering under the open page', () => {
   it('draws what the Nodes and the Namespaces last held as not refreshed, and checks no kind whose read failed', () => {
     const { result } = mount();
@@ -608,11 +605,14 @@ describe('a cluster that stops answering under the open page', () => {
       }
     });
 
-    expect(clusterRow(result.current, 'nodes')).toBe('3 · 2 ready · could not be refreshed');
-    expect(clusterRow(result.current, 'namespaces')).toBe('12 · could not be refreshed');
+    expect(clusterRow(result.current, 'nodes')).toBe('3+ · 2 of the first 3 ready');
+    expect(clusterRow(result.current, 'namespaces')).toBe('12+');
+    // What could not be refreshed is said in the tip of the link: a link cell has no second part for words after it.
+    expect(cluster(result.current).rows.find((row) => row.id === 'nodes')?.cell).toMatchObject({ kind: 'ref', tip: 'could not be refreshed' });
+    expect(cluster(result.current).rows.find((row) => row.id === 'namespaces')?.cell).toMatchObject({ kind: 'ref', tip: 'could not be refreshed' });
     const row = (id: string) => workloads(result.current)?.rows.find((candidate) => candidate.id === id);
-    expect(row('statefulsets')).toMatchObject({ status: { label: 'Read failed' }, total: { text: '0' }, failing: { kind: 'text', text: 'Not checked' } });
-    expect(row('pods')).toMatchObject({ status: { label: 'Needs attention' }, total: { text: '4' }, failing: { kind: 'link', text: '2+' } });
+    expect(row('statefulsets')).toMatchObject({ status: { label: 'Read failed' }, total: { kind: 'text', text: 'Not available' }, failing: { kind: 'text', text: 'Not available' } });
+    expect(row('pods')).toMatchObject({ status: { label: 'Needs attention' }, total: { text: '4+' }, failing: { kind: 'link', text: '2+' } });
   });
 
   it('draws them as the facts of the cluster they are while every read is whole: no note, and None failing', () => {
@@ -661,16 +661,29 @@ describe('Refresh', () => {
     expect(fake.metadataRefresh).toHaveBeenCalledTimes(1);
   });
 
-  it('never rejects, whatever the reads do: a failure is the source\'s state', async () => {
+  it('does not reject for the facts of the connection that could not be refreshed: they say so themselves', async () => {
     const { result } = mount();
     facts();
     answer(TROUBLE);
-    fake.refetch.mockRejectedValueOnce(new Error('boom'));
     fake.metadataRefresh.mockRejectedValueOnce(new Error('boom'));
 
     await expect(act(async () => {
       await result.current.source.refresh();
     })).resolves.toBeUndefined();
+  });
+
+  // A request that the host could not take is in no state of the binding: the page is told by the promise, once every read has answered, and says that the refresh did not finish.
+  it('rejects when the host could not take the request of a read, after it has asked every one', async () => {
+    const { result } = mount();
+    facts();
+    answer(TROUBLE);
+    fake.refetch.mockRejectedValueOnce(new Error('boom'));
+
+    await expect(act(async () => {
+      await result.current.source.refresh();
+    })).rejects.toThrow('boom');
+    expect(fake.refetch).toHaveBeenCalledTimes(9);
+    expect(fake.metadataRefresh).toHaveBeenCalledTimes(1);
   });
 
   it('says it refreshes while the facts of the connection are refreshed on a snapshot that is on screen, and not while the first observation runs', () => {
@@ -720,11 +733,11 @@ describe('the namespaces the host says are chosen', () => {
   it('reads the seven kinds that live in a namespace in the namespaces chosen, and Nodes and Namespaces in the cluster, the collections and the first pages alike', () => {
     mount(within(chosen('b', 'a')));
 
-    expect(readsOf(NAMESPACED)).toHaveLength(14);
+    expect(readsOf(NAMESPACED)).toHaveLength(7);
     for (const read of readsOf(NAMESPACED)) {
       expect(read.namespaces).toEqual(['a', 'b']);
     }
-    expect(readsOf(IN_NO_NAMESPACE)).toHaveLength(4);
+    expect(readsOf(IN_NO_NAMESPACE)).toHaveLength(2);
     for (const read of readsOf(IN_NO_NAMESPACE)) {
       expect(read.namespaces).toBeUndefined();
     }
@@ -774,7 +787,7 @@ describe('the namespaces the host says are chosen', () => {
     rerender(within(chosen('b')));
 
     const held = fake.reads.filter((read) => read.observers > 0 && NAMESPACED.includes(read.type));
-    expect(held).toHaveLength(14);
+    expect(held).toHaveLength(7);
     expect(held.every((read) => read.namespaces?.length === 1 && read.namespaces[0] === 'b')).toBe(true);
   });
 

@@ -73,7 +73,7 @@ func TestNativeMutationResultsCarryDerivedFacts(t *testing.T) {
 			if operation != "create" {
 				backend = boundaryClient(boundaryObject("native-name", "selected"))
 			}
-			record, err := NativeMutate(context.Background(), derive, backend, boundaryGVR, true, []string{operation}, boundaryMutation(t, operation), boundaryRepresentation())
+			record, err := NativeMutate(context.Background(), derive, backend, boundaryGVR, "Pod", true, []string{operation}, boundaryMutation(t, operation), boundaryRepresentation())
 			if err != nil {
 				t.Fatal(err)
 			}

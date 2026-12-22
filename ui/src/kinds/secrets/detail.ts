@@ -15,7 +15,7 @@ import { secretRow } from './row';
 const TOKEN_TYPE = 'kubernetes.io/service-account-token';
 const TOKEN_ACCOUNT = 'kubernetes.io/service-account.name';
 
-export const secretOverview = overviewModel((host): KindOverview => {
+export const secretOverview = overviewModel((host, resolve): KindOverview => {
   const row = secretRow(host);
   const { metadata, immutable } = secretDetail(host);
   const meta = detailMeta(metadata);
@@ -28,10 +28,10 @@ export const secretOverview = overviewModel((host): KindOverview => {
       textFact('type', 'Type', row.type, { mono: true }),
       textFact('keys', 'Keys', row.keys === undefined ? undefined : row.keys.toLocaleString('en-US')),
       textFact('immutable', 'Immutable', immutable === true ? 'Yes' : undefined),
-      refFact('account', 'Service account', account === undefined || account === '' ? undefined : { kind: 'ServiceAccount', name: account, ...(meta.namespace === undefined ? {} : { namespace: meta.namespace }) }, { text: account }),
+      refFact('account', 'Service account', account === undefined || account === '' ? undefined : { kind: 'ServiceAccount', name: account, ...(meta.namespace === undefined ? {} : { namespace: meta.namespace }) }, { text: account, resolve }),
       managedByFact(meta),
       helmReleaseFact(meta),
-      ownerFact(meta),
+      ownerFact(meta, resolve),
     ),
     // The Secret Helm keeps a release in says which release it is, from its labels.
     sections: presentSections(release === undefined ? undefined : card('helm', 'Helm release', helmReleaseFacts(release), { priority: 20 })),

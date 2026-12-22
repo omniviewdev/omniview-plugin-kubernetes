@@ -32,6 +32,7 @@ export const deploymentDefinition: KindDefinition<DeploymentRow> = {
   identity,
   type: typeOf(identity),
   kind: 'Deployment',
+  shortNames: ['deploy'],
   namespaced: true,
   nouns: { one: 'Deployment', other: 'Deployments' },
   page: 'deployments',
@@ -62,6 +63,7 @@ export const deploymentDefinition: KindDefinition<DeploymentRow> = {
       {
         id: 'strategy',
         label: 'Rollout strategy',
+        aliases: ['Strategy', 'Update strategy'],
         visual: { icon: 'repeat', tone: 'blue' },
         description: 'Match how the Deployment replaces its Pods.',
         kind: 'choice',

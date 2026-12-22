@@ -6,14 +6,14 @@ import { bodyOf, isObject, text, type Json } from '../object';
 
 import { ingressClassRow } from './row';
 
-// The page of one IngressClass: the controller that serves it, whether it is the cluster's default, and the object its parameters name. Which Ingresses use it is not on the object: the history says it (`../../network/`, `Used by`).
+// The page of one IngressClass: the controller that serves it, whether it is the cluster's default, and the object its parameters name. Which Ingresses use it is not on the object: the host's Relationships section says it, under "Used by" (the `uses` edges the plugin declares from `spec.ingressClassName`).
 
 const NOTHING: Json = {};
 
 /** The annotation that makes a class the one an Ingress that names none gets. */
 export const DEFAULT_CLASS = 'ingressclass.kubernetes.io/is-default-class';
 
-export const ingressClassOverview = overviewModel((host): KindOverview => {
+export const ingressClassOverview = overviewModel((host, resolve): KindOverview => {
   const row = ingressClassRow(host);
   const body = bodyOf(host);
   const { metadata, spec } = isObject(body) ? body : NOTHING;
@@ -35,7 +35,7 @@ export const ingressClassOverview = overviewModel((host): KindOverview => {
         : textFact('parameters', 'Parameters', `${kind} ${scope === 'Namespace' && namespace !== undefined ? `${namespace}/` : ''}${name}`, group === undefined || group === '' ? {} : { tip: `API group ${group}` }),
       managedByFact(meta),
       helmReleaseFact(meta),
-      ownerFact(meta),
+      ownerFact(meta, resolve),
     ),
     conditions: [],
     labels: labelModels(meta.labels),

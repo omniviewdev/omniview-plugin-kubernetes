@@ -3,7 +3,6 @@ import type { PageV1, PaletteResourceAddressV1, PaletteV1, SidebarNodeV1 } from 
 
 import { discoveredApiGroup, discoveredDetail } from '../discovered/catalog';
 import { OVERVIEW_ENTRY } from '../overview/entry';
-import { SHORT_NAMES } from '../palette/shortNames';
 import type { SidebarCounts } from '../sidebar/count';
 
 import { clusterRoleBindingDefinition } from './clusterrolebindings/definition';
@@ -47,7 +46,7 @@ import { storageClassDefinition } from './storageclasses/definition';
 // The registry of the kinds the plugin lists, in the order of the mock's sidebar (ch17 K61.2): the sidebar and the pages are made from it, so a kind is added by a definition and a line here, and the
 // order of the sidebar is the order of these lists. The row type is erased in this one place (`any`), as the contribution contract erases it in its own record of pages (`PageV1`): each definition is typed
 // together with its row where it is written.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+// oxlint-disable-next-line typescript/no-explicit-any
 type AnyKind = KindDefinition<any>;
 
 /** The mock's top level, below the Overview and above the groups: Nodes, then Namespaces (it has Events between them, which is not built; the Overview is a page of the plugin and not a kind: `overview/`). Both live in no namespace. */
@@ -124,9 +123,9 @@ export function kindsOnScreen(open: readonly string[]): readonly AnyKind[] {
 
 /**
  * The other names a kind's page is known by, which the palette finds it by (the contract's sidebar `keywords`, C1e): the Kind as the API spells it (`Pod`, for a person who types the singular) and the short names `kubectl`
- * accepts (`po`; `palette/shortNames.ts`, held to a real server's discovery). One word each, and at most two for any kind here, within the contract's eight; `list` is not one (as an alias of every kind it would be an exact name of all of them).
+ * accepts (`po`; the kind's `shortNames`, held to a real server's discovery by `index.test.ts`). One word each, and at most two for any kind here, within the contract's eight; `list` is not one (as an alias of every kind it would be an exact name of all of them).
  */
-const keywordsOf = (kind: AnyKind): readonly string[] => [kind.kind, ...(SHORT_NAMES[kind.type] ?? [])];
+const keywordsOf = (kind: AnyKind): readonly string[] => [kind.kind, ...kind.shortNames];
 
 const entryOf = (kind: AnyKind, counts: SidebarCounts | undefined): SidebarNodeV1 => ({
   id: kind.page,

@@ -1,19 +1,20 @@
-import { ErrorTypes, isCancelledError, parseAppError, type ConnectionReadinessPhase, type HostSourceStatus } from '@omniviewdev/runtime/ui/v2';
+import { ErrorTypes, isCancelledError, listSourceStateOf, parseAppError, type ConnectionReadinessPhase, type DataState } from '@omniviewdev/runtime/ui/v2';
 
 // What a kind's list says about the connection and the read, mapped from what the runtime hooks return (docs/ui-next/status/1a.2.md has the capture from the real host). It is the
 // same for every kind: the type the list reads is the one thing the catalog is asked for. The runtime reports a connection through `useConnectionReadiness`, and a read through the
-// errors of the catalog, the target and the collection, and the status of the collection's source.
+// errors of the catalog and the target, and through what the read itself says: the state of a binding (`stateFailure`).
 
 export type KindFailureKind = 'needs-sign-in' | 'denied' | 'unreachable' | 'unsupported' | 'failed';
 
 export type KindFailure = {
+  readonly traceId?: string;
   readonly kind: KindFailureKind;
   /** The runtime's own sanitized text; the kind is what a page words. */
   readonly message?: string;
 };
 
 /** What the body of the list shows. */
-export type KindState =
+export type KindState = { readonly traceId?: string } & (
   /** The runtime checks or starts the connection. */
   | { readonly kind: 'connecting' }
   /** The connection is stopped. A read never starts it: the caller offers Connect (plan D4). */
@@ -32,7 +33,7 @@ export type KindState =
   /** The complete set is empty. */
   | { readonly kind: 'empty' }
   /** There are rows, complete or not. */
-  | { readonly kind: 'loaded' };
+  | { readonly kind: 'loaded' });
 
 /** What the runtime hooks returned, as plain data. An `error` of `null` or `undefined` is no error. */
 export type KindReads = {
@@ -40,10 +41,11 @@ export type KindReads = {
   /** `useConnectionReadiness().message`. */
   readonly message: string | undefined;
   readonly catalog: { readonly loaded: boolean; readonly offersType: boolean; readonly error: unknown };
-  readonly target: { readonly error: unknown };
-  /** The collection: its query error, and the status of its source. */
-  readonly read: { readonly error: unknown; readonly source: HostSourceStatus | undefined };
-  /** Rows available to show: the first set, or the complete set. */
+  /** The resolved target of the read, for a chain that resolves one itself; a binding's chain has none, because the host resolves the target when it opens the view. */
+  readonly target?: { readonly error: unknown } | undefined;
+  /** What the read itself says went wrong, already filed: `stateFailure` of a binding's state. */
+  readonly read: { readonly failure: KindFailure | undefined };
+  /** Rows available to show: the first page, or the complete set. */
   readonly rows: number;
   readonly complete: boolean;
 };
@@ -59,7 +61,7 @@ export function kindFailure(error: unknown): KindFailure | undefined {
     return undefined;
   }
 
-  const { type, status, code, recovery, detail } = parseAppError(error);
+  const { type, status, code, recovery } = parseAppError(error);
   // The server did not answer: the host says so by its type, its status, or by asking for a reconnect.
   const unanswered = recovery === 'reconnect' || type === ErrorTypes.CONNECTION_FAILED || type === ErrorTypes.RESOURCE_TIMEOUT || status === 502 || status === 503 || status === 504;
   const kind: KindFailureKind
@@ -68,15 +70,28 @@ export function kindFailure(error: unknown): KindFailure | undefined {
         : status === 501 ? 'unsupported'
           : unanswered ? 'unreachable'
             : 'failed';
-  return { kind, message: detail };
+  return { kind };
 }
 
-/** A source that fails after it opened says so in its status, not in the error of the query. */
-const sourceError = (source: HostSourceStatus | undefined): unknown => (source?.state === 'failed' ? source.error : undefined);
+/**
+ * What the state of a binding says went wrong (`DataState`). A denial is a refusal, except a code that says the person must sign in; a source that cannot be reached
+ * is unreachable; a binding the host refuses for a type that no catalog holds is unsupported; every other failure is a failure. A phase that is no failure says nothing.
+ * The words are the runtime's (`listSourceStateOf`): it words a failure by its code and reason, and never repeats the text that came with the error.
+ */
+export function stateFailure(state: DataState): KindFailure | undefined {
+  const { phase, error } = state;
+  if (phase === 'idle' || phase === 'loading' || phase === 'ready') return undefined;
+  const kind = phase === 'denied' ? (error?.code === 'UNAUTHORIZED' ? 'needs-sign-in' : 'denied')
+    : phase === 'unavailable' ? 'unreachable' : error?.code === 'UNSUPPORTED' ? 'unsupported' : 'failed';
+  const said = listSourceStateOf(state);
+  if (!error || said.kind !== 'failed') return { kind };
+  const { message, traceId } = said;
+  return { kind, ...(message && { message }), ...(traceId && { traceId }) };
+}
 
 /** The runtime's first read failure, before any row projection. */
 export function kindReadFailure({ catalog, target, read }: Pick<KindReads, 'catalog' | 'target' | 'read'>): KindFailure | undefined {
-  return kindFailure(catalog.error) ?? kindFailure(target.error) ?? kindFailure(read.error) ?? kindFailure(sourceError(read.source));
+  return kindFailure(catalog.error) ?? kindFailure(target?.error) ?? read.failure;
 }
 
 /** The states a connection that is not ready can be in: what its phase says. */
@@ -119,7 +134,7 @@ export function readKindState(reads: KindReads): { readonly state: KindState; re
 
   const failure = kindReadFailure(reads);
   if (failure !== undefined) {
-    return reads.rows > 0 ? { state: { kind: 'loaded' }, failure } : { state: { kind: failure.kind, message: failure.message }, ...WHOLE };
+    return reads.rows > 0 ? { state: { kind: 'loaded' }, failure } : { state: failure, ...WHOLE };
   }
 
   if (reads.catalog.loaded && !reads.catalog.offersType) {

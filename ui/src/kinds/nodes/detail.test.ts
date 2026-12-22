@@ -110,7 +110,7 @@ describe('a Node that states every row of the Details card (the control plane)',
 
   it('says the internal IP in the address\' own type, as plain monospaced text', () => {
     const fact = nodeOverview(record(object)).details.find((candidate) => candidate.label === 'Internal IP');
-    expect(fact?.value).toEqual({ kind: 'text', text: '172.18.0.2', mono: true });
+    expect(fact?.cell).toEqual({ kind: 'text', text: '172.18.0.2', mono: true });
   });
 
   it('has the four pressure conditions and Ready, as the object states them, in its order', () => {

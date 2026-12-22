@@ -4,26 +4,27 @@
 
 import type {
   AccessRoute,
+  Binding,
+  PluginGraphBinding,
   ConnectionReadinessPhase,
   Count,
+  DataState,
+  GraphAnswers,
   HostRecord,
-  HostSourceStatus,
   QueryScope,
   ResolvedResourceTarget,
   ResourceType,
   ResourceView,
-  UseResourcesOptions,
 } from '@omniviewdev/runtime/ui/v2';
-import { act } from '@testing-library/react';
 import { useEffect, useSyncExternalStore } from 'react';
 import { vi } from 'vitest';
 
 // Test support only: nothing in the data layer imports this file. It imports nothing of the plugin's own, so that a test can mock the runtime's module with it (`vi.mock`'s factory imports it while that
 // module is being replaced: an import of the plugin's code here would import the runtime's module back).
 //
-// A fake of the runtime's hooks, for the tests that count REAL reads. The runtime's `useResources` reads a page when a request key appears and drops the read when the last observer of the key goes
-// (`gcTime: 0`: a read that is still in flight is cancelled with it, and the data of one that is not is gone). Here the same: a read STARTS when a component observes a request key nobody observes, it
-// stays in flight until the test answers it, and it is DROPPED when its last observer leaves. Every read is kept, so a test can say how many were made, of what, and how many were in flight at once.
+// A fake of the runtime's hooks, for the tests that count REAL reads. A binding's view reads when a binding key appears and drops the read when the last observer of the key goes (a read that is still in flight is cancelled
+// with it, and the data of one that is not is gone). Here the same: a read STARTS when a component observes a binding key nobody observes, it stays in flight until the test answers it, and it is DROPPED when its
+// last observer leaves. Every read is kept, so a test can say how many were made, of what, and how many were in flight at once.
 
 /** What a read answers: the page's count and records, or the error it failed with. The count is left out for a page that carries none. */
 export type Outcome =
@@ -48,6 +49,8 @@ export type FakeRead = {
   state: 'pending' | 'answered' | 'failed' | 'cancelled';
   page: ResourceView | undefined;
   error: unknown;
+  /** The early first page a binding's read was told while its snapshot is still read (`fake.page`): some of the rows, in the order the source gave them. */
+  early: readonly HostRecord[] | undefined;
 };
 
 const NAME = { name: 'name', allowEmpty: false };
@@ -119,11 +122,7 @@ const listeners = new Set<() => void>();
 let reads: FakeRead[] = [];
 /** The reads that have an observer, by request key. */
 let live = new Map<string, FakeRead>();
-let peak = 0;
 let sequence = 0;
-/** What a count read of a type answers, when the test says nothing at the time. */
-let scripted = new Map<string, Outcome>();
-let targetErrors = new Map<string, { readonly error: unknown; readonly fetching: boolean }>();
 const targets = new Map<string, ResolvedResourceTarget>();
 
 const connect = vi.fn(() => Promise.resolve());
@@ -147,23 +146,8 @@ function notify(): void {
   }
 }
 
-/** A read of one object: the count read of the sidebar. */
-export const isCount = (read: FakeRead): boolean => read.pageSize === 1 && !read.collection;
-
 const inFlight = (): readonly FakeRead[] =>
   reads.filter((read) => read.state === 'pending' && read.observers > 0);
-
-/** What a request key says: the key is the JSON of the request and whether it is a collection (a read of the same key is one read). */
-type ReadKey = {
-  readonly request: {
-    readonly targetId: string;
-    readonly request: {
-      readonly pageSize: number;
-      readonly target: { readonly type: string; readonly route: { readonly connection: string }; readonly scope: QueryScope };
-    };
-  };
-  readonly collection: boolean;
-};
 
 /** The namespaces a target was resolved for: the values of a oneOf constraint on the namespace dimension, none for any. */
 function namespacesOf(scope: QueryScope): readonly string[] | undefined {
@@ -171,23 +155,31 @@ function namespacesOf(scope: QueryScope): readonly string[] | undefined {
   return entry?.match === 'oneOf' ? entry.values : undefined;
 }
 
+/** What a binding's key says: the key is the JSON of the binding, which a read of the collection of one type is. */
+type BindingKey = { readonly binding: { readonly plugin: string; readonly connection: string; readonly type: string; readonly scope?: QueryScope }; readonly collection: true };
+
+/** The page that a binding's reader is told early is at most this many records (the host's own cap). */
+const BINDING_PAGE = 256;
+
 function start(key: string): FakeRead {
-  // The key is made by `useFakeResources` below from a request; parsing it back is how a read knows what it was asked.
-  const { request, collection } = JSON.parse(key) as ReadKey;
+  // The key is made by `useFakeBinding` below; parsing it back is how a read knows what it was asked.
+  const parsed = JSON.parse(key) as BindingKey;
   sequence += 1;
   const read: FakeRead = {
     id: sequence,
     key,
-    targetId: request.targetId,
-    type: request.request.target.type,
-    pageSize: request.request.pageSize,
-    collection,
-    connection: request.request.target.route.connection,
-    namespaces: namespacesOf(request.request.target.scope),
+    // The target the fake resolves for the same type and scope (`useFakeTarget`): its label is how the read stamps the rows it answers.
+    targetId: JSON.stringify([parsed.binding.connection, parsed.binding.type, parsed.binding.scope ?? null]),
+    type: parsed.binding.type,
+    pageSize: BINDING_PAGE,
+    collection: true,
+    connection: parsed.binding.connection,
+    namespaces: namespacesOf(parsed.binding.scope ?? []),
     observers: 0,
     state: 'pending',
     page: undefined,
     error: undefined,
+    early: undefined,
   };
   reads.push(read);
   live.set(key, read);
@@ -198,7 +190,6 @@ function start(key: string): FakeRead {
 function observe(key: string): () => void {
   const read = live.get(key) ?? start(key);
   read.observers += 1;
-  peak = Math.max(peak, inFlight().filter(isCount).length);
   return () => {
     read.observers -= 1;
     if (read.observers === 0) {
@@ -275,15 +266,13 @@ function useFakeTarget({
   readonly enabled?: boolean;
 }) {
   useWorld();
-  const failure = enabled ? targetErrors.get(type) : undefined;
   // The backend refuses a namespace for a type that lives in none (INVALID_REQUEST): a hook that asks for one gets an error and no target.
   const known = enabled ? (world.types ?? []).find((candidate) => candidate.type === type) : undefined;
   const refused = known !== undefined && (scope?.some(({ dimension }) => dimension === 'namespace') ?? false) && !known.queryDimensions.some(({ name }) => name === 'namespace');
-  const error = failure?.error ?? (refused ? NAMESPACE_REFUSED : null);
+  const error = refused ? NAMESPACE_REFUSED : null;
   const representation = known?.representations[0]?.id;
-  // A target that failed stays in the runtime's cache with its error while it is resolved again: `isFetching` is how the hook says the answer is on its way.
-  const isFetching = failure?.fetching ?? false;
-  const served = enabled && failure === undefined && !refused && world.phase === 'connected' && representation !== undefined;
+  const isFetching = false;
+  const served = enabled && !refused && world.phase === 'connected' && representation !== undefined;
   if (!served) {
     return { data: undefined, error, isFetching, refetch };
   }
@@ -306,9 +295,137 @@ function useFakeTarget({
   return { data: target, error, isFetching, refetch };
 }
 
-function useFakeResources({ request, collection = false }: UseResourcesOptions) {
+const SOURCE = { owner: 'sessions', key: 'audience:digest' } as const;
+const REFUSED = { code: 'FORBIDDEN', message: 'Access to this data was refused.' } as const;
+
+/**
+ * The state a binding's reader has, in the words the host tells (`DataState`; docs/views/MIGRATING.md, "The early first page"): the shapes of one reader of a source session, by what the source says. A test says what the
+ * source says and reads what the reader holds; the plugin reads these and no other words.
+ */
+export const dataStates = {
+  /** The first answer is on its way: nothing is held. */
+  loading: (): DataState => ({ phase: 'loading', freshness: 'stale', coverage: 'unknown', source: SOURCE }),
+  /** The early first page is held, and the snapshot is still being read: some of the rows, never all of them (`truncated: 'limit'` when the source offered more). */
+  page: (truncated = true): DataState => ({ phase: 'loading', freshness: 'stale', coverage: 'partial', ...(truncated ? { truncated: 'limit' as const } : {}), asOf: '2026-12-20T10:00:00.000Z', source: SOURCE }),
+  /** The snapshot is read and the source follows its cluster (`live`) or finished. `asOf` is when the host confirmed it: it changes with each snapshot. */
+  ready: ({ coverage = 'complete', live = true, asOf = '2026-12-20T10:00:01.000Z' }: { readonly coverage?: DataState['coverage']; readonly live?: boolean; readonly asOf?: string } = {}): DataState => ({ phase: 'ready', freshness: live ? 'live' : 'stale', coverage, asOf, source: SOURCE }),
+  /** A snapshot that is awaited again, over the rows the view holds. */
+  resync: (asOf = '2026-12-20T10:00:01.000Z'): DataState => ({ phase: 'loading', freshness: 'stale', coverage: 'unknown', asOf, source: SOURCE }),
+  denied: (code = 'FORBIDDEN'): DataState => ({ phase: 'denied', freshness: 'stale', coverage: 'unknown', source: SOURCE, error: { code, message: code === REFUSED.code ? REFUSED.message : 'Access to this data was refused.' } }),
+  unavailable: (asOf?: string): DataState => ({ phase: 'unavailable', freshness: 'stale', coverage: 'unknown', ...(asOf === undefined ? {} : { asOf }), source: SOURCE, error: { code: 'UNAVAILABLE', message: 'This data cannot be reached right now.' } }),
+  failed: (asOf?: string): DataState => ({ phase: 'failed', freshness: 'stale', coverage: 'unknown', ...(asOf === undefined ? {} : { asOf }), source: SOURCE, error: { code: 'INTERNAL', message: 'This data could not be read.' } }),
+  /** The view was closed: the host's reset that says closed, or a binding that is not open. */
+  idle: (): DataState => ({ phase: 'idle', freshness: 'stale', coverage: 'unknown', source: SOURCE }),
+};
+
+/** What an error of a read says, filed as the runtime files the same codes (`failedState`): a denial, a source that cannot be reached, or a failure. */
+export function failureState(error: unknown, asOf?: string): DataState {
+  const { code, status } = error as { readonly code?: string; readonly status?: number };
+  if (status === 401 || code === 'UNAUTHORIZED') return dataStates.denied('UNAUTHORIZED');
+  if (code === 'FORBIDDEN' || status === 403) return dataStates.denied();
+  if (code === 'UNAVAILABLE' || status === 502 || status === 503 || status === 504) return dataStates.unavailable(asOf);
+  return dataStates.failed(asOf);
+}
+
+const NO_RECORDS: readonly HostRecord[] = [];
+
+/** What a binding's reader holds, by the read behind it: its rows and its state. */
+function heldBy(read: FakeRead | undefined): { readonly data: readonly HostRecord[]; readonly state: DataState } {
+  if (read === undefined || read.state === 'cancelled') return { data: NO_RECORDS, state: dataStates.loading() };
+  const asOf = new Date(Date.UTC(2026, 11, 20, 10, 0, 0) + read.id * 1000).toISOString();
+  if (read.state === 'failed') return { data: NO_RECORDS, state: failureState(read.error) };
+  if (read.state === 'answered') {
+    const records = read.page?.records ?? NO_RECORDS;
+    return read.error === undefined || read.error === null
+      ? { data: records, state: dataStates.ready({ asOf, live: false }) }
+      : { data: records, state: failureState(read.error, asOf) };
+  }
+
+  return read.early === undefined ? { data: NO_RECORDS, state: dataStates.loading() } : { data: read.early, state: dataStates.page() };
+}
+
+/** What the graph says of one type in a count: a number, a number that a bound stopped, or the reason the host has none. */
+export type CountSpec = { readonly n: number; readonly atLeast?: boolean } | { readonly reason: 'pending' | 'refused' | 'neverRecorded' | 'notCounted' };
+
+/** A graph binding a component holds open, as the host would hold its upstream. */
+export type FakeGraph = {
+  /** The namespace the find counts in; none for every namespace and for the kinds that live in none. */
+  readonly namespace: string | undefined;
+  readonly connection: string;
+  readonly types: readonly string[];
+  observers: number;
+};
+
+type GraphFind = Extract<PluginGraphBinding, { readonly read: 'find' }>;
+
+/** The state of a binding that is not open: the same object, as the host's. */
+const IDLE_GRAPH: DataState = dataStates.idle();
+
+/** What the graph counts, by type and namespace (`fake.count`): the row of a type that no one scripted is `neverRecorded`. */
+let counted = new Map<string, CountSpec>();
+/** The state every graph binding is in: ready and followed unless a test says otherwise (`fake.graphState`). */
+let graphStanding: DataState = dataStates.ready();
+let graphs: FakeGraph[] = [];
+let graphLive = new Map<string, FakeGraph>();
+let graphPeak = 0;
+/** The answer of a binding for one version of the world, so that a render that changed nothing is told the same object. */
+let graphAnswers = new Map<string, { readonly version: number; readonly answer: GraphAnswers['find'] }>();
+
+function observeGraph(key: string, binding: GraphFind): () => void {
+  let graph = graphLive.get(key);
+  if (graph === undefined) {
+    const { request } = binding;
+    graph = { namespace: request.scope?.[0]?.value, connection: request.target.route.connection, types: request.count?.types ?? [], observers: 0 };
+    graphs.push(graph);
+    graphLive.set(key, graph);
+  }
+
+  const held = graph;
+  held.observers += 1;
+  graphPeak = Math.max(graphPeak, graphLive.size);
+  return () => {
+    held.observers -= 1;
+    if (held.observers === 0) {
+      graphLive.delete(key);
+    }
+  };
+}
+
+function findAnswer(key: string, binding: GraphFind): GraphAnswers['find'] {
+  const held = graphAnswers.get(key);
+  if (held?.version === version) {
+    return held.answer;
+  }
+
+  const { request } = binding;
+  const namespace = request.scope?.[0]?.value ?? '';
+  const rows = (request.count?.types ?? []).map((type) => {
+    const spec = counted.get(`${type}|${namespace}`) ?? counted.get(`${type}|`) ?? { reason: 'neverRecorded' as const };
+    return { plugin: 'kubernetes', connection: request.target.route.connection, type, ...('reason' in spec ? { reason: spec.reason } : { count: { n: spec.n, atLeast: spec.atLeast ?? false } }) };
+  });
+  const answer = { matches: [], counts: rows, next: '' } as unknown as GraphAnswers['find'];
+  graphAnswers.set(key, { version, answer });
+  return answer;
+}
+
+/**
+ * The runtime's `useBinding`, for the sources the plugin reads: a `resources` binding, whose read starts when a binding key appears, as a collection's does, and answers as the test says (`fake.page`, `fake.answer`); and a page's `graph` binding of a find
+ * that counts, whose answer is what the test says the graph counts (`fake.count`) in the state it says (`fake.graphState`).
+ */
+function useFakeBinding(binding: Binding | PluginGraphBinding | undefined) {
   useWorld();
-  const key = request === undefined ? undefined : JSON.stringify({ request, collection });
+  const graph = binding?.source === 'graph' ? (binding as GraphFind) : undefined;
+  const graphKey = graph === undefined || world.phase !== 'connected' ? undefined : JSON.stringify(graph);
+  useEffect(() => {
+    if (graph === undefined || graphKey === undefined) {
+      return undefined;
+    }
+
+    return observeGraph(graphKey, graph);
+    // The key names the binding: a new object that says the same is no new binding.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [graphKey]);
+  const key = binding === undefined || binding.source === 'graph' || world.phase !== 'connected' ? undefined : JSON.stringify({ binding, collection: true });
   useEffect(() => {
     if (key === undefined) {
       return undefined;
@@ -317,54 +434,49 @@ function useFakeResources({ request, collection = false }: UseResourcesOptions) 
     return observe(key);
   }, [key]);
 
+  if (graph !== undefined) {
+    if (graphKey === undefined) {
+      return { data: undefined, state: IDLE_GRAPH, refresh: refetch };
+    }
+
+    return { data: graphStanding.phase === 'ready' ? findAnswer(graphKey, graph) : undefined, state: graphStanding, refresh: refetch };
+  }
+
   const read = key === undefined ? undefined : live.get(key);
-  const view = read?.state === 'answered' ? read.page?.view : undefined;
-  const source: HostSourceStatus | undefined = view === undefined ? undefined : {
-    state: 'finished',
-    mode: 'snapshot',
-    count: view.count,
-    coverage: view.coverage,
-    continuity: view.continuity,
-  };
-  return {
-    resources: {
-      data: read?.state === 'answered' ? read.page : undefined,
-      error: read?.error ?? null,
-      isPending: read === undefined || read.state === 'pending',
-      isFetching: false,
-      refetch,
-    },
-    view: undefined,
-    source,
-    isLive: false,
-    isSyncing: false,
-  };
+  // A binding that is not open holds nothing: no data for no binding, and no rows for one that waits for its connection.
+  const { data, state } = key === undefined ? { data: binding === undefined ? undefined : NO_RECORDS, state: IDLE_GRAPH } : heldBy(read);
+  return { data, state, refresh: refetch };
 }
 
 /** The runtime's hooks, as fakes of one world. A test mocks `@omniviewdev/runtime/ui/v2` with them (`vi.mock`, spreading the actual module first) and reads their calls like any other mock's. */
 export const hooks = {
+  useBinding: vi.fn(useFakeBinding),
   useConnections: vi.fn(useFakeConnections),
   useConnectionReadiness: vi.fn(useFakeReadiness),
   useResourceTypes: vi.fn(useFakeResourceTypes),
   useResolvedResourceTarget: vi.fn(useFakeTarget),
-  useResources: vi.fn(useFakeResources),
   useConnectionMetadata: vi.fn(useFakeMetadata),
 };
 
-const DEFAULT_COUNT: Outcome = { count: { kind: 'exact', value: '1' } };
+/** The records a read answers, as the host's records of the target the read was resolved for. */
+function stamped(records: readonly HostRecord[], read: FakeRead): readonly HostRecord[] {
+  const target = targets.get(read.targetId)?.target;
+  if (target === undefined) throw new Error('The fixture received a page for a target it never resolved.');
+  return records.map((row) => ({
+    ...row, targetId: read.targetId, route: target.route,
+    record: {
+      ...row.record,
+      reference: { ...row.record.reference, address: { ...row.record.reference.address, provider: target.provider, authority: target.authority, type: target.type } },
+      representation: { id: target.representation, revision: target.representation },
+    },
+  }));
+}
 
 function pageOf(outcome: Exclude<Outcome, { readonly error: unknown }>, read: FakeRead): ResourceView {
   const target = targets.get(read.targetId)?.target;
   if (target === undefined) throw new Error('The fixture received a page for a target it never resolved.');
   return {
-    records: (outcome.records ?? []).map((row) => ({
-      ...row, targetId: read.targetId, route: target.route,
-      record: {
-        ...row.record,
-        reference: { ...row.record.reference, address: { ...row.record.reference.address, provider: target.provider, authority: target.authority, type: target.type } },
-        representation: { id: target.representation, revision: target.representation },
-      },
-    })),
+    records: stamped(outcome.records ?? [], read),
     sourcePage: {
       ...(outcome.count === undefined ? {} : { count: outcome.count }),
       nextCursor: outcome.nextCursor,
@@ -389,10 +501,13 @@ export const fake = {
     world = initial();
     reads = [];
     live = new Map();
-    peak = 0;
     sequence = 0;
-    scripted = new Map();
-    targetErrors = new Map();
+    counted = new Map();
+    graphStanding = dataStates.ready();
+    graphs = [];
+    graphLive = new Map();
+    graphPeak = 0;
+    graphAnswers = new Map();
     targets.clear();
     version = 0;
     for (const mock of [connect, retry, refetch, metadataRefresh, ...Object.values(hooks)]) {
@@ -416,35 +531,36 @@ export const fake = {
     fake.set({ types: kinds.map(catalogType) });
   },
 
-  /** What a count read of the type answers, until the test says otherwise. A page with no `count` carries none. */
-  script(type: string, outcome: Outcome): void {
-    scripted.set(type, outcome);
-  },
-
-  /** The type's target cannot be resolved: the hook says why. With `fetching` it is being resolved again, and the error is the one it failed with before. Call it inside `act` once components are mounted. */
-  failTarget(
-    type: string,
-    error: unknown,
-    { fetching = false }: { readonly fetching?: boolean } = {},
-  ): void {
-    targetErrors.set(type, { error, fetching });
+  /** What the graph counts of a type, in a namespace or (with none) in every namespace and for a type that lives in none, until the test says otherwise. Call it inside `act` once components are mounted. */
+  count(type: string, spec: CountSpec, namespace?: string): void {
+    counted.set(`${type}|${namespace ?? ''}`, spec);
     notify();
   },
 
-  /** The type's target resolves: it has no error any more. */
-  clearTarget(type: string): void {
-    targetErrors.delete(type);
+  /** The state every graph binding is in from now on (`dataStates`): ready and followed to begin with. Call it inside `act` once components are mounted. */
+  graphState(state: DataState): void {
+    graphStanding = state;
     notify();
+  },
+
+  /** Every graph binding that was opened, in the order they opened. */
+  get graphs(): readonly FakeGraph[] {
+    return graphs;
+  },
+
+  /** The graph bindings that are held open now. */
+  openGraphs(): readonly FakeGraph[] {
+    return [...graphLive.values()];
+  },
+
+  /** The most graph bindings that were held open at once. */
+  get graphPeak(): number {
+    return graphPeak;
   },
 
   /** Every read that was started, in the order they started. */
   get reads(): readonly FakeRead[] {
     return reads;
-  },
-
-  /** The reads of one object: the sidebar's count reads. */
-  counts(): readonly FakeRead[] {
-    return reads.filter(isCount);
   },
 
   /** The reads that are in flight now (observed and not answered), in the order they started. */
@@ -457,16 +573,11 @@ export const fake = {
     return reads.filter((read) => read.state === 'cancelled');
   },
 
-  /** The most count reads that were in flight at once. */
-  get peak(): number {
-    return peak;
-  },
-
   /** The connection's `connect`: a read never calls it. */
   connect,
 
   /** Answers one read, from outside React: call it inside `act`. */
-  answer(read: FakeRead, outcome: Outcome = scripted.get(read.type) ?? DEFAULT_COUNT): void {
+  answer(read: FakeRead, outcome: Outcome = { count: { kind: 'exact', value: '1' } }): void {
     if (read.state !== 'pending') {
       throw new Error(`The read of ${read.type} is ${read.state}: it cannot be answered`);
     }
@@ -495,21 +606,13 @@ export const fake = {
     notify();
   },
 
-  /** Answers every count read in flight, then those the answers set going, until none is left: the sidebar's reads, a batch of at most four at a time. */
-  drain(): void {
-    for (let rounds = 0; rounds < 200; rounds += 1) {
-      const batch = fake.pending(isCount);
-      if (batch.length === 0) {
-        return;
-      }
-
-      act(() => {
-        for (const read of batch) {
-          fake.answer(read);
-        }
-      });
+  /** Tells a binding's read the early first page of its snapshot (`first: 'page'`): some of the rows, while the snapshot is still being read. Call it inside `act`. */
+  page(read: FakeRead, records: readonly HostRecord[]): void {
+    if (read.state !== 'pending') {
+      throw new Error(`The read of ${read.type} is ${read.state}: it cannot be told a page`);
     }
 
-    throw new Error('The count reads never ran out');
+    read.early = stamped(records.slice(0, BINDING_PAGE), read);
+    notify();
   },
 };

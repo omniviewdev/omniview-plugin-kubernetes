@@ -3,8 +3,9 @@ package resource
 import (
 	"context"
 	"crypto/sha256"
+	"reflect"
 	"slices"
-	"strconv"
+	"strings"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
@@ -32,7 +33,6 @@ type workloadRBACParams struct {
 	scope               workloadRBACScope
 	namespace           string
 	namespaces, sources []string
-	refresh             bool
 }
 
 type workloadRBACSelection struct {
@@ -42,6 +42,14 @@ type workloadRBACSelection struct {
 	bindings        []string // Empty namespace entry requests an all-namespace RoleBinding list.
 	namespaceBounds []string // Nil if the connection's scope is unrestricted.
 	restricted      bool
+}
+
+// boundsKey names the namespaces the connection is configured to admit (`*` for all of them), so that a cursor cut under one scope is refused under another whatever the rules say.
+func (s workloadRBACSelection) boundsKey() string {
+	if s.namespaceBounds == nil {
+		return "*"
+	}
+	return "=" + strings.Join(s.namespaceBounds, "\x00")
 }
 
 func (s workloadRBACSelection) namespaces() []string {
@@ -84,6 +92,46 @@ func supportsWorkloadRBAC(binding nativeType) bool {
 		(isWorkloadRBACServiceAccount(binding.GVR) || workloadPodSpecPath(binding.GVR) != nil)
 }
 
+// workloadRBACIntervalMs is the least time between two runs of the review that a change causes (`Descriptor.MinIntervalMs`): each run reads the bindings and the roles they name, and a busy
+// cluster changes them rarely but in bursts (a rollout of an operator applies many at once).
+const workloadRBACIntervalMs = 1000
+
+// workloadRBACMaxReviews is how many reviews of one connection read its RBAC at once. A review reads up to 64 pages of bindings and 128 roles, a follow runs it twice, and a page may hold many: without a bound,
+// reviews that start together take the API server's capacity from everything else the connection does. The next review waits for one to end.
+const workloadRBACMaxReviews = 4
+
+// workloadRBACFollowed are the kinds of object the review's answer is made of, in a fixed order.
+var workloadRBACFollowed = [...]string{
+	rbacRoleType, "k8s:rbac.authorization.k8s.io/rolebindings", rbacClusterRoleType, "k8s:rbac.authorization.k8s.io/clusterrolebindings",
+}
+
+// followWorkloadRBAC declares what the review of a workload's or an account's permissions follows, for the connection whose types are served: the Roles, RoleBindings, ClusterRoles and
+// ClusterRoleBindings, wherever they are, so that a host runs it again when one is added, changed or removed, and never on a timer. The declaration is the connection's because a host refuses to
+// open a binding whose action follows a type the connection does not serve. The review is not declared to follow its own object: it is bound to one version of it, and a new version is a new read.
+func followWorkloadRBAC(descriptors []sdkaction.Descriptor, served map[string]nativeType) {
+	types := workloadRBACFollowedTypes(served)
+	if len(types) == 0 {
+		return
+	}
+	for i := range descriptors {
+		if descriptors[i].ID == workloadRBACAction {
+			descriptors[i].Follows = &sdkaction.Follows{Types: types, Where: sdkaction.FollowEverywhere}
+			descriptors[i].MinIntervalMs = workloadRBACIntervalMs
+		}
+	}
+}
+
+// workloadRBACFollowedTypes are the kinds of `workloadRBACFollowed` that the connection serves: the ones its declaration follows. The review reads all four whatever discovery found.
+func workloadRBACFollowedTypes(served map[string]nativeType) []string {
+	types := make([]string, 0, len(workloadRBACFollowed))
+	for _, typ := range workloadRBACFollowed {
+		if _, ok := served[typ]; ok {
+			types = append(types, typ)
+		}
+	}
+	return types
+}
+
 func workloadRBACDescriptor() sdkaction.Descriptor {
 	d := rbacPermissionsDescriptor()
 	d.ID = workloadRBACAction
@@ -97,18 +145,16 @@ func workloadRBACDescriptor() sdkaction.Descriptor {
 	params["namespaces"] = sdkaction.SchemaProperty{Type: sdkaction.SchemaArray, Description: "Nonempty set of selected namespaces in namespaces scope."}
 	params["source"] = sdkaction.SchemaProperty{Type: sdkaction.SchemaString, Description: "An exact role or binding source ID from the scoped source directory."}
 	params["sources"] = sdkaction.SchemaProperty{Type: sdkaction.SchemaArray, Description: "Match any of these exact role or binding source IDs from the scoped source directory."}
-	params["refresh"] = sdkaction.SchemaProperty{Type: sdkaction.SchemaBoolean, Description: "Read RBAC again instead of reusing a recent observation for the first window."}
 	output := d.OutputSchema
 	for key, kind := range map[string]sdkaction.SchemaType{
 		"serviceAccount": sdkaction.SchemaObject, "scope": sdkaction.SchemaString, "namespace": sdkaction.SchemaString,
 		"namespaces": sdkaction.SchemaArray,
 		"sources":    sdkaction.SchemaArray, "issues": sdkaction.SchemaArray, "rulesRevision": sdkaction.SchemaString,
-		"watchRevision": sdkaction.SchemaString, "watchIncomplete": sdkaction.SchemaBoolean,
-		"nameSets": sdkaction.SchemaArray, "roleSources": sdkaction.SchemaObject,
+		"nameSets": sdkaction.SchemaArray, "roleSources": sdkaction.SchemaObject, "followsAll": sdkaction.SchemaBoolean,
 	} {
 		output.Properties[key] = sdkaction.SchemaProperty{Type: kind}
 	}
-	output.Required = append(output.Required, "serviceAccount", "scope", "namespace", "namespaces", "sources", "issues", "rulesRevision", "watchRevision", "watchIncomplete", "nameSets", "roleSources", "namespaceBounds")
+	output.Required = append(output.Required, "serviceAccount", "scope", "namespace", "namespaces", "sources", "issues", "rulesRevision", "nameSets", "roleSources", "namespaceBounds", "followsAll")
 	return d
 }
 
@@ -148,9 +194,6 @@ func parseWorkloadRBACParams(input resourcev2.Value) (workloadRBACParams, error)
 			var ok bool
 			params.sources, ok = parseRBACStringList(value, 2*workloadRBACMaxSources, 1024, 128<<10)
 			return ok && !slices.Contains(params.sources, "")
-		case "refresh":
-			params.refresh = value.Bool
-			return value.Kind == "bool"
 		default:
 			return false
 		}
@@ -166,7 +209,7 @@ func parseWorkloadRBACParams(input resourcev2.Value) (workloadRBACParams, error)
 	_, hasNamespace := input.Map["namespace"]
 	if (params.scope == workloadRBACNamespaces) != (params.namespaces != nil) ||
 		params.scope == workloadRBACNamespaces && hasNamespace ||
-		params.scope != workloadRBACNamespace && params.namespace != "" || params.refresh && params.start != 0 {
+		params.scope != workloadRBACNamespace && params.namespace != "" {
 		return workloadRBACParams{}, invalidRBACWindow()
 	}
 	return params, nil
@@ -248,27 +291,19 @@ func (p *kubernetesProvider) workloadRBACAction(ctx context.Context, client *cli
 	if err != nil {
 		return resourcev2.Value{}, err
 	}
-	state := snapshot.workloadRBAC
-	if state.ctx.Err() != nil {
-		return resourcev2.Value{}, changedWorkloadRBAC()
-	}
-	caller := ctx
-	ctx, cancel := context.WithCancel(ctx)
-	stop := context.AfterFunc(state.ctx, cancel)
-	defer func() {
-		stop()
-		cancel()
-		if state.ctx.Err() != nil && caller.Err() == nil {
-			result, err = resourcev2.Value{}, changedWorkloadRBAC()
-		}
-	}()
 	subject, err := readWorkloadRBACIdentity(ctx, client, binding.GVR, ref, workloadNamespace, params.version)
 	if err != nil {
 		return resourcev2.Value{}, err
 	}
 	generation := snapshot.generation
-	p.watchWorkloadRBAC(ctx, request.Route, generation, state, selection, nil, subject)
-	resolved, revision, err := state.read(ctx, client.KubeClient.RbacV1(), subject, selection, params.refresh)
+	// Every call reads the rules as they are: a host that follows the RBAC kinds runs this action again when one changes, and nothing here may answer for it from an earlier read. A cursor names the
+	// rules its window was cut from (`resolved.revision`), so a window asked for after they changed is refused as a reset.
+	release, err := generation.admitReview(ctx)
+	if err != nil {
+		return resourcev2.Value{}, err
+	}
+	resolved, err := resolveWorkloadRBAC(ctx, client.KubeClient.RbacV1(), subject, selection)
+	release()
 	if err != nil {
 		return resourcev2.Value{}, err
 	}
@@ -277,7 +312,7 @@ func (p *kubernetesProvider) workloadRBACAction(ctx context.Context, client *cli
 		scope = rbacTargetsCluster
 	}
 	view, err := rbacView(&snapshot.rbacTargets, request, params.rbacPermissionsParams, scope, workloadNamespace, params.sources,
-		strconv.FormatUint(state.epoch, 10), string(selection.scope), selection.key, resolved.revision)
+		string(selection.scope), selection.key, selection.boundsKey(), resolved.revision)
 	if err != nil {
 		return resourcev2.Value{}, err
 	}
@@ -295,18 +330,14 @@ func (p *kubernetesProvider) workloadRBACAction(ctx context.Context, client *cli
 	if err != nil || current.generation != generation || current.rbacTargets.revision != snapshot.rbacTargets.revision {
 		return resourcev2.Value{}, resourcev2.NewError("RESET_REQUIRED", "The permission target inventory changed; start again")
 	}
-	if current.workloadRBAC != state {
-		return resourcev2.Value{}, changedWorkloadRBAC()
-	}
-	watchIncomplete, watchRevision := p.watchWorkloadRBAC(ctx, request.Route, generation, state, selection, resolved, subject)
-	if watchRevision != revision {
-		return resourcev2.Value{}, changedWorkloadRBAC()
+	if !reflect.DeepEqual(current.watchScope, snapshot.watchScope) {
+		return resourcev2.Value{}, resourcev2.NewError("RESET_REQUIRED", "The connection's namespace scope changed; start again")
 	}
 	if err := ctx.Err(); err != nil {
 		return resourcev2.Value{}, err
 	}
-	value.Map["watchRevision"] = workloadRBACString(state.factRevisionAt(revision))
-	return resolved.value(value, subject, selection, evidence, watchIncomplete), nil
+	value.Map["followsAll"] = resourcev2.Value{Kind: "bool", Bool: len(workloadRBACFollowedTypes(snapshot.bindings)) == len(workloadRBACFollowed)}
+	return resolved.value(value, subject, selection, evidence), nil
 }
 
 func readWorkloadRBACIdentity(ctx context.Context, client *clients.ClientSet, gvr schema.GroupVersionResource, ref resourcev2.ResourceReference, namespace, version string) (workloadServiceAccount, error) {
@@ -353,7 +384,7 @@ func (o workloadRBACObject) fields() map[string]resourcev2.Value {
 	return map[string]resourcev2.Value{"kind": workloadRBACString(o.kind), "namespace": workloadRBACString(o.namespace), "name": workloadRBACString(o.name)}
 }
 
-func (s *workloadRBACSnapshot) value(grid resourcev2.Value, subject workloadServiceAccount, selection workloadRBACSelection, evidence *rbacProjectionEvidence, watchIncomplete bool) resourcev2.Value {
+func (s *workloadRBACSnapshot) value(grid resourcev2.Value, subject workloadServiceAccount, selection workloadRBACSelection, evidence *rbacProjectionEvidence) resourcev2.Value {
 	grid.Map["serviceAccount"] = resourcev2.Value{Kind: "map", Map: map[string]resourcev2.Value{
 		"name": workloadRBACString(subject.name), "namespace": workloadRBACString(subject.namespace),
 	}}
@@ -362,7 +393,6 @@ func (s *workloadRBACSnapshot) value(grid resourcev2.Value, subject workloadServ
 	grid.Map["namespaces"] = rbacStringList(selection.namespaces())
 	grid.Map["namespaceBounds"] = rbacGrantValue(selection.namespaceBounds)
 	grid.Map["rulesRevision"] = workloadRBACString(s.revision)
-	grid.Map["watchIncomplete"] = resourcev2.Value{Kind: "bool", Bool: watchIncomplete}
 	nameSets := make([]resourcev2.Value, len(evidence.nameSets))
 	for i, names := range evidence.nameSets {
 		nameSets[i] = rbacStringList(names)

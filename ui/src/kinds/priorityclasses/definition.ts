@@ -20,6 +20,7 @@ export const priorityClassDefinition: KindDefinition<PriorityClassRow> = {
   identity,
   type: typeOf(identity),
   kind: 'PriorityClass',
+  shortNames: ['pc'],
   namespaced: false,
   nouns: { one: 'PriorityClass', other: 'PriorityClasses' },
   page: 'priorityclasses',

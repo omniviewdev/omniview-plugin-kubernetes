@@ -1,8 +1,8 @@
 import { Matrix, SectionCard, type MatrixHeader, type MatrixMark } from '@omniviewdev/kit';
 
+import type { Resolve } from '../../../kinds/definition';
 import type { ConfigurationModel, ConfigurationUse } from '../../configuration';
 import { useObjectVisual } from '../../objectVisual';
-import type { Resolve } from '../../sections';
 import { lookOf } from '../../volumes';
 
 /** One way a container reads an object as a mark: a glyph for the way, and the words of it with their numbers for a screen reader and for the tip. The environment has the number of its variables beside the glyph. */

@@ -21,6 +21,7 @@ export const clusterRoleDefinition: KindDefinition<ClusterRoleRow> = {
   identity,
   type: typeOf(identity),
   kind: 'ClusterRole',
+  shortNames: [],
   namespaced: false,
   nouns: { one: 'ClusterRole', other: 'ClusterRoles' },
   page: 'clusterroles',

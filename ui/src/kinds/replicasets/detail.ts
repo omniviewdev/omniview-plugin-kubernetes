@@ -46,7 +46,7 @@ export function replicaSetDetail(host: HostRecord): ReplicaSetDetail {
 /** The Deployment's revision the ReplicaSet is, which the Deployment writes on it. */
 const REVISION = 'deployment.kubernetes.io/revision';
 
-export const replicaSetOverview = overviewModel((host): KindOverview => {
+export const replicaSetOverview = overviewModel((host, resolve): KindOverview => {
   const row = replicaSetRow(host);
   const { metadata, spec, status } = replicaSetDetail(host);
   const owner = controllerOf(metadata.ownerReferences);
@@ -58,9 +58,9 @@ export const replicaSetOverview = overviewModel((host): KindOverview => {
     details: facts(
       // The Replicas row was the line that led the first screen, without the state (the chip says it): `2/3 ready`. A ReplicaSet that does not state its counts has no row, as the list says none (`./row.ts`).
       textFact('replicas', 'Replicas', row.desired === undefined || row.ready === undefined ? undefined : `${row.ready}/${row.desired} ready`),
-      refFact('owner', 'Owner', owner === undefined ? undefined : { kind: owner.kind, name: owner.name, namespace: metadata.namespace }),
+      refFact('owner', 'Owner', owner === undefined ? undefined : { kind: owner.kind, name: owner.name, namespace: metadata.namespace }, { resolve }),
       textFact('revision', 'Revision', metadata.annotations[REVISION]),
-      refFact('serviceAccount', 'Service account', account === undefined ? undefined : { kind: 'ServiceAccount', name: account, namespace: metadata.namespace }, { text: account }),
+      refFact('serviceAccount', 'Service account', account === undefined ? undefined : { kind: 'ServiceAccount', name: account, namespace: metadata.namespace }, { text: account, resolve }),
       tagsFact('selector', 'Selector', selectorItems(spec.selector), { wide: true }),
     ),
     conditions: conditionRows(status?.conditions),

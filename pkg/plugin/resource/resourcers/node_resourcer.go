@@ -57,6 +57,7 @@ func (n *NodeResourcer) GetActions(
 	return []sdkaction.Descriptor{
 		{
 			ID:           "cordon",
+			Keywords:     []string{"unschedulable"},
 			Label:        "Cordon Node",
 			Description:  "Mark the node as unschedulable",
 			Icon:         "shield",
@@ -71,6 +72,7 @@ func (n *NodeResourcer) GetActions(
 		},
 		{
 			ID:           "uncordon",
+			Keywords:     []string{"schedulable"},
 			Label:        "Uncordon Node",
 			Description:  "Mark the node as schedulable",
 			Icon:         "shield-check",
@@ -85,6 +87,7 @@ func (n *NodeResourcer) GetActions(
 		},
 		{
 			ID:           "drain",
+			Keywords:     []string{"evict"},
 			Label:        "Drain Node",
 			Description:  "Cordon the node and evict eligible pods",
 			Icon:         "arrow-down-to-line",

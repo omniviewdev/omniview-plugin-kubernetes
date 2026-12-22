@@ -81,7 +81,8 @@ function stateOption(label: WorkloadState | ReplicaSetState) {
 
 export const workloadStateFilter = {
   id: 'state',
-  label: 'State',
+  label: 'Status',
+  aliases: ['State', 'Rollout'],
   visual: { icon: 'activity', tone: 'purple' },
   description: 'Match the replica state shown in the table.',
   kind: 'choice',

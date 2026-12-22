@@ -10,7 +10,6 @@ import {
   ingressClassSearchText,
   type IngressClassRow,
 } from './row';
-import { useIngressClassSections } from './sections';
 
 // The IngressClass definition, as the mock's `PRINTER.IngressClass` has it (MOCK k8s-resource-definitions.js:796; ch17 K60.3): after the name, Controller, Parameters and Age. The Columns chooser's Default (the
 // annotation `ingressclass.kubernetes.io/is-default-class`) is not a column here. IngressClass reads are cluster-scoped, with no state word.
@@ -21,6 +20,7 @@ export const ingressClassDefinition: KindDefinition<IngressClassRow> = {
   identity,
   type: typeOf(identity),
   kind: 'IngressClass',
+  shortNames: [],
   namespaced: false,
   nouns: { one: 'IngressClass', other: 'IngressClasses' },
   page: 'ingressclasses',
@@ -72,5 +72,5 @@ export const ingressClassDefinition: KindDefinition<IngressClassRow> = {
     },
   ],
   // The page of one IngressClass (`./detail.ts`), drawn by the generic detail page.
-  detail: { page: 'ingressclass', identity: ['name'], overview: ingressClassOverview, useSections: useIngressClassSections, hostDelete: true },
+  detail: { page: 'ingressclass', identity: ['name'], overview: ingressClassOverview, hostDelete: true },
 };

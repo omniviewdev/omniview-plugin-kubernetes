@@ -13,6 +13,7 @@ export const endpointsDefinition: KindDefinition<EndpointsRow> = {
   identity,
   type: typeOf(identity),
   kind: 'Endpoints',
+  shortNames: ['ep'],
   namespaced: true,
   // Endpoints is its own plural: the mock's `kindLabel` keeps it (ch17 K60.4).
   nouns: { one: 'Endpoints', other: 'Endpoints' },

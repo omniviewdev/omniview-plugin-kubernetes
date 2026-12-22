@@ -73,7 +73,7 @@ describe('the page of a Secret', () => {
     const annotations = { 'kubernetes.io/service-account.name': 'builder' };
     const token = secretOverview(record({ metadata: { ...metadata, annotations }, type: 'kubernetes.io/service-account-token' }));
     expect(rowsOf(token)).toEqual([['Type', 'kubernetes.io/service-account-token'], ['Keys', '0'], ['Service account', 'builder']]);
-    expect(token.details.find((fact) => fact.id === 'account')?.value).toEqual({ kind: 'ref', ref: { kind: 'ServiceAccount', name: 'builder', namespace: 'shop' }, text: 'builder' });
+    expect(token.details.find((fact) => fact.id === 'account')?.cell).toEqual({ kind: 'ref', text: 'builder' });
     expect(rowsOf(secretOverview(record({ metadata: { ...metadata, annotations }, type: 'Opaque' }))).map(([label]) => label)).toEqual(['Type', 'Keys']);
   });
 
@@ -90,16 +90,16 @@ describe('the page of a Secret', () => {
     const release = { metadata: { ...metadata, name: 'sh.helm.release.v1.shop.v3', labels: { owner: 'helm', name: 'shop', version: '3', status: 'deployed', modifiedAt: '1767225600' } }, type: 'helm.sh/release.v1', data: { release: SENTINEL } };
     const overview = secretOverview(guarded(release, ['release']));
     const section = overview.sections?.find((candidate) => candidate.id === 'helm');
-    expect(section).toMatchObject({ kind: 'card', title: 'Helm release' });
-    expect(section?.kind === 'card' ? section.rows.map((fact) => [fact.label, fact.value.kind === 'text' ? fact.value.text : fact.value.kind]) : undefined).toEqual([['Release', 'shop'], ['Revision', '3'], ['Status', 'deployed'], ['Last written', 'moment']]);
-    expect(section?.kind === 'card' ? section.rows.find((fact) => fact.id === 'updated')?.value : undefined).toEqual({ kind: 'moment', at: 1767225600000 });
+    expect(section).toMatchObject({ kind: 'kv', title: 'Helm release' });
+    expect(section?.kind === 'kv' ? section.rows.map((fact) => [fact.label, fact.cell.kind === 'text' ? fact.cell.text : fact.cell.kind]) : undefined).toEqual([['Release', 'shop'], ['Revision', '3'], ['Status', 'deployed'], ['Last written', 'age']]);
+    expect(section?.kind === 'kv' ? section.rows.find((fact) => fact.id === 'updated')?.cell : undefined).toEqual({ kind: 'age', at: 1767225600000 });
   });
 
   it('has no release card for a Secret that is not Helm\'s, and no last written time for a label that is not a time', () => {
     expect(secretOverview(record({ metadata: { ...metadata, labels: { name: 'shop' } }, type: 'Opaque' })).sections).toEqual([]);
     const odd = secretOverview(record({ metadata: { ...metadata, labels: { owner: 'helm', name: 'shop', modifiedAt: 'yesterday' } }, type: 'helm.sh/release.v1' }));
     const card = odd.sections?.[0];
-    expect(card?.kind === 'card' ? card.rows.map((fact) => fact.id) : undefined).toEqual(['release']);
+    expect(card?.kind === 'kv' ? card.rows.map((fact) => fact.id) : undefined).toEqual(['release']);
   });
 
   it('reads an object of another shape as an empty Secret, never an error', () => {

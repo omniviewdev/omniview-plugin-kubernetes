@@ -5,7 +5,7 @@ go.work.sum
 /build
 /bin
 /dist
-.package/bin/
+.package/
 *.tar.gz
 *.log
 *.log.*

@@ -44,6 +44,7 @@ export const networkPolicyDefinition: KindDefinition<NetworkPolicyRow> = {
   identity,
   type: typeOf(identity),
   kind: 'NetworkPolicy',
+  shortNames: ['netpol'],
   namespaced: true,
   nouns: { one: 'NetworkPolicy', other: 'NetworkPolicies' },
   page: 'networkpolicies',
@@ -84,7 +85,7 @@ export const networkPolicyDefinition: KindDefinition<NetworkPolicyRow> = {
         paths: ['/spec/policyTypes'],
         read: (_row, body) => readPolicyDirection(body, 'Egress'),
       },
-    ], { pinned: ['ingress', 'egress', 'labels', 'annotations'] }),
+    ], { pinned: ['ingress', 'egress'] }),
   },
   fields: [
     {

@@ -100,6 +100,13 @@ func requireSingleRestartPatch(t *testing.T, client *fake.Clientset, workload st
 	require.Equal(t, 1, patches, "restart must not replay its PATCH")
 }
 
+func runRestartCase(t *testing.T, name string, test func(*testing.T)) {
+	t.Helper()
+	t.Run(name, func(t *testing.T) {
+		synctest.Test(t, test)
+	})
+}
+
 // The restart streams answer a cancelled context with its error. Their observations channel is closed when the context ends too (the goroutine that fills it stops with the
 // context), so a stream that reaches its select after that has two ready cases, the context's and the closed channel, and Go takes either: about half the time it reported "watch
 // channel closed" for a restart that had been cancelled. That was the rare failure of TestRestartReadyRequiresNativePatchAndWatchAcceptance (13 in 4000 runs with -race on four
@@ -108,7 +115,7 @@ func requireSingleRestartPatch(t *testing.T, client *fake.Clientset, workload st
 // round with probability one half, so 64 rounds without a failure are a chance of one in 2^64. Which observation that is, the next watch event or a refresh, does not matter.
 func TestRestartStreamsReportTheContextErrorWhenTheContextEndsWithTheirObservations(t *testing.T) {
 	for _, tc := range restartStreamCases() {
-		t.Run(tc.name, func(t *testing.T) {
+		runRestartCase(t, tc.name, func(t *testing.T) {
 			for round := range 64 {
 				client, _ := tc.cluster()
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -117,7 +124,7 @@ func TestRestartStreamsReportTheContextErrorWhenTheContextEndsWithTheirObservati
 					if armed.CompareAndSwap(true, false) {
 						// The next observation: end the context, and stay here until the goroutine that fills the observations, which stops with it, has closed their channel.
 						cancel()
-						time.Sleep(10 * time.Millisecond)
+						synctest.Wait()
 					}
 					return false, nil, nil
 				})
@@ -186,19 +193,20 @@ func TestRestartStreamsStillReportAWatchThatEndsWhileTheContextLives(t *testing.
 func TestRestartStreamsGoOnThroughTheRefreshOfTheirObservations(t *testing.T) {
 	for _, tc := range restartStreamCases() {
 		for _, ending := range []string{"the context ends", "the watch ends"} {
-			t.Run(tc.name+"/"+ending, func(t *testing.T) {
-				t.Parallel()
+			runRestartCase(t, tc.name+"/"+ending, func(t *testing.T) {
 				client, refreshes := tc.cluster()
 				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 				defer cancel()
 				watcher, events, done := tc.startRestart(t, ctx, client)
 				watcher.Modify(tc.object.DeepCopyObject())
 				expectEvent(t, events, sdkaction.EventProgress)
-				require.Eventually(t, func() bool { return refreshes.Load() > 0 }, 5*time.Second, 10*time.Millisecond, "the refresh did not come")
+				time.Sleep(time.Second)
+				synctest.Wait()
+				require.Positive(t, refreshes.Load(), "the refresh did not come")
 				select {
 				case err := <-done:
 					t.Fatalf("the refresh ended the stream: %v", err)
-				case <-time.After(100 * time.Millisecond): // it was handled, and the stream goes on
+				default: // The refresh was handled, and the stream goes on.
 				}
 				if ending == "the context ends" {
 					cancel()

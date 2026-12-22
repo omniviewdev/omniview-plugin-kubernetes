@@ -2,12 +2,14 @@ package resource
 
 import (
 	"context"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	sdktypes "github.com/omniviewdev/plugin-sdk/pkg/types"
 	"github.com/stretchr/testify/require"
@@ -15,6 +17,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -49,7 +52,7 @@ func TestNativeCatalogIndependentOperations(t *testing.T) {
 	inCluster := resourcev2.QueryScope{{Dimension: "name", Match: resourcev2.ScopeAny}}
 	pod := bindings["k8s:/pods"]
 	require.Equal(t, []resourcev2.Dimension{{Name: "namespace", AllowEmpty: false}}, pod.Descriptor.IdentityDimensions)
-	require.Equal(t, []resourcev2.Dimension{{Name: "namespace", AllowEmpty: false}, {Name: "name", AllowEmpty: false}}, pod.Descriptor.QueryDimensions)
+	require.Equal(t, []resourcev2.Dimension{{Name: "namespace", AllowEmpty: false}, {Name: "name", AllowEmpty: false, SelectsID: true}}, pod.Descriptor.QueryDimensions)
 	require.Equal(t, []resourcev2.Capability{
 		{Operation: resourcev2.OperationGet, Scope: inNamespace},
 		{Operation: resourcev2.OperationEnumerate, Scope: inNamespace},
@@ -64,7 +67,7 @@ func TestNativeCatalogIndependentOperations(t *testing.T) {
 	require.Equal(t, []resourcev2.Dimension{{Name: "name", AllowEmpty: false}}, review.Descriptor.QueryDimensions)
 	require.Equal(t, []resourcev2.Capability{{Operation: resourcev2.OperationCreate, Scope: inCluster}}, review.Descriptor.Capabilities)
 	component := bindings["k8s:/componentstatuses"]
-	require.Equal(t, []resourcev2.Dimension{{Name: "name", AllowEmpty: false}}, component.Descriptor.QueryDimensions)
+	require.Equal(t, []resourcev2.Dimension{{Name: "name", AllowEmpty: false, SelectsID: true}}, component.Descriptor.QueryDimensions, "a kind read by name alone is read by point")
 	require.Equal(t, []resourcev2.Capability{{Operation: resourcev2.OperationGet, Scope: inCluster}}, component.Descriptor.Capabilities)
 	report, ok := bindings["k8s:example.k8s.io/reports"]
 	require.True(t, ok, "custom groups must not be collapsed to a guessed short group")
@@ -116,6 +119,29 @@ func TestNativeCatalogSourceContinuityAndAcquisition(t *testing.T) {
 			require.Equal(t, tc.source, found)
 		})
 	}
+}
+
+// What the facts of a connection's Secrets remembered of their data goes with the connection: stopping it drops it, and another connection's is not touched.
+func TestStoppingAConnectionDropsWhatTheFactsOfItsSecretsRemembered(t *testing.T) {
+	secret := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1", "kind": "Secret", "type": "kubernetes.io/tls", "metadata": map[string]any{"name": "web-tls", "namespace": "shop"},
+		"data": map[string]any{"tls.crt": base64.StdEncoding.EncodeToString(certFixture(t, "leaf-ec.pem"))},
+	}}
+	provider := &kubernetesProvider{catalogs: make(map[string]*nativeCatalogSnapshot)}
+	clientsOf, secrets := map[string]*clients.ClientSet{"a": {}, "b": {}}, map[string]*facts.Native{}
+	for id, client := range clientsOf {
+		native := facts.NewNative("", "secrets", "Secret", facts.NewKinds(1))
+		secrets[id] = native
+		provider.catalogs[id] = &nativeCatalogSnapshot{generation: &nativeCatalogGeneration{client: client}, bindings: map[string]nativeType{"k8s:/secrets": {Facts: native}}}
+		resourcev2.Derive[*unstructured.Unstructured](native.For("kubernetes", id), secret)
+		require.Equal(t, 1, native.Remembered(), "connection %s read its Secret", id)
+	}
+
+	require.True(t, provider.retireNativeCatalog("a", clientsOf["a"]))
+	require.Zero(t, secrets["a"].Remembered(), "the connection that stopped keeps nothing of what its Secrets held")
+	require.Equal(t, 1, secrets["b"].Remembered(), "another connection keeps its own")
+	require.True(t, provider.retireNativeCatalog("b", clientsOf["b"]))
+	require.Zero(t, secrets["b"].Remembered())
 }
 
 func TestNativeCatalogCancellation(t *testing.T) {
