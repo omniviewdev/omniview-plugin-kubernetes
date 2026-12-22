@@ -44,12 +44,17 @@
   list-style: none;
 }
 
+/* The item stretches its button, so that a button set in by its depth still ends where the list does. */
+.entries > li {
+  display: flex;
+  flex-direction: column;
+}
+
 .entry {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: var(--ov-spacing-2);
-  inline-size: 100%;
   min-inline-size: 0;
   padding: var(--ov-spacing-6) var(--ov-spacing-8);
   border: 1px solid var(--ov-border-subtle);
@@ -72,18 +77,15 @@
 
 .entry[data-depth="1"] {
   margin-inline-start: var(--ov-spacing-8);
-  inline-size: calc(100% - var(--ov-spacing-8));
 }
 
 .entry[data-depth="2"] {
   margin-inline-start: var(--ov-spacing-16);
-  inline-size: calc(100% - var(--ov-spacing-16));
 }
 
 .entry[data-depth="3"],
 .entry[data-depth="4"] {
   margin-inline-start: var(--ov-spacing-24);
-  inline-size: calc(100% - var(--ov-spacing-24));
 }
 
 .entryTitle {

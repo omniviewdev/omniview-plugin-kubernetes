@@ -49,7 +49,6 @@
   flex-direction: column;
   min-block-size: 0;
   min-inline-size: 0;
-  overflow: hidden;
 }
 
 .list > * {
