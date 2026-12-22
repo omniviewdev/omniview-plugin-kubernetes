@@ -105,7 +105,12 @@ type informerSource struct {
 	// failed is closed, with failure, when the informer met a refusal it does not retry (a point informer's); every lease is told.
 	failed  chan struct{}
 	failure error
+	// answered says that the API server answered the last LIST or WATCH of the informer. A refusal or a lost connection clears it until the informer recovers.
+	answered atomic.Bool
 }
+
+// listable says that a new reader needs no probe: these clients listed exactly this selection, and the API server has refused them nothing since. Point sources do not use it.
+func (s *informerSource) listable() bool { return s.answered.Load() && s.informer.HasSynced() }
 
 // activeInformerSources counts native sources across every ClientSet in the
 // process so the informer.sources gauge never reflects a single connection.
@@ -222,15 +227,6 @@ func (l *InformerLease) Close() error {
 	return l.err
 }
 
-// InformerSynced reports whether a source of every object of the resource in the namespace is open and has synced: a reader may rely on it without asking the API server whether it can list.
-func (cs *ClientSet) InformerSynced(namespace string, gvr schema.GroupVersionResource) bool {
-	cs.informersMu.Lock()
-	source := cs.informers[informerKey{namespace: namespace, resource: gvr}]
-	open := source != nil && !source.retiring
-	cs.informersMu.Unlock()
-	return open && source.informer.HasSynced()
-}
-
 // InformerShutdown closes when connection teardown starts. Consumers must still
 // close their own leases; shutdown also stops sources whose consumers are late.
 func (cs *ClientSet) InformerShutdown() <-chan struct{} {
@@ -251,7 +247,8 @@ type informerOptions struct {
 // InformerOption configures one acquisition. Only the selection determines sharing.
 type InformerOption func(*informerOptions)
 
-// WithListProbe checks list access before attaching, even on a shared informer.
+// WithListProbe checks list access before attaching to an informer that has not
+// shown it: a new one, one that has not synced, or one whose last request failed.
 // A failed probe goes to classify rather than the reflector's retry loop.
 func WithListProbe(classify func(error) error) InformerOption {
 	return func(o *informerOptions) { o.probeError = classify }
@@ -294,16 +291,8 @@ func (cs *ClientSet) AcquireInformer(ctx context.Context, namespace string, gvr 
 		key.point = true
 		return cs.acquirePoint(ctx, key, selector, handler, opts.probeError)
 	}
+	probe := opts.probeError != nil
 	var initial *unstructured.UnstructuredList
-	if opts.probeError != nil {
-		if cs.DynamicClient == nil {
-			return nil, fmt.Errorf("native informer client is unavailable")
-		}
-		initial, err = cs.DynamicClient.Resource(gvr).Namespace(namespace).List(diag.ResourceRead(ctx, gvr, "list"), metav1.ListOptions{Limit: 1, FieldSelector: selector})
-		if err != nil {
-			return nil, opts.probeError(err)
-		}
-	}
 	for {
 		cs.informersMu.Lock()
 		if err := ctx.Err(); err != nil {
@@ -340,9 +329,18 @@ func (cs *ClientSet) AcquireInformer(ctx context.Context, namespace string, gvr 
 			cs.informersMu.Unlock()
 			continue
 		}
+		if probe && (source == nil || !source.listable()) {
+			native := cs.DynamicClient.Resource(gvr).Namespace(namespace)
+			cs.informersMu.Unlock()
+			if initial, err = native.List(diag.ResourceRead(ctx, gvr, "list"), metav1.ListOptions{Limit: 1, FieldSelector: selector}); err != nil {
+				return nil, opts.probeError(err)
+			}
+			probe = false
+			continue
+		}
 		if source == nil {
-			informer := newSourceInformer(cs.DynamicClient, key, selector, initial, trace.SpanContextFromContext(ctx))
-			source = &informerSource{key: key, informer: informer, stopCh: make(chan struct{}), done: make(chan struct{}), failed: make(chan struct{})}
+			source = &informerSource{key: key, stopCh: make(chan struct{}), done: make(chan struct{}), failed: make(chan struct{})}
+			source.informer = newSourceInformer(cs.DynamicClient, key, selector, initial, &source.answered, trace.SpanContextFromContext(ctx))
 			// Setting a handler replaces the default one, which does the logging and the backoff: keep it, and count what it sees.
 			if err := source.informer.SetWatchErrorHandlerWithContext(func(ctx context.Context, r *cache.Reflector, err error) {
 				diag.WatchError(err)
@@ -387,7 +385,7 @@ type probedListWatch struct{ *cache.ListWatch }
 
 func (*probedListWatch) IsWatchListSemanticsUnSupported() bool { return true }
 
-func newSourceInformer(client dynamic.Interface, key informerKey, selector string, initial *unstructured.UnstructuredList, parent trace.SpanContext) cache.SharedIndexInformer {
+func newSourceInformer(client dynamic.Interface, key informerKey, selector string, initial *unstructured.UnstructuredList, answered *atomic.Bool, parent trace.SpanContext) cache.SharedIndexInformer {
 	indexers := cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc}
 	if selector == "" || initial == nil || initial.GetContinue() != "" || initial.GetResourceVersion() == "" || initial.GetResourceVersion() == "0" {
 		initial = nil
@@ -407,11 +405,15 @@ func newSourceInformer(client dynamic.Interface, key informerKey, selector strin
 				return list, nil
 			}
 			options.FieldSelector = selector
-			return native.List(read(ctx, "list"), options)
+			list, err := native.List(read(ctx, "list"), options)
+			answered.Store(err == nil)
+			return list, err
 		},
 		WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
 			options.FieldSelector = selector
-			return native.Watch(read(ctx, "watch"), options)
+			stream, err := native.Watch(read(ctx, "watch"), options)
+			answered.Store(err == nil)
+			return stream, err
 		},
 	}
 	var lw cache.ListerWatcher

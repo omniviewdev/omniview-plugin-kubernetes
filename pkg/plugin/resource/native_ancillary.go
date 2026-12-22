@@ -75,17 +75,9 @@ func (p *kubernetesProvider) WatchScopeValues(ctx context.Context, route resourc
 				cancel()
 			}
 		}()
-		// An informer that cannot list is retried by its reflector for ever and says nothing, so the list is asked once first, and a refusal ends the watch classified as ScopeValues does.
-		// A source that has synced has proved it can list; a source that retires between this check and the acquire is a new informer, and a refusal then ends in the sync timeout.
-		if !client.InformerSynced("", namespacesGVR) {
-			if _, err := client.DynamicClient.Resource(namespacesGVR).List(ctx, metav1.ListOptions{Limit: 1}); err != nil {
-				if ctx.Err() != nil {
-					return nil
-				}
-				return fmt.Errorf("failed to list namespaces: %w", err)
-			}
-		}
-		lease, err := client.AcquireInformer(ctx, "", namespacesGVR, scopeValuesHandler(changed))
+		// An informer that cannot list is retried by its reflector for ever and says nothing, so list access is probed first, and a refusal ends the watch classified as ScopeValues does.
+		refused := func(err error) error { return fmt.Errorf("failed to list namespaces: %w", err) }
+		lease, err := client.AcquireInformer(ctx, "", namespacesGVR, scopeValuesHandler(changed), clients.WithListProbe(refused))
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil
