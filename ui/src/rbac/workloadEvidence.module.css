@@ -32,7 +32,7 @@
   inset-block-start: 0;
   padding-block: var(--ov-spacing-4);
   border-block-end: 1px solid var(--ov-border-subtle);
-  background: var(--ov-bg-popup);
+  background: var(--ov-surface-sheet-raised-cover);
   color: var(--ov-fg-muted);
   font-weight: 500;
 }
