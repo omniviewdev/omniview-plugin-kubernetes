@@ -171,7 +171,7 @@ func checkPatchNulls(ctx context.Context, client dynamic.Interface, gvr schema.G
 	}
 	var root map[string]any
 	if !nativeBuiltinGroup(gvr.Group) {
-		definition, err := client.Resource(nativeRegistrationResources[0]).Get(ctx, gvr.Resource+"."+gvr.Group, metav1.GetOptions{})
+		definition, err := client.Resource(nativeDefinitionResource).Get(ctx, gvr.Resource+"."+gvr.Group, metav1.GetOptions{})
 		switch {
 		case apierrors.IsNotFound(err), apierrors.IsForbidden(err):
 		case err != nil:

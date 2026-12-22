@@ -44,13 +44,12 @@ func (s nativeServing) local(gvr schema.GroupVersionResource) bool {
 // rate limit), which says nothing new. A list that the access rules refuse or that is not
 // there leaves only what is known without it.
 func readNativeServing(ctx context.Context, client *clients.ClientSet, previous *nativeServing) nativeServing {
-	definitions, apiServices := nativeRegistrationResources[0], nativeRegistrationResources[1]
 	stands := func(err error) bool {
 		return previous != nil && !apierrors.IsForbidden(err) && !apierrors.IsNotFound(err)
 	}
 	var serving nativeServing
 	if client.DynamicClient != nil {
-		list, err := client.DynamicClient.Resource(apiServices).List(ctx, metav1.ListOptions{})
+		list, err := client.DynamicClient.Resource(nativeAPIServiceResource).List(ctx, metav1.ListOptions{})
 		if err != nil && stands(err) {
 			return *previous
 		}
@@ -69,7 +68,7 @@ func readNativeServing(ctx context.Context, client *clients.ClientSet, previous 
 		}
 	}
 	if client.MetadataClient != nil {
-		list, err := client.MetadataClient.Resource(definitions).List(ctx, metav1.ListOptions{})
+		list, err := client.MetadataClient.Resource(nativeDefinitionResource).List(ctx, metav1.ListOptions{})
 		if err != nil && stands(err) {
 			return *previous
 		}
