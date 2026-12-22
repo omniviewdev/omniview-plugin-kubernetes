@@ -1,0 +1,81 @@
+import type { ResourceRecord, Value } from '@omniviewdev/runtime/ui/v2';
+
+import type { ResourceDraft } from './draft';
+import { equal, parseSource, readDraftSource, resourceSourceBody, type SourceIdentity } from './source';
+import { sameRepresentation, sameResource } from './sourceIdentity';
+
+// A draft is the person's changes to the object it was started from, not a copy to write back. The server moves an object's revision for every write, a status
+// report included, so what is sent is the latest object with those changes made to it: nothing the person did not edit is taken from the draft. A change the
+// server made to a member the person also edited stops it. A list is one value: a change inside it is a change of the list.
+
+type MapValue = Extract<Value, { kind: 'map' }>;
+type Change = { readonly path: readonly string[]; readonly value: Value | undefined };
+
+export type DraftPlan =
+  | { readonly kind: 'invalid'; readonly message: string }
+  | { readonly kind: 'unchanged' }
+  | { readonly kind: 'conflict'; readonly paths: readonly string[] }
+  | {
+    readonly kind: 'ready';
+    /** The latest object with the person's changes. */
+    readonly object: Value;
+    readonly latest: Value;
+    readonly revision: string;
+    /** The write stores what is already there: no newer object follows it. */
+    readonly noop: boolean;
+  };
+
+function memberOf(map: MapValue, key: string): Value | undefined {
+  return Object.hasOwn(map.value, key) ? map.value[key] : undefined;
+}
+
+function changesBetween(before: MapValue, after: MapValue, path: readonly string[], changes: Change[]): Change[] {
+  for (const key of new Set([...Object.keys(before.value), ...Object.keys(after.value)])) {
+    const was = memberOf(before, key);
+    const is = memberOf(after, key);
+    if (was?.kind === 'map' && is?.kind === 'map') changesBetween(was, is, [...path, key], changes);
+    else if (!equal(was, is)) changes.push({ path: [...path, key], value: is });
+  }
+  return changes;
+}
+
+function changedUnderneath(before: Value, after: Value, path: readonly string[]): boolean {
+  let was: Value | undefined = before;
+  let is: Value | undefined = after;
+  for (const key of path) {
+    if (was?.kind !== 'map' || is?.kind !== 'map') return true;
+    was = memberOf(was, key);
+    is = memberOf(is, key);
+  }
+  return !equal(was, is);
+}
+
+/** `map` with one change made. Every parent of the path is a map of it (`changedUnderneath`). */
+function withChange(map: MapValue, [key, ...rest]: readonly string[], value: Value | undefined): MapValue {
+  const next = rest.length === 0 ? value : withChange(map.value[key] as MapValue, rest, value);
+  return {
+    kind: 'map',
+    value: next === undefined
+      ? Object.fromEntries(Object.entries(map.value).filter(([name]) => name !== key))
+      : { ...map.value, [key]: next },
+  };
+}
+
+const pointer = (path: readonly string[]) => path.map((key) => `/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`).join('');
+
+/** What saving `draft` over `current`, the record on screen, would write. */
+export function planDraft(draft: ResourceDraft, current: ResourceRecord, identity: SourceIdentity): DraftPlan {
+  const read = readDraftSource(draft.text, draft.baseline, identity);
+  if (read.kind === 'invalid') return read;
+  const revision = current.sourceRevision;
+  if (!sameResource(draft.baseline, current) || revision === undefined) return { kind: 'invalid', message: `This draft belongs to the previous ${identity.kind}.` };
+  if (!sameRepresentation(draft.baseline, current)) return { kind: 'invalid', message: `The live ${identity.kind} is read in another version. Reset the draft first.` };
+  // Both sides are read by the same parser, so that only what the person typed differs.
+  const changes = changesBetween(parseSource(draft.original) as MapValue, read.input as MapValue, [], []);
+  if (changes.length === 0) return { kind: 'unchanged' };
+  const latest = resourceSourceBody(current, identity) as MapValue;
+  const conflicts = changes.filter(({ path }) => changedUnderneath(read.saved, latest, path));
+  if (conflicts.length > 0) return { kind: 'conflict', paths: conflicts.map(({ path }) => pointer(path)) };
+  const object = changes.reduce((map, { path, value }) => withChange(map, path, value), latest);
+  return { kind: 'ready', object, latest, revision, noop: equal(object, latest, true) };
+}

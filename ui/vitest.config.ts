@@ -33,6 +33,7 @@ const browserTests = [
   'src/pod/forward/command.test.ts',
   'src/podspec/tab/useRevision.test.ts',
   'src/rbac/usePermissionWindow.test.ts',
+  'src/writesNotThroughCallAction.test.ts',
 ];
 
 // The runtime checks the prototype of certificate fixtures. Structured clones

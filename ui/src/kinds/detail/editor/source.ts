@@ -180,16 +180,22 @@ export function canDraftSource(record: ResourceRecord, identity: SourceIdentity)
     string(metadata?.uid) === incarnation && string(metadata?.resourceVersion) === record.sourceRevision;
 }
 
-export function equal(left: Value | undefined, right: Value | undefined): boolean {
+const NUMBER_KINDS: readonly string[] = ['int64', 'uint64', 'double'];
+
+/** With `numeric`, a number is its value whatever kind it was written as, as the server stores it. */
+export function equal(left: Value | undefined, right: Value | undefined, numeric = false): boolean {
   if (left === right) return true;
-  if (left === undefined || right === undefined || left.kind !== right.kind) return false;
+  if (left === undefined || right === undefined) return false;
+  if (left.kind !== right.kind) {
+    return numeric && NUMBER_KINDS.includes(left.kind) && NUMBER_KINDS.includes(right.kind) && 'value' in left && 'value' in right && Number(left.value) === Number(right.value);
+  }
   if (left.kind === 'null') return true;
   if (left.kind === 'map' && right.kind === 'map') {
     const entries = Object.entries(left.value);
-    return entries.length === Object.keys(right.value).length && entries.every(([key, child]) => equal(child, right.value[key]));
+    return entries.length === Object.keys(right.value).length && entries.every(([key, child]) => equal(child, right.value[key], numeric));
   }
   if (left.kind === 'list' && right.kind === 'list') {
-    return left.value.length === right.value.length && left.value.every((child, index) => equal(child, right.value[index]));
+    return left.value.length === right.value.length && left.value.every((child, index) => equal(child, right.value[index], numeric));
   }
   return 'value' in left && 'value' in right && Object.is(left.value, right.value);
 }

@@ -1,10 +1,10 @@
 import { CodeEditor, ConfirmDialog, DiffEditor, EditorWorkspace, ErrorBody, Icon, IconButton, tip, type EditorView, type IconName } from '@omniviewdev/kit';
 import { extensionRootOf, type ExtensionRootV1, type HostRecord, type ResolvedResourceTarget, type ResourceRecord } from '@omniviewdev/runtime/ui/v2';
-import { useId, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react';
 
 import type { DraftStore, ResourceDraft } from './draft';
 import { useFieldOwnershipLens } from './fieldOwnershipLens';
-import { saveDraft } from './save';
+import { rebaseDraft, saveDraft } from './save';
 import { canDraftSource, checkResourceSource, resourceSourceBody, printSource, type SourceIdentity } from './source';
 import { sameResource, sameResourceRevision } from './sourceIdentity';
 import { useResourceSchema } from './useResourceSchema';
@@ -71,14 +71,24 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const { name, namespace, kind } = identity;
   const instance = useId();
   const draft = useSyncExternalStore(store.subscribe, store.read);
-  const saveState = useSyncExternalStore(store.subscribe, store.readSave);
+  const storedSave = useSyncExternalStore(store.subscribe, store.readSave);
+  const epoch = useSyncExternalStore(store.subscribe, store.readEpoch);
+  // What a Save came to is of one object: one made again under the same name has none of it, and its predecessor's call is stopped.
+  const saveOfAnother = storedSave !== undefined && displayed !== undefined && storedSave.uid !== displayed.reference.incarnation;
+  useEffect(() => {
+    if (saveOfAnother && storedSave.kind === 'pending') storedSave.cancel();
+  }, [saveOfAnother, storedSave]);
+  const saveState = saveOfAnother ? undefined : storedSave;
   const saving = saveState?.kind === 'pending';
+  const waiting = saveState?.kind === 'saved' && saveState.revision !== undefined &&
+    (displayed === undefined || displayed.sourceRevision === saveState.revision) ? saveState : undefined;
   const [openingDraftText] = useState(() => draft?.text);
+  const [openingEpoch] = useState(() => store.readEpoch());
   const [view, setView] = useState<EditorView>('source');
   const [againstLatest, setAgainstLatest] = useState(false);
   const [resetting, setResetting] = useState<ResetIntent>();
-  const [modelEpoch, setModelEpoch] = useState(0);
   const live = useMemo(() => observed !== undefined && canDraftSource(observed.record, identity) ? observed : undefined, [observed, identity]);
+  const witness = live === undefined ? undefined : extensionRootOf(live);
   const current = live?.record;
   const editable = current !== undefined;
   const relation = draft === undefined ? 'clean' : !editable ? 'unavailable' :
@@ -89,19 +99,20 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const baselineBody = useMemo(() => baseline === undefined ? undefined : resourceSourceBody(baseline, identity), [baseline, identity]);
   const baselineText = useMemo(() => draft?.original ?? (baselineBody === undefined ? '' : printSource(baselineBody)),
     [baselineBody, draft?.original]);
-  const text = draft?.text ?? baselineText;
+  const text = waiting?.text ?? draft?.text ?? baselineText;
   const compared = compareLatest ? current : undefined;
   const original = useMemo(() => compared === undefined ? baselineText : printSource(resourceSourceBody(compared, identity)),
     [baselineText, compared, identity]);
-  // The draft that was sent stays as it is until the host answers.
-  const editableSource = !saving && (editable || draft !== undefined);
+  // What was sent stays as it is until the host answers and the stored object arrives.
+  const held = saving || waiting !== undefined;
+  const editableSource = !held && (editable || draft !== undefined);
   const format = current?.representation;
   const schemaTarget = format !== undefined && (view === 'source' || editableReview) && (draft === undefined ||
     (relation !== 'replaced' && draft.baseline.representation.id === format.id &&
       draft.baseline.representation.revision === format.revision)) ? target : undefined;
   const assist = useResourceSchema(pluginID, schemaTarget);
   const schema = assist.kind === 'available' ? assist.schema : undefined;
-  const uri = `file:///omniview/${encodeURIComponent(pluginID)}/workload/${encodeURIComponent(instance)}/${String(modelEpoch)}`;
+  const uri = `file:///omniview/${encodeURIComponent(pluginID)}/workload/${encodeURIComponent(instance)}/${String(epoch)}`;
   // A watch update replaces the clean model, not its undo history. An edited draft keeps its old observation.
   const { resource: ownershipDocumentKey, snapshot: baselineKey } = useMemo(() => documentKeys(baseline), [baseline]);
   const comparisonKey = useMemo(() => documentKeys(compared).snapshot, [compared]);
@@ -112,8 +123,8 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const ownershipBaseline = useMemo(() => presentationSupported && baseline !== undefined && (baseline === current || canDraftSource(baseline, identity))
     ? baselineBody : undefined, [baseline, baselineBody, current, identity, presentationSupported]);
   const metadata = baselineBody?.kind === 'map' ? baselineBody.value.metadata : undefined;
-  const foldSource = !presentationSupported || metadata?.kind !== 'map' || !Object.hasOwn(metadata.value, 'managedFields')
-    ? undefined : draft === undefined ? 'printed' : modelEpoch === 0 && draft.text === openingDraftText ? 'draft' : undefined;
+  const foldSource = !presentationSupported || waiting !== undefined || metadata?.kind !== 'map' || !Object.hasOwn(metadata.value, 'managedFields')
+    ? undefined : draft === undefined ? 'printed' : epoch === openingEpoch && draft.text === openingDraftText ? 'draft' : undefined;
   const ownership = useFieldOwnershipLens({
     active: view === 'source',
     baseline: ownershipBaseline,
@@ -129,6 +140,9 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
     relation === 'unavailable' ? `The live ${kind} is unavailable.` :
     relation === 'replaced' ? `This draft belongs to the previous ${kind}.` :
     relation === 'changed' ? `The live ${kind} changed. Review or reset the draft first.` : undefined;
+  // Save reaches a draft of an older revision: it sends the person's changes on the latest object, or says what stands in the way.
+  const saveReason = saving ? 'The draft is being saved.' : draft === undefined ? 'There are no draft changes.' :
+    relation === 'changed' ? undefined : checkReason;
   const checked = draft?.check;
   const checkLabel = checked?.kind === 'invalid' ? 'Retry check' : 'Check changes';
 
@@ -149,7 +163,7 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
     }
   };
   const save = () => {
-    if (live !== undefined && checkReason === undefined) void saveDraft(pluginID, store, live, identity);
+    if (live !== undefined && saveReason === undefined) void saveDraft(pluginID, store, live, witness, identity);
   };
   const reset = () => {
     if (resetting === undefined) return;
@@ -161,27 +175,29 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
     }
     store.writeSave(undefined);
     store.write(undefined);
-    setModelEpoch(modelEpoch + 1);
+    store.renew();
     setView('source');
     setAgainstLatest(false);
     setResetting(undefined);
   };
 
-  const mode = draft !== undefined ? DRAFT : editable ? LIVE : READ_ONLY;
+  const mode = draft !== undefined ? DRAFT : editable && waiting === undefined ? LIVE : READ_ONLY;
   const readOnlyDraftReview = draft !== undefined && view === 'review' && !editableReview;
   const stateLabel = readOnlyDraftReview ? `${mode.label} · Read-only comparison` : mode.label;
-  const notice: Notice | undefined =
+  // What a Save came to is printed in the footer, not only told to a screen reader.
+  const outcome: Notice | undefined =
     saving ? SAVING :
-    saveState?.kind === 'saved' ? { icon: 'status-success', label: 'Saved', detail: `The ${kind} was saved.` } :
-    saveState?.kind === 'kept' ? saveState :
+    saveState?.kind === 'saved' ? { icon: 'status-success', label: 'Saved', detail: waiting === undefined ? `The ${kind} was saved.` : 'Waiting for the stored object.' } :
+    saveState?.kind === 'kept' ? saveState : undefined;
+  const notice: Notice | undefined = outcome ?? (
     displayed !== undefined && displayed.coverage.kind !== 'complete' ? { icon: 'status-info', label: 'Partial read', detail: `Only part of this ${kind} was read, so it cannot be saved.` } :
-    relation === 'changed' ? { icon: 'status-warning', label: `Live ${kind} changed`, detail: 'Your draft is kept. Compare it with the latest source.' } :
+    relation === 'changed' ? { icon: 'status-warning', label: `Live ${kind} changed`, detail: 'Your draft is kept. Save applies your edits to the latest object, or compare first.' } :
     relation === 'replaced' ? { icon: 'status-warning', label: `${kind} replaced`, detail: `Your draft belongs to the previous ${kind}.` } :
     relation === 'unavailable' ? { icon: 'status-warning', label: 'Live source unavailable', detail: 'Your draft is kept.' } :
     checked?.kind === 'invalid' ? { icon: 'status-error', label: 'Check failed', detail: checked.message } :
     checked?.kind === 'valid' ? { icon: 'status-success', label: 'Local checks passed', detail: `YAML and ${kind} identity checked locally. Nothing was sent to the cluster.` } :
     checked?.kind === 'unchanged' ? { icon: 'status-info', label: `No ${kind} fields changed`, detail: 'Only comments or formatting changed.' } :
-    assist.kind === 'unavailable' ? { icon: 'status-warning', label: 'Schema assistance unavailable', detail: 'Schema validation and completions are unavailable for this source.' } : undefined;
+    assist.kind === 'unavailable' ? { icon: 'status-warning', label: 'Schema assistance unavailable', detail: 'Schema validation and completions are unavailable for this source.' } : undefined);
   const feedbackLabel = notice === undefined ? stateLabel : `${stateLabel} · ${notice.label}`;
   const feedbackDetail = notice?.detail === undefined || mode.detail === undefined ? notice?.detail ?? mode.detail : `${notice.detail}\n${mode.detail}`;
   // The badge is passive; keyboard focus on its related command reveals the same details.
@@ -235,7 +251,7 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
               original={original}
               modified={text}
               language="yaml"
-              onChange={editableReview && !saving ? edit : undefined}
+              onChange={editableReview && !held ? edit : undefined}
               schema={editableReview ? schema : undefined}
               accessibleLabel={`${compareLatest ? `Latest ${kind} YAML comparison` : `${kind} YAML diff`} · ${name}`}
             />
@@ -243,6 +259,10 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
         ) : null}
       </EditorWorkspace>
       <footer className={styles.footer} aria-label={`${kind} editor actions`}>
+        {outcome === undefined ? null : (
+          // The live region below says the same to a screen reader.
+          <p className={styles.outcome} aria-hidden="true"><strong>{outcome.label}</strong> {outcome.detail}</p>
+        )}
         <div className={styles.feedback}>
           <span
             className={styles.indicator}
@@ -276,12 +296,37 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
             onClick={check}
           />
         )}
+        {relation === 'changed' && live !== undefined ? (
+          <IconButton
+            icon="replace"
+            label="Apply my edits to the latest"
+            {...tip('Apply my edits to the latest')}
+            variant="secondary"
+            disabledReason={saving ? 'The draft is being saved.' : undefined}
+            onClick={() => { rebaseDraft(store, live, identity); }}
+          />
+        ) : null}
+        {waiting === undefined ? null : (
+          <IconButton
+            icon="eye"
+            label="Show stored object"
+            {...tip('Show stored object')}
+            variant="secondary"
+            onClick={() => {
+              store.writeSave({ ...waiting, revision: undefined });
+              store.renew();
+            }}
+          />
+        )}
+        {saveState?.kind === 'pending' ? (
+          <IconButton icon="close" label="Cancel save" {...tip('Cancel save')} variant="secondary" onClick={saveState.cancel} />
+        ) : null}
         <IconButton
           icon="arrow-up-from-line"
           label="Save changes"
-          {...tip(checkReason === undefined ? 'Save changes' : `Save changes\n${checkReason}`)}
-          variant={checkReason === undefined ? 'primary' : 'secondary'}
-          disabledReason={checkReason}
+          {...tip(saveReason === undefined ? 'Save changes' : `Save changes\n${saveReason}`)}
+          variant={saveReason === undefined ? 'primary' : 'secondary'}
+          disabledReason={saveReason}
           onClick={save}
         />
       </footer>
