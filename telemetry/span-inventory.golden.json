@@ -684,6 +684,7 @@
       "attributes": [
         "continued",
         "count",
+        "dry_run",
         "duration_ms",
         "error.class",
         "error.reason",
@@ -707,6 +708,7 @@
       "attributes": [
         "continued",
         "count",
+        "dry_run",
         "duration_ms",
         "error.class",
         "error.reason",
@@ -730,6 +732,7 @@
       "attributes": [
         "continued",
         "count",
+        "dry_run",
         "duration_ms",
         "error.class",
         "error.reason",
@@ -753,6 +756,7 @@
       "attributes": [
         "continued",
         "count",
+        "dry_run",
         "duration_ms",
         "error.class",
         "error.reason",
@@ -776,6 +780,7 @@
       "attributes": [
         "continued",
         "count",
+        "dry_run",
         "duration_ms",
         "error.class",
         "error.reason",
@@ -816,6 +821,7 @@
       "attributes": [
         "continued",
         "count",
+        "dry_run",
         "duration_ms",
         "error.class",
         "error.reason",

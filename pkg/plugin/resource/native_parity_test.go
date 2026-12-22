@@ -255,7 +255,7 @@ func TestNativeParityDeleteUsesObservedHTTPPreconditions(t *testing.T) {
 			require.NoError(t, err)
 			get := nativeTestGet("selected")
 			request := resourcev2.MutationRequest{Route: get.Route, Reference: get.Reference, Operation: "delete", Input: resourcev2.Value{Kind: "null"}, ExpectedRevision: expected}
-			_, err = NativeMutate(context.Background(), nil, client, nativeTestGVR, true, []string{"delete"}, request, nativeTestRepresentation())
+			_, err = NativeMutate(context.Background(), nil, client, nativeTestGVR, "Widget", true, []string{"delete"}, request, nativeTestRepresentation())
 			require.NoError(t, err)
 			assert.Equal(t, int32(1), deletes.Load())
 		})
@@ -277,7 +277,7 @@ func TestNativeParityDeleteRejectsMissingObservedTokensAndNamespace(t *testing.T
 			}
 			client := nativeTestClient(object)
 			request := resourcev2.MutationRequest{Route: get.Route, Reference: get.Reference, Operation: "delete", Input: resourcev2.Value{Kind: "null"}}
-			_, err := NativeMutate(context.Background(), nil, client, nativeTestGVR, true, []string{"delete"}, request, nativeTestRepresentation())
+			_, err := NativeMutate(context.Background(), nil, client, nativeTestGVR, "Widget", true, []string{"delete"}, request, nativeTestRepresentation())
 			require.Error(t, err)
 			for _, action := range client.Actions() {
 				assert.NotEqual(t, "delete", action.GetVerb())

@@ -184,13 +184,21 @@ func (p *kubernetesProvider) acquireNativeCatalog(ctx context.Context, connectio
 	if !release.known() {
 		release = readNativeRelease(ctx, client)
 	}
+	// Read at every refresh: the watch of the APIServices and the definitions is what triggers one.
+	var served *nativeServing
+	if previous != nil {
+		served = &previous.serving
+	}
+	serving := readNativeServing(ctx, client, served)
 	encoded, err := json.Marshal(struct {
 		Bindings    map[string]nativeType
 		Unavailable []nativeUnavailable
 		Identity    *resourcev2.NativeAuthorityHint
 		WatchScope  resourcev2.QueryScope
 		DryRun      bool
-	}{support.bindings, support.unavailable, hint, watchScope, release.servesDryRun()})
+		Patch       bool
+		Serving     nativeServing
+	}{support.bindings, support.unavailable, hint, watchScope, release.servesDryRun(), release.servesPatch(), serving})
 	if err != nil {
 		return nil, false, err
 	}
@@ -207,13 +215,14 @@ func (p *kubernetesProvider) acquireNativeCatalog(ctx context.Context, connectio
 	if discoveryOnly && unchangedDiscovery {
 		return previous, false, nil
 	}
-	declared := &nativeIdentity{hint: hint, environment: nativeClusterEnvironment(hint, facts), release: release}
+	declared := &nativeIdentity{hint: hint, environment: nativeClusterEnvironment(hint, facts), release: release, serving: serving}
 	snapshot, err := p.assembleNativeCatalog(ctx, connectionID, support.bindings, declared, watchScope)
 	if err != nil {
 		return nil, false, err
 	}
 	snapshot.environmentFacts = facts
 	snapshot.release = release
+	snapshot.serving = serving
 	snapshot.watchScope = watchScope
 	snapshot.rbacTargets = rbacTargets
 	if previous != nil {
