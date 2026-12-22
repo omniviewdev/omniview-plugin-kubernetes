@@ -1,7 +1,7 @@
 import * as kit from '@omniviewdev/kit';
 import type { ContextV1, PageV1, PanelHostV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within, type RenderResult } from '@testing-library/react';
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { Parser } from 'yaml';
@@ -13,6 +13,7 @@ import * as data from '../../../pod/data/usePod';
 import { hostRecord } from '../../testing';
 
 const kitSupport = vi.hoisted(() => ({ editors: true, presentation: true }));
+const hostSupport = vi.hoisted(() => ({ lane: true, runAction: vi.fn() }));
 
 vi.mock('@omniviewdev/runtime/ui/v2', async (importOriginal) => ({
   ...await importOriginal<typeof runtime>(),
@@ -23,6 +24,8 @@ vi.mock('@omniviewdev/runtime/ui/v2', async (importOriginal) => ({
   useConnections: vi.fn(),
   useResolvedResourceTarget: vi.fn(),
   useResourceTypes: vi.fn(),
+  // A host older than the run lane has an entry without the name.
+  get runAction() { return hostSupport.lane ? hostSupport.runAction : undefined; },
 }));
 vi.mock('../../../pod/data/usePod', () => ({ usePod: vi.fn() }));
 
@@ -267,6 +270,8 @@ beforeEach(() => {
   schemaRefresh.mockClear();
   schemaTold = schemaAnswer(admittedSchema());
   objectTold = undefined;
+  hostSupport.lane = true;
+  hostSupport.runAction.mockReset().mockResolvedValue({ status: 'ok', value: { kind: 'null' } });
   vi.mocked(runtime.useBinding).mockReset().mockImplementation(useScriptedBinding as never);
   present(initial);
 });
@@ -439,7 +444,7 @@ it('opens YAML only inside Editor; checking and editing the normal diff stay loc
   fireEvent.click(screen.getByRole('button', { name: 'Check changes' }));
   expect(screen.getByRole('img', { name: /local draft.*local checks passed/i })).toHaveAccessibleDescription(/nothing was sent/i);
   expect(screen.getByRole('status', { name: 'Pod editor feedback' })).toHaveTextContent(/local checks passed/i);
-  expect(screen.queryByRole('button', { name: /^Save/ })).not.toBeInTheDocument();
+  expect(hostSupport.runAction).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Review changes' }));
   const review = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Pod YAML diff · cart-api' });
   expect(screen.getByLabelText('Original YAML')).toHaveTextContent('busybox:1');
@@ -453,6 +458,481 @@ it('opens YAML only inside Editor; checking and editing the normal diff stay loc
   page.rerender(<Page />);
   await settleEditorMount();
   expect(source().value).toContain('busybox:3');
+});
+
+const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+const editImage = (image = 'busybox:2') => fireEvent.change(source(), { target: { value: source().value.replace('busybox:1', image) } });
+const feedback = () => screen.getByRole('status', { name: 'Pod editor feedback' });
+const sent = () => hostSupport.runAction.mock.calls.map(([options]: [runtime.RunActionOptions]) => options.request);
+
+it('saves the whole edited object to the record on screen, at the revision it was read, and drops the draft', async () => {
+  await mountEditor(<Page />);
+  editImage();
+  await act(async () => { save(); });
+  expect(sent()).toStrictEqual([{
+    route: { connection },
+    action: 'omniview/resource.apply.v1',
+    reference: initial.record.reference,
+    input: runtime.jsonToValue({
+      object: {
+        apiVersion: 'v1', kind: 'Pod',
+        metadata: { name: 'cart-api', namespace: 'checkout', uid: 'pod-1', resourceVersion: '17' },
+        spec: { containers: [{ name: 'app', image: 'busybox:2' }] },
+      },
+      expectedRevision: '17',
+    }),
+  }]);
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Clean');
+  expect(feedback()).toHaveTextContent('Saved');
+});
+
+it.each<[string, runtime.ActionOutcome, RegExp]>([
+  ['a refusal', { status: 'denied' }, /not approved/i],
+  ['a cancellation', { status: 'cancelled' }, /save cancelled/i],
+  ['a conflict', { status: 'error', code: 'CONFLICT', message: 'The resource changed.' }, /the pod changed since it was read/i],
+  ['the host refusing the change', { status: 'error', code: 'INVALID_REQUEST', message: 'The edit changes a field the server owns: /metadata/uid.' }, /the server owns: \/metadata\/uid/i],
+])('keeps the draft after %s and says so', async (_name, outcome, said) => {
+  vi.mocked(runtime.runAction).mockResolvedValue(outcome);
+  await mountEditor(<Page />);
+  editImage();
+  await act(async () => { save(); });
+  expect(feedback()).toHaveTextContent(said);
+  expect(source().value).toContain('busybox:2');
+  expect(source()).not.toHaveAttribute('readonly');
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
+});
+
+it('sends one apply while it waits, through repeated presses and a section switch, and holds the draft still', async () => {
+  const { promise, resolve } = Promise.withResolvers<runtime.ActionOutcome>();
+  hostSupport.runAction.mockReturnValue(promise);
+  const page = await mountEditor(<Page />);
+  editImage();
+  act(() => { save(); save(); });
+  save();
+  expect(source()).toHaveAttribute('readonly');
+  page.rerender(<Page selected="overview" />);
+  page.rerender(<Page />);
+  await settleEditorMount();
+  save();
+  expect(source()).toHaveAttribute('readonly');
+  expect(sent()).toHaveLength(1);
+  await act(async () => { resolve({ status: 'denied' }); });
+  expect(source().value).toContain('busybox:2');
+  await act(async () => { save(); });
+  expect(sent()).toHaveLength(2);
+});
+
+it('does not save a draft into a record it was not made of', async () => {
+  const otherHost = record();
+  const other: runtime.HostRecord = {
+    ...otherHost,
+    record: {
+      ...otherHost.record,
+      reference: { ...otherHost.record.reference, address: { ...otherHost.record.reference.address, id: 'orders' }, incarnation: 'pod-9' },
+      body: runtime.jsonToValue({ metadata: { name: 'orders', namespace: 'checkout', uid: 'pod-9', resourceVersion: '17' }, spec: { containers: [{ name: 'app', image: 'busybox:1' }] } }),
+    },
+  };
+  const elsewhere: ContextV1 = { plugin: 'kubernetes', route: { ...route, params: { namespace: 'checkout', name: 'orders' } } };
+  const page = await mountEditor(<Page />);
+  editImage('from-cart:1');
+
+  present(record('replaced:1', '18', 'pod-2'));
+  page.rerender(<Page />);
+  save();
+  expect(sent()).toEqual([]);
+
+  present(other);
+  page.rerender(<Page location={elsewhere} />);
+  await settleEditorMount();
+  const editor = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Pod YAML · orders' });
+  expect(editor().value).not.toContain('from-cart:1');
+  save();
+  expect(sent()).toEqual([]);
+  fireEvent.change(editor(), { target: { value: editor().value.replace('busybox:1', 'from-orders:1') } });
+  await act(async () => { save(); });
+  expect(sent().map((request) => request.reference)).toEqual([other.record.reference]);
+  expect(JSON.stringify(sent()[0].input)).not.toContain('from-cart:1');
+
+  present(initial);
+  page.rerender(<Page />);
+  await settleEditorMount();
+  save();
+  expect(sent()).toHaveLength(1);
+  expect(source().value).not.toContain('from-orders:1');
+});
+
+it('sends an edit of what the server owns as it was typed, for the host to refuse', async () => {
+  await mountEditor(<Page />);
+  fireEvent.change(source(), { target: { value: source().value.replace('uid: pod-1', 'uid: forged') } });
+  await act(async () => { save(); });
+  expect(JSON.stringify(sent()[0].input)).toContain('"forged"');
+  expect(sent()[0].reference).toEqual(initial.record.reference);
+});
+
+it.each<[string, (text: string) => string, RegExp]>([
+  ['a syntax error', (text) => `${text}  broken: [`, /invalid yaml at line \d+/i],
+  ['an alias', (text) => text.replace('name: app', 'name: &n app\n      other: *n'), /aliases are not supported/i],
+  ['a custom tag', (text) => text.replace('name: app', 'name: !secret app'), /invalid yaml at line \d+/i],
+  ['another object’s name', (text) => text.replace('name: cart-api', 'name: orders'), /keep the pod identity/i],
+  ['only a comment', (text) => `# note\n${text}`, /no pod fields changed/i],
+])('sends nothing for %s', async (_name, change, said) => {
+  await mountEditor(<Page />);
+  fireEvent.change(source(), { target: { value: change(source().value) } });
+  save();
+  expect(sent()).toEqual([]);
+  expect(feedback()).toHaveTextContent(said);
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
+});
+
+it('says a host without the run lane is too old, and keeps the draft', async () => {
+  hostSupport.lane = false;
+  await mountEditor(<Page />);
+  editImage();
+  save();
+  expect(feedback()).toHaveTextContent('Saving needs a newer Omniview');
+  expect(source().value).toContain('busybox:2');
+  expect(hostSupport.runAction).not.toHaveBeenCalled();
+});
+
+/** The outcome as a person reads it: the footer's own text, not the live region and not a tip. */
+const printed = (label: string) => screen.getByText(label, { selector: 'strong' }).parentElement;
+
+/** `record`, with members the person did not edit changed as a cluster changes them. */
+function statused(resourceVersion: string, phase: string, image = 'busybox:1'): runtime.HostRecord {
+  const host = record(image, resourceVersion);
+  const body = host.record.body as Extract<runtime.Value, { kind: 'map' }>;
+  return { ...host, record: { ...host.record, body: { kind: 'map', value: { ...body.value, status: runtime.jsonToValue({ phase }) } } } };
+}
+
+/** A host call that is never answered, and the signal it was given. */
+function unansweredSave() {
+  const { promise, resolve } = Promise.withResolvers<runtime.ActionOutcome>();
+  hostSupport.runAction.mockReturnValue(promise);
+  return { resolve, signal: () => (hostSupport.runAction.mock.calls[0][0] as runtime.RunActionOptions).signal };
+}
+
+const NOT_CONFIRMED = 'The change may have been saved. Check the live object before saving again.';
+
+it.each<[string, () => void, string, string]>([
+  ['a refusal', () => hostSupport.runAction.mockResolvedValue({ status: 'denied' }), 'Not approved',
+    'Nothing was saved. The change was declined, or Omniview or the cluster did not allow it. After a decline, wait 30 seconds before saving again.'],
+  ...['TIMEOUT', 'UNAVAILABLE', 'PROVIDER_ERROR', 'INTERNAL', 'RESET_REQUIRED', 'SOMETHING_NEW'].map((code): [string, () => void, string, string] => [
+    `an error of class ${code}`, () => hostSupport.runAction.mockResolvedValue({ status: 'error', code, message: 'Trouble.' }), 'Save not confirmed', NOT_CONFIRMED,
+  ]),
+  ['a rejected call', () => hostSupport.runAction.mockRejectedValue(new Error('private transport text')), 'Save not confirmed', NOT_CONFIRMED],
+  ['an outcome of an unknown status', () => hostSupport.runAction.mockResolvedValue({ status: 'later' }), 'Save not confirmed', NOT_CONFIRMED],
+  ['no outcome at all', () => hostSupport.runAction.mockResolvedValue(null), 'Save not confirmed', NOT_CONFIRMED],
+  ['an invalid request', () => hostSupport.runAction.mockResolvedValue({ status: 'error', code: 'INVALID_REQUEST', message: 'The edit is not valid.' }), 'Save failed', 'The edit is not valid.'],
+  ['an unsupported host', () => hostSupport.runAction.mockResolvedValue({ status: 'error', code: 'UNSUPPORTED', message: 'This confirmation window cannot show what an apply changes.' }),
+    'Saving is not available here', 'This confirmation window cannot show what an apply changes.'],
+])('prints what came of %s, keeps the draft and can save again', async (_name, answer, label, detail) => {
+  answer();
+  await mountEditor(<Page />);
+  editImage();
+  await act(async () => { save(); });
+  expect(printed(label)).toHaveTextContent(detail);
+  expect(printed(label)).toBeVisible();
+  expect(document.body).not.toHaveTextContent('private transport text');
+  expect(source().value).toContain('busybox:2');
+  expect(source()).not.toHaveAttribute('readonly');
+  await act(async () => { save(); });
+  expect(sent()).toHaveLength(2);
+});
+
+it('lets a person cancel a save the host never answers, and does not count a later answer', async () => {
+  const call = unansweredSave();
+  await mountEditor(<Page />);
+  editImage();
+  save();
+  expect(printed('Saving')).toBeVisible();
+  expect(call.signal()?.aborted).toBe(false);
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel save' }));
+  expect(call.signal()?.aborted).toBe(true);
+  expect(printed('Save not confirmed')).toHaveTextContent(NOT_CONFIRMED);
+  expect(source()).not.toHaveAttribute('readonly');
+  await act(async () => { call.resolve({ status: 'ok', value: { kind: 'null' } }); });
+  expect(source().value).toContain('busybox:2');
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
+});
+
+it.each<[string, (page: RenderResult) => void]>([
+  ['another object is opened', (page) => page.rerender(<Page location={{ plugin: 'kubernetes', route: { ...route, params: { namespace: 'checkout', name: 'orders' } } }} />)],
+  ['the page is closed', (page) => page.unmount()],
+])('stops the call when %s', async (_name, leave) => {
+  const call = unansweredSave();
+  const page = await mountEditor(<Page />);
+  editImage();
+  save();
+  leave(page);
+  expect(call.signal()?.aborted).toBe(true);
+});
+
+it('keeps the call while only the section changes', async () => {
+  const call = unansweredSave();
+  const page = await mountEditor(<Page />);
+  editImage();
+  save();
+  page.rerender(<Page selected="overview" />);
+  expect(call.signal()?.aborted).toBe(false);
+});
+
+it.each<[string, runtime.ActionOutcome | undefined]>([
+  ['pending', undefined],
+  ['saved', { status: 'ok', value: { kind: 'null' } }],
+])('gives a Pod made again under the same name nothing of a %s save', async (_name, outcome) => {
+  const call = unansweredSave();
+  const page = await mountEditor(<Page />);
+  editImage();
+  save();
+  if (outcome !== undefined) await act(async () => { call.resolve(outcome); });
+  present(record('replaced:1', '30', 'pod-2'));
+  page.rerender(<Page />);
+  expect(screen.queryByText('Saving', { selector: 'strong' })).not.toBeInTheDocument();
+  expect(screen.queryByText('Saved', { selector: 'strong' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Cancel save' })).not.toBeInTheDocument();
+  if (outcome === undefined) expect(call.signal()?.aborted).toBe(true);
+});
+
+it('sends nothing when the record on screen is withdrawn before React hears', async () => {
+  await mountEditor(<Page />);
+  editImage();
+  vi.mocked(runtime.extensionRootOf).mockReturnValue(undefined);
+  save();
+  expect(sent()).toEqual([]);
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
+});
+
+it('saves a draft over changes it did not touch, reverting none of them', async () => {
+  const page = await mountEditor(<Page />);
+  editImage();
+  present(statused('18', 'Running'));
+  page.rerender(<Page />);
+  await act(async () => { save(); });
+  expect(sent()[0].input).toStrictEqual(runtime.jsonToValue({
+    object: {
+      apiVersion: 'v1', kind: 'Pod',
+      metadata: { name: 'cart-api', namespace: 'checkout', uid: 'pod-1', resourceVersion: '18' },
+      spec: { containers: [{ name: 'app', image: 'busybox:2' }] },
+      status: { phase: 'Running' },
+    },
+    expectedRevision: '18',
+  }));
+});
+
+it('does not send over a field that changed underneath, and names it', async () => {
+  const page = await mountEditor(<Page />);
+  editImage('local:2');
+  present(record('remote:2', '18'));
+  page.rerender(<Page />);
+  save();
+  expect(sent()).toEqual([]);
+  expect(printed('Changed underneath')).toHaveTextContent('/spec/containers');
+  expect(printed('Changed underneath')).not.toHaveTextContent(/local:2|remote:2/);
+  expect(source().value).toContain('local:2');
+  expect(source()).not.toHaveAttribute('readonly');
+});
+
+/** The Pod with one label, `tier`: a second field a person and the cluster can both change. */
+function labelled(resourceVersion: string, image: string, tier: string): runtime.HostRecord {
+  const host = record(image, resourceVersion);
+  const body = host.record.body as Extract<runtime.Value, { kind: 'map' }>;
+  const metadata = body.value.metadata as Extract<runtime.Value, { kind: 'map' }>;
+  return { ...host, record: { ...host.record, body: { kind: 'map', value: { ...body.value, metadata: { kind: 'map', value: { ...metadata.value, labels: runtime.jsonToValue({ tier }) } } } } } };
+}
+
+const keepMine = (path: string) => fireEvent.click(screen.getByRole('button', { name: `Keep my value: ${path}` }));
+
+it('finds its own write already there after a save that was not confirmed, and offers the stored object', async () => {
+  hostSupport.runAction.mockRejectedValueOnce(new Error('gone'));
+  const page = await mountEditor(<Page />);
+  editImage();
+  await act(async () => { save(); });
+  present(record('busybox:2', '18'));
+  page.rerender(<Page />);
+  save();
+  expect(sent()).toHaveLength(1);
+  expect(printed('The live object already has your changes')).toHaveTextContent('Nothing was sent.');
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
+  fireEvent.click(screen.getByRole('button', { name: 'Show stored object' }));
+  expect(source().value).toContain('resourceVersion: "18"');
+  expect(source()).not.toHaveAttribute('readonly');
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Clean');
+});
+
+it('sends only what the live object does not have yet', async () => {
+  present(labelled('17', 'busybox:1', 'web'));
+  const page = await mountEditor(<Page />);
+  fireEvent.change(source(), { target: { value: source().value.replace('busybox:1', 'busybox:2').replace('tier: web', 'tier: mine') } });
+  present(labelled('18', 'busybox:2', 'web'));
+  page.rerender(<Page />);
+  await act(async () => { save(); });
+  expect(sent()[0].input).toStrictEqual(runtime.jsonToValue({
+    object: {
+      apiVersion: 'v1', kind: 'Pod',
+      metadata: { name: 'cart-api', namespace: 'checkout', uid: 'pod-1', resourceVersion: '18', labels: { tier: 'mine' } },
+      spec: { containers: [{ name: 'app', image: 'busybox:2' }] },
+    },
+    expectedRevision: '18',
+  }));
+});
+
+it('saves a kept value over the one it was shown, and leaves the typed text alone', async () => {
+  const page = await mountEditor(<Page />);
+  editImage('local:2');
+  const typed = source().value;
+  present(record('remote:2', '18'));
+  page.rerender(<Page />);
+  save();
+  expect(printed('Changed underneath')).toHaveTextContent(/Compare with latest.*Keep my value/);
+  keepMine('/spec/containers');
+  expect(sent()).toEqual([]);
+  expect(source().value).toBe(typed);
+  fireEvent.change(source(), { target: { value: `# mine\n${typed}` } });
+  await act(async () => { save(); });
+  expect(sent()[0].input).toStrictEqual(runtime.jsonToValue({
+    object: {
+      apiVersion: 'v1', kind: 'Pod',
+      metadata: { name: 'cart-api', namespace: 'checkout', uid: 'pod-1', resourceVersion: '18' },
+      spec: { containers: [{ name: 'app', image: 'local:2' }] },
+    },
+    expectedRevision: '18',
+  }));
+});
+
+it('asks again when a kept field changes once more', async () => {
+  const page = await mountEditor(<Page />);
+  editImage('local:2');
+  present(record('remote:2', '18'));
+  page.rerender(<Page />);
+  save();
+  keepMine('/spec/containers');
+  present(record('remote:3', '19'));
+  page.rerender(<Page />);
+  save();
+  expect(sent()).toEqual([]);
+  expect(printed('Changed underneath')).toHaveTextContent('/spec/containers');
+  keepMine('/spec/containers');
+  await act(async () => { save(); });
+  expect(sent()[0].input).toMatchObject({ value: { expectedRevision: { value: '19' } } });
+});
+
+it('keeps each named field on its own', async () => {
+  present(labelled('17', 'busybox:1', 'web'));
+  const page = await mountEditor(<Page />);
+  fireEvent.change(source(), { target: { value: source().value.replace('busybox:1', 'local:2').replace('tier: web', 'tier: mine') } });
+  present(labelled('18', 'remote:2', 'theirs'));
+  page.rerender(<Page />);
+  save();
+  keepMine('/spec/containers');
+  expect(screen.queryByRole('button', { name: 'Keep my value: /spec/containers' })).not.toBeInTheDocument();
+  save();
+  expect(sent()).toEqual([]);
+  expect(printed('Changed underneath')).toHaveTextContent('/metadata/labels/tier');
+  expect(printed('Changed underneath')).not.toHaveTextContent('/spec/containers');
+  keepMine('/metadata/labels/tier');
+  await act(async () => { save(); });
+  expect(JSON.stringify(sent()[0].input)).toContain('"mine"');
+  expect(JSON.stringify(sent()[0].input)).toContain('"local:2"');
+});
+
+it('keeps the comments and layout a person typed, through a save over a newer object', async () => {
+  const page = await mountEditor(<Page />);
+  const typed = `# pinned for the rollout\n${source().value.replace('busybox:1', 'busybox:2')}`;
+  fireEvent.change(source(), { target: { value: typed } });
+  present(statused('18', 'Running'));
+  page.rerender(<Page />);
+  // Nothing on screen reprints the draft.
+  expect(screen.queryByRole('button', { name: 'Apply my edits to the latest' })).not.toBeInTheDocument();
+  hostSupport.runAction.mockResolvedValueOnce({ status: 'denied' });
+  await act(async () => { save(); });
+  expect(source().value).toBe(typed);
+  await act(async () => { save(); });
+  expect(printed('Saved')).toHaveTextContent('Waiting for the stored object.');
+  expect(source().value).toBe(typed);
+});
+
+it.each<[string, (text: string) => string, string]>([
+  ['an edited UID', (text) => text.replace('uid: pod-1', 'uid: forged'), '/metadata/uid'],
+  ['a deleted UID', (text) => text.replace(/^ *uid: pod-1\n/m, ''), '/metadata/uid'],
+  ['an added generation', (text) => text.replace('  uid: pod-1', '  uid: pod-1\n  generation: 4'), '/metadata/generation'],
+  ['added managed fields', (text) => text.replace('  uid: pod-1', '  uid: pod-1\n  managedFields: []'), '/metadata/managedFields'],
+  ['an added creation time', (text) => text.replace('  uid: pod-1', '  uid: pod-1\n  creationTimestamp: "2020-01-01T00:00:00Z"'), '/metadata/creationTimestamp'],
+])('does not carry %s onto a newer object', async (_name, change, path) => {
+  const page = await mountEditor(<Page />);
+  fireEvent.change(source(), { target: { value: change(source().value) } });
+  present(statused('18', 'Running'));
+  page.rerender(<Page />);
+  save();
+  expect(sent()).toEqual([]);
+  expect(printed('Not saved')).toHaveTextContent(path);
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
+});
+
+/** A Pod whose one spec field is a 64-bit integer no JavaScript number holds. */
+function presentPriority(value: string) {
+  const stored = record();
+  const body = stored.record.body as Extract<runtime.Value, { kind: 'map' }>;
+  present({ ...stored, record: { ...stored.record, body: { kind: 'map', value: { ...body.value, spec: { kind: 'map', value: { priority: { kind: 'int64', value } } } } } } });
+}
+
+it('takes a neighbouring number for a change, however large', async () => {
+  presentPriority('9007199254740993');
+  await mountEditor(<Page />);
+  fireEvent.change(source(), { target: { value: source().value.replace('priority: 9007199254740993', 'priority: 9007199254740992.0') } });
+  await act(async () => { save(); });
+  expect(sent()).toHaveLength(1);
+  expect(printed('Saved')).toHaveTextContent('Waiting for the stored object.');
+  expect(source()).toHaveAttribute('readonly');
+});
+
+it.each(['9007199254740993.0', '9223372036854775808'])('sends nothing for the number %s, which cannot be held exactly, and names its path', async (value) => {
+  presentPriority('1');
+  await mountEditor(<Page />);
+  fireEvent.change(source(), { target: { value: source().value.replace('priority: 1', `priority: ${value}`) } });
+  save();
+  expect(sent()).toEqual([]);
+  expect(printed('Not saved')).toHaveTextContent('/spec/priority');
+});
+
+it('shows what was sent, read-only, until the stored object arrives in a fresh editor', async () => {
+  const page = await mountEditor(<Page />);
+  editImage();
+  await act(async () => { save(); });
+  expect(printed('Saved')).toHaveTextContent('Waiting for the stored object.');
+  expect(source().value).toContain('busybox:2');
+  expect(source()).toHaveAttribute('readonly');
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Clean');
+  present(record('busybox:2', '18'));
+  page.rerender(<Page />);
+  expect(printed('Saved')).toHaveTextContent('The Pod was saved.');
+  expect(source().value).toContain('resourceVersion: "18"');
+  expect(source()).not.toHaveAttribute('readonly');
+  fireEvent.keyDown(source(), { key: 'z', ctrlKey: true });
+  expect(source().value).toContain('resourceVersion: "18"');
+});
+
+it('lets a person leave the wait when the cluster stored no change', async () => {
+  await mountEditor(<Page />);
+  editImage();
+  await act(async () => { save(); });
+  fireEvent.click(screen.getByRole('button', { name: 'Show stored object' }));
+  expect(source().value).toContain('busybox:1');
+  expect(source()).not.toHaveAttribute('readonly');
+  fireEvent.keyDown(source(), { key: 'z', ctrlKey: true });
+  expect(source().value).toContain('busybox:1');
+});
+
+it('does not wait for a new object after a write that changes nothing', async () => {
+  const stored = record();
+  const body = stored.record.body as Extract<runtime.Value, { kind: 'map' }>;
+  present({ ...stored, record: { ...stored.record, body: { kind: 'map', value: { ...body.value, spec: runtime.jsonToValue({ priority: 1 }) } } } });
+  await mountEditor(<Page />);
+  fireEvent.change(source(), { target: { value: source().value.replace('priority: 1', 'priority: 1.0') } });
+  await act(async () => { save(); });
+  expect(sent()).toHaveLength(1);
+  expect(printed('Saved')).toHaveTextContent('The Pod was saved.');
+  expect(source().value).toMatch(/priority: 1$/m);
+  expect(source()).not.toHaveAttribute('readonly');
 });
 
 it('does not let Undo resurrect a previous live revision or replaced Pod', async () => {
@@ -908,6 +1388,9 @@ it.each(['partial raw', 'complete model'])('shows a %s workload without inventin
   expect(yaml.value).toContain('resourceVersion: "17"');
   expect(yaml.value).not.toMatch(/^(?:apiVersion|kind):/m);
   expect(asked()).toEqual([]);
+  const partial = expect(screen.getByRole('status', { name: 'Job editor feedback' }));
+  if (format === 'partial raw') partial.toHaveTextContent('it cannot be saved');
+  else partial.not.toHaveTextContent('it cannot be saved');
 });
 
 it('keeps the Deployment Logs action on the live resource while a draft stays local', async () => {
