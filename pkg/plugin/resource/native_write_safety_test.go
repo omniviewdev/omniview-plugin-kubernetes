@@ -158,12 +158,39 @@ func TestKubernetesDeclaresNoDryRunOfAnotherServer(t *testing.T) {
 		}
 		_, changed := acquire()
 		require.False(t, changed)
+		fail := func(status int) {
+			api.mu.Lock()
+			defer api.mu.Unlock()
+			api.apiServicesStatus = status
+		}
+		for _, status := range []int{http.StatusTooManyRequests, http.StatusInternalServerError} {
+			fail(status)
+			_, changed = acquire()
+			require.False(t, changed, "a list that failed for a moment (%d) says nothing new", status)
+		}
+		fail(0)
 		api.mu.Lock()
 		api.apiServices["cert-manager.io/v1"] = "certificates-api"
 		api.mu.Unlock()
 		snapshot, changed := acquire()
 		require.True(t, changed)
 		require.NotEqual(t, previous.catalog.Revision, snapshot.catalog.Revision)
+
+		// A list that the access rules now refuse is another matter: only what is known without it is declared.
+		api.mu.Lock()
+		api.apiServices["cert-manager.io/v1"] = ""
+		api.mu.Unlock()
+		fail(http.StatusForbidden)
+		snapshot, changed = acquire()
+		require.True(t, changed)
+		for _, typ := range snapshot.catalog.Types {
+			if typ.Type != certificateType {
+				continue
+			}
+			for _, capability := range typ.Capabilities {
+				require.False(t, capability.DryRun || capability.Patch)
+			}
+		}
 	})
 }
 
@@ -283,50 +310,37 @@ func TestKubernetesPatchRefusesWhatTheServerKeeps(t *testing.T) {
 	require.Empty(t, api.requests())
 }
 
-func TestKubernetesPatchSaysWhatWasStoredDifferently(t *testing.T) {
+// The cluster may store a value in another form, or a default in place of what was removed. The write is made, so it
+// is a success, and its answer is what was stored.
+func TestKubernetesPatchAnswersWhatTheClusterStored(t *testing.T) {
 	api := newWriteAPI("v1.34.0")
 	h := startWrites(t, api)
 	path := writeDeployments + "/web"
 	spec := func(object map[string]any) map[string]any { return object["spec"].(map[string]any) }
-	start := func(server func(stored, next map[string]any)) {
-		api.put(t, path, "apps/v1", "Deployment", deploymentMembers())
-		api.server[path] = server
-		api.reset()
-	}
 
-	t.Run("a member the server keeps as it was", func(t *testing.T) {
-		keeps := func(stored, next map[string]any) { spec(next)["paused"] = spec(stored)["paused"] }
-		start(keeps)
-		request := h.patch(deploymentType, "web", setChange(t, true, "spec", "paused"), setChange(t, int64(5), "spec", "replicas"))
-		request.DryRun = true
-		record, err := h.client.MutateDryRun(h.ctx, request)
-		require.NoError(t, err, "a dry run answers what would be stored")
-		require.False(t, record.Body.Map["spec"].Map["paused"].Bool)
-		request.DryRun = false
-		_, err = h.client.MutatePatch(h.ctx, request)
-		require.Equal(t, "CONFLICT", resourcev2.ErrorCode(err))
-		require.Equal(t, []string{"/spec/paused"}, resourcetest.Pointers(err))
-		var typed *resourcev2.ResourceOperationError
-		require.ErrorAs(t, err, &typed)
-		require.Equal(t, "The cluster stored this change, but not as it was sent. Read the object again.", typed.Message)
-	})
 	for name, test := range map[string]struct {
 		server func(stored, next map[string]any)
 		change resourcev2.FieldChange
+		member string
+		stored resourcev2.Value
 	}{
-		"a false that the server leaves out": {
-			func(_, next map[string]any) { delete(spec(next), "paused") }, setChange(t, false, "spec", "paused"),
+		"a quantity in its canonical form": {
+			func(_, next map[string]any) { spec(next)["cpu"] = "1" },
+			setChange(t, "1000m", "spec", "cpu"), "cpu", resourcev2.Value{Kind: "string", String: "1"},
 		},
-		"a default the server adds": {
-			func(_, next map[string]any) { spec(next)["strategy"].(map[string]any)["added"] = "default" },
-			setChange(t, map[string]any{"type": "Recreate"}, "spec", "strategy"),
+		"the default of a removed field": {
+			func(_, next map[string]any) { spec(next)["replicas"] = int64(1) },
+			resourcev2.FieldChange{Path: resourcev2.FieldPath{"spec", "replicas"}, Remove: true}, "replicas", resourcev2.Value{Kind: "int64", Int: "1"},
 		},
-		"a whole number sent as a double": {nil, setChange(t, float64(5), "spec", "replicas")},
 	} {
 		t.Run(name, func(t *testing.T) {
-			start(test.server)
-			_, err := h.client.MutatePatch(h.ctx, h.patch(deploymentType, "web", test.change))
+			api.put(t, path, "apps/v1", "Deployment", deploymentMembers())
+			api.server[path] = test.server
+			api.reset()
+			record, err := h.client.MutatePatch(h.ctx, h.patch(deploymentType, "web", test.change))
 			require.NoError(t, err)
+			require.Equal(t, test.stored, record.Body.Map["spec"].Map[test.member])
+			require.Equal(t, []string{http.MethodGet, http.MethodPut}, api.methods())
 		})
 	}
 }

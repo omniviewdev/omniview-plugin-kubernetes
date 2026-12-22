@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -38,12 +39,22 @@ func (s nativeServing) local(gvr schema.GroupVersionResource) bool {
 	return defined
 }
 
-// readNativeServing reads who serves what. A read that fails leaves less known, never more.
-func readNativeServing(ctx context.Context, client *clients.ClientSet) nativeServing {
+// readNativeServing reads who serves what. previous is the answer of the catalog that is
+// installed, nil for a first read: it stands when a list fails for a moment (a timeout, a
+// rate limit), which says nothing new. A list that the access rules refuse or that is not
+// there leaves only what is known without it.
+func readNativeServing(ctx context.Context, client *clients.ClientSet, previous *nativeServing) nativeServing {
 	definitions, apiServices := nativeRegistrationResources[0], nativeRegistrationResources[1]
+	stands := func(err error) bool {
+		return previous != nil && !apierrors.IsForbidden(err) && !apierrors.IsNotFound(err)
+	}
 	var serving nativeServing
 	if client.DynamicClient != nil {
-		if list, err := client.DynamicClient.Resource(apiServices).List(ctx, metav1.ListOptions{}); err == nil {
+		list, err := client.DynamicClient.Resource(apiServices).List(ctx, metav1.ListOptions{})
+		if err != nil && stands(err) {
+			return *previous
+		}
+		if err == nil {
 			serving.Listed = true
 			for _, item := range list.Items {
 				if service, _, _ := unstructured.NestedFieldNoCopy(item.Object, "spec", "service"); service == nil {
@@ -58,7 +69,11 @@ func readNativeServing(ctx context.Context, client *clients.ClientSet) nativeSer
 		}
 	}
 	if client.MetadataClient != nil {
-		if list, err := client.MetadataClient.Resource(definitions).List(ctx, metav1.ListOptions{}); err == nil {
+		list, err := client.MetadataClient.Resource(definitions).List(ctx, metav1.ListOptions{})
+		if err != nil && stands(err) {
+			return *previous
+		}
+		if err == nil {
 			for _, item := range list.Items {
 				serving.Definitions = append(serving.Definitions, item.Name)
 			}

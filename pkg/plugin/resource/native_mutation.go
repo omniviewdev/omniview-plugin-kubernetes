@@ -84,19 +84,12 @@ func NativeMutate(ctx context.Context, derive *facts.Native, client dynamic.Inte
 		if !verbSliceContains(verbs, "get") {
 			return resourcev2.Record{}, resourcev2.NewError("UNSUPPORTED", "Kubernetes type does not support a patch")
 		}
-		patch, err := nativePatched(ctx, client, resource, gvr, kind, namespace, request)
+		object, err := nativePatched(ctx, client, resource, gvr, kind, namespace, request)
 		if err != nil {
 			return resourcev2.Record{}, err
 		}
 		// Strict: a member the kind does not have is refused, not dropped while the rest is stored.
-		stored, err := resource.Update(ctx, patch.object, metav1.UpdateOptions{DryRun: dryRun, FieldValidation: metav1.FieldValidationStrict})
-		// A dry run answers what would be stored; a write that stored something else is no success.
-		if err == nil && !request.DryRun {
-			if err := patch.checkStored(gvr, stored.Object); err != nil {
-				return resourcev2.Record{}, err
-			}
-		}
-		return record(stored, err)
+		return record(resource.Update(ctx, object, metav1.UpdateOptions{DryRun: dryRun, FieldValidation: metav1.FieldValidationStrict}))
 	}
 	if request.DryRun && request.Operation == "update" && len(unread) != 0 {
 		object, err := resource.Get(ctx, request.Reference.Address.ID, metav1.GetOptions{})

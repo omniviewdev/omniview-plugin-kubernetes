@@ -185,7 +185,11 @@ func (p *kubernetesProvider) acquireNativeCatalog(ctx context.Context, connectio
 		release = readNativeRelease(ctx, client)
 	}
 	// Read at every refresh: the watch of the APIServices and the definitions is what triggers one.
-	serving := readNativeServing(ctx, client)
+	var served *nativeServing
+	if previous != nil {
+		served = &previous.serving
+	}
+	serving := readNativeServing(ctx, client, served)
 	encoded, err := json.Marshal(struct {
 		Bindings    map[string]nativeType
 		Unavailable []nativeUnavailable
@@ -218,6 +222,7 @@ func (p *kubernetesProvider) acquireNativeCatalog(ctx context.Context, connectio
 	}
 	snapshot.environmentFacts = facts
 	snapshot.release = release
+	snapshot.serving = serving
 	snapshot.watchScope = watchScope
 	snapshot.rbacTargets = rbacTargets
 	if previous != nil {

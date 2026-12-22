@@ -37,6 +37,7 @@ type nativeCatalogSnapshot struct {
 	rbacTargets       rbacTargetCatalog
 	environmentFacts  []resourcev2.EnvironmentIdentity
 	release           nativeRelease
+	serving           nativeServing
 	schemas           *nativeSchemaState
 	discoveryRevision string
 	nextRefresh       time.Time

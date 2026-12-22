@@ -28,10 +28,10 @@ import (
 // It takes the access rules' get and update, as the update of a whole object takes update. A
 // user who may patch and may not update is refused by the cluster.
 //
-// A server can store something else than it was sent and answer success: it keeps a member a
-// client does not write, gives a default in place of what was removed, or a webhook changes a
-// value. A patch that was so stored is a CONFLICT that names the places (checkStored): the
-// SDK has no outcome of its own for it.
+// A server can store a value in another form than it was sent (a quantity of 1000m is 1), or a
+// default in place of what was removed: the answer of a patch is the record that was stored.
+// What the server is known to ignore or restore while it stores the rest is refused before the
+// write.
 
 // The sentences of a refused patch. Each is the plugin's own and none holds a value.
 const (
@@ -42,8 +42,6 @@ const (
 	patchPinnedPlace  = "A patch cannot change this."
 	patchKept         = "The cluster keeps this as it was, so a change of it would be ignored."
 	patchNull         = "The cluster may not keep a null here. Remove the field instead."
-	patchDifferently  = "The cluster stored this change, but not as it was sent. Read the object again."
-	patchOtherValue   = "The cluster stored another value here."
 	patchOtherObject  = "The cluster answered another object than the one asked."
 )
 
@@ -91,57 +89,44 @@ func refusedPlaces(message, place string, paths []resourcev2.FieldPath) error {
 	return &resourcev2.ResourceOperationError{Code: "INVALID_REQUEST", Message: message, Fields: resourcev2.ConflictFields(place, paths...)}
 }
 
-// nativePatch is a patch made on what was read: the object to send, and what each place held
-// before.
-type nativePatch struct {
-	object  *unstructured.Unstructured
-	changes []resourcev2.FieldChange
-	before  []any
-}
-
 // nativePatched reads the object a patch names and returns it with the changes made, carrying
 // the resourceVersion it was read at. It writes nothing.
-func nativePatched(ctx context.Context, client dynamic.Interface, resource dynamic.ResourceInterface, gvr schema.GroupVersionResource, kind, namespace string, request resourcev2.MutationRequest) (nativePatch, error) {
-	var none nativePatch
+func nativePatched(ctx context.Context, client dynamic.Interface, resource dynamic.ResourceInterface, gvr schema.GroupVersionResource, kind, namespace string, request resourcev2.MutationRequest) (*unstructured.Unstructured, error) {
 	// Before the read, so that no answer depends on what the object holds.
 	if err := checkPatchExpectationsReadable(gvr, request.Patch); err != nil {
-		return none, err
+		return nil, err
 	}
 	if err := checkPatchNulls(ctx, client, gvr, request.Patch); err != nil {
-		return none, err
+		return nil, err
 	}
 	object, err := resource.Get(ctx, request.Reference.Address.ID, metav1.GetOptions{})
 	if err != nil {
-		return none, err
+		return nil, err
 	}
 	// The update names its object by what the read answered.
 	if object.GetAPIVersion() != gvr.GroupVersion().String() || object.GetKind() != kind ||
 		object.GetName() != request.Reference.Address.ID || object.GetNamespace() != namespace {
-		return none, resourcev2.NewError("PROVIDER_ERROR", patchOtherObject)
+		return nil, resourcev2.NewError("PROVIDER_ERROR", patchOtherObject)
 	}
 	if request.Reference.Incarnation != nil && string(object.GetUID()) != *request.Reference.Incarnation {
-		return none, resourcev2.NewError("RESET_REQUIRED", "Kubernetes object incarnation changed")
+		return nil, resourcev2.NewError("RESET_REQUIRED", "Kubernetes object incarnation changed")
 	}
 	version := object.GetResourceVersion()
 	if version == "" {
-		return none, resourcev2.NewError("UNSUPPORTED", patchNotVersioned)
+		return nil, resourcev2.NewError("UNSUPPORTED", patchNotVersioned)
 	}
 	if request.ExpectedRevision != nil && version != *request.ExpectedRevision {
-		return none, resourcev2.NewError("CONFLICT", "Kubernetes object revision changed")
+		return nil, resourcev2.NewError("CONFLICT", "Kubernetes object revision changed")
 	}
 	// The cluster accepts a change under the data of an immutable object only where it changes nothing.
 	if unread, _ := resourcers.ProjectionLimits(gvr); object.Object["immutable"] == true &&
 		slices.ContainsFunc(request.Patch, func(change resourcev2.FieldChange) bool { return underUnread(change.Path, unread) }) {
-		return none, resourcev2.NewError("INVALID_REQUEST", immutableUnread)
-	}
-	before := make([]any, len(request.Patch))
-	for i, change := range request.Patch {
-		before[i], _, _ = patchPlace(object.Object, change.Path)
+		return nil, resourcev2.NewError("INVALID_REQUEST", immutableUnread)
 	}
 	if err := applyFieldPatch(object.Object, request.Patch); err != nil {
-		return none, err
+		return nil, err
 	}
-	return nativePatch{object: object, changes: request.Patch, before: before}, nil
+	return object, nil
 }
 
 // underUnread reports whether a path is under what no read sends, or holds some of it.
@@ -264,109 +249,6 @@ func nullsKept(node map[string]any, value resourcev2.Value) bool {
 		}
 	}
 	return true
-}
-
-// checkStored compares what the cluster stored with what was sent, at each place the patch
-// changed.
-func (p nativePatch) checkStored(gvr schema.GroupVersionResource, stored map[string]any) error {
-	unread, _ := resourcers.ProjectionLimits(gvr)
-	var differs []resourcev2.FieldPath
-	for i, change := range p.changes {
-		// A Secret's stringData is written into data and never answered.
-		if change.Path[0] == "stringData" && len(unread) != 0 {
-			continue
-		}
-		sent, sentFound, _ := patchPlace(p.object.Object, change.Path)
-		got, found, _ := patchPlace(stored, change.Path)
-		if !storedAsSent(p.before[i], sent, sentFound, got, found) {
-			differs = append(differs, change.Path)
-		}
-	}
-	if len(differs) == 0 {
-		return nil
-	}
-	return &resourcev2.ResourceOperationError{Code: "CONFLICT", Message: patchDifferently, Fields: resourcev2.ConflictFields(patchOtherValue, differs...)}
-}
-
-// storedAsSent reports whether a place holds what was sent. The cluster leaves a false, a zero
-// and an empty text, map or list out of what it answers, and fills a map with defaults: neither
-// is a difference. A member it keeps that was there before and was not sent is one.
-func storedAsSent(before, sent any, sentFound bool, stored any, found bool) bool {
-	if !sentFound || !found {
-		return sentFound == found || (sentFound && isZero(sent)) || (found && isZero(stored))
-	}
-	switch sent := sent.(type) {
-	case map[string]any:
-		held, ok := stored.(map[string]any)
-		if !ok {
-			return false
-		}
-		was, _ := before.(map[string]any)
-		for key, member := range sent {
-			got, found := held[key]
-			if !storedAsSent(was[key], member, true, got, found) {
-				return false
-			}
-		}
-		for key, got := range held {
-			if _, ok := sent[key]; ok {
-				continue
-			}
-			if _, restored := was[key]; restored && !isZero(got) {
-				return false
-			}
-		}
-		return true
-	case []any:
-		held, ok := stored.([]any)
-		if !ok || len(held) != len(sent) {
-			return false
-		}
-		was, _ := before.([]any)
-		for i := range sent {
-			var old any
-			if len(was) == len(sent) {
-				old = was[i]
-			}
-			if !storedAsSent(old, sent[i], true, held[i], true) {
-				return false
-			}
-		}
-		return true
-	case int64:
-		if held, ok := stored.(float64); ok {
-			return held == float64(sent)
-		}
-	case float64:
-		if held, ok := stored.(int64); ok {
-			return float64(held) == sent
-		}
-	case string:
-		if held, ok := stored.(string); ok && held != sent {
-			a, errA := time.Parse(time.RFC3339Nano, sent)
-			b, errB := time.Parse(time.RFC3339Nano, held)
-			return errA == nil && errB == nil && a.Equal(b)
-		}
-	}
-	return reflect.DeepEqual(sent, stored)
-}
-
-func isZero(value any) bool {
-	switch value := value.(type) {
-	case bool:
-		return !value
-	case int64:
-		return value == 0
-	case float64:
-		return value == 0
-	case string:
-		return value == ""
-	case map[string]any:
-		return len(value) == 0
-	case []any:
-		return len(value) == 0
-	}
-	return false
 }
 
 // applyFieldPatch makes the changes of a valid patch to object, all or none as far as its

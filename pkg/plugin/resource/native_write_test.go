@@ -58,6 +58,8 @@ type writeAPI struct {
 	// apiServices is what the list of APIServices says, by "group/version": the service that serves it, empty
 	// for the API server itself. A nil map is a list that cannot be read.
 	apiServices map[string]string
+	// apiServicesStatus, when not zero, is what the list of APIServices fails with.
+	apiServicesStatus int
 	// definitions are the names of the CustomResourceDefinitions the metadata list says.
 	definitions []string
 }
@@ -246,6 +248,13 @@ func (api *writeAPI) hook(t *testing.T) func(http.ResponseWriter, *http.Request)
 		answer := func(code int, object any) {
 			w.WriteHeader(code)
 			assert.NoError(t, json.NewEncoder(w).Encode(object))
+		}
+		api.mu.Lock()
+		status := api.apiServicesStatus
+		api.mu.Unlock()
+		if status != 0 && r.URL.Path == apiServicesPath && r.URL.Query().Get("watch") != "true" {
+			answer(status, metav1.Status{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Status"}, Status: metav1.StatusFailure, Code: int32(status)})
+			return true
 		}
 		if document, ok := api.discover(r); ok {
 			answer(http.StatusOK, document)
