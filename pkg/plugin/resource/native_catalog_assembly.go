@@ -71,6 +71,7 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 		binding.Descriptor.NativeAuthorityHint = identityHint
 		binding.Descriptor.Environment = cloneNativeEnvironment(environment)
 		binding.Descriptor.Keys = p.keysOf(token, binding.GVR.Group)
+		binding.Descriptor.Presentation = nativeTypePresentation(binding)
 		if verbSliceContains(binding.API.Verbs, "list") && verbSliceContains(binding.API.Verbs, "watch") {
 			binding.Descriptor.Capabilities = append(binding.Descriptor.Capabilities, resourcev2.Capability{Operation: resourcev2.OperationSourceUpdates, Scope: served, Guarantee: resourcev2.ContinuityBestEffort})
 		}

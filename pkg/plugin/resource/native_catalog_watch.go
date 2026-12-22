@@ -11,9 +11,9 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/watch"
-	"k8s.io/client-go/metadata"
 )
 
 const (
@@ -22,9 +22,14 @@ const (
 	nativeRegistrationWatchTimeout = 5 * time.Minute
 )
 
-var nativeRegistrationResources = [...]schema.GroupVersionResource{
-	{Group: "apiextensions.k8s.io", Version: "v1", Resource: "customresourcedefinitions"},
-	{Group: "apiregistration.k8s.io", Version: "v1", Resource: "apiservices"},
+var (
+	nativeDefinitionResource = schema.GroupVersionResource{Group: "apiextensions.k8s.io", Version: "v1", Resource: "customresourcedefinitions"}
+	nativeAPIServiceResource = schema.GroupVersionResource{Group: "apiregistration.k8s.io", Version: "v1", Resource: "apiservices"}
+)
+
+// nativeWatcher is what a registration watch needs of a client's resource: the metadata and the dynamic client both give it.
+type nativeWatcher interface {
+	Watch(context.Context, metav1.ListOptions) (watch.Interface, error)
 }
 
 func (p *kubernetesProvider) startNativeConnectionCatalogWatch(ctx context.Context, connection types.Connection, client *clients.ClientSet) error {
@@ -58,12 +63,7 @@ func (p *kubernetesProvider) watchNativeCatalog(ctx context.Context, connectionI
 			default:
 			}
 		}
-		if registrations := client.MetadataClient; registrations != nil {
-			// Watch only; no list or registration body is needed.
-			for _, resource := range nativeRegistrationResources {
-				watches.Go(func() { watchNativeRegistration(ctx, registrations.Resource(resource), signal) })
-			}
-		}
+		watchNativeRegistrations(ctx, &watches, client, &generation.hints, signal)
 		runNativeCatalogWatch(ctx, changes, func() nativeRefreshWait {
 			waiting, _ := p.updateNativeCatalog(ctx, connectionID, client, generation)
 			return waiting
@@ -117,32 +117,32 @@ func runNativeCatalogWatch(ctx context.Context, changes <-chan struct{}, refresh
 	}
 }
 
-func watchNativeRegistration(ctx context.Context, resource metadata.ResourceInterface, signal func()) {
-	watchNativeMetadata(ctx, resource, signal, nil, nil)
+// watchNativeRegistrations starts the watches that say the catalog may have changed. Neither lists. Definitions are read whole, for the presentation of their types
+// (native_printer_columns.go); of an APIService only the metadata is read. A watch the user may not open says nothing and is tried again at the slow cadence.
+func watchNativeRegistrations(ctx context.Context, watches *sync.WaitGroup, client *clients.ClientSet, hints *nativeCRDHints, signal func()) {
+	if definitions := client.DynamicClient; definitions != nil {
+		watches.Go(func() {
+			watchNativeRegistration(ctx, definitions.Resource(nativeDefinitionResource), signal, hints.observe)
+		})
+	}
+	if services := client.MetadataClient; services != nil {
+		watches.Go(func() { watchNativeRegistration(ctx, services.Resource(nativeAPIServiceResource), signal, nil) })
+	}
 }
 
-func watchNativeMetadata(ctx context.Context, resource metadata.ResourceInterface, signal func(), health func(bool), firstAttempt func()) {
+// watchNativeRegistration watches one resource until ctx ends. observe, when set, takes each object before the change is signalled.
+func watchNativeRegistration(ctx context.Context, resource nativeWatcher, signal func(), observe func(watch.EventType, runtime.Object)) {
 	timeout := int64(nativeRegistrationWatchTimeout / time.Second)
 	var version string
 	for ctx.Err() == nil {
 		attempt, stop := context.WithTimeout(ctx, nativeRegistrationWatchTimeout+nativeDiscoveryDebounce)
 		stream, err := resource.Watch(attempt, metav1.ListOptions{ResourceVersion: version, AllowWatchBookmarks: true, TimeoutSeconds: &timeout})
-		if health != nil {
-			health(err == nil)
-		}
 		if err == nil && version == "" {
 			// A first or expired watch cannot cover the preceding observation gap.
 			signal()
 		}
-		if firstAttempt != nil {
-			firstAttempt()
-			firstAttempt = nil
-		}
 		if err == nil {
-			version, err = readNativeRegistrationWatch(attempt, stream, version, signal)
-			if health != nil && err != nil && ctx.Err() == nil && attempt.Err() == nil {
-				health(false)
-			}
+			version, err = readNativeRegistrationWatch(attempt, stream, version, signal, observe)
 		}
 		stop()
 		delay := nativeCatalogRefreshInterval
@@ -164,7 +164,7 @@ func watchNativeMetadata(ctx context.Context, resource metadata.ResourceInterfac
 	}
 }
 
-func readNativeRegistrationWatch(ctx context.Context, stream watch.Interface, version string, signal func()) (string, error) {
+func readNativeRegistrationWatch(ctx context.Context, stream watch.Interface, version string, signal func(), observe func(watch.EventType, runtime.Object)) (string, error) {
 	defer stream.Stop()
 	for {
 		select {
@@ -182,6 +182,9 @@ func readNativeRegistrationWatch(ctx context.Context, stream watch.Interface, ve
 			}
 			switch event.Type {
 			case watch.Added, watch.Modified, watch.Deleted:
+				if observe != nil {
+					observe(event.Type, event.Object)
+				}
 				signal()
 			}
 		}

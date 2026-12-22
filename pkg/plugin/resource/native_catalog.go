@@ -35,6 +35,11 @@ type nativeType struct {
 	// Facts derives the kind's facts into its source observations. The catalog
 	// sets it once every kind is known, so controllers resolve to their types.
 	Facts *facts.Native
+	// Definition is what the CustomResourceDefinition of the served version says
+	// of the type's presentation: nil for a built-in type, a definition with
+	// nothing to say and one the watch has not read. A refresh sets it before it
+	// compares what it read, so that a change of it rebuilds the catalog.
+	Definition *nativeDefinitionHints
 }
 
 type nativeServedType struct {

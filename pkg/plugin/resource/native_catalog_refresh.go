@@ -150,6 +150,10 @@ func (p *kubernetesProvider) acquireNativeCatalog(ctx context.Context, connectio
 	if previous != nil && previous.identityHint != nil && (hint == nil || hint.ID != previous.identityHint.ID) {
 		return nil, false, resourcev2.NewError("RESET_REQUIRED", "Native Kubernetes backing identity changed; reconnect before acquiring resources")
 	}
+	// What the definition watch has read is part of what was read: the digest below covers it.
+	if previous != nil {
+		previous.generation.hints.apply(support.bindings)
+	}
 	var watchScope resourcev2.QueryScope
 	if discoveryOnly {
 		watchScope = previous.watchScope
