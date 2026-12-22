@@ -282,7 +282,6 @@
 .reviewDiff {
   block-size: clamp(8rem, 30dvh, 20rem);
   min-inline-size: 0;
-  overflow: hidden;
 }
 
 .add {

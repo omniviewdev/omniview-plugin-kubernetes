@@ -116,7 +116,6 @@
 .portName {
   min-width: 0;
   color: var(--ov-fg-muted);
-  overflow: hidden;
   white-space: nowrap;
 }
 
@@ -321,7 +320,7 @@
 }
 
 .token:focus-visible {
-  outline: 2px solid var(--ov-accent);
+  outline: 2px solid var(--ov-focus-ring);
   outline-offset: 1px;
 }
 
@@ -414,7 +413,7 @@
 }
 
 /* The lines of mounts at paths that a tree cannot say (a Windows path, `C:\data`): the line of the kit's tree without its nesting, so that the two look alike. A line is as high as a row of a list at the density in force, with the hover of a row; the words
-   of a line stand on one baseline, so it is set from the top with the row's own padding, a pixel given back at the bottom as the tree does. The path takes what is left and gives way in the middle; the rest is what a line of the tree has after its name. */
+   of a line stand on one baseline, so it is set from the top with the row's own padding, a little less of it at the bottom. The path takes what is left and gives way in the middle; the rest is what a line of the tree has after its name. */
 .mountLines {
   margin: 0;
   padding: 0;
@@ -430,7 +429,7 @@
   align-items: baseline;
   gap: var(--ov-spacing-8);
   min-block-size: var(--ov-row-height);
-  padding-block: var(--ov-row-pad) calc(var(--ov-row-pad) - 1px);
+  padding-block: var(--ov-row-pad) var(--ov-spacing-2);
   padding-inline: var(--ov-spacing-8);
 }
 
