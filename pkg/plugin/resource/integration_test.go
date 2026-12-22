@@ -70,6 +70,13 @@ func boundaryProvider(t *testing.T, client *dynamicfake.FakeDynamicClient) (*res
 
 func nativeBoundaryGRPCClient(t testing.TB, provider resourcev2.Provider) *resourceplugin.Client {
 	t.Helper()
+	return resourceplugin.NewClient(nativeBoundaryGRPCConn(t, provider))
+}
+
+// nativeBoundaryGRPCConn serves the provider through the SDK's gRPC service and returns the connection to it, for a test that
+// speaks the wire itself: the SDK's client announces every trait this SDK has, and a peer built on an older SDK does not.
+func nativeBoundaryGRPCConn(t testing.TB, provider resourcev2.Provider) *grpc.ClientConn {
+	t.Helper()
 	server := grpc.NewServer(resourceplugin.ServerOptions()...)
 	resourceplugin.RegisterServer(server, provider)
 	listener := bufconn.Listen(1 << 20)
@@ -87,7 +94,7 @@ func nativeBoundaryGRPCClient(t testing.TB, provider resourcev2.Provider) *resou
 	)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, connection.Close()) })
-	return resourceplugin.NewClient(connection)
+	return connection
 }
 
 func TestIntegrationNativeBoundaryThroughGRPC(t *testing.T) {
