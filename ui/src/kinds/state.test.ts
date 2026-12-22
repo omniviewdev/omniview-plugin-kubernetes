@@ -43,8 +43,10 @@ describe('the state of a binding (useBinding)', () => {
   });
 
   it('files a denial as a refusal, except one that says the person must sign in', () => {
-    expect(stateFailure(state('denied', { code: 'FORBIDDEN', message: 'Access to this data was refused.' }))).toEqual({ kind: 'denied', message: 'Access to this data was refused.' });
-    expect(stateFailure(state('denied', { code: 'UNAUTHORIZED', message: 'Access to this data was refused.' }))).toMatchObject({ kind: 'needs-sign-in' });
+    const refused = stateFailure(state('denied', { code: 'FORBIDDEN', message: 'text of the error' }));
+    expect(refused).toEqual({ kind: 'denied', message: expect.any(String) });
+    expect(refused?.message).not.toContain('text of the error');
+    expect(stateFailure(state('denied', { code: 'UNAUTHORIZED', message: 'text of the error' }))).toMatchObject({ kind: 'needs-sign-in' });
   });
 
   it('files a source that cannot be reached as unreachable, a refused type as unsupported, and any other failure as a failure', () => {
