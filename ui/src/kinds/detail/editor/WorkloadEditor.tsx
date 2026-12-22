@@ -4,7 +4,7 @@ import { useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react
 
 import type { DraftStore, ResourceDraft } from './draft';
 import { useFieldOwnershipLens } from './fieldOwnershipLens';
-import { rebaseDraft, saveDraft } from './save';
+import { saveDraft } from './save';
 import { canDraftSource, checkResourceSource, resourceSourceBody, printSource, type SourceIdentity } from './source';
 import { sameResource, sameResourceRevision } from './sourceIdentity';
 import { useResourceSchema } from './useResourceSchema';
@@ -296,16 +296,6 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
             onClick={check}
           />
         )}
-        {relation === 'changed' && live !== undefined ? (
-          <IconButton
-            icon="replace"
-            label="Apply my edits to the latest"
-            {...tip('Apply my edits to the latest')}
-            variant="secondary"
-            disabledReason={saving ? 'The draft is being saved.' : undefined}
-            onClick={() => { rebaseDraft(store, live, identity); }}
-          />
-        ) : null}
         {waiting === undefined ? null : (
           <IconButton
             icon="eye"

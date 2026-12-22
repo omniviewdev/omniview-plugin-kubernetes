@@ -730,24 +730,65 @@ it('does not send over a field that changed underneath, and names it', async () 
   expect(printed('Changed underneath')).not.toHaveTextContent(/local:2|remote:2/);
   expect(source().value).toContain('local:2');
   expect(source()).not.toHaveAttribute('readonly');
-  fireEvent.click(screen.getByRole('button', { name: 'Apply my edits to the latest' }));
-  expect(source().value).toContain('local:2');
-  expect(screen.getByRole('button', { name: 'Compare with latest' })).toBeInTheDocument();
 });
 
-it('moves a draft onto the latest object without sending it', async () => {
+it('keeps the comments and layout a person typed, through a save over a newer object', async () => {
   const page = await mountEditor(<Page />);
-  editImage();
+  const typed = `# pinned for the rollout\n${source().value.replace('busybox:1', 'busybox:2')}`;
+  fireEvent.change(source(), { target: { value: typed } });
   present(statused('18', 'Running'));
   page.rerender(<Page />);
-  fireEvent.click(screen.getByRole('button', { name: 'Apply my edits to the latest' }));
+  // Nothing on screen reprints the draft.
+  expect(screen.queryByRole('button', { name: 'Apply my edits to the latest' })).not.toBeInTheDocument();
+  hostSupport.runAction.mockResolvedValueOnce({ status: 'denied' });
+  await act(async () => { save(); });
+  expect(source().value).toBe(typed);
+  await act(async () => { save(); });
+  expect(printed('Saved')).toHaveTextContent('Waiting for the stored object.');
+  expect(source().value).toBe(typed);
+});
+
+it.each<[string, (text: string) => string, string]>([
+  ['an edited UID', (text) => text.replace('uid: pod-1', 'uid: forged'), '/metadata/uid'],
+  ['a deleted UID', (text) => text.replace(/^ *uid: pod-1\n/m, ''), '/metadata/uid'],
+  ['an added generation', (text) => text.replace('  uid: pod-1', '  uid: pod-1\n  generation: 4'), '/metadata/generation'],
+  ['added managed fields', (text) => text.replace('  uid: pod-1', '  uid: pod-1\n  managedFields: []'), '/metadata/managedFields'],
+  ['an added creation time', (text) => text.replace('  uid: pod-1', '  uid: pod-1\n  creationTimestamp: "2020-01-01T00:00:00Z"'), '/metadata/creationTimestamp'],
+])('does not carry %s onto a newer object', async (_name, change, path) => {
+  const page = await mountEditor(<Page />);
+  fireEvent.change(source(), { target: { value: change(source().value) } });
+  present(statused('18', 'Running'));
+  page.rerender(<Page />);
+  save();
   expect(sent()).toEqual([]);
-  expect(source().value).toContain('image: busybox:2');
-  expect(source().value).toContain('phase: Running');
-  expect(source().value).toContain('resourceVersion: "18"');
-  expect(screen.queryByRole('button', { name: 'Compare with latest' })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Review changes' }));
-  expect(screen.getByLabelText('Original YAML')).toHaveTextContent('phase: Running');
+  expect(printed('Not saved')).toHaveTextContent(path);
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
+});
+
+/** A Pod whose one spec field is a 64-bit integer no JavaScript number holds. */
+function presentPriority(value: string) {
+  const stored = record();
+  const body = stored.record.body as Extract<runtime.Value, { kind: 'map' }>;
+  present({ ...stored, record: { ...stored.record, body: { kind: 'map', value: { ...body.value, spec: { kind: 'map', value: { priority: { kind: 'int64', value } } } } } } });
+}
+
+it('takes a neighbouring number for a change, however large', async () => {
+  presentPriority('9007199254740993');
+  await mountEditor(<Page />);
+  fireEvent.change(source(), { target: { value: source().value.replace('priority: 9007199254740993', 'priority: 9007199254740992.0') } });
+  await act(async () => { save(); });
+  expect(sent()).toHaveLength(1);
+  expect(printed('Saved')).toHaveTextContent('Waiting for the stored object.');
+  expect(source()).toHaveAttribute('readonly');
+});
+
+it.each(['9007199254740993.0', '9223372036854775808'])('sends nothing for the number %s, which cannot be held exactly, and names its path', async (value) => {
+  presentPriority('1');
+  await mountEditor(<Page />);
+  fireEvent.change(source(), { target: { value: source().value.replace('priority: 1', `priority: ${value}`) } });
+  save();
+  expect(sent()).toEqual([]);
+  expect(printed('Not saved')).toHaveTextContent('/spec/priority');
 });
 
 it('shows what was sent, read-only, until the stored object arrives in a fresh editor', async () => {

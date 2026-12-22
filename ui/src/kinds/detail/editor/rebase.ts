@@ -1,7 +1,7 @@
 import type { ResourceRecord, Value } from '@omniviewdev/runtime/ui/v2';
 
 import type { ResourceDraft } from './draft';
-import { equal, parseSource, readDraftSource, resourceSourceBody, type SourceIdentity } from './source';
+import { CLUSTER_METADATA, equal, parseSource, pointer, readDraftSource, resourceSourceBody, type SourceIdentity } from './source';
 import { sameRepresentation, sameResource } from './sourceIdentity';
 
 // A draft is the person's changes to the object it was started from, not a copy to write back. The server moves an object's revision for every write, a status
@@ -19,7 +19,6 @@ export type DraftPlan =
     readonly kind: 'ready';
     /** The latest object with the person's changes. */
     readonly object: Value;
-    readonly latest: Value;
     readonly revision: string;
     /** The write stores what is already there: no newer object follows it. */
     readonly noop: boolean;
@@ -61,8 +60,6 @@ function withChange(map: MapValue, [key, ...rest]: readonly string[], value: Val
   };
 }
 
-const pointer = (path: readonly string[]) => path.map((key) => `/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`).join('');
-
 /** What saving `draft` over `current`, the record on screen, would write. */
 export function planDraft(draft: ResourceDraft, current: ResourceRecord, identity: SourceIdentity): DraftPlan {
   const read = readDraftSource(draft.text, draft.baseline, identity);
@@ -73,9 +70,16 @@ export function planDraft(draft: ResourceDraft, current: ResourceRecord, identit
   // Both sides are read by the same parser, so that only what the person typed differs.
   const changes = changesBetween(parseSource(draft.original) as MapValue, read.input as MapValue, [], []);
   if (changes.length === 0) return { kind: 'unchanged' };
+  // Over the revision it was read at, the object goes as typed and the host refuses what the cluster owns. Over a newer one nothing of that is taken from the draft.
+  if (revision !== draft.baseline.sourceRevision) {
+    const owned = changes.filter(({ path: [member, name] }) => member === 'metadata' && CLUSTER_METADATA.has(name));
+    if (owned.length > 0) {
+      return { kind: 'invalid', message: `The cluster owns ${owned.map(({ path }) => pointer(path)).join(', ')}. Put it back as it was read to save over the newer ${identity.kind}. Nothing was sent.` };
+    }
+  }
   const latest = resourceSourceBody(current, identity) as MapValue;
   const conflicts = changes.filter(({ path }) => changedUnderneath(read.saved, latest, path));
   if (conflicts.length > 0) return { kind: 'conflict', paths: conflicts.map(({ path }) => pointer(path)) };
   const object = changes.reduce((map, { path, value }) => withChange(map, path, value), latest);
-  return { kind: 'ready', object, latest, revision, noop: equal(object, latest, true) };
+  return { kind: 'ready', object, revision, noop: equal(object, latest, true) };
 }

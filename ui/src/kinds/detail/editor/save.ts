@@ -4,7 +4,7 @@ import type { ActionOutcome, ExtensionRootV1, HostRecord } from '@omniviewdev/ru
 
 import type { DraftStore } from './draft';
 import { planDraft, type DraftPlan } from './rebase';
-import { printSource, type SourceIdentity } from './source';
+import type { SourceIdentity } from './source';
 
 // The Editor's one write: the host's apply, asked through `runAction` on the record the page shows. The host builds the change list from that record and this
 // document, asks the person every time and writes only what they approve; it refuses a record that is not on screen, an edit of what the server owns and a
@@ -15,7 +15,7 @@ export const APPLY_ACTION = 'omniview/resource.apply.v1';
 /** What the last Save came to, for the object of one `uid`: an object made again under the same name has none of it. */
 export type SaveState = { readonly uid: string | undefined } & (
   | { readonly kind: 'pending'; readonly cancel: () => void }
-  /** Written. Until an object newer than `revision` arrives, `text` is what was sent; with no revision there is nothing to wait for. */
+  /** Written. Until an object newer than `revision` arrives, `text`, the draft as typed, stays; with no revision there is nothing to wait for. */
   | { readonly kind: 'saved'; readonly revision: string | undefined; readonly text: string }
   /** Nothing is known to be saved, for this reason. The draft is kept. */
   | { readonly kind: 'kept'; readonly icon: IconName; readonly label: string; readonly detail: string }
@@ -92,7 +92,6 @@ export async function saveDraft(pluginID: string, store: DraftStore, record: Hos
     return;
   }
 
-  const sent = plan.revision === draft.baseline.sourceRevision ? draft.text : printSource(plan.object);
   const controller = new AbortController();
   // Said at once: a call that is stopped may never be answered.
   controller.signal.addEventListener('abort', () => { store.writeSave(unconfirmed(uid)); }, { once: true });
@@ -118,23 +117,7 @@ export async function saveDraft(pluginID: string, store: DraftStore, record: Hos
     store.writeSave(keptBy(outcome, uid, identity.kind));
     return;
   }
-  store.writeSave({ kind: 'saved', uid, revision: plan.noop ? undefined : plan.revision, text: sent });
+  store.writeSave({ kind: 'saved', uid, revision: plan.noop ? undefined : plan.revision, text: draft.text });
   store.write(undefined);
-  store.renew();
-}
-
-/** Moves the draft onto `record`, the record on screen, without sending it. A draft that cannot be moved stays, and the reason is said. */
-export function rebaseDraft(store: DraftStore, record: HostRecord, identity: SourceIdentity): void {
-  const draft = store.read();
-  if (draft === undefined || store.readSave()?.kind === 'pending') return;
-  const plan = planDraft(draft, record.record, identity);
-  if (plan.kind !== 'ready') {
-    store.writeSave(blockedBy(plan, record.record.reference.incarnation, identity.kind));
-    return;
-  }
-  const original = printSource(plan.latest);
-  const text = printSource(plan.object);
-  store.writeSave(undefined);
-  store.write(original === text ? undefined : { baseline: record.record, original, text });
   store.renew();
 }
