@@ -65,6 +65,9 @@ type nativeCatalogGeneration struct {
 
 	reviewsOnce sync.Once
 	reviews     chan struct{} // one slot for each review reading the connection's RBAC
+
+	// hints is what the connection's definition watch read (native_printer_columns.go).
+	hints nativeCRDHints
 }
 
 // admitReview waits for one of the connection's workloadRBACMaxReviews slots and returns what gives it back. A caller that is cancelled while it waits gives up and reads nothing.

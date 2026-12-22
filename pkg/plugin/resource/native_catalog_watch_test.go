@@ -17,6 +17,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/watch"
+	"k8s.io/client-go/dynamic"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
@@ -123,7 +124,7 @@ func TestNativeCatalogWatchRetriesDeniedRegistrationWithoutReconnectStorm(t *tes
 				case changes <- struct{}{}:
 				case <-ctx.Done():
 				}
-			})
+			}, nil)
 		}()
 		first := <-opened
 		require.Empty(t, first.ResourceVersion)
@@ -170,6 +171,8 @@ func TestNativeCatalogWatchPublishesInventoryWithoutEnumerationAndStops(t *testi
 	registrations, err := metadata.NewForConfig(client.RESTConfig)
 	require.NoError(t, err)
 	client.MetadataClient = registrations
+	client.DynamicClient, err = dynamic.NewForConfig(client.RESTConfig)
+	require.NoError(t, err)
 	connection := sdktypes.Connection{ID: "watch", Data: map[string]any{"watchScopeMode": "auto"}}
 	provider := refreshTestProvider()
 	admit := make(chan struct{})
@@ -230,7 +233,12 @@ func TestNativeCatalogWatchPublishesInventoryWithoutEnumerationAndStops(t *testi
 	require.ElementsMatch(t, []string{crds, services}, []string{a.path, b.path})
 	for _, got := range []request{a, b} {
 		require.Equal(t, "true", got.watch)
-		require.Contains(t, got.accept, "as=PartialObjectMetadata")
+		// Definitions are read whole, for the presentation of their types; an APIService only as metadata.
+		if got.path == crds {
+			require.NotContains(t, got.accept, "PartialObjectMetadata")
+		} else {
+			require.Contains(t, got.accept, "as=PartialObjectMetadata")
+		}
 	}
 
 	watchCtx, cancelWatch := context.WithCancel(ctx)
