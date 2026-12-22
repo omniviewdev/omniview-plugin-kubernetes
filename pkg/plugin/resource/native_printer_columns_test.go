@@ -54,6 +54,38 @@ func printerColumn(name, kind, path string) map[string]any {
 	return map[string]any{"name": name, "type": kind, "jsonPath": path}
 }
 
+// describing is a schema that declares every member path of the columns as a string, so that a column left out is left out for another reason.
+func describing(listed []any) map[string]any {
+	root := map[string]any{"type": "object"}
+	for _, entry := range listed {
+		definition, _ := entry.(map[string]any)
+		expression, _ := definition["jsonPath"].(string)
+		path, ok := nativeMemberPath(expression)
+		if !ok || path[0] == "metadata" {
+			continue
+		}
+		node := root
+		for _, segment := range path {
+			properties, _ := node["properties"].(map[string]any)
+			if properties == nil {
+				properties = map[string]any{}
+				node["properties"], node["type"] = properties, "object"
+			}
+			child, _ := properties[segment].(map[string]any)
+			if child == nil {
+				child = map[string]any{"type": "string"}
+				properties[segment] = child
+			}
+			node = child
+		}
+	}
+	return root
+}
+
+func describedColumns(listed []any) ([]resourcev2.ColumnHint, int) {
+	return nativePrinterColumns(listed, describing(listed))
+}
+
 func columnTitles(columns []resourcev2.ColumnHint) []string {
 	titles := []string{}
 	for _, column := range columns {
@@ -82,7 +114,7 @@ func TestNativePrinterColumnCells(t *testing.T) {
 	} {
 		column := printerColumn("Value", tc.kind, ".spec.value")
 		column["format"] = tc.format
-		columns, dropped := nativePrinterColumns([]any{column})
+		columns, dropped := describedColumns([]any{column})
 		require.Zero(t, dropped, "%s/%s", tc.kind, tc.format)
 		require.Equal(t, []resourcev2.ColumnHint{{ID: "/spec/value", Title: "Value", Path: resourcev2.FieldPath{"spec", "value"}, Cell: tc.cell}}, columns, "%s/%s", tc.kind, tc.format)
 	}
@@ -91,12 +123,15 @@ func TestNativePrinterColumnCells(t *testing.T) {
 func TestNativePrinterColumnsDropWhatMayHoldASecret(t *testing.T) {
 	password := printerColumn("Login", "string", ".spec.login")
 	password["format"] = "password"
-	columns, dropped := nativePrinterColumns([]any{
+	columns, dropped := describedColumns([]any{
 		password,
 		printerColumn("Data", "string", ".data.value"),
-		printerColumn("All data", "string", ".data"),
+		printerColumn("All data", "string", ".status.data"),
 		printerColumn("Plain", "string", ".stringData.value"),
 		printerColumn("Binary", "string", ".binaryData.value"),
+		printerColumn("Nested value", "string", ".spec.data.value"),
+		printerColumn("Nested plain", "string", ".spec.template.stringData.value"),
+		printerColumn("Nested binary", "string", ".spec.binaryData.value"),
 		printerColumn("Pass", "string", ".spec.password"),
 		printerColumn("Token", "string", ".status.apiToken"),
 		printerColumn("Key", "string", ".spec.privateKey.pem"),
@@ -104,21 +139,84 @@ func TestNativePrinterColumnsDropWhatMayHoldASecret(t *testing.T) {
 		printerColumn("Applied", "string", ".metadata.annotations.kubectl\\.kubernetes\\.io/last-applied-configuration"),
 		printerColumn("Annotations", "string", ".metadata.annotations"),
 		printerColumn("Metadata", "string", ".metadata"),
-		printerColumn("Nested data", "string", ".spec.data"),
 		printerColumn("Owner", "string", ".metadata.annotations.owner"),
+		printerColumn("Database", "string", ".spec.database"),
 	})
-	require.Equal(t, []string{"Nested data", "Owner"}, columnTitles(columns))
-	require.Equal(t, 12, dropped)
+	require.Equal(t, []string{"Owner", "Database"}, columnTitles(columns))
+	require.Equal(t, 15, dropped)
+}
+
+// A column is taken only where the version's schema says what it reads: a scalar that no schema on the way marks sensitive.
+func TestNativePrinterColumnsFollowTheSchema(t *testing.T) {
+	root := definitionObject(t, `{"type":"object","properties":{"spec":{"type":"object","properties":{
+		"login":{"type":"string","format":"password"},"blob":{"type":"string","format":"byte"},"file":{"type":"string","format":"binary"},
+		"pin":{"type":"string","writeOnly":true},"code":{"type":"string","x-sensitive":true},
+		"vault":{"type":"object","writeOnly":true,"properties":{"user":{"type":"string"}}},
+		"object":{"type":"object","properties":{"a":{"type":"string"}}},"list":{"type":"array","items":{"type":"string"}},
+		"names":{"type":"object","additionalProperties":{"type":"string"}},"open":{"type":"object","additionalProperties":true},
+		"free":{"type":"object","x-kubernetes-preserve-unknown-fields":true,"properties":{"known":{"type":"string"}}},
+		"untyped":{"x-kubernetes-preserve-unknown-fields":true},"port":{"x-kubernetes-int-or-string":true},
+		"composed":{"type":"object","properties":{"pin":{"type":"string"},"plain":{"type":"string"}},"allOf":[{"anyOf":[{"properties":{"pin":{"format":"password"}}}]}]},
+		"negated":{"type":"string","not":{"format":"password"}}}}}}`).Object
+	var listed []any
+	for _, path := range []string{
+		".spec.login", ".spec.blob", ".spec.file", ".spec.pin", ".spec.code", ".spec.vault.user", ".spec.object", ".spec.list", ".spec.names",
+		".spec.open.x", ".spec.free.x", ".spec.free", ".spec.untyped", ".spec.composed.pin", ".spec.negated", ".spec.absent", ".spec.login.deeper",
+		".other.a", ".metadata.unknown", ".metadata.labels", ".metadata.name.a",
+		".spec.names.key", ".spec.free.known", ".spec.port", ".spec.composed.plain", ".spec.object.a",
+		".metadata.name", ".metadata.creationTimestamp", ".metadata.labels.app", ".metadata.generation",
+	} {
+		listed = append(listed, printerColumn(path, "string", path))
+	}
+	columns, _ := nativePrinterColumns(listed, root)
+	require.Equal(t, []string{
+		".spec.names.key", ".spec.free.known", ".spec.port", ".spec.composed.plain", ".spec.object.a",
+		".metadata.name", ".metadata.creationTimestamp", ".metadata.labels.app", ".metadata.generation",
+	}, columnTitles(columns))
+
+	bare, _ := nativePrinterColumns([]any{printerColumn("A", "string", ".spec.a"), printerColumn("Age", "date", ".metadata.creationTimestamp")}, nil)
+	require.Equal(t, []string{"Age"}, columnTitles(bare))
+}
+
+func TestNativeSchemaStatusFollowsTheSchema(t *testing.T) {
+	status := func(schema string) (bool, *resourcev2.ConditionsHint) {
+		hints := &nativeCRDHints{}
+		hints.observe(watch.Added, definitionObject(t, widgetDefinition(`{"name":"v1","served":true,"schema":{"openAPIV3Schema":`+schema+`}}`)))
+		held := hints.of(widgetsV1)
+		if held == nil {
+			return false, nil
+		}
+		return held.Phase, held.Conditions
+	}
+	phase, conditions := status(`{"properties":{"status":{"type":"object","properties":{"phase":{"type":"string","format":"password"},
+		"conditions":{"type":"array","items":{"type":"object","properties":{"type":{"type":"string"},"status":{"type":"string"},
+		"reason":{"type":"object"},"message":{"type":"string","writeOnly":true},"lastTransitionTime":{"type":"string"}}}}}}}}`)
+	require.False(t, phase)
+	require.Equal(t, &resourcev2.ConditionsHint{Path: resourcev2.FieldPath{"status", "conditions"}, Type: "type", Status: "status", Time: "lastTransitionTime"}, conditions)
+
+	const described = `"phase":{"type":"string"},"conditions":{"type":"array","items":{"type":"object","properties":{"type":{"type":"string"},"status":{"type":"string"}}}}`
+	for _, schema := range []string{
+		`{"properties":{"status":{"type":"object","writeOnly":true,"properties":{` + described + `}}}}`,
+		`{"x-sensitive":true,"properties":{"status":{"type":"object","properties":{` + described + `}}}}`,
+		`{"properties":{"status":{"type":"object","x-kubernetes-preserve-unknown-fields":true}}}`,
+		`{"properties":{"status":{"type":"object","properties":{"conditions":{"type":"array","items":{"type":"object","format":"password","properties":{"type":{"type":"string"},"status":{"type":"string"}}}}}}}}`,
+		`{"properties":{"status":{"type":"object","properties":{"conditions":{"type":"array","items":{"type":"object","properties":{"type":{"type":"string","format":"byte"},"status":{"type":"string"}}}}}}}}`,
+	} {
+		phase, conditions = status(schema)
+		require.False(t, phase, schema)
+		require.Nil(t, conditions, schema)
+	}
 }
 
 func TestNativePrinterColumnsRefuseHostileLabelsAndKeepTheRest(t *testing.T) {
 	described := printerColumn("Described", "string", ".spec.d")
+
 	described["description"] = "  First line\n\tsecond   line  "
 	long := printerColumn(strings.Repeat("é", 100), "string", ".spec.long")
 	long["description"] = strings.Repeat("é", 1<<20)
 	spoofed := printerColumn("Spoofed description", "string", ".spec.s")
 	spoofed["description"] = "safe \u202egnorw"
-	columns, dropped := nativePrinterColumns([]any{
+	columns, dropped := describedColumns([]any{
 		printerColumn("", "string", ".spec.a"),
 		printerColumn("   ", "string", ".spec.b"),
 		printerColumn("a\nb", "string", ".spec.c"),
@@ -154,7 +252,7 @@ func TestNativePrinterColumnsAreBoundedAndOrderedByPriority(t *testing.T) {
 		}
 		listed = append(listed, column)
 	}
-	columns, dropped := nativePrinterColumns(listed)
+	columns, dropped := describedColumns(listed)
 	require.Len(t, columns, resourcev2.MaxPresentationColumns)
 	require.Equal(t, 10000-resourcev2.MaxPresentationColumns, dropped)
 	// The columns that are always shown come first, each set in the definition's order.
@@ -162,7 +260,7 @@ func TestNativePrinterColumnsAreBoundedAndOrderedByPriority(t *testing.T) {
 	require.Equal(t, "c3", columns[1].Title)
 	require.Zero(t, columns[31].Priority)
 
-	mixed, _ := nativePrinterColumns([]any{listed[0], listed[1], listed[2], listed[3]})
+	mixed, _ := describedColumns([]any{listed[0], listed[1], listed[2], listed[3]})
 	require.Equal(t, []string{"c1", "c3", "c0", "c2"}, columnTitles(mixed))
 	require.Equal(t, 1, mixed[2].Priority)
 }
@@ -174,7 +272,7 @@ func TestNativePrinterColumnsBoundTheBytesOfOneType(t *testing.T) {
 		column["description"] = strings.Repeat("d", 250)
 		listed = append(listed, column)
 	}
-	columns, dropped := nativePrinterColumns(listed)
+	columns, dropped := describedColumns(listed)
 	require.NotEmpty(t, columns)
 	require.Equal(t, 32-len(columns), dropped)
 	total := 0
@@ -210,12 +308,12 @@ func TestNativeCRDHintsFollowTheSchemaOfEachServedVersion(t *testing.T) {
 	hints := &nativeCRDHints{}
 	hints.observe(watch.Added, definitionObject(t, widgetDefinition(`
 		{"name":"v1","served":true,"additionalPrinterColumns":[{"name":"One","type":"string","jsonPath":".spec.one"}],
-		 "schema":{"openAPIV3Schema":{"properties":{"status":{"properties":{
+		 "schema":{"openAPIV3Schema":{"properties":{"spec":{"properties":{"one":{"type":"string"}}},"status":{"properties":{
 			"phase":{"type":"string"},
 			"conditions":{"type":"array","items":{"properties":{"type":{"type":"string"},"status":{"type":"string"},"message":{"type":"string"}}}}}}}}}},
 		{"name":"v2","served":true,"additionalPrinterColumns":[{"name":"Two","type":"string","jsonPath":".spec.two"}],
-		 "schema":{"openAPIV3Schema":{"properties":{"status":{"properties":{"phase":{"type":"object"},"conditions":{"type":"object"}}}}}}},
-		{"name":"v3","served":false,"additionalPrinterColumns":[{"name":"Three","type":"string","jsonPath":".spec.three"}]}`)))
+		 "schema":{"openAPIV3Schema":{"properties":{"spec":{"properties":{"two":{"type":"string"}}},"status":{"properties":{"phase":{"type":"object"},"conditions":{"type":"object"}}}}}}},
+		{"name":"v3","served":false,"additionalPrinterColumns":[{"name":"Three","type":"string","jsonPath":".metadata.name"}]}`)))
 
 	v1 := hints.of(widgetsV1)
 	require.NotNil(t, v1)
@@ -235,26 +333,71 @@ func TestNativeCRDHintsFollowTheSchemaOfEachServedVersion(t *testing.T) {
 	hints.observe(watch.Modified, definitionObject(t, widgetDefinition(`{"name":"v1","served":true}`)))
 	require.Nil(t, hints.of(widgetsV1))
 	require.Zero(t, hints.size())
-	hints.observe(watch.Added, definitionObject(t, widgetDefinition(`{"name":"v1","served":true,"additionalPrinterColumns":[{"name":"One","type":"string","jsonPath":".spec.one"}]}`)))
+	hints.observe(watch.Added, definitionObject(t, widgetDefinition(`{"name":"v1","served":true,"additionalPrinterColumns":[{"name":"One","type":"string","jsonPath":".metadata.name"}]}`)))
 	require.Equal(t, 1, hints.size())
 	hints.observe(watch.Deleted, definitionObject(t, widgetDefinition(`{"name":"v1","served":true}`)))
 	require.Zero(t, hints.size())
 }
 
+// Of one definition the first entries are looked at, served or not, and of those the served storage version and then the served ones by name are kept.
 func TestNativeCRDHintsBoundTheVersionsOfOneDefinition(t *testing.T) {
 	versions := make([]string, 10000)
 	for i := range versions {
-		versions[i] = fmt.Sprintf(`{"name":"v%d","served":true,"additionalPrinterColumns":[{"name":"N","type":"string","jsonPath":".spec.n"}]}`, i)
+		served := i%2 == 0 || i == nativeDefinitionVersions+2
+		storage := i == 60
+		versions[i] = fmt.Sprintf(`{"name":"v%05d","served":%t,"storage":%t,"additionalPrinterColumns":[{"name":"N","type":"string","jsonPath":".metadata.name"}]}`, i, served, storage)
 	}
 	hints := &nativeCRDHints{}
 	hints.observe(watch.Added, definitionObject(t, widgetDefinition(strings.Join(versions, ","))))
-	held := 0
+	var held []string
 	for i := range versions {
-		if hints.of(widgetsV1.GroupResource().WithVersion(fmt.Sprintf("v%d", i))) != nil {
-			held++
+		if version := fmt.Sprintf("v%05d", i); hints.of(widgetsV1.GroupResource().WithVersion(version)) != nil {
+			held = append(held, version)
 		}
 	}
-	require.Equal(t, nativeDefinitionVersions, held)
+	require.Equal(t, []string{"v00000", "v00002", "v00004", "v00006", "v00008", "v00010", "v00012", "v00060"}, held)
+}
+
+func manyDefinition(t testing.TB, i int, title string) *unstructured.Unstructured {
+	return definitionObject(t, fmt.Sprintf(`{"metadata":{"name":"widgets%05d.example.com"},"spec":{"versions":[{"name":"v1","served":true,
+		"additionalPrinterColumns":[{"name":%q,"type":"string","jsonPath":".metadata.name","description":%q}]}]}}`, i, title, strings.Repeat("d", 250)))
+}
+
+// What a connection keeps is bounded in definitions and bytes, and which definitions it keeps follows their names, whatever order the watch gave them in.
+func TestNativeCRDHintsBoundWhatAConnectionKeeps(t *testing.T) {
+	held := func(hints *nativeCRDHints, i int) bool {
+		return hints.of(schema.GroupVersionResource{Group: "example.com", Version: "v1", Resource: fmt.Sprintf("widgets%05d", i)}) != nil
+	}
+	const listed = nativeRetainedDefinitions + 500
+	forward, backward := &nativeCRDHints{}, &nativeCRDHints{}
+	for i := range listed {
+		forward.observe(watch.Added, manyDefinition(t, i, "N"))
+		backward.observe(watch.Added, manyDefinition(t, listed-1-i, "N"))
+	}
+	require.Equal(t, forward.size(), backward.size())
+	require.LessOrEqual(t, forward.size(), nativeRetainedDefinitions)
+	require.LessOrEqual(t, forward.bytes(), nativeRetainedHintBytes)
+	require.Greater(t, forward.size(), 1000)
+	for i := range listed {
+		require.Equal(t, i < forward.size(), held(forward, i), i)
+		require.Equal(t, i < forward.size(), held(backward, i), i)
+	}
+
+	// Large ones reach the byte bound first.
+	columns := make([]string, 32)
+	for i := range columns {
+		columns[i] = fmt.Sprintf(`{"name":"c%d","type":"string","jsonPath":".metadata.labels.l%d","description":%q}`, i, i, strings.Repeat("d", 80))
+	}
+	large := definitionObject(t, `{"metadata":{"name":"x"},"spec":{"versions":[{"name":"v1","served":true,"additionalPrinterColumns":[`+strings.Join(columns, ",")+`]}]}}`)
+	heavy := &nativeCRDHints{}
+	for i := range listed {
+		large.SetName(fmt.Sprintf("widgets%05d.example.com", i))
+		heavy.observe(watch.Added, large)
+	}
+	require.LessOrEqual(t, heavy.bytes(), nativeRetainedHintBytes)
+	require.Less(t, heavy.size(), nativeRetainedDefinitions)
+	require.True(t, held(heavy, 0))
+	require.False(t, held(heavy, listed-1))
 }
 
 // The watch reads whole definitions, which hold schemas of any size: what is kept of them is the hints and no object.
@@ -264,7 +407,7 @@ func TestNativeCRDHintsKeepNoDefinition(t *testing.T) {
 	for i := range observed {
 		object := definitionObject(t, fmt.Sprintf(`{"metadata":{"name":"widgets%d.example.com"},"spec":{"group":"example.com","names":{"plural":"widgets%d"},
 			"versions":[{"name":"v1","served":true,"additionalPrinterColumns":[{"name":"One","type":"string","jsonPath":".spec.one","description":"d"}],
-			"schema":{"openAPIV3Schema":{"description":%q}}}]}}`, i, i, strings.Repeat("s", 4096)))
+			"schema":{"openAPIV3Schema":{"description":%q,"properties":{"spec":{"properties":{"one":{"type":"string"}}}}}}}]}}`, i, i, strings.Repeat("s", 4096)))
 		observed[i] = weak.Make(object)
 		hints.observe(watch.Added, object)
 	}

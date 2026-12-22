@@ -29,6 +29,10 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 	for token, binding := range bindings {
 		kinds.Add(binding.GVR.Group, binding.API.Kind, token, binding.API.Namespaced)
 	}
+	presentations, unhinted := nativeCatalogPresentations(bindings)
+	if unhinted != 0 {
+		providerLog(p).Warnw("presentation hints left out: the catalog's budget for them is spent", "types", unhinted)
+	}
 	for token, binding := range bindings {
 		binding.Facts = facts.NewNative(binding.GVR.Group, binding.GVR.Resource, binding.API.Kind, kinds)
 		versions := nativeServedVersions(binding)
@@ -71,7 +75,7 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 		binding.Descriptor.NativeAuthorityHint = identityHint
 		binding.Descriptor.Environment = cloneNativeEnvironment(environment)
 		binding.Descriptor.Keys = p.keysOf(token, binding.GVR.Group)
-		binding.Descriptor.Presentation = nativeTypePresentation(binding)
+		binding.Descriptor.Presentation = presentations[token]
 		if verbSliceContains(binding.API.Verbs, "list") && verbSliceContains(binding.API.Verbs, "watch") {
 			binding.Descriptor.Capabilities = append(binding.Descriptor.Capabilities, resourcev2.Capability{Operation: resourcev2.OperationSourceUpdates, Scope: served, Guarantee: resourcev2.ContinuityBestEffort})
 		}

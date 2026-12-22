@@ -2,6 +2,7 @@ package resource
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -11,7 +12,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/watch"
 )
@@ -122,7 +122,7 @@ func runNativeCatalogWatch(ctx context.Context, changes <-chan struct{}, refresh
 func watchNativeRegistrations(ctx context.Context, watches *sync.WaitGroup, client *clients.ClientSet, hints *nativeCRDHints, signal func()) {
 	if definitions := client.DynamicClient; definitions != nil {
 		watches.Go(func() {
-			watchNativeRegistration(ctx, definitions.Resource(nativeDefinitionResource), signal, hints.observe)
+			watchNativeRegistration(ctx, definitions.Resource(nativeDefinitionResource), signal, hints)
 		})
 	}
 	if services := client.MetadataClient; services != nil {
@@ -130,27 +130,50 @@ func watchNativeRegistrations(ctx context.Context, watches *sync.WaitGroup, clie
 	}
 }
 
-// watchNativeRegistration watches one resource until ctx ends. observe, when set, takes each object before the change is signalled.
-func watchNativeRegistration(ctx context.Context, resource nativeWatcher, signal func(), observe func(watch.EventType, runtime.Object)) {
+// errNativeInitialEventsUnserved says that a server ignored the request for initial events.
+var errNativeInitialEventsUnserved = errors.New("the server does not serve a watch with initial events")
+
+// watchNativeRegistration watches one resource until ctx ends.
+//
+// With hints, it also keeps them true. A watch with no revision to resume from begins with a snapshot: the objects there are, as the watch's initial events, ended by a bookmark.
+// Only a completed snapshot replaces what is held, because a deletion that was missed is in no later event, and only after one is the watch resumed from a revision. A server
+// without initial events sends the same objects to a watch from now, and its first bookmark ends them. Nothing here lists. A refusal forgets the hints.
+func watchNativeRegistration(ctx context.Context, resource nativeWatcher, signal func(), hints *nativeCRDHints) {
 	timeout := int64(nativeRegistrationWatchTimeout / time.Second)
 	var version string
+	initialEvents := hints != nil
 	for ctx.Err() == nil {
+		options := metav1.ListOptions{ResourceVersion: version, AllowWatchBookmarks: true, TimeoutSeconds: &timeout}
+		var snapshot *nativeCRDHints
+		if hints != nil && version == "" {
+			snapshot = &nativeCRDHints{}
+			if initialEvents {
+				options.SendInitialEvents, options.ResourceVersionMatch = new(true), metav1.ResourceVersionMatchNotOlderThan
+			}
+		}
 		attempt, stop := context.WithTimeout(ctx, nativeRegistrationWatchTimeout+nativeDiscoveryDebounce)
-		stream, err := resource.Watch(attempt, metav1.ListOptions{ResourceVersion: version, AllowWatchBookmarks: true, TimeoutSeconds: &timeout})
+		stream, err := resource.Watch(attempt, options)
 		if err == nil && version == "" {
 			// A first or expired watch cannot cover the preceding observation gap.
 			signal()
 		}
 		if err == nil {
-			version, err = readNativeRegistrationWatch(attempt, stream, version, signal, observe)
+			version, err = readNativeRegistrationWatch(attempt, stream, version, signal, hints, snapshot, options.SendInitialEvents != nil)
 		}
 		stop()
+		if options.SendInitialEvents != nil && (errors.Is(err, errNativeInitialEventsUnserved) || apierrors.IsBadRequest(err) || apierrors.IsInvalid(err)) {
+			initialEvents = false
+			continue
+		}
 		delay := nativeCatalogRefreshInterval
 		switch {
 		case apierrors.IsForbidden(err), apierrors.IsUnauthorized(err), apierrors.IsNotFound(err), apierrors.IsMethodNotSupported(err), apierrors.IsNotAcceptable(err):
 			// Authorization and support can change during a connection. Retry at
 			// the slow reconciliation cadence, never in a refusal loop.
 			version, delay = "", nativeDiscoveryFallback
+			if hints != nil && hints.clear() {
+				signal()
+			}
 		case apierrors.IsResourceExpired(err), apierrors.IsGone(err):
 			version = ""
 		}
@@ -164,7 +187,9 @@ func watchNativeRegistration(ctx context.Context, resource nativeWatcher, signal
 	}
 }
 
-func readNativeRegistrationWatch(ctx context.Context, stream watch.Interface, version string, signal func(), observe func(watch.EventType, runtime.Object)) (string, error) {
+// readNativeRegistrationWatch reads one stream to its end and says which revision to resume from. While snapshot is set nothing it reads is used, neither a hint nor a revision,
+// until the bookmark that completes it.
+func readNativeRegistrationWatch(ctx context.Context, stream watch.Interface, version string, signal func(), hints, snapshot *nativeCRDHints, initialEvents bool) (string, error) {
 	defer stream.Stop()
 	for {
 		select {
@@ -177,13 +202,28 @@ func readNativeRegistrationWatch(ctx context.Context, stream watch.Interface, ve
 			if event.Type == watch.Error {
 				return version, apierrors.FromObject(event.Object)
 			}
-			if object, err := meta.Accessor(event.Object); err == nil && object.GetResourceVersion() != "" {
+			object, accessErr := meta.Accessor(event.Object)
+			if snapshot != nil {
+				switch {
+				case event.Type != watch.Bookmark:
+					snapshot.observe(event.Type, event.Object)
+				case accessErr != nil || (initialEvents && object.GetAnnotations()[metav1.InitialEventsAnnotationKey] != "true"):
+					return version, errNativeInitialEventsUnserved
+				default:
+					version = object.GetResourceVersion()
+					hints.replace(snapshot)
+					snapshot = nil
+					signal()
+				}
+				continue
+			}
+			if accessErr == nil && object.GetResourceVersion() != "" {
 				version = object.GetResourceVersion()
 			}
 			switch event.Type {
 			case watch.Added, watch.Modified, watch.Deleted:
-				if observe != nil {
-					observe(event.Type, event.Object)
+				if hints != nil {
+					hints.observe(event.Type, event.Object)
 				}
 				signal()
 			}

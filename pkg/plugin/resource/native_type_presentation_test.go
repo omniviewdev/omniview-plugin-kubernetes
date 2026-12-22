@@ -12,8 +12,12 @@ import (
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniviewdev/plugin-sdk/pkg/contract"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	resourceplugin "github.com/omniviewdev/plugin-sdk/pkg/resource/v2/plugin"
+	resourcepb "github.com/omniviewdev/plugin-sdk/proto/resource/v2"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/watch"
@@ -37,7 +41,8 @@ func refreshDefinition(plural string, columns map[string]string) string {
 	versions := []string{}
 	for _, version := range []string{"v1", "v2"} {
 		if column, ok := columns[version]; ok {
-			versions = append(versions, fmt.Sprintf(`{"name":%q,"served":true,"additionalPrinterColumns":[{"name":%q,"type":"string","jsonPath":".spec.value"}]}`, version, column))
+			versions = append(versions, fmt.Sprintf(`{"name":%q,"served":true,"additionalPrinterColumns":[{"name":%q,"type":"string","jsonPath":".spec.value"}],
+				"schema":{"openAPIV3Schema":{"properties":{"spec":{"properties":{"value":{"type":"string"}}}}}}}`, version, column))
 		}
 	}
 	return fmt.Sprintf(`{"apiVersion":"apiextensions.k8s.io/v1","kind":"CustomResourceDefinition","metadata":{"name":"%s.refresh.example"},"spec":{"group":"refresh.example","names":{"plural":%q},"versions":[%s]}}`, plural, plural, strings.Join(versions, ","))
@@ -122,13 +127,16 @@ var installedDefinitions = map[string]string{
 		{"name":"Issuer","type":"string","jsonPath":".spec.issuerRef.name","priority":1},
 		{"name":"Status","type":"string","jsonPath":".status.conditions[?(@.type == \"Ready\")].message","priority":1},
 		{"name":"Age","type":"date","jsonPath":".metadata.creationTimestamp","description":"CreationTimestamp is a timestamp representing the server time when this object was created. It is not guaranteed to be set in happens-before order across separate operations. Clients may not set this value. It is represented in RFC3339 form and is in UTC."}],
-		"schema":{"openAPIV3Schema":{"properties":{"status":{"properties":{"conditions":{"type":"array","items":{"properties":{"type":{},"status":{},"reason":{},"message":{},"lastTransitionTime":{}}}}}}}}}}]}}`,
+		"schema":{"openAPIV3Schema":{"properties":{"spec":{"properties":{"secretName":{"type":"string"},"issuerRef":{"properties":{"name":{"type":"string"}}}}},
+		"status":{"properties":{"conditions":{"type":"array","items":{"properties":{"type":{"type":"string"},"status":{"type":"string"},"message":{"type":"string"}}}}}}}}}}]}}`,
 	"k8s:argoproj.io/applications": `{"metadata":{"name":"applications.argoproj.io"},"spec":{"group":"argoproj.io","names":{"plural":"applications"},"versions":[{"name":"v1alpha1","served":true,
 		"additionalPrinterColumns":[
 		{"name":"Sync Status","type":"string","jsonPath":".status.sync.status"},
 		{"name":"Health Status","type":"string","jsonPath":".status.health.status"},
 		{"name":"Revision","type":"string","jsonPath":".status.sync.revision","priority":10},
-		{"name":"Project","type":"string","jsonPath":".spec.project","priority":10}]}]}}`,
+		{"name":"Project","type":"string","jsonPath":".spec.project","priority":10}],
+		"schema":{"openAPIV3Schema":{"properties":{"spec":{"properties":{"project":{"type":"string"}}},
+		"status":{"properties":{"health":{"properties":{"status":{"type":"string"}}},"sync":{"properties":{"status":{"type":"string"},"revision":{"type":"string"}}}}}}}}}]}}`,
 	"k8s:networking.istio.io/virtualservices": `{"metadata":{"name":"virtualservices.networking.istio.io"},"spec":{"group":"networking.istio.io","names":{"plural":"virtualservices"},"versions":[{"name":"v1","served":true,
 		"additionalPrinterColumns":[
 		{"name":"Gateways","type":"string","jsonPath":".spec.gateways","description":"The names of gateways and sidecars that should apply these routes"},
@@ -197,7 +205,8 @@ func TestNativeCatalogPresentationPassesTheAuthorRules(t *testing.T) {
 	require.NotNil(t, certificate.ConditionsField)
 	require.Empty(t, certificate.StatusField)
 	require.Equal(t, []string{"Sync Status", "Health Status", "Revision", "Project"}, columnTitles(presentationOf(t, snapshot.catalog, "k8s:argoproj.io/applications").Columns))
-	require.Equal(t, []string{"Gateways", "Hosts", "Age"}, columnTitles(presentationOf(t, snapshot.catalog, "k8s:networking.istio.io/virtualservices").Columns))
+	// Its schema describes nothing under spec, so only what the server itself declares is read.
+	require.Equal(t, []string{"Age"}, columnTitles(presentationOf(t, snapshot.catalog, "k8s:networking.istio.io/virtualservices").Columns))
 }
 
 // A definition cannot speak for a type of a built-in group: those read the plugin's own table.
@@ -211,6 +220,56 @@ func TestNativeBuiltinPresentationIgnoresDefinitions(t *testing.T) {
 	require.Empty(t, presentation.Columns)
 	require.Empty(t, presentation.StatusField)
 	require.Empty(t, presentation.Group)
+}
+
+// The hints of all types together are bounded, so that no cluster's definitions make a catalog the transport refuses.
+func TestNativeCatalogPresentationIsBudgetedAcrossTypes(t *testing.T) {
+	const definitions = 2000
+	list := &metav1.APIResourceList{GroupVersion: "example.com/v1"}
+	hints := &nativeCRDHints{}
+	var columns, properties []string
+	for i := range 32 {
+		path := fmt.Sprintf(".spec.c%d%s", i, strings.Repeat(".a", 14))
+		columns = append(columns, fmt.Sprintf(`{"name":"c%d","type":"string","jsonPath":%q}`, i, path))
+		properties = append(properties, fmt.Sprintf(`"c%d":%s{"type":"string"}%s`, i, strings.Repeat(`{"properties":{"a":`, 14), strings.Repeat(`}}`, 14)))
+	}
+	definition := fmt.Sprintf(`{"name":"v1","served":true,"additionalPrinterColumns":[%s],"schema":{"openAPIV3Schema":{"properties":{"spec":{"properties":{%s}}}}}}`,
+		strings.Join(columns, ","), strings.Join(properties, ","))
+	template := definitionObject(t, `{"metadata":{"name":"x"},"spec":{"versions":[`+definition+`]}}`)
+	for i := range definitions {
+		plural := fmt.Sprintf("widgets%04d", i)
+		list.APIResources = append(list.APIResources, metav1.APIResource{Name: plural, Kind: fmt.Sprintf("Widget%04d", i), Namespaced: true, Verbs: metav1.Verbs{"get", "list", "watch", "create", "update", "delete"}})
+		object := template.DeepCopy()
+		object.SetName(plural + ".example.com")
+		hints.observe(watch.Added, object)
+	}
+	core := &metav1.APIResourceList{GroupVersion: "v1", APIResources: []metav1.APIResource{{Name: "pods", Kind: "Pod", Namespaced: true, Verbs: metav1.Verbs{"get", "list", "watch"}}}}
+	bindings, err := buildNativeTypes(t.Context(), nativeDiscovery{lists: []*metav1.APIResourceList{core, list}})
+	require.NoError(t, err)
+	hints.apply(bindings)
+	snapshot, err := refreshTestProvider().assembleNativeCatalog(t.Context(), "route", bindings, nil, nativeTestAny())
+	require.NoError(t, err)
+
+	encoded, err := resourcev2.ToProtoCatalog(snapshot.catalog)
+	require.NoError(t, err)
+	response := &resourcepb.Response{Version: contract.ResourceWire, Result: &resourcepb.Response_Catalog{Catalog: encoded}}
+	data, err := proto.Marshal(response)
+	require.NoError(t, err)
+	require.NoError(t, resourceplugin.ValidateWire(data, response.ProtoReflect().Descriptor()))
+
+	require.NotNil(t, presentationOf(t, snapshot.catalog, "k8s:/pods").ConditionsField, "a built-in type keeps its hints")
+	hinted := 0
+	for i := range definitions {
+		presentation := presentationOf(t, snapshot.catalog, fmt.Sprintf("k8s:example.com/widgets%04d", i))
+		require.NotNil(t, presentation, i)
+		require.Equal(t, "custom-resources", presentation.Group, i)
+		if len(presentation.Columns) != 0 {
+			require.Equal(t, i, hinted, "the types with hints are the first by name")
+			hinted++
+		}
+	}
+	require.Greater(t, hinted, 100)
+	require.Less(t, hinted, definitions)
 }
 
 func definitionWatchClient(t *testing.T, handler http.HandlerFunc) *clients.ClientSet {
@@ -229,10 +288,12 @@ func TestNativeDefinitionWatchReadsWholeDefinitions(t *testing.T) {
 	requests := make(chan *http.Request, 4)
 	event, err := json.Marshal(map[string]any{"type": "ADDED", "object": definitionObject(t, refreshDefinition("widgets", map[string]string{"v1": "One"})).Object})
 	require.NoError(t, err)
+	end, err := json.Marshal(map[string]any{"type": "BOOKMARK", "object": definitionBookmark("7", true).Object})
+	require.NoError(t, err)
 	client := definitionWatchClient(t, func(w http.ResponseWriter, r *http.Request) {
 		requests <- r.Clone(context.Background())
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(append(event, '\n'))
+		_, _ = w.Write(append(append(append(event, '\n'), end...), '\n'))
 		w.(http.Flusher).Flush()
 		<-r.Context().Done()
 	})
@@ -247,13 +308,14 @@ func TestNativeDefinitionWatchReadsWholeDefinitions(t *testing.T) {
 		case <-watchCtx.Done():
 		}
 	})
-	// The first signal covers the gap before the watch opened, and the second is the definition's.
+	// The first signal covers the gap before the watch opened, and the second is the completed snapshot's.
 	receiveNativeCatalogWatch(t, ctx, signals)
 	require.Equal(t, 1, receiveNativeCatalogWatch(t, ctx, signals))
 	request := receiveNativeCatalogWatch(t, ctx, requests)
 	require.Equal(t, "/apis/apiextensions.k8s.io/v1/customresourcedefinitions", request.URL.Path)
 	require.Equal(t, "true", request.URL.Query().Get("watch"))
 	require.NotContains(t, request.Header.Get("Accept"), "PartialObjectMetadata")
+	require.Equal(t, "true", request.URL.Query().Get("sendInitialEvents"))
 }
 
 func TestNativeDefinitionWatchDeniedGivesNoHints(t *testing.T) {

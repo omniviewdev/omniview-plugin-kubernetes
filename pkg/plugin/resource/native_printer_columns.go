@@ -1,6 +1,7 @@
 package resource
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"slices"
@@ -18,17 +19,22 @@ import (
 
 // The presentation of a custom resource comes from its CustomResourceDefinition, which whoever installed it wrote: it is untrusted. The definition watch of a connection
 // (native_catalog_watch.go) reads whole definitions and keeps of each only what a type's presentation can say (nativeDefinitionHints), never the object. Everything is bounded before it
-// is copied: the versions and columns that are looked at, the columns and bytes that are kept, and the length of the path that is parsed.
+// is copied: the versions and columns that are looked at, the columns and bytes that are kept, the length of the path that is parsed, and what a connection keeps of all definitions.
 //
 // A column's path is the server's JSONPath, and no JSONPath engine reads it here: only a chain of member names is taken (nativeMemberPath), which is what a resourcev2.FieldPath can
-// say. A column with any other expression is left out; it is never evaluated and never approximated.
+// say. A column with any other expression is left out; it is never evaluated and never approximated. A column is also left out unless the version's schema says it reads a scalar that
+// is not marked sensitive (native_definition_schema.go).
 
 const (
-	nativeDefinitionVersions = 64      // served versions of one definition that are read
-	nativeColumnsScanned     = 256     // columns of one version that are looked at
-	nativeColumnBytesPerType = 4 << 10 // IDs, titles, descriptions and path names of one type's columns
-	nativeJSONPathBytes      = 1 << 10
-	nativeEllipsis           = "…"
+	nativeDefinitionVersions  = 64      // entries of a definition's versions that are looked at, served or not
+	nativeRetainedVersions    = 8       // served versions of one definition that are kept: the storage version first, then by name
+	nativeRetainedDefinitions = 4096    // definitions a connection keeps, the first by name
+	nativeRetainedHintBytes   = 8 << 20 // bytes of the names and hints a connection keeps
+	nativeColumnsScanned      = 256     // columns of one version that are looked at
+	nativeColumnBytesPerType  = 4 << 10 // IDs, titles, descriptions and path names of one type's columns
+	nativeVersionNameBytes    = 63      // a version's name is a DNS label
+	nativeJSONPathBytes       = 1 << 10
+	nativeEllipsis            = "…"
 )
 
 // nativeDefinitionHints is what one served version of a definition says of the presentation of its type. It is immutable once made. Its members are exported for the refresh, which
@@ -41,38 +47,89 @@ type nativeDefinitionHints struct {
 	Conditions *resourcev2.ConditionsHint
 }
 
-// nativeCRDHints holds what a connection's definition watch read, by definition name (the plural and group of the resource) and served version. The zero value is empty and ready.
-type nativeCRDHints struct {
-	mu          sync.RWMutex
-	definitions map[string]map[string]*nativeDefinitionHints
+type nativeHeldDefinition struct {
+	versions map[string]*nativeDefinitionHints
+	bytes    int
 }
 
-// observe takes one event of the definition watch.
+// nativeCRDHints holds what a connection's definition watch read, by definition name (the plural and group of the resource) and served version. It keeps the definitions that are first
+// by name and fit its bounds, whatever order they came in: cut is the first name that did not fit, and neither it nor a later one is taken until the watch reads everything again.
+// The zero value is empty and ready.
+type nativeCRDHints struct {
+	mu          sync.RWMutex
+	definitions map[string]nativeHeldDefinition
+	names       []string // the keys of definitions, sorted
+	held        int
+	cut         string
+}
+
+// observe takes one definition of the watch.
 func (h *nativeCRDHints) observe(event watch.EventType, object runtime.Object) {
 	definition, ok := object.(*unstructured.Unstructured)
 	if !ok || definition.GetName() == "" {
 		return
 	}
-	var versions map[string]*nativeDefinitionHints
+	name := definition.GetName()
+	var held nativeHeldDefinition
 	if event != watch.Deleted {
-		versions = nativeDefinitionVersionHints(definition.Object)
+		held = nativeDefinitionVersionHints(name, definition.Object)
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if len(versions) == 0 {
-		delete(h.definitions, definition.GetName())
+	h.removeLocked(name)
+	if len(held.versions) == 0 || (h.cut != "" && name >= h.cut) {
 		return
 	}
 	if h.definitions == nil {
-		h.definitions = make(map[string]map[string]*nativeDefinitionHints)
+		h.definitions = make(map[string]nativeHeldDefinition)
 	}
-	h.definitions[definition.GetName()] = versions
+	at, _ := slices.BinarySearch(h.names, name)
+	h.names = slices.Insert(h.names, at, name)
+	h.definitions[name] = held
+	h.held += held.bytes
+	for len(h.names) > nativeRetainedDefinitions || h.held > nativeRetainedHintBytes {
+		h.cut = h.names[len(h.names)-1]
+		h.removeLocked(h.cut)
+	}
+}
+
+func (h *nativeCRDHints) removeLocked(name string) {
+	old, ok := h.definitions[name]
+	if !ok {
+		return
+	}
+	at, _ := slices.BinarySearch(h.names, name)
+	h.names = slices.Delete(h.names, at, at+1)
+	delete(h.definitions, name)
+	h.held -= old.bytes
+}
+
+// replace takes what a completed snapshot read in place of everything held.
+func (h *nativeCRDHints) replace(snapshot *nativeCRDHints) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.definitions, h.names, h.held, h.cut = snapshot.definitions, snapshot.names, snapshot.held, snapshot.cut
+}
+
+// clear forgets everything, and says whether there was anything to forget.
+func (h *nativeCRDHints) clear() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	held := len(h.definitions) != 0
+	h.definitions, h.names, h.held, h.cut = nil, nil, 0, ""
+	return held
 }
 
 func (h *nativeCRDHints) of(gvr schema.GroupVersionResource) *nativeDefinitionHints {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	return h.definitions[gvr.Resource+"."+gvr.Group][gvr.Version]
+	return h.definitions[gvr.Resource+"."+gvr.Group].versions[gvr.Version]
+}
+
+func (h *nativeCRDHints) bytes() int {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.held
 }
 
 // size is how many definitions have something to say.
@@ -94,74 +151,88 @@ func (h *nativeCRDHints) apply(bindings map[string]nativeType) {
 	}
 }
 
-func nativeDefinitionVersionHints(definition map[string]any) map[string]*nativeDefinitionHints {
+// nativeDefinitionVersionHints is the hints of a definition's served versions, and the bytes they and their names take.
+func nativeDefinitionVersionHints(definitionName string, definition map[string]any) nativeHeldDefinition {
 	listed, _, _ := unstructured.NestedFieldNoCopy(definition, "spec", "versions")
 	entries, _ := listed.([]any)
-	var versions map[string]*nativeDefinitionHints
-	served, dropped := 0, 0
-	for _, entry := range entries {
-		if served == nativeDefinitionVersions {
-			break
-		}
+	type servedVersion struct {
+		name    string
+		storage bool
+		entry   map[string]any
+	}
+	var served []servedVersion
+	for _, entry := range entries[:min(len(entries), nativeDefinitionVersions)] {
 		version, _ := entry.(map[string]any)
 		name, _ := version["name"].(string)
-		if on, _ := version["served"].(bool); !on || name == "" {
+		if on, _ := version["served"].(bool); !on || name == "" || len(name) > nativeVersionNameBytes {
 			continue
 		}
-		served++
-		columns, _ := version["additionalPrinterColumns"].([]any)
+		storage, _ := version["storage"].(bool)
+		served = append(served, servedVersion{name: name, storage: storage, entry: version})
+	}
+	slices.SortFunc(served, func(a, b servedVersion) int {
+		if a.storage != b.storage {
+			if a.storage {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(a.name, b.name)
+	})
+	held := nativeHeldDefinition{bytes: len(definitionName)}
+	dropped := 0
+	for _, version := range served {
+		if len(held.versions) == nativeRetainedVersions {
+			break
+		}
+		root, _, _ := unstructured.NestedFieldNoCopy(version.entry, "schema", "openAPIV3Schema")
+		described, _ := root.(map[string]any)
+		columns, _ := version.entry["additionalPrinterColumns"].([]any)
 		hints := &nativeDefinitionHints{}
 		var left int
-		hints.Columns, left = nativePrinterColumns(columns)
+		hints.Columns, left = nativePrinterColumns(columns, described)
 		dropped += left
-		hints.Phase, hints.Conditions = nativeSchemaStatus(version)
+		hints.Phase, hints.Conditions = newNativeSchema(described).status()
 		if len(hints.Columns) == 0 && !hints.Phase && hints.Conditions == nil {
 			continue
 		}
-		if versions == nil {
-			versions = make(map[string]*nativeDefinitionHints)
+		if held.versions == nil {
+			held.versions = make(map[string]*nativeDefinitionHints)
 		}
-		versions[name] = hints
+		held.versions[version.name] = hints
+		held.bytes += len(version.name) + nativeHintBytes(hints)
 	}
 	if dropped != 0 {
 		// A count only: the names and expressions are the cluster's.
 		providerLog(nil).Debugw("printer columns left out", "count", dropped)
 	}
-	return versions
+	return held
 }
 
-// nativeSchemaStatus reads what the schema of a version declares under status.
-func nativeSchemaStatus(version map[string]any) (phase bool, conditions *resourcev2.ConditionsHint) {
-	status, _, _ := unstructured.NestedFieldNoCopy(version, "schema", "openAPIV3Schema", "properties", "status", "properties")
-	members, _ := status.(map[string]any)
-	word, _ := members["phase"].(map[string]any)
-	phase = word["type"] == "string"
-	list, _ := members["conditions"].(map[string]any)
-	if list["type"] != "array" {
-		return phase, nil
+func nativeHintBytes(hints *nativeDefinitionHints) int {
+	bytes := 0
+	for i := range hints.Columns {
+		bytes += nativeColumnBytes(&hints.Columns[i])
 	}
-	items, _ := list["items"].(map[string]any)
-	item, _ := items["properties"].(map[string]any)
-	member := func(name string) string {
-		if _, declared := item[name]; declared {
-			return name
-		}
-		return ""
+	if c := hints.Conditions; c != nil {
+		bytes += len(c.Type) + len(c.Status) + len(c.Reason) + len(c.Message) + len(c.Time)
 	}
-	hint := resourcev2.ConditionsHint{
-		Path: nativeConditionsPath, Type: member("type"), Status: member("status"),
-		Reason: member("reason"), Message: member("message"), Time: member("lastTransitionTime"),
-	}
-	if hint.Type == "" || hint.Status == "" {
-		return phase, nil
-	}
-	return phase, &hint
+	return bytes
 }
 
-// nativePrinterColumns is the column hints of a version's printer columns, and how many columns are not among them. The columns that are always shown (priority 0) come first, and
-// each of the two sets keeps the definition's order.
-func nativePrinterColumns(listed []any) ([]resourcev2.ColumnHint, int) {
+func nativeColumnBytes(column *resourcev2.ColumnHint) int {
+	bytes := len(column.ID) + len(column.Title) + len(column.Description)
+	for _, segment := range column.Path {
+		bytes += len(segment)
+	}
+	return bytes
+}
+
+// nativePrinterColumns is the column hints of a version's printer columns, read against the version's schema, and how many columns are not among them. The columns that are always
+// shown (priority 0) come first, and each of the two sets keeps the definition's order.
+func nativePrinterColumns(listed []any, root map[string]any) ([]resourcev2.ColumnHint, int) {
 	scanned := listed[:min(len(listed), nativeColumnsScanned)]
+	described := newNativeSchema(root)
 	var kept []resourcev2.ColumnHint
 	size := 0
 	for priority := range 2 {
@@ -174,13 +245,10 @@ func nativePrinterColumns(listed []any) ([]resourcev2.ColumnHint, int) {
 				continue
 			}
 			column, ok := nativePrinterColumn(definition)
-			if !ok || slices.ContainsFunc(kept, func(other resourcev2.ColumnHint) bool { return other.ID == column.ID }) {
+			if !ok || slices.ContainsFunc(kept, func(other resourcev2.ColumnHint) bool { return other.ID == column.ID }) || !described.scalar(column.Path) {
 				continue
 			}
-			bytes := len(column.ID) + len(column.Title) + len(column.Description)
-			for _, segment := range column.Path {
-				bytes += len(segment)
-			}
+			bytes := nativeColumnBytes(&column)
 			if size+bytes > nativeColumnBytesPerType {
 				continue
 			}
@@ -200,7 +268,7 @@ func nativeColumnPriority(definition map[string]any) int {
 }
 
 // nativePrinterColumn is the hint of one printer column, or false for one that is left out: one with a title the SDK refuses, a path that is not a chain of member names, or a
-// value that may be a secret. A description the SDK refuses is left out on its own.
+// name that says its value may be a secret. A description the SDK refuses is left out on its own.
 func nativePrinterColumn(definition map[string]any) (resourcev2.ColumnHint, bool) {
 	var none resourcev2.ColumnHint
 	title, _ := definition["name"].(string)
@@ -278,32 +346,25 @@ func nativeColumnDescription(description string) string {
 	return nativeClip(folded.String(), resourcev2.MaxColumnDescriptionBytes)
 }
 
-// nativeWithheldPaths are the paths no column shows: what the Secret projection keeps from every read (data, stringData and the manifest `kubectl apply` keeps in an annotation),
-// and binaryData. A definition does not say which of its types hold secrets, so they are withheld from all.
-var nativeWithheldPaths = sync.OnceValue(func() []resourcev2.FieldPath {
+// nativeWithheldNames are the names no column's path holds, at any depth: the members the Secret projection keeps from every read (data, stringData and the annotation that holds
+// the manifest `kubectl apply` keeps), and binaryData. A definition does not say which of its members hold secrets, so the names are withheld wherever they stand.
+var nativeWithheldNames = sync.OnceValue(func() []string {
 	limited, _ := resourcers.ProjectionLimits(schema.GroupVersionResource{Version: "v1", Resource: "secrets"})
-	paths := []resourcev2.FieldPath{{"binaryData"}}
+	names := []string{"binaryData"}
 	unescape := strings.NewReplacer("~1", "/", "~0", "~")
 	for _, pointer := range limited {
-		segments := strings.Split(strings.TrimPrefix(pointer, "/"), "/")
-		for i := range segments {
-			segments[i] = unescape.Replace(segments[i])
-		}
-		paths = append(paths, segments)
+		names = append(names, unescape.Replace(pointer[strings.LastIndexByte(pointer, '/')+1:]))
 	}
-	return paths
+	return names
 })
 
-// nativeSecretPath reports a path whose value may be a secret: one at, under or holding a withheld path, or one with a member named as a credential (the SDK's rule for a label key).
+// nativeSecretPath reports a path with a member named as one that holds secrets: a withheld name, or a credential (the SDK's rule for a label key).
 func nativeSecretPath(path resourcev2.FieldPath) bool {
-	for _, withheld := range nativeWithheldPaths() {
-		n := min(len(path), len(withheld))
-		if slices.Equal(path[:n], withheld[:n]) {
-			return true
-		}
-	}
 	var undeclared *resourcev2.HistoryPolicy
-	return slices.ContainsFunc(path, func(segment string) bool { return undeclared.LabelDisposition(segment, "") != resourcev2.LabelRecord })
+	return slices.ContainsFunc(path, func(segment string) bool {
+		return undeclared.LabelDisposition(segment, "") != resourcev2.LabelRecord ||
+			slices.ContainsFunc(nativeWithheldNames(), func(name string) bool { return strings.EqualFold(name, segment) })
+	})
 }
 
 // nativeMemberPath reads a JSONPath that is a chain of member names, as the server's own parser reads them: ".name", and "['name']", where "\." is a dot of the name. Every
