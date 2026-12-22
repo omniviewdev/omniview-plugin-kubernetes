@@ -344,7 +344,8 @@ func TestNativeRefreshEndsAnOpenSourceWhoseTypeIsGone(t *testing.T) {
 	refresh()
 	emit()
 	select {
-	case <-ended:
+	case err := <-ended:
+		require.NoError(t, err)
 	case <-time.After(5 * time.Second):
 		t.Fatal("the source of a type that is gone did not end")
 	}

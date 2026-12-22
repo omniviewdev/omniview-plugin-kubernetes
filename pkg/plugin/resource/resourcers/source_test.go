@@ -441,7 +441,7 @@ func liveSource(t *testing.T, cs *clients.ClientSet) *sourceTestEmitter {
 	}()
 	t.Cleanup(func() {
 		cancel()
-		<-done
+		require.ErrorIs(t, <-done, context.Canceled)
 	})
 	for !nextSourceTestEvent(t, emitter).boundary {
 	}
