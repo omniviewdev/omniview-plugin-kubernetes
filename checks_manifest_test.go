@@ -12,7 +12,6 @@ import (
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types/capability"
 	"github.com/stretchr/testify/require"
-	"go.yaml.in/yaml/v3"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -32,21 +31,15 @@ func TestWorkloadChecksManifest(t *testing.T) {
 	info, err := file.Stat()
 	require.NoError(t, err)
 	require.True(t, info.Mode().IsRegular())
-	require.LessOrEqual(t, info.Size(), int64(256<<10))
-	decoder := yaml.NewDecoder(file)
-	decoder.KnownFields(true)
-	var pack check.Pack
-	require.NoError(t, decoder.Decode(&pack))
-	require.ErrorIs(t, decoder.Decode(new(yaml.Node)), io.EOF)
-	require.Equal(t, check.PackSchema, pack.Schema)
+	data, err := io.ReadAll(file)
+	require.NoError(t, err)
+	pack, err := check.DecodePack(data)
+	require.NoError(t, err)
+	require.Empty(t, check.Validate(meta.ID, pack))
 	require.Len(t, pack.Checks, 1)
 
 	rule := pack.Checks[0]
 	require.Equal(t, meta.ID+"/pod.restarts", rule.ID)
-	_, err = rule.Major()
-	require.NoError(t, err)
-	require.NoError(t, check.ValidSeverity(rule.Severity))
-	require.True(t, rule.Category.Valid())
 	require.Equal(t, check.MaturityStable, rule.Maturity)
 	require.Equal(t, check.Target{Provider: pluginid.ResourceProvider, Type: "k8s:/pods"}, rule.Target)
 	require.Empty(t, rule.Needs)

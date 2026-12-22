@@ -339,7 +339,8 @@ func TestNativeCatalogPresentationFitsBesideALargeCatalog(t *testing.T) {
 	remaining := nativeCatalogRoom(snapshot.catalog)
 	require.GreaterOrEqual(t, remaining.nodes, 0)
 	require.False(t, remaining.take(nativeCostOf(nativeBasePresentation(bindings["k8s:example.com/widgets5999"]))), "the room that is left is used")
-	require.Positive(t, grouped)
+	// The floor was 1,000 until every type declared the createdAt fact, which costs one node of the frame's budget for each type of the catalog: 561 types fit now.
+	require.Greater(t, grouped, 500)
 	require.Less(t, grouped, definitions)
 	entries := logs.FilterMessageSnippet("presentation").All()
 	require.Len(t, entries, 1)

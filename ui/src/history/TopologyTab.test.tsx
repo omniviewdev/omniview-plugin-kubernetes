@@ -245,7 +245,8 @@ describe('the same neighbourhood in Rings and Structure', () => {
       ],
     ));
 
-    expect(radio('Rings')).toBeChecked();
+    expect(radio('Structure')).toBeChecked();
+    fireEvent.click(radio('Rings'));
     expect(screen.queryByRole('combobox', { name: 'Lens' })).toBeNull();
     fireEvent.click(radio('List'));
     const originals = members();
@@ -297,7 +298,6 @@ describe('the same neighbourhood in Rings and Structure', () => {
   it('keeps a closed frame closed through a read made again, and opens every frame of another grouping', async () => {
     const { history } = mount();
     await answer(history);
-    fireEvent.click(radio('Structure'));
     fireEvent.click(screen.getByRole('button', { name: 'Collapse shop' }));
     expect(screen.getByRole('button', { name: 'Expand shop' })).toBeInTheDocument();
 
@@ -318,7 +318,6 @@ describe('the same neighbourhood in Rings and Structure', () => {
   it('offers Traffic and Dependencies only when a line of that kind reaches the object', async () => {
     const { history } = mount();
     await answer(history);
-    fireEvent.click(radio('Structure'));
     const lenses = () => within(screen.getByRole('combobox', { name: 'Lens' })).getAllByRole('option').map((option) => option.textContent);
 
     expect(lenses()).toContain('Ownership');
@@ -347,7 +346,6 @@ describe('the same neighbourhood in Rings and Structure', () => {
       history.change({ data: true });
     });
     const subscriptions = history.listening();
-    fireEvent.click(radio('Structure'));
     choose('Lens', 'Placement');
     fireEvent.click(radio('List'));
     expect(members()).toEqual(['web-7d9', 'worker-a']);
@@ -369,7 +367,6 @@ describe('the same neighbourhood in Rings and Structure', () => {
     const { history } = mount();
     await answer(history);
     await answerStrip(history, gaps);
-    fireEvent.click(radio('Structure'));
     fireEvent.keyDown(screen.getByRole('slider'), { key: 'ArrowLeft' });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(300);

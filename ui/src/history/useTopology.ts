@@ -80,7 +80,7 @@ type Closed = { readonly drawing: string; readonly ids: ReadonlySet<string> };
  * the runtime's for what reaches the object, so that this tab and the Graph page offer the same.
  */
 function useDrawing(read: GraphRead, kindName: (type: string) => string): Drawing {
-  const [layout, setLayout] = useState<GraphStructureControls['layout']>('rings');
+  const [layout, setLayout] = useState<GraphStructureControls['layout']>('flow');
   const [lensId, setLensId] = useState(graphLenses.ownership.id);
   const [group, setGroup] = useState('default');
   const [directions, setDirections] = useState<Readonly<Partial<Record<string, GraphFlowDirection>>>>({});

@@ -57,8 +57,14 @@ async function answer(history: HistoryDouble, read = around()) {
 
 const current = () => drawn.at(-1)!;
 
+/** Chooses a layout in the tab, and says where in what was drawn that layout begins. */
+function choose(layout: 'Structure' | 'Rings') {
+  fireEvent.click(screen.getByRole('radio', { name: layout }));
+  return drawn.length - 1;
+}
+
 describe('what the tab asks of the canvas', () => {
-  it('is rings, with the steps it read and one fit key, for every read: a resource that comes in a refresh is not a reason to lay out or fit again', async () => {
+  it('is Structure with one fit key for every read: a resource that comes in a refresh is not a reason to lay out or fit again', async () => {
     const history = mount();
     await answer(history);
     expect(current().nodes).toHaveLength(2);
@@ -67,37 +73,52 @@ describe('what the tab asks of the canvas', () => {
     });
     await answer(history, around(true));
 
-    expect(current()).toMatchObject({
-      nodes: [{ label: 'web-7d9', step: 0 }, { label: 'web-7d', step: 1 }, { label: 'web', step: 2 }],
-    });
+    expect(current().nodes.map(({ label }) => label).sort()).toEqual(['web', 'web-7d', 'web-7d9']);
     for (const props of drawn) {
-      expect(props).toMatchObject({ layout: 'rings', steps: 2, fit: drawn[0]?.fit });
+      expect(props).toMatchObject({ layout: 'flow', fit: drawn[0]?.fit });
     }
   });
 
-  it('is given the same nodes for an answer that says what the last said, so that nothing it draws is made again for it', async () => {
+  it('stays Rings, once chosen, with the steps it read and one fit key through a refresh', async () => {
     const history = mount();
     await answer(history);
+    const chosen = choose('Rings');
+    act(() => {
+      history.change({ data: true });
+    });
+    await answer(history, around(true));
+
+    expect(current()).toMatchObject({
+      nodes: [{ label: 'web-7d9', step: 0 }, { label: 'web-7d', step: 1 }, { label: 'web', step: 2 }],
+    });
+    for (const props of drawn.slice(chosen)) {
+      expect(props).toMatchObject({ layout: 'rings', steps: 2, fit: drawn[chosen]?.fit });
+    }
+  });
+
+  it.each(['Structure', 'Rings'] as const)('gives %s the same nodes for an answer that says what the last said, so that nothing it draws is made again for it', async (layout) => {
+    const history = mount();
+    await answer(history);
+    const chosen = choose(layout);
     act(() => {
       history.change({ data: true });
     });
     await answer(history, { ...around(), settled: at('2026-12-05T00:00:30Z') });
 
     expect(history.readsOf('neighbourhood')).toHaveLength(2);
-    expect(drawn.length).toBeGreaterThan(0);
-    for (const props of drawn) {
-      expect(props.nodes).toBe(drawn[0]?.nodes);
-      expect(props.edges).toBe(drawn[0]?.edges);
+    for (const props of drawn.slice(chosen)) {
+      expect(props.nodes).toBe(drawn[chosen]?.nodes);
+      expect(props.edges).toBe(drawn[chosen]?.edges);
     }
   });
 
-  it('draws what it last read as not observed, in Rings and in Structure, while the host is not watching the kind', async () => {
+  it('draws what it last read as not observed, in Structure and in Rings, while the host is not watching the kind', async () => {
     const history = mount({ ...FOLLOWED, connected: false });
     await answer(history);
-    expect(current()).toMatchObject({ layout: 'rings', nodes: [{ state: 'last-seen' }, { state: 'last-seen' }], edges: [{ state: 'last-seen' }] });
-
-    fireEvent.click(screen.getByRole('radio', { name: 'Structure' }));
     expect(current()).toMatchObject({ layout: 'flow', nodes: [{ state: 'last-seen' }, { state: 'last-seen' }], edges: [{ state: 'last-seen' }] });
+
+    choose('Rings');
+    expect(current()).toMatchObject({ layout: 'rings', nodes: [{ state: 'last-seen' }, { state: 'last-seen' }], edges: [{ state: 'last-seen' }] });
   });
 
   it('keeps the selected owner and original relationship through a Structure refresh and back to Rings', async () => {
@@ -106,9 +127,10 @@ describe('what the tab asks of the canvas', () => {
     await answer(history, read);
     const centreId = read.nodes[0]!.resource.addressKey;
     const owner = read.nodes[1]!.resource.addressKey;
+    choose('Rings');
     const original = current().edges[0]!;
 
-    fireEvent.click(screen.getByRole('radio', { name: 'Structure' }));
+    choose('Structure');
     expect(current()).toMatchObject({ layout: 'flow', direction: 'right', spine: ['hierarchy'], centreId });
     expect(current().edges).toMatchObject([{ id: original.id, from: owner, to: centreId, role: 'hierarchy' }]);
 
