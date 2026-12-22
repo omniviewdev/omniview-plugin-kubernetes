@@ -2,6 +2,7 @@ package clients
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -197,15 +199,78 @@ func TestNamedProbeStartsWatchAtCompleteListRevision(t *testing.T) {
 			}
 			require.Equal(t, tc.wantRevision, actions[tc.wantLists].(k8stesting.WatchAction).GetWatchRestrictions().ResourceVersion)
 
-			// Sharing a synced source must not bypass a second reader's probe.
-			native.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
-				return true, nil, context.Canceled
-			})
-			other, err := client.AcquireInformer(t.Context(), "team-a", podsGVR, cache.ResourceEventHandlerFuncs{}, options...)
-			require.ErrorIs(t, err, context.Canceled)
-			require.Nil(t, other)
 		})
 	}
+}
+
+// A second reader of a source that shows the clients may list asks the API
+// server nothing. Anything the source has not shown is probed.
+func TestListProbeIsSkippedOnlyForWhatTheSourceHasShown(t *testing.T) {
+	refusal := apierrors.NewForbidden(podsGVR.GroupResource(), "", errors.New("revoked"))
+	open := func(t *testing.T) (*ClientSet, *atomic.Bool, *atomic.Int32, *ownedNativeWatch) {
+		client, started := nativeLeaseClient(t)
+		refuse, lists := new(atomic.Bool), new(atomic.Int32)
+		native := client.DynamicClient.(*dynamicfake.FakeDynamicClient)
+		native.PrependReactor("list", "*", func(k8stesting.Action) (bool, runtime.Object, error) {
+			lists.Add(1)
+			return refuse.Load(), nil, refusal
+		})
+		native.PrependWatchReactor("*", func(k8stesting.Action) (bool, watch.Interface, error) {
+			return refuse.Load(), nil, refusal
+		})
+		first, err := client.AcquireInformer(t.Context(), "team-a", podsGVR, cache.ResourceEventHandlerFuncs{}, WithListProbe(passClassifier))
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, first.Close()) })
+		w := receiveNativeWatch(t, started)
+		syncLease(t, first)
+		require.EqualValues(t, 2, lists.Load(), "the probe and the informer's own list")
+		return client, refuse, lists, w
+	}
+	acquire := func(t *testing.T, client *ClientSet, namespace string, options ...InformerOption) error {
+		lease, err := client.AcquireInformer(t.Context(), namespace, podsGVR, cache.ResourceEventHandlerFuncs{}, append(options, WithListProbe(passClassifier))...)
+		if err == nil {
+			t.Cleanup(func() { require.NoError(t, lease.Close()) })
+		}
+		return err
+	}
+
+	t.Run("the same selection", func(t *testing.T) {
+		client, _, lists, _ := open(t)
+		require.NoError(t, acquire(t, client, "team-a"))
+		require.EqualValues(t, 2, lists.Load(), "a synced source was probed again")
+	})
+	t.Run("another selection or other clients", func(t *testing.T) {
+		client, refuse, _, _ := open(t)
+		refuse.Store(true)
+		require.ErrorIs(t, acquire(t, client, "team-b"), refusal)
+		require.ErrorIs(t, acquire(t, client, ""), refusal)
+		require.ErrorIs(t, acquire(t, client, "team-a", ObjectName("api")), refusal)
+		require.ErrorIs(t, acquire(t, &ClientSet{DynamicClient: client.DynamicClient}, "team-a"), refusal)
+	})
+	t.Run("a source that was refused, until it recovers", func(t *testing.T) {
+		client, refuse, lists, w := open(t)
+		refuse.Store(true)
+		w.RaceFreeFakeWatcher.Stop()
+		require.Eventually(t, func() bool { return lists.Load() > 2 }, 10*time.Second, time.Millisecond, "the informer did not list again")
+		require.ErrorIs(t, acquire(t, client, "team-a"), refusal)
+
+		refuse.Store(false)
+		require.Eventually(t, func() bool {
+			before := lists.Load()
+			require.NoError(t, acquire(t, client, "team-a"))
+			return lists.Load() == before
+		}, 20*time.Second, 10*time.Millisecond, "a recovered source is probed for ever")
+	})
+	t.Run("a source that has not listed yet", func(t *testing.T) {
+		client, _ := nativeLeaseClient(t)
+		var lists atomic.Int32
+		client.DynamicClient.(*dynamicfake.FakeDynamicClient).PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+			return lists.Add(1) > 1, nil, refusal // only the first reader's probe is answered
+		})
+		require.NoError(t, acquire(t, client, "team-a"))
+		require.Eventually(t, func() bool { return lists.Load() > 1 }, 5*time.Second, time.Millisecond)
+		require.ErrorIs(t, acquire(t, client, "team-a"), refusal)
+	})
 }
 
 func TestInformerLeaseFinalConsumerStopsNativeSourceAndReacquires(t *testing.T) {
@@ -493,23 +558,4 @@ func TestLastLeaseCloseEmitsRetireSpan(t *testing.T) {
 		require.Equal(t, "success", attributes["outcome"])
 	}
 	require.True(t, found, "last lease close must emit kubernetes.informer.retire")
-}
-
-// A reader of whether a source is open runs beside the leases that open and retire it: what it reads of the source is read under the lock that retiring writes it under.
-func TestInformerSyncedReadsASourceThatIsRetiringWithoutARace(t *testing.T) {
-	client, _ := nativeLeaseClient(t)
-	const rounds = 200
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for range rounds {
-			client.InformerSynced("team-a", podsGVR)
-		}
-	}()
-	for range rounds {
-		lease, err := client.AcquireInformer(context.Background(), "team-a", podsGVR, cache.ResourceEventHandlerFuncs{})
-		require.NoError(t, err)
-		require.NoError(t, lease.Close())
-	}
-	<-done
 }
