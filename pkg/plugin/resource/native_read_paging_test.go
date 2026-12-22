@@ -14,6 +14,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/omniviewdev/plugin-sdk/pkg/contract"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	resourceplugin "github.com/omniviewdev/plugin-sdk/pkg/resource/v2/plugin"
 	resourcepb "github.com/omniviewdev/plugin-sdk/proto/resource/v2"
@@ -565,7 +566,7 @@ func requireNativeChunkWire(t *testing.T, page resourcev2.SourcePage) {
 	t.Helper()
 	wirePage, err := resourcev2.ToProtoSourcePage(page)
 	require.NoError(t, err)
-	response := &resourcepb.Response{Version: resourcev2.WireVersion, Result: &resourcepb.Response_Page{Page: wirePage}}
+	response := &resourcepb.Response{Version: contract.ResourceWire, Result: &resourcepb.Response_Page{Page: wirePage}}
 	wire, err := proto.Marshal(response)
 	require.NoError(t, err)
 	require.NoError(t, resourceplugin.ValidateWire(wire, response.ProtoReflect().Descriptor()))

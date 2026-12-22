@@ -44,6 +44,7 @@ func (d *DeploymentResourcer) GetActions(
 	return []sdkaction.Descriptor{
 		{
 			ID:           "restart",
+			Keywords:     []string{"restart", "redeploy"},
 			Label:        "Rollout Restart",
 			Description:  "Restart all pods in this deployment via a rolling update",
 			Icon:         "refresh",
@@ -60,6 +61,7 @@ func (d *DeploymentResourcer) GetActions(
 		},
 		{
 			ID:           "rollout-restart",
+			Keywords:     []string{"restart", "redeploy"},
 			Label:        "Restart without waiting",
 			Description:  "Restart all pods via a rolling update and return immediately; read the object to follow the rollout.",
 			Icon:         "refresh",
@@ -74,6 +76,7 @@ func (d *DeploymentResourcer) GetActions(
 		},
 		{
 			ID:          "scale",
+			Keywords:    []string{"replicas", "resize"},
 			Label:       "Scale",
 			Description: "Change the number of replicas",
 			Icon:        "scaling",

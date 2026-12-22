@@ -355,6 +355,7 @@ func buildNativeTypes(ctx context.Context, read nativeDiscovery) (map[string]nat
 			}
 		}
 	}
+	applyNativeSearchWords(result)
 	for token, binding := range result {
 		binding.Subresources = make(map[string]metav1.APIResource)
 		for _, list := range lists {
