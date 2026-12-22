@@ -74,25 +74,19 @@ export function kindFailure(error: unknown): KindFailure | undefined {
 }
 
 /**
- * What the state of a binding says went wrong, in the words the host tells it (`DataState`): the code and the host's own sentence, never a plugin's text. A denial is a refusal, except a code that says the person must sign in; a source that cannot be reached
+ * What the state of a binding says went wrong (`DataState`). A denial is a refusal, except a code that says the person must sign in; a source that cannot be reached
  * is unreachable; a binding the host refuses for a type that no catalog holds is unsupported; every other failure is a failure. A phase that is no failure says nothing.
+ * The words are the runtime's (`listSourceStateOf`): it words a failure by its code and reason, and never repeats the text that came with the error.
  */
 export function stateFailure(state: DataState): KindFailure | undefined {
   const { phase, error } = state;
   if (phase === 'idle' || phase === 'loading' || phase === 'ready') return undefined;
   const kind = phase === 'denied' ? (error?.code === 'UNAUTHORIZED' ? 'needs-sign-in' : 'denied')
     : phase === 'unavailable' ? 'unreachable' : error?.code === 'UNSUPPORTED' ? 'unsupported' : 'failed';
-  if (!error) return { kind };
-
-  // Older hosts use the supplied sentence verbatim. Give them safe words too.
-  const fallback = kind === 'denied' ? 'Access to this data was refused.'
-    : kind === 'needs-sign-in' ? 'Sign in again, then reconnect.'
-      : kind === 'unreachable' ? 'Check the cluster connection and try again.'
-        : error.code === 'sourceViewSyncFailed' ? 'The source could not finish syncing. Retry to load a fresh copy.'
-          : 'This data could not be read. Check the connection and try again.';
-  const mapped = listSourceStateOf({ ...state, error: { ...error, message: fallback } });
-  const traceId = 'traceId' in error && typeof error.traceId === 'string' ? error.traceId : undefined;
-  return { kind, message: mapped.kind === 'failed' ? mapped.message ?? fallback : fallback, ...(traceId && { traceId }) };
+  const said = listSourceStateOf(state);
+  if (!error || said.kind !== 'failed') return { kind };
+  const { message, traceId } = said;
+  return { kind, ...(message && { message }), ...(traceId && { traceId }) };
 }
 
 /** The runtime's first read failure, before any row projection. */

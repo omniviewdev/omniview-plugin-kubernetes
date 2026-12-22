@@ -811,7 +811,7 @@ describe('what the host took back is never drawn again without a new delivery', 
 
     expect(result.current.record).toBe(wanted);
     expect(result.current.state).toEqual({ kind: 'loaded' });
-    expect(result.current.failure).toEqual({ kind: 'unreachable', message: 'Check the cluster connection and try again.' });
+    expect(result.current.failure).toEqual({ kind: 'unreachable', message: expect.any(String) });
   });
 
   it('does not carry a withdrawal to another object: the route that moves starts clean', () => {
@@ -1032,22 +1032,24 @@ describe('the connection and the read, as the lists word them', () => {
 
   it('files a refusal of the read as denied, and shows no object beside it: the host took it back', () => {
     answer({ read: 'denied', error: FORBIDDEN });
-    expect(render().result.current.state).toEqual({ kind: 'denied', message: 'Access to this data was refused.' });
+    expect(render().result.current.state).toEqual({ kind: 'denied', message: expect.any(String) });
     cleanup();
 
     answer({ object: deployment('cart-api'), read: 'denied', error: FORBIDDEN });
     const { result } = render();
-    expect(result.current.state).toEqual({ kind: 'denied', message: 'Access to this data was refused.' });
+    expect(result.current.state).toEqual({ kind: 'denied', message: expect.any(String) });
     expect(result.current.record).toBeUndefined();
   });
 
-  it('says a read that failed, with the host\'s own words', () => {
+  it('says a read that failed, in words that are not the error\'s', () => {
     answer({ read: 'failed', error: BROKEN });
-    expect(render().result.current.state).toEqual({ kind: 'failed', message: 'This data could not be read. Check the connection and try again.' });
+    const { state } = render().result.current;
+    expect(state).toEqual({ kind: 'failed', message: expect.any(String) });
+    expect(JSON.stringify(state)).not.toContain(BROKEN.message);
     cleanup();
 
     answer({ object: deployment('cart-api'), read: 'failed', error: BROKEN });
-    expect(render().result.current.failure).toEqual({ kind: 'failed', message: 'This data could not be read. Check the connection and try again.' });
+    expect(render().result.current.failure).toEqual({ kind: 'failed', message: expect.any(String) });
   });
 });
 
