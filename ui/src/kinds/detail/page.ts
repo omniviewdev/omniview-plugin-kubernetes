@@ -19,6 +19,7 @@ export function detailPage(kind: DetailedKind, resolve: (ref: ObjectRef) => Link
   const useSource = withEditor ? useDetailEditor : data === undefined ? undefined : dataSourceOf(data);
   return {
     kind: 'detail',
+    resourceType: typeKeyOf(kind),
     definition: {
       kind: kind.kind,
       // The kind's glyph, and the key of its type's visual: the header and the tab draw the object's visual over both.

@@ -241,7 +241,7 @@ func TestRBACPermissionsRefreshFencesPagesAndRetainsPartialUncertainty(t *testin
 	client.KubeClient = kube
 	scheme := runtime.NewScheme()
 	require.NoError(t, rbacv1.AddToScheme(scheme))
-	client.DynamicClient = dynamicfake.NewSimpleDynamicClient(scheme, role)
+	client.DynamicClient = dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme, map[schema.GroupVersionResource]string{nativeAPIServiceResource: "APIServiceList"}, role)
 	provider := refreshTestProvider()
 	ctx, connection := refreshTestContext("rbac-refresh")
 	require.NoError(t, provider.startNativeConnection(ctx, connection, client))

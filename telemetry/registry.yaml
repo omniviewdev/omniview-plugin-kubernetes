@@ -85,6 +85,11 @@ attributes:
     class: technical
     owner: kubernetes
     max_len: 64
+  dry_run:
+    type: bool
+    class: technical
+    owner: kubernetes
+    note: "the call only tried a write (dryRun=All): it stored nothing"
   duration_ms:
     type: int
     class: technical
@@ -699,26 +704,26 @@ spans:
     expires: never
     sampling: always_keep_errors
     sources: [plugin]
-    attributes: [continued, count, duration_ms, error.class, error.reason, error.type, items, k8s.reason, k8s.status_code, names, namespaces, omniview.count_bucket, omniview.k8s.scope, omniview.resource.kind_class, outcome]
+    attributes: [continued, count, dry_run, duration_ms, error.class, error.reason, error.type, items, k8s.reason, k8s.status_code, names, namespaces, omniview.count_bucket, omniview.k8s.scope, omniview.resource.kind_class, outcome]
   kubernetes.resource.delete:
     owner: kubernetes
     expires: never
     sampling: always_keep_errors
     sources: [plugin]
-    attributes: [continued, count, duration_ms, error.class, error.reason, error.type, items, k8s.reason, k8s.status_code, names, namespaces, omniview.count_bucket, omniview.k8s.scope, omniview.resource.kind_class, outcome]
+    attributes: [continued, count, dry_run, duration_ms, error.class, error.reason, error.type, items, k8s.reason, k8s.status_code, names, namespaces, omniview.count_bucket, omniview.k8s.scope, omniview.resource.kind_class, outcome]
   kubernetes.resource.get:
     owner: kubernetes
     expires: never
     sampling: always_keep_errors
     sources: [plugin]
-    attributes: [continued, count, duration_ms, error.class, error.reason, error.type, items, k8s.reason, k8s.status_code, names, namespaces, omniview.count_bucket, omniview.k8s.scope, omniview.resource.kind_class, outcome]
+    attributes: [continued, count, dry_run, duration_ms, error.class, error.reason, error.type, items, k8s.reason, k8s.status_code, names, namespaces, omniview.count_bucket, omniview.k8s.scope, omniview.resource.kind_class, outcome]
   kubernetes.resource.list:
     owner: kubernetes
     expires: never
     sampling: always_keep_errors
     sources: [plugin]
-    attributes: [continued, count, duration_ms, error.class, error.reason, error.type, items, k8s.reason, k8s.status_code, names, namespaces, omniview.count_bucket, omniview.k8s.scope, omniview.resource.kind_class, outcome]
-  resource.provider.request:
+    attributes: [continued, count, dry_run, duration_ms, error.class, error.reason, error.type, items, k8s.reason, k8s.status_code, names, namespaces, omniview.count_bucket, omniview.k8s.scope, omniview.resource.kind_class, outcome]
+  kubernetes.resource.request:
     owner: kubernetes
     expires: never
     sampling: always_keep_errors
@@ -729,13 +734,13 @@ spans:
     expires: never
     sampling: always_keep_errors
     sources: [plugin]
-    attributes: [continued, count, duration_ms, error.class, error.reason, error.type, items, k8s.reason, k8s.status_code, names, namespaces, omniview.count_bucket, omniview.k8s.scope, omniview.resource.kind_class, outcome]
+    attributes: [continued, count, dry_run, duration_ms, error.class, error.reason, error.type, items, k8s.reason, k8s.status_code, names, namespaces, omniview.count_bucket, omniview.k8s.scope, omniview.resource.kind_class, outcome]
   kubernetes.resource.update:
     owner: kubernetes
     expires: never
     sampling: always_keep_errors
     sources: [plugin]
-    attributes: [continued, count, duration_ms, error.class, error.reason, error.type, items, k8s.reason, k8s.status_code, names, namespaces, omniview.count_bucket, omniview.k8s.scope, omniview.resource.kind_class, outcome]
+    attributes: [continued, count, dry_run, duration_ms, error.class, error.reason, error.type, items, k8s.reason, k8s.status_code, names, namespaces, omniview.count_bucket, omniview.k8s.scope, omniview.resource.kind_class, outcome]
   kubernetes.rollout.preflight:
     owner: kubernetes
     expires: never

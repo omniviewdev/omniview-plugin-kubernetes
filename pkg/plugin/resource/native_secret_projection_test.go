@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniviewdev/plugin-sdk/pkg/contract"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	resourcepb "github.com/omniviewdev/plugin-sdk/proto/resource/v2"
 	"github.com/stretchr/testify/assert"
@@ -153,7 +154,7 @@ func pageOnTheWire(t *testing.T, page resourcev2.SourcePage) [][]byte {
 	require.NoError(t, err)
 	wire, err := resourcev2.ToProtoSourcePage(page)
 	require.NoError(t, err)
-	message, err := proto.Marshal(&resourcepb.Response{Version: resourcev2.WireVersion, Result: &resourcepb.Response_Page{Page: wire}})
+	message, err := proto.Marshal(&resourcepb.Response{Version: contract.ResourceWire, Result: &resourcepb.Response_Page{Page: wire}})
 	require.NoError(t, err)
 	return [][]byte{encoded, message}
 }

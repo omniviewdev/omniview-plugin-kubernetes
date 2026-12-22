@@ -55,7 +55,7 @@ func dataInspectDescriptor() sdkaction.Descriptor {
 	return sdkaction.Descriptor{
 		ID:           dataInspectAction,
 		Label:        "Describe what the keys hold",
-		Description:  "Reads this ConfigMap or Secret and describes what its keys hold that is public: certificates and their chain, certificate requests, public keys, what kind of private key a key holds (never the key), the registries of a pull Secret (never a password) and the claims of a service account token (never the token).",
+		Description:  "Describes what the keys of this ConfigMap or Secret hold that is public. It reads certificates and their chain, certificate requests, public keys, what kind of private key a key holds (never the key), the registries of a pull Secret (never a password) and the claims of a service account token (never the token).",
 		Icon:         "shield-check",
 		Group:        "inspection",
 		Order:        80,

@@ -16,6 +16,11 @@ import (
 // asks 1.18 of a connection it offers a preview.
 var nativeDryRunFloor = version.MajorMinor(1, 18)
 
+// nativePatchFloor is the oldest release a field patch is offered on. A patch is all or none only where the server
+// refuses a member it does not know (fieldValidation=Strict): before 1.23 the parameter is unknown and before 1.25 it
+// is off by default, and such a server drops the member, stores the rest and answers success. It is GA in 1.27.
+var nativePatchFloor = version.MajorMinor(1, 27)
+
 // nativeRelease is the release of the API server of a connection, as the server said it
 // (the version the connection probe reads, GET /version). Its zero value is a release the
 // server did not say, or said as what is not a version: nothing can be relied on of such a
@@ -42,6 +47,11 @@ func (r nativeRelease) known() bool {
 // servesDryRun reports whether the release is one whose dry run the plugin relies on.
 func (r nativeRelease) servesDryRun() bool {
 	return r.version != nil && r.version.AtLeast(nativeDryRunFloor)
+}
+
+// servesPatch reports whether the release is one a field patch is offered on.
+func (r nativeRelease) servesPatch() bool {
+	return r.version != nil && r.version.AtLeast(nativePatchFloor)
 }
 
 // readNativeRelease asks the server for its release, the way the probe of the connection

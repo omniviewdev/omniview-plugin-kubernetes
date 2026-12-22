@@ -48,6 +48,7 @@ func (c *CronJobResourcer) GetActions(
 	return []sdkaction.Descriptor{
 		{
 			ID:           "trigger",
+			Keywords:     []string{"run", "manual"},
 			Label:        "Run Now",
 			Description:  "Create a Job from this CronJob's job template immediately",
 			Icon:         "play",
@@ -60,6 +61,7 @@ func (c *CronJobResourcer) GetActions(
 		},
 		{
 			ID:           "suspend",
+			Keywords:     []string{"pause"},
 			Label:        "Suspend",
 			Description:  "Stop scheduling new Jobs for this CronJob",
 			Icon:         "pause",

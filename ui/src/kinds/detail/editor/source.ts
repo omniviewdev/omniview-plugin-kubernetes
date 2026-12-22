@@ -76,23 +76,33 @@ function exactDecimal(text: string): string {
 // Unicode mode matches isolated surrogate code units, not a valid astral character.
 const LONE_SURROGATE = /[\uD800-\uDFFF]/u;
 
-function fromNode(node: unknown, depth = 0): Value {
-  if (depth > 64) throw new RangeError('The YAML exceeds the document depth limit.');
+/** The JSON Pointer of the member a chain of keys names. */
+export const pointer = (path: readonly string[]) => path.map((key) => `/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`).join('');
+
+/** `path` names `node`; it is one stack, pushed and popped as the document is walked. */
+function fromNode(node: unknown, path: string[] = []): Value {
+  if (path.length > 64) throw new RangeError('The YAML exceeds the document depth limit.');
+  const member = (child: unknown, key: string) => {
+    path.push(key);
+    const value = fromNode(child, path);
+    path.pop();
+    return value;
+  };
   if (node === null) return { kind: 'null' };
   if (isMap(node)) {
     const entries: [string, Value][] = [];
     for (const { key, value } of node.items) {
       if (!isScalar(key) || typeof key.value !== 'string') throw new SyntaxError('YAML mapping keys must be strings.');
       if (LONE_SURROGATE.test(key.value)) throw new SyntaxError('YAML mapping keys must be valid Unicode.');
-      entries.push([key.value, fromNode(value, depth + 1)]);
+      entries.push([key.value, member(value, key.value)]);
     }
     return { kind: 'map', value: Object.fromEntries(entries) };
   }
-  if (isSeq(node)) return { kind: 'list', value: node.items.map((item) => fromNode(item, depth + 1)) };
+  if (isSeq(node)) return { kind: 'list', value: node.items.map((item, index) => member(item, String(index))) };
   if (!isScalar(node)) throw new SyntaxError('YAML aliases are not supported.');
   if (typeof node.value === 'bigint') {
     if (node.value < -(1n << 63n) || node.value > (1n << 63n) - 1n) {
-      throw new RangeError('Kubernetes requires signed 64-bit integers.');
+      throw new RangeError(`Kubernetes requires signed 64-bit integers: ${pointer(path) || '/'}.`);
     }
     return { kind: 'int64', value: String(node.value) };
   }
@@ -100,7 +110,7 @@ function fromNode(node: unknown, depth = 0): Value {
     const wideInteger = Number.isInteger(node.value) && !Number.isSafeInteger(node.value);
     const represented = wideInteger ? String(BigInt(node.value)) : String(node.value);
     if (!Number.isFinite(node.value) || exactDecimal(node.source ?? '') !== exactDecimal(represented)) {
-      throw new RangeError('A YAML number cannot be represented without losing precision.');
+      throw new RangeError(`A YAML number cannot be held without losing precision: ${pointer(path) || '/'}.`);
     }
     return { kind: 'double', value: node.value };
   }
@@ -180,24 +190,43 @@ export function canDraftSource(record: ResourceRecord, identity: SourceIdentity)
     string(metadata?.uid) === incarnation && string(metadata?.resourceVersion) === record.sourceRevision;
 }
 
-function equal(left: Value | undefined, right: Value | undefined): boolean {
+/** The exact integer a value holds, or undefined for a value that holds none. */
+function integer(value: Value): bigint | undefined {
+  if (value.kind === 'int64' || value.kind === 'uint64') return BigInt(value.value);
+  return value.kind === 'double' && Number.isInteger(value.value) ? BigInt(value.value) : undefined;
+}
+
+/** With `numeric`, a whole number is its exact value whatever kind it was written as, as the server stores it. */
+export function equal(left: Value | undefined, right: Value | undefined, numeric = false): boolean {
   if (left === right) return true;
-  if (left === undefined || right === undefined || left.kind !== right.kind) return false;
+  if (left === undefined || right === undefined) return false;
+  if (left.kind !== right.kind) {
+    const whole = numeric ? integer(left) : undefined;
+    return whole !== undefined && whole === integer(right);
+  }
   if (left.kind === 'null') return true;
   if (left.kind === 'map' && right.kind === 'map') {
     const entries = Object.entries(left.value);
-    return entries.length === Object.keys(right.value).length && entries.every(([key, child]) => equal(child, right.value[key]));
+    return entries.length === Object.keys(right.value).length && entries.every(([key, child]) => equal(child, right.value[key], numeric));
   }
   if (left.kind === 'list' && right.kind === 'list') {
-    return left.value.length === right.value.length && left.value.every((child, index) => equal(child, right.value[index]));
+    return left.value.length === right.value.length && left.value.every((child, index) => equal(child, right.value[index], numeric));
   }
   return 'value' in left && 'value' in right && Object.is(left.value, right.value);
 }
 
-const IDENTITY_FIELDS = ['name', 'namespace', 'uid', 'resourceVersion'] as const;
+const NAMING_FIELDS = ['name', 'namespace'] as const;
+const IDENTITY_FIELDS = [...NAMING_FIELDS, 'uid', 'resourceVersion'] as const;
 const SERVER_FIELDS = ['managedFields', 'selfLink', 'creationTimestamp', 'generation', 'deletionTimestamp', 'deletionGracePeriodSeconds'] as const;
+/** The members of `metadata` that the cluster owns: a draft's are never carried onto a newer object. The naming members are held by `readDraftSource`. */
+export const CLUSTER_METADATA: ReadonlySet<string> = new Set(['uid', 'resourceVersion', ...SERVER_FIELDS]);
 
-export function checkResourceSource(text: string, baseline: ResourceRecord, identity: SourceIdentity): CheckResult {
+type SourceRead =
+  | { readonly kind: 'invalid'; readonly message: string }
+  | { readonly kind: 'read'; readonly input: Value; readonly saved: Value };
+
+/** The draft as a document of the same object: parsed, and still named as the saved source names it. */
+export function readDraftSource(text: string, baseline: ResourceRecord, identity: SourceIdentity): SourceRead {
   if (!canDraftSource(baseline, identity)) return { kind: 'invalid', message: `The saved source does not identify this ${identity.kind}.` };
   let input: Value;
   try {
@@ -205,16 +234,29 @@ export function checkResourceSource(text: string, baseline: ResourceRecord, iden
   } catch (error) {
     return { kind: 'invalid', message: error instanceof Error ? error.message : 'This YAML could not be read.' };
   }
-  const baselineBody = resourceSourceBody(baseline, identity);
-  const original = fields(baselineBody);
+  const saved = resourceSourceBody(baseline, identity);
+  const original = fields(saved);
   const edited = fields(input);
   const originalMetadata = fields(original?.metadata);
   const editedMetadata = fields(edited?.metadata);
   if (edited === undefined || editedMetadata === undefined || !equal(edited.kind, original?.kind) ||
-    !equal(edited.apiVersion, original?.apiVersion) || IDENTITY_FIELDS.some((key) => !equal(editedMetadata[key], originalMetadata?.[key]))) {
+    !equal(edited.apiVersion, original?.apiVersion) || NAMING_FIELDS.some((key) => !equal(editedMetadata[key], originalMetadata?.[key]))) {
+    return { kind: 'invalid', message: `Keep the ${identity.kind} identity (apiVersion, kind, name and namespace) unchanged.` };
+  }
+  return { kind: 'read', input, saved };
+}
+
+export function checkResourceSource(text: string, baseline: ResourceRecord, identity: SourceIdentity): CheckResult {
+  const read = readDraftSource(text, baseline, identity);
+  if (read.kind === 'invalid') return read;
+  const original = fields(read.saved);
+  const edited = fields(read.input);
+  const originalMetadata = fields(original?.metadata);
+  const editedMetadata = fields(edited?.metadata);
+  if (IDENTITY_FIELDS.some((key) => !equal(editedMetadata?.[key], originalMetadata?.[key]))) {
     return { kind: 'invalid', message: `Keep the ${identity.kind} identity (apiVersion, kind, name, namespace, UID and resource version) unchanged.` };
   }
-  const changed = !equal(edited.status, original?.status) ? 'status' : SERVER_FIELDS.find((key) => !equal(editedMetadata[key], originalMetadata?.[key]));
+  const changed = !equal(edited?.status, original?.status) ? 'status' : SERVER_FIELDS.find((key) => !equal(editedMetadata?.[key], originalMetadata?.[key]));
   if (changed !== undefined) return { kind: 'invalid', message: `The cluster manages ${changed}. Keep it unchanged.` };
-  return { kind: equal(input, baselineBody) ? 'unchanged' : 'valid' };
+  return { kind: equal(read.input, read.saved) ? 'unchanged' : 'valid' };
 }

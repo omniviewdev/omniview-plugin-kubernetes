@@ -2,8 +2,9 @@ name: Release Plugin
 
 # Publishes to the marketplace in the OMNIVIEW_API_URL repository variable as
 # the `omniview` publisher. The tag is the version: push v1.2.3 and 1.2.3 is
-# what gets published; the version committed in plugin.yaml, .package/plugin.yaml,
-# plugin.json and ui/package.json must match it.
+# what gets published; the version committed in plugin.yaml, plugin.json and
+# ui/package.json must match it. The Makefile and hack/package.sh stage the
+# packaged plugin.yaml from plugin.yaml at build time.
 #
 # The build runs on a GitHub-hosted runner. Publishing runs on the self-hosted
 # `omniview` runners, which sit in the marketplace's cluster and reach its API
@@ -60,9 +61,8 @@ jobs:
           const ui = JSON.parse(fs.readFileSync('ui/package.json', 'utf8')).version;
           const manifest = fs.readFileSync('plugin.yaml', 'utf8').match(/^version:\s*(\S+)\s*$/m)?.[1];
           const metadata = JSON.parse(fs.readFileSync('plugin.json', 'utf8')).version;
-          const packaged = fs.readFileSync('.package/plugin.yaml', 'utf8').match(/^version:\s*(\S+)\s*$/m)?.[1];
-          if ([ui, manifest, metadata, packaged].some(value => value !== version)) {
-            throw new Error(`Commit release versions before tagging: requested=${version}, ui=${ui}, manifest=${manifest}, metadata=${metadata}, packaged=${packaged}`);
+          if ([ui, manifest, metadata].some(value => value !== version)) {
+            throw new Error(`Commit release versions before tagging: requested=${version}, ui=${ui}, manifest=${manifest}, metadata=${metadata}`);
           }
           const notesPath = `docs/releases/${version}.md`;
           const notes = fs.readFileSync(notesPath, 'utf8');

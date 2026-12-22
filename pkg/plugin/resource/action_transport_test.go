@@ -35,6 +35,13 @@ import (
 // controller, and gRPC service, with the frozen discovery inputs and no local state.
 func startActionTransport(t *testing.T, ctx context.Context, hook func(http.ResponseWriter, *http.Request) bool) (*resourceplugin.Client, resourcev2.AccessRoute, resourcev2.Catalog) {
 	t.Helper()
+	_, client, route, catalog := startFixtureTransport(t, ctx, hook)
+	return client, route, catalog
+}
+
+// startFixtureTransport is startActionTransport with the provider it serves.
+func startFixtureTransport(t *testing.T, ctx context.Context, hook func(http.ResponseWriter, *http.Request) bool) (*kubernetesProvider, *resourceplugin.Client, resourcev2.AccessRoute, resourcev2.Catalog) {
+	t.Helper()
 	t.Setenv("HELM_DRIVER", "secret")
 	api, _ := newRefreshHTTPFixture(t)
 	documents := map[string]string{
@@ -73,7 +80,7 @@ func startActionTransport(t *testing.T, ctx context.Context, hook func(http.Resp
 	route := resourcev2.AccessRoute{Connection: connection.ID}
 	catalog, err := client.Catalog(ctx, resourcev2.CatalogRequest{Route: route})
 	require.NoError(t, err)
-	return client, route, catalog
+	return provider, client, route, catalog
 }
 
 func TestActionCatalogScopesThroughGRPC(t *testing.T) {

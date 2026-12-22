@@ -37,6 +37,7 @@ type nativeCatalogSnapshot struct {
 	rbacTargets       rbacTargetCatalog
 	environmentFacts  []resourcev2.EnvironmentIdentity
 	release           nativeRelease
+	serving           nativeServing
 	schemas           *nativeSchemaState
 	discoveryRevision string
 	nextRefresh       time.Time
@@ -64,6 +65,9 @@ type nativeCatalogGeneration struct {
 
 	reviewsOnce sync.Once
 	reviews     chan struct{} // one slot for each review reading the connection's RBAC
+
+	// hints is what the connection's definition watch read (native_printer_columns.go).
+	hints nativeCRDHints
 }
 
 // admitReview waits for one of the connection's workloadRBACMaxReviews slots and returns what gives it back. A caller that is cancelled while it waits gives up and reads nothing.
@@ -424,9 +428,16 @@ func (p *kubernetesProvider) nativeRegistration(route resourcev2.AccessRoute, bi
 		}
 	}
 	if verbSliceContains(binding.API.Verbs, "create") || verbSliceContains(binding.API.Verbs, "update") || verbSliceContains(binding.API.Verbs, "delete") {
-		registration.Mutate = func(ctx context.Context, client *clients.ClientSet, request resourcev2.MutationRequest) (resourcev2.Record, error) {
-			return NativeMutate(ctx, binding.Facts, client.DynamicClient, binding.GVR, binding.API.Namespaced, binding.API.Verbs, request, representation)
+		kept := nativeKeptMembers(binding)
+		mutate := func(ctx context.Context, client *clients.ClientSet, request resourcev2.MutationRequest) (resourcev2.Record, error) {
+			if err := checkPatchOfKeptMembers(kept, request.Patch); err != nil {
+				return resourcev2.Record{}, err
+			}
+			return NativeMutate(ctx, binding.Facts, client.DynamicClient, binding.GVR, binding.API.Kind, binding.API.Namespaced, binding.API.Verbs, request, representation)
 		}
+		// The SDK picks the handler by what the request asks and admits it by what the capability declares
+		// (assembleNativeCatalog); NativeMutate reads the same request.
+		registration.Mutate, registration.MutateDryRun, registration.MutatePatch = mutate, mutate, mutate
 	}
 	registration.Action = func(ctx context.Context, client *clients.ClientSet, request resourcev2.ActionRequest) (resourcev2.Value, error) {
 		if delegated, ok := ctx.Value(actionAdmissionKey{}).(*bool); ok {

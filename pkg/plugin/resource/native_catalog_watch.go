@@ -2,6 +2,7 @@ package resource
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -13,7 +14,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/watch"
-	"k8s.io/client-go/metadata"
 )
 
 const (
@@ -22,9 +22,14 @@ const (
 	nativeRegistrationWatchTimeout = 5 * time.Minute
 )
 
-var nativeRegistrationResources = [...]schema.GroupVersionResource{
-	{Group: "apiextensions.k8s.io", Version: "v1", Resource: "customresourcedefinitions"},
-	{Group: "apiregistration.k8s.io", Version: "v1", Resource: "apiservices"},
+var (
+	nativeDefinitionResource = schema.GroupVersionResource{Group: "apiextensions.k8s.io", Version: "v1", Resource: "customresourcedefinitions"}
+	nativeAPIServiceResource = schema.GroupVersionResource{Group: "apiregistration.k8s.io", Version: "v1", Resource: "apiservices"}
+)
+
+// nativeWatcher is what a registration watch needs of a client's resource: the metadata and the dynamic client both give it.
+type nativeWatcher interface {
+	Watch(context.Context, metav1.ListOptions) (watch.Interface, error)
 }
 
 func (p *kubernetesProvider) startNativeConnectionCatalogWatch(ctx context.Context, connection types.Connection, client *clients.ClientSet) error {
@@ -58,12 +63,7 @@ func (p *kubernetesProvider) watchNativeCatalog(ctx context.Context, connectionI
 			default:
 			}
 		}
-		if registrations := client.MetadataClient; registrations != nil {
-			// Watch only; no list or registration body is needed.
-			for _, resource := range nativeRegistrationResources {
-				watches.Go(func() { watchNativeRegistration(ctx, registrations.Resource(resource), signal) })
-			}
-		}
+		watchNativeRegistrations(ctx, &watches, client, &generation.hints, signal)
 		runNativeCatalogWatch(ctx, changes, func() nativeRefreshWait {
 			waiting, _ := p.updateNativeCatalog(ctx, connectionID, client, generation)
 			return waiting
@@ -117,40 +117,70 @@ func runNativeCatalogWatch(ctx context.Context, changes <-chan struct{}, refresh
 	}
 }
 
-func watchNativeRegistration(ctx context.Context, resource metadata.ResourceInterface, signal func()) {
-	watchNativeMetadata(ctx, resource, signal, nil, nil)
+// watchNativeRegistrations starts the watches that say the catalog may have changed. Neither lists. Definitions are read whole, for the presentation of their types
+// (native_printer_columns.go); of an APIService only the metadata is read. A watch the user may not open says nothing and is tried again at the slow cadence.
+func watchNativeRegistrations(ctx context.Context, watches *sync.WaitGroup, client *clients.ClientSet, hints *nativeCRDHints, signal func()) {
+	if definitions := client.DynamicClient; definitions != nil {
+		watches.Go(func() {
+			watchNativeRegistration(ctx, definitions.Resource(nativeDefinitionResource), signal, hints)
+		})
+	}
+	if services := client.MetadataClient; services != nil {
+		watches.Go(func() { watchNativeRegistration(ctx, services.Resource(nativeAPIServiceResource), signal, nil) })
+	}
 }
 
-func watchNativeMetadata(ctx context.Context, resource metadata.ResourceInterface, signal func(), health func(bool), firstAttempt func()) {
+// errNativeInitialEventsUnserved says that a server ignored the request for initial events.
+var errNativeInitialEventsUnserved = errors.New("the server does not serve a watch with initial events")
+
+// watchNativeRegistration watches one resource until ctx ends.
+//
+// Every object added, changed or deleted is signalled as it is read, whatever becomes of the hints.
+//
+// With hints, it also keeps them true. A watch with no revision to resume from begins with a snapshot: the objects there are, as the watch's initial events, ended by a bookmark.
+// Only a completed snapshot replaces what is held, because a deletion that was missed is in no later event, and only after one is the watch resumed from a revision. A server
+// without initial events sends the same objects to a watch from now, and its first bookmark ends them. Nothing here lists. A refusal forgets the hints, and so does an attempt at
+// a snapshot that does not complete one.
+func watchNativeRegistration(ctx context.Context, resource nativeWatcher, signal func(), hints *nativeCRDHints) {
 	timeout := int64(nativeRegistrationWatchTimeout / time.Second)
 	var version string
+	initialEvents := hints != nil
 	for ctx.Err() == nil {
-		attempt, stop := context.WithTimeout(ctx, nativeRegistrationWatchTimeout+nativeDiscoveryDebounce)
-		stream, err := resource.Watch(attempt, metav1.ListOptions{ResourceVersion: version, AllowWatchBookmarks: true, TimeoutSeconds: &timeout})
-		if health != nil {
-			health(err == nil)
+		options := metav1.ListOptions{ResourceVersion: version, AllowWatchBookmarks: true, TimeoutSeconds: &timeout}
+		var snapshot *nativeCRDHints
+		if hints != nil && version == "" {
+			snapshot = &nativeCRDHints{}
+			if initialEvents {
+				options.SendInitialEvents, options.ResourceVersionMatch = new(true), metav1.ResourceVersionMatchNotOlderThan
+			}
 		}
+		attempt, stop := context.WithTimeout(ctx, nativeRegistrationWatchTimeout+nativeDiscoveryDebounce)
+		stream, err := resource.Watch(attempt, options)
 		if err == nil && version == "" {
 			// A first or expired watch cannot cover the preceding observation gap.
 			signal()
 		}
-		if firstAttempt != nil {
-			firstAttempt()
-			firstAttempt = nil
-		}
 		if err == nil {
-			version, err = readNativeRegistrationWatch(attempt, stream, version, signal)
-			if health != nil && err != nil && ctx.Err() == nil && attempt.Err() == nil {
-				health(false)
-			}
+			version, err = readNativeRegistrationWatch(attempt, stream, version, signal, hints, snapshot, options.SendInitialEvents != nil)
 		}
 		stop()
+		if options.SendInitialEvents != nil && (errors.Is(err, errNativeInitialEventsUnserved) || apierrors.IsBadRequest(err) || apierrors.IsInvalid(err)) {
+			initialEvents = false
+			continue
+		}
+		// An attempt at a snapshot that failed, or ran out its time without completing one, leaves nothing to vouch for what was held.
+		if snapshot != nil && version == "" && hints.clear() {
+			signal()
+		}
 		delay := nativeCatalogRefreshInterval
 		switch {
 		case apierrors.IsForbidden(err), apierrors.IsUnauthorized(err), apierrors.IsNotFound(err), apierrors.IsMethodNotSupported(err), apierrors.IsNotAcceptable(err):
 			// Authorization and support can change during a connection. Retry at
 			// the slow reconciliation cadence, never in a refusal loop.
 			version, delay = "", nativeDiscoveryFallback
+			if hints != nil && hints.clear() {
+				signal()
+			}
 		case apierrors.IsResourceExpired(err), apierrors.IsGone(err):
 			version = ""
 		}
@@ -164,7 +194,9 @@ func watchNativeMetadata(ctx context.Context, resource metadata.ResourceInterfac
 	}
 }
 
-func readNativeRegistrationWatch(ctx context.Context, stream watch.Interface, version string, signal func()) (string, error) {
+// readNativeRegistrationWatch reads one stream to its end and says which revision to resume from. While snapshot is set no hint and no revision it reads is used until the
+// bookmark that completes it.
+func readNativeRegistrationWatch(ctx context.Context, stream watch.Interface, version string, signal func(), hints, snapshot *nativeCRDHints, initialEvents bool) (string, error) {
 	defer stream.Stop()
 	for {
 		select {
@@ -177,11 +209,30 @@ func readNativeRegistrationWatch(ctx context.Context, stream watch.Interface, ve
 			if event.Type == watch.Error {
 				return version, apierrors.FromObject(event.Object)
 			}
-			if object, err := meta.Accessor(event.Object); err == nil && object.GetResourceVersion() != "" {
+			object, accessErr := meta.Accessor(event.Object)
+			if snapshot != nil {
+				switch {
+				case event.Type != watch.Bookmark:
+					snapshot.observe(event.Type, event.Object)
+					signal()
+				case accessErr != nil || (initialEvents && object.GetAnnotations()[metav1.InitialEventsAnnotationKey] != "true"):
+					return version, errNativeInitialEventsUnserved
+				default:
+					version = object.GetResourceVersion()
+					hints.replace(snapshot)
+					snapshot = nil
+					signal()
+				}
+				continue
+			}
+			if accessErr == nil && object.GetResourceVersion() != "" {
 				version = object.GetResourceVersion()
 			}
 			switch event.Type {
 			case watch.Added, watch.Modified, watch.Deleted:
+				if hints != nil {
+					hints.observe(event.Type, event.Object)
+				}
 				signal()
 			}
 		}

@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 
 import * as entry from './entry';
+import discovery from './palette/fixtures/discovery.json';
 import { useSidebarFacts } from './sidebar/useSidebarFacts';
 import { useSidebarNodes } from './sidebar/useSidebarNodes';
 
@@ -225,6 +226,25 @@ describe('the contribution', () => {
       return [leaf.label, page.kind === 'detail' ? undefined : page.definition.title];
     });
     expect(words.every(([label, title]) => label === title)).toBe(true);
+  });
+
+  // The host admits a detail page only when it names the type it shows, and keeps the page ids that begin `omniview.` for the pages it serves itself. The types are the catalog's: one per resource of the
+  // server's discovery (`k8s:<group>/<resource>`).
+  it('names on every detail page the type it shows, one the catalog serves, and takes no page id of the host', () => {
+    const served = new Set(Object.entries(discovery.groupVersions).flatMap(([groupVersion, resources]) => {
+      const group = groupVersion.startsWith('/apis/') ? groupVersion.split('/')[2] : '';
+      return resources.map((resource) => typeVisualKey('kubernetes', `k8s:${group}/${resource.name}`));
+    }));
+    const pages: Readonly<Record<string, PageV1>> = contributionV1.pages;
+    const details = Object.entries(pages).flatMap(([id, page]) => (page.kind === 'detail' ? [[id, page] as const] : []));
+
+    expect(details.map(([id]) => id)).toEqual(expect.arrayContaining([...DETAILS, 'pod']));
+    for (const [id, page] of details) {
+      expect(served, id).toContain(page.resourceType);
+      // The type of the list the page is read from: a served type, but another kind's, would be refused here.
+      expect(pages[page.definition.list?.page ?? ''], id).toHaveProperty('resourceType', page.resourceType);
+    }
+    expect(Object.keys(pages).filter((id) => id.startsWith('omniview.'))).toEqual([]);
   });
 
   // What the host's admission refuses a detail page for (`admit.ts` in omniviewdev/omniview): it is never `home`, and the list it names is a list page of the contribution.
