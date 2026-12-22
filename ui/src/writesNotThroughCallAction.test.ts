@@ -2,6 +2,9 @@ import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { dataActions } from './kinds/data/save';
+import { createDraftStore } from './kinds/detail/editor/draft';
+import { saveDraft } from './kinds/detail/editor/save';
+import { printSource } from './kinds/detail/editor/source';
 import { hostRecord } from './kinds/testing';
 import { askNetwork, SERVICE_ENDPOINTS_ACTION } from './network/read';
 import { secretReader } from './podspec/reveal';
@@ -9,7 +12,7 @@ import { readPermissions } from './rbac/read';
 import { readWorkloadPermissions } from './rbac/workloadRead';
 
 // The host refuses a write that is made through `callAction`, the quiet lane for reads, and a page runs a write with `runAction`. This drives each module of the page that dispatches an action and records what reaches the host and by which lane: the ids that
-// go through `callAction` are the ones the plugin declares `EffectRead` (`pkg/plugin/resource/editor_*.go`), and the Data tab's update is the one write, through `runAction`. Reading the ids from the source would miss one that a helper passes on.
+// go through `callAction` are the ones the plugin declares `EffectRead` (`pkg/plugin/resource/editor_*.go`), and the writes are the Data tab's update and the Editor's save (the host's apply), through `runAction`. Reading the ids from the source would miss one that a helper passes on.
 vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => ({ ...(await importActual<typeof runtime>()), callAction: vi.fn(), runAction: vi.fn() }));
 
 const READ_ACTIONS: readonly string[] = [
@@ -19,7 +22,7 @@ const READ_ACTIONS: readonly string[] = [
   'kubernetes.service-endpoints.v1',
   'kubernetes.workload-rbac-permissions.v1',
 ];
-const WRITE_ACTIONS: readonly string[] = ['kubernetes.data-update.v1'];
+const WRITE_ACTIONS: readonly string[] = ['kubernetes.data-update.v1', 'omniview/resource.apply.v1'];
 
 const call = vi.mocked(runtime.callAction);
 const run = vi.mocked(runtime.runAction);
@@ -42,6 +45,25 @@ async function dispatchEverything(): Promise<void> {
   await readWorkloadPermissions('kubernetes', route, reference, { ...QUERY, scope: 'all', sources: [] } as never, '', [], signal).catch(ignore);
   await dataActions('kubernetes', route, reference).access(signal).catch(ignore);
   await dataActions('kubernetes', route, reference).update('1', [], signal).catch(ignore);
+  await saveWorkload().catch(ignore);
+}
+
+/** The Editor's Save, with a draft that changes one field of a Deployment. */
+async function saveWorkload(): Promise<void> {
+  const host = hostRecord({ apiVersion: 'apps/v1', kind: 'Deployment', metadata: { name: 'web', namespace: 'shop', uid: 'uid-web', resourceVersion: '7' }, spec: { replicas: 1 } }, 'row:web', 'k8s:apps/deployments');
+  const record: runtime.HostRecord = {
+    ...host,
+    record: {
+      ...host.record,
+      reference: { address: { ...host.record.reference.address, type: 'k8s:apps/deployments', id: 'web', scope: [{ dimension: 'namespace', value: 'shop' }] }, incarnation: 'uid-web' },
+      representation: { id: 'kubernetes.object.v1/apps/v1', revision: 'kubernetes.object.v1/apps/v1' },
+      sourceRevision: '7',
+    },
+  };
+  const original = printSource(record.record.body);
+  const draft = createDraftStore();
+  draft.write({ baseline: record.record, original, text: original.replace('replicas: 1', 'replicas: 2') });
+  await saveDraft('kubernetes', draft, record, { kind: 'Deployment', type: 'k8s:apps/deployments', name: 'web', namespace: 'shop' });
 }
 
 describe('what a page dispatches to the host', () => {
@@ -59,7 +81,7 @@ describe('what a page dispatches to the host', () => {
     expect([...ids].filter((id) => WRITE_ACTIONS.includes(id))).toEqual([]);
   });
 
-  it('sends the write of the Data tab through runAction, and nothing else', async () => {
+  it('sends the writes of the Data tab and the Editor through runAction, and nothing else', async () => {
     await dispatchEverything();
     expect(run.mock.calls.map(([options]) => options.request.action)).toEqual(WRITE_ACTIONS);
   });

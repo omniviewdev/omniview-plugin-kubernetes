@@ -4,6 +4,7 @@ import { useId, useMemo, useState, useSyncExternalStore } from 'react';
 
 import type { DraftStore, ResourceDraft } from './draft';
 import { useFieldOwnershipLens } from './fieldOwnershipLens';
+import { saveDraft } from './save';
 import { canDraftSource, checkResourceSource, resourceSourceBody, printSource, type SourceIdentity } from './source';
 import { sameResource, sameResourceRevision } from './sourceIdentity';
 import { useResourceSchema } from './useResourceSchema';
@@ -18,6 +19,7 @@ type Notice = Feedback & { readonly detail: string };
 const LIVE: Mode = { icon: 'activity', label: 'Live source', cue: 'Live' };
 const DRAFT: Mode = { icon: 'pencil', label: 'Local draft', cue: 'Draft', detail: 'Closing this tab or reloading the plugin discards the draft.' };
 const READ_ONLY: Mode = { icon: 'eye', label: 'Read-only source', cue: 'Read-only' };
+const SAVING: Notice = { icon: 'loader-circle', label: 'Saving', detail: 'Waiting for Omniview to confirm and save.' };
 
 type ResetIntent = {
   readonly draft: ResourceDraft;
@@ -69,6 +71,8 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const { name, namespace, kind } = identity;
   const instance = useId();
   const draft = useSyncExternalStore(store.subscribe, store.read);
+  const saveState = useSyncExternalStore(store.subscribe, store.readSave);
+  const saving = saveState?.kind === 'pending';
   const [openingDraftText] = useState(() => draft?.text);
   const [view, setView] = useState<EditorView>('source');
   const [againstLatest, setAgainstLatest] = useState(false);
@@ -89,7 +93,8 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const compared = compareLatest ? current : undefined;
   const original = useMemo(() => compared === undefined ? baselineText : printSource(resourceSourceBody(compared, identity)),
     [baselineText, compared, identity]);
-  const editableSource = editable || draft !== undefined;
+  // The draft that was sent stays as it is until the host answers.
+  const editableSource = !saving && (editable || draft !== undefined);
   const format = current?.representation;
   const schemaTarget = format !== undefined && (view === 'source' || editableReview) && (draft === undefined ||
     (relation !== 'replaced' && draft.baseline.representation.id === format.id &&
@@ -119,7 +124,8 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const subject = { name, kind, meta: namespace };
   const resetLabel = editable ? 'Reset from saved resource…' : 'Discard local draft…';
   const resetError = resetting === undefined ? undefined : resetProblem(resetting, draft, current, kind);
-  const checkReason = relation === 'clean' ? 'There are no draft changes.' :
+  const checkReason = saving ? 'The draft is being saved.' :
+    relation === 'clean' ? 'There are no draft changes.' :
     relation === 'unavailable' ? `The live ${kind} is unavailable.` :
     relation === 'replaced' ? `This draft belongs to the previous ${kind}.` :
     relation === 'changed' ? `The live ${kind} changed. Review or reset the draft first.` : undefined;
@@ -129,6 +135,7 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const edit = (next: string) => {
     const existing = store.read();
     if (existing?.text === next) return;
+    store.writeSave(undefined);
     const opening = existing?.baseline ?? displayed;
     if (opening === undefined) return;
     const saved = existing?.original ?? baselineText;
@@ -137,8 +144,12 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const check = () => {
     const existing = store.read();
     if (existing !== undefined && checkReason === undefined) {
+      store.writeSave(undefined);
       store.write({ ...existing, check: checkResourceSource(existing.text, existing.baseline, identity) });
     }
+  };
+  const save = () => {
+    if (live !== undefined && checkReason === undefined) void saveDraft(pluginID, store, live, identity);
   };
   const reset = () => {
     if (resetting === undefined) return;
@@ -148,6 +159,7 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
       if (resetting.rejection === undefined) setResetting({ ...resetting, rejection });
       return;
     }
+    store.writeSave(undefined);
     store.write(undefined);
     setModelEpoch(modelEpoch + 1);
     setView('source');
@@ -159,6 +171,10 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const readOnlyDraftReview = draft !== undefined && view === 'review' && !editableReview;
   const stateLabel = readOnlyDraftReview ? `${mode.label} · Read-only comparison` : mode.label;
   const notice: Notice | undefined =
+    saving ? SAVING :
+    saveState?.kind === 'saved' ? { icon: 'status-success', label: 'Saved', detail: `The ${kind} was saved.` } :
+    saveState?.kind === 'kept' ? saveState :
+    displayed !== undefined && displayed.coverage.kind !== 'complete' ? { icon: 'status-info', label: 'Partial read', detail: `Only part of this ${kind} was read, so it cannot be saved.` } :
     relation === 'changed' ? { icon: 'status-warning', label: `Live ${kind} changed`, detail: 'Your draft is kept. Compare it with the latest source.' } :
     relation === 'replaced' ? { icon: 'status-warning', label: `${kind} replaced`, detail: `Your draft belongs to the previous ${kind}.` } :
     relation === 'unavailable' ? { icon: 'status-warning', label: 'Live source unavailable', detail: 'Your draft is kept.' } :
@@ -187,7 +203,7 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
               variant="ghost"
               label={resetLabel}
               {...tip(resetLabel)}
-              disabledReason={draft === undefined ? 'There are no draft changes.' : undefined}
+              disabledReason={saving ? 'The draft is being saved.' : draft === undefined ? 'There are no draft changes.' : undefined}
               onClick={() => {
                 const active = store.read();
                 if (active !== undefined) {
@@ -219,7 +235,7 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
               original={original}
               modified={text}
               language="yaml"
-              onChange={editableReview ? edit : undefined}
+              onChange={editableReview && !saving ? edit : undefined}
               schema={editableReview ? schema : undefined}
               accessibleLabel={`${compareLatest ? `Latest ${kind} YAML comparison` : `${kind} YAML diff`} · ${name}`}
             />
@@ -255,11 +271,19 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
             icon="check"
             label={checkLabel}
             {...actionTip}
-            variant={checkReason === undefined && checked?.kind !== 'valid' ? 'primary' : 'secondary'}
+            variant="secondary"
             disabledReason={checkReason}
             onClick={check}
           />
         )}
+        <IconButton
+          icon="arrow-up-from-line"
+          label="Save changes"
+          {...tip(checkReason === undefined ? 'Save changes' : `Save changes\n${checkReason}`)}
+          variant={checkReason === undefined ? 'primary' : 'secondary'}
+          disabledReason={checkReason}
+          onClick={save}
+        />
       </footer>
       {resetting === undefined ? null : (
         <ConfirmDialog

@@ -180,7 +180,7 @@ export function canDraftSource(record: ResourceRecord, identity: SourceIdentity)
     string(metadata?.uid) === incarnation && string(metadata?.resourceVersion) === record.sourceRevision;
 }
 
-function equal(left: Value | undefined, right: Value | undefined): boolean {
+export function equal(left: Value | undefined, right: Value | undefined): boolean {
   if (left === right) return true;
   if (left === undefined || right === undefined || left.kind !== right.kind) return false;
   if (left.kind === 'null') return true;
@@ -194,10 +194,16 @@ function equal(left: Value | undefined, right: Value | undefined): boolean {
   return 'value' in left && 'value' in right && Object.is(left.value, right.value);
 }
 
-const IDENTITY_FIELDS = ['name', 'namespace', 'uid', 'resourceVersion'] as const;
+const NAMING_FIELDS = ['name', 'namespace'] as const;
+const IDENTITY_FIELDS = [...NAMING_FIELDS, 'uid', 'resourceVersion'] as const;
 const SERVER_FIELDS = ['managedFields', 'selfLink', 'creationTimestamp', 'generation', 'deletionTimestamp', 'deletionGracePeriodSeconds'] as const;
 
-export function checkResourceSource(text: string, baseline: ResourceRecord, identity: SourceIdentity): CheckResult {
+type SourceRead =
+  | { readonly kind: 'invalid'; readonly message: string }
+  | { readonly kind: 'read'; readonly input: Value; readonly saved: Value };
+
+/** The draft as a document of the same object: parsed, and still named as the saved source names it. */
+export function readDraftSource(text: string, baseline: ResourceRecord, identity: SourceIdentity): SourceRead {
   if (!canDraftSource(baseline, identity)) return { kind: 'invalid', message: `The saved source does not identify this ${identity.kind}.` };
   let input: Value;
   try {
@@ -205,16 +211,29 @@ export function checkResourceSource(text: string, baseline: ResourceRecord, iden
   } catch (error) {
     return { kind: 'invalid', message: error instanceof Error ? error.message : 'This YAML could not be read.' };
   }
-  const baselineBody = resourceSourceBody(baseline, identity);
-  const original = fields(baselineBody);
+  const saved = resourceSourceBody(baseline, identity);
+  const original = fields(saved);
   const edited = fields(input);
   const originalMetadata = fields(original?.metadata);
   const editedMetadata = fields(edited?.metadata);
   if (edited === undefined || editedMetadata === undefined || !equal(edited.kind, original?.kind) ||
-    !equal(edited.apiVersion, original?.apiVersion) || IDENTITY_FIELDS.some((key) => !equal(editedMetadata[key], originalMetadata?.[key]))) {
+    !equal(edited.apiVersion, original?.apiVersion) || NAMING_FIELDS.some((key) => !equal(editedMetadata[key], originalMetadata?.[key]))) {
+    return { kind: 'invalid', message: `Keep the ${identity.kind} identity (apiVersion, kind, name and namespace) unchanged.` };
+  }
+  return { kind: 'read', input, saved };
+}
+
+export function checkResourceSource(text: string, baseline: ResourceRecord, identity: SourceIdentity): CheckResult {
+  const read = readDraftSource(text, baseline, identity);
+  if (read.kind === 'invalid') return read;
+  const original = fields(read.saved);
+  const edited = fields(read.input);
+  const originalMetadata = fields(original?.metadata);
+  const editedMetadata = fields(edited?.metadata);
+  if (IDENTITY_FIELDS.some((key) => !equal(editedMetadata?.[key], originalMetadata?.[key]))) {
     return { kind: 'invalid', message: `Keep the ${identity.kind} identity (apiVersion, kind, name, namespace, UID and resource version) unchanged.` };
   }
-  const changed = !equal(edited.status, original?.status) ? 'status' : SERVER_FIELDS.find((key) => !equal(editedMetadata[key], originalMetadata?.[key]));
+  const changed = !equal(edited?.status, original?.status) ? 'status' : SERVER_FIELDS.find((key) => !equal(editedMetadata?.[key], originalMetadata?.[key]));
   if (changed !== undefined) return { kind: 'invalid', message: `The cluster manages ${changed}. Keep it unchanged.` };
-  return { kind: equal(input, baselineBody) ? 'unchanged' : 'valid' };
+  return { kind: equal(read.input, read.saved) ? 'unchanged' : 'valid' };
 }
