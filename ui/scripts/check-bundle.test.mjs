@@ -10,7 +10,7 @@ import process from 'node:process';
 const checker = fileURLToPath(new URL('./check-bundle.mjs', import.meta.url));
 
 /** A bundle as Rollup's `system` format writes it: the dependency list, then the module that exports. */
-const bundle = (dependencies, exported = 'exports("contributionV1", {});', extra = '') =>
+const bundle = (dependencies, exported = 'exports("contributionV1", {});exports("resourceTelemetryKinds", {});', extra = '') =>
   `System.register([${dependencies.map((name) => JSON.stringify(name)).join(',')}], (function (exports) { return { setters: [], execute: (function () { ${exported} }) }; }));${extra}`;
 
 const HEALTHY = [
@@ -59,13 +59,13 @@ for (const [name, files, expectedStatus, pattern] of [
   ],
   [
     'accepts the export written as an object',
-    { 'entry.js': bundle(HEALTHY, 'exports({ contributionV1: contributionV1, other: other });') },
+    { 'entry.js': bundle(HEALTHY, 'exports({ contributionV1: contributionV1, resourceTelemetryKinds: kinds });') },
     0,
     undefined,
   ],
   [
     "accepts the export under a minifier's name for `exports`",
-    { 'entry.js': bundle(HEALTHY, 'const en=Je("contributionV1",{plugin:{}});') },
+    { 'entry.js': bundle(HEALTHY, 'const en=Je("contributionV1",{plugin:{}}),kn=Je("resourceTelemetryKinds",{});') },
     0,
     undefined,
   ],
@@ -110,8 +110,14 @@ for (const [name, files, expectedStatus, pattern] of [
     /imports "react-dom"/,
   ],
   [
+    'rejects a bundle that dropped the telemetry mapping',
+    { 'entry.js': bundle(HEALTHY, 'exports("contributionV1", {});') },
+    1,
+    /does not export resourceTelemetryKinds/,
+  ],
+  [
     'rejects a bundle that does not export contributionV1',
-    { 'entry.js': bundle(HEALTHY, 'exports("plugin", {});') },
+    { 'entry.js': bundle(HEALTHY, 'exports("resourceTelemetryKinds", {});') },
     1,
     /does not export contributionV1/,
   ],

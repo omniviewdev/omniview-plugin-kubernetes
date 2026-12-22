@@ -1,7 +1,11 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
 import { isIconName } from '@omniviewdev/kit';
 import type { ShellTreeNode, PageV1, PanelSessionV1, SidebarNodeV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { typeVisualKey } from '@omniviewdev/runtime/ui/v2';
 import { describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
 
 import * as entry from './entry';
 import discovery from './palette/fixtures/discovery.json';
@@ -29,8 +33,25 @@ const DETAILS = ['node', 'namespace', 'deployment', 'statefulset', 'daemonset', 
 describe('the contribution', () => {
   const { contributionV1 } = entry;
 
-  it('is the only export of the bundle, under the name of the contract it implements', () => {
-    expect(Object.keys(entry)).toEqual(['contributionV1']);
+  it('maps only approved native types to the sync span enum declared in the shipped manifest', () => {
+    const kinds = entry.resourceTelemetryKinds;
+    expect(kinds).toEqual({
+      'k8s:/pods': 'pod',
+      'k8s:/services': 'service',
+      'k8s:/namespaces': 'namespace',
+      'k8s:/nodes': 'node',
+      'k8s:apps/deployments': 'deployment',
+      'k8s:apps/statefulsets': 'statefulset',
+      'k8s:apps/daemonsets': 'daemonset',
+      'k8s:apps/replicasets': 'replicaset',
+      'k8s:batch/jobs': 'job',
+      'k8s:batch/cronjobs': 'cronjob',
+    });
+    const manifest = parse(readFileSync(path.join(import.meta.dirname, '../../plugin.yaml'), 'utf8'));
+    expect(manifest.telemetry.ui.spans).toContainEqual({
+      name: 'source_view.sync',
+      attributes: [{ key: 'plugin.resource.kind', type: 'enum', values: [...Object.values(kinds), 'other'] }],
+    });
   });
 
   it('names the plugin the frame shows, with the rail track and the accent of the design', () => {

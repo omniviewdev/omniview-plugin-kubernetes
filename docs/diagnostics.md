@@ -37,7 +37,8 @@ throttling), `request` (through response headers), `response` (body read) and
 `decode` under each span. Identity decode includes client-side buffering and
 status handling. `retry` marks a repeated request; `backoff` measures provider
 retry delays, not server-directed waits. These spans do not record the UID,
-request URL or body. Native CRUD calls retain their `kubernetes.resource.*` spans.
+request URL or body. `resource.provider.request` records each GET, LIST or WATCH
+attempt. Native CRUD calls retain their `kubernetes.resource.*` spans.
 
 ## Relationship reads
 
