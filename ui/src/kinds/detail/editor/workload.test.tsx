@@ -732,6 +732,109 @@ it('does not send over a field that changed underneath, and names it', async () 
   expect(source()).not.toHaveAttribute('readonly');
 });
 
+/** The Pod with one label, `tier`: a second field a person and the cluster can both change. */
+function labelled(resourceVersion: string, image: string, tier: string): runtime.HostRecord {
+  const host = record(image, resourceVersion);
+  const body = host.record.body as Extract<runtime.Value, { kind: 'map' }>;
+  const metadata = body.value.metadata as Extract<runtime.Value, { kind: 'map' }>;
+  return { ...host, record: { ...host.record, body: { kind: 'map', value: { ...body.value, metadata: { kind: 'map', value: { ...metadata.value, labels: runtime.jsonToValue({ tier }) } } } } } };
+}
+
+const keepMine = (path: string) => fireEvent.click(screen.getByRole('button', { name: `Keep my value: ${path}` }));
+
+it('finds its own write already there after a save that was not confirmed, and offers the stored object', async () => {
+  hostSupport.runAction.mockRejectedValueOnce(new Error('gone'));
+  const page = await mountEditor(<Page />);
+  editImage();
+  await act(async () => { save(); });
+  present(record('busybox:2', '18'));
+  page.rerender(<Page />);
+  save();
+  expect(sent()).toHaveLength(1);
+  expect(printed('The live object already has your changes')).toHaveTextContent('Nothing was sent.');
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
+  fireEvent.click(screen.getByRole('button', { name: 'Show stored object' }));
+  expect(source().value).toContain('resourceVersion: "18"');
+  expect(source()).not.toHaveAttribute('readonly');
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Clean');
+});
+
+it('sends only what the live object does not have yet', async () => {
+  present(labelled('17', 'busybox:1', 'web'));
+  const page = await mountEditor(<Page />);
+  fireEvent.change(source(), { target: { value: source().value.replace('busybox:1', 'busybox:2').replace('tier: web', 'tier: mine') } });
+  present(labelled('18', 'busybox:2', 'web'));
+  page.rerender(<Page />);
+  await act(async () => { save(); });
+  expect(sent()[0].input).toStrictEqual(runtime.jsonToValue({
+    object: {
+      apiVersion: 'v1', kind: 'Pod',
+      metadata: { name: 'cart-api', namespace: 'checkout', uid: 'pod-1', resourceVersion: '18', labels: { tier: 'mine' } },
+      spec: { containers: [{ name: 'app', image: 'busybox:2' }] },
+    },
+    expectedRevision: '18',
+  }));
+});
+
+it('saves a kept value over the one it was shown, and leaves the typed text alone', async () => {
+  const page = await mountEditor(<Page />);
+  editImage('local:2');
+  const typed = source().value;
+  present(record('remote:2', '18'));
+  page.rerender(<Page />);
+  save();
+  expect(printed('Changed underneath')).toHaveTextContent(/Compare with latest.*Keep my value/);
+  keepMine('/spec/containers');
+  expect(sent()).toEqual([]);
+  expect(source().value).toBe(typed);
+  fireEvent.change(source(), { target: { value: `# mine\n${typed}` } });
+  await act(async () => { save(); });
+  expect(sent()[0].input).toStrictEqual(runtime.jsonToValue({
+    object: {
+      apiVersion: 'v1', kind: 'Pod',
+      metadata: { name: 'cart-api', namespace: 'checkout', uid: 'pod-1', resourceVersion: '18' },
+      spec: { containers: [{ name: 'app', image: 'local:2' }] },
+    },
+    expectedRevision: '18',
+  }));
+});
+
+it('asks again when a kept field changes once more', async () => {
+  const page = await mountEditor(<Page />);
+  editImage('local:2');
+  present(record('remote:2', '18'));
+  page.rerender(<Page />);
+  save();
+  keepMine('/spec/containers');
+  present(record('remote:3', '19'));
+  page.rerender(<Page />);
+  save();
+  expect(sent()).toEqual([]);
+  expect(printed('Changed underneath')).toHaveTextContent('/spec/containers');
+  keepMine('/spec/containers');
+  await act(async () => { save(); });
+  expect(sent()[0].input).toMatchObject({ value: { expectedRevision: { value: '19' } } });
+});
+
+it('keeps each named field on its own', async () => {
+  present(labelled('17', 'busybox:1', 'web'));
+  const page = await mountEditor(<Page />);
+  fireEvent.change(source(), { target: { value: source().value.replace('busybox:1', 'local:2').replace('tier: web', 'tier: mine') } });
+  present(labelled('18', 'remote:2', 'theirs'));
+  page.rerender(<Page />);
+  save();
+  keepMine('/spec/containers');
+  expect(screen.queryByRole('button', { name: 'Keep my value: /spec/containers' })).not.toBeInTheDocument();
+  save();
+  expect(sent()).toEqual([]);
+  expect(printed('Changed underneath')).toHaveTextContent('/metadata/labels/tier');
+  expect(printed('Changed underneath')).not.toHaveTextContent('/spec/containers');
+  keepMine('/metadata/labels/tier');
+  await act(async () => { save(); });
+  expect(JSON.stringify(sent()[0].input)).toContain('"mine"');
+  expect(JSON.stringify(sent()[0].input)).toContain('"local:2"');
+});
+
 it('keeps the comments and layout a person typed, through a save over a newer object', async () => {
   const page = await mountEditor(<Page />);
   const typed = `# pinned for the rollout\n${source().value.replace('busybox:1', 'busybox:2')}`;

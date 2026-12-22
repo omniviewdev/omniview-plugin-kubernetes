@@ -1,10 +1,10 @@
-import { CodeEditor, ConfirmDialog, DiffEditor, EditorWorkspace, ErrorBody, Icon, IconButton, tip, type EditorView, type IconName } from '@omniviewdev/kit';
+import { Button, CodeEditor, ConfirmDialog, DiffEditor, EditorWorkspace, ErrorBody, Icon, IconButton, tip, type EditorView, type IconName } from '@omniviewdev/kit';
 import { extensionRootOf, type ExtensionRootV1, type HostRecord, type ResolvedResourceTarget, type ResourceRecord } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react';
 
 import type { DraftStore, ResourceDraft } from './draft';
 import { useFieldOwnershipLens } from './fieldOwnershipLens';
-import { saveDraft } from './save';
+import { keepMine, saveDraft, showStored } from './save';
 import { canDraftSource, checkResourceSource, resourceSourceBody, printSource, type SourceIdentity } from './source';
 import { sameResource, sameResourceRevision } from './sourceIdentity';
 import { useResourceSchema } from './useResourceSchema';
@@ -153,7 +153,7 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
     const opening = existing?.baseline ?? displayed;
     if (opening === undefined) return;
     const saved = existing?.original ?? baselineText;
-    store.write(next === saved ? undefined : { baseline: opening, original: saved, text: next });
+    store.write(next === saved ? undefined : { baseline: opening, original: saved, text: next, accepted: existing?.accepted });
   };
   const check = () => {
     const existing = store.read();
@@ -262,6 +262,12 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
         {outcome === undefined ? null : (
           // The live region below says the same to a screen reader.
           <p className={styles.outcome} aria-hidden="true"><strong>{outcome.label}</strong> {outcome.detail}</p>
+        )}
+        {saveState?.kind !== 'kept' ? null : saveState.conflicts?.map((conflict) => (
+          <Button key={conflict.pointer} size="compact" onClick={() => { keepMine(store, conflict); }}>{`Keep my value: ${conflict.pointer}`}</Button>
+        ))}
+        {saveState?.kind !== 'kept' || saveState.offersStored !== true || live === undefined ? null : (
+          <Button size="compact" onClick={() => { showStored(store, live, identity); }}>Show stored object</Button>
         )}
         <div className={styles.feedback}>
           <span

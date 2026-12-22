@@ -11,10 +11,15 @@ import { sameRepresentation, sameResource } from './sourceIdentity';
 type MapValue = Extract<Value, { kind: 'map' }>;
 type Change = { readonly path: readonly string[]; readonly value: Value | undefined };
 
+/** A field the person and the server both changed: its JSON Pointer, and the live value that stood in the way. */
+export type Conflict = { readonly pointer: string; readonly seen: Value | undefined };
+
 export type DraftPlan =
   | { readonly kind: 'invalid'; readonly message: string }
   | { readonly kind: 'unchanged' }
-  | { readonly kind: 'conflict'; readonly paths: readonly string[] }
+  /** The live object already holds every change of the draft. */
+  | { readonly kind: 'present' }
+  | { readonly kind: 'conflict'; readonly conflicts: readonly Conflict[] }
   | {
     readonly kind: 'ready';
     /** The latest object with the person's changes. */
@@ -49,9 +54,17 @@ function changedUnderneath(before: Value, after: Value, path: readonly string[])
   return !equal(was, is);
 }
 
-/** `map` with one change made. Every parent of the path is a map of it (`changedUnderneath`). */
+/** What `value` holds at `path`: nothing below a member that is no map. */
+function valueAt(value: Value, path: readonly string[]): Value | undefined {
+  let at: Value | undefined = value;
+  for (const key of path) at = at?.kind === 'map' ? memberOf(at, key) : undefined;
+  return at;
+}
+
+/** `map` with one change made. A parent the server has since removed holds the person's member alone. */
 function withChange(map: MapValue, [key, ...rest]: readonly string[], value: Value | undefined): MapValue {
-  const next = rest.length === 0 ? value : withChange(map.value[key] as MapValue, rest, value);
+  const child = rest.length === 0 ? undefined : memberOf(map, key);
+  const next = rest.length === 0 ? value : withChange(child?.kind === 'map' ? child : { kind: 'map', value: {} }, rest, value);
   return {
     kind: 'map',
     value: next === undefined
@@ -70,16 +83,27 @@ export function planDraft(draft: ResourceDraft, current: ResourceRecord, identit
   // Both sides are read by the same parser, so that only what the person typed differs.
   const changes = changesBetween(parseSource(draft.original) as MapValue, read.input as MapValue, [], []);
   if (changes.length === 0) return { kind: 'unchanged' };
+  const newer = revision !== draft.baseline.sourceRevision;
   // Over the revision it was read at, the object goes as typed and the host refuses what the cluster owns. Over a newer one nothing of that is taken from the draft.
-  if (revision !== draft.baseline.sourceRevision) {
+  if (newer) {
     const owned = changes.filter(({ path: [member, name] }) => member === 'metadata' && CLUSTER_METADATA.has(name));
     if (owned.length > 0) {
       return { kind: 'invalid', message: `The cluster owns ${owned.map(({ path }) => pointer(path)).join(', ')}. Put it back as it was read to save over the newer ${identity.kind}. Nothing was sent.` };
     }
   }
   const latest = resourceSourceBody(current, identity) as MapValue;
-  const conflicts = changes.filter(({ path }) => changedUnderneath(read.saved, latest, path));
-  if (conflicts.length > 0) return { kind: 'conflict', paths: conflicts.map(({ path }) => pointer(path)) };
-  const object = changes.reduce((map, { path, value }) => withChange(map, path, value), latest);
+  // A save that was not confirmed may have landed, or someone made the same change: what is already stored is no change any more.
+  const wanted = newer ? changes.filter(({ path, value }) => !equal(value, valueAt(latest, path), true)) : changes;
+  if (wanted.length === 0) return { kind: 'present' };
+  const conflicts: Conflict[] = [];
+  for (const { path } of wanted) {
+    if (!changedUnderneath(read.saved, latest, path)) continue;
+    const at = pointer(path);
+    const seen = valueAt(latest, path);
+    // The person kept their value over this one; a value that changed again stands in the way anew.
+    if (draft.accepted?.has(at) !== true || !equal(draft.accepted.get(at), seen)) conflicts.push({ pointer: at, seen });
+  }
+  if (conflicts.length > 0) return { kind: 'conflict', conflicts };
+  const object = wanted.reduce((map, { path, value }) => withChange(map, path, value), latest);
   return { kind: 'ready', object, revision, noop: equal(object, latest, true) };
 }

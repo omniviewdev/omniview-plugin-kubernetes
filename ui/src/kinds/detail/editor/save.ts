@@ -3,7 +3,7 @@ import * as host from '@omniviewdev/runtime/ui/v2';
 import type { ActionOutcome, ExtensionRootV1, HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 import type { DraftStore } from './draft';
-import { planDraft, type DraftPlan } from './rebase';
+import { planDraft, type Conflict, type DraftPlan } from './rebase';
 import type { SourceIdentity } from './source';
 
 // The Editor's one write: the host's apply, asked through `runAction` on the record the page shows. The host builds the change list from that record and this
@@ -18,10 +18,19 @@ export type SaveState = { readonly uid: string | undefined } & (
   /** Written. Until an object newer than `revision` arrives, `text`, the draft as typed, stays; with no revision there is nothing to wait for. */
   | { readonly kind: 'saved'; readonly revision: string | undefined; readonly text: string }
   /** Nothing is known to be saved, for this reason. The draft is kept. */
-  | { readonly kind: 'kept'; readonly icon: IconName; readonly label: string; readonly detail: string }
+  | {
+    readonly kind: 'kept';
+    readonly icon: IconName;
+    readonly label: string;
+    readonly detail: string;
+    /** The fields named as changed underneath, each of which the person may keep their value of. */
+    readonly conflicts?: readonly Conflict[];
+    /** The live object holds the draft's changes: the person may drop the draft and read it. */
+    readonly offersStored?: true;
+  }
 );
 
-const kept = (uid: string | undefined, label: string, detail: string, icon: IconName = 'status-warning'): SaveState => ({ kind: 'kept', uid, icon, label, detail });
+const kept = (uid: string | undefined, label: string, detail: string, icon: IconName = 'status-warning') => ({ kind: 'kept' as const, uid, icon, label, detail });
 
 /** For every end of a sent call that does not say what the cluster holds. */
 const unconfirmed = (uid: string | undefined) => kept(uid, 'Save not confirmed', 'The change may have been saved. Check the live object before saving again.');
@@ -59,12 +68,42 @@ function blockedBy(plan: Exclude<DraftPlan, { readonly kind: 'ready' }>, uid: st
       return kept(uid, 'Not saved', plan.message, 'status-error');
     case 'unchanged':
       return kept(uid, `No ${kind} fields changed`, 'Nothing was sent. Only comments or formatting changed.', 'status-info');
+    case 'present':
+      return { ...kept(uid, 'The live object already has your changes', 'Nothing was sent.', 'status-info'), offersStored: true };
     case 'conflict': {
-      const more = plan.paths.length - NAMED_PATHS;
-      const named = `${plan.paths.slice(0, NAMED_PATHS).join(', ')}${more > 0 ? ` and ${String(more)} more` : ''}`;
-      return kept(uid, 'Changed underneath', `The live ${kind} changed fields you edited: ${named}. Nothing was sent. Your draft is kept.`);
+      const conflicts = plan.conflicts.slice(0, NAMED_PATHS);
+      const more = plan.conflicts.length - conflicts.length;
+      const named = `${conflicts.map(({ pointer }) => pointer).join(', ')}${more > 0 ? ` and ${String(more)} more` : ''}`;
+      return {
+        ...kept(uid, 'Changed underneath', `The live ${kind} changed fields you edited: ${named}. Nothing was sent. Compare with latest, then Keep my value for a field, or undo your edit of it.`),
+        conflicts,
+      };
     }
   }
+}
+
+/** The person keeps their value of one named field over the live one they were shown. Nothing is sent, and the typed text stays. */
+export function keepMine(store: DraftStore, conflict: Conflict): void {
+  const draft = store.read();
+  const save = store.readSave();
+  if (draft === undefined || save?.kind !== 'kept' || save.conflicts === undefined) return;
+  store.write({ ...draft, accepted: new Map(draft.accepted).set(conflict.pointer, conflict.seen) });
+  const conflicts = save.conflicts.filter((other) => other !== conflict);
+  store.writeSave(conflicts.length > 0 ? { ...save, conflicts } : kept(save.uid, 'Keeping your value', 'Press Save changes to send it.', 'status-info'));
+}
+
+/** Drops a draft whose changes `record`, the record on screen, already holds. It is read again here: a record that moved on since keeps the draft. */
+export function showStored(store: DraftStore, record: HostRecord, identity: SourceIdentity): void {
+  const draft = store.read();
+  if (draft === undefined) return;
+  const plan = planDraft(draft, record.record, identity);
+  if (plan.kind !== 'present') {
+    store.writeSave(plan.kind === 'ready' ? undefined : blockedBy(plan, record.record.reference.incarnation, identity.kind));
+    return;
+  }
+  store.writeSave(undefined);
+  store.write(undefined);
+  store.renew();
 }
 
 /**

@@ -1,4 +1,4 @@
-import type { ResourceRecord } from '@omniviewdev/runtime/ui/v2';
+import type { ResourceRecord, Value } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useState } from 'react';
 
 import type { SaveState } from './save';
@@ -9,6 +9,8 @@ export type ResourceDraft = {
   readonly original: string;
   readonly text: string;
   readonly check?: CheckResult;
+  /** By JSON Pointer, the live value the person was shown when they kept their own over it. */
+  readonly accepted?: ReadonlyMap<string, Value | undefined>;
 };
 
 export type DraftStore = {
