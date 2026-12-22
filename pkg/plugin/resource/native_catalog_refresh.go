@@ -110,6 +110,9 @@ func (p *kubernetesProvider) updateNativeCatalog(ctx context.Context, connection
 	refresh.err = err
 	close(refresh.done)
 	p.mu.Unlock()
+	if installed {
+		p.CatalogChanged()
+	}
 	if installed && (previous.rbacTargets.revision != snapshot.rbacTargets.revision ||
 		(previous.identityHint == nil && snapshot.identityHint != nil) ||
 		!slices.Equal(previous.unavailable, snapshot.unavailable) ||

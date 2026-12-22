@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -147,9 +146,8 @@ func BenchmarkMakeEventHandler_Update300Pods(b *testing.B) {
 					newPods[i].SetResourceVersion("")
 				}
 			}
-			events := make(chan sourceEvent, count)
-			var overflow atomic.Bool
-			handler := makeSourceHandler(context.Background(), events, &overflow)
+			queue := newSourceQueue(count)
+			handler := makeSourceHandler(context.Background(), queue)
 			delivered := 0
 			b.ReportAllocs()
 			b.ResetTimer()
@@ -157,10 +155,7 @@ func BenchmarkMakeEventHandler_Update300Pods(b *testing.B) {
 				for i := range oldPods {
 					handler.UpdateFunc(oldPods[i], newPods[i])
 				}
-				delivered += len(events)
-				for len(events) != 0 {
-					<-events
-				}
+				delivered += len(queue.take())
 			}
 			b.StopTimer()
 			want := b.N * count

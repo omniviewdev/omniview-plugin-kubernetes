@@ -122,7 +122,7 @@ func (f *refreshHTTPFixture) count(path string) int {
 }
 
 func refreshTestProvider() *kubernetesProvider {
-	p := &kubernetesProvider{catalogs: map[string]*nativeCatalogSnapshot{}, logger: zap.NewNop().Sugar(), connections: &kubeConnectionProvider{}, helmTypes: helm.HelmResourceTypes()}
+	p := &kubernetesProvider{Controller: new(resourcev2.Controller[clients.ClientSet]), catalogs: map[string]*nativeCatalogSnapshot{}, logger: zap.NewNop().Sugar(), connections: &kubeConnectionProvider{}, helmTypes: helm.HelmResourceTypes()}
 	p.helmAncillary = helm.NewHelmAncillary(p.logger, p.nativeKinds)
 	return p
 }
@@ -252,6 +252,105 @@ func TestNativeHTTPRefreshObservesServedVersionsOnlyWhenEligible(t *testing.T) {
 	require.Same(t, updated, p.catalogs[connection.ID], "unchanged support must reuse snapshot")
 	require.Equal(t, updated.catalog.Revision, p.catalogs[connection.ID].catalog.Revision)
 	require.Equal(t, openAPI, f.count("/openapi/v3/apis/refresh.example/v2"), "discovery refresh must not acquire optional schemas")
+}
+
+// An open source is checked against the catalog a refresh installed, and only then: one whose type is still served goes on, and one whose type is gone ends.
+func TestNativeRefreshEndsAnOpenSourceWhoseTypeIsGone(t *testing.T) {
+	f, client := newRefreshHTTPFixture(t)
+	serve := func(resources string) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.documents["/apis/refresh.example/v1"] = `{"groupVersion":"refresh.example/v1","resources":[` + resources + `]}`
+	}
+	const widgets = `{"name":"widgets","kind":"Widget","namespaced":true,"verbs":["get","list","watch"]}`
+	const gadgets = `{"name":"gadgets","kind":"Gadget","verbs":["get","list"]}`
+	f.setVersions(t, "v1")
+	serve(widgets)
+	p := refreshTestProvider()
+	session, connection := refreshTestContext("gone")
+	change := make(chan struct{})
+	controller, err := resourcev2.NewController(resourcev2.Config[clients.ClientSet]{
+		DynamicSources: true,
+		Catalog:        p.catalog,
+		ResolveRegistration: func(ctx context.Context, route resourcev2.AccessRoute, token string) (resourcev2.Registration[clients.ClientSet], error) {
+			registration, err := p.registration(ctx, route, token)
+			if registration.Source != nil {
+				registration.Source = func(ctx context.Context, _ *clients.ClientSet, _ resourcev2.SourceRequest, emitter resourcev2.SourceEmitter) error {
+					for {
+						select {
+						case <-change:
+						case <-ctx.Done():
+							return ctx.Err()
+						}
+						if err := emitter.Changes(ctx, []resourcev2.SourceChange{}, nil); err != nil {
+							return err
+						}
+					}
+				}
+			}
+			return registration, err
+		},
+		Lifecycle: &resourcev2.Lifecycle[clients.ClientSet]{
+			LoadConnections: func(context.Context) ([]sdktypes.Connection, error) { return []sdktypes.Connection{connection}, nil },
+			CreateClient:    func(context.Context, sdktypes.Connection) (*clients.ClientSet, error) { return client, nil },
+			DestroyClient:   p.connections.DestroyClient,
+			OnStart:         p.startNativeConnection,
+		},
+	})
+	require.NoError(t, err)
+	p.Controller = controller
+	t.Cleanup(func() { require.NoError(t, controller.Close()) })
+	_, err = controller.LoadConnections(t.Context())
+	require.NoError(t, err)
+	_, err = controller.StartConnection(t.Context(), connection.ID)
+	require.NoError(t, err)
+	t.Cleanup(func() { p.retireNativeCatalog(connection.ID, client) })
+
+	const token = "k8s:refresh.example/widgets"
+	snapshot, route := p.catalogs[connection.ID], resourcev2.AccessRoute{Connection: connection.ID}
+	descriptor := snapshot.bindings[token].Descriptor
+	target := nameTarget(snapshot, token, resourcev2.QueryScope{inNamespace("shop"), {Dimension: "name", Match: resourcev2.ScopeAny}})
+	target.Route = route
+	catalog, err := controller.Catalog(t.Context(), resourcev2.CatalogRequest{Route: route})
+	require.NoError(t, err)
+	ctx := resourcev2.WithCatalogRevisionForRoute(t.Context(), "kubernetes", route, catalog.Revision)
+	emitter, ended := &pointEmitter{}, make(chan error, 1)
+	go func() {
+		ended <- controller.OpenSource(ctx, resourcev2.SourceOpenRequest{
+			SessionID: "session", Generation: "generation", Target: target, Mode: resourcev2.SourceModeSnapshotAndUpdates,
+			Acquisition: resourcev2.SourceAcquisition{Kind: resourcev2.SourceAcquisitionEnumerate},
+			Limits:      resourcev2.SourceLimits{MaxFrameBytes: resourcev2.MaxSourceFrameBytes, MaxBatchItems: 16},
+			Binding:     resourcev2.RepresentationBinding{Representation: descriptor.Representations[0]},
+		}, emitter)
+	}()
+	emit := func() {
+		t.Helper()
+		select {
+		case change <- struct{}{}:
+		case err := <-ended:
+			t.Fatalf("the source ended: %v", err)
+		}
+	}
+	refresh := func() {
+		expireRefresh(p, connection.ID)
+		require.NoError(t, p.refreshNativeCatalog(session, connection.ID, client))
+	}
+	emit()
+	serve(widgets + "," + gadgets)
+	refresh()
+	require.NotSame(t, snapshot, p.catalogs[connection.ID])
+	emit()
+	serve(gadgets)
+	refresh()
+	emit()
+	select {
+	case err := <-ended:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the source of a type that is gone did not end")
+	}
+	require.Equal(t, 2, emitter.changes)
+	require.Equal(t, 1, emitter.resets)
 }
 
 type changingCatalogAction struct {
