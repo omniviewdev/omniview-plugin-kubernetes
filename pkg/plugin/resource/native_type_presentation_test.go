@@ -51,8 +51,8 @@ func refreshDefinition(plural string, columns map[string]string) string {
 }
 
 var serverOwnedPaths = []resourcev2.FieldPath{
-	{"status"}, {"metadata", "uid"}, {"metadata", "resourceVersion"}, {"metadata", "generation"},
-	{"metadata", "creationTimestamp"}, {"metadata", "managedFields"}, {"metadata", "selfLink"},
+	{"metadata", "managedFields"}, {"metadata", "generation"}, {"metadata", "resourceVersion"}, {"metadata", "uid"},
+	{"metadata", "creationTimestamp"}, {"metadata", "selfLink"}, {"metadata", "deletionTimestamp"}, {"metadata", "deletionGracePeriodSeconds"},
 }
 
 // A type's presentation follows the definition of the version its default representation reads, and a change of a
@@ -150,7 +150,7 @@ var installedDefinitions = map[string]string{
 func TestNativeCatalogPresentationPassesTheAuthorRules(t *testing.T) {
 	lists := map[schema.GroupVersion]*metav1.APIResourceList{}
 	added := map[schema.GroupVersionResource]bool{}
-	add := func(gv schema.GroupVersion, plural, kind string) {
+	add := func(gv schema.GroupVersion, plural, kind string, status bool) {
 		if added[gv.WithResource(plural)] {
 			return
 		}
@@ -161,18 +161,22 @@ func TestNativeCatalogPresentationPassesTheAuthorRules(t *testing.T) {
 			lists[gv] = list
 		}
 		list.APIResources = append(list.APIResources, metav1.APIResource{Name: plural, Kind: kind, Namespaced: true, Verbs: metav1.Verbs{"get", "list", "watch", "create", "update", "delete"}})
+		if status {
+			list.APIResources = append(list.APIResources, metav1.APIResource{Name: plural + "/status", Kind: kind, Namespaced: true, Verbs: metav1.Verbs{"get", "update"}})
+		}
 	}
-	for gvk := range scheme.Scheme.AllKnownTypes() {
+	for gvk, typ := range scheme.Scheme.AllKnownTypes() {
 		if gvk.Group == "extensions" || gvk.Version == "__internal" || strings.HasSuffix(gvk.Kind, "List") || strings.HasSuffix(gvk.Kind, "Options") {
 			continue
 		}
-		add(gvk.GroupVersion(), strings.ToLower(gvk.Kind)+"s", gvk.Kind)
+		_, status := typ.FieldByName("Status")
+		add(gvk.GroupVersion(), strings.ToLower(gvk.Kind)+"s", gvk.Kind, status)
 	}
-	add(schema.GroupVersion{Group: "apiextensions.k8s.io", Version: "v1"}, "customresourcedefinitions", "CustomResourceDefinition")
-	add(schema.GroupVersion{Group: "apiregistration.k8s.io", Version: "v1"}, "apiservices", "APIService")
-	add(schema.GroupVersion{Group: "cert-manager.io", Version: "v1"}, "certificates", "Certificate")
-	add(schema.GroupVersion{Group: "argoproj.io", Version: "v1alpha1"}, "applications", "Application")
-	add(schema.GroupVersion{Group: "networking.istio.io", Version: "v1"}, "virtualservices", "VirtualService")
+	add(schema.GroupVersion{Group: "apiextensions.k8s.io", Version: "v1"}, "customresourcedefinitions", "CustomResourceDefinition", true)
+	add(schema.GroupVersion{Group: "apiregistration.k8s.io", Version: "v1"}, "apiservices", "APIService", true)
+	add(schema.GroupVersion{Group: "cert-manager.io", Version: "v1"}, "certificates", "Certificate", true)
+	add(schema.GroupVersion{Group: "argoproj.io", Version: "v1alpha1"}, "applications", "Application", false)
+	add(schema.GroupVersion{Group: "networking.istio.io", Version: "v1"}, "virtualservices", "VirtualService", false)
 	read := nativeDiscovery{}
 	for _, list := range lists {
 		read.lists = append(read.lists, list)
@@ -188,7 +192,8 @@ func TestNativeCatalogPresentationPassesTheAuthorRules(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, resourcev2.ValidateAuthoredCatalog(snapshot.catalog))
 
-	builtins := 0
+	withStatus := append([]resourcev2.FieldPath{{"status"}}, serverOwnedPaths...)
+	builtins, statuses := 0, 0
 	for token, binding := range snapshot.bindings {
 		presentation := presentationOf(t, snapshot.catalog, token)
 		require.NotNil(t, presentation, token)
@@ -197,9 +202,21 @@ func TestNativeCatalogPresentationPassesTheAuthorRules(t *testing.T) {
 			builtins++
 			require.Empty(t, presentation.Group, token)
 			require.Empty(t, presentation.Columns, token)
+			// A status is the server's only where a subresource of its own writes it.
+			want := serverOwnedPaths
+			if _, ok := binding.Subresources["status"]; ok {
+				want = withStatus
+				statuses++
+			}
+			require.ElementsMatch(t, want, presentation.ReadOnlyPaths, token)
 		}
 	}
 	require.Greater(t, builtins, 60)
+	require.Greater(t, statuses, 20)
+	require.Less(t, statuses, builtins)
+	require.ElementsMatch(t, withStatus, presentationOf(t, snapshot.catalog, "k8s:/pods").ReadOnlyPaths)
+	require.ElementsMatch(t, serverOwnedPaths, presentationOf(t, snapshot.catalog, "k8s:/configmaps").ReadOnlyPaths)
+	require.ElementsMatch(t, withStatus, presentationOf(t, snapshot.catalog, "k8s:cert-manager.io/certificates").ReadOnlyPaths)
 
 	certificate := presentationOf(t, snapshot.catalog, "k8s:cert-manager.io/certificates")
 	require.Equal(t, []string{"Age", "Issuer"}, columnTitles(certificate.Columns))
