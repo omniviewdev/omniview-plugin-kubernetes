@@ -8,7 +8,6 @@ import type { KindRow, KindSort, KindDefinition } from './definition';
 import { canDelete } from './delete';
 import { liveActionRecord, matchesAcquisition } from './evidence';
 import { withhold } from './provisional';
-import { publicationOf } from './publication';
 import { createRowSorter } from './sort';
 import { sameData, stableRows } from './stable';
 import { kindReadFailure, readKindState, stateFailure, type KindFailure, type KindFailureKind, type KindState } from './state';
@@ -155,20 +154,17 @@ function publicationAddress(records: readonly HostRecord[], { target }: Resolved
 }
 
 /**
- * What a list remembers of the binding it reads from one render to the next, which only the render can tell: whether it was told a page, what it held and what the host said of it, the records it did not vouch for (what a snapshot that arrives is told
- * from, and what it replaces) and the publication the snapshot it holds is of (`publicationOf`).
+ * What a list remembers of the binding it reads from one render to the next: whether it was told a page and no snapshot since, the records the host did not vouch for (what a snapshot that arrives replaces) and the publication the snapshot it holds is of,
+ * which the host names only while it vouches for it (`BindingResult.publication`).
  */
 type Told = {
   readonly key: string | undefined;
   readonly paged: boolean;
-  readonly held: Held;
-  readonly phase: DataState['phase'];
-  readonly ready: boolean;
   readonly records: readonly HostRecord[] | undefined;
   readonly publication: string | undefined;
 };
 
-const UNTOLD: Told = { key: undefined, paged: false, held: 'none', phase: 'idle', ready: false, records: undefined, publication: undefined };
+const UNTOLD: Told = { key: undefined, paged: false, records: undefined, publication: undefined };
 
 type SnapshotWitness = {
   readonly admissionBinding: string;
@@ -270,20 +266,15 @@ export function useKindRows<TRow extends KindRow>(
   // A page is told once, before the first snapshot: it is remembered until a snapshot is ready, or the binding is another.
   const paged = held === 'page' || (lineage?.paged === true && !readable);
   const snapshotHeld = held === 'snapshot';
-  // Which snapshot the rows are of is not the time the host confirmed it: that is the session's, and a view that is built again is told a snapshot at the time of the one before. The host tells no marker of its own publication (`DataState` and
-  // `BindingResult` carry none: it would be the view's `readableGeneration`, which the store sets at an accepted snapshot and nothing else sets), so a snapshot is taken for published only where the host cannot have told it with a status: the host vouches
-  // for records that are not the ones of the last render, and either held no snapshot in it or was awaiting one (`loading` is the state of a view that waits for the snapshot of a new generation, and drops the status and the changes until it comes).
-  // A status that is `ready` again after a failure, with a change in the same frame, is a new array of records and no snapshot. The changes that follow a snapshot are of its publication.
-  const published = readable && (lineage === undefined || (!lineage.ready && lineage.records !== everything && (lineage.held !== 'snapshot' || lineage.phase === 'loading')));
-  const publication = snapshotHeld ? publicationOf(everything, published ? undefined : lineage?.publication) : undefined;
+  // A snapshot that is read again, or whose read failed, is still of the publication it was told in: that is what a refusal retires.
+  const publication = snapshotHeld ? collection.publication ?? lineage?.publication : undefined;
+  const published = collection.publication !== undefined && collection.publication !== lineage?.publication;
   const unvouched = readable ? undefined : everything;
-  if (told.key !== bindingKey || told.paged !== paged || told.held !== held || told.phase !== read.phase || told.ready !== readable || told.records !== unvouched || told.publication !== publication) {
-    setTold({ key: bindingKey, paged, held, phase: read.phase, ready: readable, records: unvouched, publication });
+  if (told.key !== bindingKey || told.paged !== paged || told.records !== unvouched || told.publication !== publication) {
+    setTold({ key: bindingKey, paged, records: unvouched, publication });
   }
 
-  const snapshot: Reply | undefined = snapshotHeld
-    ? { generation: read.asOf === undefined || publication === undefined ? undefined : `${read.asOf}|${publication}`, readable, enumeration: ENUMERATION[read.coverage] }
-    : undefined;
+  const snapshot: Reply | undefined = snapshotHeld ? { generation: publication, readable, enumeration: ENUMERATION[read.coverage] } : undefined;
   const page: Reply | undefined = held === 'page' ? { generation: undefined, readable: false, enumeration: 'partial' } : undefined;
   const sourceClosed = binding !== undefined && connected && read.phase === 'idle';
   const classify = filterList && connected;
@@ -508,15 +499,15 @@ export function useKindRows<TRow extends KindRow>(
     };
   }, [recordOf, typeTarget, acquired, selectedScope, keep, namespaced]);
 
-  // The rows the host offers Delete for. The host builds the target from the row's `record`; this says what the record cannot: that the page is current and that this row can be deleted now. The host builds its bulk Delete command from `delete` being offered and
-  // asks a row only when the command is pressed, so a page that is not current (the early first page, a snapshot that is read again, a read that failed) offers none.
+  // The rows the host offers Delete for. The host builds the target from the row's `record`; this says what the record cannot: that the page is current and that this row can be deleted now. The host draws the checkboxes of a list for the commands it offers,
+  // so a list of a type that can be deleted offers Delete from its first rows, and refuses it for every row while they are not current (the early first page, a snapshot that is read again, a read that failed): no column comes or goes with them.
   const deletable = useMemo(() => {
-    if (!allowDelete || !current || capabilities === undefined || !capabilities.some((capability) => capability.operation === 'delete')) {
+    if (!allowDelete || capabilities === undefined || !capabilities.some((capability) => capability.operation === 'delete')) {
       return undefined;
     }
 
     return (row: TRow): boolean => {
-      if (recordOf === undefined || acquired === undefined || acquired.target.route.connection !== connectionID ||
+      if (!current || recordOf === undefined || acquired === undefined || acquired.target.route.connection !== connectionID ||
         acquired.target.type !== kind.type || (keep !== undefined && !keep.has(row.namespace))) {
         return false;
       }

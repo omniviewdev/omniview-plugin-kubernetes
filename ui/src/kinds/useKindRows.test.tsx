@@ -79,8 +79,10 @@ type Answer = {
   readonly catalogRevision?: string;
   /** The snapshot: records once it is ready, which the host tells with the state `ready`. */
   readonly collection?: readonly HostRecord[];
-  /** When the host confirmed the snapshot (`DataState.asOf`): it changes with each snapshot, and is the plugin's generation of it. */
+  /** When the host confirmed the snapshot (`DataState.asOf`). */
   readonly viewGeneration?: string;
+  /** The host's name for the snapshot (`BindingResult.publication`), told while it is ready; by default another for each time it was confirmed at, and `null` where nothing vouches for the rows since a snapshot was lost. */
+  readonly publication?: string | null;
   /** False: the rows are held while the snapshot is awaited again (`loading`, over the rows). */
   readonly readableSnapshot?: boolean;
   /** What the snapshot says of the set it is a part of. The plugin's lists enumerate to the end (`EnumerationExhausted`), and so does a snapshot here unless a test says otherwise. */
@@ -108,7 +110,7 @@ const dimension = (name: string) => ({ name, allowEmpty: false });
 function answer({
   phase = 'connected', message, types = [podType], catalogError = null,
   target: targetReady = true, targetError = null, targetAdmission = 'target-1', targetAuthority = target.authority, targetScope = target.scope, catalogRevision = 'epoch-a/catalog',
-  collection, viewGeneration = '2026-12-20T10:00:01.000Z', readableSnapshot = true, enumeration = 'exhausted', collectionError = null,
+  collection, viewGeneration = '2026-12-20T10:00:01.000Z', publication = `publication:${viewGeneration}`, readableSnapshot = true, enumeration = 'exhausted', collectionError = null,
   source, live = false, syncing = false, deleteScope = [],
   page, nextCursor, pageError = null,
 }: Answer = {}) {
@@ -151,7 +153,7 @@ function answer({
 
   bindings.mockImplementation(((requested: unknown) => requested === undefined
     ? { data: undefined, state: dataStates.idle(), refresh: refetchCollection }
-    : { data: held, state, refresh: refetchCollection }) as never);
+    : { data: held, state, publication: state.phase === 'ready' ? publication ?? undefined : undefined, refresh: refetchCollection }) as never);
 }
 
 beforeEach(() => {
@@ -577,8 +579,8 @@ describe('Delete on the list', () => {
     expect(extensionRoot).not.toHaveBeenCalled();
   });
 
-  // The host builds the bulk Delete command from `delete` being offered, and asks a row only when the command is pressed. A page that is not ready to be acted on offers neither that command nor a type for the host's extension commands.
-  it('offers neither bulk Delete nor a type to act on while the rows are the early first page or are read again', async () => {
+  // The host draws the checkboxes of a list for the commands it offers, so `delete` is offered from the first rows and refuses each one until it is current. A type to act on is offered on current rows only.
+  it('offers Delete from the first rows, and refuses every row and offers no type to act on while they are the early first page or are read again', async () => {
     const checkout = observed('checkout', 'pod:checkout', 'native:91');
     const root = Object.freeze({}) as runtime.ExtensionRootV1;
     extensionRoot.mockReturnValue(root);
@@ -589,19 +591,19 @@ describe('Delete on the list', () => {
     const [row] = result.current.rows;
     // The row keeps the record its selection identity is read from, and nothing is offered on it.
     expect(result.current.record?.(row)).toBe(checkout);
-    expect(result.current.delete).toBeUndefined();
+    expect(result.current.delete?.(row)).toBe(false);
     expect(result.current.typeTarget).toBeUndefined();
 
     const snapshot = { types, collection: [checkout], enumeration: 'exhausted', live: true } as const;
     answer(snapshot);
     rerender();
-    expect(result.current.delete).toBeTypeOf('function');
+    expect(result.current.delete?.(row)).toBe(true);
     expect(result.current.typeTarget).toBeDefined();
 
     answer({ ...snapshot, syncing: true });
     rerender();
     expect(result.current.rows[0]).toBe(row);
-    expect(result.current.delete).toBeUndefined();
+    expect(result.current.delete?.(row)).toBe(false);
     expect(result.current.typeTarget).toBeUndefined();
   });
 
@@ -673,8 +675,8 @@ describe('Delete on the list', () => {
       answer({ ...baseline, ...state });
       rerender();
       expect(result.current.rows.map((row) => row.namespace).sort()).toEqual(['checkout', 'monitoring']);
-      // Rows that stay on screen are not acted on, and the host is offered no command to ask them of.
-      expect(result.current.delete).toBeUndefined();
+      // Rows that stay on screen are not acted on.
+      expect(result.current.rows.map((row) => result.current.delete?.(row))).toEqual([false, false]);
       expect(hasTarget('checkout')).toBe(false);
     }
 
@@ -948,7 +950,7 @@ describe('filter-list source evidence', () => {
   });
 
   // The host's `asOf` is when the SESSION last read its source to the end: a view that is built again (a window that could not be reached, a panel shown after its pause) is told every member the session holds in a new snapshot, and the session
-  // confirmed nothing again, so the time did not move. What tells that a snapshot is new is that the host published it: a new array of records, ready after a time it was not.
+  // confirmed nothing again, so the time did not move. What tells that a snapshot is new is the host's name for it (`BindingResult.publication`).
   it('recovers on the snapshot that a view built again is told, though the host confirmed it at the time of the one before', async () => {
     const members = [pod('visible')];
     const held = { collection: members, viewGeneration: 'confirmed-once', enumeration: 'exhausted', live: true } as const;
@@ -961,8 +963,7 @@ describe('filter-list source evidence', () => {
     rerender();
     expect(result.current.filtering).toMatchObject({ access: 'stale', received: 'snapshot' });
 
-    // The members are the same records in the array of the new publication.
-    answer({ ...held, collection: [...members] });
+    answer({ ...held, collection: [...members], publication: 'next' });
     rerender();
     expect(result.current.filtering).toEqual(readable);
     expect(names(result.current.rows)).toEqual(['visible']);
@@ -980,11 +981,11 @@ describe('filter-list source evidence', () => {
     answer({ ...held, syncing: true });
     rerender();
     // The host says `ready` again over the rows it held, which it published once: nothing vouches for them.
-    answer(held);
+    answer({ ...held, publication: null });
     rerender();
     expect(result.current.filtering).toMatchObject({ access: 'stale', received: 'snapshot' });
     // The source then follows its cluster, and a change is a new array of records but not a new snapshot.
-    answer({ ...held, collection: [...members, pod('added')] });
+    answer({ ...held, collection: [...members, pod('added')], publication: null });
     rerender();
     expect(result.current.filtering).toMatchObject({ access: 'stale', received: 'snapshot' });
     expect(result.current.complete).toBe(false);
@@ -992,7 +993,7 @@ describe('filter-list source evidence', () => {
     // The next snapshot is a publication of its own, after a time that it was not ready.
     answer({ ...held, collection: [...members, pod('added')], syncing: true });
     rerender();
-    answer({ ...held, collection: [...members, pod('added'), pod('again')] });
+    answer({ ...held, collection: [...members, pod('added'), pod('again')], publication: 'next' });
     rerender();
     expect(result.current.filtering).toEqual(readable);
     expect(names(result.current.rows)).toEqual(['added', 'again', 'visible']);
@@ -1027,7 +1028,7 @@ describe('filter-list source evidence', () => {
     expect(sortValue).not.toHaveBeenCalled();
 
     // The host admits the reader again and tells a snapshot. The session read nothing again, so the snapshot is confirmed at the time of the one that was refused: it is a publication of its own all the same.
-    answer({ collection: [pod('late')], viewGeneration: 'snapshot-old', enumeration: 'exhausted', source: { state: 'following' } });
+    answer({ collection: [pod('late')], viewGeneration: 'snapshot-old', publication: 'next', enumeration: 'exhausted', source: { state: 'following' } });
     rerender();
     expect(names(result.current.rows)).toEqual(['late']);
     expect(result.current.filtering.access).toBe('readable');
@@ -1055,7 +1056,7 @@ describe('filter-list source evidence', () => {
 
     answer({ ...held, syncing: true });
     rerender();
-    answer({ ...held, collection: [pod('fresh')] });
+    answer({ ...held, collection: [pod('fresh')], publication: 'next' });
     rerender();
     expect(names(result.current.rows)).toEqual(['fresh']);
     expect(result.current.filtering.access).toBe('readable');
@@ -1301,8 +1302,7 @@ describe('the early first page of the binding', () => {
     expect(podDefinition.model.record?.(after.get('alpha')!)).toBe(snapshot[0]);
   });
 
-  // The host can tell a state that is `ready` and a change in one frame, which is a new array of records and no snapshot: the plugin reads no publication marker of the host (`DataState` and `BindingResult` carry none), so it takes only a snapshot that
-  // it saw awaited, or that it held none before, for one that is published.
+  // The host can tell a state that is `ready` and a change in one frame, which is a new array of records and no snapshot: it names no publication then.
   it('does not read a status and a change that arrive together after a failure as a new snapshot', async () => {
     const members = [pod('visible')];
     const held = { collection: members, viewGeneration: 'confirmed-once', enumeration: 'exhausted', live: true } as const;
@@ -1316,7 +1316,7 @@ describe('the early first page of the binding', () => {
     expect(result.current.filtering).toMatchObject({ access: 'stale', received: 'snapshot' });
 
     // The host says `ready` and tells a change in one frame.
-    answer({ ...held, collection: [...members, pod('added')] });
+    answer({ ...held, collection: [...members, pod('added')], publication: null });
     rerender();
     expect(result.current.filtering).toMatchObject({ access: 'stale', received: 'snapshot' });
     expect(result.current.complete).toBe(false);

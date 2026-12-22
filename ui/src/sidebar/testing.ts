@@ -445,7 +445,8 @@ function useFakeBinding(binding: Binding | PluginGraphBinding | undefined) {
   const read = key === undefined ? undefined : live.get(key);
   // A binding that is not open holds nothing: no data for no binding, and no rows for one that waits for its connection.
   const { data, state } = key === undefined ? { data: binding === undefined ? undefined : NO_RECORDS, state: IDLE_GRAPH } : heldBy(read);
-  return { data, state, refresh: refetch };
+  // An answered read is one snapshot, which the host names while it vouches for it.
+  return { data, state, publication: state.phase === 'ready' && read !== undefined ? `publication:${String(read.id)}` : undefined, refresh: refetch };
 }
 
 /** The runtime's hooks, as fakes of one world. A test mocks `@omniviewdev/runtime/ui/v2` with them (`vi.mock`, spreading the actual module first) and reads their calls like any other mock's. */
