@@ -13,7 +13,7 @@ require (
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/go-logr/logr v1.4.4
 	github.com/lib/pq v1.12.3
-	github.com/omniviewdev/plugin-sdk v0.60.0
+	github.com/omniviewdev/plugin-sdk v0.61.0
 	github.com/stretchr/testify v1.12.1
 	github.com/tidwall/gjson v1.20.1
 	go.opentelemetry.io/otel v1.47.0
