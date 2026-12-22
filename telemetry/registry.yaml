@@ -723,7 +723,7 @@ spans:
     sampling: always_keep_errors
     sources: [plugin]
     attributes: [continued, count, dry_run, duration_ms, error.class, error.reason, error.type, items, k8s.reason, k8s.status_code, names, namespaces, omniview.count_bucket, omniview.k8s.scope, omniview.resource.kind_class, outcome]
-  kubernetes.resource.request:
+  resource.provider.request:
     owner: kubernetes
     expires: never
     sampling: always_keep_errors
