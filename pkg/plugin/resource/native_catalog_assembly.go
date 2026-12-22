@@ -79,6 +79,17 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 				binding.Descriptor.Capabilities[index].Scope = served
 			}
 		}
+		// A server that is not known to honour a dry run is offered none, and no patch. A patch reads the object first.
+		for index := range binding.Descriptor.Capabilities {
+			capability := &binding.Descriptor.Capabilities[index]
+			switch capability.Operation {
+			case resourcev2.OperationCreate:
+				capability.DryRun = release.servesDryRun()
+			case resourcev2.OperationMutationUpdate:
+				capability.DryRun = release.servesDryRun()
+				capability.Patch = release.servesDryRun() && verbSliceContains(binding.API.Verbs, "get")
+			}
+		}
 		bindings[token] = binding
 		registrations[token] = p.nativeRegistration(route, binding)
 	}

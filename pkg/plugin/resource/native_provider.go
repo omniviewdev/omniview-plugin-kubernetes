@@ -424,9 +424,18 @@ func (p *kubernetesProvider) nativeRegistration(route resourcev2.AccessRoute, bi
 		}
 	}
 	if verbSliceContains(binding.API.Verbs, "create") || verbSliceContains(binding.API.Verbs, "update") || verbSliceContains(binding.API.Verbs, "delete") {
-		registration.Mutate = func(ctx context.Context, client *clients.ClientSet, request resourcev2.MutationRequest) (resourcev2.Record, error) {
+		_, hasStatus := binding.Subresources["status"]
+		mutate := func(ctx context.Context, client *clients.ClientSet, request resourcev2.MutationRequest) (resourcev2.Record, error) {
+			// An update of an object whose status has its own subresource ignores a change of the status.
+			// A patch is all or none, so it is refused rather than applied without that change.
+			if hasStatus && slices.ContainsFunc(request.Patch, func(change resourcev2.FieldChange) bool { return change.Path[0] == "status" }) {
+				return resourcev2.Record{}, resourcev2.NewError("INVALID_REQUEST", "The cluster writes the status of this object, so a change of it would be ignored.")
+			}
 			return NativeMutate(ctx, binding.Facts, client.DynamicClient, binding.GVR, binding.API.Namespaced, binding.API.Verbs, request, representation)
 		}
+		// The SDK picks the handler by what the request asks and admits it by what the capability declares
+		// (assembleNativeCatalog); NativeMutate reads the same request.
+		registration.Mutate, registration.MutateDryRun, registration.MutatePatch = mutate, mutate, mutate
 	}
 	registration.Action = func(ctx context.Context, client *clients.ClientSet, request resourcev2.ActionRequest) (resourcev2.Value, error) {
 		if delegated, ok := ctx.Value(actionAdmissionKey{}).(*bool); ok {
