@@ -8,12 +8,14 @@ import (
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	"github.com/omniviewdev/plugin-sdk/pkg/contract"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	resourceplugin "github.com/omniviewdev/plugin-sdk/pkg/resource/v2/plugin"
 	resourcepb "github.com/omniviewdev/plugin-sdk/proto/resource/v2"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 	"google.golang.org/grpc/metadata"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -126,6 +128,77 @@ func TestNativeShortNameOfTwoBuiltInKindsIsTheCoreGroups(t *testing.T) {
 	require.Equal(t, []string{"ev"}, got["k8s:/events"].ShortNames)
 	require.Nil(t, got["k8s:events.k8s.io/events"].ShortNames)
 	requireAuthoredCatalog(t, read)
+}
+
+// What a built-in kind says is the API server's, and no extension decides it: an extension that adds a resource to a built-in group (an aggregated API can advertise any
+// resource under any group) is still an extension, so it cannot take a short name first, and it cannot take a word that names a built-in kind (`pod`, `pods`) either: an
+// exact search for the name of a kind finds that kind. Whether such extensions are served, and in what order discovery lists anything, leaves the built-in types as they are.
+func TestNativeBuiltInSearchWordsNeverDependOnWhatExtensionsExist(t *testing.T) {
+	singular := func(api metav1.APIResource, name string) metav1.APIResource {
+		api.SingularName = name
+		return api
+	}
+	builtIn := []*metav1.APIResourceList{
+		searchList("v1",
+			searchResource("pods", "Pod", true, []string{"po"}, []string{"all"}),
+			singular(searchResource("namespaces", "Namespace", false, []string{"ns"}, nil), "namespace"),
+			searchResource("services", "Service", true, []string{"svc"}, []string{"all"}),
+		),
+		searchList("apps/v1", searchResource("deployments", "Deployment", true, []string{"deploy"}, []string{"all"})),
+	}
+	extensions := []*metav1.APIResourceList{
+		// Under a built-in group, and sorting before the built-in types it would shadow.
+		searchList("admissionregistration.k8s.io/v1alpha99", searchResource("foos", "Foo", false,
+			[]string{"deploy", "po", "svc", "ns", "foo"}, []string{"all"})),
+		searchList("example.com/v1", searchResource("widgets", "Widget", true,
+			[]string{"pod", "pods", "Pods", "deployment", "deployments", "namespace", "namespaces", "service", "wid"}, nil)),
+	}
+	withoutExtensions := searchTypes(t, searchDiscovery(builtIn...))
+
+	for name, lists := range map[string][]*metav1.APIResourceList{
+		"built-in kinds first": append(append([]*metav1.APIResourceList{}, builtIn...), extensions...),
+		"extensions first":     append(append([]*metav1.APIResourceList{}, extensions...), builtIn...),
+		"one extension":        append(append([]*metav1.APIResourceList{}, extensions[0]), builtIn...),
+	} {
+		got := searchTypes(t, searchDiscovery(lists...))
+		for token, want := range withoutExtensions {
+			require.Equal(t, want, got[token], "%s: %s is what the API server's discovery says of it, whatever extensions are served", name, token)
+		}
+		if foo, served := got["k8s:admissionregistration.k8s.io/foos"]; served {
+			require.Equal(t, []string{"foo"}, foo.ShortNames, name)
+		}
+		if widget, served := got["k8s:example.com/widgets"]; served {
+			require.Equal(t, []string{"wid"}, widget.ShortNames, "%s: a word that names a built-in kind, singular or plural, is the kind's", name)
+		}
+	}
+	require.Equal(t, []string{"deploy"}, withoutExtensions["k8s:apps/deployments"].ShortNames)
+}
+
+// The table of built-in resources is what keeps an extension from shadowing a kind the plugin itself serves: every resource of a built-in group that the plugin names
+// (a specialized resourcer, a relationship) is in it, and a resource that only an extension would advertise under a built-in group is not.
+func TestNativeBuiltinResourcesHoldEveryKindThePluginNames(t *testing.T) {
+	tokens := map[string]struct{}{}
+	for source, descriptors := range resourcers.RelationshipTable() {
+		tokens[source] = struct{}{}
+		for _, descriptor := range descriptors {
+			tokens[descriptor.TargetType] = struct{}{}
+		}
+	}
+	for token := range nativeSpecializedHelpers(zap.NewNop().Sugar()) {
+		tokens[token] = struct{}{}
+	}
+	var checked int
+	for token := range tokens {
+		group, ok := groupOfToken(token)
+		if !ok || !nativeBuiltinGroup(group) {
+			continue
+		}
+		resource := strings.TrimPrefix(token, "k8s:"+group+"/")
+		require.Contains(t, nativeBuiltinResources(), [2]string{group, resource}, token)
+		checked++
+	}
+	require.Positive(t, checked)
+	require.NotContains(t, nativeBuiltinResources(), [2]string{"admissionregistration.k8s.io", "foos"})
 }
 
 func TestNativeSearchWordsDoNotDependOnTheOrderOfDiscovery(t *testing.T) {
@@ -241,9 +314,10 @@ func TestSearchMetadataReachesOnlyHostsThatAnnouncedIt(t *testing.T) {
 		return nil
 	}
 
+	// The traits a v0.58.0 client announces are those of plugin-sdk v0.58.0, pkg/resource/v2/plugin/features.go: extensionFeatures.
 	for name, announced := range map[string][]string{
-		"a host that announces no trait":                    nil,
-		"a host that announces traits of v0.58.0 and older": {"scopeValuesWatch,derivedFacts,pointReads,typePresentation"},
+		"a host that announces no trait": nil,
+		"a host of v0.58.0":              {"scopeValuesWatch,derivedFacts,environmentIdentity,historyDeclarations,actionCancellation,preparedActions,actionReceipts,actionPreview,linkKeys,connectionKeys,actionAccess,pointReads"},
 	} {
 		typ := pod(catalogCall(announced...))
 		require.Empty(t, typ.GetShortNames(), name)
