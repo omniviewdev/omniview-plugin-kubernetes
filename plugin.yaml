@@ -32,6 +32,14 @@ capabilities:
 checks:
     packs:
         - checks/workloads.yaml
+telemetry:
+    ui:
+        spans:
+            - name: source_view.sync
+              attributes:
+                  - key: plugin.resource.kind
+                    type: enum
+                    values: [pod, service, namespace, node, deployment, statefulset, daemonset, replicaset, job, cronjob, other]
 visuals:
     packs:
         - visuals/kubernetes-kinds.json

@@ -16,7 +16,21 @@ import { NAMESPACE_SCOPE } from './sidebar/scope';
 import { useSidebarFacts } from './sidebar/useSidebarFacts';
 import { useSidebarNodes } from './sidebar/useSidebarNodes';
 
-// The bundle's one export: what this plugin contributes to the new shell (contribution contract, version 1). The host loads `assets/entry.js`, reads this
+// Match whole native type keys only. Discovered types must never supply telemetry labels.
+export const resourceTelemetryKinds = {
+  'k8s:/pods': 'pod',
+  'k8s:/services': 'service',
+  'k8s:/namespaces': 'namespace',
+  'k8s:/nodes': 'node',
+  'k8s:apps/deployments': 'deployment',
+  'k8s:apps/statefulsets': 'statefulset',
+  'k8s:apps/daemonsets': 'daemonset',
+  'k8s:apps/replicasets': 'replicaset',
+  'k8s:batch/jobs': 'job',
+  'k8s:batch/cronjobs': 'cronjob',
+} as const;
+
+// What this plugin contributes to the new shell (contribution contract, version 1). The host loads `assets/entry.js`, reads this
 // value and builds the frame from it; the plugin never imports the shell. The plugin is opened at its LANDING (`landing/`): the plugin's home page, and the page of all its connections one link from it, which the
 // plugin draws itself from the kit and which are read in no connection. Its sidebar there is the navigator its `useNodes` answers (`landing/navigator.ts`: the home, the state filters of the connections' page and the
 // connections), headed `Connections` (`pluginScope`: the one tree of the resources of a connection is headed `Resources`). The window opens a connection on its Overview (`home`: the cluster overview, `overview/`), which is also the first entry of the sidebar. The

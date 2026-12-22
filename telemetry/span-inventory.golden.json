@@ -797,23 +797,6 @@
       ]
     },
     {
-      "name": "kubernetes.resource.request",
-      "files": [
-        "pkg/diag/resource_request.go"
-      ],
-      "attributes": [
-        "attempt",
-        "error.type",
-        "http.request.method",
-        "http.response.status_code",
-        "omniview.error.code",
-        "omniview.op.name",
-        "omniview.outcome",
-        "omniview.resource.kind",
-        "plugin_id"
-      ]
-    },
-    {
       "name": "kubernetes.resource.update",
       "files": [
         "pkg/plugin/resource/native_crud_telemetry.go"
@@ -900,6 +883,23 @@
         "sync_ms",
         "timeout_ms",
         "watch.code"
+      ]
+    },
+    {
+      "name": "resource.provider.request",
+      "files": [
+        "pkg/diag/resource_request.go"
+      ],
+      "attributes": [
+        "attempt",
+        "error.type",
+        "http.request.method",
+        "http.response.status_code",
+        "omniview.error.code",
+        "omniview.op.name",
+        "omniview.outcome",
+        "omniview.resource.kind",
+        "plugin_id"
       ]
     }
   ],
