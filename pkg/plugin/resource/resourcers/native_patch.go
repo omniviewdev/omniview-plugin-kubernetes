@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
@@ -45,15 +46,24 @@ func (p nativePatch) write() []byte {
 	return pinnedPatch(p.incarnation, version, p.body)
 }
 
-// pinnedWriteError is the error of a write. One that was pinned to a revision and is
-// refused as a conflict wrote nothing, because the object moved: that is said in the
-// plugin's words, with no version and none of the cluster's. Every other error is as
-// it was.
-func pinnedWriteError(input resource.ActionRequest, err error) error {
+// refusedAsConflict says that the cluster answered a conflict, which is true of an
+// object that moved and of a webhook that answers one of its own.
+const refusedAsConflict = "The cluster refused the change as a conflict. Nothing was written."
+
+// unconfirmedWriteMessage is what a run says when its patch may have been stored and
+// no answer said so.
+const unconfirmedWriteMessage = "The cluster may have accepted the change, but did not confirm it."
+
+// pinnedWriteError is the error of the write of a patch. One that was pinned to a
+// revision and is refused as a conflict wrote nothing: that is said in the plugin's
+// words, with no version and none of the cluster's, and the cause is kept for logs
+// and spans. Any other failure that does not prove the cluster rejected the patch
+// leaves the outcome unknown, which unconfirmed says (classifyKubeWriteError).
+func pinnedWriteError(input resource.ActionRequest, attempt *kubeauth.ResourceWriteAttempt, err error, unconfirmed string) error {
 	if input.ExpectedRevision != nil && apierrors.IsConflict(err) {
-		return &resource.ResourceOperationError{Code: "CONFLICT", Message: "The object changed since it was previewed. Nothing was written."}
+		return &resource.ResourceOperationError{Code: "CONFLICT", Message: refusedAsConflict, Err: err}
 	}
-	return err
+	return classifyKubeWriteError(attempt, err, unconfirmed)
 }
 
 // dryRun is the patch a preview sends: the patch of a run, and the resource version

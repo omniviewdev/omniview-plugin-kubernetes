@@ -294,7 +294,8 @@ func TestNodeActionTelemetrySuccessAndCancellation(t *testing.T) {
 		require.Equal(t, 1, logs.Len())
 		fields := logs.All()[0].ContextMap()
 		if canceled {
-			assert.Equal(t, "canceled", fields["outcome"])
+			// A write cancelled on its way may have been stored: nothing here says that it was not.
+			assert.Equal(t, "unknown", fields["outcome"])
 			assert.Equal(t, "canceled", fields["error_class"])
 		} else {
 			assert.Equal(t, "success", fields["outcome"])

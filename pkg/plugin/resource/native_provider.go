@@ -3,6 +3,7 @@ package resource
 import (
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -504,9 +505,15 @@ func (p *kubernetesProvider) nativeRegistration(route resourcev2.AccessRoute, bi
 
 // checkRevisionIsHeld refuses a run that brings a revision to an action that declares no preview. A registration pins
 // revisions for its whole type, and only the one patch of a previewed action carries the condition: any other action would
-// write whatever the object had become.
+// write whatever the object had become. A revision of zero is refused too: the API server reads it as none.
 func checkRevisionIsHeld(actions []sdkaction.Descriptor, request resourcev2.ActionRequest) error {
-	if request.ExpectedRevision == nil || slices.ContainsFunc(actions, func(action sdkaction.Descriptor) bool {
+	if request.ExpectedRevision == nil {
+		return nil
+	}
+	if version, err := strconv.ParseUint(*request.ExpectedRevision, 10, 64); err == nil && version == 0 {
+		return resourcev2.NewError("INVALID_REQUEST", "A revision of zero pins no object")
+	}
+	if slices.ContainsFunc(actions, func(action sdkaction.Descriptor) bool {
 		return action.ID == request.Action && action.Preview != ""
 	}) {
 		return nil

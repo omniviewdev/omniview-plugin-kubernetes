@@ -779,6 +779,7 @@ func TestPreviewPatchShowsValuesOnlyOfWhatThePatchSets(t *testing.T) {
 		{Path: "/spec/minReadySeconds", Op: sdkaction.ChangeAdd},
 		{Path: "/spec/replicas", Op: sdkaction.ChangeReplace, Before: "3", After: "5"},
 	}, preview.Changes, "the value of what the patch sets, and the path of everything else")
+	require.Equal(t, []string{"The cluster's dry run changes more than the action sets, by an admission policy or a default."}, preview.Warnings)
 	encoded, err := json.Marshal(preview)
 	require.NoError(t, err)
 	for _, value := range []string{"hunter2", "alice", "bob", "webhook", "30"} {

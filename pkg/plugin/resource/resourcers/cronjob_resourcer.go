@@ -232,12 +232,13 @@ func (c *CronJobResourcer) executeSuspend(
 		verb, done = "resume", "resumed"
 	}
 	telemetry.stage, telemetry.operation = "patching", "patch_cronjob"
+	writeCtx, attempt := trackKubeWrite(ctx, client.KubeClient.BatchV1().RESTClient())
 	_, err := client.KubeClient.BatchV1().CronJobs(namespace).Patch(
-		ctx, input.Reference.Address.ID, k8stypes.StrategicMergePatchType,
+		writeCtx, input.Reference.Address.ID, k8stypes.StrategicMergePatchType,
 		suspendPatch(input, suspend).write(), metav1.PatchOptions{},
 	)
 	if err != nil {
-		return resource.Value{}, pinnedWriteError(input, fmt.Errorf("failed to %s cronjob %s: %w", verb, input.Reference.Address.ID, err))
+		return resource.Value{}, pinnedWriteError(input, attempt, fmt.Errorf("failed to %s cronjob %s: %w", verb, input.Reference.Address.ID, err), unconfirmedWriteMessage)
 	}
 	return resource.ValueFromNative(map[string]interface{}{
 		"success": true,
