@@ -27,9 +27,14 @@ func isEKSAuth(auth *clientcmdapi.AuthInfo) bool {
 	return (command == awsCliCommand || command == awsIamAuthenticatorCommand) && Classify(auth.Exec).Method == methodEKS
 }
 
-// signsEKS says whether the plugin signs the tokens of the user itself: an EKS block it wholly reads.
+// signsEKS says whether the plugin signs the tokens of the user itself: an EKS block it wholly reads, and whose profile
+// is in the file this process reads, which is the only one the plugin signs from.
 func signsEKS(auth *clientcmdapi.AuthInfo) bool {
-	return usesExec(auth) && Classify(auth.Exec).Whole
+	if !usesExec(auth) {
+		return false
+	}
+	exec := Classify(auth.Exec)
+	return exec.Whole && exec.ConfigFile == ""
 }
 
 // IsEKSAuth returns true if the auth info uses EKS authentication (aws CLI or aws-iam-authenticator).

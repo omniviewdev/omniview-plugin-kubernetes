@@ -26,15 +26,17 @@ type ExecAuth struct {
 	Role        string
 	Region      string
 	ClusterName string
+	// ConfigFile is the AWS configuration file the block names, as written.
+	ConfigFile string
 
 	Project       string
 	Zone          string
 	Subscription  string
 	ResourceGroup string
 
-	// Whole says, of an EKS block, that every argument and entry of its environment is one read here, so that signing with
-	// the fields above signs as the block does. A block that is not whole is left to client-go: signing with a part of it
-	// could sign as another identity.
+	// Whole says, of an EKS block, that every argument and entry of its environment is one read here, so that the fields
+	// above are the whole of how it signs in. Of a block that is not whole they are a part, and the part could be another
+	// identity. The plugin signs for a whole block that names no configuration file (see signsEKS).
 	Whole bool
 }
 
@@ -74,6 +76,7 @@ func Classify(exec *clientcmdapi.ExecConfig) ExecAuth {
 		auth.ClusterName, auth.Role = values["cluster"], values["role"]
 		auth.Profile = firstOf(values["profile"], env["AWS_PROFILE"])
 		auth.Region = firstOf(values["region"], env["AWS_REGION"], env["AWS_DEFAULT_REGION"])
+		auth.ConfigFile = env["AWS_CONFIG_FILE"]
 		// client-go reads a token only as JSON, which is also what the CLI writes when no output is named.
 		auth.Whole = known && readsWhole(env) && slices.Equal(words, []string{"eks", "get-token"}) &&
 			(values["output"] == "" || values["output"] == "json") && auth.ClusterName != ""
@@ -83,6 +86,7 @@ func Classify(exec *clientcmdapi.ExecConfig) ExecAuth {
 		auth.ClusterName, auth.Role = values["cluster"], values["role"]
 		auth.Profile = env["AWS_PROFILE"]
 		auth.Region = firstOf(values["region"], env["AWS_REGION"], env["AWS_DEFAULT_REGION"])
+		auth.ConfigFile = env["AWS_CONFIG_FILE"]
 		auth.Whole = known && readsWhole(env) && slices.Equal(words, []string{"token"}) && auth.ClusterName != ""
 	case gcloudCommand:
 		auth.Method = methodGKE
@@ -102,7 +106,7 @@ func Classify(exec *clientcmdapi.ExecConfig) ExecAuth {
 func readsWhole(env map[string]string) bool {
 	for name, value := range env {
 		switch name {
-		case "AWS_PROFILE", "AWS_REGION", "AWS_DEFAULT_REGION":
+		case "AWS_PROFILE", "AWS_REGION", "AWS_DEFAULT_REGION", "AWS_CONFIG_FILE":
 			if value == "" {
 				return false
 			}

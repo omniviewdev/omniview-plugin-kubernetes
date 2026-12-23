@@ -106,6 +106,7 @@ func connectionsFromKubeconfig(kubeconfigPath string) ([]types.Connection, strin
 	kubeconfigDir := filepath.Dir(kubeconfigPath)
 	keysOf := make(map[string][]link.ConnectionKey, len(config.Clusters))
 	left := 0
+	signInsLeft := 0
 
 	for _, cluster := range config.Clusters {
 		if cluster != nil {
@@ -130,6 +131,8 @@ func connectionsFromKubeconfig(kubeconfigPath string) ([]types.Connection, strin
 			keysOf[context.Cluster] = keys
 			left += leftOut
 		}
+		signIns, signInsLeftOut := signInsOf(config.AuthInfos[context.AuthInfo])
+		signInsLeft += signInsLeftOut
 
 		connections = append(connections, types.Connection{
 			ID:          connid.ID(connid.KindFile, locator, contextName),
@@ -145,10 +148,12 @@ func connectionsFromKubeconfig(kubeconfigPath string) ([]types.Connection, strin
 				"user":                context.AuthInfo,
 			},
 			Keys:      slices.Clone(keys),
+			SignIn:    signIns,
 			FormerIDs: formerIDs(contextName),
 		})
 	}
 	logKeysLeftOut(left)
+	logSignInsLeftOut(signInsLeft)
 
 	return connections, target, nil
 }
