@@ -3,6 +3,7 @@ import type { ListFilterCatalog, MenuOutlet, ConnectionSettingsV1, DetailSection
 import { typeVisualKey, type HostRecord, type ResolvedResourceTarget, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import type { ComponentType, ReactNode } from 'react';
 
+import type { ObjectPlacement } from '../extensions/details';
 import type { LocatedObject } from '../extensions/object';
 import type { PageGraph } from '../history/pageGraph';
 import type { TemplateSubject } from '../podspec/subject';
@@ -232,7 +233,7 @@ export type KindDetail = {
   readonly placeExtensions?: (
     object: LocatedObject,
     capabilities: readonly string[] | undefined,
-  ) => Pick<DetailView, 'extensionScopeKey' | 'tabOutlet' | 'headerMenuOutlet' | 'extensionRoot'> | undefined;
+  ) => ObjectPlacement | undefined;
   /**
    * The local IDs of the owner's detail-tab points that the page places (`DetailView.tabOutlet`), stated ahead of its data (the contract's `DetailPageDefinition.tabPoints`). A kind that states them also gives its rows the target a row's menu opens a
    * tab of (`rowDetail`): the page and the list say it from this one place. The page must name the object's uid as its `extensionScopeKey`, which is the key of that target.

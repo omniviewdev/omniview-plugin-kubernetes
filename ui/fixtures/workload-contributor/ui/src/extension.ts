@@ -8,7 +8,7 @@ import {
   defineMenuOffer,
   definePlugin,
   defineViewOffer,
-} from '@omniviewdev/runtime/ui/extensions/v1';
+} from '@omniviewdev/runtime/ui/extensions/v2';
 
 // A TEST-ONLY contributor to the Deployment and Service points of the Kubernetes plugin, written the way another plugin would write one against the owner's published package (`@omniviewdev/kubernetes-extension-points`): see
 // `ui/fixtures/pod-contributor` for the Pod points. It has no backend, nothing here reads data of its own, and nothing of the plugin imports it. Packaged (`ui/fixtures/package.mjs`) it is installed beside the plugin in a real host.
@@ -52,7 +52,7 @@ const everyServiceFact = [
   'managedBy',
 ] as const;
 
-// The TABS the menu items open, which draw what they were told: a Deployment's, and a Service's, which also asks for the related read (the Ingresses, EndpointSlices, Pods and DNS names around the Service).
+// The TABS the menu items open, which draw what they were told: a Deployment's, and a Service's, which also reads the resources of the fixture's own plugin that the Service is linked to.
 const deployment = defineViewOffer(deploymentTabs.protocol, {
   label: 'Fixture Deployment',
   requests: everyDeploymentFact,
@@ -67,7 +67,7 @@ const idle = defineViewOffer(deploymentTabs.protocol, {
 const neighbours = defineViewOffer(serviceTabs.protocol, {
   label: 'Fixture neighbours',
   requests: everyServiceFact,
-  requestRead: true,
+  linked: { kinds: ['pods'] },
   targets: [serviceTabs],
 });
 

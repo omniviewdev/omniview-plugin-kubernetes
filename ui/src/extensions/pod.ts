@@ -4,7 +4,7 @@ import {
   outlet,
   tabOutlet,
   type PointContext,
-} from '@omniviewdev/runtime/ui/extensions/v1';
+} from '@omniviewdev/runtime/ui/extensions/v2';
 import type { DetailView } from '@omniviewdev/runtime/ui/pages/v1';
 
 import { podIP, podNode } from '../kinds/pods/fields';

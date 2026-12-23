@@ -1,10 +1,11 @@
 import { compactAge, useAge, type LinkTarget } from '@omniviewdev/kit';
-import type { ContextV1, DetailPageViewV1, DetailSource, DetailState } from '@omniviewdev/runtime/ui/pages/v1';
+import type { ContextV1, DetailPageViewV1, DetailSource, DetailState, DetailView } from '@omniviewdev/runtime/ui/pages/v1';
 import { resourceVisualKey } from '@omniviewdev/runtime/ui/v2';
 import { createElement, Fragment, useEffect, useMemo } from 'react';
 
 import { connectionFace, namespacesFace, useChosenConnection } from '../../connection';
 import { useCapabilities } from '../../extensions/capabilities';
+import type { ObjectPlacement } from '../../extensions/details';
 import { locateObject } from '../../extensions/object';
 import { usePageGraph } from '../../history/pageGraph';
 import { useHistoryTabs } from '../../history/useHistoryTabs';
@@ -121,6 +122,14 @@ export function detailState(view: KindObjectView, words: ObjectWords): DetailSta
   }
 }
 
+/** The view with what the page places for contributors: the cards of the Overview are the Overview tab's own. */
+function placedView(view: DetailView, { overviewOutlets, ...placement }: ObjectPlacement): DetailView {
+  const overview = view.tabs.overview;
+  return overviewOutlets === undefined || overview?.kind !== 'overview'
+    ? { ...view, ...placement }
+    : { ...view, ...placement, tabs: { ...view.tabs, overview: { ...overview, outlets: overviewOutlets } } };
+}
+
 /**
  * The hook of the page of a kind's object. The read chain is `useKindObject`. A connection is never started by a read, so this page starts the one it finds stopped, once: the same development
  * shortcut as the lists and the Pod page, which 1a.7 removes in favour of an explicit Connect (plan D4). `resolve` says where a reference to another object goes (the registry knows the pages of the plugin).
@@ -226,7 +235,7 @@ export function useKindDetailPage(
   const source: DetailSource = {
     state: status,
     // The object is on screen while it is read, and after a failure that came once it was: a failure does not take away what was shown.
-    view: ordinary && placement ? { ...ordinary, ...placement } : ordinary,
+    view: ordinary && placement ? placedView(ordinary, placement) : ordinary,
     refreshing: view.refreshing,
     refresh,
   };
