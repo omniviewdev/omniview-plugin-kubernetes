@@ -4,7 +4,7 @@ import { useEffect, useMemo } from 'react';
 
 import { readFact, type MetadataRead } from '../overview/facts';
 
-// What the plugin knows of a CONNECTION that the facts of its Pod points publish, as `clusterCapabilities`: the notable API groups it serves (`kubernetes.capabilities`, `pkg/plugin/resource/connection_metadata.go`). It is the one fact of
+// What the plugin knows of a CONNECTION that the facts of its Pod points publish, as `clusterCapabilities`: the notable API groups it has installed, whether or not they answer now (`kubernetes.capabilities`, `pkg/plugin/resource/connection_metadata.go`). It is the one fact of
 // the Pod points that is not the Pod's, and it arrives on its own schedule: a connection's facts are read after the connection starts, may be stale after it stops, and may not be readable at all. So it has the
 // host's three states and never more: KNOWN (a list: the groups the cluster serves, which is `[]` when it serves none of the notable ones), or NOT KNOWN (no list: the facts are on their way, are the last ones read and
 // not known to still hold, or cannot be read), which the Pod points leave out, so that no condition on it can match. Never `[]` made up from not knowing.

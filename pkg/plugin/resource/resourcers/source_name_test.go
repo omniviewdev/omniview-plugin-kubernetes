@@ -303,6 +303,7 @@ func TestSourceNarrowedToAClusterScopedObjectNeedsNoNamespace(t *testing.T) {
 
 	opened := openSource(t, base, cs, resource.QueryScope{{Dimension: "name", Match: resource.ScopeOneOf, Values: oneOf("worker-2")}})
 	require.Equal(t, []string{"/worker-2"}, opened.names())
+	traffic.awaitWatches(t, 1)
 	lists, watches := traffic.asked()
 	for _, selector := range append(lists, watches...) {
 		require.Equal(t, "metadata.name=worker-2", selector)

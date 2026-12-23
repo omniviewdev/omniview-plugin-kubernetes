@@ -138,7 +138,8 @@ func healthyCluster() map[string]http.HandlerFunc {
 
 // healthyFacts is what the probe says of healthyCluster, for a connection that has no configuration and a catalog that read a UID and two notable groups.
 func healthyFacts(server *apiServer) (types.Connection, catalogFacts, map[string]any) {
-	catalog := catalogFacts{clusterUID: "11111111-2222-3333-4444-555555555555", groups: []string{"apps", "metrics.k8s.io", "networking.istio.io"}}
+	groups := []string{"apps", "metrics.k8s.io", "networking.istio.io"}
+	catalog := catalogFacts{clusterUID: "11111111-2222-3333-4444-555555555555", groups: groups, installed: groups}
 	return types.Connection{ID: "probe"}, catalog, map[string]any{
 		"kubernetes.server":              server.URL,
 		"kubernetes.server.version":      "v1.31.4-eks-aeac579",
@@ -363,8 +364,8 @@ func TestCapabilitiesAreTheNotableGroupsByShortName(t *testing.T) {
 	}
 }
 
-// What the catalog read at the start is said without a request: the UID of kube-system, and the notable groups that answer (a group that does not answer is not installed for this purpose; it is
-// named by the other fact). A catalog refresh that installs a notable group says so by itself.
+// What the catalog read at the start is said without a request: the UID of kube-system, and the notable groups that are installed (one that does not answer is installed, and is
+// named by the other fact too). A catalog refresh that installs a notable group says so by itself.
 func TestConnectionFactsSayWhatTheCatalogAlreadyRead(t *testing.T) {
 	recordHeals(t)
 	f, p, route := newHealProvider(t)
@@ -378,18 +379,78 @@ func TestConnectionFactsSayWhatTheCatalogAlreadyRead(t *testing.T) {
 	snapshot, err := p.RefreshConnectionMetadata(context.Background(), route.Connection)
 	require.NoError(t, err)
 	require.Equal(t, "http-cluster-uid", snapshot.Entries[FactClusterUID].Value, "the identity the start read, with no new read of it")
-	require.Equal(t, "argo,metrics", snapshot.Entries[FactCapabilities].Value)
+	require.Equal(t, "argo,istio,metrics", snapshot.Entries[FactCapabilities].Value)
 	require.Contains(t, snapshot.Entries[FactUnavailableAPIGroups].Value.(map[string]any)["groups"], map[string]any{"groupVersion": "networking.istio.io/v1", "reason": "unavailable"})
 
-	// The set of groups that do not answer stays as it was: only the notable groups that answer change.
+	// The set of groups that do not answer stays as it was: only the notable groups that are installed change.
 	f.addAnsweringGroup(t, "kyverno.io")
 	expireRefresh(p, route.Connection)
 	_, err = p.Catalog(context.Background(), resourcev2.CatalogRequest{Route: route, Refresh: true})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		current, err := p.GetConnectionMetadata(context.Background(), route.Connection)
-		return err == nil && current.Entries[FactCapabilities].Value == "argo,kyverno,metrics"
+		return err == nil && current.Entries[FactCapabilities].Value == "argo,istio,kyverno,metrics"
 	}, 5*time.Second, 10*time.Millisecond, "the capabilities follow the installed catalog, without a refresh of the facts asked for")
+}
+
+// refreshed reads the catalog of the route again and waits until the facts name the groups that do not answer as want says. Every capability fact seen on the way is given to each.
+func refreshed(t *testing.T, p *kubernetesProvider, route resourcev2.AccessRoute, want func(resourcev2.ConnectionMetadataSnapshot) bool, each func(capabilities any)) {
+	t.Helper()
+	expireRefresh(p, route.Connection)
+	_, err := p.Catalog(context.Background(), resourcev2.CatalogRequest{Route: route, Refresh: true})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		current, err := p.GetConnectionMetadata(context.Background(), route.Connection)
+		if err != nil {
+			return false
+		}
+		each(current.Entries[FactCapabilities].Value)
+		return want(current)
+	}, 5*time.Second, time.Millisecond)
+}
+
+// A group that stops answering is still installed: its name never leaves the fact, and it goes when the server no longer lists it.
+func TestACapabilityStaysWhileItsGroupDoesNotAnswerAndGoesWithItsGroup(t *testing.T) {
+	recordHeals(t)
+	f, p, route := newHealProvider(t)
+	f.addAnsweringGroup(t, "metrics.k8s.io")
+	f.addAnsweringGroup(t, "networking.istio.io")
+	_, err := p.StartConnection(context.Background(), route.Connection)
+	require.NoError(t, err)
+	started, err := p.RefreshConnectionMetadata(context.Background(), route.Connection)
+	require.NoError(t, err)
+	require.Equal(t, "istio,metrics", started.Entries[FactCapabilities].Value)
+
+	f.setDown("/apis/networking.istio.io/v1", true)
+	var seen []any
+	refreshed(t, p, route, func(current resourcev2.ConnectionMetadataSnapshot) bool {
+		_, down := current.Entries[FactUnavailableAPIGroups]
+		return down
+	}, func(capabilities any) { seen = append(seen, capabilities) })
+	for _, capabilities := range seen {
+		require.Equal(t, "istio,metrics", capabilities)
+	}
+
+	// Its CRDs are deleted: another extension group stays listed, so the server's index is believed.
+	f.removeGroup(t, "networking.istio.io")
+	refreshed(t, p, route, func(current resourcev2.ConnectionMetadataSnapshot) bool {
+		return current.Entries[FactCapabilities].Value == "metrics"
+	}, func(any) {})
+}
+
+// What says which distribution a cluster is reads the groups that answer, as before.
+func TestAGroupThatDoesNotAnswerSaysNothingOfTheDistribution(t *testing.T) {
+	recordHeals(t)
+	for down, want := range map[bool]any{false: "openshift", true: nil} {
+		f, p, route := newHealProvider(t)
+		f.addAnsweringGroup(t, openShiftGroup)
+		f.setDown("/apis/"+openShiftGroup+"/v1", down)
+		_, err := p.StartConnection(context.Background(), route.Connection)
+		require.NoError(t, err)
+		snapshot, err := p.RefreshConnectionMetadata(context.Background(), route.Connection)
+		require.NoError(t, err)
+		require.Equal(t, want, snapshot.Entries[FactDistribution].Value, "down: %v", down)
+	}
 }
 
 // addAnsweringGroup serves a group of one version whose resources answer.

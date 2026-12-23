@@ -104,7 +104,7 @@ export const serviceTabs = definePoint(
  * Kubernetes' ordinary resource sidebar: the Extensions group after the plugin's own entries. The mount stays in its owner's workspace and discloses no resource data. Its one fact is about the CONNECTION the sidebar is for: what its cluster serves (`clusterCapabilities`, the names of
  * `clusterCapabilityNames` only), so that an entry can be listed only for a cluster that has what it needs (`when: [{ field: 'clusterCapabilities', includes: 'argo' }]`). **Three states, as the host holds them:** the fact is KNOWN once the plugin has said it (an entry with a condition is listed
  * or not by it), NOT KNOWN YET while the connection's facts are on their way, are the last ones read and not known to still hold, or cannot be read (the host keeps what it last knew, lists no entry with a condition before the first answer, and never takes unknown for true), and the facts of another
- * connection are never carried over. An entry with no condition is listed whatever is known. **The capabilities are read when the connection starts:** a group installed or removed later (a CRD added or deleted) shows after the connection is started again, so an entry gated on one appears or goes then.
+ * connection are never carried over. An entry with no condition is listed whatever is known. **The capabilities follow the cluster while it is connected:** a group installed or removed (a CRD added or deleted) shows without the connection being started again, and a group that does not answer stays named.
  * A new name of `clusterCapabilityNames` is a new VALUE of the fact, not another fact.
  */
 export const sidebarTools = definePoint(
@@ -113,7 +113,7 @@ export const sidebarTools = definePoint(
   defineProtocol('kubernetes/sidebar-view@1', {
     kind: 'view',
     fields: {
-      /** What the connection's cluster serves: the notable API groups it has installed and answering, by short name, sorted: only names of `clusterCapabilityNames`, the same fact as the `clusterCapabilities` of the object points. `[]` when it serves none of them. Absent when the plugin has not said it. */
+      /** What the connection's cluster serves: the notable API groups it has installed, by short name, sorted: only names of `clusterCapabilityNames`, the same fact as the `clusterCapabilities` of the object points. `[]` when it serves none of them. Absent when the plugin has not said it. */
       clusterCapabilities: 'list',
     },
     optional: ['clusterCapabilities'],
@@ -166,7 +166,7 @@ const podFacts = {
     ...labelFacts,
     /** The value of the annotation `kubectl.kubernetes.io/default-container`: the container kubectl acts on when none is named. Published only when it is a container name (a DNS label of at most 63 characters) that is one of the Pod's regular containers (`containers`); any other text the annotation holds is no fact. It is the ONLY annotation published: the others can hold a whole manifest (`last-applied-configuration`) or a secret. */
     defaultContainer: 'string',
-    /** What the Pod's CLUSTER serves (nothing to do with the capabilities of a container's `securityContext`): the notable API groups it has installed and answering, by short name, sorted. The names are those of `clusterCapabilityNames` below, and the value is the connection fact `kubernetes.capabilities`. `[]` when the cluster serves none of them; absent while the connection's facts are not current. A new name is a new VALUE of this fact, not another fact: a contributor must ignore the names it does not know. A menu on a row of the Pods list takes what the connection has said when the menu opens, so a late arrival shows on the next opening. */
+    /** What the Pod's CLUSTER serves (nothing to do with the capabilities of a container's `securityContext`): the notable API groups it has installed, by short name, sorted. The names are those of `clusterCapabilityNames` below, and the value is the connection fact `kubernetes.capabilities`. `[]` when the cluster serves none of them; absent while the connection's facts are not current. A new name is a new VALUE of this fact, not another fact: a contributor must ignore the names it does not know. A menu on a row of the Pods list takes what the connection has said when the menu opens, so a late arrival shows on the next opening. */
     clusterCapabilities: 'list',
   },
   optional: [
@@ -276,7 +276,7 @@ const clusterFacts = {
   region: 'string',
   /** The version of Kubernetes the API server says it runs, as `v<major>.<minor>.<patch>` and nothing more: the build or distribution that follows it is dropped, so `v1.31.4-eks-aeac579` and `v1.30.5+k3s1` are `v1.31.4` and `v1.30.5`. Absent when the cluster has not said it, or what it said does not begin with a version of that form. */
   kubernetesVersion: 'string',
-  /** What the cluster serves: the notable API groups it has installed and answering, by short name, sorted: only names of `clusterCapabilityNames`, so a name the contract does not list is dropped. `[]` when it serves none of them; absent when that is not known. **It is read when the connection STARTS:** a group installed or removed later (a CRD added or deleted) shows after the connection is started again, not before. A new name is a new VALUE of this fact, not another fact: a contributor must ignore the names it does not know. */
+  /** What the cluster serves: the notable API groups it has installed, by short name, sorted: only names of `clusterCapabilityNames`, so a name the contract does not list is dropped. `[]` when it serves none of them; absent when that is not known. **It follows the cluster while it is connected:** a group installed or removed (a CRD added or deleted) shows without the connection being started again. A new name is a new VALUE of this fact, not another fact: a contributor must ignore the names it does not know. */
   clusterCapabilities: 'list',
 } as const;
 

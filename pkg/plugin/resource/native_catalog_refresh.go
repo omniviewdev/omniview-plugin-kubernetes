@@ -121,7 +121,7 @@ func (p *kubernetesProvider) updateNativeCatalog(ctx context.Context, connection
 	if installed && (previous.rbacTargets.revision != snapshot.rbacTargets.revision ||
 		(previous.identityHint == nil && snapshot.identityHint != nil) ||
 		!slices.Equal(previous.unavailable, snapshot.unavailable) ||
-		capabilitiesOf(previous.answeredGroups()) != capabilitiesOf(snapshot.answeredGroups())) {
+		capabilitiesOf(previous.installedGroups()) != capabilitiesOf(snapshot.installedGroups())) {
 		p.invalidateConnectionFacts(ctx, connectionID)
 	}
 	if snapshot != nil {

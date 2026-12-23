@@ -45,7 +45,7 @@ import (
 //
 //	kubernetes.cluster.uid             FactClusterUID             the UID of the kube-system Namespace, which the catalog read at the start: the same for everyone who reaches the cluster. Absent when the user may not read it
 //	kubernetes.distribution            FactDistribution           `eks`, `gke`, `aks`, `openshift`, `k3s`, `rke2`, `k0s`, `kind`, `minikube`, `microk8s` or `talos`, as the cluster says it (distributionOf). Absent when it says nothing
-//	kubernetes.capabilities            FactCapabilities           the notable API groups installed and answering, by short name (capabilityGroups), sorted and separated by a comma. Absent when there is none
+//	kubernetes.capabilities            FactCapabilities           the notable API groups installed, by short name (capabilityGroups), sorted and separated by a comma. Absent when there is none
 //	kubernetes.unavailable_api_groups  FactUnavailableAPIGroups   the API group versions discovery could not read, while the catalog lacks them: { count, groups: [{ groupVersion, reason }] }. Absent while every group answers
 //	kubernetes.discovery.inventory_revision FactDiscoveryInventoryRevision the digest of the installed discovery inventory used by the permissions matrix
 //
@@ -260,7 +260,7 @@ func connectionMetadataFromReads(connection types.Connection, client *clients.Cl
 
 func (catalog catalogFacts) setFacts(facts *factSet) {
 	facts.text(FactClusterUID, catalog.clusterUID)
-	facts.text(FactCapabilities, capabilitiesOf(catalog.groups))
+	facts.text(FactCapabilities, capabilitiesOf(catalog.installed))
 	facts.text(FactDiscoveryInventoryRevision, catalog.inventoryRevision)
 	if len(catalog.unavailable) != 0 {
 		facts.value(FactUnavailableAPIGroups, unavailableGroupsValue(catalog.unavailable))
