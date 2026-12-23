@@ -86,7 +86,7 @@ func requireNothingOfTheValues(t *testing.T, label string, observations []resour
 }
 
 func TestTheSnapshotAndTheChangesOfASecretSourceHoldNoValue(t *testing.T) {
-	cs, _ := secretsServer(t,
+	cs, traffic := secretsServer(t,
 		secretObject("credentials", "checkout", "credentials-uid", "1", map[string]any{"password": encode([]byte(passwordValue))}, manifestOf("checkout", "credentials", "password", passwordValue)),
 		secretObject("api", "checkout", "api-uid", "1", map[string]any{"token": encode([]byte(tokenValue))}, manifestOf("checkout", "api", "token", tokenValue)),
 	)
@@ -109,6 +109,7 @@ func TestTheSnapshotAndTheChangesOfASecretSourceHoldNoValue(t *testing.T) {
 	}
 
 	// modify
+	traffic.awaitWatches(t, 1)
 	changed := secretObject("credentials", "checkout", "credentials-uid", "2", map[string]any{"password": encode([]byte(passwordValue)), "token": encode([]byte(tokenValue))}, manifestOf("checkout", "credentials", "password", passwordValue))
 	_, err := cs.DynamicClient.Resource(secretsResource).Namespace("checkout").Update(context.Background(), changed, metav1.UpdateOptions{})
 	require.NoError(t, err)
@@ -151,6 +152,7 @@ func TestTheSourceNarrowedToOneSecretHoldsNoValueEither(t *testing.T) {
 		assert.Equal(t, "metadata.name=credentials", selector, "the server narrows the read; the projection is not what narrows it")
 	}
 
+	traffic.awaitWatches(t, 1)
 	changed := secretObject("credentials", "checkout", "credentials-uid", "2", map[string]any{"password": encode([]byte(passwordValue))}, manifestOf("checkout", "credentials", "password", passwordValue))
 	_, err := cs.DynamicClient.Resource(secretsResource).Namespace("checkout").Update(context.Background(), changed, metav1.UpdateOptions{})
 	require.NoError(t, err)
