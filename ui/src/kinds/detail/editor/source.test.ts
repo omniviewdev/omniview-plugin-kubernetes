@@ -1,4 +1,5 @@
-import { jsonToValue } from '@omniviewdev/runtime/ui/v2';
+import { tellBody } from '@omniviewdev/runtime/ui/testing';
+import { exactBody, jsonToValue } from '@omniviewdev/runtime/ui/v2';
 import { describe, expect, it } from 'vitest';
 import { isMap, parse, parseDocument } from 'yaml';
 
@@ -69,7 +70,7 @@ it('requires ambiguous plain keys and legacy octal numbers to be disambiguated',
 
 it.each([{ kind: 'Deployment' }, { apiVersion: 'v2' }])('does not rewrite conflicting TypeMeta %j', (conflict) => {
   const body = jsonToValue({ ...object, ...conflict });
-  const observed = { ...pod, body };
+  const observed = { ...pod, ...tellBody(body) };
   expect(canDraftSource(observed, podIdentity)).toBe(false);
   expect(printSource(resourceSourceBody(observed, podIdentity))).toEqual(printSource(body));
   expect(checkResourceSource(printSource(body), observed, podIdentity)).toMatchObject({ kind: 'invalid' });
@@ -78,7 +79,7 @@ it.each([{ kind: 'Deployment' }, { apiVersion: 'v2' }])('does not rewrite confli
 it('does not turn a projected Pod body into an editable manifest', () => {
   const projected = {
     ...pod,
-    body: jsonToValue({ metadata: object.metadata, spec: object.spec }),
+    ...tellBody(jsonToValue({ metadata: object.metadata, spec: object.spec })),
     representation: { id: 'kubernetes.model.v1/v1', revision: '1' },
     coverage: { kind: 'partial', paths: ['/metadata/managedFields'] },
   };
@@ -95,7 +96,7 @@ it('uses the exact served group and version rather than assuming v1', () => {
   const identity = { ...podIdentity, kind: 'CronJob', type: 'k8s:batch/cronjobs' };
   const body = jsonToValue({ metadata: object.metadata, spec: { schedule: '0 * * * *' } });
   const id = 'kubernetes.object.v1/batch/v1beta1';
-  const observed = { ...pod, body, reference: { ...pod.reference, address: { ...pod.reference.address, type: identity.type } }, representation: { id, revision: id } };
+  const observed = { ...pod, ...tellBody(body), reference: { ...pod.reference, address: { ...pod.reference.address, type: identity.type } }, representation: { id, revision: id } };
   const text = printSource(resourceSourceBody(observed, identity));
   expect(text).toContain('apiVersion: batch/v1beta1\nkind: CronJob\n');
   expect(checkResourceSource(text.replace('v1beta1', 'v1'), observed, identity)).toMatchObject({ kind: 'invalid' });
@@ -115,7 +116,7 @@ it('requires the route, native address, metadata, UID and revision to name the s
 });
 
 describe('checking an edited Pod source', () => {
-  const text = printSource(pod.body);
+  const text = printSource(exactBody(pod));
 
   it('checks local changes against the frozen Pod identity without a write', () => {
     expect(checkResourceSource(text.replace('busybox:1', 'busybox:2'), pod, podIdentity)).toEqual({ kind: 'valid' });
@@ -141,7 +142,7 @@ describe('checking an edited Pod source', () => {
       ...object,
       spec: { ...object.spec, containers: [{ ...object.spec.containers[0], env: [{ name: 'FLAG', value }] }] },
     });
-    const baseline = { ...pod, body };
+    const baseline = { ...pod, ...tellBody(body) };
     const saved = printSource(body);
     expect(checkResourceSource(saved, baseline, podIdentity)).toEqual({ kind: 'unchanged' });
     const edited = saved.replace(/^( +value: ).+$/m, (_match, prefix: string) => `${prefix}${value}`);
@@ -150,8 +151,8 @@ describe('checking an edited Pod source', () => {
 
   it('rejects adding, changing, or removing a server-managed selfLink', () => {
     const link = '/api/v1/namespaces/checkout/pods/cart-api';
-    const baseline = { ...pod, body: jsonToValue({ ...object, metadata: { ...object.metadata, selfLink: link } }) };
-    const withLink = printSource(baseline.body);
+    const baseline = { ...pod, ...tellBody(jsonToValue({ ...object, metadata: { ...object.metadata, selfLink: link } })) };
+    const withLink = printSource(exactBody(baseline));
     expect(checkResourceSource(withLink, baseline, podIdentity)).toEqual({ kind: 'unchanged' });
     const removed = withLink.replace(/^ {2}selfLink:.*\n/m, '');
     for (const [edited, saved] of [[withLink, pod], [withLink.replace(link, `${link}-other`), baseline], [removed, baseline]] as const) {

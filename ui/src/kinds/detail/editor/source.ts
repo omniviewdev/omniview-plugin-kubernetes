@@ -1,4 +1,4 @@
-import { jsonToValue, type ResourceRecord, type Value } from '@omniviewdev/runtime/ui/v2';
+import { exactBody, jsonToValue, type ResourceRecord, type Value } from '@omniviewdev/runtime/ui/v2';
 import { isMap, isScalar, isSeq, LineCounter, Pair, parseDocument, Scalar, stringify, YAMLMap, YAMLSeq, type Node, type ScalarTag } from 'yaml';
 
 import { findAmbiguousScalar, quoteGoNumber, SOURCE_YAML_OPTIONS } from './sourceYaml';
@@ -167,11 +167,12 @@ function agreesWithType(body: Fields, kind: string, apiVersion: string): boolean
 
 /** Kubernetes LIST omits item TypeMeta. Restore it only from the exact, complete raw representation. */
 export function resourceSourceBody(record: ResourceRecord, source: SourceKind): Value {
-  const body = fields(record.body);
+  const exact = exactBody(record);
+  const body = fields(exact);
   const apiVersion = rawAPIVersion(record, source);
   const { kind } = source;
   if (body === undefined || apiVersion === undefined || !agreesWithType(body, kind, apiVersion) ||
-    (Object.hasOwn(body, 'apiVersion') && Object.hasOwn(body, 'kind'))) return record.body;
+    (Object.hasOwn(body, 'apiVersion') && Object.hasOwn(body, 'kind'))) return exact;
   return { kind: 'map', value: { apiVersion: { kind: 'string', value: apiVersion }, kind: { kind: 'string', value: kind }, ...body } };
 }
 
@@ -179,7 +180,7 @@ export function resourceSourceBody(record: ResourceRecord, source: SourceKind): 
 export function canDraftSource(record: ResourceRecord, identity: SourceIdentity): boolean {
   const { address, incarnation } = record.reference;
   const [namespace] = address.scope;
-  const body = fields(record.body);
+  const body = fields(exactBody(record));
   const metadata = fields(body?.metadata);
   const apiVersion = rawAPIVersion(record, identity);
   return body !== undefined && apiVersion !== undefined && agreesWithType(body, identity.kind, apiVersion) &&

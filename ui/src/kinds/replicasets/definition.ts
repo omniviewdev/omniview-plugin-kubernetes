@@ -3,6 +3,7 @@ import { workloadPermissionsTab } from '../../rbac/workloadTab';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { templateReader } from '../detail/template';
 import { ageCell, countCell, statusCell } from '../display';
+import { member, objects, text } from '../object';
 import { resourceFilters } from '../resourceFilters';
 import { replicaSetStateOptions, workloadStateFilter } from '../workload';
 
@@ -57,25 +58,20 @@ export const replicaSetDefinition: KindDefinition<ReplicaSetRow> = {
         suggest: 'observed',
         paths: ['/metadata/ownerReferences/*/controller', '/metadata/ownerReferences/*/kind', '/metadata/ownerReferences/*/name'],
         read: (_, body) => {
-          const metadata = body.value.metadata;
-          const owners = metadata?.kind === 'map' ? metadata.value.ownerReferences : undefined;
-          if (owners?.kind !== 'list') return undefined;
-          for (const owner of owners.value) {
-            if (owner.kind !== 'map') continue;
-            const controller = owner.value.controller;
-            if (controller?.kind !== 'bool' || !controller.value) continue;
-            const kind = owner.value.kind;
-            if (kind?.kind !== 'string' || kind.value === '') return undefined;
+          for (const owner of objects(member(body.metadata, 'ownerReferences')) ?? []) {
+            if (owner.controller !== true) continue;
             // Do not read names from credentials or principal references.
-            switch (kind.value) {
+            switch (text(owner.kind)) {
+              case undefined:
+              case '':
+                return undefined;
               case 'Secret':
               case 'User':
               case 'Group':
               case 'ServiceAccount':
                 return null;
             }
-            const name = owner.value.name;
-            return name?.kind === 'string' && name.value !== '' ? name.value : undefined;
+            return text(owner.name) || undefined;
           }
           return undefined;
         },

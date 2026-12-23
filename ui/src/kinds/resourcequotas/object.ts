@@ -1,6 +1,6 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
-import { bodyOf, isObject, metadataOf, type ObjectMeta } from '../object';
+import { isObject, metadataOf, type ObjectMeta } from '../object';
 
 // The part of a ResourceQuota that the list reads: the hard limits and what is used of them as the quota controller reports them (`status.hard`, `status.used`), and the hard limits as they were written
 // (`spec.hard`), which are what there is to say before the controller has reported. Every quantity is a text, as the API writes it (`400m`, `1Gi`). Anything the object does not hold is absent here,
@@ -37,5 +37,5 @@ function toResourceQuota(value: unknown): ResourceQuotaObject {
 
 /** The ResourceQuota a record holds. A body that is not a ResourceQuota gives an empty one, never an error: one odd object must not take the list down. */
 export function resourceQuotaObject(host: HostRecord): ResourceQuotaObject {
-  return toResourceQuota(bodyOf(host));
+  return toResourceQuota(host.record.body);
 }

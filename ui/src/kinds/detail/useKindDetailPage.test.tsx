@@ -416,7 +416,7 @@ describe('useKindDetailPage: what it hands the host', () => {
     command()?.onSelect();
     expect(deleteResources).toHaveBeenCalledExactlyOnceWith([target]);
 
-    const terminating = { ...record, record: { ...record.record, body: runtime.jsonToValue({ metadata: { deletionTimestamp: '2026-11-21T12:00:00Z' } }) } };
+    const terminating = { ...record, record: { ...record.record, body: { metadata: { deletionTimestamp: '2026-11-21T12:00:00Z' } } } };
     useKindObject.mockReturnValue(view({ record: terminating }));
     rerender(active);
     expect(result.current.source.state.kind).toBe('ready');

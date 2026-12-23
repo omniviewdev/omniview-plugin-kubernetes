@@ -1,4 +1,4 @@
-import type { HostRecord, Value } from '@omniviewdev/runtime/ui/v2';
+import type { HostRecord, PlainValue } from '@omniviewdev/runtime/ui/v2';
 import { describe, expect, it } from 'vitest';
 
 import { detailTarget } from '../index';
@@ -243,8 +243,7 @@ describe('metadata filters', () => {
   };
   const withOmissions = (paths: readonly string[], body: unknown = object) =>
     withRecord(body, { coverage: { kind: 'partial', paths } });
-  const withTaggedMetadata = (value: Extract<Value, { kind: 'map' }>['value']) =>
-    withRecord(object, { body: { kind: 'map', value: { metadata: { kind: 'map', value } } } });
+  const withMetadata = (metadata: PlainValue) => withRecord(object, { body: { metadata } });
   const keySnapshot = (keys: { readonly names: Iterable<string>; readonly complete: boolean } | null) =>
     keys === null ? null : { names: Array.from(keys.names).sort(), complete: keys.complete };
 
@@ -390,21 +389,20 @@ describe('metadata filters', () => {
 
   it('hides malformed key candidates and does not read from the map prototype', () => {
     const invalid = ['__proto__', '/name', 'two/slash/key', 'line\n', 'a'.repeat(64)];
-    const value = { kind: 'string', value: 'owner' } as const;
-    const entries = Object.fromEntries<Value>([
-      ...invalid.map((key) => [key, value] as const),
-      ['Team_Name', value],
-      ['bad-value', { kind: 'string', value: 'not a label value' }],
+    const entries = Object.fromEntries([
+      ...invalid.map((key) => [key, 'owner'] as const),
+      ['Team_Name', 'owner'],
+      ['bad-value', 'not a label value'],
     ]);
     Object.setPrototypeOf(entries, {
       get inherited(): never {
         throw new Error('Inherited entry was read');
       },
     });
-    const target = withTaggedMetadata({
-      name: { kind: 'string', value: 'api' },
-      labels: { kind: 'map', value: entries },
-      annotations: { kind: 'map', value: entries },
+    const target = withMetadata({
+      name: 'api',
+      labels: entries,
+      annotations: entries,
     });
     const labelNames = keySnapshot(labels.keys(target))?.names;
     const annotationNames = keySnapshot(annotations.keys(target))?.names;
@@ -446,9 +444,8 @@ describe('metadata filters', () => {
   });
 
   it('defers key enumeration and lets a capped scan stop before later keys', () => {
-    const value = { kind: 'string', value: '' } as const;
     let enumerations = 0;
-    const entries = new Proxy({ _invalid: value, first: value, tail: value }, {
+    const entries = new Proxy({ _invalid: '', first: '', tail: '' }, {
       ownKeys(target) {
         enumerations += 1;
         return Reflect.ownKeys(target);
@@ -458,9 +455,9 @@ describe('metadata filters', () => {
         return Reflect.getOwnPropertyDescriptor(target, key);
       },
     });
-    const target = withTaggedMetadata({
-      name: { kind: 'string', value: 'api' },
-      annotations: { kind: 'map', value: entries },
+    const target = withMetadata({
+      name: 'api',
+      annotations: entries,
     });
     const keys = annotations.keys(target);
     if (keys === null) throw new Error('Expected readable keys');
@@ -480,31 +477,25 @@ describe('metadata filters', () => {
   it('does not open idle maps or touch sibling label and annotation payloads', () => {
     let labelMaps = 0;
     let annotationMaps = 0;
-    const target = withTaggedMetadata({
-      name: { kind: 'string', value: 'api' },
-      get labels(): Value {
+    const target = withMetadata({
+      name: 'api',
+      get labels(): PlainValue {
         labelMaps += 1;
         return {
-          kind: 'map',
-          value: {
-            team: { kind: 'string', value: 'web' },
-            get sibling(): never {
-              throw new Error('Unrequested label value was read');
-            },
+          team: 'web',
+          get sibling(): never {
+            throw new Error('Unrequested label value was read');
           },
         };
       },
-      get annotations(): Value {
+      get annotations(): PlainValue {
         annotationMaps += 1;
         return {
-          kind: 'map',
-          value: {
-            get [lastApplied](): never {
-              throw new Error('Last-applied manifest was read');
-            },
-            get note(): never {
-              throw new Error('Annotation payload was read');
-            },
+          get [lastApplied](): never {
+            throw new Error('Last-applied manifest was read');
+          },
+          get note(): never {
+            throw new Error('Annotation payload was read');
           },
         };
       },

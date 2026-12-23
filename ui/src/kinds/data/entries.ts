@@ -1,6 +1,6 @@
-import { valueToJSON, type HostRecord, type Value } from '@omniviewdev/runtime/ui/v2';
+import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
-import { isObject } from '../object';
+import { count, isObject, member, text } from '../object';
 
 import { base64Length, bytesOfBase64, utf8Length } from './bytes';
 import { bytesContent, textContent, type Content } from './content';
@@ -52,36 +52,22 @@ export function storedContent(stored: Stored): Content | undefined {
 
 const byKey = (left: Entry, right: Entry): number => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0);
 
-const member = (value: Value | undefined, name: string): Value | undefined => (value?.kind === 'map' ? value.value[name] : undefined);
-
-function textMemberOf(value: Value | undefined, name: string): string | undefined {
-  const found = member(value, name);
-  return found?.kind === 'string' ? found.value : undefined;
-}
-
-function boolMemberOf(value: Value | undefined, name: string): boolean {
-  const found = member(value, name);
-  return found?.kind === 'bool' && found.value;
-}
-
 /** The ConfigMap a record holds: every key of `data` and of `binaryData` with its value. A body that is not an object has no data. */
 export function configMapData(host: HostRecord): ObjectData | undefined {
   const { body } = host.record;
-  if (body.kind !== 'map') {
+  if (!isObject(body)) {
     return undefined;
   }
 
-  const json: unknown = valueToJSON(body);
-  const object = isObject(json) ? json : {};
   const entries: Entry[] = [];
-  const data = isObject(object.data) ? object.data : {};
-  for (const [key, text] of Object.entries(data)) {
-    if (typeof text === 'string') {
-      entries.push({ key, field: 'data', size: utf8Length(text), stored: { kind: 'text', text } });
+  const data = isObject(body.data) ? body.data : {};
+  for (const [key, value] of Object.entries(data)) {
+    if (typeof value === 'string') {
+      entries.push({ key, field: 'data', size: utf8Length(value), stored: { kind: 'text', text: value } });
     }
   }
 
-  const binary = isObject(object.binaryData) ? object.binaryData : {};
+  const binary = isObject(body.binaryData) ? body.binaryData : {};
   for (const [key, base64] of Object.entries(binary)) {
     if (typeof base64 === 'string') {
       entries.push({ key, field: 'binaryData', size: base64Length(base64), stored: { kind: 'base64', base64 } });
@@ -90,32 +76,31 @@ export function configMapData(host: HostRecord): ObjectData | undefined {
 
   return {
     entries: entries.sort(byKey),
-    version: textMemberOf(member(body, 'metadata'), 'resourceVersion'),
-    immutable: boolMemberOf(body, 'immutable'),
+    version: text(member(body.metadata, 'resourceVersion')),
+    immutable: body.immutable === true,
     type: undefined,
   };
 }
 
-/** The Secret a record holds: every key with its size and no value. It reads the entries one by one and never converts them, so that what a backend should send by mistake would reach no entry. */
+/** The Secret a record holds: every key with its size and no value. It reads no member of an entry but its size, so that what a backend should send by mistake would reach no entry. */
 export function secretData(host: HostRecord): ObjectData | undefined {
   const { body } = host.record;
-  if (body.kind !== 'map') {
+  if (!isObject(body)) {
     return undefined;
   }
 
-  const data = member(body, 'data');
+  const { data } = body;
   const entries: Entry[] = [];
-  if (data?.kind === 'map') {
-    for (const [key, entry] of Object.entries(data.value)) {
-      const size = member(entry, 'size');
-      entries.push({ key, field: 'data', size: size?.kind === 'int64' ? Number(size.value) : size?.kind === 'double' ? size.value : 0, stored: { kind: 'covered' } });
+  if (isObject(data)) {
+    for (const [key, entry] of Object.entries(data)) {
+      entries.push({ key, field: 'data', size: count(member(entry, 'size')) ?? 0, stored: { kind: 'covered' } });
     }
   }
 
   return {
     entries: entries.sort(byKey),
-    version: textMemberOf(member(body, 'metadata'), 'resourceVersion'),
-    immutable: boolMemberOf(body, 'immutable'),
-    type: textMemberOf(body, 'type'),
+    version: text(member(body.metadata, 'resourceVersion')),
+    immutable: body.immutable === true,
+    type: text(body.type),
   };
 }

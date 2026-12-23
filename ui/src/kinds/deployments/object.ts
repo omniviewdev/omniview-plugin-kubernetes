@@ -1,6 +1,6 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
-import { bodyOf, count, flag, isObject, metadataOf, type ObjectMeta } from '../object';
+import { count, flag, isObject, metadataOf, type ObjectMeta } from '../object';
 
 // The part of a Deployment that the list reads. The API omits a count that is zero (`omitempty`), so a count the status does not carry is the API's zero; that is read in `row.ts`, where it
 // is known whether the object has a status at all. Anything else the object does not hold is absent here, and stays absent downstream (`../object.ts`).
@@ -29,5 +29,5 @@ function toDeployment(value: unknown): DeploymentObject {
 
 /** The Deployment a record holds. A body that is not a Deployment gives an empty one, never an error: one odd object must not take the list down. */
 export function deploymentObject(host: HostRecord): DeploymentObject {
-  return toDeployment(bodyOf(host));
+  return toDeployment(host.record.body);
 }

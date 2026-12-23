@@ -8,7 +8,7 @@ import { facts, listOf, overviewModel, presentSections, refFact, textFact, type 
 import { helmReleaseFact, managedByFact, ownerFact } from '../detail/provenance';
 import { firstOf } from '../detail/text';
 import { refCell } from '../display';
-import { bodyOf, count, isObject, objects, text, type Json } from '../object';
+import { count, isObject, objects, text, type Json } from '../object';
 
 import { ingressRow } from './row';
 
@@ -135,7 +135,7 @@ function classFact(meta: DetailMeta, name: string | undefined, resolve: Resolve 
 
 export const ingressOverview = overviewModel((host, resolve): KindOverview => {
   const row = ingressRow(host);
-  const body = bodyOf(host);
+  const body = host.record.body;
   const { metadata, spec } = isObject(body) ? body : NOTHING;
   const meta = detailMeta(metadata);
   const addresses = row.address ?? [];

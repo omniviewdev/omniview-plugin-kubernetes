@@ -57,10 +57,9 @@ export const serviceAccountDefinition: KindDefinition<ServiceAccountRow> = {
           { value: 'disabled', label: 'Disabled' },
         ],
         paths: ['/automountServiceAccountToken'],
-        read(_row, { value }) {
-          const policy = value.automountServiceAccountToken;
-          if (policy === undefined || policy.kind === 'null') return undefined;
-          return policy.kind === 'bool' ? (policy.value ? 'enabled' : 'disabled') : null;
+        read(_row, { automountServiceAccountToken: policy }) {
+          if (policy === undefined || policy === null) return undefined;
+          return typeof policy === 'boolean' ? (policy ? 'enabled' : 'disabled') : null;
         },
       },
     ]),

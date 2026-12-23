@@ -1,6 +1,6 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
-import { bodyOf, count, isObject, metadataOf, objects, text, type ObjectMeta } from '../object';
+import { count, isObject, metadataOf, objects, text, type ObjectMeta } from '../object';
 
 // The part of an Endpoints object that the list reads: for each subset, the IPs of its ready addresses and the numbers of its ports. The addresses that are not ready (`notReadyAddresses`) are not read:
 // the list says where traffic goes now. The API omits what is empty, so an object with no ready address has no `subsets` at all. Anything the object does not hold is absent here, and stays absent
@@ -36,5 +36,5 @@ function toEndpoints(value: unknown): EndpointsObject {
 
 /** The Endpoints object a record holds. A body that is not one gives an empty one, never an error: one odd object must not take the list down. */
 export function endpointsObject(host: HostRecord): EndpointsObject {
-  return toEndpoints(bodyOf(host));
+  return toEndpoints(host.record.body);
 }

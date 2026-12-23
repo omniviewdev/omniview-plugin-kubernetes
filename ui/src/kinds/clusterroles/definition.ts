@@ -1,5 +1,6 @@
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, countCell, namesCell } from '../display';
+import { isObject } from '../object';
 import { resourceFilters } from '../resourceFilters';
 import { roleDetail } from '../roles/detail';
 import { wildcardResourceFilter } from '../roles/rules';
@@ -50,10 +51,9 @@ export const clusterRoleDefinition: KindDefinition<ClusterRoleRow> = {
         kind: 'choice',
         options: [{ value: 'aggregated', label: 'Aggregated' }],
         paths: ['/aggregationRule'],
-        read(_row, { value }) {
-          const rule = value.aggregationRule;
-          if (rule === undefined || rule.kind === 'null') return undefined;
-          return rule.kind === 'map' ? 'aggregated' : null;
+        read(_row, { aggregationRule: rule }) {
+          if (rule === undefined || rule === null) return undefined;
+          return isObject(rule) ? 'aggregated' : null;
         },
       },
       wildcardResourceFilter,

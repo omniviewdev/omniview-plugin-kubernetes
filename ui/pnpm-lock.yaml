@@ -694,20 +694,20 @@ packages:
     libc: [glibc]
 
   '@omniviewdev/kit@file:vendor/omniviewdev-kit-0.7.4.tgz':
-    resolution: {integrity: sha512-TMxbw7t7traogtfARw9EFxRZKxu/M9qybhM53R3txI/dC0tAv7xMPPBzvFZwm14rsz4Cx+iVoHLosn3j82WLzQ==, tarball: file:vendor/omniviewdev-kit-0.7.4.tgz}
+    resolution: {integrity: sha512-euIKTG9sLbSE2xTLHOMCcSXsNXXFtpdCsTZw9gBEuygM10BQP1a5uyot9CjuZPCOy+Ul1FSSvYLqore7ZdP2pg==, tarball: file:vendor/omniviewdev-kit-0.7.4.tgz}
     version: 0.7.4
     peerDependencies:
       react: ^19.3.1
       react-dom: ^19.3.1
 
   '@omniviewdev/kubernetes-extension-points@file:vendor/omniviewdev-kubernetes-extension-points-2.0.0.tgz':
-    resolution: {integrity: sha512-ALzwVbSD24hHLrkBLh6hp0QT501SdSzlyZJStKOQX5LbC/B3ghYAd8gt5M/FS5EddiO4Y570m01AHC8Q7OpcDw==, tarball: file:vendor/omniviewdev-kubernetes-extension-points-2.0.0.tgz}
+    resolution: {integrity: sha512-f8VilINfuVv/esdxzGvzCb8wEZBcO4d+UovgqvFgUPzOflfIBpeHHGEp1ZfSHb1/KfkY90IeGAyCUiC6m215sA==, tarball: file:vendor/omniviewdev-kubernetes-extension-points-2.0.0.tgz}
     version: 2.0.0
     peerDependencies:
       '@omniviewdev/runtime': 0.7.4
 
   '@omniviewdev/runtime@file:vendor/omniviewdev-runtime-0.7.4.tgz':
-    resolution: {integrity: sha512-9cIjDXqbHDbg9CDmGiBEXyy2GoLNtPVycw0rRTEjtMIex3Z4QdLpwWLKmKUY0FlaXQlT5xxUzRPYsMbaSSHy1g==, tarball: file:vendor/omniviewdev-runtime-0.7.4.tgz}
+    resolution: {integrity: sha512-2/yufF9ejz7ICr3KZa9FkRnuDvNs9EYAY2JH73MPzNoqyXlx7LO5+oJMIcDwj43pPmGkfl2uUnUNlSx/RpnQSg==, tarball: file:vendor/omniviewdev-runtime-0.7.4.tgz}
     version: 0.7.4
     peerDependencies:
       '@omniviewdev/base-ui': ~0.17.0
@@ -723,7 +723,7 @@ packages:
         optional: true
 
   '@omniviewdev/vite-plugin@file:vendor/omniviewdev-vite-plugin-0.7.4.tgz':
-    resolution: {integrity: sha512-6M8U84ZJ2r+SEFMj8C05u+0EtjpxDeRSZ0Izwhfu4wcPxe3pmxvHIGcX4LaUQdjJ0+MPXVNU2mpZgAthiiSvNw==, tarball: file:vendor/omniviewdev-vite-plugin-0.7.4.tgz}
+    resolution: {integrity: sha512-0OIN6+1dKbGHC2FBSb/ogbe0OZcZjZY7GaV0XZyVNzHyKABmSUhWh9yM4zCyQ+9Q+NTv/7/C06LBhBsdKA7ZSw==, tarball: file:vendor/omniviewdev-vite-plugin-0.7.4.tgz}
     version: 0.7.4
     peerDependencies:
       vite: ^7.3.7

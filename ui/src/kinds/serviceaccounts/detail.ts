@@ -6,7 +6,7 @@ import { detailMeta } from '../detail/object';
 import { facts, listOf, overviewModel, presentSections, textFact, type KindOverview } from '../detail/overview';
 import { helmReleaseFact, managedByFact, ownerFact } from '../detail/provenance';
 import { refCell } from '../display';
-import { bodyOf, flag, isObject, objects, text, type Json } from '../object';
+import { flag, isObject, objects, text, type Json } from '../object';
 
 import { serviceAccountRow } from './row';
 
@@ -24,7 +24,7 @@ const secretRows = (id: string, namespace: string | undefined, list: unknown, re
 
 export const serviceAccountOverview = overviewModel((host, resolve): KindOverview => {
   const row = serviceAccountRow(host);
-  const body = bodyOf(host);
+  const body = host.record.body;
   const { metadata, secrets, imagePullSecrets, automountServiceAccountToken } = isObject(body) ? body : NOTHING;
   const meta = detailMeta(metadata);
   const automount = flag(automountServiceAccountToken);

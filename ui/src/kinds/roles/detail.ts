@@ -1,3 +1,4 @@
+import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 import { useMemo, useState } from 'react';
 
 import { Permissions } from '../../rbac/Permissions';
@@ -7,7 +8,7 @@ import { annotationModels, labelModels } from '../detail/metadata';
 import { detailMeta } from '../detail/object';
 import { facts, overviewModel, presentSections, textFact } from '../detail/overview';
 import { timeOf } from '../fields';
-import { bodyOf, isObject } from '../object';
+import { isObject } from '../object';
 
 import { aggregationCard } from './aggregation';
 import { rulesMatrix, shownRules } from './matrix';
@@ -16,8 +17,8 @@ import { rulesOf } from './rules';
 // Both RBAC kinds share this projection. The Overview says what the role declares from its own fields (its rules as a matrix of resources against verbs, and for a ClusterRole what it aggregates); who the role is bound to is the backend's to say
 // (`../../rbac/useAccessSections.ts`), and what the Permissions tab shows is read from the versioned backend action.
 
-const rulesOfBody = (host: Parameters<typeof bodyOf>[0]): unknown => {
-  const body = bodyOf(host);
+const rulesOfBody = (host: HostRecord): unknown => {
+  const body = host.record.body;
   return isObject(body) ? body.rules : undefined;
 };
 
@@ -39,7 +40,7 @@ export const roleDetail = {
   primaryTab: { tab: { id: 'permissions', label: 'Permissions' }, Body: Permissions, fill: true },
   overview: overviewModel((host) => {
     const { reference, sourceRevision } = host.record;
-    const json = bodyOf(host);
+    const json = host.record.body;
     const meta = detailMeta(isObject(json) ? json.metadata : undefined);
     const rules = rulesOf(rulesOfBody(host));
     return {

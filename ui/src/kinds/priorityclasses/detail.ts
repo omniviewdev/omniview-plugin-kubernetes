@@ -1,7 +1,7 @@
 import { annotationModels, labelModels } from '../detail/metadata';
 import { detailMeta } from '../detail/object';
 import { facts, overviewModel, textFact, type KindOverview } from '../detail/overview';
-import { bodyOf, isObject, type Json } from '../object';
+import { isObject, type Json } from '../object';
 
 import { priorityClassObject } from './object';
 import { priorityClassRow } from './row';
@@ -14,7 +14,7 @@ const NOTHING: Json = {};
 export const priorityClassOverview = overviewModel((host): KindOverview => {
   const row = priorityClassRow(host);
   const { description } = priorityClassObject(host);
-  const body = bodyOf(host);
+  const body = host.record.body;
   const { labels, annotations } = detailMeta((isObject(body) ? body : NOTHING).metadata);
   return {
     state: undefined,

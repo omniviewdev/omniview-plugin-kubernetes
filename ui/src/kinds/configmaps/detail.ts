@@ -3,7 +3,7 @@ import { detailMeta } from '../detail/object';
 import { facts, overviewModel, textFact, type KindOverview } from '../detail/overview';
 import { helmReleaseFact, managedByFact, ownerFact } from '../detail/provenance';
 import { bytesText } from '../fields';
-import { bodyOf, flag, isObject, type Json } from '../object';
+import { flag, isObject, type Json } from '../object';
 
 import { configMapRow } from './row';
 
@@ -14,7 +14,7 @@ const NOTHING: Json = {};
 
 export const configMapOverview = overviewModel((host, resolve): KindOverview => {
   const row = configMapRow(host);
-  const body = bodyOf(host);
+  const body = host.record.body;
   const { metadata, immutable } = isObject(body) ? body : NOTHING;
   const meta = detailMeta(metadata);
   return {

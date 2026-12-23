@@ -107,13 +107,9 @@ describe('ReplicaSet filters', () => {
       metadata: { ownerReferences: [{ kind, name: 'protected-owner', controller: true }] },
     }, 'row:protected', replicaSetDefinition.type);
     const target = replicaSetRow(host);
-    const { body } = host.record;
-    const metadata = body.kind === 'map' ? body.value.metadata : undefined;
-    const owners = metadata?.kind === 'map' ? metadata.value.ownerReferences : undefined;
-    const owner = owners?.kind === 'list' ? owners.value[0] : undefined;
-    if (owner?.kind !== 'map') throw new Error('Expected a tagged owner reference');
+    const { metadata } = host.record.body as { metadata: { ownerReferences: readonly object[] } };
     // Guard the facet read, not the existing row decoder.
-    Object.defineProperty(owner.value, 'name', {
+    Object.defineProperty(metadata.ownerReferences[0], 'name', {
       get() { throw new Error('Read a protected controller name'); },
     });
 

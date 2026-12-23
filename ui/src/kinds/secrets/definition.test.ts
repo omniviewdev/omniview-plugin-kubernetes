@@ -1,4 +1,4 @@
-import type { HostRecord, Value } from '@omniviewdev/runtime/ui/v2';
+import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 import { describe, expect, it } from 'vitest';
 
 import { hostRecord } from '../testing';
@@ -22,23 +22,10 @@ const row = (object: unknown): SecretRow => secretRow(secretOf(object));
 const cell = (id: string, target: SecretRow) => secretDefinition.fields.find((field) => field.id === id)!.display(target);
 
 /** A map whose values throw when anything reads them: its keys can be counted and named, and nothing more is done to it. */
-const untouchable = (keys: readonly string[]): Value => ({
-  kind: 'map',
-  value: Object.defineProperties(
-    {},
-    Object.fromEntries(
-      keys.map((key) => [
-        key,
-        {
-          enumerable: true,
-          get: (): never => {
-            throw new Error(`the value of ${key} was read`);
-          },
-        },
-      ]),
-    ),
-  ),
-});
+const untouchable = (keys: readonly string[]) => Object.defineProperties(
+  {},
+  Object.fromEntries(keys.map((key) => [key, { enumerable: true, get: (): never => { throw new Error(`the value of ${key} was read`); } }])),
+);
 
 /** The record of a TLS Secret whose `data` and whose annotations are untouchable. */
 function guarded(): HostRecord {
@@ -47,15 +34,9 @@ function guarded(): HostRecord {
     type: 'kubernetes.io/tls',
     immutable: true,
   });
-  const body = base.record.body;
-  const meta = body.kind === 'map' ? body.value.metadata : undefined;
-  if (body.kind !== 'map' || meta?.kind !== 'map') {
-    throw new Error('the record of a Secret is a map with metadata');
-  }
-
+  const body = base.record.body as { readonly metadata: object };
   const annotations = untouchable([lastApplied, note]);
-  const withAnnotations: Value = { kind: 'map', value: { ...meta.value, annotations } };
-  return { ...base, record: { ...base.record, body: { kind: 'map', value: { ...body.value, metadata: withAnnotations, data: untouchable(['tls.crt', 'tls.key']) } } } };
+  return { ...base, record: { ...base.record, body: { ...body, metadata: { ...body.metadata, annotations }, data: untouchable(['tls.crt', 'tls.key']) } } };
 }
 
 describe('the definition', () => {
@@ -106,10 +87,8 @@ describe('filters', () => {
   it('filters a complete record without reading Secret contents or annotation values', () => {
     const host = guarded();
     const target = secretRow(host);
-    const body = host.record.body;
-    if (body.kind !== 'map') throw new Error('Expected a Secret object');
     const trap = { enumerable: true, get(): never { throw new Error('A facet read Secret contents'); } };
-    Object.defineProperties(body.value, { data: trap, stringData: trap });
+    Object.defineProperties(host.record.body as object, { data: trap, stringData: trap });
 
     expect(type.read(target)).toBe('kubernetes.io/tls');
     expect(immutable.read(target)).toBe('true');

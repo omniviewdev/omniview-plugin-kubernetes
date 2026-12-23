@@ -185,7 +185,7 @@ describe.each(CASES)('the Logs command of a $kind\'s page', (kind) => {
     expect(openLogSession).toHaveBeenCalledWith({
       plugin: 'kubernetes-qa',
       connection: idOf('kind-a'),
-      origins: [{ resourceKey: kind.key, resourceId: 'cart-api', resourceData: record.record.body, reference: record.record.reference, route: record.route }],
+      origins: [{ resourceKey: kind.key, resourceId: 'cart-api', resourceData: runtime.exactBody(record.record), reference: record.record.reference, route: record.route }],
       follow: true,
       tailBudget: 1000,
     });

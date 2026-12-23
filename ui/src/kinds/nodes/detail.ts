@@ -4,7 +4,7 @@ import { conditionRows, type ConditionInput } from '../detail/conditions';
 import { annotationModels, labelModels } from '../detail/metadata';
 import { conditionInputs, detailMeta, type DetailMeta } from '../detail/object';
 import { facts, overviewModel, textFact, type KindOverview } from '../detail/overview';
-import { bodyOf, flag, isObject, objects, text, type Json } from '../object';
+import { flag, isObject, objects, text, type Json } from '../object';
 
 import { nodeRow } from './row';
 
@@ -32,7 +32,7 @@ const NOTHING: Json = {};
 
 /** What the page reads of an object of unknown shape: each field kept only when it has the type the API gives it. */
 export function nodeDetail(host: HostRecord): NodeDetail {
-  const body = bodyOf(host);
+  const body = host.record.body;
   const { metadata, spec, status } = isObject(body) ? body : NOTHING;
   const state = isObject(status) ? status : NOTHING;
   const info = isObject(state.nodeInfo) ? state.nodeInfo : NOTHING;

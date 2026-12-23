@@ -21,7 +21,7 @@ const record = (incarnation: string | null = 'uid-1'): HostRecord => ({
   route: { connection: 'kind-test' },
   record: {
     reference: { address: { provider: 'kubernetes', authority: 'local:test', type: 'k8s:/secrets', scope: [{ dimension: 'namespace', value: 'shop' }], id: 'web' }, ...(incarnation === null ? {} : { incarnation }) },
-    body: jsonToValue({}),
+    body: {},
     representation: { id: 'kubernetes.object.v1/v1', revision: 'kubernetes.object.v1/v1' },
     coverage: { kind: 'complete', paths: [] },
   },

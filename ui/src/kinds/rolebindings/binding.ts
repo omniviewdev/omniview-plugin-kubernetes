@@ -1,10 +1,9 @@
 import type { Cell } from '@omniviewdev/kit';
-import type { Value } from '@omniviewdev/runtime/ui/v2';
 
 
 import type { Resolve } from '../definition';
 import { none } from '../display';
-import { isObject, objects, text } from '../object';
+import { isObject, member, objects, text, type Json } from '../object';
 
 // What the list reads of a RoleBinding or a ClusterRoleBinding, which are the same shape: the role they bind (`roleRef`) and the names of the subjects they bind it to. Both kinds' `object.ts` read here, and
 // both draw the Role cell with `roleCell`, so that the two lists cannot come to disagree about what a binding says.
@@ -59,31 +58,28 @@ export function roleCell(role: RoleRef | undefined, implied: 'Role' | 'ClusterRo
   return { kind: 'text', ...label };
 }
 
-type TaggedMap = Extract<Value, { kind: 'map' }>;
-type TaggedList = Extract<Value, { kind: 'list' }>;
-
-function roleRefText(ref: Value | undefined, member: 'kind' | 'name'): string | undefined | null {
-  if (ref === undefined || ref.kind === 'null') return undefined;
-  if (ref.kind !== 'map') return null;
-  const value = ref.value[member];
-  if (value === undefined || value.kind === 'null') return undefined;
-  return value.kind === 'string' ? value.value || undefined : null;
+function roleRefText({ roleRef: ref }: Json, name: 'kind' | 'name'): string | undefined | null {
+  if (ref === undefined || ref === null) return undefined;
+  if (!isObject(ref)) return null;
+  const value = ref[name];
+  if (value === undefined || value === null) return undefined;
+  return typeof value === 'string' ? value || undefined : null;
 }
 
 const SUBJECT_FLAGS = { User: 1, Group: 2, ServiceAccount: 4 } as const;
 const UNKNOWN_SUBJECT = 8;
-const subjectMasks = new WeakMap<TaggedList, number>();
+const subjectMasks = new WeakMap<readonly unknown[], number>();
 
 // All three facets need only subject kinds. Read their shared input once, after the coverage fence.
-function subjectMask(subjects: TaggedList): number {
+function subjectMask(subjects: readonly unknown[]): number {
   const cached = subjectMasks.get(subjects);
   if (cached !== undefined) return cached;
 
   let mask = 0;
-  for (const subject of subjects.value) {
-    const kind = subject.kind === 'map' ? subject.value.kind : undefined;
-    mask |= kind?.kind === 'string' && Object.hasOwn(SUBJECT_FLAGS, kind.value)
-      ? SUBJECT_FLAGS[kind.value as keyof typeof SUBJECT_FLAGS]
+  for (const subject of subjects) {
+    const kind = text(member(subject, 'kind'));
+    mask |= kind !== undefined && Object.hasOwn(SUBJECT_FLAGS, kind)
+      ? SUBJECT_FLAGS[kind as keyof typeof SUBJECT_FLAGS]
       : UNKNOWN_SUBJECT;
   }
   subjectMasks.set(subjects, mask);
@@ -103,9 +99,9 @@ const subjectFilters = ([
     { value: 'absent', label: 'Absent' },
   ],
   paths: ['/subjects/*/kind'],
-  read(_row: unknown, { value: { subjects } }: TaggedMap) {
-    if (subjects === undefined || subjects.kind === 'null') return 'absent';
-    if (subjects.kind !== 'list') return null;
+  read(_row: unknown, { subjects }: Json) {
+    if (subjects === undefined || subjects === null) return 'absent';
+    if (!Array.isArray(subjects)) return null;
     const mask = subjectMask(subjects);
     if ((mask & SUBJECT_FLAGS[member]) !== 0) return 'present';
     return (mask & UNKNOWN_SUBJECT) !== 0 ? null : 'absent';
@@ -126,8 +122,8 @@ export function bindingFilterFields(namespaced: boolean) {
       kind: 'choice',
       options: namespaced ? [{ value: 'Role', label: 'Role' }, clusterRoleChoice] : [clusterRoleChoice],
       paths: ['/roleRef/kind'],
-      read(_row: unknown, { value }: TaggedMap) {
-        const kind = roleRefText(value.roleRef, 'kind');
+      read(_row: unknown, body: Json) {
+        const kind = roleRefText(body, 'kind');
         if (kind === null || kind === 'ClusterRole' || (namespaced && kind === 'Role')) return kind;
         return undefined;
       },
@@ -140,8 +136,8 @@ export function bindingFilterFields(namespaced: boolean) {
       kind: 'string',
       suggest: 'observed',
       paths: ['/roleRef/name'],
-      read(_row: unknown, { value }: TaggedMap) {
-        return roleRefText(value.roleRef, 'name');
+      read(_row: unknown, body: Json) {
+        return roleRefText(body, 'name');
       },
     },
     ...subjectFilters,

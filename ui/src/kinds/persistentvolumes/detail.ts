@@ -5,7 +5,7 @@ import { annotationModels, labelModels } from '../detail/metadata';
 import { detailMeta } from '../detail/object';
 import { facts, overviewModel, refFact, tagsFact, textFact, type KindOverview } from '../detail/overview';
 import { bytesText } from '../fields';
-import { bodyOf, isObject, text, type Json } from '../object';
+import { isObject, text, type Json } from '../object';
 
 import { persistentVolumeRow } from './row';
 
@@ -23,7 +23,7 @@ const CLAIM_TYPE = 'k8s:/persistentvolumeclaims';
  * Released volume's claim is gone, a Pending or Available one is not yet bound to the claim that is reserved for it, and the history has no such object to read.
  */
 export function persistentVolumeClaimOf(host: HostRecord): UsedByOf | undefined {
-  const body = bodyOf(host);
+  const body = host.record.body;
   const { spec, status } = isObject(body) ? body : NOTHING;
   const claimRef = isObject(spec) && isObject(spec.claimRef) ? spec.claimRef : undefined;
   const name = claimRef === undefined ? undefined : text(claimRef.name);
@@ -43,7 +43,7 @@ const SOURCES = [
 
 export const persistentVolumeOverview = overviewModel((host, resolve): KindOverview => {
   const row = persistentVolumeRow(host);
-  const body = bodyOf(host);
+  const body = host.record.body;
   const { metadata, spec, status } = isObject(body) ? body : NOTHING;
   const { labels, annotations } = detailMeta(metadata);
   const volume = isObject(spec) ? spec : NOTHING;

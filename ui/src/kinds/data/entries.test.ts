@@ -34,7 +34,7 @@ describe('a ConfigMap\'s data', () => {
   it('leaves out what is not text under a key, and has no data for a body that is not an object', () => {
     const data = configMapData(configMap({ data: { ok: 'yes', bad: 3, worse: { a: 1 } }, binaryData: { bad: 4 } }));
     expect(data?.entries.map((entry) => entry.key)).toEqual(['ok']);
-    expect(configMapData({ ...configMap({}), record: { ...configMap({}).record, body: { kind: 'string', value: 'x' } } })).toBeUndefined();
+    expect(configMapData({ ...configMap({}), record: { ...configMap({}).record, body: 'x' } })).toBeUndefined();
   });
 
   it('reads the value a record holds, as the text it is or the bytes it stands for', () => {

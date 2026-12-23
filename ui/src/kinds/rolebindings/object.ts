@@ -1,6 +1,6 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
-import { bodyOf, isObject, metadataOf, type ObjectMeta } from '../object';
+import { isObject, metadataOf, type ObjectMeta } from '../object';
 
 import { roleRefOf, subjectNamesOf, type RoleRef } from './binding';
 
@@ -22,5 +22,5 @@ function toRoleBinding(value: unknown): RoleBindingObject {
 
 /** The RoleBinding a record holds. A body that is not a RoleBinding gives an empty one, never an error: one odd object must not take the list down. */
 export function roleBindingObject(host: HostRecord): RoleBindingObject {
-  return toRoleBinding(bodyOf(host));
+  return toRoleBinding(host.record.body);
 }

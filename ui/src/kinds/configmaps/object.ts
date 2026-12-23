@@ -1,6 +1,6 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
-import { bodyOf, isObject, metadataOf, type ObjectMeta } from '../object';
+import { isObject, metadataOf, type ObjectMeta } from '../object';
 
 // The part of a ConfigMap that the list reads: the names of its keys and how many bytes its values come to. A ConfigMap's values are plain text (a Secret's are never read: `../secrets/object.ts`).
 // The API omits an empty map, so an object with neither `data` nor `binaryData` holds no key. Anything else the object does not hold is absent here, and stays absent downstream (`../object.ts`).
@@ -65,5 +65,5 @@ function toConfigMap(value: unknown): ConfigMapObject {
 
 /** The ConfigMap a record holds. A body that is not a ConfigMap gives an empty one, never an error: one odd object must not take the list down. */
 export function configMapObject(host: HostRecord): ConfigMapObject {
-  return toConfigMap(bodyOf(host));
+  return toConfigMap(host.record.body);
 }

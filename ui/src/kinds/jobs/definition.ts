@@ -5,6 +5,7 @@ import { workloadPermissionsTab } from '../../rbac/workloadTab';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { templateReader } from '../detail/template';
 import { ageCell, mono, none, statusCell } from '../display';
+import { flag, member } from '../object';
 import { resourceFilters } from '../resourceFilters';
 
 import { jobOverview, jobPodCounts, jobRunningCounts } from './detail';
@@ -54,9 +55,8 @@ const filters = resourceFilters(jobRecord, [
     ],
     paths: ['/spec/completionMode'],
     read: (_, body) => {
-      const spec = body.value.spec;
-      const mode = spec?.kind === 'map' ? spec.value.completionMode : undefined;
-      return mode?.kind === 'string' && (mode.value === 'Indexed' || mode.value === 'NonIndexed') ? mode.value : undefined;
+      const mode = member(body.spec, 'completionMode');
+      return mode === 'Indexed' || mode === 'NonIndexed' ? mode : undefined;
     },
   },
   {
@@ -70,9 +70,8 @@ const filters = resourceFilters(jobRecord, [
     ],
     paths: ['/spec/suspend'],
     read: (_, body) => {
-      const spec = body.value.spec;
-      const suspend = spec?.kind === 'map' ? spec.value.suspend : undefined;
-      return suspend?.kind === 'bool' ? String(suspend.value) : undefined;
+      const suspend = flag(member(body.spec, 'suspend'));
+      return suspend === undefined ? undefined : String(suspend);
     },
   },
 ], {

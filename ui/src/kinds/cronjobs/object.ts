@@ -1,6 +1,6 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
-import { bodyOf, flag, isObject, metadataOf, objects, text, type ObjectMeta } from '../object';
+import { flag, isObject, metadataOf, objects, text, type ObjectMeta } from '../object';
 
 // The part of a CronJob that the list reads. The API omits an empty list of active Jobs, so a status with none says so by holding no `active`; that is read in `row.ts`. Anything else the object
 // does not hold is absent here, and stays absent downstream (`../object.ts`).
@@ -28,5 +28,5 @@ function toCronJob(value: unknown): CronJobObject {
 
 /** The CronJob a record holds. A body that is not a CronJob gives an empty one, never an error: one odd object must not take the list down. */
 export function cronJobObject(host: HostRecord): CronJobObject {
-  return toCronJob(bodyOf(host));
+  return toCronJob(host.record.body);
 }

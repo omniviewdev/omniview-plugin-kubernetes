@@ -3,12 +3,10 @@ import type { ContextV1, ResourceDeleteTargetV1 } from '@omniviewdev/runtime/ui/
 import type { HostRecord, ResolvedResourceTarget, ResourceCapability } from '@omniviewdev/runtime/ui/v2';
 
 import { matchesAcquisition, matchesNativeIdentity } from './evidence';
+import { member, text } from './object';
 
 export function deletionInProgress(host: HostRecord | undefined): boolean {
-  const body = host?.record.body;
-  const metadata = body?.kind === 'map' ? body.value.metadata : undefined;
-  const timestamp = metadata?.kind === 'map' ? metadata.value.deletionTimestamp : undefined;
-  return (timestamp?.kind === 'string' || timestamp?.kind === 'timestamp') && timestamp.value !== '';
+  return !!text(member(member(host?.record.body, 'metadata'), 'deletionTimestamp'));
 }
 
 export const DELETION_IN_PROGRESS: PageOperation = {

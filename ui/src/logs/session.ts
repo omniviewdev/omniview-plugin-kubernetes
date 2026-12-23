@@ -1,5 +1,5 @@
 import type { LogOpenOptionsV1, LogSourceSelectionV1 } from '@omniviewdev/runtime/ui/pages/v1';
-import { openLogSession, type HostRecord, type LogSession, type LogSessionOpenRequest } from '@omniviewdev/runtime/ui/v2';
+import { exactBody, openLogSession, type HostRecord, type LogSession, type LogSessionOpenRequest } from '@omniviewdev/runtime/ui/v2';
 
 // The one request every log target of this plugin makes of the host's log session API (`openLogSession` of the runtime's curated entry, log contract v2), for a Pod and for a workload alike. A session is opened on ONE
 // resource, which the backend resolves into its sources: a Pod into its containers, a workload into the containers of the pods it controls. The plugin chooses no source: a first opening has no selection, which is the
@@ -39,7 +39,7 @@ export function openLogs({ plugin, key, name, record, selection, sourceVisual }:
   return openLogSession({
     plugin,
     connection: record.route.connection,
-    origins: [{ resourceKey: key, resourceId: name, resourceData: record.record.body, reference: record.record.reference, route: record.route }],
+    origins: [{ resourceKey: key, resourceId: name, resourceData: exactBody(record.record), reference: record.record.reference, route: record.route }],
     follow: true,
     tailBudget: options?.since === undefined ? TAIL_BUDGET : NO_TAIL,
     selection: options?.selection ?? selection,

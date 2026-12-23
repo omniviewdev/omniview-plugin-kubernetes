@@ -5,7 +5,7 @@ import { annotationModels, labelModels } from '../detail/metadata';
 import { conditionInputs, detailMeta, type DetailMeta } from '../detail/object';
 import { facts, momentFact, overviewModel, tagsFact, type KindOverview } from '../detail/overview';
 import { timeOf } from '../fields';
-import { bodyOf, isObject, text, type Json } from '../object';
+import { isObject, text, type Json } from '../object';
 
 import { namespaceRow } from './row';
 
@@ -26,7 +26,7 @@ const NOTHING: Json = {};
 
 /** What the page reads of an object of unknown shape: each field kept only when it has the type the API gives it. */
 export function namespaceDetail(host: HostRecord): NamespaceDetail {
-  const body = bodyOf(host);
+  const body = host.record.body;
   const { metadata, spec, status } = isObject(body) ? body : NOTHING;
   const finalizers = isObject(spec) && Array.isArray(spec.finalizers) ? spec.finalizers : [];
   return {

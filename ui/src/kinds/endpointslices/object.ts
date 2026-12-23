@@ -1,6 +1,6 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
-import { bodyOf, count, isObject, metadataOf, objects, text, type ObjectMeta } from '../object';
+import { count, isObject, metadataOf, objects, text, type ObjectMeta } from '../object';
 
 // The part of an EndpointSlice that the list reads: its address type, its ports, and the addresses of its endpoints. The readiness of an endpoint (`conditions`) is not read: the mock's list does not, and
 // kubectl does not print it. The API writes `null` for the ports and the endpoints of a slice that has none. Anything the object does not hold is absent here, and stays absent downstream
@@ -42,5 +42,5 @@ function toEndpointSlice(value: unknown): EndpointSliceObject {
 
 /** The EndpointSlice a record holds. A body that is not one gives an empty one, never an error: one odd object must not take the list down. */
 export function endpointSliceObject(host: HostRecord): EndpointSliceObject {
-  return toEndpointSlice(bodyOf(host));
+  return toEndpointSlice(host.record.body);
 }

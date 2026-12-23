@@ -693,9 +693,7 @@ describe('Delete on the list', () => {
     const foreign = observed('monitoring', 'pod:other', 'native:92');
     foreign.record.reference.address.authority = 'local:other';
     const terminating = observed('production', 'pod:pending', 'native:93');
-    terminating.record.body = runtime.jsonToValue({
-      metadata: { name: 'cart-api', namespace: 'production', deletionTimestamp: '2026-11-21T12:00:00Z' },
-    });
+    terminating.record.body = { metadata: { name: 'cart-api', namespace: 'production', deletionTimestamp: '2026-11-21T12:00:00Z' } };
     answer({ types: [deletable], collection: [unknown, foreign, terminating] });
     const { result } = renderHook(() => useKindRows(podDefinition, { connectionID: 'kind-a', allowDelete: true }));
     expect(Object.fromEntries(result.current.rows.map((row) => [row.namespace, deleting(result.current, row)]))).toStrictEqual({

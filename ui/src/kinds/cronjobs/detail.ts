@@ -8,7 +8,7 @@ import { detailMeta, templateSpecOf, type DetailMeta } from '../detail/object';
 import { facts, momentFact, overviewModel, textFact, type KindOverview } from '../detail/overview';
 import { describeCron } from '../detail/text';
 import { timeOf } from '../fields';
-import { bodyOf, count, flag, isObject, objects, text, type Json } from '../object';
+import { count, flag, isObject, objects, text, type Json } from '../object';
 
 import { cronJobRow } from './row';
 
@@ -37,7 +37,7 @@ const NOTHING: Json = {};
 
 /** What the page reads of an object of unknown shape: each field kept only when it has the type the API gives it. */
 export function cronJobDetail(host: HostRecord): CronJobDetail {
-  const body = bodyOf(host);
+  const body = host.record.body;
   const { metadata, spec, status } = isObject(body) ? body : NOTHING;
   const specification = isObject(spec) ? spec : NOTHING;
   return {

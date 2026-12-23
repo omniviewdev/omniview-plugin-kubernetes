@@ -1,6 +1,6 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
-import { bodyOf, count, isObject, metadataOf, objects, text, type ObjectMeta } from '../object';
+import { count, isObject, metadataOf, objects, text, type ObjectMeta } from '../object';
 
 // The part of a Job that the list reads. The API omits a count that is zero (`omitempty`): see `../deployments/object.ts`. Anything else the object does not hold is absent here, and stays absent
 // downstream (`../object.ts`).
@@ -44,5 +44,5 @@ function toJob(value: unknown): JobObject {
 
 /** The Job a record holds. A body that is not a Job gives an empty one, never an error: one odd object must not take the list down. */
 export function jobObject(host: HostRecord): JobObject {
-  return toJob(bodyOf(host));
+  return toJob(host.record.body);
 }

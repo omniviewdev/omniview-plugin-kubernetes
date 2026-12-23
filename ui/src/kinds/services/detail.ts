@@ -5,7 +5,7 @@ import { annotationModels, labelModels } from '../detail/metadata';
 import { conditionInputs, detailMeta, selectorOf, type DetailMeta } from '../detail/object';
 import { facts, overviewModel, tagsFact, textFact, type KindOverview } from '../detail/overview';
 import { selectorItems, type SelectorDetail } from '../detail/text';
-import { bodyOf, isObject, objects, text, type Json } from '../object';
+import { isObject, objects, text, type Json } from '../object';
 
 import { serviceRow } from './row';
 
@@ -34,7 +34,7 @@ const NOTHING: Json = {};
 
 /** What the page reads of an object of unknown shape: each field kept only when it has the type the API gives it. */
 export function serviceDetail(host: HostRecord): ServiceDetail {
-  const body = bodyOf(host);
+  const body = host.record.body;
   const { metadata, spec, status } = isObject(body) ? body : NOTHING;
   const specification = isObject(spec) ? spec : NOTHING;
   const state = isObject(status) ? status : NOTHING;

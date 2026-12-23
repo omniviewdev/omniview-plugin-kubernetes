@@ -33,7 +33,7 @@ Declare `list.filters` with [`resourceFilters`](resourceFilters.ts). Give each f
 | `quantity.ts` | A Kubernetes quantity (`100m`, `64Mi`, `2e3`) as a number (`quantityOf`): the sizes of the storage kinds and the cores and bytes of a quota are said from it through `bytesText`. |
 | `object.ts` | The helpers a decoder reads an object with, and `metadata`. |
 | `workload.ts` | The state word of a Deployment, a StatefulSet or a DaemonSet (the mock's `workloadState`) and of a ReplicaSet (`replicaSetState`), from the counts. |
-| `<kind>/` | One kind: `object.ts` (the part of the object the list reads, and the decoder from a record body, an exact `Value` tree), `row.ts` (the row, derived once, with its status mapper), `definition.ts`, the tests and `fixtures/<kind>-table.json`. `pods/` also holds kubectl's STATUS (`status.ts`) and the Pod's own derivations (`fields.ts`). |
+| `<kind>/` | One kind: `object.ts` (the part of the object the list reads, and the decoder from a record body, a JSON object), `row.ts` (the row, derived once, with its status mapper), `definition.ts`, the tests and `fixtures/<kind>-table.json`. `pods/` also holds kubectl's STATUS (`status.ts`) and the Pod's own derivations (`fields.ts`). |
 | `detail/` | The ONE generic page of one object, drawn from a definition's `detail` part: see "The page of one object" below. |
 | `testing.ts` | Test support: builds a `HostRecord` the way the host hands one over, and reads a golden. Nothing else imports it. |
 

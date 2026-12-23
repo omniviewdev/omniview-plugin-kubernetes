@@ -75,21 +75,12 @@ describe('filters', () => {
       immutable: true,
       data: { setting: 'enabled' },
     }, 'row:guarded', configMapDefinition.type);
-    const body = host.record.body;
-    const metadata = body.kind === 'map' ? body.value.metadata : undefined;
-    const tagged = metadata?.kind === 'map' ? metadata.value.annotations : undefined;
-    if (body.kind !== 'map' || metadata?.kind !== 'map' || tagged?.kind !== 'map') {
-      throw new Error('Expected a ConfigMap with annotations');
-    }
-    const annotationValues = { ...tagged.value };
-    const map = { ...body.value, metadata: { ...metadata, value: {
-      ...metadata.value, annotations: { ...tagged, value: annotationValues },
-    } } };
-    const target = configMapRow({ ...host, record: { ...host.record, body: { kind: 'map', value: map } } });
+    const target = configMapRow(host);
     // The table may count content bytes; guard the record once that row exists.
     const trap = { enumerable: true, get(): never { throw new Error('A facet read ConfigMap contents or an annotation value'); } };
-    Object.defineProperties(map, { data: trap, binaryData: trap });
-    Object.defineProperty(annotationValues, 'example.com/note', trap);
+    const body = host.record.body as { metadata: { annotations: object } };
+    Object.defineProperties(body, { data: trap, binaryData: trap });
+    Object.defineProperty(body.metadata.annotations, 'example.com/note', trap);
 
     expect(immutable.read(target)).toBe('true');
     expect(labels.read(target, 'example.com/app')).toBe('Storefront');

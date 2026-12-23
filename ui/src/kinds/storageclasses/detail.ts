@@ -1,7 +1,7 @@
 import { annotationModels, labelModels } from '../detail/metadata';
 import { detailMeta } from '../detail/object';
 import { card, facts, overviewModel, presentSections, tagsFact, textFact, type KindOverview } from '../detail/overview';
-import { bodyOf, isObject, text, type Json } from '../object';
+import { isObject, text, type Json } from '../object';
 
 import { storageClassRow } from './row';
 
@@ -15,7 +15,7 @@ const DEFAULT_CLASS = ['storageclass.kubernetes.io/is-default-class', 'storagecl
 
 export const storageClassOverview = overviewModel((host): KindOverview => {
   const row = storageClassRow(host);
-  const body = bodyOf(host);
+  const body = host.record.body;
   const { metadata, parameters, mountOptions } = isObject(body) ? body : NOTHING;
   const { labels, annotations } = detailMeta(metadata);
   const isDefault = DEFAULT_CLASS.some((key) => annotations[key] === 'true');

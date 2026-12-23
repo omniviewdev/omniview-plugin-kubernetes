@@ -1,6 +1,6 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
-import { bodyOf, flag, isObject, metadataOf, text, type ObjectMeta } from '../object';
+import { flag, isObject, metadataOf, text, type ObjectMeta } from '../object';
 
 // The part of a StorageClass that the list reads: who provisions its volumes, what becomes of them when their claim goes, when they bind and whether a claim may grow. A StorageClass has no spec and no status:
 // these fields are at the top of the object. Anything the object does not hold is absent here, and stays absent downstream (`../object.ts`).
@@ -31,5 +31,5 @@ function toStorageClass(value: unknown): StorageClassObject {
 
 /** The StorageClass a record holds. A body that is not a StorageClass gives an empty one, never an error: one odd object must not take the list down. */
 export function storageClassObject(host: HostRecord): StorageClassObject {
-  return toStorageClass(bodyOf(host));
+  return toStorageClass(host.record.body);
 }

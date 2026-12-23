@@ -15,7 +15,8 @@ import {
 } from '@omniviewdev/kubernetes-extension-points';
 import { menuOutlet, outlet, tabOutlet, type PointContext } from '@omniviewdev/runtime/ui/extensions/v2';
 import type { DetailView } from '@omniviewdev/runtime/ui/pages/v1';
-import type { Value } from '@omniviewdev/runtime/ui/v2';
+
+import { count as numberOf, member, text as textOf } from '../kinds/object';
 
 import { count, defined, labelFacts, list, text, timestamp } from './facts';
 import { ownLabels, type LocatedObject } from './object';
@@ -25,35 +26,16 @@ import { ownLabels, type LocatedObject } from './object';
 // known: `facts.ts`), the facts of its own labels and the kind's own (a Deployment's `replicas` and `readyReplicas`, a Service's `type` and `clusterIP`). An object that cannot say its name, namespace and uid has no facts at all. Never a fact: an
 // annotation, the selector, a port, an external address, a label value but the recommended ones and the manager's, the rest of the spec or the status.
 
-type ValueMap = Extract<Value, { kind: 'map' }>['value'];
-
 /** The facts of the Deployment tabs and of the Deployment menu: the same. */
 export type DeploymentFacts = PointContext<typeof deploymentTabs>;
 
 /** The facts of the Service tabs and of the Service menu: the same. */
 export type ServiceFacts = PointContext<typeof serviceTabs>;
 
-const stringIn = (map: ValueMap | undefined, key: string): string | undefined => {
-  const value = map?.[key];
-  return value?.kind === 'string' ? value.value : undefined;
-};
-
-const mapIn = (map: ValueMap | undefined, key: string): ValueMap | undefined => {
-  const value = map?.[key];
-  return value?.kind === 'map' ? value.value : undefined;
-};
+const stringIn = (map: unknown, key: string): string | undefined => textOf(member(map, key));
 
 /** A whole number the object says (`spec.replicas`, `status.readyReplicas`): its own, never made up for one it does not say. */
-const countIn = (map: ValueMap | undefined, key: string): number | undefined => {
-  const value = map?.[key];
-  return value?.kind === 'int64' || value?.kind === 'uint64' ? count(Number(value.value)) : undefined;
-};
-
-/** The body of the object's record, which `locateObject` held to the object the page or the row names. */
-function bodyOf({ record }: LocatedObject): ValueMap | undefined {
-  const body = record.record.body;
-  return body.kind === 'map' ? body.value : undefined;
-}
+const countIn = (map: unknown, key: string): number | undefined => count(numberOf(member(map, key)));
 
 /** Which object it is: its name and namespace (the ones `locateObject` verified) and its uid, all text; or nothing, for an object that cannot say. */
 function identityOf(object: LocatedObject) {
@@ -78,8 +60,8 @@ function objectFacts({ metadata }: LocatedObject, capabilities: readonly string[
  * `readyReplicas` has none ready (scaled to zero, or none ready yet): 0, and `readyReplicas equals 0` holds for it. Absent only for a Deployment with no status yet, and for one whose status says a count that is not a count (a wrong value is no fact, and
  * is never turned into 0).
  */
-function readyReplicasOf(status: ValueMap | undefined): number | undefined {
-  if (status?.readyReplicas !== undefined) {
+function readyReplicasOf(status: unknown): number | undefined {
+  if (member(status, 'readyReplicas') !== undefined) {
     return countIn(status, 'readyReplicas');
   }
 
@@ -96,13 +78,13 @@ export function deploymentFacts(
     return undefined;
   }
 
-  const body = bodyOf(object);
+  const { body } = object.record.record;
   return {
     ...identity,
     ...objectFacts(object, capabilities),
     ...defined({
-      replicas: countIn(mapIn(body, 'spec'), 'replicas'),
-      readyReplicas: readyReplicasOf(mapIn(body, 'status')),
+      replicas: countIn(member(body, 'spec'), 'replicas'),
+      readyReplicas: readyReplicasOf(member(body, 'status')),
     }),
     ...labelFacts(ownLabels(object.metadata)),
   };
@@ -118,7 +100,7 @@ export function serviceFacts(
     return undefined;
   }
 
-  const spec = mapIn(bodyOf(object), 'spec');
+  const spec = member(object.record.record.body, 'spec');
   return {
     ...identity,
     ...objectFacts(object, capabilities),

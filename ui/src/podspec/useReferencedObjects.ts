@@ -1,7 +1,8 @@
-import { useBinding, useConnectionReadiness, useResourceTypes, valueToJSON, type HostRecord, type QueryScope, type ResourcesBinding, type Value } from '@omniviewdev/runtime/ui/v2';
+import { useBinding, useConnectionReadiness, useResourceTypes, type HostRecord, type QueryScope, type ResourcesBinding } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useMemo } from 'react';
 
 import { configMapDefinition } from '../kinds/configmaps/definition';
+import { isObject, member, objects, text } from '../kinds/object';
 import { secretDefinition } from '../kinds/secrets/definition';
 import { readKindState, stateFailure, type KindState } from '../kinds/state';
 
@@ -30,8 +31,6 @@ export type UseReferencedObjectsOptions = {
   readonly names: ReferencedNames;
 };
 
-const member = (value: Value | undefined, name: string): Value | undefined => (value?.kind === 'map' ? value.value[name] : undefined);
-
 /** The text of each key of a ConfigMap's `data`: a value that is not text is no key a variable can read. Decoded once for each record object. */
 const configMapKeys = new WeakMap<HostRecord, ReadonlyMap<string, string>>();
 
@@ -39,8 +38,7 @@ function keysOfConfigMap(host: HostRecord): ReadonlyMap<string, string> {
   let keys = configMapKeys.get(host);
   if (keys === undefined) {
     const data = member(host.record.body, 'data');
-    const text = data === undefined ? undefined : valueToJSON(data);
-    keys = new Map(typeof text === 'object' && text !== null ? Object.entries(text).flatMap(([key, value]): ReadonlyArray<readonly [string, string]> => (typeof value === 'string' ? [[key, value]] : [])) : []);
+    keys = new Map(isObject(data) ? Object.entries(data).flatMap(([key, value]): ReadonlyArray<readonly [string, string]> => (typeof value === 'string' ? [[key, value]] : [])) : []);
     configMapKeys.set(host, keys);
   }
 
@@ -48,14 +46,9 @@ function keysOfConfigMap(host: HostRecord): ReadonlyMap<string, string> {
 }
 
 /** The size a Secret's entry says its value has: the whole number of the one member this reads, and nothing for any other shape of entry. */
-function sizeOf(entry: Value): number | undefined {
-  const size = member(entry, 'size');
-  if (size?.kind !== 'int64' && size?.kind !== 'uint64') {
-    return undefined;
-  }
-
-  const bytes = Number(size.value);
-  return Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : undefined;
+function sizeOf(entry: unknown): number | undefined {
+  const bytes = member(entry, 'size');
+  return typeof bytes === 'number' && Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : undefined;
 }
 
 /** Each key of a Secret's `data` with the size of its value. Decoded once for each record object. */
@@ -65,25 +58,23 @@ function keysOfSecret(host: HostRecord): ReadonlyMap<string, number | undefined>
   let keys = secretKeys.get(host);
   if (keys === undefined) {
     const data = member(host.record.body, 'data');
-    keys = new Map(data?.kind === 'map' ? Object.entries(data.value).map(([key, entry]): readonly [string, number | undefined] => [key, sizeOf(entry)]) : []);
+    keys = new Map(isObject(data) ? Object.entries(data).map(([key, entry]): readonly [string, number | undefined] => [key, sizeOf(entry)]) : []);
     secretKeys.set(host, keys);
   }
 
   return keys;
 }
 
-const textOf = (value: Value | undefined): string | undefined => (value?.kind === 'string' || value?.kind === 'timestamp' ? value.value : undefined);
-
 /** A time as epoch milliseconds, or nothing for a text that is no time. */
-function timeOf(value: Value | undefined): number | undefined {
-  const at = Date.parse(textOf(value) ?? '');
+function timeOf(value: unknown): number | undefined {
+  const at = Date.parse(text(value) ?? '');
   return Number.isNaN(at) ? undefined : at;
 }
 
 /** The keys a manager of the object owns, from the managed fields it keeps: the names under `f:data` and `f:binaryData` (`f:password` is the key `password`), and whether it owns the data at all. */
-function ownedKeys(fields: Value | undefined): { readonly data: boolean; readonly keys: readonly string[] } {
-  const parts = [member(fields, 'f:data'), member(fields, 'f:binaryData')].filter((part): part is Extract<Value, { readonly kind: 'map' }> => part?.kind === 'map');
-  return { data: parts.length > 0, keys: parts.flatMap((part) => Object.keys(part.value).flatMap((name) => (name.startsWith('f:') ? [name.slice(2)] : []))) };
+function ownedKeys(fields: unknown): { readonly data: boolean; readonly keys: readonly string[] } {
+  const parts = [member(fields, 'f:data'), member(fields, 'f:binaryData')].filter(isObject);
+  return { data: parts.length > 0, keys: parts.flatMap((part) => Object.keys(part).flatMap((name) => (name.startsWith('f:') ? [name.slice(2)] : []))) };
 }
 
 /**
@@ -91,11 +82,11 @@ function ownedKeys(fields: Value | undefined): { readonly data: boolean; readonl
  * owns a key is as late as the key can have been written and no later (a key that no entry stamps after a time was not written after it), and the API keeps no history of a key to say which field of the entry moved the stamp. The last write of the object by any key is the
  * latest of the entries that own any. A manager that only wrote a label or an annotation owns no key and is no write of one. Where no manager says, the object was made no later than its last write, so its creation is the earliest that it can be.
  */
-function writesOf(metadata: Value | undefined): ObjectFacts['written'] {
+function writesOf(metadata: unknown): ObjectFacts['written'] {
   const entries = member(metadata, 'managedFields');
   const keys = new Map<string, number>();
   let all = timeOf(member(metadata, 'creationTimestamp'));
-  for (const entry of entries?.kind === 'list' ? entries.value : []) {
+  for (const entry of objects(entries) ?? []) {
     const at = timeOf(member(entry, 'time'));
     const owned = ownedKeys(member(entry, 'fieldsV1'));
     if (at === undefined || !owned.data) {
@@ -121,7 +112,7 @@ function factsOfRecord(host: HostRecord): ObjectFacts {
     const { incarnation } = host.record.reference;
     facts = {
       source: incarnation === undefined || incarnation === '' ? undefined : { route: host.route, reference: host.record.reference },
-      version: textOf(member(metadata, 'resourceVersion')) ?? '',
+      version: text(member(metadata, 'resourceVersion')) ?? '',
       written: writesOf(metadata),
       addressKey: host.addressKey,
     };
