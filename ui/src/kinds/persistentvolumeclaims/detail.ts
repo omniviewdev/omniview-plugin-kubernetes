@@ -4,7 +4,7 @@ import { conditionInputs, detailMeta } from '../detail/object';
 import { facts, overviewModel, refFact, tagsFact, textFact, type KindOverview } from '../detail/overview';
 import { helmReleaseFact, managedByFact, ownerFact } from '../detail/provenance';
 import { bytesText } from '../fields';
-import { bodyOf, isObject, text, type Json } from '../object';
+import { isObject, text, type Json } from '../object';
 import { quantityOf } from '../quantity';
 
 import { persistentVolumeClaimRow } from './row';
@@ -21,7 +21,7 @@ const NOTHING: Json = {};
 
 export const persistentVolumeClaimOverview = overviewModel((host, resolve): KindOverview => {
   const row = persistentVolumeClaimRow(host);
-  const body = bodyOf(host);
+  const body = host.record.body;
   const { metadata, spec, status } = isObject(body) ? body : NOTHING;
   const meta = detailMeta(metadata);
   const claim = isObject(spec) ? spec : NOTHING;

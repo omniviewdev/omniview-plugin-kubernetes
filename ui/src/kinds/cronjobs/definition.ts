@@ -2,6 +2,7 @@ import { workloadPermissionsTab } from '../../rbac/workloadTab';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { templateReader } from '../detail/template';
 import { ageCell, countCell, statusCell, textCell } from '../display';
+import { member } from '../object';
 import { resourceFilters } from '../resourceFilters';
 
 import { cronJobOverview } from './detail';
@@ -56,9 +57,8 @@ const filters = resourceFilters(cronJobRecord, [
     ],
     paths: ['/spec/concurrencyPolicy'],
     read: (_, body) => {
-      const spec = body.value.spec;
-      const policy = spec?.kind === 'map' ? spec.value.concurrencyPolicy : undefined;
-      return policy?.kind === 'string' && (policy.value === 'Allow' || policy.value === 'Forbid' || policy.value === 'Replace') ? policy.value : undefined;
+      const policy = member(body.spec, 'concurrencyPolicy');
+      return policy === 'Allow' || policy === 'Forbid' || policy === 'Replace' ? policy : undefined;
     },
   },
 ], {

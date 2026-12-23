@@ -1,6 +1,6 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
-import { bodyOf, isObject, metadataOf, objects, text, type ObjectMeta } from '../object';
+import { isObject, metadataOf, objects, text, type ObjectMeta } from '../object';
 
 // The part of a NetworkPolicy that the list reads: the selector of the Pods it applies to, as the requirements it holds (the labels that must match, and the expressions). The rules of traffic (`ingress`,
 // `egress`) and the policy types wait for the Columns chooser. The API omits what is empty. Anything the object does not hold is absent here, and stays absent downstream (`../object.ts`).
@@ -60,5 +60,5 @@ function toNetworkPolicy(value: unknown): NetworkPolicyObject {
 
 /** The NetworkPolicy a record holds. A body that is not a NetworkPolicy gives an empty one, never an error: one odd object must not take the list down. */
 export function networkPolicyObject(host: HostRecord): NetworkPolicyObject {
-  return toNetworkPolicy(bodyOf(host));
+  return toNetworkPolicy(host.record.body);
 }

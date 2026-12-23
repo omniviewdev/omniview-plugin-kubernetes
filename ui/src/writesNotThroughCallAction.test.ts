@@ -76,7 +76,7 @@ async function saveWorkload(): Promise<void> {
       sourceRevision: '7',
     },
   };
-  const original = printSource(record.record.body);
+  const original = printSource(runtime.exactBody(record.record));
   const draft = createDraftStore();
   draft.write({ baseline: record.record, original, text: original.replace('replicas: 1', 'replicas: 2') });
   const identity = { kind: 'Deployment', type: 'k8s:apps/deployments', name: 'web', namespace: 'shop' };
@@ -86,7 +86,7 @@ async function saveWorkload(): Promise<void> {
 }
 
 /** The values of the runtime that the Editor's modules may use. Its one write is `runAction`; an addition here is a second way out of the Editor. */
-const EDITOR_RUNTIME = ['extensionRootOf', 'jsonToValue', 'runAction', 'useBinding'];
+const EDITOR_RUNTIME = ['exactBody', 'extensionRootOf', 'jsonToValue', 'runAction', 'useBinding'];
 
 /** Every value of the runtime that a module of the Editor imports by name, or reads from its namespace. */
 function editorRuntimeUses(): string[] {

@@ -1,6 +1,6 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
-import { bodyOf, isObject, metadataOf, objects, text, type ObjectMeta } from '../object';
+import { isObject, metadataOf, objects, text, type ObjectMeta } from '../object';
 
 // The part of a LimitRange that the list reads: the entries of `spec.limits` and the type each of them limits (Container, Pod or PersistentVolumeClaim). What an entry allows (its defaults, minimums and
 // maximums) is the mock's detail, not its list. Anything the object does not hold is absent here, and stays absent downstream (`../object.ts`).
@@ -31,5 +31,5 @@ function toLimitRange(value: unknown): LimitRangeObject {
 
 /** The LimitRange a record holds. A body that is not a LimitRange gives an empty one, never an error: one odd object must not take the list down. */
 export function limitRangeObject(host: HostRecord): LimitRangeObject {
-  return toLimitRange(bodyOf(host));
+  return toLimitRange(host.record.body);
 }

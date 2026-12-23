@@ -1,6 +1,6 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
-import { bodyOf, isObject, metadataOf, text, type ObjectMeta } from '../object';
+import { isObject, metadataOf, text, type ObjectMeta } from '../object';
 
 // The part of an IngressClass that the list reads: the controller that serves it, and the object its parameters refer to. The annotation that marks the default class
 // (`ingressclass.kubernetes.io/is-default-class`) waits for the Columns chooser. An IngressClass lives in no namespace. Anything the object does not hold is absent here, and stays absent downstream
@@ -50,5 +50,5 @@ function toIngressClass(value: unknown): IngressClassObject {
 
 /** The IngressClass a record holds. A body that is not one gives an empty one, never an error: one odd object must not take the list down. */
 export function ingressClassObject(host: HostRecord): IngressClassObject {
-  return toIngressClass(bodyOf(host));
+  return toIngressClass(host.record.body);
 }

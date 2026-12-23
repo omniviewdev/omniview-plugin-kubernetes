@@ -1,6 +1,6 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
-import { bodyOf, isObject, metadataOf, type ObjectMeta } from '../object';
+import { isObject, metadataOf, type ObjectMeta } from '../object';
 
 import { rulesOf, type Rules } from './rules';
 
@@ -19,5 +19,5 @@ function toRole(value: unknown): RoleObject {
 
 /** The Role a record holds. A body that is not a Role gives an empty one, never an error: one odd object must not take the list down. */
 export function roleObject(host: HostRecord): RoleObject {
-  return toRole(bodyOf(host));
+  return toRole(host.record.body);
 }

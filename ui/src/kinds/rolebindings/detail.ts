@@ -7,7 +7,7 @@ import { facts, listOf, overviewModel, presentSections, refFact, textFact, type 
 import { helmReleaseFact, managedByFact } from '../detail/provenance';
 import { refCell } from '../display';
 import { timeOf } from '../fields';
-import { bodyOf, isObject, objects, text } from '../object';
+import { isObject, objects, text } from '../object';
 
 import { roleRefOf, type RoleRef } from './binding';
 
@@ -55,7 +55,7 @@ function subjectRow(subject: Readonly<Record<string, unknown>>, index: number, n
 export const bindingOverview = (namespaced: boolean) =>
   overviewModel((host, resolve): KindOverview => {
     const { reference, sourceRevision } = host.record;
-    const json = bodyOf(host);
+    const json = host.record.body;
     const body = isObject(json) ? json : {};
     const meta = detailMeta(body.metadata);
     const role = roleRefOf(body.roleRef);

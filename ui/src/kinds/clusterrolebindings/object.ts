@@ -1,6 +1,6 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
-import { bodyOf, isObject, metadataOf, type ObjectMeta } from '../object';
+import { isObject, metadataOf, type ObjectMeta } from '../object';
 import { roleRefOf, subjectNamesOf, type RoleRef } from '../rolebindings/binding';
 
 // The part of a ClusterRoleBinding that the list reads: the role it names and the names of its subjects, read the way a RoleBinding's are (`../rolebindings/binding.ts`). Anything the object does not hold is
@@ -21,5 +21,5 @@ function toClusterRoleBinding(value: unknown): ClusterRoleBindingObject {
 
 /** The ClusterRoleBinding a record holds. A body that is not a ClusterRoleBinding gives an empty one, never an error: one odd object must not take the list down. */
 export function clusterRoleBindingObject(host: HostRecord): ClusterRoleBindingObject {
-  return toClusterRoleBinding(bodyOf(host));
+  return toClusterRoleBinding(host.record.body);
 }

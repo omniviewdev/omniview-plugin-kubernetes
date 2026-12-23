@@ -5,7 +5,7 @@ import { detailMeta, selectorOf } from '../detail/object';
 import { facts, listOf, overviewModel, presentSections, tagsFact, textFact, type KindOverview } from '../detail/overview';
 import { helmReleaseFact, managedByFact, ownerFact } from '../detail/provenance';
 import { firstOf, selectorItems, type SelectorDetail } from '../detail/text';
-import { bodyOf, count, isObject, objects, text, type Json } from '../object';
+import { count, isObject, objects, text, type Json } from '../object';
 
 import { networkPolicyRow } from './row';
 
@@ -131,7 +131,7 @@ function rulesOf(types: readonly string[], direction: string, rules: unknown, si
 
 export const networkPolicyOverview = overviewModel((host, resolve): KindOverview => {
   const row = networkPolicyRow(host);
-  const body = bodyOf(host);
+  const body = host.record.body;
   const { metadata, spec } = isObject(body) ? body : NOTHING;
   const specification = isObject(spec) ? spec : NOTHING;
   const meta = detailMeta(metadata);

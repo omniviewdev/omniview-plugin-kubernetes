@@ -1,7 +1,6 @@
-import type { Value } from '@omniviewdev/runtime/ui/v2';
-
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, textCell } from '../display';
+import { isObject, type Json } from '../object';
 import { resourceFilters } from '../resourceFilters';
 
 import { networkPolicyOverview } from './detail';
@@ -23,19 +22,18 @@ const identity = {
   resource: 'networkpolicies',
 } as const;
 
-function readPolicyDirection(body: Extract<Value, { kind: 'map' }>, direction: 'Ingress' | 'Egress') {
-  const spec = Object.hasOwn(body.value, 'spec') ? body.value.spec : undefined;
+function readPolicyDirection({ spec }: Json, direction: 'Ingress' | 'Egress') {
   if (spec === undefined) return undefined;
-  if (spec.kind !== 'map') return null;
-  const types = Object.hasOwn(spec.value, 'policyTypes') ? spec.value.policyTypes : undefined;
+  if (!isObject(spec)) return null;
+  const types: unknown = spec.policyTypes;
   if (types === undefined) return undefined;
-  if (types.kind !== 'list' || types.value.length > 2) return null;
-  if (types.value.length === 0) return undefined;
+  if (!Array.isArray(types) || types.length > 2) return null;
+  if (types.length === 0) return undefined;
 
   let applies = false;
-  for (const type of types.value) {
-    if (type.kind !== 'string' || (type.value !== 'Ingress' && type.value !== 'Egress')) return null;
-    if (type.value === direction) applies = true;
+  for (const type of types as readonly unknown[]) {
+    if (type !== 'Ingress' && type !== 'Egress') return null;
+    if (type === direction) applies = true;
   }
   return applies ? 'yes' : 'no';
 }

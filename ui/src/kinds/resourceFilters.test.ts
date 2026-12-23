@@ -1,26 +1,22 @@
-import type { Value } from '@omniviewdev/runtime/ui/v2';
 import { describe, expect, it, vi } from 'vitest';
 
+import { member, type Json } from './object';
 import { resourceFilters } from './resourceFilters';
 import { identityOf, rowModel } from './rows';
 import { hostRecord } from './testing';
 
-type MapBody = Extract<Value, { kind: 'map' }>;
 const model = rowModel((host) => identityOf(host, {}, false), () => [], true);
 
 describe('Kubernetes resource facets', () => {
   it('only calls a scalar reader when its exact dependencies are known', () => {
     const host = hostRecord({ spec: { ports: [{ 'backend/name~': 'HTTPS' }] } });
-    const read = vi.fn((body: MapBody) => {
-      const spec = body.value.spec;
-      const ports = spec?.kind === 'map' ? spec.value.ports : undefined;
-      const port = ports?.kind === 'list' ? ports.value[0] : undefined;
-      const name = port?.kind === 'map' ? port.value['backend/name~'] : undefined;
-      return name?.kind === 'string' ? name.value : undefined;
+    const read = vi.fn((body: Json) => {
+      const ports = member(body.spec, 'ports') as readonly unknown[] | undefined;
+      return member(ports?.[0], 'backend/name~') as string | undefined;
     });
     const declaration = {
       id: 'backend', label: 'Backend', kind: 'string', suggest: 'observed',
-      paths: ['/spec/ports/*/backend~1name~0'], read: (_row: unknown, body: MapBody) => read(body),
+      paths: ['/spec/ports/*/backend~1name~0'], read: (_row: unknown, body: Json) => read(body),
       policy: 'owner only',
     } as const;
     const [field] = resourceFilters(model.record, [declaration]).fields;
@@ -85,11 +81,7 @@ describe('Kubernetes resource facets', () => {
     const [field] = resourceFilters(model.record, [{
       id: 'type', label: 'Type', kind: 'choice', options: [{ value: 'ClusterIP', label: 'ClusterIP' }],
       paths: ['/spec/type'],
-      read: (_row, body) => {
-        const spec = body.value.spec;
-        const type = spec?.kind === 'map' ? spec.value.type : undefined;
-        return type?.kind === 'string' ? type.value : undefined;
-      },
+      read: (_row, body) => member(body.spec, 'type') as string | undefined,
     }]).fields;
     if (field?.kind !== 'choice') throw new Error('Expected a choice facet');
     const row = (spec: object) => model.row(hostRecord({ spec }, undefined, 'k8s:/services'));
@@ -107,12 +99,10 @@ describe('Kubernetes resource facets', () => {
       get note(): never { throw new Error('Annotation value was read'); },
     };
     const host = hostRecord({}, 'secret-record', 'k8s:/secrets');
-    const body: MapBody = {
-      kind: 'map', value: {
-        metadata: { kind: 'map', value: { annotations: { kind: 'map', value: entries } } },
-        get data(): never { throw new Error('Secret data was read'); },
-        get stringData(): never { throw new Error('Secret stringData was read'); },
-      },
+    const body = {
+      metadata: { annotations: entries },
+      get data(): never { throw new Error('Secret data was read'); },
+      get stringData(): never { throw new Error('Secret stringData was read'); },
     };
     const record = { ...host.record, body };
     const row = model.row({ ...host, record });

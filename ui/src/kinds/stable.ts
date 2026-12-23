@@ -49,7 +49,7 @@ export function sameEvidence(a: HostRecord, b: HostRecord): boolean {
   }
 
   return a.key === b.key && a.targetId === b.targetId && sameData(a.route, b.route) && sameData(a.record.reference, b.record.reference)
-    && sameData(a.record.representation, b.record.representation) && sameData(a.record.coverage, b.record.coverage) && (versioned || sameData(a.record.body, b.record.body));
+    && sameData(a.record.representation, b.record.representation) && sameData(a.record.coverage, b.record.coverage) && (versioned || (sameData(a.record.body, b.record.body) && sameData(a.record.bodyKinds, b.record.bodyKinds)));
 }
 
 /** A publication of a list: the rows it shows and the records they are made from, in the same order. */

@@ -1,6 +1,6 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
-import { bodyOf, isObject, metadataOf, text, type ObjectMeta } from '../object';
+import { isObject, metadataOf, text, type ObjectMeta } from '../object';
 
 // The part of a PersistentVolume that the list reads: its capacity, the claim that holds it, its storage class and its phase, and whether it is marked for deletion (`metadata.deletionTimestamp`, which the
 // API sets while a finalizer holds the volume and the phase still says what it was). Anything the object does not hold is absent here, and stays absent downstream (`../object.ts`).
@@ -39,5 +39,5 @@ function toPersistentVolume(value: unknown): PersistentVolumeObject {
 
 /** The PersistentVolume a record holds. A body that is not a PersistentVolume gives an empty one, never an error: one odd object must not take the list down. */
 export function persistentVolumeObject(host: HostRecord): PersistentVolumeObject {
-  return toPersistentVolume(bodyOf(host));
+  return toPersistentVolume(host.record.body);
 }

@@ -4,8 +4,8 @@ import { count, flag, isObject, objects, text } from '../object';
 import type { ConditionInput } from './conditions';
 import { intOrString, type SelectorDetail, type StrategyDetail } from './text';
 
-// What a kind's page reads of an object, beyond what its list reads (`../object.ts`): the labels and annotations, the owners, the conditions, the selector and the strategy. A record body is an exact `Value`
-// tree, not a Kubernetes object, and `bodyOf` (`../object.ts`) is its presentation projection. A decoder keeps a field only when it has the type the API gives it, so what the object does not hold is absent
+// What a kind's page reads of an object, beyond what its list reads (`../object.ts`): the labels and annotations, the owners, the conditions, the selector and the strategy. A record body is the
+// object's own JSON, of any shape. A decoder keeps a field only when it has the type the API gives it, so what the object does not hold is absent
 // here and stays absent downstream: nothing in this layer turns a missing field into 0, an empty string or a word.
 
 /** A string-to-string map (labels, annotations, a Service's selector): the entries whose value is a string, in the object's order. */

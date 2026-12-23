@@ -51,12 +51,7 @@ export const secretDefinition: KindDefinition<SecretRow> = {
         kind: 'choice',
         options: [{ value: 'true', label: 'Yes' }, { value: 'false', label: 'No' }],
         paths: ['/immutable'],
-        read: (_, body) => {
-          const flag = body.value.immutable;
-          if (flag === undefined) return undefined;
-          if (flag.kind !== 'bool') return null;
-          return flag.value ? 'true' : 'false';
-        },
+        read: (_, { immutable }) => (immutable === undefined ? undefined : typeof immutable === 'boolean' ? String(immutable) : null),
       },
     ], { pinned: ['type'], hiddenAnnotationKeys: ['kubectl.kubernetes.io/last-applied-configuration'] }),
   },

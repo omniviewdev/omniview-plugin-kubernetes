@@ -4,7 +4,7 @@ import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 import type { KindDefinition, KindRow, KindSessionInput, KindSessions } from '../kinds/definition';
 
-import { forwardBody, serviceSelects, specOf } from './body';
+import { forwardBody, serviceSelects, specMember } from './body';
 import { servicePorts, type ForwardPort } from './ports';
 import { needsCurrent, NO_FORWARDING, useForward } from './useForward';
 
@@ -32,8 +32,7 @@ function whyNot(kind: string, panel: PanelHostV1 | undefined, record: HostRecord
     return needsCurrent(kind);
   }
 
-  const { type } = specOf(record);
-  if (type?.kind === 'string' && type.value === 'ExternalName') {
+  if (specMember(record, 'type') === 'ExternalName') {
     return `An ExternalName ${kind} has no pods to forward to.`;
   }
 

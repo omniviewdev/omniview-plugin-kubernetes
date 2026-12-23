@@ -138,7 +138,7 @@ describe('podLogTarget: one container of the Pod', () => {
     const record = recordIn('kind-a');
     podLogTarget(inputs({ record, container: 'proxy' })).open();
     expect(openLogSession).toHaveBeenCalledWith(expect.objectContaining({
-      origins: [{ resourceKey: 'k8s:/pods', resourceId: 'cart-api', resourceData: record.record.body, reference: record.record.reference, route: record.route }],
+      origins: [{ resourceKey: 'k8s:/pods', resourceId: 'cart-api', resourceData: runtime.exactBody(record.record), reference: record.record.reference, route: record.route }],
       selection: { rules: [{ where: [{ key: 'container', values: ['proxy'] }] }], include: [], exclude: [] },
     }));
   });
@@ -162,13 +162,13 @@ describe('podLogTarget: the session it opens', () => {
     expect(openLogSession).toHaveBeenCalledWith({
       plugin: 'kubernetes',
       connection: 'kind-a',
-      origins: [{ resourceKey: 'k8s:/pods', resourceId: 'cart-api', resourceData: record.record.body, reference: record.record.reference, route: record.route }],
+      origins: [{ resourceKey: 'k8s:/pods', resourceId: 'cart-api', resourceData: runtime.exactBody(record.record), reference: record.record.reference, route: record.route }],
       follow: true,
       tailBudget: 1000,
       sourceVisual: expect.any(Function),
     });
     const request = openLogSession.mock.calls[0]?.[0];
-    expect(request?.origins[0]?.resourceData).toBe(record.record.body);
+    expect(request?.origins[0]?.resourceData).toBe(runtime.exactBody(record.record));
     expect(request?.origins[0]?.reference).toBe(record.record.reference);
     expect(request?.origins[0]?.route).toBe(record.route);
     expect(request?.selection).toBeUndefined();

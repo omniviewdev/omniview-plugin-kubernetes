@@ -1,6 +1,6 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
-import { bodyOf, flag, isObject, metadataOf, objects, text, type ObjectMeta } from '../object';
+import { flag, isObject, metadataOf, objects, text, type ObjectMeta } from '../object';
 
 // The part of a Node that the list reads: conditions, whether it is cordoned, addresses and node info. Anything the object does not hold is absent here, and stays
 // absent downstream (`../object.ts`).
@@ -56,5 +56,5 @@ function toNode(value: unknown): NodeObject {
 
 /** The Node a record holds. A body that is not a Node gives an empty one, never an error: one odd object must not take the list down. */
 export function nodeObject(host: HostRecord): NodeObject {
-  return toNode(bodyOf(host));
+  return toNode(host.record.body);
 }

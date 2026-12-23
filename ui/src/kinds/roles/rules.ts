@@ -1,6 +1,4 @@
-import type { Value } from '@omniviewdev/runtime/ui/v2';
-
-import { isObject } from '../object';
+import { isObject, type Json } from '../object';
 
 // What the list reads of the `rules` of a Role or a ClusterRole, which are the same shape: how many there are, and the names they reach (the mock's `ruleCount` and `resourceNamesOf`,
 // MOCK k8s-resource-definitions.js:723). Both kinds' `object.ts` read their rules here, so that the two lists cannot come to disagree about what a rule is.
@@ -42,25 +40,25 @@ export const wildcardResourceFilter = {
     { value: 'absent', label: 'Absent' },
   ],
   paths: ['/rules/*/resources/*'],
-  read(_row: unknown, { value: { rules } }: Extract<Value, { kind: 'map' }>) {
-    if (rules === undefined || rules.kind === 'null') return 'absent';
-    if (rules.kind !== 'list') return null;
+  read(_row: unknown, { rules }: Json) {
+    if (rules === undefined || rules === null) return 'absent';
+    if (!Array.isArray(rules)) return null;
 
     let unknown = false;
-    for (const rule of rules.value) {
-      if (rule.kind !== 'map') {
+    for (const rule of rules as readonly unknown[]) {
+      if (!isObject(rule)) {
         unknown = true;
         continue;
       }
-      const { resources } = rule.value;
-      if (resources === undefined || resources.kind === 'null') continue;
-      if (resources.kind !== 'list') {
+      const { resources } = rule;
+      if (resources === undefined || resources === null) continue;
+      if (!Array.isArray(resources)) {
         unknown = true;
         continue;
       }
-      for (const resource of resources.value) {
-        if (resource.kind !== 'string') unknown = true;
-        else if (resource.value === '*' || (resource.value.length > 2 && resource.value.startsWith('*/'))) {
+      for (const resource of resources as readonly unknown[]) {
+        if (typeof resource !== 'string') unknown = true;
+        else if (resource === '*' || (resource.length > 2 && resource.startsWith('*/'))) {
           return 'present';
         }
       }

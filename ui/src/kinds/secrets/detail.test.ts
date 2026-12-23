@@ -1,4 +1,4 @@
-import type { HostRecord, Value } from '@omniviewdev/runtime/ui/v2';
+import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 import { describe, expect, it } from 'vitest';
 
 import { rowsOf } from '../detail/testing';
@@ -15,19 +15,14 @@ const metadata = { name: 'credentials', namespace: 'shop', creationTimestamp: '2
 const record = (object: unknown): HostRecord => hostRecord(object, undefined, secretDefinition.type);
 
 /** A map whose values throw when anything reads them: its keys can be counted, and nothing more is done to it. */
-const untouchable = (keys: readonly string[]): Value => ({
-  kind: 'map',
-  value: Object.defineProperties(
-    {},
-    Object.fromEntries(keys.map((key) => [key, { enumerable: true, get: (): never => { throw new Error(`the value of ${key} was read`); } }])),
-  ),
-});
+const untouchable = (keys: readonly string[]) => Object.defineProperties(
+  {},
+  Object.fromEntries(keys.map((key) => [key, { enumerable: true, get: (): never => { throw new Error(`the value of ${key} was read`); } }])),
+);
 
 function guarded(object: unknown, keys: readonly string[]): HostRecord {
   const base = record(object);
-  const body = base.record.body;
-  if (body.kind !== 'map') throw new Error('the record of a Secret is a map');
-  return { ...base, record: { ...base.record, body: { kind: 'map', value: { ...body.value, data: untouchable(keys) } } } };
+  return { ...base, record: { ...base.record, body: { ...(base.record.body as object), data: untouchable(keys) } } };
 }
 
 describe('the page of a Secret', () => {

@@ -42,8 +42,8 @@ describe('openLogs: the request', () => {
     const request = openLogSession.mock.calls[0]?.[0];
     expect(request?.plugin).toBe('kubernetes');
     expect(request?.connection).toBe('kind-a');
-    expect(request?.origins).toEqual([{ resourceKey: 'k8s:apps/deployments', resourceId: 'cart-api', resourceData: record.record.body, reference: record.record.reference, route: record.route }]);
-    expect(request?.origins[0]?.resourceData).toBe(record.record.body);
+    expect(request?.origins).toEqual([{ resourceKey: 'k8s:apps/deployments', resourceId: 'cart-api', resourceData: runtime.exactBody(record.record), reference: record.record.reference, route: record.route }]);
+    expect(request?.origins[0]?.resourceData).toBe(runtime.exactBody(record.record));
     expect(request?.origins[0]?.reference).toBe(record.record.reference);
     expect(request?.origins[0]?.route).toBe(record.route);
   });

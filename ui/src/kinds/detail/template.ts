@@ -1,7 +1,7 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 import type { TemplateSubject } from '../../podspec/subject';
-import { bodyOf, isObject, type Json } from '../object';
+import { isObject, type Json } from '../object';
 
 import { detailMeta, selectorOf, strings, templateSpecOf } from './object';
 
@@ -14,7 +14,7 @@ export type TemplateIn = 'spec' | 'jobTemplate';
 const NOTHING: Json = {};
 
 function subjectOf(host: HostRecord, where: TemplateIn): TemplateSubject {
-  const body = bodyOf(host);
+  const body = host.record.body;
   const { metadata, spec } = isObject(body) ? body : NOTHING;
   const job = isObject(spec) && isObject(spec.jobTemplate) ? spec.jobTemplate.spec : undefined;
   const owner = where === 'jobTemplate' ? job : spec;

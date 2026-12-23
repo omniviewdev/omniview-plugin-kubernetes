@@ -1,6 +1,6 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
-import { bodyOf, flag, isObject, metadataOf, text, type ObjectMeta } from '../object';
+import { flag, isObject, metadataOf, text, type ObjectMeta } from '../object';
 
 // The part of a PriorityClass that the list reads: the priority it gives, whether it is the one Pods without a class get, and whether it may preempt. A PriorityClass has no spec and no status: these fields are at the top of the
 // object. Anything the object does not hold is absent here, and stays absent downstream (`../object.ts`).
@@ -32,5 +32,5 @@ function toPriorityClass(value: unknown): PriorityClassObject {
 
 /** The PriorityClass a record holds. A body that is not one gives an empty one, never an error: one odd object must not take the list down. */
 export function priorityClassObject(host: HostRecord): PriorityClassObject {
-  return toPriorityClass(bodyOf(host));
+  return toPriorityClass(host.record.body);
 }

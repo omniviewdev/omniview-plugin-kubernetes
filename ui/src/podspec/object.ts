@@ -1,7 +1,7 @@
 import { count, flag, isObject, objects, text, type Json } from '../kinds/object';
 
 // What a Pod template says, and the decoder from an object of unknown shape to it. The template is the same in the spec of a Pod and in the template of a workload (`spec.template.spec`, and
-// `spec.jobTemplate.spec.template.spec` for a CronJob), so one decoder serves every page that draws it. A record body is an exact `Value` tree, not a Kubernetes object: a field is kept only when it
+// `spec.jobTemplate.spec.template.spec` for a CronJob), so one decoder serves every page that draws it. A record body is the object's own JSON, of any shape: a field is kept only when it
 // has the type the API gives it, so anything the object does not hold is absent here and stays absent downstream: nothing in this layer turns a missing field into 0, an empty string or a word. A list
 // or a map the object does not hold is the empty one, which says the same.
 

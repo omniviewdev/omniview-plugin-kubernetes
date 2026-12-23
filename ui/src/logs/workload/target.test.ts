@@ -139,12 +139,12 @@ describe.each(KINDS)('workloadLogTarget of a $kind: the session it opens', (kind
     expect(openLogSession).toHaveBeenCalledWith({
       plugin: 'kubernetes',
       connection: 'kind-a',
-      origins: [{ resourceKey: kind.key, resourceId: 'cart-api', resourceData: record.record.body, reference: record.record.reference, route: record.route }],
+      origins: [{ resourceKey: kind.key, resourceId: 'cart-api', resourceData: runtime.exactBody(record.record), reference: record.record.reference, route: record.route }],
       follow: true,
       tailBudget: 1000,
     });
     const request = openLogSession.mock.calls[0]?.[0];
-    expect(request?.origins[0]?.resourceData).toBe(record.record.body);
+    expect(request?.origins[0]?.resourceData).toBe(runtime.exactBody(record.record));
     expect(request?.origins[0]?.reference).toBe(record.record.reference);
     expect(request?.origins[0]?.route).toBe(record.route);
     expect(request?.selection).toBeUndefined();

@@ -38,7 +38,7 @@ function objectOf(capture: number, id: string): unknown {
   return found.object;
 }
 
-/** The Overview of a Pod object, through the record the host hands over (an exact `Value` tree) and the decoder the page uses. */
+/** The Overview of a Pod object, through the record the host hands over and the decoder the page uses. */
 const overviewOf = (object: unknown): PodOverview => podOverview(podDetail(hostRecord(object)));
 
 const dash = (text: string | undefined): string => text ?? '—';

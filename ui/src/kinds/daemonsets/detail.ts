@@ -9,7 +9,7 @@ import { annotationModels, labelModels } from '../detail/metadata';
 import { conditionInputs, detailMeta, podTemplateOf, selectorOf, templateSpecOf, statusBehind, strategyOf, type DetailMeta } from '../detail/object';
 import { facts, overviewModel, refFact, tagsFact, textFact, type KindOverview } from '../detail/overview';
 import { selectorItems, strategyText, UPDATE_NOT_OBSERVED, type SelectorDetail, type StrategyDetail } from '../detail/text';
-import { bodyOf, count, isObject, type Json } from '../object';
+import { count, isObject, type Json } from '../object';
 
 import { daemonSetRow, type DaemonSetRow } from './row';
 
@@ -38,7 +38,7 @@ const NOTHING: Json = {};
 
 /** What the page reads of an object of unknown shape: each field kept only when it has the type the API gives it. */
 export function daemonSetDetail(host: HostRecord): DaemonSetDetail {
-  const body = bodyOf(host);
+  const body = host.record.body;
   const { metadata, spec, status } = isObject(body) ? body : NOTHING;
   const specification = isObject(spec) ? spec : {};
   const template = podTemplateOf(specification);

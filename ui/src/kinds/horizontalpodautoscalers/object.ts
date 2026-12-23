@@ -1,6 +1,6 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
-import { bodyOf, count, isObject, metadataOf, objects, text, type Json, type ObjectMeta } from '../object';
+import { count, isObject, metadataOf, objects, text, type Json, type ObjectMeta } from '../object';
 
 // The part of a HorizontalPodAutoscaler (autoscaling/v2) that the list reads: what it scales, the metrics it aims at and the readings of them that the controller took, the replicas it reports and its
 // conditions. Anything the object does not hold is absent here, and stays absent downstream (`../object.ts`).
@@ -69,5 +69,5 @@ function toAutoscaler(value: unknown): HorizontalPodAutoscalerObject {
 
 /** The HorizontalPodAutoscaler a record holds. A body that is not one gives an empty one, never an error: one odd object must not take the list down. */
 export function horizontalPodAutoscalerObject(host: HostRecord): HorizontalPodAutoscalerObject {
-  return toAutoscaler(bodyOf(host));
+  return toAutoscaler(host.record.body);
 }

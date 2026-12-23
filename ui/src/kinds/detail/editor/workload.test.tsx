@@ -529,7 +529,7 @@ it('does not save a draft into a record it was not made of', async () => {
     record: {
       ...otherHost.record,
       reference: { ...otherHost.record.reference, address: { ...otherHost.record.reference.address, id: 'orders' }, incarnation: 'pod-9' },
-      body: runtime.jsonToValue({ metadata: { name: 'orders', namespace: 'checkout', uid: 'pod-9', resourceVersion: '17' }, spec: { containers: [{ name: 'app', image: 'busybox:1' }] } }),
+      body: { metadata: { name: 'orders', namespace: 'checkout', uid: 'pod-9', resourceVersion: '17' }, spec: { containers: [{ name: 'app', image: 'busybox:1' }] } },
     },
   };
   const elsewhere: ContextV1 = { plugin: 'kubernetes', route: { ...route, params: { namespace: 'checkout', name: 'orders' } } };
@@ -600,8 +600,7 @@ const printed = (label: string) => screen.getByText(label, { selector: 'strong' 
 /** `record`, with members the person did not edit changed as a cluster changes them. */
 function statused(resourceVersion: string, phase: string, image = 'busybox:1'): runtime.HostRecord {
   const host = record(image, resourceVersion);
-  const body = host.record.body as Extract<runtime.Value, { kind: 'map' }>;
-  return { ...host, record: { ...host.record, body: { kind: 'map', value: { ...body.value, status: runtime.jsonToValue({ phase }) } } } };
+  return { ...host, record: { ...host.record, body: { ...(host.record.body as object), status: { phase } } } };
 }
 
 /** A host call that is never answered, and the signal it was given. */
@@ -735,9 +734,8 @@ it('does not send over a field that changed underneath, and names it', async () 
 /** The Pod with one label, `tier`: a second field a person and the cluster can both change. */
 function labelled(resourceVersion: string, image: string, tier: string): runtime.HostRecord {
   const host = record(image, resourceVersion);
-  const body = host.record.body as Extract<runtime.Value, { kind: 'map' }>;
-  const metadata = body.value.metadata as Extract<runtime.Value, { kind: 'map' }>;
-  return { ...host, record: { ...host.record, body: { kind: 'map', value: { ...body.value, metadata: { kind: 'map', value: { ...metadata.value, labels: runtime.jsonToValue({ tier }) } } } } } };
+  const body = host.record.body as { metadata: object };
+  return { ...host, record: { ...host.record, body: { ...body, metadata: { ...body.metadata, labels: { tier } } } } };
 }
 
 const keepMine = (path: string) => fireEvent.click(screen.getByRole('button', { name: `Keep my value: ${path}` }));
@@ -871,8 +869,7 @@ it.each<[string, (text: string) => string, string]>([
 /** A Pod whose one spec field is a 64-bit integer no JavaScript number holds. */
 function presentPriority(value: string) {
   const stored = record();
-  const body = stored.record.body as Extract<runtime.Value, { kind: 'map' }>;
-  present({ ...stored, record: { ...stored.record, body: { kind: 'map', value: { ...body.value, spec: { kind: 'map', value: { priority: { kind: 'int64', value } } } } } } });
+  present({ ...stored, record: { ...stored.record, body: { ...(stored.record.body as object), spec: { priority: value } }, bodyKinds: { spec: { priority: 'int64' } } } });
 }
 
 it('takes a neighbouring number for a change, however large', async () => {
@@ -924,8 +921,7 @@ it('lets a person leave the wait when the cluster stored no change', async () =>
 
 it('does not wait for a new object after a write that changes nothing', async () => {
   const stored = record();
-  const body = stored.record.body as Extract<runtime.Value, { kind: 'map' }>;
-  present({ ...stored, record: { ...stored.record, body: { kind: 'map', value: { ...body.value, spec: runtime.jsonToValue({ priority: 1 }) } } } });
+  present({ ...stored, record: { ...stored.record, body: { ...(stored.record.body as object), spec: { priority: 1 } } } });
   await mountEditor(<Page />);
   fireEvent.change(source(), { target: { value: source().value.replace('priority: 1', 'priority: 1.0') } });
   await act(async () => { save(); });

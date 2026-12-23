@@ -1,5 +1,6 @@
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, countCell, namesCell, statusCell, textCell } from '../display';
+import { member, text } from '../object';
 import { resourceFilters } from '../resourceFilters';
 
 import {
@@ -51,12 +52,7 @@ const filters = resourceFilters(horizontalPodAutoscalerRecord, [
     kind: 'string',
     suggest: 'observed',
     paths: ['/spec/scaleTargetRef/kind'],
-    read: (_, body) => {
-      const spec = body.value.spec;
-      const target = spec?.kind === 'map' ? spec.value.scaleTargetRef : undefined;
-      const kind = target?.kind === 'map' ? target.value.kind : undefined;
-      return kind?.kind === 'string' && kind.value !== '' ? kind.value : undefined;
-    },
+    read: (_, body) => text(member(member(body.spec, 'scaleTargetRef'), 'kind')) || undefined,
   },
   {
     id: 'current-replicas',

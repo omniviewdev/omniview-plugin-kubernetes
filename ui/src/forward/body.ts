@@ -1,36 +1,20 @@
-import type { HostRecord, Value } from '@omniviewdev/runtime/ui/v2';
+import { exactAt, type HostRecord, type Value } from '@omniviewdev/runtime/ui/v2';
 
-// What a forward reads of a record, and what it sends the host of one. A page makes the reads on every render, so they are made on the record's own tree of values, with nothing converted or kept (the Logs command reads the counts of a status the same
-// way, `../logs/workload/command.ts`): a few property reads. A record of an unknown shape says nothing, and is never an error.
+import { isObject, member } from '../kinds/object';
 
-type Members = Readonly<Partial<Record<string, Value>>>;
+// What a forward reads of a record, and what it sends the host of one. A record of an unknown shape says nothing, and is never an error.
 
-const NOTHING: Members = {};
-
-/** The members of a value that is a map, and none of any other value. */
-export const membersOf = (value: Value | undefined): Members => (value?.kind === 'map' ? value.value : NOTHING);
-
-/** The members of the record's `spec`. */
-export const specOf = ({ record }: HostRecord): Members => membersOf(membersOf(record.body).spec);
+/** A member of the record's `spec`. */
+export const specMember = ({ record }: HostRecord, name: string): unknown => member(member(record.body, 'spec'), name);
 
 /** Whether a value is labels to find Pods by: a map with a label that has a text value, which is all the forwarder takes of one. A map with none would find every Pod of the namespace, and the forwarder would take any of them. */
-const hasLabels = (value: Value | undefined): boolean => Object.values(membersOf(value)).some((label) => label?.kind === 'string');
+const hasLabels = (value: unknown): boolean => isObject(value) && Object.values(value).some((label) => typeof label === 'string');
 
 /** Whether a workload's selector finds Pods by labels, where its forwarder reads them: `spec.selector.matchLabels`. A selector of `matchExpressions` alone is one the forwarder refuses. */
-export const workloadSelects = (host: HostRecord): boolean => hasLabels(membersOf(specOf(host).selector).matchLabels);
+export const workloadSelects = (host: HostRecord): boolean => hasLabels(member(specMember(host, 'selector'), 'matchLabels'));
 
 /** Whether a Service's selector finds Pods by labels, where its forwarder reads them: `spec.selector` itself, a map of labels (a ReplicationController's is the same). A Service with none, an ExternalName one for instance, has no Pods to forward to. */
-export const serviceSelects = (host: HostRecord): boolean => hasLabels(specOf(host).selector);
-
-/** The members of `from` that are among `names`, as it holds them. */
-function only(from: Members, names: readonly string[]): { readonly [name: string]: Value } {
-  return Object.fromEntries(
-    names.flatMap((name): Array<[string, Value]> => {
-      const member = from[name];
-      return member === undefined ? [] : [[name, member]];
-    }),
-  );
-}
+export const serviceSelects = (host: HostRecord): boolean => hasLabels(specMember(host, 'selector'));
 
 /**
  * The body a forward is sent for a workload or a Service, from its record: the identity the record names (`metadata.name` and `namespace`), the selector that finds the Pods (`spec.selector`) and the ports a Service maps (`spec.ports`), each
@@ -39,12 +23,12 @@ function only(from: Members, names: readonly string[]): { readonly [name: string
  * one that could disagree.
  */
 export function forwardBody({ record }: HostRecord): Value {
-  const { metadata, spec } = membersOf(record.body);
-  return {
+  const part = (of: string, names: readonly string[]): Value => ({
     kind: 'map',
-    value: {
-      metadata: { kind: 'map', value: only(membersOf(metadata), ['name', 'namespace']) },
-      spec: { kind: 'map', value: only(membersOf(spec), ['selector', 'ports']) },
-    },
-  };
+    value: Object.fromEntries(names.flatMap((name): Array<[string, Value]> => {
+      const value = exactAt(record, [of, name]);
+      return value === undefined ? [] : [[name, value]];
+    })),
+  });
+  return { kind: 'map', value: { metadata: part('metadata', ['name', 'namespace']), spec: part('spec', ['selector', 'ports']) } };
 }

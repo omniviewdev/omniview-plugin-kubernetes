@@ -94,9 +94,9 @@ const render = (props: Props = {}) =>
     initialProps: props,
   });
 
-const FORBIDDEN = { code: 'FORBIDDEN', message: 'no access' };
-const UNAVAILABLE = { code: 'UNAVAILABLE', message: 'the cluster did not answer' };
-const BROKEN = { code: 'PROVIDER_ERROR', message: 'source down' };
+const FORBIDDEN = { code: 'FORBIDDEN', class: 'denied', message: 'no access' };
+const UNAVAILABLE = { code: 'UNAVAILABLE', class: 'offline', message: 'the cluster did not answer' };
+const BROKEN = { code: 'PROVIDER_ERROR', class: 'internal', message: 'source down' };
 
 describe('the read chain: the catalog, the resolved target of the Pod, then the binding of the Pod', () => {
   it('asks the catalog, resolves the Pod type narrowed to the Pod\'s namespace and name, and names the Pod by its address', () => {

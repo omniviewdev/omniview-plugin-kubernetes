@@ -1,6 +1,6 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
-import { bodyOf, isObject, metadataOf, type ObjectMeta } from '../object';
+import { isObject, metadataOf, type ObjectMeta } from '../object';
 import { rulesOf, type Rules } from '../roles/rules';
 
 // The part of a ClusterRole that the list reads: its rules, read the way a Role's are (`../roles/rules.ts`). Its `aggregationRule` is not read: the controller fills the rules the aggregation selects into
@@ -19,5 +19,5 @@ function toClusterRole(value: unknown): ClusterRoleObject {
 
 /** The ClusterRole a record holds. A body that is not a ClusterRole gives an empty one, never an error: one odd object must not take the list down. */
 export function clusterRoleObject(host: HostRecord): ClusterRoleObject {
-  return toClusterRole(bodyOf(host));
+  return toClusterRole(host.record.body);
 }

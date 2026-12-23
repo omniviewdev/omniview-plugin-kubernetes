@@ -1,6 +1,6 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
-import { bodyOf, isObject, metadataOf, objects, text, type ObjectMeta } from '../object';
+import { isObject, metadataOf, objects, text, type ObjectMeta } from '../object';
 
 // The part of an Ingress that the list reads: its class, the hosts of its rules, whether it has a TLS section, and the addresses its load balancer has. The API omits what is empty. Anything the object
 // does not hold is absent here, and stays absent downstream (`../object.ts`).
@@ -37,5 +37,5 @@ function toIngress(value: unknown): IngressObject {
 
 /** The Ingress a record holds. A body that is not an Ingress gives an empty one, never an error: one odd object must not take the list down. */
 export function ingressObject(host: HostRecord): IngressObject {
-  return toIngress(bodyOf(host));
+  return toIngress(host.record.body);
 }

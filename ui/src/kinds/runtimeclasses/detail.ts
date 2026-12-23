@@ -1,7 +1,7 @@
 import { annotationModels, labelModels } from '../detail/metadata';
 import { detailMeta } from '../detail/object';
 import { facts, overviewModel, tagsFact, textFact, type KindOverview } from '../detail/overview';
-import { bodyOf, isObject, type Json } from '../object';
+import { isObject, type Json } from '../object';
 
 import { runtimeClassRow } from './row';
 
@@ -22,7 +22,7 @@ function resourcesText(value: unknown): string | undefined {
 
 export const runtimeClassOverview = overviewModel((host): KindOverview => {
   const row = runtimeClassRow(host);
-  const body = bodyOf(host);
+  const body = host.record.body;
   const { metadata, overhead, scheduling } = isObject(body) ? body : NOTHING;
   const { labels, annotations } = detailMeta(metadata);
   const placed = isObject(scheduling) ? scheduling : NOTHING;

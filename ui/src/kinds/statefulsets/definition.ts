@@ -3,6 +3,7 @@ import { workloadPermissionsTab } from '../../rbac/workloadTab';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { templateReader } from '../detail/template';
 import { ageCell, none, statusCell, watchedRatioCell } from '../display';
+import { member, text } from '../object';
 import { resourceFilters } from '../resourceFilters';
 import { workloadStateFilter, workloadStateLegacy } from '../workload';
 
@@ -54,12 +55,7 @@ export const statefulSetDefinition: KindDefinition<StatefulSetRow> = {
           { value: 'OnDelete', label: 'On delete' },
         ],
         paths: ['/spec/updateStrategy/type'],
-        read: (_, body) => {
-          const spec = body.value.spec;
-          const strategy = spec?.kind === 'map' ? spec.value.updateStrategy : undefined;
-          const type = strategy?.kind === 'map' ? strategy.value.type : undefined;
-          return type?.kind === 'string' ? type.value : undefined;
-        },
+        read: (_, body) => text(member(member(body.spec, 'updateStrategy'), 'type')),
       },
       {
         id: 'service',

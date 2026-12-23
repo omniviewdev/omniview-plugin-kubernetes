@@ -1,7 +1,8 @@
 import type { PageHeaderCommand } from '@omniviewdev/kit';
 import type { PanelHostV1, RouteV1 } from '@omniviewdev/runtime/ui/pages/v1';
-import type { HostRecord, Value } from '@omniviewdev/runtime/ui/v2';
+import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
+import { count, member } from '../../kinds/object';
 import { logsCommand } from '../command';
 
 import { workloadLogTarget, type WorkloadKind } from './target';
@@ -35,15 +36,8 @@ export type WorkloadLogsInputs = {
 
 /** Whether the status of the record counts any pod: a count above zero among the ones the kind names. A count is the whole number the API writes it as; a string that reads like a number is not one. Forward port reads its own counts the same way (`../../forward/workload.ts`). */
 export function hasPods({ record }: HostRecord, podCounts: readonly string[]): boolean {
-  const status: Value | undefined = record.body.kind === 'map' ? record.body.value.status : undefined;
-  if (status?.kind !== 'map') {
-    return false;
-  }
-
-  return podCounts.some((name) => {
-    const count: Value | undefined = status.value[name];
-    return (count?.kind === 'int64' || count?.kind === 'uint64') && BigInt(count.value) > 0n;
-  });
+  const status = member(record.body, 'status');
+  return podCounts.some((name) => (count(member(status, name)) ?? 0) > 0);
 }
 
 /**

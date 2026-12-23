@@ -1,4 +1,5 @@
 import { formatUnit, type Cell } from '@omniviewdev/kit';
+import { tellBody } from '@omniviewdev/runtime/ui/testing';
 import { jsonToValue, type HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 // Test support only: nothing in the data layer imports this file.
@@ -7,7 +8,7 @@ let sequence = 0;
 
 /**
  * A record the way the host hands it to the UI: the key is the host's identity (never derived from the body), and the body is
- * an exact `Value` tree, not a Kubernetes object (integers become int64 strings). `object` is the plain object a cluster served, and `type` the catalog's name of its type.
+ * the object's own JSON, with the kinds of the numbers that JSON cannot say. `object` is the object a cluster served, and `type` the catalog's name of its type.
  */
 export function hostRecord(object: unknown, key = `row:${++sequence}`, type = 'k8s:/pods'): HostRecord {
   const source = object as { apiVersion?: unknown; metadata?: { name?: string; namespace?: string } } | null;
@@ -32,7 +33,7 @@ export function hostRecord(object: unknown, key = `row:${++sequence}`, type = 'k
           id: metadata?.name ?? '',
         },
       },
-      body: jsonToValue(object),
+      ...tellBody(jsonToValue(object)),
       representation: { id: representation, revision: representation },
       coverage: { kind: 'complete', paths: [] },
     },

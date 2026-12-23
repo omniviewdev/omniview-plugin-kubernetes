@@ -1,15 +1,15 @@
 import type { ListFilterCatalog, ListFilterField } from '@omniviewdev/runtime/ui/pages/v1';
-import type { HostRecord, Value } from '@omniviewdev/runtime/ui/v2';
+import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
-type MapBody = Extract<Value, { kind: 'map' }>;
-type ValueMap = MapBody['value'];
+import { isObject, type Json } from './object';
+
 type RecordOf<TRow> = (row: TRow) => HostRecord | undefined;
 type ScalarField<TRow> = Extract<ListFilterField<TRow>, { kind: 'choice' | 'string' }>;
 type DeclaredScalarField<TRow> = {
   [Kind in ScalarField<TRow>['kind']]: Omit<Extract<ScalarField<TRow>, { kind: Kind }>, 'read'>;
 }[ScalarField<TRow>['kind']] & {
   readonly paths: readonly string[];
-  readonly read: (row: TRow, body: MapBody) => string | undefined | null;
+  readonly read: (row: TRow, body: Json) => string | undefined | null;
 };
 type FilterOptions = Pick<ListFilterCatalog<unknown>, 'primary' | 'pinned' | 'legacy'> & {
   readonly hiddenAnnotationKeys?: readonly string[];
@@ -17,13 +17,14 @@ type FilterOptions = Pick<ListFilterCatalog<unknown>, 'primary' | 'pinned' | 'le
   readonly dataKeys?: { readonly label: string; readonly description: string; readonly aliases?: readonly string[] };
 };
 
-type MapRecord = HostRecord['record'] & { readonly body: MapBody };
 const NATIVE_TYPE = /^k8s:[a-z0-9.-]*\/[a-z0-9-]+$/;
 const NATIVE_REPRESENTATION = /^kubernetes\.(?:object|model)\.v1\/(?:v1|[a-z0-9.-]+\/v[0-9]+(?:(?:alpha|beta)[0-9]+)?)$/;
 
-function readableRecord(host: HostRecord | undefined): MapRecord | undefined {
+/** The body and the omitted paths of a record that a filter may read. */
+function readableRecord(host: HostRecord | undefined): { readonly body: Json; readonly omissions: readonly string[] } | undefined {
   const record = host?.record;
-  if (record?.body.kind !== 'map') return undefined;
+  if (record === undefined || !isObject(record.body)) return undefined;
+  const { body } = record;
   const { id, revision } = record.representation;
   const { provider, type } = record.reference.address;
   if (provider !== 'kubernetes' || !NATIVE_TYPE.test(type) || revision !== id || !NATIVE_REPRESENTATION.test(id)) return undefined;
@@ -37,9 +38,8 @@ function readableRecord(host: HostRecord | undefined): MapRecord | undefined {
   const { kind, paths } = record.coverage;
   if (!Array.isArray(paths)) return undefined;
   if (kind === 'complete' ? paths.length !== 0 : kind !== 'partial' || paths.length === 0) return undefined;
-  const apiVersion = Object.hasOwn(record.body.value, 'apiVersion') ? record.body.value.apiVersion : undefined;
-  if (apiVersion !== undefined && (apiVersion.kind !== 'string' || apiVersion.value !== id.slice(apiStart))) return undefined;
-  return record as MapRecord;
+  if (Object.hasOwn(body, 'apiVersion') && body.apiVersion !== id.slice(apiStart)) return undefined;
+  return { body, omissions: paths };
 }
 
 // The empty pointer omits the whole record and cannot support a known result.
@@ -83,7 +83,7 @@ function scalarField<TRow>(recordOf: RecordOf<TRow>, declaration: DeclaredScalar
     read(row: TRow) {
       const record = readableRecord(recordOf(row));
       if (record === undefined) return null;
-      for (const omitted of record.coverage.paths) {
+      for (const omitted of record.omissions) {
         if (!isOmissionPath(omitted)) return null;
         for (const dependency of dependencies) {
           if (overlaps(omitted, dependency)) return null;
@@ -121,7 +121,7 @@ export const STATUS_FIELD = 'state';
 
 type KeyedField<TRow> = Extract<ListFilterField<TRow>, { kind: 'keyed' }>;
 function* tagNames(
-  map: ValueMap,
+  map: Json,
   withheld: ReadonlySet<string> | undefined,
   hidden: ReadonlySet<string> | undefined,
 ): IterableIterator<string> {
@@ -145,16 +145,12 @@ function tagField<TRow>(
   const validKey = (key: string) => data ? DATA_KEY.test(key) : isTagKey(key, annotation);
   const keyMode = (key: string) => !hidden?.has(key) && validKey(key) ? mode : 'hidden';
 
-  function tags(body: MapBody): ValueMap | undefined | null {
-    if (data) {
-      const map = Object.hasOwn(body.value, 'data') ? body.value.data : undefined;
-      return map === undefined ? undefined : map.kind === 'map' ? map.value : null;
-    }
-    const metadata = Object.hasOwn(body.value, 'metadata') ? body.value.metadata : undefined;
-    if (metadata === undefined) return undefined;
-    if (metadata.kind !== 'map') return null;
-    const map = Object.hasOwn(metadata.value, id) ? metadata.value[id] : undefined;
-    return map === undefined ? undefined : map.kind === 'map' ? map.value : null;
+  function tags(body: Json): Json | undefined | null {
+    const holder = data ? body : body.metadata;
+    if (holder === undefined) return undefined;
+    if (!isObject(holder)) return null;
+    const map = Object.hasOwn(holder, id) ? holder[id] : undefined;
+    return map === undefined ? undefined : isObject(map) ? map : null;
   }
 
   return {
@@ -166,7 +162,7 @@ function tagField<TRow>(
       const record = readableRecord(recordOf(row));
       if (record === undefined) return null;
       let withheld: Set<string> | undefined;
-      for (const omitted of record.coverage.paths) {
+      for (const omitted of record.omissions) {
         if (!isOmissionPath(omitted) || inSubtree(mapPath, omitted)) return null;
         if (!omitted.startsWith(entryPath)) continue;
         // A descendant omission withholds its whole tag. Decode only the first segment.
@@ -187,7 +183,7 @@ function tagField<TRow>(
       const record = readableRecord(recordOf(row));
       if (record === undefined) return null;
       let keyPath: string | undefined;
-      for (const omitted of record.coverage.paths) {
+      for (const omitted of record.omissions) {
         if (!isOmissionPath(omitted) || inSubtree(mapPath, omitted)) return null;
         if (!omitted.startsWith(entryPath)) continue;
         keyPath ??= `${entryPath}${key.replaceAll('~', '~0').replaceAll('/', '~1')}`;
@@ -200,7 +196,7 @@ function tagField<TRow>(
       // Presence never retrieves the entry, not even to inspect its tag.
       if (mode === 'presence') return true;
       const value = map[key];
-      return value?.kind === 'string' && (value.value === '' || TAG_NAME.test(value.value)) ? value.value : null;
+      return typeof value === 'string' && (value === '' || TAG_NAME.test(value)) ? value : null;
     },
   };
 }

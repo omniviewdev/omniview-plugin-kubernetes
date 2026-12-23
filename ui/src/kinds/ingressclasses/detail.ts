@@ -2,7 +2,7 @@ import { annotationModels, labelModels } from '../detail/metadata';
 import { detailMeta } from '../detail/object';
 import { facts, overviewModel, textFact, type KindOverview } from '../detail/overview';
 import { helmReleaseFact, managedByFact, ownerFact } from '../detail/provenance';
-import { bodyOf, isObject, text, type Json } from '../object';
+import { isObject, text, type Json } from '../object';
 
 import { ingressClassRow } from './row';
 
@@ -15,7 +15,7 @@ export const DEFAULT_CLASS = 'ingressclass.kubernetes.io/is-default-class';
 
 export const ingressClassOverview = overviewModel((host, resolve): KindOverview => {
   const row = ingressClassRow(host);
-  const body = bodyOf(host);
+  const body = host.record.body;
   const { metadata, spec } = isObject(body) ? body : NOTHING;
   const meta = detailMeta(metadata);
   const parameters = isObject(spec) && isObject(spec.parameters) ? spec.parameters : NOTHING;

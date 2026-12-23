@@ -509,7 +509,7 @@ describe('usePodPage: the Logs command of the header (P1b-3b)', () => {
     expect(openLogSession).toHaveBeenCalledWith({
       plugin: 'kubernetes-qa',
       connection: idOf('kind-a'),
-      origins: [{ resourceKey: 'k8s:/pods', resourceId: 'cart-api', resourceData: startedRecord.record.body, reference: startedRecord.record.reference, route: startedRecord.route }],
+      origins: [{ resourceKey: 'k8s:/pods', resourceId: 'cart-api', resourceData: runtime.exactBody(startedRecord.record), reference: startedRecord.record.reference, route: startedRecord.route }],
       follow: true,
       tailBudget: 1000,
       sourceVisual: expect.any(Function),

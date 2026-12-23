@@ -1,6 +1,6 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
-import { bodyOf, count, isObject, metadataOf, objects, text, type ObjectMeta } from '../object';
+import { count, isObject, metadataOf, objects, text, type ObjectMeta } from '../object';
 
 // The part of a Service that the list reads: its type, its cluster address and its ports. A Service of type ExternalName has no cluster address and may have no ports, and the API omits what is empty.
 // Anything the object does not hold is absent here, and stays absent downstream (`../object.ts`).
@@ -37,5 +37,5 @@ function toService(value: unknown): ServiceObject {
 
 /** The Service a record holds. A body that is not a Service gives an empty one, never an error: one odd object must not take the list down. */
 export function serviceObject(host: HostRecord): ServiceObject {
-  return toService(bodyOf(host));
+  return toService(host.record.body);
 }

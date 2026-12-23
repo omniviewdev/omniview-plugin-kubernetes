@@ -7,7 +7,7 @@ import { conditionRows, type ConditionInput } from '../detail/conditions';
 import { annotationModels, labelModels } from '../detail/metadata';
 import { conditionInputs, controllerOf, detailMeta, templateSpecOf, type DetailMeta } from '../detail/object';
 import { facts, momentFact, overviewModel, refFact, runningFact, textFact, type KindOverview } from '../detail/overview';
-import { bodyOf, count, isObject, type Json } from '../object';
+import { count, isObject, type Json } from '../object';
 
 import { completionsText, jobRow, type JobRow } from './row';
 
@@ -34,7 +34,7 @@ const NOTHING: Json = {};
 
 /** What the page reads of an object of unknown shape: each field kept only when it has the type the API gives it. */
 export function jobDetail(host: HostRecord): JobDetail {
-  const body = bodyOf(host);
+  const body = host.record.body;
   const { metadata, spec, status } = isObject(body) ? body : NOTHING;
   const specification = isObject(spec) ? spec : {};
   return {
