@@ -50,36 +50,7 @@ install:
 	node hack/install.mjs
 
 package:
-	# Clean
-	rm -rf ./.package
-	mkdir -p ./.package ./build
-
-	# Build UI once (platform-agnostic)
-	mkdir -p ./.package/assets
-	cd ./ui && OMNIVIEW_BUILD_OUTPUT_DIRECTORY=dist pnpm run build && cd ..
-	cp -r ui/dist/assets/* ./.package/assets/
-
-	# Copy metadata, check packs, visual packs and their artwork (shared)
-	cp plugin.yaml ./.package/
-	mkdir -p ./.package/checks ./.package/visuals
-	test ! -L checks && test -f checks/workloads.yaml && test ! -L checks/workloads.yaml
-	cp checks/workloads.yaml ./.package/checks/
-	cp -R visuals/. ./.package/visuals/
-	rm -f ./.package/visuals/*_test.go
-
-	# Loop through platforms
-	@set -eu; for platform in $(PLATFORMS); do \
-		GOOS=$${platform%/*}; \
-		GOARCH=$${platform#*/}; \
-		OUTDIR=./.package/bin; \
-		OUTFILE=plugin; \
-		MODPLATFORM=$${GOOS}_$${GOARCH}; \
-		if [ "$$GOOS" = "windows" ]; then OUTFILE=plugin.exe; fi; \
-		rm -rf $$OUTDIR && mkdir -p $$OUTDIR; \
-		GOOS=$$GOOS GOARCH=$$GOARCH go build -o $$OUTDIR/$$OUTFILE ./pkg; \
-		NAME=omniview-plugin-kubernetes-$(VERSION)-$$MODPLATFORM.tar.gz; \
-		hack/archive-package.sh ./.package "./build/$$NAME"; \
-	done
+	hack/package.sh $(VERSION) $(subst /,_,$(PLATFORMS))
 
 # ── Kind test cluster ─────────────────────────────────────────────────
 

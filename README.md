@@ -1453,9 +1453,11 @@ make build
 cd ui && pnpm install && pnpm build
 ```
 
-`make package` always builds into `ui/dist` before archiving its assets, even
-when the environment contains a workspace-owned Vite output directory. Direct
-workspace UI builds continue to honor `OMNIVIEW_BUILD_OUTPUT_DIRECTORY`.
+`make package` runs `hack/package.sh`, which packs one archive for each
+platform into `dist/` with the SDK's `ov plugin pack` (pinned by `tools/ov`).
+It always builds the UI into `ui/dist` first, even when the environment contains
+a workspace-owned Vite output directory. Direct workspace UI builds continue to
+honor `OMNIVIEW_BUILD_OUTPUT_DIRECTORY`.
 
 ### Tests
 
@@ -1574,13 +1576,12 @@ to use a production cluster.
 │   ├── vendor/             # the kit and the runtime as packed tarballs of one host commit
 │   └── scripts/            # the script tests and the compatibility lint
 ├── visuals/                # Visual packs (kinds, observability, platform), glyphs/, brands/, LICENSE and NOTICE
-├── plugin.yaml             # Plugin manifest
-└── plugin.json             # Plugin metadata & component registry
+└── plugin.yaml             # Plugin manifest
 ```
 
 ### Releasing
 
-Commit matching versions in `plugin.yaml`, `plugin.json` and `ui/package.json`
+Commit matching versions in `plugin.yaml` and `ui/package.json`
 before creating a `vX.Y.Z` tag (or dispatching the release workflow with
 `X.Y.Z`).
 The release workflow checks those committed values; it never pushes version
