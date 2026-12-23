@@ -2,11 +2,14 @@ package logs
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/signals"
@@ -43,6 +46,48 @@ func signalsSources(t *testing.T, api *fakeAPI, resource, name, uid string) ([]s
 		return nil, err
 	}
 	return result.Sources, nil
+}
+
+// toldSink takes what a session says and keeps nothing of it.
+type toldSink struct{ seq atomic.Uint64 }
+
+func (s *toldSink) Next() signals.Stream {
+	return signals.Stream{Seq: s.seq.Load() + 1, FirstSubject: 1, FirstSource: 1}
+}
+
+func (s *toldSink) Send(context.Context, signals.Frame) error {
+	s.seq.Add(1)
+	return nil
+}
+
+func (s *toldSink) Report(context.Context, signals.SessionEvent) error { return nil }
+
+// A session that is over before Open has returned is one that opened: its end was told, and it lost no connection.
+func TestASessionThatIsOverBeforeOpenReturnsHasOpened(t *testing.T) {
+	cluster := newHTTPCluster(t)
+	client, err := kubernetes.NewForConfig(&rest.Config{Host: cluster.server.URL})
+	require.NoError(t, err)
+	logs, err := NewSignals(func(ctx context.Context, _ resourcev2.AccessRoute, use func(context.Context, *kubernetes.Clientset) error) error {
+		ctx, retire := context.WithCancel(ctx)
+		defer retire()
+		return use(ctx, client)
+	})
+	require.NoError(t, err)
+	// Open goes on only once the session has ended and given its client back.
+	logs.opened = func(over <-chan struct{}) {
+		select {
+		case <-over:
+		case <-time.After(30 * time.Second):
+			t.Error("the session did not end")
+		}
+	}
+
+	session, err := logs.Open(t.Context(), signals.OpenRequest{
+		Connection: "selected", Origin: subjectOf(resourcePods, "gone", ""), Signals: []string{"logs"}, Selection: signals.DefaultSelection(),
+	}, &toldSink{})
+
+	require.NoError(t, err)
+	require.NoError(t, session.Close(t.Context()))
 }
 
 func webObjects(t *testing.T) *fakeAPI {

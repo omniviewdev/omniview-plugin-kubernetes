@@ -21,6 +21,9 @@ import (
 type Signals struct {
 	*siglogs.Service
 	lend lender
+	// opened, where a test sets it, runs as the session is open and before Open looks at its generation. over is closed
+	// once the client is given back.
+	opened func(over <-chan struct{})
 }
 
 // NewSignals serves the logs of signals, which read the cluster with the clients that borrow lends.
@@ -147,6 +150,20 @@ type lease struct {
 	silence   context.CancelFunc
 }
 
+// retired reports whether the generation was retired under the lease. Its context ends too when the lease is let go of,
+// as a session that is over does at once, maybe before Open has returned: that session has opened.
+func (l *lease) retired() bool {
+	if l.held.generation.Err() == nil {
+		return false
+	}
+	select {
+	case <-l.released:
+		return false // released before the context ended, which it did for that
+	default:
+		return true
+	}
+}
+
 // hold borrows the client of the connection of route, and keeps it until the lease is released. A generation that is
 // retired first ends the session that was opened on it, and tells sink.
 func (s *Signals) hold(ctx context.Context, route resourcev2.AccessRoute, sink signals.Sink) (*lease, error) {
@@ -211,7 +228,10 @@ func (s *Signals) Open(ctx context.Context, request signals.OpenRequest, sink si
 	session, err := s.Service.Open(
 		context.WithValue(context.WithValue(ctx, heldKey{}, &lease.held), readingKey{}, &reading{}),
 		request, &endingSink{Sink: sink, ended: lease.release})
-	if err == nil && lease.held.generation.Err() != nil {
+	if s.opened != nil {
+		s.opened(lease.over)
+	}
+	if err == nil && lease.retired() {
 		_ = session.Close(ctx)
 		err = providerError(errGenerationOver)
 	}
