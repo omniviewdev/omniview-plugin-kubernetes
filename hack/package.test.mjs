@@ -2,7 +2,7 @@
 // plugin uses. Needs Go, pnpm and the UI's installed modules; it builds the UI and replaces dist/.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -16,7 +16,20 @@ const visuals = () => readdirSync(join(root, 'visuals'), { recursive: true, with
   .filter((entry) => entry.isFile() && !entry.name.endsWith('.go'))
   .map((entry) => relative(root, join(entry.parentPath, entry.name)).split(sep).join('/'));
 
+/** The SDK version that a go.mod requires. */
+const sdkOf = (file) => readFileSync(join(root, file), 'utf8').match(/^(?:require)?\s*github\.com\/omniviewdev\/plugin-sdk (v\S+)/m)?.[1];
+
+test('the ov that packs is of the SDK the plugin is built with', () => {
+  assert.equal(sdkOf('tools/ov/go.mod'), sdkOf('go.mod'));
+});
+
 test('a packed archive holds the plugin and says what it uses', () => {
+  // What an earlier run left behind goes, also when this one fails before it packs.
+  mkdirSync(join(root, 'dist'), { recursive: true });
+  writeFileSync(join(root, 'dist/kubernetes-left-over.tar.gz'), '');
+  assert.throws(() => execFileSync('bash', ['hack/package.sh', '9.9.9', 'plan9_none'], { cwd: root, stdio: 'ignore' }));
+  assert.ok(!existsSync(join(root, 'dist/kubernetes-left-over.tar.gz')), 'a failed run leaves no archive of an earlier one');
+
   run('bash', ['hack/package.sh', '9.9.9', platform]);
   const archive = `dist/kubernetes-${platform}.tar.gz`;
   const built = JSON.parse(readFileSync(join(root, 'ui/dist/ui-facts.json'), 'utf8'));

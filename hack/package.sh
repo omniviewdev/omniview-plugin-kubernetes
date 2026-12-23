@@ -31,6 +31,9 @@ if [ "$#" -eq 0 ]; then
   set -- darwin_arm64 darwin_amd64 linux_amd64 linux_arm64 windows_amd64
 fi
 
+# Before the first build: a run that fails leaves no archive of an earlier one to be taken for its own.
+rm -rf dist
+
 (cd ui && pnpm install --frozen-lockfile && OMNIVIEW_BUILD_OUTPUT_DIRECTORY=dist pnpm run build)
 
 stage="$(mktemp -d)"
@@ -58,7 +61,6 @@ fi
 
 go build -C tools/ov -o "$stage/ov" github.com/omniviewdev/plugin-sdk/cmd/ov
 
-rm -rf dist
 "$stage/ov" plugin pack --binaries "$stage/bin" --id "$PLUGIN_ID" --version "$VERSION"
 for platform in ${described[@]+"${described[@]}"}; do
   rm "dist/$PLUGIN_ID-$platform.tar.gz"
