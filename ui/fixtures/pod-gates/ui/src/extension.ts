@@ -1,5 +1,5 @@
 import { podActions } from '@omniviewdev/kubernetes-extension-points';
-import { defineMenuOffer, definePlugin } from '@omniviewdev/runtime/ui/extensions/v1';
+import { defineMenuOffer, definePlugin } from '@omniviewdev/runtime/ui/extensions/v2';
 
 // A second TEST-ONLY contributor to the Pod menu, beside `k2a-pod-fixture`. The host shows at most THREE of one contributor's offers in a menu at a time (`SOURCE_LIMIT`, after their conditions, in the ASCII order of the offers'
 // IDs: `docs/ui-next/slices/extension-runtime-v1.md`, "Visible fan-out"), so that one plugin cannot hide another's. The first contributor has exactly three menu offers, one of each action, and these two are the items that depend on

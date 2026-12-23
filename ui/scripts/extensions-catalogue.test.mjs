@@ -7,7 +7,7 @@ import process from 'node:process';
 import test from 'node:test';
 import { fileURLToPath, URL } from 'node:url';
 import { promisify } from 'node:util';
-import { decodeExtensionManifest } from '@omniviewdev/runtime/internal/extensions-v1';
+import { decodeExtensionManifest } from '@omniviewdev/runtime/internal/extensions-v2';
 
 const ui = fileURLToPath(new URL('..', import.meta.url));
 const vite = join(ui, 'node_modules', 'vite', 'bin', 'vite.js');
@@ -16,7 +16,7 @@ const run = promisify(execFile);
 async function snapshot(output, stdout) {
   const assets = join(output, 'assets');
   const files = await readdir(assets);
-  const text = files.includes('extensions.v1.json') ? await readFile(join(assets, 'extensions.v1.json'), 'utf8') : undefined;
+  const text = files.includes('extensions.v2.json') ? await readFile(join(assets, 'extensions.v2.json'), 'utf8') : undefined;
   return { files, text, stdout };
 }
 
@@ -107,9 +107,9 @@ const CONNECTION_FACTS = { state: 'string', ...CLUSTER_FACTS };
 // The card in the Overview of a connected cluster: the cluster's facts and the count of its Nodes, every one optional (a connected cluster has no fact that is always known), and a section's schema.
 const CLUSTER_OVERVIEW_FACTS = { ...CLUSTER_FACTS, nodeCount: 'number' };
 
-testWithOwner("the host's decoder accepts the catalogue of the canonical build, which declares exactly the eleven points of the owner",
+testWithOwner("the host's decoder accepts the catalogue of the canonical build, which declares exactly the twenty points of the owner",
   async ({ files, stdout, text }) => {
-    assert.ok(files.includes('extensions.v1.json'), files.join(', '));
+    assert.ok(files.includes('extensions.v2.json'), files.join(', '));
     const manifest = decodeExtensionManifest('kubernetes', text);
     assert.equal(manifest.id, 'kubernetes');
     // Every point names the package and the version that ui/extension-points publishes: a contributor builds against exactly those.
@@ -118,31 +118,28 @@ testWithOwner("the host's decoder accepts the catalogue of the canonical build, 
       assert.deepEqual([contract.package, contract.version], [published.name, published.version], id);
     }
     assert.deepEqual(
-      manifest.points.map(({ id, kind, placement, protocol, read }) => [
-        id,
-        kind,
-        placement,
-        protocol,
-        read?.id,
-      ]),
+      manifest.points.map(({ id, kind, placement, protocol }) => [id, kind, placement, protocol]),
       [
-        ['deployment-tabs', 'view', 'detail-tab', 'kubernetes/deployment-view@1', undefined],
-        [
-          'service-tabs',
-          'view',
-          'detail-tab',
-          'kubernetes/service-view@1',
-          'kubernetes/service-neighbors@1',
-        ],
-        ['sidebar-tools', 'view', 'sidebar', 'kubernetes/sidebar-view@1', undefined],
-        ['terminal-actions', 'menu', 'context-menu', 'kubernetes/terminal-menu@1', undefined],
-        ['pod-tabs', 'view', 'detail-tab', 'kubernetes/pod-view@1', undefined],
-        ['pod-actions', 'menu', 'context-menu', 'kubernetes/pod-menu@1', undefined],
-        ['pod-overview', 'section', 'overview-section', 'kubernetes/pod-section@1', undefined],
-        ['deployment-actions', 'menu', 'context-menu', 'kubernetes/deployment-menu@1', undefined],
-        ['service-actions', 'menu', 'context-menu', 'kubernetes/service-menu@1', undefined],
-        ['connection-actions', 'menu', 'context-menu', 'kubernetes/connection-menu@1', undefined],
-        ['cluster-overview', 'section', 'overview-section', 'kubernetes/cluster-section@1', undefined],
+        ['deployment-tabs', 'view', 'detail-tab', 'kubernetes/deployment-view@1'],
+        ['service-tabs', 'view', 'detail-tab', 'kubernetes/service-view@2'],
+        ['sidebar-tools', 'view', 'sidebar', 'kubernetes/sidebar-view@1'],
+        ['terminal-actions', 'menu', 'context-menu', 'kubernetes/terminal-menu@1'],
+        ['pod-tabs', 'view', 'detail-tab', 'kubernetes/pod-view@1'],
+        ['pod-actions', 'menu', 'context-menu', 'kubernetes/pod-menu@1'],
+        ['pod-overview', 'section', 'overview-section', 'kubernetes/pod-section@1'],
+        ['deployment-actions', 'menu', 'context-menu', 'kubernetes/deployment-menu@1'],
+        ['service-actions', 'menu', 'context-menu', 'kubernetes/service-menu@1'],
+        ['connection-actions', 'menu', 'context-menu', 'kubernetes/connection-menu@1'],
+        ['cluster-overview', 'section', 'overview-section', 'kubernetes/cluster-section@1'],
+        ['ingress-tabs', 'view', 'detail-tab', 'kubernetes/ingress-view@1'],
+        ['ingress-overview', 'section', 'overview-section', 'kubernetes/ingress-section@1'],
+        ['node-tabs', 'view', 'detail-tab', 'kubernetes/node-view@1'],
+        ['node-overview', 'section', 'overview-section', 'kubernetes/node-section@1'],
+        ['persistentvolume-tabs', 'view', 'detail-tab', 'kubernetes/persistentvolume-view@1'],
+        ['persistentvolume-overview', 'section', 'overview-section', 'kubernetes/persistentvolume-section@1'],
+        ['serviceaccount-tabs', 'view', 'detail-tab', 'kubernetes/serviceaccount-view@1'],
+        ['serviceaccount-overview', 'section', 'overview-section', 'kubernetes/serviceaccount-section@1'],
+        ['service-overview', 'section', 'overview-section', 'kubernetes/service-section@1'],
       ],
     );
     const point = (id) => manifest.points.find((candidate) => candidate.id === id);
@@ -179,9 +176,22 @@ testWithOwner("the host's decoder accepts the catalogue of the canonical build, 
         assert.deepEqual([...point(id).optional].sort(), Object.keys(facts).filter((fact) => !(fact in IDENTITY)).sort(), id);
       }
     }
+    // The points that only say which object they are about: its identity (no namespace for a cluster-scoped one), creation time, cluster capabilities and own labels, and nothing of its spec or status.
+    const NAMESPACED = { ...IDENTITY, ...OBJECT_FACTS, ...LABELS };
+    const { namespace: _namespace, ...CLUSTER_SCOPED } = NAMESPACED;
+    for (const [ids, facts, required] of [
+      [['ingress-tabs', 'ingress-overview', 'serviceaccount-tabs', 'serviceaccount-overview', 'service-overview'], NAMESPACED, ['name', 'namespace', 'uid']],
+      [['node-tabs', 'node-overview', 'persistentvolume-tabs', 'persistentvolume-overview'], CLUSTER_SCOPED, ['name', 'uid']],
+    ]) {
+      for (const id of ids) {
+        assert.deepEqual({ ...point(id).fields }, facts, id);
+        assert.deepEqual([...point(id).optional].sort(), Object.keys(facts).filter((fact) => !required.includes(fact)).sort(), id);
+        if (point(id).kind === 'section') assert.deepEqual({ ...point(id).schema }, { label: 'string', value: 'string' }, id);
+      }
+    }
     assert.deepEqual([manifest.offers, manifest.bindings], [[], []]);
     assert.ok(!files.includes('extensions.js') && !files.includes('views.js'), files.join(', '));
-    assert.ok(!stdout.includes('no extensions.v1.json'), 'the canonical build declares its points and says nothing of having none');
+    assert.ok(!stdout.includes('no extensions.v2.json'), 'the canonical build declares its points and says nothing of having none');
     // The catalogue belongs to the plugin installed as `kubernetes`: under another ID the host refuses it, which is why a build for another ID must not carry it (below).
     assert.throws(
       () => decodeExtensionManifest('kubernetes-qa', text),
@@ -193,8 +203,8 @@ testWithOwner("the host's decoder accepts the catalogue of the canonical build, 
 test('a build for another plugin ID packages the page, claims none of the canonical points and says so once', async () => {
   const { files, stdout } = await build('kubernetes-qa');
   assert.ok(files.includes('entry.js'), files.join(', '));
-  assert.ok(!files.includes('extensions.v1.json'), files.join(', '));
-  assert.equal(stdout.match(/no extensions\.v1\.json: the descriptor declares plugin "kubernetes" and this build is for "kubernetes-qa"/g)?.length, 1, stdout);
+  assert.ok(!files.includes('extensions.v2.json'), files.join(', '));
+  assert.equal(stdout.match(/no extensions\.v2\.json: the descriptor declares plugin "kubernetes" and this build is for "kubernetes-qa"/g)?.length, 1, stdout);
 });
 
 // What a contributor writes against the owner's published package: the test-only contributors of the Pod points (`fixtures/pod-contributor` and `fixtures/pod-gates`) and of the Deployment and Service points (`fixtures/workload-contributor`), each
@@ -210,7 +220,7 @@ async function contributor(directory, id) {
       cwd: join(fixtures, directory, 'ui'),
       env: { ...process.env, OMNIVIEW_BUILD_OUTPUT_DIRECTORY: output },
     });
-    const { offers, bindings } = plain(decodeExtensionManifest(id, await readFile(join(output, 'assets', 'extensions.v1.json'), 'utf8')));
+    const { offers, bindings } = plain(decodeExtensionManifest(id, await readFile(join(output, 'assets', 'extensions.v2.json'), 'utf8')));
     return { offers, bindings };
   } finally {
     await rm(output, { recursive: true, force: true });

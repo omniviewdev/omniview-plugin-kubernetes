@@ -1,7 +1,7 @@
 import { omniviewBundleV1 } from '@omniviewdev/vite-plugin';
 import { defineConfig } from 'vite';
 
-// The contributor is route-less: it has no page, so the host's packager writes only what it declares (`assets/extensions.v1.json` and `extensions.js`). The output directory is the one the caller names.
+// The contributor is route-less: it has no page, so the host's packager writes only what it declares (`assets/extensions.v2.json` and `extensions.js`). The output directory is the one the caller names.
 export default defineConfig({
   plugins: [omniviewBundleV1()],
   build: {

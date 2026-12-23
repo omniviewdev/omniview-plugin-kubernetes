@@ -10,7 +10,7 @@ export type LocatedObject = {
   readonly metadata: ValueMap;
 };
 
-/** Cross-check both native identity and Kubernetes metadata against the explicitly selected owner location.
+/** Cross-check both native identity and Kubernetes metadata against the explicitly selected owner location. `namespace` is undefined for a cluster-scoped kind, which then has none.
  * `current` must come from the healthy source's current acquisition, not from its retained presentation. */
 export function locateObject(
   current: HostRecord | undefined,
@@ -20,7 +20,7 @@ export function locateObject(
   resourceType: string,
   resourceKind: string,
 ): LocatedObject | undefined {
-  if (!current || !connection || !namespace || !name || current.route.connection !== connection)
+  if (!current || !connection || namespace === '' || !name || current.route.connection !== connection)
     return;
   const { address, incarnation } = current.record.reference;
   if (
@@ -28,9 +28,9 @@ export function locateObject(
     !address.authority ||
     address.type !== resourceType ||
     address.id !== name ||
-    address.scope.length !== 1 ||
-    address.scope[0]?.dimension !== 'namespace' ||
-    address.scope[0].value !== namespace ||
+    (namespace === undefined
+      ? address.scope.length !== 0
+      : address.scope.length !== 1 || address.scope[0]?.dimension !== 'namespace' || address.scope[0].value !== namespace) ||
     !incarnation ||
     incarnation.length > 256
   )
@@ -43,8 +43,9 @@ export function locateObject(
   if (
     actualName?.kind !== 'string' ||
     actualName.value !== name ||
-    actualNamespace?.kind !== 'string' ||
-    actualNamespace.value !== namespace ||
+    (namespace === undefined
+      ? actualNamespace !== undefined
+      : actualNamespace?.kind !== 'string' || actualNamespace.value !== namespace) ||
     uid?.kind !== 'string' ||
     uid.value !== incarnation
   )

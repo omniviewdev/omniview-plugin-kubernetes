@@ -1,7 +1,16 @@
 import {
   deploymentActions,
   deploymentTabs,
+  ingressOverview,
+  ingressTabs,
+  nodeOverview,
+  nodeTabs,
+  persistentVolumeOverview,
+  persistentVolumeTabs,
+  serviceAccountOverview,
+  serviceAccountTabs,
   serviceActions,
+  serviceOverview,
   serviceTabs,
 } from '@omniviewdev/kubernetes-extension-points';
 import { describe, expect, it } from 'vitest';
@@ -10,7 +19,17 @@ import { deploymentDefinition } from '../kinds/deployments/definition';
 import { serviceDefinition } from '../kinds/services/definition';
 import { hostRecord } from '../kinds/testing';
 
-import { deploymentFacts, deploymentMenu, serviceFacts, serviceMenu } from './details';
+import {
+  deploymentFacts,
+  deploymentMenu,
+  ingressPlacement,
+  nodePlacement,
+  persistentVolumePlacement,
+  serviceAccountPlacement,
+  serviceFacts,
+  serviceMenu,
+  servicePlacement,
+} from './details';
 import { locateObject, MANAGED_BY_LABEL, type LocatedObject } from './object';
 
 // The facts a Deployment's and a Service's points publish are the contract (`ui/extension-points/index.ts`), and this is what holds the builders to it: a whole object, each rule that leaves a fact out, and what is never a fact.
@@ -200,5 +219,89 @@ describe('the menus', () => {
     const service = located('Service', wholeService);
     expect(deploymentMenu(deployment, ['argo'])).toEqual({ point: deploymentActions.id, context: deploymentFacts(deployment, ['argo']) });
     expect(serviceMenu(service, ['argo'])).toEqual({ point: serviceActions.id, context: serviceFacts(service, ['argo']) });
+  });
+});
+
+// The points that only say which object they are about. Real-shaped objects: what an API server answers for each kind, with the parts that must not be published.
+describe('the facts of the points that only say which object it is', () => {
+  const found = (type: string, kind: string, object: Record<string, unknown>, namespace: string | undefined) => {
+    const record = hostRecord({ apiVersion: 'v1', kind, ...object }, undefined, type);
+    record.route.connection = 'west';
+    record.record.reference.incarnation = identity.uid;
+    if (namespace === undefined) record.record.reference.address.scope = [];
+    const located = locateObject(record, 'west', namespace, identity.name, type, kind);
+    if (located === undefined) throw new Error(`${kind} was not located`);
+    return located;
+  };
+  const metadata = { name: identity.name, uid: identity.uid, creationTimestamp: created, labels, annotations: { note: SECRET } };
+  const secretParts = {
+    spec: { providerID: `aws:///${SECRET}`, clusterIP: '10.96.0.12', rules: [{ host: 'db.example.com' }] },
+    status: { addresses: [{ type: 'ExternalIP', address: '203.0.113.9' }], loadBalancer: { ingress: [{ ip: '198.51.100.7' }] } },
+    secrets: [{ name: SECRET }],
+  };
+
+  const cases = [
+    ['Ingress', 'k8s:networking.k8s.io/ingresses', identity.namespace, ingressTabs, ingressOverview, ingressPlacement],
+    ['ServiceAccount', 'k8s:/serviceaccounts', identity.namespace, serviceAccountTabs, serviceAccountOverview, serviceAccountPlacement],
+    ['Node', 'k8s:/nodes', undefined, nodeTabs, nodeOverview, nodePlacement],
+    ['PersistentVolume', 'k8s:/persistentvolumes', undefined, persistentVolumeTabs, persistentVolumeOverview, persistentVolumePlacement],
+  ] as const;
+
+  it.each(cases)('are the identity, the creation time, the cluster and the labels of a %s, for its tabs and its card, and nothing else', (kind, type, namespace, tabs, card, place) => {
+    const object = found(type, kind, { metadata: { ...metadata, ...(namespace === undefined ? {} : { namespace }) }, ...secretParts }, namespace);
+    const placement = place(object, ['argo']);
+    const facts = { name: identity.name, ...(namespace === undefined ? {} : { namespace }), uid: identity.uid, createdAt: created, clusterCapabilities: ['argo'], ...labelFacts };
+
+    expect(placement).toEqual({
+      extensionScopeKey: identity.uid,
+      tabOutlet: { point: tabs.id, context: facts },
+      overviewOutlets: [{ point: card.id, context: facts }],
+    });
+    for (const word of [SECRET, ...never]) expect(JSON.stringify(placement), word).not.toContain(word);
+    expect(Object.keys(facts).sort()).toEqual(Object.keys(tabs.protocol.fields).sort());
+  });
+
+  it.each(cases)('leave out what a %s does not say, and a list that cannot be said whole', (kind, type, namespace, _tabs, _card, place) => {
+    const many = Object.fromEntries(Array.from({ length: 65 }, (_, i) => [`k${i}`, 'v']));
+    const object = found(type, kind, { metadata: { name: identity.name, uid: identity.uid, labels: many, ...(namespace === undefined ? {} : { namespace }) } }, namespace);
+
+    expect(place(object, undefined)?.tabOutlet?.context).toEqual({ name: identity.name, ...(namespace === undefined ? {} : { namespace }), uid: identity.uid });
+  });
+
+  it('locates a cluster-scoped object only when neither its address nor its body names a namespace', () => {
+    const record = hostRecord({ apiVersion: 'v1', kind: 'Node', metadata: { name: identity.name, uid: identity.uid, namespace: 'shop' } }, undefined, 'k8s:/nodes');
+    record.route.connection = 'west';
+    record.record.reference.incarnation = identity.uid;
+    record.record.reference.address.scope = [];
+    expect(locateObject(record, 'west', undefined, identity.name, 'k8s:/nodes', 'Node')).toBeUndefined();
+  });
+
+  it('gives a Service\'s card which Service it is, without the facts of its spec', () => {
+    const placement = servicePlacement(located('Service', wholeService), undefined);
+    const context = placement?.overviewOutlets?.[0]?.context;
+    expect(context).toEqual({ ...identity, createdAt: created, ...labelFacts });
+    expect(placement?.overviewOutlets?.[0]?.point).toBe(serviceOverview.id);
+  });
+});
+
+describe('where an object is located', () => {
+  const node = (namespace: string | undefined) => {
+    const record = hostRecord({ apiVersion: 'v1', kind: 'Node', metadata: { name: identity.name, uid: identity.uid } }, undefined, 'k8s:/nodes');
+    record.route.connection = 'west';
+    record.record.reference.incarnation = identity.uid;
+    record.record.reference.address.scope = namespace === undefined ? [] : [{ dimension: 'namespace', value: namespace }];
+    return record;
+  };
+
+  it('is cluster-scoped only with an address that names no scope', () => {
+    expect(locateObject(node(undefined), 'west', undefined, identity.name, 'k8s:/nodes', 'Node')?.uid).toBe(identity.uid);
+    expect(locateObject(node(''), 'west', undefined, identity.name, 'k8s:/nodes', 'Node')).toBeUndefined();
+  });
+
+  it('is nowhere when the route names an empty namespace, whatever the record says', () => {
+    const record = hostRecord({ apiVersion: 'v1', kind: 'Service', metadata: { name: identity.name, uid: identity.uid, namespace: '' } }, undefined, serviceDefinition.type);
+    record.route.connection = 'west';
+    record.record.reference.incarnation = identity.uid;
+    expect(locateObject(record, 'west', '', identity.name, serviceDefinition.type, 'Service')).toBeUndefined();
   });
 });

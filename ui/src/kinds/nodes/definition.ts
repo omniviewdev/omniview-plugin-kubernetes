@@ -1,5 +1,7 @@
 import type { Cell } from '@omniviewdev/kit';
+import { nodeTabs } from '@omniviewdev/kubernetes-extension-points';
 
+import { nodePlacement } from '../../extensions/details';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, none, statusCell, textCell } from '../display';
 import { versionText } from '../fields';
@@ -134,5 +136,13 @@ export const nodeDefinition: KindDefinition<NodeRow> = {
     },
   ],
   // A Node lives in no namespace. The page owns its privileged shell session; the host adds catalog actions.
-  detail: { page: 'node', identity: ['name'], overview: nodeOverview, hostDelete: true, useSessions: useNodeShell },
+  detail: {
+    page: 'node',
+    identity: ['name'],
+    overview: nodeOverview,
+    hostDelete: true,
+    useSessions: useNodeShell,
+    placeExtensions: nodePlacement,
+    tabPoints: [nodeTabs.id],
+  },
 };
