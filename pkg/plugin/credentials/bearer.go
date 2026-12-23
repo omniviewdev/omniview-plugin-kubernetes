@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -96,6 +97,8 @@ type Bearer struct {
 	// life is what the streams opened under the credential are registered with (see streams). It is made with the
 	// first token and ended by a drop or by Close; a token that replaces another keeps it.
 	life *streams
+	// ending are the lifetimes of dropped credentials whose streams are not all over.
+	ending []*streams
 }
 
 // String and GoString keep a holder out of anything that prints it.
@@ -127,15 +130,28 @@ func (b *Bearer) Close() {
 			b.held.wipe()
 			b.held = nil
 		}
-		life := b.life
-		b.life = nil
 		b.mu.Unlock()
-		life.end()
+		b.endLife()
 		if b.stopped != nil {
 			<-b.stopped
 		}
 		b.reports.Wait()
 	})
+}
+
+// endLife ends the streams of the credential that was held, and those of any that was dropped before and is not over.
+func (b *Bearer) endLife() {
+	b.mu.Lock()
+	if b.life != nil {
+		b.ending = append(b.ending, b.life)
+		b.life = nil
+	}
+	lives := slices.Clone(b.ending)
+	b.mu.Unlock()
+	endAll(lives)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.ending = unfinished(b.ending)
 }
 
 // holding reports whether the holder has a token.
@@ -201,12 +217,10 @@ func (b *Bearer) drop(why string) {
 		b.held.wipe()
 		b.held = nil
 	}
-	life := b.life
-	b.life = nil
 	b.mu.Unlock()
 	// What was opened under the credential ends with it, before the drop returns. A token that replaces another is no
 	// drop: the streams opened under the first go on until they end of themselves.
-	life.end()
+	b.endLife()
 	if had {
 		b.log.Warnw(b.ctx, "connection credential dropped; requests are refused until the host serves a new one", "reason", why)
 	}

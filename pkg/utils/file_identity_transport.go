@@ -74,7 +74,22 @@ func (t *identityTransport) RoundTrip(req *http.Request) (*http.Response, error)
 		end()
 		return response, nil
 	}
-	response.Body = &sessionBody{ReadCloser: response.Body, end: end}
+	body := response.Body
+	if ends := endsOf(ctx); ends != nil {
+		// What is read in the session is closed when the start that ends it goes on.
+		remove, ok := ends.Add(func() { _ = body.Close() })
+		if !ok {
+			_ = body.Close()
+			end()
+			return nil, errIdentityChanged
+		}
+		response.Body = &sessionBody{ReadCloser: body, end: func() {
+			remove()
+			end()
+		}}
+		return response, nil
+	}
+	response.Body = &sessionBody{ReadCloser: body, end: end}
 	return response, nil
 }
 

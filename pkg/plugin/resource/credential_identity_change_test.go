@@ -83,6 +83,9 @@ type identityServer struct {
 	inputs                chan string
 	tunnels               chan httpstream.Connection
 	logs, logsEnded       chan struct{}
+	// holdUpgrades, where set, keeps a port forward's upgrade unanswered until it is closed; upgradeHeld says that one
+	// is waiting.
+	holdUpgrades, upgradeHeld chan struct{}
 }
 
 func newIdentityServer(t *testing.T) *identityServer {
@@ -92,6 +95,7 @@ func newIdentityServer(t *testing.T) *identityServer {
 		execOpened:    make(chan struct{}), execEnded: make(chan struct{}),
 		inputs: make(chan string, 32), tunnels: make(chan httpstream.Connection, 8),
 		logs: make(chan struct{}, 8), logsEnded: make(chan struct{}, 8),
+		upgradeHeld: make(chan struct{}, 8),
 	}
 	phase := func() string {
 		if s.bound.Load() {
@@ -124,8 +128,27 @@ func newIdentityServer(t *testing.T) *identityServer {
 		<-r.Context().Done()
 		s.logsEnded <- struct{}{}
 	})
+	// read takes what is typed into the terminal, until its input ends.
+	read := func(input io.Reader) {
+		s.openOnce.Do(func() { close(s.execOpened) })
+		buf := make([]byte, 256)
+		for {
+			n, readErr := input.Read(buf)
+			if n > 0 {
+				s.inputs <- phase() + ":" + string(buf[:n])
+			}
+			if readErr != nil {
+				return
+			}
+		}
+	}
 	mux.HandleFunc("/api/v1/namespaces/ns/pods/app/exec", func(w http.ResponseWriter, r *http.Request) {
 		record(r)
+		if strings.HasPrefix(r.Header.Get("Upgrade"), "SPDY/") {
+			serveSPDYExec(t, w, r, read)
+			s.endOnce.Do(func() { close(s.execEnded) })
+			return
+		}
 		conn := wsstream.NewConn(map[string]wsstream.ChannelProtocolConfig{"v5.channel.k8s.io": {Binary: true, Channels: []wsstream.ChannelType{
 			wsstream.ReadChannel, wsstream.WriteChannel, wsstream.IgnoreChannel, wsstream.WriteChannel, wsstream.ReadChannel,
 		}}})
@@ -138,20 +161,15 @@ func newIdentityServer(t *testing.T) *identityServer {
 			_ = conn.Close()
 			s.endOnce.Do(func() { close(s.execEnded) })
 		}()
-		s.openOnce.Do(func() { close(s.execOpened) })
-		buf := make([]byte, 256)
-		for {
-			n, readErr := streams[0].Read(buf)
-			if n > 0 {
-				s.inputs <- phase() + ":" + string(buf[:n])
-			}
-			if readErr != nil {
-				return
-			}
-		}
+		read(streams[0])
 	})
 	portForward := func(w http.ResponseWriter, r *http.Request) {
 		record(r)
+		if s.holdUpgrades != nil {
+			s.upgradeHeld <- struct{}{}
+			<-s.holdUpgrades // The client's going says nothing: only the test lets this answer.
+			return
+		}
 		if _, err := httpstream.Handshake(r, w, []string{"portforward.k8s.io"}); err != nil {
 			return
 		}
@@ -168,6 +186,30 @@ func newIdentityServer(t *testing.T) *identityServer {
 	s.server = httptest.NewTLSServer(mux)
 	t.Cleanup(s.server.Close)
 	return s
+}
+
+// serveSPDYExec upgrades a SPDY exec of a terminal, and hands its input to read until the connection goes.
+func serveSPDYExec(t *testing.T, w http.ResponseWriter, r *http.Request, read func(io.Reader)) {
+	if _, err := httpstream.Handshake(r, w, []string{"v4.channel.k8s.io"}); err != nil {
+		t.Errorf("exec handshake: %v", err)
+		return
+	}
+	stdin := make(chan httpstream.Stream, 1)
+	conn := spdy.NewResponseUpgrader().UpgradeResponse(w, r, func(stream httpstream.Stream, _ <-chan struct{}) error {
+		if stream.Headers().Get(corev1.StreamType) == corev1.StreamTypeStdin {
+			stdin <- stream
+		}
+		return nil
+	})
+	if conn == nil {
+		return
+	}
+	defer func() { _ = conn.Close() }()
+	select {
+	case input := <-stdin:
+		read(input)
+	case <-conn.CloseChan():
+	}
 }
 
 func (s *identityServer) seen() []string {

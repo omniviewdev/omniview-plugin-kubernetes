@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -68,6 +69,8 @@ type Registry struct {
 	started map[string]*Generation
 	// eras is, for each connection that signs in as the kubeconfig's identity, the sessions that were opened as that identity.
 	eras map[string]*streams
+	// ending are, by connection, the eras that have ended and whose sessions are not all over.
+	ending map[string][]*streams
 	// identities is, for each connection, whether it may run as the kubeconfig's identity right now and in which era of its identity.
 	identities map[string]*identity
 }
@@ -90,6 +93,7 @@ func NewRegistry(enabled bool) *Registry {
 		newest:  make(map[string]uint64),
 		started: make(map[string]*Generation),
 		eras:    make(map[string]*streams),
+		ending:  make(map[string][]*streams),
 
 		identities: make(map[string]*identity),
 	}
@@ -163,12 +167,21 @@ func (r *Registry) refreshLocked(connectionID string) {
 // endEra ends the sessions that were opened as the kubeconfig's identity for the connection: it signs in another way now.
 func (r *Registry) endEra(connectionID string) {
 	r.mu.Lock()
-	era := r.eras[connectionID]
-	delete(r.eras, connectionID)
+	if era := r.eras[connectionID]; era != nil {
+		r.ending[connectionID] = append(r.ending[connectionID], era)
+		delete(r.eras, connectionID)
+	}
 	r.identities[connectionID].era++ // the identity changed: what was built in the era that ended is not of the next one
 	r.refreshLocked(connectionID)
+	eras := slices.Clone(r.ending[connectionID])
 	r.mu.Unlock()
-	era.end()
+	// Also the eras that another start is ending: none of this one goes on before they are over.
+	endAll(eras)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.ending[connectionID] = unfinished(r.ending[connectionID]); len(r.ending[connectionID]) == 0 {
+		delete(r.ending, connectionID)
+	}
 }
 
 // acquire is the start of a generation, for the slot. It decides, from the source lookup:
@@ -297,8 +310,8 @@ func (g *Generation) Scope(parent context.Context) (context.Context, context.Can
 		}
 		return ctx, cancel
 	}
-	ctx, cancel := g.bearer.Scope(parent)
-	return tie.Mark(ctx, tie.Session{Connection: g.id, Holder: g.bearer}), cancel
+	ctx, ends, cancel := g.bearer.scope(parent)
+	return tie.Mark(ctx, tie.Session{Connection: g.id, Holder: g.bearer, Ends: ends}), cancel
 }
 
 // Commit makes the generation the started one of its connection, unless a newer generation of the connection has been opened
@@ -418,14 +431,15 @@ func (r *Registry) FileIdentitySession(parent context.Context, connectionID stri
 	ctx = tie.Mark(ctx, tie.Session{Connection: connectionID, Era: number, Ends: ends})
 	session := era.add(func() {
 		cancel(errIdentityEnded)
-		ends.Run() // what listens for the session no longer does when the start that ended it goes on
+		ends.Run() // what the session holds open is closed when the start that ended it goes on
 	})
 	if session == nil {
 		// The identity changed between the admission and now.
 		cancel(errBound)
 		return nil, nil, errBound
 	}
-	context.AfterFunc(ctx, func() { era.remove(session) })
+	// A session that ends of itself is registered until what it holds is closed: a start that comes meanwhile waits.
+	context.AfterFunc(ctx, func() { ends.Drain(func() { era.remove(session) }) })
 	return ctx, func() { cancel(nil) }, nil
 }
 

@@ -4,9 +4,18 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"slices"
 	"sync"
+
+	"github.com/omniview/kubernetes/pkg/utils/tie"
 )
 
+// Ended means this, for every kind of stream that runs under an identity (a port forward, a terminal, a log follow, an
+// exec): not a byte more goes out under it, and only then does what ended it go on, which is the start that binds a
+// credential, or the drop of one. So a stream stays registered until its teardown is over, however it came to end, and
+// whoever ends the lifetime it is of waits for that teardown, also one that already runs. What a stream holds open is
+// registered with the Ends of its session (tie.Session).
+//
 // streams are what is ended together: the sessions that were opened under one identity of a connection. For a holder, they are
 // the responses whose bodies are still being read (a watch, a log follow), and the contexts of the streams that the plugin opened
 // with Scope (an exec, attach or shell session: an upgraded connection is the property of its executor, which the transport does
@@ -20,12 +29,37 @@ type streams struct {
 	mu    sync.Mutex
 	ended bool
 	live  map[*stream]struct{}
+	// over is closed once all that was live when the lifetime ended is over.
+	over chan struct{}
 }
 
 // stream is one thing that the end of a lifetime ends.
 type stream struct{ end func() }
 
-func newStreams() *streams { return &streams{live: make(map[*stream]struct{})} }
+func newStreams() *streams {
+	return &streams{live: make(map[*stream]struct{}), over: make(chan struct{})}
+}
+
+// endAll ends the lifetimes side by side, and returns when all are over.
+func endAll(lives []*streams) {
+	var wg sync.WaitGroup
+	for _, life := range lives {
+		wg.Go(life.end)
+	}
+	wg.Wait()
+}
+
+// unfinished is the lifetimes that are not over yet.
+func unfinished(lives []*streams) []*streams {
+	return slices.DeleteFunc(lives, func(s *streams) bool {
+		select {
+		case <-s.over:
+			return true
+		default:
+			return false
+		}
+	})
+}
 
 // add registers end, which the end of the lifetime calls, and returns what remove takes it back with. It returns nil when
 // the lifetime has ended: the credential was dropped, and nothing may be opened under it.
@@ -47,20 +81,28 @@ func (s *streams) remove(st *stream) {
 	s.mu.Unlock()
 }
 
-// end ends the lifetime, and everything that is registered with it, before it returns. It is safe to call more than once,
-// and on nil.
+// end ends the lifetime, and everything that is registered with it, side by side, before it returns: a call that comes
+// while another runs waits for it. It is safe to call more than once, and on nil.
 func (s *streams) end() {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
+	if s.ended {
+		s.mu.Unlock()
+		<-s.over
+		return
+	}
 	s.ended = true
 	live := s.live
 	s.live = nil
 	s.mu.Unlock()
+	var wg sync.WaitGroup
 	for st := range live {
-		st.end()
+		wg.Go(st.end)
 	}
+	wg.Wait()
+	close(s.over)
 }
 
 // track registers the body of a response, which the end of the lifetime closes: an HTTP/2 stream is reset and an HTTP/1
@@ -120,21 +162,30 @@ func (b *Bearer) credential() (header string, held *token, life *streams) {
 // refused at once and nothing is sent. A credential that the host serves later is another lifetime, which a stream that was
 // opened while none was held does not belong to.
 func (b *Bearer) Scope(parent context.Context) (context.Context, context.CancelFunc) {
+	ctx, _, cancel := b.scope(parent)
+	return ctx, cancel
+}
+
+// scope is Scope, with the Ends that the stream's connections are registered with.
+func (b *Bearer) scope(parent context.Context) (context.Context, *tie.Ends, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(parent)
+	ends := &tie.Ends{}
 	b.mu.RLock()
 	life := b.life
 	b.mu.RUnlock()
 	if life == nil {
 		cancel()
-		return ctx, cancel
+		return ctx, ends, cancel
 	}
-	st := life.add(cancel)
+	st := life.add(func() {
+		cancel()
+		ends.Run()
+	})
 	if st == nil {
 		cancel()
-		return ctx, cancel
+		return ctx, ends, cancel
 	}
-	return ctx, func() {
-		life.remove(st)
-		cancel()
-	}
+	// A stream that ends of itself is registered until what it holds is closed.
+	context.AfterFunc(ctx, func() { ends.Drain(func() { life.remove(st) }) })
+	return ctx, ends, cancel
 }

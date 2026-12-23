@@ -17,6 +17,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	utilnet "k8s.io/apimachinery/pkg/util/net"
 	kubecommand "k8s.io/apimachinery/pkg/util/remotecommand"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/portforward"
@@ -45,12 +46,116 @@ func requireTied(ctx context.Context) error {
 	return errUntiedStream
 }
 
-// NewTerminalExecutor is the executor of an exec or attach stream to target: a WebSocket one, which falls back to SPDY where the cluster does
-// not upgrade it. The session is the context of the stream, and has to be tied (see above): the executor streams under it and under no
-// other context.
+// endsOf is what the end of the identity of session runs before it goes on, and nil where it is tied to none.
+func endsOf(session context.Context) *tie.Ends {
+	tied, _ := tie.From(session)
+	return tied.Ends
+}
+
+var errSessionEnded = resourcev2.NewError("UNAVAILABLE", "The connection signs in another way now.")
+
+// ownedConns is an HTTP/1.1 transport for one upgraded stream of session, whose connections are the plugin's own: where the
+// session has Ends, its end closes each of them, a pending upgrade included, before it goes on, and nothing is dialed
+// after it. client-go's own upgrade transports keep their connection to themselves, and one of them reads the answer to
+// an upgrade without heeding cancellation.
+func ownedConns(session context.Context, config *rest.Config) (*http.Transport, error) {
+	tlsConfig, err := rest.TLSConfigFor(config)
+	if err != nil {
+		return nil, err
+	}
+	proxy := config.Proxy
+	if proxy == nil {
+		proxy = utilnet.NewProxierWithNoProxyCIDR(http.ProxyFromEnvironment)
+	}
+	dial := config.Dial
+	if dial == nil {
+		dial = (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	}
+	ends := endsOf(session)
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(true)
+	return &http.Transport{
+		Proxy:             proxy,
+		TLSClientConfig:   tlsConfig,
+		Protocols:         protocols,
+		DisableKeepAlives: true, // a fresh connection is not retried
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			conn, err := dial(ctx, network, address)
+			if err != nil || ends == nil {
+				return conn, err
+			}
+			remove, ok := ends.Add(func() { _ = conn.Close() })
+			if !ok {
+				_ = conn.Close()
+				return nil, errSessionEnded
+			}
+			return &endedConn{Conn: conn, remove: remove}, nil
+		},
+	}, nil
+}
+
+// endedConn leaves the Ends of its session once it is closed.
+type endedConn struct {
+	net.Conn
+	remove func()
+}
+
+func (c *endedConn) Close() error {
+	err := c.Conn.Close()
+	c.remove()
+	return err
+}
+
+// ownedUpgrade is the SPDY upgrade of one stream of session over connections of its own (ownedConns), with what the
+// configuration does to a request.
+func ownedUpgrade(session context.Context, config *rest.Config) (*spdyUpgrade, *http.Transport, error) {
+	base, err := ownedConns(session, config)
+	if err != nil {
+		return nil, nil, err
+	}
+	transport, err := rest.HTTPWrappersForConfig(config, base)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &spdyUpgrade{transport: transport}, base, nil
+}
+
+// fencedInput is the input of a terminal of a session: nothing that is read once the session is over goes into it.
+type fencedInput struct {
+	io.Reader
+	session context.Context
+}
+
+func (f fencedInput) Read(p []byte) (int, error) {
+	if f.session.Err() != nil {
+		return 0, errSessionEnded
+	}
+	n, err := f.Reader.Read(p)
+	if f.session.Err() != nil {
+		return 0, errSessionEnded
+	}
+	return n, err
+}
+
+// NewTerminalExecutor is the executor of an exec or attach stream to target. The session is the context of the stream, and
+// has to be tied (see above): the executor streams under it and under no other context. A session that has Ends gets a
+// SPDY executor over connections of its own, which its end closes: client-go's WebSocket executor keeps its connection to
+// itself. Where there is no identity to end (the broker is off), it is a WebSocket one, which falls back to SPDY where the
+// cluster does not upgrade it.
 func NewTerminalExecutor(session context.Context, config *rest.Config, target *url.URL) (remotecommand.Executor, error) {
 	if err := requireTied(session); err != nil {
 		return nil, err
+	}
+	if endsOf(session) != nil {
+		upgrade, _, err := ownedUpgrade(session, config)
+		if err != nil {
+			return nil, err
+		}
+		executor, err := remotecommand.NewSPDYExecutorRejectRedirects(upgrade, spdy.NewUpgraderForStreaming(upgrade), http.MethodPost, target)
+		if err != nil {
+			return nil, err
+		}
+		return &tiedExecutor{Executor: executor, session: session}, nil
 	}
 	spdyExecutor, err := remotecommand.NewSPDYExecutor(config, http.MethodPost, target)
 	if err != nil {
@@ -75,13 +180,16 @@ type tiedExecutor struct {
 
 // Stream streams under the session the executor was made with.
 func (e *tiedExecutor) Stream(options remotecommand.StreamOptions) error {
-	return e.Executor.StreamWithContext(e.session, options)
+	return e.StreamWithContext(e.session, options)
 }
 
 // StreamWithContext streams under ctx, which has to be tied too: it is the session or one that derives from it.
 func (e *tiedExecutor) StreamWithContext(ctx context.Context, options remotecommand.StreamOptions) error {
 	if err := requireTied(ctx); err != nil {
 		return err
+	}
+	if options.Stdin != nil && endsOf(ctx) != nil {
+		options.Stdin = fencedInput{Reader: options.Stdin, session: ctx}
 	}
 	return e.Executor.StreamWithContext(ctx, options)
 }
@@ -92,29 +200,11 @@ func NewFiniteExecExecutor(session context.Context, config *rest.Config, target 
 	if err := requireTied(session); err != nil {
 		return nil, err
 	}
-	tlsConfig, err := rest.TLSConfigFor(config)
+	upgrade, base, err := ownedUpgrade(session, config)
 	if err != nil {
 		return nil, err
 	}
-	proxy := config.Proxy
-	if proxy == nil {
-		proxy = http.ProxyFromEnvironment
-	}
-	protocols := new(http.Protocols)
-	protocols.SetHTTP1(true)
-	// The client-go SPDY transport reads the upgrade response from a raw connection without honoring cancellation. Use a fresh
-	// HTTP/1.1 transport so both a pending upgrade and a running command can end with the credential. A fresh connection is not retried.
-	base := &http.Transport{
-		Proxy:             proxy,
-		TLSClientConfig:   tlsConfig,
-		Protocols:         protocols,
-		DisableKeepAlives: true,
-	}
-	transport, err := rest.HTTPWrappersForConfig(config, base)
-	if err != nil {
-		return nil, err
-	}
-	upgrade := &finiteExecUpgrade{transport: transport}
+	upgrade.finite = true
 	executor, err := remotecommand.NewSPDYExecutorRejectRedirects(upgrade, spdy.NewUpgraderForStreaming(upgrade), http.MethodPost, target)
 	if err != nil {
 		return nil, err
@@ -125,7 +215,7 @@ func NewFiniteExecExecutor(session context.Context, config *rest.Config, target 
 // FiniteExecExecutor is a single-use Pod exec executor.
 type FiniteExecExecutor struct {
 	executor remotecommand.Executor
-	upgrade  *finiteExecUpgrade
+	upgrade  *spdyUpgrade
 	base     *http.Transport
 	used     atomic.Bool
 }
@@ -171,22 +261,26 @@ func (e *FiniteExecExecutor) StreamWithContext(ctx context.Context, options remo
 	return true, err
 }
 
-// finiteExecUpgrade hands the upgraded HTTP connection, including any buffered bytes, to SPDY.
-type finiteExecUpgrade struct {
-	transport  http.RoundTripper
+// spdyUpgrade hands the upgraded HTTP connection, including any buffered bytes, to SPDY. It is of one upgrade.
+type spdyUpgrade struct {
+	transport http.RoundTripper
+	// finite is true for a Pod exec of one command, which offers its own protocols and takes only an exit status as an end.
+	finite     bool
 	conn       net.Conn
 	body       io.ReadWriteCloser
 	status     int
 	requestErr error
 }
 
-func (u *finiteExecUpgrade) RoundTrip(req *http.Request) (*http.Response, error) {
+func (u *spdyUpgrade) RoundTrip(req *http.Request) (*http.Response, error) {
 	req = req.Clone(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
 		GotConn: func(info httptrace.GotConnInfo) { u.conn = info.Conn },
 	}))
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", streamspdy.HeaderSpdy31)
-	req.Header[httpstream.HeaderProtocolVersion] = []string{kubecommand.StreamProtocolV5Name, kubecommand.StreamProtocolV4Name}
+	if u.finite {
+		req.Header[httpstream.HeaderProtocolVersion] = []string{kubecommand.StreamProtocolV5Name, kubecommand.StreamProtocolV4Name}
+	}
 	resp, err := u.transport.RoundTrip(req)
 	u.requestErr = err
 	if resp != nil {
@@ -202,14 +296,16 @@ func (u *finiteExecUpgrade) RoundTrip(req *http.Request) (*http.Response, error)
 	return resp, err
 }
 
-func (u *finiteExecUpgrade) NewConnection(resp *http.Response) (httpstream.Connection, error) {
+func (u *spdyUpgrade) NewConnection(resp *http.Response) (httpstream.Connection, error) {
 	if u.body == nil || !strings.EqualFold(resp.Header.Get("Upgrade"), streamspdy.HeaderSpdy31) {
 		return nil, errors.New("the server did not establish a SPDY connection")
 	}
-	switch resp.Header.Get(httpstream.HeaderProtocolVersion) {
-	case kubecommand.StreamProtocolV4Name, kubecommand.StreamProtocolV5Name:
-	default:
-		return nil, errors.New("the server did not negotiate an exec protocol with exit status")
+	if u.finite {
+		switch resp.Header.Get(httpstream.HeaderProtocolVersion) {
+		case kubecommand.StreamProtocolV4Name, kubecommand.StreamProtocolV5Name:
+		default:
+			return nil, errors.New("the server did not negotiate an exec protocol with exit status")
+		}
 	}
 	body := u.body
 	u.body = nil
@@ -220,6 +316,9 @@ func (u *finiteExecUpgrade) NewConnection(resp *http.Response) (httpstream.Conne
 	streams, err := streamspdy.NewClientConnectionWithPings(conn, 5*time.Second)
 	if err != nil {
 		return nil, err
+	}
+	if !u.finite {
+		return streams, nil
 	}
 	return finiteExecStatusConnection{Connection: streams}, nil
 }
@@ -275,8 +374,6 @@ type PortForwarder struct {
 	shutOnce    sync.Once
 }
 
-var errForwardEnded = resourcev2.NewError("UNAVAILABLE", "The connection signs in another way now.")
-
 // ForwardPorts listens and forwards until the caller's stop, the loss of the tunnel, or the end of the session.
 func (f *PortForwarder) ForwardPorts() error {
 	done := make(chan struct{})
@@ -286,7 +383,7 @@ func (f *PortForwarder) ForwardPorts() error {
 			<-done
 		})
 		if !ok {
-			return errForwardEnded
+			return errSessionEnded
 		}
 		defer remove()
 	}
@@ -321,15 +418,25 @@ func NewPortForwarder(session context.Context, config *rest.Config, target *url.
 	if err := requireTied(session); err != nil {
 		return nil, err
 	}
-	transport, upgrader, err := spdy.RoundTripperFor(config)
+	f := &PortForwarder{ends: endsOf(session), stop: stop, ready: ready, halt: make(chan struct{})}
+	var transport http.RoundTripper
+	var upgrader spdy.Upgrader
+	var err error
+	if f.ends != nil {
+		var owned *spdyUpgrade
+		if owned, _, err = ownedUpgrade(session, config); err == nil {
+			transport, upgrader = owned, spdy.NewUpgraderForStreaming(owned)
+		}
+	} else {
+		transport, upgrader, err = spdy.RoundTripperFor(config)
+	}
 	if err != nil {
 		return nil, err
 	}
-	dialer := spdy.NewDialer(upgrader, &http.Client{Transport: sessionTransport{base: transport, ctx: session}}, http.MethodPost, target)
-	f := &PortForwarder{stop: stop, ready: ready, halt: make(chan struct{})}
-	if tied, ok := tie.From(session); ok {
-		f.ends = tied.Ends
-	}
+	client := &http.Client{Transport: sessionTransport{base: transport, ctx: session}, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	dialer := spdy.NewDialer(upgrader, client, http.MethodPost, target)
 	if f.PortForwarder, err = portforward.NewOnAddresses(dialer, addresses, ports, f.halt, ready, out, errOut); err != nil {
 		return nil, err
 	}

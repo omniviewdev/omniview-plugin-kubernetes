@@ -36,10 +36,14 @@ type Ends struct {
 	mu    sync.Mutex
 	ran   bool
 	funcs map[*func()]struct{}
+	// over is closed once a Run has run all there was; it is made by the first Run.
+	over chan struct{}
+	// drained is what Drain asked to be told of, once nothing is registered.
+	drained func()
 }
 
-// Add registers end, which Run runs, and returns what takes it back. It returns false, with nothing registered, when Run
-// has been called: nothing may be opened then.
+// Add registers end, which Run runs, and returns what takes it back once it has ended of itself. It returns false, with
+// nothing registered, when Run has been called or all is drained: nothing may be opened then.
 func (e *Ends) Add(end func()) (remove func(), ok bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -50,23 +54,62 @@ func (e *Ends) Add(end func()) (remove func(), ok bool) {
 		e.funcs = map[*func()]struct{}{}
 	}
 	e.funcs[&end] = struct{}{}
-	return func() {
-		e.mu.Lock()
-		defer e.mu.Unlock()
-		delete(e.funcs, &end)
-	}, true
+	return func() { e.remove(&end) }, true
 }
 
-// Run runs what is registered and returns when all of it has.
+func (e *Ends) remove(end *func()) {
+	e.mu.Lock()
+	delete(e.funcs, end)
+	drained := e.drainedLocked()
+	e.mu.Unlock()
+	if drained != nil {
+		drained()
+	}
+}
+
+// drainedLocked is what Drain asked to be told, once nothing is registered and no Run runs.
+func (e *Ends) drainedLocked() func() {
+	if e.drained == nil || len(e.funcs) != 0 || e.over != nil {
+		return nil
+	}
+	drained := e.drained
+	e.drained, e.ran = nil, true
+	return drained
+}
+
+// Drain calls drained once, when nothing is registered any more, at once where nothing is: what was registered has ended
+// of itself. Nothing is taken after. A Run that comes first tells nothing.
+func (e *Ends) Drain(drained func()) {
+	e.mu.Lock()
+	e.drained = drained
+	now := e.drainedLocked()
+	e.mu.Unlock()
+	if now != nil {
+		now()
+	}
+}
+
+// Run runs what is registered, side by side, and returns when all of it has. A Run that comes while another runs waits
+// for it.
 func (e *Ends) Run() {
 	e.mu.Lock()
 	e.ran = true
+	if over := e.over; over != nil {
+		e.mu.Unlock()
+		<-over
+		return
+	}
+	over := make(chan struct{})
+	e.over = over
 	funcs := e.funcs
 	e.funcs = nil
 	e.mu.Unlock()
+	var wg sync.WaitGroup
 	for end := range funcs {
-		(*end)()
+		wg.Go(*end)
 	}
+	wg.Wait()
+	close(over)
 }
 
 // Mark returns ctx marked as the context of a stream that ends with what s names. The context that is marked has to end with it: the

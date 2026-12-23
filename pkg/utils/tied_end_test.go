@@ -1,0 +1,85 @@
+package utils
+
+import (
+	"context"
+	"io"
+	"net"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/remotecommand"
+
+	"github.com/omniview/kubernetes/pkg/utils/tie"
+)
+
+// endedSession is a session with Ends, and what ends it as the registry does.
+func endedSession() (context.Context, func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	ends := &tie.Ends{}
+	return tie.Mark(ctx, tie.Session{Connection: "c", Era: 1, Ends: ends}), func() {
+		cancel()
+		ends.Run()
+	}
+}
+
+// heldExecutor reads the terminal's input once it is let go, as a copier that was waiting on the terminal does.
+type heldExecutor struct {
+	remotecommand.Executor
+	let  chan struct{}
+	read chan string
+}
+
+func (h *heldExecutor) StreamWithContext(_ context.Context, options remotecommand.StreamOptions) error {
+	<-h.let
+	raw, _ := io.ReadAll(options.Stdin)
+	h.read <- string(raw)
+	return nil
+}
+
+// Nothing that is read from a terminal once its session is over goes into the stream.
+func TestTheInputOfAnEndedSessionIsNotForwarded(t *testing.T) {
+	session, end := endedSession()
+	held := &heldExecutor{let: make(chan struct{}), read: make(chan string, 1)}
+	executor := &tiedExecutor{Executor: held, session: session}
+	done := make(chan error, 1)
+	go func() {
+		done <- executor.Stream(remotecommand.StreamOptions{Stdin: strings.NewReader("typed after\n")})
+	}()
+	end()
+	close(held.let)
+	require.Equal(t, "", <-held.read)
+	require.NoError(t, <-done)
+}
+
+// A connection of an upgrade is closed when the end of its session returns, and none is dialed after it.
+func TestTheEndOfASessionClosesItsConnectionsBeforeItReturns(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	accepted := make(chan net.Conn, 2)
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			accepted <- conn
+		}
+	}()
+	session, end := endedSession()
+	transport, err := ownedConns(session, &rest.Config{Host: "http://" + listener.Addr().String()})
+	require.NoError(t, err)
+	conn, err := transport.DialContext(context.Background(), "tcp", listener.Addr().String())
+	require.NoError(t, err)
+	server := <-accepted
+	t.Cleanup(func() { _ = server.Close() })
+
+	end()
+
+	_, err = conn.Write([]byte("after"))
+	require.ErrorIs(t, err, net.ErrClosed)
+	_, err = transport.DialContext(context.Background(), "tcp", listener.Addr().String())
+	require.ErrorIs(t, err, errSessionEnded)
+}

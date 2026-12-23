@@ -83,6 +83,93 @@ func TestAForwardStopsListeningBeforeTheStartThatEndsItGoesOn(t *testing.T) {
 	}
 }
 
+// A forward that ends by itself is not over until it has stopped listening: a bind that comes while it is stopping waits
+// for it.
+func TestABindWaitsForAForwardThatIsStoppingByItself(t *testing.T) {
+	s := newIdentityServer(t)
+	session := newSession(t, s)
+	session.startUnbound(t)
+	held := heldStop{Logger: logging.NewNop(), release: make(chan struct{})}
+	t.Cleanup(func() { close(held.release) })
+	ctx, end := context.WithCancel(context.Background())
+	port, address := localAddress(t)
+	result, err := (&pluginnetworker.PodResourceForwarder{}).ForwardResource(ctx,
+		&types.PluginContext{Context: ctx, Connection: session.connection, Logger: held},
+		sdknetworker.ResourcePortForwardHandlerOpts{
+			Resource: sdknetworker.PortForwardResourceConnection{
+				PluginID: "kubernetes", ResourceKey: "k8s:/pods", ResourceID: "app", ConnectionID: session.connection.ID,
+				ResourceData: nativeValue(t, map[string]any{"metadata": map[string]any{"name": "app", "namespace": "ns"}}),
+			},
+			Options: sdknetworker.PortForwardSessionOptions{LocalPort: port, RemotePort: 8080},
+		})
+	require.NoError(t, err)
+	await(t, result.Ready, "the forward did not become ready")
+	<-s.tunnels
+
+	end() // the forward is told to stop, and what stops it is held
+
+	s.bound.Store(true)
+	session.startBound(t, leasedSecret)
+
+	requireClosed(t, address, "the forward still accepts local connections after the start went on")
+}
+
+// A start is not held up by a forward whose tunnel the server never answers.
+func TestAnUnansweredUpgradeDoesNotHoldUpTheStartThatEndsIt(t *testing.T) {
+	s := newIdentityServer(t)
+	s.holdUpgrades = make(chan struct{})
+	session := newSession(t, s)
+	session.startUnbound(t)
+	t.Cleanup(func() { close(s.holdUpgrades) })
+	ctx, end := context.WithCancel(context.Background())
+	t.Cleanup(end)
+	port, address := localAddress(t)
+	result, err := (&pluginnetworker.PodResourceForwarder{}).ForwardResource(ctx,
+		&types.PluginContext{Context: ctx, Connection: session.connection},
+		sdknetworker.ResourcePortForwardHandlerOpts{
+			Resource: sdknetworker.PortForwardResourceConnection{
+				PluginID: "kubernetes", ResourceKey: "k8s:/pods", ResourceID: "app", ConnectionID: session.connection.ID,
+				ResourceData: nativeValue(t, map[string]any{"metadata": map[string]any{"name": "app", "namespace": "ns"}}),
+			},
+			Options: sdknetworker.PortForwardSessionOptions{LocalPort: port, RemotePort: 8080},
+		})
+	require.NoError(t, err)
+	await(t, s.upgradeHeld, "the upgrade was not asked")
+
+	s.bound.Store(true)
+	started := make(chan struct{})
+	go func() {
+		defer close(started)
+		session.startBound(t, leasedSecret)
+	}()
+	await(t, started, "the start waits for an upgrade that is not answered")
+
+	requireClosed(t, address, "the forward accepts local connections")
+	_ = result
+}
+
+// What is typed after the start that ended a terminal went on reaches nothing, however late the terminal would have
+// ended by itself.
+func TestNothingTypedAfterTheStartThatEndsATerminalIsSent(t *testing.T) {
+	s := newIdentityServer(t)
+	c := newSession(t, s)
+	c.startUnbound(t)
+	typed, _ := openTerminal(t, c.connection)
+	await(t, s.execOpened, "the terminal did not open")
+
+	s.bound.Store(true)
+	c.startBound(t, leasedSecret)
+	_, _ = typed.WriteString("typed after\n")
+
+	// The server's side of the terminal is over, and had nothing of what was typed.
+	await(t, s.execEnded, "the terminal is still open")
+	select {
+	case input := <-s.inputs:
+		t.Fatalf("input reached the Pod after the start went on: %q", input)
+	default:
+	}
+}
+
 // So of the tunnel to a Prometheus.
 func TestAPrometheusTunnelStopsListeningBeforeTheStartThatEndsItGoesOn(t *testing.T) {
 	s := newIdentityServer(t)

@@ -120,6 +120,7 @@ var allowed = map[string]map[string]string{
 	},
 	"credentials": {
 		buildersDir:                                buildersWhy,
+		streamsFile:                                "dials with the configuration's own dialer the connections of a tied upgrade, which the end of its session closes",
 		"plugin/exec/pod_shell_session.go":         "refuses a generation whose configuration has a custom transport or dialer that the upgrade cannot reproduce",
 		"plugin/exec/native_command.go":            "reads the kubeconfig's user to refuse an authentication that the plan of a native terminal cannot hand to kubectl",
 		"plugin/resource/editor_references.go":     generationOf,
