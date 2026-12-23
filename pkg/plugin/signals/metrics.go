@@ -19,6 +19,7 @@ import (
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	sdkmetric "github.com/omniviewdev/plugin-sdk/pkg/v1/metric"
 
+	pluginlogs "github.com/omniview/kubernetes/pkg/plugin/logs"
 	pluginmetric "github.com/omniview/kubernetes/pkg/plugin/metric"
 	"github.com/omniview/kubernetes/pkg/utils"
 )
@@ -147,6 +148,20 @@ type poll struct {
 	age    time.Duration
 	// out has the readings of each subject, which only the goroutine that reads it writes.
 	out []readings
+	// first is where the namespaces are started at, as the metrics API's reader starts its own at another each time.
+	first uint64
+}
+
+// turn counts the reads of a connection.
+func (p *provider) turn(connection string) uint64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.turns == nil {
+		p.turns = map[string]uint64{}
+	}
+	turn := p.turns[connection]
+	p.turns[connection] = turn + 1
+	return turn
 }
 
 // read returns the readings of every subject of the request. What is not read in time is failed.
@@ -170,7 +185,7 @@ func (p *provider) read(ctx context.Context, request sdk.QueryRequest) ([]readin
 		return p.connections.WithConnection(ctx, route, func(ctx context.Context, connection types.Connection) error {
 			run := &poll{
 				reader: p.reader, client: client, pc: &types.PluginContext{Context: ctx, Connection: &connection},
-				route: route, now: p.now, age: age, out: out,
+				route: route, now: p.now, age: age, out: out, first: p.turn(request.Connection),
 			}
 			run.all(ctx, what)
 			if errors.Is(ctx.Err(), context.Canceled) {
@@ -194,7 +209,9 @@ func (r *poll) all(ctx context.Context, what asked) {
 		reads.Go(func() { r.themselves(what.plain) })
 	}
 	turns := make(chan struct{}, listsInFlight)
-	for _, namespace := range slices.Sorted(maps.Keys(what.workloads)) {
+	namespaces := slices.Sorted(maps.Keys(what.workloads))
+	for i := range namespaces {
+		namespace := namespaces[(r.first%uint64(len(namespaces))+uint64(i))%uint64(len(namespaces))]
 		select {
 		case turns <- struct{}{}:
 		case <-ctx.Done():
@@ -229,10 +246,16 @@ func (r *poll) themselves(subjects []plain) {
 func (r *poll) namespace(ctx context.Context, namespace string, workloads []workload) {
 	before := newLists(r.client, namespace)
 	members := make([][]podKey, len(workloads))
+	owners := make([]pluginlogs.Workload, len(workloads))
 	var targets []target
 	seen := map[podKey]bool{}
 	for i, w := range workloads {
-		pods, err := before.of(ctx, w)
+		var pods []podKey
+		owner, err := before.owner(ctx, w)
+		if err == nil {
+			owners[i] = owner
+			pods, err = before.members(ctx, owner)
+		}
 		if err != nil {
 			r.out[w.subject] = every(statusOf(err))
 			continue
@@ -262,7 +285,7 @@ func (r *poll) namespace(ctx context.Context, namespace string, workloads []work
 			if after == nil {
 				after = newLists(r.client, namespace)
 			}
-			switch still, err := after.of(ctx, w); {
+			switch still, err := after.members(ctx, owners[i]); {
 			case err != nil:
 				total = every(statusOf(err))
 			case !slices.Equal(still, members[i]):

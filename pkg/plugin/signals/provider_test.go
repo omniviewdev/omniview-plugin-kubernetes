@@ -499,6 +499,76 @@ func TestANamespaceThatIsSlowToListFailsItsOwnRowsOnly(t *testing.T) {
 	})
 }
 
+// Where more namespaces are slow than are listed at a time, each read starts at another, so that none is left out of
+// every one.
+func TestEachReadStartsAtTheNextNamespace(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cluster := web()
+		var mu sync.Mutex
+		var listed []string
+		cluster.listing = func(ctx context.Context, namespace, _ string) error {
+			mu.Lock()
+			listed = append(listed, namespace)
+			mu.Unlock()
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		p := newProvider(&metricsAPI{}, cluster)
+		var subjects []sdk.QuerySubject
+		for i := range listsInFlight + 2 {
+			subjects = append(subjects, subject(resourceStatefulSets, "n"+strconv.Itoa(i), "db", "db-uid"))
+		}
+		var reads [][]string
+		for range 2 {
+			listed = nil
+			ask(t, p, subjects...)
+			slices.Sort(listed)
+			reads = append(reads, listed)
+		}
+		if !slices.Equal(reads[0], []string{"n0", "n1", "n2", "n3"}) || !slices.Equal(reads[1], []string{"n1", "n2", "n3", "n4"}) {
+			t.Errorf("listed %v", reads)
+		}
+	})
+}
+
+func TestTheReplicaSetsAreListedOnce(t *testing.T) {
+	cluster := web()
+	var mu sync.Mutex
+	listed := map[string]int{}
+	cluster.listing = func(_ context.Context, _, resource string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		listed[resource]++
+		return nil
+	}
+	want(t, ask(t, newProvider(&metricsAPI{samples: both()}, cluster), deployment()), 3)
+	if listed["replicasets"] != 1 || listed["pods"] != 2 {
+		t.Errorf("listed %v", listed)
+	}
+}
+
+// The read ends at the request's deadline with what it has, though nothing else ends it.
+func TestTheRequestsDeadlineEndsTheRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		metrics := &metricsAPI{samples: both()}
+		release := metrics.hold()
+		defer release()
+		request := current(subject(resourcePods, "ns", "web-1-a", ""), deployment())
+		request.Deadline = time.Second
+		started := time.Now()
+		want(t, read(t, newProvider(metrics, web()), request), sdk.StatusFailed, sdk.StatusFailed)
+		if waited := time.Since(started); waited != time.Second {
+			t.Errorf("waited %s", waited)
+		}
+	})
+}
+
+func TestAPartOfAPodIsUnsupported(t *testing.T) {
+	part := subject(resourcePods, "ns", "web-1-a", "")
+	part.Subject.Part = &resourcev2.Part{Kind: "container", Name: "app"}
+	want(t, ask(t, newProvider(&metricsAPI{samples: both()}, web()), part), sdk.StatusUnsupported)
+}
+
 func TestAListingIsReadInPagesAndBounded(t *testing.T) {
 	cluster := web()
 	cluster.page = 1

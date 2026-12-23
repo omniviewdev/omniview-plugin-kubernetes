@@ -5,6 +5,7 @@ package signals
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"k8s.io/client-go/metadata"
@@ -45,6 +46,9 @@ type provider struct {
 	cluster     cluster
 	connections resourcev2.ConnectionContextProvider
 	now         func() time.Time
+	mu          sync.Mutex
+	// turns counts the reads of each connection, which mu guards.
+	turns map[string]uint64
 }
 
 var (

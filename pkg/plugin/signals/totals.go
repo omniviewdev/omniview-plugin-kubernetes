@@ -80,13 +80,14 @@ func newLists(client metadata.Interface, namespace string) *lists {
 	return &lists{client: client, namespace: namespace, held: map[schema.GroupVersionResource]listing{}}
 }
 
-// of returns the pods of the workload that run, by the rule that its logs are read by, in the order of their names.
-func (l *lists) of(ctx context.Context, w workload) ([]podKey, error) {
+// owner is the rule that tells the pods of the workload, the one that its logs are read by.
+func (l *lists) owner(ctx context.Context, w workload) (pluginlogs.Workload, error) {
+	var none pluginlogs.Workload
 	uid := types.UID(w.incarnation)
 	var err error
 	if uid == "" {
 		if uid, err = l.uid(ctx, w); err != nil {
-			return nil, err
+			return none, err
 		}
 	}
 	owner := pluginlogs.Workload{Resource: w.resource, Name: w.name, UID: uid}
@@ -97,14 +98,14 @@ func (l *lists) of(ctx context.Context, w workload) ([]podKey, error) {
 			// A pod is then told by a name, which says nothing of which Deployment of that name is asked about.
 			current, err := l.uid(ctx, w)
 			if err != nil {
-				return nil, err
+				return none, err
 			}
 			if current != uid {
-				return nil, errReplaced
+				return none, errReplaced
 			}
 			owner.ByName = true
 		case err != nil:
-			return nil, err
+			return none, err
 		}
 		owner.ReplicaSets = map[types.UID]bool{}
 		for i := range sets {
@@ -113,6 +114,11 @@ func (l *lists) of(ctx context.Context, w workload) ([]podKey, error) {
 			}
 		}
 	}
+	return owner, nil
+}
+
+// members returns the pods that run and are the owner's, in the order of their names.
+func (l *lists) members(ctx context.Context, owner pluginlogs.Workload) ([]podKey, error) {
 	pods, err := l.list(ctx, podsResource, running)
 	if err != nil {
 		return nil, err
