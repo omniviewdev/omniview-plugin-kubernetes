@@ -286,6 +286,21 @@ func TestEnrichEKSLabels_NoRoleNoAccount(t *testing.T) {
 	assert.False(t, hasAccount)
 }
 
+func TestEnrichEKSLabels_ProfileAndJoinedFlags(t *testing.T) {
+	labels := make(map[string]interface{})
+	auth := &clientcmdapi.AuthInfo{
+		Exec: &clientcmdapi.ExecConfig{
+			Command: "aws",
+			Args:    []string{"eks", "get-token", "--profile=prod", "--region=eu-west-1"},
+			Env:     []clientcmdapi.ExecEnvVar{{Name: "AWS_PROFILE", Value: "other"}},
+		},
+	}
+
+	enrichEKSLabels(labels, auth)
+	assert.Equal(t, "prod", labels[LabelAWSProfile])
+	assert.Equal(t, "eu-west-1", labels[LabelCloudRegion])
+}
+
 // --- enrichGKELabels ---
 
 func TestEnrichGKELabels_AllFields(t *testing.T) {

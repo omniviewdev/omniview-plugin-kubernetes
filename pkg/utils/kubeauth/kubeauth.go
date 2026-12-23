@@ -1,8 +1,6 @@
 package kubeauth
 
 import (
-	"slices"
-
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
@@ -19,9 +17,7 @@ func usesExec(auth *clientcmdapi.AuthInfo) bool {
 }
 
 func isEKSAuth(auth *clientcmdapi.AuthInfo) bool {
-	return usesExec(auth) &&
-		((auth.Exec.Command == awsCliCommand && contains(auth.Exec.Args, "eks")) ||
-			(auth.Exec.Command == awsIamAuthenticatorCommand))
+	return usesExec(auth) && Classify(auth.Exec).Method == methodEKS
 }
 
 // IsEKSAuth returns true if the auth info uses EKS authentication (aws CLI or aws-iam-authenticator).
@@ -30,7 +26,7 @@ func IsEKSAuth(auth *clientcmdapi.AuthInfo) bool {
 }
 
 func isGCPAuth(auth *clientcmdapi.AuthInfo) bool {
-	return usesExec(auth) && auth.Exec.Command == "gcloud"
+	return usesExec(auth) && auth.Exec.Command == gcloudCommand
 }
 
 // IsGCPAuth returns true if the auth info uses GCP/gcloud authentication.
@@ -39,14 +35,10 @@ func IsGCPAuth(auth *clientcmdapi.AuthInfo) bool {
 }
 
 func isAKSAuth(auth *clientcmdapi.AuthInfo) bool {
-	return usesExec(auth) && auth.Exec.Command == "az"
+	return usesExec(auth) && auth.Exec.Command == azureCliCommand
 }
 
 // IsAKSAuth returns true if the auth info uses Azure AKS authentication.
 func IsAKSAuth(auth *clientcmdapi.AuthInfo) bool {
 	return isAKSAuth(auth)
-}
-
-func contains(list []string, val string) bool {
-	return slices.Contains(list, val)
 }

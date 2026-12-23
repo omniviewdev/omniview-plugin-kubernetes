@@ -187,78 +187,32 @@ func enrichConnectionLabels(
 	}
 }
 
+// setLabel states a label whose value is known.
+func setLabel(labels map[string]interface{}, key, value string) {
+	if value != "" {
+		labels[key] = value
+	}
+}
+
 // enrichEKSLabels extracts region, profile, and role from EKS auth config.
 func enrichEKSLabels(labels map[string]interface{}, authInfo *clientcmdapi.AuthInfo) {
-	var region, profile, roleArn string
-
-	// Parse args for both aws CLI and aws-iam-authenticator
-	for i := 0; i < len(authInfo.Exec.Args)-1; i++ {
-		switch authInfo.Exec.Args[i] {
-		case "--region":
-			region = authInfo.Exec.Args[i+1]
-		case "--role-arn", "--role", "-r":
-			roleArn = authInfo.Exec.Args[i+1]
-		}
-	}
-
-	// Parse env vars
-	for _, entry := range authInfo.Exec.Env {
-		switch entry.Name {
-		case "AWS_PROFILE":
-			profile = entry.Value
-		case "AWS_REGION":
-			if region == "" {
-				region = entry.Value
-			}
-		case "AWS_DEFAULT_REGION":
-			if region == "" {
-				region = entry.Value
-			}
-		}
-	}
-
-	if region != "" {
-		labels[LabelCloudRegion] = region
-	}
-	if profile != "" {
-		labels[LabelAWSProfile] = profile
-	}
-	if roleArn != "" {
-		labels[LabelAWSRole] = roleArn
-	}
+	exec := kubeauth.Classify(authInfo.Exec)
+	setLabel(labels, LabelCloudRegion, exec.Region)
+	setLabel(labels, LabelAWSProfile, exec.Profile)
+	setLabel(labels, LabelAWSRole, exec.Role)
 }
 
 // enrichGKELabels extracts project (cloud.account.id), zone/region from GKE gcloud exec config.
 func enrichGKELabels(labels map[string]interface{}, authInfo *clientcmdapi.AuthInfo) {
-	for i := 0; i < len(authInfo.Exec.Args)-1; i++ {
-		switch authInfo.Exec.Args[i] {
-		case "--project":
-			labels[LabelCloudAccountID] = authInfo.Exec.Args[i+1]
-		case "--zone":
-			labels[LabelCloudAvailabilityZone] = authInfo.Exec.Args[i+1]
-		case "--region":
-			labels[LabelCloudRegion] = authInfo.Exec.Args[i+1]
-		}
-	}
-
-	// Check env vars as fallback
-	for _, entry := range authInfo.Exec.Env {
-		if entry.Name == "CLOUDSDK_CORE_PROJECT" {
-			if _, ok := labels[LabelCloudAccountID]; !ok {
-				labels[LabelCloudAccountID] = entry.Value
-			}
-		}
-	}
+	exec := kubeauth.Classify(authInfo.Exec)
+	setLabel(labels, LabelCloudAccountID, exec.Project)
+	setLabel(labels, LabelCloudAvailabilityZone, exec.Zone)
+	setLabel(labels, LabelCloudRegion, exec.Region)
 }
 
 // enrichAKSLabels extracts subscription (cloud.account.id) and resource group from Azure CLI exec config.
 func enrichAKSLabels(labels map[string]interface{}, authInfo *clientcmdapi.AuthInfo) {
-	for i := 0; i < len(authInfo.Exec.Args)-1; i++ {
-		switch authInfo.Exec.Args[i] {
-		case "--subscription":
-			labels[LabelCloudAccountID] = authInfo.Exec.Args[i+1]
-		case "--resource-group":
-			labels[LabelAzureResourceGroup] = authInfo.Exec.Args[i+1]
-		}
-	}
+	exec := kubeauth.Classify(authInfo.Exec)
+	setLabel(labels, LabelCloudAccountID, exec.Subscription)
+	setLabel(labels, LabelAzureResourceGroup, exec.ResourceGroup)
 }
