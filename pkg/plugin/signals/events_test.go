@@ -42,9 +42,11 @@ type eventsAPI struct {
 	endless bool
 	// gone is how many watches are refused with 410 as they are asked; broken is the message of the cluster's failure of
 	// every request; quiet ends each watch at once; refusedWatch has a watch say in its stream that it may not go on.
-	gone                int
-	broken              string
-	quiet, refusedWatch bool
+	gone   int
+	broken string
+	// unwatchable fails every watch as it is asked, and failedWatch has a watch say in its stream that it failed.
+	unwatchable, failedWatch bool
+	quiet, refusedWatch      bool
 	// ending ends a watch once it has said all there is.
 	ending bool
 	// from are the resource versions that watches were asked from.
@@ -186,6 +188,11 @@ func (a *eventsAPI) answer(request *http.Request) (int, io.ReadCloser) {
 		case a.gone > 0:
 			a.gone--
 			return http.StatusGone, statusBody(http.StatusGone, "Expired", "too old")
+		case a.unwatchable:
+			return http.StatusInternalServerError, statusBody(http.StatusInternalServerError, "InternalError", "no watch")
+		case a.failedWatch:
+			return http.StatusOK, io.NopCloser(strings.NewReader(
+				`{"type":"ERROR","object":{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"InternalError","code":500}}` + "\n"))
 		case a.quiet:
 			return http.StatusOK, http.NoBody
 		case a.refusedWatch:
@@ -238,6 +245,8 @@ type eventSink struct {
 	frames   []sdk.Frame
 	events   []sdk.SessionEvent
 	invalid  error
+	// streamingAfter is how many frames had been sent each time the source was said to stream.
+	streamingAfter []int
 }
 
 func (s *eventSink) Next() sdk.Stream {
@@ -276,6 +285,9 @@ func (s *eventSink) Send(ctx context.Context, frame sdk.Frame) error {
 func (s *eventSink) Report(_ context.Context, event sdk.SessionEvent) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if event.Kind == sdk.SessionSource && event.Source.State == sdk.StateStreaming {
+		s.streamingAfter = append(s.streamingAfter, len(s.frames))
+	}
 	if event.Kind == sdk.SessionRetired {
 		if err := s.tables.Retire(event.Retired); err != nil {
 			s.invalid = err
@@ -654,7 +666,7 @@ func TestWhatWaitsToBeSentIsBounded(t *testing.T) {
 		event := eventAbout("Pod", "web-1-a", strconv.Itoa(i), "m", at.Add(time.Duration(i)*time.Second))
 		s.hold(&event)
 	}
-	batch, _, dropped := s.take()
+	batch, _, dropped, _ := s.take()
 	if len(batch) > maxPendingEvents || !dropped {
 		t.Fatalf("%d held, dropped %v", len(batch), dropped)
 	}

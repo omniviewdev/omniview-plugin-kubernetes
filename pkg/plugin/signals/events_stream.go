@@ -58,6 +58,10 @@ type waiting struct {
 const (
 	lookups       = 6
 	lookupTimeout = 10 * time.Second
+	// lookupHold is how long a failed lookup of a version stands for the next ones, and askAgain how often a version
+	// that lacks a kind is asked for it: a kind may be installed while a session runs.
+	lookupHold = 5 * time.Second
+	askAgain   = time.Minute
 )
 
 // objectKey names the object that an event is about.
@@ -366,12 +370,6 @@ func (s *eventSession) setBroken(broken bool) {
 	}
 }
 
-func (s *eventSession) isBroken() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.broken
-}
-
 // signal tells the sender that there is something to look at. The caller holds mu.
 func (s *eventSession) signal() {
 	select {
@@ -381,7 +379,7 @@ func (s *eventSession) signal() {
 }
 
 // take takes what is pending, the oldest first, so that the newest is sent last.
-func (s *eventSession) take() (batch []waiting, listed, dropped bool) {
+func (s *eventSession) take() (batch []waiting, listed, dropped, broken bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	batch = slices.SortedFunc(maps.Values(s.pending), func(a, b waiting) int {
@@ -394,12 +392,10 @@ func (s *eventSession) take() (batch []waiting, listed, dropped bool) {
 	for i := range batch {
 		s.sent[batch[i].ID] = batch[i].Event
 	}
-	listed, dropped = s.listed, s.dropped
-	// What was left out is said by the next frame: a take that gives none leaves the mark.
-	if len(batch) != 0 {
-		s.dropped = false
-	}
-	return batch, listed, dropped
+	// broken is read with the batch: what follows an outage is sent before the source is said to stream again.
+	listed, dropped, broken = s.listed, s.dropped, s.broken
+	s.dropped = false
+	return batch, listed, dropped, broken
 }
 
 // takes is how often the sender takes what is pending before it says that the session is ready, where events come
@@ -415,7 +411,13 @@ func (s *eventSession) send(ctx context.Context, client kubernetes.Interface, re
 	var again <-chan time.Time
 	retry := firstRetry
 	for {
-		batch, listed, dropped := s.take()
+		batch, listed, dropped, broken := s.take()
+		// A loss is said also where there is nothing to say it with.
+		if dropped && len(batch) == 0 {
+			if err := s.sendFrame(ctx, table, nil, true); err != nil {
+				return sending(ctx, err)
+			}
+		}
 		for start := 0; start < len(batch); {
 			end := frameEnd(batch, start)
 			if err := s.sendFrame(ctx, table, batch[start:end], dropped); err != nil {
@@ -430,7 +432,7 @@ func (s *eventSession) send(ctx context.Context, client kubernetes.Interface, re
 			again = time.After(retry)
 			retry = min(2*retry, lastRetry)
 		}
-		if broken := s.isBroken(); broken != told {
+		if broken != told {
 			state := sdk.StateStreaming
 			if broken {
 				state = sdk.StateReconnecting
@@ -520,6 +522,75 @@ type eventTable struct {
 	// deferred are the events whose object the server has not yet said what it serves as.
 	deferred []waiting
 	used     uint64
+	// asked is when a version that lacked a kind was last asked again, and failed the versions whose lookup failed.
+	asked  map[string]time.Time
+	failed map[string]*lookupFailure
+}
+
+type lookupFailure struct {
+	at  time.Time
+	err error
+	// gaveUp is true once an event of the version was left out: the ones after it do not wait for it again.
+	gaveUp bool
+}
+
+// again says whether a version whose kinds are held may be asked for them once more.
+func (t *eventTable) again(apiVersion string) bool {
+	now := time.Now()
+	if now.Sub(t.asked[apiVersion]) < askAgain {
+		return false
+	}
+	if t.asked == nil || len(t.asked) >= maxEventKinds {
+		t.asked = map[string]time.Time{}
+	}
+	t.asked[apiVersion] = now
+	return true
+}
+
+// plurals are the resources of a version of the API by their kind, as far as kind asks: they are held, and asked for
+// again where kind is not among them.
+func (t *eventTable) plurals(ctx context.Context, apiVersion, kind string) (map[string]string, error) {
+	held, ok := t.served.kinds[apiVersion]
+	if ok && (held[kind] != "" || !t.again(apiVersion)) {
+		return held, nil
+	}
+	failure := t.failed[apiVersion]
+	if failure != nil && time.Since(failure.at) < lookupHold {
+		return nil, failure.err
+	}
+	asking, cancel := context.WithTimeout(ctx, lookupTimeout)
+	defer cancel()
+	delete(t.served.kinds, apiVersion)
+	kinds, err := t.served.plurals(asking, apiVersion)
+	if err != nil {
+		if ok {
+			t.served.kinds[apiVersion] = held
+			delete(t.asked, apiVersion) // the answer is still owed
+		}
+		if failure == nil {
+			if t.failed == nil || len(t.failed) >= maxEventKinds {
+				t.failed = map[string]*lookupFailure{}
+			}
+			failure = &lookupFailure{}
+			t.failed[apiVersion] = failure
+		}
+		failure.at, failure.err = time.Now(), err
+		return nil, err
+	}
+	delete(t.failed, apiVersion)
+	return kinds, nil
+}
+
+// waits reports whether an event of the version that could not be named is to wait for another lookup.
+func (t *eventTable) waits(apiVersion string, asked int) bool {
+	failure := t.failed[apiVersion]
+	if failure == nil {
+		return asked < lookups
+	}
+	if asked >= lookups {
+		failure.gaveUp = true
+	}
+	return !failure.gaveUp
 }
 
 type subjectEntry struct {
@@ -554,7 +625,7 @@ func (s *eventSession) sendFrame(ctx context.Context, table *eventTable, batch [
 			subject, ok, err := s.subjectOf(ctx, table, key)
 			if err != nil {
 				later := batch[i]
-				if later.asked++; later.asked < lookups && len(table.deferred) < maxPendingEvents {
+				if later.asked++; table.waits(key.apiVersion, later.asked) && len(table.deferred) < maxPendingEvents {
 					table.deferred = append(table.deferred, later)
 				} else {
 					unnamed = true
@@ -629,9 +700,7 @@ func (s *eventSession) subjectOf(ctx context.Context, table *eventTable, key obj
 	if s.request.Origin.Subject.Reference != nil {
 		return s.request.Origin.Subject, true, nil
 	}
-	asking, cancel := context.WithTimeout(ctx, lookupTimeout)
-	defer cancel()
-	plurals, err := table.served.plurals(asking, key.apiVersion)
+	plurals, err := table.plurals(ctx, key.apiVersion, key.kind)
 	if err != nil {
 		return resourcev2.Subject{}, false, err
 	}

@@ -303,6 +303,177 @@ func TestAFailingWatchIsSaidToBeReconnecting(t *testing.T) {
 	})
 }
 
+// A list that was cut says so also where none of what was read is shown.
+func TestACutListThatShowsNothingIsSaidToBeCut(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p, cluster := withEvents(t)
+		cluster.events.endless = true
+		cluster.events.put(eventAbout("Pod", "web-1-a", "old", "old", at.Add(-2*time.Hour)))
+		sink := &eventSink{}
+		session, err := p.Open(t.Context(), openEventsOf(theConnection()), sink)
+		if err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if len(sink.frames) != 1 || sink.frames[0].Rows != 0 || !truncated(sink.frames[0]) || sink.invalid != nil {
+			t.Errorf("frames: %+v %v", sink.frames, sink.invalid)
+		}
+		if len(sink.reported(sdk.SessionReady)) != 1 {
+			t.Error("not ready")
+		}
+		if err := session.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func monitoringEvent(kind, id string, when time.Time) eventsv1.Event {
+	event := eventAbout(kind, id, id, id, when)
+	event.Regarding.APIVersion = "observe.example/v1"
+	return event
+}
+
+// A kind may be installed while a session runs: a version that lacks one is asked again, though not for every event.
+func TestAKindThatIsInstalledLaterIsServed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p, cluster := withEvents(t)
+		cluster.events.put(monitoringEvent("Monitor", "first", at.Add(-time.Minute)))
+		sink := &eventSink{}
+		session, err := p.Open(t.Context(), openEventsOf(theConnection()), sink)
+		if err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		for _, id := range []string{"a", "b", "c"} {
+			cluster.events.put(monitoringEvent("Unknown", id, at))
+			synctest.Wait()
+		}
+		cluster.mu.Lock()
+		reads := cluster.versionReads
+		cluster.installed = true
+		cluster.mu.Unlock()
+		if reads != 2 {
+			t.Errorf("reads of the kinds within a minute: %d", reads)
+		}
+		time.Sleep(2 * time.Minute)
+		cluster.events.put(monitoringEvent("Alert", "later", at))
+		synctest.Wait()
+		if got := messages(sink.rows()); !slices.Contains(got, "later") {
+			t.Errorf("rows: %q", got)
+		}
+		if err := session.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// A group whose discovery fails, with events that keep coming, holds readiness back for no longer than it takes to give
+// up, and is not asked for each of them.
+func TestAGroupThatKeepsFailingDoesNotHoldReadinessBack(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p, cluster := withEvents(t)
+		cluster.downs = 1000
+		cluster.events.put(eventAbout("Deployment", "web", "0", "0", at.Add(-time.Minute)))
+		sink := &eventSink{}
+		session, err := p.Open(t.Context(), openEventsOf(theConnection()), sink)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 1; i <= 120; i++ {
+			time.Sleep(time.Second)
+			cluster.events.put(eventAbout("Deployment", "web", strconv.Itoa(i), "m", at))
+		}
+		synctest.Wait()
+		if len(sink.reported(sdk.SessionReady)) != 1 {
+			t.Error("not ready")
+		}
+		if len(sink.frames) == 0 || !truncated(sink.frames[0]) {
+			t.Errorf("frames: %+v", sink.frames)
+		}
+		cluster.mu.Lock()
+		asked := 1000 - cluster.downs
+		cluster.mu.Unlock()
+		if asked > 30 {
+			t.Errorf("asked %d times in two minutes", asked)
+		}
+		if err := session.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// The source streams again only once what was listed after the outage has been sent.
+func TestStreamingIsSaidAfterWhatTheOutageLeftWaiting(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gate := make(chan struct{})
+		sink := &eventSink{}
+		ctx, cancel := context.WithCancel(t.Context())
+		request := openEventsOf(webPodSubject())
+		s := &eventSession{
+			request: request, sink: sink, pending: map[string]waiting{}, sent: map[string]sdk.Event{}, changed: make(chan struct{}, 1),
+		}
+		done := make(chan error, 1)
+		var read chan error
+		go func() { done <- s.send(ctx, nil, &read) }()
+		s.setBroken(true)
+		synctest.Wait()
+
+		sink.mu.Lock()
+		sink.gate = gate
+		sink.mu.Unlock()
+		first := eventAbout("Pod", "web-1-a", "one", "one", at)
+		s.hold(&first)
+		synctest.Wait()
+		second := eventAbout("Pod", "web-1-a", "two", "two", at)
+		s.hold(&second)
+		s.setBroken(false)
+		close(gate)
+		synctest.Wait()
+
+		if !slices.Equal(sink.streamingAfter, []int{2}) {
+			t.Errorf("said to stream after %v frames", sink.streamingAfter)
+		}
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// A watch that cannot be opened, and one that says that it failed, are each told as reconnecting.
+func TestEveryFailureOfAWatchIsSaidToBeReconnecting(t *testing.T) {
+	for name, fail := range map[string]func(*eventsAPI){
+		"as it is asked": func(a *eventsAPI) { a.unwatchable = true },
+		"in the stream":  func(a *eventsAPI) { a.failedWatch = true },
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			p, cluster := withEvents(t)
+			fail(cluster.events)
+			sink := &eventSink{}
+			session, err := p.Open(t.Context(), openEventsOf(webPodSubject()), sink)
+			if err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(time.Minute)
+			synctest.Wait()
+			states := sink.reported(sdk.SessionSource)
+			if !slices.ContainsFunc(states, func(e sdk.SessionEvent) bool { return e.Source.State == sdk.StateReconnecting }) {
+				t.Errorf("%s: %+v", name, states)
+			}
+			if err := session.Close(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestNewlinesAndTabsOfANoteAreSpaces(t *testing.T) {
+	event := eventAbout("Pod", "web-1-a", "a", "one\ntwo\tthree\r\nfour", at)
+	if got := row(&event).Message; got != "one two three four" {
+		t.Errorf("%q", got)
+	}
+}
+
 // A host tells a refusal from a failure by the status of a frame.
 func TestARefusedSessionSaysDeniedBeforeItEnds(t *testing.T) {
 	for name, refuse := range map[string]func(*eventsAPI){
@@ -605,7 +776,7 @@ func TestAKindIsAskedOnlySoOften(t *testing.T) {
 		cluster.mu.Lock()
 		asked := 100 - cluster.downs
 		cluster.mu.Unlock()
-		if asked != lookups {
+		if asked < 2 || asked > lookups {
 			t.Errorf("asked %d times", asked)
 		}
 		if err := session.Close(t.Context()); err != nil {

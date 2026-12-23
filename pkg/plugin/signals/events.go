@@ -99,6 +99,9 @@ func listEvents(
 	return resourceVersion, true, nil
 }
 
+// lines makes a note of several lines one line: a line break or a tab is not a character to show as an escape.
+var lines = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ")
+
 // row is an event as a frame holds it, without its subject.
 func row(event *eventsv1.Event) sdk.Event {
 	first := event.EventTime.Time
@@ -114,7 +117,7 @@ func row(event *eventsv1.Event) sdk.Event {
 	}
 	out := sdk.Event{
 		Time: first.UnixMicro(), Severity: severity.Info,
-		Reason: safetext.Printable(event.Reason), Message: safetext.Printable(event.Note),
+		Reason: safetext.Printable(event.Reason), Message: safetext.Printable(lines.Replace(event.Note)),
 		Count: max(count, 0), ID: string(event.UID), Origin: safetext.Printable(cmp.Or(event.ReportingController, event.DeprecatedSource.Component)),
 	}
 	if last.After(first) {

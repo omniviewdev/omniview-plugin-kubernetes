@@ -58,6 +58,9 @@ type logCluster struct {
 	unowned     bool
 	podStatus   int
 	stalledPath string
+	// installed has observe.example/v1 serve one kind more, and versionReads counts the reads of its kinds.
+	installed    bool
+	versionReads int
 	// downs is how many reads of the kinds of apps/v1 fail; stalled has every read of the API's kinds answer never.
 	downs, discoveries int
 	stalled            bool
@@ -179,7 +182,14 @@ func (c *logCluster) RoundTrip(request *http.Request) (*http.Response, error) {
 			PreferredVersion: metav1.GroupVersionForDiscovery{GroupVersion: "observe.example/v1", Version: "v1"},
 		})
 	case path == "/apis/observe.example/v1":
-		return object(resources("observe.example/v1", metav1.APIResource{Name: "monitors", Kind: "Monitor", Namespaced: true}))
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.versionReads++
+		kinds := []metav1.APIResource{{Name: "monitors", Kind: "Monitor", Namespaced: true}}
+		if c.installed {
+			kinds = append(kinds, metav1.APIResource{Name: "alerts", Kind: "Alert", Namespaced: true})
+		}
+		return object(resources("observe.example/v1", kinds...))
 	case path == "/apis/observe.example/v1alpha1":
 		return object(resources("observe.example/v1alpha1", metav1.APIResource{Name: "scrapes", Kind: "Scrape", Namespaced: true}))
 	case path == "/api/v1" || path == "/apis/apps" || path == "/apis/apps/v1":
