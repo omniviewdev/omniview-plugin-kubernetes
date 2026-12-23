@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"slices"
 	"sync"
@@ -446,8 +447,25 @@ func (t *roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	out := utilnet.CloneRequest(req)
 	out.Header.Set("Authorization", authorization)
+	// The request ends with the credential: one that still waits to be sent when it is dropped, on a slow dial, is not sent.
+	// An upgrade already runs under the scope of its stream, which ends the same way.
+	over := func() {}
+	if !tie.IsUpgrade(req) {
+		ctx, cancel := context.WithCancel(out.Context())
+		sent := life.add(cancel)
+		if sent == nil {
+			cancel()
+			return nil, tie.RefuseRequest(req, errUnavailable)
+		}
+		out = out.WithContext(ctx)
+		over = func() {
+			life.remove(sent)
+			cancel()
+		}
+	}
 	response, err := t.WrappedRoundTripper().RoundTrip(out)
 	if err != nil {
+		over()
 		return nil, err
 	}
 	switch {
@@ -462,10 +480,31 @@ func (t *roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	body, ok := life.track(response.Body)
 	if !ok {
 		// The credential was dropped while the request was on its way: what it answered is not served.
+		over()
 		return nil, errUnavailable
 	}
-	response.Body = body
+	response.Body = &requestBody{ReadCloser: body, over: over}
 	return response, nil
+}
+
+// requestBody is the body of a response, whose request is over once it is closed or read to its end.
+type requestBody struct {
+	io.ReadCloser
+	over func()
+}
+
+func (b *requestBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil {
+		b.over()
+	}
+	return n, err
+}
+
+func (b *requestBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.over()
+	return err
 }
 
 // scoped reports whether ctx is a scope of this holder's credential (Bearer.Scope as Generation.Scope marks it): a context that another

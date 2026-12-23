@@ -2,11 +2,17 @@ package resource
 
 import (
 	"context"
+	"io"
+	"net"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 
 	logging "github.com/omniviewdev/plugin-sdk/log"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
@@ -200,6 +206,58 @@ func TestATerminalOpensOverTheUpgradeThatPassesAndEndsWithItsIdentity(t *testing
 			}
 		})
 	}
+}
+
+// A request of the file's clients that waits on a slow dial when the connection is bound does not go out afterwards.
+func TestARequestThatWaitsOnADialIsNotSentAsTheFileAfterTheBind(t *testing.T) {
+	s := newIdentityServer(t)
+	c := newSession(t, s)
+	c.startUnbound(t)
+	bundle, err := pluginutils.KubeClientsFromContext(&types.PluginContext{Context: t.Context(), Connection: c.connection})
+	require.NoError(t, err)
+	config := rest.CopyConfig(bundle.RestConfig)
+	dialing, let := make(chan struct{}, 8), make(chan struct{})
+	config.Dial = func(ctx context.Context, network, address string) (net.Conn, error) {
+		dialing <- struct{}{}
+		<-let // the dial heeds nothing
+		return (&net.Dialer{}).DialContext(context.WithoutCancel(ctx), network, address)
+	}
+	client, err := kubernetes.NewForConfig(config)
+	require.NoError(t, err)
+	answered := make(chan error, 1)
+	go func() {
+		_, err := client.CoreV1().Pods("ns").List(t.Context(), metav1.ListOptions{})
+		answered <- err
+	}()
+	await(t, dialing, "the request did not dial")
+
+	s.bound.Store(true)
+	c.startBound(t, leasedSecret)
+	close(let)
+
+	require.Error(t, awaitErr(t, answered, "the request did not end"))
+	assert.Empty(t, s.afterTheBind(), "it was sent after the bind")
+}
+
+// A log that is being followed as the file's identity is closed by the start that binds a credential.
+func TestAFollowedLogIsClosedWithItsIdentity(t *testing.T) {
+	s := newIdentityServer(t)
+	c := newSession(t, s)
+	c.startUnbound(t)
+	bundle, err := pluginutils.KubeClientsFromContext(&types.PluginContext{Context: t.Context(), Connection: c.connection})
+	require.NoError(t, err)
+	body, err := bundle.Clientset.CoreV1().Pods("ns").GetLogs("p", &corev1.PodLogOptions{Follow: true}).Stream(t.Context())
+	require.NoError(t, err)
+	line := make([]byte, 9)
+	_, err = io.ReadFull(body, line)
+	require.NoError(t, err)
+
+	s.bound.Store(true)
+	c.startBound(t, leasedSecret)
+
+	_, err = body.Read(line)
+	require.Error(t, err)
+	await(t, s.logsEnded, "the server still sends the log")
 }
 
 // So of the tunnel to a Prometheus.

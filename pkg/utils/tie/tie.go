@@ -25,13 +25,15 @@ type Session struct {
 	Era uint64
 	// Holder is what ends a stream of a leased credential: the holder of it. It is nil for a stream of the file's identity.
 	Holder any
-	// Ends is what the end of an era of the file's identity runs before it goes on, beside cancelling the context. It is
-	// nil for a stream of a leased credential.
+	// Ends is what the end of the identity, an era of the file's or a leased credential, runs before it goes on, beside
+	// cancelling the context.
 	Ends *Ends
 }
 
-// Ends is what has to be over before whatever ends a context goes on: cancelling a context says that what runs under it
-// is to stop, and not that it has. Its zero value is ready.
+// Ends holds what a stream of a session holds open (its connections, its listeners, a response body), each with what
+// closes it. Cancelling the context says that the stream is to stop, and not that it has: whoever ends the identity calls
+// Run, which closes all of it and returns once it is closed. A stream that ends of itself takes each back as it closes it,
+// and Drain says when none is left. Its zero value is ready.
 type Ends struct {
 	mu    sync.Mutex
 	ran   bool

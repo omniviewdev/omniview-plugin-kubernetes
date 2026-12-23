@@ -4,7 +4,6 @@ import (
 	"context"
 	"io"
 	"net/http"
-	"strings"
 
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 
@@ -19,12 +18,12 @@ var errIdentityChanged = resourcev2.NewError("UNAVAILABLE", "The identity this c
 // is in the era given. Whoever has such a client has it tied to the identity of the connection, because the tie is in what every request
 // goes through and not in the code that opens a session:
 //
-//   - Every request asks whether the era still holds, which is one atomic read and allocates nothing, and is not sent unless it does. An
-//     operation of several requests (a paginated list, a sweep of namespaces, a poll) therefore stops with errIdentityChanged at the first
-//     request after the identity changed, and a request that was already sent completes on the identity it was sent with. A restart that
-//     signs in as the file again is no change of identity, and neither is a rotation: the era goes on.
-//   - The response of a request that streams (a watch or a log follow) ends when the connection stops signing in as the file: it is read
-//     in a session of the connection.
+//   - Every request asks whether the era still holds and is not sent unless it does. An operation of several requests (a paginated
+//     list, a sweep of namespaces, a poll) therefore stops with errIdentityChanged at the first request after the identity changed. A
+//     restart that signs in as the file again is no change of identity, and neither is a rotation: the era goes on.
+//   - Every request runs in a session of the connection, which ends when the connection stops signing in as the file: one that still
+//     waits to be sent, on a slow dial or a slow credential command, is cancelled, and the body of a response (a watch or a log
+//     follow among them) is closed.
 //   - An upgrade (an exec, attach or port-forward stream) is an upgraded connection that its executor owns, which the transport does not get
 //     back, so it ends only with the context it was given: it is refused unless that context is a session of the connection, which is where
 //     such a context comes from (FileIdentitySession, through NewTerminalExecutor and NewPortForwarder).
@@ -58,7 +57,7 @@ func (t *identityTransport) RoundTrip(req *http.Request) (*http.Response, error)
 		}
 		return t.WrappedRoundTripper().RoundTrip(req)
 	}
-	if !streams(req) || t.sessionOf(req.Context()) {
+	if t.sessionOf(req.Context()) {
 		return t.WrappedRoundTripper().RoundTrip(req)
 	}
 	ctx, end, err := FileIdentitySession(req.Context(), t.connectionID)
@@ -98,14 +97,6 @@ func (t *identityTransport) RoundTrip(req *http.Request) (*http.Response, error)
 func (t *identityTransport) sessionOf(ctx context.Context) bool {
 	s, ok := tie.From(ctx)
 	return ok && s.Holder == nil && s.Connection == t.connectionID && s.Era == t.era.Number()
-}
-
-// streams reports whether req may be answered with a response that goes on until it is ended: a watch, or a log follow. It does not parse the
-// query, which would allocate for every request; a request that merely mentions the parameter is registered too, which costs nothing but
-// the registration.
-func streams(req *http.Request) bool {
-	query := req.URL.RawQuery
-	return strings.Contains(query, "watch=") || strings.Contains(query, "follow=")
 }
 
 // refuse closes the body of a request that is not sent, as a round tripper must, and returns err.

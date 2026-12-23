@@ -7,13 +7,15 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/discovery"
+	"k8s.io/client-go/rest"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniviewdev/plugin-sdk/pkg/telemetry"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
-	"github.com/stretchr/testify/require"
-	"k8s.io/client-go/discovery"
-	"k8s.io/client-go/rest"
 )
 
 func TestMetadataEndpointSanitization(t *testing.T) {
@@ -75,6 +77,11 @@ func TestConnectionMetadataRESTConfigEndpointNormalization(t *testing.T) {
 }
 
 func TestConnectionMetadataOnlyRequestsVersionAndNeverMutatesConfiguration(t *testing.T) {
+	// The reads are bounded by the wall clock (probeTimeout); what this test asks of them does not depend on it, so a loaded
+	// machine must not decide it.
+	bound := probeTimeout
+	probeTimeout = time.Minute
+	t.Cleanup(func() { probeTimeout = bound })
 	for _, body := range []string{`{"gitVersion":"v1.34.0","platform":"linux/arm64"}`, `{"gitVersion":"v1.34.0"}`, strings.Repeat("x", 65537), `secret-token`} {
 		t.Run(body[:min(len(body), 20)], func(t *testing.T) {
 			calls := 0

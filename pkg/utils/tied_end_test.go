@@ -42,7 +42,9 @@ func (h *heldExecutor) StreamWithContext(_ context.Context, options remotecomman
 
 type sizes struct{}
 
-func (sizes) Next() *remotecommand.TerminalSize { return &remotecommand.TerminalSize{Width: 80, Height: 24} }
+func (sizes) Next() *remotecommand.TerminalSize {
+	return &remotecommand.TerminalSize{Width: 80, Height: 24}
+}
 
 // Nothing that is read from a terminal once its session is over goes into the stream, and no size of its window.
 func TestTheInputOfAnEndedSessionIsNotForwarded(t *testing.T) {
@@ -58,6 +60,32 @@ func TestTheInputOfAnEndedSessionIsNotForwarded(t *testing.T) {
 	require.Equal(t, "", <-held.read)
 	require.NoError(t, <-done)
 	require.Nil(t, held.size)
+}
+
+// endingRead is a terminal whose session ends while it is being read.
+type endingRead struct{ end func() }
+
+func (e endingRead) Read(p []byte) (int, error) {
+	e.end()
+	return copy(p, "typed"), nil
+}
+
+type endingSize struct{ end func() }
+
+func (e endingSize) Next() *remotecommand.TerminalSize {
+	e.end()
+	return &remotecommand.TerminalSize{Width: 80, Height: 24}
+}
+
+// What a read that was in flight when the session ended gives is not handed on: input, and a window's size.
+func TestWhatIsReadAsTheSessionEndsIsNotHandedOn(t *testing.T) {
+	session, end := endedSession()
+	n, err := fencedInput{Reader: endingRead{end}, session: session}.Read(make([]byte, 8))
+	require.Zero(t, n)
+	require.Error(t, err)
+
+	session, end = endedSession()
+	require.Nil(t, fencedSizes{TerminalSizeQueue: endingSize{end}, session: session}.Next())
 }
 
 // A connection of an upgrade is closed when the end of its session returns, and none is dialed after it.

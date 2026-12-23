@@ -416,6 +416,9 @@ func (u *spdyUpgrade) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 func (u *spdyUpgrade) NewConnection(resp *http.Response) (httpstream.Connection, error) {
+	if !u.finite && resp.StatusCode != http.StatusSwitchingProtocols {
+		return nil, refusedSPDY(resp)
+	}
 	if u.body == nil || !strings.EqualFold(resp.Header.Get("Upgrade"), streamspdy.HeaderSpdy31) {
 		return nil, errors.New("the server did not establish a SPDY connection")
 	}
@@ -440,6 +443,22 @@ func (u *spdyUpgrade) NewConnection(resp *http.Response) (httpstream.Connection,
 		return streams, nil
 	}
 	return finiteExecStatusConnection{Connection: streams}, nil
+}
+
+// refusedSPDY is what a server that did not upgrade said: its Status's message, or else what it answered with.
+func refusedSPDY(response *http.Response) error {
+	body, err := io.ReadAll(io.LimitReader(response.Body, 64<<10))
+	if err != nil {
+		return errors.New("unable to upgrade connection: the server's answer could not be read")
+	}
+	var status metav1.Status
+	if json.Unmarshal(body, &status) == nil && status.Message != "" {
+		return errors.New("unable to upgrade connection: " + status.Message)
+	}
+	if said := strings.TrimSpace(string(body)); said != "" {
+		return errors.New("unable to upgrade connection: " + said)
+	}
+	return errors.New("unable to upgrade connection: " + response.Status)
 }
 
 type finiteExecStatusConnection struct{ httpstream.Connection }
@@ -568,6 +587,28 @@ type sessionTransport struct {
 	ctx  context.Context
 }
 
+// RoundTrip returns when the session ends, whatever the transport below waits on: client-go runs a kubeconfig's
+// credential command without the request's context. What it sends once it comes back goes nowhere, as its context is
+// over and nothing is dialed after the end (ownedDial).
 func (t sessionTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	return t.base.RoundTrip(request.WithContext(t.ctx))
+	type answer struct {
+		response *http.Response
+		err      error
+	}
+	answered := make(chan answer, 1)
+	go func() {
+		response, err := t.base.RoundTrip(request.WithContext(t.ctx))
+		answered <- answer{response, err}
+	}()
+	select {
+	case a := <-answered:
+		return a.response, a.err
+	case <-t.ctx.Done():
+		go func() {
+			if a := <-answered; a.response != nil && a.response.Body != nil {
+				_ = a.response.Body.Close()
+			}
+		}()
+		return nil, errSessionEnded
+	}
 }
