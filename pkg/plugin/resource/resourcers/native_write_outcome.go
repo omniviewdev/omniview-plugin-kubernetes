@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
+	"github.com/omniview/kubernetes/pkg/utils/tie"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/rest"
@@ -22,6 +23,15 @@ func unknownNativeWriteOutcome(cause error, message string) error {
 	return unknownNativeWriteError{&resource.ResourceOperationError{
 		Err: cause, Code: "PARTIAL_RESULT", Message: message,
 	}}
+}
+
+// CutWriteError is the error of a plain write: one that was cut after it may have been sent says that its outcome is not
+// known.
+func CutWriteError(err error) error {
+	if tie.RequestCut(err) {
+		return unknownNativeWriteOutcome(err, "The identity of this connection ended before the cluster answered. The cluster may have made the change.")
+	}
+	return err
 }
 
 func trackKubeWrite(ctx context.Context, client rest.Interface) (context.Context, *kubeauth.ResourceWriteAttempt) {

@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -96,6 +98,8 @@ type Bearer struct {
 	// life is what the streams opened under the credential are registered with (see streams). It is made with the
 	// first token and ended by a drop or by Close; a token that replaces another keeps it.
 	life *streams
+	// ending are the lifetimes of dropped credentials whose streams are not all over.
+	ending []*streams
 }
 
 // String and GoString keep a holder out of anything that prints it.
@@ -127,15 +131,28 @@ func (b *Bearer) Close() {
 			b.held.wipe()
 			b.held = nil
 		}
-		life := b.life
-		b.life = nil
 		b.mu.Unlock()
-		life.end()
+		b.endLife()
 		if b.stopped != nil {
 			<-b.stopped
 		}
 		b.reports.Wait()
 	})
+}
+
+// endLife ends the streams of the credential that was held, and those of any that was dropped before and is not over.
+func (b *Bearer) endLife() {
+	b.mu.Lock()
+	if b.life != nil {
+		b.ending = append(b.ending, b.life)
+		b.life = nil
+	}
+	lives := slices.Clone(b.ending)
+	b.mu.Unlock()
+	endAll(lives)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.ending = unfinished(b.ending)
 }
 
 // holding reports whether the holder has a token.
@@ -201,12 +218,10 @@ func (b *Bearer) drop(why string) {
 		b.held.wipe()
 		b.held = nil
 	}
-	life := b.life
-	b.life = nil
 	b.mu.Unlock()
 	// What was opened under the credential ends with it, before the drop returns. A token that replaces another is no
 	// drop: the streams opened under the first go on until they end of themselves.
-	life.end()
+	b.endLife()
 	if had {
 		b.log.Warnw(b.ctx, "connection credential dropped; requests are refused until the host serves a new one", "reason", why)
 	}
@@ -432,8 +447,30 @@ func (t *roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	out := utilnet.CloneRequest(req)
 	out.Header.Set("Authorization", authorization)
+	// The request ends with the credential: one that still waits to be sent when it is dropped, on a slow dial, is not sent.
+	// An upgrade already runs under the scope of its stream, which ends the same way.
+	over := func() {}
+	if !tie.IsUpgrade(req) {
+		ctx, cancel := context.WithCancel(out.Context())
+		sent := life.add(cancel)
+		if sent == nil {
+			cancel()
+			return nil, tie.RefuseRequest(req, errUnavailable)
+		}
+		out = out.WithContext(ctx)
+		over = func() {
+			life.remove(sent)
+			cancel()
+		}
+	}
 	response, err := t.WrappedRoundTripper().RoundTrip(out)
 	if err != nil {
+		// Where the request's context is over and the caller's is not, the drop cancelled it.
+		cut := out.Context().Err() != nil && req.Context().Err() == nil
+		over()
+		if cut {
+			return nil, tie.CutRequest(errUnavailable)
+		}
 		return nil, err
 	}
 	switch {
@@ -448,10 +485,31 @@ func (t *roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	body, ok := life.track(response.Body)
 	if !ok {
 		// The credential was dropped while the request was on its way: what it answered is not served.
-		return nil, errUnavailable
+		over()
+		return nil, tie.CutRequest(errUnavailable)
 	}
-	response.Body = body
+	response.Body = &requestBody{ReadCloser: body, over: over}
 	return response, nil
+}
+
+// requestBody is the body of a response, whose request is over once it is closed or read to its end.
+type requestBody struct {
+	io.ReadCloser
+	over func()
+}
+
+func (b *requestBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil {
+		b.over()
+	}
+	return n, err
+}
+
+func (b *requestBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.over()
+	return err
 }
 
 // scoped reports whether ctx is a scope of this holder's credential (Bearer.Scope as Generation.Scope marks it): a context that another

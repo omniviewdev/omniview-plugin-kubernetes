@@ -67,6 +67,8 @@ func NativeMutate(ctx context.Context, derive *facts.Native, client dynamic.Inte
 		if err != nil {
 			if request.DryRun {
 				err = nativeDryRunError(err)
+			} else {
+				err = resourcers.CutWriteError(err)
 			}
 			return resourcev2.Record{}, err
 		}
@@ -119,6 +121,9 @@ func NativeMutate(ctx context.Context, derive *facts.Native, client dynamic.Inte
 		}
 		preconditions := &metav1.Preconditions{UID: &uid, ResourceVersion: &revision}
 		if err := resource.Delete(ctx, request.Reference.Address.ID, metav1.DeleteOptions{Preconditions: preconditions, GracePeriodSeconds: grace}); err != nil {
+			if !request.DryRun {
+				err = resourcers.CutWriteError(err)
+			}
 			return resourcev2.Record{}, err
 		}
 		return record, nil

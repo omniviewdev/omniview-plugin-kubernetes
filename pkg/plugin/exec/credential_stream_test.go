@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"sync/atomic"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -34,6 +35,22 @@ func (h *scopedHold) Scope(ctx context.Context) (context.Context, context.Cancel
 	scoped, cancel := context.WithCancel(ctx)
 	h.drop.Store(&cancel)
 	return scoped, cancel
+}
+
+// idleTerminal is a terminal whose other end stays open and says nothing until the test is over.
+func idleTerminal(t *testing.T) *os.File {
+	t.Helper()
+	ends, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	require.NoError(t, err)
+	// Non-blocking, so that closing an end lets go of a read that waits on it.
+	require.NoError(t, syscall.SetNonblock(ends[0], true))
+	require.NoError(t, syscall.SetNonblock(ends[1], true))
+	tty, other := os.NewFile(uintptr(ends[0]), "tty"), os.NewFile(uintptr(ends[1]), "terminal")
+	t.Cleanup(func() {
+		require.NoError(t, other.Close())
+		require.NoError(t, tty.Close())
+	})
+	return tty
 }
 
 // A Pod shell is an upgraded connection that its executor owns, and ends with the context it was given. The shell of a generation that signs
@@ -81,9 +98,9 @@ func TestAPodShellEndsWhenTheCredentialOfItsGenerationIsDropped(t *testing.T) {
 		defer close(released)
 		return use(generation, &clients.ClientSet{Clientset: kube, StreamingClientset: kube, RESTConfig: cfg, Credential: hold})
 	}
-	file, err := os.CreateTemp(t.TempDir(), "terminal")
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, file.Close()) })
+	// A terminal that nobody types at: a read waits. One that is at its end, as an empty file is, closes the shell's input
+	// and ends the shell by itself.
+	file := idleTerminal(t)
 	pc := testPluginContext()
 	pc.Context = t.Context()
 	stop := make(chan error, 1)
