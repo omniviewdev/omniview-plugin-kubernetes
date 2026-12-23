@@ -1,0 +1,596 @@
+// The React Compiler compiles every module that is not a test file, and takes what a hook reads from a module-level variable for a constant: it would memoize the fakes below on their arguments and never see
+// the world they read change. They read the world on purpose (that is what they fake), so this module is not compiled.
+'use no memo';
+
+import type {
+  AccessRoute,
+  Binding,
+  PluginGraphBinding,
+  ConnectionReadinessPhase,
+  Count,
+  CountsAnswer,
+  CountsBinding,
+  DataState,
+  HostRecord,
+  QueryScope,
+  ResolvedResourceTarget,
+  ResourceType,
+  ResourceView,
+} from '@omniviewdev/runtime/ui/v2';
+import { useEffect, useSyncExternalStore } from 'react';
+import { vi } from 'vitest';
+
+// Test support only: nothing in the data layer imports this file. It imports nothing of the plugin's own, so that a test can mock the runtime's module with it (`vi.mock`'s factory imports it while that
+// module is being replaced: an import of the plugin's code here would import the runtime's module back).
+//
+// A fake of the runtime's hooks, for the tests that count REAL reads. A binding's view reads when a binding key appears and drops the read when the last observer of the key goes (a read that is still in flight is cancelled
+// with it, and the data of one that is not is gone). Here the same: a read STARTS when a component observes a binding key nobody observes, it stays in flight until the test answers it, and it is DROPPED when its
+// last observer leaves. Every read is kept, so a test can say how many were made, of what, and how many were in flight at once.
+
+/** What a read answers: the page's count and records, or the error it failed with. The count is left out for a page that carries none. */
+export type Outcome =
+  | { readonly count?: Count | undefined; readonly records?: readonly HostRecord[]; readonly nextCursor?: string }
+  | { readonly error: unknown };
+
+export type FakeRead = {
+  readonly id: number;
+  readonly key: string;
+  readonly targetId: string;
+  /** The type of the target the read was asked of. */
+  readonly type: string;
+  readonly pageSize: number;
+  readonly collection: boolean;
+  /** The connection the read was asked in. */
+  readonly connection: string;
+  /** The namespaces the read's target was resolved for: the values of a oneOf constraint on the namespace dimension, none for every namespace. */
+  readonly namespaces: readonly string[] | undefined;
+  /** How many components observe the read. It is dropped when the last one leaves. */
+  observers: number;
+  /** `cancelled`: it was dropped while it was in flight. */
+  state: 'pending' | 'answered' | 'failed' | 'cancelled';
+  page: ResourceView | undefined;
+  error: unknown;
+  /** The first rows a binding's read was told while its snapshot is still read (`fake.page`): some of the rows, in the order the source gave them. */
+  early: readonly HostRecord[] | undefined;
+};
+
+const NAME = { name: 'name', allowEmpty: false };
+const NAMESPACE = { name: 'namespace', allowEmpty: false };
+
+/** What the backend answers a read that asks a namespace of a type that lives in none, in the runtime's own error shape (`pkg/plugin/resource/native_read.go`, `nativeQuerySelection`). */
+const NAMESPACE_REFUSED = { code: 'INVALID_REQUEST', title: '', message: 'Cluster-scoped Kubernetes queries must not have a namespace dimension' };
+
+type CatalogKind = { readonly type: string; readonly kind: string; readonly namespaced: boolean; readonly identity?: { readonly group: string; readonly version: string } };
+
+/** What the plugin's catalog says of a kind it serves (`native_catalog.go`): a namespaced type has the namespace and the name for query dimensions, a cluster-scoped one the name. */
+export function catalogType(kind: CatalogKind): ResourceType {
+  const { group, version } = kind.identity ?? { group: kind.type.slice(4, kind.type.indexOf('/')), version: 'v1' };
+  const id = `kubernetes.object.v1/${group === '' ? version : `${group}/${version}`}`;
+  return {
+    type: kind.type,
+    displayName: kind.kind,
+    identityDimensions: kind.namespaced ? [NAMESPACE] : [],
+    queryDimensions: kind.namespaced ? [NAMESPACE, NAME] : [NAME],
+    representations: [{ id, revision: id }],
+    capabilities: [{ operation: 'enumerate', scope: [] }],
+  };
+}
+
+/** The kinds the fake catalog serves to begin with. `fake.reset` is given them. */
+let everything: readonly ResourceType[] = [];
+
+/** What `useConnectionMetadata` answers (the runtime's own shape, `connection/metadata.ts`), with the snapshot left as the test writes it. Nothing read: the runtime's own first state. */
+type Metadata = {
+  supported: boolean | undefined;
+  transportAvailable: boolean;
+  snapshot: unknown;
+  isLoading: boolean;
+  error: unknown;
+};
+
+const NO_METADATA: Metadata = {
+  supported: undefined,
+  transportAvailable: false,
+  snapshot: undefined,
+  isLoading: false,
+  error: undefined,
+};
+
+type World = {
+  phase: ConnectionReadinessPhase;
+  /** What the readiness says beside the phase (`useConnectionReadiness().message`). */
+  message: string | undefined;
+  connections: readonly { readonly id: string; readonly name?: string; readonly labels?: Readonly<Record<string, unknown>> }[];
+  connectionsPending: boolean;
+  /** The catalog; undefined while it has not answered. */
+  types: readonly ResourceType[] | undefined;
+  metadata: Metadata;
+};
+
+const initial = (): World => ({
+  phase: 'connected',
+  message: undefined,
+  connections: [{ id: 'kind-a' }],
+  connectionsPending: false,
+  types: everything,
+  metadata: NO_METADATA,
+});
+
+let world = initial();
+let version = 0;
+const listeners = new Set<() => void>();
+
+let reads: FakeRead[] = [];
+/** The reads that have an observer, by request key. */
+let live = new Map<string, FakeRead>();
+let sequence = 0;
+const targets = new Map<string, ResolvedResourceTarget>();
+
+const connect = vi.fn(() => Promise.resolve());
+const retry = vi.fn(() => Promise.resolve());
+const refetch = vi.fn(() => Promise.resolve());
+const metadataRefresh = vi.fn(() => Promise.resolve());
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+const getVersion = (): number => version;
+
+function notify(): void {
+  version += 1;
+  for (const listener of [...listeners]) {
+    listener();
+  }
+}
+
+const inFlight = (): readonly FakeRead[] =>
+  reads.filter((read) => read.state === 'pending' && read.observers > 0);
+
+/** The namespaces a target was resolved for: the values of a oneOf constraint on the namespace dimension, none for any. */
+function namespacesOf(scope: QueryScope): readonly string[] | undefined {
+  const entry = scope.find((constraint) => constraint.dimension === 'namespace');
+  return entry?.match === 'oneOf' ? entry.values : undefined;
+}
+
+/** What a binding's key says: the key is the JSON of the binding, which a read of the collection of one type is. */
+type BindingKey = { readonly binding: { readonly plugin: string; readonly connection: string; readonly type: string; readonly scope?: QueryScope }; readonly collection: true };
+
+/** The page that a binding's reader is told early is at most this many records (the host's own cap). */
+const BINDING_PAGE = 256;
+
+function start(key: string): FakeRead {
+  // The key is made by `useFakeBinding` below; parsing it back is how a read knows what it was asked.
+  const parsed = JSON.parse(key) as BindingKey;
+  sequence += 1;
+  const read: FakeRead = {
+    id: sequence,
+    key,
+    // The target the fake resolves for the same type and scope (`useFakeTarget`): its label is how the read stamps the rows it answers.
+    targetId: JSON.stringify([parsed.binding.connection, parsed.binding.type, parsed.binding.scope ?? null]),
+    type: parsed.binding.type,
+    pageSize: BINDING_PAGE,
+    collection: true,
+    connection: parsed.binding.connection,
+    namespaces: namespacesOf(parsed.binding.scope ?? []),
+    observers: 0,
+    state: 'pending',
+    page: undefined,
+    error: undefined,
+    early: undefined,
+  };
+  reads.push(read);
+  live.set(key, read);
+  return read;
+}
+
+/** A component observes a request key. The first observer starts the read; the last one to leave drops it. */
+function observe(key: string): () => void {
+  const read = live.get(key) ?? start(key);
+  read.observers += 1;
+  return () => {
+    read.observers -= 1;
+    if (read.observers === 0) {
+      live.delete(key);
+      if (read.state === 'pending') {
+        read.state = 'cancelled';
+      }
+    }
+  };
+}
+
+function useWorld(): void {
+  useSyncExternalStore(subscribe, getVersion);
+}
+
+function useFakeConnections(_options: { readonly plugin: string }) {
+  useWorld();
+  return {
+    connections: {
+      data: world.connectionsPending ? undefined : world.connections,
+      isPending: world.connectionsPending,
+    },
+  };
+}
+
+function useFakeReadiness({
+  enabled = true,
+}: {
+  readonly pluginID?: string;
+  readonly connectionID: string;
+  readonly enabled?: boolean;
+}) {
+  useWorld();
+  return { phase: enabled ? world.phase : 'checking', message: world.message, connect, retry };
+}
+
+/** The facts of a connection, as the runtime's hook answers them: nothing for a connection it is not asked about. */
+function useFakeMetadata({
+  connectionID,
+  enabled = true,
+}: {
+  readonly pluginID?: string;
+  readonly connectionID: string | undefined;
+  readonly enabled?: boolean;
+}) {
+  useWorld();
+  return {
+    ...(connectionID === undefined || !enabled ? NO_METADATA : world.metadata),
+    refresh: metadataRefresh,
+  };
+}
+
+function useFakeResourceTypes({
+  enabled = true,
+}: {
+  readonly pluginID?: string;
+  readonly route: AccessRoute;
+  readonly enabled?: boolean;
+}) {
+  useWorld();
+  return { resourceTypes: { data: enabled ? world.types : undefined, error: null, refetch } };
+}
+
+function useFakeTarget({
+  route,
+  type,
+  scope,
+  enabled = true,
+}: {
+  readonly pluginID?: string;
+  readonly route: AccessRoute;
+  readonly type: string;
+  readonly scope?: QueryScope;
+  readonly enabled?: boolean;
+}) {
+  useWorld();
+  // The backend refuses a namespace for a type that lives in none (INVALID_REQUEST): a hook that asks for one gets an error and no target.
+  const known = enabled ? (world.types ?? []).find((candidate) => candidate.type === type) : undefined;
+  const refused = known !== undefined && (scope?.some(({ dimension }) => dimension === 'namespace') ?? false) && !known.queryDimensions.some(({ name }) => name === 'namespace');
+  const error = refused ? NAMESPACE_REFUSED : null;
+  const representation = known?.representations[0]?.id;
+  const isFetching = false;
+  const served = enabled && !refused && world.phase === 'connected' && representation !== undefined;
+  if (!served) {
+    return { data: undefined, error, isFetching, refetch };
+  }
+
+  const targetId = JSON.stringify([route.connection, type, scope ?? null]);
+  const target = targets.get(targetId) ?? {
+    targetId,
+    target: {
+      route,
+      provider: 'kubernetes',
+      authority: 'local:test',
+      type,
+      scope: scope ?? [{ dimension: 'namespace', match: 'any' }],
+      representation,
+    },
+    authority: { continuity: 'connectionLocal', limitations: [] },
+    catalogRevision: 'revision-1',
+  };
+  targets.set(targetId, target);
+  return { data: target, error, isFetching, refetch };
+}
+
+const SOURCE = { owner: 'sessions', key: 'audience:digest' } as const;
+const REFUSED = { code: 'FORBIDDEN', class: 'denied', message: 'Access to this data was refused.' } as const;
+
+/**
+ * The state a binding's reader has, in the words the host tells (`DataState`; docs/views/MIGRATING.md, "Rows while a list loads"): the shapes of one reader of a source session, by what the source says. A test says what the
+ * source says and reads what the reader holds; the plugin reads these and no other words.
+ */
+export const dataStates = {
+  /** The first answer is on its way: nothing is held. */
+  loading: (): DataState => ({ phase: 'loading', freshness: 'stale', coverage: 'unknown', source: SOURCE }),
+  /** The first rows are held, and the snapshot is still being read: some of the rows, never all of them. */
+  page: (): DataState => ({ phase: 'loading', freshness: 'stale', coverage: 'partial', source: SOURCE }),
+  /** The snapshot is read and the source follows its cluster (`live`) or finished. `asOf` is when the host confirmed it: it changes with each snapshot. */
+  ready: ({ coverage = 'complete', live = true, asOf = '2026-12-20T10:00:01.000Z' }: { readonly coverage?: DataState['coverage']; readonly live?: boolean; readonly asOf?: string } = {}): DataState => ({ phase: 'ready', freshness: live ? 'live' : 'stale', coverage, asOf, source: SOURCE }),
+  /** A snapshot that is awaited again, over the rows the view holds. */
+  resync: (asOf = '2026-12-20T10:00:01.000Z'): DataState => ({ phase: 'loading', freshness: 'stale', coverage: 'unknown', asOf, source: SOURCE }),
+  denied: (code = 'FORBIDDEN'): DataState => ({ phase: 'denied', freshness: 'stale', coverage: 'unknown', source: SOURCE, error: { ...REFUSED, code } }),
+  unavailable: (asOf?: string): DataState => ({ phase: 'unavailable', freshness: 'stale', coverage: 'unknown', ...(asOf === undefined ? {} : { asOf }), source: SOURCE, error: { code: 'UNAVAILABLE', class: 'offline', message: 'This data cannot be reached right now.' } }),
+  failed: (asOf?: string): DataState => ({ phase: 'failed', freshness: 'stale', coverage: 'unknown', ...(asOf === undefined ? {} : { asOf }), source: SOURCE, error: { code: 'INTERNAL', class: 'internal', message: 'This data could not be read.' } }),
+  /** The view was closed: the host's reset that says closed, or a binding that is not open. */
+  idle: (): DataState => ({ phase: 'idle', freshness: 'stale', coverage: 'unknown', source: SOURCE }),
+};
+
+/** What an error of a read says, filed as the runtime files the same codes (`failedState`): a denial, a source that cannot be reached, or a failure. */
+export function failureState(error: unknown, asOf?: string): DataState {
+  const { code, status } = error as { readonly code?: string; readonly status?: number };
+  if (status === 401 || code === 'UNAUTHORIZED') return dataStates.denied('UNAUTHORIZED');
+  if (code === 'FORBIDDEN' || status === 403) return dataStates.denied();
+  if (code === 'UNAVAILABLE' || status === 502 || status === 503 || status === 504) return dataStates.unavailable(asOf);
+  return dataStates.failed(asOf);
+}
+
+const NO_RECORDS: readonly HostRecord[] = [];
+
+/** What a binding's reader holds, by the read behind it: its rows and its state. */
+function heldBy(read: FakeRead | undefined): { readonly data: readonly HostRecord[]; readonly state: DataState } {
+  if (read === undefined || read.state === 'cancelled') return { data: NO_RECORDS, state: dataStates.loading() };
+  const asOf = new Date(Date.UTC(2026, 11, 20, 10, 0, 0) + read.id * 1000).toISOString();
+  if (read.state === 'failed') return { data: NO_RECORDS, state: failureState(read.error) };
+  if (read.state === 'answered') {
+    const records = read.page?.records ?? NO_RECORDS;
+    return read.error === undefined || read.error === null
+      ? { data: records, state: dataStates.ready({ asOf, live: false }) }
+      : { data: records, state: failureState(read.error, asOf) };
+  }
+
+  return read.early === undefined ? { data: NO_RECORDS, state: dataStates.loading() } : { data: read.early, state: dataStates.page() };
+}
+
+/** What the host says of one type in a count: a number, exact or approximate, or the reason it has none. */
+export type CountSpec = { readonly count: number; readonly approximate?: boolean } | { readonly reason: 'loading' | 'noAccess' | 'unavailable' };
+
+/** A counts binding a component holds open, as the host would hold its upstream. */
+export type FakeCounts = {
+  readonly connection: string;
+  /** The namespaces it counts in; none for every namespace. */
+  readonly namespaces: readonly string[] | undefined;
+  readonly types: readonly string[];
+  observers: number;
+};
+
+/** The state of a binding that is not open: the same object, as the host's. */
+const IDLE: DataState = dataStates.idle();
+const NO_KIND: CountSpec = { reason: 'unavailable' };
+
+/** What the host counts, by type and the namespaces of the binding (`fake.count`). */
+let counted = new Map<string, CountSpec>();
+/** The state every counts binding is in (`fake.countsState`): ready and followed unless a test says otherwise. */
+let countsStanding: DataState = dataStates.ready();
+let counts: FakeCounts[] = [];
+let countsLive = new Map<string, FakeCounts>();
+/** The answer of a binding for one version of the world, so that a render that changed nothing is told the same object. */
+let countsAnswers = new Map<string, { readonly version: number; readonly answer: CountsAnswer }>();
+
+const countKey = (type: string, namespaces: readonly string[] | undefined): string => JSON.stringify([type, namespaces ?? []]);
+
+function observeCounts(key: string, binding: CountsBinding): () => void {
+  let held = countsLive.get(key);
+  if (held === undefined) {
+    held = { connection: binding.connection, namespaces: namespacesOf(binding.scope ?? []), types: binding.types, observers: 0 };
+    counts.push(held);
+    countsLive.set(key, held);
+  }
+
+  const observed = held;
+  observed.observers += 1;
+  return () => {
+    observed.observers -= 1;
+    if (observed.observers === 0) {
+      countsLive.delete(key);
+    }
+  };
+}
+
+function countsAnswer(key: string, { types, scope }: CountsBinding): CountsAnswer {
+  const held = countsAnswers.get(key);
+  if (held?.version === version) {
+    return held.answer;
+  }
+
+  const namespaces = namespacesOf(scope ?? []);
+  const answer = { rows: types.map((type) => ({ type, ...(counted.get(countKey(type, namespaces)) ?? NO_KIND) })) };
+  countsAnswers.set(key, { version, answer });
+  return answer;
+}
+
+/**
+ * The runtime's `useBinding`, for the sources the plugin reads: a `resources` binding, whose read starts when a binding key appears, as a collection's does, and answers as the test says (`fake.answer`, `fake.page`); and a `counts`
+ * binding, whose answer is what the test says the host counts (`fake.count`) in the state it says (`fake.countsState`).
+ */
+function useFakeBinding(binding: Binding | PluginGraphBinding | undefined) {
+  useWorld();
+  const asked = binding?.source === 'counts' ? binding : undefined;
+  const key = binding === undefined || world.phase !== 'connected' ? undefined : JSON.stringify(asked ?? { binding, collection: true });
+  useEffect(() => {
+    if (key === undefined) {
+      return undefined;
+    }
+
+    return asked === undefined ? observe(key) : observeCounts(key, asked);
+    // The key names the binding: a new object that says the same is no new binding.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+
+  if (asked !== undefined) {
+    return key === undefined ? { data: undefined, state: IDLE, refresh: refetch }
+      : { data: countsStanding.phase === 'ready' ? countsAnswer(key, asked) : undefined, state: countsStanding, refresh: refetch };
+  }
+
+  const read = key === undefined ? undefined : live.get(key);
+  // A binding that is not open holds nothing: no data for no binding, and no rows for one that waits for its connection.
+  const { data, state } = key === undefined ? { data: binding === undefined ? undefined : NO_RECORDS, state: IDLE } : heldBy(read);
+  // An answered read is one snapshot, which the host names while it vouches for it.
+  return { data, state, publication: state.phase === 'ready' && read !== undefined ? `publication:${String(read.id)}` : undefined, refresh: refetch };
+}
+
+/** The runtime's hooks, as fakes of one world. A test mocks `@omniviewdev/runtime/ui/v2` with them (`vi.mock`, spreading the actual module first) and reads their calls like any other mock's. */
+export const hooks = {
+  useBinding: vi.fn(useFakeBinding),
+  useConnections: vi.fn(useFakeConnections),
+  useConnectionReadiness: vi.fn(useFakeReadiness),
+  useResourceTypes: vi.fn(useFakeResourceTypes),
+  useResolvedResourceTarget: vi.fn(useFakeTarget),
+  useConnectionMetadata: vi.fn(useFakeMetadata),
+};
+
+/** The records a read answers, as the host's records of the target the read was resolved for. */
+function stamped(records: readonly HostRecord[], read: FakeRead): readonly HostRecord[] {
+  const target = targets.get(read.targetId)?.target;
+  if (target === undefined) throw new Error('The fixture received a page for a target it never resolved.');
+  return records.map((row) => ({
+    ...row, targetId: read.targetId, route: target.route,
+    record: {
+      ...row.record,
+      reference: { ...row.record.reference, address: { ...row.record.reference.address, provider: target.provider, authority: target.authority, type: target.type } },
+      representation: { id: target.representation, revision: target.representation },
+    },
+  }));
+}
+
+function pageOf(outcome: Exclude<Outcome, { readonly error: unknown }>, read: FakeRead): ResourceView {
+  const target = targets.get(read.targetId)?.target;
+  if (target === undefined) throw new Error('The fixture received a page for a target it never resolved.');
+  return {
+    records: stamped(outcome.records ?? [], read),
+    sourcePage: {
+      ...(outcome.count === undefined ? {} : { count: outcome.count }),
+      nextCursor: outcome.nextCursor,
+      coverage: { kind: 'complete', paths: [] },
+      consistency: 'snapshot',
+    },
+    view: read.collection ? {
+      viewGeneration: String(read.id),
+      readableGeneration: String(read.id),
+      continuity: 'bestEffort',
+      coverage: { enumeration: 'exhausted', consistency: 'bestEffort', limitations: [] },
+      count: outcome.count ?? { kind: 'unknown' },
+    } : undefined,
+  } as ResourceView;
+}
+
+/** The world the fake runtime holds, and the reads it has seen. */
+export const fake = {
+  /** Back to a connected connection, `kind-a`, that serves every kind it is given, with no read ever made. Call it before each test. */
+  reset(kinds: readonly CatalogKind[]): void {
+    everything = kinds.map(catalogType);
+    world = initial();
+    reads = [];
+    live = new Map();
+    sequence = 0;
+    counted = new Map();
+    countsStanding = dataStates.ready();
+    counts = [];
+    countsLive = new Map();
+    countsAnswers = new Map();
+    targets.clear();
+    version = 0;
+    for (const mock of [connect, retry, refetch, metadataRefresh, ...Object.values(hooks)]) {
+      mock.mockClear();
+    }
+  },
+
+  /** The connection's `retry` of a failed check and the collections' `refetch`, which a Retry and a Refresh ask for; and the facts' `refresh`. */
+  connectionRetry: retry,
+  refetch,
+  metadataRefresh,
+
+  /** Changes the world, and tells every component that reads it. Call it inside `act`. */
+  set(patch: Partial<World>): void {
+    world = { ...world, ...patch };
+    notify();
+  },
+
+  /** The kinds the catalog serves, from now on. */
+  serve(kinds: readonly CatalogKind[]): void {
+    fake.set({ types: kinds.map(catalogType) });
+  },
+
+  /** What the host counts of a type, in the namespaces given or (with none) in every namespace, until the test says otherwise. Call it inside `act` once components are mounted. */
+  count(type: string, spec: CountSpec, ...namespaces: readonly string[]): void {
+    counted.set(countKey(type, namespaces), spec);
+    notify();
+  },
+
+  /** The state every counts binding is in from now on (`dataStates`): ready and followed to begin with. Call it inside `act` once components are mounted. */
+  countsState(state: DataState): void {
+    countsStanding = state;
+    notify();
+  },
+
+  /** Every counts binding that was opened, in the order they opened. */
+  get counts(): readonly FakeCounts[] {
+    return counts;
+  },
+
+  /** The counts bindings that are held open now. */
+  openCounts(): readonly FakeCounts[] {
+    return [...countsLive.values()];
+  },
+
+  /** Every read that was started, in the order they started. */
+  get reads(): readonly FakeRead[] {
+    return reads;
+  },
+
+  /** The reads that are in flight now (observed and not answered), in the order they started. */
+  pending(filter: (read: FakeRead) => boolean = () => true): readonly FakeRead[] {
+    return inFlight().filter(filter);
+  },
+
+  /** The reads that were dropped while they were in flight. */
+  cancelled(): readonly FakeRead[] {
+    return reads.filter((read) => read.state === 'cancelled');
+  },
+
+  /** The connection's `connect`: a read never calls it. */
+  connect,
+
+  /** Answers one read, from outside React: call it inside `act`. */
+  answer(read: FakeRead, outcome: Outcome = { count: { kind: 'exact', value: '1' } }): void {
+    if (read.state !== 'pending') {
+      throw new Error(`The read of ${read.type} is ${read.state}: it cannot be answered`);
+    }
+
+    if ('error' in outcome) {
+      read.state = 'failed';
+      read.error = outcome.error;
+    } else {
+      read.state = 'answered';
+      read.page = pageOf(outcome, read);
+    }
+
+    notify();
+  },
+
+  /**
+   * A read that answered and then failed to refresh, as a control plane that stops answering under an open page does: the page it held stays, with the failure beside it, as the runtime's query keeps the data of a
+   * refetch that failed. Call it inside `act`.
+   */
+  degrade(read: FakeRead, error: unknown): void {
+    if (read.state !== 'answered') {
+      throw new Error(`The read of ${read.type} is ${read.state}: it holds no page to keep`);
+    }
+
+    read.error = error;
+    notify();
+  },
+
+  /** Tells a binding's read the first rows of its snapshot: some of the rows, while the snapshot is still being read. Call it inside `act`. */
+  page(read: FakeRead, records: readonly HostRecord[]): void {
+    if (read.state !== 'pending') {
+      throw new Error(`The read of ${read.type} is ${read.state}: it cannot be told a page`);
+    }
+
+    read.early = stamped(records.slice(0, BINDING_PAGE), read);
+    notify();
+  },
+};

@@ -57,15 +57,15 @@ func TestNativeDeadlineDeliversTheNamespacesThatFinished(t *testing.T) {
 			t.Fatalf("complete=%v warnings=%v, want an incomplete response with one warning", response.Complete, response.Warnings)
 		}
 		after := scanSeries(t)
-		if got := after["scans|outcome=ok"] - before["scans|outcome=ok"]; got != 4 {
+		if got := after["ops|event=scan,outcome=ok"] - before["ops|event=scan,outcome=ok"]; got != 4 {
 			t.Fatalf("%v scans finished ok, want 4", got)
 		}
-		if got := after["scans|outcome=timeout"] - before["scans|outcome=timeout"]; got != 1 {
+		if got := after["ops|event=scan,outcome=timeout"] - before["ops|event=scan,outcome=timeout"]; got != 1 {
 			t.Fatalf("%v scans timed out, want 1", got)
 		}
 		// The query delivered, so it is not an abandoned query.
 		for _, reason := range []string{"caller", "deadline", "retired"} {
-			if after["cancellations|reason="+reason] != before["cancellations|reason="+reason] {
+			if after["ops|event=cancellation,reason="+reason] != before["ops|event=cancellation,reason="+reason] {
 				t.Fatalf("a delivered query counted as a %s cancellation", reason)
 			}
 		}

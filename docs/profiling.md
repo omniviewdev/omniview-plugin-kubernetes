@@ -1,6 +1,6 @@
 # Profiling the plugin
 
-Counters and spans are described in [diagnostics.md](diagnostics.md). This page covers pprof profiling of the plugin process, and the two benchmarks that reproduce its hot paths without a cluster.
+Counters and spans are described in [diagnostics.md](diagnostics.md). This page covers pprof profiling of the plugin process and benchmarks that reproduce its hot paths without a cluster.
 
 Steps are marked **verified** when they were executed while writing this page, and **needs a running host** when they depend on the desktop app and were checked against the source only.
 
@@ -20,7 +20,7 @@ With that variable set, the plugin:
 
 - starts the SDK profiling server on `127.0.0.1` with a random port,
 - samples contended mutexes (`runtime.SetMutexProfileFraction(10)`) and blocking events (`runtime.SetBlockProfileRate(100000)`, one sample per 100 µs blocked), so the `mutex` and `block` profiles are populated,
-- tags CPU profile samples with the `phase` and `connection` labels described below.
+- tags CPU profile samples with the `phase` label described below.
 
 Without the variable none of this is active: the mutex and block profiles stay empty, labels are not applied, and there is no listener.
 
@@ -80,17 +80,17 @@ Samples carry these labels while the plugin does the named work:
 |---|---|
 | `client_build` | Building the Kubernetes clients for a connection (`LoadResourceKubeClients`) |
 | `connect` | Connection start and catalog acquisition |
+| `catalog` | Validating and filtering an ordinary catalog read when the connection has no reusable result |
 | `source` | A resource source session: informer attach, snapshot delivery, live loop |
 | `convert` | Converting one informer object into the record the SDK emitter sends (nested in `source`, so it replaces the `source` label on those samples) |
 | `metrics_scan` | A native metrics query |
 
-`connection` is the connection ID and is bounded by the number of kubeconfig contexts. Resource names are never used as label values.
+`phase` is the only label. Connection IDs (which embed the kube context name), resource names and namespaces are never used as label values.
 
 ```bash
 go tool pprof -tags cpu.pprof                      # which labels and values exist
 go tool pprof -top -tagfocus=phase=convert cpu.pprof
 go tool pprof -top -tagfocus=phase=source cpu.pprof
-go tool pprof -top -tagfocus=connection=my-context cpu.pprof
 go tool pprof -top -tagignore=phase=source cpu.pprof
 ```
 
@@ -98,7 +98,15 @@ Work done by SDK goroutines (for example the gRPC send loop) is not labeled; it 
 
 ## Deterministic benchmarks (verified)
 
-Neither needs a cluster, a host or the network.
+These benchmarks need no cluster, host or external network.
+
+### Relationship declarations
+
+`BenchmarkNativeRelationshipDeclarations` reads one declaration set over in-memory gRPC, one call per kind. The first case uses the relationship fixture. The larger cases add synthetic kinds until the catalog has 200 or 500 entries. Timing starts after discovery and the first catalog read. This isolates the cost of metadata checks, not the time to list resources or render a graph.
+
+```bash
+GOWORK=off GOMAXPROCS=2 go test ./pkg/plugin/resource -run '^$' -bench '^BenchmarkNativeRelationshipDeclarations$' -benchtime=1x -benchmem
+```
 
 ### Connection and source profile
 

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
@@ -67,7 +68,7 @@ func TestWorkloadActionDiagnostics(t *testing.T) {
 }
 
 func TestRolloutStreamDiagnosticsWatchAndCancellation(t *testing.T) {
-	type streamFunc func(context.Context, *clients.ClientSet, resource.ActionRequest, chan<- resource.ActionEvent) error
+	type streamFunc func(context.Context, *clients.ClientSet, resource.ActionRequest, chan<- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]) error
 	for _, kind := range []string{"deployment", "statefulset", "daemonset"} {
 		for _, cancelStream := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/cancel=%t", kind, cancelStream), func(t *testing.T) {
@@ -94,13 +95,13 @@ func TestRolloutStreamDiagnosticsWatchAndCancellation(t *testing.T) {
 				})
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
-				events := make(chan resource.ActionEvent, 1)
+				events := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 1)
 				done := make(chan error, 1)
 				go func() {
 					done <- run(ctx, &clients.ClientSet{KubeClient: kube}, workloadActionRequest("restart", "private-name", "private-namespace", nil), events)
 				}()
 				if cancelStream {
-					require.Equal(t, "ready", (<-events).Type)
+					require.Equal(t, sdkaction.EventReady, (<-events).Type)
 					cancel()
 				}
 				require.Error(t, <-done)
@@ -112,7 +113,7 @@ func TestRolloutStreamDiagnosticsWatchAndCancellation(t *testing.T) {
 					require.Equal(t, "canceled", fields["error_class"])
 				} else {
 					require.Equal(t, "watch", fields["operation"])
-					require.Equal(t, "failure", fields["outcome"])
+					require.Equal(t, "unknown", fields["outcome"])
 				}
 				require.NotContains(t, fmt.Sprint(fields), "private-watch-error")
 			})
@@ -141,9 +142,13 @@ func TestRolloutDiagnosticSpanIdentity(t *testing.T) {
 	for _, attr := range spans[0].Attributes {
 		attrs[string(attr.Key)] = attr.Value.AsString()
 	}
-	require.Equal(t, "connection-a", attrs["connection"])
-	require.Equal(t, "k8s:apps/deployments", attrs["resource.type"])
-	require.Equal(t, "work", attrs["resource.id"])
-	require.Equal(t, "namespace-a", attrs["resource.namespace"])
+	for _, key := range []string{"connection", "resource.id", "resource.namespace"} {
+		require.NotContains(t, attrs, key)
+	}
+	require.Equal(t, "kubernetes.action", spans[0].Name)
+	require.Equal(t, "restart", attrs["omniview.op.name"])
+	require.Equal(t, "apps", attrs["omniview.resource.kind_class"])
+	require.Equal(t, "run", attrs["omniview.action.mode"])
+	require.NotContains(t, attrs, "resource.type")
 	require.Equal(t, "success", attrs["outcome"])
 }

@@ -1,0 +1,882 @@
+# Registry fragment of the Kubernetes plugin (plan 03 section 2.6): the spans, span attributes and metrics
+# the plugin emits. Except for resource.provider.request, span names are under "kubernetes.".
+# The plugin declares no omniview.* key
+# except the two that K5 names (omniview.k8s.scope, omniview.action.mode). Core registry keys are
+# repeated so that the fragment is valid alone; the host merges the values of omniview.op.name.
+#
+# pkg/diag.TestSpanInventoryIsDeclared holds this file to the code and to
+# telemetry/span-inventory.golden.json, which `go test ./pkg/diag -update-span-inventory` rewrites.
+# Dynamic parts of a span name are bounded: kubernetes.resource.<verb> is one of get, list, create,
+# update, delete, mutate; kubernetes.helm.release.<action> is one of the declared Helm actions;
+# the action of kubernetes.action is the omniview.op.name attribute, never part of the name.
+version: 1
+
+# Metrics are the plugin's own diagnostics (sdkdiag registry); the SDK adds four sdk.* metrics to the same
+# registry; a schema 2 host grants 32 by default (24 to a schema 1 host). pkg/diag.TestMetricInventoryIsDeclared holds this section to the code.
+
+attributes:
+  action:
+    type: string
+    class: local
+    owner: kubernetes
+    max_len: 64
+    note: "legacy key: the ID of a Helm release action; local until the Helm spans move to omniview.op.name"
+  attempt:
+    type: int
+    class: technical
+    owner: kubernetes
+  auth.strategy:
+    type: string
+    class: technical
+    owner: kubernetes
+    max_len: 64
+  budget_exhausted:
+    type: bool
+    class: technical
+    owner: kubernetes
+  bytes:
+    type: int
+    class: technical
+    owner: kubernetes
+  cache:
+    type: enum
+    values: [hit, miss]
+    class: technical
+    owner: kubernetes
+  cache.hit:
+    type: bool
+    class: technical
+    owner: kubernetes
+  cached:
+    type: bool
+    class: technical
+    owner: kubernetes
+  cause:
+    type: string
+    class: technical
+    owner: kubernetes
+    max_len: 64
+  changed:
+    type: bool
+    class: technical
+    owner: kubernetes
+  changes:
+    type: int
+    class: technical
+    owner: kubernetes
+  conflicts:
+    type: int
+    class: technical
+    owner: kubernetes
+  continued:
+    type: bool
+    class: technical
+    owner: kubernetes
+  cordon.known:
+    type: bool
+    class: technical
+    owner: kubernetes
+  cordon.succeeded:
+    type: bool
+    class: technical
+    owner: kubernetes
+  count:
+    type: string
+    class: technical
+    owner: kubernetes
+    max_len: 64
+  dry_run:
+    type: bool
+    class: technical
+    owner: kubernetes
+    note: "the call only tried a write (dryRun=All): it stored nothing"
+  duration_ms:
+    type: int
+    class: technical
+    owner: kubernetes
+    note: "legacy key: milliseconds; the duration_bucket replaces it when the spans move to buckets"
+  error.class:
+    type: string
+    class: technical
+    owner: kubernetes
+    max_len: 64
+    note: "legacy dialect of error.type: the plugin error class (diag.Classification.Class)"
+  error.reason:
+    type: string
+    class: technical
+    owner: kubernetes
+    max_len: 64
+    note: "legacy key: the reason of a transport failure"
+  error.type:
+    type: string
+    class: technical
+    owner: kubernetes
+    max_len: 64
+  event:
+    type: enum
+    values: [added, api_call, cancellation, check, client_build, deleted, modified, object, page, scan, token_refresh]
+    class: technical
+    owner: kubernetes
+  follow:
+    type: bool
+    class: technical
+    owner: kubernetes
+  forward.kind:
+    type: string
+    class: local
+    owner: kubernetes
+    max_len: 64
+    note: "legacy key: the kind of a port forward; local"
+  include_previous:
+    type: bool
+    class: technical
+    owner: kubernetes
+  items:
+    type: int
+    class: technical
+    owner: kubernetes
+  k8s.reason:
+    type: string
+    class: technical
+    owner: kubernetes
+    max_len: 64
+    note: "the reason of an API status, from a closed list; other values map to Other"
+  k8s.status_code:
+    type: int
+    class: technical
+    owner: kubernetes
+    note: "the HTTP status code of an API status"
+  kind:
+    type: string
+    class: local
+    owner: kubernetes
+    max_len: 64
+    note: "legacy key: the kind of a Helm repository operation; local"
+  latest:
+    type: int
+    class: technical
+    owner: kubernetes
+  leases:
+    type: int
+    class: technical
+    owner: kubernetes
+  metric_ids:
+    type: int
+    class: technical
+    owner: kubernetes
+  metrics:
+    type: int
+    class: technical
+    owner: kubernetes
+  named:
+    type: bool
+    class: technical
+    owner: kubernetes
+  names:
+    type: int
+    class: technical
+    owner: kubernetes
+  namespaces:
+    type: int
+    class: technical
+    owner: kubernetes
+  omniview.action.mode:
+    type: enum
+    values: [run, preview]
+    class: technical
+    owner: kubernetes
+    note: "run for an action, preview for its dry run"
+  omniview.count_bucket:
+    type: enum
+    values: ["0", "1", 2-10, 11-50, 51-200, 201-1000, 1001+]
+    class: technical
+    owner: core
+    note: "privacy.Bucket(n)"
+  omniview.k8s.scope:
+    type: enum
+    values: [cluster, namespace, all_namespaces]
+    class: technical
+    owner: kubernetes
+    note: "scope class of a request: the cluster, one namespace, or all namespaces; never a namespace name"
+  http.request.method:
+    type: string
+    class: technical
+    owner: core
+    max_len: 16
+  http.response.status_code:
+    type: int
+    class: technical
+    owner: core
+  plugin_id:
+    type: string
+    class: technical
+    owner: core
+    max_len: 64
+  omniview.error.code:
+    type: string
+    class: technical
+    owner: core
+    max_len: 64
+  omniview.outcome:
+    type: enum
+    values: [success, error, canceled, timeout]
+    class: technical
+    owner: core
+  omniview.resource.kind:
+    type: enum
+    values: [pod, deployment, cronjob, statefulset, daemonset, replicaset, job, service, namespace, node, other]
+    class: technical
+    owner: core
+  omniview.op.name:
+    type: enum
+    values: [other, cordon, uncordon, drain, add-taint, remove-taint, get-conditions, trigger, suspend, resume, pause, scale, restart, rollout-restart, exec, get, list, watch]
+    class: technical
+    owner: core
+    note: "the declared action or native read operation, else other; extends the core enum"
+  omniview.resource.kind_class:
+    type: enum
+    values: [core, apps, batch, networking, storage, rbac, crd, other]
+    class: technical
+    owner: core
+    note: "never the raw kind for CRDs"
+  operation:
+    type: string
+    class: technical
+    owner: kubernetes
+    max_len: 64
+  outcome:
+    type: string
+    class: technical
+    owner: kubernetes
+    max_len: 64
+  page_size:
+    type: int
+    class: technical
+    owner: kubernetes
+  pages:
+    type: int
+    class: technical
+    owner: kubernetes
+  phase:
+    type: string
+    class: technical
+    owner: kubernetes
+    max_len: 64
+  plugin:
+    type: string
+    class: technical
+    owner: kubernetes
+    max_len: 64
+  pods.removed:
+    type: int
+    class: technical
+    owner: kubernetes
+  pods.selected:
+    type: int
+    class: technical
+    owner: kubernetes
+  pods.skipped:
+    type: int
+    class: technical
+    owner: kubernetes
+  queue:
+    type: enum
+    values: [source_events]
+    class: technical
+    owner: kubernetes
+  replay.bytes:
+    type: int
+    class: technical
+    owner: kubernetes
+  replay.lines:
+    type: int
+    class: technical
+    owner: kubernetes
+  replay.unknown:
+    type: bool
+    class: technical
+    owner: kubernetes
+  resource.kind:
+    type: string
+    class: local
+    owner: kubernetes
+    max_len: 64
+    note: "legacy key: the name of a log feed; local until it moves to omniview.resource.kind_class"
+  resource.type:
+    type: string
+    class: local
+    owner: kubernetes
+    max_len: 64
+    note: "legacy key: a resource type of the plugin; local until the remaining spans move to omniview.resource.kind_class"
+  results:
+    type: int
+    class: technical
+    owner: kubernetes
+  selection.known:
+    type: bool
+    class: technical
+    owner: kubernetes
+  served_types:
+    type: int
+    class: technical
+    owner: kubernetes
+  shape:
+    type: string
+    class: technical
+    owner: kubernetes
+    max_len: 64
+  source:
+    type: string
+    class: technical
+    owner: kubernetes
+    max_len: 64
+  stage:
+    type: string
+    class: technical
+    owner: kubernetes
+    max_len: 64
+  state:
+    type: enum
+    values: [ended, failed, open, started]
+    class: technical
+    owner: kubernetes
+  status:
+    type: string
+    class: technical
+    owner: kubernetes
+    max_len: 64
+  sync_ms:
+    type: int
+    class: technical
+    owner: kubernetes
+  tail_lines:
+    type: int
+    class: technical
+    owner: kubernetes
+  targets:
+    type: int
+    class: technical
+    owner: kubernetes
+  timeout_ms:
+    type: int
+    class: technical
+    owner: kubernetes
+  trigger:
+    type: string
+    class: technical
+    owner: kubernetes
+    max_len: 64
+  version_pinned:
+    type: bool
+    class: technical
+    owner: kubernetes
+  wait_ms:
+    type: int
+    class: technical
+    owner: kubernetes
+  watch.code:
+    type: string
+    class: technical
+    owner: kubernetes
+    max_len: 64
+  budget_reason:
+    type: string
+    class: technical
+    owner: kubernetes
+    max_len: 64
+  candidates:
+    type: int
+    class: technical
+    owner: kubernetes
+  create_ms:
+    type: int
+    class: technical
+    owner: kubernetes
+  discovered_lists:
+    type: int
+    class: technical
+    owner: kubernetes
+  failed_groups:
+    type: int
+    class: technical
+    owner: kubernetes
+  pods_listed:
+    type: int
+    class: technical
+    owner: kubernetes
+  prometheus.found:
+    type: bool
+    class: technical
+    owner: kubernetes
+  reason:
+    type: string
+    class: technical
+    owner: kubernetes
+    max_len: 64
+  reason_class:
+    type: enum
+    values: [canceled, denied, eof, expired, other, too_large, unavailable]
+    class: technical
+    owner: kubernetes
+  selected_ready:
+    type: bool
+    class: technical
+    owner: kubernetes
+  transport:
+    type: string
+    class: technical
+    owner: kubernetes
+    max_len: 64
+
+spans:
+  kubernetes.action:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [error.class, k8s.reason, k8s.status_code, omniview.action.mode, omniview.op.name, omniview.resource.kind_class, operation, outcome, plugin, stage]
+  kubernetes.action.preflight:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [error.class, k8s.reason, k8s.status_code, omniview.op.name, omniview.resource.kind_class, outcome, plugin, stage]
+  kubernetes.auth.eks.token:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [cached, error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome]
+  kubernetes.catalog.refresh:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [changed, duration_ms, error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome, served_types]
+  kubernetes.client.build:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [auth.strategy, error.class, error.reason, error.type, k8s.reason, k8s.status_code, operation, outcome]
+  kubernetes.connection.backoff:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: []
+  kubernetes.connection.check:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [cause, error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome, status]
+  kubernetes.connection.decode:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: []
+  kubernetes.connection.identity:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: []
+  kubernetes.connection.limiter:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: []
+  kubernetes.connection.request:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: []
+  kubernetes.connection.response:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: []
+  kubernetes.connection.retry:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: []
+  kubernetes.data.access:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [changes, conflicts, duration_ms, error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome, resource.type]
+  kubernetes.data.inspect:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [duration_ms, error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome, resource.type]
+  kubernetes.data.update:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [changes, conflicts, duration_ms, error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome, resource.type]
+  kubernetes.helm.action:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [action, error.class, k8s.reason, k8s.status_code, outcome, plugin, resource.type, stage]
+  kubernetes.helm.release.diff_revisions:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [action, error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome]
+  kubernetes.helm.release.dry_run_install:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [action, error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome]
+  kubernetes.helm.release.dry_run_upgrade:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [action, error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome]
+  kubernetes.helm.release.get_history:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [action, error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome]
+  kubernetes.helm.release.get_hooks:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [action, error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome]
+  kubernetes.helm.release.get_manifest:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [action, error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome]
+  kubernetes.helm.release.get_notes:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [action, error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome]
+  kubernetes.helm.release.get_values:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [action, error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome]
+  kubernetes.helm.release.install:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [action, error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome]
+  kubernetes.helm.release.list:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [bytes, continued, error.class, error.reason, error.type, items, k8s.reason, k8s.status_code, latest, named, outcome, page_size, pages]
+  kubernetes.helm.release.other:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [action, error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome]
+  kubernetes.helm.release.rollback:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [action, error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome]
+  kubernetes.helm.release.test:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [action, error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome]
+  kubernetes.helm.release.uninstall:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [action, error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome]
+  kubernetes.helm.release.upgrade:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [action, error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome]
+  kubernetes.helm.repo.index:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [error.class, error.reason, error.type, k8s.reason, k8s.status_code, kind, outcome, stage, version_pinned]
+  kubernetes.informer.retire:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [error.class, error.reason, error.type, k8s.reason, k8s.status_code, leases, omniview.resource.kind_class, outcome, trigger, wait_ms]
+  kubernetes.logs.replay.count:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [error.class, error.reason, error.type, follow, include_previous, k8s.reason, k8s.status_code, outcome, replay.bytes, replay.lines, replay.unknown, tail_lines]
+  kubernetes.logs.stream.open:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [error.class, error.reason, error.type, follow, include_previous, k8s.reason, k8s.status_code, outcome, replay.bytes, replay.lines, replay.unknown, tail_lines]
+  kubernetes.logs.watch:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [attempt, error.class, error.reason, error.type, items, k8s.reason, k8s.status_code, outcome, phase, resource.kind]
+  kubernetes.metric.query:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [budget_exhausted, cache.hit, error.class, error.reason, error.type, k8s.reason, k8s.status_code, metric_ids, metrics, omniview.resource.kind_class, outcome, results, shape, source, status, targets]
+  kubernetes.metric.tunnel.open:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome]
+  kubernetes.node.drain:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [action, cordon.known, cordon.succeeded, error.class, k8s.reason, k8s.status_code, operation, outcome, plugin, pods.removed, pods.selected, pods.skipped, resource.type, selection.known, stage]
+  kubernetes.node.drain.preflight:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [error.class, k8s.reason, k8s.status_code, omniview.op.name, omniview.resource.kind_class, operation, outcome, plugin, stage]
+  kubernetes.pod.exec.admission:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [action, error.class, k8s.reason, k8s.status_code, operation, outcome, plugin, resource.type, stage]
+  kubernetes.pod.exec.native:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [action, error.class, k8s.reason, k8s.status_code, operation, outcome, plugin, resource.type, stage]
+  kubernetes.pod.exec.stream:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: []
+  kubernetes.portforward.session.open:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [error.class, error.reason, error.type, forward.kind, k8s.reason, k8s.status_code, omniview.resource.kind_class, outcome]
+  kubernetes.resource.create:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [continued, count, dry_run, duration_ms, error.class, error.reason, error.type, items, k8s.reason, k8s.status_code, names, namespaces, omniview.count_bucket, omniview.k8s.scope, omniview.resource.kind_class, outcome]
+  kubernetes.resource.delete:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [continued, count, dry_run, duration_ms, error.class, error.reason, error.type, items, k8s.reason, k8s.status_code, names, namespaces, omniview.count_bucket, omniview.k8s.scope, omniview.resource.kind_class, outcome]
+  kubernetes.resource.get:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [continued, count, dry_run, duration_ms, error.class, error.reason, error.type, items, k8s.reason, k8s.status_code, names, namespaces, omniview.count_bucket, omniview.k8s.scope, omniview.resource.kind_class, outcome]
+  kubernetes.resource.list:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [continued, count, dry_run, duration_ms, error.class, error.reason, error.type, items, k8s.reason, k8s.status_code, names, namespaces, omniview.count_bucket, omniview.k8s.scope, omniview.resource.kind_class, outcome]
+  resource.provider.request:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [attempt, error.type, http.request.method, http.response.status_code, omniview.error.code, omniview.op.name, omniview.outcome, omniview.resource.kind, plugin_id]
+  kubernetes.resource.mutate:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [continued, count, dry_run, duration_ms, error.class, error.reason, error.type, items, k8s.reason, k8s.status_code, names, namespaces, omniview.count_bucket, omniview.k8s.scope, omniview.resource.kind_class, outcome]
+  kubernetes.resource.update:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [continued, count, dry_run, duration_ms, error.class, error.reason, error.type, items, k8s.reason, k8s.status_code, names, namespaces, omniview.count_bucket, omniview.k8s.scope, omniview.resource.kind_class, outcome]
+  kubernetes.rollout.preflight:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [error.class, k8s.reason, k8s.status_code, omniview.op.name, omniview.resource.kind_class, operation, outcome, plugin, stage]
+  kubernetes.schema.fetch:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [error.class, error.reason, error.type, k8s.reason, k8s.status_code, omniview.resource.kind_class, outcome]
+  kubernetes.secret.reveal:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [duration_ms, error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome]
+  kubernetes.source.snapshot:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [error.class, error.reason, error.type, k8s.reason, k8s.status_code, omniview.resource.kind_class, outcome, sync_ms, timeout_ms, watch.code]
+
+metrics:
+  omniview.plugin.self.api.duration:
+    instrument: histogram
+    unit: ms
+    aggregation: exponential
+    owner: kubernetes
+    expires: never
+    attributes: [operation, outcome]
+    note: "milliseconds, exponential buckets; its _count is the API call count; operation is read, write or delete; watches are not timed"
+  omniview.plugin.self.catalog.read.duration:
+    instrument: histogram
+    unit: ms
+    aggregation: exponential
+    owner: kubernetes
+    expires: never
+    attributes: [cache, outcome]
+  omniview.plugin.self.catalog.refreshes:
+    instrument: counter
+    unit: "{refresh}"
+    owner: kubernetes
+    expires: never
+    attributes: [outcome]
+  omniview.plugin.self.connection.events:
+    instrument: counter
+    unit: "{event}"
+    owner: kubernetes
+    expires: never
+    attributes: [event, outcome]
+    note: "event is check, token_refresh or client_build; outcome is success, failure, canceled, timeout or other"
+  omniview.plugin.self.informer.relists:
+    instrument: counter
+    unit: "{relist}"
+    owner: kubernetes
+    expires: never
+    attributes: [reason_class]
+    note: "reason_class is expired or too_large: the watch errors that force the informer to list again"
+  omniview.plugin.self.informer.sources:
+    instrument: gauge
+    unit: "{source}"
+    owner: kubernetes
+    expires: never
+    attributes: []
+  omniview.plugin.self.logs.watch.restarts:
+    instrument: counter
+    unit: "{restart}"
+    owner: kubernetes
+    expires: never
+    attributes: [reason]
+  omniview.plugin.self.native_scan.bytes:
+    instrument: counter
+    unit: By
+    owner: kubernetes
+    expires: never
+    attributes: [operation]
+  omniview.plugin.self.native_scan.ops:
+    instrument: counter
+    unit: "{op}"
+    owner: kubernetes
+    expires: never
+    attributes: [event, operation, outcome, reason]
+    note: "event api_call, page and object carry operation; scan carries outcome; cancellation carries reason; at most 15 series"
+  omniview.plugin.self.portforward.sessions:
+    instrument: counter
+    unit: "{session}"
+    owner: kubernetes
+    expires: never
+    attributes: [state]
+  omniview.plugin.self.relationships.declarations:
+    instrument: counter
+    unit: "{call}"
+    owner: kubernetes
+    expires: never
+    attributes: [outcome]
+  omniview.plugin.self.source.events_dropped:
+    instrument: counter
+    unit: "{event}"
+    owner: kubernetes
+    expires: never
+    attributes: [reason]
+    note: "reason is queue_overflow, unexpected_object_type or unexpected_tombstone_type"
+  omniview.plugin.self.source.queue.depth:
+    instrument: gauge
+    unit: "{event}"
+    owner: kubernetes
+    expires: never
+    attributes: [queue]
+    note: "the last depth any source wrote"
+  omniview.plugin.self.source.sync.duration:
+    instrument: histogram
+    unit: ms
+    aggregation: exponential
+    owner: kubernetes
+    expires: never
+    attributes: [outcome]
+  omniview.plugin.self.watch.errors:
+    instrument: counter
+    unit: "{error}"
+    owner: kubernetes
+    expires: never
+    attributes: [reason_class]
+    note: "reason_class is expired, too_large, eof, denied, unavailable, canceled or other"
+  omniview.plugin.self.watch.events:
+    instrument: counter
+    unit: "{event}"
+    owner: kubernetes
+    expires: never
+    attributes: [event]
+    note: "event is added, modified or deleted; informers do not surface bookmarks"
+  omniview.plugin.self.watch.streams:
+    instrument: gauge
+    unit: "{stream}"
+    owner: kubernetes
+    expires: never
+    attributes: [state]

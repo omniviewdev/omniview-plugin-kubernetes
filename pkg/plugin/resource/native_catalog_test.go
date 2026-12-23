@@ -2,12 +2,14 @@ package resource
 
 import (
 	"context"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	sdktypes "github.com/omniviewdev/plugin-sdk/pkg/types"
 	"github.com/stretchr/testify/require"
@@ -15,6 +17,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -39,32 +42,39 @@ func TestNativeCatalogIndependentOperations(t *testing.T) {
 			{Name: "reports", Kind: "Report", Verbs: metav1.Verbs{"list"}},
 		}},
 	}}}
-	bindings, coverage, err := discoverNativeTypes(context.Background(), client)
+	bindings, unavailable, err := discoverNativeTypes(context.Background(), client)
 	require.NoError(t, err)
-	require.Equal(t, "complete", coverage.Kind)
+	require.Empty(t, unavailable)
 	require.Len(t, bindings, 4)
 
+	// The name is a query dimension of every kind, beside the namespace of a namespaced one: a page can narrow a read to one object. Identity stays what it was.
+	inNamespace := resourcev2.QueryScope{{Dimension: "namespace", Match: resourcev2.ScopeAny}, {Dimension: "name", Match: resourcev2.ScopeAny}}
+	inCluster := resourcev2.QueryScope{{Dimension: "name", Match: resourcev2.ScopeAny}}
 	pod := bindings["k8s:/pods"]
 	require.Equal(t, []resourcev2.Dimension{{Name: "namespace", AllowEmpty: false}}, pod.Descriptor.IdentityDimensions)
+	require.Equal(t, []resourcev2.Dimension{{Name: "namespace", AllowEmpty: false}, {Name: "name", AllowEmpty: false, SelectsID: true}}, pod.Descriptor.QueryDimensions)
 	require.Equal(t, []resourcev2.Capability{
-		{Operation: resourcev2.OperationGet, Scope: resourcev2.QueryScope{{Dimension: "namespace", Match: resourcev2.ScopeAny}}},
-		{Operation: resourcev2.OperationEnumerate, Scope: resourcev2.QueryScope{{Dimension: "namespace", Match: resourcev2.ScopeAny}}},
-		{Operation: resourcev2.OperationNativeQuery, Scope: resourcev2.QueryScope{{Dimension: "namespace", Match: resourcev2.ScopeAny}}},
-		{Operation: resourcev2.OperationCreate, Scope: resourcev2.QueryScope{{Dimension: "namespace", Match: resourcev2.ScopeAny}}},
-		{Operation: resourcev2.OperationMutationUpdate, Scope: resourcev2.QueryScope{{Dimension: "namespace", Match: resourcev2.ScopeAny}}},
-		{Operation: resourcev2.OperationDelete, Scope: resourcev2.QueryScope{{Dimension: "namespace", Match: resourcev2.ScopeAny}}},
+		{Operation: resourcev2.OperationGet, Scope: inNamespace},
+		{Operation: resourcev2.OperationEnumerate, Scope: inNamespace},
+		{Operation: resourcev2.OperationNativeQuery, Scope: inNamespace},
+		{Operation: resourcev2.OperationCreate, Scope: inNamespace},
+		{Operation: resourcev2.OperationMutationUpdate, Scope: inNamespace},
+		{Operation: resourcev2.OperationDelete, Scope: inNamespace},
 	}, pod.Descriptor.Capabilities)
 
 	review := bindings["k8s:authentication.k8s.io/tokenreviews"]
-	require.Equal(t, []resourcev2.Capability{{Operation: resourcev2.OperationCreate, Scope: resourcev2.QueryScope{}}}, review.Descriptor.Capabilities)
+	require.Empty(t, review.Descriptor.IdentityDimensions)
+	require.Equal(t, []resourcev2.Dimension{{Name: "name", AllowEmpty: false}}, review.Descriptor.QueryDimensions)
+	require.Equal(t, []resourcev2.Capability{{Operation: resourcev2.OperationCreate, Scope: inCluster}}, review.Descriptor.Capabilities)
 	component := bindings["k8s:/componentstatuses"]
-	require.Equal(t, []resourcev2.Capability{{Operation: resourcev2.OperationGet, Scope: resourcev2.QueryScope{}}}, component.Descriptor.Capabilities)
+	require.Equal(t, []resourcev2.Dimension{{Name: "name", AllowEmpty: false, SelectsID: true}}, component.Descriptor.QueryDimensions, "a kind read by name alone is read by point")
+	require.Equal(t, []resourcev2.Capability{{Operation: resourcev2.OperationGet, Scope: inCluster}}, component.Descriptor.Capabilities)
 	report, ok := bindings["k8s:example.k8s.io/reports"]
 	require.True(t, ok, "custom groups must not be collapsed to a guessed short group")
 	require.Equal(t, "example.k8s.io", report.GVR.Group)
 	require.Equal(t, []resourcev2.Capability{
-		{Operation: resourcev2.OperationEnumerate, Scope: resourcev2.QueryScope{}},
-		{Operation: resourcev2.OperationNativeQuery, Scope: resourcev2.QueryScope{}},
+		{Operation: resourcev2.OperationEnumerate, Scope: inCluster},
+		{Operation: resourcev2.OperationNativeQuery, Scope: inCluster},
 	}, report.Descriptor.Capabilities)
 }
 
@@ -79,11 +89,11 @@ func TestNativeCatalogSourceContinuityAndAcquisition(t *testing.T) {
 			{Name: "events", Kind: "Event", Namespaced: true, Verbs: metav1.Verbs{"list", "watch"}},
 		}},
 	}}}
-	bindings, coverage, err := discoverNativeTypes(context.Background(), discovery)
+	bindings, _, err := discoverNativeTypes(context.Background(), discovery)
 	require.NoError(t, err)
 	p := &kubernetesProvider{logger: zap.NewNop().Sugar()}
 	scope := resourcev2.QueryScope{{Dimension: "namespace", Match: resourcev2.ScopeAny}}
-	snapshot, err := p.assembleNativeCatalog(context.Background(), "route", nil, bindings, coverage, nil, scope)
+	snapshot, err := p.assembleNativeCatalog(context.Background(), "route", bindings, nil, scope)
 	require.NoError(t, err)
 	for _, tc := range []struct {
 		token   string
@@ -103,12 +113,35 @@ func TestNativeCatalogSourceContinuityAndAcquisition(t *testing.T) {
 				if capability.Operation == resourcev2.OperationSourceUpdates {
 					found = true
 					require.Equal(t, resourcev2.ContinuityBestEffort, capability.Guarantee)
-					require.Equal(t, scope, capability.Scope)
+					require.Equal(t, resourcev2.QueryScope{{Dimension: "namespace", Match: resourcev2.ScopeAny}, {Dimension: "name", Match: resourcev2.ScopeAny}}, capability.Scope, "the source follows the connection's namespaces and any name")
 				}
 			}
 			require.Equal(t, tc.source, found)
 		})
 	}
+}
+
+// What the facts of a connection's Secrets remembered of their data goes with the connection: stopping it drops it, and another connection's is not touched.
+func TestStoppingAConnectionDropsWhatTheFactsOfItsSecretsRemembered(t *testing.T) {
+	secret := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1", "kind": "Secret", "type": "kubernetes.io/tls", "metadata": map[string]any{"name": "web-tls", "namespace": "shop"},
+		"data": map[string]any{"tls.crt": base64.StdEncoding.EncodeToString(certFixture(t, "leaf-ec.pem"))},
+	}}
+	provider := &kubernetesProvider{catalogs: make(map[string]*nativeCatalogSnapshot)}
+	clientsOf, secrets := map[string]*clients.ClientSet{"a": {}, "b": {}}, map[string]*facts.Native{}
+	for id, client := range clientsOf {
+		native := facts.NewNative("", "secrets", "Secret", facts.NewKinds(1))
+		secrets[id] = native
+		provider.catalogs[id] = &nativeCatalogSnapshot{generation: &nativeCatalogGeneration{client: client}, bindings: map[string]nativeType{"k8s:/secrets": {Facts: native}}}
+		resourcev2.Derive[*unstructured.Unstructured](native.For("kubernetes", id), secret)
+		require.Equal(t, 1, native.Remembered(), "connection %s read its Secret", id)
+	}
+
+	require.True(t, provider.retireNativeCatalog("a", clientsOf["a"]))
+	require.Zero(t, secrets["a"].Remembered(), "the connection that stopped keeps nothing of what its Secrets held")
+	require.Equal(t, 1, secrets["b"].Remembered(), "another connection keeps its own")
+	require.True(t, provider.retireNativeCatalog("b", clientsOf["b"]))
+	require.Zero(t, secrets["b"].Remembered())
 }
 
 func TestNativeCatalogCancellation(t *testing.T) {
@@ -168,6 +201,7 @@ func TestNativeCatalogAuthorityHintIsObservedAndConnectionLocal(t *testing.T) {
 				catalogs: map[string]*nativeCatalogSnapshot{}, logger: zap.NewNop().Sugar(),
 				connections: &kubeConnectionProvider{}, helmTypes: helm.HelmResourceTypes(),
 			}
+			provider.helmAncillary = helm.NewHelmAncillary(provider.logger, provider.nativeKinds)
 			connection := sdktypes.Connection{ID: "route"}
 			ctx := resourcev2.WithSession(context.Background(), resourcev2.Session{Connection: &connection})
 			err = provider.startNativeConnection(ctx, connection, &clients.ClientSet{

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.uber.org/zap"
 	"helm.sh/helm/v3/pkg/action"
@@ -113,44 +114,57 @@ func NewChartResourcerWithActions(logger *zap.SugaredLogger) *ChartResourcerWith
 func (r *ChartResourcerWithActions) GetActions(
 	_ context.Context,
 	_ *clients.ClientSet,
-) ([]resource.ActionDescriptor, error) {
-	versionParams := &resource.Schema{
-		Properties: map[string]resource.SchemaProperty{
-			"version": {Type: resource.SchemaString, Description: "Chart version (defaults to latest)"},
+) ([]sdkaction.Descriptor, error) {
+	versionParams := &sdkaction.Schema{
+		Properties: map[string]sdkaction.SchemaProperty{
+			"version": {Type: sdkaction.SchemaString, Description: "Chart version (defaults to latest)"},
 		},
 	}
 
-	return []resource.ActionDescriptor{
+	return []sdkaction.Descriptor{
 		{
 			ID:           "get-values",
 			Label:        "Get Default Values",
 			Description:  "Get the default values.yaml for this chart",
-			Icon:         "LuFileText",
-			Scope:        resource.ActionScopeInstance,
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectRead,
+			Group:        "inspection",
+			Order:        20,
+			OpenWorld:    true,
 			ParamsSchema: versionParams,
 		},
 		{
 			ID:           "get-readme",
 			Label:        "Get README",
 			Description:  "Get the README for this chart",
-			Icon:         "LuBookOpen",
-			Scope:        resource.ActionScopeInstance,
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectRead,
+			Group:        "inspection",
+			Order:        30,
+			OpenWorld:    true,
 			ParamsSchema: versionParams,
 		},
 		{
 			ID:           "get-versions",
 			Label:        "Get All Versions",
 			Description:  "Get all available versions of this chart",
-			Icon:         "LuList",
-			Scope:        resource.ActionScopeInstance,
-			ParamsSchema: &resource.Schema{},
+			Icon:         "list-ordered",
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectRead,
+			Group:        "inspection",
+			Order:        40,
+			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 		},
 		{
 			ID:           "get-chart-detail",
 			Label:        "Get Chart Detail",
 			Description:  "Get values, readme, versions, and dependencies for a chart in one call",
-			Icon:         "LuInfo",
-			Scope:        resource.ActionScopeInstance,
+			Icon:         "info",
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectRead,
+			Group:        "inspection",
+			Order:        10,
+			OpenWorld:    true,
 			ParamsSchema: versionParams,
 		},
 	}, nil

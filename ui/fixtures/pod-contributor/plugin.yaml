@@ -1,0 +1,9 @@
+id: k2a-pod-fixture
+version: 0.0.1
+name: K2a Pod Fixture
+description: Test-only contributor to the Kubernetes plugin's Pod points. Never published.
+license: Apache-2.0
+author:
+  name: Omniview
+capabilities:
+  - ui

@@ -3,7 +3,6 @@ package helm
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/diag"
@@ -58,26 +57,57 @@ func locateAndLoadChart(ctx context.Context, opts *action.ChartPathOptions, char
 
 // traceRepoIndex wraps a repository index download or OCI registry operation in
 // a kubernetes.helm.repo.index span. The repository URL (which may carry
-// credentials) is never recorded; only the repository name and operation kind.
+// credentials) is never recorded, and the repository name stays on local Debug
+// lines only; the span carries just the operation kind.
 func traceRepoIndex(ctx context.Context, log *zap.SugaredLogger, repoName, kind string, run func() error) error {
 	_, span := diag.Tracer().Start(ctx, "kubernetes.helm.repo.index", trace.WithAttributes(
-		attribute.String("repo", repoName), attribute.String("kind", kind),
+		attribute.String("kind", kind),
 	))
 	start := time.Now()
 	err := run()
 	c := diag.EndSpan(span, err, false)
 	if log != nil {
-		fields := append([]interface{}{"repo", repoName, "kind", kind, "duration_ms", time.Since(start).Milliseconds()}, c.LogFields()...)
+		fields := append([]interface{}{"kind", kind, "duration_ms", time.Since(start).Milliseconds()}, c.LogFields()...)
 		if err != nil {
+			log.Debugw("Helm repository index operation failed", "repo", repoName, "kind", kind)
 			log.Warnw("Helm repository index operation failed", fields...)
 		} else {
-			log.Debugw("Helm repository index operation finished", fields...)
+			log.Debugw("Helm repository index operation finished", append(fields, "repo", repoName)...)
 		}
 	}
 	return err
 }
 
-// releaseOpSpanName maps a known Helm release action to its span name.
+// releaseOpSpanName maps a known Helm release action to its span name: one constant per action.
 func releaseOpSpanName(actionID string) string {
-	return "kubernetes.helm.release." + strings.ReplaceAll(actionID, "-", "_")
+	switch actionID {
+	case "upgrade":
+		return "kubernetes.helm.release.upgrade"
+	case "rollback":
+		return "kubernetes.helm.release.rollback"
+	case "uninstall":
+		return "kubernetes.helm.release.uninstall"
+	case "get-values":
+		return "kubernetes.helm.release.get_values"
+	case "get-manifest":
+		return "kubernetes.helm.release.get_manifest"
+	case "get-notes":
+		return "kubernetes.helm.release.get_notes"
+	case "get-hooks":
+		return "kubernetes.helm.release.get_hooks"
+	case "get-history":
+		return "kubernetes.helm.release.get_history"
+	case "install":
+		return "kubernetes.helm.release.install"
+	case "dry-run-install":
+		return "kubernetes.helm.release.dry_run_install"
+	case "dry-run-upgrade":
+		return "kubernetes.helm.release.dry_run_upgrade"
+	case "diff-revisions":
+		return "kubernetes.helm.release.diff_revisions"
+	case "test":
+		return "kubernetes.helm.release.test"
+	default:
+		return "kubernetes.helm.release.other"
+	}
 }

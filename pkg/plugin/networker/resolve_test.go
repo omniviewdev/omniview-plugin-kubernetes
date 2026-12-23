@@ -5,9 +5,12 @@ import (
 	"testing"
 	"time"
 
+	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/tools/portforward"
 )
 
 // ---------------------------------------------------------------------------
@@ -267,7 +270,7 @@ func TestResolveServiceTargetPort_MapsToTargetPort(t *testing.T) {
 			"targetPort": int(8080),
 		},
 	}
-	got := resolveServiceTargetPort(fixtureValue(ports).List, 80)
+	got := resolveServiceTargetPort(fixtureValue(ports).List, 80).number
 	if got != 8080 {
 		t.Fatalf("got %d, want 8080", got)
 	}
@@ -280,7 +283,7 @@ func TestResolveServiceTargetPort_NoMatchReturnsOriginal(t *testing.T) {
 			"targetPort": int(8443),
 		},
 	}
-	got := resolveServiceTargetPort(fixtureValue(ports).List, 80)
+	got := resolveServiceTargetPort(fixtureValue(ports).List, 80).number
 	if got != 80 {
 		t.Fatalf("got %d, want 80", got)
 	}
@@ -292,13 +295,13 @@ func TestResolveServiceTargetPort_MissingTargetPortReturnsSamePort(t *testing.T)
 			"port": int(80),
 		},
 	}
-	got := resolveServiceTargetPort(fixtureValue(ports).List, 80)
+	got := resolveServiceTargetPort(fixtureValue(ports).List, 80).number
 	if got != 80 {
 		t.Fatalf("got %d, want 80", got)
 	}
 }
 
-func TestResolveServiceTargetPort_NamedTargetPortReturnsSamePort(t *testing.T) {
+func TestResolveServiceTargetPort_NamedTargetPortIsReturnedByName(t *testing.T) {
 	ports := []any{
 		map[string]any{
 			"port":       int(80),
@@ -306,9 +309,98 @@ func TestResolveServiceTargetPort_NamedTargetPortReturnsSamePort(t *testing.T) {
 		},
 	}
 	got := resolveServiceTargetPort(fixtureValue(ports).List, 80)
-	if got != 80 {
-		t.Fatalf("got %d, want 80 (named port can't be resolved)", got)
+	if got != (containerPort{name: "http"}) {
+		t.Fatalf("got %+v, want the name http and no number", got)
 	}
+}
+
+func portsOf(containers ...corev1.Container) corev1.PodSpec {
+	return corev1.PodSpec{Containers: containers}
+}
+
+func TestPortOnPod_NumberIsItsOwn(t *testing.T) {
+	got, err := portOnPod(&corev1.Pod{}, containerPort{number: 8080})
+	require.NoError(t, err)
+	require.Equal(t, int32(8080), got)
+}
+
+func TestPortOnPod_NameIsLookedUpInAnyContainer(t *testing.T) {
+	pod := &corev1.Pod{Spec: portsOf(
+		corev1.Container{Name: "sidecar", Ports: []corev1.ContainerPort{{Name: "metrics", ContainerPort: 9100}}},
+		corev1.Container{Name: "app", Ports: []corev1.ContainerPort{{Name: "http", ContainerPort: 8080}}},
+	)}
+	got, err := portOnPod(pod, containerPort{name: "http"})
+	require.NoError(t, err)
+	require.Equal(t, int32(8080), got)
+}
+
+func TestPortOnPod_NameOnlyMatchesTCP(t *testing.T) {
+	pod := &corev1.Pod{Spec: portsOf(corev1.Container{Ports: []corev1.ContainerPort{
+		{Name: "dns", ContainerPort: 5353, Protocol: corev1.ProtocolUDP},
+		{Name: "dns", ContainerPort: 5354, Protocol: corev1.ProtocolTCP},
+	}})}
+	got, err := portOnPod(pod, containerPort{name: "dns"})
+	require.NoError(t, err)
+	require.Equal(t, int32(5354), got)
+
+	udpOnly := &corev1.Pod{Spec: portsOf(corev1.Container{Ports: []corev1.ContainerPort{
+		{Name: "dns", ContainerPort: 5353, Protocol: corev1.ProtocolUDP},
+	}})}
+	_, err = portOnPod(udpOnly, containerPort{name: "dns"})
+	require.Error(t, err)
+}
+
+func TestPortOnPod_MissingNameIsAnErrorNotTheServicePort(t *testing.T) {
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "web-1"},
+		Spec:       portsOf(corev1.Container{Ports: []corev1.ContainerPort{{Name: "http", ContainerPort: 8080}}}),
+	}
+	_, err := portOnPod(pod, containerPort{name: "admin", number: 80})
+	require.Error(t, err)
+	require.Equal(t, "NOT_FOUND", resourcev2.ErrorCode(err))
+}
+
+func namedPortPod(name, port string, number int32) *corev1.Pod {
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "ns"},
+		Spec:       portsOf(corev1.Container{Ports: []corev1.ContainerPort{{Name: port, ContainerPort: number}}}),
+	}
+}
+
+func TestResolvePodPort_ReadsTheNamedPortFromThePod(t *testing.T) {
+	cs := fake.NewSimpleClientset(namedPortPod("web-1", "http", 8080))
+	got, err := resolvePodPort(t.Context(), cs, "ns", "web-1", containerPort{name: "http"})
+	require.NoError(t, err)
+	require.Equal(t, int32(8080), got)
+}
+
+func TestResolvePodPort_NumberNeedsNoPod(t *testing.T) {
+	got, err := resolvePodPort(t.Context(), fake.NewSimpleClientset(), "ns", "gone", containerPort{number: 8080})
+	require.NoError(t, err)
+	require.Equal(t, int32(8080), got)
+}
+
+// The reconnect loop looks the backing pod up again, and a pod that replaced the first may declare the name on another number.
+func TestReconnectPort_FollowsThePodTheLoopResolves(t *testing.T) {
+	cs := fake.NewSimpleClientset(namedPortPod("web-1", "http", 8080), namedPortPod("web-2", "http", 9090))
+	target := containerPort{name: "http"}
+	first, err := reconnectPort(t.Context(), cs, "ns", "web-1", target)
+	require.NoError(t, err)
+	second, err := reconnectPort(t.Context(), cs, "ns", "web-2", target)
+	require.NoError(t, err)
+	require.Equal(t, []int32{8080, 9090}, []int32{first, second})
+}
+
+func TestReconnectPort_APodThatIsGoneIsALostConnection(t *testing.T) {
+	_, err := reconnectPort(t.Context(), fake.NewSimpleClientset(), "ns", "web-1", containerPort{name: "http"})
+	require.ErrorIs(t, err, portforward.ErrLostConnectionToPod)
+}
+
+func TestReconnectPort_AMissingNameEndsTheForward(t *testing.T) {
+	cs := fake.NewSimpleClientset(namedPortPod("web-1", "metrics", 9100))
+	_, err := reconnectPort(t.Context(), cs, "ns", "web-1", containerPort{name: "http"})
+	require.Error(t, err)
+	require.NotErrorIs(t, err, portforward.ErrLostConnectionToPod)
 }
 
 func TestResolveServiceTargetPort_MultiplePortEntries(t *testing.T) {
@@ -322,16 +414,16 @@ func TestResolveServiceTargetPort_MultiplePortEntries(t *testing.T) {
 			"targetPort": int(8443),
 		},
 	}
-	if got := resolveServiceTargetPort(fixtureValue(ports).List, 443); got != 8443 {
+	if got := resolveServiceTargetPort(fixtureValue(ports).List, 443).number; got != 8443 {
 		t.Fatalf("got %d, want 8443", got)
 	}
-	if got := resolveServiceTargetPort(fixtureValue(ports).List, 80); got != 8080 {
+	if got := resolveServiceTargetPort(fixtureValue(ports).List, 80).number; got != 8080 {
 		t.Fatalf("got %d, want 8080", got)
 	}
 }
 
 func TestResolveServiceTargetPort_EmptyPorts(t *testing.T) {
-	got := resolveServiceTargetPort(fixtureValue(nil).List, 80)
+	got := resolveServiceTargetPort(fixtureValue(nil).List, 80).number
 	if got != 80 {
 		t.Fatalf("got %d, want 80", got)
 	}
@@ -344,7 +436,7 @@ func TestResolveServiceTargetPort_IntTargetPort(t *testing.T) {
 			"targetPort": int(9090),
 		},
 	}
-	got := resolveServiceTargetPort(fixtureValue(ports).List, 80)
+	got := resolveServiceTargetPort(fixtureValue(ports).List, 80).number
 	if got != 9090 {
 		t.Fatalf("got %d, want 9090", got)
 	}

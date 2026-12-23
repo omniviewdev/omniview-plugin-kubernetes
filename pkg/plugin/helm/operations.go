@@ -9,16 +9,16 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
-	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/cli"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-func (h *HelmAncillary) GetActions(ctx context.Context, c *clients.ClientSet, t string) ([]resource.ActionDescriptor, error) {
+func (h *HelmAncillary) GetActions(ctx context.Context, c *clients.ClientSet, t string) ([]sdkaction.Descriptor, error) {
 	switch t {
 	case ReleaseType:
 		return h.release.GetActions(ctx, c)
@@ -30,7 +30,7 @@ func (h *HelmAncillary) GetActions(ctx context.Context, c *clients.ClientSet, t 
 	return nil, fmt.Errorf("unknown Helm type")
 }
 
-func (h *HelmAncillary) StreamAction(context.Context, *clients.ClientSet, resource.ActionRequest, chan<- resource.ActionEvent) error {
+func (h *HelmAncillary) StreamAction(context.Context, *clients.ClientSet, resource.ActionRequest, chan<- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]) error {
 	return resource.NewError("UNSUPPORTED", "Helm exposes no streaming actions")
 }
 
@@ -71,8 +71,7 @@ func (h *HelmAncillary) Action(ctx context.Context, c *clients.ClientSet, r reso
 		}
 		attrs := []attribute.KeyValue{
 			attribute.String("action", actionName), attribute.String("plugin", "kubernetes"),
-			attribute.String("connection", r.Route.Connection), attribute.String("resource.type", resourceType),
-			attribute.String("resource.id", r.Reference.Address.ID), attribute.String("stage", stage),
+			attribute.String("resource.type", resourceType), attribute.String("stage", stage),
 			attribute.String("outcome", outcome),
 		}
 		fields := []interface{}{"action", actionName, "plugin", "kubernetes", "connection", r.Route.Connection,
@@ -148,37 +147,27 @@ func (h *HelmAncillary) Mutate(ctx context.Context, c *clients.ClientSet, r reso
 	if e := validateReference(r.Reference); e != nil {
 		return resource.Record{}, e
 	}
+	if r.Operation == "delete" && r.Reference.Address.Type != RepositoryType {
+		return resource.Record{}, resource.NewError("UNSUPPORTED", "Helm resource deletion is only available for repositories")
+	}
 	if r.ExpectedRevision != nil {
 		return resource.Record{}, fmt.Errorf("Helm conditional mutations unsupported")
 	}
 	if r.Operation == "delete" {
-		switch r.Reference.Address.Type {
-		case ReleaseType:
-			cfg, e := h.release.getConfig(ctx, c, namespaceOf(r.Reference))
-			if e != nil {
-				return resource.Record{}, e
-			}
-			_, e = action.NewUninstall(cfg).Run(r.Reference.Address.ID)
-			if e != nil {
-				return resource.Record{}, e
-			}
-		case RepositoryType:
-			f, e := loadRepoFile()
-			if e != nil {
-				return resource.Record{}, e
-			}
-			if !f.Remove(r.Reference.Address.ID) {
-				return resource.Record{}, fmt.Errorf("repository not found")
-			}
-			if e = f.WriteFile(repoFile(), 0600); e != nil {
-				return resource.Record{}, e
-			}
-			if rmErr := os.Remove(filepath.Join(cli.New().RepositoryCache, r.Reference.Address.ID+"-index.yaml")); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-				h.release.log.Warnw("Helm repository index cache removal failed",
-					"repo", r.Reference.Address.ID, "error_class", diag.ClassifyError(rmErr, false).Class)
-			}
-		default:
-			return resource.Record{}, fmt.Errorf("unsupported Helm mutation")
+		f, e := loadRepoFile()
+		if e != nil {
+			return resource.Record{}, e
+		}
+		if !f.Remove(r.Reference.Address.ID) {
+			return resource.Record{}, fmt.Errorf("repository not found")
+		}
+		if e = f.WriteFile(repoFile(), 0600); e != nil {
+			return resource.Record{}, e
+		}
+		if rmErr := os.Remove(filepath.Join(cli.New().RepositoryCache, r.Reference.Address.ID+"-index.yaml")); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			h.release.log.Debugw("Helm repository index cache removal failed", "repo", r.Reference.Address.ID)
+			h.release.log.Warnw("Helm repository index cache removal failed",
+				"error_class", diag.ClassifyError(rmErr, false).Class)
 		}
 		return helmRecord(r.Reference, map[string]interface{}{"name": r.Reference.Address.ID})
 	}

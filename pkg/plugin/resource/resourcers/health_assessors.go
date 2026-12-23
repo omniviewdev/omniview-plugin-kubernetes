@@ -6,6 +6,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 
@@ -88,7 +89,7 @@ func (d *DeploymentResourcer) AssessHealth(_ context.Context, _ *clients.ClientS
 
 	health := &resource.ResourceHealth{Status: resource.HealthUnknown}
 
-	desired := int32(1)
+	desired := int32(facts.DefaultReplicas)
 	if dep.Spec.Replicas != nil {
 		desired = *dep.Spec.Replicas
 	}
@@ -135,7 +136,7 @@ func (s *StatefulSetResourcer) AssessHealth(_ context.Context, _ *clients.Client
 
 	health := &resource.ResourceHealth{Status: resource.HealthUnknown}
 
-	desired := int32(1)
+	desired := int32(facts.DefaultReplicas)
 	if sts.Spec.Replicas != nil {
 		desired = *sts.Spec.Replicas
 	}

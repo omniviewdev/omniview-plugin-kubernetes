@@ -1,50 +1,43 @@
-import { fileURLToPath } from "node:url";
-import { defineConfig } from "vite";
-import react from "@vitejs/plugin-react";
-import { omniviewExternals } from "@omniviewdev/vite-plugin";
-import { injectCssIntoEntry } from "./vite/omniview";
-import { resolvePluginId } from "./vite/pluginId";
+import { omniviewBundleV1 } from '@omniviewdev/vite-plugin';
+import react from '@vitejs/plugin-react';
+import { defineConfig, type Plugin } from 'vite';
 
-const pluginId = resolvePluginId();
-// Vite exposes VITE_* process variables as import.meta.env, which it inlines
-// into every module in dev as well as in builds; `define` is not applied to
-// modules the host loads from the dev server.
-process.env.VITE_OMNIVIEW_PLUGIN_ID = pluginId;
+/** The host reads `resourceTelemetryKinds` of the entry beside `contributionV1`, which is all the build helper asks for: a build that dropped it fails here. */
+function telemetryKindsExported(): Plugin {
+  return {
+    name: 'kubernetes-telemetry-kinds',
+    apply: 'build',
+    generateBundle(_options, bundle) {
+      const entry = Object.values(bundle).find((file) => file.type === 'chunk' && file.isEntry);
+      if (entry?.type === 'chunk' && !entry.exports.includes('resourceTelemetryKinds')) {
+        this.error('src/entry.ts does not export resourceTelemetryKinds, which the host reads');
+      }
+    },
+  };
+}
 
 // https://vitejs.dev/config/
 export default defineConfig({
   cacheDir: process.env.OMNIVIEW_VITE_CACHE_DIRECTORY,
   plugins: [
-    react({ babel: { plugins: [["babel-plugin-react-compiler", { target: "19" }]] } }),
-    omniviewExternals(),
-    injectCssIntoEntry(pluginId),
+    react({ babel: { plugins: [['babel-plugin-react-compiler', { target: '19' }]] } }),
+    // The page's build and the extension descriptor. The points are declared for the id of plugin.yaml alone: `hack/package.sh` builds under another when given one.
+    omniviewBundleV1({
+      pluginId: process.env.OMNIVIEW_PLUGIN_ID?.trim() || undefined,
+      bundle: ['@omniviewdev/kubernetes-extension-points', 'yaml'],
+    }),
+    telemetryKindsExported(),
   ],
-  resolve: {
-    alias: {
-      "@": fileURLToPath(new URL("./src", import.meta.url)),
-    },
-  },
   server: {
     host: '127.0.0.1',
     cors: true,
     hmr: {
-      protocol: "ws",
-      host: "127.0.0.1",
+      protocol: 'ws',
+      host: '127.0.0.1',
     },
   },
   build: {
     outDir: process.env.OMNIVIEW_BUILD_OUTPUT_DIRECTORY || 'dist',
-    cssCodeSplit: false,
     sourcemap: true,
-    rollupOptions: {
-      input: "src/entry.ts",
-      output: {
-        entryFileNames: "assets/entry.js",
-        chunkFileNames: "assets/[name].js",
-        assetFileNames: "assets/[name].[ext]",
-        format: 'system',
-      },
-      preserveEntrySignatures: 'exports-only',
-    }
   },
 });

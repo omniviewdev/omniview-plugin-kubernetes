@@ -35,7 +35,7 @@ func TestExecDiagnosticClassification(t *testing.T) {
 		{"success", "execution", "", "success", nil},
 		{"validation", "admission", "validation", "failure", errors.New("secret-input")},
 		{"canceled", "execution", "canceled", "canceled", context.Canceled},
-		{"deadline", "execution", "deadline_exceeded", "canceled", context.DeadlineExceeded},
+		{"deadline", "execution", "deadline_exceeded", "timeout", context.DeadlineExceeded},
 		{"kubernetes", "execution", "kubernetes", "failure", apierrors.NewForbidden(schema.GroupResource{Resource: "pods"}, "pod", errors.New("secret-api-message"))},
 		{"other", "lifecycle", "other", "failure", errors.New("secret-command")},
 	} {

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -102,7 +103,7 @@ func TestDecodePodExecParams(t *testing.T) {
 func TestPodExecResult(t *testing.T) {
 	stdout := &cappedWriter{limit: 16}
 	_, _ = stdout.Write([]byte("hello\n"))
-	value, err := podExecResult(exec.CodeExitError{Err: errors.New("exit 3"), Code: 3}, nil, stdout, &cappedWriter{limit: 16})
+	value, err := podExecResult(exec.CodeExitError{Err: errors.New("exit 3"), Code: 3}, nil, true, stdout, &cappedWriter{limit: 16})
 	require.NoError(t, err)
 	native, err := resource.NativeFromValue(value)
 	require.NoError(t, err)
@@ -111,7 +112,7 @@ func TestPodExecResult(t *testing.T) {
 	assert.EqualValues(t, 3, result["exitCode"])
 	assert.Equal(t, false, result["timedOut"])
 
-	value, err = podExecResult(errors.New("stream closed"), context.DeadlineExceeded, &cappedWriter{limit: 1}, &cappedWriter{limit: 1})
+	value, err = podExecResult(errors.New("stream closed"), context.DeadlineExceeded, true, &cappedWriter{limit: 1}, &cappedWriter{limit: 1})
 	require.NoError(t, err)
 	native, err = resource.NativeFromValue(value)
 	require.NoError(t, err)
@@ -119,7 +120,7 @@ func TestPodExecResult(t *testing.T) {
 	assert.Equal(t, true, result["timedOut"])
 	assert.NotContains(t, result, "exitCode")
 
-	_, err = podExecResult(errors.New("upgrade failed"), nil, &cappedWriter{limit: 1}, &cappedWriter{limit: 1})
+	_, err = podExecResult(errors.New("upgrade failed"), nil, false, &cappedWriter{limit: 1}, &cappedWriter{limit: 1})
 	require.Error(t, err)
 }
 
@@ -129,7 +130,7 @@ func TestPodExecResultEncodesNonUTF8Output(t *testing.T) {
 	// "é" is two bytes; a cap of 2 cuts it after its first byte.
 	cut := &cappedWriter{limit: 2}
 	_, _ = cut.Write([]byte("xé"))
-	value, err := podExecResult(nil, nil, binary, cut)
+	value, err := podExecResult(nil, nil, false, binary, cut)
 	require.NoError(t, err)
 	native, err := resource.NativeFromValue(value)
 	require.NoError(t, err)
@@ -149,17 +150,34 @@ func TestPodExecResultEncodesNonUTF8Output(t *testing.T) {
 func TestPodResourcerAdvertisesExec(t *testing.T) {
 	actions, err := NewPodResourcer(zap.NewNop().Sugar()).GetActions(context.Background(), nil)
 	require.NoError(t, err)
-	var found *resource.ActionDescriptor
+	var found *sdkaction.Descriptor
 	for i := range actions {
 		if actions[i].ID == "exec" {
 			found = &actions[i]
 		}
 	}
 	require.NotNil(t, found)
-	assert.True(t, found.Dangerous)
+	assert.Equal(t, "access", found.Group)
+	assert.Equal(t, int32(10), found.Order)
+	assert.Equal(t, sdkaction.EffectDestructive, found.Effect)
+	require.NotNil(t, found.Confirmation)
+	assert.Contains(t, found.Confirmation.Title, "{name}")
+	assert.Contains(t, found.Confirmation.Message, "may keep running after a timeout")
+	assert.False(t, found.Hidden)
 	assert.False(t, found.Streaming)
 	require.NotNil(t, found.ParamsSchema)
 	assert.Equal(t, []string{"command"}, found.ParamsSchema.Required)
+	valid, err := resource.ValueFromNative(map[string]any{"command": []any{"printf", ""}, "timeoutSeconds": podExecMaxTimeoutSeconds})
+	require.NoError(t, err)
+	require.NoError(t, resource.ValidateActionInput(*found, valid))
+	for _, invalid := range []map[string]any{
+		{"command": []any{"printf", 1}},
+		{"command": []any{"printf"}, "tty": true},
+	} {
+		value, err := resource.ValueFromNative(invalid)
+		require.NoError(t, err)
+		require.Equal(t, "INVALID_REQUEST", resource.ErrorCode(resource.ValidateActionInput(*found, value)))
+	}
 }
 
 func TestPodExecRejectsInvalidParamsBeforeClientUse(t *testing.T) {

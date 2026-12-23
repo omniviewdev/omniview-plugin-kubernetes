@@ -153,6 +153,144 @@ func TestNativeRelationshipsAdmitWholeRouteCatalog(t *testing.T) {
 	require.Error(t, err, "catalog membership must not bypass the connection lease")
 }
 
+// The graph asks once per catalog type. Each RPC checks the accepted revision
+// before and after dispatch, even when its type has no declarations.
+func TestNativeRelationshipCatalogPinsThroughGRPC(t *testing.T) {
+	fixture, p, route := newHealProvider(t)
+	p.relationships = resourcers.RelationshipTable()
+	ctx := t.Context()
+	_, err := p.StartConnection(ctx, route.Connection)
+	require.NoError(t, err)
+	client := nativeBoundaryGRPCClient(t, p)
+	read := func(refresh bool) resourcev2.Catalog {
+		t.Helper()
+		catalog, err := client.Catalog(ctx, resourcev2.CatalogRequest{Route: route, Refresh: refresh})
+		require.NoError(t, err)
+		return catalog
+	}
+	original := read(false)
+	pinned := resourcev2.WithCatalogRevision(ctx, original.Revision)
+	for _, descriptor := range original.Types {
+		declarations, err := client.GetRelationships(pinned, route, descriptor.Type)
+		require.NoError(t, err, descriptor.Type)
+		if descriptor.Type == "k8s:/pods" {
+			require.NotEmpty(t, declarations)
+		}
+	}
+	_, err = client.GetRelationships(pinned, route, "not-in-catalog")
+	require.Equal(t, "NOT_FOUND", resourcev2.ErrorCode(err))
+	_, err = client.GetRelationships(ctx, route, "k8s:/pods")
+	require.Equal(t, "RESET_REQUIRED", resourcev2.ErrorCode(err))
+
+	fixture.setVersions(t, "v3")
+	expireRefresh(p, route.Connection)
+	updated := read(true)
+	require.NotEqual(t, original.Revision, updated.Revision)
+	_, err = client.GetRelationships(pinned, route, "k8s:/pods")
+	require.Equal(t, "RESET_REQUIRED", resourcev2.ErrorCode(err))
+	pinned = resourcev2.WithCatalogRevisionForRoute(ctx, updated.Provider, route, updated.Revision)
+	_, err = client.GetRelationships(pinned, route, "k8s:/pods")
+	require.NoError(t, err)
+
+	_, err = p.StopConnection(ctx, route.Connection)
+	require.NoError(t, err)
+	_, err = client.GetRelationships(pinned, route, "k8s:/pods")
+	require.Error(t, err)
+	_, err = p.StartConnection(ctx, route.Connection)
+	require.NoError(t, err)
+	restarted := read(false)
+	require.NotEqual(t, updated.Revision, restarted.Revision)
+	_, err = client.GetRelationships(pinned, route, "k8s:/pods")
+	require.Equal(t, "RESET_REQUIRED", resourcev2.ErrorCode(err))
+}
+
+func TestNativeCatalogRejectsTypeRemovalDuringAdmission(t *testing.T) {
+	route := resourcev2.AccessRoute{Connection: "cluster"}
+	catalog := func(revision string, typ resourcev2.ResourceType) *nativeCatalogSnapshot {
+		return &nativeCatalogSnapshot{catalog: resourcev2.Catalog{
+			Provider: "kubernetes", Revision: revision, Coverage: nativeCompleteCoverage(), Types: []resourcev2.ResourceType{typ},
+		}}
+	}
+	widget := resourcev2.ResourceType{Type: "k8s:example.com/widgets", Representations: []resourcev2.Representation{boundaryRepresentation()}}
+	before, after := catalog("before", widget), catalog("after", auditResourceType())
+	p := &kubernetesProvider{catalogs: map[string]*nativeCatalogSnapshot{route.Connection: before}}
+	controller, err := resourcev2.NewController(resourcev2.Config[clients.ClientSet]{
+		Catalog: p.catalog,
+		ResolveRegistration: func(ctx context.Context, route resourcev2.AccessRoute, token string) (resourcev2.Registration[clients.ClientSet], error) {
+			// Discovery removes the type after the SDK reads its descriptor,
+			// but before it looks up the operations that are still installed.
+			p.mu.Lock()
+			p.catalogs[route.Connection] = after
+			p.mu.Unlock()
+			return p.registration(ctx, route, token)
+		},
+	})
+	require.NoError(t, err)
+	p.Controller = controller
+	t.Cleanup(func() { require.NoError(t, controller.Close()) })
+	client := nativeBoundaryGRPCClient(t, p)
+	request := resourcev2.CatalogRequest{Route: route}
+	_, err = client.Catalog(t.Context(), request)
+	require.Equal(t, "RESET_REQUIRED", resourcev2.ErrorCode(err), "a discovery change is not a missing object")
+	for range 2 {
+		current, err := client.Catalog(t.Context(), request)
+		require.NoError(t, err)
+		require.Len(t, current.Types, 1)
+		require.Equal(t, auditType, current.Types[0].Type)
+		require.Empty(t, current.Types[0].Capabilities, "the controller has no audit registration")
+	}
+}
+
+// Benchmark a whole declaration pass, including both SDK catalog fences per
+// type and the gRPC encoding and decoding, without starting any source.
+func BenchmarkNativeRelationshipDeclarations(b *testing.B) {
+	base := len(relationshipKinds) + len(helm.HelmResourceTypes()) + 1 // audit
+	for _, total := range []int{base, 200, 500} {
+		b.Run(fmt.Sprintf("kinds=%d", total), func(b *testing.B) {
+			if total == base {
+				benchmarkRelationshipDeclarations(b)
+				return
+			}
+			extra := &metav1.APIResourceList{GroupVersion: "profile.example/v1"}
+			for i := range total - base {
+				extra.APIResources = append(extra.APIResources, metav1.APIResource{
+					Name: fmt.Sprintf("widgets%d", i), Kind: fmt.Sprintf("Widget%d", i),
+					Namespaced: true, Verbs: metav1.Verbs{"get", "list", "watch"},
+				})
+			}
+			benchmarkRelationshipDeclarations(b, extra)
+		})
+	}
+}
+
+func benchmarkRelationshipDeclarations(b *testing.B, extra ...*metav1.APIResourceList) {
+	p, snapshot := relationshipSnapshot(b, extra...)
+	route := resourcev2.AccessRoute{Connection: "route"}
+	p.catalogs = map[string]*nativeCatalogSnapshot{route.Connection: snapshot}
+	controller, err := resourcev2.NewController(resourcev2.Config[clients.ClientSet]{
+		Catalog:             p.catalog,
+		ResolveRegistration: p.registration,
+		Registrations:       append(p.helmAncillary.Registrations(), auditRegistration()),
+		DynamicSources:      true,
+	})
+	require.NoError(b, err)
+	p.Controller = controller
+	b.Cleanup(func() { require.NoError(b, controller.Close()) })
+	client := nativeBoundaryGRPCClient(b, p)
+	catalog, err := client.Catalog(b.Context(), resourcev2.CatalogRequest{Route: route})
+	require.NoError(b, err)
+	ctx := resourcev2.WithCatalogRevision(b.Context(), catalog.Revision)
+	b.ReportAllocs()
+	for b.Loop() {
+		for i := range catalog.Types {
+			if _, err := client.GetRelationships(ctx, route, catalog.Types[i].Type); err != nil {
+				b.Fatal(err)
+			}
+		}
+	}
+	b.ReportMetric(float64(len(catalog.Types)), "types/op")
+}
+
 func helmValuesSchemaRequest(route resourcev2.AccessRoute) resourcev2.SchemaRequest {
 	return resourcev2.SchemaRequest{
 		Route: route, Type: helm.ReleaseType,
@@ -226,13 +364,13 @@ func TestNativeTargetSchemaIncludesSelectedHelmValuesSchema(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "config")
 	config := fmt.Sprintf("apiVersion: v1\nkind: Config\nclusters:\n- name: owned\n  cluster:\n    server: %s\n    insecure-skip-tls-verify: true\ncontexts:\n- name: owned-cluster\n  context:\n    cluster: owned\n    user: owned\ncurrent-context: owned-cluster\nusers:\n- name: owned\n  user:\n    token: owned-schema-fixture\n", server.URL)
 	require.NoError(t, os.WriteFile(configPath, []byte(config), 0600))
-	p := &kubernetesProvider{catalogs: map[string]*nativeCatalogSnapshot{route.Connection: {catalog: resourcev2.Catalog{Provider: "kubernetes", Revision: "editor-catalog", Coverage: resourcev2.Coverage{Kind: "complete"}, Types: helm.HelmResourceTypes()}}}, helmAncillary: helm.NewHelmAncillary(zap.NewNop().Sugar())}
+	p := &kubernetesProvider{catalogs: map[string]*nativeCatalogSnapshot{route.Connection: {catalog: resourcev2.Catalog{Provider: "kubernetes", Revision: "editor-catalog", Coverage: resourcev2.Coverage{Kind: "complete"}, Types: helm.HelmResourceTypes()}}}, helmAncillary: helm.NewHelmAncillary(zap.NewNop().Sugar(), nil)}
 	controller, err := resourcev2.NewController(resourcev2.Config[clients.ClientSet]{Catalog: p.catalog, Lifecycle: &resourcev2.Lifecycle[clients.ClientSet]{
 		LoadConnections: func(context.Context) ([]types.Connection, error) {
 			return []types.Connection{{ID: route.Connection, Name: "Owned cluster"}}, nil
 		},
 		CreateClient: func(ctx context.Context, _ types.Connection) (*clients.ClientSet, error) {
-			bundle, err := kubeauth.LoadResourceKubeClients(ctx, configPath, route.Connection)
+			bundle, err := kubeauth.LoadResourceKubeClients(ctx, configPath, "owned-cluster") // a kubeconfig context name, not a connection ID
 			if err != nil {
 				return nil, err
 			}

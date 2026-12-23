@@ -77,7 +77,7 @@ func TestNativePodSchemaTraversalFromClusterOpenAPI(t *testing.T) {
 	p := refreshTestProvider()
 	ctx, connection := refreshTestContext("pod-schema-cluster")
 	require.NoError(t, p.startNativeConnection(ctx, connection, client))
-	t.Cleanup(func() { p.retireNativeCatalog(connection.ID) })
+	t.Cleanup(func() { p.retireNativeCatalog(connection.ID, client) })
 
 	controller, err := resourcev2.NewController(resourcev2.Config[clients.ClientSet]{Catalog: p.catalog, Lifecycle: &resourcev2.Lifecycle[clients.ClientSet]{
 		LoadConnections: func(context.Context) ([]types.Connection, error) { return []types.Connection{connection}, nil },

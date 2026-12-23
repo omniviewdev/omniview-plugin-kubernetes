@@ -27,10 +27,12 @@ func (p *kubernetesProvider) startNativeConnectionObserved(ctx context.Context, 
 // that was canceled, or retired by a newer start, is expected; a deadline is not.
 func logNativeStartFailure(ctx context.Context, connectionID string, elapsed time.Duration, err error) {
 	class := diag.ClassifyError(err, false)
-	fields := append([]any{"connection", connectionID, "duration_ms", elapsed.Milliseconds()}, class.LogFields()...)
+	fields := append([]any{"duration_ms", elapsed.Milliseconds()}, class.LogFields()...)
 	if class.Class == "canceled" || resourcev2.ErrorCode(err) == "RESET_REQUIRED" {
-		connectionLogger().Debugw(ctx, "native connection start interrupted", fields...)
+		connectionLogger().Debugw(ctx, "native connection start interrupted", append(fields, "connection", connectionID)...)
 		return
 	}
+	// The connection id stays on the local Debug line; the Warn line is shipped.
+	connectionLogger().Debugw(ctx, "native connection start failed", "connection", connectionID)
 	connectionLogger().Warnw(ctx, "native connection start failed", fields...)
 }

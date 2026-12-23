@@ -1,0 +1,41 @@
+schema: omniview.checks/v1
+checks:
+  - id: kubernetes/pod.restarts
+    version: 1.0.0
+    title: Pod reports more than five container restarts in total
+    description: The count is cumulative across the pod's regular containers. It does not show when they restarted.
+    category: reliability
+    severity: warning
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:/pods"
+    when: self.facts.restarts > 5.0
+  - id: kubernetes/deployment.paused
+    version: 1.0.0
+    title: Deployment rollout is paused
+    description: A paused Deployment keeps running what it ran. Changes to its pod template are not rolled out until it is resumed. Resuming rolls out every change that waits; pausing it again stops that where it is and brings no old pod back.
+    category: reliability
+    severity: info
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:apps/deployments"
+    needs: [body]
+    # The API server leaves the member out when the rollout is not paused. OpenKruise pauses a Deployment for the time of its own rollout and
+    # sets the pause again when somebody takes it away, so that one is left alone.
+    when: >-
+      has(self.body.spec.paused) && self.body.spec.paused
+      && !(has(self.body.metadata.annotations) && 'rollouts.kruise.io/in-progressing' in self.body.metadata.annotations)
+    message: The rollout is paused.
+    fixes:
+      - id: resume
+        title: Resume the rollout and apply waiting changes
+        action: { plugin: kubernetes, id: resume }
+        verify: { within: 2m }
+        rollback:
+          action: { plugin: kubernetes, id: pause }
+    tests:
+      fires: [fixtures/deployment-paused.fires.yaml]
+      clears: [fixtures/deployment-paused.clears.yaml]
+      unknown: [fixtures/deployment-paused.unknown.yaml]

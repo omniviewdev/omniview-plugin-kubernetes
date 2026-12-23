@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -65,6 +66,38 @@ func debugActionRequest(t *testing.T, input debugTestInput) resource.ActionReque
 		}},
 		Action: "debug-create", Input: params,
 	}
+}
+
+func TestPodResourcerAdvertisesDebugCreate(t *testing.T) {
+	actions, err := NewPodResourcer(zap.NewNop().Sugar()).GetActions(t.Context(), nil)
+	require.NoError(t, err)
+	require.NoError(t, sdkaction.ValidateCatalog(actions))
+	var a *sdkaction.Descriptor
+	for i := range actions {
+		if actions[i].ID == "debug-create" {
+			a = &actions[i]
+			break
+		}
+	}
+	require.NotNil(t, a)
+	assert.Equal(t, "inspection", a.Group)
+	assert.Equal(t, int32(10), a.Order)
+	assert.Equal(t, sdkaction.ScopeInstance, a.Scope)
+	assert.Equal(t, sdkaction.EffectDestructive, a.Effect)
+	assert.False(t, a.Hidden)
+	assert.False(t, a.Streaming)
+	require.NotNil(t, a.Confirmation)
+	assert.Contains(t, a.Confirmation.Title, "{name}")
+	assert.Contains(t, a.Confirmation.Message, "cannot be removed")
+	assert.Contains(t, a.Confirmation.Message, "elevated profile")
+
+	input := debugInput()
+	input.Params["env"] = map[string]any{"DEBUG_MODE": "true"}
+	input.Params["volumeMounts"] = []any{map[string]any{"name": "data", "mountPath": "/data", "readOnly": true}}
+	require.NoError(t, resource.ValidateActionInput(*a, debugActionRequest(t, input).Input))
+
+	input.Params["podUID"] = ""
+	assert.Equal(t, "INVALID_REQUEST", resource.ErrorCode(resource.ValidateActionInput(*a, debugActionRequest(t, input).Input)))
 }
 
 func debugMutationCount(t *testing.T, client *fake.Clientset) int {

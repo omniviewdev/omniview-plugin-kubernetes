@@ -1,0 +1,553 @@
+/* What the sections of the Containers tab draw around the kit's parts: a list of ports, a row of tiles, the toolbar of the environment. Plugin CSS: the build folds it into the bundle inside `@layer ov.plugin` (`omniviewBundleV1()`),
+   below the kit's components, so a part's own rule always wins over this file. Tokens only. */
+
+.mono {
+  font-family: var(--ov-font-code);
+  font-variant-ligatures: none;
+}
+
+.muted {
+  color: var(--ov-fg-muted);
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ov-spacing-8);
+  min-width: 0;
+}
+
+/* A wrap of chips: one set of things, never a sentence. */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ov-spacing-4);
+  min-width: 0;
+}
+
+/* --- resources -------------------------------------------------------------------------------------------------------------------------------------------------------- */
+
+.meters {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ov-spacing-8);
+}
+
+.meterRow {
+  display: flex;
+  align-items: center;
+  gap: var(--ov-spacing-6);
+  min-width: 0;
+}
+
+.meterRow > :nth-child(2) {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* The word of a part of a tall bar that is drawn as stripes (an amount that the spec does not state): the kit prints it over the stripes, which run through it. It stands on a plate of the track's colour, with a margin so that the stripes show round it. The kit's
+   meter has no part for what is behind the word, so this is said by the attributes the kit gives its parts: the one escape hatch, plugin CSS in the plugin's layer. */
+.meters [data-ov-part="part"][data-ov-hatch="true"] [data-ov-part="text"] {
+  margin-inline: var(--ov-spacing-4);
+  border-radius: var(--ov-radius-mark);
+  background-color: var(--ov-progress-track);
+}
+
+/* The name of a bar: a fixed column, so that the bars of one section start and end at one place. */
+.meterLabel {
+  flex: none;
+  width: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ov-fg-muted);
+}
+
+.restart {
+  flex: none;
+  color: var(--ov-fg-muted);
+}
+
+/* --- ports ------------------------------------------------------------------------------------------------------------------------------------------------------------ */
+
+/* A list of ports is one grid and each row takes its six cells from it (a subgrid), so the columns line up down the list and a row never wraps: it is as tall as another at any width. The name gives way at its end, the chips are one row that gives way to a +N, and the end
+   cell is as wide as a Forward when the list has one (and nothing when it has none, so a template's list does not hold a column empty). */
+.ports {
+  display: grid;
+  grid-template-columns: 16px 5ch max-content fit-content(12rem) minmax(0, 1fr) max-content;
+  column-gap: var(--ov-spacing-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ports[data-end="none"] {
+  grid-template-columns: 16px 5ch max-content fit-content(12rem) minmax(0, 1fr);
+}
+
+.ports[data-end="none"] .portEnd {
+  display: none;
+}
+
+.port {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  align-items: center;
+  min-height: var(--ov-control-height);
+  min-width: 0;
+}
+
+.portGlyph {
+  display: inline-flex;
+}
+
+.portNumber {
+  font-family: var(--ov-font-code);
+  font-variant-ligatures: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.portProtocol {
+  display: inline-flex;
+}
+
+.portName {
+  min-width: 0;
+  color: var(--ov-fg-muted);
+  white-space: nowrap;
+}
+
+.portMore {
+  min-width: 0;
+}
+
+.portEnd {
+  display: inline-flex;
+  justify-content: flex-end;
+}
+
+/* --- tiles ------------------------------------------------------------------------------------------------------------------------------------------------------------ */
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ov-spacing-8);
+}
+
+.tileRow {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--ov-spacing-8);
+}
+
+.tileLabel {
+  min-height: var(--ov-control-height);
+  display: flex;
+  align-items: center;
+  color: var(--ov-fg-muted);
+}
+
+.tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ov-spacing-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tile,
+.tileFact {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ov-spacing-4);
+  min-height: 24px;
+  padding: 0 var(--ov-spacing-8);
+  border: 1px solid var(--ov-border-subtle);
+  border-radius: var(--ov-radius-control);
+  color: var(--ov-fg);
+  white-space: nowrap;
+}
+
+.tile[data-state="passed"] {
+  color: var(--ov-fg-secondary);
+}
+
+.tile[data-state="passed"] > [data-ov-glyph="check"] {
+  color: var(--ov-success-fg);
+}
+
+.tile[data-state="failed"][data-profile="baseline"] {
+  border-color: var(--ov-error-border);
+  background: var(--ov-error-bg);
+  color: var(--ov-error-fg);
+}
+
+.tile[data-state="failed"][data-profile="restricted"] {
+  border-color: var(--ov-warning-border);
+  background: var(--ov-warning-bg);
+  color: var(--ov-warning-fg);
+}
+
+.tileFact {
+  border-style: dashed;
+}
+
+.inherited {
+  color: var(--ov-fg-muted);
+}
+
+/* --- placement -------------------------------------------------------------------------------------------------------------------------------------------------------- */
+
+.spreadRow,
+.preferredRow,
+.priorityRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ov-spacing-4);
+  min-width: 0;
+}
+
+.alternatives {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ov-spacing-4);
+}
+
+.weight {
+  display: inline-flex;
+  flex: none;
+  width: 96px;
+}
+
+.notice {
+  margin-bottom: var(--ov-spacing-8);
+}
+
+/* --- environment ------------------------------------------------------------------------------------------------------------------------------------------------------ */
+
+/* What is above the table of the environment where an object is wrong (not there, not readable): a chip of the state it is in. The search and the filter are on the heading's line. */
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ov-spacing-8);
+  padding: var(--ov-spacing-8) var(--ov-spacing-12);
+}
+
+.envName {
+  display: flex;
+  align-items: center;
+  gap: var(--ov-spacing-6);
+  min-width: 0;
+  font-family: var(--ov-font-code);
+  font-variant-ligatures: none;
+}
+
+/* The glyph that leads a name is a box of its own: an inline glyph in a line of the code face makes Chromium's line 16.75 px for 16, and a row of 24.75 where the table says 24 puts the rows out of place by 3 px at each step of the window. */
+.envName > span:first-child {
+  display: flex;
+}
+
+.envName > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shadow {
+  color: var(--ov-fg-muted);
+  text-decoration: line-through;
+}
+
+/* An overridden variable's covered value is the cell's own child, which has no wrapper to carry the shadow's colour and line. */
+[data-ov-part='sensitive-value'][data-shadowed] {
+  color: var(--ov-fg-muted);
+  text-decoration: line-through;
+}
+
+.shadowLead {
+  flex: none;
+  color: var(--ov-fg-muted);
+}
+
+.envValue {
+  display: flex;
+  align-items: center;
+  gap: var(--ov-spacing-6);
+  min-width: 0;
+  font-family: var(--ov-font-code);
+  font-variant-ligatures: none;
+}
+
+.envText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.origin {
+  display: flex;
+  align-items: center;
+  gap: var(--ov-spacing-6);
+  min-width: 0;
+}
+
+.originKey {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ov-fg-muted);
+  font-family: var(--ov-font-code);
+  font-variant-ligatures: none;
+}
+
+/* A reference to another variable: a button named for it that looks like the token it is in the value. */
+.token {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  color: var(--ov-link);
+  border-radius: var(--ov-radius-control);
+}
+
+.token:focus-visible {
+  outline: 2px solid var(--ov-focus-ring);
+  outline-offset: 1px;
+}
+
+/* A reference to a variable that is not defined before the value: the platform leaves it as written. */
+.literal {
+  text-decoration: underline dashed;
+  text-underline-offset: 3px;
+}
+
+.placeholder {
+  display: inline-block;
+  width: 96px;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--ov-border-subtle);
+}
+
+.error {
+  color: var(--ov-error-fg);
+}
+
+.flash {
+  animation: flash 1200ms ease-out;
+}
+
+@keyframes flash {
+  from {
+    background: var(--ov-info-bg);
+  }
+
+  to {
+    background: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flash {
+    animation: none;
+    background: var(--ov-info-bg);
+  }
+}
+
+/* --- mounts ----------------------------------------------------------------------------------------------------------------------------------------------------------- */
+
+.mountTree {
+  max-inline-size: 72rem;
+  border-inline-start: 1px solid var(--ov-border-popup);
+}
+
+/* Keep type and source together when PathTree stacks facts below the path. */
+.mountFacts {
+  display: grid;
+  grid-template-columns: clamp(11rem, 28cqi, 19rem) clamp(9rem, 24cqi, 16rem);
+  align-items: baseline;
+  gap: var(--ov-spacing-8);
+}
+
+.mountFacts .mountType {
+  min-inline-size: 0;
+  align-items: center;
+}
+
+@container (max-inline-size: 36rem) {
+  .mountFacts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--ov-spacing-2);
+  }
+}
+
+/* What stands after the name of a mount, in one line: the kind of volume, the path inside it that is mounted, the marks. */
+.mountType {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--ov-spacing-8);
+}
+
+/* The chips of the sources keep to the width they are given: a name that does not fit is cut in the middle, and what does not fit after it is a +N chip. The column of a tree is as wide as its widest cell, so this is what keeps the names of the paths their room. */
+.mountSource {
+  display: flex;
+  flex: 0 1 224px;
+  min-inline-size: 0;
+  max-inline-size: 224px;
+}
+
+.mountAccess {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+
+/* The lines of mounts at paths that a tree cannot say (a Windows path, `C:\data`): the line of the kit's tree without its nesting, so that the two look alike. A line is as high as a row of a list at the density in force, with the hover of a row; the words
+   of a line stand on one baseline, so it is set from the top with the row's own padding, a little less of it at the bottom. The path takes what is left and gives way in the middle; the rest is what a line of the tree has after its name. */
+.mountLines {
+  margin: 0;
+  padding: 0;
+  color: var(--ov-fg);
+  font-size: var(--ov-fs-13);
+  line-height: var(--ov-lh-16);
+  list-style: none;
+}
+
+.mountLine {
+  display: flex;
+  box-sizing: border-box;
+  align-items: baseline;
+  gap: var(--ov-spacing-8);
+  min-block-size: var(--ov-row-height);
+  padding-block: var(--ov-row-pad) var(--ov-spacing-2);
+  padding-inline: var(--ov-spacing-8);
+}
+
+.mountLine:hover {
+  background-color: var(--ov-hover-row);
+}
+
+.mountPath {
+  flex: 1 1 0;
+  min-inline-size: 8rem;
+  font-family: var(--ov-font-code);
+  font-variant-ligatures: none;
+}
+
+/* Keep the source path on the same line as its type. The tooltip retains the full path. */
+.subPath {
+  max-inline-size: 12rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ov-fg-muted);
+  font-family: var(--ov-font-code);
+  font-variant-ligatures: none;
+}
+
+.markWarning {
+  flex: none;
+  color: var(--ov-warning-fg);
+}
+
+/* --- the files of a mount, under its line when it is opened ------------------------------------------------------------------------------------------------------------ */
+
+.files {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ov-spacing-8);
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.file {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ov-spacing-4);
+  min-inline-size: 0;
+}
+
+.fileHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ov-spacing-8);
+  min-inline-size: 0;
+}
+
+.filePath {
+  font-family: var(--ov-font-code);
+  font-variant-ligatures: none;
+  font-weight: 600;
+}
+
+/* What a file holds, as it is: in the code face, with its lines and its spaces, wrapped where a line is longer than the box. */
+.fileText {
+  box-sizing: border-box;
+  margin: 0;
+  padding: var(--ov-spacing-6) var(--ov-spacing-8);
+  border-radius: var(--ov-radius-control);
+  background: var(--ov-bg-inline);
+  font-family: var(--ov-font-code);
+  font-size: var(--ov-fs-12);
+  font-variant-ligatures: none;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* --- what a screen reader reads and the page does not draw ------------------------------------------------------------------------------------------------------------ */
+
+/* A text that is read and not drawn: the words of a glyph, a colour or a tip, which the page keeps to the eye and the pointer. The host's prose guard knows this name as a box that is visually hidden. */
+.hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* --- the bars of a container: the place of the mark of a resize, in every row, so that every track is one length --------------------------------------------------------- */
+
+.slot {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  inline-size: 12px;
+  color: var(--ov-fg-muted);
+}
+
+/* --- the rest of a value of several lines, in the panel that holds it --------------------------------------------------------------------------------------------------- */
+
+.rest {
+  margin: 0;
+  font-family: var(--ov-font-code);
+  font-size: var(--ov-fs-12);
+  font-variant-ligatures: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* --- lifecycle: each timeline is a group, with a gap above it; its word is the timeline's own caption ------------------------------------------------------------------- */
+
+.phases {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ov-spacing-16);
+  min-width: 0;
+}

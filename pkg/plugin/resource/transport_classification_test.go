@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/omniview/kubernetes/pkg/connid"
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	logging "github.com/omniviewdev/plugin-sdk/log"
@@ -210,7 +211,7 @@ func TestLogNativeStartFailureRecordsClassAndTypeNotText(t *testing.T) {
 		},
 		{
 			"acquisition deadline", fmt.Errorf("discover: %w", &url.Error{Op: "Get", URL: "https://secret-cluster.internal/api", Err: context.DeadlineExceeded}), logging.LevelWarn,
-			map[string]any{"outcome": "canceled", "error_class": "deadline_exceeded", "error_type": "context.deadlineExceededError"},
+			map[string]any{"outcome": "timeout", "error_class": "deadline_exceeded", "error_type": "context.deadlineExceededError"},
 		},
 		{
 			"status", k8serrors.NewForbidden(schema.GroupResource{Resource: "pods"}, "secret-pod", errors.New(transportSecret)), logging.LevelWarn,
@@ -229,15 +230,26 @@ func TestLogNativeStartFailureRecordsClassAndTypeNotText(t *testing.T) {
 			sink := recordStartLogs(t)
 			logNativeStartFailure(context.Background(), "kind-load-lab", 3910*time.Millisecond, tc.err)
 			records := sink.Records()
-			require.Len(t, records, 1)
-			assert.Equal(t, tc.level, records[0].Level)
-			got := records[0].ToMap()
-			assert.Equal(t, "kind-load-lab", got["connection"])
+			last := records[len(records)-1]
+			assert.Equal(t, tc.level, last.Level)
+			got := last.ToMap()
+			if tc.level >= logging.LevelWarn {
+				// the shipped line has no connection id; it is on the local Debug line before it
+				require.Len(t, records, 2)
+				assert.Equal(t, logging.LevelDebug, records[0].Level)
+				assert.Equal(t, "kind-load-lab", records[0].ToMap()["connection"])
+				assert.NotContains(t, got, "connection")
+			} else {
+				require.Len(t, records, 1)
+				assert.Equal(t, "kind-load-lab", got["connection"])
+			}
 			assert.EqualValues(t, 3910, got["duration_ms"])
 			for key, want := range tc.fields {
 				assert.EqualValues(t, want, got[key], key)
 			}
-			assert.NotContains(t, fmt.Sprint(records[0].Message, records[0].Fields), "secret")
+			for _, record := range records {
+				assert.NotContains(t, fmt.Sprint(record.Message, record.Fields), "secret")
+			}
 		})
 	}
 }
@@ -260,8 +272,8 @@ func startFailureController(t *testing.T, client *clients.ClientSet) (*sdkresour
 			CreateClient:  func(context.Context, sdktypes.Connection) (*clients.ClientSet, error) { return client, nil },
 			DestroyClient: provider.connections.DestroyClient,
 			OnStart:       provider.startNativeConnectionObserved,
-			OnStop: func(_ context.Context, connection sdktypes.Connection, _ *clients.ClientSet) error {
-				provider.retireNativeCatalog(connection.ID)
+			OnStop: func(_ context.Context, connection sdktypes.Connection, client *clients.ClientSet) error {
+				provider.retireNativeCatalog(connection.ID, client)
 				return nil
 			},
 		},
@@ -281,14 +293,29 @@ func kubeClientWith(discoveryClient discovery.DiscoveryInterface) *clients.Clien
 	}
 }
 
+// startRecord is the shipped (Warn) line of a failed start: it carries the class and never the connection id.
 func startRecord(t *testing.T, sink *logtest.RecordingSink) map[string]any {
 	t.Helper()
 	for _, record := range sink.Records() {
-		if record.Message == "native connection start failed" {
-			return record.ToMap()
+		if record.Message == "native connection start failed" && record.Level >= logging.LevelWarn {
+			got := record.ToMap()
+			assert.NotContains(t, got, "connection", "the connection id stays off the shipped line")
+			return got
 		}
 	}
 	t.Fatal("the failed start was not logged")
+	return nil
+}
+
+// startConnection is the connection id of a failed start, from its local Debug line.
+func startConnection(t *testing.T, sink *logtest.RecordingSink) any {
+	t.Helper()
+	for _, record := range sink.Records() {
+		if record.Message == "native connection start failed" && record.Level == logging.LevelDebug {
+			return record.ToMap()["connection"]
+		}
+	}
+	t.Fatal("the failed start has no local Debug line")
 	return nil
 }
 
@@ -350,7 +377,7 @@ func TestStartConnectionTransportFailuresReachTheHostClassified(t *testing.T) {
 			assert.Equal(t, tc.code, sdkresource.ErrorCode(err), "the host reads this code; INTERNAL hides a transient failure")
 
 			got := startRecord(t, sink)
-			assert.Equal(t, connection.ID, got["connection"])
+			assert.Equal(t, connection.ID, startConnection(t, sink))
 			assert.Contains(t, got, "duration_ms")
 			for key, want := range tc.fields {
 				assert.EqualValues(t, want, got[key], key)
@@ -405,13 +432,14 @@ func TestProviderStartFailureIsClassifiedAndLoggedThroughProductionWiring(t *tes
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = provider.Close() })
 	ctx := context.Background()
-	require.NoError(t, provider.ApplyConnections(ctx, []sdktypes.Connection{{ID: "lab", Name: "lab", Data: map[string]any{"kubeconfig": kubeconfig}}}))
+	id := connid.ID(connid.KindFile, kubeconfig, "lab")
+	require.NoError(t, provider.ApplyConnections(ctx, []sdktypes.Connection{{ID: id, Name: "lab", Data: map[string]any{"kubeconfig": kubeconfig, connid.DataKeyContext: "lab"}}}))
 
-	_, err = provider.StartConnection(ctx, "lab")
+	_, err = provider.StartConnection(ctx, id)
 	require.Error(t, err)
 	assert.Equal(t, "UNAVAILABLE", sdkresource.ErrorCode(err))
 	got := startRecord(t, sink)
-	assert.Equal(t, "lab", got["connection"])
+	assert.Equal(t, id, startConnection(t, sink))
 	assert.Equal(t, "network", got["error_class"])
 	assert.Equal(t, "eof", got["error_reason"])
 	assert.Equal(t, "*errors.errorString", got["error_type"])

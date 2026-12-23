@@ -10,6 +10,10 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/omniview/kubernetes/pkg/diag"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.opentelemetry.io/otel/attribute"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -29,8 +33,9 @@ const (
 
 // NativeGet reads directly from the API server. The caller resolves the opaque
 // resource type to a discovered GVR and supplies its catalog representation.
-func NativeGet(ctx context.Context, client dynamic.Interface, gvr schema.GroupVersionResource, namespaced bool, request resourcev2.GetRequest, representation resourcev2.Representation) (result resourcev2.Record, retErr error) {
-	ctx, crud := startNativeCRUD(ctx, "get", request.Reference.Address.Type, nativeScopeNamespace(request.Reference.Address.Scope), request.Reference.Address.ID)
+// derive, when not nil, derives the object's facts into the record.
+func NativeGet(ctx context.Context, derive *facts.Native, client dynamic.Interface, gvr schema.GroupVersionResource, namespaced bool, request resourcev2.GetRequest, representation resourcev2.Representation) (result resourcev2.Record, retErr error) {
+	ctx, crud := startNativeCRUD(ctx, "get", request.Reference.Address.Type, gvr, namespaced, nativeScopeNamespace(request.Reference.Address.Scope), request.Reference.Address.ID)
 	defer func() { crud.end(retErr) }()
 	if err := ctx.Err(); err != nil {
 		return resourcev2.Record{}, err
@@ -48,7 +53,7 @@ func NativeGet(ctx context.Context, client dynamic.Interface, gvr schema.GroupVe
 	if request.Reference.Incarnation != nil && *request.Reference.Incarnation == "" {
 		return resourcev2.Record{}, resourcev2.NewError("INVALID_REQUEST", "An incarnation must be absent or nonempty")
 	}
-	object, err := nativeResourceClient(client, gvr, namespaced, namespace).Get(ctx, request.Reference.Address.ID, metav1.GetOptions{})
+	object, err := nativeResourceClient(client, gvr, namespaced, namespace).Get(diag.ResourceRead(ctx, gvr, "get"), request.Reference.Address.ID, metav1.GetOptions{})
 	if err != nil {
 		return resourcev2.Record{}, err
 	}
@@ -61,7 +66,7 @@ func NativeGet(ctx context.Context, client dynamic.Interface, gvr schema.GroupVe
 	if request.Reference.Incarnation != nil && *request.Reference.Incarnation != string(object.GetUID()) {
 		return resourcev2.Record{}, resourcev2.NewError("RESET_REQUIRED", "The Kubernetes resource incarnation has changed")
 	}
-	record, err := nativeRecord(object, request.Reference.Address, namespaced, namespace, representation)
+	record, err := nativeRecord(object, gvr, request.Reference.Address, namespaced, namespace, representation, derive.For(request.Reference.Address.Provider, request.Reference.Address.Authority))
 	if err != nil {
 		return resourcev2.Record{}, err
 	}
@@ -78,13 +83,14 @@ func NativeGet(ctx context.Context, client dynamic.Interface, gvr schema.GroupVe
 // to the room left in the page. Its private cursor resumes source acquisition
 // only; it is never a host query cursor.
 // Separate namespace lists do not establish a shared point-in-time snapshot.
-func NativeEnumerate(ctx context.Context, client dynamic.Interface, gvr schema.GroupVersionResource, namespaced bool, request resourcev2.EnumerateRequest, representation resourcev2.Representation) (resourcev2.SourcePage, error) {
-	return nativeEnumerate(ctx, client, gvr, namespaced, request, representation, "")
+// derive, when not nil, derives each object's facts into its record.
+func NativeEnumerate(ctx context.Context, derive *facts.Native, client dynamic.Interface, gvr schema.GroupVersionResource, namespaced bool, request resourcev2.EnumerateRequest, representation resourcev2.Representation) (resourcev2.SourcePage, error) {
+	return nativeEnumerate(ctx, derive, client, gvr, namespaced, request, representation, "", resourcev2.MaxValueNodes)
 }
 
 // NativeQuery executes Kubernetes label selection without adding a second query
 // engine. Selection remains inside the admitted namespace and representation.
-func NativeQuery(ctx context.Context, client dynamic.Interface, gvr schema.GroupVersionResource, namespaced bool, request resourcev2.NativeQueryRequest, representation resourcev2.Representation) (resourcev2.SourcePage, error) {
+func NativeQuery(ctx context.Context, derive *facts.Native, client dynamic.Interface, gvr schema.GroupVersionResource, namespaced bool, request resourcev2.NativeQueryRequest, representation resourcev2.Representation) (resourcev2.SourcePage, error) {
 	if request.Language != nativeLabelSelectorLanguage {
 		return resourcev2.SourcePage{}, resourcev2.NewError("UNSUPPORTED", "The native query language is not supported")
 	}
@@ -99,9 +105,9 @@ func NativeQuery(ctx context.Context, client dynamic.Interface, gvr schema.Group
 	if err != nil {
 		return resourcev2.SourcePage{}, resourcev2.NewError("INVALID_REQUEST", "Kubernetes labelSelector is invalid")
 	}
-	return nativeEnumerate(ctx, client, gvr, namespaced, resourcev2.EnumerateRequest{
+	return nativeEnumerate(ctx, derive, client, gvr, namespaced, resourcev2.EnumerateRequest{
 		Target: request.Target, PageSize: request.PageSize, Cursor: request.Cursor,
-	}, representation, selector.String())
+	}, representation, selector.String(), resourcev2.MaxValueNodes)
 }
 
 // nativeEnumerate fills one source page from native Lists.
@@ -111,10 +117,12 @@ func NativeQuery(ctx context.Context, client dynamic.Interface, gvr schema.Group
 // item, is the exact cursor. A List is never truncated: when its items cannot
 // all join, because the wire budget ends the page or the transport refuses the
 // response as too large, the same position is requested again with fewer items.
-func nativeEnumerate(ctx context.Context, client dynamic.Interface, gvr schema.GroupVersionResource, namespaced bool, request resourcev2.EnumerateRequest, representation resourcev2.Representation, selector string) (result resourcev2.SourcePage, retErr error) {
-	ctx, crud := startNativeCRUD(ctx, "list", request.Target.Type, "", "")
+func nativeEnumerate(ctx context.Context, derive *facts.Native, client dynamic.Interface, gvr schema.GroupVersionResource, namespaced bool, request resourcev2.EnumerateRequest, representation resourcev2.Representation, selector string, maxPageNodes int) (result resourcev2.SourcePage, retErr error) {
+	maxPageNodes = min(maxPageNodes, resourcev2.MaxValueNodes)
+	ctx, crud := startNativeCRUD(ctx, "list", request.Target.Type, gvr, namespaced, "", "")
+	extractor := derive.For(request.Target.Provider, request.Target.Authority)
 	defer func() {
-		crud.end(retErr, attribute.Int("items", len(result.Records)), attribute.Bool("selector", selector != ""), attribute.Bool("continued", request.Cursor != nil))
+		crud.end(retErr, attribute.Int("items", len(result.Records)), diag.CountBucket(len(result.Records)), attribute.Bool("continued", request.Cursor != nil), attribute.String("count", result.Count.Kind))
 	}()
 	if err := ctx.Err(); err != nil {
 		return resourcev2.SourcePage{}, err
@@ -125,16 +133,18 @@ func nativeEnumerate(ctx context.Context, client dynamic.Interface, gvr schema.G
 	if request.PageSize == 0 || request.PageSize > nativeReadMaxPageSize {
 		return resourcev2.SourcePage{}, resourcev2.NewError("INVALID_REQUEST", "The native source page size must be between 1 and 256")
 	}
-	namespaces, err := nativeQueryNamespaces(request.Target.Scope, namespaced)
+	selection, err := nativeQuerySelection(request.Target.Scope, namespaced)
 	if err != nil {
 		return resourcev2.SourcePage{}, err
 	}
-	crud.span.SetAttributes(attribute.Int("namespaces", len(namespaces)))
-	binding, err := nativeCursorBinding(request, gvr, namespaced, namespaces, selector)
+	slots := selection.slots()
+	crud.span.SetAttributes(attribute.Int("namespaces", len(selection.namespaces)), attribute.Int("names", len(selection.names)))
+	crud.span.SetAttributes(diag.Scope(namespaced, selectedNamespace(selection.namespaces)))
+	binding, err := nativeCursorBinding(request, gvr, namespaced, selection, selector)
 	if err != nil {
 		return resourcev2.SourcePage{}, err
 	}
-	cursor, err := decodeNativeCursor(request.Cursor, binding, len(namespaces))
+	cursor, err := decodeNativeCursor(request.Cursor, binding, len(slots))
 	if err != nil {
 		return resourcev2.SourcePage{}, err
 	}
@@ -150,13 +160,17 @@ func nativeEnumerate(ctx context.Context, client dynamic.Interface, gvr schema.G
 		return resourcev2.SourcePage{}, resourcev2.NewError("RESET_REQUIRED", "The native source connection generation changed")
 	}
 	cursor.Generation = generation
+	// Every listed object is returned or carried forward by the cursor. The SDK uses page coverage for enumeration;
+	// a projection limits the fields of each record, not which objects were listed.
 	page := resourcev2.SourcePage{
 		Records:     []resourcev2.Record{},
 		Count:       resourcev2.Count{Kind: "unknown"},
-		Coverage:    nativeRepresentationCoverage(representation),
+		Coverage:    nativeCompleteCoverage(),
 		Consistency: resourcev2.ConsistencyBestEffort,
 	}
-	if len(namespaces) == 0 {
+	if len(slots) == 0 {
+		// A selection that selects nothing has no member: its count is zero, exactly.
+		page.Count = nativeCount("exact", 0)
 		return page, nil
 	}
 	address := resourcev2.ResourceAddress{
@@ -168,17 +182,20 @@ func nativeEnumerate(ctx context.Context, client dynamic.Interface, gvr schema.G
 	ceiling := int(request.PageSize)
 	// budgetFull marks a page that the wire budget, not the page size, has ended.
 	budgetFull := false
+	// serverRemaining is how many objects the API server said remain after the last List the page took, when it said.
+	var serverRemaining *int64
 acquire:
-	for calls := 0; cursor.Namespace < len(namespaces) && len(page.Records) < int(request.PageSize) && calls < int(request.PageSize)+len(namespaces); {
-		namespace := namespaces[cursor.Namespace]
+	for calls := 0; cursor.Slot < len(slots) && len(page.Records) < int(request.PageSize) && calls < int(request.PageSize)+len(slots); {
+		slot := slots[cursor.Slot]
+		namespace := slot.namespace
 		remaining := int(request.PageSize) - len(page.Records)
 		// A continue token names the snapshot and the next key, never the limit,
 		// and resumes after the last item of the List that returned it. Sizing
 		// each List to the room left in the page lets every returned item join
 		// the page, so the token is always an exact cursor.
 		limit := min(remaining, ceiling)
-		list, err := nativeResourceClient(client, gvr, namespaced, namespace).List(ctx, metav1.ListOptions{
-			Limit: int64(limit), Continue: cursor.Continue, LabelSelector: selector,
+		list, err := nativeResourceClient(client, gvr, namespaced, namespace).List(diag.ResourceRead(ctx, gvr, "list"), metav1.ListOptions{
+			Limit: int64(limit), Continue: cursor.Continue, LabelSelector: selector, FieldSelector: slot.fieldSelector(),
 		})
 		if err != nil {
 			if apierrors.IsResourceExpired(err) || apierrors.IsGone(err) {
@@ -218,7 +235,7 @@ acquire:
 			return resourcev2.SourcePage{}, resourcev2.NewError("RESET_REQUIRED", "The API server did not advance the native source continuation")
 		}
 		candidate := page
-		if len(namespaces) == 1 {
+		if len(slots) == 1 {
 			observed := nativeOptionalToken(list.GetResourceVersion())
 			if candidate.SourceRevision != nil && observed != nil && *candidate.SourceRevision != *observed {
 				return resourcev2.SourcePage{}, resourcev2.NewError("RESET_REQUIRED", "The native source snapshot revision changed")
@@ -229,11 +246,11 @@ acquire:
 		if continuation != "" {
 			next.Continue = continuation
 		} else {
-			next.Namespace++
+			next.Slot++
 			next.Continue = ""
 		}
 		candidate.NextCursor = nil
-		if next.Namespace < len(namespaces) {
+		if next.Slot < len(slots) {
 			token, err := encodeNativeCursor(next)
 			if err != nil {
 				return resourcev2.SourcePage{}, err
@@ -255,7 +272,10 @@ acquire:
 			if err := ctx.Err(); err != nil {
 				return resourcev2.SourcePage{}, err
 			}
-			record, err := nativeRecord(&list.Items[i], address, namespaced, namespace, representation)
+			if slot.name != "" && list.Items[i].GetName() != slot.name {
+				return resourcev2.SourcePage{}, resourcev2.NewError("INVALID_REQUEST", "The API server returned a resource outside the requested name selection")
+			}
+			record, err := nativeRecord(&list.Items[i], gvr, address, namespaced, namespace, representation, extractor)
 			if err != nil {
 				if resourcev2.ErrorCode(err) != "RESOURCE_LIMIT" {
 					return resourcev2.SourcePage{}, err
@@ -281,7 +301,7 @@ acquire:
 			addedFields += fields
 			if addedBodyBytes > resourcev2.MaxPageBodyBytes-bodyBytes ||
 				resourcev2.SourcePageResponseWireSize(baseBytes+recordBytes+addedBytes) > resourcev2.MaxMessageBytes ||
-				baseNodes+recordNodes+addedNodes > resourcev2.MaxValueNodes ||
+				baseNodes+recordNodes+addedNodes > maxPageNodes ||
 				baseFields+recordFields+addedFields > resourcev2.MaxWireFields {
 				unfit = resourcev2.NewError("RESOURCE_LIMIT", "The complete native source page exceeds the resource wire budget")
 				break stage
@@ -302,7 +322,7 @@ acquire:
 			return resourcev2.SourcePage{}, unfit
 		}
 		if resourcev2.SourcePageResponseWireSize(baseBytes+recordBytes) > resourcev2.MaxMessageBytes ||
-			baseNodes+recordNodes > resourcev2.MaxValueNodes || baseFields+recordFields > resourcev2.MaxWireFields {
+			baseNodes+recordNodes > maxPageNodes || baseFields+recordFields > resourcev2.MaxWireFields {
 			if len(page.Records) > 0 {
 				break
 			}
@@ -313,6 +333,7 @@ acquire:
 		recordBytes += addedBytes
 		recordNodes += addedNodes
 		recordFields += addedFields
+		serverRemaining = list.GetRemainingItemCount()
 		page = candidate
 		cursor = next
 		calls++
@@ -320,6 +341,7 @@ acquire:
 			break
 		}
 	}
+	page.Count = nativePageCount(page, request.Cursor != nil, selector == "" && len(slots) == 1 && slots[0].name == "", serverRemaining)
 	if err := resourcev2.ValidateSourcePage(page); err != nil {
 		return resourcev2.SourcePage{}, err
 	}
@@ -350,50 +372,121 @@ func nativeIdentityNamespace(scope []resourcev2.ScopeEntry, namespaced bool) (st
 	return scope[0].Value, nil
 }
 
-func nativeQueryNamespaces(scope resourcev2.QueryScope, namespaced bool) ([]string, error) {
-	if !namespaced {
-		if len(scope) != 0 {
-			return nil, resourcev2.NewError("INVALID_REQUEST", "Cluster-scoped Kubernetes queries must not have scope dimensions")
+// nativeSelection is what the scope of a finite read selects. namespaces always has an entry: the empty one is every namespace, or the cluster of a cluster-scoped kind.
+// names is nil for every object, else the names of a oneOf, sorted and unique, possibly none: a valid empty selection matches nothing and is never widened.
+type nativeSelection struct {
+	namespaces []string
+	names      []string
+}
+
+// nativeSlot is one native List: the objects of one namespace, narrowed to one name when it has one.
+type nativeSlot struct {
+	namespace string
+	name      string
+}
+
+// fieldSelector asks the API server for the slot's one object. The name was admitted by nativeQuerySelection, so it has a selector.
+func (s nativeSlot) fieldSelector() string {
+	if s.name == "" {
+		return ""
+	}
+	selector, _ := clients.NameSelector(s.name)
+	return selector
+}
+
+// slots are the Lists that read the selection, namespace by namespace and in each the names in order. There are none when either dimension selects nothing.
+func (s nativeSelection) slots() []nativeSlot {
+	names := s.names
+	if names == nil {
+		names = []string{""}
+	}
+	slots := make([]nativeSlot, 0, len(s.namespaces)*len(names))
+	for _, namespace := range s.namespaces {
+		for _, name := range names {
+			slots = append(slots, nativeSlot{namespace: namespace, name: name})
 		}
-		return []string{""}, nil
 	}
-	if len(scope) == 0 {
-		return []string{metav1.NamespaceAll}, nil
+	return slots
+}
+
+// nativeQuerySelection reads the namespace and name constraints of a scope. An omitted dimension, and any, select every value; a cluster-scoped kind has no namespace.
+// A name must be one an object can have (clients.NameSelector). Nothing else is a dimension of a Kubernetes kind.
+func nativeQuerySelection(scope resourcev2.QueryScope, namespaced bool) (nativeSelection, error) {
+	selection := nativeSelection{namespaces: []string{metav1.NamespaceAll}}
+	seen := make(map[string]bool, len(scope))
+	for _, constraint := range scope {
+		if seen[constraint.Dimension] {
+			return nativeSelection{}, resourcev2.NewError("INVALID_REQUEST", "A Kubernetes query scope must not repeat a dimension")
+		}
+		seen[constraint.Dimension] = true
+		switch constraint.Dimension {
+		case "namespace":
+			if !namespaced {
+				return nativeSelection{}, resourcev2.NewError("INVALID_REQUEST", "Cluster-scoped Kubernetes queries must not have a namespace dimension")
+			}
+			namespaces, err := nativeScopeValues(constraint, "namespace", nil)
+			if err != nil {
+				return nativeSelection{}, err
+			}
+			if namespaces != nil {
+				selection.namespaces = namespaces
+			}
+		case "name":
+			names, err := nativeScopeValues(constraint, "name", func(name string) error {
+				_, err := clients.NameSelector(name)
+				return err
+			})
+			if err != nil {
+				return nativeSelection{}, err
+			}
+			selection.names = names
+		default:
+			return nativeSelection{}, resourcev2.NewError("INVALID_REQUEST", "Kubernetes queries take only namespace and name constraints")
+		}
 	}
-	if len(scope) != 1 || scope[0].Dimension != "namespace" {
-		return nil, resourcev2.NewError("INVALID_REQUEST", "Namespaced Kubernetes queries require exactly one namespace constraint")
-	}
-	constraint := scope[0]
+	return selection, nil
+}
+
+// nativeScopeValues is the selection of one dimension: nil for any, else the values of a oneOf, sorted and unique (none is a non-nil empty list), which valid
+// (when not nil) admits one by one.
+func nativeScopeValues(constraint resourcev2.ScopeConstraint, dimension string, valid func(string) error) ([]string, error) {
 	switch constraint.Match {
 	case resourcev2.ScopeAny:
 		if constraint.Values != nil {
-			return nil, resourcev2.NewError("INVALID_REQUEST", "An any namespace constraint must not contain values")
+			return nil, resourcev2.NewError("INVALID_REQUEST", "An any "+dimension+" constraint must not contain values")
 		}
-		return []string{metav1.NamespaceAll}, nil
+		return nil, nil
 	case resourcev2.ScopeOneOf:
 		if constraint.Values == nil {
-			return nil, resourcev2.NewError("INVALID_REQUEST", "A oneOf namespace constraint requires a values array")
+			return nil, resourcev2.NewError("INVALID_REQUEST", "A oneOf "+dimension+" constraint requires a values array")
 		}
-		namespaces := append([]string{}, (*constraint.Values)...)
-		for _, namespace := range namespaces {
-			if namespace == "" {
-				return nil, resourcev2.NewError("INVALID_REQUEST", "A selected Kubernetes namespace must be nonempty")
+		values := append([]string{}, (*constraint.Values)...)
+		for _, value := range values {
+			if value == "" {
+				return nil, resourcev2.NewError("INVALID_REQUEST", "A selected Kubernetes "+dimension+" must be nonempty")
+			}
+			if valid != nil {
+				if err := valid(value); err != nil {
+					return nil, err
+				}
 			}
 		}
-		sort.Strings(namespaces)
-		unique := namespaces[:0]
-		for _, namespace := range namespaces {
-			if len(unique) == 0 || unique[len(unique)-1] != namespace {
-				unique = append(unique, namespace)
+		sort.Strings(values)
+		unique := values[:0]
+		for _, value := range values {
+			if len(unique) == 0 || unique[len(unique)-1] != value {
+				unique = append(unique, value)
 			}
 		}
 		return unique, nil
 	default:
-		return nil, resourcev2.NewError("INVALID_REQUEST", "The namespace constraint must use any or oneOf")
+		return nil, resourcev2.NewError("INVALID_REQUEST", "The "+dimension+" constraint must use any or oneOf")
 	}
 }
 
-func nativeRecord(object *unstructured.Unstructured, address resourcev2.ResourceAddress, namespaced bool, namespace string, representation resourcev2.Representation) (resourcev2.Record, error) {
+// nativeRecord is the record of one object a finite read or a mutation returns. It is made from the object that the kind's projection sends (resourcers.ProjectObject): a Secret is never made into a record
+// whole, so no read of it and no result of changing it can carry what it holds. A non-nil extractor derives the object's facts while it is in memory.
+func nativeRecord(object *unstructured.Unstructured, gvr schema.GroupVersionResource, address resourcev2.ResourceAddress, namespaced bool, namespace string, representation resourcev2.Representation, extractor *facts.Extractor) (resourcev2.Record, error) {
 	if object.GetName() == "" {
 		return resourcev2.Record{}, resourcev2.NewError("INVALID_REQUEST", "The API server returned a resource without metadata.name")
 	}
@@ -406,8 +499,8 @@ func nativeRecord(object *unstructured.Unstructured, address resourcev2.Resource
 	if namespaced {
 		address.Scope = []resourcev2.ScopeEntry{{Dimension: "namespace", Value: actualNamespace}}
 	}
-	// Copy only the two maps changed by projection, never the resource body.
-	bodyObject := object.Object
+	// Copy only the maps changed by projection, never the resource body.
+	bodyObject := resourcers.ProjectObject(gvr, object.Object)
 	if strings.HasPrefix(representation.ID, nativeModelRepresentationVersion+"/") {
 		if metadata, ok := bodyObject["metadata"].(map[string]any); ok {
 			if _, present := metadata["managedFields"]; present {
@@ -422,20 +515,34 @@ func nativeRecord(object *unstructured.Unstructured, address resourcev2.Resource
 	if err != nil {
 		return resourcev2.Record{}, err
 	}
-	return resourcev2.Record{
+	record := resourcev2.Record{
 		Reference:      resourcev2.ResourceReference{Address: address, Incarnation: nativeOptionalToken(string(object.GetUID()))},
 		Body:           body,
 		Representation: representation,
-		Coverage:       nativeRepresentationCoverage(representation),
+		Coverage:       nativeRepresentationCoverage(gvr, representation),
 		SourceRevision: nativeOptionalToken(object.GetResourceVersion()),
-	}, nil
+	}
+	if extractor != nil {
+		record.Derived = resourcev2.Derive(extractor, object)
+	}
+	return record, nil
 }
 
-func nativeRepresentationCoverage(representation resourcev2.Representation) resourcev2.Coverage {
+// nativeRepresentationCoverage says what a record of the representation leaves out: the model's managed fields, and what the kind's projection limits.
+func nativeRepresentationCoverage(gvr schema.GroupVersionResource, representation resourcev2.Representation) resourcev2.Coverage {
+	var paths, reasons []string
 	if strings.HasPrefix(representation.ID, nativeModelRepresentationVersion+"/") {
-		return resourcev2.Coverage{Kind: "partial", Paths: []string{"/metadata/managedFields"}, Reason: "Kubernetes model projection omits metadata.managedFields"}
+		paths = append(paths, "/metadata/managedFields")
+		reasons = append(reasons, "Kubernetes model projection omits metadata.managedFields")
 	}
-	return nativeCompleteCoverage()
+	if limited, reason := resourcers.ProjectionLimits(gvr); len(limited) != 0 {
+		paths = append(paths, limited...)
+		reasons = append(reasons, reason)
+	}
+	if len(paths) == 0 {
+		return nativeCompleteCoverage()
+	}
+	return resourcev2.Coverage{Kind: "partial", Paths: paths, Reason: strings.Join(reasons, "; ")}
 }
 
 func nativeCompleteCoverage() resourcev2.Coverage {
@@ -450,20 +557,33 @@ func nativeOptionalToken(value string) *string {
 }
 
 type nativeReadCursor struct {
-	Version    int    `json:"version"`
-	Binding    string `json:"binding"`
-	Namespace  int    `json:"namespace"`
+	Version int    `json:"version"`
+	Binding string `json:"binding"`
+	// Slot is the index of the List the read resumes at: one per namespace, and in it one per selected name.
+	Slot       int    `json:"slot"`
 	Continue   string `json:"continue"`
 	Generation string `json:"generation,omitempty"`
 }
 
-func nativeCursorBinding(request resourcev2.EnumerateRequest, gvr schema.GroupVersionResource, namespaced bool, namespaces []string, selector string) (string, error) {
-	// Normalize only the adapter's namespace selection. Type and ID are opaque;
-	// the caller's discovered GVR, not a parsed type, determines the API endpoint.
+func nativeCursorBinding(request resourcev2.EnumerateRequest, gvr schema.GroupVersionResource, namespaced bool, selection nativeSelection, selector string) (string, error) {
+	// Normalize only the adapter's own selections: the namespaces and the names of a oneOf are a set, so their order and repeats are not another source.
+	// Type and ID are opaque; the caller's discovered GVR, not a parsed type, determines the API endpoint.
 	target := request.Target
-	if namespaced && len(target.Scope) != 0 && target.Scope[0].Match == resourcev2.ScopeOneOf {
-		target.Scope = resourcev2.QueryScope{{Dimension: "namespace", Match: resourcev2.ScopeOneOf, Values: &namespaces}}
+	target.Scope = append(resourcev2.QueryScope(nil), request.Target.Scope...)
+	for i := range target.Scope {
+		if target.Scope[i].Match != resourcev2.ScopeOneOf {
+			continue
+		}
+		switch target.Scope[i].Dimension {
+		case "namespace":
+			namespaces := selection.namespaces
+			target.Scope[i].Values = &namespaces
+		case "name":
+			names := selection.names
+			target.Scope[i].Values = &names
+		}
 	}
+	sort.Slice(target.Scope, func(i, j int) bool { return target.Scope[i].Dimension < target.Scope[j].Dimension })
 	encoded, err := json.Marshal(struct {
 		Target     resourcev2.ReadTarget       `json:"target"`
 		GVR        schema.GroupVersionResource `json:"gvr"`
@@ -478,16 +598,16 @@ func nativeCursorBinding(request resourcev2.EnumerateRequest, gvr schema.GroupVe
 	return hex.EncodeToString(sum[:]), nil
 }
 
-func decodeNativeCursor(token *string, binding string, namespaceCount int) (nativeReadCursor, error) {
+func decodeNativeCursor(token *string, binding string, slotCount int) (nativeReadCursor, error) {
 	if token == nil {
-		return nativeReadCursor{Version: 2, Binding: binding}, nil
+		return nativeReadCursor{Version: 3, Binding: binding}, nil
 	}
 	if len(*token) == 0 || len(*token) > nativeReadMaxCursorBytes {
 		return nativeReadCursor{}, resourcev2.NewError("INVALID_REQUEST", "The native source cursor has an invalid length")
 	}
 	var cursor nativeReadCursor
 	encoded, err := base64.RawURLEncoding.DecodeString(*token)
-	if err != nil || json.Unmarshal(encoded, &cursor) != nil || cursor.Version != 2 || cursor.Binding != binding || cursor.Namespace < 0 || cursor.Namespace >= namespaceCount {
+	if err != nil || json.Unmarshal(encoded, &cursor) != nil || cursor.Version != 3 || cursor.Binding != binding || cursor.Slot < 0 || cursor.Slot >= slotCount {
 		return nativeReadCursor{}, resourcev2.NewError("INVALID_REQUEST", "The native source cursor does not match the requested source")
 	}
 	return cursor, nil
@@ -503,4 +623,17 @@ func encodeNativeCursor(cursor nativeReadCursor) (string, error) {
 		return "", resourcev2.NewError("RESOURCE_LIMIT", "The native source cursor exceeded the adapter limit")
 	}
 	return token, nil
+}
+
+// selectedNamespace is "" when a read selects every namespace, else a namespace it selects; the span keeps only whether there is one.
+func selectedNamespace(namespaces []string) string {
+	for _, namespace := range namespaces {
+		if namespace == metav1.NamespaceAll {
+			return metav1.NamespaceAll
+		}
+	}
+	if len(namespaces) == 0 {
+		return metav1.NamespaceAll
+	}
+	return namespaces[0]
 }

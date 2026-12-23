@@ -38,7 +38,8 @@ func DetectAuthStrategy(kubeconfigPath, kubeContext string) (AuthStrategy, error
 	authInfo := rawCfg.AuthInfos[currentCtx.AuthInfo]
 
 	switch {
-	case isEKSAuth(authInfo):
+	// An EKS block the plugin does not wholly read is run by client-go, like any other exec block.
+	case signsEKS(authInfo):
 		return &EKSAuthStrategy{}, nil
 	case isGCPAuth(authInfo):
 		return &DefaultAuthStrategy{exec: true}, nil
@@ -54,6 +55,8 @@ func authStrategyName(s AuthStrategy) string {
 	switch v := s.(type) {
 	case *EKSAuthStrategy:
 		return "eks"
+	case *boundAuthStrategy:
+		return "credential"
 	case *DefaultAuthStrategy:
 		if v.exec {
 			return "exec"

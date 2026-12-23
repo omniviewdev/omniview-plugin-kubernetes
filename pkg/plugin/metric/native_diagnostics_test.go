@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -71,6 +72,13 @@ func scanChanges(t *testing.T, before map[string]float64) []string {
 	return changes
 }
 
+// sortedLines returns a sorted copy: scanChanges sorts its lines, and the expectations read in the order of the cost they describe.
+func sortedLines(lines []string) []string {
+	out := slices.Clone(lines)
+	sort.Strings(out)
+	return out
+}
+
 func nativeTestRESTClient(t *testing.T, transport nativeTestTransport) rest.Interface {
 	t.Helper()
 	clientset, err := kubernetes.NewForConfigAndClient(&rest.Config{Host: "https://owned.invalid"}, &http.Client{Transport: transport})
@@ -91,13 +99,13 @@ func TestNativeProviderReportsEveryScanSeriesFromStartup(t *testing.T) {
 	})
 	series := scanSeries(t)
 	for _, key := range []string{
-		"api_calls|operation=namespace", "api_calls|operation=node",
-		"pages|operation=namespace", "pages|operation=node",
-		"objects|operation=namespace", "objects|operation=node",
+		"ops|event=api_call,operation=namespace", "ops|event=api_call,operation=node",
+		"ops|event=page,operation=namespace", "ops|event=page,operation=node",
+		"ops|event=object,operation=namespace", "ops|event=object,operation=node",
 		"bytes|operation=namespace", "bytes|operation=node",
-		"scans|outcome=ok", "scans|outcome=denied", "scans|outcome=budget",
-		"scans|outcome=canceled", "scans|outcome=timeout", "scans|outcome=failed",
-		"cancellations|reason=caller", "cancellations|reason=deadline", "cancellations|reason=retired",
+		"ops|event=scan,outcome=ok", "ops|event=scan,outcome=denied", "ops|event=scan,outcome=budget",
+		"ops|event=scan,outcome=canceled", "ops|event=scan,outcome=timeout", "ops|event=scan,outcome=failed",
+		"ops|event=cancellation,reason=caller", "ops|event=cancellation,reason=deadline", "ops|event=cancellation,reason=retired",
 	} {
 		if _, ok := series[key]; !ok {
 			t.Errorf("series %q is absent until its first event, so a capture straddling that event is incomplete", key)
@@ -128,13 +136,13 @@ func TestNativeScanDiagnosticsCountPagesObjectsBytesAndOutcome(t *testing.T) {
 		t.Fatalf("paged scan did not complete: requests=%d response=%+v err=%v", requests, response, err)
 	}
 	want := []string{
-		"api_calls|operation=namespace +2",
+		"ops|event=api_call,operation=namespace +2",
 		"bytes|operation=namespace +" + strconv.Itoa(len(first)+len(second)),
-		"objects|operation=namespace +3",
-		"pages|operation=namespace +2",
-		"scans|outcome=ok +1",
+		"ops|event=object,operation=namespace +3",
+		"ops|event=page,operation=namespace +2",
+		"ops|event=scan,outcome=ok +1",
 	}
-	if got := scanChanges(t, before); !reflect.DeepEqual(got, want) {
+	if got := scanChanges(t, before); !reflect.DeepEqual(got, sortedLines(want)) {
 		t.Fatalf("scan cost = %v, want %v", got, want)
 	}
 }
@@ -155,13 +163,13 @@ func TestNativeNodeScanDiagnosticsUseTheNodeOperation(t *testing.T) {
 		t.Fatalf("node scan failed: response=%+v err=%v", response, err)
 	}
 	want := []string{
-		"api_calls|operation=node +1",
+		"ops|event=api_call,operation=node +1",
 		"bytes|operation=node +" + strconv.Itoa(len(body)),
-		"objects|operation=node +2",
-		"pages|operation=node +1",
-		"scans|outcome=ok +1",
+		"ops|event=object,operation=node +2",
+		"ops|event=page,operation=node +1",
+		"ops|event=scan,outcome=ok +1",
 	}
-	if got := scanChanges(t, before); !reflect.DeepEqual(got, want) {
+	if got := scanChanges(t, before); !reflect.DeepEqual(got, sortedLines(want)) {
 		t.Fatalf("node scan cost = %v, want %v", got, want)
 	}
 }
@@ -183,8 +191,8 @@ func TestNativeScanDiagnosticsCountDeniedScan(t *testing.T) {
 		t.Fatalf("denied scan was not reported as denied: response=%+v err=%v", response, err)
 	}
 	// An error body is not a page: it costs a request but no page, object or byte.
-	want := []string{"api_calls|operation=namespace +1", "scans|outcome=denied +1"}
-	if got := scanChanges(t, before); !reflect.DeepEqual(got, want) {
+	want := []string{"ops|event=api_call,operation=namespace +1", "ops|event=scan,outcome=denied +1"}
+	if got := scanChanges(t, before); !reflect.DeepEqual(got, sortedLines(want)) {
 		t.Fatalf("denied scan cost = %v, want %v", got, want)
 	}
 }
@@ -207,7 +215,7 @@ func TestNativeScanDiagnosticsCountBudgetStops(t *testing.T) {
 				if start.bytes-end.bytes != 64 || start.objects != end.objects {
 					t.Fatalf("byte budget stop consumed bytes=%d objects=%d", start.bytes-end.bytes, start.objects-end.objects)
 				}
-				return []string{"api_calls|operation=namespace +1", "bytes|operation=namespace +64", "scans|outcome=budget +1"}
+				return []string{"ops|event=api_call,operation=namespace +1", "bytes|operation=namespace +64", "ops|event=scan,outcome=budget +1"}
 			},
 		},
 		{
@@ -217,7 +225,7 @@ func TestNativeScanDiagnosticsCountBudgetStops(t *testing.T) {
 				if start.objects-end.objects != 1 || start.bytes == end.bytes {
 					t.Fatalf("object budget stop consumed bytes=%d objects=%d", start.bytes-end.bytes, start.objects-end.objects)
 				}
-				return []string{"api_calls|operation=namespace +1", "bytes|operation=namespace +" + strconv.FormatInt(start.bytes-end.bytes, 10), "objects|operation=namespace +1", "scans|outcome=budget +1"}
+				return []string{"ops|event=api_call,operation=namespace +1", "bytes|operation=namespace +" + strconv.FormatInt(start.bytes-end.bytes, 10), "ops|event=object,operation=namespace +1", "ops|event=scan,outcome=budget +1"}
 			},
 		},
 		{
@@ -228,7 +236,7 @@ func TestNativeScanDiagnosticsCountBudgetStops(t *testing.T) {
 				if start != end {
 					t.Fatalf("exhausted page budget still consumed work: %+v -> %+v", start, end)
 				}
-				return []string{"scans|outcome=budget +1"}
+				return []string{"ops|event=scan,outcome=budget +1"}
 			},
 		},
 	} {
@@ -240,7 +248,7 @@ func TestNativeScanDiagnosticsCountBudgetStops(t *testing.T) {
 				t.Fatalf("scan was not stopped by its budget: %v", err)
 			}
 			want := test.consumed(t, test.budget, budget)
-			if got := scanChanges(t, before); !reflect.DeepEqual(got, want) {
+			if got := scanChanges(t, before); !reflect.DeepEqual(got, sortedLines(want)) {
 				t.Fatalf("budget stop cost = %v, want %v", got, want)
 			}
 		})
@@ -275,12 +283,12 @@ func TestNativeScanDiagnosticsCountFailedScans(t *testing.T) {
 			if err == nil || errors.Is(err, errNativeBudget) {
 				t.Fatalf("scan failure was lost or mistaken for budget exhaustion: %v", err)
 			}
-			want := []string{"api_calls|operation=namespace +1"}
+			want := []string{"ops|event=api_call,operation=namespace +1"}
 			if test.readBody {
 				want = append(want, "bytes|operation=namespace +"+strconv.FormatInt(1<<20-budget.bytes, 10))
 			}
-			want = append(want, "scans|outcome=failed +1")
-			if got := scanChanges(t, before); !reflect.DeepEqual(got, want) {
+			want = append(want, "ops|event=scan,outcome=failed +1")
+			if got := scanChanges(t, before); !reflect.DeepEqual(got, sortedLines(want)) {
 				t.Fatalf("failed scan cost = %v, want %v", got, want)
 			}
 		})
@@ -326,22 +334,22 @@ func TestNativeScanDiagnosticsSayWhyAQueryWasAbandoned(t *testing.T) {
 	t.Run("caller", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		want := []string{"api_calls|operation=namespace +1", "cancellations|reason=caller +1", "scans|outcome=canceled +1"}
-		if got := run(t, ctx, func(*nativeProvider) { cancel() }); !reflect.DeepEqual(got, want) {
+		want := []string{"ops|event=api_call,operation=namespace +1", "ops|event=cancellation,reason=caller +1", "ops|event=scan,outcome=canceled +1"}
+		if got := run(t, ctx, func(*nativeProvider) { cancel() }); !reflect.DeepEqual(got, sortedLines(want)) {
 			t.Fatalf("caller cancellation = %v, want %v", got, want)
 		}
 	})
 	t.Run("deadline", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
 		defer cancel()
-		want := []string{"api_calls|operation=namespace +1", "cancellations|reason=deadline +1", "scans|outcome=timeout +1"}
-		if got := run(t, ctx, func(*nativeProvider) {}); !reflect.DeepEqual(got, want) {
+		want := []string{"ops|event=api_call,operation=namespace +1", "ops|event=cancellation,reason=deadline +1", "ops|event=scan,outcome=timeout +1"}
+		if got := run(t, ctx, func(*nativeProvider) {}); !reflect.DeepEqual(got, sortedLines(want)) {
 			t.Fatalf("deadline = %v, want %v", got, want)
 		}
 	})
 	t.Run("retired", func(t *testing.T) {
-		want := []string{"api_calls|operation=namespace +1", "cancellations|reason=retired +1", "scans|outcome=canceled +1"}
-		if got := run(t, context.Background(), func(provider *nativeProvider) { provider.retireConnection("selected") }); !reflect.DeepEqual(got, want) {
+		want := []string{"ops|event=api_call,operation=namespace +1", "ops|event=cancellation,reason=retired +1", "ops|event=scan,outcome=canceled +1"}
+		if got := run(t, context.Background(), func(provider *nativeProvider) { provider.retireConnection("selected") }); !reflect.DeepEqual(got, sortedLines(want)) {
 			t.Fatalf("source retirement = %v, want %v", got, want)
 		}
 	})
@@ -392,6 +400,7 @@ func TestNativeScanDiagnosticsNeverCarryClusterIdentity(t *testing.T) {
 		string(diag.ScanNamespace), string(diag.ScanNode),
 		string(diag.ScanOK), string(diag.ScanDenied), string(diag.ScanBudget), string(diag.ScanCanceled), string(diag.ScanTimeout), string(diag.ScanFailed),
 		string(diag.AbandonCaller), string(diag.AbandonDeadline), string(diag.AbandonRetired),
+		"api_call", "page", "object", "scan", "cancellation",
 	} {
 		allowed[value] = true
 	}

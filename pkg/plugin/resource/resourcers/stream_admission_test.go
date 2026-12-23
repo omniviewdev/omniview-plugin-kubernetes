@@ -6,7 +6,9 @@ import (
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -17,11 +19,28 @@ import (
 	ktesting "k8s.io/client-go/testing"
 )
 
+func TestRestartDoesNotPatchCancelledContext(t *testing.T) {
+	for _, tc := range restartStreamCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			client, _ := tc.cluster()
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			events := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 8)
+			err := tc.stream(ctx, &clients.ClientSet{KubeClient: client}, workloadActionRequest("restart", "work", "default", nil), events)
+			require.ErrorIs(t, err, context.Canceled)
+			var unknown interface{ ActionOutcomeUnknown() bool }
+			require.NotErrorAs(t, err, &unknown, "a pre-dispatch cancellation has a definite outcome")
+			require.Empty(t, events)
+			require.Empty(t, client.Actions(), "a cancelled request must not PATCH")
+		})
+	}
+}
+
 func TestRestartReadyRequiresNativePatchAndWatchAcceptance(t *testing.T) {
 	cases := []struct {
 		name   string
 		object runtime.Object
-		stream func(context.Context, *clients.ClientSet, resource.ActionRequest, chan<- resource.ActionEvent) error
+		stream func(context.Context, *clients.ClientSet, resource.ActionRequest, chan<- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]) error
 	}{
 		{"deployments", &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "target", Namespace: "default"}}, newTestDeploymentResourcer().StreamAction},
 		{"daemonsets", &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "target", Namespace: "default"}}, newTestDaemonSetResourcer().StreamAction},
@@ -40,7 +59,7 @@ func TestRestartReadyRequiresNativePatchAndWatchAcceptance(t *testing.T) {
 				})
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
-				events := make(chan resource.ActionEvent, 16)
+				events := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 16)
 				done := make(chan error, 1)
 				go func() {
 					done <- tc.stream(ctx, &clients.ClientSet{KubeClient: client}, workloadActionRequest("restart", "target", "default", nil), events)
@@ -48,21 +67,21 @@ func TestRestartReadyRequiresNativePatchAndWatchAcceptance(t *testing.T) {
 				if denied {
 					select {
 					case err := <-done:
-						if !apierrors.IsForbidden(err) {
-							t.Fatalf("native denial lost: %v", err)
-						}
+						require.True(t, apierrors.IsForbidden(err), "the watch denial remains available for diagnostics")
+						var unknown interface{ ActionOutcomeUnknown() bool }
+						require.ErrorAs(t, err, &unknown)
+						require.True(t, unknown.ActionOutcomeUnknown())
+						require.Equal(t, "PARTIAL_RESULT", resource.ErrorCode(err))
 					case <-time.After(time.Second):
 						t.Fatal("denied establishment did not finish")
 					}
-					close(events)
-					for event := range events {
-						t.Fatalf("denied establishment emitted public event: %+v", event)
-					}
+					require.Empty(t, events, "unestablished observation must not report readiness")
+					requireSingleRestartPatch(t, client, tc.name)
 					return
 				}
 				select {
 				case event := <-events:
-					if event.Type != "ready" {
+					if event.Type != sdkaction.EventReady {
 						t.Fatalf("first event was not concrete ready: %+v", event)
 					}
 				case <-time.After(time.Second):
@@ -80,9 +99,8 @@ func TestRestartReadyRequiresNativePatchAndWatchAcceptance(t *testing.T) {
 				if !watcher.IsStopped() {
 					t.Fatal("native watch remained open after cancellation")
 				}
-				// The SDK caller owns channel closure after the provider returns.
-				events <- resource.ActionEvent{Type: "caller-owned"}
-				close(events)
+				require.Empty(t, events)
+				requireSingleRestartPatch(t, client, tc.name)
 			})
 		}
 	}

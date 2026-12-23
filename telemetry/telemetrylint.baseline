@@ -1,0 +1,14 @@
+# telemetrylint baseline: accepted findings, one per line: category<TAB>file<TAB>message.
+# Findings not listed here fail the check. Regenerate after fixing findings (never to accept new
+# ones without review): telemetrylint -write-baseline <this file> ./...
+logger-per-call	pkg/main.go	logger derived with Named() on every Infow call: it allocates (zap clones the core) before the level check, even when the level is disabled; hoist it to a package variable or struct field
+logger-per-call	pkg/main.go	logger derived with Named() on every Warnw call inside a loop or callback: it allocates (zap clones the core) before the level check, even when the level is disabled; hoist it to a package variable or struct field
+logger-per-call	pkg/plugin/helm/storage.go	logger derived with Named() on every Debugw call: it allocates (zap clones the core) before the level check, even when the level is disabled; hoist it to a package variable or struct field
+logger-per-call	pkg/plugin/klogconfig/config.go	logger derived with Named() on every Warnw call inside a loop or callback: it allocates (zap clones the core) before the level check, even when the level is disabled; hoist it to a package variable or struct field
+logger-per-call	pkg/plugin/resource/editor_data_inspect.go	logger derived with Named() on every Debugw call: it allocates (zap clones the core) before the level check, even when the level is disabled; hoist it to a package variable or struct field
+logger-per-call	pkg/plugin/resource/editor_data_update.go	logger derived with Named() on every Infow call: it allocates (zap clones the core) before the level check, even when the level is disabled; hoist it to a package variable or struct field
+logger-per-call	pkg/plugin/resource/editor_secret_value.go	logger derived with Named() on every Infow call: it allocates (zap clones the core) before the level check, even when the level is disabled; hoist it to a package variable or struct field
+logger-per-call	pkg/plugin/resource/native_catalog.go	logger derived with Named() on every Debugw call: it allocates (zap clones the core) before the level check, even when the level is disabled; hoist it to a package variable or struct field
+logger-per-call	pkg/plugin/resource/native_catalog.go	logger derived with Named() on every Warnw call: it allocates (zap clones the core) before the level check, even when the level is disabled; hoist it to a package variable or struct field
+logger-per-call	pkg/plugin/resource/native_schema.go	logger derived with Named() on every Debugw call: it allocates (zap clones the core) before the level check, even when the level is disabled; hoist it to a package variable or struct field
+logger-per-call	pkg/plugin/zapbridge/zapbridge.go	logger derived with Named() on every Log call: it allocates (zap clones the core) before the level check, even when the level is disabled; hoist it to a package variable or struct field

@@ -3,17 +3,48 @@ package resource
 import (
 	"context"
 	"errors"
+	"fmt"
+	"time"
 
+	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/tools/cache"
 )
+
+// namespacesGVR is the collection the namespace scope dimension lists. A list of Namespaces holds the same source of it, so the watch shares that one.
+var namespacesGVR = schema.GroupVersionResource{Version: "v1", Resource: "namespaces"}
+
+var (
+	// scopeWatchSyncTimeout bounds the wait for the first list of the namespaces; the same bound a source gives its informers.
+	scopeWatchSyncTimeout = 30 * time.Second
+	// acquireScopeHealth subscribes the watch to the probe of its connection; a test replaces it.
+	acquireScopeHealth = resourcers.AcquireInformerHealth
+)
+
+var _ resourcev2.ScopeValuesWatcher = (*kubernetesProvider)(nil)
+
+// scopeValuesHandler tells of the changes of the set of namespace names: one that appears and one that goes. The namespaces the source holds when the handler joins are told of as
+// initial, and the one signal after the sync stands for them; an update never changes the set of names.
+func scopeValuesHandler(changed func()) cache.ResourceEventHandler {
+	return cache.ResourceEventHandlerDetailedFuncs{
+		AddFunc: func(_ any, isInitial bool) {
+			if !isInitial {
+				changed()
+			}
+		},
+		DeleteFunc: func(any) { changed() },
+	}
+}
 
 func (p *kubernetesProvider) ScopeValues(ctx context.Context, route resourcev2.AccessRoute, dimension string) (values []string, err error) {
 	if dimension != "namespace" {
@@ -24,6 +55,70 @@ func (p *kubernetesProvider) ScopeValues(ctx context.Context, route resourcev2.A
 		return err
 	})
 	return values, err
+}
+
+// WatchScopeValues tells the host to read the namespaces again whenever one is created or deleted.
+// The source of the namespaces is the one a list of them holds when it is open, and the watch closes only its own interest in it. It ends, and releases the source, when the
+// connection is torn down or its API server is found unreachable; the host opens it again.
+func (p *kubernetesProvider) WatchScopeValues(ctx context.Context, route resourcev2.AccessRoute, dimension string, changed func()) error {
+	if dimension != "namespace" {
+		return resourcev2.NewError("UNSUPPORTED", "Kubernetes does not declare this scope dimension")
+	}
+	return p.WithClient(ctx, route, func(ctx context.Context, client *clients.ClientSet) error {
+		lifetime := client.InformerShutdown()
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		go func() {
+			select {
+			case <-ctx.Done():
+			case <-lifetime:
+				cancel()
+			}
+		}()
+		// An informer that cannot list is retried by its reflector for ever and says nothing, so list access is probed first, and a refusal ends the watch classified as ScopeValues does.
+		refused := func(err error) error { return fmt.Errorf("failed to list namespaces: %w", err) }
+		lease, err := client.AcquireInformer(ctx, "", namespacesGVR, scopeValuesHandler(changed), clients.WithListProbe(refused))
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return err
+		}
+		defer func() {
+			if err := lease.Close(); err != nil {
+				p.logger.Warnw("failed to retire scope values watch source", diag.ClassifyError(err, false).LogFields()...)
+			}
+		}()
+		syncCtx, stopSync := context.WithTimeout(ctx, scopeWatchSyncTimeout)
+		defer stopSync()
+		if !lease.WaitForSync(syncCtx) {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return resourcev2.NewError("UNAVAILABLE", "informer cache sync timed out")
+		}
+		unhealthy, releaseHealth, err := acquireScopeHealth(ctx, client, lease.Informer)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return err
+		}
+		defer releaseHealth()
+		// A subscription to a monitor that already found the API server unreachable is not a live watch.
+		select {
+		case <-unhealthy:
+			return resourcev2.NewError("UNAVAILABLE", "Kubernetes API is unreachable")
+		default:
+		}
+		changed()
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-unhealthy:
+			return resourcev2.NewError("UNAVAILABLE", "Kubernetes API is unreachable")
+		}
+	})
 }
 
 func (p *kubernetesProvider) WatchConnections(ctx context.Context, stream chan<- []types.Connection) error {
@@ -55,43 +150,42 @@ func (p *kubernetesProvider) WatchConnections(ctx context.Context, stream chan<-
 	}
 }
 
-func (p *kubernetesProvider) GetActions(ctx context.Context, route resourcev2.AccessRoute, token string) (actions []resourcev2.ActionDescriptor, err error) {
-	err = p.WithClient(ctx, route, func(ctx context.Context, client *clients.ClientSet) error {
-		snapshot, snapshotErr := p.snapshot(route)
-		if snapshotErr != nil {
-			return snapshotErr
+func (p *kubernetesProvider) GetActions(ctx context.Context, route resourcev2.AccessRoute, token string) (actions []sdkaction.Descriptor, err error) {
+	if token == "" {
+		// Plugin- and connection-scope registrations are independent of the Kubernetes type catalog.
+		return p.Controller.GetActions(ctx, route, token)
+	}
+	err = p.WithClient(ctx, route, func(context.Context, *clients.ClientSet) error {
+		snapshot, err := p.snapshot(route)
+		if err != nil {
+			return err
 		}
-		found := false
+		var ok bool
+		if actions, ok = snapshot.actions(token); ok {
+			return nil
+		}
 		for _, descriptor := range snapshot.catalog.Types {
 			if descriptor.Type == token {
-				found = true
-				break
+				return resourcev2.NewError("UNSUPPORTED", "Resource type does not provide actions")
 			}
 		}
-		if !found {
-			return resourcev2.NewError("NOT_FOUND", "Resource type is not present in this connection catalog")
-		}
-		if token == editorQueryType {
-			actions = editorQueryRegistration().Actions
-			return nil
-		}
-		if binding, ok := snapshot.bindings[token]; ok {
-			actions = binding.Actions
-			return nil
-		}
-		for _, descriptor := range p.helmTypes {
-			if descriptor.Type == token {
-				actions, err = p.helmAncillary.GetActions(ctx, client, token)
-				return err
-			}
-		}
-		return resourcev2.NewError("UNSUPPORTED", "Resource type does not provide actions")
+		return resourcev2.NewError("NOT_FOUND", "Resource type is not present in this connection catalog")
 	})
 	return actions, err
 }
 
-func (p *kubernetesProvider) StreamAction(ctx context.Context, request resourcev2.ActionRequest, stream chan<- resourcev2.ActionEvent) (resultErr error) {
-	operation, delegated := "admit", false
+func (s *nativeCatalogSnapshot) actions(token string) ([]sdkaction.Descriptor, bool) {
+	if registration, ok := s.registrations[token]; ok {
+		return registration.Actions, true
+	}
+	actions, ok := s.helmActions[token]
+	return actions, ok
+}
+
+type streamActionPreflightKey struct{}
+
+// StreamAction observes controller admission and the target read before the native helper takes over.
+func (p *kubernetesProvider) StreamAction(ctx context.Context, request resourcev2.ActionRequest, stream chan<- sdkaction.Event[resourcev2.Value, resourcev2.ResourceOperationError, resourcev2.ActivityPresentation]) (resultErr error) {
 	name := ""
 	switch {
 	case request.Action == "drain" && request.Reference.Address.Type == "k8s:/nodes":
@@ -102,10 +196,12 @@ func (p *kubernetesProvider) StreamAction(ctx context.Context, request resourcev
 	}
 	if name != "" {
 		var span trace.Span
-		ctx, span = otel.Tracer("omniview.plugin.kubernetes").Start(ctx, name)
+		ctx, span = diag.Tracer().Start(ctx, name)
 		defer span.End()
+		operation := "admit"
+		ctx = context.WithValue(ctx, streamActionPreflightKey{}, &operation)
 		defer func() {
-			if delegated || resultErr == nil {
+			if operation == "" || resultErr == nil {
 				return
 			}
 			classification, reason, status := "other", "", 0
@@ -138,9 +234,8 @@ func (p *kubernetesProvider) StreamAction(ctx context.Context, request resourcev
 			if classification == "canceled" || classification == "deadline_exceeded" {
 				outcome = "canceled"
 			}
-			attrs := []attribute.KeyValue{attribute.String("action", request.Action), attribute.String("plugin", "kubernetes"),
-				attribute.String("connection", request.Route.Connection), attribute.String("resource.type", request.Reference.Address.Type),
-				attribute.String("resource.id", request.Reference.Address.ID), attribute.String("stage", "preflight"),
+			attrs := []attribute.KeyValue{diag.OpName(request.Action), attribute.String("plugin", "kubernetes"),
+				diag.KindClassOfType(request.Reference.Address.Type), attribute.String("stage", "preflight"),
 				attribute.String("operation", operation), attribute.String("outcome", outcome), attribute.String("error.class", classification)}
 			fields := []interface{}{"action", request.Action, "plugin", "kubernetes", "connection", request.Route.Connection,
 				"resource_type", request.Reference.Address.Type, "resource_id", request.Reference.Address.ID, "stage", "preflight",
@@ -164,39 +259,11 @@ func (p *kubernetesProvider) StreamAction(ctx context.Context, request resourcev
 			p.logger.Infow(message, fields...)
 		}()
 	}
-	if _, err := resourcev2.AdmitStreamingAction(ctx, p, request); err != nil {
-		return err
-	}
-	operation = "lookup_helper"
-	helper, ok := p.helpers[request.Reference.Address.Type].(nativeStreamingActionHelper)
-	if !ok {
-		return resourcev2.NewError("UNSUPPORTED", "Resource type does not provide streaming actions")
-	}
-	operation = "lookup_catalog"
-	snapshot, err := p.snapshot(request.Route)
-	if err != nil {
-		return err
-	}
-	binding, ok := snapshot.bindings[request.Reference.Address.Type]
-	if !ok {
-		return resourcev2.NewError("NOT_FOUND", "Resource type is not present in this connection catalog")
-	}
-	operation = "acquire_client"
-	return p.WithClient(ctx, request.Route, func(ctx context.Context, client *clients.ClientSet) error {
-		operation = "get_resource"
-		if request.Action == "drain" {
-			operation = "get_node"
-		}
-		if _, err := NativeGet(ctx, client.DynamicClient, binding.GVR, binding.API.Namespaced, resourcev2.GetRequest{Route: request.Route, Reference: request.Reference, Representation: binding.Descriptor.DefaultRepresentation}, binding.Descriptor.Representations[0]); err != nil {
-			return err
-		}
-		delegated = true
-		return helper.StreamAction(ctx, client, request, stream)
-	})
+	return p.Controller.StreamAction(ctx, request, stream)
 }
 
 type nativeStreamingActionHelper interface {
-	StreamAction(context.Context, *clients.ClientSet, resourcev2.ActionRequest, chan<- resourcev2.ActionEvent) error
+	StreamAction(context.Context, *clients.ClientSet, resourcev2.ActionRequest, chan<- sdkaction.Event[resourcev2.Value, resourcev2.ResourceOperationError, resourcev2.ActivityPresentation]) error
 }
 
 func (p *kubernetesProvider) Features(ctx context.Context) (resourcev2.FeatureSet, error) {
@@ -207,13 +274,13 @@ func (p *kubernetesProvider) Features(ctx context.Context) (resourcev2.FeatureSe
 	for _, feature := range []resourcev2.Feature{
 		resourcev2.FeatureConnectionBrowser,
 		resourcev2.FeatureScopeValues,
+		resourcev2.FeatureScopeValuesWatch,
 		resourcev2.FeaturePresentation,
 		resourcev2.FeatureSchemaResolver,
 		resourcev2.FeatureSchemaDocuments,
 		resourcev2.FeatureRelationships,
 		resourcev2.FeatureHealth,
 		resourcev2.FeatureActionCatalog,
-		resourcev2.FeatureStreamingActions,
 	} {
 		if !features.Has(feature) {
 			features.Traits = append(features.Traits, feature)

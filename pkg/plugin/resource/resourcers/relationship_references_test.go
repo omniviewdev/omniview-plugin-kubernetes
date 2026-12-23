@@ -1,0 +1,163 @@
+package resourcers
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+
+	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	discoveryv1 "k8s.io/api/discovery/v1"
+)
+
+func rowsTo(t *testing.T, source, target string, relationship resource.RelationshipType) []resource.RelationshipDescriptor {
+	t.Helper()
+	var rows []resource.RelationshipDescriptor
+	for _, descriptor := range RelationshipTable()[source] {
+		if descriptor.TargetType == target && descriptor.Type == relationship {
+			rows = append(rows, descriptor)
+		}
+	}
+	if len(rows) == 0 {
+		t.Fatalf("%s declares no %s of %s", source, relationship, target)
+	}
+	return rows
+}
+
+// A slice of a Service with three endpoints that name a Pod, one that names a Node, and one that names nothing.
+const endpointSliceObject = `{
+	"metadata": {"name": "web-x7k2p", "namespace": "shop", "labels": {"kubernetes.io/service-name": "web", "endpointslice.kubernetes.io/managed-by": "endpointslice-controller.k8s.io"}},
+	"endpoints": [
+		{"addresses": ["10.0.0.4"], "targetRef": {"kind": "Pod", "name": "web-1", "namespace": "shop"}},
+		{"addresses": ["10.0.0.5"], "targetRef": {"kind": "Pod", "name": "web-2", "namespace": "shop"}},
+		{"addresses": ["10.0.0.6"], "targetRef": {"kind": "Pod", "name": "web-3", "namespace": "shop"}},
+		{"addresses": ["192.168.1.9"], "targetRef": {"kind": "Node", "name": "node-a"}},
+		{"addresses": ["203.0.113.7"]}
+	]
+}`
+
+func TestAnEndpointSliceIsMemberOfItsServiceAndExposesThePodsItsEndpointsNameAndNoOtherTarget(t *testing.T) {
+	if discoveryv1.LabelServiceName != "kubernetes.io/service-name" {
+		t.Fatalf("the Service a slice is of is named by %q, which the member_of row reads", discoveryv1.LabelServiceName)
+	}
+	const sliceType = "k8s:discovery.k8s.io/endpointslices"
+	service := rowsTo(t, sliceType, "k8s:/services", resource.RelMemberOf)
+	if got := found(t, service, endpointSliceObject)["k8s:/services"]; len(got) != 1 || got[0] != "member of: web" {
+		t.Fatalf("the Service of the slice: got %v", got)
+	}
+	pods := rowsTo(t, sliceType, "k8s:/pods", resource.RelExposes)
+	want := []string{"exposes: web-1", "exposes: web-2", "exposes: web-3"}
+	if got := found(t, pods, endpointSliceObject)["k8s:/pods"]; !slices.Equal(got, want) {
+		t.Fatalf("the Pods of the slice: got %v, want %v", got, want)
+	}
+	for name, object := range map[string]string{
+		"a slice with no label and an endpoint with no target": `{"metadata":{"namespace":"shop"},"endpoints":[{"addresses":["10.0.0.4"]}]}`,
+		"a slice with labels that name no Service":             `{"metadata":{"namespace":"shop","labels":{"app":"web"}}}`,
+	} {
+		if got := found(t, append(service, pods...), object); len(got) != 0 {
+			t.Errorf("%s names %v", name, got)
+		}
+	}
+}
+
+// Karpenter writes an owner reference that has no controller field, so what owns a Node and a NodeClaim is read by its kind.
+func TestKarpentersObjectsNameWhatTheyAreOwnedByAndTheNodeClassTheyUse(t *testing.T) {
+	const (
+		claims  = "k8s:karpenter.sh/nodeclaims"
+		pools   = "k8s:karpenter.sh/nodepools"
+		classes = "k8s:karpenter.k8s.aws/ec2nodeclasses"
+	)
+	for _, tc := range []struct {
+		name, source, object string
+		want                 map[string][]string
+	}{
+		{
+			"a Node of a NodeClaim", "k8s:/nodes",
+			`{"metadata":{"name":"n","ownerReferences":[{"apiVersion":"karpenter.sh/v1","kind":"NodeClaim","name":"default-abc","uid":"u"}]}}`,
+			map[string][]string{claims: {"owned by: default-abc"}},
+		},
+		{"a Node with no owner", "k8s:/nodes", `{"metadata":{"name":"n"}}`, map[string][]string{}},
+		{"a Node of another owner", "k8s:/nodes", `{"metadata":{"name":"n","ownerReferences":[{"kind":"Machine","name":"m","controller":true}]}}`, map[string][]string{}},
+		{
+			"a NodeClaim", claims,
+			`{"metadata":{"name":"c","ownerReferences":[{"kind":"NodePool","name":"default"}]},"spec":{"nodeClassRef":{"group":"karpenter.k8s.aws","kind":"EC2NodeClass","name":"al2023"}}}`,
+			map[string][]string{pools: {"owned by: default"}, classes: {"uses: al2023"}},
+		},
+		{
+			"a NodeClaim of another node class", claims,
+			`{"metadata":{"name":"c"},"spec":{"nodeClassRef":{"group":"karpenter.kwok.sh","kind":"KWOKNodeClass","name":"default"}}}`,
+			map[string][]string{},
+		},
+		{
+			"a NodePool", pools,
+			`{"metadata":{"name":"default"},"spec":{"template":{"spec":{"nodeClassRef":{"group":"karpenter.k8s.aws","kind":"EC2NodeClass","name":"al2023"}}}}}`,
+			map[string][]string{classes: {"uses: al2023"}},
+		},
+	} {
+		got := found(t, RelationshipTable()[tc.source], tc.object)
+		assert.Equal(t, tc.want, got, tc.name)
+	}
+}
+
+// A binding registers the Pods of a Service in a target group that the cloud holds. The Service is named by `spec.serviceRef.name`, in the namespace of the binding, and a binding that names none uses none.
+func TestATargetGroupBindingUsesTheServiceItsServiceRefNames(t *testing.T) {
+	rows := rowsTo(t, "k8s:elbv2.k8s.aws/targetgroupbindings", "k8s:/services", resource.RelUses)
+	const named = `{"metadata":{"name":"web","namespace":"shop"},"spec":{"serviceRef":{"name":"web","port":8080},"targetGroupARN":"arn:aws:elasticloadbalancing:eu-west-1:111122223333:targetgroup/k8s-shop-web-4f3a2b1c9d/9e8d7c6b5a4f3e2d","targetType":"ip"}}`
+	if got := found(t, rows, named)["k8s:/services"]; !slices.Equal(got, []string{"registers the Pods of: web"}) {
+		t.Fatalf("the Service of the binding: got %v", got)
+	}
+	if got := found(t, rows, `{"metadata":{"name":"web","namespace":"shop"},"spec":{"targetType":"ip"}}`); len(got) != 0 {
+		t.Fatalf("a binding that names no Service uses none: got %v", got)
+	}
+}
+
+func TestAnHPAManagesTheDeploymentOrTheStatefulSetItsScaleTargetNamesAndNothingElse(t *testing.T) {
+	const hpas = "k8s:autoscaling/horizontalpodautoscalers"
+	both := slices.Concat(rowsTo(t, hpas, "k8s:apps/deployments", resource.RelManages), rowsTo(t, hpas, "k8s:apps/statefulsets", resource.RelManages))
+	for _, tc := range []struct {
+		name, ref string
+		want      map[string][]string
+	}{
+		{"a Deployment", `{"apiVersion":"apps/v1","kind":"Deployment","name":"web"}`, map[string][]string{"k8s:apps/deployments": {"manages: web"}}},
+		{"a StatefulSet", `{"apiVersion":"apps/v1","kind":"StatefulSet","name":"db"}`, map[string][]string{"k8s:apps/statefulsets": {"manages: db"}}},
+		{"a kind the table has no row for", `{"apiVersion":"argoproj.io/v1alpha1","kind":"Rollout","name":"web"}`, map[string][]string{}},
+		{"no target", `null`, map[string][]string{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := found(t, both, `{"metadata":{"namespace":"shop"},"spec":{"scaleTargetRef":`+tc.ref+`}}`)
+			if len(got) != len(tc.want) {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+			for target, names := range tc.want {
+				if !slices.Equal(got[target], names) {
+					t.Errorf("%s: got %v, want %v", target, got[target], names)
+				}
+			}
+		})
+	}
+}
+
+func TestARoleBindingUsesTheRoleOrTheClusterRoleItsRoleRefNamesAndNotBoth(t *testing.T) {
+	const bindings = "k8s:rbac.authorization.k8s.io/rolebindings"
+	roles := rowsTo(t, bindings, "k8s:rbac.authorization.k8s.io/roles", resource.RelUses)
+	clusterRoles := rowsTo(t, bindings, "k8s:rbac.authorization.k8s.io/clusterroles", resource.RelUses)
+	both := slices.Concat(roles, clusterRoles)
+	for _, tc := range []struct {
+		name, kind, target string
+	}{
+		{"a Role", "Role", "k8s:rbac.authorization.k8s.io/roles"},
+		{"a ClusterRole of the same name", "ClusterRole", "k8s:rbac.authorization.k8s.io/clusterroles"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := found(t, both, `{"metadata":{"namespace":"shop"},"roleRef":{"apiGroup":"rbac.authorization.k8s.io","kind":"`+tc.kind+`","name":"viewer"}}`)
+			if len(got) != 1 || !slices.Equal(got[tc.target], []string{"uses: viewer"}) {
+				t.Fatalf("got %v, want only %s", got, tc.target)
+			}
+		})
+	}
+	clusterBinding := rowsTo(t, "k8s:rbac.authorization.k8s.io/clusterrolebindings", "k8s:rbac.authorization.k8s.io/clusterroles", resource.RelUses)
+	got := found(t, clusterBinding, `{"roleRef":{"apiGroup":"rbac.authorization.k8s.io","kind":"ClusterRole","name":"admin"}}`)["k8s:rbac.authorization.k8s.io/clusterroles"]
+	if !slices.Equal(got, []string{"uses: admin"}) {
+		t.Fatalf("a ClusterRoleBinding uses the ClusterRole it names: got %v", got)
+	}
+}

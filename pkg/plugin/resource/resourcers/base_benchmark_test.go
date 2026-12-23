@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -147,9 +146,8 @@ func BenchmarkMakeEventHandler_Update300Pods(b *testing.B) {
 					newPods[i].SetResourceVersion("")
 				}
 			}
-			events := make(chan sourceEvent, count)
-			var overflow atomic.Bool
-			handler := makeSourceHandler(context.Background(), events, &overflow)
+			queue := newSourceQueue(count)
+			handler := makeSourceHandler(context.Background(), queue)
 			delivered := 0
 			b.ReportAllocs()
 			b.ResetTimer()
@@ -157,10 +155,7 @@ func BenchmarkMakeEventHandler_Update300Pods(b *testing.B) {
 				for i := range oldPods {
 					handler.UpdateFunc(oldPods[i], newPods[i])
 				}
-				delivered += len(events)
-				for len(events) != 0 {
-					<-events
-				}
+				delivered += len(queue.take())
 			}
 			b.StopTimer()
 			want := b.N * count
@@ -201,7 +196,7 @@ func BenchmarkBase_ListRepresentativePods(b *testing.B) {
 					}
 					records := make([]resource.Record, 0, len(native.Items))
 					for i := range native.Items {
-						record, err := watchRecord(testWatchTarget(), testWatchRepresentation(), &native.Items[i])
+						record, err := watchRecord(testGVR, testWatchTarget(), testWatchRepresentation(), &native.Items[i])
 						if err != nil {
 							return nil, err
 						}
@@ -220,7 +215,7 @@ func BenchmarkBase_ListRepresentativePods(b *testing.B) {
 						}
 					})
 					syncCtx, syncCancel := context.WithTimeout(ctx, 10*time.Second)
-					ok := cache.WaitForCacheSync(syncCtx.Done(), lease.HasSynced)
+					ok := lease.WaitForSync(syncCtx)
 					syncCancel()
 					if !ok {
 						b.Fatal("pod informer did not sync")
@@ -229,7 +224,7 @@ func BenchmarkBase_ListRepresentativePods(b *testing.B) {
 						native := lease.Informer.GetStore().List()
 						records := make([]resource.Record, 0, len(native))
 						for _, obj := range native {
-							record, err := watchRecord(testWatchTarget(), testWatchRepresentation(), obj.(*unstructured.Unstructured))
+							record, err := watchRecord(testGVR, testWatchTarget(), testWatchRepresentation(), obj.(*unstructured.Unstructured))
 							if err != nil {
 								return nil, err
 							}

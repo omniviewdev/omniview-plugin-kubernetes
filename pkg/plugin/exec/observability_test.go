@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/omniview/kubernetes/pkg/connid"
 	logging "github.com/omniviewdev/plugin-sdk/log"
 	"github.com/omniviewdev/plugin-sdk/log/logtest"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
@@ -33,6 +34,20 @@ func captureExecDefaultLogs(t *testing.T) *logtest.RecordingSink {
 	logging.SetDefault(logging.New(logging.Config{
 		Name:    "test",
 		Level:   logging.NewLevelController(logging.LevelDebug),
+		Backend: logging.NewSinkBackend(sink),
+	}))
+	t.Cleanup(func() { logging.SetDefault(previous) })
+	return sink
+}
+
+// captureExecLogsAtDefaultLevel is captureExecDefaultLogs at the level a plugin's logger starts at (info; the SDK sets debug only for a plugin started in debug mode, or when the host asks for another level): what it records is what an operator reads by default.
+func captureExecLogsAtDefaultLevel(t *testing.T) *logtest.RecordingSink {
+	t.Helper()
+	sink := &logtest.RecordingSink{}
+	previous := logging.Default()
+	logging.SetDefault(logging.New(logging.Config{
+		Name:    "test",
+		Level:   logging.NewLevelController(logging.LevelInfo),
 		Backend: logging.NewSinkBackend(sink),
 	}))
 	t.Cleanup(func() { logging.SetDefault(previous) })
@@ -127,8 +142,8 @@ func TestWaitForDebugContainerRecordsWaitEventWithoutContainerMessage(t *testing
 
 func TestNativeKubeconfigRejectionLogsCauseWithoutPath(t *testing.T) {
 	sink := captureExecDefaultLogs(t)
-	connection := &types.Connection{ID: "cluster", Data: map[string]any{"kubeconfig": "/secret/home/user/kubeconfig"}}
-	_, _, err := nativeKubeconfig(connection)
+	connection := &types.Connection{ID: "cluster-0123456789", Data: map[string]any{"kubeconfig": "/secret/home/user/kubeconfig", connid.DataKeyContext: "cluster"}}
+	_, _, _, err := nativeKubeconfig(connection)
 	require.Error(t, err)
 
 	text := execRecordText(sink)

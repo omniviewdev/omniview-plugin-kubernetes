@@ -9,16 +9,22 @@ import (
 // Native metric scans list PodMetrics and NodeMetrics from the cluster's metrics
 // API. The host times the provider call as a whole; these counters show what a
 // scan cost and how it ended: list requests issued, pages that validated,
-// objects decoded, response bytes read, one closed outcome per scan and one
-// closed reason per abandoned query. They hold the same line as every other
+// objects decoded, one closed outcome per scan and one closed reason per
+// abandoned query (native_scan.ops, by event), and response bytes read
+// (native_scan.bytes). They hold the same line as every other
 // instrument here: no namespace, Pod, node, token, URL or error text.
 var (
-	scanCalls, _    = sdkdiag.Default().Counter("omniview.plugin.self.native_scan.api_calls", "{call}")
-	scanPages, _    = sdkdiag.Default().Counter("omniview.plugin.self.native_scan.pages", "{page}")
-	scanObjects, _  = sdkdiag.Default().Counter("omniview.plugin.self.native_scan.objects", "{object}")
-	scanBytes, _    = sdkdiag.Default().Counter("omniview.plugin.self.native_scan.bytes", "bytes")
-	scanResults, _  = sdkdiag.Default().Counter("omniview.plugin.self.native_scan.scans", "{scan}")
-	scanAbandons, _ = sdkdiag.Default().Counter("omniview.plugin.self.native_scan.cancellations", "{cancellation}")
+	scanOps, _   = sdkdiag.Default().Counter("omniview.plugin.self.native_scan.ops", "{op}")
+	scanBytes, _ = sdkdiag.Default().Counter("omniview.plugin.self.native_scan.bytes", "By")
+)
+
+// The values of the event attribute of native_scan.ops. api_call, page and object carry the scan kind as the operation attribute; scan carries the outcome and cancellation the reason.
+const (
+	scanEventAPICall      = "api_call"
+	scanEventPage         = "page"
+	scanEventObject       = "object"
+	scanEventScan         = "scan"
+	scanEventCancellation = "cancellation"
 )
 
 // ScanOperation is the closed set of native scan kinds.
@@ -76,30 +82,30 @@ var (
 func DeclareNativeScan() {
 	for _, op := range scanOperations {
 		a := attr(sdkdiag.KeyOperation, string(op))
-		scanCalls.Add(0, a)
-		scanPages.Add(0, a)
-		scanObjects.Add(0, a)
+		scanOps.Add(0, attr(sdkdiag.KeyEvent, scanEventAPICall), a)
+		scanOps.Add(0, attr(sdkdiag.KeyEvent, scanEventPage), a)
+		scanOps.Add(0, attr(sdkdiag.KeyEvent, scanEventObject), a)
 		scanBytes.Add(0, a)
 	}
 	for _, outcome := range scanOutcomeSet {
-		scanResults.Add(0, attr(sdkdiag.KeyOutcome, string(outcome)))
+		scanOps.Add(0, attr(sdkdiag.KeyEvent, scanEventScan), attr(sdkdiag.KeyOutcome, string(outcome)))
 	}
 	for _, reason := range scanAbandonSet {
-		scanAbandons.Add(0, attr(sdkdiag.KeyReason, string(reason)))
+		scanOps.Add(0, attr(sdkdiag.KeyEvent, scanEventCancellation), attr(sdkdiag.KeyReason, string(reason)))
 	}
 }
 
 // ScanRequest counts one list request a scan issued, whether or not it succeeds.
 func ScanRequest(op ScanOperation) {
 	if slices.Contains(scanOperations, op) {
-		scanCalls.Add(1, attr(sdkdiag.KeyOperation, string(op)))
+		scanOps.Add(1, attr(sdkdiag.KeyEvent, scanEventAPICall), attr(sdkdiag.KeyOperation, string(op)))
 	}
 }
 
 // ScanPage counts one list page that decoded and validated.
 func ScanPage(op ScanOperation) {
 	if slices.Contains(scanOperations, op) {
-		scanPages.Add(1, attr(sdkdiag.KeyOperation, string(op)))
+		scanOps.Add(1, attr(sdkdiag.KeyEvent, scanEventPage), attr(sdkdiag.KeyOperation, string(op)))
 	}
 }
 
@@ -111,7 +117,7 @@ func ScanVolume(op ScanOperation, objects, bytes int64) {
 	}
 	a := attr(sdkdiag.KeyOperation, string(op))
 	if objects > 0 {
-		scanObjects.Add(uint64(objects), a)
+		scanOps.Add(uint64(objects), attr(sdkdiag.KeyEvent, scanEventObject), a)
 	}
 	if bytes > 0 {
 		scanBytes.Add(uint64(bytes), a)
@@ -124,12 +130,12 @@ func ScanFinished(result ScanOutcome) {
 	if !slices.Contains(scanOutcomeSet, result) {
 		result = ScanFailed
 	}
-	scanResults.Add(1, attr(sdkdiag.KeyOutcome, string(result)))
+	scanOps.Add(1, attr(sdkdiag.KeyEvent, scanEventScan), attr(sdkdiag.KeyOutcome, string(result)))
 }
 
 // ScanAbandoned counts one query that ended without delivering results.
 func ScanAbandoned(reason ScanAbandon) {
 	if slices.Contains(scanAbandonSet, reason) {
-		scanAbandons.Add(1, attr(sdkdiag.KeyReason, string(reason)))
+		scanOps.Add(1, attr(sdkdiag.KeyEvent, scanEventCancellation), attr(sdkdiag.KeyReason, string(reason)))
 	}
 }

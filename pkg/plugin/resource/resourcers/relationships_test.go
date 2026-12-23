@@ -12,9 +12,10 @@ func TestRelationshipTable_AllKeysPresent(t *testing.T) {
 
 	expectedKeys := []string{
 		"k8s:/pods",
-		"k8s:/nodes",
 		"k8s:apps/replicasets",
 		"k8s:batch/jobs",
+		"k8s:batch/cronjobs",
+		"k8s:/serviceaccounts",
 		"k8s:apps/deployments",
 		"k8s:apps/daemonsets",
 		"k8s:apps/statefulsets",
@@ -23,10 +24,16 @@ func TestRelationshipTable_AllKeysPresent(t *testing.T) {
 		"k8s:/persistentvolumes",
 		"k8s:autoscaling/horizontalpodautoscalers",
 		"k8s:/services",
+		"k8s:elbv2.k8s.aws/targetgroupbindings",
+		"k8s:discovery.k8s.io/endpointslices",
 		"k8s:networking.k8s.io/networkpolicies",
+		"k8s:vpcresources.k8s.aws/securitygrouppolicies",
 		"k8s:policy/poddisruptionbudgets",
 		"k8s:rbac.authorization.k8s.io/clusterrolebindings",
 		"k8s:rbac.authorization.k8s.io/rolebindings",
+		"k8s:/nodes",
+		"k8s:karpenter.sh/nodeclaims",
+		"k8s:karpenter.sh/nodepools",
 	}
 
 	for _, key := range expectedKeys {
@@ -40,19 +47,24 @@ func TestRelationshipTable_PodRelationships(t *testing.T) {
 	table := RelationshipTable()
 	rels := table["k8s:/pods"]
 
-	// Pod should have: 4 ownership (RS, DS, SS, Job) + 7 direct refs = 11
-	if len(rels) != 11 {
-		t.Fatalf("expected 11 Pod relationships, got %d", len(rels))
+	// A Pod has: 4 ownership (RS, DS, SS, Job), the Node it runs on, and the 16 references its spec makes (podSpecReferences).
+	if len(rels) != 21 {
+		t.Fatalf("expected 21 Pod relationships, got %d", len(rels))
 	}
 
-	ownershipCount := 0
+	ownershipCount, uses, runsOn := 0, 0, 0
 	for _, r := range rels {
-		if r.Type == resource.RelOwns && r.Direction == resource.EdgeIncoming {
+		switch {
+		case r.Type == resource.RelOwns && r.Direction == resource.EdgeIncoming:
 			ownershipCount++
+		case r.Type == resource.RelUses:
+			uses++
+		case r.Type == resource.RelRunsOn:
+			runsOn++
 		}
 	}
-	if ownershipCount != 4 {
-		t.Errorf("expected 4 ownership (EdgeIncoming) declarations, got %d", ownershipCount)
+	if ownershipCount != 4 || uses != 16 || runsOn != 1 {
+		t.Errorf("expected 4 ownership (EdgeIncoming), 16 uses and 1 runs-on declarations, got %d, %d and %d", ownershipCount, uses, runsOn)
 	}
 
 	for _, r := range rels {
@@ -73,6 +85,11 @@ func TestRelationshipTable_ClusterScopedTargets(t *testing.T) {
 		"k8s:storage.k8s.io/storageclasses":          true,
 		"k8s:rbac.authorization.k8s.io/clusterroles": true,
 		"k8s:networking.k8s.io/ingressclasses":       true,
+		"k8s:scheduling.k8s.io/priorityclasses":      true,
+		"k8s:node.k8s.io/runtimeclasses":             true,
+		"k8s:karpenter.sh/nodeclaims":                true,
+		"k8s:karpenter.sh/nodepools":                 true,
+		"k8s:karpenter.k8s.aws/ec2nodeclasses":       true,
 	}
 
 	for sourceKey, rels := range table {
@@ -87,21 +104,26 @@ func TestRelationshipTable_ClusterScopedTargets(t *testing.T) {
 	}
 }
 
-func TestRelationshipTable_ExtractorsHaveValidMethod(t *testing.T) {
+// Every row is one the host's extractor reads and records from the type that declares it: it names a method of the vocabulary and a path, and
+// the type that declares it is the end that holds the relationship (HolderDirection), which is how the host decides what it records. A row with no
+// extractor, or held by the other end, would be a declaration nothing reads.
+func TestRelationshipTable_EveryRowIsRecordedByTheHost(t *testing.T) {
 	table := RelationshipTable()
 
 	for key, rels := range table {
 		for i, r := range rels {
-			// Some descriptors are resolve-only (no extractor)
-			if r.Extractor == nil {
-				continue
-			}
-			switch r.Extractor.Method {
-			case "fieldPath", "labelSelector", "labelSelectorObject":
-			default:
-				t.Errorf("%s relationship[%d] has unknown method %q", key, i, r.Extractor.Method)
+			switch {
+			case r.Extractor == nil:
+				t.Errorf("%s relationship[%d] (%s) has no extractor, so the host reads nothing of it", key, i, r.Type)
+			case !r.Extractor.Method.Valid() || r.Extractor.FieldPath == "":
+				t.Errorf("%s relationship[%d] (%s) names method %q at %q", key, i, r.Type, r.Extractor.Method, r.Extractor.FieldPath)
+			case !r.HeldBySource():
+				t.Errorf("%s relationship[%d] (%s, %q) is not held by the type that declares it", key, i, r.Type, r.Direction)
 			}
 		}
+	}
+	if err := resource.ValidateRelationshipCatalog(table); err != nil {
+		t.Fatalf("the relationships of the types are not a valid catalog: %v", err)
 	}
 }
 
@@ -112,8 +134,9 @@ func TestRelationshipTable_PodSelectorsUseFullLabelSelector(t *testing.T) {
 	table := RelationshipTable()
 
 	for key, path := range map[string]string{
-		"k8s:networking.k8s.io/networkpolicies": "spec.podSelector",
-		"k8s:policy/poddisruptionbudgets":       "spec.selector",
+		"k8s:networking.k8s.io/networkpolicies":          "spec.podSelector",
+		"k8s:policy/poddisruptionbudgets":                "spec.selector",
+		"k8s:vpcresources.k8s.aws/securitygrouppolicies": "spec.podSelector",
 	} {
 		rels := table[key]
 		if len(rels) != 1 || rels[0].Extractor == nil {
@@ -132,9 +155,6 @@ func TestRelationshipTable_PodSelectorsUseFullLabelSelector(t *testing.T) {
 func TestRelationshipNamespaceScopeExtractors(t *testing.T) {
 	for source, descriptors := range RelationshipTable() {
 		for _, descriptor := range descriptors {
-			if descriptor.Extractor == nil {
-				continue
-			}
 			if descriptor.TargetScope != nil {
 				if len(descriptor.ScopeExtractors) != 0 {
 					t.Errorf("%s: cluster target must not extract namespace", source)
@@ -165,8 +185,12 @@ func TestPodEnvFromExtractorsProduceFlatNativeIDs(t *testing.T) {
 	} {
 		t.Run(tc.target, func(t *testing.T) {
 			var path string
+			want := map[string]string{
+				"k8s:/configmaps": "spec.containers.#.envFrom.#.configMapRef.name|@flatten",
+				"k8s:/secrets":    "spec.containers.#.envFrom.#.secretRef.name|@flatten",
+			}[tc.target]
 			for _, rel := range RelationshipTable()["k8s:/pods"] {
-				if rel.TargetType == tc.target && rel.Extractor != nil && len(rel.Extractor.FieldPath) >= len("spec.containers.") && rel.Extractor.FieldPath[:len("spec.containers.")] == "spec.containers." {
+				if rel.TargetType == tc.target && rel.Extractor != nil && rel.Extractor.FieldPath == want {
 					path = rel.Extractor.FieldPath
 				}
 			}

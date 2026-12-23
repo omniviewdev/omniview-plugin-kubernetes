@@ -2,10 +2,14 @@ package resourcers
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
+	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -79,6 +83,42 @@ func rolloutReadyPods(ctx context.Context, client kubernetes.Interface, kind str
 type rolloutObservation struct {
 	event watch.Event
 	err   error
+}
+
+var (
+	errRolloutWatchClosed         = errors.New("rollout watch closed")
+	errRolloutObservationDeadline = errors.New("rollout observation deadline exceeded")
+)
+
+const rolloutObservationWindow = 5 * time.Minute
+
+// observedRolloutWorkload separates a confirmed deletion of the patched workload
+// from observations that cannot tell us what happened to that rollout.
+func observedRolloutWorkload[T rolloutWorkload](o rolloutObservation, open bool, patched T) (workload T, err error, lost bool) {
+	switch {
+	case !open:
+		return workload, errRolloutWatchClosed, true
+	case o.err != nil:
+		return workload, o.err, true
+	case o.event.Type == watch.Error:
+		return workload, apierrors.FromObject(o.event.Object), true
+	case o.event.Type == watch.Bookmark:
+		return workload, nil, false
+	case o.event.Type != watch.Added && o.event.Type != watch.Modified && o.event.Type != watch.Deleted:
+		return workload, fmt.Errorf("unexpected rollout watch event: %q", o.event.Type), true
+	}
+
+	workload, ok := o.event.Object.(T)
+	if !ok {
+		return workload, fmt.Errorf("unexpected rollout watch object: %T", o.event.Object), true
+	}
+	if err := checkRolloutTarget(patched, workload); err != nil {
+		return workload, err, true
+	}
+	if o.event.Type == watch.Deleted {
+		return workload, resource.NewError("NOT_FOUND", "The workload was deleted during the rollout."), false
+	}
+	return workload, nil, false
 }
 
 // rolloutObservations refreshes readiness even when pod transitions leave the

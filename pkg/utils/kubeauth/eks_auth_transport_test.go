@@ -11,6 +11,28 @@ import (
 	"time"
 )
 
+func TestEKSRefreshFailureLeavesResourceWriteUnsent(t *testing.T) {
+	var sends int
+	eks := &eksAuthTransport{Base: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		sends++
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+	})}
+	// An expired token with no cluster name fails the refresh without contacting AWS.
+	client := &http.Client{Transport: &resourceResponseTransport{base: eks}}
+	ctx, attempt := TrackResourceWrite(t.Context(), client)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPatch, "https://cluster.invalid/apis/apps/v1/namespaces/ns/deployments/work", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := client.Do(req)
+	if response != nil {
+		_ = response.Body.Close()
+	}
+	if err == nil || sends != 0 || !attempt.NotSent() {
+		t.Fatalf("expected an unsent write on EKS refresh failure, got %d sends and error %v", sends, err)
+	}
+}
+
 func TestEKSCachedTokenDoesNotSerializeHTTPRequests(t *testing.T) {
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
 	t.Setenv("AWS_CONFIG_FILE", filepath.Join(t.TempDir(), "config"))

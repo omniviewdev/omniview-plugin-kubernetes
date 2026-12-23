@@ -3,12 +3,15 @@ package resourcers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -21,6 +24,7 @@ import (
 	k8stypes "k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 )
 
 // NodeResourcer wraps KubernetesResourcerBase for CRUD and adds node-specific
@@ -44,127 +48,157 @@ func NewNodeResourcer(logger *zap.SugaredLogger, opts ...Option) *NodeResourcer 
 	}
 }
 
-// ResolveRelationships resolves runtime relationship instances for a Node.
-func (n *NodeResourcer) ResolveRelationships(
-	ctx context.Context,
-	client *clients.ClientSet,
-	request resource.RelationshipResolutionRequest,
-) ([]resource.ResolvedRelationship, error) {
-	source := request.Source
-	id := source.Reference.Address.ID
-	if _, err := nativeRequestNamespace(source.Reference.Address.Scope); err != nil {
-		return nil, err
-	}
-	podList, err := client.KubeClient.CoreV1().Pods("").List(ctx, metav1.ListOptions{
-		FieldSelector: fields.SelectorFromSet(fields.Set{"spec.nodeName": id}).String(),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to list pods on node %s: %w", id, err)
-	}
-
-	if len(podList.Items) == 0 {
-		return nil, nil
-	}
-
-	targets := make([]resource.RelationshipTarget, 0, len(podList.Items))
-	for _, pod := range podList.Items {
-		target, err := makeRef(request, "k8s:/pods", pod.Name, pod.Namespace, string(pod.UID))
-		if err != nil {
-			return nil, err
-		}
-		targets = append(targets, target)
-	}
-
-	byTarget := descriptorByTarget(n.DeclareRelationships())
-	desc, ok := byTarget["k8s:/pods"]
-	if !ok {
-		return nil, fmt.Errorf("missing relationship descriptor for k8s:/pods")
-	}
-
-	return []resource.ResolvedRelationship{
-		{
-			Descriptor: desc,
-			Targets:    targets,
-		},
-	}, nil
-}
-
 // ====================== ACTION INTERFACE ====================== //
 
 func (n *NodeResourcer) GetActions(
 	_ context.Context,
 	_ *clients.ClientSet,
-) ([]resource.ActionDescriptor, error) {
-	return []resource.ActionDescriptor{
+) ([]sdkaction.Descriptor, error) {
+	return []sdkaction.Descriptor{
 		{
 			ID:           "cordon",
+			Keywords:     []string{"unschedulable"},
 			Label:        "Cordon Node",
 			Description:  "Mark the node as unschedulable",
-			Icon:         "LuShieldBan",
-			Scope:        resource.ActionScopeInstance,
-			ParamsSchema: &resource.Schema{},
+			Icon:         "shield",
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectWrite,
+			Group:        "scheduling",
+			Order:        10,
+			Presentation: &sdkaction.Presentation{Primary: true},
+			Availability: specFlagAvailability("kubernetes.object.v1/v1", "unschedulable", sdkaction.ConditionNotEquals, "The node is already cordoned."),
+			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
+			Preview:      sdkaction.PreviewDryRun,
 		},
 		{
 			ID:           "uncordon",
+			Keywords:     []string{"schedulable"},
 			Label:        "Uncordon Node",
 			Description:  "Mark the node as schedulable",
-			Icon:         "LuShieldCheck",
-			Scope:        resource.ActionScopeInstance,
-			ParamsSchema: &resource.Schema{},
+			Icon:         "shield-check",
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectWrite,
+			Group:        "scheduling",
+			Order:        20,
+			Presentation: &sdkaction.Presentation{Primary: true},
+			Availability: specFlagAvailability("kubernetes.object.v1/v1", "unschedulable", sdkaction.ConditionEquals, "The node is already schedulable."),
+			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
+			Preview:      sdkaction.PreviewDryRun,
 		},
 		{
-			ID:          "drain",
-			Label:       "Drain Node",
-			Description: "Safely evict all pods from the node",
-			Icon:        "LuArrowDownToLine",
-			Scope:       resource.ActionScopeInstance,
-			Dangerous:   true,
-			Streaming:   true,
-			ParamsSchema: &resource.Schema{
-				Properties: map[string]resource.SchemaProperty{
-					"gracePeriodSeconds": {Type: resource.SchemaInteger, Description: "Seconds to wait for graceful termination (handler default 30); -1 uses each pod's native termination grace period"},
-					"ignoreDaemonSets":   {Type: resource.SchemaBoolean, Description: "Ignore DaemonSet-managed pods (handler default true)"},
-					"deleteEmptyDirData": {Type: resource.SchemaBoolean, Description: "Delete pods using emptyDir volumes (handler default true)"},
-					"force":              {Type: resource.SchemaBoolean, Description: "Force-delete pods that fail eviction (handler default false)"},
+			ID:           "drain",
+			Keywords:     []string{"evict"},
+			Label:        "Drain Node",
+			Description:  "Cordon the node and evict eligible pods",
+			Icon:         "arrow-down-to-line",
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectDestructive,
+			Group:        "maintenance",
+			Order:        10,
+			Cancellation: sdkaction.CancellationStop,
+			Streaming:    true,
+			Confirmation: &sdkaction.Confirmation{
+				Title:   "Drain node {name}?",
+				Message: "This cordons the node and evicts eligible pods. It can interrupt workloads and delete emptyDir data. Force can bypass disruption budgets.",
+				Label:   "Drain Node",
+			},
+			ParamsSchema: &sdkaction.Schema{
+				Properties: map[string]sdkaction.SchemaProperty{
+					"gracePeriodSeconds": {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("-1"), Maximum: sdkaction.Number("9223372036854775807"), Description: "Seconds to wait for graceful termination (default 30); -1 uses each pod's termination grace period"},
+					"ignoreDaemonSets":   {Type: sdkaction.SchemaBoolean, Description: "Ignore DaemonSet-managed pods (default true)"},
+					"deleteEmptyDirData": {Type: sdkaction.SchemaBoolean, Description: "Delete pods using emptyDir volumes (default true)"},
+					"force":              {Type: sdkaction.SchemaBoolean, Description: "Force-delete pods that fail eviction (default false)"},
 				},
+				AdditionalProperties: new(false),
 			},
 		},
 		{
 			ID:          "add-taint",
 			Label:       "Add Taint",
 			Description: "Add a taint to the node",
-			Icon:        "LuTag",
-			Scope:       resource.ActionScopeInstance,
-			ParamsSchema: &resource.Schema{
-				Properties: map[string]resource.SchemaProperty{
-					"key":    {Type: resource.SchemaString, Description: "Taint key"},
-					"value":  {Type: resource.SchemaString, Description: "Taint value"},
-					"effect": {Type: resource.SchemaString, Enum: []string{"NoSchedule", "PreferNoSchedule", "NoExecute"}, Description: "Taint effect"},
+			Icon:        "plus",
+			Scope:       sdkaction.ScopeInstance,
+			Effect:      sdkaction.EffectDestructive,
+			Group:       "scheduling",
+			Order:       30,
+			Confirmation: &sdkaction.Confirmation{
+				Title:   "Add taint to node {name}?",
+				Message: "This changes where workloads can run. A NoExecute taint can evict pods that do not tolerate it.",
+				Label:   "Add Taint",
+			},
+			ParamsSchema: &sdkaction.Schema{
+				Properties: map[string]sdkaction.SchemaProperty{
+					"key":    {Type: sdkaction.SchemaString, MinLength: new(uint64(1)), Description: "Taint key"},
+					"value":  {Type: sdkaction.SchemaString, Description: "Taint value"},
+					"effect": {Type: sdkaction.SchemaString, Enum: []string{"NoSchedule", "PreferNoSchedule", "NoExecute"}, Description: "Taint effect"},
 				},
-				Required: []string{"key", "effect"},
+				Required:             []string{"key", "effect"},
+				AdditionalProperties: new(false),
 			},
 		},
 		{
 			ID:          "remove-taint",
 			Label:       "Remove Taint",
 			Description: "Remove a taint from the node",
-			Icon:        "LuTagX",
-			Scope:       resource.ActionScopeInstance,
-			ParamsSchema: &resource.Schema{
-				Properties: map[string]resource.SchemaProperty{
-					"key":    {Type: resource.SchemaString, Description: "Taint key to remove"},
-					"effect": {Type: resource.SchemaString, Enum: []string{"NoSchedule", "PreferNoSchedule", "NoExecute"}, Description: "Taint effect to match (optional)"},
+			Icon:        "minus",
+			Scope:       sdkaction.ScopeInstance,
+			Effect:      sdkaction.EffectDestructive,
+			Group:       "scheduling",
+			Order:       40,
+			Confirmation: &sdkaction.Confirmation{
+				Title:   "Remove taint from node {name}?",
+				Message: "This can allow new workloads to run on the node. If no effect is supplied, all taints with the selected key are removed.",
+				Label:   "Remove Taint",
+			},
+			ParamsSchema: &sdkaction.Schema{
+				Properties: map[string]sdkaction.SchemaProperty{
+					"key":    {Type: sdkaction.SchemaString, MinLength: new(uint64(1)), Description: "Taint key to remove"},
+					"effect": {Type: sdkaction.SchemaString, Enum: []string{"NoSchedule", "PreferNoSchedule", "NoExecute"}, Description: "Taint effect to match (optional)"},
 				},
-				Required: []string{"key"},
+				Required:             []string{"key"},
+				AdditionalProperties: new(false),
 			},
 		},
 		{
 			ID:           "get-conditions",
 			Label:        "Get Conditions",
 			Description:  "Get node status conditions",
-			Icon:         "LuHeartPulse",
-			Scope:        resource.ActionScopeInstance,
-			ParamsSchema: &resource.Schema{},
+			Icon:         "activity",
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectRead,
+			Group:        "inspection",
+			Order:        10,
+			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
+			OutputSchema: &sdkaction.Schema{
+				Properties: map[string]sdkaction.SchemaProperty{
+					"success": {Type: sdkaction.SchemaBoolean},
+					"data": {
+						Type: sdkaction.SchemaObject,
+						Properties: map[string]sdkaction.SchemaProperty{
+							"conditions": {
+								Type: sdkaction.SchemaArray,
+								Items: &sdkaction.SchemaProperty{
+									Type: sdkaction.SchemaObject,
+									Properties: map[string]sdkaction.SchemaProperty{
+										"type":               {Type: sdkaction.SchemaString},
+										"status":             {Type: sdkaction.SchemaString},
+										"reason":             {Type: sdkaction.SchemaString},
+										"message":            {Type: sdkaction.SchemaString},
+										"lastHeartbeatTime":  {Type: sdkaction.SchemaString},
+										"lastTransitionTime": {Type: sdkaction.SchemaString},
+									},
+									Required:             []string{"type", "status", "reason", "message", "lastHeartbeatTime", "lastTransitionTime"},
+									AdditionalProperties: new(false),
+								},
+							},
+						},
+						Required:             []string{"conditions"},
+						AdditionalProperties: new(false),
+					},
+				},
+				Required:             []string{"success", "data"},
+				AdditionalProperties: new(false),
+			},
 		},
 	}, nil
 }
@@ -201,11 +235,39 @@ func (n *NodeResourcer) ExecuteAction(
 	}
 }
 
+// PreviewAction answers a dry run of cordon and uncordon: the patch the write sends,
+// sent with a server-side dry run. It is served for exactly the actions whose
+// descriptor declares a preview, and never calls ExecuteAction. Drain and the taint
+// actions are not one patch, and declare none.
+func (n *NodeResourcer) PreviewAction(
+	ctx context.Context,
+	client *clients.ClientSet,
+	input resource.ActionRequest,
+) (preview sdkaction.Preview, resultErr error) {
+	ctx, telemetry := startPreviewTelemetry(ctx, n.log, "node", input)
+	defer func() { telemetry.finish(resultErr) }()
+	if _, scopeErr := nativeRequestNamespace(input.Reference.Address.Scope); scopeErr != nil {
+		return sdkaction.Preview{}, scopeErr
+	}
+	var patch nativePatch
+	switch input.Action {
+	case "cordon":
+		patch = cordonPatch(input, true)
+	case "uncordon":
+		patch = cordonPatch(input, false)
+	default:
+		return sdkaction.Preview{}, resource.NewError("UNSUPPORTED", "This action does not answer a dry run")
+	}
+	telemetry.stage, telemetry.operation = "patching", "dry_run_node"
+	return previewPatch(ctx, client.KubeClient.CoreV1().Nodes(), n.GroupVersionResource(),
+		input.Reference.Address.ID, k8stypes.StrategicMergePatchType, patch)
+}
+
 func (n *NodeResourcer) StreamAction(
 	ctx context.Context,
 	client *clients.ClientSet,
 	input resource.ActionRequest,
-	stream chan<- resource.ActionEvent,
+	stream chan<- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation],
 ) error {
 	if input.Action != "drain" {
 		return resource.NewError("UNSUPPORTED", "Only drain supports streaming execution")
@@ -223,14 +285,14 @@ func (n *NodeResourcer) executeCordon(
 	unschedulable bool,
 	telemetry *nativeActionTelemetry,
 ) (resource.Value, error) {
-	patch := fmt.Sprintf(`{"spec":{"unschedulable":%t}}`, unschedulable)
 	telemetry.stage, telemetry.operation = "patching", "patch_node"
+	writeCtx, attempt := trackKubeWrite(ctx, client.KubeClient.CoreV1().RESTClient())
 	_, err := client.KubeClient.CoreV1().Nodes().Patch(
-		ctx, input.Reference.Address.ID, k8stypes.StrategicMergePatchType,
-		nativeActionPatch(input, patch), metav1.PatchOptions{},
+		writeCtx, input.Reference.Address.ID, k8stypes.StrategicMergePatchType,
+		cordonPatch(input, unschedulable).write(), metav1.PatchOptions{},
 	)
 	if err != nil {
-		return resource.Value{}, fmt.Errorf("failed to patch node %s: %w", input.Reference.Address.ID, err)
+		return resource.Value{}, pinnedWriteError(input, attempt, fmt.Errorf("failed to patch node %s: %w", input.Reference.Address.ID, err), unconfirmedWriteMessage)
 	}
 
 	verb := "cordoned"
@@ -243,12 +305,12 @@ func (n *NodeResourcer) executeCordon(
 	})
 }
 
-// executeDrain reports removal of the selected pod incarnations, not eviction admission.
+// executeDrain waits for selected pod incarnations to disappear; receipts report dispatch, not removal.
 func (n *NodeResourcer) executeDrain(
 	ctx context.Context,
 	client *clients.ClientSet,
 	input resource.ActionRequest,
-	stream chan<- resource.ActionEvent,
+	stream chan<- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation],
 ) (resultErr error) {
 	ctx, span := diag.Tracer().Start(ctx, "kubernetes.node.drain")
 	defer span.End()
@@ -256,16 +318,23 @@ func (n *NodeResourcer) executeDrain(
 	failedPodName, failedPodNamespace := "", ""
 	total, drained, skipped := 0, 0, 0
 	selectionKnown, cordonKnown, cordoned := false, false, false
+	var observationErr error
 	defer func() {
-		result := diag.ClassifyError(resultErr, stage == "validation")
+		diagnosticErr := resultErr
+		if observationErr != nil {
+			diagnosticErr = observationErr
+		}
+		result := diag.ClassifyError(diagnosticErr, stage == "validation")
 		outcome, classification, reason, status := result.Outcome, result.Class, result.Reason, result.StatusCode
-		if resultErr != nil {
+		if observationErr != nil {
+			outcome = "unknown"
+		}
+		if diagnosticErr != nil {
 			span.SetStatus(codes.Error, classification)
 		}
 		attrs := []attribute.KeyValue{
 			attribute.String("action", "drain"), attribute.String("plugin", "kubernetes"),
-			attribute.String("connection", input.Route.Connection), attribute.String("resource.type", "k8s:/nodes"),
-			attribute.String("resource.id", input.Reference.Address.ID), attribute.String("stage", stage),
+			attribute.String("resource.type", "k8s:/nodes"), attribute.String("stage", stage),
 			attribute.String("operation", operation), attribute.String("outcome", outcome),
 			attribute.Bool("selection.known", selectionKnown), attribute.Int("pods.selected", total),
 			attribute.Int("pods.skipped", skipped), attribute.Int("pods.removed", drained),
@@ -279,11 +348,10 @@ func (n *NodeResourcer) executeDrain(
 			attrs = append(attrs, attribute.Bool("cordon.succeeded", cordoned))
 			fields = append(fields, "cordon_succeeded", cordoned)
 		}
-		if resultErr != nil {
+		if diagnosticErr != nil {
 			attrs = append(attrs, attribute.String("error.class", classification))
 			fields = append(fields, "error_class", classification)
 			if failedPodName != "" {
-				attrs = append(attrs, attribute.String("pod.name", failedPodName), attribute.String("pod.namespace", failedPodNamespace))
 				fields = append(fields, "pod_name", failedPodName, "pod_namespace", failedPodNamespace)
 			}
 			if classification == "kubernetes" {
@@ -349,14 +417,20 @@ func (n *NodeResourcer) executeDrain(
 		return err
 	}
 	select {
-	case stream <- resource.ActionEvent{Type: "ready"}:
+	case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventReady}:
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+	receipts := drainReceipts{stream: stream}
+	defer receipts.finish()
+	progressLost := false
 	stage, operation = "cordoning", "emit_progress"
-	emit := func(eventType, stage, message string) error {
+	emit := func(eventType sdkaction.EventType, stage, message string) error {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if eventType == sdkaction.EventProgress && (progressLost || receipts.incomplete) {
+			return nil
 		}
 		data, err := nativeActionEventValue(map[string]interface{}{
 			"stage": stage, "message": message, "drained": drained, "selected": total, "skipped": skipped,
@@ -376,9 +450,15 @@ func (n *NodeResourcer) executeDrain(
 				{ID: "skipped", Label: "Skipped", Value: fmt.Sprint(skipped), Unit: "pods"},
 			}
 		}
-		event := resource.ActionEvent{Type: eventType, Data: data, Activity: &resource.ActivityPresentation{
+		event := nodeDrainEvent{Type: eventType, Data: data, Activity: &resource.ActivityPresentation{
 			Title: "Drain Node " + input.Reference.Address.ID, Message: message, Progress: progress, Metrics: metrics,
 		}}
+		if eventType == sdkaction.EventProgress {
+			// Even an enqueued receipt can stall the next progress send. Drop
+			// progress on timeout without blocking mutations or losing coverage.
+			progressLost = !offerDrainEvent(ctx, stream, event)
+			return ctx.Err()
+		}
 		select {
 		case stream <- event:
 			return nil
@@ -386,7 +466,7 @@ func (n *NodeResourcer) executeDrain(
 			return ctx.Err()
 		}
 	}
-	if err := emit("progress", "cordoning", "Cordoning node"); err != nil {
+	if err := emit(sdkaction.EventProgress, "cordoning", "Cordoning node"); err != nil {
 		return err
 	}
 	operation = "patch_node"
@@ -396,23 +476,23 @@ func (n *NodeResourcer) executeDrain(
 		return fmt.Errorf("failed to cordon node %s: %w", input.Reference.Address.ID, err)
 	}
 	cordonKnown, cordoned = true, node.Spec.Unschedulable
-	checkNode := func() error {
+	checkNode := func() (lost bool, err error) {
 		operation = "get_node"
 		if err := ctx.Err(); err != nil {
-			return err
+			return false, err
 		}
 		current, err := client.KubeClient.CoreV1().Nodes().Get(ctx, node.Name, metav1.GetOptions{})
 		if err != nil {
-			return fmt.Errorf("failed to check drained node: %w", err)
+			return !apierrors.IsNotFound(err), fmt.Errorf("failed to check drained node: %w", err)
 		}
 		if current.UID != node.UID {
 			operation = "check_node_incarnation"
-			return fmt.Errorf("node %s incarnation changed during drain", node.Name)
+			return false, fmt.Errorf("node %s incarnation changed during drain", node.Name)
 		}
-		return nil
+		return false, nil
 	}
 	stage, operation = "selecting", "emit_progress"
-	if err := emit("progress", "selecting", "Selecting pods on cordoned node"); err != nil {
+	if err := emit(sdkaction.EventProgress, "selecting", "Selecting pods on cordoned node"); err != nil {
 		return err
 	}
 	operation = "list_pods"
@@ -439,50 +519,80 @@ func (n *NodeResourcer) executeDrain(
 				}
 			}
 		}
+		if pod.UID == "" {
+			failedPodName, failedPodNamespace = pod.Name, pod.Namespace
+			return fmt.Errorf("pod %s/%s has no UID", pod.Namespace, pod.Name)
+		}
 		selected = append(selected, pod)
 		total = len(selected)
 	}
 	total = len(selected)
 	selectionKnown = true
+	dispatch := func(pod *corev1.Pod) (string, error) {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		preconditions := &metav1.Preconditions{UID: &pod.UID}
+		eviction := &policyv1.Eviction{
+			ObjectMeta:    metav1.ObjectMeta{Name: pod.Name, Namespace: pod.Namespace},
+			DeleteOptions: &metav1.DeleteOptions{GracePeriodSeconds: nativeGracePeriod, Preconditions: preconditions},
+		}
+		operation = "evict_pod"
+		evictErr := evictDrainPod(ctx, client.KubeClient, eviction)
+		disposition := drainMutationDisposition(evictErr)
+		if evictErr == nil || apierrors.IsNotFound(evictErr) {
+			return disposition, nil
+		}
+		if !force {
+			return disposition, fmt.Errorf("failed to evict pod %s/%s: %w", pod.Namespace, pod.Name, evictErr)
+		}
+		if _, err := checkNode(); err != nil {
+			return disposition, err
+		}
+		if err := ctx.Err(); err != nil {
+			return disposition, err
+		}
+		operation = "delete_pod"
+		zero := int64(0)
+		deleteErr := forceDeleteDrainPod(ctx, client.KubeClient, pod, metav1.DeleteOptions{
+			GracePeriodSeconds: &zero, Preconditions: preconditions,
+		})
+		// Report one receipt for the selected incarnation. Accepted force deletion
+		// supersedes ambiguous eviction; NotFound and rejection prove no new effect.
+		if forced := drainMutationDisposition(deleteErr); forced != "" {
+			disposition = forced
+		}
+		if deleteErr == nil || apierrors.IsNotFound(deleteErr) {
+			return disposition, nil
+		}
+		return disposition, fmt.Errorf("failed to force-delete pod %s/%s: %w", pod.Namespace, pod.Name, deleteErr)
+	}
 	stage = "evicting"
 	for _, pod := range selected {
-		if err := checkNode(); err != nil {
+		if _, err := checkNode(); err != nil {
 			return err
 		}
 		operation = "emit_progress"
-		if err := emit("progress", "evicting", "Evicting selected pods"); err != nil {
+		if err := emit(sdkaction.EventProgress, "evicting", "Evicting selected pods"); err != nil {
 			return err
 		}
-		eviction := &policyv1.Eviction{
-			ObjectMeta:    metav1.ObjectMeta{Name: pod.Name, Namespace: pod.Namespace},
-			DeleteOptions: &metav1.DeleteOptions{GracePeriodSeconds: nativeGracePeriod, Preconditions: nativePodUIDPreconditions(pod)},
-		}
-		operation = "evict_pod"
-		if err := client.KubeClient.PolicyV1().Evictions(pod.Namespace).Evict(ctx, eviction); err != nil && !apierrors.IsNotFound(err) {
-			if !force {
-				failedPodName, failedPodNamespace = pod.Name, pod.Namespace
-				return fmt.Errorf("failed to evict pod %s/%s: %w", pod.Namespace, pod.Name, err)
-			}
-			if err := checkNode(); err != nil {
-				return err
-			}
-			operation = "delete_pod"
-			zero := int64(0)
-			if err := client.KubeClient.CoreV1().Pods(pod.Namespace).Delete(ctx, pod.Name, metav1.DeleteOptions{
-				GracePeriodSeconds: &zero, Preconditions: nativePodUIDPreconditions(pod),
-			}); err != nil && !apierrors.IsNotFound(err) {
-				failedPodName, failedPodNamespace = pod.Name, pod.Namespace
-				return fmt.Errorf("failed to force-delete pod %s/%s: %w", pod.Namespace, pod.Name, err)
-			}
+		disposition, err := dispatch(pod)
+		receipts.report(pod, disposition)
+		if err != nil {
+			failedPodName, failedPodNamespace = pod.Name, pod.Namespace
+			return err
 		}
 	}
+	receipts.finish()
 	stage, operation = "observing", "emit_progress"
-	if err := emit("progress", "waiting", "Waiting for selected pods to terminate"); err != nil {
+	if err := emit(sdkaction.EventProgress, "waiting", "Waiting for selected pods to terminate"); err != nil {
 		return err
 	}
 	pending := selected
+	lostObservation := false
 	err = wait.PollUntilContextCancel(ctx, time.Second, true, func(ctx context.Context) (bool, error) {
-		if err := checkNode(); err != nil {
+		if lost, err := checkNode(); err != nil {
+			lostObservation = lost
 			return false, err
 		}
 		operation = "get_pod"
@@ -495,6 +605,7 @@ func (n *NodeResourcer) executeDrain(
 				continue
 			}
 			if err != nil {
+				lostObservation = true
 				failedPodName, failedPodNamespace = pod.Name, pod.Namespace
 				return false, fmt.Errorf("failed to observe pod %s/%s termination: %w", pod.Namespace, pod.Name, err)
 			}
@@ -503,17 +614,121 @@ func (n *NodeResourcer) executeDrain(
 		pending = remaining
 		if drained != previousDrained {
 			operation = "emit_progress"
-			if err := emit("progress", "waiting", "Waiting for selected pods to terminate"); err != nil {
+			if err := emit(sdkaction.EventProgress, "waiting", "Waiting for selected pods to terminate"); err != nil {
 				return false, err
 			}
 		}
 		return len(pending) == 0, nil
 	})
 	if err != nil {
+		if lostObservation {
+			if sendErr := sendUnknownActionOutcome(ctx, stream, "The node was cordoned, but pod removal could not be confirmed."); sendErr != nil {
+				return sendErr
+			}
+			observationErr = err
+			return nil
+		}
 		return err
 	}
 	stage, operation = "complete", "emit_complete"
-	return emit("complete", "complete", fmt.Sprintf("Node %s drained: %d pods removed", node.Name, drained))
+	return emit(sdkaction.EventComplete, "complete", fmt.Sprintf("Node %s drained: %d pods removed", node.Name, drained))
+}
+
+// Use the typed client's REST transport without replaying Pod mutations. A
+// retry could hide an ambiguous first response behind a definitive rejection.
+func evictDrainPod(ctx context.Context, kube kubernetes.Interface, eviction *policyv1.Eviction) error {
+	policy := kube.PolicyV1()
+	if client, ok := policy.RESTClient().(*rest.RESTClient); ok && client != nil {
+		return client.Post().MaxRetries(0).
+			AbsPath("/api/v1").Namespace(eviction.Namespace).Resource("pods").Name(eviction.Name).SubResource("eviction").
+			Body(eviction).Do(ctx).Error()
+	}
+	return policy.Evictions(eviction.Namespace).Evict(ctx, eviction)
+}
+
+func forceDeleteDrainPod(ctx context.Context, kube kubernetes.Interface, pod *corev1.Pod, options metav1.DeleteOptions) error {
+	core := kube.CoreV1()
+	if client, ok := core.RESTClient().(*rest.RESTClient); ok && client != nil {
+		return client.Delete().MaxRetries(0).UseProtobufAsDefault().
+			Namespace(pod.Namespace).Resource("pods").Name(pod.Name).
+			Body(&options).Do(ctx).Error()
+	}
+	return core.Pods(pod.Namespace).Delete(ctx, pod.Name, options)
+}
+
+func drainMutationDisposition(err error) string {
+	if err == nil {
+		return sdkaction.DispositionAccepted
+	}
+	var status apierrors.APIStatus
+	if errors.As(err, &status) {
+		s := status.Status()
+		// A client error rejects the request, except when it times out.
+		if s.Reason == metav1.StatusReasonNotFound ||
+			(s.Code >= http.StatusBadRequest && s.Code < http.StatusInternalServerError && s.Code != http.StatusRequestTimeout) {
+			return ""
+		}
+	}
+	return sdkaction.DispositionUncertain
+}
+
+const drainRelayWait = time.Second
+
+type nodeDrainEvent = sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]
+
+type drainReceipts struct {
+	stream     chan<- nodeDrainEvent
+	sequence   uint32
+	incomplete bool
+	finished   bool
+}
+
+func (r *drainReceipts) report(pod *corev1.Pod, disposition string) {
+	if r.incomplete || disposition == "" {
+		return
+	}
+	r.send(sdkaction.AffectedFrame{Resources: []sdkaction.AffectedResource{{
+		Type: "k8s:/pods", Scope: []sdkaction.AffectedScope{{Dimension: "namespace", Value: pod.Namespace}},
+		ID: pod.Name, Incarnation: string(pod.UID), Disposition: disposition,
+	}}})
+}
+
+func (r *drainReceipts) finish() {
+	if r.incomplete || r.finished {
+		return
+	}
+	r.send(sdkaction.AffectedFrame{Final: true, Resources: []sdkaction.AffectedResource{}})
+}
+
+func (r *drainReceipts) send(frame sdkaction.AffectedFrame) {
+	frame.Sequence = r.sequence + 1
+	event := nodeDrainEvent{Type: sdkaction.EventAffected, Affected: &frame}
+	// The relay can still be alive after the mutation context is cancelled.
+	if !offerDrainEvent(context.Background(), r.stream, event) {
+		// Keep the delivered prefix; never claim completeness after loss.
+		r.incomplete = true
+		return
+	}
+	r.sequence = frame.Sequence
+	r.finished = frame.Final
+}
+
+func offerDrainEvent(ctx context.Context, stream chan<- nodeDrainEvent, event nodeDrainEvent) bool {
+	select {
+	case stream <- event:
+		return true
+	default:
+	}
+	timer := time.NewTimer(drainRelayWait)
+	defer timer.Stop()
+	select {
+	case stream <- event:
+		return true
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return false
+	}
 }
 
 // isDaemonSetPod checks if a pod is managed by a DaemonSet.
@@ -704,18 +919,6 @@ func (n *NodeResourcer) executeGetConditions(
 	})
 }
 
-// WaitForPodRunning polls until the pod is in Running phase or timeout.
-// Used by the node shell handler for debug pod readiness.
-func WaitForPodRunning(ctx context.Context, client kubernetes.Interface, namespace, name string, timeout time.Duration) error {
-	return wait.PollUntilContextTimeout(ctx, 2*time.Second, timeout, true, func(ctx context.Context) (bool, error) {
-		pod, err := client.CoreV1().Pods(namespace).Get(ctx, name, metav1.GetOptions{})
-		if err != nil {
-			return false, nil
-		}
-		return pod.Status.Phase == corev1.PodRunning, nil
-	})
-}
-
 // nativeActionParams decodes canonical values without losing integer intent.
 func nativeActionParams(value resource.Value) (map[string]any, error) {
 	native, err := resource.NativeFromValue(value)
@@ -765,13 +968,27 @@ func nativeActionEventValue(payload any) (*resource.Value, error) {
 	return &value, nil
 }
 
+// sendUnknownActionOutcome ends observation of accepted native work, without implying it failed.
+func sendUnknownActionOutcome(ctx context.Context, stream chan<- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], message string) error {
+	// Observation can end at the same time as cancellation. Leave cancellation
+	// and deadlines to the SDK rather than treating them as a lost watch.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{
+		Type:  sdkaction.EventUnknown,
+		Error: &resource.ResourceOperationError{Code: "PARTIAL_RESULT", Message: message},
+	}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // nativeActionPatch pins native mutations to the requested incarnation.
 func nativeActionPatch(request resource.ActionRequest, patch string) []byte {
-	if request.Reference.Incarnation == nil {
-		return []byte(patch)
-	}
-	uid, _ := json.Marshal(*request.Reference.Incarnation)
-	return []byte("{\"metadata\":{\"uid\":" + string(uid) + "}," + patch[1:])
+	return pinnedPatch(request.Reference.Incarnation, "", patch)
 }
 
 func nativeActionObjectMatches(request resource.ActionRequest, object metav1.Object) error {
@@ -779,12 +996,4 @@ func nativeActionObjectMatches(request resource.ActionRequest, object metav1.Obj
 		return resource.NewError("CONFLICT", "resource incarnation changed")
 	}
 	return nil
-}
-
-func nativePodUIDPreconditions(pod *corev1.Pod) *metav1.Preconditions {
-	if pod.UID == "" {
-		return nil
-	}
-	uid := pod.UID
-	return &metav1.Preconditions{UID: &uid}
 }

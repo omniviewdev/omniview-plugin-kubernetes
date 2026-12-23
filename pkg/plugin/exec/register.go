@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -14,50 +15,54 @@ import (
 	restclient "k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/remotecommand"
 	utilexec "k8s.io/client-go/util/exec"
-	"k8s.io/streaming/pkg/httpstream"
 
 	"github.com/omniview/kubernetes/pkg/diag"
+	"github.com/omniview/kubernetes/pkg/plugin/credentials"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/pluginid"
+	pluginutils "github.com/omniview/kubernetes/pkg/utils"
 	"github.com/omniview/kubernetes/pkg/utils/remoteerr"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/sdk"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"github.com/omniviewdev/plugin-sdk/pkg/v1/exec"
 )
 
-func Register(plugin *sdk.Plugin) {
+func Register(plugin *sdk.Plugin, borrow clients.Borrower) {
 	// Register the capabilities
 	if err := exec.RegisterPlugin(plugin, exec.PluginOpts{
 		Handlers: []exec.Handler{
-			podExecHandler(),
-			{
-				Plugin:         pluginid.ResourceProvider,
-				Resource:       "k8s:/nodes",
-				TTYHandler:     NodeHandler,
-				DefaultCommand: []string{"/bin/bash"},
-			},
+			podExecHandler(borrow),
+			nodeExecHandler(borrow),
 		},
 	}); err != nil {
 		panic(err)
 	}
 }
 
-func podExecHandler() exec.Handler {
+func podExecHandler(borrow clients.Borrower) exec.Handler {
 	return exec.Handler{
 		Plugin:               pluginid.ResourceProvider,
 		Resource:             "k8s:/pods",
-		TTYHandler:           PodHandler,
+		TTYHandler:           podSessionHandler(borrow),
 		NativeCommandHandler: podNativeCommand,
 		HandlesResize:        true,
-		DefaultCommand:       []string{"/bin/bash"},
-		TargetBuilder: exec.ActionTargetBuilder{
-			Paths: []string{"$.spec.containers[*]"},
+		DefaultCommand:       podShellCommand(),
+		TargetBuilder: sdkaction.TargetBuilder{
+			Paths: []string{"$.status.containerStatuses[*]"},
 			Selectors: map[string]string{
-				"container": "$.name",
+				"container":        "$.name",
+				"containerID":      "$.containerID",
+				"containerRestart": "$.restartCount",
 			},
 			LabelSelector: "container",
 		},
 	}
+}
+
+func nodeExecHandler(borrow clients.Borrower) exec.Handler {
+	return exec.Handler{Plugin: pluginid.ResourceProvider, Resource: "k8s:/nodes", TTYHandler: nodeSessionHandler(borrow), HandlesResize: true, DefaultCommand: []string{"/bin/bash"}}
 }
 
 func PodHandler(
@@ -84,6 +89,13 @@ func podHandlerWithProvider(
 	clients, err := provider(ctx)
 	if err != nil {
 		return remoteerr.Sanitize("load kubernetes client", err)
+	}
+
+	// The terminal runs as the identity of the kubeconfig file, so it ends when the connection stops signing in as that identity.
+	if ctx.Connection != nil {
+		if streamContext, _, err = pluginutils.FileIdentitySession(streamContext, ctx.Connection.ID); err != nil {
+			return remoteerr.Sanitize("load kubernetes client", err)
+		}
 	}
 
 	diagnostic.stage, diagnostic.operation = "admission", "validate"
@@ -235,6 +247,60 @@ func streamPod(
 	stopChan chan error,
 	resize <-chan exec.SessionResizeInput,
 ) error {
+	run, err := preparePodStream(ctx, client, config, namespace, pod, container, command, attach, tty, resize)
+	if err != nil {
+		return err
+	}
+	go func() {
+		notifyEnd(ctx, stopChan, endReason(ctx, run()))
+	}()
+	return nil
+}
+
+// identityEndedSentence is what a terminal that the connection's identity change ended says, in its output as well as in its end reason: the
+// SDK prints the text of the error that a session ends with, so it is a sentence and not an encoded error.
+const identityEndedSentence = "This connection now signs in with a stored credential, so this terminal ended. Open a new terminal."
+
+// identityEndedError is the sentence, and what ended the session behind it (for errors.Is and for the class of the end).
+type identityEndedError struct{ cause error }
+
+func (identityEndedError) Error() string   { return identityEndedSentence }
+func (e identityEndedError) Unwrap() error { return e.cause }
+
+// endReason is what the host is told about a session that ended with err: err, but for a session that the plugin ended because its
+// connection's identity changed (see utils.FileIdentitySession). That one ends with a reason that is not to be retried, with a fixed
+// sentence: the credential that the connection signs in with is not the one the terminal was opened under, and a new terminal is.
+func endReason(ctx context.Context, err error) error {
+	cause := context.Cause(ctx)
+	if !credentials.IdentityEnded(cause) {
+		return err
+	}
+	return &exec.ExecError{
+		Err:        identityEndedError{cause: cause},
+		Title:      "Session ended",
+		Message:    "This connection now signs in with a stored credential, so this terminal ended.",
+		Suggestion: "Open a new terminal.",
+		Retryable:  false,
+	}
+}
+
+// notifyEnd tells the host that the session is over, whoever ended it: a terminal that nobody told it about would stay open, and silent.
+// The host's channel holds one end; one that is already held is not waited for once the session's context has ended, which is how a
+// session that the host closed has nobody to tell.
+func notifyEnd(ctx context.Context, stopChan chan<- error, err error) {
+	select {
+	case stopChan <- err:
+	default:
+		select {
+		case stopChan <- err:
+		case <-ctx.Done():
+		}
+	}
+}
+
+// The caller owns the returned stream's lifetime. A resource-bound shell
+// keeps its authenticated generation leased until this function finishes.
+func preparePodStream(ctx context.Context, client kubernetes.Interface, config *restclient.Config, namespace, pod, container string, command []string, attach bool, tty io.ReadWriter, resize <-chan exec.SessionResizeInput) (func() error, error) {
 	subresource := "exec"
 	if attach {
 		subresource = "attach"
@@ -245,22 +311,12 @@ func streamPod(
 	} else {
 		req.VersionedParams(&v1.PodExecOptions{Command: command, Container: container, Stdin: true, Stdout: true, Stderr: true, TTY: true}, scheme.ParameterCodec)
 	}
-	spdy, err := remotecommand.NewSPDYExecutor(config, "POST", req.URL())
+	executor, err := pluginutils.NewTerminalExecutor(ctx, config, req.URL())
 	if err != nil {
-		execBuildFailed(ctx, "spdy", err)
-		return remoteerr.Sanitize("build exec executor", err)
+		execBuildFailed(ctx, "executor", err)
+		return nil, remoteerr.Sanitize("build exec executor", err)
 	}
-	ws, err := remotecommand.NewWebSocketExecutor(config, "GET", req.URL().String())
-	if err != nil {
-		execBuildFailed(ctx, "websocket", err)
-		return remoteerr.Sanitize("build exec executor", err)
-	}
-	executor, err := remotecommand.NewFallbackExecutor(ws, spdy, httpstream.IsUpgradeFailure)
-	if err != nil {
-		execBuildFailed(ctx, "websocket", err)
-		return remoteerr.Sanitize("build exec executor", err)
-	}
-	go func() {
+	return func() error {
 		started := time.Now()
 		var diagnostic *execDiagnostic
 		if parent, ok := ctx.Value(execDiagnosticKey{}).(*execDiagnostic); ok {
@@ -283,15 +339,18 @@ func streamPod(
 		}
 		if streamErr != nil && !attach {
 			streamErr = classifyExecError(streamErr, command)
+			// The one line of the log, at the level a plugin runs at by default, that says how a failed exec was classified: the title of the plugin's own table, which is fixed text. The debug line above classifies the
+			// error as the transport does (a refusal of the runtime is "other"), before this table has seen it, and the runtime's text is in none of them.
+			var classified *exec.ExecError
+			if errors.As(streamErr, &classified) {
+				log.Infow(ctx, "exec stream failed", "operation", subresource, "resource_namespace", namespace, "resource_id", pod,
+					"duration_ms", time.Since(started).Milliseconds(), "error_title", classified.Title)
+			}
 		} else if streamErr != nil {
 			streamErr = remoteerr.Sanitize("exec attach", streamErr)
 		}
-		select {
-		case stopChan <- streamErr:
-		case <-ctx.Done():
-		}
-	}()
-	return nil
+		return streamErr
+	}, nil
 }
 
 // classifyExecError inspects a Kubernetes exec error and returns a structured
@@ -299,6 +358,12 @@ func streamPod(
 func classifyExecError(err error, command []string) error {
 	msg := err.Error()
 	lower := strings.ToLower(msg)
+
+	// What a person is told is missing is the program that the runtime could not start. The command of a Pod shell is a script of the plugin's, and the program that runs it is the shell.
+	named := strings.Join(command, " ")
+	if isPodShellCommand(command) {
+		named = command[0]
+	}
 
 	type classification struct {
 		pattern       string
@@ -312,14 +377,14 @@ func classifyExecError(err error, command []string) error {
 		{
 			pattern:       "no such file or directory",
 			title:         "Shell not found",
-			suggestion:    fmt.Sprintf("The shell %q was not found in this container. It may be a distroless or minimal image.", strings.Join(command, " ")),
+			suggestion:    fmt.Sprintf("The shell %q was not found in this container. It may be a distroless or minimal image.", named),
 			retryable:     true,
 			retryCommands: []string{"sh", "/bin/sh", "ash"},
 		},
 		{
 			pattern:       "executable file not found",
 			title:         "Shell not found",
-			suggestion:    fmt.Sprintf("The executable %q is not available in this container's PATH.", strings.Join(command, " ")),
+			suggestion:    fmt.Sprintf("The executable %q is not available in this container's PATH.", named),
 			retryable:     true,
 			retryCommands: []string{"sh", "/bin/sh", "ash"},
 		},

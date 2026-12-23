@@ -32,7 +32,7 @@ func (h *HelmAncillary) Get(ctx context.Context, client *clients.ClientSet, requ
 		if err != nil {
 			return resource.Record{}, err
 		}
-		return helmReleaseRecord(request.Reference, snapshot)
+		return releaseRecord(h.connectionKinds(request.Route.Connection), request.Reference, snapshot)
 	case RepositoryType:
 		file, err := loadRepoFile()
 		if err != nil {

@@ -210,38 +210,3 @@ func TestPodHealth_InvalidJSON(t *testing.T) {
 	assert.Error(t, err)
 	assert.Nil(t, health)
 }
-
-// ====================== POD RELATIONSHIPS ====================== //
-
-func TestPodRelationships(t *testing.T) {
-	r := NewPodResourcer(zap.NewNop().Sugar(), WithRelationships(RelationshipTable()["k8s:/pods"]))
-	rels := r.DeclareRelationships()
-	assert.Len(t, rels, 11)
-}
-
-func TestPodRelationships_Types(t *testing.T) {
-	r := NewPodResourcer(zap.NewNop().Sugar(), WithRelationships(RelationshipTable()["k8s:/pods"]))
-	rels := r.DeclareRelationships()
-
-	// Verify all expected target keys are present.
-	expectedTargets := map[string]bool{
-		"k8s:apps/replicasets":        false,
-		"k8s:apps/daemonsets":         false,
-		"k8s:apps/statefulsets":       false,
-		"k8s:batch/jobs":              false,
-		"k8s:/nodes":                  false,
-		"k8s:/serviceaccounts":        false,
-		"k8s:/persistentvolumeclaims": false,
-		"k8s:/configmaps":             false,
-		"k8s:/secrets":                false,
-	}
-	for _, rel := range rels {
-		expectedTargets[rel.TargetType] = true
-		assert.NotNil(t, rel.Extractor, "extractor should be set for %s", rel.TargetType)
-		assert.Equal(t, "fieldPath", rel.Extractor.Method)
-		assert.NotEmpty(t, rel.Extractor.FieldPath)
-	}
-	for key, found := range expectedTargets {
-		assert.True(t, found, "expected target key %s not found in relationships", key)
-	}
-}

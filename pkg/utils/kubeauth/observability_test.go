@@ -93,8 +93,8 @@ func TestEKSTokenRefreshEmitsSpanWithoutSecrets(t *testing.T) {
 	if got := spanAttr(spans[0].Attributes, "outcome"); got != "success" {
 		t.Fatalf("outcome = %q", got)
 	}
-	if got := spanAttr(spans[0].Attributes, "connection"); got != "conn-1" {
-		t.Fatalf("connection = %q", got)
+	if got := spanAttr(spans[0].Attributes, "connection"); got != "" {
+		t.Fatalf("connection = %q, want no connection on the span", got)
 	}
 	assertNoSecret(t, exporter, sink, secret)
 	assertNoSecret(t, exporter, sink, transport.token)

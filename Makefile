@@ -1,11 +1,9 @@
-.PHONY: build build-ui update lint install package storybook storybook-build
+.PHONY: build build-ui update lint telemetry-lint telemetry-lint-baseline canary install package
 
 # Every Go subprocess uses this module, never an enclosing go.work or GOFLAGS.
 override export GOWORK := off
 override export GOFLAGS :=
 export OMNIVIEW_DEV_CLI
-STORYBOOK_PORT ?= 6006
-STORYBOOK_HOST ?= 127.0.0.1
 
 # Extract version from git tag
 VERSION := $(shell git describe --tags --abbrev=0 | sed 's/^v//')
@@ -25,45 +23,34 @@ update:
 lint:
 	golangci-lint run --fix
 
+# plugin-sdk's telemetrylint, pinned by tools/telemetrylint/go.mod. `telemetry-lint` fails only on findings that are not in
+# telemetry/telemetrylint.baseline (as CI's "Telemetry lint (baseline)" job does); after fixing baselined findings, run
+# `telemetry-lint-baseline` and commit the smaller baseline.
+TELEMETRYLINT := $(CURDIR)/.tools/telemetrylint
+TELEMETRYLINT_BASELINE := telemetry/telemetrylint.baseline
+
+$(TELEMETRYLINT): tools/telemetrylint/go.mod tools/telemetrylint/go.sum
+	go build -C tools/telemetrylint -o $(TELEMETRYLINT) github.com/omniviewdev/plugin-sdk/cmd/telemetrylint
+
+telemetry-lint: $(TELEMETRYLINT)
+	$(TELEMETRYLINT) -baseline $(TELEMETRYLINT_BASELINE) ./...
+
+telemetry-lint-baseline: $(TELEMETRYLINT)
+	$(TELEMETRYLINT) -write-baseline $(TELEMETRYLINT_BASELINE) ./...
+
+# Canary leak test (build tag `canary`): drives plugin code paths with canary connection, namespace and object
+# names and fails if any recorded span or any Warn/Error log record carries one.
+CANARY_PKGS := ./pkg/plugin/resource/... ./pkg/plugin/networker/... ./pkg/plugin/metric/... ./pkg/plugin/logs/...
+
+canary:
+	go test -tags canary -race -count=1 -run Canary $(CANARY_PKGS)
+
 # The live host owns source validation, builds and transactional installation.
 install:
 	node hack/install.mjs
 
 package:
-	# Clean
-	rm -rf ./.package
-	mkdir -p ./.package
-
-	# Build UI once (platform-agnostic)
-	mkdir -p ./.package/assets
-	cd ./ui && OMNIVIEW_BUILD_OUTPUT_DIRECTORY=dist pnpm run build && cd ..
-	cp -r ui/dist/assets/* ./.package/assets/
-	cp assets/icon.svg ./.package/assets/icon.svg
-
-	# Copy metadata (shared)
-	cp plugin.yaml ./.package/
-
-	# Loop through platforms
-	@set -eu; for platform in $(PLATFORMS); do \
-		GOOS=$${platform%/*}; \
-		GOARCH=$${platform#*/}; \
-		OUTDIR=./.package/bin; \
-		OUTFILE=plugin; \
-		MODPLATFORM=$${GOOS}_$${GOARCH}; \
-		if [ "$$GOOS" = "windows" ]; then OUTFILE=plugin.exe; fi; \
-		rm -rf $$OUTDIR && mkdir -p $$OUTDIR; \
-		GOOS=$$GOOS GOARCH=$$GOARCH go build -o $$OUTDIR/$$OUTFILE ./pkg; \
-		NAME=omniview-plugin-kubernetes-$(VERSION)-$$MODPLATFORM.tar.gz; \
-		tar -czvf ./build/$$NAME -C .package .; \
-	done
-
-
-	
-storybook:
-	cd ui && pnpm run storybook --port "$(STORYBOOK_PORT)" --host "$(STORYBOOK_HOST)" --ci --exact-port
-
-storybook-build:
-	cd ui && pnpm run build-storybook
+	hack/package.sh $(VERSION) $(subst /,_,$(PLATFORMS))
 
 # ── Kind test cluster ─────────────────────────────────────────────────
 

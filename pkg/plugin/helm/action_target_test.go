@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"github.com/stretchr/testify/require"
@@ -33,24 +34,158 @@ import (
 	"helm.sh/helm/v3/pkg/storage/driver"
 	helmtime "helm.sh/helm/v3/pkg/time"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	k8stypes "k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/rest"
 )
 
+// An action that answers what a release holds, its values, its manifest or its hooks, rendered Secrets included, is not
+// offered to AI agents.
+func TestReleaseContentActionsAreNotOfferedToAgents(t *testing.T) {
+	descriptors, err := NewHelmAncillary(zap.NewNop().Sugar(), nil).GetActions(context.Background(), nil, ReleaseType)
+	require.NoError(t, err)
+	offered := map[string]bool{}
+	for _, descriptor := range descriptors {
+		offered[descriptor.ID] = descriptor.Presentation == nil || descriptor.Presentation.Agent == nil || *descriptor.Presentation.Agent
+	}
+	for _, action := range []string{"get-values", "get-manifest", "get-hooks", "get-notes", "get-history", "diff-revisions", "dry-run-install", "dry-run-upgrade"} {
+		isOffered, declared := offered[action]
+		require.True(t, declared, action)
+		require.False(t, isOffered, "%s is offered to agents", action)
+	}
+}
+
 func TestHelmRegisteredActionsMatchCatalog(t *testing.T) {
-	h := NewHelmAncillary(zap.NewNop().Sugar())
+	h := NewHelmAncillary(zap.NewNop().Sugar(), nil)
+	wantOpenWorld := map[string][]string{
+		ReleaseType:    {"upgrade", "install", "dry-run-install", "dry-run-upgrade"},
+		RepositoryType: {"refresh-repository", "add"},
+		ChartType:      {"get-values", "get-readme", "get-chart-detail"},
+	}
+	wantPrimary := map[string][]string{
+		ReleaseType:    {"upgrade", "install"},
+		RepositoryType: {"refresh-repository", "add"},
+	}
 	for _, registration := range h.Registrations() {
 		descriptors, err := h.GetActions(context.Background(), nil, registration.Type)
 		require.NoError(t, err)
 		require.NotEmpty(t, registration.Actions)
 		require.Equal(t, descriptors, registration.Actions)
-		require.NoError(t, resource.ValidateActionDescriptors(registration.Actions))
+		require.NoError(t, sdkaction.ValidateCatalog(registration.Actions))
+		var openWorld, primary, destructive []string
+		orders := make(map[string]map[int32]string)
+		for _, descriptor := range descriptors {
+			require.Contains(t, []string{"helm", "inspection"}, descriptor.Group, descriptor.ID)
+			require.Positive(t, descriptor.Order, descriptor.ID)
+			require.Zero(t, descriptor.Order%10, descriptor.ID)
+			if orders[descriptor.Group] == nil {
+				orders[descriptor.Group] = make(map[int32]string)
+			}
+			require.NotContains(t, orders[descriptor.Group], descriptor.Order, descriptor.ID)
+			orders[descriptor.Group][descriptor.Order] = descriptor.ID
+			if descriptor.Presentation != nil && descriptor.Presentation.Primary {
+				require.False(t, descriptor.Hidden, descriptor.ID)
+				primary = append(primary, descriptor.ID)
+			}
+			if descriptor.Effect == sdkaction.EffectDestructive {
+				destructive = append(destructive, descriptor.ID)
+				require.NotNil(t, descriptor.Confirmation, descriptor.ID)
+				require.Contains(t, descriptor.Confirmation.Title, "{name}", descriptor.ID)
+				require.NotEmpty(t, descriptor.Confirmation.Message, descriptor.ID)
+				require.NotEmpty(t, descriptor.Confirmation.Label, descriptor.ID)
+			}
+			if descriptor.OpenWorld {
+				openWorld = append(openWorld, descriptor.ID)
+			}
+			if registration.Type == RepositoryType && descriptor.ID == "add" {
+				require.False(t, descriptor.AgentEligible(), "add accepts repository credentials")
+			}
+			if registration.Type != ReleaseType {
+				continue
+			}
+			switch descriptor.ID {
+			case "uninstall":
+				require.Equal(t, "Uninstall", descriptor.Label)
+				require.Equal(t, sdkaction.ScopeInstance, descriptor.Scope)
+				require.False(t, descriptor.Hidden)
+				require.False(t, descriptor.Bulk)
+				require.False(t, descriptor.AgentEligible())
+				require.Equal(t, []string{"expectedSourceRevision"}, descriptor.ParamsSchema.Required)
+			case "rollback":
+				require.Equal(t, sdkaction.ScopeInstance, descriptor.Scope)
+				require.Equal(t, sdkaction.SchemaInteger, descriptor.ParamsSchema.Properties["revision"].Type)
+			case "upgrade", "install":
+				require.Equal(t, sdkaction.EffectWrite, descriptor.Effect, descriptor.ID)
+				require.False(t, descriptor.AgentEligible(), "%s returns the full release configuration", descriptor.ID)
+			case "get-values", "get-manifest", "get-notes", "get-history", "dry-run-install", "dry-run-upgrade", "diff-revisions":
+				require.Equal(t, sdkaction.EffectRead, descriptor.Effect, descriptor.ID)
+				require.False(t, descriptor.AgentEligible(), "%s can return sensitive release data", descriptor.ID)
+			}
+		}
+		require.ElementsMatch(t, wantOpenWorld[registration.Type], openWorld, registration.Type)
+		require.ElementsMatch(t, wantPrimary[registration.Type], primary, registration.Type)
+		if registration.Type == ReleaseType {
+			require.ElementsMatch(t, []string{"rollback", "uninstall"}, destructive)
+		} else {
+			require.Empty(t, destructive)
+		}
 	}
 }
 
+func TestHelmRefreshRepositoryUsesOnlyCatalogID(t *testing.T) {
+	cache := helmCacheFixture(t)
+	var downloads atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/index.yaml" {
+			http.NotFound(w, r)
+			return
+		}
+		downloads.Add(1)
+		if _, err := io.WriteString(w, "apiVersion: v1\nentries:\n  fixture:\n  - name: fixture\n    version: 1.0.0\n    urls: [fixture-1.0.0.tgz]\n"); err != nil && r.Context().Err() == nil {
+			t.Errorf("write Helm repository index: %v", err)
+		}
+	}))
+	t.Cleanup(server.Close)
+	repos := repo.NewFile()
+	repos.Add(&repo.Entry{Name: "fixture", URL: server.URL})
+	require.NoError(t, repos.WriteFile(repoFile(), 0600))
+
+	h := NewHelmAncillary(zap.NewNop().Sugar(), nil)
+	request := resource.ActionRequest{
+		Reference: resource.ResourceReference{Address: resource.ResourceAddress{
+			Type: RepositoryType, ID: "fixture",
+			Scope: []resource.ScopeEntry{{Dimension: "domain", Value: helmLocalDomain}},
+		}},
+		Action: "refresh",
+		Input:  resource.Value{Kind: "map"},
+	}
+	_, err := h.Action(context.Background(), nil, request)
+	require.Equal(t, "INVALID_REQUEST", resource.ErrorCode(err))
+	require.Zero(t, downloads.Load(), "the old action must not fetch the repository index")
+
+	request.Action = "refresh-repository"
+	result, err := h.Action(context.Background(), nil, request)
+	require.NoError(t, err)
+	require.True(t, result.Map["success"].Bool)
+	require.EqualValues(t, 1, downloads.Load())
+	indexPath := filepath.Join(cache, "fixture-index.yaml")
+	index, err := repo.LoadIndexFile(indexPath)
+	require.NoError(t, err)
+	require.Contains(t, index.Entries, "fixture")
+
+	_, err = h.Mutate(context.Background(), nil, resource.MutationRequest{
+		Reference: request.Reference, Operation: "delete", Input: resource.Value{Kind: "null"},
+	})
+	require.NoError(t, err, "removing release deletion must not remove repository deletion")
+	remaining, err := loadRepoFile()
+	require.NoError(t, err)
+	require.False(t, remaining.Has("fixture"))
+	require.NoFileExists(t, indexPath)
+}
+
 func TestHelmTypeActionScopeAndInputAdmission(t *testing.T) {
-	h := NewHelmAncillary(zap.NewNop().Sugar())
+	h := NewHelmAncillary(zap.NewNop().Sugar(), nil)
 	for _, typ := range []string{ReleaseType, RepositoryType} {
 		dimension, value, id := "namespace", "team", "install"
 		if typ == RepositoryType {
@@ -81,7 +216,7 @@ func TestHelmTypeActionScopeAndInputAdmission(t *testing.T) {
 }
 
 func TestHelmInstallHandlersRequireExplicitName(t *testing.T) {
-	r := NewHelmAncillary(zap.NewNop().Sugar()).release
+	r := NewHelmAncillary(zap.NewNop().Sugar(), nil).release
 	values := []string{"team"}
 	request := resource.ActionRequest{
 		TypeTarget: &resource.TypeActionTarget{Type: ReleaseType, Scope: resource.QueryScope{{Dimension: "namespace", Match: resource.ScopeOneOf, Values: &values}}},
@@ -94,7 +229,7 @@ func TestHelmInstallHandlersRequireExplicitName(t *testing.T) {
 }
 
 func TestHelmTypeActionInputCannotWidenNativeScope(t *testing.T) {
-	h := NewHelmAncillary(zap.NewNop().Sugar())
+	h := NewHelmAncillary(zap.NewNop().Sugar(), nil)
 	for _, typ := range []string{ReleaseType, RepositoryType} {
 		dimension, selected, action := "namespace", "team", "install"
 		if typ == RepositoryType {
@@ -128,7 +263,7 @@ func TestHelmActionDiagnostics(t *testing.T) {
 	directory := chartPagingFixture(t)
 	require.NoError(t, repo.NewIndexFile().WriteFile(filepath.Join(directory, "z-selected-index.yaml"), 0600))
 	core, logs := observer.New(zap.InfoLevel)
-	h := NewHelmAncillary(zap.New(core).Sugar())
+	h := NewHelmAncillary(zap.New(core).Sugar(), nil)
 	request := resource.ActionRequest{
 		Reference: resource.ResourceReference{Address: resource.ResourceAddress{
 			Type: RepositoryType, ID: "z-selected",
@@ -163,6 +298,12 @@ func TestHelmActionDiagnostics(t *testing.T) {
 	require.NotContains(t, entry.ContextMap(), "error")
 	require.NotContains(t, entry.ContextMap(), "input")
 	require.NotContains(t, entry.Message, "secret")
+
+	request.Reference.Address.ID = "z-selected"
+	request.Action = "list-charts"
+	request.Input = resource.Value{Kind: "map", Map: map[string]resource.Value{"unexpected": {Kind: "bool", Bool: true}}}
+	_, err = h.Action(context.Background(), nil, request)
+	require.Equal(t, "INVALID_REQUEST", resource.ErrorCode(err), "an action with no parameters must reject extra input")
 }
 
 type helmActionStoredRelease struct {
@@ -171,14 +312,18 @@ type helmActionStoredRelease struct {
 }
 
 type helmReleaseActionFixture struct {
-	ctx       context.Context
-	client    *clients.ClientSet
-	ancillary *HelmAncillary
-	reference resource.ResourceReference
-	installed *release.Release
-	current   atomic.Pointer[helmActionStoredRelease]
-	mutations atomic.Int64
-	afterRead atomic.Pointer[helmActionStoredRelease]
+	ctx             context.Context
+	client          *clients.ClientSet
+	ancillary       *HelmAncillary
+	reference       resource.ResourceReference
+	installed       *release.Release
+	current         atomic.Pointer[helmActionStoredRelease]
+	prior           atomic.Pointer[helmActionStoredRelease]
+	mutations       atomic.Int64
+	afterRead       atomic.Pointer[helmActionStoredRelease]
+	afterHistory    atomic.Pointer[helmActionStoredRelease]
+	historyResponse atomic.Pointer[helmActionStoredRelease]
+	denyHistory     atomic.Bool
 }
 
 func newHelmReleaseActionFixture(t *testing.T) *helmReleaseActionFixture {
@@ -186,7 +331,7 @@ func newHelmReleaseActionFixture(t *testing.T) *helmReleaseActionFixture {
 	t.Setenv("HELM_DRIVER", "secrets")
 	fixture := &helmReleaseActionFixture{
 		ctx:       resource.WithSession(context.Background(), resource.Session{Connection: &types.Connection{ID: "owned-cluster"}}),
-		ancillary: NewHelmAncillary(zap.NewNop().Sugar()),
+		ancillary: NewHelmAncillary(zap.NewNop().Sugar(), nil),
 		reference: resource.ResourceReference{Address: resource.ResourceAddress{
 			Provider: "kubernetes", Authority: "fixture-authority", Type: ReleaseType, ID: "installed",
 			Scope: []resource.ScopeEntry{{Dimension: "namespace", Value: "selected"}},
@@ -203,30 +348,78 @@ func newHelmReleaseActionFixture(t *testing.T) *helmReleaseActionFixture {
 	}
 	fixture.store(t, fixture.installed, "original-storage-uid")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		const collection = "/api/v1/namespaces/selected/secrets"
 		w.Header().Set("Content-Type", "application/json")
+		checkWrite := func(err error) {
+			if err != nil && request.Context().Err() == nil {
+				t.Errorf("write Helm fixture response for %s %s: %v", request.Method, request.URL.Path, err)
+			}
+		}
+		write := func(body string) {
+			_, err := io.WriteString(w, body)
+			checkWrite(err)
+		}
+		current, prior := fixture.current.Load(), fixture.prior.Load()
+		matches := func(stored *helmActionStoredRelease) bool {
+			return stored != nil && request.URL.Path == collection+"/"+stored.metadata.Name
+		}
 		if request.Method != http.MethodGet {
 			fixture.mutations.Add(1)
-			http.Error(w, "unexpected mutation", http.StatusInternalServerError)
+			if request.Method != http.MethodDelete {
+				http.Error(w, "unexpected mutation", http.StatusInternalServerError)
+				return
+			}
+			switch {
+			case matches(current):
+				fixture.current.Store(nil)
+			case matches(prior):
+				fixture.prior.Store(nil)
+			default:
+				http.NotFound(w, request)
+				return
+			}
+			write(`{"apiVersion":"v1","kind":"Status","status":"Success"}`)
 			return
 		}
-		current := fixture.current.Load()
 		switch {
 		case request.URL.Path == "/version":
-			fmt.Fprint(w, `{"major":"1","minor":"35","gitVersion":"v1.35.0"}`)
-		case request.URL.Path == "/api/v1/namespaces/selected/secrets" && strings.Contains(request.Header.Get("Accept"), "as=PartialObjectMetadataList"):
-			json.NewEncoder(w).Encode(metav1.PartialObjectMetadataList{
+			write(`{"major":"1","minor":"35","gitVersion":"v1.35.0"}`)
+		case request.URL.Path == collection && strings.Contains(request.Header.Get("Accept"), "as=PartialObjectMetadataList"):
+			list := metav1.PartialObjectMetadataList{
 				TypeMeta: metav1.TypeMeta{APIVersion: "meta.k8s.io/v1", Kind: "PartialObjectMetadataList"},
-				Items:    []metav1.PartialObjectMetadata{{ObjectMeta: current.metadata}},
-			})
-		case request.URL.Path == "/api/v1/namespaces/selected/secrets":
-			json.NewEncoder(w).Encode(corev1.SecretList{
-				TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "SecretList"}, Items: []corev1.Secret{current.secret},
-			})
-		case request.URL.Path == "/api/v1/namespaces/selected/secrets/"+current.metadata.Name:
+			}
+			for _, stored := range []*helmActionStoredRelease{current, prior} {
+				if stored != nil {
+					list.Items = append(list.Items, metav1.PartialObjectMetadata{ObjectMeta: stored.metadata})
+				}
+			}
+			checkWrite(json.NewEncoder(w).Encode(list))
+		case request.URL.Path == collection:
+			if fixture.denyHistory.Load() {
+				w.WriteHeader(http.StatusForbidden)
+				write(`{"apiVersion":"v1","kind":"Status","status":"Failure","reason":"Forbidden","code":403}`)
+				return
+			}
+			list := corev1.SecretList{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "SecretList"}}
+			if replacement := fixture.afterHistory.Swap(nil); replacement != nil {
+				fixture.current.Store(replacement)
+			}
+			if replacement := fixture.historyResponse.Swap(nil); replacement != nil {
+				current = replacement
+			}
+			for _, stored := range []*helmActionStoredRelease{current, prior} {
+				if stored != nil {
+					list.Items = append(list.Items, stored.secret)
+				}
+			}
+			checkWrite(json.NewEncoder(w).Encode(list))
+		case matches(current):
 			if replacement := fixture.afterRead.Swap(nil); replacement != nil {
 				fixture.current.Store(replacement)
 			}
-			json.NewEncoder(w).Encode(current.secret)
+			checkWrite(json.NewEncoder(w).Encode(current.secret))
+		case matches(prior):
+			checkWrite(json.NewEncoder(w).Encode(prior.secret))
 		default:
 			http.Error(w, "unexpected Helm action endpoint: "+request.URL.Path, http.StatusNotFound)
 		}
@@ -255,6 +448,187 @@ func (fixture *helmReleaseActionFixture) store(t *testing.T, rel *release.Releas
 		TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"}, ObjectMeta: metadata,
 		Type: "helm.sh/release.v1", Data: map[string][]byte{"release": []byte(base64.StdEncoding.EncodeToString(compressed.Bytes()))},
 	}})
+}
+
+func (fixture *helmReleaseActionFixture) uninstallRequest(t *testing.T) resource.ActionRequest {
+	t.Helper()
+	record, err := fixture.ancillary.Get(fixture.ctx, fixture.client, resource.GetRequest{Reference: fixture.reference})
+	require.NoError(t, err)
+	require.NotNil(t, record.SourceRevision)
+	return resource.ActionRequest{
+		Reference: fixture.reference, Action: "uninstall",
+		Input: resource.Value{Kind: "map", Map: map[string]resource.Value{
+			"expectedSourceRevision": {Kind: "string", String: *record.SourceRevision},
+		}},
+	}
+}
+
+func TestHelmUninstallOnlyDispatchesExactCurrentRelease(t *testing.T) {
+	fixture := newHelmReleaseActionFixture(t)
+	fixture.prior.Store(fixture.current.Load())
+	// An already uninstalled latest revision makes Helm purge the full history.
+	fixture.installed.Version = 2
+	fixture.installed.Info.Status = release.StatusUninstalled
+	fixture.store(t, fixture.installed, "latest-storage-uid")
+	request := fixture.uninstallRequest(t)
+
+	descriptors, err := fixture.ancillary.GetActions(fixture.ctx, fixture.client, ReleaseType)
+	require.NoError(t, err)
+	for _, descriptor := range descriptors {
+		if descriptor.ID == request.Action {
+			request.ExpectedDescriptor = new(descriptor)
+			break
+		}
+	}
+	require.NotNil(t, request.ExpectedDescriptor)
+
+	wrong := request
+	namespaces := []string{"selected"}
+	wrong.Reference = resource.ResourceReference{}
+	wrong.TypeTarget = &resource.TypeActionTarget{Type: ReleaseType, Scope: resource.QueryScope{
+		{Dimension: "namespace", Match: resource.ScopeOneOf, Values: &namespaces},
+	}}
+	_, err = fixture.ancillary.Action(fixture.ctx, fixture.client, wrong)
+	require.Equal(t, "INVALID_REQUEST", resource.ErrorCode(err))
+
+	wrong = request
+	wrong.Reference.Address.ID = "different"
+	_, err = fixture.ancillary.Action(fixture.ctx, fixture.client, wrong)
+	require.Error(t, err)
+
+	wrong = request
+	wrong.Reference.Address.Scope = []resource.ScopeEntry{{Dimension: "namespace", Value: "different"}}
+	_, err = fixture.ancillary.Action(fixture.ctx, fixture.client, wrong)
+	require.Error(t, err)
+
+	wrong = request
+	wrong.Reference.Incarnation = new("unverified-incarnation")
+	_, err = fixture.ancillary.Action(fixture.ctx, fixture.client, wrong)
+	require.Equal(t, "RESET_REQUIRED", resource.ErrorCode(err))
+
+	wrong = request
+	tampered := request.ExpectedDescriptor.Clone()
+	tampered.Confirmation.Message = "Do not remove any resources"
+	wrong.ExpectedDescriptor = &tampered
+	_, err = fixture.ancillary.Action(fixture.ctx, fixture.client, wrong)
+	require.Equal(t, "RESET_REQUIRED", resource.ErrorCode(err))
+
+	fixture.denyHistory.Store(true)
+	_, err = fixture.ancillary.Action(fixture.ctx, fixture.client, request)
+	require.True(t, apierrors.IsForbidden(err), "%v", err)
+	require.Zero(t, fixture.mutations.Load())
+	fixture.denyHistory.Store(false)
+
+	result, err := fixture.ancillary.Action(fixture.ctx, fixture.client, request)
+	require.NoError(t, err)
+	require.True(t, result.Map["success"].Bool)
+	require.EqualValues(t, 2, fixture.mutations.Load(), "Helm must purge all revisions of the exact release")
+	require.Nil(t, fixture.current.Load())
+	require.Nil(t, fixture.prior.Load())
+}
+
+func TestHelmUninstallRejectsReleaseChangesBeforeDispatch(t *testing.T) {
+	for _, change := range []string{"reinstalled", "changed during read", "missing", "unverified", "missing storage UID", "cancelled"} {
+		t.Run(change, func(t *testing.T) {
+			fixture := newHelmReleaseActionFixture(t)
+			request := fixture.uninstallRequest(t)
+			ctx := fixture.ctx
+			switch change {
+			case "reinstalled":
+				fixture.store(t, fixture.installed, "replacement-storage-uid")
+			case "changed during read":
+				original := fixture.current.Load()
+				fixture.store(t, fixture.installed, "replacement-storage-uid")
+				fixture.afterRead.Store(fixture.current.Load())
+				fixture.current.Store(original)
+			case "missing":
+				fixture.current.Store(nil)
+			case "unverified":
+				fixture.installed.Info.FirstDeployed = helmtime.Time{}
+				fixture.store(t, fixture.installed, "")
+			case "missing storage UID":
+				fixture.store(t, fixture.installed, "")
+				request = fixture.uninstallRequest(t)
+			case "cancelled":
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				cancel()
+			}
+
+			_, err := fixture.ancillary.Action(ctx, fixture.client, request)
+			switch change {
+			case "missing":
+				require.Error(t, err)
+			case "cancelled":
+				require.ErrorIs(t, err, context.Canceled)
+			default:
+				require.Equal(t, "RESET_REQUIRED", resource.ErrorCode(err), "%v", err)
+			}
+			require.Zero(t, fixture.mutations.Load())
+		})
+	}
+}
+
+func TestHelmUninstallFencesNativeHistoryLookup(t *testing.T) {
+	for _, change := range []string{"replacement after history read", "replacement in history response", "new revision in history response", "ambiguous latest revision"} {
+		t.Run(change, func(t *testing.T) {
+			fixture := newHelmReleaseActionFixture(t)
+			request := fixture.uninstallRequest(t)
+			original := fixture.current.Load()
+			replacement := *fixture.installed
+			switch change {
+			case "replacement in history response":
+				info := *replacement.Info
+				info.FirstDeployed = info.FirstDeployed.Add(time.Hour)
+				replacement.Info = &info
+			case "new revision in history response":
+				replacement.Version++
+			}
+			fixture.store(t, &replacement, "replacement-storage-uid")
+			replacementStored := fixture.current.Load()
+			fixture.current.Store(original)
+			pending := &fixture.historyResponse
+			switch change {
+			case "replacement after history read":
+				pending = &fixture.afterHistory
+			case "ambiguous latest revision":
+				fixture.prior.Store(replacementStored)
+			}
+			if change != "ambiguous latest revision" {
+				pending.Store(replacementStored)
+			}
+
+			_, err := fixture.ancillary.Action(fixture.ctx, fixture.client, request)
+			require.Equal(t, "RESET_REQUIRED", resource.ErrorCode(err), "%v", err)
+			require.Nil(t, pending.Load(), "the change must occur during Helm's history request")
+			require.Zero(t, fixture.mutations.Load(), "changed history must not reach native mutation")
+		})
+	}
+}
+
+func TestHelmUninstallRequiresRevisionAndRetiresGenericDelete(t *testing.T) {
+	fixture := newHelmReleaseActionFixture(t)
+	for _, input := range []resource.Value{
+		{Kind: "map"},
+		{Kind: "map", Map: map[string]resource.Value{"expectedSourceRevision": {Kind: "bool", Bool: true}}},
+		{Kind: "map", Map: map[string]resource.Value{"expectedSourceRevision": {Kind: "string", String: ""}}},
+		{Kind: "map", Map: map[string]resource.Value{
+			"expectedSourceRevision": {Kind: "string", String: "observed"}, "name": {Kind: "string", String: "different"},
+		}},
+	} {
+		_, err := fixture.ancillary.Action(fixture.ctx, fixture.client, resource.ActionRequest{
+			Reference: fixture.reference, Action: "uninstall", Input: input,
+		})
+		require.Equal(t, "INVALID_REQUEST", resource.ErrorCode(err), "%v", input)
+	}
+	request := fixture.uninstallRequest(t)
+	for _, expected := range []*string{nil, new(request.Input.Map["expectedSourceRevision"].String)} {
+		_, err := fixture.ancillary.Mutate(fixture.ctx, fixture.client, resource.MutationRequest{
+			Reference: fixture.reference, Operation: "delete", Input: resource.Value{Kind: "null"}, ExpectedRevision: expected,
+		})
+		require.Equal(t, "UNSUPPORTED", resource.ErrorCode(err))
+	}
+	require.Zero(t, fixture.mutations.Load())
 }
 
 func TestHelmReleaseDraftActionsRejectChangedSource(t *testing.T) {
@@ -307,7 +681,7 @@ func TestHelmReleaseDraftActionsRequireRevisionEvidence(t *testing.T) {
 				}
 				input, err := resource.ValueFromNative(params)
 				require.NoError(t, err)
-				_, err = NewHelmAncillary(zap.NewNop().Sugar()).Action(context.Background(), nil, resource.ActionRequest{
+				_, err = NewHelmAncillary(zap.NewNop().Sugar(), nil).Action(context.Background(), nil, resource.ActionRequest{
 					Reference: resource.ResourceReference{Address: resource.ResourceAddress{
 						Type: ReleaseType, ID: "installed", Scope: []resource.ScopeEntry{{Dimension: "namespace", Value: "selected"}},
 					}},

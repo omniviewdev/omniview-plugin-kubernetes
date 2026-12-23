@@ -3,6 +3,7 @@ package helm
 import (
 	"context"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 )
 
@@ -33,9 +34,12 @@ func HelmResourceTypes() []resource.ResourceType {
 			capabilities = append(capabilities, resource.Capability{Operation: resource.OperationEnumerate, Scope: scope})
 		}
 		if token != ChartType {
-			capabilities = append(capabilities, resource.Capability{Operation: resource.OperationCreate, Scope: scope}, resource.Capability{Operation: resource.OperationDelete, Scope: scope})
+			capabilities = append(capabilities, resource.Capability{Operation: resource.OperationCreate, Scope: scope})
 		}
-		out = append(out, resource.ResourceType{
+		if token == RepositoryType {
+			capabilities = append(capabilities, resource.Capability{Operation: resource.OperationDelete, Scope: scope})
+		}
+		descriptor := resource.ResourceType{
 			Type:                  token,
 			DisplayName:           map[string]string{ReleaseType: "Release", RepositoryType: "Repository", ChartType: "Chart"}[token],
 			IdentityDimensions:    dimensions,
@@ -43,7 +47,16 @@ func HelmResourceTypes() []resource.ResourceType {
 			Representations:       []resource.Representation{helmRepresentationDescriptor()},
 			DefaultRepresentation: helmRepresentation,
 			Capabilities:          capabilities,
-		})
+		}
+		switch token {
+		case ReleaseType:
+			descriptor.Facts, descriptor.Links = facts.ReleaseFields(), facts.ReleaseLinks()
+			// The body holds the values and the rendered manifest, Secrets included; history records the chart alone.
+			descriptor.AgentValues = resource.AgentValuesHidden
+		case RepositoryType:
+			descriptor.History = facts.RepositoryHistory()
+		}
+		out = append(out, descriptor)
 	}
 	return out
 }

@@ -41,7 +41,7 @@ func compositeQuery(
 	}
 	spanCtx, span := diag.Tracer().Start(metricQueryContext(qctx), "kubernetes.metric.query", trace.WithAttributes(
 		attribute.String("source", source),
-		attribute.String("resource.type", req.ResourceKey),
+		diag.KindClassOfType(req.ResourceKey),
 		attribute.String("shape", metricShapeName(req.Shape)),
 		attribute.Int("metric_ids", len(req.MetricIDs)),
 		attribute.Bool("cache.hit", false),

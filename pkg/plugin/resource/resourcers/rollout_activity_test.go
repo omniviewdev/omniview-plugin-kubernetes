@@ -3,25 +3,61 @@ package resourcers
 import (
 	"context"
 	"fmt"
+	"io"
 	"testing"
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
 )
 
+func requireRestartActionContract(t *testing.T, actions []sdkaction.Descriptor) {
+	t.Helper()
+	require.NoError(t, sdkaction.ValidateCatalog(actions))
+	for _, a := range actions {
+		if a.ID != "restart" && a.ID != "rollout-restart" {
+			continue
+		}
+		require.Equal(t, sdkaction.EffectWrite, a.Effect, a.ID)
+		require.Equal(t, "rollout", a.Group, a.ID)
+		require.NotNil(t, a.Confirmation, a.ID)
+		require.NotEmpty(t, a.Confirmation.Message, a.ID)
+		require.NotNil(t, a.Presentation, a.ID)
+		if a.ID == "restart" {
+			require.Equal(t, int32(10), a.Order)
+			require.True(t, a.Bulk, a.ID)
+			require.True(t, a.Streaming, a.ID)
+			require.True(t, a.Presentation.Primary, a.ID)
+		} else {
+			require.Equal(t, int32(20), a.Order)
+			require.False(t, a.Bulk, a.ID)
+			require.False(t, a.Streaming, a.ID)
+			require.False(t, a.Presentation.Primary, a.ID)
+			require.NotNil(t, a.Presentation.Palette, a.ID)
+			require.False(t, *a.Presentation.Palette, a.ID)
+			require.True(t, a.AgentEligible(), a.ID)
+		}
+		require.NoError(t, resource.ValidateActionInput(a, resource.Value{Kind: "map"}), a.ID)
+		extra := resource.Value{Kind: "map", Map: map[string]resource.Value{"unexpected": {Kind: "bool", Bool: true}}}
+		require.Equal(t, "INVALID_REQUEST", resource.ErrorCode(resource.ValidateActionInput(a, extra)), a.ID)
+	}
+}
+
 func TestRolloutWaitsForPatchedGeneration(t *testing.T) {
-	type streamFunc func(context.Context, *clients.ClientSet, resource.ActionRequest, chan<- resource.ActionEvent) error
+	type streamFunc func(context.Context, *clients.ClientSet, resource.ActionRequest, chan<- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]) error
 	replicas := int32(3)
 	for _, tc := range []struct {
 		name   string
@@ -57,14 +93,14 @@ func TestRolloutWaitsForPatchedGeneration(t *testing.T) {
 			})
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
-			events := make(chan resource.ActionEvent, 10)
+			events := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 10)
 			done := make(chan error, 1)
 			go func() {
 				done <- tc.run(ctx, &clients.ClientSet{KubeClient: client}, workloadActionRequest("restart", "work", "default", nil), events)
 			}()
 			select {
 			case event := <-events:
-				require.Equal(t, "ready", event.Type)
+				require.Equal(t, sdkaction.EventReady, event.Type)
 			case <-ctx.Done():
 				t.Fatal("restart never became ready")
 			}
@@ -85,13 +121,13 @@ func TestRolloutWaitsForPatchedGeneration(t *testing.T) {
 			require.NoError(t, <-done)
 			require.Len(t, events, 2, "stale status must not produce progress or success")
 			progress := <-events
-			require.Equal(t, "progress", progress.Type)
+			require.Equal(t, sdkaction.EventProgress, progress.Type)
 			require.NotNil(t, progress.Activity)
 			require.Equal(t, "units", progress.Activity.Progress.Kind)
 			require.Equal(t, "3", progress.Activity.Progress.Current)
 			require.Equal(t, "3", progress.Activity.Progress.Total)
 			complete := <-events
-			require.Equal(t, "complete", complete.Type)
+			require.Equal(t, sdkaction.EventComplete, complete.Type)
 			require.NotNil(t, complete.Activity)
 		})
 	}
@@ -110,30 +146,38 @@ func TestRolloutPresentationZeroAndSurge(t *testing.T) {
 	require.Equal(t, "pods", surge.Progress.Unit)
 }
 
-func TestRolloutWatchErrorDoesNotSucceed(t *testing.T) {
-	dep := testDeployment("work", "default", 3)
-	dep.Generation = 2
-	client := fake.NewSimpleClientset(dep)
-	watcher := watch.NewRaceFreeFake()
-	client.PrependWatchReactor("*", func(ktesting.Action) (bool, watch.Interface, error) {
-		return true, watcher, nil
-	})
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	events := make(chan resource.ActionEvent, 10)
-	done := make(chan error, 1)
-	go func() {
-		done <- newTestDeploymentResourcer().streamRestart(ctx, &clients.ClientSet{KubeClient: client}, workloadActionRequest("restart", "work", "default", nil), events)
-	}()
-	select {
-	case event := <-events:
-		require.Equal(t, "ready", event.Type)
-	case <-ctx.Done():
-		t.Fatal("restart never became ready")
+func TestRolloutReportsUnknownAfterObservationFailure(t *testing.T) {
+	for _, tc := range restartStreamCases() {
+		for _, failure := range []string{"watch expired", "pods inaccessible", "refresh not found"} {
+			runRestartCase(t, tc.name+"/"+failure, func(t *testing.T) {
+				client, _ := tc.cluster()
+				ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+				defer cancel()
+				switch failure {
+				case "pods inaccessible":
+					client.PrependReactor("list", "pods", func(ktesting.Action) (bool, runtime.Object, error) {
+						return true, nil, io.ErrUnexpectedEOF
+					})
+				case "refresh not found":
+					client.PrependReactor("get", tc.name, func(ktesting.Action) (bool, runtime.Object, error) {
+						return true, nil, apierrors.NewNotFound(schema.GroupResource{Group: "apps", Resource: tc.name}, "work")
+					})
+				}
+
+				watcher, events, done := tc.startRestart(t, ctx, client)
+				switch failure {
+				case "watch expired":
+					watcher.Error(&metav1.Status{Status: metav1.StatusFailure, Reason: metav1.StatusReasonExpired})
+				case "pods inaccessible":
+					watcher.Modify(tc.object.DeepCopyObject())
+				}
+				require.NoError(t, <-done)
+				expectEvent(t, events, sdkaction.EventUnknown)
+				require.Empty(t, events, "loss of observation must not emit completion")
+				requireSingleRestartPatch(t, client, tc.name)
+			})
+		}
 	}
-	watcher.Error(&metav1.Status{Status: metav1.StatusFailure, Reason: metav1.StatusReasonExpired})
-	require.ErrorContains(t, <-done, "observation lost")
-	require.Empty(t, events, "watch failure must not emit completion")
 }
 
 func rolloutPodFixtures(kind string) []runtime.Object {
@@ -193,55 +237,27 @@ func TestRolloutReadyPodsCountsOnlyRequestedReadyPods(t *testing.T) {
 	}
 }
 
-func TestRolloutRejectsReplacementAndSupersedingGeneration(t *testing.T) {
-	type streamFunc func(context.Context, *clients.ClientSet, resource.ActionRequest, chan<- resource.ActionEvent) error
-	for _, tc := range []struct {
-		name   string
-		object runtime.Object
-		run    streamFunc
-	}{
-		{"deployment", &appsv1.Deployment{}, newTestDeploymentResourcer().streamRestart},
-		{"statefulset", &appsv1.StatefulSet{}, NewStatefulSetResourcer(zap.NewNop().Sugar()).streamRestart},
-		{"daemonset", &appsv1.DaemonSet{}, NewDaemonSetResourcer(zap.NewNop().Sugar()).streamRestart},
-	} {
+func TestRolloutReportsUnknownWhenTargetChanges(t *testing.T) {
+	for _, tc := range restartStreamCases() {
 		for _, replacement := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/replacement=%t", tc.name, replacement), func(t *testing.T) {
-				patched := tc.object.DeepCopyObject()
-				meta := patched.(metav1.Object)
-				meta.SetName("work")
-				meta.SetNamespace("default")
-				meta.SetUID("requested")
-				meta.SetGeneration(2)
-				client := fake.NewSimpleClientset()
-				client.PrependReactor("patch", "*", func(ktesting.Action) (bool, runtime.Object, error) {
-					return true, patched, nil
-				})
-				watcher := watch.NewRaceFreeFake()
-				client.PrependWatchReactor("*", func(ktesting.Action) (bool, watch.Interface, error) {
-					return true, watcher, nil
-				})
-				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				client, _ := tc.cluster()
+				ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 				defer cancel()
-				events := make(chan resource.ActionEvent, 10)
-				done := make(chan error, 1)
-				go func() {
-					done <- tc.run(ctx, &clients.ClientSet{KubeClient: client}, workloadActionRequest("restart", "work", "default", nil), events)
-				}()
-				select {
-				case event := <-events:
-					require.Equal(t, "ready", event.Type)
-				case <-ctx.Done():
-					t.Fatal("restart never became ready")
-				}
-				changed := patched.DeepCopyObject()
+				watcher, events, done := tc.startRestart(t, ctx, client)
+
+				changed := tc.object.DeepCopyObject()
+				meta := changed.(metav1.Object)
 				if replacement {
-					changed.(metav1.Object).SetUID("replacement")
+					meta.SetUID("replacement")
 				} else {
-					changed.(metav1.Object).SetGeneration(3)
+					meta.SetGeneration(meta.GetGeneration() + 1)
 				}
 				watcher.Modify(changed)
-				require.ErrorContains(t, <-done, "replaced or superseded")
+				require.NoError(t, <-done)
+				expectEvent(t, events, sdkaction.EventUnknown)
 				require.Empty(t, events)
+				requireSingleRestartPatch(t, client, tc.name)
 			})
 		}
 	}
@@ -305,21 +321,21 @@ func TestRolloutSuppressesUnchangedProgressButStillCompletes(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	events := make(chan resource.ActionEvent, 10)
+	events := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 10)
 	done := make(chan error, 1)
 	go func() {
 		done <- NewDaemonSetResourcer(zap.NewNop().Sugar()).streamRestart(ctx, &clients.ClientSet{KubeClient: client}, workloadActionRequest("restart", "work", "default", nil), events)
 	}()
 	select {
 	case event := <-events:
-		require.Equal(t, "ready", event.Type)
+		require.Equal(t, sdkaction.EventReady, event.Type)
 	case <-ctx.Done():
 		t.Fatal("restart never became ready")
 	}
 	watcher.Modify(workload.DeepCopy())
 	select {
 	case event := <-events:
-		require.Equal(t, "progress", event.Type)
+		require.Equal(t, sdkaction.EventProgress, event.Type)
 	case <-ctx.Done():
 		t.Fatal("restart never emitted progress")
 	}
@@ -329,5 +345,5 @@ func TestRolloutSuppressesUnchangedProgressButStillCompletes(t *testing.T) {
 	watcher.Modify(complete)
 	require.NoError(t, <-done)
 	require.Len(t, events, 1, "unchanged counters must not emit duplicate progress")
-	require.Equal(t, "complete", (<-events).Type, "completion must run even with unchanged progress counters")
+	require.Equal(t, sdkaction.EventComplete, (<-events).Type, "completion must run even with unchanged progress counters")
 }

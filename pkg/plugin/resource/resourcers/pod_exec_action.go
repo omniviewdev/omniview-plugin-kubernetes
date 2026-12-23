@@ -4,19 +4,21 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/utils"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/remotecommand"
 	"k8s.io/client-go/util/exec"
-	"k8s.io/streaming/pkg/httpstream"
 )
 
 const (
@@ -26,27 +28,35 @@ const (
 	podDefaultContainerKey       = "kubectl.kubernetes.io/default-container"
 )
 
-func podExecActionDescriptor() resource.ActionDescriptor {
-	return resource.ActionDescriptor{
+func podExecActionDescriptor() sdkaction.Descriptor {
+	return sdkaction.Descriptor{
 		ID:    "exec",
 		Label: "Run Command",
 		Description: "Run one command in a pod container without a TTY and return stdout, stderr and exit code. " +
 			"Each stream is capped at 256 KiB. On timeout (default 30s, max 100s) the stream closes; the remote process may keep running.",
-		Icon:      "LuTerminal",
-		Scope:     resource.ActionScopeInstance,
-		Dangerous: true,
-		ParamsSchema: &resource.Schema{
-			Properties: map[string]resource.SchemaProperty{
-				"command":   {Type: resource.SchemaArray, Description: "Program and arguments; no shell is implied"},
-				"container": {Type: resource.SchemaString, Description: "Container name; defaults to the pod's default container"},
+		Icon:   "square-terminal",
+		Scope:  sdkaction.ScopeInstance,
+		Effect: sdkaction.EffectDestructive,
+		Group:  "access",
+		Order:  10,
+		Confirmation: &sdkaction.Confirmation{
+			Title:   "Run a command in pod {name}?",
+			Message: "The command can change workloads or access data available to the selected container. It may keep running after a timeout.",
+			Label:   "Run Command",
+		},
+		ParamsSchema: &sdkaction.Schema{
+			Properties: map[string]sdkaction.SchemaProperty{
+				"command":   {Type: sdkaction.SchemaArray, Items: &sdkaction.SchemaProperty{Type: sdkaction.SchemaString}, Description: "Program and arguments; no shell is implied"},
+				"container": {Type: sdkaction.SchemaString, Description: "Container name; defaults to the pod's default container"},
 				"timeoutSeconds": {
-					Type:        resource.SchemaInteger,
-					Minimum:     resource.PtrFloat64(1),
-					Maximum:     resource.PtrFloat64(podExecMaxTimeoutSeconds),
+					Type:        sdkaction.SchemaInteger,
+					Minimum:     sdkaction.Number("1"),
+					Maximum:     sdkaction.Number(strconv.Itoa(podExecMaxTimeoutSeconds)),
 					Description: "Seconds before the stream is closed (default 30)",
 				},
 			},
-			Required: []string{"command"},
+			Required:             []string{"command"},
+			AdditionalProperties: new(false),
 		},
 	}
 }
@@ -169,10 +179,10 @@ func (p *PodResourcer) executeExec(ctx context.Context, client *clients.ClientSe
 	ctx, telemetry := startNativeActionTelemetry(ctx, p.log, "pod", input)
 	var streamFailure error
 	defer func() {
-		if streamFailure != nil {
-			telemetry.finish(streamFailure)
-		} else {
+		if resultErr != nil {
 			telemetry.finish(resultErr)
+		} else {
+			telemetry.finish(streamFailure)
 		}
 	}()
 	if input.TypeTarget != nil || input.Reference.Address.Provider != "kubernetes" || input.Reference.Address.Type != "k8s:/pods" {
@@ -210,33 +220,43 @@ func (p *PodResourcer) executeExec(ctx context.Context, client *clients.ClientSe
 	req.VersionedParams(&corev1.PodExecOptions{
 		Command: params.command, Container: container, Stdout: true, Stderr: true, Stdin: false, TTY: false,
 	}, scheme.ParameterCodec)
-	spdy, err := remotecommand.NewSPDYExecutor(client.RESTConfig, "POST", req.URL())
+	scoped, endScope := client.StreamContext(ctx) // it ends with the credential that this generation signs in with, if it has one
+	defer endScope()
+	executor, err := utils.NewFiniteExecExecutor(scoped, client.RESTConfig, req.URL())
 	if err != nil {
-		return resource.Value{}, err
+		var refused *resource.ResourceOperationError
+		if errors.As(err, &refused) {
+			return resource.Value{}, refused
+		}
+		return resource.Value{}, &resource.ResourceOperationError{Err: err, Code: "UNAVAILABLE", Message: "The Pod exec stream could not be configured."}
 	}
-	ws, err := remotecommand.NewWebSocketExecutor(client.RESTConfig, "GET", req.URL().String())
-	if err != nil {
-		return resource.Value{}, err
-	}
-	executor, err := remotecommand.NewFallbackExecutor(ws, spdy, httpstream.IsUpgradeFailure)
-	if err != nil {
-		return resource.Value{}, err
-	}
-
-	timeoutCtx, cancel := context.WithTimeout(ctx, params.timeout)
+	timeoutCtx, cancel := context.WithTimeout(scoped, params.timeout)
 	defer cancel()
 	stdout := &cappedWriter{limit: podExecOutputLimit}
 	stderr := &cappedWriter{limit: podExecOutputLimit}
 	telemetry.stage, telemetry.operation = "execution", "stream"
-	streamErr := executor.StreamWithContext(timeoutCtx, remotecommand.StreamOptions{Stdout: stdout, Stderr: stderr})
+	mayHaveRun, streamErr := executor.StreamWithContext(timeoutCtx, remotecommand.StreamOptions{Stdout: stdout, Stderr: stderr})
+	ctxErr := timeoutCtx.Err()
 	streamFailure = streamErr
-	if timeoutCtx.Err() != nil {
-		streamFailure = timeoutCtx.Err()
+	if ctxErr != nil {
+		streamFailure = ctxErr
 	}
-	return podExecResult(streamErr, timeoutCtx.Err(), stdout, stderr)
+	return podExecResult(streamErr, ctxErr, mayHaveRun, stdout, stderr)
 }
 
-func podExecResult(streamErr, timeoutErr error, stdout, stderr *cappedWriter) (resource.Value, error) {
+func podExecResult(streamErr, ctxErr error, mayHaveRun bool, stdout, stderr *cappedWriter) (resource.Value, error) {
+	timedOut := errors.Is(ctxErr, context.DeadlineExceeded)
+	var codeErr exec.CodeExitError
+	if !timedOut && !errors.As(streamErr, &codeErr) {
+		switch {
+		case errors.Is(ctxErr, context.Canceled):
+			return resource.Value{}, ctxErr
+		case streamErr != nil && mayHaveRun:
+			return resource.Value{}, unknownNativeWriteOutcome(streamErr, "The Pod command may have started, but its outcome could not be confirmed.")
+		case streamErr != nil:
+			return resource.Value{}, streamErr
+		}
+	}
 	out, outTruncated := stdout.result()
 	errOut, errTruncated := stderr.result()
 	result := map[string]any{
@@ -244,18 +264,10 @@ func podExecResult(streamErr, timeoutErr error, stdout, stderr *cappedWriter) (r
 		"stderr":          errOut,
 		"stdoutTruncated": outTruncated,
 		"stderrTruncated": errTruncated,
-		"timedOut":        false,
+		"timedOut":        timedOut,
 	}
-	var codeErr exec.CodeExitError
-	switch {
-	case errors.Is(timeoutErr, context.DeadlineExceeded):
-		result["timedOut"] = true
-	case streamErr == nil:
-		result["exitCode"] = int64(0)
-	case errors.As(streamErr, &codeErr):
+	if !timedOut {
 		result["exitCode"] = int64(codeErr.Code)
-	default:
-		return resource.Value{}, streamErr
 	}
 	return resource.ValueFromNative(result)
 }

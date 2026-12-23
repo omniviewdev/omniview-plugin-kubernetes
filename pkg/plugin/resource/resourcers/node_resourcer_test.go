@@ -1,13 +1,18 @@
 package resourcers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -19,7 +24,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	k8stypes "k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 	k8stesting "k8s.io/client-go/testing"
 )
 
@@ -73,6 +81,7 @@ func testPodOnNode(name, namespace, nodeName string, opts ...func(*corev1.Pod)) 
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      name,
 			Namespace: namespace,
+			UID:       k8stypes.UID(namespace + "-" + name),
 		},
 		Spec: corev1.PodSpec{
 			NodeName: nodeName,
@@ -106,24 +115,43 @@ func TestNodeResourcer_GetActions(t *testing.T) {
 	r := newTestNodeResourcer()
 	actions, err := r.GetActions(context.Background(), nil)
 	require.NoError(t, err)
-	require.Len(t, actions, 6)
-
-	ids := make([]string, len(actions))
-	for i, a := range actions {
-		ids[i] = a.ID
+	want := map[string]struct {
+		group   string
+		order   int32
+		effect  sdkaction.Effect
+		warning string
+	}{
+		"cordon":         {"scheduling", 10, sdkaction.EffectWrite, ""},
+		"uncordon":       {"scheduling", 20, sdkaction.EffectWrite, ""},
+		"drain":          {"maintenance", 10, sdkaction.EffectDestructive, "Force can bypass disruption budgets"},
+		"add-taint":      {"scheduling", 30, sdkaction.EffectDestructive, "evict pods"},
+		"remove-taint":   {"scheduling", 40, sdkaction.EffectDestructive, "all taints with the selected key"},
+		"get-conditions": {"inspection", 10, sdkaction.EffectRead, ""},
 	}
-	assert.Contains(t, ids, "cordon")
-	assert.Contains(t, ids, "uncordon")
-	assert.Contains(t, ids, "drain")
-	assert.Contains(t, ids, "add-taint")
-	assert.Contains(t, ids, "remove-taint")
-	assert.Contains(t, ids, "get-conditions")
-
+	require.Len(t, actions, len(want))
+	require.NoError(t, sdkaction.ValidateCatalog(actions))
 	for _, a := range actions {
-		assert.Equal(t, resource.ActionScopeInstance, a.Scope)
+		m, ok := want[a.ID]
+		require.True(t, ok, a.ID)
+		assert.Equal(t, m.effect, a.Effect, a.ID)
+		assert.Equal(t, m.group, a.Group, a.ID)
+		assert.Equal(t, m.order, a.Order, a.ID)
+		assert.Equal(t, sdkaction.ScopeInstance, a.Scope)
 		assert.NotEmpty(t, a.Label)
 		assert.NotEmpty(t, a.Description)
 		assert.Equal(t, a.ID == "drain", a.Streaming)
+		if a.ID == "drain" {
+			assert.Equal(t, sdkaction.CancellationStop, a.Cancellation)
+		}
+		if a.ID == "cordon" || a.ID == "uncordon" {
+			require.NotNil(t, a.Presentation, a.ID)
+			assert.True(t, a.Presentation.Primary, a.ID)
+		}
+		if m.warning != "" {
+			require.NotNil(t, a.Confirmation, a.ID)
+			assert.Contains(t, a.Confirmation.Title, "{name}", a.ID)
+			assert.Contains(t, a.Confirmation.Message, m.warning, a.ID)
+		}
 	}
 }
 
@@ -266,7 +294,8 @@ func TestNodeActionTelemetrySuccessAndCancellation(t *testing.T) {
 		require.Equal(t, 1, logs.Len())
 		fields := logs.All()[0].ContextMap()
 		if canceled {
-			assert.Equal(t, "canceled", fields["outcome"])
+			// A write cancelled on its way may have been stored: nothing here says that it was not.
+			assert.Equal(t, "unknown", fields["outcome"])
 			assert.Equal(t, "canceled", fields["error_class"])
 		} else {
 			assert.Equal(t, "success", fields["outcome"])
@@ -300,6 +329,377 @@ func TestNodeActionTelemetryNoMutation(t *testing.T) {
 }
 
 // ===================== Drain =====================
+
+func requireDrainReceipts(t *testing.T, events []nodeDrainEvent, complete bool, want ...sdkaction.AffectedResource) {
+	t.Helper()
+	var sequence sdkaction.AffectedSequence
+	var receipts []sdkaction.AffectedResource
+	ready, terminal := false, false
+	for _, event := range events {
+		switch event.Type {
+		case sdkaction.EventReady:
+			ready = true
+		case sdkaction.EventAffected:
+			require.True(t, ready, "receipt before readiness")
+			require.False(t, terminal, "receipt after terminal")
+			require.Nil(t, event.Data)
+			require.Nil(t, event.Error)
+			require.Nil(t, event.Activity)
+			require.NotNil(t, event.Affected)
+			require.NoError(t, sequence.Accept(event.Affected))
+			receipts = append(receipts, event.Affected.Resources...)
+		}
+		if _, ended := event.Type.Outcome(); ended {
+			terminal = true
+		}
+	}
+	require.Equal(t, want, receipts)
+	require.Equal(t, complete, sequence.Complete(), "receipt completeness")
+}
+
+func podReceipt(pod *corev1.Pod, disposition string) sdkaction.AffectedResource {
+	return sdkaction.AffectedResource{
+		Type: "k8s:/pods", Scope: []sdkaction.AffectedScope{{Dimension: "namespace", Value: pod.Namespace}},
+		ID: pod.Name, Incarnation: string(pod.UID), Disposition: disposition,
+	}
+}
+
+func readBufferedDrain(stream chan nodeDrainEvent) []nodeDrainEvent {
+	close(stream)
+	events := make([]nodeDrainEvent, 0, len(stream))
+	for event := range stream {
+		events = append(events, event)
+	}
+	return events
+}
+
+func readDrainThroughEvicting(t *testing.T, stream <-chan nodeDrainEvent, pods int) []nodeDrainEvent {
+	t.Helper()
+	var events []nodeDrainEvent
+	for pods > 0 {
+		event, ok := <-stream
+		require.True(t, ok, "drain ended before eviction")
+		events = append(events, event)
+		if event.Type == sdkaction.EventProgress && event.Data.Map["stage"].String == "evicting" {
+			pods--
+		}
+	}
+	return events
+}
+
+func TestNodeResourcer_Drain_MutationReceipts(t *testing.T) {
+	gone := apierrors.NewNotFound(schema.GroupResource{Resource: "pods"}, "app")
+	rejected := apierrors.NewTooManyRequests("PDB blocks eviction", 0)
+	conflict := apierrors.NewConflict(schema.GroupResource{Resource: "pods"}, "app", errors.New("UID changed"))
+	timeout := apierrors.NewTimeoutError("eviction outcome unknown", 0)
+	for _, tc := range []struct {
+		name                                  string
+		evictErr, checkErr, deleteErr, wantErr error
+		force, wantDelete                     bool
+		disposition                           string
+	}{
+		{name: "eviction of replaced pod", force: true, evictErr: gone},
+		{name: "definitive rejection", evictErr: rejected, wantErr: rejected},
+		{name: "ambiguous transport error", evictErr: io.ErrUnexpectedEOF, wantErr: io.ErrUnexpectedEOF, disposition: sdkaction.DispositionUncertain},
+		{name: "ambiguous API timeout", evictErr: timeout, wantErr: timeout, disposition: sdkaction.DispositionUncertain},
+		{name: "force after rejection", force: true, wantDelete: true, evictErr: rejected, disposition: sdkaction.DispositionAccepted},
+		{name: "force supersedes uncertainty", force: true, wantDelete: true, evictErr: timeout, disposition: sdkaction.DispositionAccepted},
+		{name: "failed node check leaves eviction uncertain", force: true, evictErr: timeout, checkErr: io.ErrUnexpectedEOF, wantErr: io.ErrUnexpectedEOF, disposition: sdkaction.DispositionUncertain},
+		{name: "ambiguous force delete", force: true, wantDelete: true, evictErr: rejected, deleteErr: io.ErrUnexpectedEOF, wantErr: io.ErrUnexpectedEOF, disposition: sdkaction.DispositionUncertain},
+		{name: "force conflict leaves eviction uncertain", force: true, wantDelete: true, evictErr: timeout, deleteErr: conflict, wantErr: conflict, disposition: sdkaction.DispositionUncertain},
+		{name: "force does not prove prior ambiguous eviction", force: true, wantDelete: true, evictErr: timeout, deleteErr: gone, disposition: sdkaction.DispositionUncertain},
+		{name: "force finds pod already gone", force: true, wantDelete: true, evictErr: rejected, deleteErr: gone},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pod := testPodOnNode("app", "team-a", "worker")
+			cs := newNodeClientSet(testNode("worker"), pod)
+			client := cs.KubeClient.(*fake.Clientset)
+			pods := corev1.SchemeGroupVersion.WithResource("pods")
+			evictions, deletes := 0, 0
+			client.PrependReactor("create", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+				evictions++
+				if apierrors.IsNotFound(tc.evictErr) {
+					replacement := pod.DeepCopy()
+					replacement.UID = "replacement"
+					require.NoError(t, client.Tracker().Update(pods, replacement, pod.Namespace))
+				}
+				return true, nil, tc.evictErr
+			})
+			if tc.checkErr != nil {
+				client.PrependReactor("get", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) {
+					if evictions == 0 {
+						return false, nil, nil
+					}
+					return true, nil, tc.checkErr
+				})
+			}
+			client.PrependReactor("delete", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+				deletes++
+				if tc.deleteErr == nil || apierrors.IsNotFound(tc.deleteErr) {
+					require.NoError(t, client.Tracker().Delete(pods, pod.Namespace, pod.Name))
+				}
+				return true, nil, tc.deleteErr
+			})
+
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			stream := make(chan nodeDrainEvent, 16)
+			request := workloadActionRequest("drain", "worker", "", map[string]interface{}{"force": tc.force})
+			err := newTestNodeResourcer().StreamAction(ctx, cs, request, stream)
+			events := readBufferedDrain(stream)
+			require.Equal(t, 1, evictions)
+			if tc.wantDelete {
+				require.Equal(t, 1, deletes)
+			} else {
+				require.Zero(t, deletes)
+			}
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+				if tc.force {
+					// Don't let an earlier API status override the fallback failure's classification.
+					require.NotErrorIs(t, err, tc.evictErr)
+				}
+				require.NotEqual(t, sdkaction.EventComplete, events[len(events)-1].Type)
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, sdkaction.EventComplete, events[len(events)-1].Type)
+			}
+			if tc.disposition == "" {
+				requireDrainReceipts(t, events, true)
+			} else {
+				requireDrainReceipts(t, events, true, podReceipt(pod, tc.disposition))
+			}
+		})
+	}
+}
+
+func TestNodeResourcer_Drain_DoesNotRetryAmbiguousPodMutation(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		wantDeletes int
+	}{
+		{name: "eviction"},
+		{name: "force delete", wantDeletes: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const podPath = "/proxy/api/v1/namespaces/team-a/pods/app"
+			node := testNode("worker", withUnschedulable)
+			node.TypeMeta = metav1.TypeMeta{APIVersion: "v1", Kind: "Node"}
+			pod := testPodOnNode("app", "team-a", "worker")
+			pods := &corev1.PodList{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "PodList"}, Items: []corev1.Pod{*pod}}
+			timeout := apierrors.NewTimeoutError("the pod mutation may have completed", 0)
+			gone := apierrors.NewNotFound(schema.GroupResource{Resource: "pods"}, pod.Name)
+			rejected := apierrors.NewTooManyRequests("PDB blocks eviction", 0)
+			respond := func(code int, body any, retryAfter bool) (*http.Response, error) {
+				payload, err := json.Marshal(body)
+				if err != nil {
+					return nil, err
+				}
+				headers := http.Header{"Content-Type": {"application/json"}}
+				if retryAfter {
+					headers.Set("Retry-After", "0")
+				}
+				return &http.Response{StatusCode: code, Header: headers, Body: io.NopCloser(bytes.NewReader(payload))}, nil
+			}
+			status := func(err *apierrors.StatusError, retryAfter bool) (*http.Response, error) {
+				body := err.Status()
+				body.TypeMeta = metav1.TypeMeta{APIVersion: "v1", Kind: "Status"}
+				return respond(int(body.Code), body, retryAfter)
+			}
+			evictions, deletes := 0, 0
+			httpClient := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+				if request.Body != nil {
+					defer func() { assert.NoError(t, request.Body.Close()) }()
+				}
+				switch {
+				case request.URL.Path == "/proxy/api/v1/nodes/worker":
+					return respond(http.StatusOK, node, false)
+				case request.Method == http.MethodGet && request.URL.Path == "/proxy/api/v1/pods":
+					return respond(http.StatusOK, pods, false)
+				case request.Method == http.MethodPost && request.URL.Path == podPath+"/eviction":
+					evictions++
+					var eviction policyv1.Eviction
+					require.NoError(t, json.NewDecoder(request.Body).Decode(&eviction))
+					require.NotNil(t, eviction.DeleteOptions)
+					require.NotNil(t, eviction.DeleteOptions.Preconditions)
+					require.NotNil(t, eviction.DeleteOptions.Preconditions.UID)
+					require.Equal(t, pod.UID, *eviction.DeleteOptions.Preconditions.UID)
+					if tc.wantDeletes != 0 {
+						return status(rejected, false)
+					}
+					if evictions == 1 {
+						return status(timeout, true)
+					}
+					return status(gone, false)
+				case request.Method == http.MethodDelete && request.URL.Path == podPath:
+					deletes++
+					var options metav1.DeleteOptions
+					require.NoError(t, json.NewDecoder(request.Body).Decode(&options))
+					require.NotNil(t, options.Preconditions)
+					require.NotNil(t, options.Preconditions.UID)
+					require.Equal(t, pod.UID, *options.Preconditions.UID)
+					require.Equal(t, ptrInt64(0), options.GracePeriodSeconds)
+					if deletes == 1 {
+						return status(timeout, true)
+					}
+					return status(gone, false)
+				case request.Method == http.MethodGet && request.URL.Path == podPath:
+					return status(gone, false)
+				default:
+					return nil, errors.New("unexpected Kubernetes request: " + request.Method + " " + request.URL.Path)
+				}
+			})}
+			kube, err := kubernetes.NewForConfigAndClient(&rest.Config{
+				Host: "https://cluster.invalid/proxy",
+				QPS:  -1,
+				ContentConfig: rest.ContentConfig{
+					AcceptContentTypes: "application/json",
+					ContentType:        "application/json",
+				},
+			}, httpClient)
+			require.NoError(t, err)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			stream := make(chan nodeDrainEvent, 16)
+			request := workloadActionRequest("drain", "worker", "", map[string]interface{}{"force": tc.wantDeletes != 0})
+			err = newTestNodeResourcer().StreamAction(ctx, &clients.ClientSet{KubeClient: kube}, request, stream)
+			require.Equal(t, 1, evictions)
+			require.Equal(t, tc.wantDeletes, deletes)
+			require.True(t, apierrors.IsTimeout(err), "the first mutation timed out: %v", err)
+			requireDrainReceipts(t, readBufferedDrain(stream), true, podReceipt(pod, sdkaction.DispositionUncertain))
+		})
+	}
+}
+
+func TestNodeResourcer_Drain_RejectsMissingPodUIDBeforeDispatch(t *testing.T) {
+	valid := testPodOnNode("first", "team-a", "worker")
+	missing := testPodOnNode("second", "team-a", "worker", func(p *corev1.Pod) { p.UID = "" })
+	cs := newNodeClientSet(testNode("worker"), valid, missing)
+	client := cs.KubeClient.(*fake.Clientset)
+	reject := func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("unexpected pod mutation")
+	}
+	client.PrependReactor("create", "pods", reject)
+	client.PrependReactor("delete", "pods", reject)
+	stream := make(chan nodeDrainEvent, 16)
+	request := workloadActionRequest("drain", "worker", "", map[string]interface{}{"force": true})
+	err := newTestNodeResourcer().StreamAction(t.Context(), cs, request, stream)
+	require.ErrorContains(t, err, "has no UID")
+	for _, action := range client.Actions() {
+		require.NotEqual(t, "eviction", action.GetSubresource())
+		require.False(t, action.Matches("delete", "pods"))
+	}
+	requireDrainReceipts(t, readBufferedDrain(stream), true)
+}
+
+func TestNodeResourcer_Drain_CancellationRetainsReceipts(t *testing.T) {
+	for _, tc := range []struct {
+		disposition string
+		evictErr    error
+	}{
+		{disposition: sdkaction.DispositionAccepted},
+		{disposition: sdkaction.DispositionUncertain, evictErr: context.Canceled},
+	} {
+		t.Run(tc.disposition, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				pod := testPodOnNode("app", "team-a", "worker")
+				cs := newNodeClientSet(testNode("worker"), pod)
+				client := cs.KubeClient.(*fake.Clientset)
+				client.PrependReactor("create", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+					cancel()
+					return true, nil, tc.evictErr
+				})
+				stream, done := make(chan nodeDrainEvent), make(chan error, 1)
+				go func() {
+					defer close(stream)
+					done <- newTestNodeResourcer().StreamAction(ctx, cs, workloadActionRequest("drain", "worker", "", map[string]interface{}{"force": true}), stream)
+				}()
+
+				events := readDrainThroughEvicting(t, stream, 1)
+				// Resume reading only after the API cancelled and the producer had a chance to send.
+				synctest.Wait()
+				require.ErrorIs(t, ctx.Err(), context.Canceled)
+				for event := range stream {
+					events = append(events, event)
+					require.NotEqual(t, sdkaction.EventComplete, event.Type)
+				}
+				require.ErrorIs(t, <-done, context.Canceled)
+				for _, action := range client.Actions() {
+					require.False(t, action.Matches("delete", "pods"), "cancellation must prevent force fallback")
+				}
+				requireDrainReceipts(t, events, true, podReceipt(pod, tc.disposition))
+			})
+		})
+	}
+}
+
+func TestNodeResourcer_Drain_ReceiptLossDoesNotStopEvictions(t *testing.T) {
+	rejected := apierrors.NewTooManyRequests("PDB blocks last eviction", 0)
+	for _, tc := range []struct {
+		name            string
+		stallAfter, cap int
+		lastErr         error
+	}{
+		{name: "partial effects are complete evidence", lastErr: rejected},
+		{name: "loss preserves successful drain", stallAfter: 2},
+		{name: "loss preserves mutation error", stallAfter: 2, lastErr: rejected},
+		{name: "queued receipt cannot block next eviction progress", stallAfter: 1, cap: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				first := testPodOnNode("first", "team-a", "worker")
+				second := testPodOnNode("second", "team-a", "worker")
+				last := testPodOnNode("third", "team-a", "worker")
+				cs := newNodeClientSet(testNode("worker"), first, second, last)
+				client := cs.KubeClient.(*fake.Clientset)
+				var dispatched []string
+				client.PrependReactor("create", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+					eviction := action.(k8stesting.CreateAction).GetObject().(*policyv1.Eviction)
+					dispatched = append(dispatched, eviction.Name)
+					if eviction.Name == last.Name && tc.lastErr != nil {
+						return true, nil, tc.lastErr
+					}
+					return true, nil, client.Tracker().Delete(corev1.SchemeGroupVersion.WithResource("pods"), eviction.Namespace, eviction.Name)
+				})
+				stream, done := make(chan nodeDrainEvent, tc.cap), make(chan error, 1)
+				go func() {
+					defer close(stream)
+					done <- newTestNodeResourcer().StreamAction(t.Context(), cs, workloadActionRequest("drain", "worker", "", nil), stream)
+				}()
+
+				var events []nodeDrainEvent
+				dispatchedWithStalledRelay := 0
+				if tc.stallAfter != 0 {
+					events = readDrainThroughEvicting(t, stream, tc.stallAfter)
+					// Virtual time: stop receiving through progress and receipt timeouts.
+					time.Sleep(3 * time.Second)
+					synctest.Wait()
+					dispatchedWithStalledRelay = len(dispatched)
+				}
+				for event := range stream {
+					events = append(events, event)
+				}
+				err := <-done
+				if tc.lastErr != nil {
+					require.ErrorIs(t, err, tc.lastErr)
+					require.NotEqual(t, sdkaction.EventComplete, events[len(events)-1].Type)
+				} else {
+					require.NoError(t, err)
+					require.Equal(t, sdkaction.EventComplete, events[len(events)-1].Type)
+				}
+				require.Equal(t, []string{first.Name, second.Name, last.Name}, dispatched)
+				if tc.stallAfter != 0 {
+					require.Equal(t, 3, dispatchedWithStalledRelay)
+					requireDrainReceipts(t, events, false, podReceipt(first, sdkaction.DispositionAccepted))
+				} else {
+					requireDrainReceipts(t, events, true, podReceipt(first, sdkaction.DispositionAccepted), podReceipt(second, sdkaction.DispositionAccepted))
+				}
+			})
+		})
+	}
+}
 
 func TestNodeDrainTelemetryFailures(t *testing.T) {
 	for _, tc := range []struct {
@@ -350,13 +750,20 @@ func TestNodeDrainTelemetryFailures(t *testing.T) {
 				ctx, cancel = context.WithCancel(ctx)
 				cancel()
 			}
-			err := r.StreamAction(ctx, cs, request, make(chan resource.ActionEvent, 32))
-			require.Error(t, err)
+			err := r.StreamAction(ctx, cs, request, make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 32))
+			if tc.stage == "observing" {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
 			require.Equal(t, 1, logs.Len())
 			entry := logs.All()[0]
 			fields := entry.ContextMap()
 			assert.Equal(t, tc.stage, fields["stage"])
 			assert.Equal(t, tc.operation, fields["operation"])
+			if tc.stage == "observing" {
+				assert.Equal(t, "unknown", fields["outcome"])
+			}
 			assert.Equal(t, "worker", fields["resource_id"])
 			assert.Equal(t, "cluster", fields["connection"])
 			if tc.verb != "" {
@@ -384,14 +791,14 @@ func TestNodeDrainTelemetryFailures(t *testing.T) {
 
 func TestNodeResourcer_Drain_ReadyBeforeProgressAndMutation(t *testing.T) {
 	cs := newNodeClientSet(testNode("worker"))
-	stream := make(chan resource.ActionEvent, 32)
-	var events []resource.ActionEvent
+	stream := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 32)
+	var events []sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]
 	cs.KubeClient.(*fake.Clientset).PrependReactor("patch", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) {
 		// The real handler must establish readiness before it mutates Kubernetes.
 		require.Len(t, stream, 2)
 		events = append(events, <-stream, <-stream)
-		require.Equal(t, "ready", events[0].Type)
-		require.Equal(t, "progress", events[1].Type)
+		require.Equal(t, sdkaction.EventReady, events[0].Type)
+		require.Equal(t, sdkaction.EventProgress, events[1].Type)
 		require.Equal(t, "cordoning", events[1].Data.Map["stage"].String)
 		return false, nil, nil
 	})
@@ -401,55 +808,60 @@ func TestNodeResourcer_Drain_ReadyBeforeProgressAndMutation(t *testing.T) {
 		events = append(events, event)
 	}
 	require.NotEmpty(t, events)
-	require.Equal(t, "ready", events[0].Type)
+	require.Equal(t, sdkaction.EventReady, events[0].Type)
 	readyCount := 0
 	for i, event := range events {
 		switch event.Type {
-		case "ready":
+		case sdkaction.EventReady:
 			readyCount++
 			require.Zero(t, i, "ready must precede every action event")
-		case "progress", "complete":
+		case sdkaction.EventProgress, sdkaction.EventComplete:
 			require.Equal(t, 1, readyCount, "SDK requires exactly one ready before action events")
 			require.NotNil(t, event.Activity)
 			require.NoError(t, resource.ValidateActivityPresentation(*event.Activity))
+		case sdkaction.EventAffected:
+			// Checked below with the receipt sequence.
 		default:
 			t.Fatalf("unexpected action event %q", event.Type)
 		}
 	}
 	require.Equal(t, 1, readyCount)
-	require.Equal(t, "complete", events[len(events)-1].Type)
+	require.Equal(t, sdkaction.EventComplete, events[len(events)-1].Type)
+	requireDrainReceipts(t, events, true)
 }
 
 func TestNodeResourcer_Drain_CanceledBeforeReadyNeverMutates(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	stream := make(chan resource.ActionEvent, 16)
+	stream := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 16)
 	err := newTestNodeResourcer().StreamAction(ctx, nil, workloadActionRequest("drain", "worker", "", nil), stream)
 	require.ErrorIs(t, err, context.Canceled)
 	require.Empty(t, stream)
 }
 
 func TestNodeResourcer_Drain_CanceledAfterReadyNeverMutates(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	stream := make(chan resource.ActionEvent)
-	done := make(chan error, 1)
-	go func() {
-		done <- newTestNodeResourcer().StreamAction(ctx, nil, workloadActionRequest("drain", "worker", "", nil), stream)
-	}()
-	select {
-	case event := <-stream:
-		require.Equal(t, "ready", event.Type)
-	case <-time.After(5 * time.Second):
-		t.Fatal("drain did not become ready")
-	}
-	cancel()
-	select {
-	case err := <-done:
-		require.ErrorIs(t, err, context.Canceled)
-	case <-time.After(5 * time.Second):
-		t.Fatal("drain did not stop after cancellation")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		cs := newNodeClientSet(testNode("worker"))
+		stream, done := make(chan nodeDrainEvent), make(chan error, 1)
+		go func() {
+			defer close(stream)
+			done <- newTestNodeResourcer().StreamAction(ctx, cs, workloadActionRequest("drain", "worker", "", nil), stream)
+		}()
+		ready := <-stream
+		require.Equal(t, sdkaction.EventReady, ready.Type)
+		cancel()
+		// Let the producer leave its progress send before reading the watermark.
+		synctest.Wait()
+		events := []nodeDrainEvent{ready}
+		for event := range stream {
+			events = append(events, event)
+		}
+		require.ErrorIs(t, <-done, context.Canceled)
+		require.Empty(t, cs.KubeClient.(*fake.Clientset).Actions())
+		requireDrainReceipts(t, events, true)
+	})
 }
 
 func TestNodeResourcer_Drain_GracePeriodOptions(t *testing.T) {
@@ -488,7 +900,7 @@ func TestNodeResourcer_Drain_GracePeriodOptions(t *testing.T) {
 				request.Input.Map["gracePeriodSeconds"] = *tc.value
 			}
 
-			stream := make(chan resource.ActionEvent, 32)
+			stream := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 32)
 			err := newTestNodeResourcer().StreamAction(context.Background(), cs, request, stream)
 			require.NoError(t, err)
 			require.NotNil(t, eviction)
@@ -511,7 +923,7 @@ func TestNodeResourcer_Drain_InvalidGraceNeverAcquiresNativeClient(t *testing.T)
 	} {
 		request := workloadActionRequest("drain", "worker", "", nil)
 		request.Input = resource.Value{Kind: "map", Map: map[string]resource.Value{"gracePeriodSeconds": value}}
-		stream := make(chan resource.ActionEvent, 16)
+		stream := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 16)
 		err := newTestNodeResourcer().StreamAction(context.Background(), nil, request, stream)
 		require.ErrorContains(t, err, "gracePeriodSeconds")
 		require.Empty(t, stream)
@@ -529,17 +941,24 @@ func TestNodeResourcer_Drain_WaitsForTermination(t *testing.T) {
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	stream := make(chan resource.ActionEvent)
+	stream := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation])
 	done := make(chan error, 1)
 	go func() {
 		done <- newTestNodeResourcer().StreamAction(ctx, cs, workloadActionRequest("drain", "worker", "", nil), stream)
 	}()
+	var events []nodeDrainEvent
+	receiptBeforeWaiting := false
 	for {
 		event := <-stream
-		if event.Type == "ready" {
+		events = append(events, event)
+		switch event.Type {
+		case sdkaction.EventReady:
+			continue
+		case sdkaction.EventAffected:
+			receiptBeforeWaiting = receiptBeforeWaiting || len(event.Affected.Resources) != 0
 			continue
 		}
-		require.NotEqual(t, "complete", event.Type)
+		require.NotEqual(t, sdkaction.EventComplete, event.Type)
 		if event.Data.Map["stage"].String == "waiting" {
 			require.Equal(t, "0", event.Data.Map["drained"].Int)
 			require.Equal(t, "0", event.Activity.Progress.Current)
@@ -547,16 +966,19 @@ func TestNodeResourcer_Drain_WaitsForTermination(t *testing.T) {
 		}
 	}
 	require.NoError(t, cs.KubeClient.(*fake.Clientset).Tracker().Delete(corev1.SchemeGroupVersion.WithResource("pods"), pod.Namespace, pod.Name))
-	for _, event := range streamUntilDone(t, stream, done) {
-		if event.Type == "complete" {
-			require.Equal(t, "1", event.Data.Map["drained"].Int)
-			return
-		}
-	}
-	t.Fatal("missing completion")
+	events = append(events, streamUntilDone(t, stream, done)...)
+	require.True(t, receiptBeforeWaiting, "eviction acceptance must not wait for termination")
+	requireDrainReceipts(t, events, true, podReceipt(pod, sdkaction.DispositionAccepted))
+	terminal := events[len(events)-1]
+	require.Equal(t, sdkaction.EventComplete, terminal.Type)
+	require.Equal(t, "1", terminal.Data.Map["drained"].Int)
 }
 
 func TestNodeResourcer_Drain_DoesNotRepeatUnchangedProgress(t *testing.T) {
+	synctest.Test(t, checkDrainProgress)
+}
+
+func checkDrainProgress(t *testing.T) {
 	pod := testPodOnNode("app", "default", "worker")
 	pod.UID = "selected"
 	cs := newNodeClientSet(testNode("worker"), pod)
@@ -574,12 +996,12 @@ func TestNodeResourcer_Drain_DoesNotRepeatUnchangedProgress(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	stream := make(chan resource.ActionEvent, 32)
+	stream := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 32)
 	require.NoError(t, newTestNodeResourcer().StreamAction(ctx, cs, workloadActionRequest("drain", "worker", "", nil), stream))
 	close(stream)
 	waiting := 0
 	for event := range stream {
-		if event.Type == "ready" {
+		if event.Type == sdkaction.EventReady || event.Type == sdkaction.EventAffected {
 			continue
 		}
 		require.NotNil(t, event.Activity)
@@ -592,9 +1014,9 @@ func TestNodeResourcer_Drain_DoesNotRepeatUnchangedProgress(t *testing.T) {
 	require.Equal(t, 2, waiting, "initial waiting and changed removal count only")
 }
 
-func streamUntilDone(t *testing.T, stream <-chan resource.ActionEvent, done <-chan error) []resource.ActionEvent {
+func streamUntilDone(t *testing.T, stream <-chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], done <-chan error) []sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation] {
 	t.Helper()
-	var events []resource.ActionEvent
+	var events []sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]
 	for {
 		select {
 		case event := <-stream:
@@ -617,16 +1039,17 @@ func TestNodeResourcer_Drain_SkipsUnselectedPods(t *testing.T) {
 	} {
 		t.Run(pod.Name, func(t *testing.T) {
 			cs := newNodeClientSet(testNode("worker"), pod)
-			stream := make(chan resource.ActionEvent, 32)
+			stream := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 32)
 			require.NoError(t, newTestNodeResourcer().StreamAction(context.Background(), cs, workloadActionRequest("drain", "worker", "", nil), stream))
-			close(stream)
-			for event := range stream {
-				if event.Type == "ready" {
+			events := readBufferedDrain(stream)
+			requireDrainReceipts(t, events, true)
+			for _, event := range events {
+				if event.Type == sdkaction.EventReady || event.Type == sdkaction.EventAffected {
 					continue
 				}
 				require.NotNil(t, event.Activity)
 				require.NoError(t, resource.ValidateActivityPresentation(*event.Activity))
-				if event.Type == "complete" {
+				if event.Type == sdkaction.EventComplete {
 					assert.Equal(t, "0", event.Data.Map["drained"].Int)
 					assert.Equal(t, "1", event.Data.Map["skipped"].Int)
 				}
@@ -668,11 +1091,28 @@ func TestNodeResourcer_Drain_ErrorsNeverComplete(t *testing.T) {
 					return true, node, nil
 				})
 			}
-			stream := make(chan resource.ActionEvent, 32)
-			require.Error(t, newTestNodeResourcer().StreamAction(ctx, cs, workloadActionRequest("drain", "worker", "", nil), stream))
-			close(stream)
-			for event := range stream {
-				require.NotEqual(t, "complete", event.Type)
+			stream := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 32)
+			err := newTestNodeResourcer().StreamAction(ctx, cs, workloadActionRequest("drain", "worker", "", nil), stream)
+			if stage == "observation" {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
+			events := readBufferedDrain(stream)
+			for _, event := range events {
+				require.NotEqual(t, sdkaction.EventComplete, event.Type)
+			}
+			if stage == "observation" || stage == "cancellation" {
+				requireDrainReceipts(t, events, true, podReceipt(pod, sdkaction.DispositionAccepted))
+			} else {
+				requireDrainReceipts(t, events, true)
+			}
+			terminal := events[len(events)-1]
+			if stage == "observation" {
+				require.Equal(t, sdkaction.EventUnknown, terminal.Type)
+				require.Equal(t, "PARTIAL_RESULT", resource.ErrorCode(terminal.Error))
+			} else {
+				require.NotEqual(t, sdkaction.EventUnknown, terminal.Type)
 			}
 		})
 	}
@@ -682,13 +1122,13 @@ func TestNodeResourcer_Drain_RejectsUnsafeEmptyDirAndInvalidInput(t *testing.T) 
 	pod := testPodOnNode("app", "default", "worker")
 	pod.Spec.Volumes = []corev1.Volume{{Name: "data", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}}
 	cs := newNodeClientSet(testNode("worker"), pod)
-	err := newTestNodeResourcer().StreamAction(context.Background(), cs, workloadActionRequest("drain", "worker", "", map[string]interface{}{"deleteEmptyDirData": false}), make(chan resource.ActionEvent, 32))
+	err := newTestNodeResourcer().StreamAction(context.Background(), cs, workloadActionRequest("drain", "worker", "", map[string]interface{}{"deleteEmptyDirData": false}), make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 32))
 	require.ErrorContains(t, err, "emptyDir")
 	for _, action := range cs.KubeClient.(*fake.Clientset).Actions() {
 		require.NotEqual(t, "eviction", action.GetSubresource())
 	}
 	for _, key := range []string{"force", "ignoreDaemonSets", "deleteEmptyDirData", "unknown"} {
-		err := newTestNodeResourcer().StreamAction(context.Background(), nil, workloadActionRequest("drain", "worker", "", map[string]interface{}{key: "invalid"}), make(chan resource.ActionEvent, 32))
+		err := newTestNodeResourcer().StreamAction(context.Background(), nil, workloadActionRequest("drain", "worker", "", map[string]interface{}{key: "invalid"}), make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 32))
 		require.Error(t, err)
 	}
 }
@@ -719,7 +1159,7 @@ func TestNodeResourcer_Drain_ObservesOriginalPodAndGuardsForceDelete(t *testing.
 				require.Equal(t, int64(0), *options.GracePeriodSeconds)
 				return true, nil, apierrors.NewConflict(schema.GroupResource{Resource: "pods"}, pod.Name, errors.New("UID changed"))
 			})
-			stream := make(chan resource.ActionEvent, 32)
+			stream := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 32)
 			err := newTestNodeResourcer().StreamAction(context.Background(), cs, workloadActionRequest("drain", "worker", "", map[string]interface{}{"force": force}), stream)
 			if force {
 				require.ErrorContains(t, err, "force-delete")
@@ -728,10 +1168,15 @@ func TestNodeResourcer_Drain_ObservesOriginalPodAndGuardsForceDelete(t *testing.
 				require.NoError(t, err)
 				require.False(t, deleted)
 			}
-			close(stream)
+			events := readBufferedDrain(stream)
+			if force {
+				requireDrainReceipts(t, events, true)
+			} else {
+				requireDrainReceipts(t, events, true, podReceipt(pod, sdkaction.DispositionAccepted))
+			}
 			completed := false
-			for event := range stream {
-				if event.Type == "complete" {
+			for _, event := range events {
+				if event.Type == sdkaction.EventComplete {
 					completed = true
 					require.Equal(t, "1", event.Data.Map["drained"].Int)
 				}
@@ -919,21 +1364,52 @@ func TestNodeResourcer_GetConditions(t *testing.T) {
 	}
 	cs := newNodeClientSet(node)
 	r := newTestNodeResourcer()
+	request := workloadActionRequest("get-conditions", "cond-node", "", nil)
 
-	result, err := r.ExecuteAction(context.Background(), cs, workloadActionRequest("get-conditions", "cond-node", "", nil))
-
+	actions, err := r.GetActions(t.Context(), cs)
 	require.NoError(t, err)
-	require.Equal(t, "map", result.Kind)
+	var descriptor *sdkaction.Descriptor
+	for i := range actions {
+		if actions[i].ID == request.Action {
+			descriptor = &actions[i]
+			break
+		}
+	}
+	require.NotNil(t, descriptor)
+	require.NotNil(t, descriptor.OutputSchema, "the host only displays schema-backed output")
+
+	result, err := r.ExecuteAction(t.Context(), cs, request)
+	require.NoError(t, err)
+	require.NoError(t, resource.ValidateActionOutput(*descriptor, result))
 	assert.True(t, result.Map["success"].Bool)
 
-	require.Equal(t, "list", result.Map["data"].Map["conditions"].Kind)
-	conditions := result.Map["data"].Map["conditions"].List
-	assert.Len(t, conditions, 3)
+	data := result.Map["data"].Map
+	conditions := data["conditions"].List
+	require.Len(t, conditions, 3)
 
 	first := conditions[0].Map
 	assert.Equal(t, "Ready", first["type"].String)
 	assert.Equal(t, "True", first["status"].String)
 	assert.Equal(t, "KubeletReady", first["reason"].String)
+	assert.Equal(t, "kubelet is posting ready status", first["message"].String)
+
+	for _, tc := range []struct {
+		name   string
+		fields map[string]resource.Value
+	}{
+		{"result", result.Map},
+		{"data", data},
+		{"condition", first},
+	} {
+		tc.fields["unexpected"] = resource.Value{Kind: "string", String: "unadvertised"}
+		assert.Error(t, resource.ValidateActionOutput(*descriptor, result), tc.name)
+		delete(tc.fields, "unexpected")
+	}
+
+	delete(first, "lastTransitionTime")
+	assert.Error(t, resource.ValidateActionOutput(*descriptor, result), "missing transition time")
+	first["lastTransitionTime"] = resource.Value{Kind: "bool"}
+	assert.Error(t, resource.ValidateActionOutput(*descriptor, result), "non-string transition time")
 }
 
 func TestNodeResourcer_GetConditions_NodeNotFound(t *testing.T) {
@@ -1002,28 +1478,6 @@ func TestIsDaemonSetPod_False_ReplicaSetOwner(t *testing.T) {
 	assert.False(t, isDaemonSetPod(pod))
 }
 
-// ===================== WaitForPodRunning =====================
-
-func TestWaitForPodRunning_AlreadyRunning(t *testing.T) {
-	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "running-pod", Namespace: "default"},
-		Status:     corev1.PodStatus{Phase: corev1.PodRunning},
-	}
-	cs := fake.NewSimpleClientset(pod)
-
-	err := WaitForPodRunning(context.Background(), cs, "default", "running-pod", 5*time.Second)
-	require.NoError(t, err)
-}
-
-func TestWaitForPodRunning_PodNotFound_TimesOut(t *testing.T) {
-	cs := fake.NewSimpleClientset()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-
-	err := WaitForPodRunning(ctx, cs, "default", "missing-pod", 2*time.Second)
-	require.Error(t, err)
-}
 func workloadGetRequest(id, namespace string) resource.GetRequest {
 	scope := []resource.ScopeEntry{}
 	if namespace != "" {
@@ -1068,12 +1522,6 @@ func TestNativeActionIncarnationGuards(t *testing.T) {
 	require.NoError(t, nativeActionObjectMatches(request, node))
 	request.Reference.Incarnation = nil
 	require.NoError(t, nativeActionObjectMatches(request, node))
-	pod := testPodOnNode("pod", "default", "worker")
-	pod.UID = "pod-uid"
-	preconditions := nativePodUIDPreconditions(pod)
-	require.NotNil(t, preconditions)
-	require.NotNil(t, preconditions.UID)
-	assert.Equal(t, pod.UID, *preconditions.UID)
 }
 
 func TestNativeActionEventValue(t *testing.T) {

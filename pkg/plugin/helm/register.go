@@ -10,6 +10,7 @@ package helm
 import (
 	"context"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.uber.org/zap"
 )
@@ -26,10 +27,15 @@ type HelmAncillary struct {
 	release    *ReleaseResourcer
 	repository *RepoResourcerWithActions
 	chart      *ChartResourcerWithActions
+	// kinds returns the native kinds of a connection's catalog, which address
+	// the members of its releases.
+	kinds func(connection string) *facts.Kinds
 }
 
-func NewHelmAncillary(log *zap.SugaredLogger) *HelmAncillary {
-	return &HelmAncillary{NewReleaseResourcer(log), NewRepoResourcerWithActions(log), NewChartResourcerWithActions(log)}
+// NewHelmAncillary returns the Helm types. kinds resolves the native kinds of
+// a connection, nil before its catalog is known.
+func NewHelmAncillary(log *zap.SugaredLogger, kinds func(connection string) *facts.Kinds) *HelmAncillary {
+	return &HelmAncillary{NewReleaseResourcer(log), NewRepoResourcerWithActions(log), NewChartResourcerWithActions(log), kinds}
 }
 func (h *HelmAncillary) Registrations() []resource.Registration[clients.ClientSet] {
 	out := make([]resource.Registration[clients.ClientSet], 0, 3)

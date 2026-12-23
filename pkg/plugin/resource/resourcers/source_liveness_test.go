@@ -438,3 +438,22 @@ func TestSourceHealthMonitorTracksInformersPerSession(t *testing.T) {
 		require.False(t, running, "the last release stops the monitor")
 	})
 }
+
+// A subscriber that is not a Source shares the monitor of the connection with them: it is told when they are, and holds the informer in the monitor's view while it runs.
+func TestAcquireInformerHealthSharesTheMonitorOfTheSources(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		transport := newProbeTransport(transportFailures(sourceLivenessFailures)...)
+		cs := newLivenessClientSet(transport)
+		sessions := startLiveSessions(t, cs, 1)
+		unhealthy, release, err := AcquireInformerHealth(context.Background(), cs, &fakeWatch{})
+		require.NoError(t, err)
+		defer release()
+		transport.awaitProbes(t, sourceLivenessFailures)
+		requireReset(t, sessions, time.Second)
+		select {
+		case <-unhealthy:
+		default:
+			t.Fatal("the subscriber was not told the API server is unreachable")
+		}
+	})
+}

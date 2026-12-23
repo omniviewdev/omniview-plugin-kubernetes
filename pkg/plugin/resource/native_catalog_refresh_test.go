@@ -14,6 +14,7 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	sdktypes "github.com/omniviewdev/plugin-sdk/pkg/types"
 	"github.com/omniviewdev/plugin-sdk/settings"
@@ -36,18 +37,33 @@ type refreshHTTPFixture struct {
 	fail      string
 	url       string
 	hook      func(http.ResponseWriter, *http.Request) bool
+	// down holds the paths that answer 503 for as long as they are in it (setDown); a hook is not needed for the common case and cannot be replaced by another helper.
+	down map[string]bool
+	// slow holds the paths that answer late, or never (setSlow); waiting and peakWaiting count the requests inside that wait, now and at most. released ends every wait when the
+	// test does, so that the server can close.
+	slow                 map[string]time.Duration
+	waiting, peakWaiting int
+	released             chan struct{}
 }
 
 func newRefreshHTTPFixture(t *testing.T) (*refreshHTTPFixture, *clients.ClientSet) {
 	t.Helper()
-	f := &refreshHTTPFixture{documents: map[string]string{}, requests: map[string]int{}}
+	f := &refreshHTTPFixture{documents: map[string]string{}, requests: map[string]int{}, released: make(chan struct{})}
 	f.setVersions(t, "v1", "v2")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.requests[r.URL.Path]++
 		body, ok := f.documents[r.URL.Path]
-		fail, hook := f.fail, f.hook
+		fail, hook, down := f.fail, f.hook, f.down[r.URL.Path]
+		delay, slow := f.slow[r.URL.Path]
 		f.mu.Unlock()
+		if down {
+			respondUnavailable(w, r)
+			return
+		}
+		if slow && !f.holdRequest(r.Context(), delay) {
+			return // the client gave up, or the test ended
+		}
 		if hook != nil && hook(w, r) {
 			return
 		}
@@ -63,6 +79,7 @@ func newRefreshHTTPFixture(t *testing.T) (*refreshHTTPFixture, *clients.ClientSe
 		_, _ = w.Write([]byte(body))
 	}))
 	t.Cleanup(server.Close)
+	t.Cleanup(func() { close(f.released) }) // runs first: a request that is still waiting must not keep the server from closing
 	f.url = server.URL
 	d, err := discovery.NewDiscoveryClientForConfig(&rest.Config{Host: server.URL})
 	require.NoError(t, err)
@@ -105,7 +122,9 @@ func (f *refreshHTTPFixture) count(path string) int {
 }
 
 func refreshTestProvider() *kubernetesProvider {
-	return &kubernetesProvider{catalogs: map[string]*nativeCatalogSnapshot{}, logger: zap.NewNop().Sugar(), connections: &kubeConnectionProvider{}, helmTypes: helm.HelmResourceTypes()}
+	p := &kubernetesProvider{Controller: new(resourcev2.Controller[clients.ClientSet]), catalogs: map[string]*nativeCatalogSnapshot{}, logger: zap.NewNop().Sugar(), connections: &kubeConnectionProvider{}, helmTypes: helm.HelmResourceTypes()}
+	p.helmAncillary = helm.NewHelmAncillary(p.logger, p.nativeKinds)
+	return p
 }
 
 func refreshTestContext(id string) (context.Context, sdktypes.Connection) {
@@ -142,7 +161,7 @@ func TestNativeRefreshSettingsFailureIsSharedAndCached(t *testing.T) {
 	p := refreshTestProvider()
 	ctx, connection := refreshTestContext("settings-cluster")
 	require.NoError(t, p.startNativeConnection(ctx, connection, client))
-	t.Cleanup(func() { p.retireNativeCatalog(connection.ID) })
+	t.Cleanup(func() { p.retireNativeCatalog(connection.ID, client) })
 	before := f.count("")
 	entered, release := make(chan struct{}), make(chan struct{})
 	var releaseOnce sync.Once
@@ -200,7 +219,7 @@ func TestNativeHTTPRefreshObservesServedVersionsOnlyWhenEligible(t *testing.T) {
 	p := refreshTestProvider()
 	ctx, connection := refreshTestContext("cluster-a")
 	require.NoError(t, p.startNativeConnection(ctx, connection, client))
-	t.Cleanup(func() { p.retireNativeCatalog(connection.ID) })
+	t.Cleanup(func() { p.retireNativeCatalog(connection.ID, client) })
 	original := p.catalogs[connection.ID]
 	ids := []string{}
 	for _, rep := range original.bindings["k8s:refresh.example/widgets"].Descriptor.Representations {
@@ -233,6 +252,172 @@ func TestNativeHTTPRefreshObservesServedVersionsOnlyWhenEligible(t *testing.T) {
 	require.Same(t, updated, p.catalogs[connection.ID], "unchanged support must reuse snapshot")
 	require.Equal(t, updated.catalog.Revision, p.catalogs[connection.ID].catalog.Revision)
 	require.Equal(t, openAPI, f.count("/openapi/v3/apis/refresh.example/v2"), "discovery refresh must not acquire optional schemas")
+}
+
+// An open source is checked against the catalog a refresh installed, and only then: one whose type is still served goes on, and one whose type is gone ends.
+func TestNativeRefreshEndsAnOpenSourceWhoseTypeIsGone(t *testing.T) {
+	f, client := newRefreshHTTPFixture(t)
+	serve := func(resources string) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.documents["/apis/refresh.example/v1"] = `{"groupVersion":"refresh.example/v1","resources":[` + resources + `]}`
+	}
+	const widgets = `{"name":"widgets","kind":"Widget","namespaced":true,"verbs":["get","list","watch"]}`
+	const gadgets = `{"name":"gadgets","kind":"Gadget","verbs":["get","list"]}`
+	f.setVersions(t, "v1")
+	serve(widgets)
+	p := refreshTestProvider()
+	session, connection := refreshTestContext("gone")
+	change, emitted := make(chan struct{}), make(chan struct{})
+	controller, err := resourcev2.NewController(resourcev2.Config[clients.ClientSet]{
+		DynamicSources: true,
+		Catalog:        p.catalog,
+		ResolveRegistration: func(ctx context.Context, route resourcev2.AccessRoute, token string) (resourcev2.Registration[clients.ClientSet], error) {
+			registration, err := p.registration(ctx, route, token)
+			if registration.Source != nil {
+				registration.Source = func(ctx context.Context, _ *clients.ClientSet, _ resourcev2.SourceRequest, emitter resourcev2.SourceEmitter) error {
+					for {
+						select {
+						case <-change:
+						case <-ctx.Done():
+							return ctx.Err()
+						}
+						if err := emitter.Changes(ctx, []resourcev2.SourceChange{}, nil); err != nil {
+							return err
+						}
+						select {
+						case emitted <- struct{}{}:
+						case <-ctx.Done():
+							return ctx.Err()
+						}
+					}
+				}
+			}
+			return registration, err
+		},
+		Lifecycle: &resourcev2.Lifecycle[clients.ClientSet]{
+			LoadConnections: func(context.Context) ([]sdktypes.Connection, error) { return []sdktypes.Connection{connection}, nil },
+			CreateClient:    func(context.Context, sdktypes.Connection) (*clients.ClientSet, error) { return client, nil },
+			DestroyClient:   p.connections.DestroyClient,
+			OnStart:         p.startNativeConnection,
+		},
+	})
+	require.NoError(t, err)
+	p.Controller = controller
+	t.Cleanup(func() { require.NoError(t, controller.Close()) })
+	_, err = controller.LoadConnections(t.Context())
+	require.NoError(t, err)
+	_, err = controller.StartConnection(t.Context(), connection.ID)
+	require.NoError(t, err)
+	t.Cleanup(func() { p.retireNativeCatalog(connection.ID, client) })
+
+	const token = "k8s:refresh.example/widgets"
+	snapshot, route := p.catalogs[connection.ID], resourcev2.AccessRoute{Connection: connection.ID}
+	descriptor := snapshot.bindings[token].Descriptor
+	target := nameTarget(snapshot, token, resourcev2.QueryScope{inNamespace("shop"), {Dimension: "name", Match: resourcev2.ScopeAny}})
+	target.Route = route
+	catalog, err := controller.Catalog(t.Context(), resourcev2.CatalogRequest{Route: route})
+	require.NoError(t, err)
+	ctx := resourcev2.WithCatalogRevisionForRoute(t.Context(), "kubernetes", route, catalog.Revision)
+	emitter, ended := &pointEmitter{}, make(chan error, 1)
+	go func() {
+		ended <- controller.OpenSource(ctx, resourcev2.SourceOpenRequest{
+			SessionID: "session", Generation: "generation", Target: target, Mode: resourcev2.SourceModeSnapshotAndUpdates,
+			Acquisition: resourcev2.SourceAcquisition{Kind: resourcev2.SourceAcquisitionEnumerate},
+			Limits:      resourcev2.SourceLimits{MaxFrameBytes: resourcev2.MaxSourceFrameBytes, MaxBatchItems: 16},
+			Binding:     resourcev2.RepresentationBinding{Representation: descriptor.Representations[0]},
+		}, emitter)
+	}()
+	trigger := func() {
+		t.Helper()
+		select {
+		case change <- struct{}{}:
+		case err := <-ended:
+			t.Fatalf("the source ended: %v", err)
+		}
+	}
+	// An emission is over before the catalog changes under it: the source says when its frame was taken.
+	emit := func() {
+		t.Helper()
+		trigger()
+		select {
+		case <-emitted:
+		case err := <-ended:
+			t.Fatalf("the source ended: %v", err)
+		}
+	}
+	refresh := func() {
+		expireRefresh(p, connection.ID)
+		require.NoError(t, p.refreshNativeCatalog(session, connection.ID, client))
+	}
+	emit()
+	serve(widgets + "," + gadgets)
+	refresh()
+	require.NotSame(t, snapshot, p.catalogs[connection.ID])
+	emit()
+	serve(gadgets)
+	refresh()
+	// The type is gone: the emission this asks for is the one that ends the source.
+	trigger()
+	select {
+	case err := <-ended:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the source of a type that is gone did not end")
+	}
+	require.Equal(t, 2, emitter.changes)
+	require.Equal(t, 1, emitter.resets)
+}
+
+type changingCatalogAction struct {
+	nativeActionHelper
+	change func(*sdkaction.Descriptor)
+}
+
+func (h *changingCatalogAction) GetActions(ctx context.Context, client *clients.ClientSet) ([]sdkaction.Descriptor, error) {
+	actions, err := h.nativeActionHelper.GetActions(ctx, client)
+	if err == nil && h.change != nil {
+		h.change(&actions[0])
+	}
+	return actions, err
+}
+
+func TestNativeCatalogRefreshTracksActionDescriptorChanges(t *testing.T) {
+	_, client := newRefreshHTTPFixture(t)
+	p := refreshTestProvider()
+	const token = "k8s:/pods"
+	p.helpers = nativeSpecializedHelpers(p.logger)
+	helper := &changingCatalogAction{nativeActionHelper: p.helpers[token].(nativeActionHelper)}
+	p.helpers[token] = helper
+	ctx, connection := refreshTestContext("action-catalog")
+	require.NoError(t, p.startNativeConnection(ctx, connection, client))
+	t.Cleanup(func() { p.retireNativeCatalog(connection.ID, client) })
+
+	refresh := func() error {
+		expireRefresh(p, connection.ID)
+		return p.refreshNativeCatalog(ctx, connection.ID, client)
+	}
+	original := p.catalogs[connection.ID]
+	require.NoError(t, refresh())
+	require.Same(t, original, p.catalogs[connection.ID])
+
+	helper.change = func(d *sdkaction.Descriptor) {
+		d.Confirmation.Message = "The added container remains until the pod is removed."
+	}
+	require.NoError(t, refresh())
+	changed := p.catalogs[connection.ID]
+	require.Equal(t, original.catalog.Types, changed.catalog.Types)
+	require.NotEqual(t, original.catalog.Revision, changed.catalog.Revision)
+	require.NoError(t, refresh())
+	require.Same(t, changed, p.catalogs[connection.ID])
+
+	helper.change = func(d *sdkaction.Descriptor) { d.Confirmation = nil }
+	require.Error(t, refresh())
+	require.Same(t, changed, p.catalogs[connection.ID])
+
+	helper.change = nil
+	require.NoError(t, refresh())
+	require.Equal(t, original.catalog.Revision, p.catalogs[connection.ID].catalog.Revision)
 }
 
 func TestNativeCatalogObservationDoesNotRefreshOrInheritRefreshErrors(t *testing.T) {
@@ -268,7 +453,7 @@ func TestNativeHTTPRefreshClustersRemainIndependent(t *testing.T) {
 	b, bc := refreshTestContext("b")
 	require.NoError(t, p.startNativeConnection(a, ac, ca))
 	require.NoError(t, p.startNativeConnection(b, bc, cb))
-	t.Cleanup(func() { p.retireNativeCatalog("a"); p.retireNativeCatalog("b") })
+	t.Cleanup(func() { p.retireNativeCatalog("a", ca); p.retireNativeCatalog("b", cb) })
 	oldB, requestsB := p.catalogs["b"], fb.count("")
 	fa.setVersions(t, "v3")
 	expireRefresh(p, "a")
@@ -286,7 +471,7 @@ func TestNativeHTTPDiscoveryFailureRetainsCatalogAndError(t *testing.T) {
 			p := refreshTestProvider()
 			ctx, connection := refreshTestContext("cluster")
 			require.NoError(t, p.startNativeConnection(ctx, connection, client))
-			t.Cleanup(func() { p.retireNativeCatalog("cluster") })
+			t.Cleanup(func() { p.retireNativeCatalog("cluster", client) })
 			original := p.catalogs["cluster"]
 			f.mu.Lock()
 			f.fail = path
@@ -386,7 +571,7 @@ func TestNativeHTTPRefreshCoalescesAndFencesRetiredPublication(t *testing.T) {
 			p := refreshTestProvider()
 			ctx, connection := refreshTestContext("cluster")
 			require.NoError(t, p.startNativeConnection(ctx, connection, client))
-			t.Cleanup(func() { p.retireNativeCatalog("cluster") })
+			t.Cleanup(func() { p.retireNativeCatalog("cluster", client) })
 			f.setVersions(t, "v3")
 			entered, release := make(chan struct{}), make(chan struct{})
 			var once sync.Once
@@ -417,7 +602,7 @@ func TestNativeHTTPRefreshCoalescesAndFencesRetiredPublication(t *testing.T) {
 				go func() { done <- p.refreshNativeCatalog(ctx, "cluster", client) }()
 			}
 			if retire {
-				p.retireNativeCatalog("cluster")
+				p.retireNativeCatalog("cluster", client)
 			}
 			once.Do(func() { close(release) })
 			for range 16 {
@@ -440,20 +625,26 @@ func TestNativeHTTPRefreshCoalescesAndFencesRetiredPublication(t *testing.T) {
 	}
 }
 
-func TestNativeHTTPPartialDiscoveryIsExplicit(t *testing.T) {
+// An API group version that does not answer is named, not a reason to declare the whole catalog partial: the host refuses a connection whose catalog is
+// not complete, and one broken aggregated API must not keep a user out of a working cluster.
+func TestNativeHTTPUnavailableGroupVersionKeepsTheCatalogComplete(t *testing.T) {
 	f, client := newRefreshHTTPFixture(t)
 	f.mu.Lock()
 	f.fail = "/apis/refresh.example/v2"
 	f.mu.Unlock()
 	p := refreshTestProvider()
-	ctx, connection := refreshTestContext("partial")
+	ctx, connection := refreshTestContext("unavailable")
 	require.NoError(t, p.startNativeConnection(ctx, connection, client))
-	t.Cleanup(func() { p.retireNativeCatalog("partial") })
-	snapshot := p.catalogs["partial"]
-	require.Equal(t, "partial", snapshot.catalog.Coverage.Kind)
+	t.Cleanup(func() { p.retireNativeCatalog("unavailable", client) })
+	snapshot := p.catalogs["unavailable"]
+	require.Equal(t, "complete", snapshot.catalog.Coverage.Kind)
+	require.Empty(t, snapshot.catalog.Coverage.Reason)
+	require.NoError(t, resourcev2.ValidateCatalog(snapshot.catalog))
+	require.Equal(t, []nativeUnavailable{{GroupVersion: "refresh.example/v2", Reason: "unavailable"}}, snapshot.unavailable)
 	require.Contains(t, snapshot.bindings, "k8s:/pods")
 	require.Contains(t, snapshot.bindings, "k8s:refresh.example/widgets")
 	require.Len(t, snapshot.bindings["k8s:refresh.example/widgets"].Descriptor.Representations, 2)
+	require.Len(t, snapshot.bindings["k8s:refresh.example/widgets"].Served, 1, "only the version that answered is served")
 }
 
 func TestNativeHTTPInitialDiscoveryFailureDoesNotPublishEmptyCatalog(t *testing.T) {

@@ -1,0 +1,17 @@
+{
+  "source": "kube-apiserver v1.34.0, GET /apis/scheduling.k8s.io/v1/priorityclasses?includeObject=Object with Accept application/json;as=Table;g=meta.k8s.io;v=v1: the object and the printer cells of one response. managedFields removed. Made by hack/kinds-capture/capture.mjs.",
+  "captures": [
+    {
+      "label": "one read of a cluster that holds class-kinds.yaml",
+      "serverDate": "Tue, 15 Dec 2026 02:14:59 GMT",
+      "columns": ["Name","Value","Global-Default","Age","PreemptionPolicy"],
+      "priorities": [0,0,0,0,0],
+      "rows": [
+        {"cells":["batch-low",1000,false,"5s","Never"],"object":{"kind":"PriorityClass","apiVersion":"scheduling.k8s.io/v1","metadata":{"name":"batch-low","uid":"54acaa15-0a22-4367-bbf5-c6cef76a1278","resourceVersion":"6462821","generation":1,"creationTimestamp":"2026-12-15T02:14:54Z","annotations":{"kubectl.kubernetes.io/last-applied-configuration":"{\"apiVersion\":\"scheduling.k8s.io/v1\",\"description\":\"Pods that may wait, and never push another out.\",\"kind\":\"PriorityClass\",\"metadata\":{\"annotations\":{},\"name\":\"batch-low\"},\"preemptionPolicy\":\"Never\",\"value\":1000}\n"}},"value":1000,"description":"Pods that may wait, and never push another out.","preemptionPolicy":"Never"}},
+        {"cells":["interactive",100000,false,"5s","PreemptLowerPriority"],"object":{"kind":"PriorityClass","apiVersion":"scheduling.k8s.io/v1","metadata":{"name":"interactive","uid":"379c38f0-c860-47a2-9abd-e0f5820bb88c","resourceVersion":"6462820","generation":1,"creationTimestamp":"2026-12-15T02:14:54Z","annotations":{"kubectl.kubernetes.io/last-applied-configuration":"{\"apiVersion\":\"scheduling.k8s.io/v1\",\"description\":\"Pods people wait on.\",\"kind\":\"PriorityClass\",\"metadata\":{\"annotations\":{},\"name\":\"interactive\"},\"value\":100000}\n"}},"value":100000,"description":"Pods people wait on.","preemptionPolicy":"PreemptLowerPriority"}},
+        {"cells":["system-cluster-critical",2000000000,false,"62d","PreemptLowerPriority"],"object":{"kind":"PriorityClass","apiVersion":"scheduling.k8s.io/v1","metadata":{"name":"system-cluster-critical","uid":"016f72fb-53e1-408f-abd7-ad59519cb88a","resourceVersion":"69","generation":1,"creationTimestamp":"2026-10-13T23:31:37Z"},"value":2000000000,"description":"Used for system critical pods that must run in the cluster, but can be moved to another node if necessary.","preemptionPolicy":"PreemptLowerPriority"}},
+        {"cells":["system-node-critical",2000001000,false,"62d","PreemptLowerPriority"],"object":{"kind":"PriorityClass","apiVersion":"scheduling.k8s.io/v1","metadata":{"name":"system-node-critical","uid":"1e7d7751-d4ef-41e0-b2d2-addbd54e09a4","resourceVersion":"68","generation":1,"creationTimestamp":"2026-10-13T23:31:37Z"},"value":2000001000,"description":"Used for system critical pods that must not be moved from their current node.","preemptionPolicy":"PreemptLowerPriority"}}
+      ]
+    }
+  ]
+}

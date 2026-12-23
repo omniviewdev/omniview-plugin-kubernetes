@@ -45,8 +45,8 @@ func newSchemaReadinessProvider(t *testing.T) (*refreshHTTPFixture, *kubernetesP
 			},
 			DestroyClient: provider.connections.DestroyClient,
 			OnStart:       provider.startNativeConnection,
-			OnStop: func(_ context.Context, connection sdktypes.Connection, _ *clients.ClientSet) error {
-				provider.retireNativeCatalog(connection.ID)
+			OnStop: func(_ context.Context, connection sdktypes.Connection, client *clients.ClientSet) error {
+				provider.retireNativeCatalog(connection.ID, client)
 				return nil
 			},
 		},
@@ -74,7 +74,7 @@ func schemaReadinessBrowse(ctx context.Context, provider *kubernetesProvider, ro
 	return provider.Enumerate(resourcev2.WithCatalogRevision(ctx, catalog.Revision), resourcev2.EnumerateRequest{
 		Target: resourcev2.ReadTarget{
 			Route: route, Provider: catalog.Provider, Authority: "fixture-host-authority",
-			Type: "k8s:/pods", Scope: nativeTestOneOf("selected"), Representation: "kubernetes.object.v1/v1",
+			Type: "k8s:/pods", Scope: nativeTestSelection(values("selected"), nil), Representation: "kubernetes.object.v1/v1",
 		},
 		PageSize: 2,
 	})

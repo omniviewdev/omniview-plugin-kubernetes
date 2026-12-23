@@ -1,0 +1,143 @@
+{
+  "resourceVersion": "41",
+  "sources": [
+    {
+      "bundle": {
+        "blocks": [
+          {
+            "certificate": {
+              "ca": true,
+              "extensions": [
+                {
+                  "critical": false,
+                  "keyId": "46E72D79D251119418C002830FAE2DBC06A96F6F",
+                  "kind": "subjectKeyId",
+                  "name": "Subject Key Identifier",
+                  "oid": "2.5.29.14"
+                },
+                {
+                  "ca": true,
+                  "critical": true,
+                  "kind": "basicConstraints",
+                  "name": "Basic Constraints",
+                  "oid": "2.5.29.19"
+                },
+                {
+                  "critical": true,
+                  "kind": "keyUsage",
+                  "name": "Key Usage",
+                  "oid": "2.5.29.15",
+                  "usages": [
+                    "Certificate Signing",
+                    "CRL Signing"
+                  ]
+                }
+              ],
+              "fingerprints": {
+                "sha1": "697ED7064409747210354F79FE2E7A29174CBD20",
+                "sha256": "F4216FFB9D39EF0B2170E05ED68B058734F52705376F394B11951A0B5D33A172"
+              },
+              "issuer": {
+                "attributes": [
+                  {
+                    "label": "Country",
+                    "oid": "2.5.4.6",
+                    "type": "C",
+                    "value": "US"
+                  },
+                  {
+                    "label": "Organization",
+                    "oid": "2.5.4.10",
+                    "type": "O",
+                    "value": "Example Trust"
+                  },
+                  {
+                    "label": "Common Name",
+                    "oid": "2.5.4.3",
+                    "type": "CN",
+                    "value": "Example Root CA"
+                  }
+                ],
+                "text": "CN=Example Root CA,O=Example Trust,C=US"
+              },
+              "notAfter": 4950900635000,
+              "notBefore": 1797300635000,
+              "publicKey": {
+                "algorithm": "ECDSA",
+                "bits": 384,
+                "curve": "P-384",
+                "key": "0401C50FCFF76F6966D019F4069231B170D67724C4623DEC42A2E8E758D3B476A0C36D3F2C3CB38854F12CE33556528984FD32C22DC0FF53DD76EE0008BEAFDBF3735E1C7E0DD4FEA0815E303B3A03EEAD8A5A1DFDA076C286F829368EE8A62020",
+                "oid": "1.2.840.10045.2.1",
+                "sha256": "0D4CDFA3C1F4A9541A8F7BE5A4976E5FB865EBF76DFE6E16878D66051527816C"
+              },
+              "selfSigned": true,
+              "serial": "4ECC594F8E4B1A7CD7D27F960F67A33D31C9568A",
+              "signature": "3066023100CED21606466EF9D6CB3AF30FAA741FBCD91E3491E3043762173303140F182510F1D4A147EE467BF9BFA254EA4D204B51023100DBE5A9B09C125257D5EB77D1E9928562B3D1D51417F25330BBFB59FE275D78869FCFB116039DDBB24E8061C4B99DFC45",
+              "signatureAlgorithm": {
+                "name": "ECDSA with SHA-384",
+                "oid": "1.2.840.10045.4.3.3"
+              },
+              "subject": {
+                "attributes": [
+                  {
+                    "label": "Country",
+                    "oid": "2.5.4.6",
+                    "type": "C",
+                    "value": "US"
+                  },
+                  {
+                    "label": "Organization",
+                    "oid": "2.5.4.10",
+                    "type": "O",
+                    "value": "Example Trust"
+                  },
+                  {
+                    "label": "Common Name",
+                    "oid": "2.5.4.3",
+                    "type": "CN",
+                    "value": "Example Root CA"
+                  }
+                ],
+                "text": "CN=Example Root CA,O=Example Trust,C=US"
+              },
+              "version": 3
+            },
+            "encoding": "pem",
+            "index": 0,
+            "kind": "certificate",
+            "label": "CERTIFICATE",
+            "pem": "-----BEGIN CERTIFICATE-----\nMIICAjCCAYegAwIBAgIUTsxZT45LGnzX0n+WD2ejPTHJVoowCgYIKoZIzj0EAwMw\nPzELMAkGA1UEBhMCVVMxFjAUBgNVBAoMDUV4YW1wbGUgVHJ1c3QxGDAWBgNVBAMM\nD0V4YW1wbGUgUm9vdCBDQTAgFw0yNjEyMTUwMjEwMzVaGA8yMTI2MTEyMTAyMTAz\nNVowPzELMAkGA1UEBhMCVVMxFjAUBgNVBAoMDUV4YW1wbGUgVHJ1c3QxGDAWBgNV\nBAMMD0V4YW1wbGUgUm9vdCBDQTB2MBAGByqGSM49AgEGBSuBBAAiA2IABAHFD8/3\nb2lm0Bn0BpIxsXDWdyTEYj3sQqLo51jTtHagw20/LDyziFTxLOM1VlKJhP0ywi3A\n/1Pddu4ACL6v2/NzXhx+DdT+oIFeMDs6A+6tilod/aB2wob4KTaO6KYgIKNCMEAw\nHQYDVR0OBBYEFEbnLXnSURGUGMACgw+uLbwGqW9vMA8GA1UdEwEB/wQFMAMBAf8w\nDgYDVR0PAQH/BAQDAgEGMAoGCCqGSM49BAMDA2kAMGYCMQDO0hYGRm751ss68w+q\ndB+82R40keMEN2IXMwMUDxglEPHUoUfuRnv5v6JU6k0gS1ECMQDb5amwnBJSV9Xr\nd9HpkoVis9HVFBfyUzC7+1n+J114hp/PsRYDnduyToBhxLmd/EU=\n-----END CERTIFICATE-----\n",
+            "size": 518
+          }
+        ],
+        "chain": {
+          "leaves": [
+            0
+          ],
+          "links": [
+            {
+              "block": 0,
+              "status": "selfSigned"
+            }
+          ],
+          "order": "single",
+          "path": [
+            0
+          ]
+        }
+      },
+      "key": "ca.crt",
+      "size": 757
+    }
+  ],
+  "token": {
+    "algorithm": "RS256",
+    "issuer": "kubernetes/serviceaccount",
+    "namespace": "shop",
+    "secretName": "builder-token-x7k2p",
+    "serviceAccount": "builder",
+    "serviceAccountUid": "0b6f7b6c-aaaa-bbbb-cccc-1234567890ab",
+    "subject": "system:serviceaccount:shop:builder"
+  },
+  "type": "kubernetes.io/service-account-token"
+}

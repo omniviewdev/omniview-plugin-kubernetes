@@ -1,0 +1,244 @@
+name: Go checks
+
+# PRs to feature/ui-next ran only `UI checks` (pr.yml): no Go build, vet, test or lint ran for the plugin's backend, and the Go PRs that merged there were checked on a developer's machine alone
+# (the review of #272). These checks run when a PR to feature/ui-next changes a Go input, and always when it changes a workflow. They are a separate workflow so that `pr.yml`
+# (UI checks, which every PR runs) and what PRs to `main` run are left as they are; this file only exists on the branches that carry it.
+#
+# Tools are pinned: Go by go.mod (GOTOOLCHAIN=local: the toolchain that setup-go installs is the one used), golangci-lint by version AND sha256 below.
+# The repo's flags are the Makefile's: GOWORK=off, GOFLAGS empty. Tests run as the README says (`go test ./... -count=1`) with the race detector, which needs cgo (the runner has gcc); the packaging build of
+# hack/package.sh is CGO_ENABLED=0, which the Windows build below repeats.
+#
+# Lint: only the lines the PR changes are reported (the plugin has no lint backlog to fix first), with golangci-lint's default linters (errcheck, govet, ineffassign, staticcheck, unused). The plugin's `.golangci.yml`
+# is a v1 file ("golden config", about 60 linters) that golangci-lint v2 cannot load (`unsupported version of the configuration`), and a v1 binary is built with a Go older than go.mod's, which it refuses; migrated to v2
+# it reports 16 style findings on a 700-line change (lll, testpackage, gochecknoglobals, gci, gocognit), so it is not used here. Adopting a config is the owner's decision; this job then only drops `--no-config`.
+#
+# Telemetry lint: plugin-sdk's telemetrylint (telemetry, privacy and hot-path rules) against telemetry/telemetrylint.baseline, so only findings that are not in the baseline fail. It is pinned by
+# tools/telemetrylint/go.mod, a separate module: `go run pkg@version` refuses plugin-sdk (its go.mod has a replace directive), and requiring it from this module's go.mod would move the SDK version the plugin builds against.
+
+on:
+  pull_request:
+    branches: [feature/ui-next]
+    paths:
+      - "pkg/**"
+      - "go.mod"
+      - "go.sum"
+      - ".golangci.yml"
+      - "telemetry/**"
+      - "tools/**"
+      - ".github/workflows/**"
+      - ".github/actions/go-cache/**"
+      - ".github/scripts/go-test-summary.py"
+  push:
+    branches: [feature/ui-next]
+    paths:
+      - "pkg/**"
+      - "go.mod"
+      - "go.sum"
+      - "tools/telemetrylint/go.*"
+      - ".github/workflows/go-checks.yml"
+      - ".github/actions/go-cache/**"
+
+concurrency:
+  group: go-checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  GOWORK: "off"
+  GOFLAGS: ""
+  GOTOOLCHAIN: local
+  GOLANGCI_LINT_VERSION: v2.15.0
+  GOLANGCI_LINT_SHA256: 9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
+
+jobs:
+  # Only trusted pushes populate caches. Probe without downloading, then build missing
+  # generations from checkout, never by promoting a restored cache or a PR artifact.
+  # One shared module tree, one native cache for build/vet and both linters, separate
+  # race and Windows objects. No commit keys, test binaries or installed tools.
+  prime:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/ui-next'
+    name: Prime Go ${{ matrix.profile }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [modules, native, race, windows]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: ./.github/actions/go-cache
+        id: cache
+        with:
+          profile: ${{ matrix.profile }}
+      - name: Populate missing cache
+        if: steps.cache.outputs.hit != 'true'
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          set -euo pipefail
+          case "$PROFILE" in
+            modules)
+              go list -deps -test ./... > /dev/null
+              GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go list -deps ./pkg > /dev/null
+              go list -C tools/telemetrylint -deps github.com/omniviewdev/plugin-sdk/cmd/telemetrylint > /dev/null
+              ;;
+            native)
+              go build ./...
+              go vet ./...
+              ;;
+            race) go list -race -deps -test -export ./... > /dev/null ;;
+            windows)
+              GOCACHE="$RUNNER_TEMP/go-build-windows" GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o /dev/null ./pkg
+              ;;
+          esac
+      - uses: actions/cache/save@v4
+        if: steps.cache.outputs.hit != 'true'
+        with:
+          key: ${{ steps.cache.outputs.key }}
+          path: ${{ steps.cache.outputs.path }}
+
+  go-build:
+    if: github.event_name == 'pull_request'
+    name: Go build and vet
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: ./.github/actions/go-cache
+        with:
+          profile: modules
+
+      - uses: ./.github/actions/go-cache
+        with:
+          profile: native
+
+      - name: Build
+        run: go build ./...
+
+      - name: Vet
+        run: go vet ./...
+
+      # The plugin ships for Windows too, and its file rules are the ones that differ (paths, links, case): build the binary the way hack/package.sh does. `go vet ./...` is not run for Windows: it type-checks the test
+      # code of the whole module, and sigs.k8s.io/controller-runtime v0.25.2 (a test dependency) does not compile for Windows (`signalProcess redeclared`), which is not the plugin's to fix.
+      - uses: ./.github/actions/go-cache
+        with:
+          profile: windows
+      - name: Build for Windows
+        run: GOCACHE="$RUNNER_TEMP/go-build-windows" GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o /dev/null ./pkg
+
+  go-test:
+    if: github.event_name == 'pull_request'
+    name: Go test (race)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: ./.github/actions/go-cache
+        with:
+          profile: modules
+
+      - uses: ./.github/actions/go-cache
+        with:
+          profile: race
+      - name: Test
+        shell: bash
+        run: |
+          set -o pipefail
+          go test -json -race -count=1 ./... | python3 -u .github/scripts/go-test-summary.py
+
+  go-lint:
+    if: github.event_name == 'pull_request'
+    name: Go lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: ./.github/actions/go-cache
+        with:
+          profile: modules
+
+      - uses: ./.github/actions/go-cache
+        with:
+          profile: native
+
+      # The lines this PR changes, as a patch with root-relative paths (the checkout is the PR merged into its base).
+      - name: Patch of the PR
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          git diff --no-ext-diff --no-color "$BASE_SHA" HEAD > "$RUNNER_TEMP/changes.patch"
+          wc -l "$RUNNER_TEMP/changes.patch"
+
+      - name: Install golangci-lint
+        run: |
+          set -euo pipefail
+          archive="golangci-lint-${GOLANGCI_LINT_VERSION#v}-linux-amd64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" "https://github.com/golangci/golangci-lint/releases/download/${GOLANGCI_LINT_VERSION}/${archive}"
+          echo "${GOLANGCI_LINT_SHA256}  $RUNNER_TEMP/$archive" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/bin" --strip-components=1 "${archive%.tar.gz}/golangci-lint"
+          "$RUNNER_TEMP/bin/golangci-lint" --version
+
+      - name: Lint
+        run: |
+          "$RUNNER_TEMP/bin/golangci-lint" run --no-config --new=false --new-from-patch="$RUNNER_TEMP/changes.patch" --path-prefix= ./...
+
+  telemetry-lint:
+    if: github.event_name == 'pull_request'
+    name: Telemetry lint (baseline)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: ./.github/actions/go-cache
+        with:
+          profile: modules
+      - uses: ./.github/actions/go-cache
+        with:
+          profile: native
+
+      # Fails (exit 1) only on findings missing from the baseline; exit 2 is a load or usage error. After fixing baselined findings, shrink the baseline with `make telemetry-lint-baseline`
+      # and commit it; never regenerate it to accept a new finding without review.
+      - name: telemetrylint
+        run: |
+          set -euo pipefail
+          go build -C tools/telemetrylint -o "$RUNNER_TEMP/bin/telemetrylint" github.com/omniviewdev/plugin-sdk/cmd/telemetrylint
+          "$RUNNER_TEMP/bin/telemetrylint" -baseline telemetry/telemetrylint.baseline ./...

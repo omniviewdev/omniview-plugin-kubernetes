@@ -14,6 +14,7 @@ import (
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/util/flowcontrol"
 )
@@ -94,10 +95,13 @@ type KubeClientBundle struct {
 	// StreamingClientset shares this generation's authentication, without resource body budgets.
 	StreamingClientset  *kubernetes.Clientset
 	StreamingHTTPClient *http.Client
+	// Metadata shares the authenticated streaming transport in resource bundles.
+	Metadata metadata.Interface
 }
 
 // LoadKubeClients loads the various clients necessary to interact with the api, given a kubeconfig path and
-// and active kubeconfig context to use
+// the kubeconfig context to use, which is the name of a context in that file. The local Debug log lines of
+// the build are labelled with the connection that WithConnectionID put in ctx, and else with the context.
 func LoadKubeClients(ctx context.Context, kubeconfigPath string, kubeContext string) (*KubeClientBundle, error) {
 	if ctx == nil {
 		return nil, errors.New("native client construction requires a context")
@@ -107,7 +111,7 @@ func LoadKubeClients(ctx context.Context, kubeconfigPath string, kubeContext str
 	}
 
 	ctx, span := diag.Tracer().Start(ctx, "kubernetes.client.build")
-	span.SetAttributes(attribute.String("connection", kubeContext))
+	connection := connectionLabel(ctx, kubeContext)
 	started := time.Now()
 	logger := authLogger()
 	strategyName := "unknown"
@@ -139,6 +143,13 @@ func LoadKubeClients(ctx context.Context, kubeconfigPath string, kubeContext str
 		restConfig.Wrap(diag.Transport)
 		if eks, ok := strategy.(*EKSAuthStrategy); ok && !eks.useDefault {
 			setEKSUserAgent(eks.httpClient)
+		}
+		if wrap := requestWrap(ctx); wrap != nil {
+			restConfig.Wrap(wrap)
+			if eks, ok := strategy.(*EKSAuthStrategy); ok && !eks.useDefault {
+				// The clients of EKS are built from this client, and ignore the wrappers of the configuration.
+				eks.httpClient.Transport = wrap(eks.httpClient.Transport)
+			}
 		}
 
 		operation = "clientset"
@@ -173,13 +184,14 @@ func LoadKubeClients(ctx context.Context, kubeconfigPath string, kubeContext str
 
 	span.SetAttributes(attribute.String("operation", operation))
 	c := diag.EndSpan(span, err, false)
-	diag.ClientBuild(operation, c.Outcome)
-	fields := append([]any{"connection", kubeContext, "operation", operation, "auth_strategy", strategyName,
+	diag.ClientBuild(c.Outcome)
+	fields := append([]any{"operation", operation, "auth_strategy", strategyName,
 		"duration_ms", time.Since(started).Milliseconds()}, c.LogFields()...)
 	if err != nil {
+		logger.Debugw(ctx, "kubernetes client build failed", "connection", connection)
 		logger.Warnw(ctx, "kubernetes client build failed", fields...)
 		return nil, err
 	}
-	logger.Debugw(ctx, "kubernetes clients built", fields...)
+	logger.Debugw(ctx, "kubernetes clients built", append(fields, "connection", connection)...)
 	return bundle, nil
 }

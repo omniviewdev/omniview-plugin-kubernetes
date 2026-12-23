@@ -53,7 +53,7 @@ func TestNativeParityLabelQueryBindsSelectorAndUsesAllNamespaces(t *testing.T) {
 	})
 	request := parityQuery("app in (api,worker),!disabled")
 	request.PageSize = 1
-	page, err := NativeQuery(context.Background(), client, nativeTestGVR, true, request, nativeTestRepresentation())
+	page, err := NativeQuery(context.Background(), nil, client, nativeTestGVR, true, request, nativeTestRepresentation())
 	require.NoError(t, err)
 	require.NotNil(t, page.NextCursor)
 	require.Len(t, page.Records, 1)
@@ -61,10 +61,10 @@ func TestNativeParityLabelQueryBindsSelectorAndUsesAllNamespaces(t *testing.T) {
 	request.Cursor = page.NextCursor
 	changed := request
 	changed.Query = parityQuery("app=other").Query
-	_, err = NativeQuery(context.Background(), client, nativeTestGVR, true, changed, nativeTestRepresentation())
+	_, err = NativeQuery(context.Background(), nil, client, nativeTestGVR, true, changed, nativeTestRepresentation())
 	require.Error(t, err)
 	assert.Equal(t, int32(1), calls.Load(), "selector changes must fail before native acquisition")
-	page, err = NativeQuery(context.Background(), client, nativeTestGVR, true, request, nativeTestRepresentation())
+	page, err = NativeQuery(context.Background(), nil, client, nativeTestGVR, true, request, nativeTestRepresentation())
 	require.NoError(t, err)
 	assert.Nil(t, page.NextCursor)
 	assert.Equal(t, int32(2), calls.Load())
@@ -105,7 +105,7 @@ func TestNativeParityCollects500WithBoundedNativePages(t *testing.T) {
 	request.PageSize = 256
 	var names []string
 	for {
-		page, err := NativeEnumerate(context.Background(), client, nativeTestGVR, true, request, nativeTestRepresentation())
+		page, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, request, nativeTestRepresentation())
 		require.NoError(t, err)
 		if len(names) == 0 {
 			require.Len(t, page.Records, 256)
@@ -124,7 +124,7 @@ func TestNativeParityCollects500WithBoundedNativePages(t *testing.T) {
 	assert.Equal(t, "widget-256", names[256])
 	request.Cursor = nil
 	request.PageSize = 500
-	_, err := NativeEnumerate(context.Background(), client, nativeTestGVR, true, request, nativeTestRepresentation())
+	_, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, request, nativeTestRepresentation())
 	require.Error(t, err)
 	// Two Lists of 256 serve the 500 objects; one List per object took 500.
 	assert.Equal(t, int32(2), calls.Load())
@@ -146,7 +146,7 @@ func TestNativeParityRepresentationProjection(t *testing.T) {
 			}
 			request := nativeTestGet("selected")
 			request.Representation = representation.ID
-			record, err := NativeGet(context.Background(), nativeTestClient(object.DeepCopy()), nativeTestGVR, true, request, representation)
+			record, err := NativeGet(context.Background(), nil, nativeTestClient(object.DeepCopy()), nativeTestGVR, true, request, representation)
 			require.NoError(t, err)
 			assert.Equal(t, representation, record.Representation)
 			_, managed := record.Body.Map["metadata"].Map["managedFields"]
@@ -174,7 +174,7 @@ func TestNativeParityServedVersionsAndRequestedEndpoint(t *testing.T) {
 			APIResources: []metav1.APIResource{{Name: "widgets", Kind: "Widget", Namespaced: true, Verbs: metav1.Verbs{"get", "list", "delete"}}},
 		})
 	}
-	bindings, coverage, err := discoverNativeTypes(context.Background(), discovery)
+	bindings, _, err := discoverNativeTypes(context.Background(), discovery)
 	require.NoError(t, err)
 	binding := bindings["k8s:sample.example/widgets"]
 	require.Len(t, binding.Served, 2)
@@ -187,7 +187,7 @@ func TestNativeParityServedVersionsAndRequestedEndpoint(t *testing.T) {
 		assert.Equal(t, "widgets", served.API.Name)
 	}
 	provider := &kubernetesProvider{logger: zap.NewNop().Sugar()}
-	snapshot, err := provider.assembleNativeCatalog(context.Background(), "route", &clients.ClientSet{}, bindings, coverage, nil, nativeTestAny())
+	snapshot, err := provider.assembleNativeCatalog(context.Background(), "route", bindings, nil, nativeTestAny())
 	require.NoError(t, err)
 	binding = snapshot.bindings["k8s:sample.example/widgets"]
 	require.Len(t, binding.Descriptor.Representations, 4)
@@ -255,7 +255,7 @@ func TestNativeParityDeleteUsesObservedHTTPPreconditions(t *testing.T) {
 			require.NoError(t, err)
 			get := nativeTestGet("selected")
 			request := resourcev2.MutationRequest{Route: get.Route, Reference: get.Reference, Operation: "delete", Input: resourcev2.Value{Kind: "null"}, ExpectedRevision: expected}
-			_, err = NativeMutate(context.Background(), client, nativeTestGVR, true, []string{"delete"}, request, nativeTestRepresentation())
+			_, err = NativeMutate(context.Background(), nil, client, nativeTestGVR, "Widget", true, []string{"delete"}, request, nativeTestRepresentation())
 			require.NoError(t, err)
 			assert.Equal(t, int32(1), deletes.Load())
 		})
@@ -277,14 +277,14 @@ func TestNativeParityDeleteRejectsMissingObservedTokensAndNamespace(t *testing.T
 			}
 			client := nativeTestClient(object)
 			request := resourcev2.MutationRequest{Route: get.Route, Reference: get.Reference, Operation: "delete", Input: resourcev2.Value{Kind: "null"}}
-			_, err := NativeMutate(context.Background(), client, nativeTestGVR, true, []string{"delete"}, request, nativeTestRepresentation())
+			_, err := NativeMutate(context.Background(), nil, client, nativeTestGVR, "Widget", true, []string{"delete"}, request, nativeTestRepresentation())
 			require.Error(t, err)
 			for _, action := range client.Actions() {
 				assert.NotEqual(t, "delete", action.GetVerb())
 			}
 			if missing == "namespace" {
 				assert.Empty(t, client.Actions())
-				_, err = NativeGet(context.Background(), client, nativeTestGVR, true, get, nativeTestRepresentation())
+				_, err = NativeGet(context.Background(), nil, client, nativeTestGVR, true, get, nativeTestRepresentation())
 				require.Error(t, err)
 				assert.Empty(t, client.Actions())
 			}
@@ -297,15 +297,15 @@ func TestNativeParityConfiguredNamespaceScopeBoundsFiniteAdmission(t *testing.T)
 		GroupVersion: "sample.example/v1",
 		APIResources: []metav1.APIResource{{Name: "widgets", Kind: "Widget", Namespaced: true, Verbs: metav1.Verbs{"get", "list", "delete"}}},
 	}}}}
-	bindings, coverage, err := discoverNativeTypes(context.Background(), discovery)
+	bindings, _, err := discoverNativeTypes(context.Background(), discovery)
 	require.NoError(t, err)
 	provider := &kubernetesProvider{logger: zap.NewNop().Sugar()}
 	scope := nativeTestOneOf("selected")
-	snapshot, err := provider.assembleNativeCatalog(context.Background(), "route", &clients.ClientSet{}, bindings, coverage, nil, scope)
+	snapshot, err := provider.assembleNativeCatalog(context.Background(), "route", bindings, nil, scope)
 	require.NoError(t, err)
 	descriptor := snapshot.bindings["k8s:sample.example/widgets"].Descriptor
 	for _, capability := range descriptor.Capabilities {
-		assert.Equal(t, scope, capability.Scope)
+		assert.Equal(t, nativeTestSelection(values("selected"), nil), capability.Scope, "the connection's namespaces, and any name")
 	}
 	var nativeCalls atomic.Int32
 	registration := snapshot.registrations[descriptor.Type]
@@ -322,10 +322,10 @@ func TestNativeParityConfiguredNamespaceScopeBoundsFiniteAdmission(t *testing.T)
 	require.NoError(t, err)
 	catalog, err := controller.Catalog(context.Background(), resourcev2.CatalogRequest{Route: resourcev2.AccessRoute{Connection: "route"}})
 	require.NoError(t, err)
-	request := nativeTestEnumerate(nativeTestAny())
+	request := nativeTestEnumerate(nativeTestSelection(nil, nil))
 	request.Target.Representation = descriptor.DefaultRepresentation
 	ctx := resourcev2.WithCatalogRevisionForRoute(context.Background(), "kubernetes", request.Target.Route, catalog.Revision)
 	_, err = controller.Enumerate(ctx, request)
-	require.Error(t, err)
+	require.Equal(t, "UNSUPPORTED", resourcev2.ErrorCode(err))
 	assert.Zero(t, nativeCalls.Load(), "all-namespace omission must not widen configured namespace selection")
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -17,6 +18,7 @@ import (
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/cli"
 	"helm.sh/helm/v3/pkg/release"
+	"helm.sh/helm/v3/pkg/storage/driver"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
@@ -81,83 +83,118 @@ func releaseToMap(rel *release.Release) map[string]interface{} {
 func (r *ReleaseResourcer) GetActions(
 	_ context.Context,
 	_ *clients.ClientSet,
-) ([]resource.ActionDescriptor, error) {
-	chartVersionParams := &resource.Schema{
-		Properties: map[string]resource.SchemaProperty{
-			"chart":                  {Type: resource.SchemaString, Description: "Chart reference (e.g. repo/chart)"},
-			"values":                 {Type: resource.SchemaObject, Description: "Override values"},
-			"version":                {Type: resource.SchemaString, Description: "Chart version constraint"},
-			"reuse_values":           {Type: resource.SchemaBoolean, Description: "Reuse existing values from the release"},
-			"expectedSourceRevision": {Type: resource.SchemaString, Description: "Opaque source revision observed when the upgrade draft was opened"},
+) ([]sdkaction.Descriptor, error) {
+	chartVersionParams := &sdkaction.Schema{
+		Properties: map[string]sdkaction.SchemaProperty{
+			"chart":                  {Type: sdkaction.SchemaString, Description: "Chart reference (e.g. repo/chart)"},
+			"values":                 {Type: sdkaction.SchemaObject, Description: "Override values"},
+			"version":                {Type: sdkaction.SchemaString, Description: "Chart version constraint"},
+			"reuse_values":           {Type: sdkaction.SchemaBoolean, Description: "Reuse existing values from the release"},
+			"expectedSourceRevision": {Type: sdkaction.SchemaString, Description: "Opaque source revision observed when the upgrade draft was opened"},
 		},
 		Required: []string{"chart", "expectedSourceRevision"},
 	}
 
-	installParams := &resource.Schema{
-		Properties: map[string]resource.SchemaProperty{
-			"name":    {Type: resource.SchemaString, Description: "New release name"},
-			"chart":   {Type: resource.SchemaString, Description: "Chart reference (e.g. repo/chart)"},
-			"values":  {Type: resource.SchemaObject, Description: "Override values"},
-			"version": {Type: resource.SchemaString, Description: "Chart version constraint"},
+	installParams := &sdkaction.Schema{
+		Properties: map[string]sdkaction.SchemaProperty{
+			"name":    {Type: sdkaction.SchemaString, Description: "New release name"},
+			"chart":   {Type: sdkaction.SchemaString, Description: "Chart reference (e.g. repo/chart)"},
+			"values":  {Type: sdkaction.SchemaObject, Description: "Override values"},
+			"version": {Type: sdkaction.SchemaString, Description: "Chart version constraint"},
 		},
 		Required: []string{"name", "chart"},
 	}
 
-	dryRunInstallParams := &resource.Schema{
-		Properties: map[string]resource.SchemaProperty{
-			"name":    {Type: resource.SchemaString, Description: "New release name"},
-			"chart":   {Type: resource.SchemaString, Description: "Chart reference (e.g. repo/chart)"},
-			"values":  {Type: resource.SchemaObject, Description: "Override values"},
-			"version": {Type: resource.SchemaString, Description: "Chart version constraint"},
-		},
-		Required: []string{"name", "chart"},
-	}
-
-	return []resource.ActionDescriptor{
+	return []sdkaction.Descriptor{
 		{
-			ID:           "upgrade",
-			Label:        "Upgrade Release",
-			Description:  "Upgrade an installed release with new chart or values",
-			Icon:         "LuArrowUpCircle",
-			Scope:        resource.ActionScopeInstance,
-			Dangerous:    true,
+			ID:          "upgrade",
+			Label:       "Upgrade Release",
+			Description: "Upgrade an installed release with new chart or values",
+			Icon:        "arrow-up",
+			Scope:       sdkaction.ScopeInstance,
+			Effect:      sdkaction.EffectWrite,
+			Group:       "helm",
+			Order:       10,
+			OpenWorld:   true,
+			Confirmation: &sdkaction.Confirmation{
+				Title:   "Upgrade Helm release {name}?",
+				Message: "Helm will apply the selected chart and values. This may replace or remove resources and interrupt workloads.",
+				Label:   "Upgrade Release",
+			},
+			Presentation: &sdkaction.Presentation{Primary: true, Agent: new(false)},
 			ParamsSchema: chartVersionParams,
 		},
 		{
 			ID:          "rollback",
 			Label:       "Rollback Release",
 			Description: "Rollback a release to a previous revision",
-			Icon:        "LuUndo2",
-			Scope:       resource.ActionScopeInstance,
-			Dangerous:   true,
-			ParamsSchema: &resource.Schema{
-				Properties: map[string]resource.SchemaProperty{
-					"revision": {Type: resource.SchemaInteger, Minimum: resource.PtrFloat64(0), Description: "Revision number to rollback to (0 = previous)"},
+			Icon:        "undo",
+			Scope:       sdkaction.ScopeInstance,
+			Effect:      sdkaction.EffectDestructive,
+			Group:       "helm",
+			Order:       20,
+			Confirmation: &sdkaction.Confirmation{
+				Title:   "Roll back Helm release {name}?",
+				Message: "Helm will apply a previous revision. This can interrupt workloads and does not restore application data.",
+				Label:   "Roll Back Release",
+			},
+			ParamsSchema: &sdkaction.Schema{
+				Properties: map[string]sdkaction.SchemaProperty{
+					"revision": {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("0"), Description: "Revision number to rollback to (0 = previous)"},
 				},
 			},
 		},
 		{
-			ID:          "get-values",
-			Label:       "Get Values",
-			Description: "Get the computed values for a release",
-			Icon:        "LuFileText",
-			Scope:       resource.ActionScopeInstance,
-			ParamsSchema: &resource.Schema{
-				Properties: map[string]resource.SchemaProperty{
-					"all":                    {Type: resource.SchemaBoolean, Description: "Return all computed values (including defaults)"},
-					"expectedSourceRevision": {Type: resource.SchemaString, Description: "Require values from this observed installed release source revision"},
+			ID:          "uninstall",
+			Label:       "Uninstall",
+			Description: "Uninstall a Helm release and remove its release history",
+			Icon:        "trash",
+			Scope:       sdkaction.ScopeInstance,
+			Effect:      sdkaction.EffectDestructive,
+			Group:       "helm",
+			Order:       50,
+			Confirmation: &sdkaction.Confirmation{
+				Title:   "Uninstall Helm release {name}?",
+				Message: "Helm will remove the release and its history. This can delete managed resources and interrupt workloads.",
+				Label:   "Uninstall",
+			},
+			Presentation: &sdkaction.Presentation{Agent: new(false)},
+			ParamsSchema: &sdkaction.Schema{
+				Properties: map[string]sdkaction.SchemaProperty{
+					"expectedSourceRevision": {Type: sdkaction.SchemaString, MinLength: new(uint64(1)), Description: "Opaque source revision observed for the installed release"},
+				},
+				Required:             []string{"expectedSourceRevision"},
+				AdditionalProperties: new(false),
+			},
+		},
+		{
+			ID:           "get-values",
+			Label:        "Get Values",
+			Description:  "Get the computed values for a release",
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectRead,
+			Group:        "inspection",
+			Order:        10,
+			Presentation: &sdkaction.Presentation{Agent: new(false)},
+			ParamsSchema: &sdkaction.Schema{
+				Properties: map[string]sdkaction.SchemaProperty{
+					"all":                    {Type: sdkaction.SchemaBoolean, Description: "Return all computed values (including defaults)"},
+					"expectedSourceRevision": {Type: sdkaction.SchemaString, Description: "Require values from this observed installed release source revision"},
 				},
 			},
 		},
 		{
-			ID:          "get-manifest",
-			Label:       "Get Manifest",
-			Description: "Get the rendered manifest for a release",
-			Icon:        "LuFileCode",
-			Scope:       resource.ActionScopeInstance,
-			ParamsSchema: &resource.Schema{
-				Properties: map[string]resource.SchemaProperty{
-					"revision": {Type: resource.SchemaInteger, Minimum: resource.PtrFloat64(1), Description: "Specific revision to get manifest for"},
+			ID:           "get-manifest",
+			Label:        "Get Manifest",
+			Description:  "Get the rendered manifest for a release",
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectRead,
+			Group:        "inspection",
+			Order:        20,
+			Presentation: &sdkaction.Presentation{Agent: new(false)},
+			ParamsSchema: &sdkaction.Schema{
+				Properties: map[string]sdkaction.SchemaProperty{
+					"revision": {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("1"), Description: "Specific revision to get manifest for"},
 				},
 			},
 		},
@@ -165,27 +202,37 @@ func (r *ReleaseResourcer) GetActions(
 			ID:           "get-notes",
 			Label:        "Get Notes",
 			Description:  "Get the release notes",
-			Icon:         "LuStickyNote",
-			Scope:        resource.ActionScopeInstance,
-			ParamsSchema: &resource.Schema{},
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectRead,
+			Group:        "inspection",
+			Order:        30,
+			Presentation: &sdkaction.Presentation{Agent: new(false)},
+			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 		},
 		{
 			ID:           "get-hooks",
 			Label:        "Get Hooks",
 			Description:  "Get the release hooks",
-			Icon:         "LuAnchor",
-			Scope:        resource.ActionScopeInstance,
-			ParamsSchema: &resource.Schema{},
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectRead,
+			Group:        "inspection",
+			Order:        40,
+			Presentation: &sdkaction.Presentation{Agent: new(false)},
+			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 		},
 		{
-			ID:          "get-history",
-			Label:       "Get History",
-			Description: "Get the revision history for a release",
-			Icon:        "LuHistory",
-			Scope:       resource.ActionScopeInstance,
-			ParamsSchema: &resource.Schema{
-				Properties: map[string]resource.SchemaProperty{
-					"max": {Type: resource.SchemaInteger, Minimum: resource.PtrFloat64(1), Maximum: resource.PtrFloat64(256), Description: "Maximum number of revisions to return (default 256)"},
+			ID:           "get-history",
+			Label:        "Get History",
+			Description:  "Get the revision history for a release",
+			Icon:         "history",
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectRead,
+			Group:        "inspection",
+			Order:        50,
+			Presentation: &sdkaction.Presentation{Agent: new(false)},
+			ParamsSchema: &sdkaction.Schema{
+				Properties: map[string]sdkaction.SchemaProperty{
+					"max": {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("1"), Maximum: sdkaction.Number("256"), Description: "Maximum number of revisions to return (default 256)"},
 				},
 			},
 		},
@@ -193,36 +240,54 @@ func (r *ReleaseResourcer) GetActions(
 			ID:           "install",
 			Label:        "Install Chart",
 			Description:  "Install a chart as a new release",
-			Icon:         "LuDownload",
-			Scope:        resource.ActionScopeType,
+			Icon:         "download",
+			Scope:        sdkaction.ScopeType,
+			Effect:       sdkaction.EffectWrite,
+			Group:        "helm",
+			Order:        30,
+			OpenWorld:    true,
+			Presentation: &sdkaction.Presentation{Primary: true, Agent: new(false)},
 			ParamsSchema: installParams,
 		},
 		{
 			ID:           "dry-run-install",
 			Label:        "Dry Run Install",
 			Description:  "Preview what an install would render without applying",
-			Icon:         "LuEye",
-			Scope:        resource.ActionScopeType,
-			ParamsSchema: dryRunInstallParams,
+			Icon:         "eye",
+			Scope:        sdkaction.ScopeType,
+			Effect:       sdkaction.EffectRead,
+			Group:        "inspection",
+			Order:        60,
+			OpenWorld:    true,
+			Presentation: &sdkaction.Presentation{Agent: new(false)},
+			ParamsSchema: installParams,
 		},
 		{
 			ID:           "dry-run-upgrade",
 			Label:        "Dry Run Upgrade",
 			Description:  "Preview what an upgrade would render without applying",
-			Icon:         "LuEye",
-			Scope:        resource.ActionScopeInstance,
+			Icon:         "eye",
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectRead,
+			Group:        "inspection",
+			Order:        70,
+			OpenWorld:    true,
+			Presentation: &sdkaction.Presentation{Agent: new(false)},
 			ParamsSchema: chartVersionParams,
 		},
 		{
-			ID:          "diff-revisions",
-			Label:       "Diff Revisions",
-			Description: "Compare manifests between two revisions",
-			Icon:        "LuGitCompare",
-			Scope:       resource.ActionScopeInstance,
-			ParamsSchema: &resource.Schema{
-				Properties: map[string]resource.SchemaProperty{
-					"revision1": {Type: resource.SchemaInteger, Minimum: resource.PtrFloat64(1), Description: "First revision to compare"},
-					"revision2": {Type: resource.SchemaInteger, Minimum: resource.PtrFloat64(1), Description: "Second revision to compare"},
+			ID:           "diff-revisions",
+			Label:        "Diff Revisions",
+			Description:  "Compare manifests between two revisions",
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectRead,
+			Group:        "inspection",
+			Order:        80,
+			Presentation: &sdkaction.Presentation{Agent: new(false)},
+			ParamsSchema: &sdkaction.Schema{
+				Properties: map[string]sdkaction.SchemaProperty{
+					"revision1": {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("1"), Description: "First revision to compare"},
+					"revision2": {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("1"), Description: "Second revision to compare"},
 				},
 				Required: []string{"revision1", "revision2"},
 			},
@@ -231,9 +296,11 @@ func (r *ReleaseResourcer) GetActions(
 			ID:           "test",
 			Label:        "Test Release",
 			Description:  "Run test hooks for a release",
-			Icon:         "LuFlaskConical",
-			Scope:        resource.ActionScopeInstance,
-			ParamsSchema: &resource.Schema{},
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectWrite,
+			Group:        "helm",
+			Order:        40,
+			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 		},
 	}, nil
 }
@@ -247,7 +314,15 @@ func (r *ReleaseResourcer) Action(
 	if err != nil {
 		return resource.Value{}, err
 	}
-	fenced := input.Action == "get-values" || input.Action == "upgrade" || input.Action == "dry-run-upgrade"
+	if input.Action == "uninstall" {
+		if input.Reference.Incarnation != nil {
+			return resource.Value{}, resource.NewError("RESET_REQUIRED", "Helm cannot verify a release incarnation")
+		}
+		if chartutil.ValidateReleaseName(input.Reference.Address.ID) != nil || len(validation.IsDNS1123Label(namespace)) != 0 {
+			return resource.Value{}, resource.NewError("INVALID_REQUEST", "Invalid native Helm release identity")
+		}
+	}
+	fenced := input.Action == "get-values" || input.Action == "upgrade" || input.Action == "dry-run-upgrade" || input.Action == "uninstall"
 	var expectedRevision *string
 	if fenced {
 		expectedRevision, err = releaseActionSourceRevision(input)
@@ -257,13 +332,18 @@ func (r *ReleaseResourcer) Action(
 	}
 	trace.SpanFromContext(ctx).AddEvent("configure")
 	var cfg *action.Configuration
-	if fenced {
-		cfg, err = r.getReadConfig(ctx, client, namespace)
-	} else {
+	switch input.Action {
+	case "rollback", "install", "test":
 		cfg, err = r.getConfig(ctx, client, namespace)
+	default:
+		cfg, err = r.getReadConfig(ctx, client, namespace)
 	}
 	if err != nil {
 		return resource.Value{}, err
+	}
+	switch input.Action {
+	case "get-manifest", "get-notes", "get-hooks", "diff-revisions":
+		bindSQLReleaseReadStorage(ctx, cfg, input.Reference.Address.ID, 1, nil)
 	}
 	var snapshot namedReleaseSnapshot
 	if fenced {
@@ -282,6 +362,10 @@ func (r *ReleaseResourcer) Action(
 		}
 	case "rollback":
 		run = func(context.Context) (resource.Value, error) { return r.executeRollback(cfg, input) }
+	case "uninstall":
+		run = func(ctx context.Context) (resource.Value, error) {
+			return r.executeUninstall(ctx, client, cfg, snapshot)
+		}
 	case "get-values":
 		run = func(ctx context.Context) (resource.Value, error) {
 			return r.executeGetValues(ctx, client, cfg, input, snapshot)
@@ -293,7 +377,7 @@ func (r *ReleaseResourcer) Action(
 	case "get-hooks":
 		run = func(context.Context) (resource.Value, error) { return r.executeGetHooks(cfg, input) }
 	case "get-history":
-		run = func(context.Context) (resource.Value, error) { return r.executeGetHistory(cfg, input) }
+		run = func(ctx context.Context) (resource.Value, error) { return r.executeGetHistory(ctx, cfg, input) }
 	case "install":
 		run = func(ctx context.Context) (resource.Value, error) { return r.executeInstall(ctx, cfg, input) }
 	case "dry-run-install":
@@ -312,8 +396,6 @@ func (r *ReleaseResourcer) Action(
 
 	opCtx, span := diag.Tracer().Start(ctx, releaseOpSpanName(input.Action), trace.WithAttributes(
 		attribute.String("action", input.Action),
-		attribute.String("resource.namespace", namespace),
-		attribute.String("resource.id", input.Reference.Address.ID),
 	))
 	start := time.Now()
 	value, runErr := run(opCtx)
@@ -467,6 +549,90 @@ func (r *ReleaseResourcer) executeRollback(
 	})
 }
 
+func (r *ReleaseResourcer) executeUninstall(
+	ctx context.Context,
+	client *clients.ClientSet,
+	cfg *action.Configuration,
+	snapshot namedReleaseSnapshot,
+) (resource.Value, error) {
+	if snapshot.identity.version != 0 && snapshot.identity.uid == "" {
+		return resource.Value{}, resource.NewError("RESET_REQUIRED", "Helm storage cannot verify the installed release identity")
+	}
+	nativeConfig := cfg
+	if nativeConfig.Releases == nil {
+		var err error
+		nativeConfig, err = r.getConfig(ctx, client, snapshot.release.Namespace)
+		if err != nil {
+			return resource.Value{}, err
+		}
+	}
+	// Helm reloads history by name inside Run. Check the history it will actually
+	// use, without changing the unwrapped configuration used for current reads.
+	writeConfig, writeStorage := *nativeConfig, *nativeConfig.Releases
+	writeStorage.Driver = uninstallReleaseDriver{
+		Driver: writeStorage.Driver, ctx: ctx, client: client, config: cfg, snapshot: snapshot,
+	}
+	writeConfig.Releases = &writeStorage
+	if err := snapshot.verifyCurrent(ctx, client, cfg); err != nil {
+		return resource.Value{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return resource.Value{}, err
+	}
+	name := snapshot.release.Name
+	if _, err := action.NewUninstall(&writeConfig).Run(name); err != nil {
+		return resource.Value{}, fmt.Errorf("failed to uninstall release: %w", err)
+	}
+	return resource.ValueFromNative(map[string]interface{}{
+		"success": true,
+		"message": fmt.Sprintf("Release %s uninstalled", name),
+	})
+}
+
+// uninstallReleaseDriver fences the history Helm uses to pick the release and
+// purge its revisions. Helm still has no atomic revision-conditioned uninstall.
+type uninstallReleaseDriver struct {
+	driver.Driver
+	ctx      context.Context
+	client   *clients.ClientSet
+	config   *action.Configuration
+	snapshot namedReleaseSnapshot
+}
+
+func (d uninstallReleaseDriver) Query(labels map[string]string) ([]*release.Release, error) {
+	if err := d.ctx.Err(); err != nil {
+		return nil, err
+	}
+	history, err := d.Driver.Query(labels)
+	if err != nil {
+		return nil, err
+	}
+	admitted := d.snapshot.release
+	var latest *release.Release
+	ambiguous := false
+	for _, revision := range history {
+		if revision == nil || revision.Name != admitted.Name || revision.Namespace != admitted.Namespace || revision.Version < 1 {
+			return nil, resource.NewError("RESET_REQUIRED", "Helm uninstall history does not match the installed release")
+		}
+		if latest == nil || revision.Version > latest.Version {
+			latest, ambiguous = revision, false
+		} else if revision.Version == latest.Version {
+			ambiguous = true
+		}
+	}
+	if latest == nil || ambiguous || latest.Version != admitted.Version || latest.Info == nil || admitted.Info == nil ||
+		!latest.Info.FirstDeployed.Equal(admitted.Info.FirstDeployed) {
+		return nil, resource.NewError("RESET_REQUIRED", "The installed Helm release revision changed")
+	}
+	if err := d.snapshot.verifyCurrent(d.ctx, d.client, d.config); err != nil {
+		return nil, err
+	}
+	if err := d.ctx.Err(); err != nil {
+		return nil, err
+	}
+	return history, nil
+}
+
 func (r *ReleaseResourcer) executeGetValues(
 	ctx context.Context,
 	client *clients.ClientSet,
@@ -588,6 +754,7 @@ func (r *ReleaseResourcer) executeGetHooks(
 }
 
 func (r *ReleaseResourcer) executeGetHistory(
+	ctx context.Context,
 	cfg *action.Configuration,
 	input resource.ActionRequest,
 ) (resource.Value, error) {
@@ -595,14 +762,15 @@ func (r *ReleaseResourcer) executeGetHistory(
 	if err != nil {
 		return resource.Value{}, err
 	}
-	history := action.NewHistory(cfg)
-	history.Max = 256
-	maxF, ok := params["max"].(int64)
-	if ok && maxF > 0 {
-		history.Max = int(maxF)
+	// Helm's History.Run does not apply Max; bound the SQL query itself.
+	limit := maxSQLReleaseHistory
+	if max, ok := params["max"].(int64); ok && max > 0 {
+		limit = int(min(max, maxSQLReleaseHistory))
 	}
+	name := input.Reference.Address.ID
+	bindSQLReleaseReadStorage(ctx, cfg, name, limit, nil)
 
-	releases, err := history.Run(input.Reference.Address.ID)
+	releases, err := action.NewHistory(cfg).Run(name)
 	if err != nil {
 		return resource.Value{}, fmt.Errorf("failed to get history: %w", err)
 	}
@@ -719,7 +887,7 @@ func (r *ReleaseResourcer) executeDryRunInstall(
 		install.Version = version
 	}
 
-	rel, err := install.Run(chart, values)
+	rel, err := install.RunWithContext(ctx, chart, values)
 	if err != nil {
 		return resource.Value{}, fmt.Errorf("dry-run install failed: %w", err)
 	}
@@ -767,25 +935,21 @@ func (r *ReleaseResourcer) executeDryRunUpgrade(
 		return resource.Value{}, err
 	}
 
-	nativeConfig := cfg
-	if nativeConfig.Releases == nil {
-		nativeConfig, err = r.getConfig(ctx, client, namespaceOf(input.Reference))
-		if err != nil {
-			return resource.Value{}, err
-		}
-	}
-	if err := snapshot.verifyCurrent(ctx, client, cfg); err != nil {
+	name := input.Reference.Address.ID
+	if cfg.Releases == nil {
+		bindSQLReleaseReadStorage(ctx, cfg, name, 1, snapshot.sourceRevision())
+	} else if err := snapshot.verifyCurrent(ctx, client, cfg); err != nil {
 		return resource.Value{}, err
 	}
 	if err := ctx.Err(); err != nil {
 		return resource.Value{}, err
 	}
-	upgrade := action.NewUpgrade(nativeConfig)
+	upgrade := action.NewUpgrade(cfg)
 	upgrade.Namespace = namespaceOf(input.Reference)
 	upgrade.DryRun = true
 	upgrade.ReuseValues = reuseValues
 
-	rel, err := upgrade.RunWithContext(ctx, input.Reference.Address.ID, chart, values)
+	rel, err := upgrade.RunWithContext(ctx, name, chart, values)
 	if err != nil {
 		return resource.Value{}, fmt.Errorf("dry-run upgrade failed: %w", err)
 	}

@@ -63,7 +63,7 @@ func newIdentityFixture(t *testing.T, serve func(http.ResponseWriter, *http.Requ
 	f.serveIdentity(serve)
 	ctx, connection := refreshTestContext("identity")
 	i := &identityFixture{refreshHTTPFixture: f, provider: refreshTestProvider(), client: client, ctx: ctx, connection: connection}
-	t.Cleanup(func() { i.provider.retireNativeCatalog(connection.ID) })
+	t.Cleanup(func() { i.provider.retireNativeCatalog(connection.ID, client) })
 	return i
 }
 

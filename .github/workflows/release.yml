@@ -2,8 +2,9 @@ name: Release Plugin
 
 # Publishes to the marketplace in the OMNIVIEW_API_URL repository variable as
 # the `omniview` publisher. The tag is the version: push v1.2.3 and 1.2.3 is
-# what gets published; the version committed in plugin.yaml, .package/plugin.yaml,
-# plugin.json and ui/package.json must match it.
+# what gets published; the version committed in plugin.yaml and ui/package.json
+# must match it. hack/package.sh packs the plugin with `ov plugin pack`
+# (tools/ov), which stamps the packaged plugin.yaml.
 #
 # The build runs on a GitHub-hosted runner. Publishing runs on the self-hosted
 # `omniview` runners, which sit in the marketplace's cluster and reach its API
@@ -59,10 +60,8 @@ jobs:
           }
           const ui = JSON.parse(fs.readFileSync('ui/package.json', 'utf8')).version;
           const manifest = fs.readFileSync('plugin.yaml', 'utf8').match(/^version:\s*(\S+)\s*$/m)?.[1];
-          const metadata = JSON.parse(fs.readFileSync('plugin.json', 'utf8')).version;
-          const packaged = fs.readFileSync('.package/plugin.yaml', 'utf8').match(/^version:\s*(\S+)\s*$/m)?.[1];
-          if ([ui, manifest, metadata, packaged].some(value => value !== version)) {
-            throw new Error(`Commit release versions before tagging: requested=${version}, ui=${ui}, manifest=${manifest}, metadata=${metadata}, packaged=${packaged}`);
+          if ([ui, manifest].some(value => value !== version)) {
+            throw new Error(`Commit release versions before tagging: requested=${version}, ui=${ui}, manifest=${manifest}`);
           }
           const notesPath = `docs/releases/${version}.md`;
           const notes = fs.readFileSync(notesPath, 'utf8');
@@ -117,6 +116,19 @@ jobs:
       host-ref: main
       archive-artifact: plugin-archives
 
+  # The package's own version as `latest`, once, for a release that is not a pre-release. Its trusted publisher names this
+  # file.
+  extension-points:
+    # After the marketplace: the plugin that offers the points is published first.
+    needs: [build, publish]
+    if: ${{ !inputs.dry-run && !contains(needs.build.outputs.version, '-') }}
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/npm-extension-points.yml
+    with:
+      dist-tag: latest
+
   publish:
     needs: [build, archive-smoke]
     if: ${{ !inputs.dry-run }}
@@ -165,14 +177,15 @@ jobs:
           exit 1
 
       - name: Publish to marketplace
-        uses: omniviewdev/publish-plugin-action@46937e6bdf076c997b76fb01fc7770c7074d9d9c # v1.3.0
+        uses: omniviewdev/publish-plugin-action@bd520291372f64151dae3486d03c719dcb645a21 # v1.4.0
         with:
           api-key: ${{ secrets.OMNIVIEW_API_KEY }}
           api-url: ${{ vars.OMNIVIEW_API_URL }}
           publisher-slug: omniview
           plugin-id: kubernetes
           version: ${{ needs.build.outputs.version }}
-          min-ide-version: "0.36.0"
+          min-ide-version: "0.37.0"
+          changelog-file: release-notes/${{ needs.build.outputs.version }}.md
           artifact-path: dist/
           architectures: ${{ needs.build.outputs.platforms }}
 

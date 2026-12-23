@@ -4,7 +4,7 @@ name: Kubernetes
 icon: SiKubernetes
 icon_url: assets/icon.svg
 description: Kubernetes is an open-source system for automating deployment, scaling, and management of containerized applications.
-repository: github.com/omniviewdev/omniview/plugins/kubernetes
+repository: https://github.com/omniviewdev/omniview-plugin-kubernetes
 website: kubernetes.io
 category: cloud
 license: Apache-2.0
@@ -25,8 +25,28 @@ capabilities:
     - resource
     - exec
     - networker
-    - log
+    - log.v2
     - metric
+    - signals
+    - visuals
+    - credential
+    - checks
+checks:
+    packs:
+        - checks/workloads.yaml
+telemetry:
+    ui:
+        spans:
+            - name: source_view.sync
+              attributes:
+                  - key: plugin.resource.kind
+                    type: enum
+                    values: [pod, service, namespace, node, deployment, statefulset, daemonset, replicaset, job, cronjob, other]
+visuals:
+    packs:
+        - visuals/kubernetes-kinds.json
+        - visuals/observability.json
+        - visuals/platform.json
 exports:
     connections:
         operations: [catalog, get, enumerate, update]

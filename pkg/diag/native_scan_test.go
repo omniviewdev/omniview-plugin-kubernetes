@@ -17,7 +17,7 @@ const nativeScanPrefix = "omniview.plugin.self.native_scan."
 // keyed "metric|key=value,key=value" without the metric prefix.
 func nativeScanSnapshot(t *testing.T) map[string]float64 {
 	t.Helper()
-	metrics, truncated := sdkdiag.Default().Snapshot()
+	metrics, truncated := sdkdiag.Default().SnapshotFor(v2Host)
 	if truncated {
 		t.Fatal("diagnostics dropped an observation")
 	}
@@ -56,13 +56,13 @@ func TestDeclareNativeScanCreatesEverySeriesOnceAndStaysBounded(t *testing.T) {
 	DeclareNativeScan()
 	declared := nativeScanSnapshot(t)
 	want := []string{
-		"api_calls|operation=namespace", "api_calls|operation=node",
-		"pages|operation=namespace", "pages|operation=node",
-		"objects|operation=namespace", "objects|operation=node",
+		"ops|event=api_call,operation=namespace", "ops|event=api_call,operation=node",
+		"ops|event=page,operation=namespace", "ops|event=page,operation=node",
+		"ops|event=object,operation=namespace", "ops|event=object,operation=node",
 		"bytes|operation=namespace", "bytes|operation=node",
-		"scans|outcome=ok", "scans|outcome=denied", "scans|outcome=budget",
-		"scans|outcome=canceled", "scans|outcome=timeout", "scans|outcome=failed",
-		"cancellations|reason=caller", "cancellations|reason=deadline", "cancellations|reason=retired",
+		"ops|event=scan,outcome=ok", "ops|event=scan,outcome=denied", "ops|event=scan,outcome=budget",
+		"ops|event=scan,outcome=canceled", "ops|event=scan,outcome=timeout", "ops|event=scan,outcome=failed",
+		"ops|event=cancellation,reason=caller", "ops|event=cancellation,reason=deadline", "ops|event=cancellation,reason=retired",
 	}
 	for _, key := range want {
 		if _, ok := declared[key]; !ok {
@@ -79,7 +79,7 @@ func TestDeclareNativeScanCreatesEverySeriesOnceAndStaysBounded(t *testing.T) {
 		t.Errorf("redeclaration changed state: before=%v after=%v", declared, after)
 	}
 
-	metrics, _ := sdkdiag.Default().Snapshot()
+	metrics, _ := sdkdiag.Default().SnapshotFor(v2Host)
 	if len(metrics) > sdkdiag.MaxMetrics {
 		t.Fatalf("%d metrics exceed the plugin cap of %d", len(metrics), sdkdiag.MaxMetrics)
 	}
@@ -99,8 +99,8 @@ func TestDeclareNativeScanCreatesEverySeriesOnceAndStaysBounded(t *testing.T) {
 			t.Errorf("%s has %d series, cap is %d", metric.GetName(), len(metric.GetPoints()), sdkdiag.MaxPoints)
 		}
 	}
-	if native != 6 {
-		t.Errorf("registered %d native scan metrics, want 6; a nil instrument means registration failed", native)
+	if native != 2 {
+		t.Errorf("registered %d native scan metrics, want 2; a nil instrument means registration failed", native)
 	}
 }
 
@@ -122,22 +122,22 @@ func TestNativeScanRecordersAddUp(t *testing.T) {
 	}
 
 	want := []string{
-		"api_calls|operation=namespace +2",
-		"api_calls|operation=node +1",
 		"bytes|operation=namespace +4096",
 		"bytes|operation=node +512",
-		"cancellations|reason=caller +2",
-		"cancellations|reason=deadline +1",
-		"cancellations|reason=retired +1",
-		"objects|operation=namespace +7",
-		"objects|operation=node +2",
-		"pages|operation=namespace +1",
-		"scans|outcome=budget +1",
-		"scans|outcome=canceled +1",
-		"scans|outcome=denied +1",
-		"scans|outcome=failed +1",
-		"scans|outcome=ok +2",
-		"scans|outcome=timeout +1",
+		"ops|event=api_call,operation=namespace +2",
+		"ops|event=api_call,operation=node +1",
+		"ops|event=cancellation,reason=caller +2",
+		"ops|event=cancellation,reason=deadline +1",
+		"ops|event=cancellation,reason=retired +1",
+		"ops|event=object,operation=namespace +7",
+		"ops|event=object,operation=node +2",
+		"ops|event=page,operation=namespace +1",
+		"ops|event=scan,outcome=budget +1",
+		"ops|event=scan,outcome=canceled +1",
+		"ops|event=scan,outcome=denied +1",
+		"ops|event=scan,outcome=failed +1",
+		"ops|event=scan,outcome=ok +2",
+		"ops|event=scan,outcome=timeout +1",
 	}
 	if got := nativeScanChanges(before, nativeScanSnapshot(t)); !reflect.DeepEqual(got, want) {
 		t.Fatalf("recorded changes = %v, want %v", got, want)
@@ -163,7 +163,7 @@ func TestNativeScanRecordersRejectValuesOutsideTheClosedVocabulary(t *testing.T)
 	}
 
 	ScanFinished(`forbidden: pods "secret-pod" is forbidden for token secret-token`)
-	want := []string{"scans|outcome=failed +1"}
+	want := []string{"ops|event=scan,outcome=failed +1"}
 	if got := nativeScanChanges(before, nativeScanSnapshot(t)); !reflect.DeepEqual(got, want) {
 		t.Fatalf("unknown outcome must count as failed only: got %v", got)
 	}
@@ -178,7 +178,10 @@ func TestNativeScanRecordersRejectValuesOutsideTheClosedVocabulary(t *testing.T)
 	for _, reason := range scanAbandonSet {
 		allowed[string(reason)] = true
 	}
-	metrics, truncated := sdkdiag.Default().Snapshot()
+	for _, event := range []string{scanEventAPICall, scanEventPage, scanEventObject, scanEventScan, scanEventCancellation} {
+		allowed[event] = true
+	}
+	metrics, truncated := sdkdiag.Default().SnapshotFor(v2Host)
 	if truncated {
 		t.Error("instruments dropped observations")
 	}
@@ -187,8 +190,8 @@ func TestNativeScanRecordersRejectValuesOutsideTheClosedVocabulary(t *testing.T)
 			continue
 		}
 		for _, point := range metric.GetPoints() {
-			if len(point.GetAttrs()) != 1 {
-				t.Errorf("%s point carries %d attributes, want 1", metric.GetName(), len(point.GetAttrs()))
+			if n := len(point.GetAttrs()); n < 1 || n > 2 {
+				t.Errorf("%s point carries %d attributes, want 1 or 2", metric.GetName(), n)
 			}
 			for _, a := range point.GetAttrs() {
 				if !allowed[a.GetValue()] {
