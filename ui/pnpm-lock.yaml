@@ -163,8 +163,6 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@omniviewdev/kubernetes-extension-points@2.0.0': file:vendor/omniviewdev-kubernetes-extension-points-2.0.0.tgz
-  '@omniviewdev/vite-plugin>@omniviewdev/runtime': file:vendor/omniviewdev-runtime-0.7.4.tgz
   '@typescript-eslint/typescript-estree': 8.72.1
 
 importers:
@@ -172,14 +170,14 @@ importers:
   .:
     dependencies:
       '@omniviewdev/kit':
-        specifier: file:vendor/omniviewdev-kit-0.7.4.tgz
-        version: file:vendor/omniviewdev-kit-0.7.4.tgz(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: 0.36.1-feature-ui-next.1186.1
+        version: 0.36.1-feature-ui-next.1186.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@omniviewdev/kubernetes-extension-points':
-        specifier: file:vendor/omniviewdev-kubernetes-extension-points-2.0.0.tgz
-        version: file:vendor/omniviewdev-kubernetes-extension-points-2.0.0.tgz(@omniviewdev/runtime@file:vendor/omniviewdev-runtime-0.7.4.tgz(@omniviewdev/kit@file:vendor/omniviewdev-kit-0.7.4.tgz(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1))
+        specifier: 2.0.0-feature-ui-next.268.1
+        version: 2.0.0-feature-ui-next.268.1(@omniviewdev/runtime@0.36.1-feature-ui-next.1186.1(@omniviewdev/kit@0.36.1-feature-ui-next.1186.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1))
       '@omniviewdev/runtime':
-        specifier: file:vendor/omniviewdev-runtime-0.7.4.tgz
-        version: file:vendor/omniviewdev-runtime-0.7.4.tgz(@omniviewdev/kit@file:vendor/omniviewdev-kit-0.7.4.tgz(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: 0.36.1-feature-ui-next.1186.1
+        version: 0.36.1-feature-ui-next.1186.1(@omniviewdev/kit@0.36.1-feature-ui-next.1186.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -191,8 +189,8 @@ importers:
         specifier: 5.28.8
         version: 5.28.8(@typescript/typescript6@6.0.2)(eslint@10.13.0)
       '@omniviewdev/vite-plugin':
-        specifier: file:vendor/omniviewdev-vite-plugin-0.7.4.tgz
-        version: file:vendor/omniviewdev-vite-plugin-0.7.4.tgz(@omniviewdev/kit@file:vendor/omniviewdev-kit-0.7.4.tgz(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vite@7.3.7(yaml@2.9.1))
+        specifier: 0.36.1-feature-ui-next.1186.1
+        version: 0.36.1-feature-ui-next.1186.1(@omniviewdev/kit@0.36.1-feature-ui-next.1186.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vite@7.3.7(yaml@2.9.1))
       '@stylistic/eslint-plugin':
         specifier: 5.10.0
         version: 5.10.0(eslint@10.13.0)
@@ -693,25 +691,22 @@ packages:
     os: [linux]
     libc: [glibc]
 
-  '@omniviewdev/kit@file:vendor/omniviewdev-kit-0.7.4.tgz':
-    resolution: {integrity: sha512-21n5+Ba356cOZTr/KfoXgwUYXPM5mIo8caS/yRxZoXwkfTANtyZEAXlKxOK8NT0e1uJiDfhoi/6DvefFQFa7Bg==, tarball: file:vendor/omniviewdev-kit-0.7.4.tgz}
-    version: 0.7.4
+  '@omniviewdev/kit@0.36.1-feature-ui-next.1186.1':
+    resolution: {integrity: sha512-Um5sQU3DPS1o0Is5zY9ZvLAxBFLwWK/DnUG2+Oq1DncRAa11wbrjxocsHxWLchfQtWXtrxdypmj8rjisyGjb9A==}
     peerDependencies:
       react: ^19.3.1
       react-dom: ^19.3.1
 
-  '@omniviewdev/kubernetes-extension-points@file:vendor/omniviewdev-kubernetes-extension-points-2.0.0.tgz':
-    resolution: {integrity: sha512-mqLkcaiUyEbvufuh/Y5UbxW4WA1DwJExzENL6a/AE0AfDHl0zTtUwZ5LdtVKU9j3O6tJ93dIMwMtpGT7JfW01A==, tarball: file:vendor/omniviewdev-kubernetes-extension-points-2.0.0.tgz}
-    version: 2.0.0
+  '@omniviewdev/kubernetes-extension-points@2.0.0-feature-ui-next.268.1':
+    resolution: {integrity: sha512-epKgrESugGNiTE2L5VzS7W6lHHe5BP39HViDzElPMwt7z6xCALnhO8gpZcIsUBpNjauX0D5DVcPOCy1Rmo2eKQ==}
     peerDependencies:
-      '@omniviewdev/runtime': 0.7.4
+      '@omniviewdev/runtime': 0.7.4 || >=0.36.1-feature-ui-next.0 || >=0.37.0-0
 
-  '@omniviewdev/runtime@file:vendor/omniviewdev-runtime-0.7.4.tgz':
-    resolution: {integrity: sha512-tLXTfCwxqFuBbSCGYj1w6nIpCO7UY/R17my48t2nzTd5njLOHY0g9LcaGbfuKmhwy4kFsLBEA0a0jZNygvcn3Q==, tarball: file:vendor/omniviewdev-runtime-0.7.4.tgz}
-    version: 0.7.4
+  '@omniviewdev/runtime@0.36.1-feature-ui-next.1186.1':
+    resolution: {integrity: sha512-gpOPs/6Mbyvc4XqunX9zNaFH2Vc/xOL+YsBTH9elF+3LjcRVWsrZWsX5+zfL0JPJMaZRRzKzutyALb3bqLgNYA==}
     peerDependencies:
       '@omniviewdev/base-ui': ~0.17.0
-      '@omniviewdev/kit': ^0.7.4
+      '@omniviewdev/kit': ^0.36.1-feature-ui-next.1186.1
       '@tanstack/react-query': ^5.105.0
       react: ^19.3.1
       react-dom: ^19.3.1
@@ -722,9 +717,8 @@ packages:
       react-router:
         optional: true
 
-  '@omniviewdev/vite-plugin@file:vendor/omniviewdev-vite-plugin-0.7.4.tgz':
-    resolution: {integrity: sha512-E+wnwgaHMQjLxUXRQu7rr6TTvlGPbODYAiNFqZ0cmgQgc/qjUivmwffnUiDOwh3bXpUYD+xPjk/sPOdyZj3A1w==, tarball: file:vendor/omniviewdev-vite-plugin-0.7.4.tgz}
-    version: 0.7.4
+  '@omniviewdev/vite-plugin@0.36.1-feature-ui-next.1186.1':
+    resolution: {integrity: sha512-i9AMxDfKpAx2tyMGWVV52zTzH+OgZmQcKjgo5GFSer/ZnFkJz7I6/fsV4pf3hqaXAQNIX5HCtKZZB7tMF7e/uQ==}
     peerDependencies:
       vite: ^7.3.7
 
@@ -2891,18 +2885,18 @@ snapshots:
   '@napi-rs/lzma-linux-x64-gnu@1.5.1':
     optional: true
 
-  '@omniviewdev/kit@file:vendor/omniviewdev-kit-0.7.4.tgz(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  '@omniviewdev/kit@0.36.1-feature-ui-next.1186.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
 
-  '@omniviewdev/kubernetes-extension-points@file:vendor/omniviewdev-kubernetes-extension-points-2.0.0.tgz(@omniviewdev/runtime@file:vendor/omniviewdev-runtime-0.7.4.tgz(@omniviewdev/kit@file:vendor/omniviewdev-kit-0.7.4.tgz(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1))':
+  '@omniviewdev/kubernetes-extension-points@2.0.0-feature-ui-next.268.1(@omniviewdev/runtime@0.36.1-feature-ui-next.1186.1(@omniviewdev/kit@0.36.1-feature-ui-next.1186.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1))':
     dependencies:
-      '@omniviewdev/runtime': file:vendor/omniviewdev-runtime-0.7.4.tgz(@omniviewdev/kit@file:vendor/omniviewdev-kit-0.7.4.tgz(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@omniviewdev/runtime': 0.36.1-feature-ui-next.1186.1(@omniviewdev/kit@0.36.1-feature-ui-next.1186.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
 
-  '@omniviewdev/runtime@file:vendor/omniviewdev-runtime-0.7.4.tgz(@omniviewdev/kit@file:vendor/omniviewdev-kit-0.7.4.tgz(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  '@omniviewdev/runtime@0.36.1-feature-ui-next.1186.1(@omniviewdev/kit@0.36.1-feature-ui-next.1186.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
-      '@omniviewdev/kit': file:vendor/omniviewdev-kit-0.7.4.tgz(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@omniviewdev/kit': 0.36.1-feature-ui-next.1186.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@tanstack/react-query': 5.105.0(@types/react@19.3.0)(react@19.3.1)
       '@wailsio/runtime': 3.1.0
       lodash.get: 4.4.2
@@ -2910,9 +2904,9 @@ snapshots:
       react-dom: 19.3.1(react@19.3.1)
       ts-invariant: 0.10.3
 
-  '@omniviewdev/vite-plugin@file:vendor/omniviewdev-vite-plugin-0.7.4.tgz(@omniviewdev/kit@file:vendor/omniviewdev-kit-0.7.4.tgz(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vite@7.3.7(yaml@2.9.1))':
+  '@omniviewdev/vite-plugin@0.36.1-feature-ui-next.1186.1(@omniviewdev/kit@0.36.1-feature-ui-next.1186.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vite@7.3.7(yaml@2.9.1))':
     dependencies:
-      '@omniviewdev/runtime': file:vendor/omniviewdev-runtime-0.7.4.tgz(@omniviewdev/kit@file:vendor/omniviewdev-kit-0.7.4.tgz(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@omniviewdev/runtime': 0.36.1-feature-ui-next.1186.1(@omniviewdev/kit@0.36.1-feature-ui-next.1186.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       rollup: 4.65.1
       typescript: '@typescript/typescript6@6.0.2'
       vite: 7.3.7(yaml@2.9.1)

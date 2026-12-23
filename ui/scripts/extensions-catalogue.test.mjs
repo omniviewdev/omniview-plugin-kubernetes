@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, spawnSync } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
@@ -112,8 +112,8 @@ testWithOwner("the host's decoder accepts the catalogue of the canonical build, 
     assert.ok(files.includes('extensions.v2.json'), files.join(', '));
     const manifest = decodeExtensionManifest('kubernetes', text);
     assert.equal(manifest.id, 'kubernetes');
-    // Every point names the package and the version that ui/extension-points publishes: a contributor builds against exactly those.
-    const published = JSON.parse(await readFile(new URL('../extension-points/package.json', import.meta.url), 'utf8'));
+    // Every point names the package and the version that the plugin is built against: a contributor builds against exactly those.
+    const published = JSON.parse(await readFile(new URL('../node_modules/@omniviewdev/kubernetes-extension-points/package.json', import.meta.url), 'utf8'));
     for (const { id, contract } of manifest.points) {
       assert.deepEqual([contract.package, contract.version], [published.name, published.version], id);
     }
@@ -326,32 +326,35 @@ function firstDifference(left, right) {
     : `line ${String(line + 1)}: ${JSON.stringify(a[line]?.slice(0, 160))} against ${JSON.stringify(b[line]?.slice(0, 160))}`;
 }
 
-test('the vendored point package is the source it was packed from, comments included: its declarations and its module are what a build of ui/extension-points writes, so a point or a comment changed there is repacked by hack/vendor-host.sh before anything uses it', async () => {
-  const source = await import('../extension-points/index.ts');
-  const packed = await import('@omniviewdev/kubernetes-extension-points');
-  assert.deepEqual(JSON.parse(JSON.stringify(source)), JSON.parse(JSON.stringify(packed)));
+// The plugin builds against the PUBLISHED point package, and its source is here. A change of a point is published only after it is merged, so it goes in two
+// steps: the source moves and raises its version, then ui/package.json takes what was published.
+test('the point package the plugin builds against is what ui/extension-points builds, comments included, unless the source has raised its version', async () => {
+  const versionOf = async (directory) => JSON.parse(await readFile(join(directory, 'package.json'), 'utf8')).version;
+  const installed = join(ui, 'node_modules', '@omniviewdev', 'kubernetes-extension-points');
+  const written = await versionOf(join(ui, 'extension-points'));
+  const pinned = (await versionOf(installed)).replace(/-.*/, '');
+  if (written !== pinned) {
+    assert.ok(written.localeCompare(pinned, undefined, { numeric: true }) > 0, `ui/extension-points says ${written}, which is older than the ${pinned} that ui/package.json pins`);
+    return;
+  }
 
-  // The text is the contract a contributor reads (its comments say what each fact means), and the values above do not hold it: build the source as the vendor script does (beside the packed runtime it is built against, with the project's own
-  // compiler) and read the same files out of the vendored archive.
-  const vendor = join(ui, 'vendor');
-  const names = await readdir(vendor);
-  const only = (prefix) => {
-    const found = names.filter((name) => name.startsWith(prefix) && name.endsWith('.tgz'));
-    assert.equal(found.length, 1, `expected exactly one ${prefix}*.tgz in ${vendor}`);
-    return join(vendor, found[0]);
-  };
+  const source = await import('../extension-points/index.ts');
+  const published = await import('@omniviewdev/kubernetes-extension-points');
+  assert.deepEqual(JSON.parse(JSON.stringify(source)), JSON.parse(JSON.stringify(published)));
+
+  // The text is the contract a contributor reads (its comments say what each fact means), and the values above do not hold it: build the source as the
+  // publish workflow does (beside the runtime that ui/ installs, with the project's own compiler) and read the same files of the installed package.
   const stage = await mkdtemp(join(tmpdir(), 'kubernetes-points-'));
   try {
-    const runtime = join(stage, 'node_modules', '@omniviewdev', 'runtime');
-    await mkdir(runtime, { recursive: true });
-    capture('tar', ['-xzf', only('omniviewdev-runtime-'), '-C', runtime, '--strip-components=1']);
+    const scope = join(stage, 'node_modules', '@omniviewdev');
+    await mkdir(scope, { recursive: true });
+    await symlink(await realpath(join(ui, 'node_modules', '@omniviewdev', 'runtime')), join(scope, 'runtime'), 'junction');
     for (const file of ['index.ts', 'package.json', 'tsconfig.json']) await copyFile(join(ui, 'extension-points', file), join(stage, file));
     capture(process.execPath, [join(ui, 'node_modules', '@typescript', 'native', 'bin', 'tsc'), '-p', 'tsconfig.json'], stage);
-    const archive = only('omniviewdev-kubernetes-extension-points-');
     for (const file of ['index.d.ts', 'index.js']) {
       const built = await readFile(join(stage, 'dist', file), 'utf8');
-      const vendored = capture('tar', ['-xzOf', archive, `package/dist/${file}`]);
-      assert.ok(vendored === built, `dist/${file} of the vendored package is not what ui/extension-points builds (${firstDifference(vendored, built)}): run hack/vendor-host.sh`);
+      const released = await readFile(join(installed, 'dist', file), 'utf8');
+      assert.ok(released === built, `dist/${file} of the published package is not what ui/extension-points builds (${firstDifference(released, built)}): raise the version in ui/extension-points/package.json`);
     }
   } finally {
     await rm(stage, { recursive: true, force: true });
