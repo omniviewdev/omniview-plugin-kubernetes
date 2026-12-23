@@ -137,7 +137,7 @@ func (s *eventSession) serve(ctx context.Context, client kubernetes.Interface) e
 	defer func() {
 		cancel()
 		if read != nil {
-			<-read
+			<-read //nolint:errcheck // the session is over: what the reader says of ending has nobody to hear it
 		}
 	}()
 	return s.send(ctx, client, &read)

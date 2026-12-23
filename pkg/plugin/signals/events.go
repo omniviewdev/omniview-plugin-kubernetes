@@ -218,8 +218,8 @@ func (p *provider) eventRows(ctx context.Context, request sdk.QueryRequest) (sdk
 	ctx, cancel := context.WithTimeout(ctx, request.Deadline)
 	defer cancel()
 	var (
-		found []foundEvent
-		cut   bool
+		found        []foundEvent
+		cut, refused bool
 	)
 	for i := range request.Subjects {
 		subject := request.Subjects[i].Subject
@@ -239,10 +239,14 @@ func (p *provider) eventRows(ctx context.Context, request sdk.QueryRequest) (sdk
 		})
 		switch {
 		case denied(err):
-			return sdk.QueryResponse{Frames: []sdk.Frame{sdk.NoData(sdk.KindEvents, sdk.StatusDenied, reasonEventsDenied)}}, nil
+			refused = true
 		case err != nil:
 			return sdk.QueryResponse{}, eventFailure(err)
 		}
+	}
+	// A refusal that leaves no event is told as one; beside events that may be read, those are the answer.
+	if refused && len(found) == 0 {
+		return sdk.QueryResponse{Frames: []sdk.Frame{sdk.NoData(sdk.KindEvents, sdk.StatusDenied, reasonEventsDenied)}}, nil
 	}
 	return eventFrame(request, found, cut)
 }

@@ -50,8 +50,8 @@ type provider struct {
 	logs        *pluginlogs.Signals
 	// kube lends the client that events are read with.
 	kube pluginlogs.ClientBorrower
-	now         func() time.Time
-	mu          sync.Mutex
+	now  func() time.Time
+	mu   sync.Mutex
 	// turns counts the reads of each connection, which mu guards.
 	turns map[string]uint64
 }

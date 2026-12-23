@@ -32,6 +32,8 @@ type eventsAPI struct {
 	lists, watches, open int
 	selectors            []string
 	forbidden            bool
+	// refusedSelector is the one field selector whose events may not be read.
+	refusedSelector string
 	// expired ends the watches that are open with 410, once.
 	expired int
 }
@@ -150,7 +152,7 @@ func (a *eventsAPI) answer(request *http.Request) (int, io.ReadCloser) {
 	defer a.mu.Unlock()
 	query := request.URL.Query()
 	a.selectors = append(a.selectors, query.Get("fieldSelector"))
-	if a.forbidden {
+	if a.forbidden || a.refusedSelector != "" && query.Get("fieldSelector") == a.refusedSelector {
 		return http.StatusForbidden, io.NopCloser(strings.NewReader(
 			`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Forbidden","code":403}`))
 	}
@@ -432,6 +434,21 @@ func TestAForbiddenListIsDenied(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+// Where one resource's events may not be read and another's may, the others are answered.
+func TestEventsThatMayBeReadAreAnsweredBesideThoseThatMayNot(t *testing.T) {
+	p, cluster := withEvents(t)
+	cluster.events.refusedSelector = "regarding.uid=uid-web-1-b"
+	cluster.events.put(eventAbout("Pod", "web-1-a", "mine", "of a", at.Add(-time.Minute)))
+
+	response, err := p.Query(t.Context(), rowsOfEvents(10, webPodSubject(), subject(resourcePods, "ns", "web-1-b", "uid-web-1-b")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := messages(rowsOf(response.Frames)); !slices.Equal(got, []string{"of a"}) {
+		t.Errorf("rows: %q", got)
+	}
 }
 
 func TestAConnectionStreamNamesEachObject(t *testing.T) {
