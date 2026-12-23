@@ -5,13 +5,14 @@ import (
 	"testing"
 	"time"
 
-	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+
+	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
 )
 
 // recreated is the Deployment "web" as it is when it was deleted and made again under its name.
@@ -56,7 +57,7 @@ func webRig(t *testing.T) (*fakeAPI, *started) {
 	api := newFakeAPI(t, testDeployment("web", webLabels))
 	api.setReplicaSets(testReplicaSet("web-a", controlledBy("Deployment", "web"), labeledSet(webLabels)))
 	api.setPods(webPod("web-a-1"), webPod("web-a-2"))
-	return api, api.start(subject{resourceDeployments, "web", "ns", nil})
+	return api, api.start(subject{resourceDeployments, "web", "ns", nil, ""})
 }
 
 func TestTheEventsEndWhenTheWorkloadWasMadeAgainUnderItsName(t *testing.T) {
@@ -137,7 +138,7 @@ func TestTheEventsGoOnWhenTheWorkloadCannotBeReadToTellIfItWasMadeAgain(t *testi
 func TestAPodIsNeverTakenForTheEndOfItsCatalog(t *testing.T) {
 	api := newFakeAPI(t)
 	api.setPods(testPod("web-1"))
-	run := api.start(subject{resourcePods, "web-1", "ns", nil})
+	run := api.start(subject{resourcePods, "web-1", "ns", nil, ""})
 	pods := api.watcher("pods")
 
 	pods.Delete(testPod("web-1"))

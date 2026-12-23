@@ -6,8 +6,9 @@ import (
 	"strings"
 	"unicode"
 
-	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
 	corev1 "k8s.io/api/core/v1"
+
+	siglogs "github.com/omniviewdev/plugin-sdk/pkg/signals/logs"
 )
 
 // The resources the plugin serves logs for, under the keys the host knows them by.
@@ -36,7 +37,7 @@ const maxReasonBytes = 64
 
 // podSource is a container of a Pod, described as the log source it is.
 type podSource struct {
-	logsv2.LogSource
+	siglogs.LogSource
 	// restart says how the previous instance of the container ended, as its status tells it
 	// ("OOMKilled (exit code 137)"), and is empty when the status says nothing, and when the source has no
 	// instance (see opensAfresh). It is the text of the event that gives the source a new instance.
@@ -101,7 +102,7 @@ func containerSources(resource string, pod *corev1.Pod) []podSource {
 	containers := containersOf(pod)
 	out := make([]podSource, 0, len(containers))
 	for _, c := range containers {
-		source := podSource{LogSource: logsv2.LogSource{
+		source := podSource{LogSource: siglogs.LogSource{
 			ID:      sourceID(pod.Namespace, pod.Name, c.name),
 			Kind:    kindContainer,
 			Label:   pod.Name + "/" + c.name,

@@ -16,7 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes"
 
-	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
+	siglogs "github.com/omniviewdev/plugin-sdk/pkg/signals/logs"
 
 	"github.com/omniview/kubernetes/pkg/diag"
 )
@@ -49,7 +49,7 @@ func (e *engine) spread(d time.Duration) time.Duration {
 
 // applyFunc puts what a feed has seen in the catalog, and returns the events that tell the SDK what
 // the catalog has become.
-type applyFunc func(*catalog) []logsv2.SourceEvent
+type applyFunc func(*catalog) []siglogs.SourceEvent
 
 // feed keeps the catalog up to date with one kind of object of the cluster: it lists them, watches
 // from the version of the list and, when the watch cannot go on, lists them again.
@@ -94,7 +94,7 @@ func podFeed(client kubernetes.Interface, namespace string, opts metav1.ListOpti
 			if err != nil {
 				return listing{}, err
 			}
-			return listing{version: pods.ResourceVersion, items: len(pods.Items), reset: func(c *catalog) []logsv2.SourceEvent {
+			return listing{version: pods.ResourceVersion, items: len(pods.Items), reset: func(c *catalog) []siglogs.SourceEvent {
 				return c.podsListed(pods.Items)
 			}}, nil
 		},
@@ -109,7 +109,7 @@ func podFeed(client kubernetes.Interface, namespace string, opts metav1.ListOpti
 			if !ok {
 				return nil, "", false
 			}
-			return func(c *catalog) []logsv2.SourceEvent { return c.podChanged(event.Type, pod) }, pod.ResourceVersion, true
+			return func(c *catalog) []siglogs.SourceEvent { return c.podChanged(event.Type, pod) }, pod.ResourceVersion, true
 		},
 	}
 }
@@ -118,13 +118,13 @@ func podFeed(client kubernetes.Interface, namespace string, opts metav1.ListOpti
 func replicaSetFeed(client kubernetes.Interface, namespace string, opts metav1.ListOptions) *feed {
 	return &feed{
 		name:   "replicasets",
-		denied: func(c *catalog) []logsv2.SourceEvent { return c.replicaSetsDenied() },
+		denied: func(c *catalog) []siglogs.SourceEvent { return c.replicaSetsDenied() },
 		list: func(ctx context.Context) (listing, error) {
 			sets, err := client.AppsV1().ReplicaSets(namespace).List(ctx, fromCache(opts))
 			if err != nil {
 				return listing{}, err
 			}
-			return listing{version: sets.ResourceVersion, items: len(sets.Items), reset: func(c *catalog) []logsv2.SourceEvent {
+			return listing{version: sets.ResourceVersion, items: len(sets.Items), reset: func(c *catalog) []siglogs.SourceEvent {
 				return c.replicaSetsListed(sets.Items)
 			}}, nil
 		},
@@ -139,7 +139,7 @@ func replicaSetFeed(client kubernetes.Interface, namespace string, opts metav1.L
 			if !ok {
 				return nil, "", false
 			}
-			return func(c *catalog) []logsv2.SourceEvent { return c.replicaSetChanged(event.Type, set) }, set.ResourceVersion, true
+			return func(c *catalog) []siglogs.SourceEvent { return c.replicaSetChanged(event.Type, set) }, set.ResourceVersion, true
 		},
 	}
 }
@@ -152,7 +152,7 @@ func replicaSetFeed(client kubernetes.Interface, namespace string, opts metav1.L
 // It also ends, before ctx does, when the workload of the catalog is no longer the one it follows
 // (replaced, which is nil for a catalog that has no workload to be replaced): the events close, which
 // is how the SDK is told that the catalog stopped.
-func (e *engine) follow(ctx context.Context, cat *catalog, feeds []*feed, versions []string, namespace string, replaced func(context.Context) bool, out chan<- logsv2.SourceEvent) {
+func (e *engine) follow(ctx context.Context, cat *catalog, feeds []*feed, versions []string, namespace string, replaced func(context.Context) bool, out chan<- siglogs.SourceEvent) {
 	defer close(out)
 	changes := make(chan applyFunc)
 	var running sync.WaitGroup

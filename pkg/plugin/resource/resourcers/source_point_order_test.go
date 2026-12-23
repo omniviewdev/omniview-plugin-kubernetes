@@ -239,8 +239,8 @@ func TestPointFollowWhoseRevisionExpiredReadsTheInitialEvents(t *testing.T) {
 	server := servePoint(t, cs)
 	emitter, _, _ := startPoint(t, cs)
 
-	server.answerGet(t, cartAPI("uid-1", "7"), nil)
 	server.refuseWatches(apierrors.NewResourceExpired("too old resource version: 7"))
+	server.answerGet(t, cartAPI("uid-1", "7"), nil)
 	stream := server.nextStream(t, cartAPI("uid-1", "12"), "40")
 	snapshot := snapshotOf(t, emitter)
 	require.Len(t, snapshot, 1)

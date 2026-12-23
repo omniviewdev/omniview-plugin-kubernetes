@@ -14,16 +14,15 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 
 	logging "github.com/omniviewdev/plugin-sdk/log"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
-	"github.com/omniviewdev/plugin-sdk/pkg/types"
+	siglogs "github.com/omniviewdev/plugin-sdk/pkg/signals/logs"
 	"github.com/omniviewdev/plugin-sdk/pkg/utils/timeutil"
-	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
 
 	"github.com/omniview/kubernetes/pkg/diag"
-	"github.com/omniview/kubernetes/pkg/utils"
 )
 
 // logKind opens the logs of a container source: the one kind of source of the plugin.
@@ -37,9 +36,18 @@ type logKind struct {
 	catalogs *liveCatalogs
 }
 
-// sourceKind is the kind as the SDK registers it.
-func (k *logKind) sourceKind() logsv2.SourceKind {
-	return logsv2.SourceKind{Open: k.open, ReplayCount: k.replayCount}
+// openRequest is what a session asks of the log of a container, whichever contract it is of.
+type openRequest struct {
+	target           logTarget
+	route            resourcev2.AccessRoute
+	follow, previous bool
+	tail             int64
+	since            *time.Time
+	resume           *siglogs.Resume
+	// instance is that of the source that is opened.
+	instance string
+	// pod is the UID of the Pod that the source is of, where the log must be of that one and no other.
+	pod types.UID
 }
 
 // reasonNoPrevious is what a source that has no previous container ends with: the viewer shows it.
@@ -59,34 +67,20 @@ type logTarget struct {
 // logResources are the resources a source of the kind may belong to.
 var logResources = []string{resourcePods, resourceDeployments, resourceStatefulSets, resourceDaemonSets, resourceReplicaSets, resourceJobs}
 
-// resolveLogTarget names the container that req reads and checks it against the origin of the
-// session and its route. The stream and the replay count both resolve through it, so they can never
-// read two different containers.
+// sourceTarget is the container that a source names, checked against the resource of its session. The stream and the
+// replay count both resolve through it, so they can never read two different containers.
 //
-// The namespace is the resource's, which the origin is checked for (its route is the connection of the
-// call, a reference has its route, the reference and the data name the same resource); the pod and the
-// container are the source's own, and its ID must say the same. A Pod's logs are those of its own
-// containers.
-func resolveLogTarget(ctx *types.PluginContext, req logsv2.OpenRequest) (logTarget, error) {
-	origin := req.Origin
-	if !slices.Contains(logResources, origin.ResourceKey) {
-		return logTarget{}, resourcev2.NewError("INVALID_REQUEST", "unsupported native log resource type")
-	}
-	name, namespace, err := utils.NativeResourceTarget(ctx, origin.ResourceData, origin.Reference, origin.Route, origin.ResourceKey, true)
-	if err != nil {
-		return logTarget{}, err
-	}
-	target := logTarget{
-		pod: req.Source.Labels[dimPod], namespace: namespace, container: req.Source.Labels[dimContainer],
-		origin: originKey{connection: logRoute(ctx, origin.Route).Connection, resource: origin.ResourceKey, namespace: namespace, name: name},
-	}
+// The connection, namespace and name are those of the resource; the pod and the container are the source's own, and its
+// ID must say the same. A Pod's logs are those of its own containers.
+func sourceTarget(origin originKey, id string, labels map[string]string) (logTarget, error) {
+	target := logTarget{pod: labels[dimPod], namespace: origin.namespace, container: labels[dimContainer], origin: origin}
 	if target.pod == "" || target.container == "" {
 		return logTarget{}, resourcev2.NewError("INVALID_REQUEST", "log source names no pod or no container")
 	}
-	if req.Source.ID != sourceID(namespace, target.pod, target.container) {
+	if id != sourceID(origin.namespace, target.pod, target.container) {
 		return logTarget{}, resourcev2.NewError("INVALID_REQUEST", "log source does not match the resource")
 	}
-	if origin.ResourceKey == resourcePods && target.pod != name {
+	if origin.resource == resourcePods && target.pod != origin.name {
 		return logTarget{}, resourcev2.NewError("INVALID_REQUEST", "log source pod does not match the resource")
 	}
 	return target, nil
@@ -97,17 +91,17 @@ func resolveLogTarget(ctx *types.PluginContext, req logsv2.OpenRequest) (logTarg
 // it counts the lines of the very stream the request opens. A tail of zero is no tail parameter: all
 // of the log. A resume asks for the lines since the second its point falls in, the point's own
 // included, which the SDK then skips as far as it delivered them.
-func logOptions(req logsv2.OpenRequest, container string) *corev1.PodLogOptions {
+func logOptions(req openRequest) *corev1.PodLogOptions {
 	opts := &corev1.PodLogOptions{
-		Container:  container,
-		Follow:     req.Follow,
-		Previous:   req.Previous,
+		Container:  req.target.container,
+		Follow:     req.follow,
+		Previous:   req.previous,
 		Timestamps: true, // always: the SDK reads the time of a line from it
-		TailLines:  ptrIfPositive(req.TailLines),
+		TailLines:  ptrIfPositive(req.tail),
 	}
-	since := req.SinceTime
-	if req.Resume != nil {
-		since = &req.Resume.After
+	since := req.since
+	if req.resume != nil {
+		since = &req.resume.After
 	}
 	if since != nil {
 		at := metav1.NewTime(*since)
@@ -118,16 +112,12 @@ func logOptions(req logsv2.OpenRequest, container string) *corev1.PodLogOptions 
 
 // open opens the stream of the container of a source. The client is borrowed for as long as the
 // stream is open: it is given back when the reader is closed or its context ends.
-func (k *logKind) open(ctx *types.PluginContext, req logsv2.OpenRequest) (io.ReadCloser, error) {
-	log, base := logsLogger(ctx), logsBaseContext(ctx)
-	target, err := resolveLogTarget(ctx, req)
-	if err != nil {
-		return nil, safeLogError(base, log, "open", err)
-	}
+func (k *logKind) stream(base context.Context, log logging.Logger, req openRequest) (io.ReadCloser, error) {
+	target := req.target
 	_, span := diag.Tracer().Start(base, "kubernetes.logs.stream.open", trace.WithAttributes(
-		attribute.Bool("follow", req.Follow),
-		attribute.Bool("include_previous", req.Previous),
-		attribute.Int64("tail_lines", req.TailLines),
+		attribute.Bool("follow", req.follow),
+		attribute.Bool("include_previous", req.previous),
+		attribute.Int64("tail_lines", req.tail),
 	))
 	type opened struct {
 		reader io.ReadCloser
@@ -138,15 +128,19 @@ func (k *logKind) open(ctx *types.PluginContext, req logsv2.OpenRequest) (io.Rea
 	go func() {
 		defer close(done)
 		sent := false
-		err := k.lend(ctx.Context, logRoute(ctx, req.Origin.Route), func(nativeCtx context.Context, client kubernetes.Interface) error {
-			body, err := client.CoreV1().Pods(target.namespace).GetLogs(target.pod, logOptions(req, target.container)).Stream(nativeCtx)
+		err := k.lend(base, req.route, func(nativeCtx context.Context, client kubernetes.Interface) error {
+			body, err := client.CoreV1().Pods(target.namespace).GetLogs(target.pod, logOptions(req)).Stream(nativeCtx)
 			if err != nil {
 				return err
 			}
+			if err := stillNamed(nativeCtx, client, req); err != nil {
+				_ = body.Close()
+				return err
+			}
 			r := &borrowedReader{reader: &goneGuard{src: body}, body: body, stop: make(chan struct{}), done: done, ctx: base, log: log}
-			if req.Follow && !req.Previous {
+			if req.follow && !req.previous {
 				// The end of the stream of the current container is not always the end of its source.
-				r.goesOn = func() bool { return k.goesOn(nativeCtx, log, client, target, req.Source.Instance) }
+				r.goesOn = func() bool { return k.goesOn(nativeCtx, log, client, target, req.instance) }
 			}
 			ready <- opened{reader: r}
 			sent = true
@@ -164,10 +158,10 @@ func (k *logKind) open(ctx *types.PluginContext, req logsv2.OpenRequest) (io.Rea
 	result := <-ready
 	if result.err == nil {
 		diag.EndSpan(span, nil, false)
-		log.Debugw(base, "native log stream opened", "follow", req.Follow, "include_previous", req.Previous)
+		log.Debugw(base, "native log stream opened", "follow", req.follow, "include_previous", req.previous)
 		return result.reader, nil
 	}
-	failure, expected := k.failure(base, log, "open", req, result.err)
+	failure, expected := k.failure(base, log, "open", req.previous, result.err)
 	if expected {
 		diag.EndSpan(span, nil, false)
 		return nil, failure
@@ -175,6 +169,23 @@ func (k *logKind) open(ctx *types.PluginContext, req logsv2.OpenRequest) (io.Rea
 	class := diag.EndSpan(span, result.err, false)
 	log.Debugw(base, "native log stream open failed", class.LogFields()...)
 	return nil, failure
+}
+
+// stillNamed refuses a log of another Pod than the one of the source. A log is read by the name of its Pod, so nothing
+// of one is released before this has said, of a read that no cache answers, that the name is still of that Pod: a UID
+// never comes back, so it was of it when the log was opened too.
+func stillNamed(ctx context.Context, client kubernetes.Interface, req openRequest) error {
+	if req.pod == "" {
+		return nil
+	}
+	pod, err := client.CoreV1().Pods(req.target.namespace).Get(ctx, req.target.pod, metav1.GetOptions{})
+	if err != nil {
+		return err
+	}
+	if pod.UID != req.pod {
+		return errAnotherIncarnation
+	}
+	return nil
 }
 
 // goesOn says whether the end of the follow stream of the container of a source is not the end of the
@@ -227,7 +238,7 @@ func (k *logKind) readFate(ctx context.Context, log logging.Logger, client kuber
 //
 // A 401 stays permanent (UNAUTHORIZED): the client stack has no hook to refresh the credentials of a
 // connection, so a request that is opened again would be refused again.
-func (k *logKind) failure(ctx context.Context, log logging.Logger, operation string, req logsv2.OpenRequest, err error) (failure error, expected bool) {
+func (k *logKind) failure(ctx context.Context, log logging.Logger, operation string, previous bool, err error) (failure error, expected bool) {
 	if errors.Is(err, errLogGone) {
 		log.Debugw(ctx, "native log of the container is gone", "operation", operation)
 		return errLogGone, true
@@ -237,12 +248,12 @@ func (k *logKind) failure(ctx context.Context, log logging.Logger, operation str
 		return safeLogError(ctx, log, operation, err), false
 	}
 	switch {
-	case req.Previous:
+	case previous:
 		log.Debugw(ctx, "native log source has no previous instance", "operation", operation)
-		return logsv2.EndedError{Reason: reasonNoPrevious}, true
+		return siglogs.EndedError{Reason: reasonNoPrevious}, true
 	case slices.ContainsFunc(notStartedMessages, func(phrase string) bool { return strings.Contains(message, phrase) }):
 		log.Debugw(ctx, "native log source is not ready", "operation", operation)
-		return logsv2.ErrSourceNotReady, true
+		return siglogs.ErrSourceNotReady, true
 	}
 	_ = safeLogError(ctx, log, operation, err) // for the log: the class it gives is the one of a request that is wrong
 	return resourcev2.NewError("UNAVAILABLE", ""), false
@@ -268,26 +279,24 @@ var errCountBound = errors.New("replay count bound")
 // A reading of a range (a since time and no tail) is not counted: the count would read the whole range
 // once more, and the range is not bounded by a tail, so a large one would be read twice. Its replay is
 // unknown, and the session gets no caught-up mark for the source.
-func (k *logKind) replayCount(ctx *types.PluginContext, req logsv2.OpenRequest) (int64, error) {
-	log, base := logsLogger(ctx), logsBaseContext(ctx)
-	if req.SinceTime != nil && req.TailLines == 0 {
-		log.Debugw(base, "native log replay not counted: the range is read whole", "since", req.SinceTime.UTC().Format(time.RFC3339))
-		return 0, logsv2.ErrReplayUnknown
-	}
-	target, err := resolveLogTarget(ctx, req)
-	if err != nil {
-		return 0, safeLogError(base, log, "replay_count", err)
+func (k *logKind) countReplay(base context.Context, log logging.Logger, req openRequest) (int64, error) {
+	if req.since != nil && req.tail == 0 {
+		log.Debugw(base, "native log replay not counted: the range is read whole", "since", req.since.UTC().Format(time.RFC3339))
+		return 0, siglogs.ErrReplayUnknown
 	}
 	_, span := diag.Tracer().Start(base, "kubernetes.logs.replay.count", trace.WithAttributes(
-		attribute.Bool("include_previous", req.Previous),
-		attribute.Int64("tail_lines", req.TailLines),
+		attribute.Bool("include_previous", req.previous),
+		attribute.Int64("tail_lines", req.tail),
 	))
 	started := k.clock.Now()
 	var result replayResult
-	err = k.lend(base, logRoute(ctx, req.Origin.Route), func(nativeCtx context.Context, client kubernetes.Interface) error {
+	err := k.lend(base, req.route, func(nativeCtx context.Context, client kubernetes.Interface) error {
 		var err error
-		result, err = k.count(nativeCtx, log, client, target, req)
-		return err
+		result, err = k.count(nativeCtx, log, client, req)
+		if err != nil {
+			return err
+		}
+		return stillNamed(nativeCtx, client, req)
 	})
 	span.SetAttributes(
 		attribute.Int64("replay.lines", result.lines),
@@ -296,7 +305,7 @@ func (k *logKind) replayCount(ctx *types.PluginContext, req logsv2.OpenRequest) 
 	)
 	took := k.clock.Now().Sub(started)
 	if err != nil {
-		failure, expected := k.failure(base, log, "replay_count", req, err)
+		failure, expected := k.failure(base, log, "replay_count", req.previous, err)
 		if expected {
 			diag.EndSpan(span, nil, false)
 		} else {
@@ -308,7 +317,7 @@ func (k *logKind) replayCount(ctx *types.PluginContext, req logsv2.OpenRequest) 
 	if result.unknown {
 		log.Warnw(base, "native log replay not counted within its bound; this opening is never marked caught up",
 			"bound_ms", k.bound.Milliseconds(), "duration_ms", took.Milliseconds())
-		return 0, logsv2.ErrReplayUnknown
+		return 0, siglogs.ErrReplayUnknown
 	}
 	log.Debugw(base, "native log replay counted", "lines", result.lines, "bytes", result.bytes, "duration_ms", took.Milliseconds())
 	return result.lines, nil
@@ -321,8 +330,9 @@ func (k *logKind) replayCount(ctx *types.PluginContext, req logsv2.OpenRequest) 
 // until it is complete, so it is not one. Whether the container runs is asked, of the pod, only when
 // the log ends in such a record. The start of the body is looked at as the stream's is (see goneGuard):
 // the count of a log that is gone is the end of its source, as the stream's first read would be.
-func (k *logKind) count(ctx context.Context, log logging.Logger, client kubernetes.Interface, target logTarget, req logsv2.OpenRequest) (replayResult, error) {
-	opts := logOptions(req, target.container)
+func (k *logKind) count(ctx context.Context, log logging.Logger, client kubernetes.Interface, req openRequest) (replayResult, error) {
+	target := req.target
+	opts := logOptions(req)
 	opts.Follow = false
 	counting, stop := k.bounded(ctx)
 	defer stop()
@@ -342,7 +352,7 @@ func (k *logKind) count(ctx context.Context, log logging.Logger, client kubernet
 		return replayResult{}, err
 	}
 	lines := found.lines
-	if found.endsOpen && (req.Previous || req.Follow && k.notRunning(ctx, log, client, target)) {
+	if found.endsOpen && (req.previous || req.follow && k.notRunning(ctx, log, client, target)) {
 		lines++
 	}
 	return replayResult{lines: lines, bytes: found.bytes}, nil

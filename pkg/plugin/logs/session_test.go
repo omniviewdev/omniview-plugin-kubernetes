@@ -9,14 +9,15 @@ import (
 	"testing"
 	"time"
 
-	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
-	"github.com/omniviewdev/plugin-sdk/pkg/v2/logs/logtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/kubernetes"
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/rest"
+
+	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
+	"github.com/omniviewdev/plugin-sdk/pkg/v2/logs/logtest"
 
 	"github.com/omniviewdev/plugin-sdk/pkg/utils/timeutil"
 )

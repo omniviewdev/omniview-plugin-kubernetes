@@ -15,13 +15,14 @@ import (
 	"testing"
 	"time"
 
-	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
-	"github.com/omniviewdev/plugin-sdk/pkg/types"
-	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/attribute"
 	corev1 "k8s.io/api/core/v1"
+
+	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"github.com/omniviewdev/plugin-sdk/pkg/types"
+	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
 )
 
 // The replay count says how many lines at the head of the stream a follow opens are replay. Its

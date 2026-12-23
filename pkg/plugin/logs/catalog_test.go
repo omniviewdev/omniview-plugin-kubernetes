@@ -5,21 +5,22 @@ import (
 	"testing"
 	"time"
 
-	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/watch"
+
+	siglogs "github.com/omniviewdev/plugin-sdk/pkg/signals/logs"
 )
 
 // said describes events in a line each: "added ns/web-1/app", "removed ns/web-1/app" and, for an
 // event that has a reason, "updated ns/web-1/app: OOMKilled (exit code 137)".
-func said(events []logsv2.SourceEvent) []string {
+func said(events []siglogs.SourceEvent) []string {
 	out := []string{}
 	for _, event := range events {
-		line := map[logsv2.SourceEventType]string{
-			logsv2.SourceAdded: "added", logsv2.SourceUpdated: "updated", logsv2.SourceRemoved: "removed",
+		line := map[siglogs.SourceEventType]string{
+			siglogs.SourceAdded: "added", siglogs.SourceUpdated: "updated", siglogs.SourceRemoved: "removed",
 		}[event.Type] + " " + event.Source.ID
 		if event.Reason != "" {
 			line += ": " + event.Reason
@@ -29,7 +30,7 @@ func said(events []logsv2.SourceEvent) []string {
 	return out
 }
 
-func idsOf(sources []logsv2.LogSource) []string {
+func idsOf(sources []siglogs.LogSource) []string {
 	out := []string{}
 	for _, source := range sources {
 		out = append(out, source.ID)

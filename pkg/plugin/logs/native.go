@@ -7,11 +7,12 @@ import (
 	"io"
 	"sync"
 
+	"k8s.io/client-go/kubernetes"
+
 	"github.com/omniview/kubernetes/pkg/diag"
 	logging "github.com/omniviewdev/plugin-sdk/log"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
-	"k8s.io/client-go/kubernetes"
 )
 
 // ClientBorrower holds the selected native client until its callback returns.

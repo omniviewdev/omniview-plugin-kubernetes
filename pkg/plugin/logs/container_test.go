@@ -7,16 +7,17 @@ import (
 	"testing"
 	"time"
 
-	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	siglogs "github.com/omniviewdev/plugin-sdk/pkg/signals/logs"
 )
 
 // sourcesOf is the log sources of a described pod, without the restart texts.
-func sourcesOf(described []podSource) []logsv2.LogSource {
-	out := make([]logsv2.LogSource, 0, len(described))
+func sourcesOf(described []podSource) []siglogs.LogSource {
+	out := make([]siglogs.LogSource, 0, len(described))
 	for _, d := range described {
 		out = append(out, d.LogSource)
 	}
@@ -29,8 +30,8 @@ func TestContainerSourcesDescribeEachContainerOfAPod(t *testing.T) {
 
 	got := sourcesOf(containerSources(resourceDeployments, pod))
 
-	want := func(container string, isDefault bool) logsv2.LogSource {
-		return logsv2.LogSource{
+	want := func(container string, isDefault bool) siglogs.LogSource {
+		return siglogs.LogSource{
 			ID:       "ns/web-1/" + container,
 			Kind:     "container",
 			Label:    "web-1/" + container,
@@ -41,7 +42,7 @@ func TestContainerSourcesDescribeEachContainerOfAPod(t *testing.T) {
 		}
 	}
 	// Init containers first, then the regular ones, then the ephemeral ones: the order of the pod.
-	assert.Equal(t, []logsv2.LogSource{want("setup", false), want("app", true), want("side", true), want("debug", false)}, got)
+	assert.Equal(t, []siglogs.LogSource{want("setup", false), want("app", true), want("side", true), want("debug", false)}, got)
 }
 
 func TestAContainerHasNoInstanceUntilItHasAContainer(t *testing.T) {

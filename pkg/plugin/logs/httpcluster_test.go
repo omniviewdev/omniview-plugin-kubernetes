@@ -9,14 +9,15 @@ import (
 	"testing"
 	"time"
 
-	logging "github.com/omniviewdev/plugin-sdk/log"
-	"github.com/omniviewdev/plugin-sdk/pkg/utils/timeutil"
-	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	logging "github.com/omniviewdev/plugin-sdk/log"
+	siglogs "github.com/omniviewdev/plugin-sdk/pkg/signals/logs"
+	"github.com/omniviewdev/plugin-sdk/pkg/utils/timeutil"
 )
 
 // The paths of the API server that a session on the Deployment "web" of the namespace "ns" reads.
@@ -91,7 +92,7 @@ func (c *httpCluster) start(s subject, watches int) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		following.run(ctx, make(chan logsv2.SourceEvent, 16))
+		following.run(ctx, make(chan siglogs.SourceEvent, 16))
 	}()
 	c.t.Cleanup(func() {
 		cancel()
@@ -122,7 +123,7 @@ func (c *httpCluster) queries(path string, watch bool) []url.Values {
 func TestTheWatchesAskForBookmarks(t *testing.T) {
 	c := newHTTPCluster(t)
 
-	c.start(subject{resourceDeployments, "web", "ns", nil}, 2)
+	c.start(subject{resourceDeployments, "web", "ns", nil, ""}, 2)
 
 	for _, path := range []string{httpReplicaSets, httpPods} {
 		watches := c.queries(path, true)
@@ -135,7 +136,7 @@ func TestTheWatchesAskForBookmarks(t *testing.T) {
 func TestTheListsMayBeAnsweredFromTheCacheOfTheAPIServer(t *testing.T) {
 	c := newHTTPCluster(t)
 
-	c.start(subject{resourceDeployments, "web", "ns", nil}, 2)
+	c.start(subject{resourceDeployments, "web", "ns", nil, ""}, 2)
 
 	for _, path := range []string{httpReplicaSets, httpPods} {
 		lists := c.queries(path, false)

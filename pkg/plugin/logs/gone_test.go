@@ -6,10 +6,11 @@ import (
 	"testing"
 	"time"
 
-	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
-	"github.com/omniviewdev/plugin-sdk/pkg/v2/logs/logtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
+	"github.com/omniviewdev/plugin-sdk/pkg/v2/logs/logtest"
 )
 
 // goneID is the ID of a container that the runtime no longer has.
