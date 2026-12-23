@@ -6,7 +6,9 @@
     {"type":"helm:releases","identity":["namespace"],"query":["namespace"],"links":["member_of"]},
     {"type":"helm:repositories","identity":["domain"],"query":["domain"]},
     {"type":"k8s:/configmaps","identity":["namespace"],"query":["namespace","name"],"updates":[{"dimension":"name","match":"any"},{"dimension":"namespace","match":"any"}],"links":["owns"]},
-    {"type":"k8s:/nodes","identity":[],"query":["name"],"updates":[{"dimension":"name","match":"any"}],"links":["owns"]},
+    {"type":"k8s:/nodes","identity":[],"query":["name"],"updates":[{"dimension":"name","match":"any"}],"links":["owns"],"relationships":[
+      {"type":"owns","targetType":"k8s:karpenter.sh/nodeclaims","label":"owned by","direction":"incoming","extractor":{"method":"fieldPath","fieldPath":"metadata.ownerReferences.#(kind==\"NodeClaim\").name"},"targetScope":[],"scopeExtractors":null}
+    ]},
     {"type":"k8s:/persistentvolumeclaims","identity":["namespace"],"query":["namespace","name"],"updates":[{"dimension":"name","match":"any"},{"dimension":"namespace","match":"any"}],"links":["owns"],"relationships":[
       {"type":"uses","targetType":"k8s:/persistentvolumes","label":"uses","extractor":{"method":"fieldPath","fieldPath":"spec.volumeName"},"targetScope":[],"scopeExtractors":null},
       {"type":"uses","targetType":"k8s:storage.k8s.io/storageclasses","label":"uses","extractor":{"method":"fieldPath","fieldPath":"spec.storageClassName"},"targetScope":[],"scopeExtractors":null}
@@ -151,6 +153,14 @@
     {"type":"k8s:elbv2.k8s.aws/targetgroupbindings","identity":["namespace"],"query":["namespace","name"],"updates":[{"dimension":"name","match":"any"},{"dimension":"namespace","match":"any"}],"links":["owns"],"relationships":[
       {"type":"uses","targetType":"k8s:/services","label":"registers the Pods of","extractor":{"method":"fieldPath","fieldPath":"spec.serviceRef.name"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]}
     ]},
+    {"type":"k8s:karpenter.k8s.aws/ec2nodeclasses","identity":[],"query":["name"],"updates":[{"dimension":"name","match":"any"}],"links":["owns"]},
+    {"type":"k8s:karpenter.sh/nodeclaims","identity":[],"query":["name"],"updates":[{"dimension":"name","match":"any"}],"links":["owns"],"relationships":[
+      {"type":"owns","targetType":"k8s:karpenter.sh/nodepools","label":"owned by","direction":"incoming","extractor":{"method":"fieldPath","fieldPath":"metadata.ownerReferences.#(kind==\"NodePool\").name"},"targetScope":[],"scopeExtractors":null},
+      {"type":"uses","targetType":"k8s:karpenter.k8s.aws/ec2nodeclasses","label":"uses","extractor":{"method":"fieldPath","fieldPath":"[spec.nodeClassRef]|#(kind==\"EC2NodeClass\").name"},"targetScope":[],"scopeExtractors":null}
+    ]},
+    {"type":"k8s:karpenter.sh/nodepools","identity":[],"query":["name"],"updates":[{"dimension":"name","match":"any"}],"links":["owns"],"relationships":[
+      {"type":"uses","targetType":"k8s:karpenter.k8s.aws/ec2nodeclasses","label":"uses","extractor":{"method":"fieldPath","fieldPath":"[spec.template.spec.nodeClassRef]|#(kind==\"EC2NodeClass\").name"},"targetScope":[],"scopeExtractors":null}
+    ]},
     {"type":"k8s:networking.k8s.io/ingressclasses","identity":[],"query":["name"],"updates":[{"dimension":"name","match":"any"}],"links":["owns"]},
     {"type":"k8s:networking.k8s.io/ingresses","identity":["namespace"],"query":["namespace","name"],"updates":[{"dimension":"name","match":"any"},{"dimension":"namespace","match":"any"}],"links":["owns"],"relationships":[
       {"type":"uses","targetType":"k8s:/services","label":"routes to","extractor":{"method":"fieldPath","fieldPath":"spec.rules.#.http.paths.#.backend.service.name|@flatten"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]},
@@ -183,6 +193,10 @@
   "members": [
     {"type":"k8s:/nodes","name":"node-a"},
     {"type":"k8s:/nodes","name":"node-b"},
+    {"type":"k8s:/nodes","name":"node-karpenter"},
+    {"type":"k8s:karpenter.sh/nodeclaims","name":"default-abc"},
+    {"type":"k8s:karpenter.sh/nodepools","name":"default"},
+    {"type":"k8s:karpenter.k8s.aws/ec2nodeclasses","name":"al2023"},
     {"type":"k8s:/serviceaccounts","namespace":"shop","name":"web-sa"},
     {"type":"k8s:/serviceaccounts","namespace":"shop","name":"builder"},
     {"type":"k8s:/serviceaccounts","namespace":"ci","name":"deployer"},
