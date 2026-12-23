@@ -13,7 +13,6 @@
   },
   "include": [
     "vite.config.ts",
-    "vitest.config.ts",
-    "vite/**/*.ts",
+    "vitest.config.ts"
   ]
 }
