@@ -60,6 +60,16 @@ func TestAnEKSContextThatNamesAProfileStatesHowItSignsIn(t *testing.T) {
 	}, signInsOfExec(t, getToken(append([]string{"--role-arn", signInRole}, full...), "AWS_CONFIG_FILE", file)))
 }
 
+// `aws eks update-kubeconfig --role-arn` writes `--role`.
+func TestABlockWithAProfileAndRoleStatesItsRole(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "aws-config")
+
+	assert.Equal(t, link.SignIns{
+		profileSignIn(t, file, map[string]string{"cluster": "c1", "region": "eu-west-1", "role": signInRole}),
+		{Kind: link.KindAWSARN, Value: signInRole, Parameters: nil},
+	}, signInsOfExec(t, getToken([]string{"--cluster-name", "c1", "--region", "eu-west-1", "--profile", "prod", "--role", signInRole}, "AWS_CONFIG_FILE", file)))
+}
+
 func TestTheProfilesFileIsTheExecsThenTheProcesssThenTheDefault(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
