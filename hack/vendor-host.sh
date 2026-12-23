@@ -4,9 +4,8 @@
 #
 #   ui/vendor/omniviewdev-kit-<version>.tgz         `pnpm pack` of packages/kit
 #   ui/vendor/omniviewdev-runtime-<version>.tgz     `pnpm pack` of packages/omniviewdev-runtime (shared `./ui/v2` and types-only `./ui/pages/v1`)
-#   ui/vendor/omniviewdev-vite-plugin-<version>.tgz `pnpm pack` of packages/omniviewdev-vite-plugin: the preset (`omniviewExtensionsV1()`) that compiles the extension descriptor in a build and serves the page and the descriptor from a dev server
+#   ui/vendor/omniviewdev-vite-plugin-<version>.tgz `pnpm pack` of packages/omniviewdev-vite-plugin: the build helper (`omniviewBundleV1()`), which holds the list of names the host shares, refuses what the host would refuse, compiles the extension descriptor and serves the page and the descriptor from a dev server
 #   ui/vendor/omniviewdev-kubernetes-extension-points-<version>.tgz  this owner's public point package, built against the packed runtime
-#   ui/vendor/shared-specifiers.json                the names the host's loader serves to a new-UI bundle (ui-next/plugins/loader/specifiers.ts)
 #   ui/vendor/HOST_COMMIT                           the exact revision of the host dependencies and contract
 #
 # Until those host packages are available together under a public dist-tag, the plugin builds against
@@ -34,7 +33,7 @@ stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 
 # Reject an incompatible host before building or replacing the current vendor set.
-node --input-type=module - "$host/ui-next/plugins/loader/specifiers.ts" "$host/packages/omniviewdev-runtime/package.json" >"$stage/shared-specifiers.json" <<'NODE'
+node --input-type=module - "$host/ui-next/plugins/loader/specifiers.ts" "$host/packages/omniviewdev-runtime/package.json" <<'NODE'
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 const { SHARED_SPECIFIERS_V1 } = await import(pathToFileURL(process.argv[2]).href);
@@ -47,7 +46,6 @@ if (!runtime.exports?.['./ui/pages/v1']?.types) {
   console.error('The host checkout does not export the @omniviewdev/runtime/ui/pages/v1 types; vendor from a host commit that does.');
   process.exit(1);
 }
-process.stdout.write(`${JSON.stringify(SHARED_SPECIFIERS_V1, null, 2)}\n`);
 NODE
 
 # All host packages come from the same checkout; the Vite compiler uses the same runtime as the author.
@@ -78,7 +76,7 @@ tar -xzf "$packs"/omniviewdev-runtime-*.tgz -C "$points/node_modules/@omniviewde
 
 # Do not discard a working vendor set if the contract fails to compile, or remove unrelated archives.
 rm -f "$vendor"/{omniviewdev-kit-,omniviewdev-runtime-,omniviewdev-vite-plugin-,omniviewdev-kubernetes-extension-points-}*.tgz
-mv "$packs"/*.tgz "$stage/shared-specifiers.json" "$vendor/"
+mv "$packs"/*.tgz "$vendor/"
 printf '%s\n' "$commit" >"$vendor/HOST_COMMIT"
 
 # Refresh the file specs for the three host packages. The contract keeps its exact registry version:

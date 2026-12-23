@@ -1,5 +1,5 @@
 /* What the landing's table draws that no part of the kit does: the identity of a connection, whose name is a control that opens it. Plugin CSS: the build folds it into the bundle inside `@layer ov.plugin`
-   (vite/omniview.ts), below the kit's components, so a part's own rule always wins over this file. The measures are those of the kit's `IdentityCell`, which this is the same as but for the name. */
+   (`omniviewBundleV1()`), below the kit's components, so a part's own rule always wins over this file. The measures are those of the kit's `IdentityCell`, which this is the same as but for the name. */
 
 /* A tile and a name over a second line. */
 .identity {

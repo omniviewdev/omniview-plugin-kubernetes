@@ -27,7 +27,7 @@ editors, the old UI's tests and tooling) describe `main`; they are rewritten whe
 **The bundle.** `ui/dist/assets/entry.js`, one SystemJS bundle that exports `contributionV1` (`ui/src/entry.ts`): the sidebar entry Workloads › Pods and the
 Pods list page with its data hook. It imports only `react`, `@omniviewdev/kit` and the runtime's curated `@omniviewdev/runtime/ui/v2`, all served by the
 host as shared modules. Hosts that only share `@omniviewdev/runtime/ui/v1` cannot load this bundle. The extension SDK's pure builders and the owner's point references are bundled locally;
-`ui/scripts/check-bundle.mjs` rejects external imports the host does not share.
+The build helper (`omniviewBundleV1()`, in `ui/vite.config.ts`) rejects external imports the host does not share.
 
 **Public UI extension points.** The package [`@omniviewdev/kubernetes-extension-points@1.1.0`](ui/extension-points/index.ts) exposes these named root exports:
 
@@ -204,7 +204,7 @@ runtime setters and rejects the retired notification import before packaging.
 This targeted artifact check does not prove compatibility with every desktop
 API or replace an installed-host render smoke test.
 
-On `feature/ui-next` this guard goes with the old bundle: `ui/scripts/check-bundle.mjs` reads the new bundle's `System.register` dependency list instead
+On `feature/ui-next` this guard goes with the old bundle: the build helper reads the new bundle's dependencies instead
 (see "The new UI on `feature/ui-next`").
 Before publishing, install the packaged plugin in the intended desktop release,
 open the cluster list, create and delete a folder, open cluster resources, and
@@ -459,7 +459,7 @@ ControllerRevisions have no workload detail routes in this UI.
 ## Frontend CI
 
 On `feature/ui-next` the `UI checks` job of `PR Validation` (`.github/workflows/pr.yml`) runs the plugin's own checks: frozen install, lint, tests, the
-script tests, and the build, which type-checks, bundles and reads the finished bundle with `scripts/check-bundle.mjs`. The host's `--kubernetes-checks`
+script tests, and the build, which type-checks and bundles with `omniviewBundleV1()`, which refuses a bundle the host would refuse. The host's `--kubernetes-checks`
 runner of `main` is not run here: it drives the old UI, which this branch no longer builds. The kit and the runtime come from `ui/vendor/` (see "The new UI
 on `feature/ui-next`"), so the job needs no npm dist-tag.
 
@@ -1567,7 +1567,7 @@ to use a production cluster.
 │   │   └── pods/           # the Pods list page: definition, cells, usePodsPage
 │   │       └── data/       # the Pods data layer: row model, Pod definition, usePods
 │   ├── vendor/             # the kit and the runtime as packed tarballs of one host commit
-│   └── scripts/            # check-bundle.mjs: the host loader's pre-flight on the build
+│   └── scripts/            # the script tests and the compatibility lint
 ├── visuals/                # Visual packs (kinds, observability, platform), glyphs/, brands/, LICENSE and NOTICE
 ├── plugin.yaml             # Plugin manifest
 └── plugin.json             # Plugin metadata & component registry

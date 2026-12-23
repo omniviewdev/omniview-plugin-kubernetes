@@ -1,5 +1,5 @@
 /* The certificate viewer: a chain to choose from and, beside it, the General and Details of the one chosen. Made of kit parts and a few plain boxes; this is how they sit. Plugin CSS: the build folds it into the bundle inside `@layer ov.plugin`
-   (vite/omniview.ts), below the kit's components, so a part's own rule always wins over this file. Tokens only. */
+   (`omniviewBundleV1()`), below the kit's components, so a part's own rule always wins over this file. Tokens only. */
 
 .viewer {
   display: flex;

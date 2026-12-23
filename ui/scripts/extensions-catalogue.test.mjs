@@ -176,7 +176,7 @@ testWithOwner("the host's decoder accepts the catalogue of the canonical build, 
     }
     assert.deepEqual([manifest.offers, manifest.bindings], [[], []]);
     assert.ok(!files.includes('extensions.js') && !files.includes('views.js'), files.join(', '));
-    assert.ok(!stdout.includes('extension points are declared only'), 'the canonical build declares its points and says nothing of having none');
+    assert.ok(!stdout.includes('no extensions.v1.json'), 'the canonical build declares its points and says nothing of having none');
     // The catalogue belongs to the plugin installed as `kubernetes`: under another ID the host refuses it, which is why a build for another ID must not carry it (below).
     assert.throws(
       () => decodeExtensionManifest('kubernetes-qa', text),
@@ -189,7 +189,7 @@ test('a build for another plugin ID packages the page, claims none of the canoni
   const { files, stdout } = await build('kubernetes-qa');
   assert.ok(files.includes('entry.js'), files.join(', '));
   assert.ok(!files.includes('extensions.v1.json'), files.join(', '));
-  assert.equal(stdout.match(/extension points are declared only for plugin id kubernetes; this build has none/g)?.length, 1, stdout);
+  assert.equal(stdout.match(/no extensions\.v1\.json: the descriptor declares plugin "kubernetes" and this build is for "kubernetes-qa"/g)?.length, 1, stdout);
 });
 
 // What a contributor writes against the owner's published package: the test-only contributors of the Pod points (`fixtures/pod-contributor` and `fixtures/pod-gates`) and of the Deployment and Service points (`fixtures/workload-contributor`), each
