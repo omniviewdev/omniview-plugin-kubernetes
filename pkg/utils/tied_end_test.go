@@ -5,7 +5,9 @@ import (
 	"io"
 	"net"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/rest"
@@ -86,6 +88,70 @@ func TestWhatIsReadAsTheSessionEndsIsNotHandedOn(t *testing.T) {
 
 	session, end = endedSession()
 	require.Nil(t, fencedSizes{TerminalSizeQueue: endingSize{end}, session: session}.Next())
+}
+
+// heldConn is a connection with a write that is already with the kernel: closing it does not stop that write, and a
+// second close returns at once, as net.Conn's does.
+type heldConn struct {
+	net.Conn
+	writing, let chan struct{}
+	closed       atomic.Bool
+	written      atomic.Int32
+}
+
+func (c *heldConn) Write(p []byte) (int, error) {
+	if c.written.Add(1) == 1 {
+		close(c.writing)
+		<-c.let
+	}
+	return len(p), nil
+}
+
+func (c *heldConn) Close() error {
+	if c.closed.Swap(true) {
+		return net.ErrClosed
+	}
+	return nil
+}
+
+// The end of a session returns only once no write of its connections is in flight, whoever closed them first, and
+// nothing is written after it.
+func TestTheEndOfASessionWaitsForAWriteInFlight(t *testing.T) {
+	for name, closedByItsStream := range map[string]bool{"closed by the end": false, "closed by its stream first": true} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				session, end := endedSession()
+				held := &heldConn{writing: make(chan struct{}), let: make(chan struct{})}
+				conn, err := ownedDial(session, func(context.Context, string, string) (net.Conn, error) { return held, nil })(t.Context(), "tcp", "")
+				require.NoError(t, err)
+				go func() { _, _ = conn.Write([]byte("typed")) }()
+				<-held.writing
+				if closedByItsStream {
+					go func() { _ = conn.Close() }()
+					synctest.Wait()
+				}
+
+				ended := make(chan struct{})
+				go func() {
+					defer close(ended)
+					end()
+				}()
+				synctest.Wait()
+				select {
+				case <-ended:
+					t.Error("the end returned with a write in flight")
+				default:
+				}
+				close(held.let)
+				<-ended
+
+				n, err := conn.Write([]byte("after"))
+				require.Zero(t, n)
+				require.ErrorIs(t, err, net.ErrClosed)
+				require.EqualValues(t, 1, held.written.Load(), "a write reached the connection after the end")
+			})
+		})
+	}
 }
 
 // A connection of an upgrade is closed when the end of its session returns, and none is dialed after it.

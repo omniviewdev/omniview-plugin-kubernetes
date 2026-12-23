@@ -30,9 +30,11 @@ import (
 // watchedConn counts what is written to it once the end of its session has returned.
 type watchedConn struct {
 	net.Conn
-	closed atomic.Bool
-	late   *atomic.Int64
-	over   *atomic.Bool
+	closed  atomic.Bool
+	wrote   atomic.Bool
+	writing atomic.Int32
+	late    *atomic.Int64
+	over    *atomic.Bool
 }
 
 func (c *watchedConn) Close() error {
@@ -41,9 +43,15 @@ func (c *watchedConn) Close() error {
 	return err
 }
 
+// Write counts by order and not by the clock: what is late began after the end had returned, and what is still in
+// flight as the end returns is seen by writing.
 func (c *watchedConn) Write(p []byte) (int, error) {
+	began := c.over.Load()
+	c.wrote.Store(true)
+	c.writing.Add(1)
+	defer c.writing.Add(-1)
 	n, err := c.Conn.Write(p)
-	if n > 0 && c.over.Load() {
+	if n > 0 && began {
 		c.late.Add(int64(n))
 	}
 	return n, err
@@ -89,9 +97,10 @@ func upgrades(t *testing.T, websocketRefused bool) *httptest.Server {
 	}))
 }
 
-// The end of a session, at whatever moment of its stream it comes, closes every connection of the stream before it returns,
-// and nothing is written to the cluster after it: a terminal over either upgrade, and a port forward. It also shows that
-// the configuration's own dialer makes those connections.
+// The end of a session, at whatever moment of its stream it comes, closes every connection that the stream has written to
+// before it returns, and nothing is written to the cluster after it: a terminal over either upgrade, and a port forward.
+// A connection that was still being dialed is closed as its dial returns, with nothing sent over it. It also shows that the
+// configuration's own dialer makes those connections.
 func TestEveryConnectionOfAStreamIsClosedWhenItsEndReturns(t *testing.T) {
 	for _, kind := range []string{"websocket", "spdy", "forward"} {
 		t.Run(kind, func(t *testing.T) {
@@ -137,11 +146,14 @@ func TestEveryConnectionOfAStreamIsClosedWhenItsEndReturns(t *testing.T) {
 				}()
 				time.Sleep(time.Duration(i) * 500 * time.Microsecond) // where in the stream's life the end comes is the case
 				end()
-				over.Store(true)
 				mu.Lock()
+				for _, conn := range conns {
+					require.Zero(t, conn.writing.Load(), "a write was in flight as the end returned")
+				}
+				over.Store(true)
 				dialed += len(conns)
 				for _, conn := range conns {
-					if !conn.closed.Load() {
+					if conn.wrote.Load() && !conn.closed.Load() {
 						open++
 					}
 				}
@@ -149,6 +161,11 @@ func TestEveryConnectionOfAStreamIsClosedWhenItsEndReturns(t *testing.T) {
 				time.Sleep(3 * time.Millisecond)
 				close(stop)
 				<-done
+				mu.Lock()
+				for _, conn := range conns {
+					require.True(t, conn.closed.Load(), "the stream is over with a connection open")
+				}
+				mu.Unlock()
 				api.CloseClientConnections()
 				api.Close()
 			}

@@ -100,12 +100,15 @@ func ownedDial(
 		if err != nil || ends == nil {
 			return conn, err
 		}
-		remove, ok := ends.Add(func() { _ = conn.Close() })
+		owned := &endedConn{Conn: conn}
+		owned.drained.L = &owned.mu
+		remove, ok := ends.Add(func() { _ = owned.shut() })
 		if !ok {
 			_ = conn.Close()
 			return nil, errSessionEnded
 		}
-		return &endedConn{Conn: conn, remove: remove}, nil
+		owned.remove = remove
+		return owned, nil
 	}
 }
 
@@ -189,15 +192,52 @@ func ownedWebSocketExecutor(session context.Context, config *rest.Config, target
 	return remotecommand.NewWebSocketExecutor(owned, http.MethodGet, target.String())
 }
 
-// endedConn leaves the Ends of its session once it is closed.
+// endedConn leaves the Ends of its session once it is closed. Its Close returns only once no write is in flight, and no
+// write is made after it: closing a connection that another is closing returns at once, with a write perhaps still in it.
 type endedConn struct {
 	net.Conn
 	remove func()
+	// mu guards writing, the writes in flight, and closed; drained says that a write has returned.
+	mu      sync.Mutex
+	drained sync.Cond
+	writing int
+	closed  bool
+}
+
+func (c *endedConn) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return 0, net.ErrClosed
+	}
+	c.writing++
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.writing--
+		c.drained.Broadcast()
+	}()
+	return c.Conn.Write(p)
 }
 
 func (c *endedConn) Close() error {
+	err := c.shut()
+	c.remove() // only now: until then the end of the session waits here too
+	return err
+}
+
+// shut closes the connection, which ends a write that waits on the peer, and waits for the writes in flight.
+func (c *endedConn) shut() error {
+	c.mu.Lock()
+	c.closed = true
+	c.mu.Unlock()
 	err := c.Conn.Close()
-	c.remove()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for c.writing > 0 {
+		c.drained.Wait()
+	}
 	return err
 }
 
