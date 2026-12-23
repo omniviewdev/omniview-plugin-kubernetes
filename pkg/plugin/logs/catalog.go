@@ -260,17 +260,11 @@ func (c *catalog) controls(rs *appsv1.ReplicaSet) bool {
 
 // belongs says whether the pod called name is a pod of the workload.
 func (c *catalog) belongs(name string, pod *seenPod) bool {
-	switch c.resource {
-	case resourcePods:
+	if c.resource == resourcePods {
 		return name == c.name
-	case resourceDeployments:
-		if c.byName {
-			return pod.hash != "" && pod.replicaSet == c.name+"-"+pod.hash
-		}
-		_, ok := c.owned[pod.controller]
-		return ok
 	}
-	return pod.controller != "" && pod.controller == c.uid
+	workload := Workload{Resource: c.resource, Name: c.name, UID: c.uid, ReplicaSets: c.owned, ByName: c.byName}
+	return workload.Owns(pod.controller, pod.replicaSet, pod.hash)
 }
 
 // podsOf is the names of the pods that the controller with this UID controls.
