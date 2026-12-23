@@ -297,7 +297,7 @@ function useFakeTarget({
 }
 
 const SOURCE = { owner: 'sessions', key: 'audience:digest' } as const;
-const REFUSED = { code: 'FORBIDDEN', message: 'Access to this data was refused.' } as const;
+const REFUSED = { code: 'FORBIDDEN', class: 'denied', message: 'Access to this data was refused.' } as const;
 
 /**
  * The state a binding's reader has, in the words the host tells (`DataState`; docs/views/MIGRATING.md, "The early first page"): the shapes of one reader of a source session, by what the source says. A test says what the
@@ -312,9 +312,9 @@ export const dataStates = {
   ready: ({ coverage = 'complete', live = true, asOf = '2026-12-20T10:00:01.000Z' }: { readonly coverage?: DataState['coverage']; readonly live?: boolean; readonly asOf?: string } = {}): DataState => ({ phase: 'ready', freshness: live ? 'live' : 'stale', coverage, asOf, source: SOURCE }),
   /** A snapshot that is awaited again, over the rows the view holds. */
   resync: (asOf = '2026-12-20T10:00:01.000Z'): DataState => ({ phase: 'loading', freshness: 'stale', coverage: 'unknown', asOf, source: SOURCE }),
-  denied: (code = 'FORBIDDEN'): DataState => ({ phase: 'denied', freshness: 'stale', coverage: 'unknown', source: SOURCE, error: { code, message: code === REFUSED.code ? REFUSED.message : 'Access to this data was refused.' } }),
-  unavailable: (asOf?: string): DataState => ({ phase: 'unavailable', freshness: 'stale', coverage: 'unknown', ...(asOf === undefined ? {} : { asOf }), source: SOURCE, error: { code: 'UNAVAILABLE', message: 'This data cannot be reached right now.' } }),
-  failed: (asOf?: string): DataState => ({ phase: 'failed', freshness: 'stale', coverage: 'unknown', ...(asOf === undefined ? {} : { asOf }), source: SOURCE, error: { code: 'INTERNAL', message: 'This data could not be read.' } }),
+  denied: (code = 'FORBIDDEN'): DataState => ({ phase: 'denied', freshness: 'stale', coverage: 'unknown', source: SOURCE, error: { ...REFUSED, code } }),
+  unavailable: (asOf?: string): DataState => ({ phase: 'unavailable', freshness: 'stale', coverage: 'unknown', ...(asOf === undefined ? {} : { asOf }), source: SOURCE, error: { code: 'UNAVAILABLE', class: 'offline', message: 'This data cannot be reached right now.' } }),
+  failed: (asOf?: string): DataState => ({ phase: 'failed', freshness: 'stale', coverage: 'unknown', ...(asOf === undefined ? {} : { asOf }), source: SOURCE, error: { code: 'INTERNAL', class: 'internal', message: 'This data could not be read.' } }),
   /** The view was closed: the host's reset that says closed, or a binding that is not open. */
   idle: (): DataState => ({ phase: 'idle', freshness: 'stale', coverage: 'unknown', source: SOURCE }),
 };
