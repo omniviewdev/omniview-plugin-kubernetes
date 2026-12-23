@@ -11,8 +11,10 @@ import { hostRecord } from '../../kinds/testing';
 // A workload with Pods offers Logs through the host panel. A CronJob has no Pods of its own and offers no Logs control.
 vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
+  const { useFakeBinding } = await import('../../history/fakeBinding');
   return {
     ...actual,
+    useBinding: useFakeBinding,
     useConnections: vi.fn(),
     openLogSession: vi.fn(),
     openLogStream: vi.fn(() => {

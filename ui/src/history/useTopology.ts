@@ -1,9 +1,9 @@
 import { changeDensityOf, changeTimes, instantFromMillis, observedBandsOf, parseInstant, undatedChangeTimes, type GraphFlowDirection, type GraphStructureControls, type RangePresetValue, type TimeBand, type TimeBucket, type TimeSpan, type TimeZoneMode } from '@omniviewdev/kit';
-import { coverageUnitsOf, graphLenses, graphLensChoices, isCancelledError, offeredGraphLenses, sameNeighbourhood, sceneOf, settledMillis, type GraphHistoryNeighbourhood, type GraphHistoryResource, type HistoryHostV1, type ResourceReference, type Scene } from '@omniviewdev/runtime/ui/v2';
+import { coverageUnitsOf, graphLenses, graphLensChoices, isCancelledError, offeredGraphLenses, sameNeighbourhood, sceneOf, settledMillis, type GraphNeighbourhood, type GraphResource, type ResourceReference, type Scene } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { stripOf } from './axis';
-import { follow } from './follow';
+import { useFollowedRead, useMoves, type PageGraph } from './pageGraph';
 import { TOPOLOGY_GROUPS, TOPOLOGY_SCENE } from './topology';
 import { isUnavailable } from './unavailable';
 
@@ -21,7 +21,7 @@ const KIT = { parseInstant };
 /** What a read is while the host answers that it is not reading the kind just now (`UNAVAILABLE`): it is read again by the next change the host tells of, and it is neither a failure nor an empty answer. */
 type Starting = { readonly kind: 'starting' };
 
-export type GraphRead = { readonly kind: 'loading' } | Starting | { readonly kind: 'failed' } | { readonly kind: 'ready'; readonly scene: Scene<GraphHistoryResource>; readonly neighbourhood: GraphHistoryNeighbourhood };
+export type GraphRead = { readonly kind: 'loading' } | Starting | { readonly kind: 'failed' } | { readonly kind: 'ready'; readonly scene: Scene<GraphResource>; readonly neighbourhood: GraphNeighbourhood };
 
 type CoverageRead = { readonly kind: 'loading' } | Starting | { readonly kind: 'failed' } | { readonly kind: 'ready'; readonly bands: readonly TimeBand[] | undefined };
 type ChangesRead =
@@ -37,6 +37,8 @@ export type AxisRead = { readonly coverage: CoverageRead; readonly changes: Chan
 export type Topology = {
   readonly graph: GraphRead;
   readonly axis: AxisRead;
+  /** Whether the host keeps the reads current. */
+  readonly live: boolean;
   /** `live`, or the instant the graph is of. */
   readonly at: string;
   /** The graph of `at` is being read while the one before is drawn. */
@@ -144,7 +146,7 @@ function useDrawing(read: GraphRead, kindName: (type: string) => string): Drawin
  * again for each live answer, and when its range moves. A read that is replaced ends, one that fails is `failed` with a retry of its own (and the next change reads it again), and a read that was cut is said to be. A read the host answers `UNAVAILABLE` is
  * `starting`, and the next change reads it again; what is already drawn stays drawn meanwhile. An answer that says what the last said keeps the last, so that nothing that is drawn is made again for it.
  */
-export function useTopology({ history, reference, historyStart, kindName }: { readonly history: HistoryHostV1; readonly reference: ResourceReference; readonly historyStart: string; readonly kindName: (type: string) => string }): TopologyView {
+export function useTopology({ page, reference, historyStart, kindName }: { readonly page: PageGraph; readonly reference: ResourceReference; readonly historyStart: string; readonly kindName: (type: string) => string }): TopologyView {
   const key = JSON.stringify(reference.address);
   const [at, setAt] = useState('live');
   const [chosen, setPreset] = useState<RangePresetValue>('24h');
@@ -157,40 +159,39 @@ export function useTopology({ history, reference, historyStart, kindName }: { re
   const [answers, setAnswers] = useState(0);
   const now = instantFromMillis(nowMs);
 
-  useEffect(
-    () =>
-      follow(
-        history,
-        async (signal) =>
-          history.neighbourhood({ reference, ...(at === 'live' ? {} : { at }), up: DEPTH, down: DEPTH, maxNodes: MAX_NODES }, { signal }).then(
-            (neighbourhood) => {
-              setGraphHeld((held) => {
-                const was = held.key === key && held.at === at && held.read.kind === 'ready' ? held.read : undefined;
-                return was !== undefined && sameNeighbourhood(was.neighbourhood, neighbourhood) ? held : { key, at, read: { kind: 'ready', scene: sceneOf(neighbourhood, { ...TOPOLOGY_SCENE, kindName }), neighbourhood } };
-              });
-              if (at === 'live') {
-                setNowMs(settledMillis(neighbourhood, KIT) ?? Date.now());
-                setAnswers((count) => count + 1);
-              }
-            },
-            (error: unknown) => {
-              if (isCancelledError(error)) {
-                return;
-              }
+  const readGraph = useCallback(
+    async (signal: AbortSignal) => {
+      const target = { pluginID: page.pluginID, route: page.route, reference };
+      await page.host.neighbourhood({ target, ...(at === 'live' ? {} : { at }), up: DEPTH, down: DEPTH, maxNodes: MAX_NODES }, { signal }).then(
+        (neighbourhood) => {
+          setGraphHeld((held) => {
+            const was = held.key === key && held.at === at && held.read.kind === 'ready' ? held.read : undefined;
+            return was !== undefined && sameNeighbourhood(was.neighbourhood, neighbourhood) ? held : { key, at, read: { kind: 'ready', scene: sceneOf(neighbourhood, { ...TOPOLOGY_SCENE, kindName }), neighbourhood } };
+          });
+          if (at === 'live') {
+            setNowMs(settledMillis(neighbourhood, KIT) ?? Date.now());
+            setAnswers((count) => count + 1);
+          }
+        },
+        (error: unknown) => {
+          if (isCancelledError(error)) {
+            return;
+          }
 
-              setGraphHeld((held) => {
-                if (!isUnavailable(error)) {
-                  return { key, at, read: { kind: 'failed' } };
-                }
+          setGraphHeld((held) => {
+            if (!isUnavailable(error)) {
+              return { key, at, read: { kind: 'failed' } };
+            }
 
-                return held.key === key && held.at === at && held.read.kind === 'ready' ? held : { key, at, read: STARTING };
-              });
-            },
-          ),
-        { again: () => at === 'live' },
-      ),
-    [history, reference, key, at, attempt.graph, kindName],
+            return held.key === key && held.at === at && held.read.kind === 'ready' ? held : { key, at, read: STARTING };
+          });
+        },
+      );
+    },
+    [page, reference, key, at, kindName],
   );
+  const moves = useMoves(page, reference, DEPTH, DEPTH);
+  useFollowedRead(readGraph, moves.data + moves.recording, moves.live, () => at === 'live', attempt.graph);
 
   const graph = graphHeld.key === key ? graphHeld.read : LOADING;
   const busy = graphHeld.key !== key || graphHeld.at !== at;
@@ -212,7 +213,7 @@ export function useTopology({ history, reference, historyStart, kindName }: { re
     const settle = (change: (current: AxisRead) => AxisRead): void => {
       setAxisHeld((current) => ({ key: axisKey, read: change(current.key === axisKey ? current.read : AXIS_LOADING) }));
     };
-    history.coverage({ units, from, to }, { signal }).then(
+    page.host.coverage({ target: { pluginID: page.pluginID, route: page.route }, units, from, to }, { signal }).then(
       (reply) => {
         settle((current) => ({ ...current, coverage: { kind: 'ready', bands: observedBandsOf({ coverage: reply, range: span, recordStart: start, kindName }) } }));
       },
@@ -229,7 +230,7 @@ export function useTopology({ history, reference, historyStart, kindName }: { re
         settle((current) => ({ ...current, coverage: { kind: 'failed' } }));
       },
     );
-    history.changes({ reference, up: DEPTH, down: DEPTH, from, to, limit: CHANGES_LIMIT }, { signal }).then(
+    page.host.changes({ target: { pluginID: page.pluginID, route: page.route, reference }, up: DEPTH, down: DEPTH, from, to, limit: CHANGES_LIMIT }, { signal }).then(
       (reply) => {
         const cut = reply.next !== '' || reply.truncation.truncated;
         const times = changeTimes([reply]);
@@ -251,7 +252,7 @@ export function useTopology({ history, reference, historyStart, kindName }: { re
     return () => {
       controller.abort();
     };
-  }, [history, reference, units, axisKey, from, to, bucketMinutes, start, attempt.axis, answers, kindName]);
+  }, [page, reference, units, axisKey, from, to, bucketMinutes, start, attempt.axis, answers, kindName]);
 
   const axis = axisHeld.key === axisKey ? axisHeld.read : AXIS_LOADING;
 
@@ -265,5 +266,5 @@ export function useTopology({ history, reference, historyStart, kindName }: { re
   }, [axisKey]);
 
   const drawing = useDrawing(graph, kindName);
-  return { ...drawing, axis, at, busy, now, range, bucketMinutes, preset, presets, zone, following: at === 'live', setAt, setPreset, setZone, retryGraph, retryAxis };
+  return { ...drawing, live: moves.live, axis, at, busy, now, range, bucketMinutes, preset, presets, zone, following: at === 'live', setAt, setPreset, setZone, retryGraph, retryAxis };
 }

@@ -1,10 +1,11 @@
 import { instantFromMillis } from '@omniviewdev/kit';
-import { createHistoryDouble, type GraphHistoryChanges, type HistoryDouble } from '@omniviewdev/runtime/ui/v2';
+import { type GraphChanges } from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { momentText } from './format';
 import { topologyBanner } from './marks';
+import { createPageGraph, type PageGraphDouble } from './testing';
 import { COMPLETE, COVERAGE, POD_REFERENCE, at, coverageOf, neighbourhoodOf } from './testing';
 import { useTopology } from './useTopology';
 import { TOPOLOGY } from './words';
@@ -26,21 +27,21 @@ afterEach(() => {
 });
 
 function mount(historyStart: string = COVERAGE.historyStart) {
-  const history = createHistoryDouble();
-  const hook = renderHook(() => useTopology({ history: history.host, reference: POD_REFERENCE, historyStart, kindName }));
+  const history = createPageGraph();
+  const hook = renderHook(() => useTopology({ page: history.page, reference: POD_REFERENCE, historyStart, kindName }));
   return { history, ...hook };
 }
 
 const AROUND = neighbourhoodOf([{ reference: POD_REFERENCE, depth: 0 }]);
 
-async function settle(history: HistoryDouble, operation: 'neighbourhood', index: number) {
+async function settle(history: PageGraphDouble, operation: 'neighbourhood', index: number) {
   await act(async () => {
     history.readsOf(operation)[index]?.answer(AROUND);
     await Promise.resolve();
   });
 }
 
-const changesOf = (times: readonly string[], over: Partial<GraphHistoryChanges> = {}): GraphHistoryChanges => ({
+const changesOf = (times: readonly string[], over: Partial<GraphChanges> = {}): GraphChanges => ({
   nodes: times.map((time) => ({ kind: 'modified' as const, at: time, atGap: '', resource: AROUND.nodes[0]?.resource as never })),
   edges: [],
   next: '',
@@ -164,7 +165,7 @@ describe('looking at the past', () => {
 });
 
 describe('what the live graph is as of', () => {
-  const answerWith = async (history: HistoryDouble, index: number, settled: string | undefined) => {
+  const answerWith = async (history: PageGraphDouble, index: number, settled: string | undefined) => {
     await act(async () => {
       history.readsOf('neighbourhood')[index]?.answer({ ...AROUND, ...(settled === undefined ? {} : { settled }) });
       await Promise.resolve();

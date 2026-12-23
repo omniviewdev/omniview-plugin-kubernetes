@@ -1,10 +1,10 @@
 import { Badge, Button, Notice } from '@omniviewdev/kit';
-import { ErrorTypes, parseAppError, type GraphActionRun, type GraphActionRunsResult, type HistoryHostV1, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
+import { ErrorTypes, parseAppError, type GraphActionRun, type GraphActionRunsResult, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useRef, useState } from 'react';
 
-import { dataChanged } from './follow';
 import { momentText } from './format';
 import styles from './history.module.css';
+import { useMoves, type PageGraph } from './pageGraph';
 import { ACTIONS, HISTORY, MARKS } from './words';
 
 type Phase = 'idle' | 'loading' | 'failed';
@@ -20,6 +20,9 @@ type Read = Ready | { readonly kind: 'loading' | 'failed' };
 type Commands = {
   readonly more: (shownGeneration: number) => void;
   readonly refresh: () => void;
+  /** The history around the object changed, or with `recording` what is recorded of it. */
+  readonly changed: (recording: boolean) => void;
+  readonly live: (live: boolean) => void;
 };
 
 const LOADING = { kind: 'loading' } as const;
@@ -61,10 +64,12 @@ function Run({ run }: { readonly run: GraphActionRun }) {
 }
 
 /** Action runs belong to the resource incarnation, not to a picked version or its time. */
-export function HistoryActions({ history, actionRuns, reference }: { readonly history: HistoryHostV1; readonly actionRuns: NonNullable<HistoryHostV1['actionRuns']>; readonly reference: ResourceReference }) {
+export function HistoryActions({ graph, reference }: { readonly graph: PageGraph; readonly reference: ResourceReference }) {
   const [read, setRead] = useState<Read>(LOADING);
   const generation = useRef(0);
   const commands = useRef<Commands | undefined>(undefined);
+  const moves = useMoves(graph, reference);
+  const seen = useRef(moves);
 
   useEffect(() => {
     let live = false;
@@ -114,7 +119,8 @@ export function HistoryActions({ history, actionRuns, reference }: { readonly hi
         }
       }
       try {
-        const answer = await actionRuns.call(history, append === undefined ? { reference } : { reference, cursor: append.page.next }, { signal: mine.signal });
+        const target = { pluginID: graph.pluginID, route: graph.route, reference };
+        const answer = await graph.host.actionRuns(append === undefined ? { target } : { target, cursor: append.page.next }, { signal: mine.signal });
         if (!mine.signal.aborted) {
           const page = append === undefined ? answer : appendPage(append.page, answer);
           const browsing = append !== undefined;
@@ -165,42 +171,56 @@ export function HistoryActions({ history, actionRuns, reference }: { readonly hi
         }
         drain();
       },
+      changed: (revoked) => {
+        // Fence clicks against old renders immediately. Only a change of what is
+        // recorded revokes already authorized rows and aborts in-flight reads.
+        const refreshed = ++generation.current;
+        if (revoked) {
+          cancel();
+          // Read at once, whether or not the page is told of changes: there is nothing left to show.
+          queuedRefresh = 'manual';
+          queuedMore = false;
+          publish(LOADING);
+        } else {
+          if (queuedRefresh !== 'manual') {
+            queuedRefresh = 'auto';
+          }
+          if (visible !== undefined) {
+            // A background first page would replace the older pages under the reader.
+            const defer = visible.browsing && visible.refresh !== 'loading';
+            publish({ ...visible, generation: refreshed, refresh: defer ? 'deferred' : 'loading' });
+          }
+        }
+        drain();
+      },
+      live: (told) => {
+        live = told;
+        drain();
+      },
     };
 
-    const stopChange = history.onChange((change) => {
-      if (!dataChanged(change)) {
-        return;
-      }
-      // Fence clicks against old renders immediately. Only recording changes
-      // revoke already authorized rows and abort in-flight reads.
-      const refreshed = ++generation.current;
-      if (queuedRefresh !== 'manual') {
-        queuedRefresh = 'auto';
-      }
-      if (change.recording) {
-        cancel();
-        queuedMore = false;
-        publish(LOADING);
-      } else if (visible !== undefined) {
-        // A background first page would replace the older pages under the reader.
-        const defer = visible.browsing && visible.refresh !== 'loading';
-        publish({ ...visible, generation: refreshed, refresh: defer ? 'deferred' : 'loading' });
-      }
-      drain();
-    });
-    const stopLive = history.onLive((told) => {
-      live = told;
-      drain();
-    });
+    live = seen.current.live;
     drain();
     return () => {
       commands.current = undefined;
-      stopChange();
-      stopLive();
       cancel();
       generation.current += 1;
     };
-  }, [actionRuns, history, reference]);
+  }, [graph, reference]);
+
+  useEffect(() => {
+    const before = seen.current;
+    seen.current = { ...moves, recorded: moves.recorded ?? before.recorded };
+    if (before.live !== moves.live) {
+      commands.current?.live(moves.live);
+    }
+
+    // The first answer is what there was when the rows were read, not a change of it.
+    const revoked = before.recorded !== undefined && moves.recorded !== undefined && before.recorded !== moves.recorded;
+    if (revoked || before.data !== moves.data) {
+      commands.current?.changed(revoked);
+    }
+  });
 
   return (
     <section className={styles.section} aria-label={ACTIONS.title}>

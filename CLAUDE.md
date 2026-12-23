@@ -14,4 +14,4 @@ Any visual that stands for an object (a container, a ConfigMap, a workload) is t
 ## Cross-object facts
 
 No new hidden read action and no new follow hook for cross-object facts.
-A new cross-object section reads `ctx.history` as the Used by card does, or waits for the host's `useBinding` (views V3).
+A new cross-object section reads `ctx.graph` and follows the graph's `info` and `changes` bindings as the Used by card does (`ui/src/history/pageGraph.ts`).

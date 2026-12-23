@@ -7,6 +7,7 @@ import { connectionFace, namespacesFace, useChosenConnection } from '../connecti
 import { useCapabilities } from '../extensions/capabilities';
 import { locateObject } from '../extensions/object';
 import { podPlacement } from '../extensions/pod';
+import { usePageGraph } from '../history/pageGraph';
 import { useHistoryTabs } from '../history/useHistoryTabs';
 import { detailTarget } from '../kinds';
 import { DELETION_IN_PROGRESS, deletionInProgress, detailDeleteCommand } from '../kinds/delete';
@@ -201,7 +202,8 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
   };
   const edited = useDetailEditor(source, view, podDefinition, context, selected, current && connection.unambiguous);
   // The history's tabs, where the window has a history of this connection and the host records Pods: the view's `extraTabs`.
-  const withHistory = useHistoryTabs(edited.source, { context, reference: record?.record.reference, name, kind: podDefinition.kind });
+  const graph = usePageGraph(context, record?.route.connection ?? context.route.connection);
+  const withHistory = useHistoryTabs(edited.source, { graph, reference: record?.record.reference, name, kind: podDefinition.kind });
   const displayedDeleteTarget = presented === undefined ? undefined : deleteTarget;
 
   // The lane is declared from the first render, whatever is not known yet (`connectionFace`): the host reserves it while a plugin loads, and a page that gains it later moves.

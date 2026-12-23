@@ -1,9 +1,10 @@
 import type { Cell, IconName, KindTileTone, LinkTarget, PageOperation } from '@omniviewdev/kit';
 import type { ListFilterCatalog, MenuOutlet, ConnectionSettingsV1, DetailSection, DetailTab, DetailView, PanelHostV1, RouteV1 } from '@omniviewdev/runtime/ui/pages/v1';
-import { typeVisualKey, type HistoryHostV1, type HostRecord, type ResolvedResourceTarget, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
+import { typeVisualKey, type HostRecord, type ResolvedResourceTarget, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import type { ComponentType, ReactNode } from 'react';
 
 import type { LocatedObject } from '../extensions/object';
+import type { PageGraph } from '../history/pageGraph';
 import type { TemplateSubject } from '../podspec/subject';
 import type { KindUsedBy } from '../related/plan';
 
@@ -156,8 +157,8 @@ export type KindSessionInput = {
  * only a way of reading that record (a table of its rules) takes it, so that it does not leave the page and come back with each refresh.
  */
 export type KindSectionsInput = {
-  /** The host's history of the connection, when the window has one and records the connection: what a section that follows other objects reads and follows (`../history/`). Absent otherwise: such a section says what it cannot tell. */
-  readonly history: HistoryHostV1 | undefined;
+  /** The graph of the connection the page is read in, when it has one: what a section that follows other objects reads and follows (`../history/`). Absent otherwise: such a section says what it cannot tell. */
+  readonly graph: PageGraph | undefined;
   readonly pluginID: string;
   readonly shown: HostRecord | undefined;
   readonly record: HostRecord | undefined;

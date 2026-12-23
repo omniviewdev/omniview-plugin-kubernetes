@@ -1,10 +1,11 @@
 import { expectNoProse } from '@omniviewdev/runtime/ui/testing';
-import { createHistoryDouble, type GraphHistoryCoverageResult, type GraphHistoryVersions, type HistoryDouble, type HistoryShowRequestV1, type HistoryShowResultV1 } from '@omniviewdev/runtime/ui/v2';
+import { type GraphCoverageResult, type GraphHistoryResult, type GraphShowRequestV1, type GraphShowResultV1 } from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { HistoryTab } from './HistoryTab';
 import type { Followed } from './recording';
+import { createPageGraph, type PageGraphDouble, targetOf } from './testing';
 import { COVERAGE, HISTORY_START, POD, POD_REFERENCE, at, coverageOf, versionOf, versionsOf } from './testing';
 import { HISTORY, MARKS } from './words';
 
@@ -26,16 +27,16 @@ const FOLLOWED: Followed = { state: 'recording', details: 'recorded', partial: f
 
 const UNAVAILABLE = { code: 'UNAVAILABLE', title: 'Unavailable', message: 'The history of this kind is not being read just now.' };
 
-function mount(over: { readonly followed?: Followed; readonly show?: (request: HistoryShowRequestV1) => HistoryShowResultV1 } = {}) {
-  const history = createHistoryDouble(over.show);
-  const view = render(<HistoryTab history={history.host} reference={POD_REFERENCE} followed={over.followed ?? FOLLOWED} name="web-7d9" />);
+function mount(over: { readonly followed?: Followed; readonly show?: (request: GraphShowRequestV1) => GraphShowResultV1 } = {}) {
+  const history = createPageGraph(over.show);
+  const view = render(<HistoryTab graph={history.page} reference={POD_REFERENCE} followed={over.followed ?? FOLLOWED} name="web-7d9" />);
   return { history, ...view };
 }
 
 /** The first read of the versions and of the stretches nobody observed are answered, together, as the host would answer them. */
-async function load(history: HistoryDouble, versions: GraphHistoryVersions = versionsOf([V3, V2, V1]), coverage: GraphHistoryCoverageResult = coverageOf()) {
+async function load(history: PageGraphDouble, versions: GraphHistoryResult = versionsOf([V3, V2, V1]), coverage: GraphCoverageResult = coverageOf()) {
   await act(async () => {
-    history.readsOf('versions')[0]?.answer(versions);
+    history.readsOf('history')[0]?.answer(versions);
     history.readsOf('coverage')[0]?.answer(coverage);
     await Promise.resolve();
   });
@@ -55,8 +56,8 @@ describe('what the tab asks, and while it waits', () => {
   it('asks for the versions of the object and for the stretches nobody observed in its population, both at once', () => {
     const { history } = mount();
 
-    expect(history.readsOf('versions')[0]?.request).toMatchObject({ reference: POD_REFERENCE, limit: 100 });
-    expect(history.readsOf('coverage')[0]?.request).toEqual({ units: [{ type: POD, scope: [{ dimension: 'namespace', value: 'shop' }] }] });
+    expect(history.readsOf('history')[0]?.request).toMatchObject({ target: { reference: POD_REFERENCE }, limit: 100 });
+    expect(history.readsOf('coverage')[0]?.request).toEqual({ target: { pluginID: history.page.pluginID, route: history.page.route }, units: [{ type: POD, scope: [{ dimension: 'namespace', value: 'shop' }] }] });
     expect(screen.queryByRole('listbox')).toBeNull();
   });
 
@@ -65,7 +66,7 @@ describe('what the tab asks, and while it waits', () => {
 
     unmount();
 
-    expect(history.readsOf('versions')[0]?.aborted()).toBe(true);
+    expect(history.readsOf('history')[0]?.aborted()).toBe(true);
     expect(history.readsOf('coverage')[0]?.aborted()).toBe(true);
   });
 });
@@ -150,9 +151,9 @@ describe('the versions', () => {
     await load(history, versionsOf([V3, V2], { next: 'cursor-1' }));
 
     fireEvent.click(screen.getByRole('button', { name: /Load more/ }));
-    expect(history.readsOf('versions')[1]?.request).toMatchObject({ reference: POD_REFERENCE, cursor: 'cursor-1' });
+    expect(history.readsOf('history')[1]?.request).toMatchObject({ target: { reference: POD_REFERENCE }, cursor: 'cursor-1' });
     await act(async () => {
-      history.readsOf('versions')[1]?.answer(versionsOf([V1]));
+      history.readsOf('history')[1]?.answer(versionsOf([V1]));
       await Promise.resolve();
     });
 
@@ -166,7 +167,7 @@ describe('the versions', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Load more/ }));
     await act(async () => {
-      history.readsOf('versions')[1]?.fail(new Error('The page could not be read.'));
+      history.readsOf('history')[1]?.fail(new Error('The page could not be read.'));
       await Promise.resolve();
     });
 
@@ -174,7 +175,7 @@ describe('the versions', () => {
     expect(screen.getByText(HISTORY.notices.more)).toBeInTheDocument();
     expect(within(list()).getAllByRole('option').length).toBeGreaterThanOrEqual(2);
     fireEvent.click(screen.getByRole('button', { name: HISTORY.retry }));
-    expect(history.readsOf('versions')).toHaveLength(3);
+    expect(history.readsOf('history')).toHaveLength(3);
   });
 
   it('put the removal of the object above its last version, as a title and a time with nothing under them', async () => {
@@ -196,7 +197,7 @@ describe('the states of the tab', () => {
   it('draws a list that could not be read as a title and a retry that asks again, with no sentence about it', async () => {
     const { history } = mount();
     await act(async () => {
-      history.readsOf('versions')[0]?.fail(new Error('The history could not be read.'));
+      history.readsOf('history')[0]?.fail(new Error('The history could not be read.'));
       history.readsOf('coverage')[0]?.answer(coverageOf());
       await Promise.resolve();
     });
@@ -204,7 +205,7 @@ describe('the states of the tab', () => {
     expect(screen.queryByText(/could not be read/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /try again/i }));
 
-    expect(history.readsOf('versions')).toHaveLength(2);
+    expect(history.readsOf('history')).toHaveLength(2);
   });
 
   it('draws an object with no version as not recorded yet, and not as nothing that changed', async () => {
@@ -270,7 +271,7 @@ describe('the states of the tab', () => {
   it('marks the stretches that could not be read as partial, in the colour of what needs a look, and still draws the versions with the gaps they name', async () => {
     const { history } = mount();
     await act(async () => {
-      history.readsOf('versions')[0]?.answer(versionsOf([V3, V2, V1]));
+      history.readsOf('history')[0]?.answer(versionsOf([V3, V2, V1]));
       history.readsOf('coverage')[0]?.fail(new Error('The coverage could not be read.'));
       await Promise.resolve();
     });
@@ -324,9 +325,9 @@ describe('a kind the host is about to read', () => {
     vi.useRealTimers();
   });
 
-  const refuse = async (history: HistoryDouble, index: number) => {
+  const refuse = async (history: PageGraphDouble, index: number) => {
     await act(async () => {
-      history.readsOf('versions')[index]?.fail(UNAVAILABLE);
+      history.readsOf('history')[index]?.fail(UNAVAILABLE);
       history.readsOf('coverage')[index]?.fail(UNAVAILABLE);
       await Promise.resolve();
     });
@@ -345,13 +346,13 @@ describe('a kind the host is about to read', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(TEN_MINUTES);
     });
-    expect(history.readsOf('versions')).toHaveLength(1);
+    expect(history.readsOf('history')).toHaveLength(1);
     expect(history.readsOf('coverage')).toHaveLength(1);
     act(() => {
       history.change({ data: true });
     });
 
-    expect(history.readsOf('versions')).toHaveLength(2);
+    expect(history.readsOf('history')).toHaveLength(2);
     expect(history.readsOf('coverage')).toHaveLength(2);
   });
 
@@ -365,10 +366,10 @@ describe('a kind the host is about to read', () => {
     act(() => {
       history.change({ data: true });
     });
-    expect(history.readsOf('versions')).toHaveLength(3);
+    expect(history.readsOf('history')).toHaveLength(3);
 
     await act(async () => {
-      history.readsOf('versions')[2]?.answer(versionsOf([V3, V2, V1]));
+      history.readsOf('history')[2]?.answer(versionsOf([V3, V2, V1]));
       history.readsOf('coverage')[2]?.answer(coverageOf());
       await Promise.resolve();
     });
@@ -391,24 +392,24 @@ describe('a kind the host is about to read', () => {
       history.change({ data: true });
     });
 
-    expect(history.readsOf('versions')).toHaveLength(3);
+    expect(history.readsOf('history')).toHaveLength(3);
   });
 
   it('is read again by the next change when a read failed, and by nothing else', async () => {
     const { history } = mount();
     await act(async () => {
-      history.readsOf('versions')[0]?.fail(new Error('The history could not be read.'));
+      history.readsOf('history')[0]?.fail(new Error('The history could not be read.'));
       await Promise.resolve();
     });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(TEN_MINUTES);
     });
-    expect(history.readsOf('versions')).toHaveLength(1);
+    expect(history.readsOf('history')).toHaveLength(1);
 
     act(() => {
       history.change({ data: true });
     });
-    expect(history.readsOf('versions')).toHaveLength(2);
+    expect(history.readsOf('history')).toHaveLength(2);
   });
 });
 
@@ -421,7 +422,7 @@ describe('following the history', () => {
     vi.useRealTimers();
   });
 
-  const changed = (history: HistoryDouble, times = 1) => {
+  const changed = (history: PageGraphDouble, times = 1) => {
     for (let count = 0; count < times; count += 1) {
       act(() => {
         history.change({ data: true });
@@ -429,9 +430,9 @@ describe('following the history', () => {
     }
   };
 
-  const answerBoth = async (history: HistoryDouble, index: number) => {
+  const answerBoth = async (history: PageGraphDouble, index: number) => {
     await act(async () => {
-      history.readsOf('versions')[index]?.answer(versionsOf([V3, V2, V1]));
+      history.readsOf('history')[index]?.answer(versionsOf([V3, V2, V1]));
       history.readsOf('coverage')[index]?.answer(coverageOf());
       await Promise.resolve();
     });
@@ -453,21 +454,21 @@ describe('following the history', () => {
   it('reads once more for any number of changes that came while it was reading, and once more for those that came during that, and then no more', async () => {
     const { history } = mount();
     changed(history, 8);
-    expect(history.readsOf('versions')).toHaveLength(1);
+    expect(history.readsOf('history')).toHaveLength(1);
 
     await answerBoth(history, 0);
-    expect(history.readsOf('versions')).toHaveLength(2);
+    expect(history.readsOf('history')).toHaveLength(2);
     expect(history.readsOf('coverage')).toHaveLength(2);
     changed(history, 5);
     await answerBoth(history, 1);
-    expect(history.readsOf('versions')).toHaveLength(3);
+    expect(history.readsOf('history')).toHaveLength(3);
     expect(history.readsOf('coverage')).toHaveLength(3);
     await answerBoth(history, 2);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(TEN_MINUTES);
     });
 
-    expect(history.readsOf('versions')).toHaveLength(3);
+    expect(history.readsOf('history')).toHaveLength(3);
     expect(history.readsOf('coverage')).toHaveLength(3);
   });
 
@@ -478,12 +479,12 @@ describe('following the history', () => {
     act(() => {
       history.change({ record: true });
     });
-    expect(history.readsOf('versions')).toHaveLength(1);
+    expect(history.readsOf('history')).toHaveLength(1);
     act(() => {
       history.change({ recording: true });
     });
 
-    expect(history.readsOf('versions')).toHaveLength(2);
+    expect(history.readsOf('history')).toHaveLength(2);
   });
 
   it('reads once for the one telling the host makes when the page is shown again, whatever it says changed, and nothing for the time it was hidden', async () => {
@@ -498,7 +499,7 @@ describe('following the history', () => {
       history.change({ data: true, recording: true, record: true });
     });
 
-    expect(history.readsOf('versions')).toHaveLength(2);
+    expect(history.readsOf('history')).toHaveLength(2);
     expect(history.readsOf('coverage')).toHaveLength(2);
   });
 
@@ -521,7 +522,7 @@ describe('following the history', () => {
       history.live(true);
     });
 
-    expect(history.readsOf('versions')).toHaveLength(2);
+    expect(history.readsOf('history')).toHaveLength(2);
     expect(history.readsOf('coverage')).toHaveLength(2);
     await answerBoth(history, 1);
     expect(screen.queryByRole('img', { name: MARKS.notLive.label })).toBeNull();
@@ -532,16 +533,16 @@ describe('following the history', () => {
     await load(history);
 
     unmount();
-    expect(history.listening()).toEqual({ changes: 0, live: 0 });
+    expect(history.listening()).toEqual({ info: 0, changes: 0 });
     changed(history, 3);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(TEN_MINUTES);
     });
     expect(history.reads()).toHaveLength(2);
 
-    render(<HistoryTab history={history.host} reference={POD_REFERENCE} followed={FOLLOWED} name="web-7d9" />);
+    render(<HistoryTab graph={history.page} reference={POD_REFERENCE} followed={FOLLOWED} name="web-7d9" />);
 
-    expect(history.readsOf('versions')).toHaveLength(2);
+    expect(history.readsOf('history')).toHaveLength(2);
     expect(history.readsOf('coverage')).toHaveLength(2);
   });
 
@@ -549,17 +550,17 @@ describe('following the history', () => {
     const { history } = mount();
     await load(history, versionsOf([V3, V2], { next: 'cursor-1' }));
     fireEvent.click(screen.getByRole('button', { name: /Load more/ }));
-    expect(history.readsOf('versions')).toHaveLength(2);
+    expect(history.readsOf('history')).toHaveLength(2);
 
     changed(history, 3);
 
-    expect(history.readsOf('versions')).toHaveLength(2);
+    expect(history.readsOf('history')).toHaveLength(2);
   });
 
   it('is the glyph that turns and the one word of the Graph page, and reads nothing, while the host is clearing the history, and begins to read when it has', async () => {
-    const history = createHistoryDouble();
+    const history = createPageGraph();
     const clearing: Followed = { ...FOLLOWED, state: 'clearing' };
-    const { container, rerender } = render(<HistoryTab history={history.host} reference={POD_REFERENCE} followed={clearing} name="web-7d9" />);
+    const { container, rerender } = render(<HistoryTab graph={history.page} reference={POD_REFERENCE} followed={clearing} name="web-7d9" />);
 
     expect(screen.getByRole('img', { name: 'Clearing' }).getAttribute('data-ov-spin')).toBe('true');
     expect(screen.queryByRole('listbox')).toBeNull();
@@ -570,10 +571,10 @@ describe('following the history', () => {
     });
     expect(history.reads()).toHaveLength(0);
 
-    rerender(<HistoryTab history={history.host} reference={POD_REFERENCE} followed={FOLLOWED} name="web-7d9" />);
+    rerender(<HistoryTab graph={history.page} reference={POD_REFERENCE} followed={FOLLOWED} name="web-7d9" />);
 
     expect(screen.queryByRole('img', { name: 'Clearing' })).toBeNull();
-    expect(history.readsOf('versions')).toHaveLength(1);
+    expect(history.readsOf('history')).toHaveLength(1);
   });
 });
 
@@ -586,7 +587,7 @@ describe('the way to the Graph page', () => {
     fireEvent.click(optionNamed(/First seen/));
     fireEvent.click(screen.getByRole('button', { name: HISTORY.openInGraph }));
 
-    expect(history.shown()).toEqual([{ reference: POD_REFERENCE }, { reference: POD_REFERENCE, at: T1 }]);
+    expect(history.shown()).toEqual([{ target: targetOf(history, POD_REFERENCE) }, { target: targetOf(history, POD_REFERENCE), at: T1 }]);
   });
 
   it('says that the Graph page did not open with the glyph and the colour of the command, and gives the host’s reason as its tip and its description, not as text on the page', async () => {
@@ -610,7 +611,7 @@ describe('the page', () => {
       async () => {
         const view = mount();
         await act(async () => {
-          view.history.readsOf('versions')[0]?.fail(new Error('The history could not be read.'));
+          view.history.readsOf('history')[0]?.fail(new Error('The history could not be read.'));
           await Promise.resolve();
         });
         return view;

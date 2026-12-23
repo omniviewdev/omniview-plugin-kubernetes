@@ -22,8 +22,10 @@ import { podPage, podPageDefinition } from './index';
 // Pod it reads and in which connection, the lane it declares, the state of the page and the view it keeps beside a failure, the one connection it starts, and the Logs command it gives the header.
 vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
+  const { useFakeBinding } = await import('../history/fakeBinding');
   return {
     ...actual,
+    useBinding: useFakeBinding,
     useConnections: vi.fn(),
     useConnectionMetadata: vi.fn(),
     openLogSession: vi.fn(),
