@@ -135,8 +135,8 @@ func (p *kubernetesProvider) updateNativeCatalog(ctx context.Context, connection
 	} else {
 		providerLog(p).Debugw("native catalog refresh finished", append([]any{"changed", changed, "duration_ms", time.Since(refreshStarted).Milliseconds()}, class.LogFields()...)...)
 	}
-	// The watch resumes without repeating its snapshot: a publication that failed stays pending, behind the throttle.
-	if err != nil && owed && generation != nil {
+	// The watch resumes without repeating its snapshot: a publication that failed stays pending a few times, behind the throttle.
+	if err != nil && owed && generation != nil && generation.hints.retrying() {
 		return nativeRefreshWait{delay: nativeCatalogRefreshInterval}, err
 	}
 	return nativeRefreshWait{}, err

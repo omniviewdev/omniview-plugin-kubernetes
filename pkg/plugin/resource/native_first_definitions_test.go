@@ -126,6 +126,47 @@ func TestNativeFirstDefinitionsStayOwedAfterAFailedRefresh(t *testing.T) {
 	require.Equal(t, []string{"One"}, columnTitles(presentationOf(t, provider.catalogs[connection.ID].catalog, "k8s:refresh.example/widgets").Columns))
 }
 
+// Discovery that keeps failing is tried again soon three times and then left to the slow cadence, and definitions the watch
+// takes back are owed to nobody.
+func TestNativeFirstDefinitionsStopBeingRetried(t *testing.T) {
+	fixture, client := newRefreshHTTPFixture(t)
+	provider := refreshTestProvider()
+	ctx, connection := refreshTestContext("first-definitions-stop")
+	require.NoError(t, provider.startNativeConnection(ctx, connection, client))
+	t.Cleanup(func() { provider.retireNativeCatalog(connection.ID, client) })
+	fixture.mu.Lock()
+	fixture.fail = "/apis"
+	fixture.mu.Unlock()
+	owe := func() *nativeCatalogGeneration {
+		provider.mu.RLock()
+		generation := provider.catalogs[connection.ID].generation
+		provider.mu.RUnlock()
+		snapshot := &nativeCRDHints{}
+		snapshot.observe(watch.Added, definitionObject(t, refreshDefinition("widgets", map[string]string{"v1": "One"})))
+		generation.hints = nativeCRDHints{}
+		generation.hints.replace(snapshot)
+		return generation
+	}
+	attempt := func(generation *nativeCatalogGeneration) time.Duration {
+		expireRefresh(provider, connection.ID)
+		waiting, err := provider.updateNativeCatalog(ctx, connection.ID, client, generation)
+		require.Error(t, err)
+		return waiting.delay
+	}
+
+	generation := owe()
+	for retry := range 3 {
+		require.Positive(t, attempt(generation), "quick retry %d", retry+1)
+	}
+	require.Zero(t, attempt(generation), "after three quick retries the fallback takes over")
+	require.Zero(t, attempt(generation))
+
+	generation = owe()
+	require.True(t, generation.hints.clear())
+	require.False(t, generation.hints.awaitsPublication())
+	require.Zero(t, attempt(generation), "definitions that were withdrawn are not retried")
+}
+
 // The first definitions do not wait for a refresh the throttle already holds back.
 func TestNativeCatalogWatchPublishesTheFirstDefinitionsBeforeAThrottledRefresh(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

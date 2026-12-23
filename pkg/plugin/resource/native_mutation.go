@@ -174,7 +174,7 @@ func NativeMutate(ctx context.Context, derive *facts.Native, client dynamic.Inte
 			return resourcev2.Record{}, resourcev2.NewError("INVALID_REQUEST", immutableUnread)
 		}
 	}
-	if err := checkUpdateOfGuardedPlaces(object, held, places); err != nil {
+	if err := guardUpdate(object, held, places); err != nil {
 		return resourcev2.Record{}, err
 	}
 	return record(resource.Update(ctx, object, metav1.UpdateOptions{DryRun: dryRun}))

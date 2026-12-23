@@ -62,9 +62,13 @@ type nativeCRDHints struct {
 	held        int
 	cut         string
 	// read is set by the first completed snapshot, unpublished while what that snapshot held waits for a catalog to be built with
-	// it, and tried once a read of one has begun.
+	// it, and tried once a read of one has begun. retries counts the reads of one that failed.
 	read, unpublished, tried bool
+	retries                  int
 }
+
+// nativePublicationRetries is how often a failed publication of the first definitions is tried again soon.
+const nativePublicationRetries = 3
 
 // awaitsPublication says whether the first definitions the watch read are held and no catalog has been built with them yet.
 func (h *nativeCRDHints) awaitsPublication() bool {
@@ -86,6 +90,18 @@ func (h *nativeCRDHints) attempting() bool {
 	defer h.mu.Unlock()
 	h.tried = h.tried || h.unpublished
 	return h.unpublished
+}
+
+// retrying counts a publication that failed and says whether it is due another quick try. After the last one a catalog is read
+// at the slow cadence, or for a change, as any other.
+func (h *nativeCRDHints) retrying() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.unpublished {
+		return false
+	}
+	h.retries++
+	return h.retries <= nativePublicationRetries
 }
 
 // published says that a catalog was read with the first definitions.
@@ -152,6 +168,8 @@ func (h *nativeCRDHints) clear() bool {
 	defer h.mu.Unlock()
 	held := len(h.definitions) != 0
 	h.definitions, h.names, h.held, h.cut = nil, nil, 0, ""
+	// What was taken back is owed to nobody.
+	h.unpublished = false
 	return held
 }
 

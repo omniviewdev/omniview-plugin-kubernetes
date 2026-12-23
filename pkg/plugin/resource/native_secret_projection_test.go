@@ -474,9 +474,7 @@ func TestMutatingASecretReturnsNoValue(t *testing.T) {
 	assert.Equal(t, map[string]int64{"password": int64(len("sentinel-password-7f3a9c"))}, keysOf(t, created, "stringData"), "stringData keeps its keys and their sizes in bytes")
 
 	// update: the object as the user edited it, values and all, comes back from the server whole
-	changed := byKey["shop/credentials"].object()
-	changed.Object["metadata"].(map[string]any)["resourceVersion"] = "8"
-	input, err := resourcev2.ValueFromNative(changed.Object)
+	input, err := resourcev2.ValueFromNative(byKey["shop/credentials"].object().Object)
 	require.NoError(t, err)
 	updated, err := registration.Mutate(context.Background(), client, mutation("update", "shop", "credentials", input))
 	require.NoError(t, err)

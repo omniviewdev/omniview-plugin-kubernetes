@@ -113,14 +113,23 @@ func updateGuardedPlaces(object map[string]any, kept []string) []resourcev2.Fiel
 	return places
 }
 
-// checkUpdateOfGuardedPlaces refuses a whole object that changes one of its guarded places from what the cluster holds; with no
-// object held, one that says anything there. A member the body leaves out is not a change: the cluster keeps it. An update of
-// an object that has changed since it was read is left to the cluster, which refuses it as a conflict.
-func checkUpdateOfGuardedPlaces(object, held *unstructured.Unstructured, places []resourcev2.FieldPath) error {
+// guardUpdate holds a whole object with guarded places to the object that was read. One of another revision or another object is
+// a conflict, since what it says of those places cannot be compared; the cluster takes a revision of "0" for none, so that too
+// is another. A body that names no revision takes the one read, so that the cluster refuses the write of an object that has
+// changed since. A guarded place may not differ from what was read, and with nothing read may say nothing. A member the body
+// leaves out is not a change: the cluster keeps it.
+func guardUpdate(object, held *unstructured.Unstructured, places []resourcev2.FieldPath) error {
+	if len(places) == 0 {
+		return nil
+	}
 	if held != nil {
-		if version, uid := object.GetResourceVersion(), object.GetUID(); version != "" && version != held.GetResourceVersion() || uid != "" && uid != held.GetUID() {
-			return nil
+		if version := object.GetResourceVersion(); version != "" && version != held.GetResourceVersion() {
+			return resourcev2.NewError("CONFLICT", "Kubernetes object revision changed")
 		}
+		if uid := object.GetUID(); uid != "" && uid != held.GetUID() {
+			return resourcev2.NewError("CONFLICT", "Kubernetes object incarnation changed")
+		}
+		object.SetResourceVersion(held.GetResourceVersion())
 	}
 	var refused []resourcev2.FieldPath
 	for _, path := range places {

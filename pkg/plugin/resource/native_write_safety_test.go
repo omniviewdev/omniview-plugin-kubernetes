@@ -372,13 +372,28 @@ func TestKubernetesUpdateRefusesWhatTheServerKeeps(t *testing.T) {
 		delete(metadata, "creationTimestamp")
 	}), "a member the body leaves out is not a change of it")
 
-	// An object that changed since the body was read is the cluster's conflict, not a change of what the server owns.
+	// A body that names no revision is written under the one that was checked.
+	unversioned := func(_, metadata map[string]any) { delete(metadata, "resourceVersion") }
 	stored()
-	err := send(false, func(object, metadata map[string]any) {
-		metadata["resourceVersion"], metadata["generation"] = "2", int64(1)
-		object["status"] = map[string]any{"replicas": int64(1)}
-	})
-	require.Equal(t, "CONFLICT", resourcev2.ErrorCode(err))
+	require.NoError(t, send(false, unversioned))
+	require.Equal(t, "3", api.requests()[1].Body["metadata"].(map[string]any)["resourceVersion"])
+	stored()
+	api.afterRead[path] = func(object map[string]any) { object["metadata"].(map[string]any)["resourceVersion"] = "4" }
+	require.Equal(t, "CONFLICT", resourcev2.ErrorCode(send(false, unversioned)), "another writer came between the read and the write")
+
+	// A body of another revision or another object than the one held is a conflict, before anything is written: what it says of the
+	// server's places cannot be compared. The cluster takes "0" for no revision at all and would store the body.
+	for name, change := range map[string]func(object, metadata map[string]any){
+		"an older revision": func(_, metadata map[string]any) { metadata["resourceVersion"] = "2" },
+		"revision zero": func(_, metadata map[string]any) {
+			metadata["resourceVersion"], metadata["managedFields"] = "0", []any{map[string]any{}}
+		},
+		"another object": func(_, metadata map[string]any) { metadata["uid"] = "other-uid" },
+	} {
+		stored()
+		require.Equal(t, "CONFLICT", resourcev2.ErrorCode(send(false, change)), name)
+		require.NotContains(t, api.methods(), http.MethodPut, name)
+	}
 }
 
 // The cluster may store a value in another form, or a default in place of what was removed. The write is made, so it
