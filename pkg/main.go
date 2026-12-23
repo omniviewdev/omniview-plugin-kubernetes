@@ -97,7 +97,7 @@ func main() {
 	retireMetrics, metricReader := pluginmetric.Register(plugin)
 	borrowLogClient, borrowConnection := resource.Register(plugin, retireMetrics, broker)
 	exec.Register(plugin, borrowConnection)
-	if err := pluginsignals.Register(plugin, metricReader, borrowConnection); err != nil {
+	if err := pluginsignals.Register(plugin, metricReader, borrowConnection, borrowLogClient); err != nil {
 		log.Fatalf("failed to register signals: %v", err)
 	}
 	networker.Register(plugin)

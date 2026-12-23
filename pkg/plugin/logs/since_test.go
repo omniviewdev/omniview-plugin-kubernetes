@@ -5,10 +5,11 @@ import (
 	"testing"
 	"time"
 
-	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
-	"github.com/omniviewdev/plugin-sdk/pkg/v2/logs/logtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
+	"github.com/omniviewdev/plugin-sdk/pkg/v2/logs/logtest"
 )
 
 // A session with a Since reads the whole range: the host sends a since time and no tail budget, so the
@@ -142,14 +143,15 @@ func TestAReselectedSourceOfASinceSessionIsResumedWithItsOwnBounds(t *testing.T)
 	id := idOf("web-1", "app")
 	r.start(resourceDeployments, "web", logtest.WithSince(sinceSession), logtest.WithTail(0))
 	require.Len(t, r.deliver(id, 3), 3)
+	r.h.WaitState(id, logsv2.StateStreaming) // its lines can come before its state
 
 	r.h.UpdateSelection(logsv2.SourceSelection{}, 0)
 	r.h.WaitUntil("the source to be deselected", func() bool { return r.h.State(id) != logsv2.StateStreaming })
 	r.h.UpdateSelection(logsv2.DefaultSelection(), 0)
-	r.h.WaitState(id, logsv2.StateStreaming)
+	// Not WaitState: the last state the session told is still the streaming of before.
+	r.h.WaitUntil("the source to be read again", func() bool { return len(r.reads("web-1")) == 2 })
 
 	reads := r.reads("web-1")
-	require.Len(t, reads, 2)
 	assert.Equal(t, sinceSessionQuery, reads[0].Query.Get("sinceTime"))
 	assert.Equal(t, "2026-11-22T10:00:00Z", reads[1].Query.Get("sinceTime"), "from the second its last line fell in, and not from the session's since time")
 	assert.Equal(t, strconv.Itoa(logsv2.ResumeMaxLines), reads[1].Query.Get("tailLines"))

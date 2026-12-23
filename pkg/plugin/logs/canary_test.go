@@ -13,13 +13,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/omniview/kubernetes/pkg/canary"
-	logging "github.com/omniviewdev/plugin-sdk/log"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+
+	"github.com/omniview/kubernetes/pkg/canary"
+	logging "github.com/omniviewdev/plugin-sdk/log"
 )
 
 func canaryDenied(what string) error {
@@ -41,7 +42,7 @@ func TestCanaryLogFeed(t *testing.T) {
 	t.Run("watch error event, then the relist fails", func(t *testing.T) {
 		api := newFakeAPI(t, statefulSet)
 		api.setPods(testPod(canary.Pod, inCanaryNamespace, labeled(labels), ownedBy("StatefulSet", statefulSet.Name)))
-		api.startWith(engineOf(api), subject{resourceStatefulSets, statefulSet.Name, canary.Namespace, nil})
+		api.startWith(engineOf(api), subject{resourceStatefulSets, statefulSet.Name, canary.Namespace, nil, ""})
 		require.Equal(t, "pods", api.attempt())
 		api.failList("pods", canaryDenied("list of pods of "+statefulSet.Name))
 		api.watcher("pods").Error(&metav1.Status{Status: metav1.StatusFailure, Reason: metav1.StatusReasonExpired, Code: 410,
@@ -54,7 +55,7 @@ func TestCanaryLogFeed(t *testing.T) {
 		api := newFakeAPI(t, statefulSet)
 		api.setPods(testPod(canary.Pod, inCanaryNamespace, labeled(labels), ownedBy("StatefulSet", statefulSet.Name)))
 		api.failWatch("pods", canaryDenied("watch of pods of "+statefulSet.Name))
-		api.startWith(engineOf(api), subject{resourceStatefulSets, statefulSet.Name, canary.Namespace, nil})
+		api.startWith(engineOf(api), subject{resourceStatefulSets, statefulSet.Name, canary.Namespace, nil, ""})
 		require.Equal(t, "pods", api.attempt())
 		api.waitBackoff(500 * time.Millisecond)
 		require.Equal(t, "pods", api.attempt())
@@ -64,7 +65,7 @@ func TestCanaryLogFeed(t *testing.T) {
 		api := newFakeAPI(t, statefulSet)
 		api.setPods(testPod(canary.Pod, inCanaryNamespace, labeled(labels), ownedBy("StatefulSet", statefulSet.Name)))
 		api.failWatch("pods", apierrors.NewInternalError(errors.New("etcd of "+canary.Context+" lost "+canary.Namespace)))
-		api.startWith(engineOf(api), subject{resourceStatefulSets, statefulSet.Name, canary.Namespace, nil})
+		api.startWith(engineOf(api), subject{resourceStatefulSets, statefulSet.Name, canary.Namespace, nil, ""})
 		require.Equal(t, "pods", api.attempt())
 		api.waitBackoff(500 * time.Millisecond)
 		require.Equal(t, "pods", api.attempt())
@@ -77,7 +78,7 @@ func TestCanaryLogFeed(t *testing.T) {
 		api.setReplicaSets(set)
 		api.setPods(testPod(canary.Pod, inCanaryNamespace, ownedBy("ReplicaSet", set.Name), labeled(labels), templateHash("a")))
 		api.failWatch("replicasets", canaryDenied("watch of replicasets of "+deployment.Name))
-		api.startWith(engineOf(api), subject{resourceDeployments, deployment.Name, canary.Namespace, nil})
+		api.startWith(engineOf(api), subject{resourceDeployments, deployment.Name, canary.Namespace, nil, ""})
 		require.Contains(t, []string{"pods", "replicasets"}, api.attempt())
 		require.Contains(t, []string{"pods", "replicasets"}, api.attempt())
 	})
@@ -85,7 +86,7 @@ func TestCanaryLogFeed(t *testing.T) {
 	t.Run("the workload is not there", func(t *testing.T) {
 		api := newFakeAPI(t)
 		api.getErr["statefulsets"] = apierrors.NewNotFound(schema.GroupResource{Group: "apps", Resource: "statefulsets"}, "sts-canary-q7")
-		_, err := engineOf(api).open(t.Context(), api.kube, subject{resourceStatefulSets, "sts-canary-q7", canary.Namespace, nil})
+		_, err := engineOf(api).open(t.Context(), api.kube, subject{resourceStatefulSets, "sts-canary-q7", canary.Namespace, nil, ""})
 		require.Error(t, err)
 	})
 

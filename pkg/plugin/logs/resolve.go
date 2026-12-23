@@ -14,11 +14,14 @@ import (
 
 	logging "github.com/omniviewdev/plugin-sdk/log"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	siglogs "github.com/omniviewdev/plugin-sdk/pkg/signals/logs"
 	"github.com/omniviewdev/plugin-sdk/pkg/utils/timeutil"
-	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
 
 	"github.com/omniview/kubernetes/pkg/utils"
 )
+
+// errAnotherIncarnation refuses a resource that is another object by now than the one that was named.
+var errAnotherIncarnation = resourcev2.NewError("NOT_FOUND", "The resource is another object by now.")
 
 // subject is what a session reads the logs of: a resource of the cluster.
 type subject struct {
@@ -28,6 +31,9 @@ type subject struct {
 	// data is what the session was opened with of the resource, as the host holds it: when the workload
 	// cannot be read, its UID and its selector are taken from it.
 	data *resourcev2.Value
+	// incarnation is the UID that the resource was named with, and empty where it was named with none. Another object of
+	// the name is not the resource.
+	incarnation string
 }
 
 // engine lists, and follows, the sources of a subject.
@@ -41,11 +47,11 @@ type engine struct {
 // following is the sources of a subject as they are now, and the means to follow them.
 type following struct {
 	// sources is the catalog at the time of the list.
-	sources []logsv2.LogSource
+	sources []siglogs.LogSource
 	// catalog is the catalog that run keeps up to date.
 	catalog *catalog
 	// run follows the cluster, and sends what changes to out, until ctx ends. It closes out.
-	run func(ctx context.Context, out chan<- logsv2.SourceEvent)
+	run func(ctx context.Context, out chan<- siglogs.SourceEvent)
 }
 
 // open lists the sources of the subject. It does not follow them: run does.
@@ -72,6 +78,9 @@ func (e *engine) open(ctx context.Context, client kubernetes.Interface, s subjec
 		if uid, selector, err = e.workload(ctx, client, s); err != nil {
 			return nil, err
 		}
+		if s.incarnation != "" && string(uid) != s.incarnation {
+			return nil, errAnotherIncarnation
+		}
 		parsed, err := metav1.LabelSelectorAsSelector(selector)
 		if err != nil {
 			return nil, fmt.Errorf("failed to parse selector: %w", err)
@@ -84,6 +93,12 @@ func (e *engine) open(ctx context.Context, client kubernetes.Interface, s subjec
 	}
 
 	cat := newCatalog(s.resource, s.name, uid)
+	if read := readingOf(ctx); read != nil {
+		cat.note = func(source string, pod types.UID) { read.note(podSourceOf(s, source), pod) }
+	}
+	if s.resource == resourcePods {
+		cat.uid = types.UID(s.incarnation)
+	}
 	followed := make([]*feed, 0, len(feeds))
 	versions := make([]string, 0, len(feeds))
 	for _, f := range feeds {
@@ -100,6 +115,10 @@ func (e *engine) open(ctx context.Context, client kubernetes.Interface, s subjec
 		followed = append(followed, f)
 		versions = append(versions, l.version)
 	}
+	// A Pod resource lists by name: the one that has it may not be the one that was named.
+	if pod := cat.pods[s.name]; s.resource == resourcePods && s.incarnation != "" && pod != nil && string(pod.uid) != s.incarnation {
+		return nil, errAnotherIncarnation
+	}
 	var replaced func(context.Context) bool
 	if s.resource != resourcePods {
 		replaced = func(ctx context.Context) bool { return e.replaced(ctx, client, s, uid) }
@@ -107,7 +126,7 @@ func (e *engine) open(ctx context.Context, client kubernetes.Interface, s subjec
 	return &following{
 		sources: cat.sources(),
 		catalog: cat,
-		run: func(ctx context.Context, out chan<- logsv2.SourceEvent) {
+		run: func(ctx context.Context, out chan<- siglogs.SourceEvent) {
 			e.follow(ctx, cat, followed, versions, s.namespace, replaced, out)
 		},
 	}, nil

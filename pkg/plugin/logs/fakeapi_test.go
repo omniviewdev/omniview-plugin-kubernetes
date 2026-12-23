@@ -8,9 +8,6 @@ import (
 	"testing"
 	"time"
 
-	logging "github.com/omniviewdev/plugin-sdk/log"
-	"github.com/omniviewdev/plugin-sdk/pkg/utils/timeutil"
-	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
@@ -21,6 +18,10 @@ import (
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes/fake"
 	clienttesting "k8s.io/client-go/testing"
+
+	logging "github.com/omniviewdev/plugin-sdk/log"
+	siglogs "github.com/omniviewdev/plugin-sdk/pkg/signals/logs"
+	"github.com/omniviewdev/plugin-sdk/pkg/utils/timeutil"
 )
 
 // mustHappen bounds the wait for something that has to happen. It only bounds a failure: what a
@@ -238,7 +239,7 @@ func (a *fakeAPI) blankVersions(resource string, n int) {
 // started is an engine that lists a subject and follows it.
 type started struct {
 	*following
-	out    <-chan logsv2.SourceEvent
+	out    <-chan siglogs.SourceEvent
 	cancel context.CancelFunc
 	done   chan struct{}
 }
@@ -255,7 +256,7 @@ func (a *fakeAPI) startWith(e *engine, s subject) *started {
 		cancel()
 		require.NoError(a.t, err)
 	}
-	events := make(chan logsv2.SourceEvent, 16)
+	events := make(chan siglogs.SourceEvent, 16)
 	run := &started{following: following, out: events, cancel: cancel, done: make(chan struct{})}
 	go func() {
 		defer close(run.done)
@@ -277,7 +278,7 @@ func (s *started) stop(t *testing.T) {
 }
 
 // next is the next event of the following.
-func (s *started) next(t *testing.T) logsv2.SourceEvent {
+func (s *started) next(t *testing.T) siglogs.SourceEvent {
 	t.Helper()
 	select {
 	case event, open := <-s.out:
@@ -285,14 +286,14 @@ func (s *started) next(t *testing.T) logsv2.SourceEvent {
 		return event
 	case <-time.After(mustHappen):
 		t.Fatal("no event came")
-		return logsv2.SourceEvent{}
+		return siglogs.SourceEvent{}
 	}
 }
 
 // nextSaid is next, as said describes it.
 func (s *started) nextSaid(t *testing.T) string {
 	t.Helper()
-	return said([]logsv2.SourceEvent{s.next(t)})[0]
+	return said([]siglogs.SourceEvent{s.next(t)})[0]
 }
 
 // waitTimer waits until the engine waits out a backoff.

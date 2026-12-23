@@ -5,12 +5,13 @@ import (
 	"testing"
 	"time"
 
-	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
-	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
-	"github.com/omniviewdev/plugin-sdk/pkg/v2/logs/logtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+
+	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
+	"github.com/omniviewdev/plugin-sdk/pkg/v2/logs/logtest"
 )
 
 // The follow stream of a container ends cleanly when the container exits, and the kubelet says so within a

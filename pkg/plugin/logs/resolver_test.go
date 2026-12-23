@@ -10,11 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/omniview/kubernetes/pkg/connid/connidtest"
-	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
-	"github.com/omniviewdev/plugin-sdk/pkg/types"
-	"github.com/omniviewdev/plugin-sdk/pkg/utils/timeutil"
-	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
@@ -23,6 +18,13 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+
+	"github.com/omniview/kubernetes/pkg/connid/connidtest"
+	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	siglogs "github.com/omniviewdev/plugin-sdk/pkg/signals/logs"
+	"github.com/omniviewdev/plugin-sdk/pkg/types"
+	"github.com/omniviewdev/plugin-sdk/pkg/utils/timeutil"
+	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
 )
 
 // testLender is a lender over a client that a test made. It counts what it lends: how many leases are
@@ -108,6 +110,15 @@ func newSourceResolvers(l *testLender) sourceResolvers {
 	return sourceResolvers{lend: l.lend, clock: timeutil.RealClock{}}
 }
 
+// core is the sources of a logs v2 result as the cluster code has them.
+func core(sources []logsv2.LogSource) []siglogs.LogSource {
+	out := make([]siglogs.LogSource, len(sources))
+	for i, source := range sources {
+		out[i] = siglogs.LogSource(source)
+	}
+	return out
+}
+
 func TestTheClientIsHeldForAsLongAsTheWatch(t *testing.T) {
 	web := map[string]string{"app": "web"}
 	watching := make(chan string, 4)
@@ -145,7 +156,7 @@ func TestTheClientIsHeldForAsLongAsTheWatch(t *testing.T) {
 	result, err := newSourceResolvers(lease).resolver(resourceDeployments)(contextOf(ctx), logsv2.ResolveRequest{Origin: origin(resourceDeployments, "web"), Watch: true})
 
 	require.NoError(t, err)
-	assert.Equal(t, []string{"ns/web-a-1/app"}, idsOf(result.Sources))
+	assert.Equal(t, []string{"ns/web-a-1/app"}, idsOf(core(result.Sources)))
 	require.NotNil(t, result.Events)
 	for range 2 { // the pods and the ReplicaSets
 		select {
@@ -176,7 +187,7 @@ func TestTheClientIsGivenBackAtOnceWhenNothingIsFollowed(t *testing.T) {
 	result, err := newSourceResolvers(lease).resolver(resourceStatefulSets)(contextOf(t.Context()), logsv2.ResolveRequest{Origin: origin(resourceStatefulSets, "db")})
 
 	require.NoError(t, err)
-	assert.Equal(t, []string{"ns/db-0/app"}, idsOf(result.Sources))
+	assert.Equal(t, []string{"ns/db-0/app"}, idsOf(core(result.Sources)))
 	assert.Nil(t, result.Events, "a session that does not follow asked for no events")
 	lease.awaitReleased(t)
 	assert.Empty(t, api.watched("pods"), "no watch")
@@ -192,12 +203,12 @@ func TestTheEventsOfAResolverAreTheEnginesAndEndWithItsContext(t *testing.T) {
 	result, err := newSourceResolvers(lease).resolver(resourcePods)(contextOf(ctx), logsv2.ResolveRequest{Origin: origin(resourcePods, "web-1"), Watch: true})
 
 	require.NoError(t, err)
-	assert.Equal(t, []string{"ns/web-1/app"}, idsOf(result.Sources))
+	assert.Equal(t, []string{"ns/web-1/app"}, idsOf(core(result.Sources)))
 	w := api.watcher("pods")
 	w.Modify(testPod("web-1", notReady))
 	select {
 	case event := <-result.Events:
-		assert.Equal(t, "updated ns/web-1/app", said([]logsv2.SourceEvent{event})[0])
+		assert.Equal(t, "updated ns/web-1/app", said([]siglogs.SourceEvent{{Type: siglogs.SourceEventType(event.Type), Source: siglogs.LogSource(event.Source), Reason: event.Reason}})[0])
 	case <-time.After(mustHappen):
 		t.Fatal("no event came")
 	}
@@ -301,7 +312,7 @@ func TestAResolverTakesTheNameAndTheNamespaceOfAReference(t *testing.T) {
 	result, err := newSourceResolvers(lease).resolver(resourceStatefulSets)(contextOf(t.Context()), logsv2.ResolveRequest{Origin: from})
 
 	require.NoError(t, err)
-	assert.Equal(t, []string{"ns/db-0/app"}, idsOf(result.Sources), "a canonical reference needs no resource data")
+	assert.Equal(t, []string{"ns/db-0/app"}, idsOf(core(result.Sources)), "a canonical reference needs no resource data")
 	assert.Equal(t, "get statefulsets", api.calls()[0])
 }
 
