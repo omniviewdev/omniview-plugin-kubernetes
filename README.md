@@ -138,7 +138,7 @@ older refuses the action lists of the five kinds that carry the member, so it li
 (see [MIGRATING.md](MIGRATING.md)).
 
 **What it builds against.** `ui/vendor/` holds the kit, runtime and Vite compiler from one host commit
-(`ui/vendor/HOST_COMMIT`), the host's list of shared names, and this owner's compiled point package.
+(`ui/vendor/HOST_COMMIT`) and this owner's compiled point package.
 Import list, detail and shell contribution types from `@omniviewdev/runtime/ui/pages/v1`.
 This entry is types only, not a shared runtime module. The tests take the prose guard (`expectNoProse`) from `@omniviewdev/runtime/ui/testing`, which no bundle imports.
 To build against another host commit, use a clean checkout that shares `@omniviewdev/runtime/ui/v2`
