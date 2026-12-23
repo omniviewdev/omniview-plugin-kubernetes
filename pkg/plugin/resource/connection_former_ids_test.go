@@ -145,7 +145,7 @@ func TestAContextReachedByTwoPathsClaimsTheIdOfEach(t *testing.T) {
 		fileFirst := both(file, link)
 		assert.Equal(t, ofFile, fileFirst.ID, loaderName)
 		assert.Equal(t, types.FormerIDs{"prod", ofLink}, fileFirst.FormerIDs, loaderName)
-		// The first is removed: the id that is left was claimed, so the host has what was set written under it.
+		// The first is removed: the id that is left was claimed, so the host has a block written under it.
 		assert.Contains(t, fileFirst.FormerIDs, ofLink, loaderName)
 		// One path listed twice is one id, which claims no other.
 		assert.Equal(t, types.FormerIDs{"prod"}, both(file, file).FormerIDs, loaderName)

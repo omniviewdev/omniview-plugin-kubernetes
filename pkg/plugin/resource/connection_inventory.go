@@ -137,8 +137,9 @@ func buildInventory(ctx context.Context, kubeconfigs []string, level logging.Lev
 //
 // The same context of one file is one connection however many configured paths reach the file: the
 // first in the configured order stays, and claims the ID of each other path as a former ID, so that
-// what was set under one holds when another is the one listed. Two different sources can never give
-// one ID either: the first stays and the later one is dropped. A context whose name is over the cap
+// the host keeps what was set under an ID that is no longer listed. The host itself writes only a
+// block and the preset "none" under a former ID. Two different sources can never give one ID
+// either: the first stays and the later one is dropped. A context whose name is over the cap
 // of a former ID, or is not UTF-8, is left out as a whole, and so is one reached by more paths than
 // it can claim: the host applies no rule of another ID to a connection that is listed, so none is
 // listed with an incomplete claim, and the SDK would refuse the whole list for it.
