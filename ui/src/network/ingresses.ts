@@ -107,8 +107,8 @@ export function useIngresses(graph: PageGraph | undefined, renewed: ResourceRefe
   const recording = useRecording(graph);
   const reference = useNamed(renewed);
   const ready = recording.kind === 'ready';
-  // A connection the host records nothing of has no history to tell the card with: it is not drawn.
-  const recorded = ready && recording.info.recording !== undefined;
+  // A connection the host records nothing of has no history to tell the card with: it is not drawn. One whose history is there and cannot be read says that it cannot tell.
+  const recorded = ready && (recording.info.recording !== undefined || recording.info.reason === 'file');
   const followed = ready ? followedOf(recording.info, INGRESS_TYPE) : undefined;
   const clearing = followed?.state === 'clearing';
   const { read, retry } = useUsedBy({ graph, reference, enabled: followed !== undefined && !clearing, relationships: POINTING, up: 1 });

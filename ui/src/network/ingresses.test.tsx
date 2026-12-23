@@ -39,6 +39,19 @@ const routedBy = (names: readonly string[], namespace = 'shop'): GraphNeighbourh
 const titles = (section: OverviewList | undefined) => section?.rows.map((row) => (row.title.kind === 'text' || row.title.kind === 'ref' ? row.title.text : '?'));
 
 describe('when the section is drawn', () => {
+  it('cannot tell which Ingresses where the history of the connection is there and cannot be read', async () => {
+    const history = createPageGraph();
+    const { result } = renderHook(() => useIngresses(history.page, WEB));
+
+    await act(async () => {
+      history.readsOf('info')[0]?.answer(infoOf([], { available: false, reason: 'file', recording: undefined }));
+      await Promise.resolve();
+    });
+
+    expect(result.current.state).toEqual({ kind: 'cannot' });
+    expect(history.readsOf('neighbourhood')).toHaveLength(0);
+  });
+
   it('is not, and nothing is read, where the window has no history for the connection', () => {
     const { result } = renderHook(() => useIngresses(undefined, WEB));
     expect(result.current.state).toEqual({ kind: 'absent' });
