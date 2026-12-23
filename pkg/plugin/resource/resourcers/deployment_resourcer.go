@@ -343,11 +343,12 @@ func (d *DeploymentResourcer) executeScale(
 		return resource.Value{}, patchErr
 	}
 	diagnostic.stage, diagnostic.operation = "execution", "patch"
+	writeCtx, attempt := trackKubeWrite(ctx, client.KubeClient.AppsV1().RESTClient())
 	_, err := client.KubeClient.AppsV1().Deployments(namespace).Patch(
-		ctx, input.Reference.Address.ID, k8stypes.StrategicMergePatchType, patch.write(), metav1.PatchOptions{},
+		writeCtx, input.Reference.Address.ID, k8stypes.StrategicMergePatchType, patch.write(), metav1.PatchOptions{},
 	)
 	if err != nil {
-		return resource.Value{}, fmt.Errorf("failed to scale deployment %s: %w", input.Reference.Address.ID, err)
+		return resource.Value{}, pinnedWriteError(input, attempt, fmt.Errorf("failed to scale deployment %s: %w", input.Reference.Address.ID, err), unconfirmedWriteMessage)
 	}
 
 	return resource.ValueFromNative(map[string]interface{}{
@@ -374,8 +375,9 @@ func (d *DeploymentResourcer) executePauseResume(
 		return resource.Value{}, scopeErr
 	}
 	diagnostic.stage, diagnostic.operation = "execution", "patch"
+	writeCtx, attempt := trackKubeWrite(ctx, client.KubeClient.AppsV1().RESTClient())
 	_, err := client.KubeClient.AppsV1().Deployments(namespace).Patch(
-		ctx, input.Reference.Address.ID, k8stypes.StrategicMergePatchType,
+		writeCtx, input.Reference.Address.ID, k8stypes.StrategicMergePatchType,
 		pausePatch(input, paused).write(), metav1.PatchOptions{},
 	)
 	if err != nil {
@@ -383,7 +385,7 @@ func (d *DeploymentResourcer) executePauseResume(
 		if !paused {
 			verb = "resume"
 		}
-		return resource.Value{}, fmt.Errorf("failed to %s deployment %s: %w", verb, input.Reference.Address.ID, err)
+		return resource.Value{}, pinnedWriteError(input, attempt, fmt.Errorf("failed to %s deployment %s: %w", verb, input.Reference.Address.ID, err), unconfirmedWriteMessage)
 	}
 
 	verb := "paused"

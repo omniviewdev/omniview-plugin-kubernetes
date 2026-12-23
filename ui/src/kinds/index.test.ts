@@ -24,7 +24,6 @@ import {
   WORKLOADS,
   detailTarget,
   kindPages,
-  kindsOnScreen,
   sidebarNodes,
 } from './index';
 
@@ -408,36 +407,6 @@ describe('sidebarNodes: the counts of the entries', () => {
     expect(strip(sidebarNodes(new Map(KINDS.map((kind, index) => [kind.page, index]))))).toEqual(
       strip(sidebarNodes()),
     );
-  });
-});
-
-describe('kindsOnScreen: the kinds whose entries the user can see', () => {
-  it('is the top level and nothing else while no group is open: Nodes and Namespaces are always on screen', () => {
-    expect(kindsOnScreen([])).toEqual(CLUSTER);
-  });
-
-  it('adds the kinds of each group that is open, after the top level', () => {
-    expect(kindsOnScreen(['network'])).toEqual([...CLUSTER, ...NETWORK]);
-  });
-
-  it('lists them in the order of the sidebar, whatever order the groups are given in', () => {
-    expect(kindsOnScreen(['storage', 'workloads', 'access'])).toEqual([
-      ...CLUSTER,
-      ...WORKLOADS,
-      ...STORAGE,
-      ...ACCESS,
-    ]);
-  });
-
-  it('is every kind when every group is open', () => {
-    expect(kindsOnScreen(SIDEBAR_GROUPS.map((group) => group.id))).toEqual(KINDS);
-  });
-
-  it('names a group once, and takes no notice of an id that is no group of the sidebar: a page is not a group, and neither is the top level', () => {
-    expect(kindsOnScreen(['workloads', 'workloads', 'nowhere', 'pods', 'nodes'])).toEqual([
-      ...CLUSTER,
-      ...WORKLOADS,
-    ]);
   });
 });
 

@@ -34,7 +34,11 @@ import (
 // The dry run names the version of the object the preview read as the one condition of
 // its patch. The cluster refuses it as a conflict when the object has changed since, and
 // the preview reads again, so the difference is always the one between the object the
-// cluster patched and the result of the patch. The write has no such condition.
+// cluster patched and the result of the patch. The preview states that version as its
+// revision, and a write that is given it back has the same condition (native_patch.go).
+// The condition holds the object and not the cluster's rules: admission and defaulting
+// run again at the write. A preview warns when its dry run changed more than the patch
+// sets.
 //
 // Nothing here can write. The one call that changes anything if it is not a dry run
 // is the Patch in previewPatch, its options are fixed there, and no caller can pass
@@ -60,9 +64,13 @@ type patchClient[T runtime.Object] interface {
 // is sent once, and at most this many times more.
 const previewConflictRetries = 3
 
-// previewConflictMessage is what a preview says when the object changed each time it was
-// read. It is the plugin's sentence: the cluster's own words are not shown.
-const previewConflictMessage = "The object changed again and again while its preview was made. Try again."
+// otherVersionMessage is what a preview that is asked for a revision says when the object
+// it reads is at another.
+const otherVersionMessage = "The object has changed since the version this preview was asked for."
+
+// beyondPatchWarning is what a preview says when its dry run changed something outside the
+// paths the patch sets.
+const beyondPatchWarning = "The cluster's dry run changes more than the action sets, by an admission policy or a default."
 
 // previewPatch is the dry run of the patch an action sends to the object called name.
 // It reads the object, sends the patch with DryRun=All, and lists what differs between
@@ -72,7 +80,8 @@ const previewConflictMessage = "The object changed again and again while its pre
 // that the object has changed since (a conflict), the object is read again and the dry
 // run is sent again, at most previewConflictRetries times, and then the preview is a
 // CONFLICT error. A conflict is not a blocker: it does not say the change cannot be
-// made, only that it could not be seen.
+// made, only that it could not be seen. A preview that is asked for a revision is a
+// CONFLICT error too when the object it reads is at another.
 //
 // An answer that says the patch cannot be applied as asked, the cluster's Forbidden
 // (access rules or an admission policy) and Invalid (a validation, or a replaced
@@ -98,25 +107,46 @@ func previewPatch[T runtime.Object](
 		if err != nil {
 			return sdkaction.Preview{}, err
 		}
+		if patch.revision != nil && *patch.revision != version {
+			return sdkaction.Preview{}, &resource.ResourceOperationError{Code: "CONFLICT", Message: otherVersionMessage}
+		}
 		after, err := objects.Patch(ctx, name, patchType, patch.dryRun(version), metav1.PatchOptions{DryRun: []string{metav1.DryRunAll}})
 		if err == nil {
 			changes, err := objectChanges(before, after, rule)
 			if err != nil {
 				return sdkaction.Preview{}, err
 			}
-			return boundedPreview(changes)
+			paths, err := patch.paths()
+			if err != nil {
+				return sdkaction.Preview{}, err
+			}
+			var warnings []string
+			if changesBeyond(changes, paths) {
+				warnings = []string{beyondPatchWarning}
+			}
+			return boundedPreview(changes, version, warnings...)
 		}
 		if apierrors.IsConflict(err) {
 			if retries < previewConflictRetries {
 				continue
 			}
-			return sdkaction.Preview{}, &resource.ResourceOperationError{Code: "CONFLICT", Message: previewConflictMessage, Err: err}
+			return sdkaction.Preview{}, &resource.ResourceOperationError{Code: "CONFLICT", Message: refusedAsConflict, Err: err}
 		}
 		if blocker, refused := dryRunRefusal(err); refused {
 			return sdkaction.Preview{Blockers: []string{blocker}}, nil
 		}
 		return sdkaction.Preview{}, fmt.Errorf("failed to dry-run the patch of %s %s: %w", gvr.Resource, name, err)
 	}
+}
+
+// changesBeyond reports whether a change is at none of the paths a patch sets, nor below one.
+func changesBeyond(changes []sdkaction.Change, paths []string) bool {
+	return slices.ContainsFunc(changes, func(change sdkaction.Change) bool {
+		return !slices.ContainsFunc(paths, func(path string) bool {
+			rest, under := strings.CutPrefix(change.Path, path)
+			return under && (rest == "" || rest[0] == '/')
+		})
+	})
 }
 
 func resourceVersionOf(object runtime.Object) (string, error) {
@@ -504,9 +534,10 @@ func valueText(value any) string {
 // boundedPreview is the preview of a list of changes within the bounds of the contract.
 // A value that does not fit is left out of its change, which then says where and not
 // what. A change that does not fit at all, by its path, or past the most changes and
-// the most bytes a preview takes, is not shown, and a warning says how many.
-func boundedPreview(changes []sdkaction.Change) (sdkaction.Preview, error) {
-	preview := sdkaction.Preview{Changes: make([]sdkaction.Change, 0, min(len(changes), sdkaction.MaxPreviewChanges))}
+// the most bytes a preview takes, is not shown, and a warning says how many, after the
+// warnings given.
+func boundedPreview(changes []sdkaction.Change, revision string, warnings ...string) (sdkaction.Preview, error) {
+	preview := sdkaction.Preview{Changes: make([]sdkaction.Change, 0, min(len(changes), sdkaction.MaxPreviewChanges)), Warnings: warnings, Revision: revision}
 	omitted := 0
 	for i, change := range changes {
 		if len(preview.Changes) == sdkaction.MaxPreviewChanges {
@@ -524,7 +555,7 @@ func boundedPreview(changes []sdkaction.Change) (sdkaction.Preview, error) {
 	// fit are found with it in place.
 	for {
 		if omitted > 0 {
-			preview.Warnings = []string{omittedWarning(omitted, len(preview.Changes) > 0)}
+			preview.Warnings = append(slices.Clip(warnings), omittedWarning(omitted, len(preview.Changes) > 0))
 		}
 		err := preview.Validate()
 		if err == nil {

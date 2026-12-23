@@ -19,7 +19,6 @@ import { persistentVolumeClaimDefinition } from '../kinds/persistentvolumeclaims
 import { podDefinition } from '../kinds/pods/definition';
 import { statefulSetDefinition } from '../kinds/statefulsets/definition';
 import { hostRecord } from '../kinds/testing';
-import { resetOpenCounts } from '../sidebar/openCounts';
 import { MAX_NAMESPACE_READS } from '../sidebar/scope';
 import { fake, hooks, type FakeRead } from '../sidebar/testing';
 
@@ -60,7 +59,6 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  resetOpenCounts();
   vi.useRealTimers();
 });
 
@@ -165,7 +163,7 @@ describe('the reads the page opens, and when', () => {
     expect(fake.reads.every((read) => read.collection && read.pageSize === 256 && read.connection === 'kind-a')).toBe(true);
     expect(fake.reads).toHaveLength(9);
     expect(hooks.useBinding).toHaveBeenCalledWith(expect.objectContaining({ source: 'resources', plugin: 'kubernetes', connection: 'kind-a' }));
-    expect(fake.graphs).toEqual([]);
+    expect(fake.counts).toEqual([]);
   });
 
   it('keeps the nine reads once they have answered: the snapshot replaces the page and no read is dropped', () => {

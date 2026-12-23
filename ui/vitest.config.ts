@@ -27,7 +27,6 @@ const browserTests = [
   'src/**/*.{test,spec}.tsx',
   'src/connection.test.ts',
   'src/forward/{service,useForward,workload}.test.ts',
-  'src/history/follow.test.ts',
   'src/kinds/data/useDiagnostics.test.ts',
   'src/landing/organization/{identities,store}.test.ts',
   'src/pod/forward/command.test.ts',

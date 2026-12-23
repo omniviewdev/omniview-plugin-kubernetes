@@ -1,9 +1,9 @@
 import type * as Kit from '@omniviewdev/kit';
-import { createHistoryDouble, type HistoryDouble } from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Followed } from './recording';
+import { createPageGraph, type PageGraphDouble } from './testing';
 import { COVERAGE, DEPLOYMENT_REFERENCE, POD_REFERENCE, REPLICA_SET, at, neighbourhoodOf, referenceOf } from './testing';
 import { TopologyTab } from './TopologyTab';
 import { TOPOLOGY } from './words';
@@ -43,12 +43,12 @@ const around = (more = false) =>
   );
 
 function mount(followed: Followed = FOLLOWED) {
-  const history = createHistoryDouble();
-  render(<TopologyTab history={history.host} reference={POD_REFERENCE} followed={followed} name="web-7d9" historyStart={COVERAGE.historyStart} />);
+  const history = createPageGraph();
+  render(<TopologyTab page={history.page} reference={POD_REFERENCE} followed={followed} name="web-7d9" historyStart={COVERAGE.historyStart} />);
   return history;
 }
 
-async function answer(history: HistoryDouble, read = around()) {
+async function answer(history: PageGraphDouble, read = around()) {
   await act(async () => {
     history.readsOf('neighbourhood').at(-1)?.answer(read);
     await Promise.resolve();

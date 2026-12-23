@@ -1,11 +1,13 @@
 import { compactAge, useAge, type LinkTarget } from '@omniviewdev/kit';
-import type { ContextV1, DetailPageViewV1, DetailSource, DetailState } from '@omniviewdev/runtime/ui/pages/v1';
+import type { ContextV1, DetailPageViewV1, DetailSource, DetailState, DetailView } from '@omniviewdev/runtime/ui/pages/v1';
 import { resourceVisualKey } from '@omniviewdev/runtime/ui/v2';
 import { createElement, Fragment, useEffect, useMemo } from 'react';
 
 import { connectionFace, namespacesFace, useChosenConnection } from '../../connection';
 import { useCapabilities } from '../../extensions/capabilities';
+import type { ObjectPlacement } from '../../extensions/details';
 import { locateObject } from '../../extensions/object';
+import { usePageGraph } from '../../history/pageGraph';
 import { useHistoryTabs } from '../../history/useHistoryTabs';
 import type { TemplateSubject } from '../../podspec/subject';
 import { containersTab } from '../../podspec/tab/view';
@@ -120,6 +122,14 @@ export function detailState(view: KindObjectView, words: ObjectWords): DetailSta
   }
 }
 
+/** The view with what the page places for contributors: the cards of the Overview are the Overview tab's own. */
+function placedView(view: DetailView, { overviewOutlets, ...placement }: ObjectPlacement): DetailView {
+  const overview = view.tabs.overview;
+  return overviewOutlets === undefined || overview?.kind !== 'overview'
+    ? { ...view, ...placement }
+    : { ...view, ...placement, tabs: { ...view.tabs, overview: { ...overview, outlets: overviewOutlets } } };
+}
+
 /**
  * The hook of the page of a kind's object. The read chain is `useKindObject`. A connection is never started by a read, so this page starts the one it finds stopped, once: the same development
  * shortcut as the lists and the Pod page, which 1a.7 removes in favour of an explicit Connect (plan D4). `resolve` says where a reference to another object goes (the registry knows the pages of the plugin).
@@ -130,7 +140,6 @@ export function useKindDetailPage(
   resolve: (ref: ObjectRef) => LinkTarget | undefined,
   useSource: typeof useDetailEditor = usePlainSource,
 ): DetailPageViewV1 {
-  'use no memo'; // The source can renew a Service's witness without changing the record object. The ordinary overview is explicitly memoized below.
   const { plugin, route, panel, settings, deleteResources } = context;
   const inNamespace = kind.detail.identity.length === 2;
   const name = route.params.name ?? '';
@@ -192,14 +201,14 @@ export function useKindDetailPage(
   const object = eligible
     ? locateObject(currentRecord, route.connection, namespace, name, kind.type, kind.kind)
     : undefined;
-  // A reset can renew the native witness for the same record object. Never cache the old witness under the record's identity.
   const placement = object && placeExtensions?.(object, capabilities);
   // What the backend says of the object, for a kind that has such sections: read only while the page can name the object's current version, as a tab is.
   const readable = readableRoute && connection.unambiguous && view.readableRecord !== undefined && view.readableTarget !== undefined;
   // The person's Refresh reads the object's collection, and it is heard by the sections whose reads nothing follows, so that they are read again with it.
   const { onRefresh, refresh } = useRefreshes(view.refresh);
+  const graph = usePageGraph(context, record?.route.connection ?? route.connection);
   const added = (kind.detail.useSections ?? noSections)({
-    history: context.history,
+    graph,
     pluginID: plugin,
     shown: record,
     record: readable ? view.readableRecord : undefined,
@@ -224,15 +233,15 @@ export function useKindDetailPage(
   const source: DetailSource = {
     state: status,
     // The object is on screen while it is read, and after a failure that came once it was: a failure does not take away what was shown.
-    view: ordinary && placement ? { ...ordinary, ...placement } : ordinary,
+    view: ordinary && placement ? placedView(ordinary, placement) : ordinary,
     refreshing: view.refreshing,
     refresh,
   };
   const edited = useSource(source, view, kind, context, selected, current && connection.unambiguous);
   // The history's tabs, where the window has a history of this connection and the host records the kind: the view's `extraTabs`.
-  const withHistory = useHistoryTabs(edited.source, { context, reference: record?.record.reference, name, kind: kind.kind });
+  const withHistory = useHistoryTabs(edited.source, { graph, reference: record?.record.reference, name, kind: kind.kind });
   // The cards that follow the other objects of the connection (Used by), from the same history, and none where the page has no history or the kind has no such card.
-  const withRelated = useRelatedSections(withHistory, { context, reference: record?.record.reference, usedBy: usedByPlan(kind.detail.usedBy, record, { kind: kind.kind, namespace }), resolve });
+  const withRelated = useRelatedSections(withHistory, { graph, reference: record?.record.reference, usedBy: usedByPlan(kind.detail.usedBy, record, { kind: kind.kind, namespace }), resolve });
   const displayedDeleteTarget = source.view === undefined ? undefined : deleteTarget;
 
   // The lane is declared from the first render, whatever is not known yet (`connectionFace`): the host reserves it while a plugin loads, and a page that gains it later moves.

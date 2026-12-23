@@ -163,7 +163,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@omniviewdev/kubernetes-extension-points@1.1.0': file:vendor/omniviewdev-kubernetes-extension-points-1.1.0.tgz
+  '@omniviewdev/kubernetes-extension-points@2.0.0': file:vendor/omniviewdev-kubernetes-extension-points-2.0.0.tgz
   '@omniviewdev/vite-plugin>@omniviewdev/runtime': file:vendor/omniviewdev-runtime-0.7.4.tgz
   '@typescript-eslint/typescript-estree': 8.72.1
 
@@ -175,8 +175,8 @@ importers:
         specifier: file:vendor/omniviewdev-kit-0.7.4.tgz
         version: file:vendor/omniviewdev-kit-0.7.4.tgz(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@omniviewdev/kubernetes-extension-points':
-        specifier: file:vendor/omniviewdev-kubernetes-extension-points-1.1.0.tgz
-        version: file:vendor/omniviewdev-kubernetes-extension-points-1.1.0.tgz(@omniviewdev/runtime@file:vendor/omniviewdev-runtime-0.7.4.tgz(@omniviewdev/kit@file:vendor/omniviewdev-kit-0.7.4.tgz(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1))
+        specifier: file:vendor/omniviewdev-kubernetes-extension-points-2.0.0.tgz
+        version: file:vendor/omniviewdev-kubernetes-extension-points-2.0.0.tgz(@omniviewdev/runtime@file:vendor/omniviewdev-runtime-0.7.4.tgz(@omniviewdev/kit@file:vendor/omniviewdev-kit-0.7.4.tgz(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1))
       '@omniviewdev/runtime':
         specifier: file:vendor/omniviewdev-runtime-0.7.4.tgz
         version: file:vendor/omniviewdev-runtime-0.7.4.tgz(@omniviewdev/kit@file:vendor/omniviewdev-kit-0.7.4.tgz(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -694,20 +694,20 @@ packages:
     libc: [glibc]
 
   '@omniviewdev/kit@file:vendor/omniviewdev-kit-0.7.4.tgz':
-    resolution: {integrity: sha512-uJifIPlTYx9LgYweNXAyvEXCcbXVb5J79xY+bL2iXivux7o1hPEJLlRIgLhL4vuL5ExSVVnkgcO75zOPjc3Zkg==, tarball: file:vendor/omniviewdev-kit-0.7.4.tgz}
+    resolution: {integrity: sha512-euIKTG9sLbSE2xTLHOMCcSXsNXXFtpdCsTZw9gBEuygM10BQP1a5uyot9CjuZPCOy+Ul1FSSvYLqore7ZdP2pg==, tarball: file:vendor/omniviewdev-kit-0.7.4.tgz}
     version: 0.7.4
     peerDependencies:
       react: ^19.3.1
       react-dom: ^19.3.1
 
-  '@omniviewdev/kubernetes-extension-points@file:vendor/omniviewdev-kubernetes-extension-points-1.1.0.tgz':
-    resolution: {integrity: sha512-5K9APO7zaY1MyfVyF6x4kX4xrQrenpg8EdiGPEDHoharza+7V04N7cknKGRK6l8hxO/FlnT99tD6QqWIwa6raw==, tarball: file:vendor/omniviewdev-kubernetes-extension-points-1.1.0.tgz}
-    version: 1.1.0
+  '@omniviewdev/kubernetes-extension-points@file:vendor/omniviewdev-kubernetes-extension-points-2.0.0.tgz':
+    resolution: {integrity: sha512-f8VilINfuVv/esdxzGvzCb8wEZBcO4d+UovgqvFgUPzOflfIBpeHHGEp1ZfSHb1/KfkY90IeGAyCUiC6m215sA==, tarball: file:vendor/omniviewdev-kubernetes-extension-points-2.0.0.tgz}
+    version: 2.0.0
     peerDependencies:
       '@omniviewdev/runtime': 0.7.4
 
   '@omniviewdev/runtime@file:vendor/omniviewdev-runtime-0.7.4.tgz':
-    resolution: {integrity: sha512-mv/jzOATkKq5pkfpr2VBgdFCBsAH7OOstVcEhmQR6G9mtZAGEhGSQiS7WNfJxnNm+O3Nqhzip1WkSbqXbu1N5w==, tarball: file:vendor/omniviewdev-runtime-0.7.4.tgz}
+    resolution: {integrity: sha512-2/yufF9ejz7ICr3KZa9FkRnuDvNs9EYAY2JH73MPzNoqyXlx7LO5+oJMIcDwj43pPmGkfl2uUnUNlSx/RpnQSg==, tarball: file:vendor/omniviewdev-runtime-0.7.4.tgz}
     version: 0.7.4
     peerDependencies:
       '@omniviewdev/base-ui': ~0.17.0
@@ -716,9 +716,14 @@ packages:
       react: ^19.3.1
       react-dom: ^19.3.1
       react-router: ^8.5.0
+    peerDependenciesMeta:
+      '@omniviewdev/base-ui':
+        optional: true
+      react-router:
+        optional: true
 
   '@omniviewdev/vite-plugin@file:vendor/omniviewdev-vite-plugin-0.7.4.tgz':
-    resolution: {integrity: sha512-7Vua9OLBiAUMzai4ccP34k9kE0RpZ/nL/16d+1f4S1HUFBZeP6Go8hBl1GZbh1j5AfodKiyOpndDckKZjn++Gg==, tarball: file:vendor/omniviewdev-vite-plugin-0.7.4.tgz}
+    resolution: {integrity: sha512-0OIN6+1dKbGHC2FBSb/ogbe0OZcZjZY7GaV0XZyVNzHyKABmSUhWh9yM4zCyQ+9Q+NTv/7/C06LBhBsdKA7ZSw==, tarball: file:vendor/omniviewdev-vite-plugin-0.7.4.tgz}
     version: 0.7.4
     peerDependencies:
       vite: ^7.3.7
@@ -2891,7 +2896,7 @@ snapshots:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
 
-  '@omniviewdev/kubernetes-extension-points@file:vendor/omniviewdev-kubernetes-extension-points-1.1.0.tgz(@omniviewdev/runtime@file:vendor/omniviewdev-runtime-0.7.4.tgz(@omniviewdev/kit@file:vendor/omniviewdev-kit-0.7.4.tgz(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1))':
+  '@omniviewdev/kubernetes-extension-points@file:vendor/omniviewdev-kubernetes-extension-points-2.0.0.tgz(@omniviewdev/runtime@file:vendor/omniviewdev-runtime-0.7.4.tgz(@omniviewdev/kit@file:vendor/omniviewdev-kit-0.7.4.tgz(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1))':
     dependencies:
       '@omniviewdev/runtime': file:vendor/omniviewdev-runtime-0.7.4.tgz(@omniviewdev/kit@file:vendor/omniviewdev-kit-0.7.4.tgz(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
 

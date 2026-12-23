@@ -3,7 +3,6 @@ import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { getOpenCounts } from '../sidebar/openCounts';
 
 import { overviewPage } from './page';
 import { usePrefetchOverview } from './prefetch';
@@ -57,7 +56,6 @@ describe('the Overview read ahead', () => {
 
     expect(metadata).toHaveBeenCalledWith(expect.objectContaining({ enabled: false }));
     expect(connect).not.toHaveBeenCalled();
-    expect(getOpenCounts().size).toBe(0);
   });
 
   it('reads nothing while the plugin\'s connections are not known', () => {

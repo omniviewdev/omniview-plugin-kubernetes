@@ -1,5 +1,5 @@
 import { adjacentChange, GraphCanvas, GraphViewToggle, isRangePresetValue, TimeAxis, type GraphLegend, type GraphTime, type GraphView, type TimeBand } from '@omniviewdev/kit';
-import type { HistoryHostV1, ResourceReference } from '@omniviewdev/runtime/ui/v2';
+import type { ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import { useMemo, useState } from 'react';
 
 import { whereAt } from './axis';
@@ -8,6 +8,7 @@ import { TopologyGuide } from './guides';
 import styles from './history.module.css';
 import { kindNameOf } from './kindNames';
 import { topologyBanner, topologyCounts, topologyMarks } from './marks';
+import type { PageGraph } from './pageGraph';
 import { BannerView, Clearing, Marks, NotLive, OpenInGraph, Waiting } from './parts';
 import type { Followed } from './recording';
 import { lastKnown } from './topology';
@@ -21,7 +22,7 @@ import { MARKS, TOPOLOGY } from './words';
 // the guide at the end of the toolbar.
 
 export type TopologyTabProps = {
-  readonly history: HistoryHostV1;
+  readonly page: PageGraph;
   readonly reference: ResourceReference;
   /** What the host records of the object's kind: the tab marks a kind that is only partly observed. */
   readonly followed: Followed;
@@ -114,8 +115,8 @@ function Canvas({ topology, name, time, empty, lastSeen, view, onView }: { reado
   );
 }
 
-function TopologyBody({ history, reference, followed, name, historyStart }: TopologyTabProps) {
-  const topology = useTopology({ history, reference, historyStart, kindName: kindNameOf });
+function TopologyBody({ page, reference, followed, name, historyStart }: TopologyTabProps) {
+  const topology = useTopology({ page, reference, historyStart, kindName: kindNameOf });
   const [view, setView] = useState<GraphView>('graph');
   const [failure, setFailure] = useState<string | undefined>(undefined);
   const { axis, at } = topology;
@@ -130,7 +131,7 @@ function TopologyBody({ history, reference, followed, name, historyStart }: Topo
   const counts = empty === 'early' || empty === 'unobserved' ? [] : topologyCounts(topology);
 
   const open = (): void => {
-    const result = history.show({ reference, ...(at === 'live' ? {} : { at }) });
+    const result = page.host.show({ target: { pluginID: page.pluginID, route: page.route, reference }, ...(at === 'live' ? {} : { at }) });
     setFailure(result.ok ? undefined : result.reason);
   };
 
@@ -138,7 +139,7 @@ function TopologyBody({ history, reference, followed, name, historyStart }: Topo
     <div className={styles.tab}>
       <div className={styles.toolbar}>
         {topology.graph.kind === 'ready' && empty === undefined ? <GraphViewToggle label={TOPOLOGY.view} view={view} onViewChange={setView} structure={topology.structure} /> : null}
-        <NotLive history={history} />
+        <NotLive live={topology.live} />
         <Marks marks={topologyMarks(topology, followed, banner)} />
         <div className={styles.actions}>
           <OpenInGraph onOpen={open} failure={failure} />

@@ -8,8 +8,9 @@ import type {
   PluginGraphBinding,
   ConnectionReadinessPhase,
   Count,
+  CountsAnswer,
+  CountsBinding,
   DataState,
-  GraphAnswers,
   HostRecord,
   QueryScope,
   ResolvedResourceTarget,
@@ -296,7 +297,7 @@ function useFakeTarget({
 }
 
 const SOURCE = { owner: 'sessions', key: 'audience:digest' } as const;
-const REFUSED = { code: 'FORBIDDEN', message: 'Access to this data was refused.' } as const;
+const REFUSED = { code: 'FORBIDDEN', class: 'denied', message: 'Access to this data was refused.' } as const;
 
 /**
  * The state a binding's reader has, in the words the host tells (`DataState`; docs/views/MIGRATING.md, "Rows while a list loads"): the shapes of one reader of a source session, by what the source says. A test says what the
@@ -311,7 +312,7 @@ export const dataStates = {
   ready: ({ coverage = 'complete', live = true, asOf = '2026-12-20T10:00:01.000Z' }: { readonly coverage?: DataState['coverage']; readonly live?: boolean; readonly asOf?: string } = {}): DataState => ({ phase: 'ready', freshness: live ? 'live' : 'stale', coverage, asOf, source: SOURCE }),
   /** A snapshot that is awaited again, over the rows the view holds. */
   resync: (asOf = '2026-12-20T10:00:01.000Z'): DataState => ({ phase: 'loading', freshness: 'stale', coverage: 'unknown', asOf, source: SOURCE }),
-  denied: (code = 'FORBIDDEN'): DataState => ({ phase: 'denied', freshness: 'stale', coverage: 'unknown', source: SOURCE, error: { code, class: 'denied', message: code === REFUSED.code ? REFUSED.message : 'Access to this data was refused.' } }),
+  denied: (code = 'FORBIDDEN'): DataState => ({ phase: 'denied', freshness: 'stale', coverage: 'unknown', source: SOURCE, error: { ...REFUSED, code } }),
   unavailable: (asOf?: string): DataState => ({ phase: 'unavailable', freshness: 'stale', coverage: 'unknown', ...(asOf === undefined ? {} : { asOf }), source: SOURCE, error: { code: 'UNAVAILABLE', class: 'offline', message: 'This data cannot be reached right now.' } }),
   failed: (asOf?: string): DataState => ({ phase: 'failed', freshness: 'stale', coverage: 'unknown', ...(asOf === undefined ? {} : { asOf }), source: SOURCE, error: { code: 'INTERNAL', class: 'internal', message: 'This data could not be read.' } }),
   /** The view was closed: the host's reset that says closed, or a binding that is not open. */
@@ -344,107 +345,89 @@ function heldBy(read: FakeRead | undefined): { readonly data: readonly HostRecor
   return read.early === undefined ? { data: NO_RECORDS, state: dataStates.loading() } : { data: read.early, state: dataStates.page() };
 }
 
-/** What the graph says of one type in a count: a number, a number that a bound stopped, or the reason the host has none. */
-export type CountSpec = { readonly n: number; readonly atLeast?: boolean } | { readonly reason: 'pending' | 'refused' | 'neverRecorded' | 'notCounted' };
+/** What the host says of one type in a count: a number, exact or approximate, or the reason it has none. */
+export type CountSpec = { readonly count: number; readonly approximate?: boolean } | { readonly reason: 'loading' | 'noAccess' | 'unavailable' };
 
-/** A graph binding a component holds open, as the host would hold its upstream. */
-export type FakeGraph = {
-  /** The namespace the find counts in; none for every namespace and for the kinds that live in none. */
-  readonly namespace: string | undefined;
+/** A counts binding a component holds open, as the host would hold its upstream. */
+export type FakeCounts = {
   readonly connection: string;
+  /** The namespaces it counts in; none for every namespace. */
+  readonly namespaces: readonly string[] | undefined;
   readonly types: readonly string[];
   observers: number;
 };
 
-type GraphFind = Extract<PluginGraphBinding, { readonly read: 'find' }>;
-
 /** The state of a binding that is not open: the same object, as the host's. */
-const IDLE_GRAPH: DataState = dataStates.idle();
+const IDLE: DataState = dataStates.idle();
+const NO_KIND: CountSpec = { reason: 'unavailable' };
 
-/** What the graph counts, by type and namespace (`fake.count`): the row of a type that no one scripted is `neverRecorded`. */
+/** What the host counts, by type and the namespaces of the binding (`fake.count`). */
 let counted = new Map<string, CountSpec>();
-/** The state every graph binding is in: ready and followed unless a test says otherwise (`fake.graphState`). */
-let graphStanding: DataState = dataStates.ready();
-let graphs: FakeGraph[] = [];
-let graphLive = new Map<string, FakeGraph>();
-let graphPeak = 0;
+/** The state every counts binding is in (`fake.countsState`): ready and followed unless a test says otherwise. */
+let countsStanding: DataState = dataStates.ready();
+let counts: FakeCounts[] = [];
+let countsLive = new Map<string, FakeCounts>();
 /** The answer of a binding for one version of the world, so that a render that changed nothing is told the same object. */
-let graphAnswers = new Map<string, { readonly version: number; readonly answer: GraphAnswers['find'] }>();
+let countsAnswers = new Map<string, { readonly version: number; readonly answer: CountsAnswer }>();
 
-function observeGraph(key: string, binding: GraphFind): () => void {
-  let graph = graphLive.get(key);
-  if (graph === undefined) {
-    const { request } = binding;
-    graph = { namespace: request.scope?.[0]?.value, connection: request.target.route.connection, types: request.count?.types ?? [], observers: 0 };
-    graphs.push(graph);
-    graphLive.set(key, graph);
+const countKey = (type: string, namespaces: readonly string[] | undefined): string => JSON.stringify([type, namespaces ?? []]);
+
+function observeCounts(key: string, binding: CountsBinding): () => void {
+  let held = countsLive.get(key);
+  if (held === undefined) {
+    held = { connection: binding.connection, namespaces: namespacesOf(binding.scope ?? []), types: binding.types, observers: 0 };
+    counts.push(held);
+    countsLive.set(key, held);
   }
 
-  const held = graph;
-  held.observers += 1;
-  graphPeak = Math.max(graphPeak, graphLive.size);
+  const observed = held;
+  observed.observers += 1;
   return () => {
-    held.observers -= 1;
-    if (held.observers === 0) {
-      graphLive.delete(key);
+    observed.observers -= 1;
+    if (observed.observers === 0) {
+      countsLive.delete(key);
     }
   };
 }
 
-function findAnswer(key: string, binding: GraphFind): GraphAnswers['find'] {
-  const held = graphAnswers.get(key);
+function countsAnswer(key: string, { types, scope }: CountsBinding): CountsAnswer {
+  const held = countsAnswers.get(key);
   if (held?.version === version) {
     return held.answer;
   }
 
-  const { request } = binding;
-  const namespace = request.scope?.[0]?.value ?? '';
-  const rows = (request.count?.types ?? []).map((type) => {
-    const spec = counted.get(`${type}|${namespace}`) ?? counted.get(`${type}|`) ?? { reason: 'neverRecorded' as const };
-    return { plugin: 'kubernetes', connection: request.target.route.connection, type, ...('reason' in spec ? { reason: spec.reason } : { count: { n: spec.n, atLeast: spec.atLeast ?? false } }) };
-  });
-  const answer = { matches: [], counts: rows, next: '' } as unknown as GraphAnswers['find'];
-  graphAnswers.set(key, { version, answer });
+  const namespaces = namespacesOf(scope ?? []);
+  const answer = { rows: types.map((type) => ({ type, ...(counted.get(countKey(type, namespaces)) ?? NO_KIND) })) };
+  countsAnswers.set(key, { version, answer });
   return answer;
 }
 
 /**
- * The runtime's `useBinding`, for the sources the plugin reads: a `resources` binding, whose read starts when a binding key appears, as a collection's does, and answers as the test says (`fake.page`, `fake.answer`); and a page's `graph` binding of a find
- * that counts, whose answer is what the test says the graph counts (`fake.count`) in the state it says (`fake.graphState`).
+ * The runtime's `useBinding`, for the sources the plugin reads: a `resources` binding, whose read starts when a binding key appears, as a collection's does, and answers as the test says (`fake.answer`, `fake.page`); and a `counts`
+ * binding, whose answer is what the test says the host counts (`fake.count`) in the state it says (`fake.countsState`).
  */
 function useFakeBinding(binding: Binding | PluginGraphBinding | undefined) {
   useWorld();
-  const graph = binding?.source === 'graph' ? (binding as GraphFind) : undefined;
-  const graphKey = graph === undefined || world.phase !== 'connected' ? undefined : JSON.stringify(graph);
-  useEffect(() => {
-    if (graph === undefined || graphKey === undefined) {
-      return undefined;
-    }
-
-    return observeGraph(graphKey, graph);
-    // The key names the binding: a new object that says the same is no new binding.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [graphKey]);
-  const key = binding === undefined || binding.source === 'graph' || world.phase !== 'connected' ? undefined : JSON.stringify({ binding, collection: true });
+  const asked = binding?.source === 'counts' ? binding : undefined;
+  const key = binding === undefined || world.phase !== 'connected' ? undefined : JSON.stringify(asked ?? { binding, collection: true });
   useEffect(() => {
     if (key === undefined) {
       return undefined;
     }
 
-    return observe(key);
+    return asked === undefined ? observe(key) : observeCounts(key, asked);
+    // The key names the binding: a new object that says the same is no new binding.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
-  if (graph !== undefined) {
-    if (graphKey === undefined) {
-      return { data: undefined, state: IDLE_GRAPH, refresh: refetch };
-    }
-
-    return { data: graphStanding.phase === 'ready' ? findAnswer(graphKey, graph) : undefined, state: graphStanding, refresh: refetch };
+  if (asked !== undefined) {
+    return key === undefined ? { data: undefined, state: IDLE, refresh: refetch }
+      : { data: countsStanding.phase === 'ready' ? countsAnswer(key, asked) : undefined, state: countsStanding, refresh: refetch };
   }
 
   const read = key === undefined ? undefined : live.get(key);
   // A binding that is not open holds nothing: no data for no binding, and no rows for one that waits for its connection.
-  const { data, state } = key === undefined ? { data: binding === undefined ? undefined : NO_RECORDS, state: IDLE_GRAPH } : heldBy(read);
+  const { data, state } = key === undefined ? { data: binding === undefined ? undefined : NO_RECORDS, state: IDLE } : heldBy(read);
   // An answered read is one snapshot, which the host names while it vouches for it.
   return { data, state, publication: state.phase === 'ready' && read !== undefined ? `publication:${String(read.id)}` : undefined, refresh: refetch };
 }
@@ -504,11 +487,10 @@ export const fake = {
     live = new Map();
     sequence = 0;
     counted = new Map();
-    graphStanding = dataStates.ready();
-    graphs = [];
-    graphLive = new Map();
-    graphPeak = 0;
-    graphAnswers = new Map();
+    countsStanding = dataStates.ready();
+    counts = [];
+    countsLive = new Map();
+    countsAnswers = new Map();
     targets.clear();
     version = 0;
     for (const mock of [connect, retry, refetch, metadataRefresh, ...Object.values(hooks)]) {
@@ -532,31 +514,26 @@ export const fake = {
     fake.set({ types: kinds.map(catalogType) });
   },
 
-  /** What the graph counts of a type, in a namespace or (with none) in every namespace and for a type that lives in none, until the test says otherwise. Call it inside `act` once components are mounted. */
-  count(type: string, spec: CountSpec, namespace?: string): void {
-    counted.set(`${type}|${namespace ?? ''}`, spec);
+  /** What the host counts of a type, in the namespaces given or (with none) in every namespace, until the test says otherwise. Call it inside `act` once components are mounted. */
+  count(type: string, spec: CountSpec, ...namespaces: readonly string[]): void {
+    counted.set(countKey(type, namespaces), spec);
     notify();
   },
 
-  /** The state every graph binding is in from now on (`dataStates`): ready and followed to begin with. Call it inside `act` once components are mounted. */
-  graphState(state: DataState): void {
-    graphStanding = state;
+  /** The state every counts binding is in from now on (`dataStates`): ready and followed to begin with. Call it inside `act` once components are mounted. */
+  countsState(state: DataState): void {
+    countsStanding = state;
     notify();
   },
 
-  /** Every graph binding that was opened, in the order they opened. */
-  get graphs(): readonly FakeGraph[] {
-    return graphs;
+  /** Every counts binding that was opened, in the order they opened. */
+  get counts(): readonly FakeCounts[] {
+    return counts;
   },
 
-  /** The graph bindings that are held open now. */
-  openGraphs(): readonly FakeGraph[] {
-    return [...graphLive.values()];
-  },
-
-  /** The most graph bindings that were held open at once. */
-  get graphPeak(): number {
-    return graphPeak;
+  /** The counts bindings that are held open now. */
+  openCounts(): readonly FakeCounts[] {
+    return [...countsLive.values()];
   },
 
   /** Every read that was started, in the order they started. */

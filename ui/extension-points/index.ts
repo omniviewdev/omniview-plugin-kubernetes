@@ -1,4 +1,4 @@
-import { definePoint, defineProtocol, defineRead } from '@omniviewdev/runtime/ui/extensions/v1';
+import { definePoint, defineProtocol } from '@omniviewdev/runtime/ui/extensions/v2';
 
 // ── What every point of ONE object publishes (K2b-1) ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 //
@@ -78,21 +78,6 @@ export const deploymentTabs = definePoint(
   { label: 'Deployment detail tabs', placement: 'detail-tab' },
 );
 
-/** A one-hop, read-only snapshot of declared relationships in the selected Service's namespace.
- * Inbound: routes-to (Ingress) and publishes-for (EndpointSlice). Outbound: selects (Pod),
- * has-endpoint (Pod), aliases (DNSName). A row is evidence, not traffic or permission.
- * Every row says its neighbour's kind, namespace and name: all a contributor needs to address that object in its own backend. */
-export const serviceNeighbors = defineRead('kubernetes/service-neighbors@1', {
-  row: {
-    direction: 'string',
-    relation: 'string',
-    kind: 'string',
-    namespace: 'string',
-    name: 'string',
-    evidence: 'string',
-  },
-});
-
 /** The facts of a Service: those of its tabs (`serviceTabs`) and of its menu (`serviceActions`), which are the same. The identity is always a fact, every other one when known. */
 const serviceFacts = {
   fields: {
@@ -107,12 +92,11 @@ const serviceFacts = {
   optional: ['createdAt', 'clusterCapabilities', 'type', 'clusterIP', ...labelOptional],
 } as const;
 
-/** Inside a verified v1 Service, with the facts of `serviceFacts` (its identity, `createdAt` and `clusterCapabilities`, `type`, `clusterIP` and the facts of its own labels) and the related read: every row carries the Service's namespace and a neighbour's name (an EndpointSlice is usually named
- * after its Service, a Pod after its workload), so a contributor that asks for the read learns what surrounds the Service as well as which one it is. */
+/** Inside a verified v1 Service, with the facts of `serviceFacts`: its identity, `createdAt` and `clusterCapabilities`, `type`, `clusterIP` and the facts of its own labels. A contributor that needs what surrounds the Service declares `linked` in its offer and is shown its own resources that the host finds linked to it. */
 export const serviceTabs = definePoint(
   'kubernetes',
   'service-tabs',
-  defineProtocol('kubernetes/service-view@1', { kind: 'view', ...serviceFacts, read: serviceNeighbors }),
+  defineProtocol('kubernetes/service-view@2', { kind: 'view', ...serviceFacts }),
   { label: 'Service detail tabs', placement: 'detail-tab' },
 );
 
@@ -350,4 +334,95 @@ export const clusterOverview = definePoint(
     schema: { label: 'string', value: 'string' },
   }),
   { label: 'Cluster overview sections', placement: 'overview-section' },
+);
+
+// ── Other objects: an Ingress, a Node, a PersistentVolume, a ServiceAccount, and the Overview of a Service ──────────────────────────────────────────────────────────────────
+//
+// These points say WHICH object they are about and no more: its identity, when it was created, what its cluster serves and the facts of its own labels, under the rules at the head of this file. Nothing of its spec or status, no annotation and
+// no external address. A Node and a PersistentVolume are in no namespace, so they have no `namespace` fact.
+
+/** The facts of a namespaced object that only says which it is. */
+const namespacedObjectFacts = {
+  fields: { ...identityFacts, ...objectFacts, ...labelFacts },
+  optional: ['createdAt', 'clusterCapabilities', ...labelOptional],
+} as const;
+
+/** The facts of a cluster-scoped object: its name and uid, and what a namespaced one says besides. */
+const clusterObjectFacts = {
+  fields: { name: identityFacts.name, uid: identityFacts.uid, ...objectFacts, ...labelFacts },
+  optional: ['createdAt', 'clusterCapabilities', ...labelOptional],
+} as const;
+
+const overviewSchema = { label: 'string', value: 'string' } as const;
+
+/** A tab on the detail page of an Ingress, with the facts of `namespacedObjectFacts`. */
+export const ingressTabs = definePoint(
+  'kubernetes',
+  'ingress-tabs',
+  defineProtocol('kubernetes/ingress-view@1', { kind: 'view', ...namespacedObjectFacts }),
+  { label: 'Ingress detail tabs', placement: 'detail-tab' },
+);
+
+/** A card in the Overview of an Ingress, with the facts of its tabs. */
+export const ingressOverview = definePoint(
+  'kubernetes',
+  'ingress-overview',
+  defineProtocol('kubernetes/ingress-section@1', { kind: 'section', ...namespacedObjectFacts, schema: overviewSchema }),
+  { label: 'Ingress overview sections', placement: 'overview-section' },
+);
+
+/** A tab on the detail page of a Node, with the facts of `clusterObjectFacts`. */
+export const nodeTabs = definePoint(
+  'kubernetes',
+  'node-tabs',
+  defineProtocol('kubernetes/node-view@1', { kind: 'view', ...clusterObjectFacts }),
+  { label: 'Node detail tabs', placement: 'detail-tab' },
+);
+
+/** A card in the Overview of a Node, with the facts of its tabs. */
+export const nodeOverview = definePoint(
+  'kubernetes',
+  'node-overview',
+  defineProtocol('kubernetes/node-section@1', { kind: 'section', ...clusterObjectFacts, schema: overviewSchema }),
+  { label: 'Node overview sections', placement: 'overview-section' },
+);
+
+/** A tab on the detail page of a PersistentVolume, with the facts of `clusterObjectFacts`. */
+export const persistentVolumeTabs = definePoint(
+  'kubernetes',
+  'persistentvolume-tabs',
+  defineProtocol('kubernetes/persistentvolume-view@1', { kind: 'view', ...clusterObjectFacts }),
+  { label: 'PersistentVolume detail tabs', placement: 'detail-tab' },
+);
+
+/** A card in the Overview of a PersistentVolume, with the facts of its tabs. */
+export const persistentVolumeOverview = definePoint(
+  'kubernetes',
+  'persistentvolume-overview',
+  defineProtocol('kubernetes/persistentvolume-section@1', { kind: 'section', ...clusterObjectFacts, schema: overviewSchema }),
+  { label: 'PersistentVolume overview sections', placement: 'overview-section' },
+);
+
+/** A tab on the detail page of a ServiceAccount, with the facts of `namespacedObjectFacts`. */
+export const serviceAccountTabs = definePoint(
+  'kubernetes',
+  'serviceaccount-tabs',
+  defineProtocol('kubernetes/serviceaccount-view@1', { kind: 'view', ...namespacedObjectFacts }),
+  { label: 'ServiceAccount detail tabs', placement: 'detail-tab' },
+);
+
+/** A card in the Overview of a ServiceAccount, with the facts of its tabs. */
+export const serviceAccountOverview = definePoint(
+  'kubernetes',
+  'serviceaccount-overview',
+  defineProtocol('kubernetes/serviceaccount-section@1', { kind: 'section', ...namespacedObjectFacts, schema: overviewSchema }),
+  { label: 'ServiceAccount overview sections', placement: 'overview-section' },
+);
+
+/** A card in the Overview of a Service. It says which Service it is about; the facts of its `type` and `clusterIP` are those of its tabs and menu alone. */
+export const serviceOverview = definePoint(
+  'kubernetes',
+  'service-overview',
+  defineProtocol('kubernetes/service-section@1', { kind: 'section', ...namespacedObjectFacts, schema: overviewSchema }),
+  { label: 'Service overview sections', placement: 'overview-section' },
 );

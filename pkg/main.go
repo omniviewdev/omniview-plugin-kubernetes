@@ -16,6 +16,7 @@ import (
 	pluginmetric "github.com/omniview/kubernetes/pkg/plugin/metric"
 	"github.com/omniview/kubernetes/pkg/plugin/networker"
 	"github.com/omniview/kubernetes/pkg/plugin/resource"
+	pluginsignals "github.com/omniview/kubernetes/pkg/plugin/signals"
 	"github.com/omniview/kubernetes/pkg/plugin/zapbridge"
 	"github.com/omniview/kubernetes/pkg/pluginid"
 	"github.com/omniview/kubernetes/pkg/utils"
@@ -93,9 +94,12 @@ func main() {
 	}
 
 	// Register the capabilities
-	retireMetrics := pluginmetric.Register(plugin)
+	retireMetrics, metricReader := pluginmetric.Register(plugin)
 	borrowLogClient, borrowConnection := resource.Register(plugin, retireMetrics, broker)
 	exec.Register(plugin, borrowConnection)
+	if err := pluginsignals.Register(plugin, metricReader, borrowConnection); err != nil {
+		log.Fatalf("failed to register signals: %v", err)
+	}
 	networker.Register(plugin)
 	// Logs are contract v2 only (the capability log.v2). The SDK refuses a registration that cannot
 	// work; like the resource provider, that is a defect of the plugin, found at its start.

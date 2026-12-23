@@ -1,4 +1,4 @@
-import type { GraphHistoryRecordedType, HistoryInfoV1 } from '@omniviewdev/runtime/ui/v2';
+import type { GraphHistoryRecordedType, GraphPageInfo } from '@omniviewdev/runtime/ui/v2';
 
 // What the host says it records of the object's kind: the one question the tabs are offered by. A kind is offered a tab when the host follows it (it is being recorded, is starting, was interrupted or has only part of its listing), and for no other reason: not
 // followed, not listed, a history that cannot serve the connection, or an answer that has not come, each offer nothing, because there is nothing true to draw. Pure.
@@ -28,7 +28,7 @@ export type Followed = {
 };
 
 /** What the host records of a kind, or `undefined` when it does not follow it (or cannot serve the connection at all). */
-export function followedOf(info: HistoryInfoV1, type: string): Followed | undefined {
+export function followedOf(info: GraphPageInfo, type: string): Followed | undefined {
   const { recording } = info;
   if (!info.available || recording === undefined) {
     return undefined;
@@ -43,4 +43,4 @@ export function followedOf(info: HistoryInfoV1, type: string): Followed | undefi
 }
 
 /** The instant the person chose to clear the history the connection records into, once they did, and empty before: what was read from the history before it is of what was deleted, and is drawn no more. */
-export const clearedOf = (info: HistoryInfoV1): string => info.recording?.cleared ?? '';
+export const clearedOf = (info: GraphPageInfo): string => info.recording?.cleared ?? '';

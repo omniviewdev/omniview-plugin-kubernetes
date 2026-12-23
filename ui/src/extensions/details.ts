@@ -1,11 +1,20 @@
 import {
   deploymentActions,
   deploymentTabs,
+  ingressOverview,
+  ingressTabs,
+  nodeOverview,
+  nodeTabs,
+  persistentVolumeOverview,
+  persistentVolumeTabs,
+  serviceAccountOverview,
+  serviceAccountTabs,
   serviceActions,
+  serviceOverview,
   serviceTabs,
 } from '@omniviewdev/kubernetes-extension-points';
-import { menuOutlet, tabOutlet, type PointContext } from '@omniviewdev/runtime/ui/extensions/v1';
-import { extensionRootOf } from '@omniviewdev/runtime/ui/v2';
+import { menuOutlet, outlet, tabOutlet, type PointContext } from '@omniviewdev/runtime/ui/extensions/v2';
+import type { DetailView } from '@omniviewdev/runtime/ui/pages/v1';
 
 import { count as numberOf, member, text as textOf } from '../kinds/object';
 
@@ -127,18 +136,81 @@ export function deploymentPlacement(
       };
 }
 
-/** What the page of a located Service places: its place on the object, the strip of its tabs (which read through the host's witness of the record when it has one) and the menu of its header, with the same facts. */
-export function servicePlacement(object: LocatedObject, capabilities: readonly string[] | undefined) {
-  const facts = serviceFacts(object, capabilities);
-  if (facts === undefined) {
-    return undefined;
-  }
+/** What names a cluster-scoped object: its name and uid. */
+function clusterIdentityOf(object: LocatedObject) {
+  const name = text(stringIn(object.metadata, 'name'));
+  const uid = text(object.uid);
+  return name === undefined || uid === undefined ? undefined : { name, uid };
+}
 
-  const root = extensionRootOf?.(object.record);
-  return {
-    extensionScopeKey: object.uid,
-    tabOutlet: tabOutlet(serviceTabs, facts),
-    headerMenuOutlet: menuOutlet(serviceActions, facts),
-    ...(root === undefined ? {} : { extensionRoot: root }),
+/** The facts of a namespaced object that only says which it is (`namespacedObjectFacts`). */
+export function namespacedFacts(object: LocatedObject, capabilities: readonly string[] | undefined) {
+  const identity = identityOf(object);
+  return identity === undefined
+    ? undefined
+    : { ...identity, ...objectFacts(object, capabilities), ...labelFacts(ownLabels(object.metadata)) };
+}
+
+/** The facts of a cluster-scoped object that only says which it is (`clusterObjectFacts`). */
+export function clusterScopedFacts(object: LocatedObject, capabilities: readonly string[] | undefined) {
+  const identity = clusterIdentityOf(object);
+  return identity === undefined
+    ? undefined
+    : { ...identity, ...objectFacts(object, capabilities), ...labelFacts(ownLabels(object.metadata)) };
+}
+
+type DetailOutlet = NonNullable<DetailView['tabOutlet']>;
+
+/** What a detail page places for its contributors: its place on the object, the strip of its tabs, the menu of its header and the cards of its Overview. */
+export type ObjectPlacement = Pick<DetailView, 'extensionScopeKey' | 'tabOutlet' | 'headerMenuOutlet'> & {
+  readonly overviewOutlets?: readonly DetailOutlet[];
+};
+
+/** The placement of a kind whose pages have tabs and cards for contributors and nothing else. */
+function placed<Facts>(
+  factsOf: (object: LocatedObject, capabilities: readonly string[] | undefined) => Facts | undefined,
+  tabs: (facts: Facts) => DetailOutlet,
+  cards: (facts: Facts) => DetailOutlet,
+) {
+  return (object: LocatedObject, capabilities: readonly string[] | undefined): ObjectPlacement | undefined => {
+    const facts = factsOf(object, capabilities);
+    return facts === undefined
+      ? undefined
+      : { extensionScopeKey: object.uid, tabOutlet: tabs(facts), overviewOutlets: [cards(facts)] };
   };
+}
+
+export const ingressPlacement = placed(
+  namespacedFacts,
+  (facts) => tabOutlet(ingressTabs, facts),
+  (facts) => outlet(ingressOverview, facts),
+);
+export const serviceAccountPlacement = placed(
+  namespacedFacts,
+  (facts) => tabOutlet(serviceAccountTabs, facts),
+  (facts) => outlet(serviceAccountOverview, facts),
+);
+export const nodePlacement = placed(
+  clusterScopedFacts,
+  (facts) => tabOutlet(nodeTabs, facts),
+  (facts) => outlet(nodeOverview, facts),
+);
+export const persistentVolumePlacement = placed(
+  clusterScopedFacts,
+  (facts) => tabOutlet(persistentVolumeTabs, facts),
+  (facts) => outlet(persistentVolumeOverview, facts),
+);
+
+/** What the page of a located Service places: its place on the object, the strip of its tabs, the menu of its header with the same facts, and the cards of its Overview, which only say which Service it is. */
+export function servicePlacement(object: LocatedObject, capabilities: readonly string[] | undefined): ObjectPlacement | undefined {
+  const facts = serviceFacts(object, capabilities);
+  const plain = namespacedFacts(object, capabilities);
+  return facts === undefined || plain === undefined
+    ? undefined
+    : {
+        extensionScopeKey: object.uid,
+        tabOutlet: tabOutlet(serviceTabs, facts),
+        headerMenuOutlet: menuOutlet(serviceActions, facts),
+        overviewOutlets: [outlet(serviceOverview, plain)],
+      };
 }

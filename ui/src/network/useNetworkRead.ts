@@ -1,7 +1,7 @@
-import { isCancelledError, type HistoryHostV1, type HostRecord } from '@omniviewdev/runtime/ui/v2';
-import { useCallback, useEffect, useState } from 'react';
+import { isCancelledError, type HostRecord } from '@omniviewdev/runtime/ui/v2';
+import { useCallback, useState } from 'react';
 
-import { follow, followsChanges } from '../history/follow';
+import { useFollowedRead, useMoves, type PageGraph } from '../history/pageGraph';
 
 import { askNetwork } from './read';
 
@@ -21,28 +21,27 @@ export type NetworkReadInput<T> = {
   readonly decode: (answer: unknown) => T | undefined;
   /** Whether the object has anything to ask: a Service that names an external name has no endpoints. */
   readonly enabled: boolean;
-  /** The host's history of the connection, when the window has one: its changes are what ask again. */
-  readonly history: HistoryHostV1 | undefined;
+  /** The graph of the connection, when the page has one: its changes around the object are what ask again. */
+  readonly graph: PageGraph | undefined;
 };
 
 /**
  * Reads what the backend says of the objects an object refers to by a selector, and keeps it current. The read is made when the page holds the object and again for each of these causes, and no other: the record's own change (the selector may have been
- * edited: the source view renews the record object only when the object changed), and the history of the connection saying it changed (a Pod made, deleted or relabelled, a replica that became ready: the host tells the page through `follow`, one read
+ * edited: the source view renews the record object only when the object changed), and what the graph holds around the object changing (a Pod made, deleted or relabelled, a replica that became ready: the page's followed reads move, one read
  * in flight and any number of changes that come meanwhile one more). No timer asks. A window with no history reads once for each record, so what it shows follows the object and not the Pods; the page says so nowhere because it cannot know. An answer
  * that says what the last said keeps the last, so that nothing drawn is drawn again for it, and what is drawn stays drawn while the next is read or when it fails. `retry` asks again for the one that failed.
  */
-export function useNetworkRead<T>({ pluginID, record, action, decode, enabled, history }: NetworkReadInput<T>): { readonly read: NetworkRead<T>; readonly retry: () => void } {
+export function useNetworkRead<T>({ pluginID, record, action, decode, enabled, graph }: NetworkReadInput<T>): { readonly read: NetworkRead<T>; readonly retry: () => void } {
   const key = record === undefined ? '' : JSON.stringify([record.route.connection, record.addressKey, record.record.reference.incarnation, action]);
   const [held, setHeld] = useState<Held<T>>({ key, read: LOADING });
   const [attempt, setAttempt] = useState(0);
-  const followed = followsChanges(history) ? history : undefined;
 
-  useEffect(() => {
-    if (!enabled || record === undefined) {
-      return undefined;
-    }
+  const ask = useCallback(
+    async (signal: AbortSignal): Promise<void> => {
+      if (record === undefined) {
+        return;
+      }
 
-    const ask = async (signal: AbortSignal): Promise<void> => {
       try {
         const value = decode(await askNetwork(pluginID, record, action, signal));
         if (signal.aborted) {
@@ -63,18 +62,12 @@ export function useNetworkRead<T>({ pluginID, record, action, decode, enabled, h
 
         setHeld((current) => (current.key === key && current.read.kind === 'ready' ? current : { key, read: FAILED }));
       }
-    };
-
-    if (followed === undefined) {
-      const once = new AbortController();
-      void ask(once.signal);
-      return () => {
-        once.abort();
-      };
-    }
-
-    return follow(followed, ask);
-  }, [pluginID, record, key, action, decode, enabled, followed, attempt]);
+    },
+    [pluginID, record, key, action, decode],
+  );
+  const asked = enabled && record !== undefined;
+  const moves = useMoves(asked ? graph : undefined, asked ? record.record.reference : undefined, 1, 1);
+  useFollowedRead(asked ? ask : undefined, moves.data + moves.recording, moves.live, undefined, attempt);
 
   const retry = useCallback(() => {
     setHeld({ key, read: LOADING });

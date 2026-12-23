@@ -1,8 +1,8 @@
 import type { DetailListRow, DetailListSection } from '@omniviewdev/runtime/ui/pages/v1';
-import type { HistoryHostV1, ResourceReference } from '@omniviewdev/runtime/ui/v2';
+import type { ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import { useMemo } from 'react';
 
-import { followsChanges } from '../history/follow';
+import type { PageGraph } from '../history/pageGraph';
 import { followedOf } from '../history/recording';
 import { useNamed } from '../history/useNamed';
 import { useRecording } from '../history/useRecording';
@@ -100,23 +100,24 @@ export function ingressesSection(state: IngressesState, words: IngressWords, ret
 }
 
 /**
- * What the history says of the Ingresses that use the object, and follows it (`useUsedBy`): read when the page holds the object and again when the host says the history changed, never by a timer. The same hooks run on every render. With no history, or
- * a handle that does not tell a page of changes, the state is `absent` and nothing is read.
+ * What the history says of the Ingresses that use the object, and follows it (`useUsedBy`): read when the page holds the object and again when the host says the history changed, never by a timer. The same hooks run on every render. With no history of
+ * the connection the state is `absent` and no Ingress is read.
  */
-export function useIngresses(history: HistoryHostV1 | undefined, renewed: ResourceReference | undefined): { readonly state: IngressesState; readonly retry: () => void } {
-  const followable = followsChanges(history) ? history : undefined;
-  const recording = useRecording(followable);
+export function useIngresses(graph: PageGraph | undefined, renewed: ResourceReference | undefined): { readonly state: IngressesState; readonly retry: () => void } {
+  const recording = useRecording(graph);
   const reference = useNamed(renewed);
   const ready = recording.kind === 'ready';
+  // A connection the host records nothing of has no history to tell the card with: it is not drawn. One whose history is there and cannot be read says that it cannot tell.
+  const recorded = ready && (recording.info.recording !== undefined || recording.info.reason === 'file');
   const followed = ready ? followedOf(recording.info, INGRESS_TYPE) : undefined;
   const clearing = followed?.state === 'clearing';
-  const { read, retry } = useUsedBy({ history: followable, reference, enabled: followed !== undefined && !clearing, relationships: POINTING, up: 1 });
+  const { read, retry } = useUsedBy({ graph, reference, enabled: followed !== undefined && !clearing, relationships: POINTING, up: 1 });
   const state = useMemo<IngressesState>(() => {
-    if (followable === undefined || !ready || reference === undefined) {
+    if (!recorded || reference === undefined) {
       return { kind: 'absent' };
     }
 
     return followed === undefined ? { kind: 'cannot' } : clearing ? { kind: 'clearing' } : { kind: 'read', read };
-  }, [followable, ready, reference, followed, clearing, read]);
+  }, [recorded, reference, followed, clearing, read]);
   return { state, retry };
 }

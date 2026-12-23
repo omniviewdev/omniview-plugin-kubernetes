@@ -4,7 +4,7 @@ import {
   defineOffer,
   definePlugin,
   defineViewOffer,
-} from '@omniviewdev/runtime/ui/extensions/v1';
+} from '@omniviewdev/runtime/ui/extensions/v2';
 
 // A TEST-ONLY contributor to the Pod points of the Kubernetes plugin, the way another plugin (Argo's, say) writes one: an offer is one thing it gives and names where it will appear and what it needs to know first; it
 // is built with the host's packager from the owner's published package (`@omniviewdev/kubernetes-extension-points`), never from the owner's pages. It exists to be built, decoded and bound by the plugin's tests and,

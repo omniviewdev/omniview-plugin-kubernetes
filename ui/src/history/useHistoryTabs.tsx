@@ -1,8 +1,8 @@
-import type { ContextV1, DetailSource, DetailTabContent } from '@omniviewdev/runtime/ui/pages/v1';
+import type { DetailSource, DetailTabContent } from '@omniviewdev/runtime/ui/pages/v1';
 import type { ResourceReference } from '@omniviewdev/runtime/ui/v2';
 
-import { followsChanges } from './follow';
 import { HistoryTab } from './HistoryTab';
+import type { PageGraph } from './pageGraph';
 import { clearedOf, followedOf } from './recording';
 import { TopologyTab } from './TopologyTab';
 import { useNamed } from './useNamed';
@@ -17,7 +17,8 @@ import { TABS } from './words';
 const TOPOLOGY_KINDS: Readonly<Record<string, true>> = { Pod: true, Deployment: true, StatefulSet: true, DaemonSet: true };
 
 export type HistoryTabsInput = {
-  readonly context: ContextV1;
+  /** The graph of the connection the page is read in, when it has one. */
+  readonly graph: PageGraph | undefined;
   /** The object as the host names it, once the page has read it: absent before. */
   readonly reference: ResourceReference | undefined;
   readonly name: string;
@@ -29,13 +30,10 @@ export type HistoryTabsInput = {
  * The page's source with the history's tabs, when they are to be offered, and the source as it was when they are not. Called on every render of the page, in the same order: the one read it makes is the handle's `info`, when the handle is first held and
  * when the host says what it records changed.
  */
-export function useHistoryTabs(source: DetailSource, { context, reference: renewed, name, kind }: HistoryTabsInput): DetailSource {
-  const { history: handle } = context;
-  // The tabs follow the history by the calls that tell a page it changed and by no other, so a handle that has none (one from before them) is one that offers nothing: there is no timer to fall back on.
-  const history = followsChanges(handle) ? handle : undefined;
-  const recording = useRecording(history);
+export function useHistoryTabs(source: DetailSource, { graph, reference: renewed, name, kind }: HistoryTabsInput): DetailSource {
+  const recording = useRecording(graph);
   const reference = useNamed(renewed);
-  if (history === undefined || reference === undefined || source.view === undefined || recording.kind !== 'ready') {
+  if (graph === undefined || reference === undefined || source.view === undefined || recording.kind !== 'ready') {
     return source;
   }
 
@@ -49,8 +47,8 @@ export function useHistoryTabs(source: DetailSource, { context, reference: renew
   const withTopology = Object.hasOwn(TOPOLOGY_KINDS, kind);
   const tabs: Record<string, DetailTabContent> = {
     ...source.view.tabs,
-    [TABS.history.id]: { kind: 'custom', fill: true, content: <HistoryTab key={key} history={history} reference={reference} followed={followed} name={name} /> },
-    ...(withTopology ? { [TABS.topology.id]: { kind: 'custom', fill: true, content: <TopologyTab key={key} history={history} reference={reference} followed={followed} name={name} historyStart={recording.info.historyStart} /> } satisfies DetailTabContent } : {}),
+    [TABS.history.id]: { kind: 'custom', fill: true, content: <HistoryTab key={key} graph={graph} reference={reference} followed={followed} name={name} /> },
+    ...(withTopology ? { [TABS.topology.id]: { kind: 'custom', fill: true, content: <TopologyTab key={key} page={graph} reference={reference} followed={followed} name={name} historyStart={recording.info.historyStart} /> } satisfies DetailTabContent } : {}),
   };
   return { ...source, view: { ...source.view, extraTabs: [...(source.view.extraTabs ?? []), TABS.history, ...(withTopology ? [TABS.topology] : [])], tabs } };
 }

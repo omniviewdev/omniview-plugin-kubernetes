@@ -144,9 +144,9 @@ const render = (props: Props = {}) =>
 // admits the whole collection that holds an object (`objectScope`), so it is no read for a person who may get one object and not list.
 const resourcesBinding = (type: string, scope: unknown): ResourcesBinding => ({ source: 'resources', plugin: 'kubernetes', connection: 'kind-a', type, scope } as ResourcesBinding);
 
-const FORBIDDEN = { code: 'FORBIDDEN', class: 'denied', message: 'no access' };
-const UNAVAILABLE = { code: 'UNAVAILABLE', class: 'offline', message: 'the cluster did not answer' };
-const BROKEN = { code: 'PROVIDER_ERROR', class: 'internal', message: 'source down' };
+const FORBIDDEN = { code: 'FORBIDDEN', class: 'denied' as const, message: 'no access' };
+const UNAVAILABLE = { code: 'UNAVAILABLE', class: 'offline' as const, message: 'the cluster did not answer' };
+const BROKEN = { code: 'PROVIDER_ERROR', class: 'internal' as const, message: 'source down' };
 
 describe('the read chain: the catalog, the resolved target of the object, then the binding of the object', () => {
   it('for a kind that lives in a namespace: resolves the type narrowed to the object\'s namespace and name, and names the object by its address', () => {

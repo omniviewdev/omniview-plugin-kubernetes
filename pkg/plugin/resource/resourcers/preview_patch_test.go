@@ -324,21 +324,21 @@ func TestBoundedPreview(t *testing.T) {
 		for i := range 100 {
 			changes = append(changes, sdkaction.Change{Path: "/c/" + strconv.Itoa(i), Op: sdkaction.ChangeAdd, After: "1"})
 		}
-		preview, err := boundedPreview(changes)
+		preview, err := boundedPreview(changes, "")
 		require.NoError(t, err)
 		require.Equal(t, changes[:sdkaction.MaxPreviewChanges], preview.Changes)
 		require.Equal(t, []string{"36 more changes are not shown."}, preview.Warnings)
 		require.Empty(t, preview.Blockers)
 	})
 	t.Run("a value that does not fit is left out and its change stays", func(t *testing.T) {
-		preview, err := boundedPreview([]sdkaction.Change{{Path: "/big", Op: sdkaction.ChangeReplace, Before: pad(600), After: "1"}})
+		preview, err := boundedPreview([]sdkaction.Change{{Path: "/big", Op: sdkaction.ChangeReplace, Before: pad(600), After: "1"}}, "")
 		require.NoError(t, err)
 		require.Equal(t, []sdkaction.Change{{Path: "/big", Op: sdkaction.ChangeReplace}}, preview.Changes)
 		require.Empty(t, preview.Warnings, "a change with its place and no values is shown whole")
 	})
 	t.Run("a value nested deeper than the contract admits is left out", func(t *testing.T) {
 		deep := strings.Repeat("[", 20) + strings.Repeat("]", 20)
-		preview, err := boundedPreview([]sdkaction.Change{{Path: "/deep", Op: sdkaction.ChangeAdd, After: deep}})
+		preview, err := boundedPreview([]sdkaction.Change{{Path: "/deep", Op: sdkaction.ChangeAdd, After: deep}}, "")
 		require.NoError(t, err)
 		require.Equal(t, []sdkaction.Change{{Path: "/deep", Op: sdkaction.ChangeAdd}}, preview.Changes)
 	})
@@ -348,12 +348,12 @@ func TestBoundedPreview(t *testing.T) {
 			{Path: "/a", Op: sdkaction.ChangeAdd, After: "1"},
 			{Path: long, Op: sdkaction.ChangeAdd, After: "1"},
 			{Path: "/b\x00", Op: sdkaction.ChangeAdd, After: "1"},
-		})
+		}, "")
 		require.NoError(t, err)
 		require.Equal(t, []sdkaction.Change{{Path: "/a", Op: sdkaction.ChangeAdd, After: "1"}}, preview.Changes)
 		require.Equal(t, []string{"2 more changes are not shown."}, preview.Warnings)
 
-		none, err := boundedPreview([]sdkaction.Change{{Path: long, Op: sdkaction.ChangeAdd}})
+		none, err := boundedPreview([]sdkaction.Change{{Path: long, Op: sdkaction.ChangeAdd}}, "")
 		require.NoError(t, err)
 		require.Empty(t, none.Changes)
 		require.Equal(t, []string{"1 change is not shown."}, none.Warnings)
@@ -367,7 +367,7 @@ func TestBoundedPreview(t *testing.T) {
 			{Path: "/spec/a\u2066b", Op: sdkaction.ChangeAdd},               // An isolate.
 			{Path: "/spec/a\u0085b", Op: sdkaction.ChangeAdd},               // A control character of the C1 block.
 			{Path: "/spec/é世😀", Op: sdkaction.ChangeAdd, After: "1"},        // Letters and symbols of other scripts are paths.
-		})
+		}, "")
 		require.NoError(t, err)
 		require.Equal(t, []sdkaction.Change{
 			{Path: "/a", Op: sdkaction.ChangeAdd, After: "1"},
@@ -381,7 +381,7 @@ func TestBoundedPreview(t *testing.T) {
 			path := "/" + strconv.Itoa(i) + strings.Repeat("p", 200)
 			changes = append(changes, sdkaction.Change{Path: path, Op: sdkaction.ChangeReplace, Before: pad(500), After: pad(500)})
 		}
-		preview, err := boundedPreview(changes)
+		preview, err := boundedPreview(changes, "")
 		require.NoError(t, err)
 		require.NotEmpty(t, preview.Changes)
 		require.Less(t, len(preview.Changes), len(changes))
@@ -397,7 +397,7 @@ func TestBoundedPreview(t *testing.T) {
 		require.Error(t, more.Validate())
 	})
 	t.Run("no change is a preview that says nothing would change", func(t *testing.T) {
-		preview, err := boundedPreview(nil)
+		preview, err := boundedPreview(nil, "")
 		require.NoError(t, err)
 		require.Empty(t, preview.Changes)
 		require.Empty(t, preview.Warnings)
@@ -647,7 +647,8 @@ func TestPreviewPatchSendsTheGivenPatchAsADryRunAndNothingElse(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, sdkaction.Preview{
-		Changes: []sdkaction.Change{{Path: "/spec/replicas", Op: sdkaction.ChangeReplace, Before: "3", After: "5"}},
+		Changes:  []sdkaction.Change{{Path: "/spec/replicas", Op: sdkaction.ChangeReplace, Before: "3", After: "5"}},
+		Revision: "10",
 	}, preview)
 	require.NoError(t, preview.Validate())
 	patches := recordedPatches(kube)
@@ -778,6 +779,7 @@ func TestPreviewPatchShowsValuesOnlyOfWhatThePatchSets(t *testing.T) {
 		{Path: "/spec/minReadySeconds", Op: sdkaction.ChangeAdd},
 		{Path: "/spec/replicas", Op: sdkaction.ChangeReplace, Before: "3", After: "5"},
 	}, preview.Changes, "the value of what the patch sets, and the path of everything else")
+	require.Equal(t, []string{"The cluster's dry run changes more than the action sets, by an admission policy or a default."}, preview.Warnings)
 	encoded, err := json.Marshal(preview)
 	require.NoError(t, err)
 	for _, value := range []string{"hunter2", "alice", "bob", "webhook", "30"} {
@@ -976,7 +978,7 @@ func checkChangesReplay(t testing.TB, before, after any) {
 	if !reflect.DeepEqual(cloneDocument(t, after), replayed) {
 		t.Fatalf("replaying %v on %v gave %v, not %v", changes, before, replayed, after)
 	}
-	preview, err := boundedPreview(changes)
+	preview, err := boundedPreview(changes, "")
 	require.NoError(t, err)
 	require.NoError(t, preview.Validate())
 	_, err = json.Marshal(preview)

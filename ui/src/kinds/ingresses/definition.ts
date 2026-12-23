@@ -1,3 +1,6 @@
+import { ingressTabs } from '@omniviewdev/kubernetes-extension-points';
+
+import { ingressPlacement } from '../../extensions/details';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, namesCell, textCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
@@ -80,5 +83,12 @@ export const ingressDefinition: KindDefinition<IngressRow> = {
     },
   ],
   // The page of one Ingress (`./detail.ts`), drawn by the generic detail page: its rules and TLS sections are its own.
-  detail: { page: 'ingress', identity: ['namespace', 'name'], overview: ingressOverview, hostDelete: true },
+  detail: {
+    page: 'ingress',
+    identity: ['namespace', 'name'],
+    overview: ingressOverview,
+    hostDelete: true,
+    placeExtensions: ingressPlacement,
+    tabPoints: [ingressTabs.id],
+  },
 };

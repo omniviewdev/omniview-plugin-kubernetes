@@ -1,3 +1,6 @@
+import { persistentVolumeTabs } from '@omniviewdev/kubernetes-extension-points';
+
+import { persistentVolumePlacement } from '../../extensions/details';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, quantityCell, statusCell, textCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
@@ -140,5 +143,7 @@ export const persistentVolumeDefinition: KindDefinition<PersistentVolumeRow> = {
     hostDelete: true,
     // A volume is used through the claim it is bound to: the card lists what mounts that claim.
     usedBy: { of: persistentVolumeClaimOf },
+    placeExtensions: persistentVolumePlacement,
+    tabPoints: [persistentVolumeTabs.id],
   },
 };

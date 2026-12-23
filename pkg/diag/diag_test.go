@@ -12,8 +12,8 @@ import (
 	utilnet "k8s.io/apimachinery/pkg/util/net"
 )
 
-// v2Host is a host that negotiated schema 2: the class keys and the exponential buckets reach it.
-var v2Host = sdkdiag.Options{Schema: sdkdiag.SchemaVersion}
+// v2Host is a host of schema 2, the only one the SDK serves: the class keys and the exponential buckets reach it.
+var v2Host = sdkdiag.Options{}
 
 func point(t *testing.T, name string, attrs map[string]string) *lifecyclepb.DiagPoint {
 	t.Helper()
