@@ -33,6 +33,7 @@ export const clusterRoleDefinition: KindDefinition<ClusterRoleRow> = {
     searchText: clusterRoleSearchText,
     record: clusterRoleRecord,
   },
+  reads: ['/aggregationRule', '/rules/*/resources', '/rules/*/nonResourceURLs'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('rules', 'Rules', 'fixed', 54, 'right', 'number'),

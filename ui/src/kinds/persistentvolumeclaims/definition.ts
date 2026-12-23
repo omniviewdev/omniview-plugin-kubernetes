@@ -80,6 +80,7 @@ export const persistentVolumeClaimDefinition: KindDefinition<PersistentVolumeCla
     searchText: persistentVolumeClaimSearchText,
     record: persistentVolumeClaimRecord,
   },
+  reads: ['/spec/volumeName', '/spec/storageClassName', '/status/phase', '/status/capacity/storage'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     // 121 px holds the longest state word of a claim, `Terminating`, with its glyph (the mock's worksheet: 7.2 px a character plus 42).

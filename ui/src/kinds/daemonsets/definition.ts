@@ -30,6 +30,7 @@ export const daemonSetDefinition: KindDefinition<DaemonSetRow> = {
   page: 'daemonsets',
   tile: { icon: 'server-cog', tone: 'blue' },
   model: { row: daemonSetRow, rows: daemonSetRows, searchText: daemonSetSearchText, record: daemonSetRecord },
+  reads: ['/spec/updateStrategy/type', '/status/desiredNumberScheduled', '/status/numberReady', '/status/updatedNumberScheduled', '/status/numberAvailable'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     // 150 px holds the longest state word of the rule, `Partially ready`, with its glyph (the mock's worksheet: 7.2 px a character plus 42).

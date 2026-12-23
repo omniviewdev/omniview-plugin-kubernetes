@@ -162,7 +162,7 @@ describe('the reads the page opens, and when', () => {
     expect(fake.reads.map((read) => read.type).sort()).toEqual([...TYPES].sort());
     expect(fake.reads.every((read) => read.collection && read.pageSize === 256 && read.connection === 'kind-a')).toBe(true);
     expect(fake.reads).toHaveLength(9);
-    expect(hooks.useBinding).toHaveBeenCalledWith(expect.objectContaining({ source: 'resources', plugin: 'kubernetes', connection: 'kind-a' }));
+    expect(hooks.useBinding).toHaveBeenCalledWith(expect.objectContaining({ source: 'resources', plugin: 'kubernetes', connection: 'kind-a' }), expect.anything());
     expect(fake.counts).toEqual([]);
   });
 
@@ -193,8 +193,8 @@ describe('the reads the page opens, and when', () => {
       expect(hook).toHaveBeenCalledWith(expect.objectContaining({ pluginID: 'kubernetes-qa' }));
       expect(hook).not.toHaveBeenCalledWith(expect.objectContaining({ pluginID: 'kubernetes' }));
     }
-    expect(hooks.useBinding).toHaveBeenCalledWith(expect.objectContaining({ plugin: 'kubernetes-qa' }));
-    expect(hooks.useBinding).not.toHaveBeenCalledWith(expect.objectContaining({ plugin: 'kubernetes' }));
+    expect(hooks.useBinding).toHaveBeenCalledWith(expect.objectContaining({ plugin: 'kubernetes-qa' }), expect.anything());
+    expect(hooks.useBinding).not.toHaveBeenCalledWith(expect.objectContaining({ plugin: 'kubernetes' }), expect.anything());
     expect(hooks.useConnectionMetadata).toHaveBeenCalledWith({ pluginID: 'kubernetes-qa', connectionID: 'kind-a', enabled: true });
   });
 

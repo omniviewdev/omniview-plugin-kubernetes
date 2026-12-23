@@ -24,7 +24,7 @@ export const PREFETCH_MAX_OBJECTS = 2_000;
  * The list of a kind, read ahead: its readiness, catalog, target and the binding of its collection, as `useKindRows` reads them for the same connection and namespaces; of a kind the sidebar knows to be large, the target alone; and nothing of a
  * choice above the cap whose read of every namespace the cluster has refused to the person (`wideRefusals.ts`): that read would be refused again on every hover.
  */
-export function usePrefetchKind(kind: Pick<KindDefinition<KindRow>, 'type' | 'namespaced'>, { plugin, route, scope: selection }: ContextV1, counted: readonly string[]): void {
+export function usePrefetchKind(kind: Pick<KindDefinition<KindRow>, 'type' | 'namespaced' | 'reads'>, { plugin, route, scope: selection }: ContextV1, counted: readonly string[]): void {
   const chosen = useChosenConnection(plugin, route.connection).chosen?.id;
   const narrowed = useNamespaceScope(selection);
   const scope = narrowed ?? ALL_NAMESPACES;

@@ -29,6 +29,7 @@ export const resourceQuotaDefinition: KindDefinition<ResourceQuotaRow> = {
   page: 'resourcequotas',
   tile: { icon: 'gauge', tone: 'blue' },
   model: { row: resourceQuotaRow, rows: resourceQuotaRows, searchText: resourceQuotaSearchText, record: resourceQuotaRecord },
+  reads: ['/spec/hard', '/status/hard', '/status/used'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('age', 'Age', 'fixed', 59, 'left', 'time'),

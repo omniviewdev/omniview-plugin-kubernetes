@@ -84,6 +84,7 @@ export const storageClassDefinition: KindDefinition<StorageClassRow> = {
     searchText: storageClassSearchText,
     record: storageClassRecord,
   },
+  reads: ['/provisioner', '/reclaimPolicy', '/volumeBindingMode', '/allowVolumeExpansion'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('provisioner', 'Provisioner', 'flex', 72, 'left', 'text'),

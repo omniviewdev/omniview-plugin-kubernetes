@@ -26,6 +26,7 @@ export const endpointSliceDefinition: KindDefinition<EndpointSliceRow> = {
   page: 'endpointslices',
   tile: { icon: 'split', tone: 'blue' },
   model: { row: endpointSliceRow, rows: endpointSliceRows, searchText: endpointSliceSearchText, record: endpointSliceRecord },
+  reads: ['/addressType', '/ports/*/port', '/ports/*/protocol', '/endpoints/*/addresses'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('addressType', 'Address type', 'flex', 72, 'left', 'text'),

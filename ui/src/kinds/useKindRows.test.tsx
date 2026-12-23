@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ALL_NAMESPACES, MAX_NAMESPACE_READS, type NamespaceScope } from '../sidebar/scope';
 import { dataStates, failureState } from '../sidebar/testing';
 
-import type { KindSort } from './definition';
+import { listReads, type KindSort } from './definition';
 import { deploymentDefinition } from './deployments/definition';
 import type { DeploymentRow } from './deployments/row';
 import { listDefinition } from './list';
@@ -179,7 +179,7 @@ describe('the read chain: the old table\'s arguments, unchanged', () => {
     expect(readiness).toHaveBeenCalledWith({ pluginID: 'kubernetes', connectionID: 'kind-a', enabled: true });
     expect(resourceTypes).toHaveBeenCalledWith({ pluginID: 'kubernetes', route: { connection: 'kind-a' }, enabled: true });
     expect(resolvedTarget).toHaveBeenCalledWith({ pluginID: 'kubernetes', route: { connection: 'kind-a' }, type: 'k8s:/pods', enabled: true });
-    expect(bindings).toHaveBeenCalledWith(binding);
+    expect(bindings).toHaveBeenCalledWith(binding, { displayName: true, fields: listReads(podDefinition) });
     // One read: the first rows are the head of the snapshot that read brings, never a second read of 256 beside it.
     expect(new Set(bindings.mock.calls.map(([asked]) => JSON.stringify(asked)))).toEqual(new Set([JSON.stringify(binding)]));
   });
@@ -189,7 +189,7 @@ describe('the read chain: the old table\'s arguments, unchanged', () => {
 
     render();
 
-    expect(bindings).toHaveBeenCalledWith(binding);
+    expect(bindings).toHaveBeenCalledWith(binding, expect.anything());
     expect(Object.keys(bindings.mock.lastCall?.[0] ?? {}).sort()).toEqual(['connection', 'plugin', 'source', 'type']);
   });
 
@@ -213,8 +213,8 @@ describe('the read chain: the old table\'s arguments, unchanged', () => {
       expect(hook).toHaveBeenCalledWith(expect.objectContaining({ pluginID: 'kubernetes-qa' }));
       expect(hook).not.toHaveBeenCalledWith(expect.objectContaining({ pluginID: 'kubernetes' }));
     }
-    expect(bindings).toHaveBeenCalledWith(expect.objectContaining({ plugin: 'kubernetes-qa' }));
-    expect(bindings).not.toHaveBeenCalledWith(expect.objectContaining({ plugin: 'kubernetes' }));
+    expect(bindings).toHaveBeenCalledWith(expect.objectContaining({ plugin: 'kubernetes-qa' }), expect.anything());
+    expect(bindings).not.toHaveBeenCalledWith(expect.objectContaining({ plugin: 'kubernetes' }), expect.anything());
   });
 
   it('reads nothing while there is no connection to read: the connections are on their way, or the plugin has none', () => {
@@ -711,7 +711,7 @@ describe('the same chain for another kind: the type, the rows and the order are 
     renderHook(() => useKindRows(deploymentDefinition, { connectionID: 'kind-a' }));
 
     expect(resolvedTarget).toHaveBeenCalledWith({ pluginID: 'kubernetes', route: { connection: 'kind-a' }, type: 'k8s:apps/deployments', enabled: true });
-    expect(bindings).toHaveBeenCalledWith({ source: 'resources', plugin: 'kubernetes', connection: 'kind-a', type: 'k8s:apps/deployments' });
+    expect(bindings).toHaveBeenCalledWith({ source: 'resources', plugin: 'kubernetes', connection: 'kind-a', type: 'k8s:apps/deployments' }, { displayName: true, fields: listReads(deploymentDefinition) });
 
     answer({ types: [{ type: 'k8s:/pods', operations: ['enumerate', 'sourceUpdates'] }], target: false });
     const { result } = renderHook(() => useKindRows(deploymentDefinition, { connectionID: 'kind-a' }));

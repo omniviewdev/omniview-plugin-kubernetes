@@ -24,6 +24,7 @@ export const configMapDefinition: KindDefinition<ConfigMapRow> = {
   page: 'configmaps',
   tile: { icon: 'file-cog', tone: 'blue' },
   model: { row: configMapRow, rows: configMapRows, searchText: configMapSearchText, record: configMapRecord },
+  reads: ['/immutable', '/data', '/binaryData'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('keys', 'Keys', 'fixed', 50, 'right', 'number'),

@@ -24,6 +24,7 @@ export const roleDefinition: KindDefinition<RoleRow> = {
   // The mock's glyph is an identity card (Lucide `id-card`), which the kit's registry does not have yet: the generic tile stands for it.
   tile: GENERIC_TILE,
   model: { row: roleRow, rows: roleRows, searchText: roleSearchText, record: roleRecord },
+  reads: ['/rules/*/resources'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('rules', 'Rules', 'fixed', 54, 'right', 'number'),

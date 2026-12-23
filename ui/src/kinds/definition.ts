@@ -112,6 +112,11 @@ export type KindDefinition<TRow extends KindRow> = {
    */
   readonly tile: { readonly icon: IconName; readonly tone: KindTileTone };
   readonly model: RowModel<TRow>;
+  /**
+   * The fields of an object that the list reads, beside those that every list reads (`listReads`): what its rows, its search, its filters, a row's menu and the conditions of a row's actions are made of. They are JSON pointers in which a `*` stands for
+   * each element of a list, and the host sends the list nothing else of an object. A field that is read and not named here looks like one that the object does not have: `reads.test.ts` holds each kind to its own.
+   */
+  readonly reads: readonly string[];
   readonly columns: readonly KindColumn[];
   readonly fields: ReadonlyArray<KindField<TRow>>;
   readonly list: {
@@ -132,6 +137,22 @@ export type KindDefinition<TRow extends KindRow> = {
   /** The page of ONE object of the kind, when the plugin has one: the name in the list links to it, and so does every object that refers to one of the kind. A kind with none has rows that do not navigate. */
   readonly detail?: KindDetail;
 };
+
+/** What the list of every kind reads of an object, whatever the kind: its identity, its age, whether it is going away, and its labels and annotations, which each list filters by. */
+const EVERY_LIST_READS = [
+  '/apiVersion',
+  '/kind',
+  '/metadata/name',
+  '/metadata/namespace',
+  '/metadata/uid',
+  '/metadata/creationTimestamp',
+  '/metadata/deletionTimestamp',
+  '/metadata/labels',
+  '/metadata/annotations',
+];
+
+/** All that the list of a kind reads of an object, each field once: the host refuses a list that names one twice, and one that names more than 64. */
+export const listReads = ({ reads }: Pick<KindDefinition<KindRow>, 'reads'>): readonly string[] => [...new Set([...EVERY_LIST_READS, ...reads])];
 
 /** Slots for the page's typed panel sessions. The host projects provider actions separately from these controls. */
 export type KindSessions = {

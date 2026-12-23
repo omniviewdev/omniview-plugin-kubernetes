@@ -23,6 +23,7 @@ export const ingressDefinition: KindDefinition<IngressRow> = {
   page: 'ingresses',
   tile: { icon: 'globe', tone: 'blue' },
   model: { row: ingressRow, rows: ingressRows, searchText: ingressSearchText, record: ingressRecord },
+  reads: ['/spec/ingressClassName', '/spec/rules/*/host', '/spec/tls', '/status/loadBalancer/ingress/*/ip', '/status/loadBalancer/ingress/*/hostname'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('class', 'Class', 'flex', 72, 'left', 'text'),

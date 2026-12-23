@@ -22,6 +22,7 @@ export const secretDefinition: KindDefinition<SecretRow> = {
   page: 'secrets',
   tile: { icon: 'key-round', tone: 'blue' },
   model: { row: secretRow, rows: secretRows, searchText: secretSearchText, record: secretRecord },
+  reads: ['/type', '/immutable', '/data'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('type', 'Type', 'flex', 72, 'left', 'text'),

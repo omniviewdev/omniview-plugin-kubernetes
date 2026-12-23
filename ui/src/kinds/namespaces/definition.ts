@@ -61,6 +61,7 @@ export const namespaceDefinition: KindDefinition<NamespaceRow> = {
     searchText: namespaceSearchText,
     record: namespaceRecord,
   },
+  reads: ['/status/phase'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     // 121 px holds the longest state word of a Namespace, `Terminating`, with its glyph (the mock's worksheet: 7.2 px a character plus 42).

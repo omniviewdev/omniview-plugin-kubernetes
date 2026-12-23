@@ -78,6 +78,7 @@ export const cronJobDefinition: KindDefinition<CronJobRow> = {
   page: 'cronjobs',
   tile: { icon: 'calendar-clock', tone: 'blue' },
   model: { row: cronJobRow, rows: cronJobRows, searchText: cronJobSearchText, record: cronJobRecord },
+  reads: ['/spec/schedule', '/spec/suspend', '/spec/concurrencyPolicy', '/status/active', '/status/lastScheduleTime'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('schedule', 'Schedule', 'flex', 72, 'left', 'text'),

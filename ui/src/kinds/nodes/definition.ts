@@ -84,6 +84,14 @@ export const nodeDefinition: KindDefinition<NodeRow> = {
   page: 'nodes',
   tile: { icon: 'server', tone: 'blue' },
   model: { row: nodeRow, rows: nodeRows, searchText: nodeSearchText, record: nodeRecord },
+  reads: [
+    '/spec/unschedulable',
+    '/status/conditions/*/type',
+    '/status/conditions/*/status',
+    '/status/addresses',
+    '/status/nodeInfo/kubeletVersion',
+    '/status/nodeInfo/osImage',
+  ],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     // 179 px holds the longest state word of a Node, `Scheduling disabled`, with its glyph (the mock's worksheet: 7.2 px a character plus 42).

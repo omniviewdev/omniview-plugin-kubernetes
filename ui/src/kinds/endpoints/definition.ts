@@ -20,6 +20,7 @@ export const endpointsDefinition: KindDefinition<EndpointsRow> = {
   page: 'endpoints',
   tile: { icon: 'target', tone: 'blue' },
   model: { row: endpointsRow, rows: endpointsRows, searchText: endpointsSearchText, record: endpointsRecord },
+  reads: ['/subsets/*/addresses/*/ip', '/subsets/*/ports/*/port'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('endpoints', 'Endpoints', 'flex', 72, 'left', 'text'),

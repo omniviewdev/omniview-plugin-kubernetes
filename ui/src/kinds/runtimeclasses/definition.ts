@@ -27,6 +27,7 @@ export const runtimeClassDefinition: KindDefinition<RuntimeClassRow> = {
   // The mock's glyph is Lucide `cpu`, which the kit's registry has since G1.
   tile: { icon: 'cpu', tone: 'blue' },
   model: { row: runtimeClassRow, rows: runtimeClassRows, searchText: runtimeClassSearchText, record: runtimeClassRecord },
+  reads: ['/handler'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('handler', 'Handler', 'flex', 72, 'left', 'text'),

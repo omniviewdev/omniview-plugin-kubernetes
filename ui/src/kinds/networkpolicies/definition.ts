@@ -48,6 +48,7 @@ export const networkPolicyDefinition: KindDefinition<NetworkPolicyRow> = {
   page: 'networkpolicies',
   tile: { icon: 'brick-wall', tone: 'blue' },
   model: { row: networkPolicyRow, rows: networkPolicyRows, searchText: networkPolicySearchText, record: networkPolicyRecord },
+  reads: ['/spec/podSelector', '/spec/policyTypes'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('podSelector', 'Pod selector', 'flex', 72, 'left', 'text'),

@@ -38,6 +38,7 @@ export const serviceDefinition: KindDefinition<ServiceRow> = {
     searchText: serviceSearchText,
     record: serviceRecord,
   },
+  reads: ['/spec/type', '/spec/clusterIP', '/spec/ports/*/port', '/spec/ports/*/nodePort', '/spec/ports/*/protocol'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     // The mock declares 110 px for the type (`LoadBalancer` and `ExternalName` are its longest words) and 113 px for an address.

@@ -44,6 +44,15 @@ export const deploymentDefinition: KindDefinition<DeploymentRow> = {
     searchText: deploymentSearchText,
     record: deploymentRecord,
   },
+  reads: [
+    '/spec/replicas',
+    '/spec/paused',
+    '/spec/strategy/type',
+    '/status/observedGeneration',
+    '/status/readyReplicas',
+    '/status/availableReplicas',
+    '/status/updatedReplicas',
+  ],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     // 150 px holds the longest state word of the rule, `Partially ready`, with its glyph (the mock's worksheet: 7.2 px a character plus 42).

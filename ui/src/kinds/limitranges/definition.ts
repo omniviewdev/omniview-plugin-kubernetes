@@ -27,6 +27,7 @@ export const limitRangeDefinition: KindDefinition<LimitRangeRow> = {
   page: 'limitranges',
   tile: { icon: 'ruler', tone: 'blue' },
   model: { row: limitRangeRow, rows: limitRangeRows, searchText: limitRangeSearchText, record: limitRangeRecord },
+  reads: ['/spec/limits/*/type'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('items', 'Items', 'fixed', 54, 'right', 'number'),

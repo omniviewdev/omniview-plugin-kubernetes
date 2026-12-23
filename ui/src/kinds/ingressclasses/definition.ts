@@ -27,6 +27,7 @@ export const ingressClassDefinition: KindDefinition<IngressClassRow> = {
   // The mock's glyph is a list as a tree (Lucide `list-tree`), which the kit's registry does not have yet: the generic tile stands for it.
   tile: GENERIC_TILE,
   model: { row: ingressClassRow, rows: ingressClassRows, searchText: ingressClassSearchText, record: ingressClassRecord },
+  reads: ['/spec/controller', '/spec/parameters/kind', '/spec/parameters/name'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('controller', 'Controller', 'flex', 72, 'left', 'text'),

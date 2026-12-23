@@ -87,6 +87,7 @@ export const persistentVolumeDefinition: KindDefinition<PersistentVolumeRow> = {
     searchText: persistentVolumeSearchText,
     record: persistentVolumeRecord,
   },
+  reads: ['/spec/capacity/storage', '/spec/claimRef/namespace', '/spec/claimRef/name', '/spec/storageClassName', '/status/phase'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('capacity', 'Capacity', 'fixed', 75, 'right', 'number'),

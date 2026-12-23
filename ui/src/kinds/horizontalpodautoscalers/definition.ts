@@ -81,6 +81,17 @@ export const horizontalPodAutoscalerDefinition: KindDefinition<HorizontalPodAuto
     searchText: horizontalPodAutoscalerSearchText,
     record: horizontalPodAutoscalerRecord,
   },
+  reads: [
+    '/spec/scaleTargetRef/kind',
+    '/spec/scaleTargetRef/name',
+    '/spec/metrics/*/type',
+    '/spec/metrics/*/resource',
+    '/status/currentReplicas',
+    '/status/currentMetrics/*/type',
+    '/status/currentMetrics/*/resource',
+    '/status/conditions/*/type',
+    '/status/conditions/*/status',
+  ],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     // 150 px holds the longest state word of an autoscaler, `Unable to scale`, with its glyph (the mock's worksheet: 7.2 px a character plus 42).
