@@ -52,6 +52,8 @@ type logCluster struct {
 	// recreated has the Pod "web-1-a" be another one to the list of the workload and to a read of it, while the list of
 	// the Pod by its name still has the one before.
 	recreated bool
+	// events are what the requests for events answer.
+	events *eventsAPI
 }
 
 // retire ends every client that is lent, as the retirement of their generation does.
@@ -88,6 +90,12 @@ func refused(request *http.Request, code int) (*http.Response, error) {
 		StatusCode: code, Header: http.Header{"Content-Type": {"application/json"}},
 		Body: io.NopCloser(strings.NewReader(body)), Request: request,
 	}, nil
+}
+
+func resources(version string, list ...metav1.APIResource) metav1.APIResourceList {
+	return metav1.APIResourceList{
+		TypeMeta: metav1.TypeMeta{Kind: "APIResourceList", APIVersion: "v1"}, GroupVersion: version, APIResources: list,
+	}
 }
 
 func webPodOf(name string) corev1.Pod {
@@ -140,6 +148,19 @@ func (c *logCluster) RoundTrip(request *http.Request) (*http.Response, error) {
 		return answer(io.NopCloser(strings.NewReader(string(raw))))
 	}
 	query := request.URL.Query()
+	switch path := request.URL.Path; {
+	case strings.HasPrefix(path, "/apis/events.k8s.io/") && c.events != nil:
+		status, body := c.events.answer(request)
+		response, err := answer(body)
+		if err == nil {
+			response.StatusCode = status
+		}
+		return response, err
+	case path == "/api/v1":
+		return object(resources("v1", metav1.APIResource{Name: "pods", Kind: "Pod", Namespaced: true}))
+	case path == "/apis/apps/v1":
+		return object(resources("apps/v1", metav1.APIResource{Name: "deployments", Kind: "Deployment", Namespaced: true}))
+	}
 	if query.Get("watch") == "true" {
 		c.mu.Lock()
 		c.watching++
@@ -219,29 +240,34 @@ func logsOf(t *testing.T, c *logCluster) *pluginlogs.Signals {
 	if c.followed == nil {
 		c.followed = minimal.NewLineSource()
 	}
-	client, err := kubernetes.NewForConfigAndClient(&rest.Config{Host: "https://cluster.invalid", QPS: -1}, &http.Client{Transport: c})
-	if err != nil {
-		t.Fatal(err)
-	}
-	service, err := pluginlogs.NewSignals(
-		func(ctx context.Context, _ resourcev2.AccessRoute, use func(context.Context, *kubernetes.Clientset) error) error {
-			ctx, retire := context.WithCancel(ctx)
-			defer retire()
-			c.mu.Lock()
-			c.leased++
-			c.retirements = append(c.retirements, retire)
-			c.mu.Unlock()
-			defer func() {
-				c.mu.Lock()
-				defer c.mu.Unlock()
-				c.leased--
-			}()
-			return use(ctx, client)
-		})
+	service, err := pluginlogs.NewSignals(c.borrow(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return service
+}
+
+// borrow lends the client of the cluster.
+func (c *logCluster) borrow(t *testing.T) pluginlogs.ClientBorrower {
+	t.Helper()
+	client, err := kubernetes.NewForConfigAndClient(&rest.Config{Host: "https://cluster.invalid", QPS: -1}, &http.Client{Transport: c})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(ctx context.Context, _ resourcev2.AccessRoute, use func(context.Context, *kubernetes.Clientset) error) error {
+		ctx, retire := context.WithCancel(ctx)
+		defer retire()
+		c.mu.Lock()
+		c.leased++
+		c.retirements = append(c.retirements, retire)
+		c.mu.Unlock()
+		defer func() {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			c.leased--
+		}()
+		return use(ctx, client)
+	}
 }
 
 func openLogs(subject sdk.QuerySubject) sdk.OpenRequest {
