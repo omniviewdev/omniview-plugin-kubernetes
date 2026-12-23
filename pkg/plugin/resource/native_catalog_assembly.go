@@ -20,7 +20,7 @@ import (
 )
 
 // assembleNativeCatalog builds the catalog and pins its action declarations
-// from local metadata. API groups that did not answer do not declare support.
+// from local metadata. API groups that did not answer do not declare support; the catalog names them as unread.
 func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connectionID string, bindings map[string]nativeType, identity *nativeIdentity, watchScope resourcev2.QueryScope) (*nativeCatalogSnapshot, error) {
 	identityHint, environment := identity.parts()
 	release, serving := identity.releaseOf(), identity.servingOf()
@@ -98,7 +98,7 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 		registrations[token] = p.nativeRegistration(route, binding)
 	}
 
-	catalog := resourcev2.Catalog{Provider: "kubernetes", Types: sortedNativeTypes(bindings), Coverage: nativeCompleteCoverage(), ConnectionKeys: nativeConnectionKeys(identityHint)}
+	catalog := resourcev2.Catalog{Provider: "kubernetes", Types: sortedNativeTypes(bindings), Coverage: nativeCompleteCoverage(), Unread: identity.unreadOf(), ConnectionKeys: nativeConnectionKeys(identityHint)}
 	var helmActions map[string][]sdkaction.Descriptor
 	if len(p.helmTypes) != 0 {
 		helmActions = make(map[string][]sdkaction.Descriptor, len(p.helmTypes))
