@@ -28,6 +28,9 @@
     "k8s:elbv2.k8s.aws/targetgroupbindings": [
       {"kind":"aws.arn","path":"spec.targetGroupARN","relationship":"uses"}
     ],
+    "k8s:karpenter.sh/nodeclaims": [
+      {"kind":"aws.ec2.instance","path":"status.providerID","relationship":"manages","when":{"path":"status.providerID","values":["aws://"],"prefix":true}}
+    ],
     "k8s:networking.k8s.io/ingresses": [
       {"kind":"aws.vpc.id","path":"metadata.annotations.alb\\.ingress\\.kubernetes\\.io/security-groups","split":",","relationship":"uses"},
       {"kind":"aws.arn","path":"metadata.annotations.alb\\.ingress\\.kubernetes\\.io/certificate-arn","split":",","relationship":"uses"},

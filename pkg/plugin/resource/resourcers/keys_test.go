@@ -350,6 +350,24 @@ func TestANodeOfAWSReferencesTheInstanceItsProviderIDNamesAndNoOtherNodeDoes(t *
 	}
 }
 
+func TestANodeClaimOfAWSManagesTheInstanceItsProviderIDNamesAndNoOtherNodeClaimDoes(t *testing.T) {
+	instance := []link.Key{referenceKey("manages", link.KindAWSEC2Instance, "i-0abcdef1234567890")}
+	declared := KeyTable()["k8s:karpenter.sh/nodeclaims"]
+	require.NotEmpty(t, declared, "a NodeClaim declares no key")
+	for _, tc := range []struct {
+		name, body string
+		keys       []link.Key
+	}{
+		{"an instance", `{"status":{"providerID":"aws:///us-west-2a/i-0abcdef1234567890"}}`, instance},
+		{"a machine of kwok", `{"status":{"providerID":"kwok://default-abc"}}`, nil},
+		{"not launched yet", `{"status":{}}`, nil},
+	} {
+		keys, left := readDeclared(t, declared, []byte(tc.body))
+		assert.Equal(t, tc.keys, keys, tc.name)
+		assert.Empty(t, left, tc.name)
+	}
+}
+
 func TestAPersistentVolumeIsBackedByTheVolumeOrTheFileSystemOfTheDriverThatServesIt(t *testing.T) {
 	backedBy := func(kind, value string) link.Key { return referenceKey("backed_by", kind, value) }
 	volume, fileSystem, accessPoint := backedBy(link.KindAWSEBSVolume, keyVolume), backedBy(link.KindAWSEFSFileSystem, keyFileSystem), backedBy(link.KindAWSEFSAccessPoint, keyAccessPoint)

@@ -57,6 +57,15 @@ func connectionDisplay(contextName string) (name, description string) {
 	return contextName, ""
 }
 
+// formerIDs is what the connection of a context was called before its ID was derived from the file too (see package connid):
+// the context's name. A context with no name had no ID that anything could be saved under.
+func formerIDs(contextName string) types.FormerIDs {
+	if contextName == "" {
+		return nil
+	}
+	return types.FormerIDs{contextName}
+}
+
 // connectionsFromKubeconfig reads the contexts of one kubeconfig file as connections.
 //
 // The Name of a connection is the name of its context, except for a context that is named by an EKS
@@ -65,7 +74,8 @@ func connectionDisplay(contextName string) (name, description string) {
 // the exact context name, the full ARN included, under connid.DataKeyContext, which is what selects
 // the context wherever clients are built. Its ID is derived from the file and the exact context name
 // (see package connid), so that two files that define a context of the same name give two IDs, and
-// two clusters of one name in two regions give two IDs.
+// two clusters of one name in two regions give two IDs. The context name is also the connection's FormerIDs (see formerIDs):
+// the plugin states that every connection it lists carries them (resourcev2.Config.ConnectionFormerIDs).
 //
 // Its Keys are what the cluster entry of its context states of the cluster: the origin of the server and the
 // public key of the certificate authority (see connectionKeysOf). They are read when the list is built, with no
@@ -134,7 +144,8 @@ func connectionsFromKubeconfig(kubeconfigPath string) ([]types.Connection, strin
 				"namespace":           context.Namespace,
 				"user":                context.AuthInfo,
 			},
-			Keys: slices.Clone(keys),
+			Keys:      slices.Clone(keys),
+			FormerIDs: formerIDs(contextName),
 		})
 	}
 	logKeysLeftOut(left)

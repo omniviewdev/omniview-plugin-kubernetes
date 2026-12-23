@@ -31,6 +31,9 @@ func TestRelationshipTable_AllKeysPresent(t *testing.T) {
 		"k8s:policy/poddisruptionbudgets",
 		"k8s:rbac.authorization.k8s.io/clusterrolebindings",
 		"k8s:rbac.authorization.k8s.io/rolebindings",
+		"k8s:/nodes",
+		"k8s:karpenter.sh/nodeclaims",
+		"k8s:karpenter.sh/nodepools",
 	}
 
 	for _, key := range expectedKeys {
@@ -84,6 +87,9 @@ func TestRelationshipTable_ClusterScopedTargets(t *testing.T) {
 		"k8s:networking.k8s.io/ingressclasses":       true,
 		"k8s:scheduling.k8s.io/priorityclasses":      true,
 		"k8s:node.k8s.io/runtimeclasses":             true,
+		"k8s:karpenter.sh/nodeclaims":                true,
+		"k8s:karpenter.sh/nodepools":                 true,
+		"k8s:karpenter.k8s.aws/ec2nodeclasses":       true,
 	}
 
 	for sourceKey, rels := range table {

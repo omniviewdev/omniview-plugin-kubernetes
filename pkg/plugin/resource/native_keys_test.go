@@ -50,6 +50,9 @@ func keysCatalog(t *testing.T, identity *nativeIdentity) resourcev2.Catalog {
 		{GroupVersion: "vpcresources.k8s.aws/v1beta1", APIResources: []metav1.APIResource{
 			{Name: "securitygrouppolicies", Kind: "SecurityGroupPolicy", Namespaced: true, Verbs: verbs},
 		}},
+		{GroupVersion: "karpenter.sh/v1", APIResources: []metav1.APIResource{
+			{Name: "nodeclaims", Kind: "NodeClaim", Verbs: verbs},
+		}},
 		{GroupVersion: keysACKGroup + "/v1alpha1", APIResources: []metav1.APIResource{
 			{Name: "buckets", Kind: "Bucket", Namespaced: true, Verbs: verbs},
 		}},

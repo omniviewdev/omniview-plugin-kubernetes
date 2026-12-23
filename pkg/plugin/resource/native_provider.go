@@ -137,12 +137,14 @@ func newKubernetesProvider(logger *zap.SugaredLogger, retireMetrics func(string)
 		DynamicSources:          true,
 		DynamicStreamingActions: true,
 		DynamicActionRevision:   true,
-		Catalog:                 provider.catalog,
-		Registrations:           append(provider.helmAncillary.Registrations(), auditRegistration()),
-		ResolveRegistration:     provider.registration,
-		ConnectionActions:       &editorConnectionActions,
-		ErrorClassifier:         &kubeErrorClassifier{},
-		ConnectionMetadata:      provider.connectionMetadataFacts,
+		// Every listed connection carries its context's name, the ID it had before (formerIDs).
+		ConnectionFormerIDs: true,
+		Catalog:             provider.catalog,
+		Registrations:       append(provider.helmAncillary.Registrations(), auditRegistration()),
+		ResolveRegistration: provider.registration,
+		ConnectionActions:   &editorConnectionActions,
+		ErrorClassifier:     &kubeErrorClassifier{},
+		ConnectionMetadata:  provider.connectionMetadataFacts,
 		Lifecycle: &resourcev2.Lifecycle[clients.ClientSet]{
 			LoadConnections: provider.connections.LoadConnections,
 			CreateClient: func(ctx context.Context, _ types.Connection) (*clients.ClientSet, error) {

@@ -57,6 +57,9 @@ func TestNativeBuiltinGroupsHoldEveryGroupClientGoServes(t *testing.T) {
 var extensionKinds = map[string]string{
 	"k8s:elbv2.k8s.aws/targetgroupbindings":          "elbv2.k8s.aws",
 	"k8s:vpcresources.k8s.aws/securitygrouppolicies": "vpcresources.k8s.aws",
+	"k8s:karpenter.sh/nodeclaims":                    "karpenter.sh",
+	"k8s:karpenter.sh/nodepools":                     "karpenter.sh",
+	"k8s:karpenter.k8s.aws/ec2nodeclasses":           "karpenter.k8s.aws",
 }
 
 func TestNativeBuiltinGroupsHoldTheGroupsOfTheKindsThePluginNames(t *testing.T) {
@@ -69,7 +72,7 @@ func TestNativeBuiltinGroupsHoldTheGroupsOfTheKindsThePluginNames(t *testing.T) 
 		}
 	}
 	for token, group := range extensionKinds {
-		require.Contains(t, relationships, token, "a kind of the list of extensions is one the plugin declares relationships of")
+		require.Contains(t, tokens, token, "a kind of the list of extensions is one the plugin's relationships name")
 		require.NotContains(t, nativeBuiltinGroups, group, "%s is an extension: its group is not served in process", token)
 		delete(tokens, token)
 	}

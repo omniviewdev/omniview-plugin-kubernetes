@@ -63,6 +63,8 @@ func KeyTable() map[string][]link.KeyField {
 	var (
 		// A Node of AWS has a provider ID that begins `aws://`. A Node of another cloud, or of none, is not read, so its provider ID is not counted as a value that no kind accepts.
 		onAWS = &link.KeyCondition{Path: "spec.providerID", Values: []string{"aws://"}, Prefix: true}
+		// A NodeClaim of Karpenter holds the provider ID of the machine it launched in its status, once there is one.
+		claimedOnAWS = &link.KeyCondition{Path: "status.providerID", Values: []string{"aws://"}, Prefix: true}
 		// The driver of a CSI volume says what its handle is.
 		ebsDriver = &link.KeyCondition{Path: "spec.csi.driver", Values: []string{"ebs.csi.aws.com"}}
 		efsDriver = &link.KeyCondition{Path: "spec.csi.driver", Values: []string{"efs.csi.aws.com"}}
@@ -74,6 +76,12 @@ func KeyTable() map[string][]link.KeyField {
 		// ── k8s:/nodes ─────────────────────────────────────────────
 		"k8s:/nodes": {
 			{Kind: link.KindAWSEC2Instance, Path: "spec.providerID", Relationship: runsOn, When: onAWS},
+		},
+
+		// ── k8s:karpenter.sh/nodeclaims ────────────────────────────
+		// Karpenter makes the instance for the NodeClaim, so the claim manages it; the Node it becomes runs on it.
+		"k8s:karpenter.sh/nodeclaims": {
+			{Kind: link.KindAWSEC2Instance, Path: "status.providerID", Relationship: string(resource.RelManages), When: claimedOnAWS},
 		},
 
 		// ── k8s:/persistentvolumes ─────────────────────────────────
