@@ -45,6 +45,10 @@ type logCluster struct {
 	replacedPod, replacedWorkload bool
 	// refuseList and refuseLog are the status that refuses a list of Pods, and a log.
 	refuseList, refuseLog int
+	// refusedPod is the one Pod whose log refuseLog refuses, and empty for every Pod's.
+	refusedPod string
+	// workloadReads counts the reads of the Deployment.
+	workloadReads int
 }
 
 // retire ends every client that is lent, as the retirement of their generation does.
@@ -150,7 +154,7 @@ func (c *logCluster) RoundTrip(request *http.Request) (*http.Response, error) {
 		c.mu.Lock()
 		c.reads++
 		c.mu.Unlock()
-		if c.refuseLog != 0 {
+		if c.refuseLog != 0 && strings.Contains(path, "/"+c.refusedPod) {
 			return refused(request, c.refuseLog)
 		}
 		if query.Get("follow") == "true" || c.read && query.Get("tailLines") == "" {
@@ -179,6 +183,7 @@ func (c *logCluster) RoundTrip(request *http.Request) (*http.Response, error) {
 	case path == "/apis/apps/v1/namespaces/ns/deployments/web":
 		uid := k8stypes.UID("dep")
 		c.mu.Lock()
+		c.workloadReads++
 		if c.replacedWorkload {
 			uid = "another"
 		}

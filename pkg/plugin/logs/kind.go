@@ -46,8 +46,8 @@ type openRequest struct {
 	resume           *siglogs.Resume
 	// instance is that of the source that is opened.
 	instance string
-	// incarnation is the UID of the resource of the session, where the session named one.
-	incarnation string
+	// pod is the UID of the Pod that the source is of, where the log must be of that one and no other.
+	pod types.UID
 }
 
 // reasonNoPrevious is what a source that has no previous container ends with: the viewer shows it.
@@ -171,29 +171,18 @@ func (k *logKind) stream(base context.Context, log logging.Logger, req openReque
 	return nil, failure
 }
 
-// stillNamed refuses a resource that is another object by now than the one the session named. A log is read by the
-// name of its Pod, so nothing of one is released before this has said, of a read that no cache answers, that the name
-// is still of that object: a UID never comes back, so it was of it when the log was opened too.
+// stillNamed refuses a log of another Pod than the one of the source. A log is read by the name of its Pod, so nothing
+// of one is released before this has said, of a read that no cache answers, that the name is still of that Pod: a UID
+// never comes back, so it was of it when the log was opened too.
 func stillNamed(ctx context.Context, client kubernetes.Interface, req openRequest) error {
-	if req.incarnation == "" {
+	if req.pod == "" {
 		return nil
 	}
-	origin := req.target.origin
-	var uid types.UID
-	if origin.resource == resourcePods {
-		pod, err := client.CoreV1().Pods(origin.namespace).Get(ctx, origin.name, metav1.GetOptions{})
-		if err != nil {
-			return err
-		}
-		uid = pod.UID
-	} else {
-		var err error
-		uid, _, err = workloadOf(ctx, client, subject{resource: origin.resource, name: origin.name, namespace: origin.namespace})
-		if err != nil {
-			return err
-		}
+	pod, err := client.CoreV1().Pods(req.target.namespace).Get(ctx, req.target.pod, metav1.GetOptions{})
+	if err != nil {
+		return err
 	}
-	if string(uid) != req.incarnation {
+	if pod.UID != req.pod {
 		return errAnotherIncarnation
 	}
 	return nil

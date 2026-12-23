@@ -7,7 +7,9 @@ package logs
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -29,6 +31,64 @@ func NewSignals(borrow ClientBorrower) (*Signals, error) {
 		return nil, err
 	}
 	return &Signals{Service: service, lend: lend}, nil
+}
+
+// reading is what a session, or a read of rows, of signals keeps in the contexts of what it runs.
+type reading struct {
+	mu sync.Mutex
+	// pods is the Pod of each source that the catalog has, by the id of the source: a log is read by the name of its
+	// Pod, and is of the source only where the name is still of that Pod.
+	pods map[string]types.UID
+	// refused is set once a log has been refused.
+	refused atomic.Bool
+}
+
+// readingKey is the key of the reading in the contexts.
+type readingKey struct{}
+
+func readingOf(ctx context.Context) *reading {
+	r, _ := ctx.Value(readingKey{}).(*reading)
+	return r
+}
+
+// note says which Pod the source of id is of; an empty UID forgets a source that the catalog no longer has.
+func (r *reading) note(id string, pod types.UID) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if pod == "" {
+		delete(r.pods, id)
+		return
+	}
+	if r.pods == nil {
+		r.pods = map[string]types.UID{}
+	}
+	r.pods[id] = pod
+}
+
+func (r *reading) pod(id string) (types.UID, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	pod, ok := r.pods[id]
+	return pod, ok
+}
+
+// errRefused is what a read of rows answers that was refused every log that it asked for.
+var errRefused = resourcev2.NewError("FORBIDDEN", reasonDenied)
+
+// Query answers a read of the rows of logs. One that has no line because a log was refused is a refusal, and not a
+// resource that has said nothing.
+func (s *Signals) Query(ctx context.Context, request signals.QueryRequest) (signals.QueryResponse, error) {
+	read := &reading{}
+	response, err := s.Service.Query(context.WithValue(ctx, readingKey{}, read), request)
+	if err != nil || !read.refused.Load() {
+		return response, err
+	}
+	for i := range response.Frames {
+		if response.Frames[i].Rows != 0 {
+			return response, nil
+		}
+	}
+	return signals.QueryResponse{}, errRefused
 }
 
 // errGenerationOver is why nothing is read for a session whose generation was retired.
@@ -72,6 +132,9 @@ type lease struct {
 	released, over chan struct{}
 	// opened gives the session once it is open.
 	opened chan signals.Session
+	// reporting is the context of the report of a retirement, which silence ends.
+	reporting context.Context
+	silence   context.CancelFunc
 }
 
 // hold borrows the client of the connection of route, and keeps it until the lease is released. A generation that is
@@ -79,10 +142,12 @@ type lease struct {
 func (s *Signals) hold(ctx context.Context, route resourcev2.AccessRoute, sink signals.Sink) (*lease, error) {
 	l := &lease{released: make(chan struct{}), over: make(chan struct{}), opened: make(chan signals.Session, 1)}
 	l.release = sync.OnceFunc(func() { close(l.released) })
+	l.reporting, l.silence = context.WithCancel(ctx)
 	ready := make(chan error, 1)
 	go func() {
 		defer close(l.over)
-		lent := false
+		defer l.silence()
+		lent, retired := false, false
 		var session signals.Session
 		err := s.lend(ctx, route, func(generation context.Context, client kubernetes.Interface) error {
 			l.held = held{connection: route.Connection, client: client, generation: generation}
@@ -98,20 +163,26 @@ func (s *Signals) hold(ctx context.Context, route resourcev2.AccessRoute, sink s
 			case <-generation.Done():
 				// A generation that ends with ctx is the host's doing, which has no session left to be told.
 				if ctx.Err() == nil {
+					// What reads is stopped while the client is still held; the host is told once it is given back.
 					_ = session.Close(ctx)
-					_ = sink.Report(ctx, signals.SessionEvent{
-						Kind: signals.SessionEnded, Cause: signals.EndConnectionLost,
-						Message: "The connection was started again.",
-					})
+					retired = true
 				}
 			}
 			return nil
 		})
 		if !lent {
 			ready <- err
+			return
+		}
+		if retired {
+			// A host that takes no report holds neither the client nor a Close, which ends this.
+			_ = sink.Report(l.reporting, signals.SessionEvent{
+				Kind: signals.SessionEnded, Cause: signals.EndConnectionLost, Message: "The connection was started again.",
+			})
 		}
 	}()
 	if err := <-ready; err != nil {
+		l.silence()
 		return nil, err
 	}
 	return l, nil
@@ -128,7 +199,8 @@ func (s *Signals) Open(ctx context.Context, request signals.OpenRequest, sink si
 		return nil, providerError(err)
 	}
 	session, err := s.Service.Open(
-		context.WithValue(ctx, heldKey{}, &lease.held), request, &endingSink{Sink: sink, ended: lease.release})
+		context.WithValue(context.WithValue(ctx, heldKey{}, &lease.held), readingKey{}, &reading{}),
+		request, &endingSink{Sink: sink, ended: lease.release})
 	if err == nil && lease.held.generation.Err() != nil {
 		_ = session.Close(ctx)
 		err = providerError(errGenerationOver)
@@ -149,11 +221,10 @@ type endingSink struct {
 }
 
 func (s *endingSink) Report(ctx context.Context, event signals.SessionEvent) error {
-	err := s.Sink.Report(ctx, event)
 	if event.Kind == signals.SessionEnded {
 		s.ended()
 	}
-	return err
+	return s.Sink.Report(ctx, event)
 }
 
 // heldSession is a session with the client that it holds, which closing it gives back.
@@ -164,6 +235,7 @@ type heldSession struct {
 
 func (s *heldSession) Close(ctx context.Context) error {
 	err := s.Session.Close(ctx)
+	s.lease.silence()
 	s.lease.release()
 	select {
 	case <-s.lease.over:

@@ -146,7 +146,140 @@ func TestTheLinesOfAReplacementPodAreNotReleased(t *testing.T) {
 	}
 }
 
-// So of a workload: one made again under its name is not read for the session of the one before.
+// Each source of a workload is of one Pod: what another of its name writes, one that the workload does not own as
+// likely as not, is not released, while a list still has the one before.
+func TestTheLinesOfARecreatedPodOfAWorkloadAreNotReleased(t *testing.T) {
+	cluster := &logCluster{replacedPod: true}
+	p := withCluster(t, cluster)
+	named := subject(resourceDeployments, "ns", "web", "dep")
+
+	response, err := p.Query(t.Context(), rowsOfLogs(named))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, frame := range response.Frames {
+		if frame.Rows != 0 {
+			t.Errorf("rows of another Pod: %d", frame.Rows)
+		}
+	}
+	if cluster.workloadReads != 1 {
+		t.Errorf("reads of the Deployment for two sources: %d", cluster.workloadReads)
+	}
+
+	synctest.Test(t, func(t *testing.T) {
+		cluster := &logCluster{replacedPod: true}
+		p := withCluster(t, cluster)
+		sink := &recording{}
+		session, err := p.Open(t.Context(), openLogs(named), sink)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 3 {
+			cluster.followed.Feed("a line of another Pod")
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if lines, _ := sink.sent(); strings.Contains(lines, "another Pod") || strings.Contains(lines, "first") {
+			t.Errorf("lines of another Pod: %q", lines)
+		}
+		if err := session.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// stalled is a sink that takes no report of an end until its context ends.
+type stalled struct {
+	recording
+	over chan struct{}
+}
+
+func (s *stalled) Report(ctx context.Context, event sdk.SessionEvent) error {
+	if event.Kind == sdk.SessionEnded {
+		select {
+		case <-ctx.Done():
+		case <-s.over:
+		}
+	}
+	return s.recording.Report(ctx, event)
+}
+
+// The client is given back before the host is told of a retirement, and closing the session ends the telling.
+func TestAStalledReportHoldsNoClient(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cluster := &logCluster{}
+		p := withCluster(t, cluster)
+		sink := &stalled{over: make(chan struct{})}
+		defer close(sink.over)
+		session, err := p.Open(t.Context(), openLogs(subject(resourcePods, "ns", "web-1-a", "uid-web-1-a")), sink)
+		if err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		cluster.retire()
+		synctest.Wait()
+		if watching, leased := cluster.holding(); watching != 0 || leased != 0 {
+			t.Errorf("held while the report waits: %d watches, %d leases", watching, leased)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		if err := session.Close(ctx); err != nil {
+			t.Errorf("close: %v", err)
+		}
+	})
+}
+
+func TestTheEndOfASessionGivesTheClientBack(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cluster := &logCluster{}
+		p := withCluster(t, cluster)
+		request := openLogs(subject(resourcePods, "ns", "web-1-a", "uid-web-1-a"))
+		request.Follow = false
+		sink := &recording{}
+		session, err := p.Open(t.Context(), request, sink)
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if _, ended := sink.sent(); len(ended) != 1 || ended[0] != sdk.EndCompleted {
+			t.Fatalf("ended: %v", ended)
+		}
+		if _, leased := cluster.holding(); leased != 0 {
+			t.Errorf("leases: %d", leased)
+		}
+		if err := session.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// Pods that may be listed and whose logs may not be read are a refusal, and not an empty answer; the lines of the ones
+// that may be read are answered as they are.
+func TestRowsWhoseLogsAreRefusedAreDenied(t *testing.T) {
+	named := subject(resourceDeployments, "ns", "web", "dep")
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		p := withCluster(t, &logCluster{refuseLog: status})
+		response, err := p.Query(t.Context(), rowsOfLogs(named))
+		if err != nil {
+			t.Fatalf("%d: %v", status, err)
+		}
+		if len(response.Frames) != 1 || response.Frames[0].Meta.Status != sdk.StatusDenied {
+			t.Errorf("%d: %+v", status, response.Frames)
+		}
+
+		p = withCluster(t, &logCluster{refuseLog: status, refusedPod: "web-1-a"})
+		response, err = p.Query(t.Context(), rowsOfLogs(named))
+		if err != nil {
+			t.Fatalf("%d: %v", status, err)
+		}
+		if len(response.Frames) != 1 || response.Frames[0].Meta.Status != sdk.StatusOK || response.Frames[0].Rows != 2 {
+			t.Errorf("%d, one refused: %+v", status, response.Frames)
+		}
+	}
+}
+
+// So of a workload: one made again under its name, with Pods of its own, is not read for the session of the one before.
 func TestTheLinesOfAReplacementWorkloadAreNotReleased(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cluster := &logCluster{}
@@ -159,6 +292,7 @@ func TestTheLinesOfAReplacementWorkloadAreNotReleased(t *testing.T) {
 			t.Fatal(err)
 		}
 		cluster.replaceWorkload()
+		cluster.replacedPod = true
 		if _, err := session.Update(t.Context(), sdk.DefaultSelection()); err != nil {
 			t.Fatal(err)
 		}

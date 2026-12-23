@@ -48,6 +48,8 @@ type catalog struct {
 	told map[string]map[string]siglogs.LogSource
 	// had says that the catalog has had a source since the last time it was found empty (drained).
 	had bool
+	// note, where a session of signals has it, is told the Pod of each source, and an empty one of a source that goes.
+	note func(source string, pod types.UID)
 }
 
 // seenPod is what the catalog keeps of a pod: its UID, its controller, and its containers as the
@@ -303,6 +305,9 @@ func (c *catalog) reconcilePod(name string) []siglogs.SourceEvent {
 	var events []siglogs.SourceEvent
 	for _, source := range want {
 		next[source.ID] = source.LogSource
+		if c.note != nil {
+			c.note(source.ID, c.pods[name].uid)
+		}
 		old, known := have[source.ID]
 		switch {
 		case !known:
@@ -318,6 +323,9 @@ func (c *catalog) reconcilePod(name string) []siglogs.SourceEvent {
 	for _, id := range slices.Sorted(maps.Keys(have)) {
 		if _, kept := next[id]; !kept {
 			events = append(events, siglogs.SourceEvent{Type: siglogs.SourceRemoved, Source: siglogs.LogSource{ID: id}})
+			if c.note != nil {
+				c.note(id, "")
+			}
 		}
 	}
 	if len(next) == 0 {

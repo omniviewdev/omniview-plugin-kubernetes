@@ -93,6 +93,9 @@ func (e *engine) open(ctx context.Context, client kubernetes.Interface, s subjec
 	}
 
 	cat := newCatalog(s.resource, s.name, uid)
+	if read := readingOf(ctx); read != nil {
+		cat.note = read.note
+	}
 	if s.resource == resourcePods {
 		cat.uid = types.UID(s.incarnation)
 	}

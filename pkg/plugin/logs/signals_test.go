@@ -174,6 +174,34 @@ func TestAnotherSourceThanTheResourcesIsNotRead(t *testing.T) {
 	assert.Equal(t, signals.FailInvalid, signals.ProviderErrorKindOf(err), "count: %v", err)
 }
 
+// Logs v2: a count of a range is not counted, whatever it names.
+func TestACountOfARangeThatNamesNoSourceIsUnknown(t *testing.T) {
+	kind := &logKind{lend: lenderOf(webObjects(t)), clock: timeutil.RealClock{}, bound: replayCountBound}
+	since := t0
+	request := logsv2.OpenRequest{
+		Origin: origin(resourcePods, "web-a-1"), SinceTime: &since,
+		Source: logsv2.LogSource{ID: "ns/other/app", Labels: map[string]string{"pod": "other", "container": "app"}},
+	}
+	_, err := kind.replayCount(contextOf(t.Context()), request)
+	assert.ErrorIs(t, err, logsv2.ErrReplayUnknown)
+	request.SinceTime = nil
+	_, err = kind.replayCount(contextOf(t.Context()), request)
+	assert.Equal(t, "INVALID_REQUEST", resourcev2.ErrorCode(err))
+}
+
+// Events of logs v2 that nobody reads any more are let go of, so that what sends them ends.
+func TestEventsOfLogsV2ThatNobodyReadsAreLetGo(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	in := make(chan siglogs.SourceEvent)
+	out := eventsV2(ctx, in)
+	in <- siglogs.SourceEvent{}
+	in <- siglogs.SourceEvent{}
+	close(in)
+	for range out {
+	}
+}
+
 // A Pod that was named with its UID is that object: one made again under its name is not read.
 func TestAPodMadeAgainIsNotReadForTheOneNamed(t *testing.T) {
 	c := newCatalog(resourcePods, "web-1", "uid-web-1")

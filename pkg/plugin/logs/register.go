@@ -143,7 +143,7 @@ func labelledEvents(ctx context.Context, in <-chan siglogs.SourceEvent, origin o
 
 // signalsRequest is what req asks of the log of a container, which it names and checks against the resource of its
 // session.
-func signalsRequest(req siglogs.OpenRequest) (openRequest, error) {
+func signalsRequest(ctx context.Context, req siglogs.OpenRequest) (openRequest, error) {
 	origin, route, err := named(req.Origin)
 	if err != nil {
 		return openRequest{}, err
@@ -156,20 +156,26 @@ func signalsRequest(req siglogs.OpenRequest) (openRequest, error) {
 		target: target, route: route, follow: req.Follow, previous: req.Previous, tail: req.TailLines,
 		since: req.SinceTime, resume: req.Resume, instance: req.Source.Instance,
 	}
-	if incarnation := req.Origin.Subject.Reference.Incarnation; incarnation != nil {
-		asked.incarnation = *incarnation
+	if read := readingOf(ctx); read != nil {
+		var known bool
+		if asked.pod, known = read.pod(req.Source.ID); !known {
+			return openRequest{}, errAnotherIncarnation // the catalog no longer has the source
+		}
 	}
 	return asked, nil
 }
 
 func (k *logKind) signalsOpen(ctx context.Context, req siglogs.OpenRequest) (io.ReadCloser, error) {
 	log := logging.Default()
-	asked, err := signalsRequest(req)
+	asked, err := signalsRequest(ctx, req)
 	if err != nil {
 		return nil, providerError(safeLogError(ctx, log, "open", err))
 	}
 	reader, err := k.stream(ctx, log, asked)
 	if err != nil {
+		if read := readingOf(ctx); read != nil && Denied(err) {
+			read.refused.Store(true)
+		}
 		return nil, refusedSource(err)
 	}
 	return reader, nil
@@ -177,7 +183,7 @@ func (k *logKind) signalsOpen(ctx context.Context, req siglogs.OpenRequest) (io.
 
 func (k *logKind) signalsReplayCount(ctx context.Context, req siglogs.OpenRequest) (int64, error) {
 	log := logging.Default()
-	asked, err := signalsRequest(req)
+	asked, err := signalsRequest(ctx, req)
 	if err != nil {
 		return 0, providerError(safeLogError(ctx, log, "replay_count", err))
 	}
