@@ -51,6 +51,8 @@ func HelmResourceTypes() []resource.ResourceType {
 		switch token {
 		case ReleaseType:
 			descriptor.Facts, descriptor.Links = facts.ReleaseFields(), facts.ReleaseLinks()
+			// The body holds the values and the rendered manifest, Secrets included; history records the chart alone.
+			descriptor.AgentValues = resource.AgentValuesHidden
 		case RepositoryType:
 			descriptor.History = facts.RepositoryHistory()
 		}

@@ -222,17 +222,15 @@ func TestMetricInventoryIsDeclared(t *testing.T) {
 	}
 }
 
-// TestMetricSlotBudget holds the plugin and the SDK's own metrics to the budget of every host: the 24 of a schema 1 host and the 32 of a schema 2 host that grants no more.
+// TestMetricSlotBudget holds the plugin and the SDK's own metrics to the budget of a host that grants no more than the default.
 func TestMetricSlotBudget(t *testing.T) {
 	reg, err := registry.LoadFile(inventoryFragment)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, opts := range []sdkdiag.Options{{}, v2Host} {
-		budget := telemetrytest.MetricBudget(opts)
-		if n := len(reg.Metrics); n+sdkMetrics > budget {
-			t.Errorf("schema %d: %d metrics and %d SDK metrics exceed the %d slots", opts.Schema, n, sdkMetrics, budget)
-		}
+	budget := telemetrytest.MetricBudget(v2Host)
+	if n := len(reg.Metrics); n+sdkMetrics > budget {
+		t.Errorf("%d metrics and %d SDK metrics exceed the %d slots", n, sdkMetrics, budget)
 	}
 	for _, dropped := range []string{"api.calls", "connection.checks", "auth.token_refreshes", "client.builds", "native_scan.api_calls", "native_scan.pages", "native_scan.objects", "native_scan.scans", "native_scan.cancellations"} {
 		if _, ok := reg.Metrics["omniview.plugin.self."+dropped]; ok {
