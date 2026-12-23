@@ -171,13 +171,29 @@ func (p *kubernetesProvider) presentNativeTypes(catalog *resourcev2.Catalog, bin
 	if left != 0 {
 		providerLog(p).Warnw("presentation hints left out: the catalog leaves them no room", "types", left)
 	}
+	unprotected := 0
 	for i := range catalog.Types {
-		token := catalog.Types[i].Type
-		if presentation := presentations[token]; presentation != nil {
-			binding := bindings[token]
-			catalog.Types[i].Presentation, binding.Descriptor.Presentation = presentation, presentation
-			bindings[token] = binding
+		typ := &catalog.Types[i]
+		binding, native := bindings[typ.Type]
+		if !native {
+			continue
 		}
+		presentation := presentations[typ.Type]
+		typ.Presentation, binding.Descriptor.Presentation = presentation, presentation
+		// A host edits a type by what its presentation says the server owns: a type the frame has no room to say that of offers no update.
+		if presentation == nil || len(presentation.ReadOnlyPaths) == 0 {
+			capabilities := slices.DeleteFunc(slices.Clone(typ.Capabilities), func(capability resourcev2.Capability) bool {
+				return capability.Operation == resourcev2.OperationMutationUpdate
+			})
+			if len(capabilities) != len(typ.Capabilities) {
+				typ.Capabilities, binding.Descriptor.Capabilities = capabilities, capabilities
+				unprotected++
+			}
+		}
+		bindings[typ.Type] = binding
+	}
+	if unprotected != 0 {
+		providerLog(p).Warnw("updates left out: the catalog has no room to say what the server owns", "types", unprotected)
 	}
 }
 

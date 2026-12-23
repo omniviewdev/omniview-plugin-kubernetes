@@ -268,7 +268,7 @@ func TestNativeRefreshEndsAnOpenSourceWhoseTypeIsGone(t *testing.T) {
 	serve(widgets)
 	p := refreshTestProvider()
 	session, connection := refreshTestContext("gone")
-	change := make(chan struct{})
+	change, emitted := make(chan struct{}), make(chan struct{})
 	controller, err := resourcev2.NewController(resourcev2.Config[clients.ClientSet]{
 		DynamicSources: true,
 		Catalog:        p.catalog,
@@ -284,6 +284,11 @@ func TestNativeRefreshEndsAnOpenSourceWhoseTypeIsGone(t *testing.T) {
 						}
 						if err := emitter.Changes(ctx, []resourcev2.SourceChange{}, nil); err != nil {
 							return err
+						}
+						select {
+						case emitted <- struct{}{}:
+						case <-ctx.Done():
+							return ctx.Err()
 						}
 					}
 				}
@@ -323,10 +328,20 @@ func TestNativeRefreshEndsAnOpenSourceWhoseTypeIsGone(t *testing.T) {
 			Binding:     resourcev2.RepresentationBinding{Representation: descriptor.Representations[0]},
 		}, emitter)
 	}()
-	emit := func() {
+	trigger := func() {
 		t.Helper()
 		select {
 		case change <- struct{}{}:
+		case err := <-ended:
+			t.Fatalf("the source ended: %v", err)
+		}
+	}
+	// An emission is over before the catalog changes under it: the source says when its frame was taken.
+	emit := func() {
+		t.Helper()
+		trigger()
+		select {
+		case <-emitted:
 		case err := <-ended:
 			t.Fatalf("the source ended: %v", err)
 		}
@@ -342,7 +357,8 @@ func TestNativeRefreshEndsAnOpenSourceWhoseTypeIsGone(t *testing.T) {
 	emit()
 	serve(gadgets)
 	refresh()
-	emit()
+	// The type is gone: the emission this asks for is the one that ends the source.
+	trigger()
 	select {
 	case err := <-ended:
 		require.NoError(t, err)

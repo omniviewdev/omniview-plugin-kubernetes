@@ -1,8 +1,8 @@
 import type { SidebarContextV1, SidebarNodeV1 } from '@omniviewdev/runtime/ui/pages/v1';
+import { useResourceTypes } from '@omniviewdev/runtime/ui/v2';
 import { useMemo, useSyncExternalStore } from 'react';
 
 import { useChosenConnection } from '../connection';
-import { discoveredGroup, useDiscoveredCatalog } from '../discovered/catalog';
 import { sidebarNodes } from '../kinds';
 import { isLandingPage } from '../landing/entry';
 import { rowsOf } from '../landing/model';
@@ -13,6 +13,7 @@ import { useRecent } from '../landing/organization/recent';
 import { useOrganization } from '../landing/organization/store';
 import { useViews } from '../landing/organization/views';
 
+import { customResources } from './customResources';
 import { ALL_NAMESPACES } from './scope';
 import { useNamespaceScope } from './useNamespaceScope';
 import { useSidebarCounts } from './useSidebarCounts';
@@ -35,8 +36,9 @@ export function useSidebarNodes({ plugin, route, open, connections, scope: selec
   const connection = landing ? undefined : chosen?.id;
   const scope = useNamespaceScope(selection) ?? ALL_NAMESPACES;
   const counts = useSidebarCounts({ plugin, connection, open, scope });
-  const catalog = useDiscoveredCatalog(plugin, connection).data;
-  const discovered = useMemo(() => discoveredGroup(catalog), [catalog]);
+  const catalogRoute = useMemo(() => ({ connection: connection ?? '' }), [connection]);
+  const catalog = useResourceTypes({ pluginID: plugin, route: catalogRoute, enabled: connection !== undefined }).resourceTypes.data;
+  const custom = useMemo(() => customResources(catalog), [catalog]);
   const known = connection !== undefined;
   const view = useSyncExternalStore(connections.subscribe, connections.getSnapshot);
   const { params } = route;
@@ -49,8 +51,8 @@ export function useSidebarNodes({ plugin, route, open, connections, scope: selec
   const resources = useMemo(() => {
     if (!known) return undefined;
     const nodes = sidebarNodes(counts);
-    return discovered === undefined ? nodes : [...nodes, discovered];
-  }, [known, counts, discovered]);
+    return custom === undefined ? nodes : [...nodes, custom];
+  }, [known, counts, custom]);
   // The rows (with who is in each folder) are made when the connections or what the person did change, and not at each state of the page.
   const rows = useMemo(() => (landing ? rowsOf(view.connections, pins, opened, identities, folders) : undefined), [landing, view.connections, pins, opened, identities, folders]);
   const navigator = useMemo(() => (rows === undefined ? undefined : navigatorOf(plugin, view, params, rows, folders, saved)), [plugin, view, params, rows, folders, saved]);

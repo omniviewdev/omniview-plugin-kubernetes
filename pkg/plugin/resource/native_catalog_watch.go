@@ -56,15 +56,19 @@ func (p *kubernetesProvider) watchNativeCatalog(ctx context.Context, connectionI
 		ctx, cancel := client.StreamContext(ctx)
 		var watches sync.WaitGroup
 		defer func() { cancel(); watches.Wait() }()
-		changes := make(chan struct{}, 1)
+		changes, first := make(chan struct{}, 1), make(chan struct{}, 1)
 		signal := func() {
+			to := changes
+			if generation.hints.urgent() {
+				to = first
+			}
 			select {
-			case changes <- struct{}{}:
+			case to <- struct{}{}:
 			default:
 			}
 		}
 		watchNativeRegistrations(ctx, &watches, client, &generation.hints, signal)
-		runNativeCatalogWatch(ctx, changes, func() nativeRefreshWait {
+		runNativeCatalogWatch(ctx, changes, first, func() nativeRefreshWait {
 			waiting, _ := p.updateNativeCatalog(ctx, connectionID, client, generation)
 			return waiting
 		})
@@ -74,8 +78,9 @@ func (p *kubernetesProvider) watchNativeCatalog(ctx context.Context, connectionI
 
 // One scheduler covers both registration streams and discovery changes that have
 // no registration event. Notifications received during a read queue a trailing
-// read; notifications while waiting for the throttle share its pending read.
-func runNativeCatalogWatch(ctx context.Context, changes <-chan struct{}, refresh func() nativeRefreshWait) {
+// read; notifications while waiting for the throttle share its pending read. A
+// notification on first is read at once, whatever is being waited for.
+func runNativeCatalogWatch(ctx context.Context, changes, first <-chan struct{}, refresh func() nativeRefreshWait) {
 	timer := time.NewTimer(nativeDiscoveryFallback)
 	defer timer.Stop()
 	var active <-chan struct{}
@@ -88,6 +93,12 @@ func runNativeCatalogWatch(ctx context.Context, changes <-chan struct{}, refresh
 			if !pending {
 				pending = true
 				timer.Reset(nativeDiscoveryDebounce)
+			}
+		case <-first:
+			pending = true
+			// A read in flight is followed by another as soon as it ends.
+			if active == nil {
+				timer.Reset(0)
 			}
 		case <-active:
 			active = nil

@@ -54,7 +54,6 @@ export function kindFrame(kind: Pick<KindDefinition<KindRow>, 'namespaced' | 'no
 export function useKindPage<TRow extends KindRow>(
   kind: KindDefinition<TRow>,
   { plugin, route, scope: selection, deleteResources }: ContextV1,
-  hostActions = true,
 ): ListFilterPageViewV1<TRow> {
   const connection = useChosenConnection(plugin, route.connection);
   const { chosen, pending } = connection;
@@ -62,7 +61,7 @@ export function useKindPage<TRow extends KindRow>(
   const scope = narrowed ?? ALL_NAMESPACES;
   const ownRoute = route.page === kind.page && connection.unambiguous;
   const allowDelete = deleteResources !== undefined && ownRoute;
-  const allowActions = hostActions && ownRoute && !Object.hasOwn(route.params, 'connection');
+  const allowActions = ownRoute && !Object.hasOwn(route.params, 'connection');
   const view = useKindRows(kind, {
     pluginID: plugin,
     connectionID: chosen?.id,

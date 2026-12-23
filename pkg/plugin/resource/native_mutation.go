@@ -31,7 +31,10 @@ import (
 // patch holds nothing that says whether a value sent was the one already held
 // (withholdComputed), and no dry run or patch of an immutable one changes what is not
 // sent: the cluster accepts that only for the value it holds.
-func NativeMutate(ctx context.Context, derive *facts.Native, client dynamic.Interface, gvr schema.GroupVersionResource, kind string, namespaced bool, verbs []string, request resourcev2.MutationRequest, representation resourcev2.Representation) (result resourcev2.Record, retErr error) {
+//
+// An update of a whole object may not change what the cluster writes of its metadata, nor
+// the members of kept (nativeKeptMembers), whatever a host was told of them.
+func NativeMutate(ctx context.Context, derive *facts.Native, client dynamic.Interface, gvr schema.GroupVersionResource, kind string, namespaced bool, verbs []string, request resourcev2.MutationRequest, representation resourcev2.Representation, kept ...string) (result resourcev2.Record, retErr error) {
 	ctx, crud := startNativeCRUD(ctx, nativeCRUDVerb(request.Operation), request.Reference.Address.Type, gvr, namespaced, nativeScopeNamespace(request.Reference.Address.Scope), request.Reference.Address.ID)
 	defer func() { crud.end(retErr) }()
 	if request.DryRun {
@@ -90,15 +93,6 @@ func NativeMutate(ctx context.Context, derive *facts.Native, client dynamic.Inte
 		}
 		// Strict: a member the kind does not have is refused, not dropped while the rest is stored.
 		return record(resource.Update(ctx, object, metav1.UpdateOptions{DryRun: dryRun, FieldValidation: metav1.FieldValidationStrict}))
-	}
-	if request.DryRun && request.Operation == "update" && len(unread) != 0 {
-		object, err := resource.Get(ctx, request.Reference.Address.ID, metav1.GetOptions{})
-		if err != nil {
-			return resourcev2.Record{}, err
-		}
-		if object.Object["immutable"] == true {
-			return resourcev2.Record{}, resourcev2.NewError("INVALID_REQUEST", immutableUnread)
-		}
 	}
 	if request.Operation == "delete" {
 		grace, err := nativeDeleteGrace(request.Input)
@@ -167,6 +161,21 @@ func NativeMutate(ctx context.Context, derive *facts.Native, client dynamic.Inte
 			return resourcev2.Record{}, resourcev2.NewError("INVALID_REQUEST", "Kubernetes body revision does not match its revision precondition")
 		}
 		object.SetResourceVersion(*request.ExpectedRevision)
+	}
+	places := updateGuardedPlaces(object.Object, kept)
+	immutable := request.DryRun && len(unread) != 0
+	var held *unstructured.Unstructured
+	// A type that cannot be read says nothing to compare with.
+	if immutable || len(places) != 0 && verbSliceContains(verbs, "get") {
+		if held, err = resource.Get(ctx, request.Reference.Address.ID, metav1.GetOptions{}); err != nil {
+			return resourcev2.Record{}, err
+		}
+		if immutable && held.Object["immutable"] == true {
+			return resourcev2.Record{}, resourcev2.NewError("INVALID_REQUEST", immutableUnread)
+		}
+	}
+	if err := guardUpdate(object, held, places); err != nil {
+		return resourcev2.Record{}, err
 	}
 	return record(resource.Update(ctx, object, metav1.UpdateOptions{DryRun: dryRun}))
 }

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { isIconName } from '@omniviewdev/kit';
 import { describe, expect, it } from 'vitest';
 
+import { contributionV1 } from '../entry';
 import { OVERVIEW_ENTRY, OVERVIEW_PAGE, OVERVIEW_TILE } from '../overview/entry';
 import discovery from '../palette/fixtures/discovery.json';
 
@@ -246,6 +247,33 @@ describe("the sidebar of the mock (K61.2): the kinds this plugin lists so far, i
         CLUSTER_SCOPED.has(kind.kind) ? ['name'] : ['namespace', 'name'],
       );
     }
+  });
+});
+
+describe('the palette\'s page of a resource the host names', () => {
+  const read = contributionV1.palette.resourceTarget;
+  const address = { provider: 'kubernetes', id: 'settings' };
+  const scope = [{ dimension: 'namespace', value: 'checkout' }];
+
+  it('is the plugin\'s page of the object, for a kind that has one', () => {
+    expect(read({ ...address, type: 'k8s:/configmaps', scope })).toEqual({ page: 'configmap', params: { namespace: 'checkout', name: 'settings' } });
+  });
+
+  it('is nothing for a custom resource, so that the host opens its own page of the object', () => {
+    expect(read({ ...address, type: 'k8s:inventory.example/widgets', scope })).toBeUndefined();
+    expect(read({ ...address, type: 'k8s:global.example/widgets', scope: [] })).toBeUndefined();
+  });
+
+  it('is nothing for a foreign provider, a kind without a page or a scope that is not the kind\'s', () => {
+    const configMap = { ...address, type: 'k8s:/configmaps', scope };
+    expect(read({ ...configMap, provider: 'other' })).toBeUndefined();
+    expect(read({ ...configMap, type: 'k8s:apps/controllerrevisions' })).toBeUndefined();
+    expect(read({ ...configMap, type: 'k8s:/resourcequotas' })).toBeUndefined();
+    expect(read({ ...configMap, id: '' })).toBeUndefined();
+    expect(read({ ...configMap, scope: [] })).toBeUndefined();
+    expect(read({ ...configMap, type: 'k8s:/namespaces' })).toBeUndefined();
+    expect(read({ ...configMap, scope: [...scope, { dimension: 'namespace', value: 'another' }] })).toBeUndefined();
+    expect(read({ ...configMap, scope: [{ dimension: 'zone', value: 'checkout' }] })).toBeUndefined();
   });
 });
 

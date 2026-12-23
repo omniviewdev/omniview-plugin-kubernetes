@@ -60,7 +60,8 @@ func (p *kubernetesProvider) updateNativeCatalog(ctx context.Context, connection
 			return nativeRefreshWait{}, refresh.err
 		}
 	}
-	if delay := time.Until(previous.nextRefresh); delay > 0 {
+	// The throttle does not hold back the first definitions the watch read: a connection starts without them.
+	if delay := time.Until(previous.nextRefresh); delay > 0 && (generation == nil || !generation.hints.urgent()) {
 		err := previous.refreshError
 		p.mu.Unlock()
 		if generation != nil {
@@ -75,6 +76,7 @@ func (p *kubernetesProvider) updateNativeCatalog(ctx context.Context, connection
 	}
 	p.catalogRefreshes[connectionID] = refresh
 	p.mu.Unlock()
+	owed := previous.generation.hints.attempting()
 
 	var snapshot *nativeCatalogSnapshot
 	var changed bool
@@ -103,6 +105,9 @@ func (p *kubernetesProvider) updateNativeCatalog(ctx context.Context, connection
 		current := p.catalogs[connectionID]
 		current.nextRefresh = time.Now().Add(nativeCatalogRefreshInterval)
 		current.refreshError = err
+		if err == nil && owed {
+			previous.generation.hints.published()
+		}
 	}
 	if p.catalogRefreshes[connectionID] == refresh {
 		delete(p.catalogRefreshes, connectionID)
@@ -129,6 +134,10 @@ func (p *kubernetesProvider) updateNativeCatalog(ctx context.Context, connection
 		providerLog(p).Warnw("native catalog refresh failed", append([]any{"changed", changed, "duration_ms", time.Since(refreshStarted).Milliseconds()}, class.LogFields()...)...)
 	} else {
 		providerLog(p).Debugw("native catalog refresh finished", append([]any{"changed", changed, "duration_ms", time.Since(refreshStarted).Milliseconds()}, class.LogFields()...)...)
+	}
+	// The watch resumes without repeating its snapshot: a publication that failed stays pending a few times, behind the throttle.
+	if err != nil && owed && generation != nil && generation.hints.retrying() {
+		return nativeRefreshWait{delay: nativeCatalogRefreshInterval}, err
 	}
 	return nativeRefreshWait{}, err
 }

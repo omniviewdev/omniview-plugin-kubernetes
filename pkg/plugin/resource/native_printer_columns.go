@@ -61,6 +61,54 @@ type nativeCRDHints struct {
 	names       []string // the keys of definitions, sorted
 	held        int
 	cut         string
+	// read is set by the first completed snapshot, unpublished while what that snapshot held waits for a catalog to be built with
+	// it, and tried once a read of one has begun. retries counts the reads of one that failed.
+	read, unpublished, tried bool
+	retries                  int
+}
+
+// nativePublicationRetries is how often a failed publication of the first definitions is tried again soon.
+const nativePublicationRetries = 3
+
+// awaitsPublication says whether the first definitions the watch read are held and no catalog has been built with them yet.
+func (h *nativeCRDHints) awaitsPublication() bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.unpublished
+}
+
+// urgent says whether those definitions have had no attempt: the first one does not wait for the throttle.
+func (h *nativeCRDHints) urgent() bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.unpublished && !h.tried
+}
+
+// attempting says that a catalog is about to be read, and whether it is read with first definitions that are still owed.
+func (h *nativeCRDHints) attempting() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.tried = h.tried || h.unpublished
+	return h.unpublished
+}
+
+// retrying counts a publication that failed and says whether it is due another quick try. After the last one a catalog is read
+// at the slow cadence, or for a change, as any other.
+func (h *nativeCRDHints) retrying() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.unpublished {
+		return false
+	}
+	h.retries++
+	return h.retries <= nativePublicationRetries
+}
+
+// published says that a catalog was read with the first definitions.
+func (h *nativeCRDHints) published() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.unpublished = false
 }
 
 // observe takes one definition of the watch.
@@ -109,6 +157,9 @@ func (h *nativeCRDHints) replace(snapshot *nativeCRDHints) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.definitions, h.names, h.held, h.cut = snapshot.definitions, snapshot.names, snapshot.held, snapshot.cut
+	if !h.read {
+		h.read, h.unpublished = true, len(h.names) != 0
+	}
 }
 
 // clear forgets everything, and says whether there was anything to forget.
@@ -117,6 +168,8 @@ func (h *nativeCRDHints) clear() bool {
 	defer h.mu.Unlock()
 	held := len(h.definitions) != 0
 	h.definitions, h.names, h.held, h.cut = nil, nil, 0, ""
+	// What was taken back is owed to nobody.
+	h.unpublished = false
 	return held
 }
 

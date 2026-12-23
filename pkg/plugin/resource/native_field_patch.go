@@ -43,6 +43,8 @@ const (
 	patchKept         = "The cluster keeps this as it was, so a change of it would be ignored."
 	patchNull         = "The cluster may not keep a null here. Remove the field instead."
 	patchOtherObject  = "The cluster answered another object than the one asked."
+	updatePinned      = "An update cannot change what the cluster writes of the object or keeps as it was."
+	updatePinnedPlace = "An update cannot change this."
 )
 
 // nativeServerMetadata are the places of an object's metadata the cluster writes and a person
@@ -90,7 +92,60 @@ func checkPatchOfKeptMembers(kept []string, patch []resourcev2.FieldChange) erro
 	return refusedPlaces(patchKept, patchKept, refused)
 }
 
-// refusedPlaces is the refusal of the places of a patch, nil for none.
+// updateGuardedPlaces are the places a whole object holds that its update is held to, as a patch is: what the cluster writes of
+// the metadata and the members it keeps as they were. The version and the uid are not among them: they say which object the
+// update is of, and the cluster refuses the update of another.
+func updateGuardedPlaces(object map[string]any, kept []string) []resourcev2.FieldPath {
+	var places []resourcev2.FieldPath
+	for _, path := range nativeServerMetadata {
+		if name := path[len(path)-1]; name == "resourceVersion" || name == "uid" {
+			continue
+		}
+		if _, found, _ := patchPlace(object, path); found {
+			places = append(places, path)
+		}
+	}
+	for _, member := range kept {
+		if _, found := object[member]; found {
+			places = append(places, resourcev2.FieldPath{member})
+		}
+	}
+	return places
+}
+
+// guardUpdate holds a whole object with guarded places to the object that was read. One of another revision or another object is
+// a conflict, since what it says of those places cannot be compared; the cluster takes a revision of "0" for none, so that too
+// is another. A body that names no revision takes the one read, so that the cluster refuses the write of an object that has
+// changed since. A guarded place may not differ from what was read, and with nothing read may say nothing. A member the body
+// leaves out is not a change: the cluster keeps it.
+func guardUpdate(object, held *unstructured.Unstructured, places []resourcev2.FieldPath) error {
+	if len(places) == 0 {
+		return nil
+	}
+	if held != nil {
+		if version := object.GetResourceVersion(); version != "" && version != held.GetResourceVersion() {
+			return resourcev2.NewError("CONFLICT", "Kubernetes object revision changed")
+		}
+		if uid := object.GetUID(); uid != "" && uid != held.GetUID() {
+			return resourcev2.NewError("CONFLICT", "Kubernetes object incarnation changed")
+		}
+		object.SetResourceVersion(held.GetResourceVersion())
+	}
+	var refused []resourcev2.FieldPath
+	for _, path := range places {
+		sent, _, _ := patchPlace(object.Object, path)
+		var kept any
+		if held != nil {
+			kept, _, _ = patchPlace(held.Object, path)
+		}
+		if !reflect.DeepEqual(sent, kept) {
+			refused = append(refused, path)
+		}
+	}
+	return refusedPlaces(updatePinned, updatePinnedPlace, refused)
+}
+
+// refusedPlaces is the refusal of the places of a patch or an update, nil for none.
 func refusedPlaces(message, place string, paths []resourcev2.FieldPath) error {
 	if len(paths) == 0 {
 		return nil

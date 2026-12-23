@@ -1,7 +1,6 @@
 import type { IconName, LinkTarget, PageLinkTarget } from '@omniviewdev/kit';
 import type { PageV1, PaletteResourceAddressV1, PaletteV1, SidebarNodeV1 } from '@omniviewdev/runtime/ui/pages/v1';
 
-import { discoveredApiGroup, discoveredDetail } from '../discovered/catalog';
 import { OVERVIEW_ENTRY } from '../overview/entry';
 import type { SidebarCounts } from '../sidebar/count';
 
@@ -71,7 +70,7 @@ export const ACCESS: readonly AnyKind[] = [serviceAccountDefinition, roleDefinit
 
 /**
  * The groups of the sidebar, in the mock's order, each with the glyph the mock gives it (`GROUPS` in shell-kubernetes.js: Workloads `LuLayers`, Config `LuSettings2`, Network `LuNetwork`, Storage `LuDatabase`,
- * Access control `LuShield`). The mock's Admission, Helm and Custom resources groups are not here: the plugin lists no kind of them yet.
+ * Access control `LuShield`). The mock's Admission and Helm groups are not here: the plugin lists no kind of them yet. Its Custom resources group is made from the connection's catalog (`sidebar/customResources.ts`).
  */
 export const SIDEBAR_GROUPS = [
   { id: 'workloads', label: 'Workloads', icon: 'layers', kinds: WORKLOADS },
@@ -92,11 +91,9 @@ function resourceTarget({ provider, type, id, scope }: PaletteResourceAddressV1)
   const namespaced = namespace !== undefined;
   if (scope.length !== (namespaced ? 1 : 0) || namespace === '') return undefined;
 
+  // A type with no page here, such as a custom resource, is answered with nothing: the host then opens its own page of the object.
   const kind = KINDS.find((candidate) => candidate.type === type);
-  const detail = kind !== undefined
-    ? (kind.namespaced === namespaced ? kind.detail : undefined)
-    : (discoveredApiGroup(type) === undefined ? undefined : discoveredDetail(type, namespaced));
-  return rowTarget(detail, { name: id, namespace });
+  return rowTarget(kind?.namespaced === namespaced ? kind.detail : undefined, { name: id, namespace });
 }
 
 // Prefer workload entry points and lower supporting configuration and network projections. Other kinds stay neutral.

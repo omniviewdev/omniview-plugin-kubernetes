@@ -33,6 +33,16 @@ var (
 	nativeBuiltinConditions  = &resourcev2.ConditionsHint{
 		Path: nativeConditionsPath, Type: "type", Status: "status", Reason: "reason", Message: "message", Time: "lastTransitionTime",
 	}
+	// The status word of a custom resource with conditions: its Ready condition's, else its Available condition's. With neither
+	// its phase stands, where it has one. A built-in type keeps its phase: a Pod that finished is not ready and has succeeded.
+	nativeStatusConditions = []resourcev2.StatusCondition{
+		{Type: "Ready", True: "Ready", False: "Not ready"},
+		{Type: "Available", True: "Available", False: "Unavailable"},
+	}
+	nativeStatusRoles = map[string]string{
+		"Ready": resourcev2.StatusRoleHealthy, "Not ready": resourcev2.StatusRoleAttention,
+		"Available": resourcev2.StatusRoleHealthy, "Unavailable": resourcev2.StatusRoleAttention,
+	}
 )
 
 // nativeBuiltinStatus says what the status of each built-in kind that has one holds: a phase, conditions or both.
@@ -77,6 +87,9 @@ func nativeTypePresentation(binding nativeType) *resourcev2.TypePresentation {
 			presentation.Columns = definition.Columns
 			presentation.ConditionsField = definition.Conditions
 			phase = definition.Phase
+			if definition.Conditions != nil {
+				presentation.StatusConditions, presentation.StatusRoles = nativeStatusConditions, nativeStatusRoles
+			}
 		}
 	} else {
 		status := nativeBuiltinStatus[[2]string{binding.GVR.Group, binding.GVR.Resource}]
@@ -142,9 +155,10 @@ func (c *nativePresentationCost) count(message protoreflect.Message) {
 	})
 }
 
-// nativeCatalogPresentations is the presentation of each type that fits in room, and how many types went without theirs or without its hints. The built-in types take theirs
-// whole and first. Then, by definition name, each other type takes its base, so that the grouping word outlasts the hints, and after all of those each takes its hints. The
-// first that does not fit ends the taking.
+// nativeCatalogPresentations is the presentation of each type that fits in room, and how many types went without the whole of theirs. Room is taken in three passes, each in
+// the order of the types: the built-in ones, then the others by definition name. First what every type that can be edited keeps the server's own places by; then the word
+// every custom resource that can be listed is grouped by; then, only when all of that was taken, the whole presentation of each type, its hints among it. The first that
+// does not fit ends its pass.
 func nativeCatalogPresentations(bindings map[string]nativeType, room nativePresentationCost) (map[string]*resourcev2.TypePresentation, int) {
 	type named struct {
 		token, name string
@@ -165,43 +179,51 @@ func nativeCatalogPresentations(bindings map[string]nativeType, room nativePrese
 	})
 
 	presentations := make(map[string]*resourcev2.TypePresentation, len(order))
-	custom := len(order)
-	for i, typ := range order {
-		if typ.custom {
-			custom = i
-			break
+	// pass gives each type what more says of it in place of what it holds, nil for nothing, and takes of room what that adds. It says how many types it gave something, and
+	// whether all of it fitted.
+	pass := func(more func(binding nativeType, held *resourcev2.TypePresentation) *resourcev2.TypePresentation) (given int, all bool) {
+		for _, typ := range order {
+			held := presentations[typ.token]
+			next := more(bindings[typ.token], held)
+			if next == nil {
+				continue
+			}
+			cost := nativeCostOf(next)
+			if held != nil {
+				paid := nativeCostOf(held)
+				cost.nodes, cost.fields, cost.bytes = cost.nodes-paid.nodes, cost.fields-paid.fields, cost.bytes-paid.bytes
+			}
+			if !room.take(cost) {
+				return given, false
+			}
+			presentations[typ.token] = next
+			given++
 		}
-		if full := nativeTypePresentation(bindings[typ.token]); room.take(nativeCostOf(full)) {
-			presentations[typ.token] = full
-		}
+		return given, true
 	}
-	for _, typ := range order[custom:] {
-		base := nativeBasePresentation(bindings[typ.token])
-		if !room.take(nativeCostOf(base)) {
-			break
+	_, protected := pass(func(binding nativeType, _ *resourcev2.TypePresentation) *resourcev2.TypePresentation {
+		if !verbSliceContains(binding.API.Verbs, "update") {
+			return nil
 		}
-		presentations[typ.token] = base
+		return &resourcev2.TypePresentation{ReadOnlyPaths: nativeBasePresentation(binding).ReadOnlyPaths}
+	})
+	_, grouped := pass(func(binding nativeType, held *resourcev2.TypePresentation) *resourcev2.TypePresentation {
+		if nativeBuiltinGroup(binding.GVR.Group) || !verbSliceContains(binding.API.Verbs, "list") {
+			return nil
+		}
+		next := &resourcev2.TypePresentation{Group: nativeCustomResourcesGroup}
+		if held != nil {
+			next.ReadOnlyPaths = held.ReadOnlyPaths
+		}
+		return next
+	})
+	whole := 0
+	if protected && grouped {
+		whole, _ = pass(func(binding nativeType, _ *resourcev2.TypePresentation) *resourcev2.TypePresentation {
+			return nativeTypePresentation(binding)
+		})
 	}
-	left, spent := len(order)-len(presentations), false
-	for _, typ := range order[custom:] {
-		base := presentations[typ.token]
-		if base == nil {
-			break
-		}
-		full := nativeTypePresentation(bindings[typ.token])
-		if len(full.Columns) == 0 && len(full.StatusField) == 0 && full.ConditionsField == nil {
-			continue
-		}
-		extra, paid := nativeCostOf(full), nativeCostOf(base)
-		extra.nodes, extra.fields, extra.bytes = extra.nodes-paid.nodes, extra.fields-paid.fields, extra.bytes-paid.bytes
-		if !spent && room.take(extra) {
-			presentations[typ.token] = full
-			continue
-		}
-		spent = true
-		left++
-	}
-	return presentations, left
+	return presentations, len(order) - whole
 }
 
 // nativePresentationCost is what something takes of an encoded frame: protobuf messages, field occurrences and bytes.
@@ -238,6 +260,18 @@ func nativeCostOf(p *resourcev2.TypePresentation) nativePresentationCost {
 	cost.path(p.StatusField)
 	for _, path := range p.ReadOnlyPaths {
 		cost.path(path)
+	}
+	// Each entry of a map is a message of a key and a value.
+	for word, role := range p.StatusRoles {
+		cost.nodes++
+		cost.fields += 3
+		cost.bytes += len(word) + len(role) + nativeMessageBytes
+	}
+	for i := range p.StatusConditions {
+		condition := &p.StatusConditions[i]
+		cost.nodes++
+		cost.fields += nativeMessageMembers
+		cost.bytes += len(condition.Type) + len(condition.True) + len(condition.False) + nativeMessageBytes
 	}
 	for i := range p.Columns {
 		column := &p.Columns[i]

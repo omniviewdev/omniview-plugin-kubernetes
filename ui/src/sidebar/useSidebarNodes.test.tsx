@@ -14,7 +14,7 @@ import { connectionOf, hostOf, viewOf } from '../landing/testing';
 import { forgetSidebarCounts } from './countMemory';
 import { openKey, publishOpenCount, resetOpenCounts, type OpenCountClaim } from './openCounts';
 import { ALL_NAMESPACES, MAX_NAMESPACE_READS } from './scope';
-import { dataStates, fake, hooks } from './testing';
+import { catalogType, dataStates, fake, hooks } from './testing';
 import { useSidebarNodes } from './useSidebarNodes';
 
 // The sidebar's `useNodes`: what the host calls with the context every hook gets and the groups that are open. It answers the skeleton's nodes with the counts the plugin has read, and nothing (so that the
@@ -195,6 +195,43 @@ describe('useSidebarNodes: the nodes it answers', () => {
 
     expect(countOf(result.current, 'pods')).toBeNull();
     expect(fake.graphs).toEqual([]);
+  });
+});
+
+describe('useSidebarNodes: the custom resources of the catalog', () => {
+  /** A type the catalog answers, with the grouping word its presentation carries, when it has one. */
+  const served = (type: string, displayName: string, group?: string, operation: 'enumerate' | 'get' = 'enumerate'): runtime.ResourceType => ({
+    ...catalogType({ type, kind: displayName, namespaced: false }),
+    capabilities: [{ operation, scope: [] }],
+    ...(group === undefined ? {} : { presentation: { group } }),
+  });
+  it('lists exactly the types the catalog marks as custom resources, by API group, each opening the host\'s list of its type', () => {
+    fake.set({ types: [
+      ...KINDS.map(catalogType),
+      served('k8s:monitoring.coreos.com/prometheuses', 'Prometheus', 'custom-resources'),
+      served('k8s:custom.example/prometheusresources', 'Prometheus', 'custom-resources'),
+      served('k8s:monitoring.coreos.com/alertmanagers', 'Alertmanager', 'custom-resources'),
+      // The catalog says what is a custom resource, not the name of the API group.
+      served('k8s:unheard.example/builtins', 'Builtin'),
+      // A type that cannot be listed has no list to open.
+      served('k8s:custom.example/reviews', 'Review', 'custom-resources', 'get'),
+    ] });
+    const node = mount().result.current?.find(({ id }) => id === 'custom-resources');
+
+    expect(node).toMatchObject({ label: 'Custom resources', icon: 'blocks' });
+    expect(node?.children?.map(({ label, children }) => [label, children?.map((leaf) => [leaf.label, leaf.page, leaf.params, leaf.visual])])).toEqual([
+      ['custom.example', [['Prometheus', 'omniview.schema', { type: 'k8s:custom.example/prometheusresources' }, 'type:kubernetes/k8s:custom.example/prometheusresources']]],
+      ['monitoring.coreos.com', [
+        ['Alertmanager', 'omniview.schema', { type: 'k8s:monitoring.coreos.com/alertmanagers' }, 'type:kubernetes/k8s:monitoring.coreos.com/alertmanagers'],
+        ['Prometheus', 'omniview.schema', { type: 'k8s:monitoring.coreos.com/prometheuses' }, 'type:kubernetes/k8s:monitoring.coreos.com/prometheuses'],
+      ]],
+    ]);
+  });
+
+  it('has no custom resources group while the catalog marks none', () => {
+    fake.set({ types: [...KINDS.map(catalogType), served('k8s:unheard.example/builtins', 'Builtin')] });
+
+    expect(mount().result.current?.map(({ id }) => id)).not.toContain('custom-resources');
   });
 });
 

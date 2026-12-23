@@ -433,7 +433,7 @@ func (p *kubernetesProvider) nativeRegistration(route resourcev2.AccessRoute, bi
 			if err := checkPatchOfKeptMembers(kept, request.Patch); err != nil {
 				return resourcev2.Record{}, err
 			}
-			return NativeMutate(ctx, binding.Facts, client.DynamicClient, binding.GVR, binding.API.Kind, binding.API.Namespaced, binding.API.Verbs, request, representation)
+			return NativeMutate(ctx, binding.Facts, client.DynamicClient, binding.GVR, binding.API.Kind, binding.API.Namespaced, binding.API.Verbs, request, representation, kept...)
 		}
 		// The SDK picks the handler by what the request asks and admits it by what the capability declares
 		// (assembleNativeCatalog); NativeMutate reads the same request.
