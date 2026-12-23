@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"strings"
 
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic"
@@ -23,71 +22,6 @@ type EKSAuthStrategy struct {
 	httpClient *http.Client
 	// if we have an issue
 	useDefault bool
-}
-
-// parseIamAuthenticator parses out the information from a kubeconfig entry that's using the
-// aws-iam-authenticator.
-func (e *EKSAuthStrategy) parseIamAuthenticator(authInfo *api.AuthInfo) error {
-	for i := range len(authInfo.Exec.Args) - 1 {
-		if authInfo.Exec.Args[i] == "-i" || authInfo.Exec.Args[i] == "--cluster-id" {
-			e.clusterName = authInfo.Exec.Args[i+1]
-		}
-		if authInfo.Exec.Args[i] == "-r" || authInfo.Exec.Args[i] == "--role" {
-			e.roleArn = authInfo.Exec.Args[i+1]
-		}
-		if authInfo.Exec.Args[i] == "--region" {
-			e.region = authInfo.Exec.Args[i+1]
-		}
-	}
-	// try to see if there's a profile we can use
-	for _, entry := range authInfo.Exec.Env {
-		switch entry.Name {
-		case "AWS_PROFILE":
-			e.profile = entry.Value
-		case "AWS_REGION":
-			e.region = entry.Value
-		case "AWS_DEFAULT_REGION":
-			if e.region == "" {
-				e.region = entry.Value
-			}
-		}
-	}
-
-	return nil
-}
-
-// parseAwsCli parses out the information from a kubeconfig entry that's using the aws cli
-// with the `eks get-token` method.
-func (e *EKSAuthStrategy) parseAwsCli(authInfo *api.AuthInfo) error {
-	for i := range len(authInfo.Exec.Args) - 1 {
-		if authInfo.Exec.Args[i] == "--cluster-name" {
-			e.clusterName = authInfo.Exec.Args[i+1]
-		}
-		if authInfo.Exec.Args[i] == "--role-arn" {
-			e.roleArn = authInfo.Exec.Args[i+1]
-		}
-		if authInfo.Exec.Args[i] == "--region" {
-			e.region = authInfo.Exec.Args[i+1]
-		}
-	}
-	// try to see if there's a profile we can use
-	for _, entry := range authInfo.Exec.Env {
-		if entry.Name == "AWS_PROFILE" {
-			e.profile = entry.Value
-		}
-		if entry.Name == "AWS_REGION" {
-			e.region = entry.Value
-		}
-	}
-
-	if e.clusterName == "" {
-		// fallback to parsing from user name: arn:aws:eks:region:acct:cluster/my-cluster
-		parts := strings.Split(authInfo.Exec.Args[0], "/")
-		if len(parts) > 1 {
-			e.clusterName = parts[len(parts)-1]
-		}
-	}
-	return nil
 }
 
 func (e *EKSAuthStrategy) BuildRestConfig(
@@ -110,28 +44,14 @@ func (e *EKSAuthStrategy) BuildRestConfig(
 	if current := rawCfg.Contexts[kubeContext]; current != nil {
 		authInfo = rawCfg.AuthInfos[current.AuthInfo]
 	}
-	if !usesExec(authInfo) {
-		// the kubeconfig changed after this strategy was chosen and the context no longer has an exec
-		// user. use the default authenticator so we at least try.
+	if !signsEKS(authInfo) {
+		// the kubeconfig changed after this strategy was chosen: the context no longer has a block the plugin signs for.
+		// use the default authenticator, which runs whatever it has.
 		e.useDefault = true
 		return clientLoader.ClientConfig()
 	}
-
-	switch authInfo.Exec.Command {
-	case awsCliCommand:
-		if err := e.parseAwsCli(authInfo); err != nil {
-			return nil, err
-		}
-	case awsIamAuthenticatorCommand:
-		if err := e.parseIamAuthenticator(authInfo); err != nil {
-			return nil, err
-		}
-	default:
-		// log an error and try to use the default authenticator so we at least try. our checks
-		// should never get to this point, but just in case
-		e.useDefault = true
-		return clientLoader.ClientConfig()
-	}
+	exec := Classify(authInfo.Exec)
+	e.clusterName, e.roleArn, e.profile, e.region = exec.ClusterName, exec.Role, exec.Profile, exec.Region
 
 	baseConfig, err := clientLoader.ClientConfig()
 	if err != nil {
@@ -147,6 +67,9 @@ func (e *EKSAuthStrategy) BuildRestConfig(
 		Profile:     e.profile,
 		Region:      e.region,
 		Connection:  connectionLabel(ctx, kubeContext),
+	}
+	if authInfo.Exec.Command == awsCliCommand {
+		tokens.SessionName = awsCliSessionName
 	}
 	// publish the authentication with the config. client-go never runs the aws CLI for EKS, so
 	// anything that builds its own transport from this config (exec and port-forward executors,
