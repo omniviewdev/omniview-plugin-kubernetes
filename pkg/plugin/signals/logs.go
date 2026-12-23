@@ -48,10 +48,13 @@ func (p *provider) logRows(ctx context.Context, request sdk.QueryRequest) (sdk.Q
 	return response, err
 }
 
-// Open opens a live session of the logs of a resource.
+// Open opens a live session: of the logs of a resource, or of events.
 func (p *provider) Open(ctx context.Context, request sdk.OpenRequest, sink sdk.Sink) (sdk.Session, error) {
-	if !slices.Equal(request.Signals, []string{signalLogs}) {
-		return nil, sdk.Unsupported(nil)
+	switch {
+	case slices.Equal(request.Signals, []string{signalLogs}):
+		return p.logs.Open(ctx, request, sink)
+	case slices.Equal(request.Signals, []string{signalEvents}):
+		return p.openEvents(ctx, request, sink)
 	}
-	return p.logs.Open(ctx, request, sink)
+	return nil, sdk.Unsupported(nil)
 }

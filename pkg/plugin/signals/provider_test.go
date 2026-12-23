@@ -337,12 +337,16 @@ func TestTheProviderKeepsTheContract(t *testing.T) {
 	metrics := &metricsAPI{samples: map[string]sample{"web-1-a": fresh(1), "web-1-b": fresh(2), "n1": fresh(4)}}
 	lines := minimal.NewLineSource()
 	p := newProvider(metrics, web())
-	p.logs = logsOf(t, &logCluster{followed: lines, read: true})
+	happened := newEventsAPI()
+	cluster := &logCluster{followed: lines, read: true, events: happened}
+	p.logs = logsOf(t, cluster)
+	p.kube = cluster.borrow(t)
 	// A session that does not follow ends with its source; one that follows a Pod waits for the next of its name.
 	stream := openLogs(subject(resourcePods, "ns", "web-1-a", "uid-web-1-a"))
 	stream.Follow = false
 	signalstest.Run(t, p, signalstest.Fixtures{
 		Stream:     &signalstest.Stream{Request: stream, Source: lines},
+		Events:     &signalstest.Events{Request: openEventsOf(webPodSubject()), Source: happened},
 		Connection: connection,
 		Subjects: []sdk.QuerySubject{
 			subject(resourcePods, "ns", "web-1-a", "uid-web-1-a"),
