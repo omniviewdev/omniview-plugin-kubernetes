@@ -26,6 +26,7 @@ capabilities:
     - networker
     - log.v2
     - metric
+    - signals
     - visuals
     - credential
     - checks

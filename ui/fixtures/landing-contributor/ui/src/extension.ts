@@ -4,7 +4,7 @@ import {
   defineOffer,
   definePlugin,
   defineViewOffer,
-} from '@omniviewdev/runtime/ui/extensions/v1';
+} from '@omniviewdev/runtime/ui/extensions/v2';
 
 // A TEST-ONLY contributor to the points of the Kubernetes plugin that are about a CONNECTION, the way another plugin (Argo's, say) writes one: the context menu of a connection on the plugin's landing, a card in the Overview of a connected cluster and an entry in
 // the sidebar's Extensions group. It has no backend, nothing here reads data of its own, and nothing of the plugin imports it. Packaged (`ui/fixtures/package.mjs`) it is installed beside the plugin in a real host. The host shows at most THREE of one contributor's

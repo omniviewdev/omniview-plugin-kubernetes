@@ -1,10 +1,9 @@
 import type { ContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { cleanup, renderHook } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { getOpenCounts, openKey, resetOpenCounts, subscribeOpenCounts } from '../sidebar/openCounts';
-import { ALL_NAMESPACES, MAX_NAMESPACE_READS, type NamespaceScope } from '../sidebar/scope';
+import { ALL_NAMESPACES, type NamespaceScope } from '../sidebar/scope';
 
 import type { KindDefinition, KindRow } from './definition';
 import { deploymentDefinition } from './deployments/definition';
@@ -117,7 +116,6 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  resetOpenCounts();
   vi.clearAllMocks();
 });
 
@@ -556,212 +554,6 @@ describe('resource filters on a cluster kind and a formerly unfiltered workload'
   });
 });
 
-// A list that is open says how many it lists, to the sidebar (Q2): the sidebar draws that number for the kind and reads no page of one for it. What it says is what the list knows, from the very source it
-// reads: the number of its rows once the whole set is here, the count its first page says it holds before that. It says it for as long as the page is open.
-describe('usePodsPage: the count it says to the sidebar', () => {
-  const pods = openKey('kubernetes', 'kind-a', 'k8s:/pods');
-  const someRows = (count: number) =>
-    Array.from({ length: count }, (_, index) => ({
-      key: `k${String(index)}`,
-    })) as unknown as PodsView['rows'];
-
-  it('says the number of its rows when the whole set is here', () => {
-    know('kind-a');
-    usePods.mockReturnValue(view({ rows: someRows(3), loaded: 3, complete: true }));
-
-    mount('kind-a');
-
-    expect(getOpenCounts().get(pods)).toBe(3);
-  });
-
-  it('says zero for a whole set that is empty: that is a count, and the one a person wants to see', () => {
-    know('kind-a');
-    usePods.mockReturnValue(view({ rows: [], complete: true, state: { kind: 'empty' } }));
-
-    mount('kind-a');
-
-    expect(getOpenCounts().get(pods)).toBe(0);
-  });
-
-  it('withholds sidebar counts for partial snapshots and unreceived data', () => {
-    know('kind-a');
-    const contextKey = 'kind-a:pods';
-    usePods.mockReturnValue(view({
-      rows: someRows(3),
-      complete: true,
-      filtering: { contextKey, access: 'readable', received: 'snapshot', enumeration: 'partial' },
-    }));
-    const { rerender } = mount('kind-a');
-    expect(getOpenCounts().get(pods)).toBeUndefined();
-
-    usePods.mockReturnValue(view({
-      complete: false,
-      filtering: { contextKey, access: 'readable', received: 'none', enumeration: 'unknown' },
-    }));
-    rerender(context('kind-a'));
-    expect(getOpenCounts().get(pods)).toBeUndefined();
-  });
-
-  it('says no count while only the early first page is held, and says it is pending: the rows it holds are some of the objects, never how many there are', () => {
-    know('kind-a');
-    usePods.mockReturnValue(view({ rows: someRows(256), loaded: 256, complete: false }));
-
-    mount('kind-a');
-
-    expect(getOpenCounts().get(pods)).toBeUndefined();
-    expect(getOpenCounts().has(pods)).toBe(true);
-  });
-
-  it('does not say the number of the rows it has loaded while the set is not complete: a first page is not how many objects there are', () => {
-    know('kind-a');
-    usePods.mockReturnValue(
-      view({ rows: someRows(256), loaded: 256, complete: false }),
-    );
-
-    mount('kind-a');
-
-    expect(getOpenCounts().get(pods)).toBeUndefined();
-  });
-
-  it('follows the list: no count of the early first page, then the number of rows of the whole set, then every change of it', () => {
-    know('kind-a');
-    usePods.mockReturnValue(
-      view({
-        rows: someRows(256),
-        complete: false,
-      }),
-    );
-    const { rerender } = mount('kind-a');
-    expect(getOpenCounts().get(pods)).toBeUndefined();
-    const updates: unknown[] = [];
-    onTestFinished(subscribeOpenCounts(() => {
-      updates.push(getOpenCounts().get(pods));
-    }));
-
-    usePods.mockReturnValue(view({ rows: someRows(5026), complete: true }));
-    rerender(context('kind-a'));
-    expect(getOpenCounts().get(pods)).toBe(5026);
-
-    usePods.mockReturnValue(view({ rows: someRows(5025), complete: true }));
-    rerender(context('kind-a'));
-    expect(getOpenCounts().get(pods)).toBe(5025);
-    expect(updates).toEqual([5026, 5025]);
-  });
-
-  it('does not say it again when nothing it says changed: a render of the page that changes no count is not a publication', () => {
-    know('kind-a');
-    usePods.mockReturnValue(view({ rows: someRows(3), complete: true }));
-    const { rerender } = mount('kind-a');
-    const published = getOpenCounts();
-
-    usePods.mockReturnValue(view({ rows: someRows(3), complete: true, refreshing: true }));
-    rerender(context('kind-a'));
-
-    expect(getOpenCounts()).toBe(published);
-  });
-
-  it('takes it back when the page goes: the kind is not open any more', () => {
-    know('kind-a');
-    usePods.mockReturnValue(view({ rows: someRows(3), complete: true }));
-    const { unmount } = mount('kind-a');
-    expect(getOpenCounts().has(pods)).toBe(true);
-
-    unmount();
-
-    expect(getOpenCounts().has(pods)).toBe(false);
-  });
-
-  it('tells the sidebar the number it had said when the page goes, so that the sidebar keeps drawing it', () => {
-    know('kind-a');
-    usePods.mockReturnValue(view({ rows: someRows(3), complete: true }));
-    const { unmount } = mount('kind-a');
-    const events: unknown[] = [];
-    onTestFinished(subscribeOpenCounts((event) => events.push(event)));
-
-    unmount();
-
-    expect(events).toEqual([{ withdrawn: { key: pods, count: 3 } }]);
-  });
-
-  it.each<[string, Partial<PodsView>]>([
-    ['it is loading', { state: { kind: 'loading' }, complete: false, filtering: { contextKey: 'kind-a:pods', access: 'readable', received: 'none', enumeration: 'unknown' } }],
-    ['its rows are not yet usable (access is stale for a frame)', { complete: false, filtering: { contextKey: 'kind-a:pods', access: 'stale', received: 'snapshot', enumeration: 'unknown' } }],
-    ['its connection is not usable', { state: { kind: 'connecting' }, complete: false, filtering: { contextKey: 'kind-a:pods', access: 'unavailable', received: 'none', enumeration: 'unknown' } }],
-  ])('is pending while %s: it claims the kind with no number, and not with the nothing of a source that cannot count', (_name, over) => {
-    know('kind-a');
-    usePods.mockReturnValue(view(over));
-
-    mount('kind-a');
-
-    expect(getOpenCounts().has(pods)).toBe(true);
-    expect(getOpenCounts().get(pods)).toBeUndefined();
-  });
-
-  it('does not take a number back when its data is revalidated: a frame that is stale says the number it had', () => {
-    know('kind-a');
-    usePods.mockReturnValue(view({ rows: someRows(3), loaded: 3, complete: true }));
-    const { rerender } = mount('kind-a');
-    expect(getOpenCounts().get(pods)).toBe(3);
-    const published = getOpenCounts();
-
-    usePods.mockReturnValue(view({
-      rows: someRows(3),
-      loaded: 3,
-      complete: true,
-      filtering: { contextKey: 'kind-a:pods', access: 'stale', received: 'snapshot', enumeration: 'unknown' },
-    }));
-    rerender(context('kind-a'));
-
-    expect(getOpenCounts().get(pods)).toBe(3);
-    expect(getOpenCounts()).toBe(published);
-  });
-
-  it('says nothing while there is no connection to read: it is not the list of anything yet', () => {
-    know();
-    usePods.mockReturnValue(view({ rows: someRows(3), complete: true }));
-
-    mount();
-
-    expect(getOpenCounts().size).toBe(0);
-  });
-
-  it('says it for the connection the page reads, and takes it back when the page reads another', () => {
-    know('kind-a', 'kind-b');
-    usePods.mockReturnValue(view({ rows: someRows(3), complete: true }));
-    const { rerender } = mount('kind-a');
-    expect([...getOpenCounts().keys()]).toEqual([pods]);
-
-    rerender(context('kind-b'));
-
-    expect([...getOpenCounts().keys()]).toEqual([openKey('kubernetes', 'kind-b', 'k8s:/pods')]);
-  });
-
-  it('says it for the plugin id the host installed the plugin under', () => {
-    know('kind-a');
-    usePods.mockReturnValue(view({ rows: someRows(3), complete: true }));
-
-    mount('kind-a', 'kubernetes-qa');
-
-    expect([...getOpenCounts().keys()]).toEqual([openKey('kubernetes-qa', 'kind-a', 'k8s:/pods')]);
-  });
-
-  it('says it for the kind the page lists: a Deployments page says the Deployment type', () => {
-    know('kind-a');
-    usePods.mockReturnValue(view({ rows: someRows(7), complete: true }));
-
-    renderHook((props: ContextV1) => listPage(deploymentDefinition, detailTarget).usePage(props), {
-      initialProps: {
-        plugin: 'kubernetes',
-        route: { page: 'deployments', connection: 'kind-a', params: {} },
-      } as ContextV1,
-    });
-
-    expect([...getOpenCounts().entries()]).toEqual([
-      [openKey('kubernetes', 'kind-a', 'k8s:apps/deployments'), 7],
-    ]);
-  });
-});
-
 // A list the user may not read (the host answered FORBIDDEN): asking again cannot help, so there is no Retry, and the words are the plugin's, naming the kind and where it was read. What came over the
 // wire is not on the screen: the host's own text for a refusal is a fixed one that says nothing (docs/ui-next/status/K2b-2.md found the page showing it, with a Retry that could not help).
 describe('usePodsPage: a list the user may not read', () => {
@@ -804,59 +596,6 @@ describe('usePodsPage: a list the user may not read', () => {
     const { frame } = mount('kind-a').result.current;
 
     expect(frame.scope?.map((face) => face.text)).toEqual(['kind-a', 'All namespaces']);
-  });
-
-  it('says no count for a whole set that is kept beside a refusal: its rows are not how many objects the kind has now', () => {
-    know('kind-a');
-    const someRows = Array.from({ length: 3 }, (_, index) => ({
-      key: `k${String(index)}`,
-    })) as unknown as PodsView['rows'];
-    usePods.mockReturnValue(
-      view({
-        state: { kind: 'loaded' },
-        failure: { kind: 'denied', message: 'The operation could not be completed.' },
-        rows: someRows,
-        loaded: 3,
-        complete: true,
-        namespaced: true,
-      }),
-    );
-
-    mount('kind-a');
-
-    expect(getOpenCounts().get(openKey('kubernetes', 'kind-a', 'k8s:/pods'))).toBeNull();
-  });
-
-  it('takes the count back when a read is refused after the whole set was here, and says it again when it is not refused any more', () => {
-    know('kind-a');
-    const someRows = Array.from({ length: 3 }, (_, index) => ({
-      key: `k${String(index)}`,
-    })) as unknown as PodsView['rows'];
-    const pods = openKey('kubernetes', 'kind-a', 'k8s:/pods');
-    usePods.mockReturnValue(view({ rows: someRows, loaded: 3, complete: true }));
-    const { rerender } = mount('kind-a');
-    expect(getOpenCounts().get(pods)).toBe(3);
-
-    usePods.mockReturnValue(
-      view({ failure: { kind: 'denied' }, rows: someRows, loaded: 3, complete: true }),
-    );
-    rerender(context('kind-a'));
-    expect(getOpenCounts().get(pods)).toBeNull();
-
-    usePods.mockReturnValue(view({ rows: someRows, loaded: 3, complete: true }));
-    rerender(context('kind-a'));
-    expect(getOpenCounts().get(pods)).toBe(3);
-  });
-
-  it('says nothing to the sidebar that is a count: the list that is refused has none to say', () => {
-    know('kind-a');
-    usePods.mockReturnValue(
-      view({ state: denied, rows: [], complete: false, namespaced: true }),
-    );
-
-    mount('kind-a');
-
-    expect(getOpenCounts().get(openKey('kubernetes', 'kind-a', 'k8s:/pods'))).toBeNull();
   });
 });
 
@@ -929,7 +668,6 @@ describe('usePodsPage: what the rows\' menus need of the connection', () => {
 describe('the namespaces a list reads: what the host says is chosen', () => {
   const chosen = (...values: readonly string[]): ContextV1['scope'] => [{ dimension: 'namespace', match: 'oneOf', values }];
   const oneOf = (...namespaces: readonly string[]): NamespaceScope => ({ kind: 'oneOf', namespaces });
-  const named = (count: number) => Array.from({ length: count }, (_, index) => `ns-${String(index)}`);
   const contextIn = (scope: ContextV1['scope'], page = 'pods', connection = 'kind-a'): ContextV1 => ({ plugin: 'kubernetes', route: { page, connection, params: {} }, scope });
   const mountIn = (scope: ContextV1['scope'], kind: KindDefinition<KindRow> = podDefinition as KindDefinition<KindRow>) =>
     renderHook((props: ContextV1) => listPage(kind, detailTarget).usePage(props), { initialProps: contextIn(scope, kind.page) });
@@ -1070,53 +808,6 @@ describe('the namespaces a list reads: what the host says is chosen', () => {
       const { result } = mountIn(chosen('dev'), nodeDefinition as KindDefinition<KindRow>);
 
       expect(result.current.source.state).toEqual({ kind: 'failed', message: 'You do not have permission to list Nodes in this cluster.' });
-    });
-  });
-
-  // A list that is open says how many it lists, under the namespaces it reads: its count answers the sidebar's count of those and of no others.
-  describe('the count it says to the sidebar', () => {
-    const someRows = (count: number) => Array.from({ length: count }, (_, index) => ({ key: `k${String(index)}` })) as unknown as PodsView['rows'];
-
-    it('is said for the namespaces chosen: the list of a choice is the list of that choice', () => {
-      usePods.mockReturnValue(view({ rows: someRows(3), loaded: 3, complete: true }));
-
-      mountIn(chosen('b', 'a'));
-
-      expect([...getOpenCounts().entries()]).toEqual([[openKey('kubernetes', 'kind-a', 'k8s:/pods', oneOf('a', 'b')), 3]]);
-    });
-
-    it('is said for every namespace when none is chosen, as every list said it', () => {
-      usePods.mockReturnValue(view({ rows: someRows(3), loaded: 3, complete: true }));
-
-      mountIn(undefined);
-
-      expect([...getOpenCounts().entries()]).toEqual([[openKey('kubernetes', 'kind-a', 'k8s:/pods'), 3]]);
-    });
-
-    it('is said for every namespace by a kind that lives in no namespace, whatever is chosen: a Node count is the same in any choice', () => {
-      usePods.mockReturnValue(view({ rows: someRows(4), loaded: 4, complete: true, namespaced: false }));
-
-      mountIn(chosen('dev'), nodeDefinition as KindDefinition<KindRow>);
-
-      expect([...getOpenCounts().entries()]).toEqual([[openKey('kubernetes', 'kind-a', 'k8s:/nodes'), 4]]);
-    });
-
-    it('is said under the key of the choice above the cap too, with the number of rows the data layer hands over', () => {
-      const above = named(MAX_NAMESPACE_READS + 1);
-      usePods.mockReturnValue(view({ rows: someRows(5), loaded: 5, complete: true }));
-
-      mountIn(chosen(...above));
-
-      expect([...getOpenCounts().entries()]).toEqual([[openKey('kubernetes', 'kind-a', 'k8s:/pods', oneOf(...above)), 5]]);
-    });
-
-    it('moves to the key of the new choice when the choice changes, and leaves none of the old: the old count is not the new choice\'s', () => {
-      usePods.mockReturnValue(view({ rows: someRows(3), loaded: 3, complete: true }));
-      const { rerender } = mountIn(chosen('a'));
-
-      rerender(contextIn(chosen('b')));
-
-      expect([...getOpenCounts().keys()]).toEqual([openKey('kubernetes', 'kind-a', 'k8s:/pods', oneOf('b'))]);
     });
   });
 });

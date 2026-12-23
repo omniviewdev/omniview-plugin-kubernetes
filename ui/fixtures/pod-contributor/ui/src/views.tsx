@@ -1,5 +1,5 @@
 import { Stack, Text } from '@omniviewdev/kit';
-import type { ViewProps } from '@omniviewdev/runtime/ui/extensions/v1';
+import type { ViewProps } from '@omniviewdev/runtime/ui/extensions/v2';
 
 import type plugin from './extension.js';
 

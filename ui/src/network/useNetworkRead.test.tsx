@@ -1,14 +1,19 @@
-import { createHistoryDouble, jsonToValue, type HostRecord } from '@omniviewdev/runtime/ui/v2';
+import { jsonToValue, type HostRecord } from '@omniviewdev/runtime/ui/v2';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { PageGraph } from '../history/pageGraph';
+import { createPageGraph } from '../history/testing';
 import { hostRecord } from '../kinds/testing';
 
 import { decodeServiceEndpoints, SERVICE_ENDPOINTS_ACTION } from './read';
 import { useNetworkRead } from './useNetworkRead';
 
-vi.mock('@omniviewdev/runtime/ui/v2', async (original) => ({ ...(await original<typeof runtime>()), callAction: vi.fn() }));
+vi.mock('@omniviewdev/runtime/ui/v2', async (original) => {
+  const { useFakeBinding } = await import('../history/fakeBinding');
+  return { ...(await original<typeof runtime>()), callAction: vi.fn(), useBinding: useFakeBinding };
+});
 
 // When the page asks the backend what a Service's selector finds, and what it makes of what comes back. The backend is the test's: it answers when the test says. What is under test is how many asks there are (one for the Service, one for each change of it and of
 // the history, none for time), that what is drawn stays drawn while the next answer is on its way and when it fails, that an answer that says what the last said is the last, and that an ask that was overtaken or ended delivers nothing.
@@ -47,8 +52,8 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
-function mount(record: HostRecord | undefined, history: runtime.HistoryHostV1 | undefined, enabled = true) {
-  return renderHook((input: { record: HostRecord | undefined }) => useNetworkRead({ pluginID: 'kubernetes', record: input.record, action: SERVICE_ENDPOINTS_ACTION, decode: decodeServiceEndpoints, enabled, history }), { initialProps: { record } });
+function mount(record: HostRecord | undefined, history: PageGraph | undefined, enabled = true) {
+  return renderHook((input: { record: HostRecord | undefined }) => useNetworkRead({ pluginID: 'kubernetes', record: input.record, action: SERVICE_ENDPOINTS_ACTION, decode: decodeServiceEndpoints, enabled, graph: history }), { initialProps: { record } });
 }
 
 const readyCount = (value: ReturnType<typeof mount>['result']['current']['read']) => (value.kind === 'ready' && value.value.endpoints.state === 'ok' ? value.value.endpoints.ready : undefined);
@@ -83,8 +88,8 @@ describe('what the page asks', () => {
   });
 
   it('asks once for each change the host tells of the history, one at a time, and for nothing else', async () => {
-    const history = createHistoryDouble();
-    const { result } = mount(identified(SERVICE('web')), history.host);
+    const history = createPageGraph();
+    const { result } = mount(identified(SERVICE('web')), history.page);
     await pending[0]?.answer(2);
     expect(calls).toHaveBeenCalledTimes(1);
 
@@ -107,8 +112,8 @@ describe('what the page asks', () => {
   });
 
   it('keeps the answer it has when the next says what the last said: the value is the same one', async () => {
-    const history = createHistoryDouble();
-    const { result } = mount(identified(SERVICE('web')), history.host);
+    const history = createPageGraph();
+    const { result } = mount(identified(SERVICE('web')), history.page);
     await pending[0]?.answer(2);
     const held = result.current.read;
 
@@ -121,8 +126,8 @@ describe('what the page asks', () => {
   });
 
   it('keeps what is drawn when a later ask fails, and says failed for one that has nothing drawn; Retry asks again', async () => {
-    const history = createHistoryDouble();
-    const { result } = mount(identified(SERVICE('web')), history.host);
+    const history = createPageGraph();
+    const { result } = mount(identified(SERVICE('web')), history.page);
     await pending[0]?.fail();
     expect(result.current.read.kind).toBe('failed');
 
@@ -152,8 +157,8 @@ describe('what the page asks', () => {
   });
 
   it('delivers nothing for an ask that was overtaken, and asks nothing once the page has gone', async () => {
-    const history = createHistoryDouble();
-    const { result, rerender, unmount } = mount(identified(SERVICE('web')), history.host);
+    const history = createPageGraph();
+    const { result, rerender, unmount } = mount(identified(SERVICE('web')), history.page);
     rerender({ record: identified(SERVICE('other', '2')) });
     expect(pending[0]?.request.signal?.aborted).toBe(true);
     // The overtaken ask answers late: what it says is not drawn.

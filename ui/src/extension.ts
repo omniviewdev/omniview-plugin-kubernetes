@@ -1,6 +1,15 @@
 import {
   clusterOverview,
   connectionActions,
+  ingressOverview,
+  ingressTabs,
+  nodeOverview,
+  nodeTabs,
+  persistentVolumeOverview,
+  persistentVolumeTabs,
+  serviceAccountOverview,
+  serviceAccountTabs,
+  serviceOverview,
   deploymentActions,
   deploymentTabs,
   podActions,
@@ -11,7 +20,7 @@ import {
   sidebarTools,
   terminalActions,
 } from '@omniviewdev/kubernetes-extension-points';
-import { definePlugin } from '@omniviewdev/runtime/ui/extensions/v1';
+import { definePlugin } from '@omniviewdev/runtime/ui/extensions/v2';
 
 export default definePlugin({
   id: 'kubernetes',
@@ -27,5 +36,14 @@ export default definePlugin({
     serviceActions,
     connectionActions,
     clusterOverview,
+    ingressTabs,
+    ingressOverview,
+    nodeTabs,
+    nodeOverview,
+    persistentVolumeTabs,
+    persistentVolumeOverview,
+    serviceAccountTabs,
+    serviceAccountOverview,
+    serviceOverview,
   ],
 });

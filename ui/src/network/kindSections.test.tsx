@@ -1,9 +1,9 @@
-import { createHistoryDouble, jsonToValue, type HostRecord } from '@omniviewdev/runtime/ui/v2';
+import { jsonToValue, type HostRecord } from '@omniviewdev/runtime/ui/v2';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { infoOf, neighbourhoodOf, recordedOf, referenceOf } from '../history/testing';
+import { createPageGraph, infoOf, neighbourhoodOf, recordedOf, referenceOf  } from '../history/testing';
 import type { OverviewList } from '../kinds/detail/overview';
 import { usePolicySections } from '../kinds/networkpolicies/sections';
 import { useServiceSections } from '../kinds/services/sections';
@@ -41,7 +41,7 @@ describe('the sections of a Service', () => {
   it('are its endpoints from the backend and the Pods its selector finds from the graph, and no Ingress until the host says what it records', async () => {
     calls.mockResolvedValue(jsonToValue({ endpoints: ENDPOINTS }));
     const record = service({ selector: { app: 'web' } });
-    const { result } = renderHook(() => useServiceSections({ history: undefined, pluginID: 'kubernetes', record }));
+    const { result } = renderHook(() => useServiceSections({ graph: undefined, pluginID: 'kubernetes', record }));
     await act(async () => Promise.resolve());
 
     expect(ids(result.current.sections)).toEqual(['endpoints', 'pods']);
@@ -53,16 +53,17 @@ describe('the sections of a Service', () => {
 
   it('say that a Service with no selector selects no Pod, and open no graph binding for it', async () => {
     calls.mockResolvedValue(jsonToValue({ endpoints: ENDPOINTS }));
-    const { result } = renderHook(() => useServiceSections({ history: undefined, pluginID: 'kubernetes', record: service({ ports: [] }) }));
+    const { result } = renderHook(() => useServiceSections({ graph: undefined, pluginID: 'kubernetes', record: service({ ports: [] }) }));
     await act(async () => Promise.resolve());
 
-    expect(graph).toHaveBeenLastCalledWith(undefined);
+    // The page follows the graph (info and changes); it binds no collection.
+    expect(graph.mock.calls.every(([binding]) => binding === undefined || binding.source === 'graph')).toBe(true);
     expect((result.current.sections[1] as OverviewList).rows[0]?.title).toMatchObject({ text: 'No selector' });
   });
 
   it('are no more than the Ingresses for an ExternalName Service, and nothing is asked of the backend or the graph: it selects no Pod and has no endpoints', async () => {
-    const history = createHistoryDouble();
-    const { result } = renderHook(() => useServiceSections({ history: history.host, pluginID: 'kubernetes', record: service({ type: 'ExternalName', externalName: 'example.com' }) }));
+    const history = createPageGraph();
+    const { result } = renderHook(() => useServiceSections({ graph: history.page, pluginID: 'kubernetes', record: service({ type: 'ExternalName', externalName: 'example.com' }) }));
     await act(async () => {
       history.readsOf('info')[0]?.answer(infoOf([recordedOf('k8s:/services'), recordedOf(INGRESS_TYPE)]));
       await Promise.resolve();
@@ -73,16 +74,18 @@ describe('the sections of a Service', () => {
     });
 
     expect(calls).not.toHaveBeenCalled();
-    expect(graph).toHaveBeenLastCalledWith(undefined);
+    // The page follows the graph (info and changes); it binds no collection.
+    expect(graph.mock.calls.every(([binding]) => binding === undefined || binding.source === 'graph')).toBe(true);
     expect(ids(result.current.sections)).toEqual(['ingresses']);
     expect(result.current.sections[0]).toMatchObject({ title: 'Ingresses', count: 1 });
   });
 
   it('are none before the page holds the object, and nothing is asked', () => {
-    const { result } = renderHook(() => useServiceSections({ history: undefined, pluginID: 'kubernetes', record: undefined }));
+    const { result } = renderHook(() => useServiceSections({ graph: undefined, pluginID: 'kubernetes', record: undefined }));
     expect(result.current.sections).toEqual([]);
     expect(calls).not.toHaveBeenCalled();
-    expect(graph).toHaveBeenLastCalledWith(undefined);
+    // The page follows the graph (info and changes); it binds no collection.
+    expect(graph.mock.calls.every(([binding]) => binding === undefined || binding.source === 'graph')).toBe(true);
   });
 });
 
@@ -90,7 +93,7 @@ describe('the section of a NetworkPolicy', () => {
   const policy = () => identified({ apiVersion: 'networking.k8s.io/v1', kind: 'NetworkPolicy', metadata: { name: 'p', namespace: 'shop' }, spec: { podSelector: {} } }, 'k8s:networking.k8s.io/networkpolicies');
 
   it('is the Pods its selector finds, from the graph, and the backend is asked nothing', () => {
-    const { result } = renderHook(() => usePolicySections({ history: undefined, pluginID: 'kubernetes', record: policy() }));
+    const { result } = renderHook(() => usePolicySections({ graph: undefined, pluginID: 'kubernetes', record: policy() }));
 
     expect(calls).not.toHaveBeenCalled();
     expect(graph).toHaveBeenCalledWith(expect.objectContaining({ read: 'neighbourhood', request: expect.objectContaining({ relationships: ['selects'], down: 1 }) }));
@@ -99,7 +102,7 @@ describe('the section of a NetworkPolicy', () => {
 
   it('says nothing about live following, whatever the binding\'s freshness says', () => {
     graph.mockReturnValue({ data: PODS, state: { ...ready, freshness: 'stale' }, generation: 1, refresh: vi.fn(async () => undefined) } as never);
-    const { result } = renderHook(() => usePolicySections({ history: undefined, pluginID: 'kubernetes', record: policy() }));
+    const { result } = renderHook(() => usePolicySections({ graph: undefined, pluginID: 'kubernetes', record: policy() }));
 
     expect((result.current.sections[0] as OverviewList).rows.map((row) => row.id)).not.toContain('snapshot');
   });

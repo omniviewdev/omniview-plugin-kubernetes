@@ -22,7 +22,6 @@ vi.mock('@omniviewdev/runtime/ui/v2', async (load) => ({
   useConnections: () => ({ connections: { data: [{ id: 'west', name: 'West' }] } }),
   useConnectionMetadata: vi.fn(),
   useBinding: vi.fn(),
-  extensionRootOf: vi.fn(),
 }));
 vi.mock('../kinds/detail/useKindObject', () => ({ useKindObject: vi.fn() }));
 afterEach(() => {
@@ -219,32 +218,6 @@ describe('published Kubernetes placements', () => {
     }
   });
 
-  it('passes only the original Service record to the host witness and keeps a read-free tab eligible without it', () => {
-    const record = recordFor('Service');
-    source(record);
-    const { result, rerender } = page('Service');
-    expect(runtime.extensionRootOf).toHaveBeenCalledWith(record);
-    expect(result.current.source.view?.tabOutlet).toEqual({ point: serviceTabs.id, context: { name: 'api', namespace: 'team', uid: 'uid-1', createdAt: '2026-11-30T06:04:12Z', labelKeys: [] } });
-    expect(result.current.source.view).not.toHaveProperty('extensionRoot');
-    const next = recordFor('Service', {}, 'uid-2');
-    const witness = Object.freeze({}) as runtime.ExtensionRootV1;
-    vi.mocked(runtime.extensionRootOf).mockImplementation((original) =>
-      original === record ? witness : undefined,
-    );
-    rerender();
-    expect(result.current.source.view?.extensionRoot).toBe(witness);
-    vi.mocked(runtime.extensionRootOf).mockReturnValue(undefined);
-    rerender();
-    expect(result.current.source.view).not.toHaveProperty('extensionRoot');
-    vi.mocked(runtime.extensionRootOf).mockImplementation((original) =>
-      original === next ? witness : undefined,
-    );
-    source(next);
-    rerender();
-    expect(result.current.source.view?.extensionRoot).toBe(witness);
-    expect(result.current.source.view?.extensionScopeKey).toBe('uid-2');
-    expect(result.current.source.view?.tabOutlet?.context).toEqual({ name: 'api', namespace: 'team', uid: 'uid-2', createdAt: '2026-11-30T06:04:12Z', labelKeys: [] });
-  });
 });
 
 describe('the menus of the Deployment and Service pages', () => {

@@ -1,8 +1,6 @@
 import { Badge, Button, Notice, StaleIndicator, tip } from '@omniviewdev/kit';
-import type { HistoryHostV1 } from '@omniviewdev/runtime/ui/v2';
 import type { ReactNode } from 'react';
 
-import { useLive } from './follow';
 import { momentText } from './format';
 import styles from './history.module.css';
 import type { Banner, BadgeSpec } from './marks';
@@ -67,8 +65,8 @@ export function Clearing({ guide }: { readonly guide: ReactNode }) {
  * The mark of a tab that the host does not tell of changes (it has not granted what the tab follows with, let go of it, or the tab's events do not reach it): the kit's stale mark, the warning glyph alone, as every page of the host draws it, named and
  * explained by its label. It appears once the tab has been not live for the kit's grace, so a tab that is on its way to being told never shows it.
  */
-export function NotLive({ history }: { readonly history: HistoryHostV1 }) {
-  return useLive(history) ? null : <StaleIndicator label={MARKS.notLive.label} />;
+export function NotLive({ live }: { readonly live: boolean }) {
+  return live ? null : <StaleIndicator label={MARKS.notLive.label} />;
 }
 
 /**

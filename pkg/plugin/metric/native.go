@@ -329,7 +329,20 @@ func observeNativeAbandon(lane *nativeLane, err error) {
 // only when the API actually returns it. Server-side limit support is not assumed.
 // Namespace inventory, not admitted target count, determines scan cost. An unseen
 // target is missing only after its entire namespace scan completes successfully.
-func (p *nativeProvider) query(pc *types.PluginContext, query sdkmetric.ResourceMetricsQuery) (published *sdkmetric.ResourceMetricsResponse, finalErr error) {
+func (p *nativeProvider) query(pc *types.PluginContext, query sdkmetric.ResourceMetricsQuery) (*sdkmetric.ResourceMetricsResponse, error) {
+	return p.scan(pc, query, finiteRead)
+}
+
+// nativeRead is what differs between the callers of a scan.
+type nativeRead struct {
+	maxTargets int
+	// unserved is the status of the targets of a metrics API that the cluster does not serve.
+	unserved string
+}
+
+var finiteRead = nativeRead{maxTargets: nativeMaxTargets, unserved: "failed"}
+
+func (p *nativeProvider) scan(pc *types.PluginContext, query sdkmetric.ResourceMetricsQuery, as nativeRead) (published *sdkmetric.ResourceMetricsResponse, finalErr error) {
 	if err := nativeContext(pc); err != nil {
 		return nil, err
 	}
@@ -346,13 +359,19 @@ func (p *nativeProvider) query(pc *types.PluginContext, query sdkmetric.Resource
 		// Client build and scan errors can carry remote text.
 		finalErr = remoteerr.Sanitize("native metric query", finalErr)
 	}()
-	if err := sdkmetric.ValidateResourceMetricsQuery(query); err != nil {
-		return nil, err
+	// The SDK's rules bound a query at what a finite one holds, so a longer one is held to them in parts. A query of
+	// no target is one that they refuse.
+	for start := 0; start == 0 || start < len(query.Targets); start += nativeMaxTargets {
+		part := query
+		part.Targets = query.Targets[start:min(start+nativeMaxTargets, len(query.Targets))]
+		if err := sdkmetric.ValidateResourceMetricsQuery(part); err != nil {
+			return nil, err
+		}
 	}
 	if query.Source != nativeSource(pc) {
 		return nil, resourcev2.NewError("INVALID_REQUEST", "Native metrics source does not match the selected connection")
 	}
-	if len(query.Targets) == 0 || len(query.Targets) > nativeMaxTargets || len(query.MetricIDs) == 0 || len(query.MetricIDs) > 2 {
+	if len(query.Targets) == 0 || len(query.Targets) > as.maxTargets || len(query.MetricIDs) == 0 || len(query.MetricIDs) > 2 {
 		return nil, resourcev2.NewError("RESOURCE_LIMIT", "Native metrics require 1..256 targets and 1..2 metric IDs")
 	}
 	metrics := make(map[string]bool, len(query.MetricIDs))
@@ -547,6 +566,9 @@ func (p *nativeProvider) query(pc *types.PluginContext, query sdkmetric.Resource
 			status, message := "failed", "Native metrics namespace scan failed"
 			if apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) {
 				status, message = "denied", "Native metrics namespace access was denied"
+			}
+			if apierrors.IsNotFound(err) {
+				status = as.unserved
 			}
 			if err == errNativeBudget {
 				message = "Native metrics scan budget exhausted; unseen targets are not proven missing"

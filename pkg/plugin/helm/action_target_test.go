@@ -40,6 +40,22 @@ import (
 	"k8s.io/client-go/rest"
 )
 
+// An action that answers what a release holds, its values, its manifest or its hooks, rendered Secrets included, is not
+// offered to AI agents.
+func TestReleaseContentActionsAreNotOfferedToAgents(t *testing.T) {
+	descriptors, err := NewHelmAncillary(zap.NewNop().Sugar(), nil).GetActions(context.Background(), nil, ReleaseType)
+	require.NoError(t, err)
+	offered := map[string]bool{}
+	for _, descriptor := range descriptors {
+		offered[descriptor.ID] = descriptor.Presentation == nil || descriptor.Presentation.Agent == nil || *descriptor.Presentation.Agent
+	}
+	for _, action := range []string{"get-values", "get-manifest", "get-hooks", "get-notes", "get-history", "diff-revisions", "dry-run-install", "dry-run-upgrade"} {
+		isOffered, declared := offered[action]
+		require.True(t, declared, action)
+		require.False(t, isOffered, "%s is offered to agents", action)
+	}
+}
+
 func TestHelmRegisteredActionsMatchCatalog(t *testing.T) {
 	h := NewHelmAncillary(zap.NewNop().Sugar(), nil)
 	wantOpenWorld := map[string][]string{

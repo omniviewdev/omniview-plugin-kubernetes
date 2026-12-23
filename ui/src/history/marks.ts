@@ -1,5 +1,5 @@
 import type { BadgeProps, TimeBand } from '@omniviewdev/kit';
-import type { GraphHistoryNeighbourhood } from '@omniviewdev/runtime/ui/v2';
+import type { GraphNeighbourhood } from '@omniviewdev/runtime/ui/v2';
 
 import { momentText } from './format';
 import type { Followed } from './recording';
@@ -88,7 +88,7 @@ export function historyBanner(read: VersionsRead, retry: () => void): Banner | u
  * What is not fully observed about an instant, as the banner draws it: the glyph of what was missing and the sentence that says it. The strip says it of the instant (a stretch nobody observed, a time before the history starts, a stretch of only some
  * kinds), and so does the read (it ends before the history starts, or kinds around the object were not observed). The same order and the same glyphs as on the Graph page.
  */
-function unseen(where: TimeBand['kind'] | 'unknown', coverage: GraphHistoryNeighbourhood['coverage'] | undefined): Pick<Banner, 'id' | 'icon' | 'description'> | undefined {
+function unseen(where: TimeBand['kind'] | 'unknown', coverage: GraphNeighbourhood['coverage'] | undefined): Pick<Banner, 'id' | 'icon' | 'description'> | undefined {
   if (where === 'not-observed') {
     return { id: 'gap', icon: 'eye-off', description: TOPOLOGY.reasons.gap };
   }

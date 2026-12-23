@@ -2,7 +2,7 @@ import type {
   CommandContextV1,
   OfferInput,
   OfferResult,
-} from '@omniviewdev/runtime/ui/extensions/v1';
+} from '@omniviewdev/runtime/ui/extensions/v2';
 
 import type plugin from './extension.js';
 

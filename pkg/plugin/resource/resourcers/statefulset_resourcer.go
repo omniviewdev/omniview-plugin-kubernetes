@@ -307,11 +307,12 @@ func (s *StatefulSetResourcer) executeScale(
 		return resource.Value{}, patchErr
 	}
 	diagnostic.stage, diagnostic.operation = "execution", "patch"
+	writeCtx, attempt := trackKubeWrite(ctx, client.KubeClient.AppsV1().RESTClient())
 	_, err := client.KubeClient.AppsV1().StatefulSets(namespace).Patch(
-		ctx, input.Reference.Address.ID, k8stypes.StrategicMergePatchType, patch.write(), metav1.PatchOptions{},
+		writeCtx, input.Reference.Address.ID, k8stypes.StrategicMergePatchType, patch.write(), metav1.PatchOptions{},
 	)
 	if err != nil {
-		return resource.Value{}, fmt.Errorf("failed to scale statefulset %s: %w", input.Reference.Address.ID, err)
+		return resource.Value{}, pinnedWriteError(input, attempt, fmt.Errorf("failed to scale statefulset %s: %w", input.Reference.Address.ID, err), unconfirmedWriteMessage)
 	}
 
 	return resource.ValueFromNative(map[string]interface{}{
