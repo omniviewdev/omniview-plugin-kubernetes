@@ -26,14 +26,29 @@ type ExecAuth struct {
 	Role        string
 	Region      string
 	ClusterName string
-	// ConfigFile is the AWS configuration file the block names, as written.
-	ConfigFile string
 
 	Project       string
 	Zone          string
 	Subscription  string
 	ResourceGroup string
+
+	// Whole says, of an EKS block, that every argument and entry of its environment is one read here, so that signing with
+	// the fields above signs as the block does. A block that is not whole is left to client-go: signing with a part of it
+	// could sign as another identity.
+	Whole bool
 }
+
+// The flags of each command, by the name they are read under.
+var (
+	awsFlags = map[string]string{
+		"--cluster-name": "cluster", "--role-arn": "role", "--profile": "profile", "--region": "region", "--output": "output",
+	}
+	authenticatorFlags = map[string]string{
+		"--cluster-id": "cluster", "-i": "cluster", "--role": "role", "-r": "role", "--region": "region",
+	}
+	gcloudFlags = map[string]string{"--project": "project", "--zone": "zone", "--region": "region"}
+	azureFlags  = map[string]string{"--subscription": "subscription", "--resource-group": "resourceGroup"}
+)
 
 // Classify reads the exec block of a kubeconfig user. It is the only reader of its arguments and environment.
 //
@@ -53,54 +68,76 @@ func Classify(exec *clientcmdapi.ExecConfig) ExecAuth {
 		if slices.Contains(exec.Args, "eks") {
 			auth.Method = methodEKS
 		}
-		auth.ClusterName = flagValue(exec.Args, "--cluster-name")
-		auth.Role = flagValue(exec.Args, "--role-arn", "--role")
-		auth.readAWS(exec.Args, env)
+		words, values, known := readArgs(exec.Args, awsFlags)
+		auth.ClusterName, auth.Role = values["cluster"], values["role"]
+		auth.Profile = firstOf(values["profile"], env["AWS_PROFILE"])
+		auth.Region = firstOf(values["region"], env["AWS_REGION"], env["AWS_DEFAULT_REGION"])
+		// client-go reads a token only as JSON, which is also what the CLI writes when no output is named.
+		auth.Whole = known && readsWhole(env) && slices.Equal(words, []string{"eks", "get-token"}) &&
+			(values["output"] == "" || values["output"] == "json") && auth.ClusterName != ""
 	case awsIamAuthenticatorCommand:
 		auth.Method = methodEKS
-		auth.ClusterName = flagValue(exec.Args, "--cluster-id", "-i")
-		auth.Role = flagValue(exec.Args, "--role", "-r")
-		auth.readAWS(exec.Args, env)
+		words, values, known := readArgs(exec.Args, authenticatorFlags)
+		auth.ClusterName, auth.Role = values["cluster"], values["role"]
+		auth.Profile = env["AWS_PROFILE"]
+		auth.Region = firstOf(values["region"], env["AWS_REGION"], env["AWS_DEFAULT_REGION"])
+		auth.Whole = known && readsWhole(env) && slices.Equal(words, []string{"token"}) && auth.ClusterName != ""
 	case gcloudCommand:
 		auth.Method = methodGKE
-		auth.Project = flagValue(exec.Args, "--project")
-		if auth.Project == "" {
-			auth.Project = env["CLOUDSDK_CORE_PROJECT"]
-		}
-		auth.Zone = flagValue(exec.Args, "--zone")
-		auth.Region = flagValue(exec.Args, "--region")
+		_, values, _ := readArgs(exec.Args, gcloudFlags)
+		auth.Project = firstOf(values["project"], env["CLOUDSDK_CORE_PROJECT"])
+		auth.Zone, auth.Region = values["zone"], values["region"]
 	case azureCliCommand:
 		auth.Method = methodAKS
-		auth.Subscription = flagValue(exec.Args, "--subscription")
-		auth.ResourceGroup = flagValue(exec.Args, "--resource-group")
+		_, values, _ := readArgs(exec.Args, azureFlags)
+		auth.Subscription, auth.ResourceGroup = values["subscription"], values["resourceGroup"]
 	}
 	return auth
 }
 
-// readAWS reads what the AWS CLI and the authenticator read alike.
-func (a *ExecAuth) readAWS(args []string, env map[string]string) {
-	a.Profile = firstOf(flagValue(args, "--profile"), env["AWS_PROFILE"])
-	a.Region = firstOf(flagValue(args, "--region"), env["AWS_REGION"], env["AWS_DEFAULT_REGION"])
-	a.ConfigFile = env["AWS_CONFIG_FILE"]
+// readsWhole says whether every entry of the environment of an AWS block is one that signing honours. An empty value is
+// not: the command would read it as unset, where this process's own value would stand.
+func readsWhole(env map[string]string) bool {
+	for name, value := range env {
+		switch name {
+		case "AWS_PROFILE", "AWS_REGION", "AWS_DEFAULT_REGION":
+			if value == "" {
+				return false
+			}
+		case "AWS_STS_REGIONAL_ENDPOINTS":
+			// What eksctl writes. The token is signed for the region's endpoint.
+			if value != "regional" {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
-// flagValue is the value the arguments give the last of the named flags: "" where none has one.
-func flagValue(args []string, names ...string) string {
-	value := ""
+// readArgs reads the arguments: the words that are no flag, in order, and the last value of each flag of known, under the
+// name known gives it. whole is false when a flag is not of known, or has no value: a value is never another flag.
+func readArgs(args []string, known map[string]string) (words []string, values map[string]string, whole bool) {
+	values, whole = make(map[string]string, len(known)), true
 	for i := 0; i < len(args); i++ {
-		name, joined, hasValue := strings.Cut(args[i], "=")
-		if !slices.Contains(names, name) {
+		if !strings.HasPrefix(args[i], "-") {
+			words = append(words, args[i])
 			continue
 		}
-		switch {
-		case hasValue:
-			value = joined
-		case i+1 < len(args):
+		flag, value, joined := strings.Cut(args[i], "=")
+		name, isKnown := known[flag]
+		if isKnown && !joined && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
 			i++
 			value = args[i]
 		}
+		if !isKnown || value == "" {
+			whole = false
+			continue
+		}
+		values[name] = value
 	}
-	return value
+	return words, values, whole
 }
 
 func firstOf(values ...string) string {

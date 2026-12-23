@@ -41,7 +41,7 @@ import (
 //	                                                 The account of an exec role ARN is not it (a role may be in another account) and is not set.
 //	                                                 It is display text: no key comes of a label or of a name (see connectionKeysOf), and the account of an EKS cluster is declared by the cloud side
 //	k8s.cluster.name       LabelK8sClusterName       the cloud's name for the cluster, from an EKS cluster ARN or a `gke_<project>_<location>_<cluster>` context name
-//	aws.profile            LabelAWSProfile           the AWS_PROFILE of the exec credential
+//	aws.profile            LabelAWSProfile           the --profile argument of the exec credential, else its AWS_PROFILE
 //	aws.role               LabelAWSRole              the role ARN of the aws exec credential
 //	azure.resource_group   LabelAzureResourceGroup   the resource group of the az exec arguments
 //

@@ -44,23 +44,14 @@ func (e *EKSAuthStrategy) BuildRestConfig(
 	if current := rawCfg.Contexts[kubeContext]; current != nil {
 		authInfo = rawCfg.AuthInfos[current.AuthInfo]
 	}
-	if !usesExec(authInfo) {
-		// the kubeconfig changed after this strategy was chosen and the context no longer has an exec
-		// user. use the default authenticator so we at least try.
+	if !signsEKS(authInfo) {
+		// the kubeconfig changed after this strategy was chosen: the context no longer has a block the plugin signs for.
+		// use the default authenticator, which runs whatever it has.
 		e.useDefault = true
 		return clientLoader.ClientConfig()
 	}
-
-	switch authInfo.Exec.Command {
-	case awsCliCommand, awsIamAuthenticatorCommand:
-		exec := Classify(authInfo.Exec)
-		e.clusterName, e.roleArn, e.profile, e.region = exec.ClusterName, exec.Role, exec.Profile, exec.Region
-	default:
-		// log an error and try to use the default authenticator so we at least try. our checks
-		// should never get to this point, but just in case
-		e.useDefault = true
-		return clientLoader.ClientConfig()
-	}
+	exec := Classify(authInfo.Exec)
+	e.clusterName, e.roleArn, e.profile, e.region = exec.ClusterName, exec.Role, exec.Profile, exec.Region
 
 	baseConfig, err := clientLoader.ClientConfig()
 	if err != nil {
