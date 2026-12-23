@@ -81,7 +81,10 @@ func TestAContextThatDoesNotSayEnoughStatesNoSignIn(t *testing.T) {
 	for name, exec := range map[string]*clientcmdapi.ExecConfig{
 		"no profile": getToken([]string{"--cluster-name", "c1", "--region", "eu-west-1"}),
 		"no cluster": getToken([]string{"--region", "eu-west-1", "--profile", "prod"}),
-		"no region":  getToken([]string{"--cluster-name", "c1", "--profile", "prod"}),
+		// What the block also sets could make the profile another identity than the one a host would sign in as.
+		"keys of its own":           getToken([]string{"--cluster-name", "c1", "--region", "eu-west-1", "--profile", "prod"}, "AWS_ACCESS_KEY_ID", "AKIAEXAMPLE"),
+		"another credentials file":  getToken([]string{"--cluster-name", "c1", "--region", "eu-west-1", "--profile", "prod"}, "AWS_SHARED_CREDENTIALS_FILE", "/work/credentials"),
+		"an argument nothing reads": getToken([]string{"--cluster-name", "c1", "--region", "eu-west-1", "--profile", "prod", "--endpoint-url", "https://sts.invalid"}),
 		"not an EKS command": {
 			Command: "gcloud", Args: []string{"--cluster-name", "c1", "--region", "r", "--profile", "prod"},
 		},
@@ -90,10 +93,10 @@ func TestAContextThatDoesNotSayEnoughStatesNoSignIn(t *testing.T) {
 	}
 }
 
-// The role's own link needs no cluster: it says which role the profile takes.
-func TestARoleIsStatedWithoutAClusterToo(t *testing.T) {
+// The role's own link needs no region: it says which role the profile takes.
+func TestARoleIsStatedWithoutARegionToo(t *testing.T) {
 	assert.Equal(t, link.SignIns{{Kind: link.KindAWSARN, Value: signInRole, Parameters: nil}},
-		signInsOfExec(t, getToken([]string{"--profile", "prod", "--role-arn", signInRole})))
+		signInsOfExec(t, getToken([]string{"--cluster-name", "c1", "--profile", "prod", "--role-arn", signInRole})))
 }
 
 // What the SDK would refuse is left out entry by entry, because a list with one refused connection is refused whole.

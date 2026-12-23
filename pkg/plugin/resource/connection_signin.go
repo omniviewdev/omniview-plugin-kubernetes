@@ -17,7 +17,8 @@ import (
 // An EKS context whose exec block names an AWS profile states that profile, as the key a connection of the AWS plugin of
 // the same file holds (link.ProfileValue), with the cluster, the region and the role it asks a token for. A role is also
 // stated by its ARN. It is what the kubeconfig says and no more: a profile that only the environment of this process
-// names, or none, states nothing, and no secret is read.
+// names, or none, states nothing, and no secret is read. A block with an argument or an environment entry that the plugin
+// does not read states nothing either (kubeauth.ExecAuth.Whole).
 
 // defaultAWSConfig is the file of profiles the AWS CLI reads when nothing names another.
 const defaultAWSConfig = "~/.aws/config"
@@ -29,7 +30,8 @@ func signInsOf(user *clientcmdapi.AuthInfo) (link.SignIns, int) {
 		return nil, 0
 	}
 	exec := kubeauth.Classify(user.Exec)
-	if exec.Method != "eks" || exec.Profile == "" {
+	// Of a block that is not wholly read, the profile could stand for another identity than the one it signs in as.
+	if !exec.Whole || exec.Profile == "" {
 		return nil, 0
 	}
 	var signIns link.SignIns
@@ -41,7 +43,7 @@ func signInsOf(user *clientcmdapi.AuthInfo) (link.SignIns, int) {
 			left++
 		}
 	}
-	if exec.ClusterName != "" && exec.Region != "" {
+	if exec.Region != "" {
 		file, err := utils.ExpandTilde(cmp.Or(exec.ConfigFile, os.Getenv("AWS_CONFIG_FILE"), defaultAWSConfig))
 		value, valued := link.ProfileValue(exec.Profile, file)
 		parameters := map[string]string{link.ParameterCluster: exec.ClusterName, link.ParameterRegion: exec.Region}
