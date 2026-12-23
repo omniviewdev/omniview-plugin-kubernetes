@@ -3,6 +3,7 @@ package resource
 import (
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -135,6 +136,7 @@ func newKubernetesProvider(logger *zap.SugaredLogger, retireMetrics func(string)
 	controller, err := resourcev2.NewController(resourcev2.Config[clients.ClientSet]{
 		DynamicSources:          true,
 		DynamicStreamingActions: true,
+		DynamicActionRevision:   true,
 		Catalog:                 provider.catalog,
 		Registrations:           append(provider.helmAncillary.Registrations(), auditRegistration()),
 		ResolveRegistration:     provider.registration,
@@ -443,6 +445,9 @@ func (p *kubernetesProvider) nativeRegistration(route resourcev2.AccessRoute, bi
 		if delegated, ok := ctx.Value(actionAdmissionKey{}).(*bool); ok {
 			*delegated = true
 		}
+		if err := checkRevisionIsHeld(binding.Actions, request); err != nil {
+			return resourcev2.Value{}, err
+		}
 		if request.Action == rbacPermissionsAction {
 			return p.rbacPermissionsAction(ctx, client, binding, request)
 		}
@@ -467,10 +472,14 @@ func (p *kubernetesProvider) nativeRegistration(route resourcev2.AccessRoute, bi
 	// action whose descriptor declares a preview, and requires it for a registration that declares one. A
 	// connection whose server is not known to honour a dry run declares none (withoutPreviews), and so serves none.
 	if helper, ok := p.helpers[token].(nativePreviewHelper); ok && slices.ContainsFunc(binding.Actions, func(action sdkaction.Descriptor) bool { return action.Preview != "" }) {
-		registration.PreviewAction = helper.PreviewAction
+		// The patch of a previewed action is held to the revision of its preview (resourcers/native_patch.go).
+		registration.PreviewAction, registration.PinsRevision = helper.PreviewAction, true
 	}
 	if helper, ok := p.helpers[token].(nativeStreamingActionHelper); ok && slices.ContainsFunc(binding.Actions, func(action sdkaction.Descriptor) bool { return action.Streaming }) {
 		registration.StreamAction = func(ctx context.Context, client *clients.ClientSet, request resourcev2.ActionRequest, stream chan<- sdkaction.Event[resourcev2.Value, resourcev2.ResourceOperationError, resourcev2.ActivityPresentation]) error {
+			if err := checkRevisionIsHeld(binding.Actions, request); err != nil {
+				return err
+			}
 			operation, _ := ctx.Value(streamActionPreflightKey{}).(*string)
 			if operation != nil {
 				*operation = "get_resource"
@@ -492,6 +501,24 @@ func (p *kubernetesProvider) nativeRegistration(route resourcev2.AccessRoute, bi
 		registration.Source = labelSource(watcher.Source)
 	}
 	return registration
+}
+
+// checkRevisionIsHeld refuses a run that brings a revision to an action that declares no preview. A registration pins
+// revisions for its whole type, and only the one patch of a previewed action carries the condition: any other action would
+// write whatever the object had become. A revision of zero is refused too: the API server reads it as none.
+func checkRevisionIsHeld(actions []sdkaction.Descriptor, request resourcev2.ActionRequest) error {
+	if request.ExpectedRevision == nil {
+		return nil
+	}
+	if version, err := strconv.ParseUint(*request.ExpectedRevision, 10, 64); err == nil && version == 0 {
+		return resourcev2.NewError("INVALID_REQUEST", "A revision of zero pins no object")
+	}
+	if slices.ContainsFunc(actions, func(action sdkaction.Descriptor) bool {
+		return action.ID == request.Action && action.Preview != ""
+	}) {
+		return nil
+	}
+	return resourcev2.NewError("UNSUPPORTED", "This action cannot be held to a revision")
 }
 
 func nativeRepresentation(binding nativeType, id, verb string) (nativeServedType, resourcev2.Representation, error) {

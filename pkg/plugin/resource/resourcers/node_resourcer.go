@@ -286,12 +286,13 @@ func (n *NodeResourcer) executeCordon(
 	telemetry *nativeActionTelemetry,
 ) (resource.Value, error) {
 	telemetry.stage, telemetry.operation = "patching", "patch_node"
+	writeCtx, attempt := trackKubeWrite(ctx, client.KubeClient.CoreV1().RESTClient())
 	_, err := client.KubeClient.CoreV1().Nodes().Patch(
-		ctx, input.Reference.Address.ID, k8stypes.StrategicMergePatchType,
+		writeCtx, input.Reference.Address.ID, k8stypes.StrategicMergePatchType,
 		cordonPatch(input, unschedulable).write(), metav1.PatchOptions{},
 	)
 	if err != nil {
-		return resource.Value{}, fmt.Errorf("failed to patch node %s: %w", input.Reference.Address.ID, err)
+		return resource.Value{}, pinnedWriteError(input, attempt, fmt.Errorf("failed to patch node %s: %w", input.Reference.Address.ID, err), unconfirmedWriteMessage)
 	}
 
 	verb := "cordoned"
