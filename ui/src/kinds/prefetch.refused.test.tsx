@@ -3,7 +3,7 @@ import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { KINDS } from '../kinds';
+import { KIND_TYPES, KINDS } from '../kinds';
 import { MAX_NAMESPACE_READS, type NamespaceScope } from '../sidebar/scope';
 import { fake, type FakeRead } from '../sidebar/testing';
 
@@ -46,7 +46,7 @@ afterEach(cleanup);
 
 describe('a list read ahead of a choice above the cap', () => {
   it('reads the wide plan while nobody has been refused it', () => {
-    renderHook(() => { usePrefetchKind(podDefinition, ahead(NINE)); });
+    renderHook(() => { usePrefetchKind(podDefinition, ahead(NINE), KIND_TYPES); });
 
     expect(sources().map((read) => read.namespaces)).toEqual([undefined]);
   });
@@ -58,9 +58,9 @@ describe('a list read ahead of a choice above the cap', () => {
     opened.unmount();
     const reads = fake.reads.length;
 
-    const first = renderHook(() => { usePrefetchKind(podDefinition, ahead(NINE)); });
+    const first = renderHook(() => { usePrefetchKind(podDefinition, ahead(NINE), KIND_TYPES); });
     first.unmount();
-    renderHook(() => { usePrefetchKind(podDefinition, ahead(NINE)); });
+    renderHook(() => { usePrefetchKind(podDefinition, ahead(NINE), KIND_TYPES); });
 
     expect(fake.reads).toHaveLength(reads);
   });
@@ -72,11 +72,11 @@ describe('a list read ahead of a choice above the cap', () => {
     opened.unmount();
     const reads = fake.reads.length;
 
-    renderHook(() => { usePrefetchKind(podDefinition, ahead(OTHER_NINE)); });
+    renderHook(() => { usePrefetchKind(podDefinition, ahead(OTHER_NINE), KIND_TYPES); });
     expect(fake.reads.length).toBeGreaterThan(reads);
 
     const within = fake.reads.length;
-    renderHook(() => { usePrefetchKind(podDefinition, ahead(NINE.slice(0, MAX_NAMESPACE_READS))); });
+    renderHook(() => { usePrefetchKind(podDefinition, ahead(NINE.slice(0, MAX_NAMESPACE_READS)), KIND_TYPES); });
     expect(fake.reads.length).toBeGreaterThan(within);
   });
 
@@ -94,7 +94,7 @@ describe('a list read ahead of a choice above the cap', () => {
     again.unmount();
     const reads = fake.reads.length;
 
-    renderHook(() => { usePrefetchKind(podDefinition, ahead(NINE)); });
+    renderHook(() => { usePrefetchKind(podDefinition, ahead(NINE), KIND_TYPES); });
 
     expect(fake.reads.length).toBeGreaterThan(reads);
   });

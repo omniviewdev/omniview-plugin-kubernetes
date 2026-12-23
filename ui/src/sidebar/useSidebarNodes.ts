@@ -30,12 +30,12 @@ import { useSidebarCounts } from './useSidebarCounts';
  * On a page of the landing, which is read in no connection, the sidebar is the navigator (`landing/navigator.ts`): the plugin's home, the state filters of the page of all the connections and the connections themselves,
  * drawn from the connections, what the person pinned, opened lately and gave a color (`landing/organization/`) and the parameters of the page on screen (`route.params`). Nothing is counted there: no connection is read.
  */
-export function useSidebarNodes({ plugin, route, open, connections, scope: selection }: SidebarContextV1): readonly SidebarNodeV1[] | undefined {
+export function useSidebarNodes({ plugin, route, connections, scope: selection }: SidebarContextV1): readonly SidebarNodeV1[] | undefined {
   const landing = isLandingPage(route.page);
   const { chosen } = useChosenConnection(plugin, route.connection);
   const connection = landing ? undefined : chosen?.id;
   const scope = useNamespaceScope(selection) ?? ALL_NAMESPACES;
-  const counts = useSidebarCounts({ plugin, connection, open, scope });
+  const counts = useSidebarCounts({ plugin, connection, scope });
   const catalogRoute = useMemo(() => ({ connection: connection ?? '' }), [connection]);
   const catalog = useResourceTypes({ pluginID: plugin, route: catalogRoute, enabled: connection !== undefined }).resourceTypes.data;
   const custom = useMemo(() => customResources(catalog), [catalog]);

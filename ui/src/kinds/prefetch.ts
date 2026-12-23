@@ -1,9 +1,9 @@
 import type { ContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 
 import { useChosenConnection } from '../connection';
-import { lastCount } from '../sidebar/countMemory';
 import { ALL_NAMESPACES, scopeKey } from '../sidebar/scope';
 import { useNamespaceScope } from '../sidebar/useNamespaceScope';
+import { useTypeCounts } from '../sidebar/useTypeCounts';
 
 import type { KindDefinition, KindRow } from './definition';
 import { useKindObjectSource } from './detail/useKindObject';
@@ -24,13 +24,13 @@ export const PREFETCH_MAX_OBJECTS = 2_000;
  * The list of a kind, read ahead: its readiness, catalog, target and the binding of its collection, as `useKindRows` reads them for the same connection and namespaces; of a kind the sidebar knows to be large, the target alone; and nothing of a
  * choice above the cap whose read of every namespace the cluster has refused to the person (`wideRefusals.ts`): that read would be refused again on every hover.
  */
-export function usePrefetchKind(kind: Pick<KindDefinition<KindRow>, 'type' | 'namespaced'>, { plugin, route, scope: selection }: ContextV1): void {
+export function usePrefetchKind(kind: Pick<KindDefinition<KindRow>, 'type' | 'namespaced'>, { plugin, route, scope: selection }: ContextV1, counted: readonly string[]): void {
   const chosen = useChosenConnection(plugin, route.connection).chosen?.id;
   const narrowed = useNamespaceScope(selection);
   const scope = narrowed ?? ALL_NAMESPACES;
   const refused = chosen !== undefined && wideRefused(wideAttemptOf(plugin, chosen, kind.type, scopeKey(scope)));
   const connectionID = refused ? undefined : chosen;
-  const known = connectionID === undefined ? undefined : lastCount(plugin, connectionID, kind, scope);
+  const known = useTypeCounts({ plugin, connection: connectionID, types: counted, scope })?.rows.find(({ type }) => type === kind.type)?.count;
   useKindSource(kind, { pluginID: plugin, connectionID, scope: narrowed, targetOnly: known !== undefined && known > PREFETCH_MAX_OBJECTS });
 }
 

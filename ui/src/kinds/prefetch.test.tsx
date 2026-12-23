@@ -3,10 +3,6 @@ import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { forgetSidebarCounts } from '../sidebar/countMemory';
-import { getOpenCounts, openKey, publishOpenCount, resetOpenCounts } from '../sidebar/openCounts';
-import { ALL_NAMESPACES } from '../sidebar/scope';
-
 import { deploymentDefinition } from './deployments/definition';
 import { useKindObject } from './detail/useKindObject';
 import { nodeDefinition } from './nodes/definition';
@@ -43,8 +39,15 @@ const catalog = ['k8s:/pods', 'k8s:apps/deployments', 'k8s:/nodes'].map((type) =
   queryDimensions: type === 'k8s:/nodes' ? [dimension('name')] : [dimension('namespace'), dimension('name')],
   capabilities: [{ operation: 'enumerate', scope: [] }, { operation: 'sourceUpdates', scope: [] }],
 }));
-/** A binding whose answer has not come: nothing held, and the first answer on its way. */
-const waiting = () => waitingList;
+const TYPES = ['k8s:/nodes', 'k8s:/pods'];
+/** What the host counts of the Pods, in every namespace: nothing said until a test does. */
+let counted: runtime.CountsAnswer | undefined;
+const count = (pods: number) => { counted = { rows: [{ type: 'k8s:/nodes', count: 1 }, { type: 'k8s:/pods', count: pods }] }; };
+/** A binding whose answer has not come: nothing held, and the first answer on its way. The counts say what the test says. */
+const waiting = (binding: runtime.Binding | undefined) => {
+  if (binding === undefined) return { ...waitingList, data: undefined };
+  return binding.source === 'counts' ? { ...waitingList, data: binding.scope === undefined ? counted : undefined } : waitingList;
+};
 const waitingList = { data: [], state: { phase: 'loading', freshness: 'stale', coverage: 'unknown', source: { owner: 'sessions', key: 'k' } }, generation: 0, refresh: vi.fn(async () => undefined) };
 
 const context = (page = 'pods', params: Record<string, string> = {}, scope?: ContextV1['scope']): ContextV1 => ({ plugin: 'kubernetes', route: { page, connection: 'kind-a', params }, scope });
@@ -60,8 +63,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  resetOpenCounts();
-  forgetSidebarCounts();
+  counted = undefined;
 });
 
 /** What the runtime was asked, hook by hook, in the last render. */
@@ -69,13 +71,13 @@ const asked = () => ({
   readiness: readiness.mock.lastCall?.[0],
   catalog: resourceTypes.mock.lastCall?.[0],
   target: resolvedTarget.mock.lastCall?.[0],
-  binding: bindings.mock.lastCall?.[0],
+  binding: bindings.mock.calls.map(([binding]) => binding).findLast((binding) => (binding as runtime.Binding | undefined)?.source !== 'counts'),
 });
 
 describe('the list read ahead', () => {
   it('asks the runtime what the list asks it, for the same connection and namespaces, so that its keys are the list\'s', () => {
     const ahead = context('pods', {}, [{ dimension: 'namespace', match: 'oneOf', values: ['checkout', 'shop'] }]);
-    renderHook(() => { usePrefetchKind(podDefinition, ahead); });
+    renderHook(() => { usePrefetchKind(podDefinition, ahead, TYPES); });
     const prefetched = asked();
     vi.clearAllMocks();
 
@@ -87,7 +89,7 @@ describe('the list read ahead', () => {
   });
 
   it('reads a kind that lives in no namespace in none, whatever is chosen, as the list does', () => {
-    renderHook(() => { usePrefetchKind(nodeDefinition, context('nodes', {}, [{ dimension: 'namespace', match: 'oneOf', values: ['checkout'] }])); });
+    renderHook(() => { usePrefetchKind(nodeDefinition, context('nodes', {}, [{ dimension: 'namespace', match: 'oneOf', values: ['checkout'] }]), TYPES); });
     const prefetched = asked();
     vi.clearAllMocks();
 
@@ -96,13 +98,12 @@ describe('the list read ahead', () => {
     expect(prefetched).toEqual(asked());
   });
 
-  it('never connects, never records an open and never publishes a count, even for a connection that is stopped', () => {
+  it('never connects and never records an open, even for a connection that is stopped', () => {
     readiness.mockReturnValue({ phase: 'disconnected', connect, retry: vi.fn() } as never);
 
-    renderHook(() => { usePrefetchKind(podDefinition, context()); });
+    renderHook(() => { usePrefetchKind(podDefinition, context(), TYPES); });
 
     expect(connect).not.toHaveBeenCalled();
-    expect(getOpenCounts().size).toBe(0);
   });
 
   it('reads nothing of a plugin whose connections are not known yet', () => {
@@ -110,7 +111,7 @@ describe('the list read ahead', () => {
     // A disabled target query has no data, as the runtime's has none.
     resolvedTarget.mockReturnValue({ data: undefined, error: null, refetch: vi.fn() } as never);
 
-    renderHook(() => { usePrefetchKind(podDefinition, context()); });
+    renderHook(() => { usePrefetchKind(podDefinition, context(), TYPES); });
 
     expect(asked().readiness).toMatchObject({ enabled: false });
     for (const [binding] of bindings.mock.calls) {
@@ -119,35 +120,31 @@ describe('the list read ahead', () => {
   });
 
   describe('the size gate', () => {
-    const listOpen = (count: number) => {
-      publishOpenCount(openKey('kubernetes', 'kind-a', podDefinition.type, ALL_NAMESPACES), count);
-    };
-
     it('resolves the target and opens no binding of a kind the sidebar knows to have more than the limit', () => {
-      listOpen(PREFETCH_MAX_OBJECTS + 1);
+      count(PREFETCH_MAX_OBJECTS + 1);
 
-      renderHook(() => { usePrefetchKind(podDefinition, context()); });
+      renderHook(() => { usePrefetchKind(podDefinition, context(), TYPES); });
 
       expect(asked().target).toMatchObject({ type: 'k8s:/pods', enabled: true });
       expect(asked().binding).toBeUndefined();
     });
 
     it('reads a kind that has exactly the limit, and one whose number is not known', () => {
-      listOpen(PREFETCH_MAX_OBJECTS);
-      renderHook(() => { usePrefetchKind(podDefinition, context()); });
+      count(PREFETCH_MAX_OBJECTS);
+      renderHook(() => { usePrefetchKind(podDefinition, context(), TYPES); });
       expect(asked().binding).toMatchObject({ source: 'resources', type: 'k8s:/pods', first: 'page' });
 
-      resetOpenCounts();
+      counted = undefined;
       vi.clearAllMocks();
       bindings.mockImplementation(waiting as never);
-      renderHook(() => { usePrefetchKind(podDefinition, context()); });
+      renderHook(() => { usePrefetchKind(podDefinition, context(), TYPES); });
       expect(asked().binding).toMatchObject({ source: 'resources', type: 'k8s:/pods', first: 'page' });
     });
 
     it('goes by the namespaces the page would read: a big kind in every namespace is no reason to skip a small choice of them', () => {
-      listOpen(PREFETCH_MAX_OBJECTS + 1);
+      count(PREFETCH_MAX_OBJECTS + 1);
 
-      renderHook(() => { usePrefetchKind(podDefinition, context('pods', {}, [{ dimension: 'namespace', match: 'oneOf', values: ['checkout'] }])); });
+      renderHook(() => { usePrefetchKind(podDefinition, context('pods', {}, [{ dimension: 'namespace', match: 'oneOf', values: ['checkout'] }]), TYPES); });
 
       expect(asked().binding).toMatchObject({ source: 'resources', type: 'k8s:/pods', scope: [{ dimension: 'namespace', match: 'oneOf', values: ['checkout'] }] });
     });
@@ -182,12 +179,11 @@ describe('the page of one object read ahead', () => {
     expect(asked().binding).toBeUndefined();
   });
 
-  it('never connects and never publishes a count', () => {
+  it('never connects', () => {
     readiness.mockReturnValue({ phase: 'disconnected', connect, retry: vi.fn() } as never);
 
     renderHook(() => { usePrefetchObject(deploymentDefinition, context('deployment', { namespace: 'checkout', name: 'cart-api' })); });
 
     expect(connect).not.toHaveBeenCalled();
-    expect(getOpenCounts().size).toBe(0);
   });
 });
