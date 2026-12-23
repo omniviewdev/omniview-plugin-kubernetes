@@ -1,7 +1,8 @@
-import { createHistoryDouble, type GraphHistoryNeighbourhood, type HistoryDouble, type HistoryInfoV1 } from '@omniviewdev/runtime/ui/v2';
+import { type GraphNeighbourhood, type GraphPageInfo } from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { createPageGraph, type PageGraphDouble, targetOf } from '../history/testing';
 import { infoOf, neighbourhoodOf, recordedOf, referenceOf } from '../history/testing';
 import type { OverviewList } from '../kinds/detail/overview';
 
@@ -18,21 +19,21 @@ const FOLLOWED = [recordedOf(SERVICE), recordedOf(INGRESS_TYPE)];
 const words: IngressWords = { title: 'Ingresses', relation: 'this Service', none: 'No Ingress routes to this Service', noneDetail: 'No Ingress in shop names it as a backend.', where: 'in shop' };
 const retry = vi.fn();
 
-async function know(history: HistoryDouble, info: HistoryInfoV1 = infoOf(FOLLOWED)) {
+async function know(history: PageGraphDouble, info: GraphPageInfo = infoOf(FOLLOWED)) {
   await act(async () => {
     history.readsOf('info')[0]?.answer(info);
     await Promise.resolve();
   });
 }
 
-async function answer(history: HistoryDouble, index: number, value: GraphHistoryNeighbourhood) {
+async function answer(history: PageGraphDouble, index: number, value: GraphNeighbourhood) {
   await act(async () => {
     history.readsOf('neighbourhood')[index]?.answer(value);
     await Promise.resolve();
   });
 }
 
-const routedBy = (names: readonly string[], namespace = 'shop'): GraphHistoryNeighbourhood =>
+const routedBy = (names: readonly string[], namespace = 'shop'): GraphNeighbourhood =>
   neighbourhoodOf([{ reference: WEB, depth: 0 }, ...names.map((name) => ({ reference: referenceOf(INGRESS_TYPE, name, namespace), depth: -1 }))], names.map((_, index) => ({ source: 1 + index, target: 0, type: 'uses', label: 'routes to' })));
 
 const titles = (section: OverviewList | undefined) => section?.rows.map((row) => (row.title.kind === 'text' || row.title.kind === 'ref' ? row.title.text : '?'));
@@ -45,20 +46,20 @@ describe('when the section is drawn', () => {
   });
 
   it('reads the Ingresses that point at the object, one step up the uses edges, once the host says it follows them', async () => {
-    const history = createHistoryDouble();
-    const { result } = renderHook(() => useIngresses(history.host, WEB));
+    const history = createPageGraph();
+    const { result } = renderHook(() => useIngresses(history.page, WEB));
     expect(result.current.state).toEqual({ kind: 'absent' });
 
     await know(history);
 
     expect(history.readsOf('neighbourhood')).toHaveLength(1);
-    expect(history.readsOf('neighbourhood')[0]?.request).toEqual({ reference: WEB, up: 1, down: 0, relationships: ['uses'], maxNodes: 250 });
+    expect(history.readsOf('neighbourhood')[0]?.request).toEqual({ target: targetOf(history, WEB), up: 1, down: 0, relationships: ['uses'], maxNodes: 250 });
     expect(titles(ingressesSection(result.current.state, words, retry))).toEqual(['Reading Ingresses']);
   });
 
   it("is a can't tell, and nothing is read, when the host does not follow Ingresses: never a zero", async () => {
-    const history = createHistoryDouble();
-    const { result } = renderHook(() => useIngresses(history.host, WEB));
+    const history = createPageGraph();
+    const { result } = renderHook(() => useIngresses(history.page, WEB));
 
     await know(history, infoOf([recordedOf(SERVICE), recordedOf(INGRESS_TYPE, { state: 'stopped' })]));
 
@@ -69,8 +70,8 @@ describe('when the section is drawn', () => {
   });
 
   it('says that the history is being cleared, and reads nothing until it has finished', async () => {
-    const history = createHistoryDouble();
-    const { result } = renderHook(() => useIngresses(history.host, WEB));
+    const history = createPageGraph();
+    const { result } = renderHook(() => useIngresses(history.page, WEB));
 
     await know(history, infoOf(FOLLOWED, { recording: { connected: true, environment: false, clearing: true, types: FOLLOWED, unrecordedRelationships: [] } }));
 
@@ -81,8 +82,8 @@ describe('when the section is drawn', () => {
 
 describe('what the section says as the answers come', () => {
   it('lists each Ingress as a link, with what it does with the object, counted in the heading', async () => {
-    const history = createHistoryDouble();
-    const { result } = renderHook(() => useIngresses(history.host, WEB));
+    const history = createPageGraph();
+    const { result } = renderHook(() => useIngresses(history.page, WEB));
     await know(history);
 
     await answer(history, 0, routedBy(['web', 'bare']));
@@ -96,8 +97,8 @@ describe('what the section says as the answers come', () => {
   });
 
   it('says that none routes to the object only for an answer that is whole, as a count of zero', async () => {
-    const history = createHistoryDouble();
-    const { result } = renderHook(() => useIngresses(history.host, WEB));
+    const history = createPageGraph();
+    const { result } = renderHook(() => useIngresses(history.page, WEB));
     await know(history);
 
     await answer(history, 0, routedBy([]));
@@ -107,8 +108,8 @@ describe('what the section says as the answers come', () => {
   });
 
   it('says that more may use the object, with no count, when a part of the connection was not observed or the answer was cut', async () => {
-    const history = createHistoryDouble();
-    const { result } = renderHook(() => useIngresses(history.host, WEB));
+    const history = createPageGraph();
+    const { result } = renderHook(() => useIngresses(history.page, WEB));
     await know(history);
 
     await answer(history, 0, { ...routedBy(['web']), coverage: { ...routedBy([]).coverage, partial: true } });
@@ -126,8 +127,8 @@ describe('what the section says as the answers come', () => {
   });
 
   it('is updated when the host tells that the history changed: an Ingress that comes and one that goes, one read at a time', async () => {
-    const history = createHistoryDouble();
-    const { result } = renderHook(() => useIngresses(history.host, WEB));
+    const history = createPageGraph();
+    const { result } = renderHook(() => useIngresses(history.page, WEB));
     await know(history);
     await answer(history, 0, routedBy(['web']));
 
@@ -146,8 +147,8 @@ describe('what the section says as the answers come', () => {
   });
 
   it('says that the host is about to read the kind when it answers UNAVAILABLE, and that a read failed, with Retry', async () => {
-    const history = createHistoryDouble();
-    const { result } = renderHook(() => useIngresses(history.host, WEB));
+    const history = createPageGraph();
+    const { result } = renderHook(() => useIngresses(history.page, WEB));
     await know(history);
 
     await act(async () => {

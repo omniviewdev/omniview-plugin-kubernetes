@@ -1,10 +1,10 @@
 import type { LinkTarget } from '@omniviewdev/kit';
-import type { ContextV1, DetailSource } from '@omniviewdev/runtime/ui/pages/v1';
+import type { DetailSource } from '@omniviewdev/runtime/ui/pages/v1';
 import type { ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import { useState } from 'react';
 
-import { followsChanges } from '../history/follow';
 import { kindNameOf } from '../history/kindNames';
+import type { PageGraph } from '../history/pageGraph';
 import { followedOf } from '../history/recording';
 import { useNamed } from '../history/useNamed';
 import { useRecording } from '../history/useRecording';
@@ -20,7 +20,8 @@ import { useUsedBy } from './useUsedBy';
 // plugin reads no list of Pods or of anything else to draw it from. The same hooks run on every render, in the same order, whether the card is drawn or not.
 
 export type RelatedInput = {
-  readonly context: ContextV1;
+  /** The graph of the connection the page is read in, when it has one. */
+  readonly graph: PageGraph | undefined;
   /** The object as the host names it, once the page has read it: absent before. */
   readonly reference: ResourceReference | undefined;
   /** The card of this object, or nothing when its kind has none (the kind's definition says so) or the object is bound to none. */
@@ -29,11 +30,10 @@ export type RelatedInput = {
 };
 
 /** The page's source with the cards the history gives it added to its Overview, and the source as it was when there is none to add. */
-export function useRelatedSections(source: DetailSource, { context, reference: renewed, usedBy: plan, resolve }: RelatedInput): DetailSource {
-  const { history: handle } = context;
-  // The cards follow the history by the calls that tell a page it changed and by no other: a handle that has none is one that offers nothing. A kind with no card (no plan) holds no handle: it reads nothing of the history, not even what it records.
-  const history = plan !== undefined && followsChanges(handle) ? handle : undefined;
-  const recording = useRecording(history);
+export function useRelatedSections(source: DetailSource, { graph: given, reference: renewed, usedBy: plan, resolve }: RelatedInput): DetailSource {
+  // A kind with no card (no plan) holds no graph: it reads nothing of it, not even what it records.
+  const graph = plan === undefined ? undefined : given;
+  const recording = useRecording(graph);
   // What the history is read for: the page's own object, or the one it is bound to, held for as long as it names the same object.
   const reference = useNamed(plan?.reference ?? renewed);
   const key = reference === undefined ? '' : JSON.stringify([reference.address, reference.incarnation]);
@@ -41,8 +41,8 @@ export function useRelatedSections(source: DetailSource, { context, reference: r
   const followed = recording.kind === 'ready' && reference !== undefined ? followedOf(recording.info, reference.address.type) : undefined;
   const clearing = followed?.state === 'clearing';
   const usersFollowed = recording.kind === 'ready' && followedOf(recording.info, POD_TYPE) !== undefined;
-  const offered = plan !== undefined && history !== undefined && source.view !== undefined && followed !== undefined;
-  const { read, retry } = useUsedBy({ history, reference, enabled: offered && usersFollowed && !clearing });
+  const offered = plan !== undefined && graph !== undefined && source.view !== undefined && followed !== undefined;
+  const { read, retry } = useUsedBy({ graph, reference, enabled: offered && usersFollowed && !clearing });
   const overview = source.view?.tabs.overview;
   if (!offered || overview?.kind !== 'overview' || source.view === undefined) {
     return source;

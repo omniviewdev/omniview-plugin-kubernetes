@@ -1,13 +1,14 @@
 import { Badge, DiffView, HistoryList, KeyValue, TagList, type HistoryRow } from '@omniviewdev/kit';
-import type { HistoryHostV1, ResourceReference } from '@omniviewdev/runtime/ui/v2';
+import type { ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import { useState } from 'react';
 
 import { MASK } from '../kinds/detail/metadata';
 
-import { HistoryActions } from './HistoryActions';
 import { HistoryGuide } from './guides';
 import styles from './history.module.css';
+import { HistoryActions } from './HistoryActions';
 import { historyBanner, historyMarks } from './marks';
+import type { PageGraph } from './pageGraph';
 import { BannerView, Clearing, Marks, Moment, NotLive, OpenInGraph, Waiting } from './parts';
 import type { Followed } from './recording';
 import { useVersions, type VersionsRead } from './useVersions';
@@ -21,7 +22,7 @@ import { HISTORY, MARKS } from './words';
 // handle and the object, and offers it only where the host follows the object's kind.
 
 export type HistoryTabProps = {
-  readonly history: HistoryHostV1;
+  readonly graph: PageGraph;
   readonly reference: ResourceReference;
   /** What the host records of the object's kind. */
   readonly followed: Followed;
@@ -127,8 +128,8 @@ function VersionDetail({ chosen, title, sensitive, complete, name }: { readonly 
   );
 }
 
-function HistoryBody({ history, reference, followed, name }: HistoryTabProps) {
-  const { read, retry, loadMore } = useVersions(history, reference);
+function HistoryBody({ graph, reference, followed, name }: HistoryTabProps) {
+  const { read, live, retry, loadMore } = useVersions(graph, reference);
   const [picked, setPicked] = useState<string | undefined>(undefined);
   const [failure, setFailure] = useState<string | undefined>(undefined);
   const sensitive = followed.details === 'sensitive';
@@ -139,8 +140,8 @@ function HistoryBody({ history, reference, followed, name }: HistoryTabProps) {
   const title = selectedId === undefined ? undefined : model?.rows.find((row) => row.id === selectedId && row.kind === 'change');
   const banner = historyBanner(read, loadMore);
   const listed = model !== undefined && model.rows.length > 0;
-  const actionRuns = reference.incarnation ? history.actionRuns : undefined;
-  const split = listed || actionRuns !== undefined;
+  const runs = reference.incarnation !== undefined && reference.incarnation !== '';
+  const split = listed || runs;
 
   const open = (): void => {
     if (chosen === undefined) {
@@ -149,14 +150,14 @@ function HistoryBody({ history, reference, followed, name }: HistoryTabProps) {
 
     // The newest version is the object as it is now; any other is the object as it was when that version began.
     const at = chosen.kind === 'version' && selectedId === model?.first ? undefined : chosen.entry.version.from;
-    const result = history.show({ reference, ...(at === undefined ? {} : { at }) });
+    const result = graph.host.show({ target: { pluginID: graph.pluginID, route: graph.route, reference }, ...(at === undefined ? {} : { at }) });
     setFailure(result.ok ? undefined : result.reason);
   };
 
   return (
     <div className={styles.tab}>
       <div className={styles.toolbar}>
-        <NotLive history={history} />
+        <NotLive live={live} />
         <Marks marks={historyMarks(followed, read)} />
         <div className={styles.actions}>
           {chosen === undefined ? null : <OpenInGraph onOpen={open} failure={failure} />}
@@ -184,7 +185,7 @@ function HistoryBody({ history, reference, followed, name }: HistoryTabProps) {
             {chosen === undefined || title?.kind !== 'change' ? null : (
               <VersionDetail chosen={chosen} title={title.title} sensitive={sensitive} complete={complete} name={name} />
             )}
-            {actionRuns === undefined ? null : <HistoryActions history={history} actionRuns={actionRuns} reference={reference} />}
+            {runs ? <HistoryActions graph={graph} reference={reference} /> : null}
           </div>
         ) : null}
       </div>

@@ -1,7 +1,9 @@
-import { createHistoryDouble, type HistoryDouble, type HistoryHostV1, type HistoryInfoV1 } from '@omniviewdev/runtime/ui/v2';
+import { type GraphPageInfo } from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { PageGraph } from './pageGraph';
+import { createPageGraph, type PageGraphDouble } from './testing';
 import { infoOf, POD, recordedOf } from './testing';
 import { useRecording } from './useRecording';
 
@@ -19,10 +21,10 @@ afterEach(() => {
 
 const TEN_MINUTES = 10 * 60_000;
 
-const mount = (history: HistoryHostV1 | undefined) => renderHook((input: HistoryHostV1 | undefined) => useRecording(input), { initialProps: history });
+const mount = (history: PageGraph | undefined) => renderHook((input: PageGraph | undefined) => useRecording(input), { initialProps: history });
 
 /** The host answers the read of that number. */
-async function answer(history: HistoryDouble, index: number, info: HistoryInfoV1) {
+async function answer(history: PageGraphDouble, index: number, info: GraphPageInfo) {
   await act(async () => {
     history.readsOf('info')[index]?.answer(info);
     await Promise.resolve();
@@ -30,7 +32,7 @@ async function answer(history: HistoryDouble, index: number, info: HistoryInfoV1
 }
 
 /** The host's question fails. */
-async function fail(history: HistoryDouble, index: number) {
+async function fail(history: PageGraphDouble, index: number) {
   await act(async () => {
     history.readsOf('info')[index]?.fail(new Error('The history could not be read.'));
     await Promise.resolve();
@@ -38,7 +40,7 @@ async function fail(history: HistoryDouble, index: number) {
 }
 
 /** The host says that what it records changed. */
-function recordingChanged(history: HistoryDouble) {
+function recordingChanged(history: PageGraphDouble) {
   act(() => {
     history.change({ recording: true });
   });
@@ -51,11 +53,11 @@ async function pass(ms: number) {
   });
 }
 
-const stateOf = (info: HistoryInfoV1): string | undefined => info.recording?.types.find((entry) => entry.type === POD)?.state;
+const stateOf = (info: GraphPageInfo): string | undefined => info.recording?.types.find((entry) => entry.type === POD)?.state;
 
 describe('what the page knows of what the host records', () => {
   it('is nothing, and nothing is asked, where there is no handle', async () => {
-    const history = createHistoryDouble();
+    const history = createPageGraph();
     const { result } = mount(undefined);
 
     await pass(TEN_MINUTES);
@@ -65,8 +67,8 @@ describe('what the page knows of what the host records', () => {
   });
 
   it('asks the host once when the handle is first held, and never again for time passing', async () => {
-    const history = createHistoryDouble();
-    const { result } = mount(history.host);
+    const history = createPageGraph();
+    const { result } = mount(history.page);
     expect(history.readsOf('info')).toHaveLength(1);
     expect(result.current).toEqual({ kind: 'reading' });
 
@@ -78,8 +80,8 @@ describe('what the page knows of what the host records', () => {
   });
 
   it('asks again when the host says that what it records changed, and for no other change', async () => {
-    const history = createHistoryDouble();
-    mount(history.host);
+    const history = createPageGraph();
+    mount(history.page);
     await answer(history, 0, infoOf([recordedOf(POD)]));
 
     act(() => {
@@ -92,8 +94,8 @@ describe('what the page knows of what the host records', () => {
   });
 
   it('never has two reads in flight: any number of changes while one is pending is one more read, made when it answers', async () => {
-    const history = createHistoryDouble();
-    mount(history.host);
+    const history = createPageGraph();
+    mount(history.page);
 
     for (let count = 0; count < 5; count += 1) {
       recordingChanged(history);
@@ -109,8 +111,8 @@ describe('what the page knows of what the host records', () => {
   });
 
   it('picks up a kind that moves from starting to recording the moment the host says so, and holds what it knew while the next read is out', async () => {
-    const history = createHistoryDouble();
-    const { result } = mount(history.host);
+    const history = createPageGraph();
+    const { result } = mount(history.page);
     await answer(history, 0, infoOf([recordedOf(POD, { state: 'starting' })]));
     expect(result.current.kind === 'ready' && stateOf(result.current.info)).toBe('starting');
 
@@ -122,8 +124,8 @@ describe('what the page knows of what the host records', () => {
   });
 
   it('keeps the answer it holds when a later read fails, and asks again for the next change and for nothing else', async () => {
-    const history = createHistoryDouble();
-    const { result } = mount(history.host);
+    const history = createPageGraph();
+    const { result } = mount(history.page);
     await answer(history, 0, infoOf([recordedOf(POD)]));
     recordingChanged(history);
     await fail(history, 1);
@@ -138,8 +140,8 @@ describe('what the page knows of what the host records', () => {
   });
 
   it('says it could not read when the first read fails, and is ready when the host says again and answers', async () => {
-    const history = createHistoryDouble();
-    const { result } = mount(history.host);
+    const history = createPageGraph();
+    const { result } = mount(history.page);
     await fail(history, 0);
     expect(result.current).toEqual({ kind: 'failed' });
 
@@ -152,8 +154,8 @@ describe('what the page knows of what the host records', () => {
   });
 
   it('asks nothing while the host says the page is not told of changes, and once when it says it is told again', async () => {
-    const history = createHistoryDouble();
-    mount(history.host);
+    const history = createPageGraph();
+    mount(history.page);
     await answer(history, 0, infoOf([recordedOf(POD)]));
 
     history.live(false);
@@ -168,29 +170,29 @@ describe('what the page knows of what the host records', () => {
   });
 
   it('ends the read in flight and lets go of the host when the page goes, and asks nothing after', async () => {
-    const history = createHistoryDouble();
-    const { unmount } = mount(history.host);
-    expect(history.listening()).toEqual({ changes: 1, live: 1 });
+    const history = createPageGraph();
+    const { unmount } = mount(history.page);
+    expect(history.listening()).toBeGreaterThan(0);
 
     unmount();
     recordingChanged(history);
     await pass(TEN_MINUTES);
 
     expect(history.readsOf('info')[0]?.aborted()).toBe(true);
-    expect(history.listening()).toEqual({ changes: 0, live: 0 });
+    expect(history.listening()).toBe(0);
     expect(history.readsOf('info')).toHaveLength(1);
   });
 
   it('starts over for another handle: reading, then what that host says, and the old handle is no longer followed', async () => {
-    const first = createHistoryDouble();
-    const second = createHistoryDouble();
-    const { result, rerender } = mount(first.host);
+    const first = createPageGraph();
+    const second = createPageGraph();
+    const { result, rerender } = mount(first.page);
     await answer(first, 0, infoOf([recordedOf(POD)]));
     expect(result.current.kind).toBe('ready');
 
-    rerender(second.host);
+    rerender(second.page);
     expect(result.current).toEqual({ kind: 'reading' });
-    expect(first.listening()).toEqual({ changes: 0, live: 0 });
+    expect(first.listening()).toBe(0);
     await answer(second, 0, infoOf([recordedOf(POD, { state: 'starting' })]));
 
     expect(result.current.kind === 'ready' && stateOf(result.current.info)).toBe('starting');

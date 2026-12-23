@@ -1,8 +1,10 @@
 import type { ContextV1, DetailListSection, DetailSource } from '@omniviewdev/runtime/ui/pages/v1';
-import { createHistoryDouble, type GraphHistoryNeighbourhood, type HistoryDouble, type HistoryHostV1, type HistoryInfoV1, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
+import { type GraphNeighbourhood, type GraphPageInfo, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import type { PageGraph } from '../history/pageGraph';
+import { createPageGraph, type PageGraphDouble, targetOf } from '../history/testing';
 import { CONFIG_MAP, DEPLOYMENT, POD, REPLICA_SET, infoOf, neighbourhoodOf, recordedOf, referenceOf } from '../history/testing';
 
 import type { UsedByPlan } from './plan';
@@ -19,16 +21,14 @@ const OWN = { id: 'facts', kind: 'kv', title: 'Facts', rows: [] } as const;
 const OVERVIEW = { kind: 'overview', sections: [OWN] } as const;
 
 const sourceOf = (view: DetailSource['view'] = { tabs: { overview: OVERVIEW } }): DetailSource => ({ state: { kind: 'ready' }, view, refreshing: false, refresh: async () => undefined });
-const contextOf = (history: HistoryHostV1 | undefined): ContextV1 => ({ plugin: 'kubernetes', route: { page: 'configmap', connection: 'north', params: { namespace: 'shop', name: 'app-config' } }, ...(history === undefined ? {} : { history }) });
-
-type Mounted = { readonly history: HistoryHostV1 | undefined; readonly reference: ResourceReference | undefined; readonly source: DetailSource; readonly usedBy: boolean; readonly plan?: UsedByPlan };
+type Mounted = { readonly history: PageGraph | undefined; readonly reference: ResourceReference | undefined; readonly source: DetailSource; readonly usedBy: boolean; readonly plan?: UsedByPlan };
 
 const planOf = (reference: ResourceReference): UsedByPlan => ({ scope: 'shop', subject: 'this ConfigMap', reference, qualified: false });
 
 function mount(over: Partial<Mounted> = {}) {
   const props: Mounted = { history: undefined, reference: CONFIG, source: sourceOf(), usedBy: true, ...over };
   return renderHook(
-    (input: Mounted) => useRelatedSections(input.source, { context: contextOf(input.history), reference: input.reference, usedBy: input.plan ?? (input.usedBy && input.reference !== undefined ? planOf(input.reference) : undefined), resolve: () => undefined }),
+    (input: Mounted) => useRelatedSections(input.source, { graph: input.history, reference: input.reference, usedBy: input.plan ?? (input.usedBy && input.reference !== undefined ? planOf(input.reference) : undefined), resolve: () => undefined }),
     { initialProps: props },
   );
 }
@@ -36,7 +36,7 @@ function mount(over: Partial<Mounted> = {}) {
 const FOLLOWED = [recordedOf(CONFIG_MAP, { details: 'sensitive' }), recordedOf(POD)];
 const UNAVAILABLE = { code: 'UNAVAILABLE', title: 'Unavailable', message: 'The history of this kind is not being read just now.' };
 
-async function know(history: HistoryDouble, info: HistoryInfoV1 = infoOf(FOLLOWED)) {
+async function know(history: PageGraphDouble, info: GraphPageInfo = infoOf(FOLLOWED)) {
   await act(async () => {
     history.readsOf('info')[0]?.answer(info);
     await Promise.resolve();
@@ -49,7 +49,7 @@ const card = (source: DetailSource): DetailListSection | undefined => {
 };
 
 /** What the host answers for the object: the Pods of a Deployment, and the Deployment's own template. */
-const api = (pods: readonly string[]): GraphHistoryNeighbourhood =>
+const api = (pods: readonly string[]): GraphNeighbourhood =>
   neighbourhoodOf(
     [{ reference: CONFIG, depth: 0 }, { reference: referenceOf(DEPLOYMENT, 'api'), depth: -1 }, { reference: referenceOf(REPLICA_SET, 'api-7d9'), depth: -2 }, ...pods.map((id) => ({ reference: referenceOf(POD, id), depth: -1 }))],
     [
@@ -62,7 +62,7 @@ const api = (pods: readonly string[]): GraphHistoryNeighbourhood =>
     ],
   );
 
-async function answer(history: HistoryDouble, index: number, value: GraphHistoryNeighbourhood) {
+async function answer(history: PageGraphDouble, index: number, value: GraphNeighbourhood) {
   await act(async () => {
     history.readsOf('neighbourhood')[index]?.answer(value);
     await Promise.resolve();
@@ -76,8 +76,8 @@ describe('when the card is drawn', () => {
   });
 
   it('is not until the host has said what it records, and then it is drawn last in the Overview, reading what uses the object', async () => {
-    const history = createHistoryDouble();
-    const props = { history: history.host, source: sourceOf() };
+    const history = createPageGraph();
+    const props = { history: history.page, source: sourceOf() };
     const { result } = mount(props);
     expect(result.current).toBe(props.source);
 
@@ -86,16 +86,16 @@ describe('when the card is drawn', () => {
     expect(result.current.view?.tabs.overview).toMatchObject({ kind: 'overview', sections: [OWN, { id: 'usedby', kind: 'list', title: 'Used by', placement: 'aside' }] });
     expect(card(result.current)?.rows).toMatchObject([{ id: 'loading', title: { text: 'Reading what uses this' } }]);
     expect(history.readsOf('neighbourhood')).toHaveLength(1);
-    expect(history.readsOf('neighbourhood')[0]?.request).toEqual({ reference: CONFIG, up: 3, down: 0, relationships: ['uses', 'owns'], maxNodes: 250 });
+    expect(history.readsOf('neighbourhood')[0]?.request).toEqual({ target: targetOf(history, CONFIG), up: 3, down: 0, relationships: ['uses', 'owns'], maxNodes: 250 });
   });
 
   it('is not, and nothing is read, for a kind that has no such card, for a kind the host does not follow, and before the object is shown', async () => {
-    const none = createHistoryDouble();
-    const unfollowed = createHistoryDouble();
-    const unshown = createHistoryDouble();
-    const a = mount({ history: none.host, usedBy: false });
-    const b = mount({ history: unfollowed.host });
-    const c = mount({ history: unshown.host, source: { ...sourceOf(), view: undefined } });
+    const none = createPageGraph();
+    const unfollowed = createPageGraph();
+    const unshown = createPageGraph();
+    const a = mount({ history: none.page, usedBy: false });
+    const b = mount({ history: unfollowed.page });
+    const c = mount({ history: unshown.page, source: { ...sourceOf(), view: undefined } });
 
     await know(none);
     await know(unfollowed, infoOf([recordedOf(POD)]));
@@ -110,20 +110,20 @@ describe('when the card is drawn', () => {
   });
 
   it('reads nothing of the history for a kind that has no such card: not what it records, not what uses the object, and it listens to nothing', async () => {
-    const history = createHistoryDouble();
-    const { result } = mount({ history: history.host, usedBy: false });
+    const history = createPageGraph();
+    const { result } = mount({ history: history.page, usedBy: false });
 
     await act(async () => Promise.resolve());
 
     expect(card(result.current)).toBeUndefined();
     expect(history.readsOf('info')).toHaveLength(0);
     expect(history.readsOf('neighbourhood')).toHaveLength(0);
-    expect(history.listening()).toEqual({ changes: 0, live: 0 });
+    expect(history.listening()).toBe(0);
   });
 
   it('is a can\'t tell, and nothing is read, when the host does not read Pods: it is never a zero', async () => {
-    const history = createHistoryDouble();
-    const { result } = mount({ history: history.host });
+    const history = createPageGraph();
+    const { result } = mount({ history: history.page });
 
     await know(history, infoOf([recordedOf(CONFIG_MAP, { details: 'sensitive' }), recordedOf(POD, { state: 'stopped' })]));
 
@@ -133,8 +133,8 @@ describe('when the card is drawn', () => {
   });
 
   it('says that the history is being cleared and reads nothing until it has finished', async () => {
-    const history = createHistoryDouble();
-    const { result } = mount({ history: history.host });
+    const history = createPageGraph();
+    const { result } = mount({ history: history.page });
 
     await know(history, infoOf(FOLLOWED, { recording: { connected: true, environment: false, clearing: true, types: FOLLOWED, unrecordedRelationships: [] } }));
 
@@ -145,8 +145,8 @@ describe('when the card is drawn', () => {
 
 describe('what the card says as the answers come', () => {
   it('counts what uses the object once the answer is whole, as one row for the Deployment with its Pods', async () => {
-    const history = createHistoryDouble();
-    const { result } = mount({ history: history.host });
+    const history = createPageGraph();
+    const { result } = mount({ history: history.page });
     await know(history);
 
     await answer(history, 0, api(['api-7d9-a', 'api-7d9-b']));
@@ -155,8 +155,8 @@ describe('what the card says as the answers come', () => {
   });
 
   it('follows the Pods that come and go: it reads again when the host says the history changed, and says the new number', async () => {
-    const history = createHistoryDouble();
-    const { result } = mount({ history: history.host });
+    const history = createPageGraph();
+    const { result } = mount({ history: history.page });
     await know(history);
     await answer(history, 0, api(['api-7d9-a']));
     expect(card(result.current)?.rows).toMatchObject([{ meta: { text: '1 Pod' } }]);
@@ -181,8 +181,8 @@ describe('what the card says as the answers come', () => {
   });
 
   it('does not read again for a change that is not of the history\'s data or of what it records', async () => {
-    const history = createHistoryDouble();
-    mount({ history: history.host });
+    const history = createPageGraph();
+    mount({ history: history.page });
     await know(history);
     await answer(history, 0, api([]));
 
@@ -195,8 +195,8 @@ describe('what the card says as the answers come', () => {
   });
 
   it('says that more may use the object, with no count, when a part of the namespace was not observed, and never that nothing does', async () => {
-    const history = createHistoryDouble();
-    const { result } = mount({ history: history.host });
+    const history = createPageGraph();
+    const { result } = mount({ history: history.page });
     await know(history);
 
     await answer(history, 0, neighbourhoodOf([{ reference: CONFIG, depth: 0 }], [], { coverage: { partial: true, unobserved: [], unobservedTotal: 1, historyStart: '', beforeHistoryStart: false, skipped: [] } }));
@@ -206,8 +206,8 @@ describe('what the card says as the answers come', () => {
   });
 
   it('says the read failed with a Retry that reads again, and says not read yet for a kind the host is about to read', async () => {
-    const history = createHistoryDouble();
-    const { result } = mount({ history: history.host });
+    const history = createPageGraph();
+    const { result } = mount({ history: history.page });
     await know(history);
 
     await act(async () => {
@@ -236,12 +236,12 @@ describe('what the card says as the answers come', () => {
   });
 
   it('shows the first rows, offers all of them and goes back, and begins closed again for another object', async () => {
-    const history = createHistoryDouble();
+    const history = createPageGraph();
     const many = neighbourhoodOf(
       [{ reference: CONFIG, depth: 0 }, ...Array.from({ length: SHOWN + 2 }, (_, index) => ({ reference: referenceOf(DEPLOYMENT, `w${String(index).padStart(2, '0')}`), depth: -1 }))],
       Array.from({ length: SHOWN + 2 }, (_, index) => ({ source: 1 + index, target: 0, type: 'uses' })),
     );
-    const { result, rerender } = mount({ history: history.host });
+    const { result, rerender } = mount({ history: history.page });
     await know(history);
     await answer(history, 0, many);
     expect(card(result.current)?.rows).toHaveLength(SHOWN);
@@ -253,17 +253,17 @@ describe('what the card says as the answers come', () => {
     expect(card(result.current)?.action?.label).toBe('Show fewer');
 
     act(() => {
-      rerender({ history: history.host, reference: referenceOf(CONFIG_MAP, 'other'), source: sourceOf(), usedBy: true });
+      rerender({ history: history.page, reference: referenceOf(CONFIG_MAP, 'other'), source: sourceOf(), usedBy: true });
     });
     await answer(history, 1, many);
     expect(card(result.current)?.rows).toHaveLength(SHOWN);
   });
 
   it('keeps what the page added to its Overview and the host\'s outlets, and leaves the other tabs as they were', async () => {
-    const history = createHistoryDouble();
+    const history = createPageGraph();
     const outlet = { point: 'k8s.configmap.overview', context: {} };
     const source = sourceOf({ tabs: { overview: { ...OVERVIEW, outlets: [outlet] }, editor: { kind: 'custom', content: 'editor' } } });
-    const { result } = mount({ history: history.host, source });
+    const { result } = mount({ history: history.page, source });
     await know(history);
 
     expect(result.current.view?.tabs.overview).toMatchObject({ outlets: [outlet], sections: [OWN, { id: 'usedby' }] });
@@ -272,13 +272,13 @@ describe('what the card says as the answers come', () => {
   });
 
   it('stops listening when the page goes', async () => {
-    const history = createHistoryDouble();
-    const { unmount } = mount({ history: history.host });
+    const history = createPageGraph();
+    const { unmount } = mount({ history: history.page });
     await know(history);
 
     unmount();
 
-    expect(history.listening()).toEqual({ changes: 0, live: 0 });
+    expect(history.listening()).toBe(0);
   });
 });
 
@@ -288,13 +288,13 @@ describe('the card of the object another is bound to', () => {
   const CLAIM = referenceOf(PVC, 'data');
 
   it('reads the history for the claim, and not for the volume the page is of', async () => {
-    const history = createHistoryDouble();
+    const history = createPageGraph();
     const volume = referenceOf(PV, 'pv-1', '');
-    const { result } = mount({ history: history.host, reference: volume, plan: { ...planOf(CLAIM), subject: 'claim shop/data' } });
+    const { result } = mount({ history: history.page, reference: volume, plan: { ...planOf(CLAIM), subject: 'claim shop/data' } });
 
     await know(history, infoOf([recordedOf(PVC), recordedOf(POD)]));
 
-    expect(history.readsOf('neighbourhood')[0]?.request).toEqual({ reference: CLAIM, up: 3, down: 0, relationships: ['uses', 'owns'], maxNodes: 250 });
+    expect(history.readsOf('neighbourhood')[0]?.request).toEqual({ target: targetOf(history, CLAIM), up: 3, down: 0, relationships: ['uses', 'owns'], maxNodes: 250 });
     expect(card(result.current)?.rows).toMatchObject([{ id: 'loading' }]);
     await answer(history, 0, neighbourhoodOf([{ reference: CLAIM, depth: 0 }], []));
     expect(card(result.current)).toMatchObject({ count: 0, rows: [{ title: { text: 'Not used by any Pod in shop' }, detail: 'No Pod or workload in shop refers to claim shop/data.' }] });

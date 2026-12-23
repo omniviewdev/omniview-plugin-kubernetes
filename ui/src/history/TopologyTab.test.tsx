@@ -1,9 +1,10 @@
 import { expectNoProse } from '@omniviewdev/runtime/ui/testing';
-import { createHistoryDouble, type GraphHistoryNeighbourhood, type HistoryDouble } from '@omniviewdev/runtime/ui/v2';
+import { type GraphNeighbourhood } from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Followed } from './recording';
+import { createPageGraph, type PageGraphDouble, targetOf } from './testing';
 import { COMPLETE, CONFIG_MAP, COVERAGE, DEPLOYMENT, DEPLOYMENT_REFERENCE, POD, POD_REFERENCE, REPLICA_SET, at, coverageOf, neighbourhoodOf, referenceOf } from './testing';
 import { TopologyTab } from './TopologyTab';
 import { HISTORY, MARKS, TOPOLOGY } from './words';
@@ -19,7 +20,7 @@ const SET_REFERENCE = referenceOf(REPLICA_SET, 'web-7d');
 
 const UNAVAILABLE = { code: 'UNAVAILABLE', title: 'Unavailable', message: 'The history of this kind is not being read just now.' };
 
-const AROUND = (over: Partial<GraphHistoryNeighbourhood> = {}) =>
+const AROUND = (over: Partial<GraphNeighbourhood> = {}) =>
   neighbourhoodOf(
     [
       { reference: POD_REFERENCE, depth: 0 },
@@ -42,20 +43,20 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function mount(over: { readonly followed?: Followed; readonly show?: Parameters<typeof createHistoryDouble>[0] } = {}) {
-  const history = createHistoryDouble(over.show);
-  const view = render(<TopologyTab history={history.host} reference={POD_REFERENCE} followed={over.followed ?? FOLLOWED} name="web-7d9" historyStart={COVERAGE.historyStart} />);
+function mount(over: { readonly followed?: Followed; readonly show?: Parameters<typeof createPageGraph>[0] } = {}) {
+  const history = createPageGraph(over.show);
+  const view = render(<TopologyTab page={history.page} reference={POD_REFERENCE} followed={over.followed ?? FOLLOWED} name="web-7d9" historyStart={COVERAGE.historyStart} />);
   return { history, ...view };
 }
 
-async function answer(history: HistoryDouble, read: GraphHistoryNeighbourhood = AROUND(), index = 0) {
+async function answer(history: PageGraphDouble, read: GraphNeighbourhood = AROUND(), index = 0) {
   await act(async () => {
     history.readsOf('neighbourhood')[index]?.answer(read);
     await Promise.resolve();
   });
 }
 
-async function answerStrip(history: HistoryDouble, gaps: Parameters<typeof coverageOf>[0] = []) {
+async function answerStrip(history: PageGraphDouble, gaps: Parameters<typeof coverageOf>[0] = []) {
   await act(async () => {
     history.readsOf('coverage').at(-1)?.answer(coverageOf(gaps));
     history.readsOf('changes').at(-1)?.answer({ nodes: [], edges: [], next: '', coverage: COVERAGE, truncation: COMPLETE });
@@ -83,7 +84,7 @@ describe('what the tab asks', () => {
 
     const [read] = history.readsOf('neighbourhood');
 
-    expect(read?.request).toEqual({ reference: POD_REFERENCE, up: 2, down: 2, maxNodes: 60 });
+    expect(read?.request).toEqual({ target: targetOf(history, POD_REFERENCE), up: 2, down: 2, maxNodes: 60 });
   });
 
   it('asks what the strip needs once it knows which populations are in view: the stretches observed, and the changes, for the range it draws', async () => {
@@ -100,7 +101,7 @@ describe('what the tab asks', () => {
       { type: DEPLOYMENT, scope: [{ dimension: 'namespace', value: 'shop' }] },
     ]);
     expect(coverage?.request.from).toBe(changes?.request.from);
-    expect(changes?.request).toMatchObject({ reference: POD_REFERENCE, up: 2, down: 2, limit: 500 });
+    expect(changes?.request).toMatchObject({ target: { reference: POD_REFERENCE }, up: 2, down: 2, limit: 500 });
   });
 
   it('ends what it asked when the page goes', async () => {
@@ -357,7 +358,7 @@ describe('the same neighbourhood in Rings and Structure', () => {
       history.live(true);
     });
     expect(history.readsOf('neighbourhood')).toHaveLength(2);
-    expect(history.readsOf('neighbourhood')[1]?.request).toEqual({ reference: POD_REFERENCE, up: 2, down: 2, maxNodes: 60 });
+    expect(history.readsOf('neighbourhood')[1]?.request).toEqual({ target: targetOf(history, POD_REFERENCE), up: 2, down: 2, maxNodes: 60 });
   });
 
   it.each([
@@ -372,7 +373,7 @@ describe('the same neighbourhood in Rings and Structure', () => {
       await vi.advanceTimersByTimeAsync(300);
     });
     const instant = at('2026-12-04T23:45:00Z');
-    expect(history.readsOf('neighbourhood')[1]?.request).toEqual({ reference: POD_REFERENCE, up: 2, down: 2, maxNodes: 60, at: instant });
+    expect(history.readsOf('neighbourhood')[1]?.request).toEqual({ target: targetOf(history, POD_REFERENCE), up: 2, down: 2, maxNodes: 60, at: instant });
     await answer(history, neighbourhoodOf(
       [
         { reference: POD_REFERENCE, depth: 0 },
@@ -387,7 +388,7 @@ describe('the same neighbourhood in Rings and Structure', () => {
     expect(screen.getByRole('row', { name: /^web-7d\s/ })).toHaveTextContent('Replaced');
     expect(screen.getByRole('row', { name: /^web\s/ })).toHaveTextContent('Removed');
     fireEvent.click(screen.getByRole('button', { name: HISTORY.openInGraph }));
-    expect(history.shown()).toEqual([{ reference: POD_REFERENCE, at: instant }]);
+    expect(history.shown()).toEqual([{ target: targetOf(history, POD_REFERENCE), at: instant }]);
 
     act(() => {
       history.change({ data: true });
@@ -430,7 +431,7 @@ describe('a kind the host is about to read', () => {
 });
 
 describe('following the history', () => {
-  const changed = (history: HistoryDouble, times = 1) => {
+  const changed = (history: PageGraphDouble, times = 1) => {
     for (let count = 0; count < times; count += 1) {
       act(() => {
         history.change({ data: true });
@@ -439,7 +440,7 @@ describe('following the history', () => {
   };
 
   /** Every read the tab made is answered: the graph, and then the strip. */
-  const settle = async (history: HistoryDouble) => {
+  const settle = async (history: PageGraphDouble) => {
     await answer(history, AROUND(), history.readsOf('neighbourhood').length - 1);
     await act(async () => {
       for (const read of history.readsOf('coverage')) {
@@ -530,22 +531,22 @@ describe('following the history', () => {
     await settle(history);
 
     unmount();
-    expect(history.listening()).toEqual({ changes: 0, live: 0 });
+    expect(history.listening()).toBe(0);
     changed(history, 3);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(TEN_MINUTES);
     });
     expect(history.reads()).toHaveLength(3);
 
-    render(<TopologyTab history={history.host} reference={POD_REFERENCE} followed={FOLLOWED} name="web-7d9" historyStart={COVERAGE.historyStart} />);
+    render(<TopologyTab page={history.page} reference={POD_REFERENCE} followed={FOLLOWED} name="web-7d9" historyStart={COVERAGE.historyStart} />);
 
     expect(history.readsOf('neighbourhood')).toHaveLength(2);
   });
 
   it('is the glyph that turns and the one word of the Graph page, and reads nothing, while the host is clearing the history, and begins to read when it has', async () => {
-    const history = createHistoryDouble();
+    const history = createPageGraph();
     const clearing: Followed = { ...FOLLOWED, state: 'clearing' };
-    const { container, rerender } = render(<TopologyTab history={history.host} reference={POD_REFERENCE} followed={clearing} name="web-7d9" historyStart={COVERAGE.historyStart} />);
+    const { container, rerender } = render(<TopologyTab page={history.page} reference={POD_REFERENCE} followed={clearing} name="web-7d9" historyStart={COVERAGE.historyStart} />);
 
     expect(screen.getByRole('img', { name: 'Clearing' }).getAttribute('data-ov-spin')).toBe('true');
     expect(screen.queryByLabelText(TOPOLOGY.canvas('web-7d9'))).toBeNull();
@@ -556,7 +557,7 @@ describe('following the history', () => {
     });
     expect(history.reads()).toHaveLength(0);
 
-    rerender(<TopologyTab history={history.host} reference={POD_REFERENCE} followed={FOLLOWED} name="web-7d9" historyStart={COVERAGE.historyStart} />);
+    rerender(<TopologyTab page={history.page} reference={POD_REFERENCE} followed={FOLLOWED} name="web-7d9" historyStart={COVERAGE.historyStart} />);
 
     expect(screen.queryByRole('img', { name: 'Clearing' })).toBeNull();
     expect(history.readsOf('neighbourhood')).toHaveLength(1);
@@ -570,7 +571,7 @@ describe('the way to the Graph page', () => {
 
     fireEvent.click(screen.getByRole('button', { name: HISTORY.openInGraph }));
 
-    expect(history.shown()).toEqual([{ reference: POD_REFERENCE }]);
+    expect(history.shown()).toEqual([{ target: targetOf(history, POD_REFERENCE) }]);
   });
 
   it('says that the Graph page did not open with the glyph and the colour of the command, and gives the host’s reason as its tip, not as text on the page', async () => {

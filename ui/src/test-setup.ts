@@ -42,3 +42,20 @@ dialog.showModal ??= function showModal(this: HTMLDialogElement) {
 dialog.close ??= function close(this: HTMLDialogElement) {
   this.removeAttribute('open');
 };
+
+vi.mock('@omniviewdev/runtime/ui/v2', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@omniviewdev/runtime/ui/v2')>();
+  const { useFollowed } = await import('./history/fakeBinding');
+  const { QueryClientContext } = await import('@tanstack/react-query');
+  const { useContext } = await import('react');
+  return {
+    ...actual,
+    useBinding: (binding: Parameters<typeof actual.useBinding>[0], projection?: Parameters<typeof actual.useBinding>[1]) => {
+      const followed = useFollowed(binding as Parameters<typeof useFollowed>[0]);
+      // The runtime's own hook needs a query client, which a tree has or has not for as long as it lives: a part that binds only the graph is drawn without one.
+      const client = useContext(QueryClientContext);
+      const real = client === undefined ? undefined : actual.useBinding(binding?.source === 'graph' ? undefined : binding, projection);
+      return followed ?? real ?? { data: undefined, state: { phase: 'idle', freshness: 'stale', coverage: 'unknown' }, generation: 0, refresh: () => Promise.resolve(undefined) };
+    },
+  };
+});

@@ -6,6 +6,7 @@ import { createElement, Fragment, useEffect, useMemo } from 'react';
 import { connectionFace, namespacesFace, useChosenConnection } from '../../connection';
 import { useCapabilities } from '../../extensions/capabilities';
 import { locateObject } from '../../extensions/object';
+import { usePageGraph } from '../../history/pageGraph';
 import { useHistoryTabs } from '../../history/useHistoryTabs';
 import type { TemplateSubject } from '../../podspec/subject';
 import { containersTab } from '../../podspec/tab/view';
@@ -198,8 +199,9 @@ export function useKindDetailPage(
   const readable = readableRoute && connection.unambiguous && view.readableRecord !== undefined && view.readableTarget !== undefined;
   // The person's Refresh reads the object's collection, and it is heard by the sections whose reads nothing follows, so that they are read again with it.
   const { onRefresh, refresh } = useRefreshes(view.refresh);
+  const graph = usePageGraph(context, record?.route.connection ?? route.connection);
   const added = (kind.detail.useSections ?? noSections)({
-    history: context.history,
+    graph,
     pluginID: plugin,
     shown: record,
     record: readable ? view.readableRecord : undefined,
@@ -230,9 +232,9 @@ export function useKindDetailPage(
   };
   const edited = useSource(source, view, kind, context, selected, current && connection.unambiguous);
   // The history's tabs, where the window has a history of this connection and the host records the kind: the view's `extraTabs`.
-  const withHistory = useHistoryTabs(edited.source, { context, reference: record?.record.reference, name, kind: kind.kind });
+  const withHistory = useHistoryTabs(edited.source, { graph, reference: record?.record.reference, name, kind: kind.kind });
   // The cards that follow the other objects of the connection (Used by), from the same history, and none where the page has no history or the kind has no such card.
-  const withRelated = useRelatedSections(withHistory, { context, reference: record?.record.reference, usedBy: usedByPlan(kind.detail.usedBy, record, { kind: kind.kind, namespace }), resolve });
+  const withRelated = useRelatedSections(withHistory, { graph, reference: record?.record.reference, usedBy: usedByPlan(kind.detail.usedBy, record, { kind: kind.kind, namespace }), resolve });
   const displayedDeleteTarget = source.view === undefined ? undefined : deleteTarget;
 
   // The lane is declared from the first render, whatever is not known yet (`connectionFace`): the host reserves it while a plugin loads, and a page that gains it later moves.

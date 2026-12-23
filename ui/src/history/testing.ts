@@ -1,18 +1,22 @@
 import { instantFromMillis } from '@omniviewdev/kit';
+import { createGraphDouble, type GraphDoubleRead, type GraphOperation } from '@omniviewdev/runtime/ui/testing';
 import type {
-  GraphHistoryCoverage,
-  GraphHistoryCoverageResult,
-  GraphHistoryNeighbourhood,
+  GraphCoverage,
+  GraphCoverageResult,
+  GraphNeighbourhood,
   GraphHistoryRecordedType,
-  GraphHistoryResource,
-  GraphHistoryVersion,
-  GraphHistoryVersions,
-  HistoryInfoV1,
+  GraphResource,
+  GraphVersion,
+  GraphHistoryResult,
+  GraphPageInfo,
   ResourceReference,
 } from '@omniviewdev/runtime/ui/v2';
 
+import { followedOf } from './fakeBinding';
+import type { PageGraph } from './pageGraph';
+
 // What the tests of the History and Topology tabs are built from: a Pod and a Deployment of one connection, the versions and neighbourhoods the host would answer for them, and what the host says it records. The history is the test
-// double's (`createHistoryDouble` of the runtime's entry): nothing here reads a host.
+// double's (`createPageGraph` of the runtime's entry): nothing here reads a host.
 
 export const POD = 'k8s:/pods';
 export const DEPLOYMENT = 'k8s:apps/deployments';
@@ -29,34 +33,34 @@ export const DEPLOYMENT_REFERENCE = referenceOf(DEPLOYMENT, 'web');
 
 export const HISTORY_START = at('2026-12-01T00:00:00Z');
 
-export const COVERAGE: GraphHistoryCoverage = { partial: false, unobserved: [], unobservedTotal: 0, historyStart: HISTORY_START, beforeHistoryStart: false, skipped: [] };
+export const COVERAGE: GraphCoverage = { partial: false, unobserved: [], unobservedTotal: 0, historyStart: HISTORY_START, beforeHistoryStart: false, skipped: [] };
 export const COMPLETE = { truncated: false, causes: [] } as const;
 
-export function versionOf(over: Partial<GraphHistoryVersion> & { readonly from: string }): GraphHistoryVersion {
+export function versionOf(over: Partial<GraphVersion> & { readonly from: string }): GraphVersion {
   return { fromGap: '', to: '', toGap: '', incarnation: 'uid-1', labels: {}, withheldLabels: [], attributes: null, endReason: '', sourceRevision: '1', eventTime: '', endEventTime: '', ...over };
 }
 
-export const versionsOf = (list: readonly GraphHistoryVersion[], over: Partial<GraphHistoryVersions> = {}): GraphHistoryVersions => ({ versions: list, next: '', coverage: COVERAGE, truncation: COMPLETE, ...over });
+export const versionsOf = (list: readonly GraphVersion[], over: Partial<GraphHistoryResult> = {}): GraphHistoryResult => ({ versions: list, next: '', coverage: COVERAGE, truncation: COMPLETE, ...over });
 
 /** What the coverage of the object's population says: observed since the start of the history, with the gaps given. */
-export function coverageOf(gaps: ReadonlyArray<{ readonly from: string; readonly to: string }> = []): GraphHistoryCoverageResult {
+export function coverageOf(gaps: ReadonlyArray<{ readonly from: string; readonly to: string }> = []): GraphCoverageResult {
   return { populations: [{ population: { type: POD, scope: 'namespace=shop' }, firstObserved: HISTORY_START, observedSince: HISTORY_START, gaps }], coverage: COVERAGE, truncation: COMPLETE };
 }
 
 export const recordedOf = (type: string, over: Partial<GraphHistoryRecordedType> = {}): GraphHistoryRecordedType => ({ type, state: 'recording', partial: false, details: 'recorded', ...over });
 
-export function infoOf(types: readonly GraphHistoryRecordedType[], over: Partial<HistoryInfoV1> = {}): HistoryInfoV1 {
+export function infoOf(types: readonly GraphHistoryRecordedType[], over: Partial<GraphPageInfo> = {}): GraphPageInfo {
   return { available: true, historyStart: HISTORY_START, neighbourhoodDepth: 2, recording: { connected: true, environment: true, types, unrecordedRelationships: [] }, ...over };
 }
 
-const resourceOf = ({ address }: ResourceReference): GraphHistoryResource => ({ pluginID: 'kubernetes', route: { connection: 'north' }, reference: { address }, addressKey: JSON.stringify(address) });
+const resourceOf = ({ address }: ResourceReference): GraphResource => ({ pluginID: 'kubernetes', route: { connection: 'north' }, reference: { address }, addressKey: JSON.stringify(address) });
 
 /** A neighbourhood: the first resource is the one asked about; `depth` is signed, as the host's is. */
 export function neighbourhoodOf(
   nodes: ReadonlyArray<{ readonly reference: ResourceReference; readonly depth: number; readonly state?: 'live' | 'historical' | 'removed'; readonly unresolved?: boolean }>,
   edges: ReadonlyArray<{ readonly source: number; readonly target: number; readonly type: string; readonly label?: string; readonly from?: string; readonly to?: string }> = [],
-  over: Partial<GraphHistoryNeighbourhood> = {},
-): GraphHistoryNeighbourhood {
+  over: Partial<GraphNeighbourhood> = {},
+): GraphNeighbourhood {
   return {
     nodes: nodes.map(({ reference, depth, state = 'live', unresolved = false }) => ({ resource: resourceOf(reference), depth, state, unresolved })),
     edges: edges.map(({ source, target, type, label = '', from = HISTORY_START, to = '' }) => ({ source, target, type, label, from, to })),
@@ -65,3 +69,43 @@ export function neighbourhoodOf(
     ...over,
   };
 }
+
+let pages = 0;
+
+/** The graph of a page under test: the runtime's double of `ctx.graph`, and the followed reads a test moves. `change` says what the host's followed reads would: `data` moves the changes, `recording` the info. */
+export function createPageGraph(show?: Parameters<typeof createGraphDouble>[0]) {
+  pages += 1;
+  const double = createGraphDouble(show);
+  const connection = `history-${String(pages)}`;
+  const store = followedOf(connection);
+  const page: PageGraph = { host: double.host, pluginID: 'kubernetes', route: { connection } };
+  const tell = (): void => {
+    store.version += 1;
+    for (const listener of [...store.listeners]) {
+      listener();
+    }
+  };
+
+  return {
+    page,
+    host: double.host,
+    reads: (): readonly GraphDoubleRead[] => double.reads(),
+    readsOf: <Operation extends GraphOperation>(operation: Operation) => double.readsOf(operation),
+    shown: double.shown,
+    change: (flags: { readonly data?: boolean; readonly recording?: boolean; readonly record?: boolean } = {}): void => {
+      store.changes += flags.data === true ? 1 : 0;
+      store.info += flags.recording === true ? 1 : 0;
+      tell();
+    },
+    live: (live: boolean): void => {
+      store.live = live;
+      tell();
+    },
+    listening: (): number => store.listeners.size,
+  };
+}
+
+export type PageGraphDouble = ReturnType<typeof createPageGraph>;
+
+/** What a read about an object of this page is asked of: the plugin, the connection and the object. */
+export const targetOf = (history: PageGraphDouble, reference: ResourceReference) => ({ pluginID: history.page.pluginID, route: history.page.route, reference });

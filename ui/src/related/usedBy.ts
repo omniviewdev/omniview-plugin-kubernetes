@@ -1,4 +1,4 @@
-import type { GraphHistoryNeighbourhood } from '@omniviewdev/runtime/ui/v2';
+import type { GraphNeighbourhood } from '@omniviewdev/runtime/ui/v2';
 
 // What uses an object, as the host's history of the connection says it: the neighbourhood of the object, read upwards along the relationships `uses` (a Pod or a workload that reads it) and `owns` (what makes a Pod), as one list of the
 // things that use it with a Pod grouped under what makes it. The plugin reads nothing else: no list of Pods and no list of anything is held here, and the derivation is over the one answer the host gives, so that the day the history answers "who
@@ -62,7 +62,7 @@ const byName = (a: User, b: User): number => a.name.localeCompare(b.name, 'en') 
  * The things that use the object a read is of (its first node), each once, with the Pods that use it grouped under what makes them (a Deployment, a CronJob), as far up as the read went. A Pod whose owner the read does not hold is a row of its
  * own, and so is a resource that makes nothing the object is used through. An edge that does not end at the object, and a relationship that is neither of the two above, name nothing here.
  */
-export function usedByOf(read: GraphHistoryNeighbourhood): UsedBy {
+export function usedByOf(read: GraphNeighbourhood): UsedBy {
   const { nodes, edges } = read;
   const unobserved = read.coverage.partial;
   // The read is bounded in depth on purpose (the Ingresses of a Service are one step up): a read that stopped at the depth it was asked for is not cut. A bound on how many it holds is.

@@ -1,7 +1,7 @@
-import { isCancelledError, sameNeighbourhood, type GraphHistoryNeighbourhood, type HistoryHostV1, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
-import { useCallback, useEffect, useState } from 'react';
+import { isCancelledError, sameNeighbourhood, type GraphNeighbourhood, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
+import { useCallback, useState } from 'react';
 
-import { follow } from '../history/follow';
+import { useFollowedRead, useMoves, type PageGraph } from '../history/pageGraph';
 import { isUnavailable } from '../history/unavailable';
 
 import { MAX_NODES, OWNS, UP, USES, usedByOf, type UsedBy } from './usedBy';
@@ -20,7 +20,7 @@ const FAILED = { kind: 'failed' } as const satisfies UsedByRead;
 /** What uses an object, as the card of a ConfigMap, a Secret, an account or a claim reads it: a Pod or a workload that reads it, and what makes a Pod. */
 const USERS: readonly string[] = [USES, OWNS];
 
-type Held = { readonly key: string; readonly read: UsedByRead; readonly neighbourhood?: GraphHistoryNeighbourhood };
+type Held = { readonly key: string; readonly read: UsedByRead; readonly neighbourhood?: GraphNeighbourhood };
 
 /**
  * Reads what uses an object from the host's history of the connection, and follows it: the read is made once when the object is shown and again when the host says that the history changed, and on no other cause. No timer reads it, one read is
@@ -28,18 +28,18 @@ type Held = { readonly key: string; readonly read: UsedByRead; readonly neighbou
  * the next change reads it again; what is already drawn stays drawn meanwhile. A read that fails is `failed`, made again by the next change or by `retry`, and a read that says what the last said keeps the last, so that nothing that is drawn is made
  * again for it. `relationships` and `up` say what is read around the object (a caller that reads less passes a constant array: a new one each render would read again each render). With `enabled` false (no history, a kind it does not follow) nothing is read and the read is `loading`, which the page does not draw. `reference` is the one `useNamed` holds for as long as it names the same object.
  */
-export function useUsedBy({ history, reference, enabled, relationships = USERS, up = UP }: { readonly history: HistoryHostV1 | undefined; readonly reference: ResourceReference | undefined; readonly enabled: boolean; readonly relationships?: readonly string[]; readonly up?: number }): { readonly read: UsedByRead; readonly retry: () => void } {
+export function useUsedBy({ graph, reference, enabled, relationships = USERS, up = UP }: { readonly graph: PageGraph | undefined; readonly reference: ResourceReference | undefined; readonly enabled: boolean; readonly relationships?: readonly string[]; readonly up?: number }): { readonly read: UsedByRead; readonly retry: () => void } {
   const key = reference === undefined ? '' : JSON.stringify([reference.address, reference.incarnation]);
   const [held, setHeld] = useState<Held>({ key, read: LOADING });
   const [attempt, setAttempt] = useState(0);
 
-  useEffect(() => {
-    if (!enabled || history === undefined || reference === undefined) {
-      return undefined;
-    }
+  const ask = useCallback(
+    async (signal: AbortSignal) => {
+      if (graph === undefined || reference === undefined) {
+        return;
+      }
 
-    return follow(history, async (signal) =>
-      history.neighbourhood({ reference, up, down: 0, relationships, maxNodes: MAX_NODES }, { signal }).then(
+      await graph.host.neighbourhood({ target: { pluginID: graph.pluginID, route: graph.route, reference }, up, down: 0, relationships, maxNodes: MAX_NODES }, { signal }).then(
         (neighbourhood) => {
           if (signal.aborted) {
             return;
@@ -64,9 +64,13 @@ export function useUsedBy({ history, reference, enabled, relationships = USERS, 
             return current.key === key && current.read.kind === 'ready' ? current : { key, read: STARTING };
           });
         },
-      ),
-    );
-  }, [history, reference, key, enabled, attempt, relationships, up]);
+      );
+    },
+    [graph, reference, key, relationships, up],
+  );
+  const asked = enabled && graph !== undefined && reference !== undefined;
+  const moves = useMoves(asked ? graph : undefined, asked ? reference : undefined, up, 0);
+  useFollowedRead(asked ? ask : undefined, moves.data + moves.recording, moves.live, undefined, attempt);
 
   const retry = useCallback(() => {
     setHeld({ key, read: LOADING });

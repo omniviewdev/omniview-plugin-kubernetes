@@ -17,7 +17,8 @@ import * as read from './useKindObject';
 // reads and in which connection, the lane it declares, the state of the page and the view it keeps beside a failure, and the one connection it starts.
 vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
-  return { ...actual, useConnections: vi.fn() };
+  const { useFakeBinding } = await import('../../history/fakeBinding');
+  return { ...actual, useConnections: vi.fn(), useBinding: useFakeBinding };
 });
 vi.mock('./useKindObject', () => ({ useKindObject: vi.fn() }));
 

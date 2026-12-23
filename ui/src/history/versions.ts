@@ -1,5 +1,5 @@
 import { diffRecords, MICROS, parseInstant, type DiffCell, type DiffCounts, type DiffEnd, type DiffGroup, type DiffRecord, type DiffRow, type DiffUnchangedItem, type DiffValue, type HistoryChip, type HistoryRow } from '@omniviewdev/kit';
-import type { GraphHistoryGap, GraphHistoryVersion } from '@omniviewdev/runtime/ui/v2';
+import type { GraphGap, GraphVersion } from '@omniviewdev/runtime/ui/v2';
 
 import { momentText } from './format';
 import { FACT_ORDER, HISTORY, LAST_KNOWN, factValue, factWord } from './words';
@@ -12,9 +12,9 @@ type Change = Extract<HistoryRow, { readonly kind: 'change' }>;
 
 /** A version and what the page needs of its neighbours. */
 export type Entry = {
-  readonly version: GraphHistoryVersion;
+  readonly version: GraphVersion;
   /** The version before it, of the same object: none for the oldest one loaded, and none for the first of an object that was removed and made again. */
-  readonly previous: GraphHistoryVersion | undefined;
+  readonly previous: GraphVersion | undefined;
   /** This is the first version of an object with the name of one that was removed. */
   readonly recreated: boolean;
   /** No older version is loaded: it is the first the history holds, or the next page has not been asked for. */
@@ -34,9 +34,9 @@ export type Rows = {
 
 export type RowsInput = {
   /** Newest first, as the host answers. */
-  readonly versions: readonly GraphHistoryVersion[];
+  readonly versions: readonly GraphVersion[];
   /** The stretches nobody observed, from the coverage of the object's population. */
-  readonly gaps: readonly GraphHistoryGap[];
+  readonly gaps: readonly GraphGap[];
   /** The instant the history begins at: empty when it is not known. */
   readonly historyStart: string;
   /** Every version is loaded: there is no next page. */
@@ -49,7 +49,7 @@ export type RowsInput = {
  * The facts a version recorded: what the host kept as its projection, a flat object of the facts the plugin follows, or none. The host's contract is a JSON object or null, so anything else is no facts: this is the one place the shape
  * is asserted, and every other function reads the facts through it.
  */
-export function factsOf(version: GraphHistoryVersion): Readonly<Record<string, unknown>> {
+export function factsOf(version: GraphVersion): Readonly<Record<string, unknown>> {
   const { attributes } = version;
   return typeof attributes === 'object' && attributes !== null && !Array.isArray(attributes) ? (attributes as Readonly<Record<string, unknown>>) : {};
 }
@@ -64,12 +64,12 @@ const rank = (name: string): number => {
 /** The names of the facts of the records given, once each: what a person looks for first, then the rest by name. */
 export const factNames = (...records: ReadonlyArray<Readonly<Record<string, unknown>>>): readonly string[] => [...new Set(records.flatMap((entry) => Object.keys(entry)))].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
 
-const versionId = (version: GraphHistoryVersion): string => `v:${version.incarnation}:${version.from}`;
-const removedId = (version: GraphHistoryVersion): string => `removed:${version.incarnation}:${version.to}`;
-const gapId = (gap: GraphHistoryGap): string => `gap:${gap.from}:${gap.to}`;
+const versionId = (version: GraphVersion): string => `v:${version.incarnation}:${version.from}`;
+const removedId = (version: GraphVersion): string => `removed:${version.incarnation}:${version.to}`;
+const gapId = (gap: GraphGap): string => `gap:${gap.from}:${gap.to}`;
 
 /** The versions with their neighbours. A version whose incarnation differs from the one before it is the first of a new object. */
-export function entriesOf(versions: readonly GraphHistoryVersion[]): readonly Entry[] {
+export function entriesOf(versions: readonly GraphVersion[]): readonly Entry[] {
   return versions.map((version, at) => {
     const older = versions[at + 1];
     const recreated = older !== undefined && older.incarnation !== version.incarnation;
@@ -84,7 +84,7 @@ type Label = { readonly kind: 'value'; readonly value: string } | { readonly kin
 
 type LabelChange = { readonly key: string; readonly status: 'added' | 'removed' | 'changed'; readonly before: Label | undefined; readonly after: Label | undefined };
 
-const labelOf = (version: GraphHistoryVersion, key: string): Label | undefined => {
+const labelOf = (version: GraphVersion, key: string): Label | undefined => {
   const value = version.labels[key];
   if (value !== undefined) {
     return { kind: 'value', value };
@@ -98,7 +98,7 @@ const sameLabel = (a: Label, b: Label): boolean => (a.kind === 'withheld' ? b.ki
 const STATUS_ORDER = { changed: 0, added: 1, removed: 2 } as const;
 
 /** What changed in the labels between two versions, and the labels that did not: changed first, then added, then removed, each by key. A label of which the history holds only the key is a label, and is compared as one. */
-function labelsAgainst(before: GraphHistoryVersion, after: GraphHistoryVersion): { readonly changes: readonly LabelChange[]; readonly same: ReadonlyArray<{ readonly key: string; readonly label: Label }> } {
+function labelsAgainst(before: GraphVersion, after: GraphVersion): { readonly changes: readonly LabelChange[]; readonly same: ReadonlyArray<{ readonly key: string; readonly label: Label }> } {
   const keys = [...new Set([...Object.keys(before.labels), ...before.withheldLabels, ...Object.keys(after.labels), ...after.withheldLabels])].sort();
   const changes: LabelChange[] = [];
   const unchanged: Array<{ readonly key: string; readonly label: Label }> = [];
@@ -234,18 +234,18 @@ function versionRow(entry: Entry, sensitive: boolean, complete: boolean): Change
   };
 }
 
-const removedRow = (version: GraphHistoryVersion): Change => ({ kind: 'change', id: removedId(version), ...timeOf(version.to, version.toGap), change: 'removed', title: HISTORY.titles.removed });
+const removedRow = (version: GraphVersion): Change => ({ kind: 'change', id: removedId(version), ...timeOf(version.to, version.toGap), change: 'removed', title: HISTORY.titles.removed });
 
 /** Whether the version ended because the object is gone: removed, or not there when the population was listed again. */
-const endedByRemoval = (version: GraphHistoryVersion): boolean => version.to !== '' && (version.endReason === 'removed' || version.endReason === 'absent');
+const endedByRemoval = (version: GraphVersion): boolean => version.to !== '' && (version.endReason === 'removed' || version.endReason === 'absent');
 
 /**
  * The stretches nobody observed: the ones the coverage names and the ones a version began or ended in. A stretch is named by where it began, which the coverage and a version that began or ended in it both say alike, while the ends the two
  * give may differ by a moment (the coverage says when the population was seen again, the version when the host noticed the change): the coverage's word is kept, and the stretch is one row.
  */
-function gapsOf(versions: readonly GraphHistoryVersion[], known: readonly GraphHistoryGap[]): readonly GraphHistoryGap[] {
-  const found = new Map<string, GraphHistoryGap>();
-  const note = (gap: GraphHistoryGap): void => {
+function gapsOf(versions: readonly GraphVersion[], known: readonly GraphGap[]): readonly GraphGap[] {
+  const found = new Map<string, GraphGap>();
+  const note = (gap: GraphGap): void => {
     if (!found.has(gap.from)) {
       found.set(gap.from, gap);
     }
@@ -322,7 +322,7 @@ export function rowsOf({ versions, gaps, historyStart, complete, sensitive }: Ro
 export type FactRow = { readonly label: string; readonly value: string; /** The value is the one the version began with, not the one it ended with. */ readonly lastKnown: boolean };
 
 /** The facts a version recorded, in the plugin's words. */
-export const factRows = (version: GraphHistoryVersion): readonly FactRow[] => {
+export const factRows = (version: GraphVersion): readonly FactRow[] => {
   const facts = factsOf(version);
   return factNames(facts).map((name) => ({ label: factWord(name), value: factValue(facts[name]), lastKnown: Object.hasOwn(LAST_KNOWN, name) }));
 };
@@ -330,7 +330,7 @@ export const factRows = (version: GraphHistoryVersion): readonly FactRow[] => {
 export type LabelRow = { readonly key: string; /** `undefined`: the history holds the key and not the value. */ readonly value: string | undefined };
 
 /** The labels a version had: the ones whose values are held, then the ones recorded by name only, each by key. */
-export const labelRows = (version: GraphHistoryVersion): readonly LabelRow[] => [
+export const labelRows = (version: GraphVersion): readonly LabelRow[] => [
   ...Object.entries(version.labels)
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([key, value]) => ({ key, value })),
@@ -356,7 +356,7 @@ const isDiffValue = (value: unknown): value is DiffValue => {
 };
 
 /** The facts of a version as the kit compares them: by the plugin's word for each. */
-function factRecord(version: GraphHistoryVersion): DiffRecord {
+function factRecord(version: GraphVersion): DiffRecord {
   const facts = factsOf(version);
   const record: Record<string, DiffValue> = {};
   for (const name of factNames(facts)) {
@@ -384,7 +384,7 @@ function labelRowOf({ key, status, before, after }: LabelChange): DiffRow {
   return { id, key, code: true, status: 'changed', before: cellOf(before ?? { kind: 'withheld' }), after: cellOf(after ?? { kind: 'withheld' }) };
 }
 
-function labelGroup(previous: GraphHistoryVersion, version: GraphHistoryVersion): DiffGroup {
+function labelGroup(previous: GraphVersion, version: GraphVersion): DiffGroup {
   const { changes, same: unchanged } = labelsAgainst(previous, version);
   const counts: DiffCounts = {
     added: changes.filter((change) => change.status === 'added').length,
@@ -396,7 +396,7 @@ function labelGroup(previous: GraphHistoryVersion, version: GraphHistoryVersion)
 }
 
 /** When a version began, as an end of the comparison: its time, or, for one found after a gap, the stretch it began in, and never a time it does not have. */
-const endOf = ({ from, fromGap }: GraphHistoryVersion): Pick<DiffEnd, 'at' | 'between'> => (fromGap === '' ? { at: from } : { between: { from: fromGap, to: from } });
+const endOf = ({ from, fromGap }: GraphVersion): Pick<DiffEnd, 'at' | 'between'> => (fromGap === '' ? { at: from } : { between: { from: fromGap, to: from } });
 
 /** What this version changed against the one before it, as the kit's comparison. A version found after a gap says that when it changed is not known, on every row. */
 export function comparisonOf({ version, previous, recreated, oldest }: Entry, sensitive: boolean, complete: boolean, timeZone?: string): Comparison {
