@@ -41,7 +41,7 @@ func TestNativeCatalogWatchCoalescesAndTrailsDiscovery(t *testing.T) {
 		go func() {
 			defer close(done)
 			n := 0
-			runNativeCatalogWatch(ctx, changes, func() nativeRefreshWait {
+			runNativeCatalogWatch(ctx, changes, nil, func() nativeRefreshWait {
 				n++
 				calls <- time.Now()
 				switch n {

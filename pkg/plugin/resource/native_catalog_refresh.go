@@ -60,7 +60,8 @@ func (p *kubernetesProvider) updateNativeCatalog(ctx context.Context, connection
 			return nativeRefreshWait{}, refresh.err
 		}
 	}
-	if delay := time.Until(previous.nextRefresh); delay > 0 {
+	// The throttle does not hold back the first definitions the watch read: a connection starts without them.
+	if delay := time.Until(previous.nextRefresh); delay > 0 && (generation == nil || !generation.hints.awaitsPublication()) {
 		err := previous.refreshError
 		p.mu.Unlock()
 		if generation != nil {
@@ -75,6 +76,7 @@ func (p *kubernetesProvider) updateNativeCatalog(ctx context.Context, connection
 	}
 	p.catalogRefreshes[connectionID] = refresh
 	p.mu.Unlock()
+	previous.generation.hints.publishing()
 
 	var snapshot *nativeCatalogSnapshot
 	var changed bool

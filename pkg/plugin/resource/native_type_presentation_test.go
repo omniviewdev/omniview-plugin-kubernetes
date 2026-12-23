@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -352,6 +353,69 @@ func TestNativeCatalogPresentationIsBudgetedAcrossTypes(t *testing.T) {
 	require.Less(t, hinted, definitions)
 }
 
+// What the frame has no room for, it loses in this order: the hints first, so that every type that can be listed keeps the grouping word the sidebar lists it by, and every
+// type that can be edited keeps what the server owns.
+func TestNativeCatalogPresentationDropsHintsBeforeGroupsAndProtections(t *testing.T) {
+	editable := metav1.Verbs{"get", "list", "watch", "update"}
+	custom := &metav1.APIResourceList{GroupVersion: "example.com/v1", APIResources: []metav1.APIResource{
+		{Name: "alphas", Kind: "Alpha", Namespaced: true, Verbs: editable},
+		{Name: "alphas/status", Kind: "Alpha", Namespaced: true, Verbs: metav1.Verbs{"get", "update"}},
+		{Name: "betas", Kind: "Beta", Namespaced: true, Verbs: editable},
+		{Name: "gammas", Kind: "Gamma", Namespaced: true, Verbs: metav1.Verbs{"get", "list", "watch"}},
+	}}
+	core := &metav1.APIResourceList{GroupVersion: "v1", APIResources: []metav1.APIResource{{Name: "pods", Kind: "Pod", Namespaced: true, Verbs: editable}}}
+	bindings, err := buildNativeTypes(t.Context(), nativeDiscovery{lists: []*metav1.APIResourceList{core, custom}})
+	require.NoError(t, err)
+	var floor, everything nativePresentationCost
+	add := func(total *nativePresentationCost, presentation *resourcev2.TypePresentation) {
+		cost := nativeCostOf(presentation)
+		total.nodes, total.fields, total.bytes = total.nodes+cost.nodes, total.fields+cost.fields, total.bytes+cost.bytes
+	}
+	for token, binding := range bindings {
+		if !nativeBuiltinGroup(binding.GVR.Group) {
+			binding.Definition = &nativeDefinitionHints{Conditions: nativeBuiltinConditions, Phase: true}
+			bindings[token] = binding
+		}
+		full := nativeTypePresentation(binding)
+		add(&everything, full)
+		least := &resourcev2.TypePresentation{Group: full.Group}
+		if verbSliceContains(binding.API.Verbs, "update") {
+			least.ReadOnlyPaths = full.ReadOnlyPaths
+		}
+		add(&floor, least)
+	}
+	kept := func(t *testing.T, presentations map[string]*resourcev2.TypePresentation) {
+		t.Helper()
+		for token, binding := range bindings {
+			presentation := presentations[token]
+			require.NotNil(t, presentation, token)
+			if !nativeBuiltinGroup(binding.GVR.Group) {
+				require.Equal(t, nativeCustomResourcesGroup, presentation.Group, token)
+			}
+			if verbSliceContains(binding.API.Verbs, "update") {
+				require.Equal(t, nativeTypePresentation(binding).ReadOnlyPaths, presentation.ReadOnlyPaths, token)
+			}
+		}
+	}
+
+	// Room for the least every type needs, and no more: no hint is taken.
+	presentations, left := nativeCatalogPresentations(bindings, floor)
+	kept(t, presentations)
+	require.Equal(t, len(bindings), left)
+	for token, presentation := range presentations {
+		require.Empty(t, presentation.CreatedField, token)
+		require.Empty(t, presentation.ConditionsField, token)
+	}
+
+	// One message short of everything: the last type by name loses hints, and nothing else.
+	presentations, left = nativeCatalogPresentations(bindings, nativePresentationCost{nodes: everything.nodes - 1, fields: everything.fields, bytes: everything.bytes})
+	kept(t, presentations)
+	require.Equal(t, 1, left)
+	require.Nil(t, presentations["k8s:example.com/gammas"].ConditionsField)
+	require.NotNil(t, presentations["k8s:example.com/betas"].ConditionsField)
+	require.NotNil(t, presentations["k8s:/pods"].ConditionsField)
+}
+
 // The room presentations may take is what the catalog leaves of a frame, so that they are never why a catalog cannot be read. The kinds are read-only: 6,000 of them leave a
 // catalog that the frame holds, with little room to spare.
 func TestNativeCatalogPresentationFitsBesideALargeCatalog(t *testing.T) {
@@ -384,7 +448,6 @@ func TestNativeCatalogPresentationFitsBesideALargeCatalog(t *testing.T) {
 	_, err = resourcev2.FromProtoCatalog(encoded)
 	require.NoError(t, err)
 
-	require.NotNil(t, presentationOf(t, snapshot.catalog, "k8s:/pods").ConditionsField, "a built-in type keeps its hints")
 	without, grouped := 0, 0
 	for token, binding := range snapshot.bindings {
 		presentation := presentationOf(t, snapshot.catalog, token)
@@ -392,16 +455,16 @@ func TestNativeCatalogPresentationFitsBesideALargeCatalog(t *testing.T) {
 		if presentation != nil && presentation.Group != "" {
 			grouped++
 		}
-		if presentation == nil || (binding.Definition != nil && len(presentation.Columns) == 0) {
+		if !reflect.DeepEqual(presentation, nativeTypePresentation(binding)) {
 			without++
 		}
 	}
-	// How many types the frame has room for depends on what each type declares, so the test asks that what is left takes no further type, not for a number of them.
+	// How many types the frame has room for depends on what the catalog takes of it, so the test asks that what is left takes no further group, not for a number of them.
 	remaining := nativeCatalogRoom(snapshot.catalog)
 	require.GreaterOrEqual(t, remaining.nodes, 0)
-	require.False(t, remaining.take(nativeCostOf(nativeBasePresentation(bindings["k8s:example.com/widgets5999"]))), "the room that is left is used")
-	// The floor was 1,000 until every type declared the createdAt fact, which costs one node of the frame's budget for each type of the catalog: 561 types fit now.
-	require.Greater(t, grouped, 500)
+	require.False(t, remaining.take(nativeCostOf(&resourcev2.TypePresentation{Group: nativeCustomResourcesGroup})), "the room that is left is used")
+	// Nine of ten of these types have their group: the frame has no message left for the rest. A type that took its base with it got one of ten.
+	require.Greater(t, grouped, 5000)
 	require.Less(t, grouped, definitions)
 	entries := logs.FilterMessageSnippet("presentation").All()
 	require.Len(t, entries, 1)

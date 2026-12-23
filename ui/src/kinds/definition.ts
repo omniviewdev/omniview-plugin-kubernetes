@@ -193,8 +193,6 @@ export type KindDetail = {
   readonly page: string;
   /** The route names an object by name and, for namespaced kinds, by namespace. */
   readonly identity: readonly ['namespace', 'name'] | readonly ['name'];
-  /** Fixed route parameters of a detail page shared by more than one kind. */
-  readonly params?: Readonly<Record<string, string>>;
   /** What the page says of the object the record holds: its header, Details rows, Conditions, Labels and Annotations. A pure function of the record. */
   readonly overview?: (record: HostRecord, resolve?: Resolve) => KindOverview;
   /** An object-specific first tab. Only its selected, current version may feed the component; the Overview remains available beside it. */
@@ -251,12 +249,12 @@ export function rowTarget(
   if (detail === undefined || name === '') return undefined;
 
   if (detail.identity.length === 1) {
-    return { page: detail.page, params: { ...detail.params, name } };
+    return { page: detail.page, params: { name } };
   }
 
   return namespace === undefined || namespace === ''
     ? undefined
-    : { page: detail.page, params: { ...detail.params, namespace, name } };
+    : { page: detail.page, params: { namespace, name } };
 }
 
 /** The longest name the host takes of a row (`ListPageDefinition.rowLabel`). */

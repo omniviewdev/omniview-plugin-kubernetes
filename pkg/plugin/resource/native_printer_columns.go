@@ -61,6 +61,22 @@ type nativeCRDHints struct {
 	names       []string // the keys of definitions, sorted
 	held        int
 	cut         string
+	// read is set by the first completed snapshot, and unpublished while what that snapshot held waits for a catalog to be built with it.
+	read, unpublished bool
+}
+
+// awaitsPublication says whether the first definitions the watch read are held and no catalog has been built with them yet.
+func (h *nativeCRDHints) awaitsPublication() bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.unpublished
+}
+
+// publishing says that a catalog is about to be read with what is held.
+func (h *nativeCRDHints) publishing() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.unpublished = false
 }
 
 // observe takes one definition of the watch.
@@ -109,6 +125,9 @@ func (h *nativeCRDHints) replace(snapshot *nativeCRDHints) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.definitions, h.names, h.held, h.cut = snapshot.definitions, snapshot.names, snapshot.held, snapshot.cut
+	if !h.read {
+		h.read, h.unpublished = true, len(h.names) != 0
+	}
 }
 
 // clear forgets everything, and says whether there was anything to forget.
