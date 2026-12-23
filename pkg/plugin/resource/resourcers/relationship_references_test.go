@@ -4,6 +4,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	discoveryv1 "k8s.io/api/discovery/v1"
 )
@@ -55,6 +57,45 @@ func TestAnEndpointSliceIsMemberOfItsServiceAndExposesThePodsItsEndpointsNameAnd
 		if got := found(t, append(service, pods...), object); len(got) != 0 {
 			t.Errorf("%s names %v", name, got)
 		}
+	}
+}
+
+// Karpenter writes an owner reference that has no controller field, so what owns a Node and a NodeClaim is read by its kind.
+func TestKarpentersObjectsNameWhatTheyAreOwnedByAndTheNodeClassTheyUse(t *testing.T) {
+	const (
+		claims  = "k8s:karpenter.sh/nodeclaims"
+		pools   = "k8s:karpenter.sh/nodepools"
+		classes = "k8s:karpenter.k8s.aws/ec2nodeclasses"
+	)
+	for _, tc := range []struct {
+		name, source, object string
+		want                 map[string][]string
+	}{
+		{
+			"a Node of a NodeClaim", "k8s:/nodes",
+			`{"metadata":{"name":"n","ownerReferences":[{"apiVersion":"karpenter.sh/v1","kind":"NodeClaim","name":"default-abc","uid":"u"}]}}`,
+			map[string][]string{claims: {"owned by: default-abc"}},
+		},
+		{"a Node with no owner", "k8s:/nodes", `{"metadata":{"name":"n"}}`, map[string][]string{}},
+		{"a Node of another owner", "k8s:/nodes", `{"metadata":{"name":"n","ownerReferences":[{"kind":"Machine","name":"m","controller":true}]}}`, map[string][]string{}},
+		{
+			"a NodeClaim", claims,
+			`{"metadata":{"name":"c","ownerReferences":[{"kind":"NodePool","name":"default"}]},"spec":{"nodeClassRef":{"group":"karpenter.k8s.aws","kind":"EC2NodeClass","name":"al2023"}}}`,
+			map[string][]string{pools: {"owned by: default"}, classes: {"uses: al2023"}},
+		},
+		{
+			"a NodeClaim of another node class", claims,
+			`{"metadata":{"name":"c"},"spec":{"nodeClassRef":{"group":"karpenter.kwok.sh","kind":"KWOKNodeClass","name":"default"}}}`,
+			map[string][]string{},
+		},
+		{
+			"a NodePool", pools,
+			`{"metadata":{"name":"default"},"spec":{"template":{"spec":{"nodeClassRef":{"group":"karpenter.k8s.aws","kind":"EC2NodeClass","name":"al2023"}}}}}`,
+			map[string][]string{classes: {"uses: al2023"}},
+		},
+	} {
+		got := found(t, RelationshipTable()[tc.source], tc.object)
+		assert.Equal(t, tc.want, got, tc.name)
 	}
 }
 

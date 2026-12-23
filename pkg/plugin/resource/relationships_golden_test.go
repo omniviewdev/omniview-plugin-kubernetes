@@ -15,6 +15,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
 	"github.com/omniview/kubernetes/pkg/pluginid"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -77,14 +78,25 @@ var relationshipKinds = []struct {
 	{"rbac.authorization.k8s.io/v1", "clusterroles", "ClusterRole", false}, {"rbac.authorization.k8s.io/v1", "clusterrolebindings", "ClusterRoleBinding", false},
 	{"cert-manager.io/v1", "certificates", "Certificate", true},
 	{"elbv2.k8s.aws/v1beta1", "targetgroupbindings", "TargetGroupBinding", true}, {"vpcresources.k8s.aws/v1beta1", "securitygrouppolicies", "SecurityGroupPolicy", true},
+	{"karpenter.sh/v1", "nodeclaims", "NodeClaim", false}, {"karpenter.sh/v1", "nodepools", "NodePool", false},
+	{"karpenter.k8s.aws/v1", "ec2nodeclasses", "EC2NodeClass", false},
 }
 
 func relationshipSnapshot(t testing.TB, extra ...*metav1.APIResourceList) (*kubernetesProvider, *nativeCatalogSnapshot) {
+	t.Helper()
+	return snapshotOf(t, func(string) bool { return true }, extra...)
+}
+
+// snapshotOf is relationshipSnapshot of a cluster that serves only the group versions that served says.
+func snapshotOf(t testing.TB, served func(groupVersion string) bool, extra ...*metav1.APIResourceList) (*kubernetesProvider, *nativeCatalogSnapshot) {
 	t.Helper()
 	t.Setenv("HELM_DRIVER", "secret")
 	verbs := metav1.Verbs{"get", "list", "watch"}
 	var lists []*metav1.APIResourceList
 	for _, kind := range relationshipKinds {
+		if !served(kind.groupVersion) {
+			continue
+		}
 		index := slices.IndexFunc(lists, func(list *metav1.APIResourceList) bool { return list.GroupVersion == kind.groupVersion })
 		if index < 0 {
 			lists = append(lists, &metav1.APIResourceList{GroupVersion: kind.groupVersion})
@@ -221,6 +233,22 @@ func TestTheRelationshipsTheHostIsGivenAreTheGolden(t *testing.T) {
 
 // The host takes a relation of the plugin's own only under the ID the plugin is installed as, and a declaration only when it points at a type of the catalog:
 // a name that drifts from the ID, or a token that is misspelled, is a relationship the host records no edge of.
+// Karpenter is an extension that most clusters do not run: serving it adds its three types and changes no other.
+func TestACatalogWithoutKarpenterIsAsItWas(t *testing.T) {
+	_, with := relationshipSnapshot(t)
+	_, without := snapshotOf(t, func(groupVersion string) bool { return !strings.HasPrefix(groupVersion, "karpenter.") })
+
+	karpenter := func(descriptor resourcev2.ResourceType) bool { return strings.HasPrefix(descriptor.Type, "k8s:karpenter.") }
+	rest := slices.DeleteFunc(slices.Clone(with.catalog.Types), karpenter)
+	assert.Len(t, with.catalog.Types, len(rest)+3)
+	assert.ElementsMatch(t, rest, without.catalog.Types)
+	assert.Len(t, with.bindings, len(without.bindings)+3)
+	for token, binding := range without.bindings {
+		assert.Equal(t, with.bindings[token].GVR, binding.GVR, token)
+		assert.Equal(t, with.bindings[token].Descriptor, binding.Descriptor, token)
+	}
+}
+
 func TestEveryRelationshipIsOneTheHostTakesAndPointsAtATypeOfTheCatalog(t *testing.T) {
 	golden, _ := relationshipsGolden(t)
 	types := make(map[string]relationshipGoldenType, len(golden.Types))

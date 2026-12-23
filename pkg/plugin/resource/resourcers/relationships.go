@@ -319,6 +319,44 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 				},
 			},
 		},
+
+		// ── karpenter ──────────────────────────────────────────
+		// Karpenter's owner references have no `controller: true`, so the general owner link does not follow them: what owns a Node and
+		// a NodeClaim is read by its kind. All four types are cluster-scoped.
+		"k8s:/nodes": {
+			{
+				Type: resource.RelOwns, TargetType: "k8s:karpenter.sh/nodeclaims",
+				Label: "owned by", Direction: resource.EdgeIncoming, TargetScope: []resource.ScopeEntry{},
+				Extractor: &resource.RelationshipExtractor{
+					Method: resource.MethodFieldPath, FieldPath: `metadata.ownerReferences.#(kind=="NodeClaim").name`,
+				},
+			},
+		},
+		"k8s:karpenter.sh/nodeclaims": {
+			{
+				Type: resource.RelOwns, TargetType: "k8s:karpenter.sh/nodepools",
+				Label: "owned by", Direction: resource.EdgeIncoming, TargetScope: []resource.ScopeEntry{},
+				Extractor: &resource.RelationshipExtractor{
+					Method: resource.MethodFieldPath, FieldPath: `metadata.ownerReferences.#(kind=="NodePool").name`,
+				},
+			},
+			{
+				Type: resource.RelUses, TargetType: "k8s:karpenter.k8s.aws/ec2nodeclasses",
+				Label: "uses", TargetScope: []resource.ScopeEntry{},
+				Extractor: &resource.RelationshipExtractor{
+					Method: resource.MethodFieldPath, FieldPath: whenKind("spec.nodeClassRef", "EC2NodeClass"),
+				},
+			},
+		},
+		"k8s:karpenter.sh/nodepools": {
+			{
+				Type: resource.RelUses, TargetType: "k8s:karpenter.k8s.aws/ec2nodeclasses",
+				Label: "uses", TargetScope: []resource.ScopeEntry{},
+				Extractor: &resource.RelationshipExtractor{
+					Method: resource.MethodFieldPath, FieldPath: whenKind("spec.template.spec.nodeClassRef", "EC2NodeClass"),
+				},
+			},
+		},
 	}
 }
 
