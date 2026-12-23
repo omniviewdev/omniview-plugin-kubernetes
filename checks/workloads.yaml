@@ -11,3 +11,28 @@ checks:
       provider: kubernetes
       type: "k8s:/pods"
     when: self.facts.restarts > 5.0
+  - id: kubernetes/deployment.paused
+    version: 1.0.0
+    title: Deployment rollout is paused
+    description: A paused Deployment keeps running what it ran. Changes to its pod template are not rolled out until it is resumed.
+    category: reliability
+    severity: info
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:apps/deployments"
+    needs: [body]
+    # The API server leaves the member out when the rollout is not paused.
+    when: has(self.body.spec.paused) && self.body.spec.paused
+    message: The rollout is paused.
+    fixes:
+      - id: resume
+        title: Resume the rollout
+        action: { plugin: kubernetes, id: resume }
+        verify: { within: 2m }
+        rollback:
+          action: { plugin: kubernetes, id: pause }
+    tests:
+      fires: [fixtures/deployment-paused.fires.yaml]
+      clears: [fixtures/deployment-paused.clears.yaml]
+      unknown: [fixtures/deployment-paused.unknown.yaml]
