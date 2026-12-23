@@ -222,10 +222,71 @@ func TestNativeCatalogPresentationPassesTheAuthorRules(t *testing.T) {
 	require.Equal(t, []string{"Age", "Issuer"}, columnTitles(certificate.Columns))
 	require.Equal(t, resourcev2.CellKindAge, certificate.Columns[0].Cell)
 	require.NotNil(t, certificate.ConditionsField)
+	require.Len(t, certificate.StatusConditions, 2)
 	require.Empty(t, certificate.StatusField)
 	require.Equal(t, []string{"Sync Status", "Health Status", "Revision", "Project"}, columnTitles(presentationOf(t, snapshot.catalog, "k8s:argoproj.io/applications").Columns))
 	// Its schema describes nothing under spec, so only what the server itself declares is read.
 	require.Equal(t, []string{"Age"}, columnTitles(presentationOf(t, snapshot.catalog, "k8s:networking.istio.io/virtualservices").Columns))
+}
+
+// The status word of a custom resource with conditions is its Ready condition's, else its Available condition's.
+func TestNativeCustomPresentationReadsStatusFromConditions(t *testing.T) {
+	custom := nativeType{
+		GVR:        schema.GroupVersionResource{Group: "example.com", Version: "v1", Resource: "widgets"},
+		Definition: &nativeDefinitionHints{Conditions: nativeBuiltinConditions, Phase: true},
+	}
+	presentation := nativeTypePresentation(custom)
+	require.Equal(t, []resourcev2.StatusCondition{
+		{Type: "Ready", True: "Ready", False: "Not ready"},
+		{Type: "Available", True: "Available", False: "Unavailable"},
+	}, presentation.StatusConditions)
+	require.Equal(t, map[string]string{
+		"Ready": resourcev2.StatusRoleHealthy, "Not ready": resourcev2.StatusRoleAttention,
+		"Available": resourcev2.StatusRoleHealthy, "Unavailable": resourcev2.StatusRoleAttention,
+	}, presentation.StatusRoles)
+	require.Equal(t, resourcev2.FieldPath{"status", "phase"}, presentation.StatusField, "the phase stands where no condition gives a word")
+
+	custom.Definition = &nativeDefinitionHints{Phase: true}
+	require.Empty(t, nativeTypePresentation(custom).StatusConditions, "a type with no conditions has no condition to read")
+	pods := nativeType{GVR: schema.GroupVersionResource{Version: "v1", Resource: "pods"}}
+	require.Empty(t, nativeTypePresentation(pods).StatusConditions, "a finished Pod is not ready, and its phase says it succeeded")
+}
+
+// The room presentations take is measured by nativeCostOf. A room that is one short of what a presentation takes of a frame, in any of the three bounds, must not take it.
+func TestNativePresentationCostCoversTheStatusWords(t *testing.T) {
+	const widgets = "k8s:example.com/widgets"
+	bindings, err := buildNativeTypes(t.Context(), nativeDiscovery{lists: []*metav1.APIResourceList{{GroupVersion: "example.com/v1", APIResources: []metav1.APIResource{
+		{Name: "widgets", Kind: "Widget", Namespaced: true, Verbs: metav1.Verbs{"get", "list", "watch"}},
+	}}}})
+	require.NoError(t, err)
+	binding := bindings[widgets]
+	binding.Definition = &nativeDefinitionHints{Conditions: nativeBuiltinConditions}
+	bindings[widgets] = binding
+	snapshot, err := refreshTestProvider().assembleNativeCatalog(t.Context(), "route", bindings, nil, nativeTestAny())
+	require.NoError(t, err)
+	presentation := presentationOf(t, snapshot.catalog, widgets)
+	require.NotEmpty(t, presentation.StatusConditions)
+	encoded, err := resourcev2.ToProtoCatalog(snapshot.catalog)
+	require.NoError(t, err)
+	var message *resourcepb.TypePresentation
+	for _, typ := range encoded.GetTypes() {
+		if typ.GetType() == widgets {
+			message = typ.GetPresentation()
+		}
+	}
+	require.NotNil(t, message)
+	var taken nativePresentationCost
+	taken.count(message.ProtoReflect())
+	taken.bytes = proto.Size(message)
+
+	const plenty = 1 << 30
+	for name, room := range map[string]nativePresentationCost{
+		"messages": {nodes: taken.nodes - 1, fields: plenty, bytes: plenty},
+		"fields":   {nodes: plenty, fields: taken.fields - 1, bytes: plenty},
+		"bytes":    {nodes: plenty, fields: plenty, bytes: taken.bytes - 1},
+	} {
+		require.False(t, room.take(nativeCostOf(presentation)), "%s: %+v takes %+v", name, taken, nativeCostOf(presentation))
+	}
 }
 
 // A definition cannot speak for a type of a built-in group: those read the plugin's own table.

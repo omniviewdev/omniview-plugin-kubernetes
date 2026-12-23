@@ -33,6 +33,16 @@ var (
 	nativeBuiltinConditions  = &resourcev2.ConditionsHint{
 		Path: nativeConditionsPath, Type: "type", Status: "status", Reason: "reason", Message: "message", Time: "lastTransitionTime",
 	}
+	// The status word of a custom resource with conditions: its Ready condition's, else its Available condition's. With neither
+	// its phase stands, where it has one. A built-in type keeps its phase: a Pod that finished is not ready and has succeeded.
+	nativeStatusConditions = []resourcev2.StatusCondition{
+		{Type: "Ready", True: "Ready", False: "Not ready"},
+		{Type: "Available", True: "Available", False: "Unavailable"},
+	}
+	nativeStatusRoles = map[string]string{
+		"Ready": resourcev2.StatusRoleHealthy, "Not ready": resourcev2.StatusRoleAttention,
+		"Available": resourcev2.StatusRoleHealthy, "Unavailable": resourcev2.StatusRoleAttention,
+	}
 )
 
 // nativeBuiltinStatus says what the status of each built-in kind that has one holds: a phase, conditions or both.
@@ -77,6 +87,9 @@ func nativeTypePresentation(binding nativeType) *resourcev2.TypePresentation {
 			presentation.Columns = definition.Columns
 			presentation.ConditionsField = definition.Conditions
 			phase = definition.Phase
+			if definition.Conditions != nil {
+				presentation.StatusConditions, presentation.StatusRoles = nativeStatusConditions, nativeStatusRoles
+			}
 		}
 	} else {
 		status := nativeBuiltinStatus[[2]string{binding.GVR.Group, binding.GVR.Resource}]
@@ -238,6 +251,18 @@ func nativeCostOf(p *resourcev2.TypePresentation) nativePresentationCost {
 	cost.path(p.StatusField)
 	for _, path := range p.ReadOnlyPaths {
 		cost.path(path)
+	}
+	// Each entry of a map is a message of a key and a value.
+	for word, role := range p.StatusRoles {
+		cost.nodes++
+		cost.fields += 3
+		cost.bytes += len(word) + len(role) + nativeMessageBytes
+	}
+	for i := range p.StatusConditions {
+		condition := &p.StatusConditions[i]
+		cost.nodes++
+		cost.fields += nativeMessageMembers
+		cost.bytes += len(condition.Type) + len(condition.True) + len(condition.False) + nativeMessageBytes
 	}
 	for i := range p.Columns {
 		column := &p.Columns[i]
