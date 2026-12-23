@@ -311,6 +311,76 @@ func TestKubernetesPatchRefusesWhatTheServerKeeps(t *testing.T) {
 	require.Empty(t, api.requests())
 }
 
+// An update of a whole object is held to what a patch is: what the server owns or keeps stays as it was read, whatever the catalog presented of it. What the body
+// leaves out, the server keeps.
+func TestKubernetesUpdateRefusesWhatTheServerKeeps(t *testing.T) {
+	api := newWriteAPI("v1.34.0")
+	h := startWrites(t, api)
+	path := writeStatefulSets + "/web"
+	stored := func() {
+		api.put(t, path, "apps/v1", "StatefulSet", map[string]any{
+			"metadata": map[string]any{"creationTimestamp": "2026-01-01T00:00:00Z", "generation": int64(2)},
+			"spec":     map[string]any{"replicas": int64(3)},
+			"status":   map[string]any{"replicas": int64(3), "conditions": []any{}, "selector": map[string]any{}, "load": 0.5},
+		})
+		api.reset()
+	}
+	body := func(change func(object, metadata map[string]any)) resourcev2.Value {
+		metadata := map[string]any{"name": "web", "namespace": "checkout", "uid": "web-uid", "resourceVersion": "3",
+			"creationTimestamp": "2026-01-01T00:00:00Z", "generation": int64(2)}
+		object := map[string]any{"apiVersion": "apps/v1", "kind": "StatefulSet", "metadata": metadata,
+			"spec": map[string]any{"replicas": int64(4)}, "status": map[string]any{"replicas": int64(3), "conditions": []any{}, "selector": map[string]any{}, "load": 0.5}}
+		change(object, metadata)
+		return editorTestValue(t, object)
+	}
+	send := func(dryRun bool, change func(object, metadata map[string]any)) error {
+		request := h.request(statefulSetType, "web", "update")
+		request.Input, request.DryRun = body(change), dryRun
+		if dryRun {
+			_, err := h.client.MutateDryRun(h.ctx, request)
+			return err
+		}
+		_, err := h.client.Mutate(h.ctx, request)
+		return err
+	}
+
+	for pointer, change := range map[string]func(object, metadata map[string]any){
+		"/status":                              func(object, _ map[string]any) { object["status"] = map[string]any{"replicas": int64(0)} },
+		"/metadata/managedFields":              func(_, metadata map[string]any) { metadata["managedFields"] = []any{map[string]any{}} },
+		"/metadata/generation":                 func(_, metadata map[string]any) { metadata["generation"] = int64(9) },
+		"/metadata/creationTimestamp":          func(_, metadata map[string]any) { metadata["creationTimestamp"] = "2020-01-01T00:00:00Z" },
+		"/metadata/selfLink":                   func(_, metadata map[string]any) { metadata["selfLink"] = "/web" },
+		"/metadata/deletionTimestamp":          func(_, metadata map[string]any) { metadata["deletionTimestamp"] = "2026-01-02T00:00:00Z" },
+		"/metadata/deletionGracePeriodSeconds": func(_, metadata map[string]any) { metadata["deletionGracePeriodSeconds"] = int64(0) },
+	} {
+		for _, dryRun := range []bool{false, true} {
+			stored()
+			err := send(dryRun, change)
+			require.Equal(t, "INVALID_REQUEST", resourcev2.ErrorCode(err), "%s, dry run %t", pointer, dryRun)
+			require.Equal(t, []string{pointer}, resourcetest.Pointers(err))
+			require.NotContains(t, api.methods(), http.MethodPut, pointer)
+		}
+	}
+
+	stored()
+	require.NoError(t, send(false, func(_, _ map[string]any) {}))
+	require.EqualValues(t, 4, api.stored(t, path)["spec"].(map[string]any)["replicas"])
+	stored()
+	require.NoError(t, send(false, func(object, metadata map[string]any) {
+		delete(object, "status")
+		delete(metadata, "generation")
+		delete(metadata, "creationTimestamp")
+	}), "a member the body leaves out is not a change of it")
+
+	// An object that changed since the body was read is the cluster's conflict, not a change of what the server owns.
+	stored()
+	err := send(false, func(object, metadata map[string]any) {
+		metadata["resourceVersion"], metadata["generation"] = "2", int64(1)
+		object["status"] = map[string]any{"replicas": int64(1)}
+	})
+	require.Equal(t, "CONFLICT", resourcev2.ErrorCode(err))
+}
+
 // The cluster may store a value in another form, or a default in place of what was removed. The write is made, so it
 // is a success, and its answer is what was stored.
 func TestKubernetesPatchAnswersWhatTheClusterStored(t *testing.T) {

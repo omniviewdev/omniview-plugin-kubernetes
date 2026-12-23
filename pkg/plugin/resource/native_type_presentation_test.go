@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -414,6 +415,50 @@ func TestNativeCatalogPresentationDropsHintsBeforeGroupsAndProtections(t *testin
 	require.Nil(t, presentations["k8s:example.com/gammas"].ConditionsField)
 	require.NotNil(t, presentations["k8s:example.com/betas"].ConditionsField)
 	require.NotNil(t, presentations["k8s:/pods"].ConditionsField)
+}
+
+// A host edits a type from what its presentation says the server owns: a type the frame has no room to say that of offers no update.
+func TestNativeCatalogOffersNoUpdateItCannotProtect(t *testing.T) {
+	const definitions = 4000
+	list := &metav1.APIResourceList{GroupVersion: "example.com/v1"}
+	for i := range definitions {
+		plural := fmt.Sprintf("widgets%04d", i)
+		kind := fmt.Sprintf("Widget%04d", i)
+		list.APIResources = append(list.APIResources,
+			metav1.APIResource{Name: plural, Kind: kind, Namespaced: true, Verbs: metav1.Verbs{"get", "list", "watch", "create", "update", "delete"}},
+			metav1.APIResource{Name: plural + "/status", Kind: kind, Namespaced: true, Verbs: metav1.Verbs{"get", "update"}})
+	}
+	core := &metav1.APIResourceList{GroupVersion: "v1", APIResources: []metav1.APIResource{{Name: "pods", Kind: "Pod", Namespaced: true, Verbs: metav1.Verbs{"get", "list", "watch", "update"}}}}
+	bindings, err := buildNativeTypes(t.Context(), nativeDiscovery{lists: []*metav1.APIResourceList{core, list}})
+	require.NoError(t, err)
+	snapshot, err := refreshTestProvider().assembleNativeCatalog(t.Context(), "route", bindings, nil, nativeTestAny())
+	require.NoError(t, err)
+	require.NoError(t, resourcev2.ValidateCatalog(snapshot.catalog))
+
+	protected, unprotected := 0, 0
+	for _, typ := range snapshot.catalog.Types {
+		binding, native := snapshot.bindings[typ.Type]
+		if !native {
+			continue
+		}
+		offers := func(operation resourcev2.Operation) bool {
+			return slices.ContainsFunc(typ.Capabilities, func(capability resourcev2.Capability) bool { return capability.Operation == operation })
+		}
+		held := typ.Presentation != nil && len(typ.Presentation.ReadOnlyPaths) != 0
+		require.Equal(t, held, offers(resourcev2.OperationMutationUpdate), typ.Type)
+		require.Equal(t, typ.Capabilities, binding.Descriptor.Capabilities, typ.Type)
+		if !nativeBuiltinGroup(binding.GVR.Group) {
+			require.True(t, offers(resourcev2.OperationDelete), "only the update is withheld: %s", typ.Type)
+		}
+		if held {
+			protected++
+		} else {
+			unprotected++
+		}
+	}
+	require.Positive(t, protected)
+	require.Positive(t, unprotected, "the frame must be short of room for the test to say anything")
+	require.NotNil(t, presentationOf(t, snapshot.catalog, "k8s:/pods").ReadOnlyPaths, "a built-in type is protected first")
 }
 
 // The room presentations may take is what the catalog leaves of a frame, so that they are never why a catalog cannot be read. The kinds are read-only: 6,000 of them leave a

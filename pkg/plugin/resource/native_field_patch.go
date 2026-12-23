@@ -43,6 +43,8 @@ const (
 	patchKept         = "The cluster keeps this as it was, so a change of it would be ignored."
 	patchNull         = "The cluster may not keep a null here. Remove the field instead."
 	patchOtherObject  = "The cluster answered another object than the one asked."
+	updatePinned      = "An update cannot change what the cluster writes of the object or keeps as it was."
+	updatePinnedPlace = "An update cannot change this."
 )
 
 // nativeServerMetadata are the places of an object's metadata the cluster writes and a person
@@ -90,7 +92,51 @@ func checkPatchOfKeptMembers(kept []string, patch []resourcev2.FieldChange) erro
 	return refusedPlaces(patchKept, patchKept, refused)
 }
 
-// refusedPlaces is the refusal of the places of a patch, nil for none.
+// updateGuardedPlaces are the places a whole object holds that its update is held to, as a patch is: what the cluster writes of
+// the metadata and the members it keeps as they were. The version and the uid are not among them: they say which object the
+// update is of, and the cluster refuses the update of another.
+func updateGuardedPlaces(object map[string]any, kept []string) []resourcev2.FieldPath {
+	var places []resourcev2.FieldPath
+	for _, path := range nativeServerMetadata {
+		if name := path[len(path)-1]; name == "resourceVersion" || name == "uid" {
+			continue
+		}
+		if _, found, _ := patchPlace(object, path); found {
+			places = append(places, path)
+		}
+	}
+	for _, member := range kept {
+		if _, found := object[member]; found {
+			places = append(places, resourcev2.FieldPath{member})
+		}
+	}
+	return places
+}
+
+// checkUpdateOfGuardedPlaces refuses a whole object that changes one of its guarded places from what the cluster holds; with no
+// object held, one that says anything there. A member the body leaves out is not a change: the cluster keeps it. An update of
+// an object that has changed since it was read is left to the cluster, which refuses it as a conflict.
+func checkUpdateOfGuardedPlaces(object, held *unstructured.Unstructured, places []resourcev2.FieldPath) error {
+	if held != nil {
+		if version, uid := object.GetResourceVersion(), object.GetUID(); version != "" && version != held.GetResourceVersion() || uid != "" && uid != held.GetUID() {
+			return nil
+		}
+	}
+	var refused []resourcev2.FieldPath
+	for _, path := range places {
+		sent, _, _ := patchPlace(object.Object, path)
+		var kept any
+		if held != nil {
+			kept, _, _ = patchPlace(held.Object, path)
+		}
+		if !reflect.DeepEqual(sent, kept) {
+			refused = append(refused, path)
+		}
+	}
+	return refusedPlaces(updatePinned, updatePinnedPlace, refused)
+}
+
+// refusedPlaces is the refusal of the places of a patch or an update, nil for none.
 func refusedPlaces(message, place string, paths []resourcev2.FieldPath) error {
 	if len(paths) == 0 {
 		return nil

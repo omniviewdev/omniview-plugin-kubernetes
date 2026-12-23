@@ -61,8 +61,9 @@ type nativeCRDHints struct {
 	names       []string // the keys of definitions, sorted
 	held        int
 	cut         string
-	// read is set by the first completed snapshot, and unpublished while what that snapshot held waits for a catalog to be built with it.
-	read, unpublished bool
+	// read is set by the first completed snapshot, unpublished while what that snapshot held waits for a catalog to be built with
+	// it, and tried once a read of one has begun.
+	read, unpublished, tried bool
 }
 
 // awaitsPublication says whether the first definitions the watch read are held and no catalog has been built with them yet.
@@ -72,8 +73,23 @@ func (h *nativeCRDHints) awaitsPublication() bool {
 	return h.unpublished
 }
 
-// publishing says that a catalog is about to be read with what is held.
-func (h *nativeCRDHints) publishing() {
+// urgent says whether those definitions have had no attempt: the first one does not wait for the throttle.
+func (h *nativeCRDHints) urgent() bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.unpublished && !h.tried
+}
+
+// attempting says that a catalog is about to be read, and whether it is read with first definitions that are still owed.
+func (h *nativeCRDHints) attempting() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.tried = h.tried || h.unpublished
+	return h.unpublished
+}
+
+// published says that a catalog was read with the first definitions.
+func (h *nativeCRDHints) published() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.unpublished = false

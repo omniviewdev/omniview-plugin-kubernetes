@@ -59,7 +59,7 @@ func (p *kubernetesProvider) watchNativeCatalog(ctx context.Context, connectionI
 		changes, first := make(chan struct{}, 1), make(chan struct{}, 1)
 		signal := func() {
 			to := changes
-			if generation.hints.awaitsPublication() {
+			if generation.hints.urgent() {
 				to = first
 			}
 			select {

@@ -15,6 +15,7 @@ import (
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 	"go.uber.org/zap/zaptest/observer"
+	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
 )
@@ -85,6 +86,44 @@ func TestNativeFirstDefinitionsArePublishedAtOnce(t *testing.T) {
 	catalog, err := controller.Catalog(ctx, resourcev2.CatalogRequest{Route: resourcev2.AccessRoute{Connection: connection.ID}})
 	require.NoError(t, err)
 	require.Equal(t, []string{"One"}, columnTitles(presentationOf(t, catalog, "k8s:refresh.example/widgets").Columns))
+}
+
+// A publication that failed is still owed: the watch resumes without repeating its snapshot, so nothing else would ask for it. It waits for the throttle as any refresh
+// does.
+func TestNativeFirstDefinitionsStayOwedAfterAFailedRefresh(t *testing.T) {
+	fixture, client := newRefreshHTTPFixture(t)
+	provider := refreshTestProvider()
+	ctx, connection := refreshTestContext("first-definitions-fail")
+	require.NoError(t, provider.startNativeConnection(ctx, connection, client))
+	t.Cleanup(func() { provider.retireNativeCatalog(connection.ID, client) })
+	generation := provider.catalogs[connection.ID].generation
+	snapshot := &nativeCRDHints{}
+	snapshot.observe(watch.Added, definitionObject(t, refreshDefinition("widgets", map[string]string{"v1": "One"})))
+	generation.hints.replace(snapshot)
+	fail := func(path string) {
+		fixture.mu.Lock()
+		defer fixture.mu.Unlock()
+		fixture.fail = path
+	}
+
+	fail("/apis")
+	waiting, err := provider.updateNativeCatalog(ctx, connection.ID, client, generation)
+	require.Error(t, err)
+	require.Positive(t, waiting.delay, "the refresh stays pending")
+	require.True(t, generation.hints.awaitsPublication())
+
+	read := fixture.count("")
+	waiting, err = provider.updateNativeCatalog(ctx, connection.ID, client, generation)
+	require.NoError(t, err)
+	require.Positive(t, waiting.delay, "a failed publication is not tried again before the throttle has passed")
+	require.Equal(t, read, fixture.count(""))
+
+	fail("")
+	expireRefresh(provider, connection.ID)
+	_, err = provider.updateNativeCatalog(ctx, connection.ID, client, generation)
+	require.NoError(t, err)
+	require.False(t, generation.hints.awaitsPublication())
+	require.Equal(t, []string{"One"}, columnTitles(presentationOf(t, provider.catalogs[connection.ID].catalog, "k8s:refresh.example/widgets").Columns))
 }
 
 // The first definitions do not wait for a refresh the throttle already holds back.
