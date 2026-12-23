@@ -217,6 +217,7 @@ func (r *ReleaseResourcer) GetActions(
 			Effect:       sdkaction.EffectRead,
 			Group:        "inspection",
 			Order:        40,
+			Presentation: &sdkaction.Presentation{Agent: new(false)},
 			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 		},
 		{

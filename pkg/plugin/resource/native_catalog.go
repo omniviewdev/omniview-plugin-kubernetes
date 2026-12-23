@@ -342,6 +342,7 @@ func buildNativeTypes(ctx context.Context, read nativeDiscovery) (map[string]nat
 					Facts:              facts.Fields(gv.Group, api.Name),
 					Links:              facts.Links(gv.Group, api.Name),
 					History:            facts.History(gv.Group, api.Name),
+					AgentValues:        facts.AgentValues(gv.Group, api.Name),
 				},
 			}
 			if verbSliceContains(api.Verbs, "list") {
