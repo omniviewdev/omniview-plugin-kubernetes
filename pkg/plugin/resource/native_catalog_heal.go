@@ -149,6 +149,8 @@ type catalogFacts struct {
 	clusterUID string
 	// groups are the API groups that are installed and answer discovery, sorted (answeredGroups).
 	groups []string
+	// installed are the API groups that are installed, whether or not they answer, sorted (installedGroups).
+	installed []string
 	// unavailable are the group versions that did not answer.
 	unavailable       []nativeUnavailable
 	inventoryRevision string
@@ -156,11 +158,24 @@ type catalogFacts struct {
 
 // facts is what the catalog says of the cluster. The caller holds p.mu.
 func (s *nativeCatalogSnapshot) facts() catalogFacts {
-	facts := catalogFacts{groups: s.answeredGroups(), unavailable: s.unavailable, inventoryRevision: s.rbacTargets.revision}
+	facts := catalogFacts{groups: s.answeredGroups(), installed: s.installedGroups(), unavailable: s.unavailable, inventoryRevision: s.rbacTargets.revision}
 	if s.identityHint != nil && s.identityHint.Scheme == nativeClusterIdentityScheme {
 		facts.clusterUID = s.identityHint.ID
 	}
 	return facts
+}
+
+// installedGroups are the API groups the server lists: those with a group version that answered discovery and those with one that did not, sorted, each once. A group that does not answer is
+// installed all the same, and one that the server's index no longer lists is in neither. The core group has no name and is not one of them.
+func (s *nativeCatalogSnapshot) installedGroups() []string {
+	groups := s.answeredGroups()
+	for _, unavailable := range s.unavailable {
+		if group, _, found := strings.Cut(unavailable.GroupVersion, "/"); found {
+			groups = append(groups, group)
+		}
+	}
+	slices.Sort(groups)
+	return slices.Compact(groups)
 }
 
 // answeredGroups are the API groups with a group version that answered discovery: the groups the catalog serves, sorted, each once. The core group has no name and is not one of them. A group
