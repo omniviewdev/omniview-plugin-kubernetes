@@ -1,5 +1,5 @@
 /* The layout of the Containers tab: the list of the Pod and its containers beside the one panel the list switches, and in the panel the header of a container and the sections that are under it. The tabs hold kit parts only; this is how they sit. The page's
-   tab panel stays the one scroll region: the list sticks to the top of it while the panel scrolls. Plugin CSS: the build folds it into the bundle inside `@layer ov.plugin` (vite/omniview.ts), below the kit's components, so a part's own rule always
+   tab panel stays the one scroll region: the list sticks to the top of it while the panel scrolls. Plugin CSS: the build folds it into the bundle inside `@layer ov.plugin` (`omniviewBundleV1()`), below the kit's components, so a part's own rule always
    wins over this file. Tokens only. */
 
 .tab {

@@ -1,5 +1,5 @@
 /* The Data tab of a ConfigMap and of a Secret: a bar of what the object holds and what can be done to it, one card for each key, and, while there is something unsaved, the bar that says so. The cards are made of kit parts and a few plain
-   boxes; this is how they sit. The page's tab panel stays the one scroll region. Plugin CSS: the build folds it into the bundle inside `@layer ov.plugin` (vite/omniview.ts), below the kit's components, so a part's own rule always
+   boxes; this is how they sit. The page's tab panel stays the one scroll region. Plugin CSS: the build folds it into the bundle inside `@layer ov.plugin` (`omniviewBundleV1()`), below the kit's components, so a part's own rule always
    wins over this file. Tokens only. */
 
 .tab {

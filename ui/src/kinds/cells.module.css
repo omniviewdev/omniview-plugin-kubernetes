@@ -1,5 +1,5 @@
 /* Shared list cells drawn from kit atoms. Plugin
-   CSS: the build folds it into the bundle inside `@layer ov.plugin` (vite/omniview.ts), below the kit's components, so a part's own rule always wins
+   CSS: the build folds it into the bundle inside `@layer ov.plugin` (`omniviewBundleV1()`), below the kit's components, so a part's own rule always wins
    over this file. */
 
 /* Keep the tile fixed and let the name shrink. */
