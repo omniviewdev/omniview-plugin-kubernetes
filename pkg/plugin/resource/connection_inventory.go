@@ -9,9 +9,11 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"unicode/utf8"
 
 	"github.com/omniview/kubernetes/pkg/connid"
 	logging "github.com/omniviewdev/plugin-sdk/log"
+	"github.com/omniviewdev/plugin-sdk/pkg/ident"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	sdkutils "github.com/omniviewdev/plugin-sdk/pkg/utils"
 )
@@ -134,9 +136,12 @@ func buildInventory(ctx context.Context, kubeconfigs []string, level logging.Lev
 //
 // The same context of one file is one connection however many configured paths reach the file: the
 // first in the configured order stays. Two different sources can never give one ID either: the first
-// stays and the later one is dropped. Either way the drop is reported as a warning (a debug record
-// when level is not warn, for the rebuild that follows every change of a watched file) that names
-// files by their index in the configured list and never by path.
+// stays and the later one is dropped. A context whose name is over the cap of a former ID, or is not
+// UTF-8, is left out as a whole: the host applies no rule of another ID to a connection that is
+// listed, so none is listed with an incomplete claim, and the SDK would refuse the whole list for it.
+// Each drop is reported as a warning (a debug record when level is not warn, for the rebuild that
+// follows every change of a watched file) that names files by their index in the configured list and
+// never by path or context.
 func mergeInventory(ctx context.Context, files []inventoryFile, level logging.Level) []types.Connection {
 	type contextKey struct{ target, name string }
 	suppliedContext := make(map[contextKey]int)
@@ -144,8 +149,13 @@ func mergeInventory(ctx context.Context, files []inventoryFile, level logging.Le
 	merged := make([]types.Connection, 0, len(files)*EstimatedContexts)
 	for _, file := range files {
 		var drops []duplicateDrop
+		unclaimable := 0
 		for _, connection := range file.connections {
 			contextName, err := connid.ContextFromData(connection.Data)
+			if len(contextName) > ident.MaxConnectionIDBytes || !utf8.ValidString(contextName) {
+				unclaimable++
+				continue
+			}
 			key := contextKey{target: file.target, name: contextName}
 			if first, duplicate := suppliedContext[key]; err == nil && duplicate {
 				drops = countDuplicateDrop(drops, first, duplicateSameFile)
@@ -162,11 +172,25 @@ func mergeInventory(ctx context.Context, files []inventoryFile, level logging.Le
 			merged = append(merged, connection)
 		}
 		logDuplicateDrops(ctx, level, file.index, drops)
+		logUnclaimable(ctx, level, file.index, unclaimable)
 	}
 	slices.SortFunc(merged, func(a, b types.Connection) int {
 		return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.ID, b.ID))
 	})
 	return merged
+}
+
+// logUnclaimable reports the connections of the file at index that were left out for their names.
+func logUnclaimable(ctx context.Context, level logging.Level, index, count int) {
+	if count == 0 {
+		return
+	}
+	const message = "kubeconfig contexts left out: their names cannot be claimed as former ids"
+	if level == logging.LevelWarn {
+		connectionLogger().Warnw(ctx, message, "kubeconfig_index", index, "contexts", count)
+		return
+	}
+	connectionLogger().Debugw(ctx, message, "kubeconfig_index", index, "contexts", count)
 }
 
 // duplicateDrop counts the connections of one file that were dropped for one cause, because an
