@@ -83,6 +83,9 @@ export const SIDEBAR_GROUPS = [
 /** Every kind, in the order of the sidebar: the pages are made from it. */
 export const KINDS: readonly AnyKind[] = [...CLUSTER, ...WORKLOADS, ...CONFIG, ...NETWORK, ...STORAGE, ...ACCESS];
 
+/** The types of the kinds, which the sidebar counts and a prefetch asks the size of: one array, so that both read one binding. */
+export const KIND_TYPES: readonly string[] = KINDS.map(({ type }) => type);
+
 /** Turns the host's verified native address into the same object route a list row opens. */
 function resourceTarget({ provider, type, id, scope }: PaletteResourceAddressV1): PageLinkTarget | undefined {
   if (provider !== PROVIDER) return undefined;
@@ -112,11 +115,6 @@ export const KIND_PALETTE = {
     [typeKeyOf(endpointSliceDefinition)]: 'low',
   },
 } satisfies PaletteV1;
-
-/** The kinds whose entries are on screen: the top level, which always is, and the kinds of each group that is open, in the order of the sidebar whatever order the groups are given in. */
-export function kindsOnScreen(open: readonly string[]): readonly AnyKind[] {
-  return [...CLUSTER, ...SIDEBAR_GROUPS.filter((group) => open.includes(group.id)).flatMap((group) => group.kinds)];
-}
 
 /**
  * The other names a kind's page is known by, which the palette finds it by (the contract's sidebar `keywords`, C1e): the Kind as the API spells it (`Pod`, for a person who types the singular) and the short names `kubectl`
@@ -160,7 +158,7 @@ export function detailTarget({ kind, name, namespace }: ObjectRef): LinkTarget |
  */
 export function kindPages(): Readonly<Record<string, PageV1>> {
   return Object.fromEntries([
-    ...KINDS.map((kind): [string, PageV1] => [kind.page, { ...listPage(kind, detailTarget), usePrefetch: (context) => { usePrefetchKind(kind, context); } }]),
+    ...KINDS.map((kind): [string, PageV1] => [kind.page, { ...listPage(kind, detailTarget), usePrefetch: (context) => { usePrefetchKind(kind, context, KIND_TYPES); } }]),
     ...KINDS.filter(hasOverview).map((kind): [string, PageV1] => [kind.detail.page, { ...detailPage(kind, detailTarget, WORKLOADS.includes(kind)), usePrefetch: (context) => { usePrefetchObject(kind, context); } }]),
   ]);
 }

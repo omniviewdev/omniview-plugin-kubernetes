@@ -11,10 +11,7 @@ import { diskOf } from '../landing/organization/testing';
 import { change as changeViews, moveView } from '../landing/organization/views';
 import { connectionOf, hostOf, viewOf } from '../landing/testing';
 
-import { forgetSidebarCounts } from './countMemory';
-import { openKey, publishOpenCount, resetOpenCounts, type OpenCountClaim } from './openCounts';
-import { ALL_NAMESPACES, MAX_NAMESPACE_READS } from './scope';
-import { catalogType, dataStates, fake, hooks } from './testing';
+import { catalogType, fake, hooks } from './testing';
 import { useSidebarNodes } from './useSidebarNodes';
 
 // The sidebar's `useNodes`: what the host calls with the context every hook gets and the groups that are open. It answers the skeleton's nodes with the counts the plugin has read, and nothing (so that the
@@ -68,8 +65,6 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  forgetSidebarCounts();
-  resetOpenCounts();
   vi.useRealTimers();
 });
 
@@ -79,14 +74,14 @@ describe('useSidebarNodes: which connection it is for', () => {
 
     expect(mount().result.current).toBeUndefined();
     expect(fake.reads).toEqual([]);
-    expect(fake.graphs).toEqual([]);
+    expect(fake.counts).toEqual([]);
   });
 
   it('answers nothing for a plugin that has no connection, and reads nothing', () => {
     fake.set({ connections: [] });
 
     expect(mount(context(GROUPS)).result.current).toBeUndefined();
-    expect(fake.graphs).toEqual([]);
+    expect(fake.counts).toEqual([]);
   });
 
   it('is for the connection the route names, when the plugin knows it', () => {
@@ -95,7 +90,7 @@ describe('useSidebarNodes: which connection it is for', () => {
     mount(context([], 'kind-b'));
 
     expect(hooks.useConnectionReadiness).toHaveBeenCalledWith({ pluginID: 'kubernetes', connectionID: 'kind-b', enabled: true });
-    expect(fake.graphs.map((graph) => graph.connection)).toEqual(['kind-b']);
+    expect(fake.counts.map(({ connection }) => connection)).toEqual(['kind-b']);
   });
 
   it('is for the plugin\'s first connection when the route names none, or one the plugin does not know: the choice the pages make', () => {
@@ -112,13 +107,13 @@ describe('useSidebarNodes: which connection it is for', () => {
   it('reads under the plugin id the host tells it', () => {
     mount(context(GROUPS, 'kind-a', 'kubernetes-qa'));
 
-    expect(hooks.useBinding).toHaveBeenCalledWith(expect.objectContaining({ source: 'graph', request: expect.objectContaining({ target: { pluginID: 'kubernetes-qa', route: { connection: 'kind-a' } } }) }));
-    expect(hooks.useBinding).not.toHaveBeenCalledWith(expect.objectContaining({ request: expect.objectContaining({ target: expect.objectContaining({ pluginID: 'kubernetes' }) }) }));
+    expect(hooks.useBinding).toHaveBeenCalledWith(expect.objectContaining({ source: 'counts', plugin: 'kubernetes-qa', connection: 'kind-a' }));
+    expect(hooks.useBinding).not.toHaveBeenCalledWith(expect.objectContaining({ plugin: 'kubernetes' }));
   });
 });
 
 describe('useSidebarNodes: the nodes it answers', () => {
-  it('are the skeleton\'s, with the slot of every kind held and no number in it, until the graph has counted; the Overview is no kind and holds no slot', () => {
+  it('are the skeleton\'s, with the slot of every kind held and no number in it, until the host has counted; the Overview is no kind and holds no slot', () => {
     const { result } = mount();
 
     expect(result.current).toEqual(sidebarNodes());
@@ -141,18 +136,14 @@ describe('useSidebarNodes: the nodes it answers', () => {
     }
   });
 
-  it('draw what the graph counts: a number for an exact count, none for a lower bound, for a type the history does not count and for a refusal, and a zero for a kind that has no object', () => {
-    fake.count(PODS?.type ?? '', { n: 1234 });
-    fake.count(WORKLOADS[1]?.type ?? '', { n: 300, atLeast: true });
-    fake.count(WORKLOADS[2]?.type ?? '', { reason: 'notCounted' });
-    fake.count(SECRETS?.type ?? '', { reason: 'refused' });
-    fake.count(CONFIG[0]?.type ?? '', { n: 0 });
+  it('draw what the host counts: a number, a zero for a kind that has no object, and nothing in the slot of a kind with no number', () => {
+    fake.count(PODS?.type ?? '', { count: 1234 });
+    fake.count(SECRETS?.type ?? '', { reason: 'noAccess' });
+    fake.count(CONFIG[0]?.type ?? '', { count: 0 });
 
     const { result } = mount(context(GROUPS));
 
     expect(countOf(result.current, 'pods')).toBe(1234);
-    expect(countOf(result.current, WORKLOADS[1]?.page ?? '')).toBeNull();
-    expect(countOf(result.current, WORKLOADS[2]?.page ?? '')).toBeNull();
     expect(countOf(result.current, SECRETS?.page ?? '')).toBeNull();
     expect(countOf(result.current, CONFIG[0]?.page ?? '')).toBe(0);
   });
@@ -165,7 +156,7 @@ describe('useSidebarNodes: the nodes it answers', () => {
   });
 
   it('are the same array for as long as no count changes: a render of the host runs nothing again', () => {
-    fake.count(PODS?.type ?? '', { n: 3 });
+    fake.count(PODS?.type ?? '', { count: 3 });
     const { result, rerender } = mount(context(GROUPS));
     const first = result.current;
 
@@ -174,13 +165,13 @@ describe('useSidebarNodes: the nodes it answers', () => {
     expect(result.current).toBe(first);
   });
 
-  it('are another array when a count changes, and follow the graph without a read of their own', () => {
-    fake.count(PODS?.type ?? '', { n: 3 });
+  it('are another array when a count changes, and follow the host without a read of their own', () => {
+    fake.count(PODS?.type ?? '', { count: 3 });
     const { result } = mount(context(GROUPS));
     const first = result.current;
 
     act(() => {
-      fake.count(PODS?.type ?? '', { n: 4 });
+      fake.count(PODS?.type ?? '', { count: 4 });
     });
 
     expect(result.current).not.toBe(first);
@@ -188,13 +179,13 @@ describe('useSidebarNodes: the nodes it answers', () => {
   });
 
   it('are the skeleton\'s again, with no number, when the connection is not connected: nothing is read, so there is nothing to say', () => {
-    fake.count(PODS?.type ?? '', { n: 3 });
+    fake.count(PODS?.type ?? '', { count: 3 });
     fake.set({ phase: 'disconnected' });
 
     const { result } = mount(context(GROUPS));
 
     expect(countOf(result.current, 'pods')).toBeNull();
-    expect(fake.graphs).toEqual([]);
+    expect(fake.counts).toEqual([]);
   });
 });
 
@@ -235,126 +226,24 @@ describe('useSidebarNodes: the custom resources of the catalog', () => {
   });
 });
 
-describe('useSidebarNodes: only what is on screen is counted', () => {
-  it('counts the top level and the groups the host says are open, in the one binding, and no group that is closed', () => {
-    const { rerender } = mount(context());
-    expect(fake.openGraphs()).toHaveLength(1);
-    expect(fake.openGraphs()[0]?.types).toHaveLength(2);
-
-    rerender(context(['workloads']));
-    expect(fake.openGraphs().flatMap((graph) => graph.types)).toHaveLength(9);
-
-    rerender(context(GROUPS));
-    expect(fake.openGraphs().flatMap((graph) => graph.types)).toHaveLength(KINDS.length);
-    expect(fake.graphPeak).toBe(1);
-  });
-
-  it('keeps the numbers that are drawn while a group that is opened is counted', () => {
-    fake.count(PODS?.type ?? '', { n: 7 });
-    const { result, rerender } = mount(context(['workloads']));
-    expect(countOf(result.current, 'pods')).toBe(7);
-
-    act(() => {
-      fake.graphState(dataStates.loading());
-    });
-    rerender(context(['workloads', 'config']));
-
-    expect(countOf(result.current, 'pods')).toBe(7);
-  });
-});
-
-describe('useSidebarNodes: a kind whose list is open', () => {
-  const key = openKey('kubernetes', 'kind-a', PODS?.type ?? '', ALL_NAMESPACES);
-
-  it('draws the list\'s count over the graph\'s, and the graph\'s again when the list goes', () => {
-    fake.count(PODS?.type ?? '', { n: 10 });
-    const { result } = mount(context(['workloads']));
-    let claim: OpenCountClaim | undefined;
-    act(() => {
-      claim = publishOpenCount(key, 3);
-    });
-
-    expect(countOf(result.current, 'pods')).toBe(3);
-    act(() => {
-      claim?.withdraw();
-    });
-
-    expect(countOf(result.current, 'pods')).toBe(10);
-  });
-
-  it('keeps the graph\'s number while the list is open and has none yet', () => {
-    fake.count(PODS?.type ?? '', { n: 10 });
-    const { result } = mount(context(['workloads']));
-
-    act(() => {
-      publishOpenCount(key, undefined);
-    });
-
-    expect(countOf(result.current, 'pods')).toBe(10);
-  });
-});
-
 describe('useSidebarNodes: the namespaces the host says are chosen', () => {
   const chosen = (...values: readonly string[]): SidebarContextV1['scope'] => [{ dimension: 'namespace', match: 'oneOf', values }];
 
-  it('counts every namespace in one binding when the host says nothing, or says any', () => {
+  it('counts every namespace when the host says nothing, or says any, in the one binding that both readers share', () => {
     mount(context(GROUPS));
     mount({ ...context(GROUPS), scope: [{ dimension: 'namespace', match: 'any' }] });
 
-    expect(fake.graphs.every((graph) => graph.namespace === undefined)).toBe(true);
-    // The same binding of two readers is one upstream: the host holds one watch for it.
-    expect(fake.openGraphs()).toHaveLength(1);
-    expect(fake.openGraphs()[0]?.observers).toBe(2);
+    expect(fake.openCounts().map(({ namespaces, observers }) => [namespaces, observers])).toEqual([[undefined, 2]]);
   });
 
-  it('counts the kinds that live in no namespace once, and the others in the namespace chosen', () => {
-    fake.count(PODS?.type ?? '', { n: 4 }, 'a');
-    fake.count(KINDS[0]?.type ?? '', { n: 2 });
-
-    const { result } = mount({ ...context(GROUPS), scope: chosen('a') });
-
-    expect(fake.openGraphs().map((graph) => graph.namespace)).toEqual([undefined, 'a']);
+  it('counts the namespaces chosen, and opens no other binding for a new context that says the same choice', () => {
+    fake.count(PODS?.type ?? '', { count: 4 }, 'a', 'b');
+    const { result, rerender } = mount({ ...context(GROUPS), scope: chosen('a', 'b') });
     expect(countOf(result.current, 'pods')).toBe(4);
-    expect(countOf(result.current, KINDS[0]?.page ?? '')).toBe(2);
-  });
-
-  it('draws the sum of several namespaces, and nothing for the kind until every one is counted', () => {
-    fake.count(PODS?.type ?? '', { n: 3 }, 'a');
-    fake.count(PODS?.type ?? '', { reason: 'pending' }, 'b');
-    const { result } = mount({ ...context(['workloads']), scope: chosen('a', 'b') });
-    expect(countOf(result.current, 'pods')).toBeNull();
-
-    act(() => {
-      fake.count(PODS?.type ?? '', { n: 4 }, 'b');
-    });
-
-    expect(countOf(result.current, 'pods')).toBe(7);
-  });
-
-  it('opens no new binding for a new context that says the same choice', () => {
-    const { rerender } = mount({ ...context(GROUPS), scope: chosen('a', 'b') });
-    const opened = fake.graphs.length;
 
     rerender({ ...context(GROUPS), scope: chosen('b', 'a') });
 
-    expect(fake.graphs).toHaveLength(opened);
-  });
-
-  it('holds one binding for each namespace of a choice at the cap and one for the rest: at most nine', () => {
-    const within = Array.from({ length: MAX_NAMESPACE_READS }, (_, index) => `ns-${String(index)}`);
-    mount({ ...context(GROUPS), scope: chosen(...within) });
-
-    expect(fake.openGraphs().map((graph) => graph.namespace)).toEqual([undefined, ...within]);
-    expect(fake.graphPeak).toBe(MAX_NAMESPACE_READS + 1);
-  });
-
-  it('counts no namespaced kind above the cap: only the kinds that live in no namespace are counted', () => {
-    const above = Array.from({ length: MAX_NAMESPACE_READS + 1 }, (_, index) => `ns-${String(index)}`);
-    fake.count(PODS?.type ?? '', { n: 5 });
-    const { result } = mount({ ...context(GROUPS), scope: chosen(...above) });
-
-    expect(fake.openGraphs().map((graph) => graph.namespace)).toEqual([undefined]);
-    expect(countOf(result.current, 'pods')).toBeNull();
+    expect(fake.counts.map(({ namespaces }) => namespaces)).toEqual([['a', 'b']]);
   });
 });
 

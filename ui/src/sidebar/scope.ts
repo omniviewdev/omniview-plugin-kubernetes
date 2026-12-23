@@ -25,10 +25,9 @@ export const NAMESPACE_SCOPE: ScopeDimensionV1 = {
 /**
  * The most namespaces a choice is handed to the backend as, which reads each of them on its own (the owner's decision of 2026-12-01, SC1; the number is not measured). A list of a choice of several namespaces is one source
  * that follows each of them: the plugin's backend keeps one shared informer and takes one probe List for each namespace of a scope, in sequence, before the first rows (the host's docs/ui-next/optimisations.md, K8G-8: 40 namespaces
- * are 40 informers and 40 probes). The sidebar's count of a choice of several is the sum of one read for each namespace (the backend has no count for several: it answers unknown), at most four of them at a time (`store.ts`).
+ * are 40 informers and 40 probes).
  *
- * Above the cap a list reads every namespace through its one source, as a list of every namespace does, and keeps the rows of the namespaces chosen: its count, its facets and its footer are those of the rows it keeps. The sidebar reads
- * no count for a choice above the cap (an open list of that choice says its own). A person who may list in the namespaces they chose and not in the cluster is refused that read, and the page then reads the namespaces chosen on their own, for that
+ * Above the cap a list reads every namespace through its one source, as a list of every namespace does, and keeps the rows of the namespaces chosen: its count, its facets and its footer are those of the rows it keeps. A person who may list in the namespaces they chose and not in the cluster is refused that read, and the page then reads the namespaces chosen on their own, for that
  * choice in that connection (`narrowPlan`, `useKindRows`): one source more than a choice within the cap, opened only after the refusal, so that nine namespaces are not refused what eight are given.
  */
 export const MAX_NAMESPACE_READS = 8;
@@ -70,16 +69,6 @@ export function scopeKey(scope: NamespaceScope): string {
 export function scopeOfKey(key: string): NamespaceScope {
   const namespaces = JSON.parse(key) as string[];
   return namespaces.length === 0 ? ALL_NAMESPACES : { kind: 'oneOf', namespaces };
-}
-
-/**
- * The independent reads that make up the count of a scope: one for every namespace chosen, up to the cap; one for every namespace; none above the cap (a choice of so many is counted by an open list alone). The graph's count has no scope of
- * several namespaces, so a choice of several is the sum of its parts.
- */
-export function countScopes(scope: NamespaceScope): readonly NamespaceScope[] {
-  const namespaces = namespacesOf(scope);
-  return namespaces.length === 0 ? [ALL_NAMESPACES] : namespaces.length > MAX_NAMESPACE_READS ? []
-    : namespaces.map<NamespaceScope>((namespace) => ({ kind: 'oneOf', namespaces: [namespace] }));
 }
 
 /** How a kind is read in a scope, from what it asks of the runtime to what its page keeps. */
