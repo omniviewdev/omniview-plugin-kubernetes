@@ -231,8 +231,6 @@ func TestTheRelationshipsTheHostIsGivenAreTheGolden(t *testing.T) {
 	}
 }
 
-// The host takes a relation of the plugin's own only under the ID the plugin is installed as, and a declaration only when it points at a type of the catalog:
-// a name that drifts from the ID, or a token that is misspelled, is a relationship the host records no edge of.
 // Karpenter is an extension that most clusters do not run: serving it adds its three types and changes no other.
 func TestACatalogWithoutKarpenterIsAsItWas(t *testing.T) {
 	_, with := relationshipSnapshot(t)
@@ -249,6 +247,8 @@ func TestACatalogWithoutKarpenterIsAsItWas(t *testing.T) {
 	}
 }
 
+// The host takes a relation of the plugin's own only under the ID the plugin is installed as, and a declaration only when it points at a type of the catalog:
+// a name that drifts from the ID, or a token that is misspelled, is a relationship the host records no edge of.
 func TestEveryRelationshipIsOneTheHostTakesAndPointsAtATypeOfTheCatalog(t *testing.T) {
 	golden, _ := relationshipsGolden(t)
 	types := make(map[string]relationshipGoldenType, len(golden.Types))
