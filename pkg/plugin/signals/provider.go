@@ -5,6 +5,7 @@ package signals
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -13,10 +14,12 @@ import (
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/sdk"
 	sdksignals "github.com/omniviewdev/plugin-sdk/pkg/signals"
+	siglogs "github.com/omniviewdev/plugin-sdk/pkg/signals/logs"
 	signalsplugin "github.com/omniviewdev/plugin-sdk/pkg/signals/plugin"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	sdkmetric "github.com/omniviewdev/plugin-sdk/pkg/v1/metric"
 
+	pluginlogs "github.com/omniview/kubernetes/pkg/plugin/logs"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 )
 
@@ -45,6 +48,7 @@ type provider struct {
 	reader      reader
 	cluster     cluster
 	connections resourcev2.ConnectionContextProvider
+	logs        *siglogs.Service
 	now         func() time.Time
 	mu          sync.Mutex
 	// turns counts the reads of each connection, which mu guards.
@@ -57,10 +61,15 @@ var (
 )
 
 // Register registers the plugin's signals, which read the metrics API through metrics and list the pods of a workload
-// with the client that borrow lends.
-func Register(plugin *sdk.Plugin, metrics reader, borrow clients.Borrower) error {
+// with the client that borrow lends. Logs are read with the client that streaming lends.
+func Register(plugin *sdk.Plugin, metrics reader, borrow clients.Borrower, streaming pluginlogs.ClientBorrower) error {
+	logs, err := siglogs.NewService(pluginlogs.SignalsOptions(streaming))
+	if err != nil {
+		return err
+	}
 	return signalsplugin.RegisterPlugin(plugin, &provider{
 		reader: metrics,
+		logs:   logs,
 		now:    time.Now,
 		cluster: func(ctx context.Context, route resourcev2.AccessRoute, use func(context.Context, metadata.Interface) error) error {
 			return borrow(ctx, route, func(ctx context.Context, set *clients.ClientSet) error {
@@ -78,12 +87,14 @@ func (p *provider) BindConnectionContextProvider(connections resourcev2.Connecti
 	p.connections = connections
 }
 
-// Describe returns the native signals and the recipes. It reads nothing.
+// Describe returns the native signals, the recipes and the logs. It reads nothing.
 func (p *provider) Describe(_ context.Context, request sdksignals.DescribeRequest) (sdksignals.Catalog, error) {
-	return sdksignals.Catalog{Descriptors: append(natives(request.Connection), recipes(request.Connection)...), Epoch: "1"}, nil
+	descriptors := append(natives(request.Connection), recipes(request.Connection)...)
+	return sdksignals.Catalog{Descriptors: append(descriptors, p.logsDescriptor(request.Connection)), Epoch: "1"}, nil
 }
 
-// Query answers a current read of the native signals. What another read asks is unsupported.
+// Query answers a current read of the native signals and a read of the rows of logs. What another read asks is
+// unsupported.
 func (p *provider) Query(ctx context.Context, request sdksignals.QueryRequest) (sdksignals.QueryResponse, error) {
 	if err := request.Validate(); err != nil {
 		return sdksignals.QueryResponse{}, sdksignals.Invalid(err)
@@ -91,6 +102,8 @@ func (p *provider) Query(ctx context.Context, request sdksignals.QueryRequest) (
 	switch {
 	case request.Window.Range != nil:
 		return unsupported(sdksignals.KindSeries, "the metrics API holds no history"), nil
+	case request.Window.Rows != nil && slices.Equal(request.Signals, []string{signalLogs}):
+		return p.logRows(ctx, request)
 	case request.Window.Rows != nil:
 		return unsupported(sdksignals.KindLogs, "the metrics API holds no rows"), nil
 	}

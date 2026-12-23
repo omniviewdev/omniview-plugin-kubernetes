@@ -6,7 +6,7 @@ import (
 	"io"
 	"strings"
 
-	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
+	siglogs "github.com/omniviewdev/plugin-sdk/pkg/signals/logs"
 )
 
 // A kubelet that cannot read the log of a container still answers 200. The kubelet of Kubernetes 1.35 writes
@@ -34,7 +34,7 @@ const reasonLogGone = "The container's log is gone"
 
 // errLogGone is how the stream of such a source ends. It is no failure: the source has no log to give and will
 // have none, and the SDK does not open it again.
-var errLogGone = logsv2.EndedError{Reason: reasonLogGone}
+var errLogGone = siglogs.EndedError{Reason: reasonLogGone}
 
 // headNoContainer starts the sentence of a container that the runtime does not have; the container, as
 // "<runtime>://<id>", follows it.

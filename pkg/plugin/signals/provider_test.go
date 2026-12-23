@@ -22,11 +22,14 @@ import (
 
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	sdk "github.com/omniviewdev/plugin-sdk/pkg/signals"
+	siglogs "github.com/omniviewdev/plugin-sdk/pkg/signals/logs"
 	"github.com/omniviewdev/plugin-sdk/pkg/signals/promql/recipe"
 	"github.com/omniviewdev/plugin-sdk/pkg/signals/signalstest"
+	"github.com/omniviewdev/plugin-sdk/pkg/signals/signalstest/minimal"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	sdkmetric "github.com/omniviewdev/plugin-sdk/pkg/v1/metric"
 
+	pluginlogs "github.com/omniview/kubernetes/pkg/plugin/logs"
 	pluginmetric "github.com/omniview/kubernetes/pkg/plugin/metric"
 )
 
@@ -201,7 +204,11 @@ func (registry) WithConnection(ctx context.Context, route resourcev2.AccessRoute
 }
 
 func newProvider(metrics *metricsAPI, cluster *fakeCluster) *provider {
-	p := &provider{reader: metrics, now: func() time.Time { return at }, cluster: cluster.lease}
+	logs, err := siglogs.NewService(pluginlogs.SignalsOptions(nil))
+	if err != nil {
+		panic(err)
+	}
+	p := &provider{reader: metrics, logs: logs, now: func() time.Time { return at }, cluster: cluster.lease}
 	p.BindConnectionContextProvider(registry{})
 	return p
 }
@@ -329,7 +336,14 @@ func deployment() sdk.QuerySubject { return subject(resourceDeployments, "ns", "
 
 func TestTheProviderKeepsTheContract(t *testing.T) {
 	metrics := &metricsAPI{samples: map[string]sample{"web-1-a": fresh(1), "web-1-b": fresh(2), "n1": fresh(4)}}
-	signalstest.Run(t, newProvider(metrics, web()), signalstest.Fixtures{
+	lines := minimal.NewLineSource()
+	p := newProvider(metrics, web())
+	p.logs = logsOf(t, &logCluster{followed: lines, read: true})
+	// A session that does not follow ends with its source; one that follows a Pod waits for the next of its name.
+	stream := openLogs(subject(resourcePods, "ns", "web-1-a", "uid-web-1-a"))
+	stream.Follow = false
+	signalstest.Run(t, p, signalstest.Fixtures{
+		Stream:     &signalstest.Stream{Request: stream, Source: lines},
 		Connection: connection,
 		Subjects: []sdk.QuerySubject{
 			subject(resourcePods, "ns", "web-1-a", "uid-web-1-a"),

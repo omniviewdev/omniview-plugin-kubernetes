@@ -6,12 +6,13 @@ import (
 	"strings"
 	"sync"
 
-	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
+
+	siglogs "github.com/omniviewdev/plugin-sdk/pkg/signals/logs"
 )
 
 // catalog is the sources of one session as the plugin has told them to the SDK, and what the plugin
@@ -44,7 +45,7 @@ type catalog struct {
 	pods map[string]*seenPod
 	mu   sync.RWMutex
 	// told is what the SDK was told, by pod name and then source ID.
-	told map[string]map[string]logsv2.LogSource
+	told map[string]map[string]siglogs.LogSource
 	// had says that the catalog has had a source since the last time it was found empty (drained).
 	had bool
 }
@@ -65,13 +66,13 @@ type seenPod struct {
 func newCatalog(resource, name string, uid types.UID) *catalog {
 	return &catalog{
 		resource: resource, name: name, uid: uid,
-		owned: map[types.UID]bool{}, pods: map[string]*seenPod{}, told: map[string]map[string]logsv2.LogSource{},
+		owned: map[types.UID]bool{}, pods: map[string]*seenPod{}, told: map[string]map[string]siglogs.LogSource{},
 	}
 }
 
 // podChanged takes in what the cluster says about one pod, and returns the events that tell the SDK
 // what the catalog has become.
-func (c *catalog) podChanged(typ watch.EventType, pod *corev1.Pod) []logsv2.SourceEvent {
+func (c *catalog) podChanged(typ watch.EventType, pod *corev1.Pod) []siglogs.SourceEvent {
 	switch typ {
 	case watch.Added, watch.Modified:
 		seen := c.observe(pod)
@@ -95,7 +96,7 @@ func (c *catalog) podChanged(typ watch.EventType, pod *corev1.Pod) []logsv2.Sour
 }
 
 // podsListed takes in the pods of a list, which replace every pod seen before.
-func (c *catalog) podsListed(pods []corev1.Pod) []logsv2.SourceEvent {
+func (c *catalog) podsListed(pods []corev1.Pod) []siglogs.SourceEvent {
 	next := make(map[string]*seenPod, len(pods))
 	for i := range pods {
 		next[pods[i].Name] = c.observe(&pods[i])
@@ -131,7 +132,7 @@ func (c *catalog) fate(pod, container string) (containerFate, bool) {
 // replicaSetChanged takes in what the cluster says about one ReplicaSet of a Deployment. A ReplicaSet
 // that is deleted leaves its pods in the catalog, which go when they do; one that the Deployment lets go
 // of (its owner reference is taken off) takes them with it.
-func (c *catalog) replicaSetChanged(typ watch.EventType, rs *appsv1.ReplicaSet) []logsv2.SourceEvent {
+func (c *catalog) replicaSetChanged(typ watch.EventType, rs *appsv1.ReplicaSet) []siglogs.SourceEvent {
 	_, was := c.owned[rs.UID]
 	switch controls := c.controls(rs); {
 	case controls && typ == watch.Deleted:
@@ -182,7 +183,7 @@ func (c *catalog) forgetBuried() {
 // replicaSetsListed takes in the ReplicaSets of a list, which replace every one seen before. A
 // ReplicaSet that the list does not have was deleted; one that it has, and that the Deployment does not
 // control, was let go of.
-func (c *catalog) replicaSetsListed(sets []appsv1.ReplicaSet) []logsv2.SourceEvent {
+func (c *catalog) replicaSetsListed(sets []appsv1.ReplicaSet) []siglogs.SourceEvent {
 	listed := make(map[types.UID]struct{}, len(sets))
 	next := map[types.UID]bool{}
 	for i := range sets {
@@ -213,7 +214,7 @@ func (c *catalog) replicaSetsListed(sets []appsv1.ReplicaSet) []logsv2.SourceEve
 
 // replicaSetsDenied takes in that the ReplicaSets of the Deployment cannot be listed or watched: from
 // now on the pods are told by the name of their ReplicaSet.
-func (c *catalog) replicaSetsDenied() []logsv2.SourceEvent {
+func (c *catalog) replicaSetsDenied() []siglogs.SourceEvent {
 	c.byName = true
 	c.owned = map[types.UID]bool{}
 	return c.reconcile(slices.Collect(maps.Keys(c.pods))...)
@@ -231,12 +232,12 @@ func (c *catalog) drained() bool {
 }
 
 // sources is the catalog as the SDK has been told it, in the order of the IDs.
-func (c *catalog) sources() []logsv2.LogSource {
-	var out []logsv2.LogSource
+func (c *catalog) sources() []siglogs.LogSource {
+	var out []siglogs.LogSource
 	for _, sources := range c.told {
 		out = slices.AppendSeq(out, maps.Values(sources))
 	}
-	slices.SortFunc(out, func(a, b logsv2.LogSource) int { return strings.Compare(a.ID, b.ID) })
+	slices.SortFunc(out, func(a, b siglogs.LogSource) int { return strings.Compare(a.ID, b.ID) })
 	return out
 }
 
@@ -261,7 +262,8 @@ func (c *catalog) controls(rs *appsv1.ReplicaSet) bool {
 // belongs says whether the pod called name is a pod of the workload.
 func (c *catalog) belongs(name string, pod *seenPod) bool {
 	if c.resource == resourcePods {
-		return name == c.name
+		// A Pod that was named with its UID is that object: one made again under its name is another.
+		return name == c.name && (c.uid == "" || pod.uid == c.uid)
 	}
 	workload := Workload{Resource: c.resource, Name: c.name, UID: c.uid, ReplicaSets: c.owned, ByName: c.byName}
 	return workload.Owns(pod.controller, pod.replicaSet, pod.hash)
@@ -282,31 +284,31 @@ func (c *catalog) podsOf(controller types.UID) []string {
 // returns the events that bring the two together, pod by pod in the order of their names. A source
 // is updated when what the SDK holds of it differs from what it should be; a source that has a new
 // instance carries the reason the container it replaces ended.
-func (c *catalog) reconcile(names ...string) []logsv2.SourceEvent {
+func (c *catalog) reconcile(names ...string) []siglogs.SourceEvent {
 	slices.Sort(names)
-	var events []logsv2.SourceEvent
+	var events []siglogs.SourceEvent
 	for _, name := range slices.Compact(names) {
 		events = append(events, c.reconcilePod(name)...)
 	}
 	return events
 }
 
-func (c *catalog) reconcilePod(name string) []logsv2.SourceEvent {
+func (c *catalog) reconcilePod(name string) []siglogs.SourceEvent {
 	var want []podSource
 	if seen := c.pods[name]; seen != nil && c.belongs(name, seen) {
 		want = seen.sources
 	}
 	have := c.told[name]
-	next := make(map[string]logsv2.LogSource, len(want))
-	var events []logsv2.SourceEvent
+	next := make(map[string]siglogs.LogSource, len(want))
+	var events []siglogs.SourceEvent
 	for _, source := range want {
 		next[source.ID] = source.LogSource
 		old, known := have[source.ID]
 		switch {
 		case !known:
-			events = append(events, logsv2.SourceEvent{Type: logsv2.SourceAdded, Source: source.LogSource})
+			events = append(events, siglogs.SourceEvent{Type: siglogs.SourceAdded, Source: source.LogSource})
 		case !sourceEqual(old, source.LogSource):
-			event := logsv2.SourceEvent{Type: logsv2.SourceUpdated, Source: source.LogSource}
+			event := siglogs.SourceEvent{Type: siglogs.SourceUpdated, Source: source.LogSource}
 			if old.Instance != "" && old.Instance != source.Instance {
 				event.Reason = source.restart
 			}
@@ -315,7 +317,7 @@ func (c *catalog) reconcilePod(name string) []logsv2.SourceEvent {
 	}
 	for _, id := range slices.Sorted(maps.Keys(have)) {
 		if _, kept := next[id]; !kept {
-			events = append(events, logsv2.SourceEvent{Type: logsv2.SourceRemoved, Source: logsv2.LogSource{ID: id}})
+			events = append(events, siglogs.SourceEvent{Type: siglogs.SourceRemoved, Source: siglogs.LogSource{ID: id}})
 		}
 	}
 	if len(next) == 0 {
@@ -327,7 +329,7 @@ func (c *catalog) reconcilePod(name string) []logsv2.SourceEvent {
 	return events
 }
 
-func sourceEqual(a, b logsv2.LogSource) bool {
+func sourceEqual(a, b siglogs.LogSource) bool {
 	return a.ID == b.ID && a.Kind == b.Kind && a.Label == b.Label && a.Default == b.Default && a.Instance == b.Instance &&
 		maps.Equal(a.Labels, b.Labels) && slices.Equal(a.Rank, b.Rank)
 }
