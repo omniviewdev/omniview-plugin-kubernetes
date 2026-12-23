@@ -140,7 +140,6 @@ export function useKindDetailPage(
   resolve: (ref: ObjectRef) => LinkTarget | undefined,
   useSource: typeof useDetailEditor = usePlainSource,
 ): DetailPageViewV1 {
-  'use no memo'; // The source can renew a Service's witness without changing the record object. The ordinary overview is explicitly memoized below.
   const { plugin, route, panel, settings, deleteResources } = context;
   const inNamespace = kind.detail.identity.length === 2;
   const name = route.params.name ?? '';
@@ -202,7 +201,6 @@ export function useKindDetailPage(
   const object = eligible
     ? locateObject(currentRecord, route.connection, namespace, name, kind.type, kind.kind)
     : undefined;
-  // A reset can renew the native witness for the same record object. Never cache the old witness under the record's identity.
   const placement = object && placeExtensions?.(object, capabilities);
   // What the backend says of the object, for a kind that has such sections: read only while the page can name the object's current version, as a tab is.
   const readable = readableRoute && connection.unambiguous && view.readableRecord !== undefined && view.readableTarget !== undefined;

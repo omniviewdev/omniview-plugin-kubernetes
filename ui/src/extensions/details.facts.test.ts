@@ -283,3 +283,25 @@ describe('the facts of the points that only say which object it is', () => {
     expect(placement?.overviewOutlets?.[0]?.point).toBe(serviceOverview.id);
   });
 });
+
+describe('where an object is located', () => {
+  const node = (namespace: string | undefined) => {
+    const record = hostRecord({ apiVersion: 'v1', kind: 'Node', metadata: { name: identity.name, uid: identity.uid } }, undefined, 'k8s:/nodes');
+    record.route.connection = 'west';
+    record.record.reference.incarnation = identity.uid;
+    record.record.reference.address.scope = namespace === undefined ? [] : [{ dimension: 'namespace', value: namespace }];
+    return record;
+  };
+
+  it('is cluster-scoped only with an address that names no scope', () => {
+    expect(locateObject(node(undefined), 'west', undefined, identity.name, 'k8s:/nodes', 'Node')?.uid).toBe(identity.uid);
+    expect(locateObject(node(''), 'west', undefined, identity.name, 'k8s:/nodes', 'Node')).toBeUndefined();
+  });
+
+  it('is nowhere when the route names an empty namespace, whatever the record says', () => {
+    const record = hostRecord({ apiVersion: 'v1', kind: 'Service', metadata: { name: identity.name, uid: identity.uid, namespace: '' } }, undefined, serviceDefinition.type);
+    record.route.connection = 'west';
+    record.record.reference.incarnation = identity.uid;
+    expect(locateObject(record, 'west', '', identity.name, serviceDefinition.type, 'Service')).toBeUndefined();
+  });
+});

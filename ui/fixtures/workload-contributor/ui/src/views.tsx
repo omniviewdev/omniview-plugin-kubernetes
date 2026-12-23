@@ -5,7 +5,7 @@ import type plugin from './extension.js';
 
 type Offers = typeof plugin.offers;
 
-// The tabs: ordinary synchronous function components, exported by their offers' local IDs, given only `input` (the facts they asked for) and, for a view that declares `linked`, `linked`. They draw what they were told, as plain data a
+// The tabs: ordinary synchronous function components, exported by their offers' local IDs, given only `input` (the facts they asked for). They draw what they were told, as plain data a
 // check can read.
 
 function Deployment({ input }: ViewProps<Offers['deployment']>) {
@@ -33,18 +33,13 @@ function Idle({ input }: ViewProps<Offers['idle']>) {
   );
 }
 
-function Neighbours({ input, linked }: ViewProps<Offers['neighbours']>) {
+function Neighbours({ input }: ViewProps<Offers['neighbours']>) {
   return (
     <Stack gap={8}>
       <Text as="h2" variant="heading">
         Fixture neighbours
       </Text>
       <pre data-k2b1-fixture="service">{JSON.stringify(input, null, 2)}</pre>
-      <Text as="p" data-k2b1-fixture="neighbours">
-        {linked.state === 'ready'
-          ? `${String(linked.rows.length)} neighbours: ${linked.rows.map((row) => `${row.sense} ${row.relationship} ${row.type}/${row.name}`).join(', ')}`
-          : `neighbours ${linked.state}`}
-      </Text>
     </Stack>
   );
 }

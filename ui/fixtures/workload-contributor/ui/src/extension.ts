@@ -52,7 +52,7 @@ const everyServiceFact = [
   'managedBy',
 ] as const;
 
-// The TABS the menu items open, which draw what they were told: a Deployment's, and a Service's, which also reads the resources of the fixture's own plugin that the Service is linked to.
+// The TABS the menu items open, which draw what they were told: a Deployment's, and a Service's.
 const deployment = defineViewOffer(deploymentTabs.protocol, {
   label: 'Fixture Deployment',
   requests: everyDeploymentFact,
@@ -67,7 +67,6 @@ const idle = defineViewOffer(deploymentTabs.protocol, {
 const neighbours = defineViewOffer(serviceTabs.protocol, {
   label: 'Fixture neighbours',
   requests: everyServiceFact,
-  linked: { kinds: ['pods'] },
   targets: [serviceTabs],
 });
 
