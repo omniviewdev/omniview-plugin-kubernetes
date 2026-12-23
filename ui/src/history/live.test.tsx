@@ -337,12 +337,12 @@ describe('Actions in a resource’s History tab', () => {
     const outdated = history.readsOf('actionRuns')[1];
     expect(actions().getByText('restart')).toBeInTheDocument();
     fireEvent.click(actions().getByRole('button', { name: 'Load more actions' }));
+    act(() => history.change({ recording: true }));
+    expect(outdated?.aborted()).toBe(true);
     await act(async () => {
       outdated?.answer({ runs: [{ ...first, actionID: 'old-recording' }], next: '', skipped: [] });
-      history.change({ recording: true });
     });
 
-    expect(outdated?.aborted()).toBe(true);
     expect(actions().queryByRole('list')).not.toBeInTheDocument();
     expect(history.readsOf('actionRuns')[2]?.request).toEqual({ target: targetOf(history, reference) });
     await answer(history, 2, { runs: [{ ...first, actionID: 'new-recording' }], next: 'new-cursor' });
