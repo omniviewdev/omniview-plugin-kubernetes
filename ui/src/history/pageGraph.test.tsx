@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { useUsedBy } from '../related/useUsedBy';
 
-import { CONFIG_MAP, createPageGraph, neighbourhoodOf, referenceOf } from './testing';
+import { CONFIG_MAP, createPageGraph, neighbourhoodOf, referenceOf, targetOf } from './testing';
 
 // What makes a card of a neighbourhood read again: the followed info and changes moving, once for each move, and never time passing.
 
@@ -33,6 +33,8 @@ describe('a read of a neighbourhood that follows the graph', () => {
     await answer(0);
     await pass();
     expect(graph.readsOf('neighbourhood')).toHaveLength(1);
+    // What the card draws is what uses the object, so only the steps up from it are followed.
+    expect(graph.following()).toEqual({ target: targetOf(graph, CONFIG), up: 3, down: 0, limit: 1 });
 
     act(() => {
       graph.change({ data: true });

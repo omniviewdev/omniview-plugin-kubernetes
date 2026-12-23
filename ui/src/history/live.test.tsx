@@ -125,11 +125,12 @@ describe('the page with the History tab shown', () => {
     const { rerender } = mount(history, 'history');
     await know(history, 0, RECORDING);
     await load(history, 0);
-    // The page follows what the host records (one interest, one liveness), and the tab follows the versions (the same) and draws whether it is live (one more liveness).
-    expect(history.listening()).toBeGreaterThan(0);
+    // The page follows what the host records (`info`); the tab follows it too, and the changes around the Pod.
+    expect(history.listening()).toEqual({ info: 2, changes: 1 });
+    expect(history.following()).toEqual({ target: targetOf(history, POD_REFERENCE), up: 2, down: 2, limit: 1 });
 
     rerender(<Page history={history.page} shown={undefined} />);
-    expect(history.listening()).toBeGreaterThan(0);
+    expect(history.listening()).toEqual({ info: 1, changes: 0 });
     act(() => {
       history.change({ data: true });
     });
@@ -156,7 +157,9 @@ describe('the page with the History tab shown', () => {
     });
     await pass(TEN_MINUTES);
 
-    expect(history.reads()).toHaveLength(3);
+    // `info` alone is read again: it is what says why the page is not told.
+    expect(history.reads()).toHaveLength(4);
+    expect(history.readsOf('info')).toHaveLength(2);
     expect(screen.getByRole('img', { name: MARKS.notLive.label })).toBeInTheDocument();
     expectNoProse(container);
   });
@@ -327,17 +330,83 @@ describe('Actions in a resource’s History tab', () => {
     expect(actions().queryByRole('status')).not.toBeInTheDocument();
   });
 
+  const cleared = infoOf([recordedOf(POD)], { recording: { connected: true, environment: true, cleared: at('2026-12-05T00:00:00Z'), types: [recordedOf(POD)], unrecordedRelationships: [] } });
+
+  /** The page with its Actions, the followed changes and `info` not yet answered. */
+  async function listed(next: string) {
+    const history = createPageGraph();
+    const view = render(<Page history={history.page} shown="history" reference={reference} />);
+    await know(history, 0, RECORDING);
+    await answer(history, 0, { runs: [first], next });
+    return { history, ...view };
+  }
+
+  it('takes the first answer of the followed info as what there was, and drops nothing for it', async () => {
+    const { history } = await listed('cursor');
+    act(() => history.live(false, 'changes'));
+
+    act(() => history.change({ info: RECORDING }));
+
+    expect(actions().getByText('restart')).toBeInTheDocument();
+    expect(history.readsOf('actionRuns')).toHaveLength(1);
+  });
+
+  it('keeps the loaded pages when the followed info is answered again and records the same, as when a hidden window is shown', async () => {
+    const { history } = await listed('cursor');
+    act(() => history.change({ info: RECORDING }));
+    fireEvent.click(actions().getByRole('button', { name: 'Load more actions' }));
+    await answer(history, history.readsOf('actionRuns').length - 1, { runs: [{ ...first, runID: 'run-2', actionID: 'older-action' }], next: '' });
+    const reads = history.readsOf('actionRuns').length;
+
+    act(() => history.change({ info: { ...RECORDING } }));
+
+    expect(actions().getByText('older-action')).toBeInTheDocument();
+    expect(history.readsOf('actionRuns')).toHaveLength(reads);
+  });
+
+  it('reads again, live or not, when the history was cleared', async () => {
+    const { history } = await listed('');
+    act(() => history.change({ info: RECORDING }));
+    act(() => history.live(false, 'changes'));
+
+    act(() => history.change({ info: cleared }));
+
+    expect(actions().queryByText('restart')).not.toBeInTheDocument();
+    expect(history.readsOf('actionRuns')).toHaveLength(2);
+    await answer(history, 1, { runs: [], next: '' });
+    expect(actions().getByText('No recorded actions')).toBeInTheDocument();
+  });
+
+  it('asks the host for a refused view of the changes again each time what it records moves, and not otherwise', async () => {
+    const { history } = await listed('');
+    act(() => history.change({ recording: true }));
+    expect(history.asked()).toBe(0);
+    act(() => history.refuse(true));
+    act(() => history.change({ data: true }));
+    expect(history.asked()).toBe(0);
+
+    act(() => history.change({ recording: true }));
+    const once = history.asked();
+    expect(once).toBeGreaterThan(0);
+    await pass(TEN_MINUTES);
+    expect(history.asked()).toBe(once);
+    act(() => history.refuse(false));
+    act(() => history.change({ recording: true }));
+    expect(history.asked()).toBe(once);
+  });
+
   it('drops rows and aborts a refresh when recording changes', async () => {
     const history = createPageGraph();
     render(<Page history={history.page} shown="history" reference={reference} />);
     await know(history, 0, RECORDING);
     await answer(history, 0, { runs: [first], next: 'old-cursor' });
+    act(() => history.change({ info: RECORDING }));
     act(() => history.change({ data: true }));
 
     const outdated = history.readsOf('actionRuns')[1];
     expect(actions().getByText('restart')).toBeInTheDocument();
     fireEvent.click(actions().getByRole('button', { name: 'Load more actions' }));
-    act(() => history.change({ recording: true }));
+    act(() => history.change({ info: cleared }));
     expect(outdated?.aborted()).toBe(true);
     await act(async () => {
       outdated?.answer({ runs: [{ ...first, actionID: 'old-recording' }], next: '', skipped: [] });
@@ -358,9 +427,10 @@ describe('Actions in a resource’s History tab', () => {
     fireEvent.click(actions().getByRole('button', { name: 'Load more actions' }));
     await answer(history, 1, { runs: [{ ...first, runID: 'run-2', actionID: 'older-action' }], next: '' });
 
+    act(() => history.change({ info: RECORDING }));
     act(() => history.change({ data: true }));
     expect(actions().getByRole('button', { name: 'Refresh actions' })).toBeInTheDocument();
-    act(() => history.change({ recording: true }));
+    act(() => history.change({ info: cleared }));
     expect(actions().queryByRole('list')).not.toBeInTheDocument();
     expect(history.readsOf('actionRuns')[2]?.request).toEqual({ target: targetOf(history, reference) });
 

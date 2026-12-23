@@ -37,7 +37,8 @@ export function useRecording(graph: PageGraph | undefined): Recording {
     [graph],
   );
   const moves = useMoves(graph);
-  useFollowedRead(graph === undefined ? undefined : read, moves.recording, moves.live);
+  // Read at every move, live or not: the host marks its `info` as not live to say that recording is off, is being cleared, or that the history cannot be read.
+  useFollowedRead(graph === undefined ? undefined : read, moves.recording, true);
 
   return graph === undefined || held?.graph !== graph ? READING : held.recording;
 }

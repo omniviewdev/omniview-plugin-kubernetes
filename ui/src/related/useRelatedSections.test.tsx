@@ -118,7 +118,7 @@ describe('when the card is drawn', () => {
     expect(card(result.current)).toBeUndefined();
     expect(history.readsOf('info')).toHaveLength(0);
     expect(history.readsOf('neighbourhood')).toHaveLength(0);
-    expect(history.listening()).toBe(0);
+    expect(history.listening()).toEqual({ info: 0, changes: 0 });
   });
 
   it('is a can\'t tell, and nothing is read, when the host does not read Pods: it is never a zero', async () => {
@@ -278,7 +278,7 @@ describe('what the card says as the answers come', () => {
 
     unmount();
 
-    expect(history.listening()).toBe(0);
+    expect(history.listening()).toEqual({ info: 0, changes: 0 });
   });
 });
 

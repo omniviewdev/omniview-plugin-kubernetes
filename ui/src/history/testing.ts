@@ -12,7 +12,7 @@ import type {
   ResourceReference,
 } from '@omniviewdev/runtime/ui/v2';
 
-import { followedOf } from './fakeBinding';
+import { followedOf, tell } from './fakeBinding';
 import type { PageGraph } from './pageGraph';
 
 // What the tests of the History and Topology tabs are built from: a Pod and a Deployment of one connection, the versions and neighbourhoods the host would answer for them, and what the host says it records. The history is the test
@@ -72,19 +72,17 @@ export function neighbourhoodOf(
 
 let pages = 0;
 
-/** The graph of a page under test: the runtime's double of `ctx.graph`, and the followed reads a test moves. `change` says what the host's followed reads would: `data` moves the changes, `recording` the info. */
+/**
+ * The graph of a page under test: the runtime's double of `ctx.graph`, and the followed reads a test moves. `change` says what the host's followed reads would: `data` moves the changes, `recording` the info, and `info` is what the followed `info`
+ * now holds (it moves too).
+ */
 export function createPageGraph(show?: Parameters<typeof createGraphDouble>[0]) {
   pages += 1;
   const double = createGraphDouble(show);
   const connection = `history-${String(pages)}`;
   const store = followedOf(connection);
   const page: PageGraph = { host: double.host, pluginID: 'kubernetes', route: { connection } };
-  const tell = (): void => {
-    store.version += 1;
-    for (const listener of [...store.listeners]) {
-      listener();
-    }
-  };
+  const sides = (of?: 'info' | 'changes') => (of === undefined ? [store.info, store.changes] : [store[of]]);
 
   return {
     page,
@@ -92,16 +90,29 @@ export function createPageGraph(show?: Parameters<typeof createGraphDouble>[0]) 
     reads: (): readonly GraphDoubleRead[] => double.reads(),
     readsOf: <Operation extends GraphOperation>(operation: Operation) => double.readsOf(operation),
     shown: double.shown,
-    change: (flags: { readonly data?: boolean; readonly recording?: boolean; readonly record?: boolean } = {}): void => {
-      store.changes += flags.data === true ? 1 : 0;
-      store.info += flags.recording === true ? 1 : 0;
-      tell();
+    change: (flags: { readonly data?: boolean; readonly recording?: boolean; readonly record?: boolean; readonly info?: GraphPageInfo } = {}): void => {
+      if (flags.data === true) {
+        tell(store.changes, { moved: store.changes.told.moved + 1 });
+      }
+
+      if (flags.recording === true || flags.info !== undefined) {
+        tell(store.info, { moved: store.info.told.moved + 1, data: flags.info ?? store.info.told.data });
+      }
     },
-    live: (live: boolean): void => {
-      store.live = live;
-      tell();
+    live: (live: boolean, of?: 'info' | 'changes'): void => {
+      for (const side of sides(of)) {
+        tell(side, { live });
+      }
     },
-    listening: (): number => store.listeners.size,
+    /** The host refuses the view of the changes, or follows it again. */
+    refuse: (refused: boolean): void => {
+      tell(store.changes, { refused });
+    },
+    /** What the followed changes were last asked. */
+    following: (): unknown => store.changes.request,
+    /** How often the page asked for the followed changes again. */
+    asked: (): number => store.changes.refreshes,
+    listening: (): { readonly info: number; readonly changes: number } => ({ info: store.info.listeners.size, changes: store.changes.listeners.size }),
   };
 }
 

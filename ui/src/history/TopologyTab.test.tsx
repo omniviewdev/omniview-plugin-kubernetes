@@ -531,7 +531,7 @@ describe('following the history', () => {
     await settle(history);
 
     unmount();
-    expect(history.listening()).toBe(0);
+    expect(history.listening()).toEqual({ info: 0, changes: 0 });
     changed(history, 3);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(TEN_MINUTES);

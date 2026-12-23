@@ -153,33 +153,32 @@ describe('what the page knows of what the host records', () => {
     expect(result.current.kind).toBe('ready');
   });
 
-  it('asks nothing while the host says the page is not told of changes, and once when it says it is told again', async () => {
+  it('reads again when what it records changes while the host marks its answer as not live: that is how it says that recording is off', async () => {
     const history = createPageGraph();
-    mount(history.page);
+    const { result } = mount(history.page);
     await answer(history, 0, infoOf([recordedOf(POD)]));
 
-    history.live(false);
-    recordingChanged(history);
-    await pass(TEN_MINUTES);
-    expect(history.readsOf('info')).toHaveLength(1);
     act(() => {
-      history.live(true);
+      history.live(false, 'info');
     });
-
+    recordingChanged(history);
     expect(history.readsOf('info')).toHaveLength(2);
+    await answer(history, 1, { ...infoOf([]), available: false });
+
+    expect(result.current.kind === 'ready' && result.current.info.available).toBe(false);
   });
 
   it('ends the read in flight and lets go of the host when the page goes, and asks nothing after', async () => {
     const history = createPageGraph();
     const { unmount } = mount(history.page);
-    expect(history.listening()).toBeGreaterThan(0);
+    expect(history.listening()).toEqual({ info: 1, changes: 0 });
 
     unmount();
     recordingChanged(history);
     await pass(TEN_MINUTES);
 
     expect(history.readsOf('info')[0]?.aborted()).toBe(true);
-    expect(history.listening()).toBe(0);
+    expect(history.listening()).toEqual({ info: 0, changes: 0 });
     expect(history.readsOf('info')).toHaveLength(1);
   });
 
@@ -192,7 +191,7 @@ describe('what the page knows of what the host records', () => {
 
     rerender(second.page);
     expect(result.current).toEqual({ kind: 'reading' });
-    expect(first.listening()).toBe(0);
+    expect(first.listening()).toEqual({ info: 0, changes: 0 });
     await answer(second, 0, infoOf([recordedOf(POD, { state: 'starting' })]));
 
     expect(result.current.kind === 'ready' && stateOf(result.current.info)).toBe('starting');

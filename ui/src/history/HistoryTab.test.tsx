@@ -1,5 +1,5 @@
 import { expectNoProse } from '@omniviewdev/runtime/ui/testing';
-import { type GraphCoverageResult, type GraphHistoryResult, type HistoryShowRequestV1, type HistoryShowResultV1 } from '@omniviewdev/runtime/ui/v2';
+import { type GraphCoverageResult, type GraphHistoryResult, type GraphShowRequestV1, type GraphShowResultV1 } from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -27,7 +27,7 @@ const FOLLOWED: Followed = { state: 'recording', details: 'recorded', partial: f
 
 const UNAVAILABLE = { code: 'UNAVAILABLE', title: 'Unavailable', message: 'The history of this kind is not being read just now.' };
 
-function mount(over: { readonly followed?: Followed; readonly show?: (request: HistoryShowRequestV1) => HistoryShowResultV1 } = {}) {
+function mount(over: { readonly followed?: Followed; readonly show?: (request: GraphShowRequestV1) => GraphShowResultV1 } = {}) {
   const history = createPageGraph(over.show);
   const view = render(<HistoryTab graph={history.page} reference={POD_REFERENCE} followed={over.followed ?? FOLLOWED} name="web-7d9" />);
   return { history, ...view };
@@ -533,7 +533,7 @@ describe('following the history', () => {
     await load(history);
 
     unmount();
-    expect(history.listening()).toBe(0);
+    expect(history.listening()).toEqual({ info: 0, changes: 0 });
     changed(history, 3);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(TEN_MINUTES);

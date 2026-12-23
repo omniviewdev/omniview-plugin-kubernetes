@@ -24,6 +24,8 @@ export type Moves = {
   readonly data: number;
   /** What the host records of the connection changed. */
   readonly recording: number;
+  /** What of the recording takes away what was read when it changes: whether there is history, and whether it is being or was cleared. Nothing until the host has answered. */
+  readonly recorded: string | undefined;
   readonly live: boolean;
 };
 
@@ -31,7 +33,8 @@ export type Moves = {
 const STEPS = 2;
 
 /**
- * Follows the info of the connection and, when `reference` is given, the changes around that object: `up` and `down` steps, as far as the part reads. The answers themselves are not used; that one moved is.
+ * Follows the info of the connection and, when `reference` is given, the changes around that object: `up` and `down` steps, as far as the part reads. That one moved is what is used, and of `info` what it says is recorded. A view of the changes that the
+ * host does not follow hears nothing, so it is asked for again when what the host records moves (a history that can be read again, a kind that began to record).
  */
 export function useMoves(graph: PageGraph | undefined, reference?: ResourceReference, up = STEPS, down = STEPS): Moves {
   const info = useBinding(graph === undefined ? undefined : { source: 'graph', read: 'info', request: { pluginID: graph.pluginID, route: graph.route } });
@@ -39,7 +42,22 @@ export function useMoves(graph: PageGraph | undefined, reference?: ResourceRefer
     graph === undefined || reference === undefined ? undefined : { source: 'graph', read: 'changes', request: { target: { pluginID: graph.pluginID, route: graph.route, reference }, up, down, limit: 1 } },
   );
   const followed = reference === undefined ? info : changes;
-  return { data: changes.generation, recording: info.generation, live: followed.state.phase === 'ready' && followed.state.freshness === 'live' };
+  const live = followed.state.phase === 'ready' && followed.state.freshness === 'live';
+  const unfollowed = reference !== undefined && !live && changes.state.phase !== 'idle' && changes.state.phase !== 'loading';
+  const asked = useRef(info.generation);
+  const { refresh } = changes;
+  useEffect(() => {
+    if (asked.current !== info.generation) {
+      asked.current = info.generation;
+      if (unfollowed) {
+        void refresh();
+      }
+    }
+  }, [info.generation, unfollowed, refresh]);
+
+  const known = info.data;
+  const recorded = known === undefined ? undefined : [known.available, known.recording?.cleared ?? '', known.recording?.clearing === true].join(' ');
+  return { data: changes.generation, recording: info.generation, recorded, live };
 }
 
 /**

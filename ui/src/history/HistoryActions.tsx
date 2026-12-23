@@ -171,21 +171,25 @@ export function HistoryActions({ graph, reference }: { readonly graph: PageGraph
         }
         drain();
       },
-      changed: (recording) => {
-        // Fence clicks against old renders immediately. Only recording changes
-        // revoke already authorized rows and abort in-flight reads.
+      changed: (revoked) => {
+        // Fence clicks against old renders immediately. Only a change of what is
+        // recorded revokes already authorized rows and aborts in-flight reads.
         const refreshed = ++generation.current;
-        if (queuedRefresh !== 'manual') {
-          queuedRefresh = 'auto';
-        }
-        if (recording) {
+        if (revoked) {
           cancel();
+          // Read at once, whether or not the page is told of changes: there is nothing left to show.
+          queuedRefresh = 'manual';
           queuedMore = false;
           publish(LOADING);
-        } else if (visible !== undefined) {
-          // A background first page would replace the older pages under the reader.
-          const defer = visible.browsing && visible.refresh !== 'loading';
-          publish({ ...visible, generation: refreshed, refresh: defer ? 'deferred' : 'loading' });
+        } else {
+          if (queuedRefresh !== 'manual') {
+            queuedRefresh = 'auto';
+          }
+          if (visible !== undefined) {
+            // A background first page would replace the older pages under the reader.
+            const defer = visible.browsing && visible.refresh !== 'loading';
+            publish({ ...visible, generation: refreshed, refresh: defer ? 'deferred' : 'loading' });
+          }
         }
         drain();
       },
@@ -206,13 +210,15 @@ export function HistoryActions({ graph, reference }: { readonly graph: PageGraph
 
   useEffect(() => {
     const before = seen.current;
-    seen.current = moves;
+    seen.current = { ...moves, recorded: moves.recorded ?? before.recorded };
     if (before.live !== moves.live) {
       commands.current?.live(moves.live);
     }
 
-    if (before.data !== moves.data || before.recording !== moves.recording) {
-      commands.current?.changed(before.recording !== moves.recording);
+    // The first answer is what there was when the rows were read, not a change of it.
+    const revoked = before.recorded !== undefined && moves.recorded !== undefined && before.recorded !== moves.recorded;
+    if (revoked || before.data !== moves.data) {
+      commands.current?.changed(revoked);
     }
   });
 
