@@ -157,8 +157,12 @@ func signalsRequest(ctx context.Context, req siglogs.OpenRequest) (openRequest, 
 		since: req.SinceTime, resume: req.Resume, instance: req.Source.Instance,
 	}
 	if read := readingOf(ctx); read != nil {
+		s := subject{resource: origin.resource, namespace: origin.namespace, name: origin.name}
+		if incarnation := req.Origin.Subject.Reference.Incarnation; incarnation != nil {
+			s.incarnation = *incarnation
+		}
 		var known bool
-		if asked.pod, known = read.pod(req.Source.ID); !known {
+		if asked.pod, known = read.pod(podSourceOf(s, req.Source.ID)); !known {
 			return openRequest{}, errAnotherIncarnation // the catalog no longer has the source
 		}
 	}

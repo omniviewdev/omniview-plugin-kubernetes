@@ -36,11 +36,21 @@ func NewSignals(borrow ClientBorrower) (*Signals, error) {
 // reading is what a session, or a read of rows, of signals keeps in the contexts of what it runs.
 type reading struct {
 	mu sync.Mutex
-	// pods is the Pod of each source that the catalog has, by the id of the source: a log is read by the name of its
-	// Pod, and is of the source only where the name is still of that Pod.
-	pods map[string]types.UID
+	// pods is the Pod of each source that a catalog has: a log is read by the name of its Pod, and is of the source
+	// only where the name is still of that Pod.
+	pods map[podSourceKey]types.UID
 	// refused is set once a log has been refused.
 	refused atomic.Bool
+}
+
+// podSourceKey names a source of one subject of a read. Two subjects may have a source of one id, each as its own list
+// has it, which is not one Pod where one of the lists is behind.
+type podSourceKey struct {
+	resource, namespace, name, incarnation, source string
+}
+
+func podSourceOf(s subject, source string) podSourceKey {
+	return podSourceKey{resource: s.resource, namespace: s.namespace, name: s.name, incarnation: s.incarnation, source: source}
 }
 
 // readingKey is the key of the reading in the contexts.
@@ -51,24 +61,24 @@ func readingOf(ctx context.Context) *reading {
 	return r
 }
 
-// note says which Pod the source of id is of; an empty UID forgets a source that the catalog no longer has.
-func (r *reading) note(id string, pod types.UID) {
+// note says which Pod a source is of; an empty UID forgets a source that the catalog no longer has.
+func (r *reading) note(source podSourceKey, pod types.UID) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if pod == "" {
-		delete(r.pods, id)
+		delete(r.pods, source)
 		return
 	}
 	if r.pods == nil {
-		r.pods = map[string]types.UID{}
+		r.pods = map[podSourceKey]types.UID{}
 	}
-	r.pods[id] = pod
+	r.pods[source] = pod
 }
 
-func (r *reading) pod(id string) (types.UID, bool) {
+func (r *reading) pod(source podSourceKey) (types.UID, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	pod, ok := r.pods[id]
+	pod, ok := r.pods[source]
 	return pod, ok
 }
 

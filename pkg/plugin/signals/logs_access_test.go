@@ -188,6 +188,25 @@ func TestTheLinesOfARecreatedPodOfAWorkloadAreNotReleased(t *testing.T) {
 	})
 }
 
+// Two subjects of one read may have sources of one id, each of its own Pod: what one lists says nothing of the other's.
+func TestASourceIsOfThePodThatItsOwnSubjectListed(t *testing.T) {
+	p := withCluster(t, &logCluster{recreated: true})
+	response, err := p.Query(t.Context(), rowsOfLogs(
+		subject(resourcePods, "ns", "web-1-a", "uid-web-1-a"), subject(resourceDeployments, "ns", "web", "dep"),
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := 0
+	for _, frame := range response.Frames {
+		rows += frame.Rows
+	}
+	// Two lines of each of the Deployment's two Pods, and none for the Pod that is gone.
+	if rows != 4 {
+		t.Errorf("rows: %d", rows)
+	}
+}
+
 // stalled is a sink that takes no report of an end until its context ends.
 type stalled struct {
 	recording

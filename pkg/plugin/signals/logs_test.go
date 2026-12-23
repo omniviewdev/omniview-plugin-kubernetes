@@ -49,6 +49,9 @@ type logCluster struct {
 	refusedPod string
 	// workloadReads counts the reads of the Deployment.
 	workloadReads int
+	// recreated has the Pod "web-1-a" be another one to the list of the workload and to a read of it, while the list of
+	// the Pod by its name still has the one before.
+	recreated bool
 }
 
 // retire ends every client that is lent, as the retirement of their generation does.
@@ -173,10 +176,15 @@ func (c *logCluster) RoundTrip(request *http.Request) (*http.Response, error) {
 				pods = append(pods, webPodOf(name))
 			}
 		}
+		for i := range pods {
+			if c.recreated && pods[i].Name == "web-1-a" && query.Get("fieldSelector") == "" {
+				pods[i].UID = "another"
+			}
+		}
 		return object(corev1.PodList{TypeMeta: metav1.TypeMeta{Kind: "PodList", APIVersion: "v1"}, ListMeta: list, Items: pods})
 	case strings.HasPrefix(path, "/api/v1/namespaces/ns/pods/"):
 		pod := webPodOf(path[strings.LastIndex(path, "/")+1:])
-		if c.replacedPod {
+		if c.replacedPod || c.recreated && pod.Name == "web-1-a" {
 			pod.UID = "another"
 		}
 		return object(pod)
