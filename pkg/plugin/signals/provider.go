@@ -7,7 +7,7 @@ import (
 	"errors"
 	"time"
 
-	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/metadata"
 
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/sdk"
@@ -16,7 +16,7 @@ import (
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	sdkmetric "github.com/omniviewdev/plugin-sdk/pkg/v1/metric"
 
-	pluginlogs "github.com/omniview/kubernetes/pkg/plugin/logs"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 )
 
 const (
@@ -37,8 +37,8 @@ type reader interface {
 	Query(*types.PluginContext, sdkmetric.ResourceMetricsQuery) (*sdkmetric.ResourceMetricsResponse, error)
 }
 
-// cluster lends the client of a connection.
-type cluster func(context.Context, resourcev2.AccessRoute, func(context.Context, kubernetes.Interface) error) error
+// cluster lends the client of a connection. The context that it gives ends when the connection is retired.
+type cluster func(context.Context, resourcev2.AccessRoute, func(context.Context, metadata.Interface) error) error
 
 type provider struct {
 	reader      reader
@@ -54,12 +54,17 @@ var (
 
 // Register registers the plugin's signals, which read the metrics API through metrics and list the pods of a workload
 // with the client that borrow lends.
-func Register(plugin *sdk.Plugin, metrics reader, borrow pluginlogs.ClientBorrower) error {
+func Register(plugin *sdk.Plugin, metrics reader, borrow clients.Borrower) error {
 	return signalsplugin.RegisterPlugin(plugin, &provider{
 		reader: metrics,
 		now:    time.Now,
-		cluster: func(ctx context.Context, route resourcev2.AccessRoute, use func(context.Context, kubernetes.Interface) error) error {
-			return borrow(ctx, route, func(ctx context.Context, client *kubernetes.Clientset) error { return use(ctx, client) })
+		cluster: func(ctx context.Context, route resourcev2.AccessRoute, use func(context.Context, metadata.Interface) error) error {
+			return borrow(ctx, route, func(ctx context.Context, set *clients.ClientSet) error {
+				if set.MetadataClient == nil {
+					return errors.New("the metadata client is not initialized")
+				}
+				return use(ctx, set.MetadataClient)
+			})
 		},
 	})
 }

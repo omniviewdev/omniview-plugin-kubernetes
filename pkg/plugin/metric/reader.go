@@ -9,9 +9,11 @@ import (
 // clients, its memory of failures and its limits.
 type Reader struct{ native *nativeProvider }
 
-// Query reads the current CPU usage and memory working set of Pods or of Nodes, as the finite registration does.
+// Query reads the current CPU usage and memory working set of Pods or of Nodes, as the finite registration does, of
+// at most MaxTargets of them: a namespace is read once however many of its Pods are asked. A metrics API that the
+// cluster does not serve makes its targets unsupported.
 func (r *Reader) Query(pc *types.PluginContext, query sdkmetric.ResourceMetricsQuery) (*sdkmetric.ResourceMetricsResponse, error) {
-	return r.native.query(pc, query)
+	return r.native.scan(pc, query, nativeRead{maxTargets: MaxTargets, unserved: "unsupported"})
 }
 
 // Source is the native source of a connection, which a query names.
@@ -25,8 +27,10 @@ const (
 	PodMemory  = nativeMemory
 	NodeCPU    = nativeNodeCPU
 	NodeMemory = nativeNodeMemory
-	// MaxTargets is the most targets of one query.
-	MaxTargets = nativeMaxTargets
+	// MaxTargets is the most targets of one query of the reader.
+	MaxTargets = 10_000
+	// MaxTargetsOfAFiniteQuery is the most of one query of the finite registration.
+	MaxTargetsOfAFiniteQuery = nativeMaxTargets
 )
 
 // Definitions are what the plugin defines of its metrics, the queries that a Prometheus answers them by among them.

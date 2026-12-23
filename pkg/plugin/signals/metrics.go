@@ -2,12 +2,18 @@ package signals
 
 import (
 	"context"
+	"errors"
+	"maps"
+	"math"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/client-go/metadata"
 
+	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	sdk "github.com/omniviewdev/plugin-sdk/pkg/signals"
 	"github.com/omniviewdev/plugin-sdk/pkg/signals/unit"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
@@ -19,6 +25,8 @@ import (
 
 // maxSampleAge is the age beyond which a sample of the metrics API says nothing of now.
 const maxSampleAge = 2 * time.Minute
+
+var errRetired = errors.New("the connection was retired while it was read")
 
 type nativeSignal struct {
 	id, display   string
@@ -62,99 +70,273 @@ type reading struct {
 	scope    sdk.IdentityScope
 }
 
-// podKey names what is read: a Pod, or a Node, which has no namespace.
-type podKey struct{ resource, namespace, name, incarnation string }
+type readings = [len(nativeSignals)]reading
 
-// wanted is what is read of a subject: the Pods or the Node whose readings make its own, or the status that it has
-// without any.
-type wanted struct {
-	status sdk.Status
-	total  bool
-	keys   []podKey
-}
-
-// read returns a reading for every subject of the request and every native signal.
-func (p *provider) read(ctx context.Context, request sdk.QueryRequest) ([][len(nativeSignals)]reading, error) {
-	wants, targets := p.resolve(ctx, request)
-	read, err := p.sample(ctx, request, targets)
-	if err != nil {
-		return nil, err
-	}
-	// A sample is as old as it is now, as the metrics API's reader has it: what it holds is what it holds now, whatever
-	// instant the read names.
-	at := p.now()
-	age := request.Window.Current.MaxSampleAge
-	if age <= 0 || age > maxSampleAge {
-		age = maxSampleAge
-	}
-	out := make([][len(nativeSignals)]reading, len(request.Subjects))
-	for i, want := range wants {
-		for s := range nativeSignals {
-			out[i][s] = combine(want, read, s, at, age)
-		}
-	}
-	return out, nil
-}
-
-// combine makes the reading of a subject of one signal. A total is a value only when every one of its pods has one,
-// and it is as old as the oldest.
-func combine(want wanted, read map[podKey][len(nativeSignals)]reading, signal int, at time.Time, age time.Duration) reading {
-	if want.status != "" {
-		return reading{status: want.status}
-	}
-	out := reading{status: sdk.StatusOK, scope: sdk.ScopeIncarnation}
-	for _, key := range want.keys {
-		one, ok := read[key]
-		if !ok {
-			return reading{status: sdk.StatusFailed}
-		}
-		r := one[signal]
-		if r.status == sdk.StatusOK && !r.observed.IsZero() && at.Sub(r.observed) > age {
-			r = reading{status: sdk.StatusMissing}
-		}
-		if r.status != sdk.StatusOK {
-			if want.total && r.status != sdk.StatusDenied && r.status != sdk.StatusFailed {
-				r.status = sdk.StatusMissing
-			}
-			return reading{status: r.status}
-		}
-		out.value += r.value
-		if out.observed.IsZero() || !r.observed.IsZero() && r.observed.Before(out.observed) {
-			out.observed = r.observed
-		}
-		if r.scope != sdk.ScopeIncarnation {
-			out.scope = sdk.ScopeName
-		}
-	}
-	if len(want.keys) == 0 {
-		return reading{status: sdk.StatusMissing}
+func every(status sdk.Status) readings {
+	var out readings
+	for i := range out {
+		out[i] = reading{status: status}
 	}
 	return out
 }
 
-// sample reads the metrics API for the targets, Pods and Nodes apart, at most MaxTargets at a time.
-func (p *provider) sample(ctx context.Context, request sdk.QueryRequest, targets []target) (map[podKey][len(nativeSignals)]reading, error) {
-	out := make(map[podKey][len(nativeSignals)]reading, len(targets))
-	if len(targets) == 0 {
+// podKey names what is read: a Pod, or a Node, which has no namespace.
+type podKey struct{ resource, namespace, name, incarnation string }
+
+type target struct {
+	key    podKey
+	native sdkmetric.ResourceMetricTarget
+}
+
+// plain is a subject that is read itself.
+type plain struct {
+	subject int
+	target  target
+}
+
+// asked is what a request asks: what is read itself, and the workloads of each namespace.
+type asked struct {
+	plain     []plain
+	workloads map[string][]workload
+}
+
+// classify sorts the subjects of the request, and gives those that nothing is read of their status.
+func classify(request sdk.QueryRequest, out []readings) asked {
+	what := asked{workloads: map[string][]workload{}}
+	for i, subject := range request.Subjects {
+		ref := subject.Subject.Reference
+		if ref == nil || subject.Subject.Part != nil || subject.PluginID != pluginID {
+			out[i] = every(sdk.StatusUnsupported)
+			continue
+		}
+		resource := ref.Address.Type
+		if _, total := workloadResources[resource]; !total && resource != resourcePods && resource != resourceNodes {
+			out[i] = every(sdk.StatusUnsupported)
+			continue
+		}
+		namespace, name, ok := identity(request.Connection, subject, resource)
+		if !ok {
+			out[i] = every(sdk.StatusInvalidContext)
+			continue
+		}
+		var incarnation string
+		if ref.Incarnation != nil {
+			incarnation = *ref.Incarnation
+		}
+		if resource == resourcePods || resource == resourceNodes {
+			what.plain = append(what.plain, plain{i, target{
+				key:    podKey{resource, namespace, name, incarnation},
+				native: sdkmetric.ResourceMetricTarget{Reference: *ref, Route: subject.Subject.Route},
+			}})
+			continue
+		}
+		what.workloads[namespace] = append(what.workloads[namespace], workload{
+			subject: i, resource: resource, name: name, incarnation: incarnation, authority: ref.Address.Authority,
+		})
+	}
+	return what
+}
+
+// poll is one reading of a request, of one generation of its connection.
+type poll struct {
+	reader reader
+	client metadata.Interface
+	pc     *types.PluginContext
+	route  resourcev2.AccessRoute
+	now    func() time.Time
+	age    time.Duration
+	// out has the readings of each subject, which only the goroutine that reads it writes.
+	out []readings
+}
+
+// read returns the readings of every subject of the request. What is not read in time is failed.
+func (p *provider) read(ctx context.Context, request sdk.QueryRequest) ([]readings, error) {
+	out := make([]readings, len(request.Subjects))
+	for i := range out {
+		out[i] = every(sdk.StatusFailed)
+	}
+	what := classify(request, out)
+	if len(what.plain) == 0 && len(what.workloads) == 0 {
 		return out, nil
 	}
+	age := request.Window.Current.MaxSampleAge
+	if age <= 0 || age > maxSampleAge {
+		age = maxSampleAge
+	}
 	route := request.Subjects[0].Subject.Route
-	err := p.connections.WithConnection(ctx, route, func(ctx context.Context, connection types.Connection) error {
-		pc := &types.PluginContext{Context: ctx, Connection: &connection}
-		for _, batch := range batches(targets) {
-			p.sampleBatch(pc, batch, out)
-		}
-		return nil
+	// The pods of the workloads and their samples are read under one lease of the connection, so that they are of one
+	// generation of it: what a retired one answered is discarded.
+	err := p.cluster(ctx, route, func(ctx context.Context, client metadata.Interface) error {
+		return p.connections.WithConnection(ctx, route, func(ctx context.Context, connection types.Connection) error {
+			run := &poll{
+				reader: p.reader, client: client, pc: &types.PluginContext{Context: ctx, Connection: &connection},
+				route: route, now: p.now, age: age, out: out,
+			}
+			run.all(ctx, what)
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return errRetired
+			}
+			return nil
+		})
 	})
-	if err != nil && ctx.Err() == nil {
+	if errors.Is(err, errRetired) || err != nil && ctx.Err() == nil {
 		return nil, sdk.Unavailable(err)
 	}
 	return out, nil
 }
 
-type target struct {
-	key    podKey
-	native sdkmetric.ResourceMetricTarget
+// all reads what is asked: what is read itself at once, and the workloads namespace by namespace, so that one that is
+// slow to list keeps nothing else from being read.
+func (r *poll) all(ctx context.Context, what asked) {
+	var reads sync.WaitGroup
+	defer reads.Wait()
+	if len(what.plain) > 0 {
+		reads.Go(func() { r.themselves(what.plain) })
+	}
+	turns := make(chan struct{}, listsInFlight)
+	for _, namespace := range slices.Sorted(maps.Keys(what.workloads)) {
+		select {
+		case turns <- struct{}{}:
+		case <-ctx.Done():
+			return
+		}
+		reads.Go(func() {
+			defer func() { <-turns }()
+			r.namespace(ctx, namespace, what.workloads[namespace])
+		})
+	}
+}
+
+func (r *poll) themselves(subjects []plain) {
+	targets := make([]target, 0, len(subjects))
+	seen := make(map[podKey]bool, len(subjects))
+	for _, subject := range subjects {
+		if !seen[subject.target.key] {
+			seen[subject.target.key] = true
+			targets = append(targets, subject.target)
+		}
+	}
+	read := r.sample(targets)
+	now := r.now()
+	for _, subject := range subjects {
+		r.out[subject.subject] = combine([]podKey{subject.target.key}, false, read, now, r.age)
+	}
+}
+
+// namespace totals the workloads of one namespace. A pod that is replaced between the listing and the reading of the
+// samples, which are told apart by name, would count for a workload that it is not of: a total goes out only when the
+// same pods are still the workload's.
+func (r *poll) namespace(ctx context.Context, namespace string, workloads []workload) {
+	before := newLists(r.client, namespace)
+	members := make([][]podKey, len(workloads))
+	var targets []target
+	seen := map[podKey]bool{}
+	for i, w := range workloads {
+		pods, err := before.of(ctx, w)
+		if err != nil {
+			r.out[w.subject] = every(statusOf(err))
+			continue
+		}
+		members[i] = pods
+		for _, key := range pods {
+			if !seen[key] {
+				seen[key] = true
+				targets = append(targets, r.podTarget(key, w.authority))
+			}
+		}
+		// Kept until the samples say what becomes of it: a workload of no pod has nothing.
+		r.out[w.subject] = every(sdk.StatusMissing)
+	}
+	if len(targets) == 0 {
+		return
+	}
+	read := r.sample(targets)
+	now := r.now()
+	var after *lists
+	for i, w := range workloads {
+		if len(members[i]) == 0 {
+			continue
+		}
+		total := combine(members[i], true, read, now, r.age)
+		if slices.ContainsFunc(total[:], func(one reading) bool { return one.status == sdk.StatusOK }) {
+			if after == nil {
+				after = newLists(r.client, namespace)
+			}
+			switch still, err := after.of(ctx, w); {
+			case err != nil:
+				total = every(statusOf(err))
+			case !slices.Equal(still, members[i]):
+				total = every(sdk.StatusMissing)
+			}
+		}
+		r.out[w.subject] = total
+	}
+}
+
+func (r *poll) podTarget(key podKey, authority string) target {
+	return target{key: key, native: sdkmetric.ResourceMetricTarget{
+		Reference: resourcev2.ResourceReference{
+			Address: resourcev2.ResourceAddress{
+				Provider: resourceProvider, Authority: authority, Type: resourcePods,
+				Scope: []resourcev2.ScopeEntry{{Dimension: "namespace", Value: key.namespace}}, ID: key.name,
+			},
+			Incarnation: &key.incarnation,
+		},
+		Route: r.route,
+	}}
+}
+
+// combine makes the readings of a subject of its pods. A total is a value only when every one of its pods has one, and
+// it is as old as the oldest. A sample is as old as it is by the plugin's clock, as the metrics API's reader has it:
+// a clock that is ahead of the cluster's by more than the age reads every sample as missing.
+func combine(keys []podKey, total bool, read map[podKey]readings, now time.Time, age time.Duration) readings {
+	var out readings
+	for signal := range out {
+		sum := reading{status: sdk.StatusOK, scope: sdk.ScopeIncarnation}
+		for _, key := range keys {
+			one, ok := read[key]
+			if !ok {
+				sum = reading{status: sdk.StatusFailed}
+				break
+			}
+			r := one[signal]
+			if r.status == sdk.StatusOK && !r.observed.IsZero() && now.Sub(r.observed) > age {
+				r = reading{status: sdk.StatusMissing}
+			}
+			if r.status != sdk.StatusOK {
+				switch r.status {
+				case sdk.StatusDenied, sdk.StatusFailed, sdk.StatusUnsupported:
+				default:
+					if total {
+						r.status = sdk.StatusMissing
+					}
+				}
+				sum = reading{status: r.status}
+				break
+			}
+			sum.value += r.value
+			if sum.observed.IsZero() || !r.observed.IsZero() && r.observed.Before(sum.observed) {
+				sum.observed = r.observed
+			}
+			if r.scope != sdk.ScopeIncarnation {
+				sum.scope = sdk.ScopeName
+			}
+		}
+		if math.IsInf(sum.value, 0) {
+			sum = reading{status: sdk.StatusFailed}
+		}
+		out[signal] = sum
+	}
+	return out
+}
+
+// sample reads the metrics API for the targets. What it cannot read stays without a reading, which is failed.
+func (r *poll) sample(targets []target) map[podKey]readings {
+	out := make(map[podKey]readings, len(targets))
+	for _, batch := range batches(targets) {
+		r.sampleBatch(batch, out)
+	}
+	return out
 }
 
 // batches groups the targets into the queries that the reader takes: one resource, no name twice, at most
@@ -184,11 +366,10 @@ func batches(targets []target) [][]target {
 	return out
 }
 
-// sampleBatch reads one batch. What it cannot read stays without a reading, which is failed.
-func (p *provider) sampleBatch(pc *types.PluginContext, batch []target, out map[podKey][len(nativeSignals)]reading) {
+func (r *poll) sampleBatch(batch []target, out map[podKey]readings) {
 	node := batch[0].key.resource == resourceNodes
 	query := sdkmetric.ResourceMetricsQuery{
-		Source: pluginmetric.Source(pc.Connection.ID), Shape: "current",
+		Source: pluginmetric.Source(r.pc.Connection.ID), Shape: "current",
 		Targets: make([]sdkmetric.ResourceMetricTarget, len(batch)),
 	}
 	for _, signal := range nativeSignals {
@@ -202,7 +383,7 @@ func (p *provider) sampleBatch(pc *types.PluginContext, batch []target, out map[
 		query.Targets[i] = batch[i].native
 		query.Targets[i].Token = strconv.Itoa(i)
 	}
-	response, err := p.reader.Query(pc, query)
+	response, err := r.reader.Query(r.pc, query)
 	if err != nil || response == nil {
 		return
 	}
@@ -215,14 +396,12 @@ func (p *provider) sampleBatch(pc *types.PluginContext, batch []target, out map[
 		if s < 0 {
 			continue
 		}
-		readings, ok := out[batch[i].key]
+		one, ok := out[batch[i].key]
 		if !ok {
-			for unanswered := range readings {
-				readings[unanswered].status = sdk.StatusFailed
-			}
+			one = every(sdk.StatusFailed)
 		}
-		readings[s] = readingOf(result)
-		out[batch[i].key] = readings
+		one[s] = readingOf(result)
+		out[batch[i].key] = one
 	}
 }
 
@@ -260,7 +439,7 @@ func identity(connection string, subject sdk.QuerySubject, resource string) (nam
 }
 
 // frames makes the numeric frame of each signal of the request, with a row for each subject.
-func frames(request sdk.QueryRequest, readings [][len(nativeSignals)]reading) (sdk.QueryResponse, error) {
+func frames(request sdk.QueryRequest, read []readings) (sdk.QueryResponse, error) {
 	response := sdk.QueryResponse{Frames: make([]sdk.Frame, 0, len(request.Signals))}
 	for _, id := range request.Signals {
 		s := slices.IndexFunc(nativeSignals[:], func(signal nativeSignal) bool { return signal.id == id })
@@ -268,7 +447,7 @@ func frames(request sdk.QueryRequest, readings [][len(nativeSignals)]reading) (s
 		if s >= 0 {
 			spec.Display, spec.Unit = nativeSignals[s].display, nativeSignals[s].unit
 			spec.IdentityScope = sdk.ScopeIncarnation
-			for _, r := range readings {
+			for _, r := range read {
 				if r[s].status == sdk.StatusOK && r[s].scope != sdk.ScopeIncarnation {
 					spec.IdentityScope = sdk.ScopeName
 				}
@@ -283,14 +462,14 @@ func frames(request sdk.QueryRequest, readings [][len(nativeSignals)]reading) (s
 			switch {
 			case s < 0:
 				builder.NoValue(n, sdk.StatusUnsupported, 0)
-			case readings[i][s].status != sdk.StatusOK:
-				builder.NoValue(n, readings[i][s].status, 0)
+			case read[i][s].status != sdk.StatusOK:
+				builder.NoValue(n, read[i][s].status, 0)
 			default:
 				var observed int64
-				if !readings[i][s].observed.IsZero() {
-					observed = readings[i][s].observed.UnixMicro()
+				if !read[i][s].observed.IsZero() {
+					observed = read[i][s].observed.UnixMicro()
 				}
-				builder.Value(n, readings[i][s].value, observed)
+				builder.Value(n, read[i][s].value, observed)
 			}
 		}
 		frame, err := builder.Frame()
