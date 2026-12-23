@@ -3,6 +3,11 @@
   "version": "2.0.0",
   "description": "Public placement and data contracts for the Omniview Kubernetes plugin",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/omniviewdev/omniview-plugin-kubernetes.git",
+    "directory": "ui/extension-points"
+  },
   "type": "module",
   "sideEffects": false,
   "files": [
@@ -18,7 +23,7 @@
     "build": "tsc -p tsconfig.json"
   },
   "peerDependencies": {
-    "@omniviewdev/runtime": "0.7.4"
+    "@omniviewdev/runtime": "0.7.4 || >=0.36.1-feature-ui-next.0 || >=0.37.0-0"
   },
   "devDependencies": {
     "typescript": "npm:@typescript/typescript6@6.0.2"

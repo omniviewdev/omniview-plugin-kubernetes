@@ -1,0 +1,94 @@
+name: Publish the extension points package
+
+# @omniviewdev/kubernetes-extension-points (ui/extension-points) on npm, by trusted publishing: no token is kept here. npm
+# holds a trusted publisher for each CALLING workflow, so the package's settings name feature-channel.yaml and release.yml,
+# not this file, and both allow `npm publish`.
+#
+# The package's version follows its own contract, not the plugin's or the host's: ui/extension-points/package.json says it,
+# and it moves when a point or a protocol does. A release publishes that version as `latest`, once; a push to
+# feature/ui-next publishes `<version>-feature-ui-next.<run>.<attempt>` under that dist-tag.
+
+on:
+  workflow_call:
+    inputs:
+      dist-tag:
+        description: latest or feature-ui-next
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    name: Pack
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/setup@fa36a5ef7dcdefc3a7cb25655c122e00cf6e636e # v3.1.2
+        with:
+          version: 12.14.0
+          node-version-file: "false"
+          install: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26.13.0"
+
+      # The package is built against the runtime that ui/ installs.
+      - name: Build and pack
+        env:
+          DIST_TAG: ${{ inputs.dist-tag }}
+        run: |
+          set -euo pipefail
+          (cd ui && pnpm install --frozen-lockfile)
+          cd ui/extension-points
+          node ../node_modules/@typescript/native/bin/tsc -p tsconfig.json
+          if [ "$DIST_TAG" != latest ]; then
+            npm pkg set version="$(npm pkg get version | tr -d '"')-$DIST_TAG.$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
+          fi
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/packed"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: extension-points-package
+          path: ${{ runner.temp }}/packed/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  # A job of its own: the right to publish is held where nothing is installed or built.
+  publish:
+    name: Publish
+    needs: pack
+    # Trusted publishing works from GitHub's runners only.
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: extension-points-package
+          path: packed
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26.13.0"
+          registry-url: https://registry.npmjs.org
+
+      - name: Publish
+        env:
+          DIST_TAG: ${{ inputs.dist-tag }}
+        run: |
+          set -euo pipefail
+          tarball="$(echo packed/*.tgz)"
+          manifest="$(tar -xzOf "$tarball" package/package.json)"
+          spec="$(jq -r '.name + "@" + .version' <<<"$manifest")"
+          if npm view "$spec" version >/dev/null 2>&1; then
+            echo "$spec is published already"
+            exit 0
+          fi
+          npm publish "./$tarball" --access public --tag "$DIST_TAG"
+          printf 'Published `%s` as `%s`\n' "$spec" "$DIST_TAG" >> "$GITHUB_STEP_SUMMARY"

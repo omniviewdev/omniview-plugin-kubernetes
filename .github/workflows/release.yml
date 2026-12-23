@@ -116,6 +116,18 @@ jobs:
       host-ref: main
       archive-artifact: plugin-archives
 
+  # The package's own version as `latest`, once, for a release that is not a pre-release. Its trusted publisher names this
+  # file.
+  extension-points:
+    needs: [build, archive-smoke]
+    if: ${{ !inputs.dry-run && !contains(needs.build.outputs.version, '-') }}
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/npm-extension-points.yml
+    with:
+      dist-tag: latest
+
   publish:
     needs: [build, archive-smoke]
     if: ${{ !inputs.dry-run }}

@@ -69,7 +69,7 @@ git -C "$host" checkout -- packages/omniviewdev-vite-plugin/shims
 
 # Bootstrap the public contract independently of the UI project that consumes it. Use the actual
 # packed runtime (not the host workspace's sources), without installing the not-yet-built contract.
-cp "$root/ui/extension-points/"{index.ts,package.json,tsconfig.json} "$points/"
+cp "$root/ui/extension-points/"{index.ts,package.json,tsconfig.json,LICENSE} "$points/"
 tar -xzf "$packs"/omniviewdev-runtime-*.tgz -C "$points/node_modules/@omniviewdev/runtime" --strip-components=1
 "$host/packages/omniviewdev-vite-plugin/node_modules/.bin/tsc" -p "$points/tsconfig.json"
 (cd "$points" && npm pack --ignore-scripts --pack-destination "$packs")

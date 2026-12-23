@@ -87,6 +87,17 @@ jobs:
       host-ref: main
       archive-artifact: plugin-archives
 
+  # The contracts other plugins compile against; no marketplace channel decides them. The package's trusted publisher names
+  # this file.
+  extension-points:
+    if: github.ref == 'refs/heads/feature/ui-next'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/npm-extension-points.yml
+    with:
+      dist-tag: feature-ui-next
+
   publish:
     needs: [resolve, build, archive-smoke]
     runs-on: [omniview]
