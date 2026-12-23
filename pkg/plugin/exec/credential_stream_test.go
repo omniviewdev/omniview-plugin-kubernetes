@@ -59,6 +59,7 @@ func idleTerminal(t *testing.T) *os.File {
 // what ended it.
 func TestAPodShellEndsWhenTheCredentialOfItsGenerationIsDropped(t *testing.T) {
 	input := make(chan string, 1)
+	opened := make(chan struct{})
 	const path = "/bound/api/v1/namespaces/debug-test/pods/app"
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -77,6 +78,7 @@ func TestAPodShellEndsWhenTheCredentialOfItsGenerationIsDropped(t *testing.T) {
 				return
 			}
 			defer func() { _ = conn.Close() }()
+			close(opened)
 			data, _ := io.ReadAll(streams[0]) // Until the client goes.
 			input <- string(data)
 		default:
@@ -113,6 +115,7 @@ func TestAPodShellEndsWhenTheCredentialOfItsGenerationIsDropped(t *testing.T) {
 	default:
 	}
 
+	<-opened              // The handler returns before the server has the shell's streams: a drop before that ends the opening, not a shell.
 	(*hold.drop.Load())() // The credential is dropped.
 
 	<-input // The server saw the shell's connection go.
