@@ -119,7 +119,8 @@ jobs:
   # The package's own version as `latest`, once, for a release that is not a pre-release. Its trusted publisher names this
   # file.
   extension-points:
-    needs: [build, archive-smoke]
+    # After the marketplace: the plugin that offers the points is published first.
+    needs: [build, publish]
     if: ${{ !inputs.dry-run && !contains(needs.build.outputs.version, '-') }}
     permissions:
       contents: read
