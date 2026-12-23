@@ -108,10 +108,15 @@ const CONNECTION_FACTS = { state: 'string', ...CLUSTER_FACTS };
 const CLUSTER_OVERVIEW_FACTS = { ...CLUSTER_FACTS, nodeCount: 'number' };
 
 testWithOwner("the host's decoder accepts the catalogue of the canonical build, which declares exactly the eleven points of the owner",
-  ({ files, stdout, text }) => {
+  async ({ files, stdout, text }) => {
     assert.ok(files.includes('extensions.v1.json'), files.join(', '));
     const manifest = decodeExtensionManifest('kubernetes', text);
     assert.equal(manifest.id, 'kubernetes');
+    // Every point names the package and the version that ui/extension-points publishes: a contributor builds against exactly those.
+    const published = JSON.parse(await readFile(new URL('../extension-points/package.json', import.meta.url), 'utf8'));
+    for (const { id, contract } of manifest.points) {
+      assert.deepEqual([contract.package, contract.version], [published.name, published.version], id);
+    }
     assert.deepEqual(
       manifest.points.map(({ id, kind, placement, protocol, read }) => [
         id,
