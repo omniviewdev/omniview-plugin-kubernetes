@@ -1,0 +1,125 @@
+name: Publish the extension points package
+
+# @omniviewdev/kubernetes-extension-points (ui/extension-points) on npm, by trusted publishing: no token is kept here. npm
+# holds a trusted publisher for each CALLING workflow, so the package's settings name feature-channel.yaml and release.yml,
+# not this file, and both allow `npm publish`. npm checks the repository and that file, not the branch: the publishers name
+# the GitHub environment `npm`, which is open to feature/ui-next, main and v* tags only, and the publish job runs in it.
+#
+# The package's version follows its own contract, not the plugin's or the host's: ui/extension-points/package.json says it,
+# and it moves when a point or a protocol does. A release publishes that version as `latest`, once; a push to
+# feature/ui-next publishes `<version>-feature-ui-next.<run>.<attempt>` under that dist-tag.
+
+on:
+  workflow_call:
+    inputs:
+      dist-tag:
+        description: latest or feature-ui-next
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    name: Pack
+    runs-on: ubuntu-latest
+    outputs:
+      tarball: ${{ steps.pack.outputs.tarball }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/setup@fa36a5ef7dcdefc3a7cb25655c122e00cf6e636e # v3.1.2
+        with:
+          version: 12.14.0
+          node-version-file: "false"
+          install: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26.13.0"
+
+      # The package is built against the runtime that ui/ installs.
+      - name: Build and pack
+        id: pack
+        env:
+          DIST_TAG: ${{ inputs.dist-tag }}
+        run: |
+          set -euo pipefail
+          (cd ui && pnpm install --frozen-lockfile)
+          cd ui/extension-points
+          node ../node_modules/@typescript/native/bin/tsc -p tsconfig.json
+          if [ "$DIST_TAG" != latest ]; then
+            npm pkg set version="$(npm pkg get version | tr -d '"')-$DIST_TAG.$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
+          fi
+          mkdir -p "$RUNNER_TEMP/packed"
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/packed"
+          cd "$RUNNER_TEMP/packed"
+          tarball="$(echo ./*.tgz)"
+          printf 'tarball=%s\nsha256=%s\n' "${tarball#./}" "$(sha256sum "$tarball" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: extension-points-package
+          path: ${{ runner.temp }}/packed/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  # A job of its own: the right to publish is held where nothing is installed or built.
+  publish:
+    name: Publish
+    needs: pack
+    # Trusted publishing works from GitHub's runners only.
+    runs-on: ubuntu-latest
+    environment: npm
+    # One publication of a dist-tag at a time; a run that is publishing is left to finish.
+    concurrency:
+      group: npm-extension-points-${{ inputs.dist-tag }}
+      cancel-in-progress: false
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: extension-points-package
+          path: packed
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "26.13.0"
+          registry-url: https://registry.npmjs.org
+
+      - name: Publish
+        env:
+          DIST_TAG: ${{ inputs.dist-tag }}
+          TARBALL: ${{ needs.pack.outputs.tarball }}
+          SHA256: ${{ needs.pack.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          tarball="packed/$TARBALL"
+          echo "$SHA256  $tarball" | sha256sum --check --strict
+          manifest="$(tar -xzOf "$tarball" package/package.json)"
+          spec="$(jq -r '.name + "@" + .version' <<<"$manifest")"
+          if [[ "$DIST_TAG" == latest && "$(jq -r .version <<<"$manifest")" == *-* ]]; then
+            echo "::error::$spec is a pre-release and is never latest"
+            exit 1
+          fi
+          if npm view "$spec" version >/dev/null 2>&1; then
+            # A version is published once: what is built now must be what it holds.
+            mkdir -p published packed/now packed/then
+            npm pack "$spec" --ignore-scripts --pack-destination published
+            tar -xzf "$tarball" -C packed/now
+            tar -xzf published/*.tgz -C packed/then
+            if ! diff packed/then/package/package.json packed/now/package/package.json ||
+               ! diff -r packed/then/package/dist packed/now/package/dist; then
+              echo "::error::$spec is published and differs from this build: raise the version in ui/extension-points/package.json"
+              exit 1
+            fi
+            echo "$spec is published already"
+            exit 0
+          fi
+          npm publish "./$tarball" --access public --tag "$DIST_TAG"
+          printf 'Published `%s` as `%s`\n' "$spec" "$DIST_TAG" >> "$GITHUB_STEP_SUMMARY"
