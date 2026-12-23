@@ -127,7 +127,7 @@ export type Observation = {
   readonly kind: KindWords;
   /** The cluster serves the kind. A kind it does not serve is not mentioned. */
   readonly served: boolean;
-  /** How many objects are here: the early first page, or the whole set. */
+  /** How many objects are here: the first rows, or the whole set. */
   readonly loaded: number;
   /** Whether `loaded` is every object of the kind. */
   readonly complete: boolean;

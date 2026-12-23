@@ -4,7 +4,7 @@ import type { KindRow } from './definition';
 
 // The host's list keeps what a person is doing to a row by the row's object: it dismisses the menu that is open on a row when that row is not among the rows it is given next, and the table keeps its own state by them. The rows of one publication are
 // made from the records of that publication, so a publication that makes new records of members that did not change replaces every row. A following source does so (it makes a record of every member of a snapshot it publishes), and the snapshot that
-// replaces the early first page is such a publication. At that hand-over a row stands for the row before it when the two say the same and so do the records they are made from; the rows of the changes that follow are those of the records that changed.
+// replaces the first rows is such a publication. At that hand-over a row stands for the row before it when the two say the same and so do the records they are made from; the rows of the changes that follow are those of the records that changed.
 
 /**
  * Whether two values say the same: the same fields with the same values, to any depth. Only plain data is compared (an object, an array, a primitive); anything else (a function, an instance of a class) says the same only as itself.

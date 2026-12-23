@@ -128,7 +128,7 @@ function firstNames(names: readonly string[], total: number): string {
 type Group = { readonly observation: Observation; readonly word: string; readonly items: readonly Failing[] };
 
 /**
- * Whether what is read of a kind is all there is of it: its set is whole, and the last read of it did not fail. Of a set that is not (the early first page, a snapshot of partial or unknown coverage, the rows of a last good read that could not be
+ * Whether what is read of a kind is all there is of it: its set is whole, and the last read of it did not fail. Of a set that is not (the first rows, a snapshot of partial or unknown coverage, the rows of a last good read that could not be
  * refreshed) the objects that were seen to fail are at least that many: the objects that were not seen, or that changed since, may fail too.
  */
 const isWhole = ({ complete, problem }: Observation): boolean => complete && problem === undefined;
@@ -216,7 +216,7 @@ function retryOf(observations: readonly Observation[]): (() => void) | undefined
 // --- what runs in it ----------------------------------------------------------------------------------------------------------------------------------------------------
 
 /**
- * How many objects a kind holds, as a text: the number when the whole set is here, and `N+` while it is not (the early first page says no count): at least the objects that are here. Nothing when none is.
+ * How many objects a kind holds, as a text: the number when the whole set is here, and `N+` while it is not (the first rows say no count): at least the objects that are here. Nothing when none is.
  */
 function totalOf(observation: Observation): string | undefined {
   if (observation.complete) {

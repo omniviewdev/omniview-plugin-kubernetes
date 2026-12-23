@@ -290,7 +290,7 @@ describe('observe: what one kind\'s read says', () => {
     expect(observePods(view(rows))).toMatchObject({ loaded: 2, complete: true, problem: undefined });
   });
 
-  it('says that the objects that are here are not all of them while only the early first page is held', () => {
+  it('says that the objects that are here are not all of them while only the first rows are held', () => {
     const rows = [pod()];
 
     expect(observePods(view(rows, { complete: false }))).toMatchObject({ loaded: 1, complete: false });

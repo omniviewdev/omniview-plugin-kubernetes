@@ -50,7 +50,7 @@ export type FakeRead = {
   state: 'pending' | 'answered' | 'failed' | 'cancelled';
   page: ResourceView | undefined;
   error: unknown;
-  /** The early first page a binding's read was told while its snapshot is still read (`fake.page`): some of the rows, in the order the source gave them. */
+  /** The first rows a binding's read was told while its snapshot is still read (`fake.page`): some of the rows, in the order the source gave them. */
   early: readonly HostRecord[] | undefined;
 };
 
@@ -300,14 +300,14 @@ const SOURCE = { owner: 'sessions', key: 'audience:digest' } as const;
 const REFUSED = { code: 'FORBIDDEN', class: 'denied', message: 'Access to this data was refused.' } as const;
 
 /**
- * The state a binding's reader has, in the words the host tells (`DataState`; docs/views/MIGRATING.md, "The early first page"): the shapes of one reader of a source session, by what the source says. A test says what the
+ * The state a binding's reader has, in the words the host tells (`DataState`; docs/views/MIGRATING.md, "Rows while a list loads"): the shapes of one reader of a source session, by what the source says. A test says what the
  * source says and reads what the reader holds; the plugin reads these and no other words.
  */
 export const dataStates = {
   /** The first answer is on its way: nothing is held. */
   loading: (): DataState => ({ phase: 'loading', freshness: 'stale', coverage: 'unknown', source: SOURCE }),
-  /** The early first page is held, and the snapshot is still being read: some of the rows, never all of them (`truncated: 'limit'` when the source offered more). */
-  page: (truncated = true): DataState => ({ phase: 'loading', freshness: 'stale', coverage: 'partial', ...(truncated ? { truncated: 'limit' as const } : {}), asOf: '2026-12-20T10:00:00.000Z', source: SOURCE }),
+  /** The first rows are held, and the snapshot is still being read: some of the rows, never all of them. */
+  page: (): DataState => ({ phase: 'loading', freshness: 'stale', coverage: 'partial', source: SOURCE }),
   /** The snapshot is read and the source follows its cluster (`live`) or finished. `asOf` is when the host confirmed it: it changes with each snapshot. */
   ready: ({ coverage = 'complete', live = true, asOf = '2026-12-20T10:00:01.000Z' }: { readonly coverage?: DataState['coverage']; readonly live?: boolean; readonly asOf?: string } = {}): DataState => ({ phase: 'ready', freshness: live ? 'live' : 'stale', coverage, asOf, source: SOURCE }),
   /** A snapshot that is awaited again, over the rows the view holds. */
@@ -584,7 +584,7 @@ export const fake = {
     notify();
   },
 
-  /** Tells a binding's read the early first page of its snapshot (`first: 'page'`): some of the rows, while the snapshot is still being read. Call it inside `act`. */
+  /** Tells a binding's read the first rows of its snapshot: some of the rows, while the snapshot is still being read. Call it inside `act`. */
   page(read: FakeRead, records: readonly HostRecord[]): void {
     if (read.state !== 'pending') {
       throw new Error(`The read of ${read.type} is ${read.state}: it cannot be told a page`);

@@ -39,7 +39,7 @@ export function kindFrame(kind: Pick<KindDefinition<KindRow>, 'namespaced' | 'no
   };
 }
 
-// The read chain is `useKindRows`: the catalog, the resolved target, then the binding of the collection (the host's early first page, then its snapshot), live when the type advertises it, exactly as
+// The read chain is `useKindRows`: the catalog, the resolved target, then the binding of the collection (the host's first rows, then its snapshot), live when the type advertises it, exactly as
 // the old table reads it. A connection is never started by a read, so this page starts the one it finds stopped, once: a development shortcut that
 // 1a.7 removes in favour of an explicit Connect (plan D4).
 //

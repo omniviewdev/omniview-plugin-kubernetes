@@ -175,7 +175,9 @@ function useNamed(type: string, { pluginID, connectionID, namespace }: Omit<UseR
       refresh().catch(() => undefined);
     }
   }, [closed, refresh]);
-  const records = connected && !closed ? everything : undefined;
+  // The host tells some of the records while it still reads the list: a name that is not among them is not missing.
+  const some = read.phase === 'loading' && read.coverage === 'partial';
+  const records = connected && !closed && !some ? everything : undefined;
   const { state } = readKindState({
     phase: readiness.phase,
     message: readiness.message,

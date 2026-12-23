@@ -156,13 +156,13 @@ describe('the reads the page opens, and when', () => {
     }
   });
 
-  it('opens, on a connected cluster, one binding of the collection of each of the nine kinds it reads, and nothing else: the early first page is told by the same read, never a second one', () => {
+  it('opens, on a connected cluster, one binding of the collection of each of the nine kinds it reads, and nothing else: the first rows are told by the same read, never a second one', () => {
     mount();
 
     expect(fake.reads.map((read) => read.type).sort()).toEqual([...TYPES].sort());
     expect(fake.reads.every((read) => read.collection && read.pageSize === 256 && read.connection === 'kind-a')).toBe(true);
     expect(fake.reads).toHaveLength(9);
-    expect(hooks.useBinding).toHaveBeenCalledWith(expect.objectContaining({ source: 'resources', plugin: 'kubernetes', connection: 'kind-a', first: 'page' }));
+    expect(hooks.useBinding).toHaveBeenCalledWith(expect.objectContaining({ source: 'resources', plugin: 'kubernetes', connection: 'kind-a' }));
     expect(fake.counts).toEqual([]);
   });
 
@@ -454,7 +454,7 @@ describe('what the page says of a cluster', () => {
     facts();
     const healthy = { metadata: { name: 'db', namespace: 'shop' }, spec: { replicas: 1 }, status: { readyReplicas: 1, availableReplicas: 1, updatedReplicas: 1 } };
     const firsts = { ...TROUBLE, [statefulSetDefinition.type]: records(statefulSetDefinition.type, [healthy]) };
-    // The early first pages are told and the snapshots are not: the head of each list is on screen, and says no count of the kind.
+    // The first rows are told and the snapshots are not: the head of each list is on screen, and says no count of the kind.
     act(() => {
       for (const read of fake.pending()) {
         fake.page(read, firsts[read.type] ?? []);

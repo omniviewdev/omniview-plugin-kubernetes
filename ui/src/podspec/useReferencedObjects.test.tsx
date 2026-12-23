@@ -202,6 +202,12 @@ describe('what the objects come to', () => {
     expect(secrets.state === 'ready' ? secrets.objects.size : -1).toBe(0);
   });
 
+  it('is loading while the host has told only some of the records: a name it has not told yet is not missing', () => {
+    answer();
+    bindings.mockImplementation((() => ({ data: [configMap('app-config', { LOG: 'debug' })], state: dataStates.page(), refresh: vi.fn() })) as never);
+    expect(render().result.current).toEqual({ configMaps: { state: 'loading' }, secrets: { state: 'loading' } });
+  });
+
   it('keeps nothing of another namespace: a record of the same name elsewhere is not the object', () => {
     answer({ records: { [CONFIG_MAPS]: [configMap('app-config', { LOG: 'elsewhere' }, 'other')] } });
     const { configMaps } = render({ configMaps: ['app-config'], secrets: [] }).result.current;

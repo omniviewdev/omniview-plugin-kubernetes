@@ -5,7 +5,6 @@ import type { VisualKey } from '@omniviewdev/runtime/ui/v2';
 import { FieldCell, IdentityCell } from './cells';
 import styles from './cells.module.css';
 import { rowLabel, rowTarget, typeKeyOf, type KindColumn, type KindDefinition, type KindField, type KindRow, type Resolve } from './definition';
-import { unlessProvisional } from './provisional';
 import { tableDefaultSort, tableSort } from './sortKey';
 import { useKindPage } from './useKindPage';
 
@@ -114,7 +113,7 @@ export function listDefinition<TRow extends KindRow>(
     searchText: kind.model.searchText,
     // Selection and menu commands name the displayed row without looking up its record.
     rowLabel,
-    ...(kind.list.rowOutlet === undefined ? {} : { rowOutlet: unlessProvisional(kind.list.rowOutlet) }),
+    ...(kind.list.rowOutlet === undefined ? {} : { rowOutlet: kind.list.rowOutlet }),
     // A kind that says which tabs its page places is one a row's menu can open a tab of.
     ...(kind.detail?.tabPoints === undefined ? {} : { rowDetail: (row: TRow) => rowDetail(kind, row) }),
   };

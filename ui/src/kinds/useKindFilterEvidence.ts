@@ -6,7 +6,7 @@ import type { KindRow } from './definition';
 export type FilterEvidence = ListFilterSource<KindRow>['filtering'];
 
 /**
- * What a list holds of the host's reply, in the words the evidence needs: the rows are the early first page, or a committed snapshot.
+ * What a list holds of the host's reply, in the words the evidence needs: the first rows of a snapshot that is still read, or a committed snapshot.
  */
 export type Reply = {
   /** Which snapshot: the publication the host told it in (`BindingResult.publication`), new for each snapshot the host publishes and for no change that follows it. A page is no snapshot and has none. */

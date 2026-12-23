@@ -187,7 +187,7 @@ describe('Needs attention: one row for the objects of a kind that fail in one wa
     expect(model({ deployments: gone, jobs: loading }).attention).toBeUndefined();
   });
 
-  // Objects that were seen to fail are not the objects that fail when the set is not whole: the early first page (256 of 5,025 Pods), a partial or unknown enumeration, and a read that failed after its rows were held leave objects that were not seen.
+  // Objects that were seen to fail are not the objects that fail when the set is not whole: the first rows (256 of 5,025 Pods), a partial or unknown enumeration, and a read that failed after its rows were held leave objects that were not seen.
   // The rows say at least that many (`3+`), and the badge, which has no way to say it, says nothing.
   describe('of a kind whose set is not whole', () => {
     const crashing = [failingOf('a', 'CrashLoopBackOff', 'error'), failingOf('b', 'CrashLoopBackOff', 'error'), failingOf('c', 'Error', 'error')];
@@ -402,7 +402,7 @@ describe('Workloads: a row for each kind the cluster serves, as the mock\'s tabl
       expect(total(observation(podDefinition, { loaded: 0 }))).toEqual({ kind: 'text', text: '0' });
     });
 
-    it('is `N+` while only the early first page is held, which says nothing of the rest: at least the objects that are here, never an exact number', () => {
+    it('is `N+` while only the first rows are held, which says nothing of the rest: at least the objects that are here, never an exact number', () => {
       expect(total(observation(podDefinition, { loaded: 256, complete: false }))).toEqual({ kind: 'text', text: '256+' });
     });
 
@@ -558,7 +558,7 @@ describe('Cluster: what the cluster is', () => {
       expect(row('namespaces', { namespaces: observation(namespaceDefinition, { loaded: 12 }) })?.value).toEqual({ kind: 'link', text: '12', to: { page: 'namespaces' } });
     });
 
-    it('says `N+` while only the early first page is held, which says nothing of the rest', () => {
+    it('says `N+` while only the first rows are held, which says nothing of the rest', () => {
       expect(row('namespaces', { namespaces: observation(namespaceDefinition, { loaded: 256, complete: false }) })?.value).toMatchObject({ text: '256+' });
     });
 
