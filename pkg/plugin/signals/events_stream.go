@@ -17,6 +17,7 @@ import (
 	eventsv1 "k8s.io/api/events/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes"
 
@@ -46,7 +47,12 @@ const (
 type waiting struct {
 	sdk.Event
 	regarding objectKey
+	// asked is how often what the object is served as was asked for it, and failed.
+	asked int
 }
+
+// lookups is how often the kind of an event's object is asked before the event is left out.
+const lookups = 6
 
 // objectKey names the object that an event is about.
 type objectKey struct{ apiVersion, kind, namespace, name, uid string }
@@ -116,24 +122,9 @@ func (s *eventSession) run(ctx context.Context, p *provider, opened <-chan struc
 
 // serve reads and sends until ctx ends, or the session is over: nil for one that does not follow and has sent all.
 func (s *eventSession) serve(ctx context.Context, client kubernetes.Interface) error {
-	scope := eventScope{}
-	there := true
-	if ref := s.request.Origin.Subject.Reference; ref != nil {
-		var err error
-		if scope, there, err = scopeOf(ctx, client, ref); err != nil {
-			return err
-		}
-	}
 	ctx, cancel := context.WithCancel(ctx)
 	read := make(chan error, 1)
-	go func() {
-		if !there {
-			s.caughtUp()
-			read <- nil
-			return
-		}
-		read <- s.read(ctx, client, scope)
-	}()
+	go func() { read <- s.readScope(ctx, client) }()
 	defer func() {
 		cancel()
 		if read != nil {
@@ -141,6 +132,34 @@ func (s *eventSession) serve(ctx context.Context, client kubernetes.Interface) e
 		}
 	}()
 	return s.send(ctx, client, &read)
+}
+
+// readScope finds which events are the session's, and reads them.
+func (s *eventSession) readScope(ctx context.Context, client kubernetes.Interface) error {
+	scope := eventScope{}
+	if ref := s.request.Origin.Subject.Reference; ref != nil {
+		asked := &served{client: client}
+		retry := firstRetry
+		for {
+			found, there, err := asked.scopeOf(ctx, ref)
+			if err == nil {
+				if !there {
+					s.caughtUp()
+					return nil
+				}
+				scope = found
+				break
+			}
+			var told *sdk.ProviderError
+			if denied(err) || errors.As(err, &told) {
+				return err
+			}
+			if !pause(ctx, &retry) {
+				return nil
+			}
+		}
+	}
+	return s.read(ctx, client, scope)
 }
 
 // read lists the events and, where the session follows, watches them from there.
@@ -168,8 +187,12 @@ func (s *eventSession) read(ctx context.Context, client kubernetes.Interface, sc
 			s.caughtUp()
 			return nil
 		}
-		if err := s.watch(ctx, client, scope, version); err != nil || ctx.Err() != nil {
+		healthy, err := s.watch(ctx, client, scope, version)
+		if err != nil || ctx.Err() != nil {
 			return err
+		}
+		if healthy {
+			retry = firstRetry
 		}
 		// The watch can not go on from where it was: what is there now is listed.
 		if !pause(ctx, &retry) {
@@ -178,8 +201,11 @@ func (s *eventSession) read(ctx context.Context, client kubernetes.Interface, sc
 	}
 }
 
-// watch follows the events from version, and returns nil when they must be listed again.
-func (s *eventSession) watch(ctx context.Context, client kubernetes.Interface, scope eventScope, version string) error {
+// watch follows the events from version, and returns nil when they must be listed again, and whether a watch said
+// anything before that.
+func (s *eventSession) watch(
+	ctx context.Context, client kubernetes.Interface, scope eventScope, version string,
+) (healthy bool, err error) {
 	retry := firstRetry
 	for ctx.Err() == nil {
 		options := scope.options(version)
@@ -187,44 +213,51 @@ func (s *eventSession) watch(ctx context.Context, client kubernetes.Interface, s
 		watcher, err := client.EventsV1().Events(scope.namespace).Watch(ctx, options)
 		switch {
 		case denied(err):
-			return err
+			return healthy, err
 		case apierrors.IsResourceExpired(err) || apierrors.IsGone(err):
-			return nil
+			return healthy, nil
 		case err != nil:
 			pause(ctx, &retry)
 			continue
 		}
 		s.caughtUp()
-		said, expired := s.follow(ctx, watcher, scope, &version)
+		said, expired, err := s.follow(ctx, watcher, scope, &version)
 		watcher.Stop()
-		if expired {
-			return nil
-		}
-		if said {
+		healthy = healthy || said
+		switch {
+		case err != nil:
+			return healthy, err
+		case expired:
+			return healthy, nil
+		case said:
 			retry = firstRetry
-		} else {
+		default:
 			// A watch that ends without a word is opened again after a wait, and not at once over and over.
 			pause(ctx, &retry)
 		}
 	}
-	return nil
+	return healthy, nil
 }
 
-// follow takes what a watch says until it ends: whether it said anything, and whether what it went on from is gone.
+// follow takes what a watch says until it ends: whether it said anything, whether what it went on from is gone, and a
+// refusal that it said.
 func (s *eventSession) follow(
 	ctx context.Context, watcher watch.Interface, scope eventScope, version *string,
-) (said, expired bool) {
+) (said, expired bool, refused error) {
 	for {
 		select {
 		case <-ctx.Done():
-			return said, false
+			return said, false, nil
 		case change, open := <-watcher.ResultChan():
 			if !open {
-				return said, false
+				return said, false, nil
 			}
 			if change.Type == watch.Error {
 				status, ok := change.Object.(*metav1.Status)
-				return said, ok && status.Code == http.StatusGone
+				if failure := apierrors.FromObject(change.Object); denied(failure) {
+					return said, false, failure
+				}
+				return said, ok && status.Code == http.StatusGone, nil
 			}
 			event, ok := change.Object.(*eventsv1.Event)
 			if !ok {
@@ -256,6 +289,13 @@ func (s *eventSession) hold(event *eventsv1.Event) {
 		return
 	}
 	about := event.Regarding
+	// A kubelet names a Node with no apiVersion, and by its name or nothing for a UID.
+	if about.Kind == "Node" && about.APIVersion == "" {
+		about.APIVersion = "v1"
+	}
+	if about.Kind == "Node" && string(about.UID) == about.Name {
+		about.UID = ""
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if last, ok := s.sent[e.ID]; ok && last == e {
@@ -308,7 +348,10 @@ func (s *eventSession) take() (batch []waiting, listed, dropped bool) {
 		s.sent[batch[i].ID] = batch[i].Event
 	}
 	listed, dropped = s.listed, s.dropped
-	s.dropped = false
+	// What was left out is said by the next frame: a take that gives none leaves the mark.
+	if len(batch) != 0 {
+		s.dropped = false
+	}
 	return batch, listed, dropped
 }
 
@@ -319,8 +362,10 @@ const takes = 3
 // send sends what is pending until ctx ends or the reader is over and all is sent. It sets *read to nil once it has
 // taken the reader's answer.
 func (s *eventSession) send(ctx context.Context, client kubernetes.Interface, read *chan error) error {
-	table := &eventTable{client: client, subjects: map[objectKey]subjectEntry{}}
+	table := &eventTable{served: served{client: client}, subjects: map[objectKey]subjectEntry{}}
 	ready, taken, over := false, 0, false
+	var again <-chan time.Time
+	retry := firstRetry
 	for {
 		batch, listed, dropped := s.take()
 		for start := 0; start < len(batch); {
@@ -329,6 +374,13 @@ func (s *eventSession) send(ctx context.Context, client kubernetes.Interface, re
 				return sending(ctx, err)
 			}
 			start, dropped = end, false
+		}
+		switch {
+		case len(table.deferred) == 0:
+			again, retry = nil, firstRetry
+		case again == nil:
+			again = time.After(retry)
+			retry = min(2*retry, lastRetry)
 		}
 		if listed && !ready {
 			s.mu.Lock()
@@ -343,13 +395,16 @@ func (s *eventSession) send(ctx context.Context, client kubernetes.Interface, re
 				continue
 			}
 		}
-		if over && len(batch) == 0 {
+		if over && len(batch) == 0 && len(table.deferred) == 0 {
 			return nil
 		}
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-s.changed:
+		case <-again:
+			s.putBack(table.deferred)
+			table.deferred, again = nil, nil
 		case err := <-*read:
 			*read = nil
 			if err != nil {
@@ -359,6 +414,28 @@ func (s *eventSession) send(ctx context.Context, client kubernetes.Interface, re
 			over = !s.request.Follow
 		}
 	}
+}
+
+// putBack has the events that could not be named wait to be sent again, where no newer version of one waits.
+func (s *eventSession) putBack(events []waiting) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range events {
+		id := events[i].ID
+		if _, newer := s.pending[id]; newer || s.sent[id] != events[i].Event {
+			continue
+		}
+		delete(s.sent, id)
+		s.pending[id] = events[i]
+	}
+	s.signal()
+}
+
+// leftOut has the next frame say that something was left out.
+func (s *eventSession) leftOut() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.dropped = true
 }
 
 // frameEnd is where the batch of one frame that begins at start ends.
@@ -385,11 +462,11 @@ func sending(ctx context.Context, err error) error {
 
 // eventTable is the objects that the session has named in its frames, by the number that each has.
 type eventTable struct {
-	client   kubernetes.Interface
+	served   served
 	subjects map[objectKey]subjectEntry
-	// plurals are the resources of each version of the API, by kind.
-	plurals map[string]map[string]string
-	used    uint64
+	// deferred are the events whose object the server has not yet said what it serves as.
+	deferred []waiting
+	used     uint64
 }
 
 type subjectEntry struct {
@@ -410,6 +487,7 @@ func (s *eventSession) sendFrame(ctx context.Context, table *eventTable, batch [
 	table.used++
 	added := map[objectKey]subjectEntry{}
 	rows := 0
+	unnamed := false
 	for i := range batch {
 		key := batch[i].regarding
 		if s.request.Origin.Subject.Reference != nil {
@@ -420,13 +498,23 @@ func (s *eventSession) sendFrame(ctx context.Context, table *eventTable, batch [
 			entry, known = added[key]
 		}
 		if !known {
-			subject, ok := s.subjectOf(table, key)
-			if !ok {
+			subject, ok, err := s.subjectOf(ctx, table, key)
+			if err != nil {
+				later := batch[i]
+				if later.asked++; later.asked < lookups && len(table.deferred) < maxPendingEvents {
+					table.deferred = append(table.deferred, later)
+				} else {
+					unnamed = true
+				}
 				continue
 			}
-			n, err := builder.AddSubject(pluginID, subject)
-			if err != nil {
-				continue // an object that no frame may name has its events left out
+			var n uint32
+			if ok {
+				n, err = builder.AddSubject(pluginID, subject)
+			}
+			if !ok || err != nil {
+				unnamed = true // an object that no frame may name has its events left out, which is said
+				continue
 			}
 			entry = subjectEntry{n: n}
 		}
@@ -442,14 +530,17 @@ func (s *eventSession) sendFrame(ctx context.Context, table *eventTable, batch [
 		rows++
 	}
 	if rows == 0 {
+		if dropped || unnamed {
+			s.leftOut()
+		}
 		return nil
 	}
 	frame, err := builder.Frame()
 	if err != nil {
 		return err
 	}
-	if dropped && !slices.Contains(frame.Meta.Truncated.Causes, sdk.CauseBudget) {
-		frame.Meta.Truncated = sdk.Cut(append(slices.Clone(frame.Meta.Truncated.Causes), sdk.CauseBudget)...)
+	if dropped || unnamed {
+		cutBy(&frame, sdk.CauseBudget)
 	}
 	if err := s.sink.Send(ctx, frame); err != nil {
 		return err
@@ -480,14 +571,18 @@ func (s *eventSession) retire(ctx context.Context, table *eventTable, rows int) 
 
 // subjectOf is the subject that an event of the session is about, and whether it can be named. A session of a resource
 // is about that resource; one of the connection names each object, by the type that the server serves its kind as.
-func (s *eventSession) subjectOf(table *eventTable, key objectKey) (resourcev2.Subject, bool) {
+func (s *eventSession) subjectOf(ctx context.Context, table *eventTable, key objectKey) (resourcev2.Subject, bool, error) {
 	if s.request.Origin.Subject.Reference != nil {
-		return s.request.Origin.Subject, true
+		return s.request.Origin.Subject, true, nil
 	}
-	plural := table.plural(key.apiVersion, key.kind)
-	gv, ok := groupVersion(key.apiVersion)
-	if !ok || plural == "" || key.name == "" {
-		return resourcev2.Subject{}, false
+	plurals, err := table.served.plurals(ctx, key.apiVersion)
+	if err != nil {
+		return resourcev2.Subject{}, false, err
+	}
+	plural := plurals[key.kind]
+	gv, err := schema.ParseGroupVersion(key.apiVersion)
+	if err != nil || plural == "" || key.name == "" {
+		return resourcev2.Subject{}, false, nil
 	}
 	route := s.request.Origin.Subject.Route
 	reference := &resourcev2.ResourceReference{Address: resourcev2.ResourceAddress{
@@ -501,33 +596,7 @@ func (s *eventSession) subjectOf(table *eventTable, key objectKey) (resourcev2.S
 	if key.uid != "" {
 		reference.Incarnation = &key.uid
 	}
-	return resourcev2.Subject{Route: route, Reference: reference}, true
-}
-
-// plural is the resource that the server serves the kind as, of the version, and empty where it says of none. What the
-// server says of a version is asked once.
-func (t *eventTable) plural(apiVersion, kind string) string {
-	kinds, asked := t.plurals[apiVersion]
-	if !asked {
-		if _, ok := groupVersion(apiVersion); !ok || len(t.plurals) >= maxEventKinds {
-			return ""
-		}
-		list, err := t.client.Discovery().ServerResourcesForGroupVersion(apiVersion)
-		if err != nil {
-			return "" // asked again with the next event of the version
-		}
-		kinds = map[string]string{}
-		for i := range list.APIResources {
-			if r := &list.APIResources[i]; !slices.Contains([]byte(r.Name), '/') {
-				kinds[r.Kind] = r.Name
-			}
-		}
-		if t.plurals == nil {
-			t.plurals = map[string]map[string]string{}
-		}
-		t.plurals[apiVersion] = kinds
-	}
-	return kinds[kind]
+	return resourcev2.Subject{Route: route, Reference: reference}, true, nil
 }
 
 // Update changes nothing: events have no sources to select.

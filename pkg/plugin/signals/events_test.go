@@ -3,6 +3,7 @@ package signals
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -36,6 +37,23 @@ type eventsAPI struct {
 	refusedSelector string
 	// expired ends the watches that are open with 410, once.
 	expired int
+	// page is the most events that one list answers, and zero for all; endless has every list say there are more.
+	page    int
+	endless bool
+	// gone is how many watches are refused with 410 as they are asked; broken is the message of the cluster's failure of
+	// every request; quiet ends each watch at once; refusedWatch has a watch say in its stream that it may not go on.
+	gone                int
+	broken              string
+	quiet, refusedWatch bool
+	// ending ends a watch once it has said all there is.
+	ending bool
+	// from are the resource versions that watches were asked from.
+	from []string
+}
+
+func statusBody(code int, reason, message string) io.ReadCloser {
+	return io.NopCloser(strings.NewReader(fmt.Sprintf(
+		`{"kind":"Status","apiVersion":"v1","status":"Failure","code":%d,"reason":%q,"message":%q}`, code, reason, message)))
 }
 
 func newEventsAPI() *eventsAPI {
@@ -125,6 +143,8 @@ func (w *eventWatch) Read(p []byte) (int, error) {
 				return 0, err
 			}
 			w.held, w.next = append(raw, '\n'), w.next+1
+		case a.ending:
+			return 0, io.EOF
 		default:
 			a.cond.Wait()
 		}
@@ -156,8 +176,22 @@ func (a *eventsAPI) answer(request *http.Request) (int, io.ReadCloser) {
 		return http.StatusForbidden, io.NopCloser(strings.NewReader(
 			`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Forbidden","code":403}`))
 	}
+	if a.broken != "" {
+		return http.StatusInternalServerError, statusBody(http.StatusInternalServerError, "InternalError", a.broken)
+	}
 	if query.Get("watch") == "true" {
 		a.watches++
+		a.from = append(a.from, query.Get("resourceVersion"))
+		switch {
+		case a.gone > 0:
+			a.gone--
+			return http.StatusGone, statusBody(http.StatusGone, "Expired", "too old")
+		case a.quiet:
+			return http.StatusOK, http.NoBody
+		case a.refusedWatch:
+			return http.StatusOK, io.NopCloser(strings.NewReader(
+				`{"type":"ERROR","object":{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Forbidden","code":403}}` + "\n"))
+		}
 		a.open++
 		next, _ := strconv.Atoi(query.Get("resourceVersion"))
 		return http.StatusOK, &eventWatch{api: a, next: next, expired: a.expired}
@@ -175,6 +209,17 @@ func (a *eventsAPI) answer(request *http.Request) (int, io.ReadCloser) {
 		if latest[a.changes[i].UID] == i {
 			list.Items = append(list.Items, a.changes[i])
 		}
+	}
+	start, _ := strconv.Atoi(query.Get("continue"))
+	start = min(start, len(list.Items))
+	if a.page > 0 && len(list.Items)-start > a.page {
+		list.Continue = strconv.Itoa(start + a.page)
+		list.Items = list.Items[start : start+a.page]
+	} else {
+		list.Items = list.Items[start:]
+	}
+	if a.endless {
+		list.Continue = strconv.Itoa(start)
 	}
 	raw, err := json.Marshal(list)
 	if err != nil {

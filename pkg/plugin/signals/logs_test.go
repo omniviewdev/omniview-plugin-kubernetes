@@ -49,6 +49,15 @@ type logCluster struct {
 	refusedPod string
 	// workloadReads counts the reads of the Deployment.
 	workloadReads int
+	// mirror is the UID that the kubelet knows a static Pod by, which its mirror Pod is annotated with; unnamed has a
+	// read of a Pod answer with no UID.
+	mirror  string
+	unnamed bool
+	// downs is how many reads of the kinds of apps/v1 fail; stalled has every read of the API's kinds answer never.
+	downs, discoveries int
+	stalled            bool
+	// accepted are the Accept headers of the reads of one object.
+	accepted []string
 	// recreated has the Pod "web-1-a" be another one to the list of the workload and to a read of it, while the list of
 	// the Pod by its name still has the one before.
 	recreated bool
@@ -156,10 +165,36 @@ func (c *logCluster) RoundTrip(request *http.Request) (*http.Response, error) {
 			response.StatusCode = status
 		}
 		return response, err
-	case path == "/api/v1":
-		return object(resources("v1", metav1.APIResource{Name: "pods", Kind: "Pod", Namespaced: true}))
-	case path == "/apis/apps/v1":
+	case path == "/api/v1" || path == "/apis/apps" || path == "/apis/apps/v1":
+		c.mu.Lock()
+		c.discoveries++
+		stalled, down := c.stalled, path == "/apis/apps/v1" && c.downs > 0
+		if down {
+			c.downs--
+		}
+		c.mu.Unlock()
+		if stalled {
+			<-request.Context().Done()
+			return nil, request.Context().Err()
+		}
+		switch {
+		case down:
+			return refused(request, http.StatusServiceUnavailable)
+		case path == "/api/v1":
+			return object(resources("v1", metav1.APIResource{Name: "pods", Kind: "Pod", Namespaced: true},
+				metav1.APIResource{Name: "nodes", Kind: "Node"}))
+		case path == "/apis/apps":
+			return object(metav1.APIGroup{
+				TypeMeta: metav1.TypeMeta{Kind: "APIGroup", APIVersion: "v1"}, Name: "apps",
+				Versions:         []metav1.GroupVersionForDiscovery{{GroupVersion: "apps/v1", Version: "v1"}},
+				PreferredVersion: metav1.GroupVersionForDiscovery{GroupVersion: "apps/v1", Version: "v1"},
+			})
+		}
 		return object(resources("apps/v1", metav1.APIResource{Name: "deployments", Kind: "Deployment", Namespaced: true}))
+	case path == "/api/v1/nodes/n1":
+		return object(corev1.Node{
+			TypeMeta: metav1.TypeMeta{Kind: "Node", APIVersion: "v1"}, ObjectMeta: metav1.ObjectMeta{Name: "n1", UID: "uid-n1"},
+		})
 	}
 	if query.Get("watch") == "true" {
 		c.mu.Lock()
@@ -208,6 +243,15 @@ func (c *logCluster) RoundTrip(request *http.Request) (*http.Response, error) {
 		if c.replacedPod || c.recreated && pod.Name == "web-1-a" {
 			pod.UID = "another"
 		}
+		c.mu.Lock()
+		c.accepted = append(c.accepted, request.Header.Get("Accept"))
+		if c.mirror != "" {
+			pod.Annotations = map[string]string{corev1.MirrorPodAnnotationKey: c.mirror}
+		}
+		if c.unnamed {
+			pod.UID = ""
+		}
+		c.mu.Unlock()
 		return object(pod)
 	case path == "/apis/apps/v1/namespaces/ns/deployments/web":
 		uid := k8stypes.UID("dep")
