@@ -86,6 +86,9 @@ type identityServer struct {
 	// holdUpgrades, where set, keeps a port forward's upgrade unanswered until it is closed; upgradeHeld says that one
 	// is waiting.
 	holdUpgrades, upgradeHeld chan struct{}
+	// refuseSPDY has the server answer a SPDY exec the way a proxy that passes WebSocket only does, and refuseWebSocket
+	// the other way round.
+	refuseSPDY, refuseWebSocket atomic.Bool
 }
 
 func newIdentityServer(t *testing.T) *identityServer {
@@ -144,7 +147,12 @@ func newIdentityServer(t *testing.T) *identityServer {
 	}
 	mux.HandleFunc("/api/v1/namespaces/ns/pods/app/exec", func(w http.ResponseWriter, r *http.Request) {
 		record(r)
-		if strings.HasPrefix(r.Header.Get("Upgrade"), "SPDY/") {
+		spdyAsked := strings.HasPrefix(r.Header.Get("Upgrade"), "SPDY/")
+		if spdyAsked && s.refuseSPDY.Load() || !spdyAsked && s.refuseWebSocket.Load() {
+			http.Error(w, "the upgrade is not passed", http.StatusBadRequest)
+			return
+		}
+		if spdyAsked {
 			serveSPDYExec(t, w, r, read)
 			s.endOnce.Do(func() { close(s.execEnded) })
 			return

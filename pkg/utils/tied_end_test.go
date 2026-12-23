@@ -29,28 +29,35 @@ type heldExecutor struct {
 	remotecommand.Executor
 	let  chan struct{}
 	read chan string
+	size *remotecommand.TerminalSize
 }
 
 func (h *heldExecutor) StreamWithContext(_ context.Context, options remotecommand.StreamOptions) error {
 	<-h.let
 	raw, _ := io.ReadAll(options.Stdin)
+	h.size = options.TerminalSizeQueue.Next()
 	h.read <- string(raw)
 	return nil
 }
 
-// Nothing that is read from a terminal once its session is over goes into the stream.
+type sizes struct{}
+
+func (sizes) Next() *remotecommand.TerminalSize { return &remotecommand.TerminalSize{Width: 80, Height: 24} }
+
+// Nothing that is read from a terminal once its session is over goes into the stream, and no size of its window.
 func TestTheInputOfAnEndedSessionIsNotForwarded(t *testing.T) {
 	session, end := endedSession()
 	held := &heldExecutor{let: make(chan struct{}), read: make(chan string, 1)}
 	executor := &tiedExecutor{Executor: held, session: session}
 	done := make(chan error, 1)
 	go func() {
-		done <- executor.Stream(remotecommand.StreamOptions{Stdin: strings.NewReader("typed after\n")})
+		done <- executor.Stream(remotecommand.StreamOptions{Stdin: strings.NewReader("typed after\n"), TerminalSizeQueue: sizes{}})
 	}()
 	end()
 	close(held.let)
 	require.Equal(t, "", <-held.read)
 	require.NoError(t, <-done)
+	require.Nil(t, held.size)
 }
 
 // A connection of an upgrade is closed when the end of its session returns, and none is dialed after it.

@@ -226,12 +226,15 @@ func TestNativeHealLeavesNoGoroutineBehind(t *testing.T) {
 	f, p, route := newHealProvider(t)
 	f.addUnavailableExtensions(t, 10) // many unavailable groups: still no goroutine kept per group
 	ctx := context.Background()
-	// One cycle first, so that what a connection keeps open (idle HTTP connections) is part of the baseline.
+	// One cycle first, so that what a connection starts once is part of the baseline. The idle HTTP connections are not:
+	// the fixture is read with the default transport, which keeps as many as ran at once, and no stop closes them.
+	idle := http.DefaultTransport.(*http.Transport)
 	_, err := p.StartConnection(ctx, route.Connection)
 	require.NoError(t, err)
 	require.Len(t, p.catalogs[route.Connection].unavailable, 10)
 	_, err = p.StopConnection(ctx, route.Connection)
 	require.NoError(t, err)
+	idle.CloseIdleConnections()
 	base := stableGoroutines(t)
 
 	_, err = p.StartConnection(ctx, route.Connection)
@@ -248,6 +251,7 @@ func TestNativeHealLeavesNoGoroutineBehind(t *testing.T) {
 	require.Zero(t, heals.armed())
 	// Counted from this goroutine, like the baseline: a poller of testify's would count itself.
 	for deadline := time.Now().Add(5 * time.Second); runtime.NumGoroutine() > base && time.Now().Before(deadline); {
+		idle.CloseIdleConnections()
 		time.Sleep(20 * time.Millisecond)
 	}
 	require.LessOrEqual(t, runtime.NumGoroutine(), base, "a stopped connection keeps nothing")

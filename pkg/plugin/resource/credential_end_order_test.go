@@ -170,6 +170,38 @@ func TestNothingTypedAfterTheStartThatEndsATerminalIsSent(t *testing.T) {
 	}
 }
 
+// A terminal opens where the way to the cluster passes one of the two upgrades only, and ends with the identity either
+// way.
+func TestATerminalOpensOverTheUpgradeThatPassesAndEndsWithItsIdentity(t *testing.T) {
+	for name, refuse := range map[string]func(*identityServer){
+		"SPDY is not passed":      func(s *identityServer) { s.refuseSPDY.Store(true) },
+		"WebSocket is not passed": func(s *identityServer) { s.refuseWebSocket.Store(true) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newIdentityServer(t)
+			refuse(s)
+			c := newSession(t, s)
+			c.startUnbound(t)
+			typed, _ := openTerminal(t, c.connection)
+			await(t, s.execOpened, "the terminal did not open")
+			_, err := typed.WriteString("typed before\n")
+			require.NoError(t, err)
+			assert.Equal(t, "unbound:typed before\n", awaitString(t, s.inputs, "the Pod did not get what was typed"))
+
+			s.bound.Store(true)
+			c.startBound(t, leasedSecret)
+			_, _ = typed.WriteString("typed after\n")
+
+			await(t, s.execEnded, "the terminal is still open")
+			select {
+			case input := <-s.inputs:
+				t.Fatalf("input reached the Pod after the start went on: %q", input)
+			default:
+			}
+		})
+	}
+}
+
 // So of the tunnel to a Prometheus.
 func TestAPrometheusTunnelStopsListeningBeforeTheStartThatEndsItGoesOn(t *testing.T) {
 	s := newIdentityServer(t)

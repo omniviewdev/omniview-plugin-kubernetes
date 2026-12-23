@@ -2,30 +2,38 @@ package utils
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	gwebsocket "github.com/gorilla/websocket"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	utilnet "k8s.io/apimachinery/pkg/util/net"
 	kubecommand "k8s.io/apimachinery/pkg/util/remotecommand"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/portforward"
 	"k8s.io/client-go/tools/remotecommand"
+	"k8s.io/client-go/transport"
 	"k8s.io/client-go/transport/spdy"
+	"k8s.io/client-go/transport/websocket"
 	"k8s.io/klog/v2"
 	"k8s.io/streaming/pkg/httpstream"
 	streamspdy "k8s.io/streaming/pkg/httpstream/spdy"
+	"k8s.io/streaming/pkg/httpstream/wsstream"
 
 	"github.com/omniview/kubernetes/pkg/utils/tie"
 )
@@ -71,7 +79,6 @@ func ownedConns(session context.Context, config *rest.Config) (*http.Transport, 
 	if dial == nil {
 		dial = (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext
 	}
-	ends := endsOf(session)
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
 	return &http.Transport{
@@ -79,19 +86,107 @@ func ownedConns(session context.Context, config *rest.Config) (*http.Transport, 
 		TLSClientConfig:   tlsConfig,
 		Protocols:         protocols,
 		DisableKeepAlives: true, // a fresh connection is not retried
-		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-			conn, err := dial(ctx, network, address)
-			if err != nil || ends == nil {
-				return conn, err
-			}
-			remove, ok := ends.Add(func() { _ = conn.Close() })
-			if !ok {
-				_ = conn.Close()
-				return nil, errSessionEnded
-			}
-			return &endedConn{Conn: conn, remove: remove}, nil
-		},
+		DialContext:       ownedDial(session, dial),
 	}, nil
+}
+
+// ownedDial is dial, with each connection it makes closed by the end of session, where the session has Ends.
+func ownedDial(
+	session context.Context, dial func(context.Context, string, string) (net.Conn, error),
+) func(context.Context, string, string) (net.Conn, error) {
+	ends := endsOf(session)
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		conn, err := dial(ctx, network, address)
+		if err != nil || ends == nil {
+			return conn, err
+		}
+		remove, ok := ends.Add(func() { _ = conn.Close() })
+		if !ok {
+			_ = conn.Close()
+			return nil, errSessionEnded
+		}
+		return &endedConn{Conn: conn, remove: remove}, nil
+	}
+}
+
+// ownedWebSocket is the WebSocket upgrade of client-go over connections that the plugin dials (ownedDial). client-go's
+// own gives its dialer no seam, but it is the round tripper that its executor takes the connection from, so this dials in
+// its place and hands it the connection. It has to be the innermost wrapper of the configuration.
+type ownedWebSocket struct {
+	holder *websocket.RoundTripper
+	dial   func(context.Context, string, string) (net.Conn, error)
+}
+
+// RoundTrip is websocket.RoundTripper's, but for the dialer: what the server refuses is an UpgradeFailureError, on which
+// the executor falls back to SPDY.
+func (o ownedWebSocket) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.Body != nil {
+		defer func() { _ = request.Body.Close() }()
+	}
+	offered := request.Header[wsstream.WebSocketProtocolHeader]
+	delete(request.Header, wsstream.WebSocketProtocolHeader)
+	dialer := gwebsocket.Dialer{
+		Proxy:           o.holder.Proxier,
+		TLSClientConfig: o.holder.TLSConfig,
+		NetDialContext:  o.dial,
+		Subprotocols:    offered,
+		ReadBufferSize:  o.holder.DataBufferSize() + 1024,
+		WriteBufferSize: o.holder.DataBufferSize() + 1024,
+	}
+	switch request.URL.Scheme {
+	case "https":
+		request.URL.Scheme = "wss"
+	case "http":
+		request.URL.Scheme = "ws"
+	default:
+		return nil, errors.New("unknown URL scheme")
+	}
+	conn, response, err := dialer.DialContext(request.Context(), request.URL.String(), request.Header)
+	if err != nil {
+		if !errors.Is(err, gwebsocket.ErrBadHandshake) {
+			return nil, err
+		}
+		if response != nil {
+			err = refusedUpgrade(err, response)
+		}
+		return nil, &httpstream.UpgradeFailureError{Cause: err}
+	}
+	if !slices.Contains(offered, conn.Subprotocol()) {
+		_ = conn.Close()
+		return nil, &httpstream.UpgradeFailureError{Cause: errors.New("the server chose a protocol that was not offered")}
+	}
+	o.holder.Conn = conn
+	return response, nil
+}
+
+// refusedUpgrade is why the server did not upgrade: its Status where the answer holds one.
+func refusedUpgrade(cause error, response *http.Response) error {
+	defer func() { _ = response.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(response.Body, 64<<10))
+	if err == nil {
+		var status metav1.Status
+		if json.Unmarshal(body, &status) == nil && status.Kind == "Status" {
+			return &apierrors.StatusError{ErrStatus: status}
+		}
+	}
+	return fmt.Errorf("%w (%s)", cause, response.Status)
+}
+
+// ownedWebSocketExecutor is client-go's WebSocket executor over connections that the end of session closes.
+func ownedWebSocketExecutor(session context.Context, config *rest.Config, target *url.URL) (remotecommand.Executor, error) {
+	dial := config.Dial
+	if dial == nil {
+		dial = (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	}
+	owned := rest.CopyConfig(config)
+	owned.WrapTransport = transport.Wrappers(func(inner http.RoundTripper) http.RoundTripper {
+		holder, ok := inner.(*websocket.RoundTripper)
+		if !ok {
+			return inner // the SPDY side of a configuration, which this one is not used for
+		}
+		return ownedWebSocket{holder: holder, dial: ownedDial(session, dial)}
+	}, owned.WrapTransport)
+	return remotecommand.NewWebSocketExecutor(owned, http.MethodGet, target.String())
 }
 
 // endedConn leaves the Ends of its session once it is closed.
@@ -120,7 +215,8 @@ func ownedUpgrade(session context.Context, config *rest.Config) (*spdyUpgrade, *
 	return &spdyUpgrade{transport: transport}, base, nil
 }
 
-// fencedInput is the input of a terminal of a session: nothing that is read once the session is over goes into it.
+// fencedInput is the input of a terminal of a session: nothing that is read once the session is over is handed to the
+// executor, and what was handed to it before is sent or, with the connection that the end closes, dropped.
 type fencedInput struct {
 	io.Reader
 	session context.Context
@@ -137,31 +233,49 @@ func (f fencedInput) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// NewTerminalExecutor is the executor of an exec or attach stream to target. The session is the context of the stream, and
-// has to be tied (see above): the executor streams under it and under no other context. A session that has Ends gets a
-// SPDY executor over connections of its own, which its end closes: client-go's WebSocket executor keeps its connection to
-// itself. Where there is no identity to end (the broker is off), it is a WebSocket one, which falls back to SPDY where the
-// cluster does not upgrade it.
+// fencedSizes is fencedInput for the sizes of the terminal's window.
+type fencedSizes struct {
+	remotecommand.TerminalSizeQueue
+	session context.Context
+}
+
+func (f fencedSizes) Next() *remotecommand.TerminalSize {
+	if f.session.Err() != nil {
+		return nil
+	}
+	size := f.TerminalSizeQueue.Next()
+	if f.session.Err() != nil {
+		return nil
+	}
+	return size
+}
+
+// NewTerminalExecutor is the executor of an exec or attach stream to target: a WebSocket one, which falls back to SPDY where
+// the cluster, or what is in the way to it, does not upgrade it. The session is the context of the stream, and has to be
+// tied (see above): the executor streams under it and under no other context. A session that has Ends gets both over
+// connections of its own, which its end closes; client-go's executors keep theirs to themselves.
 func NewTerminalExecutor(session context.Context, config *rest.Config, target *url.URL) (remotecommand.Executor, error) {
 	if err := requireTied(session); err != nil {
 		return nil, err
 	}
+	var spdyExecutor, websocketExecutor remotecommand.Executor
+	var err error
 	if endsOf(session) != nil {
-		upgrade, _, err := ownedUpgrade(session, config)
+		var upgrade *spdyUpgrade
+		if upgrade, _, err = ownedUpgrade(session, config); err != nil {
+			return nil, err
+		}
+		spdyExecutor, err = remotecommand.NewSPDYExecutorRejectRedirects(upgrade, spdy.NewUpgraderForStreaming(upgrade), http.MethodPost, target)
 		if err != nil {
 			return nil, err
 		}
-		executor, err := remotecommand.NewSPDYExecutorRejectRedirects(upgrade, spdy.NewUpgraderForStreaming(upgrade), http.MethodPost, target)
-		if err != nil {
+		websocketExecutor, err = ownedWebSocketExecutor(session, config, target)
+	} else {
+		if spdyExecutor, err = remotecommand.NewSPDYExecutor(config, http.MethodPost, target); err != nil {
 			return nil, err
 		}
-		return &tiedExecutor{Executor: executor, session: session}, nil
+		websocketExecutor, err = remotecommand.NewWebSocketExecutor(config, http.MethodGet, target.String())
 	}
-	spdyExecutor, err := remotecommand.NewSPDYExecutor(config, http.MethodPost, target)
-	if err != nil {
-		return nil, err
-	}
-	websocketExecutor, err := remotecommand.NewWebSocketExecutor(config, http.MethodGet, target.String())
 	if err != nil {
 		return nil, err
 	}
@@ -188,8 +302,13 @@ func (e *tiedExecutor) StreamWithContext(ctx context.Context, options remotecomm
 	if err := requireTied(ctx); err != nil {
 		return err
 	}
-	if options.Stdin != nil && endsOf(ctx) != nil {
-		options.Stdin = fencedInput{Reader: options.Stdin, session: ctx}
+	if endsOf(ctx) != nil {
+		if options.Stdin != nil {
+			options.Stdin = fencedInput{Reader: options.Stdin, session: ctx}
+		}
+		if options.TerminalSizeQueue != nil {
+			options.TerminalSizeQueue = fencedSizes{TerminalSizeQueue: options.TerminalSizeQueue, session: ctx}
+		}
 	}
 	return e.Executor.StreamWithContext(ctx, options)
 }
