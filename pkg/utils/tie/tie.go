@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"sync"
 	"sync/atomic"
 
 	"k8s.io/streaming/pkg/httpstream"
@@ -24,6 +25,48 @@ type Session struct {
 	Era uint64
 	// Holder is what ends a stream of a leased credential: the holder of it. It is nil for a stream of the file's identity.
 	Holder any
+	// Ends is what the end of an era of the file's identity runs before it goes on, beside cancelling the context. It is
+	// nil for a stream of a leased credential.
+	Ends *Ends
+}
+
+// Ends is what has to be over before whatever ends a context goes on: cancelling a context says that what runs under it
+// is to stop, and not that it has. Its zero value is ready.
+type Ends struct {
+	mu    sync.Mutex
+	ran   bool
+	funcs map[*func()]struct{}
+}
+
+// Add registers end, which Run runs, and returns what takes it back. It returns false, with nothing registered, when Run
+// has been called: nothing may be opened then.
+func (e *Ends) Add(end func()) (remove func(), ok bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.ran {
+		return func() {}, false
+	}
+	if e.funcs == nil {
+		e.funcs = map[*func()]struct{}{}
+	}
+	e.funcs[&end] = struct{}{}
+	return func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		delete(e.funcs, &end)
+	}, true
+}
+
+// Run runs what is registered and returns when all of it has.
+func (e *Ends) Run() {
+	e.mu.Lock()
+	e.ran = true
+	funcs := e.funcs
+	e.funcs = nil
+	e.mu.Unlock()
+	for end := range funcs {
+		(*end)()
+	}
 }
 
 // Mark returns ctx marked as the context of a stream that ends with what s names. The context that is marked has to end with it: the

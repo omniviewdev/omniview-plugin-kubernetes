@@ -9,6 +9,7 @@ import (
 	"net/http/httptrace"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -263,9 +264,60 @@ func (c *finiteExecConn) Close() error {
 	return c.body.Close()
 }
 
+// PortForwarder is the forwarder of a tied session. Where the session has Ends (that of the kubeconfig's identity), what
+// ends it has the forwarder stop listening, and close its tunnel, before it goes on.
+type PortForwarder struct {
+	*portforward.PortForwarder
+	ends *tie.Ends
+	// stop is the caller's, and halt what the forwarder itself stops on, which shut closes.
+	stop, ready <-chan struct{}
+	halt        chan struct{}
+	shutOnce    sync.Once
+}
+
+var errForwardEnded = resourcev2.NewError("UNAVAILABLE", "The connection signs in another way now.")
+
+// ForwardPorts listens and forwards until the caller's stop, the loss of the tunnel, or the end of the session.
+func (f *PortForwarder) ForwardPorts() error {
+	done := make(chan struct{})
+	if f.ends != nil {
+		remove, ok := f.ends.Add(func() {
+			f.shut()
+			<-done
+		})
+		if !ok {
+			return errForwardEnded
+		}
+		defer remove()
+	}
+	defer close(done) // before remove: an end that runs now waits for this
+	go func() {
+		select {
+		case <-f.stop:
+			f.shut()
+		case <-done:
+		}
+	}()
+	return f.PortForwarder.ForwardPorts()
+}
+
+// shut stops the forwarder. The listeners are closed here and now, where there are any: closing the tunnel may wait on
+// the server, and nothing is accepted while it does.
+func (f *PortForwarder) shut() {
+	f.shutOnce.Do(func() {
+		select {
+		case <-f.ready:
+			// The listeners are made before ready is closed, and do not change after.
+			f.Close()
+		default:
+		}
+		close(f.halt)
+	})
+}
+
 // NewPortForwarder is the forwarder of a port-forward stream to target. The session is the context of the stream, and has to be tied (see
 // above): the requests of the forwarder run under it, and so ends the dial of one that has not been answered when it ends.
-func NewPortForwarder(session context.Context, config *rest.Config, target *url.URL, addresses, ports []string, stop <-chan struct{}, ready chan struct{}, out, errOut io.Writer) (*portforward.PortForwarder, error) {
+func NewPortForwarder(session context.Context, config *rest.Config, target *url.URL, addresses, ports []string, stop <-chan struct{}, ready chan struct{}, out, errOut io.Writer) (*PortForwarder, error) {
 	if err := requireTied(session); err != nil {
 		return nil, err
 	}
@@ -274,7 +326,14 @@ func NewPortForwarder(session context.Context, config *rest.Config, target *url.
 		return nil, err
 	}
 	dialer := spdy.NewDialer(upgrader, &http.Client{Transport: sessionTransport{base: transport, ctx: session}}, http.MethodPost, target)
-	return portforward.NewOnAddresses(dialer, addresses, ports, stop, ready, out, errOut)
+	f := &PortForwarder{stop: stop, ready: ready, halt: make(chan struct{})}
+	if tied, ok := tie.From(session); ok {
+		f.ends = tied.Ends
+	}
+	if f.PortForwarder, err = portforward.NewOnAddresses(dialer, addresses, ports, f.halt, ready, out, errOut); err != nil {
+		return nil, err
+	}
+	return f, nil
 }
 
 // sessionTransport runs every request under the session: SPDY's Dialer has no context argument.

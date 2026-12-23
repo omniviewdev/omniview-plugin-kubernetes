@@ -401,8 +401,9 @@ func (r *Registry) RequireFileIdentity(connectionID string) error {
 // FileIdentitySession is AdmitFileIdentity for an operation that opens a session that goes on after the operation returns (a
 // terminal, a port forward, a tunnel). It returns the context of the session: it ends with parent, with the function that it
 // returns, and when the connection stops signing in as the kubeconfig's identity, before the start that finds a credential
-// bound to the connection goes on. A refused operation gets the error and no context. With the broker off the context is
-// parent, and the function does nothing.
+// bound to the connection goes on. What is registered with the Ends of the session (tie.Session) is over by then too. A
+// refused operation gets the error and no context. With the broker off the context is parent, and the function does
+// nothing.
 func (r *Registry) FileIdentitySession(parent context.Context, connectionID string) (context.Context, context.CancelFunc, error) {
 	if !r.Enabled() {
 		return parent, func() {}, nil
@@ -413,8 +414,12 @@ func (r *Registry) FileIdentitySession(parent context.Context, connectionID stri
 	}
 
 	ctx, cancel := context.WithCancelCause(parent)
-	ctx = tie.Mark(ctx, tie.Session{Connection: connectionID, Era: number})
-	session := era.add(func() { cancel(errIdentityEnded) })
+	ends := &tie.Ends{}
+	ctx = tie.Mark(ctx, tie.Session{Connection: connectionID, Era: number, Ends: ends})
+	session := era.add(func() {
+		cancel(errIdentityEnded)
+		ends.Run() // what listens for the session no longer does when the start that ended it goes on
+	})
 	if session == nil {
 		// The identity changed between the admission and now.
 		cancel(errBound)
