@@ -14,6 +14,6 @@ subjects:
   type: "k8s:apps/deployments"
   provider: kubernetes
   address: {id: web, scope: {namespace: default}}
-  body: {apiVersion: apps/v1, kind: Deployment, metadata: {name: web, namespace: default}, spec: {replicas: 2, paused: true}}
+  body: {apiVersion: apps/v1, kind: Deployment, metadata: {name: web, namespace: default, annotations: {team: web}}, spec: {replicas: 2, paused: true}}
 expect:
 - {subject: held, check: kubernetes/deployment.paused, outcome: fire, message: The rollout is paused.}

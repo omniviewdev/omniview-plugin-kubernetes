@@ -14,7 +14,7 @@ checks:
   - id: kubernetes/deployment.paused
     version: 1.0.0
     title: Deployment rollout is paused
-    description: A paused Deployment keeps running what it ran. Changes to its pod template are not rolled out until it is resumed.
+    description: A paused Deployment keeps running what it ran. Changes to its pod template are not rolled out until it is resumed. Resuming rolls out every change that waits; pausing it again stops that where it is and brings no old pod back.
     category: reliability
     severity: info
     maturity: stable
@@ -22,12 +22,15 @@ checks:
       provider: kubernetes
       type: "k8s:apps/deployments"
     needs: [body]
-    # The API server leaves the member out when the rollout is not paused.
-    when: has(self.body.spec.paused) && self.body.spec.paused
+    # The API server leaves the member out when the rollout is not paused. OpenKruise pauses a Deployment for the time of its own rollout and
+    # sets the pause again when somebody takes it away, so that one is left alone.
+    when: >-
+      has(self.body.spec.paused) && self.body.spec.paused
+      && !(has(self.body.metadata.annotations) && 'rollouts.kruise.io/in-progressing' in self.body.metadata.annotations)
     message: The rollout is paused.
     fixes:
       - id: resume
-        title: Resume the rollout
+        title: Resume the rollout and apply waiting changes
         action: { plugin: kubernetes, id: resume }
         verify: { within: 2m }
         rollback:

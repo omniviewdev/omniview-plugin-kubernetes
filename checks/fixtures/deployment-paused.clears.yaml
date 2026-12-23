@@ -21,6 +21,13 @@ subjects:
   provider: kubernetes
   address: {id: api, scope: {namespace: default}}
   body: {apiVersion: apps/v1, kind: Deployment, metadata: {name: api, namespace: default}, spec: {replicas: 2, paused: false}}
+# OpenKruise holds this one paused for the time of its own rollout.
+- id: kruise
+  type: "k8s:apps/deployments"
+  provider: kubernetes
+  address: {id: canary, scope: {namespace: default}}
+  body: {apiVersion: apps/v1, kind: Deployment, metadata: {name: canary, namespace: default, annotations: {rollouts.kruise.io/in-progressing: '{"rolloutName":"canary"}'}}, spec: {replicas: 2, paused: true}}
 expect:
 - {subject: rolling, check: kubernetes/deployment.paused, outcome: clear}
 - {subject: resumed, check: kubernetes/deployment.paused, outcome: clear}
+- {subject: kruise, check: kubernetes/deployment.paused, outcome: clear}
