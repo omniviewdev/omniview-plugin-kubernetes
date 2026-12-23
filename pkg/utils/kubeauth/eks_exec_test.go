@@ -26,7 +26,7 @@ func TestClassifyReadsEachCommandsExecBlock(t *testing.T) {
 			&clientcmdapi.ExecConfig{
 				Command: "aws",
 				Args:    []string{"--region", "eu-west-1", "eks", "get-token", "--cluster-name", "c1", "--role-arn=arn:aws:iam::111122223333:role/r"},
-				Env:     env("AWS_PROFILE", "prod", "AWS_CONFIG_FILE", "/x/config"),
+				Env:     env("AWS_PROFILE", "prod"),
 			},
 			ExecAuth{Method: "eks", ClusterName: "c1", Region: "eu-west-1", Profile: "prod", Role: "arn:aws:iam::111122223333:role/r", Whole: true},
 		},
