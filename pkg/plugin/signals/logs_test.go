@@ -3,6 +3,7 @@ package signals
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -20,7 +21,6 @@ import (
 
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	sdk "github.com/omniviewdev/plugin-sdk/pkg/signals"
-	siglogs "github.com/omniviewdev/plugin-sdk/pkg/signals/logs"
 	"github.com/omniviewdev/plugin-sdk/pkg/signals/signalstest/minimal"
 
 	pluginlogs "github.com/omniview/kubernetes/pkg/plugin/logs"
@@ -36,6 +36,51 @@ type logCluster struct {
 	read bool
 	// watching counts the watches that are open, and leased the clients that are lent.
 	watching, leased int
+	// retirements end the clients that are lent.
+	retirements []context.CancelFunc
+	// reads counts the requests for a log.
+	reads int
+	// replacedPod has a read of one Pod answer with another of its name, while the lists still have the old one;
+	// replacedWorkload has the Deployment be another.
+	replacedPod, replacedWorkload bool
+	// refuseList and refuseLog are the status that refuses a list of Pods, and a log.
+	refuseList, refuseLog int
+}
+
+// retire ends every client that is lent, as the retirement of their generation does.
+func (c *logCluster) retire() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, retire := range c.retirements {
+		retire()
+	}
+}
+
+func (c *logCluster) replaceWorkload() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.replacedWorkload = true
+}
+
+func (c *logCluster) logReads() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.reads
+}
+
+func (c *logCluster) holding() (watching, leased int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.watching, c.leased
+}
+
+func refused(request *http.Request, code int) (*http.Response, error) {
+	body := fmt.Sprintf(`{"kind":"Status","apiVersion":"v1","status":"Failure","code":%d,"reason":%q}`,
+		code, http.StatusText(code))
+	return &http.Response{
+		StatusCode: code, Header: http.Header{"Content-Type": {"application/json"}},
+		Body: io.NopCloser(strings.NewReader(body)), Request: request,
+	}, nil
 }
 
 func webPodOf(name string) corev1.Pod {
@@ -102,6 +147,12 @@ func (c *logCluster) RoundTrip(request *http.Request) (*http.Response, error) {
 	list := metav1.ListMeta{ResourceVersion: "1"}
 	switch path := request.URL.Path; {
 	case strings.HasSuffix(path, "/log"):
+		c.mu.Lock()
+		c.reads++
+		c.mu.Unlock()
+		if c.refuseLog != 0 {
+			return refused(request, c.refuseLog)
+		}
 		if query.Get("follow") == "true" || c.read && query.Get("tailLines") == "" {
 			return answer(c.followed.Reader())
 		}
@@ -109,6 +160,9 @@ func (c *logCluster) RoundTrip(request *http.Request) (*http.Response, error) {
 		return answer(io.NopCloser(strings.NewReader(
 			stamp.Format(time.RFC3339Nano) + " first\n" + stamp.Add(time.Second).Format(time.RFC3339Nano) + " second\n")))
 	case path == "/api/v1/namespaces/ns/pods":
+		if c.refuseList != 0 {
+			return refused(request, c.refuseList)
+		}
 		if name, named := strings.CutPrefix(query.Get("fieldSelector"), "metadata.name="); named {
 			pods = pods[:0]
 			if strings.HasPrefix(name, "web-1-") {
@@ -117,11 +171,21 @@ func (c *logCluster) RoundTrip(request *http.Request) (*http.Response, error) {
 		}
 		return object(corev1.PodList{TypeMeta: metav1.TypeMeta{Kind: "PodList", APIVersion: "v1"}, ListMeta: list, Items: pods})
 	case strings.HasPrefix(path, "/api/v1/namespaces/ns/pods/"):
-		return object(webPodOf(path[strings.LastIndex(path, "/")+1:]))
+		pod := webPodOf(path[strings.LastIndex(path, "/")+1:])
+		if c.replacedPod {
+			pod.UID = "another"
+		}
+		return object(pod)
 	case path == "/apis/apps/v1/namespaces/ns/deployments/web":
+		uid := k8stypes.UID("dep")
+		c.mu.Lock()
+		if c.replacedWorkload {
+			uid = "another"
+		}
+		c.mu.Unlock()
 		return object(appsv1.Deployment{
 			TypeMeta:   metav1.TypeMeta{Kind: "Deployment", APIVersion: "apps/v1"},
-			ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "ns", UID: "dep"},
+			ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "ns", UID: uid},
 			Spec:       appsv1.DeploymentSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "web"}}},
 		})
 	case path == "/apis/apps/v1/namespaces/ns/replicasets":
@@ -137,7 +201,7 @@ func (c *logCluster) RoundTrip(request *http.Request) (*http.Response, error) {
 }
 
 // logsOf is the logs of the cluster.
-func logsOf(t *testing.T, c *logCluster) *siglogs.Service {
+func logsOf(t *testing.T, c *logCluster) *pluginlogs.Signals {
 	t.Helper()
 	if c.followed == nil {
 		c.followed = minimal.NewLineSource()
@@ -146,10 +210,13 @@ func logsOf(t *testing.T, c *logCluster) *siglogs.Service {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := siglogs.NewService(pluginlogs.SignalsOptions(
+	service, err := pluginlogs.NewSignals(
 		func(ctx context.Context, _ resourcev2.AccessRoute, use func(context.Context, *kubernetes.Clientset) error) error {
+			ctx, retire := context.WithCancel(ctx)
+			defer retire()
 			c.mu.Lock()
 			c.leased++
+			c.retirements = append(c.retirements, retire)
 			c.mu.Unlock()
 			defer func() {
 				c.mu.Lock()
@@ -157,7 +224,7 @@ func logsOf(t *testing.T, c *logCluster) *siglogs.Service {
 				c.leased--
 			}()
 			return use(ctx, client)
-		}))
+		})
 	if err != nil {
 		t.Fatal(err)
 	}

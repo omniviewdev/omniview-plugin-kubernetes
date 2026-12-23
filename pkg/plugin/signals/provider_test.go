@@ -22,7 +22,6 @@ import (
 
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	sdk "github.com/omniviewdev/plugin-sdk/pkg/signals"
-	siglogs "github.com/omniviewdev/plugin-sdk/pkg/signals/logs"
 	"github.com/omniviewdev/plugin-sdk/pkg/signals/promql/recipe"
 	"github.com/omniviewdev/plugin-sdk/pkg/signals/signalstest"
 	"github.com/omniviewdev/plugin-sdk/pkg/signals/signalstest/minimal"
@@ -204,7 +203,7 @@ func (registry) WithConnection(ctx context.Context, route resourcev2.AccessRoute
 }
 
 func newProvider(metrics *metricsAPI, cluster *fakeCluster) *provider {
-	logs, err := siglogs.NewService(pluginlogs.SignalsOptions(nil))
+	logs, err := pluginlogs.NewSignals(nil)
 	if err != nil {
 		panic(err)
 	}

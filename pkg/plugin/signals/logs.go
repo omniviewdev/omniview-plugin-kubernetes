@@ -39,10 +39,19 @@ func (p *provider) logRows(ctx context.Context, request sdk.QueryRequest) (sdk.Q
 	if len(request.Subjects) == 0 {
 		return unsupported(sdk.KindLogs, "the resource has no logs"), nil
 	}
-	return p.logs.Query(ctx, request)
+	response, err := p.logs.Query(ctx, request)
+	if pluginlogs.Denied(err) {
+		return sdk.QueryResponse{Frames: []sdk.Frame{
+			sdk.NoData(sdk.KindLogs, sdk.StatusDenied, "access to the logs was denied"),
+		}}, nil
+	}
+	return response, err
 }
 
 // Open opens a live session of the logs of a resource.
 func (p *provider) Open(ctx context.Context, request sdk.OpenRequest, sink sdk.Sink) (sdk.Session, error) {
+	if !slices.Equal(request.Signals, []string{signalLogs}) {
+		return nil, sdk.Unsupported(nil)
+	}
 	return p.logs.Open(ctx, request, sink)
 }

@@ -98,6 +98,82 @@ func TestAnotherIncarnationIsRefused(t *testing.T) {
 	}
 }
 
+// The labels are on a copy: the catalog keeps the ones it has told, which logs v2 and every later event are read from.
+func TestTheLabelsOfSignalsAreNotTheCatalogsOwn(t *testing.T) {
+	told := siglogs.LogSource{ID: "ns/web-1/app", Labels: map[string]string{"pod": "web-1"}}
+	got := labelled(told, originKey{resource: resourceDeployments, namespace: "ns", name: "web"})
+	assert.Equal(t, map[string]string{"pod": "web-1", "namespace": "ns", "workload": "web"}, got.Labels)
+	assert.Equal(t, map[string]string{"pod": "web-1"}, told.Labels)
+}
+
+func TestSourcesThatJoinCarryTheLabelsToo(t *testing.T) {
+	api := webObjects(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	options := signalsOptions(lenderOf(api), timeutil.RealClock{}, replayCountBound)
+	result, err := options.Resources[resourceDeployments].Resolve(ctx,
+		siglogs.ResolveRequest{Origin: subjectOf(resourceDeployments, "web", ""), Watch: true})
+	require.NoError(t, err)
+	defer func() {
+		cancel()
+		for range result.Events {
+		}
+	}()
+	api.watcher("pods").Add(webPod("web-a-2"))
+	event := <-result.Events
+	assert.Equal(t, "ns", event.Source.Labels["namespace"])
+	assert.Equal(t, "web", event.Source.Labels["workload"])
+}
+
+// Events that nobody reads any more are let go of, so that what sends them ends.
+func TestEventsThatNobodyReadsAreLetGo(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	in := make(chan siglogs.SourceEvent)
+	out := labelledEvents(ctx, in, originKey{resource: resourcePods, namespace: "ns", name: "web-1"})
+	// Two sends on a channel that holds nothing: the second is taken only where the events are still read.
+	in <- siglogs.SourceEvent{}
+	in <- siglogs.SourceEvent{}
+	close(in)
+	for range out {
+	}
+}
+
+// What is not a resource of this plugin's that has logs is not resolved.
+func TestOnlyThisPluginsResourcesAreResolved(t *testing.T) {
+	options := signalsOptions(lenderOf(webObjects(t)), timeutil.RealClock{}, replayCountBound)
+	resolve := options.Resources[resourcePods].Resolve
+	named := func() signals.QuerySubject { return subjectOf(resourcePods, "web-a-1", "") }
+	cases := map[string]func(*signals.QuerySubject){
+		"another plugin's":   func(s *signals.QuerySubject) { s.PluginID = "another" },
+		"a part":             func(s *signals.QuerySubject) { s.Subject.Part = &resourcev2.Part{Kind: "container", Name: "app"} },
+		"another type's":     func(s *signals.QuerySubject) { s.Subject.Reference.Address.Type = resourceDeployments },
+		"a type without one": func(s *signals.QuerySubject) { s.Subject.Reference.Address.Type = "core::v1::Secret" },
+		"no resource's":      func(s *signals.QuerySubject) { s.Subject.Reference = nil },
+	}
+	for name, change := range cases {
+		origin := named()
+		change(&origin)
+		_, err := resolve(t.Context(), siglogs.ResolveRequest{Origin: origin})
+		assert.Error(t, err, name)
+	}
+}
+
+// What names no source of the session's resource is refused before anything is read, also with a since time.
+func TestAnotherSourceThanTheResourcesIsNotRead(t *testing.T) {
+	api := webObjects(t)
+	options := signalsOptions(lenderOf(api), timeutil.RealClock{}, replayCountBound)
+	kind := options.Kinds[kindContainer]
+	since := t0
+	request := siglogs.OpenRequest{
+		Origin: subjectOf(resourcePods, "web-a-1", ""), SinceTime: &since,
+		Source: siglogs.LogSource{ID: "ns/other/app", Labels: map[string]string{"pod": "other", "container": "app"}},
+	}
+	_, err := kind.Open(t.Context(), request)
+	assert.Equal(t, signals.FailInvalid, signals.ProviderErrorKindOf(err), "open: %v", err)
+	_, err = kind.ReplayCount(t.Context(), request)
+	assert.Equal(t, signals.FailInvalid, signals.ProviderErrorKindOf(err), "count: %v", err)
+}
+
 // A Pod that was named with its UID is that object: one made again under its name is not read.
 func TestAPodMadeAgainIsNotReadForTheOneNamed(t *testing.T) {
 	c := newCatalog(resourcePods, "web-1", "uid-web-1")

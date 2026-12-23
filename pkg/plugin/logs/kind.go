@@ -14,6 +14,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 
 	logging "github.com/omniviewdev/plugin-sdk/log"
@@ -45,6 +46,8 @@ type openRequest struct {
 	resume           *siglogs.Resume
 	// instance is that of the source that is opened.
 	instance string
+	// incarnation is the UID of the resource of the session, where the session named one.
+	incarnation string
 }
 
 // reasonNoPrevious is what a source that has no previous container ends with: the viewer shows it.
@@ -130,6 +133,10 @@ func (k *logKind) stream(base context.Context, log logging.Logger, req openReque
 			if err != nil {
 				return err
 			}
+			if err := stillNamed(nativeCtx, client, req); err != nil {
+				_ = body.Close()
+				return err
+			}
 			r := &borrowedReader{reader: &goneGuard{src: body}, body: body, stop: make(chan struct{}), done: done, ctx: base, log: log}
 			if req.follow && !req.previous {
 				// The end of the stream of the current container is not always the end of its source.
@@ -162,6 +169,34 @@ func (k *logKind) stream(base context.Context, log logging.Logger, req openReque
 	class := diag.EndSpan(span, result.err, false)
 	log.Debugw(base, "native log stream open failed", class.LogFields()...)
 	return nil, failure
+}
+
+// stillNamed refuses a resource that is another object by now than the one the session named. A log is read by the
+// name of its Pod, so nothing of one is released before this has said, of a read that no cache answers, that the name
+// is still of that object: a UID never comes back, so it was of it when the log was opened too.
+func stillNamed(ctx context.Context, client kubernetes.Interface, req openRequest) error {
+	if req.incarnation == "" {
+		return nil
+	}
+	origin := req.target.origin
+	var uid types.UID
+	if origin.resource == resourcePods {
+		pod, err := client.CoreV1().Pods(origin.namespace).Get(ctx, origin.name, metav1.GetOptions{})
+		if err != nil {
+			return err
+		}
+		uid = pod.UID
+	} else {
+		var err error
+		uid, _, err = workloadOf(ctx, client, subject{resource: origin.resource, name: origin.name, namespace: origin.namespace})
+		if err != nil {
+			return err
+		}
+	}
+	if string(uid) != req.incarnation {
+		return errAnotherIncarnation
+	}
+	return nil
 }
 
 // goesOn says whether the end of the follow stream of the container of a source is not the end of the
@@ -269,7 +304,10 @@ func (k *logKind) countReplay(base context.Context, log logging.Logger, req open
 	err := k.lend(base, req.route, func(nativeCtx context.Context, client kubernetes.Interface) error {
 		var err error
 		result, err = k.count(nativeCtx, log, client, req)
-		return err
+		if err != nil {
+			return err
+		}
+		return stillNamed(nativeCtx, client, req)
 	})
 	span.SetAttributes(
 		attribute.Int64("replay.lines", result.lines),

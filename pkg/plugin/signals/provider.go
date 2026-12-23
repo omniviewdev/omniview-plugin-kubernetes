@@ -14,7 +14,6 @@ import (
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/sdk"
 	sdksignals "github.com/omniviewdev/plugin-sdk/pkg/signals"
-	siglogs "github.com/omniviewdev/plugin-sdk/pkg/signals/logs"
 	signalsplugin "github.com/omniviewdev/plugin-sdk/pkg/signals/plugin"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	sdkmetric "github.com/omniviewdev/plugin-sdk/pkg/v1/metric"
@@ -48,7 +47,7 @@ type provider struct {
 	reader      reader
 	cluster     cluster
 	connections resourcev2.ConnectionContextProvider
-	logs        *siglogs.Service
+	logs        *pluginlogs.Signals
 	now         func() time.Time
 	mu          sync.Mutex
 	// turns counts the reads of each connection, which mu guards.
@@ -63,7 +62,7 @@ var (
 // Register registers the plugin's signals, which read the metrics API through metrics and list the pods of a workload
 // with the client that borrow lends. Logs are read with the client that streaming lends.
 func Register(plugin *sdk.Plugin, metrics reader, borrow clients.Borrower, streaming pluginlogs.ClientBorrower) error {
-	logs, err := siglogs.NewService(pluginlogs.SignalsOptions(streaming))
+	logs, err := pluginlogs.NewSignals(streaming)
 	if err != nil {
 		return err
 	}
