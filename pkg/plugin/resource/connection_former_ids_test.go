@@ -106,6 +106,83 @@ func TestAWatchedListClaimsContextNames(t *testing.T) {
 		claims(nextSnapshot(t, updates, 3)))
 }
 
+// linkTo makes a link to the kubeconfig at path, and skips the test where the file system makes none.
+func linkTo(t *testing.T, path, link string) {
+	t.Helper()
+	if err := os.Symlink(path, link); err != nil {
+		t.Skip("this file system makes no link: " + err.Error())
+	}
+}
+
+// One file that is reached by several configured paths is listed once, under the id of the first. The ids of the other
+// paths are claimed by it, so that what a person set under one of them holds when the order of the paths, or which of them
+// are configured, changes which id is listed.
+func TestAContextReachedByTwoPathsClaimsTheIdOfEach(t *testing.T) {
+	dir := t.TempDir()
+	file, link := filepath.Join(dir, "config"), filepath.Join(dir, "link")
+	writeInventoryKubeconfig(t, file, "https://10.0.0.1:6443", "prod")
+	linkTo(t, file, link)
+
+	for loaderName, load := range inventoryLoaders(t) {
+		alone := func(path string) types.Connection {
+			listed := load(path)
+			require.Len(t, listed, 1, loaderName)
+			return listed[0]
+		}
+		both := func(first, second string) types.Connection {
+			listed := load(first, second)
+			require.Len(t, listed, 1, loaderName)
+			return listed[0]
+		}
+		ofFile, ofLink := alone(file).ID, alone(link).ID
+		require.NotEqual(t, ofFile, ofLink, loaderName)
+
+		// The link is added before the file.
+		linkFirst := both(link, file)
+		assert.Equal(t, ofLink, linkFirst.ID, loaderName)
+		assert.Equal(t, types.FormerIDs{"prod", ofFile}, linkFirst.FormerIDs, loaderName)
+		// The two are reordered.
+		fileFirst := both(file, link)
+		assert.Equal(t, ofFile, fileFirst.ID, loaderName)
+		assert.Equal(t, types.FormerIDs{"prod", ofLink}, fileFirst.FormerIDs, loaderName)
+		// The first is removed: the id that is left was claimed, so the host has what was set written under it.
+		assert.Contains(t, fileFirst.FormerIDs, ofLink, loaderName)
+		// One path listed twice is one id, which claims no other.
+		assert.Equal(t, types.FormerIDs{"prod"}, both(file, file).FormerIDs, loaderName)
+	}
+}
+
+// A connection that is reached by more paths than it can claim would be listed with an incomplete claim, so its context is
+// left out, and that is said without the name.
+func TestAContextReachedByMorePathsThanItCanClaimIsNotListed(t *testing.T) {
+	sink := captureConnectionLogs(t)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "config")
+	writeInventoryKubeconfig(t, file, "https://10.0.0.1:6443", "canary")
+	paths := []string{file}
+	// The context's name is one claim: the other paths may be one fewer than the most.
+	for i := range types.MaxFormerIDs {
+		link := filepath.Join(dir, fmt.Sprintf("link-%d", i))
+		linkTo(t, file, link)
+		paths = append(paths, link)
+	}
+	p := &kubeConnectionProvider{logger: zap.NewNop().Sugar()}
+
+	within, err := p.loadConnectionsFromPaths(paths[:types.MaxFormerIDs])
+	require.NoError(t, err)
+	require.Len(t, within, 1)
+	assert.Len(t, within[0].FormerIDs, types.MaxFormerIDs)
+
+	past, err := p.loadConnectionsFromPaths(paths)
+	require.NoError(t, err)
+	assert.Empty(t, past)
+	records := sink.Records()
+	assert.True(t, slices.ContainsFunc(records, func(record logging.Record) bool {
+		return record.Message == "kubeconfig contexts left out: more paths reach their file than can be claimed"
+	}), "it is said in the log")
+	assert.NotContains(t, fmt.Sprint(records), "canary", "without the name")
+}
+
 // A host that trusts the claims applies no rule saved under another id, so a connection whose old id cannot be said is not
 // listed at all, and one oversized name costs no other connection. A context with no name had no old id a rule could be
 // saved under, and claims none.

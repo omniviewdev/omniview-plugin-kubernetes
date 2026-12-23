@@ -3,6 +3,7 @@ package resource
 import (
 	"cmp"
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -135,17 +136,23 @@ func buildInventory(ctx context.Context, kubeconfigs []string, level logging.Lev
 // that is handed to the SDK, sorted by name and then by ID.
 //
 // The same context of one file is one connection however many configured paths reach the file: the
-// first in the configured order stays. Two different sources can never give one ID either: the first
-// stays and the later one is dropped. A context whose name is over the cap of a former ID, or is not
-// UTF-8, is left out as a whole: the host applies no rule of another ID to a connection that is
-// listed, so none is listed with an incomplete claim, and the SDK would refuse the whole list for it.
+// first in the configured order stays, and claims the ID of each other path as a former ID, so that
+// what was set under one holds when another is the one listed. Two different sources can never give
+// one ID either: the first stays and the later one is dropped. A context whose name is over the cap
+// of a former ID, or is not UTF-8, is left out as a whole, and so is one reached by more paths than
+// it can claim: the host applies no rule of another ID to a connection that is listed, so none is
+// listed with an incomplete claim, and the SDK would refuse the whole list for it.
 // Each drop is reported as a warning (a debug record when level is not warn, for the rebuild that
 // follows every change of a watched file) that names files by their index in the configured list and
 // never by path or context.
 func mergeInventory(ctx context.Context, files []inventoryFile, level logging.Level) []types.Connection {
 	type contextKey struct{ target, name string }
-	suppliedContext := make(map[contextKey]int)
+	// kept is where the connection of a context is: the index of its file, and of it in merged.
+	type kept struct{ file, at int }
+	suppliedContext := make(map[contextKey]kept)
 	suppliedID := make(map[string]int)
+	// overClaimed are the connections, by their index in merged, that could not claim an ID more.
+	overClaimed := make(map[int]int)
 	merged := make([]types.Connection, 0, len(files)*EstimatedContexts)
 	for _, file := range files {
 		var drops []duplicateDrop
@@ -158,7 +165,15 @@ func mergeInventory(ctx context.Context, files []inventoryFile, level logging.Le
 			}
 			key := contextKey{target: file.target, name: contextName}
 			if first, duplicate := suppliedContext[key]; err == nil && duplicate {
-				drops = countDuplicateDrop(drops, first, duplicateSameFile)
+				drops = countDuplicateDrop(drops, first.file, duplicateSameFile)
+				listed := &merged[first.at]
+				switch {
+				case connection.ID == listed.ID || slices.Contains(listed.FormerIDs, connection.ID):
+				case len(listed.FormerIDs) == types.MaxFormerIDs:
+					overClaimed[first.at] = first.file
+				default:
+					listed.FormerIDs = append(listed.FormerIDs, connection.ID)
+				}
 				continue
 			}
 			if first, collision := suppliedID[connection.ID]; collision {
@@ -166,7 +181,7 @@ func mergeInventory(ctx context.Context, files []inventoryFile, level logging.Le
 				continue
 			}
 			if err == nil {
-				suppliedContext[key] = file.index
+				suppliedContext[key] = kept{file: file.index, at: len(merged)}
 			}
 			suppliedID[connection.ID] = file.index
 			merged = append(merged, connection)
@@ -174,10 +189,36 @@ func mergeInventory(ctx context.Context, files []inventoryFile, level logging.Le
 		logDuplicateDrops(ctx, level, file.index, drops)
 		logUnclaimable(ctx, level, file.index, unclaimable)
 	}
+	merged = withoutOverClaimed(ctx, level, merged, overClaimed)
 	slices.SortFunc(merged, func(a, b types.Connection) int {
 		return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.ID, b.ID))
 	})
 	return merged
+}
+
+// withoutOverClaimed is merged without the connections of overClaimed, which maps the index of each to that of its file,
+// and reports how many of each file were left out.
+func withoutOverClaimed(ctx context.Context, level logging.Level, merged []types.Connection, overClaimed map[int]int) []types.Connection {
+	if len(overClaimed) == 0 {
+		return merged
+	}
+	kept, counts := merged[:0], make(map[int]int)
+	for at, connection := range merged {
+		if file, over := overClaimed[at]; over {
+			counts[file]++
+			continue
+		}
+		kept = append(kept, connection)
+	}
+	const message = "kubeconfig contexts left out: more paths reach their file than can be claimed"
+	for _, file := range slices.Sorted(maps.Keys(counts)) {
+		if level == logging.LevelWarn {
+			connectionLogger().Warnw(ctx, message, "kubeconfig_index", file, "contexts", counts[file])
+			continue
+		}
+		connectionLogger().Debugw(ctx, message, "kubeconfig_index", file, "contexts", counts[file])
+	}
+	return kept
 }
 
 // logUnclaimable reports the connections of the file at index that were left out for their names.
