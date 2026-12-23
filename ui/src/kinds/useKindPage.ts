@@ -41,12 +41,12 @@ export function kindFrame(kind: Pick<KindDefinition<KindRow>, 'namespaced' | 'no
   };
 }
 
-// The read chain is `useKindRows`: the catalog, the resolved target, then the binding of the collection (the host's early first page, then its snapshot), live when the type advertises it, exactly as
+// The read chain is `useKindRows`: the catalog, the resolved target, then the binding of the collection (the host's first rows, then its snapshot), live when the type advertises it, exactly as
 // the old table reads it. A connection is never started by a read, so this page starts the one it finds stopped, once: a development shortcut that
 // 1a.7 removes in favour of an explicit Connect (plan D4).
 //
 // A page that is open says how many objects its kind has to the sidebar (`sidebar/openCounts.ts`), which draws that number for the kind and reads no page of one for it (Q2): the count is the list's own, live,
-// from the very source it lists. It is the number of the rows once the whole set is here. Until then (it is loading, or only the early first page is held, which is some of the set and says no count) it is pending, and the sidebar
+// from the very source it lists. It is the number of the rows once the whole set is here. Until then (it is loading, or only the first rows are held, which is some of the set and says no count) it is pending, and the sidebar
 // goes on drawing the number it has; it says no count (`null`) only for a list the user may not read. It says it for the namespaces the page reads, so that it answers the sidebar's
 // count of those and of no others; a kind that lives in no namespace reads the same in any choice. The page takes it back when it goes, and leaves the sidebar the number it had said.
 //

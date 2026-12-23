@@ -21,8 +21,8 @@ import { useKindRows, useKindSource, type KindView } from './useKindRows';
 
 import { detailTarget } from './index';
 
-// `useKindRows` is the seam: it must drive the same fenced read chain the old screens use (catalog -> resolved target), and read the collection through one `resources` binding that asks the host for the early first page
-// (`first: 'page'`) of the snapshot it is reading: the runtime's `useBinding` is the fake, and tells what the host tells (docs/views/MIGRATING.md, "The early first page").
+// `useKindRows` is the seam: it must drive the same fenced read chain the old screens use (catalog -> resolved target), and read the collection through one `resources` binding
+// of the snapshot it is reading: the runtime's `useBinding` is the fake, and tells what the host tells (docs/views/MIGRATING.md, "Rows while a list loads").
 vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   return {
@@ -44,8 +44,8 @@ const bindings = vi.mocked(runtime.useBinding);
 const extensionRoot = vi.mocked(runtime.extensionRootOf);
 
 const target = { route: { connection: 'kind-a' }, provider: 'kubernetes', authority: 'local:a', type: 'k8s:/pods', scope: [], representation: 'kubernetes.object.v1/v1' };
-/** What the list asks the host for: the type and the namespaces, never a provider or an authority, and the early first page. */
-const binding = { source: 'resources', plugin: 'kubernetes', connection: 'kind-a', type: 'k8s:/pods', first: 'page' };
+/** What the list asks the host for: the type and the namespaces, never a provider or an authority. */
+const binding = { source: 'resources', plugin: 'kubernetes', connection: 'kind-a', type: 'k8s:/pods' };
 
 const pod = (name: string, namespace = 'checkout', phase = 'Running') => {
   const record = hostRecord({ metadata: { name, namespace }, status: { phase } }, `row:${namespace}/${name}`);
@@ -94,10 +94,8 @@ type Answer = {
   readonly live?: boolean;
   readonly syncing?: boolean;
   readonly deleteScope?: runtime.QueryScope;
-  /** The early first page: the rows the host tells before the snapshot (`first: 'page'`), which `loading`, `stale` and `partial` say are some of the set. */
+  /** The first rows: what the host tells while it reads the snapshot, which `loading`, `stale` and `partial` say are some of the set. */
   readonly page?: readonly HostRecord[];
-  /** The source offered more than the page holds (`truncated: 'limit'`). */
-  readonly nextCursor?: string;
   readonly pageError?: unknown;
 };
 
@@ -112,7 +110,7 @@ function answer({
   target: targetReady = true, targetError = null, targetAdmission = 'target-1', targetAuthority = target.authority, targetScope = target.scope, catalogRevision = 'epoch-a/catalog',
   collection, viewGeneration = '2026-12-20T10:00:01.000Z', publication = `publication:${viewGeneration}`, readableSnapshot = true, enumeration = 'exhausted', collectionError = null,
   source, live = false, syncing = false, deleteScope = [],
-  page, nextCursor, pageError = null,
+  page, pageError = null,
 }: Answer = {}) {
   readiness.mockReturnValue({ phase, message, connect, retry } as never);
   resourceTypes.mockReturnValue({
@@ -137,16 +135,17 @@ function answer({
   let state: runtime.DataState;
   if (failing !== undefined) {
     state = failureState(failing, collection === undefined ? undefined : viewGeneration);
-    // A denial is withdrawn with its rows, as the host withdraws them.
-    if (state.phase === 'denied') held = [];
+    // A denial is withdrawn with its rows, as the host withdraws them, and so is a snapshot that did not end.
+    if (state.phase === 'denied' || collection === undefined) held = [];
   } else if (source?.state === 'closed') {
     state = dataStates.idle();
     held = [];
   } else if (collection !== undefined) {
     state = resyncing ? dataStates.resync(viewGeneration) : dataStates.ready({ coverage: COVERAGE[enumeration], live, asOf: viewGeneration });
   } else if (page !== undefined) {
-    // A reset that leaves the page in place tells `loading` with unknown coverage over its rows, which is what a snapshot that is read again says too.
-    state = syncing ? dataStates.resync(viewGeneration) : dataStates.page(nextCursor !== undefined);
+    // A reset takes the rows of a snapshot that did not end back.
+    if (syncing) held = [];
+    state = syncing ? dataStates.loading() : dataStates.page();
   } else {
     state = dataStates.loading();
   }
@@ -172,7 +171,7 @@ type Props = {
 const render = (sort?: KindSort) => renderHook<KindView<PodRow>, Props>((props) => useKindRows(podDefinition, { connectionID: 'kind-a', ...props }), { initialProps: { sort } });
 
 describe('the read chain: the old table\'s arguments, unchanged', () => {
-  it('asks the catalog, resolves the target, then reads the collection through one binding that asks for the early first page', () => {
+  it('asks the catalog, resolves the target, then reads the collection through one binding', () => {
     answer({ types: [{ type: 'k8s:/pods', operations: ['enumerate', 'sourceUpdates'] }] });
 
     render();
@@ -181,7 +180,7 @@ describe('the read chain: the old table\'s arguments, unchanged', () => {
     expect(resourceTypes).toHaveBeenCalledWith({ pluginID: 'kubernetes', route: { connection: 'kind-a' }, enabled: true });
     expect(resolvedTarget).toHaveBeenCalledWith({ pluginID: 'kubernetes', route: { connection: 'kind-a' }, type: 'k8s:/pods', enabled: true });
     expect(bindings).toHaveBeenCalledWith(binding);
-    // One read: the early first page is the head of the snapshot that read brings, never a second read of 256 beside it.
+    // One read: the first rows are the head of the snapshot that read brings, never a second read of 256 beside it.
     expect(new Set(bindings.mock.calls.map(([asked]) => JSON.stringify(asked)))).toEqual(new Set([JSON.stringify(binding)]));
   });
 
@@ -191,7 +190,7 @@ describe('the read chain: the old table\'s arguments, unchanged', () => {
     render();
 
     expect(bindings).toHaveBeenCalledWith(binding);
-    expect(Object.keys(bindings.mock.lastCall?.[0] ?? {}).sort()).toEqual(['connection', 'first', 'plugin', 'source', 'type']);
+    expect(Object.keys(bindings.mock.lastCall?.[0] ?? {}).sort()).toEqual(['connection', 'plugin', 'source', 'type']);
   });
 
   it('reads nothing until the catalog lists the Pod type: a type that is not served has no binding', () => {
@@ -538,7 +537,7 @@ describe('Delete on the list', () => {
     expect(rowReads).toBe(0);
   });
 
-  it('offers no Delete on the early first page, which is not kept current, and withdraws the page with a denial', () => {
+  it('offers no Delete on the first rows, which are not kept current, and withdraws the page with a denial', () => {
     const checkout = observed('checkout', 'pod:checkout', 'native:91');
     const initial = { types: [deletable], page: [checkout] };
     answer(initial);
@@ -580,12 +579,12 @@ describe('Delete on the list', () => {
   });
 
   // The host draws the checkboxes of a list for the commands it offers, so `delete` is offered from the first rows and refuses each one until it is current. A type to act on is offered on current rows only.
-  it('offers Delete from the first rows, and refuses every row and offers no type to act on while they are the early first page or are read again', async () => {
+  it('offers Delete from the first rows, and refuses every row and offers no type to act on while the snapshot is still read or is read again', async () => {
     const checkout = observed('checkout', 'pod:checkout', 'native:91');
     const root = Object.freeze({}) as runtime.ExtensionRootV1;
     extensionRoot.mockReturnValue(root);
     const types = [{ ...deletable, operations: [...deletable.operations, 'action'] }];
-    answer({ types, page: [checkout], nextCursor: 'more' });
+    answer({ types, page: [checkout] });
     const { result, rerender } = renderHook(() => useKindRows(podDefinition, { connectionID: 'kind-a', filterList: true, allowActions: true, allowDelete: true }));
     await waitFor(() => expect(result.current.rows).toHaveLength(1));
     const [row] = result.current.rows;
@@ -712,7 +711,7 @@ describe('the same chain for another kind: the type, the rows and the order are 
     renderHook(() => useKindRows(deploymentDefinition, { connectionID: 'kind-a' }));
 
     expect(resolvedTarget).toHaveBeenCalledWith({ pluginID: 'kubernetes', route: { connection: 'kind-a' }, type: 'k8s:apps/deployments', enabled: true });
-    expect(bindings).toHaveBeenCalledWith({ source: 'resources', plugin: 'kubernetes', connection: 'kind-a', type: 'k8s:apps/deployments', first: 'page' });
+    expect(bindings).toHaveBeenCalledWith({ source: 'resources', plugin: 'kubernetes', connection: 'kind-a', type: 'k8s:apps/deployments' });
 
     answer({ types: [{ type: 'k8s:/pods', operations: ['enumerate', 'sourceUpdates'] }], target: false });
     const { result } = renderHook(() => useKindRows(deploymentDefinition, { connectionID: 'kind-a' }));
@@ -1209,14 +1208,14 @@ describe('filter-list source evidence', () => {
 
 });
 
-// The early first page (`first: 'page'`, host V3-12): while it reads the snapshot, the host tells the reader the head of the list as `loading`, `stale` and `partial`, and the snapshot replaces it whole.
+// The first rows: while it reads the snapshot, the host tells the reader the head of the list as `loading`, `stale` and `partial`, and the snapshot replaces it whole.
 // A warm list is told the snapshot alone. A denial and a reset that closes the view withdraw the page; the view is reopened by the binding's own refresh.
-describe('the early first page of the binding', () => {
+describe('the first rows of the binding', () => {
   const read = (pluginID: string) => renderHook(() => kindFilterListSource(useKindRows(podDefinition, { pluginID, connectionID: 'kind-a', filterList: true }), 'Pods'));
   const FORBIDDEN = { code: 'FORBIDDEN', title: '', message: 'Source session failed.' };
 
   it('draws the page as soon as the host tells it, as the head of a list that is not complete, and the snapshot replaces it whole', async () => {
-    answer({ page: [pod('alpha'), pod('mid')], nextCursor: 'more' });
+    answer({ page: [pod('alpha'), pod('mid')] });
     const { result, rerender } = read('page-then-snapshot');
     await waitFor(() => expect(result.current.filtering.received).toBe('page'));
     expect(names(result.current.rows)).toEqual(['alpha', 'mid']);
@@ -1241,7 +1240,7 @@ describe('the early first page of the binding', () => {
     };
     const byName = (rows: ReadonlyArray<{ readonly name: string }>) => new Map(rows.map((row) => [row.name, row]));
     const page = [incarnate(pod('alpha'), 'uid-alpha'), incarnate(pod('mid'), 'uid-mid'), incarnate(pod('crash', 'checkout', 'Running'), 'uid-crash')];
-    answer({ page, nextCursor: 'more' });
+    answer({ page });
     const { result, rerender } = renderHook(() => useKindRows(podDefinition, { pluginID: 'hand-over-identity', connectionID: 'kind-a', filterList: true, allowDelete: true }));
     await waitFor(() => expect(result.current.rows).toHaveLength(3));
     const before = byName(result.current.rows);
@@ -1284,7 +1283,7 @@ describe('the early first page of the binding', () => {
       if (revision !== undefined) made.record.sourceRevision = revision;
       return made;
     };
-    answer({ page: [labelled('alpha', { app: 'one' }), labelled('beta', { app: 'one' })], nextCursor: 'more' });
+    answer({ page: [labelled('alpha', { app: 'one' }), labelled('beta', { app: 'one' })] });
     const { result, rerender } = renderHook(() => useKindRows(podDefinition, { pluginID: 'hand-over-evidence', connectionID: 'kind-a', filterList: true }));
     await waitFor(() => expect(result.current.rows).toHaveLength(2));
     const before = new Map(result.current.rows.map((row) => [row.name, row]));
@@ -1320,58 +1319,6 @@ describe('the early first page of the binding', () => {
     expect(result.current.complete).toBe(false);
   });
 
-  // The host adds other plugins' items to a row's menu from the point and the facts `rowOutlet` gives the row, without asking the page whether it can be acted on: the rows of the early first page are not rows to offer them for.
-  const located = (name: string): HostRecord => {
-    const made = hostRecord({
-      apiVersion: 'v1', kind: 'Pod',
-      metadata: { name, namespace: 'checkout', uid: `uid-${name}` },
-      spec: { nodeName: 'node-a', containers: [{ name: 'web' }] },
-      status: { phase: 'Running' },
-    }, `row:checkout/${name}`);
-    made.route = target.route;
-    made.record.reference.address.authority = target.authority;
-    made.record.reference.incarnation = `uid-${name}`;
-    return made;
-  };
-
-  it('withholds the extension point of a row\'s menu from the rows of the early first page, and gives it for the rows of the snapshot', async () => {
-    const { rowOutlet } = listDefinition(podDefinition, detailTarget);
-    answer({ page: [located('alpha')], nextCursor: 'more' });
-    const { result, rerender } = renderHook(() => useKindRows(podDefinition, { pluginID: 'outlet-gate', connectionID: 'kind-a', filterList: true }));
-    await waitFor(() => expect(result.current.rows).toHaveLength(1));
-    const [row] = result.current.rows;
-    expect(rowOutlet?.(row)).toBeUndefined();
-
-    answer({ collection: [located('alpha')], enumeration: 'exhausted', live: true });
-    rerender();
-    // The row that stood for the page's is the snapshot's row: it is not withheld any longer.
-    expect(result.current.rows[0]).toBe(row);
-    expect(rowOutlet?.(row)).toMatchObject({ point: expect.any(String) });
-  });
-
-  // Readers of one binding share the rows of its records, so what is withheld of a row is withheld for as long as any reader holds it as a page row: a reader that goes gives up its own hold and no other's.
-  it('keeps the extension point withheld from the rows of the page while another reader of the binding holds them, and gives it once none does', async () => {
-    const { rowOutlet } = listDefinition(podDefinition, detailTarget);
-    answer({ page: [located('alpha')], nextCursor: 'more' });
-    const open = () => renderHook(() => useKindRows(podDefinition, { pluginID: 'outlet-readers', connectionID: 'kind-a', filterList: true }));
-    const first = open();
-    const second = open();
-    await waitFor(() => {
-      expect(first.result.current.rows).toHaveLength(1);
-      expect(second.result.current.rows).toHaveLength(1);
-    });
-    const [row] = second.result.current.rows;
-    expect(first.result.current.rows[0]).toBe(row);
-    expect(rowOutlet?.(row)).toBeUndefined();
-
-    first.unmount();
-    expect(rowOutlet?.(row)).toBeUndefined();
-
-    answer({ collection: [located('alpha')], enumeration: 'exhausted', live: true });
-    second.rerender();
-    expect(rowOutlet?.(second.result.current.rows[0]!)).toMatchObject({ point: expect.any(String) });
-  });
-
   it('is told the snapshot alone when the host already holds it, or commits it first: the rows arrive complete and never as a page', () => {
     const frames = new Set<string>();
     answer({ collection: [pod('a'), pod('b')], live: true, enumeration: 'exhausted' });
@@ -1383,12 +1330,10 @@ describe('the early first page of the binding', () => {
     });
 
     expect(frames).toEqual(new Set(['true:2']));
-    // It asks for the page all the same: whether the host has one to tell is the host's word, and there is no second read for it.
-    expect(bindings).toHaveBeenCalledWith(binding);
   });
 
   it('withdraws the page with a denial: no row stays on screen and nothing is said of how many there were', async () => {
-    answer({ page: [pod('a'), pod('b')], nextCursor: 'more' });
+    answer({ page: [pod('a'), pod('b')] });
     const { result, rerender } = read('page-denied');
     await waitFor(() => expect(names(result.current.rows)).toEqual(['a', 'b']));
 
@@ -1403,7 +1348,7 @@ describe('the early first page of the binding', () => {
   });
 
   it('clears the page on a reset that closes the view, and reads again on Retry: the view reopens, and the page and then the snapshot follow', async () => {
-    answer({ page: [pod('a'), pod('b')], nextCursor: 'more' });
+    answer({ page: [pod('a'), pod('b')] });
     const { result, rerender } = read('page-closed-reset');
     await waitFor(() => expect(names(result.current.rows)).toEqual(['a', 'b']));
 
@@ -1418,7 +1363,7 @@ describe('the early first page of the binding', () => {
     expect(refetchTarget).not.toHaveBeenCalled();
 
     // The host reopens it: the page is told again, and the snapshot replaces it.
-    answer({ page: [pod('a'), pod('b')], nextCursor: 'more' });
+    answer({ page: [pod('a'), pod('b')] });
     rerender();
     await waitFor(() => expect(result.current.filtering).toMatchObject({ received: 'page', access: 'readable' }));
     expect(names(result.current.rows)).toEqual(['a', 'b']);
@@ -1428,15 +1373,14 @@ describe('the early first page of the binding', () => {
     expect(result.current).toMatchObject({ complete: true, filtering: { received: 'snapshot', access: 'readable' } });
   });
 
-  it('keeps a page that a reset left in place a page: its rows are not the whole set, and the count is not exact until the snapshot is ready', () => {
-    answer({ page: [pod('a'), pod('b')], nextCursor: 'more' });
+  it('holds nothing after a reset takes the first rows back, and is on its way again', () => {
+    answer({ page: [pod('a'), pod('b')] });
     const { result, rerender } = render();
     expect(result.current).toMatchObject({ complete: false, count: { kind: 'unknown', loaded: '2' } });
 
-    // A reset tells `loading` with unknown coverage over the rows the view holds, which is what a snapshot that is read again says too.
     answer({ page: [pod('a'), pod('b')], syncing: true });
     rerender({});
-    expect(result.current).toMatchObject({ loaded: 2, complete: false, refreshing: false, count: { kind: 'unknown', loaded: '2' } });
+    expect(result.current).toMatchObject({ rows: [], complete: false, refreshing: false, state: { kind: 'loading' } });
   });
 });
 
@@ -1521,10 +1465,10 @@ describe('the bounded first set (owner decision A10)', () => {
   });
 });
 
-// What the sidebar draws for a kind whose list is open is what the list knows (Q2): the number of its rows once the whole set is here. The early first page says no count: its rows are some of the set, never how many there are.
-describe('the count of the early first page', () => {
+// What the sidebar draws for a kind whose list is open is what the list knows (Q2): the number of its rows once the whole set is here. The first rows say no count: they are some of the set, never how many there are.
+describe('the count of the first rows', () => {
   it('is never said as exact: the footer says how many rows are loaded while only the page is held, and the exact count comes with the snapshot', () => {
-    answer({ page: [pod('a'), pod('b')], nextCursor: 'more' });
+    answer({ page: [pod('a'), pod('b')] });
     const { result, rerender } = render();
 
     expect(result.current).toMatchObject({ complete: false, count: { kind: 'unknown', loaded: '2' } });
@@ -1666,7 +1610,7 @@ describe('the states', () => {
     expect(render().result.current).toMatchObject({ live: false, refreshing: true });
   });
 
-  it('is not refreshing while the early first page is held: the snapshot is the first read, not a read again', () => {
+  it('is not refreshing while the first rows are held: the snapshot is the first read, not a read again', () => {
     answer({ page: [pod('a')] });
 
     expect(render().result.current.refreshing).toBe(false);
@@ -1746,7 +1690,7 @@ describe('the commands: explicit, and each does one thing', () => {
 
 // The data-layer items of docs/ui-next/optimisations.md that this hook touches (2.1, 11.2). Each is a guard the inventory asks for.
 describe('must not regress: the data layer (optimisations.md MNR-D1, D3, D5, D6)', () => {
-  it('MNR-D1: one source view, the collection; the early first page is the head of its snapshot, never a second read or a second view', () => {
+  it('MNR-D1: one source view, the collection; the first rows are the head of its snapshot, never a second read or a second view', () => {
     answer({ page: [pod('a')] });
 
     render();
@@ -1931,7 +1875,7 @@ describe('the namespaces the list is read in', () => {
       expect(result.current).toMatchObject({ loaded: 2, complete: true, count: { kind: 'exact', value: '2' } });
     });
 
-    it('says no count of the early first page: it holds rows of every namespace, which are not the rows it keeps', () => {
+    it('says no count of the first rows: they are of every namespace, which are not the rows it keeps', () => {
       answer({ page: [chosenPod('a'), elsewhere('x'), elsewhere('y')] });
 
       const { result } = renderIn(oneOf(...above));
@@ -1992,7 +1936,7 @@ describe('the namespaces the list is read in', () => {
 
     const asked = bindings.mock.calls.map(([requested]) => requested).filter((requested) => requested !== undefined);
     expect(new Set(asked.map((requested) => JSON.stringify(requested))).size).toBe(1);
-    expect(asked[0]).toMatchObject({ source: 'resources', plugin: 'kubernetes', connection: 'kind-a', type: 'k8s:/pods', first: 'page' });
+    expect(asked[0]).toMatchObject({ source: 'resources', plugin: 'kubernetes', connection: 'kind-a', type: 'k8s:/pods' });
   });
 
   // What the page says it read (`KindView.read`) is what the words of a refusal name: the namespaces chosen up to the cap, and every namespace when none is chosen, when the page reads them all to keep the rows of a few, and for a kind that lives in none.

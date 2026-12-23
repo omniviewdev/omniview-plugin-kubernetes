@@ -15,7 +15,7 @@ const input: Input = {
   connection: 'ready',
   revoked: false,
   snapshot: undefined,
-  // The early first page of a binding: some of the rows, never vouched for as the whole of them.
+  // The first rows of a binding: some of the rows, never vouched for as the whole of them.
   page: { generation: undefined, readable: false, enumeration: 'unknown' },
 };
 

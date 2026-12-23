@@ -81,7 +81,7 @@ describe('the list read ahead', () => {
 
     renderHook(() => useKindRows(podDefinition, { pluginID: 'kubernetes', connectionID: 'kind-a', scope: { kind: 'oneOf', namespaces: ['checkout', 'shop'] } }));
 
-    expect(prefetched.binding).toMatchObject({ source: 'resources', plugin: 'kubernetes', connection: 'kind-a', type: 'k8s:/pods', first: 'page', scope: [{ dimension: 'namespace', match: 'oneOf', values: ['checkout', 'shop'] }] });
+    expect(prefetched.binding).toMatchObject({ source: 'resources', plugin: 'kubernetes', connection: 'kind-a', type: 'k8s:/pods', scope: [{ dimension: 'namespace', match: 'oneOf', values: ['checkout', 'shop'] }] });
     expect(prefetched.target).toMatchObject({ type: 'k8s:/pods' });
     expect(prefetched).toEqual(asked());
   });
@@ -135,13 +135,13 @@ describe('the list read ahead', () => {
     it('reads a kind that has exactly the limit, and one whose number is not known', () => {
       listOpen(PREFETCH_MAX_OBJECTS);
       renderHook(() => { usePrefetchKind(podDefinition, context()); });
-      expect(asked().binding).toMatchObject({ source: 'resources', type: 'k8s:/pods', first: 'page' });
+      expect(asked().binding).toMatchObject({ source: 'resources', type: 'k8s:/pods' });
 
       resetOpenCounts();
       vi.clearAllMocks();
       bindings.mockImplementation(waiting as never);
       renderHook(() => { usePrefetchKind(podDefinition, context()); });
-      expect(asked().binding).toMatchObject({ source: 'resources', type: 'k8s:/pods', first: 'page' });
+      expect(asked().binding).toMatchObject({ source: 'resources', type: 'k8s:/pods' });
     });
 
     it('goes by the namespaces the page would read: a big kind in every namespace is no reason to skip a small choice of them', () => {

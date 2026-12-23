@@ -602,7 +602,7 @@ describe('usePodsPage: the count it says to the sidebar', () => {
     expect(getOpenCounts().get(pods)).toBeUndefined();
   });
 
-  it('says no count while only the early first page is held, and says it is pending: the rows it holds are some of the objects, never how many there are', () => {
+  it('says no count while only the first rows are held, and says it is pending: the rows it holds are some of the objects, never how many there are', () => {
     know('kind-a');
     usePods.mockReturnValue(view({ rows: someRows(256), loaded: 256, complete: false }));
 
@@ -623,7 +623,7 @@ describe('usePodsPage: the count it says to the sidebar', () => {
     expect(getOpenCounts().get(pods)).toBeUndefined();
   });
 
-  it('follows the list: no count of the early first page, then the number of rows of the whole set, then every change of it', () => {
+  it('follows the list: no count of the first rows, then the number of rows of the whole set, then every change of it', () => {
     know('kind-a');
     usePods.mockReturnValue(
       view({

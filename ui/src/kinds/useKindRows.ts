@@ -7,7 +7,6 @@ import { ALL_NAMESPACES, isNamespaced, narrowPlan, readPlan, scopeKey, scopeOfKe
 import type { KindRow, KindSort, KindDefinition } from './definition';
 import { canDelete } from './delete';
 import { liveActionRecord, matchesAcquisition } from './evidence';
-import { withhold } from './provisional';
 import { createRowSorter } from './sort';
 import { sameData, stableRows } from './stable';
 import { kindReadFailure, readKindState, stateFailure, type KindFailure, type KindFailureKind, type KindState } from './state';
@@ -29,14 +28,14 @@ export type KindView<TRow extends KindRow> = {
   /** Set beside rows that are kept: a read failed after rows were shown. Without rows the failure is the `state`. */
   readonly failure: KindFailure | undefined;
   /**
-   * The rows to show, already in order: `sort`'s (the page gives none, so the kind's default sort: name ascending, a tie by the host key). While `complete` is false the order is PROVISIONAL: the early first page sorted once,
+   * The rows to show, already in order: `sort`'s (the page gives none, so the kind's default sort: name ascending, a tie by the host key). While `complete` is false the order is PROVISIONAL: the first rows sorted once,
    * then left alone, and once more when the complete set arrives. The host's list page sorts these rows again by the column the person pressed (each column's `sortKey`, `sortKey.ts`) in a stable sort: a tie keeps this order.
    */
   readonly rows: readonly TRow[];
   /** `rows.length`: how many objects are loaded. */
   readonly loaded: number;
   /**
-   * The rows are the whole set: the host vouches for the snapshot now (`ready`) and says it is all of what the binding names (coverage `complete`). Until then the rows are the early first page, or a snapshot that is partial, of unknown coverage, read again or
+   * The rows are the whole set: the host vouches for the snapshot now (`ready`) and says it is all of what the binding names (coverage `complete`). Until then they are the first rows of a snapshot that is still read, or a snapshot that is partial, of unknown coverage, read again or
    * whose read failed, and the count and the sort order are provisional.
    */
   readonly complete: boolean;
@@ -113,21 +112,20 @@ function failureIssue(failure: KindFailure | undefined): AuthorityIssue | undefi
 }
 
 /**
- * What a binding of a list holds, by what its state says of it (docs/views/MIGRATING.md, "The early first page"). A reader that asked for `first: 'page'` is told the head of the list while the snapshot is read: `loading`, `stale` and `partial`
- * over rows that are some of the set and never all of it. A snapshot that is awaited again (a resync, a refresh, a panel shown after its pause) is `loading` too, with `unknown` coverage, over the rows the view still holds, and so is a view that
- * was reset or that failed while it held a page: the state alone cannot tell the two apart, so `paged` says that this reader was told a page and no snapshot has been ready since. A snapshot that was confirmed has a time (`asOf`), which a view
- * that has not been told anything has not, so that an empty set that is read again is told from one that is awaited for the first time. A denial, a view that was closed and a binding that is not open hold no rows.
+ * What a binding of a list holds, by what its state says of it (docs/views/MIGRATING.md, "Rows while a list loads"). While the first snapshot is read a reader is told rows that are some of the set: `loading` and `partial`. The host takes them back when
+ * that snapshot does not end. A snapshot that is awaited again (a resync, a refresh, a panel shown after its pause) is `loading` with `unknown` coverage, over the rows the view still holds. A snapshot that was confirmed has a time (`asOf`), which a view
+ * that has not been told one has not, so that an empty set that is read again is told from one that is awaited for the first time. A denial, a view that was closed and a binding that is not open hold no rows.
  */
 type Held = 'none' | 'page' | 'snapshot';
 
-function heldBy({ phase, coverage, asOf }: DataState, rows: number, paged: boolean): Held {
+function heldBy({ phase, coverage, asOf }: DataState, rows: number): Held {
   switch (phase) {
     case 'ready':
       return 'snapshot';
     case 'loading':
     case 'failed':
     case 'unavailable':
-      if ((phase === 'loading' && coverage === 'partial') || paged) return rows === 0 ? 'none' : 'page';
+      if (phase === 'loading' && coverage === 'partial') return rows === 0 ? 'none' : 'page';
       return rows > 0 || asOf !== undefined ? 'snapshot' : 'none';
     case 'idle':
     case 'denied':
@@ -154,17 +152,16 @@ function publicationAddress(records: readonly HostRecord[], { target }: Resolved
 }
 
 /**
- * What a list remembers of the binding it reads from one render to the next: whether it was told a page and no snapshot since, the records the host did not vouch for (what a snapshot that arrives replaces) and the publication the snapshot it holds is of,
+ * What a list remembers of the binding it reads from one render to the next: the records the host did not vouch for (what a snapshot that arrives replaces) and the publication the snapshot it holds is of,
  * which the host names only while it vouches for it (`BindingResult.publication`).
  */
 type Told = {
   readonly key: string | undefined;
-  readonly paged: boolean;
   readonly records: readonly HostRecord[] | undefined;
   readonly publication: string | undefined;
 };
 
-const UNTOLD: Told = { key: undefined, paged: false, records: undefined, publication: undefined };
+const UNTOLD: Told = { key: undefined, records: undefined, publication: undefined };
 
 type SnapshotWitness = {
   readonly admissionBinding: string;
@@ -199,7 +196,7 @@ export type KindSourceOptions = {
  * The read chain of a list and nothing else: the connection's readiness, the catalog, the resolved target of the kind's type and the binding of its collection. It judges no authority, keeps no fallback state and never connects, so what a list reads
  * and what is read ahead of it name the same keys by construction. `useKindRows` is the list that judges what this reads.
  *
- * The binding names the type and the namespaces, and no provider and no authority: the host resolves the target itself. It asks for `first: 'page'`: the host tells the reader the head of the list (at most 256 rows, in practice the first stream frame)
+ * The binding names the type and the namespaces, and no provider and no authority: the host resolves the target itself. The host tells the reader the head of the list (at most 256 rows, in practice the first stream frame)
  * out of the very snapshot it is reading, and the snapshot replaces it. A reader that finds the snapshot already held (a list that lingers, or is open in another panel) is told the snapshot alone.
  */
 export function useKindSource(kind: { readonly type: string }, { pluginID = PLUGIN_ID, connectionID, scope = ALL_NAMESPACES, narrowedFor, targetOnly = false }: KindSourceOptions) {
@@ -225,7 +222,7 @@ export function useKindSource(kind: { readonly type: string }, { pluginID = PLUG
   const target = useResolvedResourceTarget({ pluginID, route, type: kind.type, scope: plan.constraint, enabled: served !== undefined });
   const admission = target.data;
   const binding: ResourcesBinding | undefined = !reading || served === undefined || targetOnly ? undefined
-    : { source: 'resources', plugin: pluginID, connection: route.connection, type: kind.type, ...(plan.constraint === undefined ? {} : { scope: plan.constraint }), first: 'page' };
+    : { source: 'resources', plugin: pluginID, connection: route.connection, type: kind.type, ...(plan.constraint === undefined ? {} : { scope: plan.constraint }) };
   const collection = useBinding(binding);
   const selectedScope = namespaced ? plans.narrow.constraint : undefined;
   return { readiness, resourceTypes, served, namespaced, choice, attempt, widened, narrowed, plan, selectedScope, target, admission, binding, collection };
@@ -235,7 +232,7 @@ export function useKindSource(kind: { readonly type: string }, { pluginID = PLUG
  * The objects of a kind in a connection, read through the runtime's fenced hooks only: the catalog, the resolved target of the kind's type, then the binding of its collection (live when the type advertises `sourceUpdates`, which the host
  * follows when the plugin can), exactly as the old table reads them.
  *
- * The binding publishes the head of the list before its snapshot is complete (`first: 'page'`: the snapshot takes 2.5 s at 5,025 Pods), and the snapshot replaces it whole; both give a record the same key, so the hand-over re-keys nothing.
+ * The binding publishes the head of the list before its snapshot is complete, and the whole list when the snapshot ends; both give a record the same key, so the hand-over re-keys nothing.
  * While only the page is held the set is not complete: the rows are the head, the count is not said as exact, nothing is offered on them, and the order is provisional. Measured and decided in docs/ui-next/status/1a.2.md.
  *
  * The namespaces are the person's choice (`scope`): see `readPlan`. When a choice is above the cap the one source reads every namespace and the rows are those of the namespaces chosen: the footer's count, the facets and the quick filters of the page are
@@ -255,23 +252,21 @@ export function useKindRows<TRow extends KindRow>(
 
   const connected = readiness.phase === 'connected';
   const admitted = connected && served !== undefined ? admission : undefined;
-  // What the reader holds: nothing, the early first page, or a snapshot. The rows of a binding are never of another binding than the one asked for, so only the admission of the target is awaited.
+  // What the reader holds: nothing, the first rows of a snapshot that is still read, or a snapshot. The rows of a binding are never of another binding than the one asked for, so only the admission of the target is awaited.
   const bindingKey = binding === undefined ? undefined : JSON.stringify(binding);
   const [told, setTold] = useState<Told>(UNTOLD);
   // What the last render was told of the binding that is asked for now.
   const lineage = told.key === bindingKey ? told : undefined;
-  const held = admitted === undefined ? 'none' : heldBy(read, everything.length, lineage?.paged === true);
+  const held = admitted === undefined ? 'none' : heldBy(read, everything.length);
   // The host vouches for the rows now: the source follows its cluster or finished reading it, and no resynchronisation is under way.
   const readable = read.phase === 'ready';
-  // A page is told once, before the first snapshot: it is remembered until a snapshot is ready, or the binding is another.
-  const paged = held === 'page' || (lineage?.paged === true && !readable);
   const snapshotHeld = held === 'snapshot';
   // A snapshot that is read again, or whose read failed, is still of the publication it was told in: that is what a refusal retires.
   const publication = snapshotHeld ? collection.publication ?? lineage?.publication : undefined;
   const published = collection.publication !== undefined && collection.publication !== lineage?.publication;
   const unvouched = readable ? undefined : everything;
-  if (told.key !== bindingKey || told.paged !== paged || told.records !== unvouched || told.publication !== publication) {
-    setTold({ key: bindingKey, paged, records: unvouched, publication });
+  if (told.key !== bindingKey || told.records !== unvouched || told.publication !== publication) {
+    setTold({ key: bindingKey, records: unvouched, publication });
   }
 
   const snapshot: Reply | undefined = snapshotHeld ? { generation: publication, readable, enumeration: ENUMERATION[read.coverage] } : undefined;
@@ -381,10 +376,6 @@ export function useKindRows<TRow extends KindRow>(
   const { id, direction } = sort;
   const sortRows = useMemo(() => createRowSorter(kind.fields, { id, direction }), [kind.fields, id, direction]);
   const rows = useMemo(() => sortRows(canProject ? kept : NO_ROWS), [canProject, kept, sortRows]);
-  // The rows of the early first page are some of the set. The host's own commands need a type to act on (`typeTarget`), which the page does not have; the host also adds other plugins' items to a row's menu from `rowOutlet`, and does not ask for one: the
-  // outlet is withheld from these rows until the snapshot replaces them.
-  const provisional = held === 'page' ? rows : undefined;
-  useLayoutEffect(() => (provisional === undefined ? undefined : withhold(provisional)), [provisional]);
   const { state, failure } = readKindState({ ...reads, rows: rows.length, complete: arrived });
   const fallBack = connected && widened && !narrowed && (denied || state.kind === 'denied' || failure?.kind === 'denied');
   // The evidence hook publishes the refusal in layout. Only switch reads after that commit still owns the attempt.
@@ -500,7 +491,7 @@ export function useKindRows<TRow extends KindRow>(
   }, [recordOf, typeTarget, acquired, selectedScope, keep, namespaced]);
 
   // The rows the host offers Delete for. The host builds the target from the row's `record`; this says what the record cannot: that the page is current and that this row can be deleted now. The host draws the checkboxes of a list for the commands it offers,
-  // so a list of a type that can be deleted offers Delete from its first rows, and refuses it for every row while they are not current (the early first page, a snapshot that is read again, a read that failed): no column comes or goes with them.
+  // so a list of a type that can be deleted offers Delete from its first rows, and refuses it for every row while they are not current (a snapshot that is still read, one that is read again, a read that failed): no column comes or goes with them.
   const deletable = useMemo(() => {
     if (!allowDelete || capabilities === undefined || !capabilities.some((capability) => capability.operation === 'delete')) {
       return undefined;
