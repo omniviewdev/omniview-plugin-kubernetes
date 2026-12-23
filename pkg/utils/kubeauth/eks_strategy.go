@@ -68,6 +68,9 @@ func (e *EKSAuthStrategy) BuildRestConfig(
 		Region:      e.region,
 		Connection:  connectionLabel(ctx, kubeContext),
 	}
+	if authInfo.Exec.Command == awsCliCommand {
+		tokens.SessionName = awsCliSessionName
+	}
 	// publish the authentication with the config. client-go never runs the aws CLI for EKS, so
 	// anything that builds its own transport from this config (exec and port-forward executors,
 	// additional clients) would otherwise send unauthenticated requests. the http client below is

@@ -2,6 +2,7 @@ package kubeauth
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -74,8 +75,28 @@ func FuzzClassify(f *testing.F) {
 	f.Add("aws", "eks", "--profile", "AWS_REGION", "x")
 	f.Add("aws-iam-authenticator", "-i", "-i=", "", "")
 	f.Fuzz(func(t *testing.T, command, first, second, name, value string) {
-		auth := Classify(&clientcmdapi.ExecConfig{Command: command, Args: []string{first, second}, Env: []clientcmdapi.ExecEnvVar{{Name: name, Value: value}}})
-		assert.NotContains(t, auth.ClusterName, "--cluster-name=")
+		args := []string{first, second}
+		switch command {
+		case "aws":
+			args = append([]string{"eks", "get-token", "--cluster-name", "c1"}, args...)
+		case "aws-iam-authenticator":
+			args = append([]string{"token", "-i", "c1"}, args...)
+		}
+		auth := Classify(&clientcmdapi.ExecConfig{Command: command, Args: args, Env: []clientcmdapi.ExecEnvVar{{Name: name, Value: value}}})
+		if !auth.Whole {
+			return
+		}
+		assert.NotEmpty(t, auth.ClusterName)
+		assert.Contains(t, []string{"AWS_PROFILE", "AWS_REGION", "AWS_DEFAULT_REGION", "AWS_STS_REGIONAL_ENDPOINTS"}, name)
+		known := awsFlags
+		if command == "aws-iam-authenticator" {
+			known = authenticatorFlags
+		}
+		for _, arg := range args {
+			if flag, _, _ := strings.Cut(arg, "="); strings.HasPrefix(arg, "-") {
+				assert.Contains(t, known, flag, "a whole block has no flag that nothing reads")
+			}
+		}
 	})
 }
 
@@ -126,6 +147,32 @@ func authenticatorExec(args []string, env ...string) *clientcmdapi.ExecConfig {
 	return &clientcmdapi.ExecConfig{Command: "aws-iam-authenticator", Args: args, Env: execEnv(env...)}
 }
 
+func TestWhatTheEnvironmentAndTheFlagsSayTogether(t *testing.T) {
+	for name, test := range map[string]struct {
+		exec *clientcmdapi.ExecConfig
+		read func(ExecAuth) string
+		want string
+	}{
+		"AWS_REGION over AWS_DEFAULT_REGION": {
+			awsExec(nil, nil, "AWS_DEFAULT_REGION", "us-west-2", "AWS_REGION", "us-east-1"),
+			func(a ExecAuth) string { return a.Region }, "us-east-1",
+		},
+		"the authenticator's region flag over the environment": {
+			authenticatorExec([]string{"token", "-i", "c1", "--region", "eu-west-1"}, "AWS_REGION", "us-east-1"),
+			func(a ExecAuth) string { return a.Region }, "eu-west-1",
+		},
+		"the authenticator's profile": {
+			authenticatorExec([]string{"token", "-i", "c1"}, "AWS_PROFILE", "prod"), func(a ExecAuth) string { return a.Profile }, "prod",
+		},
+		"gcloud's project flag over the environment": {
+			&clientcmdapi.ExecConfig{Command: "gcloud", Args: []string{"--project", "p1"}, Env: execEnv("CLOUDSDK_CORE_PROJECT", "p2")},
+			func(a ExecAuth) string { return a.Project }, "p1",
+		},
+	} {
+		assert.Equal(t, test.want, test.read(Classify(test.exec)), name)
+	}
+}
+
 // Signing with less than the whole block could sign as another identity, so anything the plugin does not read is left to client-go.
 func TestABlockThePluginDoesNotWhollyReadIsLeftToClientGo(t *testing.T) {
 	role := "arn:aws:iam::111122223333:role/r"
@@ -144,7 +191,12 @@ func TestABlockThePluginDoesNotWhollyReadIsLeftToClientGo(t *testing.T) {
 		"a flag as a flag's value":       awsExec([]string{"--profile", "--region"}, nil),
 		"a flag without its value":       awsExec(nil, []string{"--role-arn"}),
 		"the cluster id":                 awsExec(nil, []string{"--cluster-id", "c2"}),
-		"--role of the AWS CLI":          awsExec(nil, []string{"--role", role}),
+		"no cluster name":                {Command: "aws", Args: []string{"eks", "get-token", "--region", "eu-west-1"}},
+		"an authenticator's config file": authenticatorExec(token, "AWS_CONFIG_FILE", "/work/aws/config"),
+		"an authenticator's long id":     authenticatorExec(append([]string{"--external-id=x"}, token...)),
+		"an authenticator's extra word":  authenticatorExec(append([]string{"extra"}, token...)),
+		"an authenticator without -i":    authenticatorExec([]string{"token"}),
+		"a program named eks":            {Command: "eks", Args: []string{"token"}},
 		"an unknown flag":                awsExec([]string{"--endpoint-url", "https://sts.invalid"}, nil),
 		"output client-go cannot read":   awsExec(nil, []string{"--output", "text"}),
 		"an unknown word":                awsExec(nil, []string{"extra"}),
@@ -155,6 +207,28 @@ func TestABlockThePluginDoesNotWhollyReadIsLeftToClientGo(t *testing.T) {
 			assert.False(t, signsItself(t, exec))
 		})
 	}
+}
+
+// The AWS CLI writes `--role` itself (`aws eks update-kubeconfig --role-arn`) and reads it as `--role-arn`. The plugin signs such a block with the role.
+func TestEitherFlagOfTheRoleIsSignedWith(t *testing.T) {
+	role, other := "arn:aws:iam::111122223333:role/r", "arn:aws:iam::111122223333:role/other"
+	for name, args := range map[string][]string{
+		"--role":            {"--role", role},
+		"--role=":           {"--role=" + role},
+		"both, the last":    {"--role-arn", other, "--role", role},
+		"both, in the turn": {"--role", other, "--role-arn=" + role},
+	} {
+		t.Run(name, func(t *testing.T) {
+			strategy := builtEKSStrategy(t, awsExec(nil, args))
+
+			assert.Equal(t, role, strategy.roleArn)
+		})
+	}
+}
+
+// A program that merely has the name of the method is some other program.
+func TestAProgramNamedEKSIsNotEKS(t *testing.T) {
+	assert.False(t, IsEKSAuth(&clientcmdapi.AuthInfo{Exec: &clientcmdapi.ExecConfig{Command: "eks", Args: []string{"token"}}}))
 }
 
 // The blocks `aws eks update-kubeconfig` and eksctl write are still signed by the plugin.

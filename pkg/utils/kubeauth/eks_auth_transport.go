@@ -26,6 +26,8 @@ type eksAuthTransport struct {
 	RoleARN     string
 	Profile     string
 	Region      string
+	// SessionName is the name the role is assumed under; empty leaves it to the AWS SDK.
+	SessionName string
 	// Connection is the connection ID the transport authenticates for; diagnostics only.
 	Connection string
 
@@ -67,7 +69,9 @@ func (e *eksAuthTransport) getStsClient(ctx context.Context) (*sts.Client, error
 
 	client := sts.NewFromConfig(cfg)
 	if e.RoleARN != "" {
-		creds := stscreds.NewAssumeRoleProvider(client, e.RoleARN)
+		creds := stscreds.NewAssumeRoleProvider(client, e.RoleARN, func(options *stscreds.AssumeRoleOptions) {
+			options.RoleSessionName = e.SessionName
+		})
 		cfg.Credentials = aws.NewCredentialsCache(creds)
 		client = sts.NewFromConfig(cfg)
 	}

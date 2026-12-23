@@ -7,6 +7,8 @@ import (
 const (
 	awsCliCommand              = "aws"
 	awsIamAuthenticatorCommand = "aws-iam-authenticator"
+	// awsCliSessionName is the session name `aws eks get-token` assumes a role under, which a trust policy may check.
+	awsCliSessionName = "EKSGetTokenAuth"
 )
 
 // usesExec reports whether the kubeconfig user authenticates through an exec credential plugin.
@@ -17,7 +19,12 @@ func usesExec(auth *clientcmdapi.AuthInfo) bool {
 }
 
 func isEKSAuth(auth *clientcmdapi.AuthInfo) bool {
-	return usesExec(auth) && Classify(auth.Exec).Method == methodEKS
+	if !usesExec(auth) {
+		return false
+	}
+	// The command too: the method of a program that is named "eks" is its name.
+	command := auth.Exec.Command
+	return (command == awsCliCommand || command == awsIamAuthenticatorCommand) && Classify(auth.Exec).Method == methodEKS
 }
 
 // signsEKS says whether the plugin signs the tokens of the user itself: an EKS block it wholly reads.

@@ -42,6 +42,8 @@ type ExecAuth struct {
 var (
 	awsFlags = map[string]string{
 		"--cluster-name": "cluster", "--role-arn": "role", "--profile": "profile", "--region": "region", "--output": "output",
+		// What `aws eks update-kubeconfig --role-arn` writes, and the CLI reads as --role-arn.
+		"--role": "role",
 	}
 	authenticatorFlags = map[string]string{
 		"--cluster-id": "cluster", "-i": "cluster", "--role": "role", "-r": "role", "--region": "region",
