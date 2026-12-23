@@ -53,6 +53,11 @@ type logCluster struct {
 	// read of a Pod answer with no UID.
 	mirror  string
 	unnamed bool
+	// unowned has the annotated Pod owned by no Node, podStatus refuses the read of a Pod, and stalledPath is the one read of
+	// the API's kinds that answers never.
+	unowned     bool
+	podStatus   int
+	stalledPath string
 	// downs is how many reads of the kinds of apps/v1 fail; stalled has every read of the API's kinds answer never.
 	downs, discoveries int
 	stalled            bool
@@ -165,10 +170,22 @@ func (c *logCluster) RoundTrip(request *http.Request) (*http.Response, error) {
 			response.StatusCode = status
 		}
 		return response, err
+	case path == "/apis/observe.example":
+		return object(metav1.APIGroup{
+			TypeMeta: metav1.TypeMeta{Kind: "APIGroup", APIVersion: "v1"}, Name: "observe.example",
+			Versions: []metav1.GroupVersionForDiscovery{
+				{GroupVersion: "observe.example/v1", Version: "v1"}, {GroupVersion: "observe.example/v1alpha1", Version: "v1alpha1"},
+			},
+			PreferredVersion: metav1.GroupVersionForDiscovery{GroupVersion: "observe.example/v1", Version: "v1"},
+		})
+	case path == "/apis/observe.example/v1":
+		return object(resources("observe.example/v1", metav1.APIResource{Name: "monitors", Kind: "Monitor", Namespaced: true}))
+	case path == "/apis/observe.example/v1alpha1":
+		return object(resources("observe.example/v1alpha1", metav1.APIResource{Name: "scrapes", Kind: "Scrape", Namespaced: true}))
 	case path == "/api/v1" || path == "/apis/apps" || path == "/apis/apps/v1":
 		c.mu.Lock()
 		c.discoveries++
-		stalled, down := c.stalled, path == "/apis/apps/v1" && c.downs > 0
+		stalled, down := c.stalled || path == c.stalledPath, path == "/apis/apps/v1" && c.downs > 0
 		if down {
 			c.downs--
 		}
@@ -245,8 +262,15 @@ func (c *logCluster) RoundTrip(request *http.Request) (*http.Response, error) {
 		}
 		c.mu.Lock()
 		c.accepted = append(c.accepted, request.Header.Get("Accept"))
+		if c.podStatus != 0 {
+			defer c.mu.Unlock()
+			return refused(request, c.podStatus)
+		}
 		if c.mirror != "" {
 			pod.Annotations = map[string]string{corev1.MirrorPodAnnotationKey: c.mirror}
+			if !c.unowned {
+				pod.OwnerReferences = []metav1.OwnerReference{{Kind: "Node", Name: "n1", UID: "uid-n1", Controller: new(true)}}
+			}
 		}
 		if c.unnamed {
 			pod.UID = ""

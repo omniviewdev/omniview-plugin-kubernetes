@@ -3,6 +3,7 @@ package signals
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -169,13 +170,16 @@ func TestEventsOfAKindThatCouldNotBeLookedUpAreSentLater(t *testing.T) {
 	})
 }
 
-// A kind that no server serves cannot be named: the next frame says that something was left out.
-func TestEventsThatCannotBeNamedMarkTheFrameAsCut(t *testing.T) {
+// An event about what the server does not serve is of no object: it is no loss, and nothing is marked for it.
+func TestEventsOfAnUnservedKindAreLeftOutUnmarked(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p, cluster := withEvents(t)
 		unknown := eventAbout("Widget", "w", "widget", "a Widget's", at.Add(-time.Minute))
 		unknown.Regarding.APIVersion = "apps/v1"
 		cluster.events.put(unknown)
+		unversioned := eventAbout("Gadget", "g", "gadget", "a Gadget's", at.Add(-time.Minute))
+		unversioned.Regarding.APIVersion = ""
+		cluster.events.put(unversioned)
 		sink := &eventSink{}
 		session, err := p.Open(t.Context(), openEventsOf(theConnection()), sink)
 		if err != nil {
@@ -184,13 +188,147 @@ func TestEventsThatCannotBeNamedMarkTheFrameAsCut(t *testing.T) {
 		synctest.Wait()
 		cluster.events.put(eventAbout("Pod", "web-1-a", "one", "a Pod's", at))
 		synctest.Wait()
-		if len(sink.frames) != 1 || !truncated(sink.frames[0]) {
+		if len(sink.frames) != 1 || truncated(sink.frames[0]) {
 			t.Errorf("frames: %+v", sink.frames)
+		}
+		if len(sink.reported(sdk.SessionReady)) != 1 {
+			t.Error("not ready")
 		}
 		if err := session.Close(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 	})
+}
+
+// A session is ready only when what waits for its kind is sent, or a frame has said that it was left out.
+func TestASessionIsNotReadyWhileEventsWaitForTheirKind(t *testing.T) {
+	for name, downs := range map[string]int{"looked up at last": 1, "never looked up": 100} {
+		synctest.Test(t, func(t *testing.T) {
+			p, cluster := withEvents(t)
+			cluster.downs = downs
+			cluster.events.put(eventAbout("Deployment", "web", "two", "two", at.Add(-time.Minute)))
+			sink := &eventSink{}
+			session, err := p.Open(t.Context(), openEventsOf(theConnection()), sink)
+			if err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			if len(sink.reported(sdk.SessionReady)) != 0 {
+				t.Errorf("%s: ready while an event waits", name)
+			}
+			time.Sleep(time.Hour)
+			synctest.Wait()
+			if len(sink.reported(sdk.SessionReady)) != 1 {
+				t.Errorf("%s: not ready", name)
+			}
+			said := len(sink.rows()) == 1 || len(sink.frames) == 1 && truncated(sink.frames[0])
+			if !said || sink.invalid != nil {
+				t.Errorf("%s: %+v %v", name, sink.frames, sink.invalid)
+			}
+			if err := session.Close(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// A kubelet writes a static Pod's event with a hash of its configuration for a UID, which no object of the API has.
+func TestAStaticPodsEventOfAConnectionNamesNoIncarnation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p, cluster := withEvents(t)
+		event := eventAbout("Pod", "web-1-a", "static", "static", at.Add(-time.Minute))
+		event.Regarding.UID = "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+		cluster.events.put(event)
+		sink := &eventSink{}
+		session, err := p.Open(t.Context(), openEventsOf(theConnection()), sink)
+		if err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if len(sink.frames) != 1 || len(sink.frames[0].Meta.Subjects) != 1 {
+			t.Fatalf("frames: %+v", sink.frames)
+		}
+		if incarnation := sink.frames[0].Meta.Subjects[0].Subject.Reference.Incarnation; incarnation != nil {
+			t.Errorf("incarnation: %q", *incarnation)
+		}
+		if err := session.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// A watch that keeps failing is told to the host, and so is its coming back.
+func TestAFailingWatchIsSaidToBeReconnecting(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p, cluster := withEvents(t)
+		sink := &eventSink{}
+		session, err := p.Open(t.Context(), openEventsOf(webPodSubject()), sink)
+		if err != nil {
+			t.Fatal(err)
+		}
+		states := func() (out []sdk.SourceState) {
+			for _, event := range sink.reported(sdk.SessionSource) {
+				if err := event.Validate(); err != nil {
+					t.Error(err)
+				}
+				out = append(out, event.Source.State)
+			}
+			return out
+		}
+		synctest.Wait()
+		if got := states(); len(got) != 0 {
+			t.Errorf("at first: %q", got)
+		}
+		fail := func(why string) {
+			cluster.events.mu.Lock()
+			defer cluster.events.mu.Unlock()
+			cluster.events.broken = why
+		}
+		fail("down")
+		cluster.events.expire()
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if got := states(); !slices.Equal(got, []sdk.SourceState{sdk.StateReconnecting}) {
+			t.Errorf("while it fails: %q", got)
+		}
+		fail("")
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if got := states(); !slices.Equal(got, []sdk.SourceState{sdk.StateReconnecting, sdk.StateStreaming}) {
+			t.Errorf("when it is back: %q", got)
+		}
+		if err := session.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// A host tells a refusal from a failure by the status of a frame.
+func TestARefusedSessionSaysDeniedBeforeItEnds(t *testing.T) {
+	for name, refuse := range map[string]func(*eventsAPI){
+		"the list":  func(a *eventsAPI) { a.forbidden = true },
+		"the watch": func(a *eventsAPI) { a.refusedWatch = true },
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			p, cluster := withEvents(t)
+			refuse(cluster.events)
+			sink := &eventSink{}
+			session, err := p.Open(t.Context(), openEventsOf(theConnection()), sink)
+			if err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			if sink.invalid != nil || len(sink.frames) != 1 || sink.frames[0].Meta.Status != sdk.StatusDenied {
+				t.Errorf("%s: %+v %v", name, sink.frames, sink.invalid)
+			}
+			if len(sink.reported(sdk.SessionEnded)) != 1 {
+				t.Errorf("%s: not ended", name)
+			}
+			if err := session.Close(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
 }
 
 // Where some of a read may be read and some may not, the rows are of the ones that may, the frame says that it is cut,
@@ -330,12 +468,171 @@ func TestTheRelistWaitStartsOverAfterAHealthyWatch(t *testing.T) {
 	})
 }
 
+// A server that cannot answer with the metadata alone does not answer a core object whole: it holds its values.
 func TestOnlyTheMetadataOfAnObjectIsAskedFor(t *testing.T) {
 	p, cluster := withEvents(t)
 	readEvents(t, p, 10, subject(resourcePods, "ns", "web-1-a", ""))
-	if len(cluster.accepted) == 0 || !strings.Contains(cluster.accepted[0], "as=PartialObjectMetadata") {
+	if len(cluster.accepted) == 0 || cluster.accepted[0] != "application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1" {
 		t.Errorf("accept: %q", cluster.accepted)
 	}
+}
+
+func mirrored(cluster *logCluster) {
+	event := eventAbout("Pod", "web-1-a", "kubelet", "kubelet", at.Add(-time.Minute))
+	event.Regarding.UID = "mirror-hash"
+	cluster.events.put(event)
+}
+
+// The annotation is anyone's to write who may write the Pod: it is believed of a Pod that its Node owns, and of the
+// object that is named.
+func TestAMirrorUIDThatIsNotToBeBelievedIsNotTaken(t *testing.T) {
+	for name, set := range map[string]func(*logCluster) sdk.QuerySubject{
+		"a Pod that no Node owns": func(c *logCluster) sdk.QuerySubject { c.unowned = true; return webPodSubject() },
+		"another Pod of the name": func(*logCluster) sdk.QuerySubject { return subject(resourcePods, "ns", "web-1-a", "uid-before") },
+	} {
+		p, cluster := withEvents(t)
+		cluster.mirror = "mirror-hash"
+		mirrored(cluster)
+		if got := messages(rowsOf(readEvents(t, p, 10, set(cluster)))); len(got) != 0 {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}
+
+// An incarnation is enough to read by: what becomes of the object does not take its events with it.
+func TestAKnownUIDIsReadWhateverTheObjectAnswers(t *testing.T) {
+	for _, status := range []int{http.StatusNotFound, http.StatusForbidden, http.StatusServiceUnavailable} {
+		p, cluster := withEvents(t)
+		cluster.podStatus = status
+		cluster.events.put(eventAbout("Pod", "web-1-a", "a", "of a", at.Add(-time.Minute)))
+		if got := messages(rowsOf(readEvents(t, p, 10, webPodSubject()))); !slices.Equal(got, []string{"of a"}) {
+			t.Errorf("%d: %q", status, got)
+		}
+	}
+}
+
+func TestAnObjectThatIsGoneHasNoEvents(t *testing.T) {
+	p, cluster := withEvents(t)
+	cluster.podStatus = http.StatusNotFound
+	cluster.events.put(eventAbout("Pod", "web-1-a", "a", "of a", at.Add(-time.Minute)))
+	frames := readEvents(t, p, 10, subject(resourcePods, "ns", "web-1-a", ""))
+	if len(frames) != 1 || frames[0].Meta.Status != sdk.StatusOK || frames[0].Rows != 0 {
+		t.Errorf("frames: %+v", frames)
+	}
+	if len(cluster.events.selectors) != 0 {
+		t.Errorf("events were listed: %q", cluster.events.selectors)
+	}
+}
+
+// A group serves some of its resources in a version that it does not prefer.
+func TestAResourceOfAnotherVersionThanThePreferredHasItsEvents(t *testing.T) {
+	p, cluster := withEvents(t)
+	event := eventAbout("Scrape", "s", "s", "scraped", at.Add(-time.Minute))
+	event.Regarding.APIVersion = "observe.example/v1alpha1"
+	cluster.events.put(event)
+	got := messages(rowsOf(readEvents(t, p, 10, subject("k8s:observe.example/scrapes", "ns", "s", string(event.Regarding.UID)))))
+	if !slices.Equal(got, []string{"scraped"}) {
+		t.Errorf("rows: %q", got)
+	}
+}
+
+func TestWhatCannotBeSeenInAnEventIsShownAsEscapes(t *testing.T) {
+	event := eventAbout("Pod", "web-1-a", "a", "red\u202eneg\x00", at)
+	event.Reason, event.ReportingController = "Back\x1bOff", "kube\u200blet"
+	got := row(&event)
+	if got.Message != `red\u202Eneg\x00` || got.Reason != `Back\x1BOff` || got.Origin != `kube\u200Blet` {
+		t.Errorf("%q %q %q", got.Message, got.Reason, got.Origin)
+	}
+}
+
+// A kind that the server does not say holds up none of the events of the others.
+func TestAKindThatIsNeverSaidHoldsUpNoOtherEvent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p, cluster := withEvents(t)
+		cluster.stalledPath = "/apis/apps/v1"
+		cluster.events.put(eventAbout("Deployment", "web", "two", "a Deployment's", at.Add(-time.Minute)))
+		cluster.events.put(eventAbout("Pod", "web-1-a", "one", "a Pod's", at.Add(-time.Second)))
+		sink := &eventSink{}
+		session, err := p.Open(t.Context(), openEventsOf(theConnection()), sink)
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if got := messages(sink.rows()); !slices.Equal(got, []string{"a Pod's"}) {
+			t.Errorf("rows: %q", got)
+		}
+		if err := session.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestADeferredEventDoesNotReplaceANewerOne(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p, cluster := withEvents(t)
+		cluster.downs = 1
+		cluster.events.put(eventAbout("Deployment", "web", "two", "old", at.Add(-time.Minute)))
+		sink := &eventSink{}
+		session, err := p.Open(t.Context(), openEventsOf(theConnection()), sink)
+		if err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		cluster.events.put(eventAbout("Deployment", "web", "two", "new", at))
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if got := messages(sink.rows()); !slices.Equal(got, []string{"new"}) {
+			t.Errorf("rows: %q", got)
+		}
+		if err := session.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestAKindIsAskedOnlySoOften(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p, cluster := withEvents(t)
+		cluster.downs = 100
+		cluster.events.put(eventAbout("Deployment", "web", "two", "two", at.Add(-time.Minute)))
+		session, err := p.Open(t.Context(), openEventsOf(theConnection()), &eventSink{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		cluster.mu.Lock()
+		asked := 100 - cluster.downs
+		cluster.mu.Unlock()
+		if asked != lookups {
+			t.Errorf("asked %d times", asked)
+		}
+		if err := session.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestALiveViewAsksAgainWhenItsFirstLookupFails(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p, cluster := withEvents(t)
+		cluster.downs = 1
+		cluster.events.put(eventAbout("Deployment", "web", "two", "two", at.Add(-time.Minute)))
+		sink := &eventSink{}
+		session, err := p.Open(t.Context(), openEventsOf(subject(resourceDeployments, "ns", "web", "uid-web")), sink)
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if got := messages(sink.rows()); !slices.Equal(got, []string{"two"}) {
+			t.Errorf("rows: %q", got)
+		}
+		if err := session.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 // An object with no UID has no events: an empty UID selects nothing, and not everything of the namespace.

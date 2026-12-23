@@ -523,7 +523,10 @@ func TestAConnectionStreamNamesEachObject(t *testing.T) {
 		if !slices.Equal(named, want) {
 			t.Errorf("subjects: %q", named)
 		}
-		if got := messages(sink.rows()); !slices.Equal(got, []string{"a Deployment's", "a Pod's", "the Pod's again"}) {
+		// The sender may take the list in one frame or in two, so the order of the two that were listed is not asked.
+		got := messages(sink.rows())
+		slices.Sort(got)
+		if !slices.Equal(got, []string{"a Deployment's", "a Pod's", "the Pod's again"}) {
 			t.Errorf("rows: %q", got)
 		}
 		if sink.invalid != nil {

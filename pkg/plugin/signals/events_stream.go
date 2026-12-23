@@ -7,6 +7,8 @@ package signals
 import (
 	"cmp"
 	"context"
+	"crypto/md5"
+	"encoding/hex"
 	"errors"
 	"maps"
 	"net/http"
@@ -51,8 +53,12 @@ type waiting struct {
 	asked int
 }
 
-// lookups is how often the kind of an event's object is asked before the event is left out.
-const lookups = 6
+// lookups is how often the kind of an event's object is asked before the event is left out, and lookupTimeout how long
+// one asking may take: it is made while the events behind it wait.
+const (
+	lookups       = 6
+	lookupTimeout = 10 * time.Second
+)
 
 // objectKey names the object that an event is about.
 type objectKey struct{ apiVersion, kind, namespace, name, uid string }
@@ -69,6 +75,8 @@ type eventSession struct {
 	sent map[string]sdk.Event
 	// listed is true once the events that the cluster held when the session opened are all pending, or sent.
 	listed, dropped bool
+	// broken is true while the events can not be listed or watched and are asked for again.
+	broken bool
 	// changed holds a signal while the sender has something to look at.
 	changed chan struct{}
 }
@@ -111,6 +119,12 @@ func (s *eventSession) run(ctx context.Context, p *provider, opened <-chan struc
 		return
 	case end.Kind != "":
 	case denied(err):
+		// A frame says that it is a refusal, which the end of a session cannot.
+		frame := sdk.NoData(sdk.KindEvents, sdk.StatusDenied, reasonEventsDenied)
+		seq := s.sink.Next().Seq
+		frame.Meta.Seq = &seq
+		frame.Meta.Source = sdk.Source{PluginID: pluginID, ConnectionID: s.request.Connection, Native: true}
+		_ = s.sink.Send(ctx, frame) // the end is told whether or not this arrives
 		end = sdk.SessionEvent{Kind: sdk.SessionEnded, Cause: sdk.EndFailed, Message: reasonEventsDenied}
 	case err != nil:
 		end = sdk.SessionEvent{Kind: sdk.SessionEnded, Cause: sdk.EndFailed, Message: errEventsUnread.Error()}
@@ -173,6 +187,7 @@ func (s *eventSession) read(ctx context.Context, client kubernetes.Interface, sc
 		case denied(err):
 			return err
 		case err != nil:
+			s.setBroken(true)
 			if !pause(ctx, &retry) {
 				return nil
 			}
@@ -217,9 +232,11 @@ func (s *eventSession) watch(
 		case apierrors.IsResourceExpired(err) || apierrors.IsGone(err):
 			return healthy, nil
 		case err != nil:
+			s.setBroken(true)
 			pause(ctx, &retry)
 			continue
 		}
+		s.setBroken(false)
 		s.caughtUp()
 		said, expired, err := s.follow(ctx, watcher, scope, &version)
 		watcher.Stop()
@@ -257,7 +274,11 @@ func (s *eventSession) follow(
 				if failure := apierrors.FromObject(change.Object); denied(failure) {
 					return said, false, failure
 				}
-				return said, ok && status.Code == http.StatusGone, nil
+				gone := ok && status.Code == http.StatusGone
+				if !gone {
+					s.setBroken(true)
+				}
+				return said, gone, nil
 			}
 			event, ok := change.Object.(*eventsv1.Event)
 			if !ok {
@@ -296,6 +317,11 @@ func (s *eventSession) hold(event *eventsv1.Event) {
 	if about.Kind == "Node" && string(about.UID) == about.Name {
 		about.UID = ""
 	}
+	// And a static Pod by the hash of its configuration, which no object of the API has for a UID: the Pod that stands
+	// for it there is found by its address.
+	if about.Kind == "Pod" && about.APIVersion == "v1" && configHash(string(about.UID)) {
+		about.UID = ""
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if last, ok := s.sent[e.ID]; ok && last == e {
@@ -323,6 +349,27 @@ func (s *eventSession) caughtUp() {
 	defer s.mu.Unlock()
 	s.listed = true
 	s.signal()
+}
+
+// configHash reports whether uid is the MD5 of a static Pod's configuration, in hexadecimal.
+func configHash(uid string) bool {
+	_, err := hex.DecodeString(uid)
+	return err == nil && len(uid) == 2*md5.Size
+}
+
+func (s *eventSession) setBroken(broken bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.broken != broken {
+		s.broken = broken
+		s.signal()
+	}
+}
+
+func (s *eventSession) isBroken() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.broken
 }
 
 // signal tells the sender that there is something to look at. The caller holds mu.
@@ -364,6 +411,7 @@ const takes = 3
 func (s *eventSession) send(ctx context.Context, client kubernetes.Interface, read *chan error) error {
 	table := &eventTable{served: served{client: client}, subjects: map[objectKey]subjectEntry{}}
 	ready, taken, over := false, 0, false
+	told := false
 	var again <-chan time.Time
 	retry := firstRetry
 	for {
@@ -382,7 +430,19 @@ func (s *eventSession) send(ctx context.Context, client kubernetes.Interface, re
 			again = time.After(retry)
 			retry = min(2*retry, lastRetry)
 		}
-		if listed && !ready {
+		if broken := s.isBroken(); broken != told {
+			state := sdk.StateStreaming
+			if broken {
+				state = sdk.StateReconnecting
+			}
+			source := sdk.SourceInfo{ID: signalEvents, Kind: signalEvents, Label: "Events", State: state, Selected: true}
+			if err := s.sink.Report(ctx, sdk.SessionEvent{Kind: sdk.SessionSource, Source: source}); err != nil {
+				return sending(ctx, err)
+			}
+			told = broken
+		}
+		// Not while events wait for their kind: a host that hears ready takes what it has not seen not to have happened.
+		if listed && !ready && len(table.deferred) == 0 {
 			s.mu.Lock()
 			idle := len(s.pending) == 0
 			s.mu.Unlock()
@@ -429,13 +489,6 @@ func (s *eventSession) putBack(events []waiting) {
 		s.pending[id] = events[i]
 	}
 	s.signal()
-}
-
-// leftOut has the next frame say that something was left out.
-func (s *eventSession) leftOut() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.dropped = true
 }
 
 // frameEnd is where the batch of one frame that begins at start ends.
@@ -512,7 +565,10 @@ func (s *eventSession) sendFrame(ctx context.Context, table *eventTable, batch [
 			if ok {
 				n, err = builder.AddSubject(pluginID, subject)
 			}
-			if !ok || err != nil {
+			if !ok {
+				continue // about nothing that the server serves: no event of an object is lost
+			}
+			if err != nil {
 				unnamed = true // an object that no frame may name has its events left out, which is said
 				continue
 			}
@@ -529,10 +585,8 @@ func (s *eventSession) sendFrame(ctx context.Context, table *eventTable, batch [
 		builder.Event(event)
 		rows++
 	}
-	if rows == 0 {
-		if dropped || unnamed {
-			s.leftOut()
-		}
+	// A frame of no rows is sent where it has a loss to say.
+	if rows == 0 && !dropped && !unnamed {
 		return nil
 	}
 	frame, err := builder.Frame()
@@ -575,7 +629,9 @@ func (s *eventSession) subjectOf(ctx context.Context, table *eventTable, key obj
 	if s.request.Origin.Subject.Reference != nil {
 		return s.request.Origin.Subject, true, nil
 	}
-	plurals, err := table.served.plurals(ctx, key.apiVersion)
+	asking, cancel := context.WithTimeout(ctx, lookupTimeout)
+	defer cancel()
+	plurals, err := table.served.plurals(asking, key.apiVersion)
 	if err != nil {
 		return resourcev2.Subject{}, false, err
 	}

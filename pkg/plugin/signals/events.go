@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strings"
 
-	corev1 "k8s.io/api/core/v1"
 	eventsv1 "k8s.io/api/events/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -25,6 +24,8 @@ import (
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/severity"
 	sdk "github.com/omniviewdev/plugin-sdk/pkg/signals"
+
+	"github.com/omniview/kubernetes/pkg/safetext"
 )
 
 // signalEvents is the id of the events signal.
@@ -112,11 +113,9 @@ func row(event *eventsv1.Event) sdk.Event {
 		last, count = series.LastObservedTime.Time, int64(series.Count)
 	}
 	out := sdk.Event{
-		Time: first.UnixMicro(), Severity: severity.Info, Reason: event.Reason, Message: event.Note,
-		Count: max(count, 0), ID: string(event.UID), Origin: event.ReportingController,
-	}
-	if out.Origin == "" {
-		out.Origin = event.DeprecatedSource.Component
+		Time: first.UnixMicro(), Severity: severity.Info,
+		Reason: safetext.Printable(event.Reason), Message: safetext.Printable(event.Note),
+		Count: max(count, 0), ID: string(event.UID), Origin: safetext.Printable(cmp.Or(event.ReportingController, event.DeprecatedSource.Component)),
 	}
 	if last.After(first) {
 		out.Last = last.UnixMicro()
@@ -204,9 +203,10 @@ func (s *served) plurals(ctx context.Context, apiVersion string) (map[string]str
 	return kinds, nil
 }
 
-// kindOf is the kind that the server serves as the resource plural of group, and the version that it prefers of the group.
+// kindOf is the kind that the server serves as the resource plural of group, and the version that it is served in: the
+// one that the group prefers, or else the first of the others that has it.
 func (s *served) kindOf(ctx context.Context, group, plural string) (kind, apiVersion string, err error) {
-	apiVersion = "v1"
+	versions := []string{"v1"}
 	if group != "" {
 		var asked metav1.APIGroup
 		if err := readServed(ctx, s.client.Discovery().RESTClient().Get(), &asked, "/apis", group); err != nil {
@@ -215,29 +215,56 @@ func (s *served) kindOf(ctx context.Context, group, plural string) (kind, apiVer
 			}
 			return "", "", err
 		}
-		apiVersion = asked.PreferredVersion.GroupVersion
+		preferred := asked.PreferredVersion.GroupVersion
+		versions[0] = preferred
+		for _, version := range asked.Versions {
+			if version.GroupVersion != preferred {
+				versions = append(versions, version.GroupVersion)
+			}
+		}
 	}
-	kinds, err := s.plurals(ctx, apiVersion)
-	if err != nil {
-		return "", "", err
-	}
-	for kind, name := range kinds {
-		if name == plural {
-			return kind, apiVersion, nil
+	for _, apiVersion := range versions {
+		kinds, err := s.plurals(ctx, apiVersion)
+		if err != nil {
+			return "", "", err
+		}
+		for kind, name := range kinds {
+			if name == plural {
+				return kind, apiVersion, nil
+			}
 		}
 	}
 	return "", "", sdk.Unsupported(nil)
 }
 
-// objectMeta is what is read of an object: its metadata, and nothing of what it holds.
+// objectMeta is what is decoded of an object, and nothing else of it: an annotation may repeat what the object holds.
 type objectMeta struct {
 	Metadata struct {
-		UID         string            `json:"uid"`
-		Annotations map[string]string `json:"annotations"`
+		UID         string `json:"uid"`
+		Annotations struct {
+			Mirror string `json:"kubernetes.io/config.mirror"`
+		} `json:"annotations"`
+		OwnerReferences []struct {
+			Kind       string `json:"kind"`
+			Controller bool   `json:"controller"`
+		} `json:"ownerReferences"`
 	} `json:"metadata"`
 }
 
-const metadataOnly = "application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1,application/json"
+// mirrorUID is the UID that a kubelet knows a static Pod by, and empty for a Pod that its Node does not own: anyone who
+// may write a Pod may write the annotation.
+func (o *objectMeta) mirrorUID() string {
+	for _, owner := range o.Metadata.OwnerReferences {
+		if owner.Controller && owner.Kind == "Node" {
+			return o.Metadata.Annotations.Mirror
+		}
+	}
+	return ""
+}
+
+// metadataOnly asks for an object's metadata alone. A resource of a group may answer whole where it cannot; one of the
+// core group, a Secret among them, may not.
+const metadataOnly = "application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1"
 
 // scopeOf is the events of the resource that ref names, and whether it has any to read. A reference that has no
 // incarnation is of the object that has its name now, whose UID is read. A Node's events name it by its name or by no UID,
@@ -266,15 +293,22 @@ func (s *served) scopeOf(ctx context.Context, ref *resourcev2.ResourceReference)
 			path = append(path, "namespaces", scope.namespace)
 		}
 		var object objectMeta
-		err := readServed(ctx, s.client.Discovery().RESTClient().Get().SetHeader("Accept", metadataOnly), &object,
+		accept := metadataOnly
+		if group != "" {
+			accept += ",application/json"
+		}
+		err := readServed(ctx, s.client.Discovery().RESTClient().Get().SetHeader("Accept", accept), &object,
 			append(path, plural, scope.name)...)
 		switch {
 		case err == nil:
 			// Only the object that is named says what else it is known by: not one that took its name since.
 			if uid == "" || uid == object.Metadata.UID {
-				uid, mirror = object.Metadata.UID, object.Metadata.Annotations[corev1.MirrorPodAnnotationKey]
+				uid = object.Metadata.UID
+				if pod {
+					mirror = object.mirrorUID()
+				}
 			}
-		case uid != "" && (apierrors.IsNotFound(err) || denied(err)):
+		case uid != "": // the incarnation is enough to read by
 		case apierrors.IsNotFound(err):
 			return scope, false, nil
 		default:
