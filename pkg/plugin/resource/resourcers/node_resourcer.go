@@ -291,7 +291,7 @@ func (n *NodeResourcer) executeCordon(
 		cordonPatch(input, unschedulable).write(), metav1.PatchOptions{},
 	)
 	if err != nil {
-		return resource.Value{}, fmt.Errorf("failed to patch node %s: %w", input.Reference.Address.ID, err)
+		return resource.Value{}, pinnedWriteError(input, fmt.Errorf("failed to patch node %s: %w", input.Reference.Address.ID, err))
 	}
 
 	verb := "cordoned"

@@ -34,7 +34,8 @@ import (
 // The dry run names the version of the object the preview read as the one condition of
 // its patch. The cluster refuses it as a conflict when the object has changed since, and
 // the preview reads again, so the difference is always the one between the object the
-// cluster patched and the result of the patch. The write has no such condition.
+// cluster patched and the result of the patch. The preview states that version as its
+// revision, and a write that is given it back has the same condition (native_patch.go).
 //
 // Nothing here can write. The one call that changes anything if it is not a dry run
 // is the Patch in previewPatch, its options are fixed there, and no caller can pass
@@ -104,7 +105,7 @@ func previewPatch[T runtime.Object](
 			if err != nil {
 				return sdkaction.Preview{}, err
 			}
-			return boundedPreview(changes)
+			return boundedPreview(changes, version)
 		}
 		if apierrors.IsConflict(err) {
 			if retries < previewConflictRetries {
@@ -505,8 +506,8 @@ func valueText(value any) string {
 // A value that does not fit is left out of its change, which then says where and not
 // what. A change that does not fit at all, by its path, or past the most changes and
 // the most bytes a preview takes, is not shown, and a warning says how many.
-func boundedPreview(changes []sdkaction.Change) (sdkaction.Preview, error) {
-	preview := sdkaction.Preview{Changes: make([]sdkaction.Change, 0, min(len(changes), sdkaction.MaxPreviewChanges))}
+func boundedPreview(changes []sdkaction.Change, revision string) (sdkaction.Preview, error) {
+	preview := sdkaction.Preview{Changes: make([]sdkaction.Change, 0, min(len(changes), sdkaction.MaxPreviewChanges)), Revision: revision}
 	omitted := 0
 	for i, change := range changes {
 		if len(preview.Changes) == sdkaction.MaxPreviewChanges {

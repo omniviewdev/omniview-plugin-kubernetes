@@ -47,7 +47,7 @@ func patchRolloutRestart[T rolloutWorkload](ctx context.Context, workloads rollo
 	writeCtx, attempt := trackKubeWrite(ctx, restClient)
 	patched, err := workloads.Patch(writeCtx, input.Reference.Address.ID, types.StrategicMergePatchType, rolloutRestartPatch(input, time.Now().Format(time.RFC3339Nano)).write(), metav1.PatchOptions{})
 	if err != nil {
-		return zero, classifyKubeWriteError(attempt, err, "The cluster may have accepted the restart, but did not confirm it.")
+		return zero, pinnedWriteError(input, classifyKubeWriteError(attempt, err, "The cluster may have accepted the restart, but did not confirm it."))
 	}
 	if err := nativeActionObjectMatches(input, patched); err != nil {
 		return zero, unknownNativeWriteOutcome(err, rolloutObservationLostMessage)

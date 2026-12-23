@@ -311,7 +311,7 @@ func (s *StatefulSetResourcer) executeScale(
 		ctx, input.Reference.Address.ID, k8stypes.StrategicMergePatchType, patch.write(), metav1.PatchOptions{},
 	)
 	if err != nil {
-		return resource.Value{}, fmt.Errorf("failed to scale statefulset %s: %w", input.Reference.Address.ID, err)
+		return resource.Value{}, pinnedWriteError(input, fmt.Errorf("failed to scale statefulset %s: %w", input.Reference.Address.ID, err))
 	}
 
 	return resource.ValueFromNative(map[string]interface{}{

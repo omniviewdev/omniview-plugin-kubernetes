@@ -237,7 +237,7 @@ func (c *CronJobResourcer) executeSuspend(
 		suspendPatch(input, suspend).write(), metav1.PatchOptions{},
 	)
 	if err != nil {
-		return resource.Value{}, fmt.Errorf("failed to %s cronjob %s: %w", verb, input.Reference.Address.ID, err)
+		return resource.Value{}, pinnedWriteError(input, fmt.Errorf("failed to %s cronjob %s: %w", verb, input.Reference.Address.ID, err))
 	}
 	return resource.ValueFromNative(map[string]interface{}{
 		"success": true,

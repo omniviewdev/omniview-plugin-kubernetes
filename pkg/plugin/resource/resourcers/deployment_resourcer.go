@@ -347,7 +347,7 @@ func (d *DeploymentResourcer) executeScale(
 		ctx, input.Reference.Address.ID, k8stypes.StrategicMergePatchType, patch.write(), metav1.PatchOptions{},
 	)
 	if err != nil {
-		return resource.Value{}, fmt.Errorf("failed to scale deployment %s: %w", input.Reference.Address.ID, err)
+		return resource.Value{}, pinnedWriteError(input, fmt.Errorf("failed to scale deployment %s: %w", input.Reference.Address.ID, err))
 	}
 
 	return resource.ValueFromNative(map[string]interface{}{
@@ -383,7 +383,7 @@ func (d *DeploymentResourcer) executePauseResume(
 		if !paused {
 			verb = "resume"
 		}
-		return resource.Value{}, fmt.Errorf("failed to %s deployment %s: %w", verb, input.Reference.Address.ID, err)
+		return resource.Value{}, pinnedWriteError(input, fmt.Errorf("failed to %s deployment %s: %w", verb, input.Reference.Address.ID, err))
 	}
 
 	verb := "paused"
