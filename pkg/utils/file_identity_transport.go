@@ -23,7 +23,9 @@ var errIdentityChanged = resourcev2.NewError("UNAVAILABLE", "The identity this c
 //     restart that signs in as the file again is no change of identity, and neither is a rotation: the era goes on.
 //   - Every request runs in a session of the connection, which ends when the connection stops signing in as the file: one that still
 //     waits to be sent, on a slow dial or a slow credential command, is cancelled, and the body of a response (a watch or a log
-//     follow among them) is closed.
+//     follow among them) is closed. One that was cut fails with errIdentityChanged, never as a cancel of its caller.
+//   - What is not tied here: the own clients of an unbound generation (its resources, informers and actions), which rely on
+//     the host stopping that generation.
 //   - An upgrade (an exec, attach or port-forward stream) is an upgraded connection that its executor owns, which the transport does not get
 //     back, so it ends only with the context it was given: it is refused unless that context is a session of the connection, which is where
 //     such a context comes from (FileIdentitySession, through NewTerminalExecutor and NewPortForwarder).
@@ -66,7 +68,12 @@ func (t *identityTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	}
 	response, err := t.WrappedRoundTripper().RoundTrip(req.WithContext(ctx))
 	if err != nil {
+		// Where the session is over and the caller's context is not, the identity changed under the request.
+		cut := ctx.Err() != nil && req.Context().Err() == nil
 		end()
+		if cut {
+			return nil, tie.CutRequest(errIdentityChanged)
+		}
 		return nil, err
 	}
 	if response.Body == nil || response.Body == http.NoBody {

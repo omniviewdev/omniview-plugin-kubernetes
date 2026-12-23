@@ -465,7 +465,12 @@ func (t *roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	response, err := t.WrappedRoundTripper().RoundTrip(out)
 	if err != nil {
+		// Where the request's context is over and the caller's is not, the drop cancelled it.
+		cut := out.Context().Err() != nil && req.Context().Err() == nil
 		over()
+		if cut {
+			return nil, tie.CutRequest(errUnavailable)
+		}
 		return nil, err
 	}
 	switch {
@@ -481,7 +486,7 @@ func (t *roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	if !ok {
 		// The credential was dropped while the request was on its way: what it answered is not served.
 		over()
-		return nil, errUnavailable
+		return nil, tie.CutRequest(errUnavailable)
 	}
 	response.Body = &requestBody{ReadCloser: body, over: over}
 	return response, nil

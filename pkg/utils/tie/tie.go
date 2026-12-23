@@ -170,6 +170,20 @@ func RequestRefused(err error) bool {
 	return errors.As(err, &refused)
 }
 
+type cutRequestError struct{ error }
+
+func (e cutRequestError) Unwrap() error { return e.error }
+
+// CutRequest is the error of a request that was on its way when the identity it ran under ended: it may have reached the
+// server. err says why, so that it does not read as a cancel of whoever asked.
+func CutRequest(err error) error { return cutRequestError{err} }
+
+// RequestCut reports whether err comes from a request that CutRequest describes.
+func RequestCut(err error) bool {
+	var cut cutRequestError
+	return errors.As(err, &cut)
+}
+
 // IsUpgrade reports whether req asks for an upgraded connection (an exec, attach or port-forward stream). client-go adds the Upgrade header of
 // SPDY below the wrappers of a configuration, so what is seen here is the header that names the streaming protocols (both SPDY and WebSocket
 // set one before the request goes down) as well as the Upgrade header itself.

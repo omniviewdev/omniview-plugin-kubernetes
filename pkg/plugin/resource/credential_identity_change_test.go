@@ -89,6 +89,8 @@ type identityServer struct {
 	// refuseSPDY has the server answer a SPDY exec the way a proxy that passes WebSocket only does, and refuseWebSocket
 	// the other way round.
 	refuseSPDY, refuseWebSocket atomic.Bool
+	// held says that a request of the namespace "held" has arrived; it is not answered until its client is gone.
+	held chan struct{}
 }
 
 func newIdentityServer(t *testing.T) *identityServer {
@@ -99,6 +101,7 @@ func newIdentityServer(t *testing.T) *identityServer {
 		inputs: make(chan string, 32), tunnels: make(chan httpstream.Connection, 8),
 		logs: make(chan struct{}, 8), logsEnded: make(chan struct{}, 8),
 		upgradeHeld: make(chan struct{}, 8),
+		held:        make(chan struct{}, 8),
 	}
 	phase := func() string {
 		if s.bound.Load() {
@@ -191,7 +194,21 @@ func newIdentityServer(t *testing.T) *identityServer {
 	mux.HandleFunc("/api/v1/namespaces/ns/pods/web-1/portforward", portForward)
 	mux.HandleFunc("/api/v1/namespaces/ns/pods/app/portforward", portForward)
 	mux.HandleFunc("/api/v1/namespaces/monitoring/pods/prom-0/portforward", portForward)
-	s.server = httptest.NewTLSServer(mux)
+	mux.HandleFunc("/api/v1/namespaces/held/", func(w http.ResponseWriter, r *http.Request) {
+		record(r)
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/configmaps/a") {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"kind":"ConfigMap","apiVersion":"v1","metadata":{"name":"a","namespace":"held","uid":"uid-a","resourceVersion":"1"}}`)
+			return
+		}
+		_, _ = io.Copy(io.Discard, r.Body)
+		s.held <- struct{}{}
+		<-r.Context().Done()
+	})
+	// HTTP/2, as an API server speaks: a cancelled request there ends by its context alone.
+	s.server = httptest.NewUnstartedServer(mux)
+	s.server.EnableHTTP2 = true
+	s.server.StartTLS()
 	t.Cleanup(s.server.Close)
 	return s
 }
