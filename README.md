@@ -146,6 +146,7 @@ older refuses the action lists of the five kinds that carry the member, so it li
 Import list, detail and shell contribution types from `@omniviewdev/runtime/ui/pages/v1`.
 This entry is types only, not a shared runtime module. The tests take the prose guard (`expectNoProse`) from `@omniviewdev/runtime/ui/testing`, which no bundle imports.
 To build against a newer host, move `@omniviewdev/kit`, `runtime` and `vite-plugin` in `ui/package.json` to one published version and run `pnpm install`.
+`.github/workflows/bump-host-packages.yml` on `main` does this once a day in one pull request (branch `ci/host-packages`). Its red checks mean that the plugin uses something the host changed.
 
 This plugin builds against the **published** point package although its source is `ui/extension-points/`. A change of a point therefore goes in two steps:
 change the source and raise its version, merge, then pin what the merge published. `pnpm run test:scripts` holds the pinned package equal to the source
