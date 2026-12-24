@@ -203,11 +203,14 @@
     {
       "name": "kubernetes.helm.action",
       "files": [
-        "pkg/plugin/helm/operations.go"
+        "pkg/plugin/helm/operations.go",
+        "pkg/plugin/resource/helm_releases.go"
       ],
       "attributes": [
         "action",
         "error.class",
+        "error.reason",
+        "error.type",
         "k8s.reason",
         "k8s.status_code",
         "outcome",
@@ -354,7 +357,8 @@
     {
       "name": "kubernetes.helm.release.list",
       "files": [
-        "pkg/plugin/helm/storage.go"
+        "pkg/plugin/helm/storage.go",
+        "pkg/plugin/resource/helm_list_span.go"
       ],
       "attributes": [
         "bytes",

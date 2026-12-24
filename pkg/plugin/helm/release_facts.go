@@ -1,14 +1,13 @@
 package helm
 
 import (
-	"container/list"
-	"os"
-	"sync"
-	"weak"
+	"cmp"
+	"encoding/json"
 
-	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/release"
 )
 
@@ -16,139 +15,42 @@ const (
 	// maxReleaseFactsBytes bounds the derived facts of one release: a release
 	// whose membership exceeds it carries its chart facts without members.
 	maxReleaseFactsBytes = 512 << 10
-	// releaseCacheBytes bounds the encoded records releaseCache holds for every
-	// connection together; a record above releaseCacheEntryBytes is never held.
-	releaseCacheBytes      = 32 << 20
-	releaseCacheEntryBytes = releaseCacheBytes / 4
 )
 
-// connectionKinds returns the native kinds of a connection's catalog, which
-// address the members of its releases, or nil before the catalog is known.
-func (h *HelmAncillary) connectionKinds(connection string) *facts.Kinds {
-	if h.kinds == nil {
+// KeptFacts is what the facts of a stored release are derived from, without its manifest, its values and its
+// templates. The members are resolved again for each answer, because a cluster can come to serve their kinds later.
+type KeptFacts struct {
+	facts      map[string]resource.FactValue
+	icon       string
+	membership *releaseMembership
+	// namespace is where the release was installed, which is not always where its records are.
+	namespace string
+}
+
+// KeepFacts reads them from the JSON of a stored record and the objects of its manifest. It answers nil when there are none.
+func KeepFacts(record []byte, objects []manifests.Entry) *KeptFacts {
+	var stored struct {
+		Info      *release.Info
+		Manifest  string
+		Namespace string
+		Chart     *struct {
+			Metadata *chart.Metadata
+			Lock     *chart.Lock
+		}
+	}
+	if json.Unmarshal(record, &stored) != nil || stored.Chart == nil {
 		return nil
 	}
-	return h.kinds(connection)
+	return keepFacts(&release.Release{Namespace: stored.Namespace, Info: stored.Info, Manifest: stored.Manifest, Chart: &chart.Chart{Metadata: stored.Chart.Metadata, Lock: stored.Chart.Lock}}, objects)
 }
 
-// releaseRecord is the record of an installed release with the facts derived
-// from it while it is in memory; kinds addresses its members.
-func releaseRecord(kinds *facts.Kinds, ref resource.ResourceReference, snapshot namedReleaseSnapshot) (resource.Record, error) {
-	record, err := helmReleaseRecord(ref, snapshot)
-	if err != nil {
-		return resource.Record{}, err
-	}
-	record.Derived = releaseDerived(snapshot.release, ref, kinds)
-	return record, nil
-}
-
-// releaseCost is a record's share of a source page on the wire.
-type releaseCost struct{ bytes, nodes, fields int }
-
-func releaseRecordCost(record resource.Record) (releaseCost, error) {
-	bytes, nodes, fields, err := resource.SourceRecordWireCost(record)
-	return releaseCost{bytes: bytes, nodes: nodes, fields: fields}, err
-}
-
-// releaseCacheKey names one installed release as one connection generation
-// (its client, and so its credentials) reads it.
-type releaseCacheKey struct {
-	client                                                   weak.Pointer[clients.ClientSet]
-	connection, provider, authority, driver, namespace, name string
-}
-
-func newReleaseCacheKey(client *clients.ClientSet, target resource.ReadTarget, namespace, name string) releaseCacheKey {
-	return releaseCacheKey{
-		client: weak.Make(client), connection: target.Route.Connection, provider: target.Provider, authority: target.Authority,
-		driver: os.Getenv("HELM_DRIVER"), namespace: namespace, name: name,
-	}
-}
-
-// releaseStorage is the stored state of a release's latest revision. Helm
-// rewrites a revision in place as it moves from pending to deployed to
-// superseded: that changes the storage object's resourceVersion, never its UID
-// or the revision number, so all three identify the state.
-type releaseStorage struct {
-	uid, resourceVersion string
-	version              int
-}
-
-type releaseCacheEntry struct {
-	key     releaseCacheKey
-	storage releaseStorage
-	kinds   *facts.Kinds // the catalog the member links were resolved against
-	record  resource.Record
-	cost    releaseCost
-	element *list.Element
-}
-
-// releaseRecordCache keeps the records of installed releases, so that a release
-// whose storage state is unchanged since the same connection generation last
-// read it is neither fetched nor decoded again: the metadata listing naming its
-// state is the read's own authorized observation. Held records are shared and
-// never modified. The least recently used go first beyond releaseCacheBytes.
-type releaseRecordCache struct {
-	mu      sync.Mutex
-	bytes   int
-	recent  list.List // *releaseCacheEntry, most recently used first
-	entries map[releaseCacheKey]*releaseCacheEntry
-}
-
-var releaseCache releaseRecordCache
-
-// lookup returns the record held for a release in this storage state, with
-// member links resolved against the same catalog kinds.
-func (c *releaseRecordCache) lookup(key releaseCacheKey, storage releaseStorage, kinds *facts.Kinds) (resource.Record, releaseCost, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	entry := c.entries[key]
-	if entry == nil || entry.storage != storage || entry.kinds != kinds {
-		return resource.Record{}, releaseCost{}, false
-	}
-	c.recent.MoveToFront(entry.element)
-	return entry.record, entry.cost, true
-}
-
-// hold keeps a record for later reads of the same storage state.
-func (c *releaseRecordCache) hold(key releaseCacheKey, storage releaseStorage, kinds *facts.Kinds, record resource.Record, cost releaseCost) {
-	if storage.uid == "" || storage.resourceVersion == "" || cost.bytes > releaseCacheEntryBytes {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.entries == nil {
-		c.entries = make(map[releaseCacheKey]*releaseCacheEntry)
-	}
-	if prior := c.entries[key]; prior != nil {
-		c.drop(prior)
-	}
-	entry := &releaseCacheEntry{key: key, storage: storage, kinds: kinds, record: record, cost: cost}
-	entry.element = c.recent.PushFront(entry)
-	c.entries[key] = entry
-	c.bytes += cost.bytes
-	for c.bytes > releaseCacheBytes {
-		c.drop(c.recent.Back().Value.(*releaseCacheEntry))
-	}
-}
-
-func (c *releaseRecordCache) drop(entry *releaseCacheEntry) {
-	c.recent.Remove(entry.element)
-	delete(c.entries, entry.key)
-	c.bytes -= entry.cost.bytes
-}
-
-// releaseDerived derives the facts of an installed release: its chart's name,
-// version, icon and sources and, for a deployed release, a member link to every
-// rendered member the connection's catalog can address, carrying the facts of
-// the chart that rendered it.
-func releaseDerived(rel *release.Release, ref resource.ResourceReference, kinds *facts.Kinds) *resource.DerivedFacts {
+func keepFacts(rel *release.Release, objects []manifests.Entry) *KeptFacts {
 	if rel.Chart == nil || rel.Chart.Metadata == nil {
 		return nil
 	}
 	meta := rel.Chart.Metadata
 	icon, hasIcon := chartIcon(meta.Icon)
 	sources := chartSources(meta.Sources)
-	derived := &resource.DerivedFacts{}
 	entity := make(map[string]resource.FactValue, 4)
 	if chartSegment(meta.Name) && len(meta.Name) <= resource.MaxFactTextBytes {
 		entity[facts.Chart] = resource.StringFact(meta.Name)
@@ -162,11 +64,20 @@ func releaseDerived(rel *release.Release, ref resource.ResourceReference, kinds 
 	if len(sources) != 0 {
 		entity[facts.ChartSources] = resource.StringsFact(sources)
 	}
-	if len(entity) != 0 {
-		derived.Facts = entity
+	return &KeptFacts{facts: entity, icon: icon, membership: membershipOf(rel, objects), namespace: rel.Namespace}
+}
+
+// Derive answers the facts of the release at ref with the kinds that the cluster serves now.
+func (k *KeptFacts) Derive(ref resource.ResourceReference, kinds *facts.Kinds) *resource.DerivedFacts {
+	if k == nil {
+		return nil
 	}
-	if membership := membershipOf(rel); membership != nil {
-		derived.Links = memberLinks(membership, ref, kinds, icon)
+	derived := &resource.DerivedFacts{}
+	if len(k.facts) != 0 {
+		derived.Facts = k.facts
+	}
+	if k.membership != nil {
+		derived.Links = memberLinks(k.membership, ref, cmp.Or(k.namespace, namespaceOf(ref)), kinds, k.icon)
 		if resource.DerivedWireSize(*derived) > maxReleaseFactsBytes {
 			derived.Links = nil
 		}
@@ -186,8 +97,7 @@ type memberAddress struct {
 // members that resolve to the same object. A namespaced member without a
 // namespace in the manifest lives in the release namespace. Members rendered by
 // one chart share its facts.
-func memberLinks(membership *releaseMembership, ref resource.ResourceReference, kinds *facts.Kinds, icon string) []resource.DerivedLink {
-	releaseNamespace := namespaceOf(ref)
+func memberLinks(membership *releaseMembership, ref resource.ResourceReference, releaseNamespace string, kinds *facts.Kinds, icon string) []resource.DerivedLink {
 	chartFacts := make(map[string]map[string]resource.FactValue, len(membership.charts))
 	scopes := make(map[string][]resource.ScopeEntry, 1)
 	indices := make(map[memberAddress]int, len(membership.members))

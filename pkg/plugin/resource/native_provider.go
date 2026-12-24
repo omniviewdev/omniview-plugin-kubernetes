@@ -97,6 +97,8 @@ type kubernetesProvider struct {
 	helmTypes        []resourcev2.ResourceType
 	helmDefinitions  map[string]resourcev2.ResourceDefinition
 	helmAncillary    *helm.HelmAncillary
+	helmClients      helmClients
+	catalogChanges   catalogChanges
 	logger           *zap.SugaredLogger
 }
 
@@ -128,11 +130,11 @@ func newKubernetesProvider(logger *zap.SugaredLogger, retireMetrics func(string)
 		helpers:         nativeSpecializedHelpers(logger),
 		relationships:   relationships,
 		keys:            resourcers.KeyTable(),
-		helmTypes:       helm.HelmResourceTypes(),
-		helmDefinitions: helm.HelmResourceDefinitions(),
+		helmTypes:       helmResourceTypes(),
+		helmDefinitions: helmResourceDefinitions(),
 		logger:          logger,
 	}
-	provider.helmAncillary = helm.NewHelmAncillary(logger, provider.nativeKinds)
+	provider.helmAncillary = helm.NewHelmAncillary(logger)
 	controller, err := resourcev2.NewController(resourcev2.Config[clients.ClientSet]{
 		DynamicSources:          true,
 		DynamicStreamingActions: true,
@@ -140,7 +142,7 @@ func newKubernetesProvider(logger *zap.SugaredLogger, retireMetrics func(string)
 		// Every listed connection carries its context's name, the ID it had before (formerIDs).
 		ConnectionFormerIDs: true,
 		Catalog:             provider.catalog,
-		Registrations:       append(provider.helmAncillary.Registrations(), auditRegistration()),
+		Registrations:       append(provider.helmRegistrations(), auditRegistration()),
 		ResolveRegistration: provider.registration,
 		ConnectionActions:   &editorConnectionActions,
 		ErrorClassifier:     &kubeErrorClassifier{},

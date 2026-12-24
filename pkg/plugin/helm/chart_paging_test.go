@@ -126,7 +126,6 @@ func TestHelmEmptySelectionSkipsNativeAndFilesystemAcquisition(t *testing.T) {
 		typ   string
 		scope resource.QueryScope
 	}{
-		{"release namespace", ReleaseType, resource.QueryScope{{Dimension: "namespace", Match: resource.ScopeOneOf, Values: &empty}}},
 		{"repository domain", RepositoryType, resource.QueryScope{{Dimension: "domain", Match: resource.ScopeOneOf, Values: &empty}}},
 		{"chart domain", ChartType, resource.QueryScope{{Dimension: "domain", Match: resource.ScopeOneOf, Values: &empty}, {Dimension: "repository", Match: resource.ScopeOneOf, Values: &repository}}},
 		{"chart repository", ChartType, resource.QueryScope{{Dimension: "domain", Match: resource.ScopeOneOf, Values: &domain}, {Dimension: "repository", Match: resource.ScopeOneOf, Values: &empty}}},

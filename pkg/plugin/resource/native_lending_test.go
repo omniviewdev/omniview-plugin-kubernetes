@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/omniview/kubernetes/pkg/plugin/helm"
+	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -252,4 +254,25 @@ func TestEveryTypeOfThePluginIsDecidedAsLentOrNever(t *testing.T) {
 	slices.Sort(never)
 	require.Equal(t, neverLentTypes, never, "the types that no other plugin reads")
 	require.Equal(t, lentTypes, lent, "a type that is new here is lent to other plugins: mark it, or add it to the list")
+}
+
+// A release holds the values of its chart, and its record is a Secret or a ConfigMap. The module describes the type
+// anew, with formats of its own, so its mark is looked at apart from the list above.
+func TestHelmReleasesAndTheirRecordsAreNeverLent(t *testing.T) {
+	types := make(map[string]resourcev2.ResourceType)
+	for _, typ := range everyType(t).catalog.Types {
+		types[typ.Type] = typ
+	}
+	for _, token := range []string{helm.ReleaseType, helm.RepositoryType, "k8s:/secrets", "k8s:/configmaps"} {
+		typ, ok := types[token]
+		require.True(t, ok, token)
+		require.True(t, typ.HiddenFromAgents() || typ.History != nil && typ.History.Sensitive, "%s is lent", token)
+	}
+	require.Contains(t, slices.Collect(func(yield func(string) bool) {
+		for _, format := range types[helm.ReleaseType].Representations {
+			if !yield(format.ID) {
+				return
+			}
+		}
+	}), "helm.release.detail", "the type is the module's")
 }

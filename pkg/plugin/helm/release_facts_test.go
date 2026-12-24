@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/require"
-	"go.uber.org/zap"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/release"
 )
@@ -144,7 +144,7 @@ func TestReleaseFactsLinkMembersToTheirSupplyingChart(t *testing.T) {
 	require.Nil(t, releaseDerived(stackRelease(stackManifest), releaseRef(), nil).Links, "members of a connection without a catalog cannot be addressed")
 
 	var oversized strings.Builder
-	for i := range membershipManifestDocuments + 1 {
+	for i := range membershipManifestObjects + 1 {
 		fmt.Fprintf(&oversized, "---\n# Source: kube-prometheus-stack/templates/configmap.yaml\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: config-%d\n", i)
 	}
 	require.Nil(t, releaseDerived(stackRelease(oversized.String()), releaseRef(), stackKinds()).Links, "a manifest over the document bound proves no membership")
@@ -177,119 +177,10 @@ metadata:
 	require.Equal(t, member("k8s:/configmaps", "other", "elsewhere"), derived.Links[0].Target)
 }
 
-// An idle release source is re-read periodically: a release whose storage is
-// unchanged is neither fetched nor decoded again, while Helm's in-place rewrite
-// of a revision (pending to deployed: same UID and revision) is read again.
-func TestEnumerateReleasesReusesUnchangedStorage(t *testing.T) {
-	t.Setenv("HELM_DRIVER", "secrets")
-	fake := newHelmStorageFake(t, []string{"app", "web"}, 2)
-	client, ctx := fake.client(t)
-	first := enumerateAll(t, ctx, client, 256)
-	require.EqualValues(t, 2, fake.secretGets.Load())
-
-	fake.reset()
-	require.Equal(t, first, enumerateAll(t, ctx, client, 256))
-	require.EqualValues(t, 0, fake.secretGets.Load(), "unchanged storage is read again")
-
-	for i := range fake.secrets {
-		if fake.secrets[i].Name == "sh.helm.release.v1.web.v2" {
-			fake.secrets[i].ResourceVersion = "2"
-		}
+func releaseDerived(rel *release.Release, ref resource.ResourceReference, kinds *facts.Kinds) *resource.DerivedFacts {
+	var objects []manifests.Entry
+	if _, cut := manifests.NewDocuments().Each(rel.Manifest, func(e manifests.Entry) { objects = append(objects, e) }); cut {
+		objects = nil
 	}
-	fake.reset()
-	require.Equal(t, first, enumerateAll(t, ctx, client, 256))
-	require.Equal(t, map[string]int{"sh.helm.release.v1.web.v2": 1}, fake.gets, "only the rewritten revision is read again")
-
-	other, otherCtx := fake.client(t)
-	fake.reset()
-	enumerateAll(t, otherCtx, other, 256)
-	require.EqualValues(t, 2, fake.secretGets.Load(), "another connection generation reads storage with its own credentials")
-}
-
-// Member links cost several wire messages each: releases that together exceed
-// the frame's node limit are split across pages, never refused.
-func TestEnumerateReleasesBudgetsPagesByWireNodes(t *testing.T) {
-	t.Setenv("HELM_DRIVER", "secrets")
-	// Fill most of the node budget with cheap list values. The derived
-	// member links must still be what tips the records over the limit.
-	const releases, members = 14, 128
-	// A null list entry costs two wire nodes; leave room for 512 nodes per release.
-	config := map[string]any{"values": make([]any, (resource.MaxValueNodes/releases-512)/2)}
-	var manifest strings.Builder
-	for i := range members {
-		fmt.Fprintf(&manifest, "---\n# Source: wide/templates/config.yaml\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: config-%d\n", i)
-	}
-	fake := &helmStorageFake{gets: map[string]int{}}
-	for i := range releases {
-		fake.add(t, &release.Release{
-			Name: fmt.Sprintf("wide-%02d", i), Namespace: "selected", Version: 1,
-			Config:   config,
-			Info:     &release.Info{Status: release.StatusDeployed},
-			Chart:    &chart.Chart{Metadata: &chart.Metadata{Name: "wide", Version: "1.0.0"}},
-			Manifest: manifest.String(),
-		})
-	}
-	client, ctx := fake.client(t)
-	kinds := facts.NewKinds(1)
-	kinds.Add("", "ConfigMap", "k8s:/configmaps", true)
-	h := NewHelmAncillary(zap.NewNop().Sugar(), func(string) *facts.Kinds { return kinds })
-	pages, total, allNodes := 0, 0, 0
-	var cursor *string
-	for {
-		page, err := h.Enumerate(ctx, client, resource.EnumerateRequest{Target: enumerateTarget(), PageSize: 256, Cursor: cursor})
-		require.NoError(t, err)
-		_, nodes, fields, err := resource.SourcePageWireCost(page)
-		require.NoError(t, err)
-		require.LessOrEqual(t, nodes, resource.MaxValueNodes)
-		require.LessOrEqual(t, fields, resource.MaxWireFields)
-		for _, record := range page.Records {
-			require.Len(t, record.Derived.Links, members)
-		}
-		if pages == 0 {
-			// Every release has the same shape, so measure one without links.
-			require.NotEmpty(t, page.Records)
-			record := page.Records[0]
-			derived := *record.Derived
-			derived.Links = nil
-			record.Derived = &derived
-			_, recordNodes, _, err := resource.SourceRecordWireCost(record)
-			require.NoError(t, err)
-			require.Less(t, releases*recordNodes, resource.MaxValueNodes, "without member links the records must fit")
-		}
-		pages++
-		total += len(page.Records)
-		allNodes += nodes
-		if page.NextCursor == nil {
-			break
-		}
-		cursor = page.NextCursor
-	}
-	require.Greater(t, allNodes, resource.MaxValueNodes, "the releases must not fit one page")
-	require.Greater(t, pages, 1)
-	require.Equal(t, releases, total)
-	require.EqualValues(t, releases, fake.secretGets.Load(), "a page listed again reads no release twice")
-}
-
-func TestHelmReleaseGetCarriesDerivedFacts(t *testing.T) {
-	fixture := newHelmReleaseActionFixture(t)
-	fixture.installed.Manifest = "---\n# Source: fixture/templates/config.yaml\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: settings\n"
-	fixture.store(t, fixture.installed, "storage-uid")
-	kinds := facts.NewKinds(1)
-	kinds.Add("", "ConfigMap", "k8s:/configmaps", true)
-	fixture.ancillary.kinds = func(connection string) *facts.Kinds {
-		require.Equal(t, "owned-cluster", connection)
-		return kinds
-	}
-	record, err := fixture.ancillary.Get(fixture.ctx, fixture.client, resource.GetRequest{
-		Route: resource.AccessRoute{Connection: "owned-cluster"}, Reference: fixture.reference, Representation: helmRepresentation,
-	})
-	require.NoError(t, err)
-	require.NotNil(t, record.Derived)
-	require.NoError(t, resource.ValidateDerivedFacts(releaseDescriptor(), *record.Derived))
-	require.Equal(t, "fixture", *record.Derived.Facts[facts.Chart].String)
-	require.Len(t, record.Derived.Links, 1)
-	require.Equal(t, resource.ResourceAddress{Provider: "kubernetes", Authority: "fixture-authority", Type: "k8s:/configmaps", ID: "settings",
-		Scope: []resource.ScopeEntry{{Dimension: "namespace", Value: "selected"}}}, record.Derived.Links[0].Target.Address)
-	_, hasProvenance := record.Body.Map["visualProvenance"]
-	require.False(t, hasProvenance, "membership travels as derived facts, not in the release body")
+	return keepFacts(rel, objects).Derive(ref, kinds)
 }

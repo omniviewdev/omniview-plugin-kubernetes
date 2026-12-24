@@ -4,8 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
+
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
 
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 )
@@ -60,14 +63,18 @@ func actionNamespace(request resource.ActionRequest) (string, error) {
 	if err := resource.ValidateScope(target.Scope); err != nil {
 		return "", err
 	}
+	// Any name is no selection: the input names the new release.
+	scope := slices.DeleteFunc(slices.Clone(target.Scope), func(c resource.ScopeConstraint) bool {
+		return target.Type == ReleaseType && c.Dimension == "name" && c.Match == resource.ScopeAny
+	})
 	dimension := "domain"
 	if target.Type == ReleaseType {
 		dimension = "namespace"
 	}
-	if len(target.Scope) != 1 {
+	if len(scope) != 1 {
 		return "", resource.NewError("INVALID_REQUEST", "Helm type action requires exactly one scope dimension")
 	}
-	constraint := target.Scope[0]
+	constraint := scope[0]
 	if constraint.Dimension != dimension || constraint.Match != resource.ScopeOneOf || constraint.Values == nil || len(*constraint.Values) != 1 || (*constraint.Values)[0] == "" {
 		return "", resource.NewError("INVALID_REQUEST", "Helm type action requires one exact native scope")
 	}
@@ -108,15 +115,6 @@ func helmRecord(ref resource.ResourceReference, body map[string]interface{}) (re
 	return record, nil
 }
 
-func helmReleaseRecord(ref resource.ResourceReference, snapshot namedReleaseSnapshot) (resource.Record, error) {
-	record, err := helmRecord(ref, releaseToMap(snapshot.release))
-	if err != nil {
-		return resource.Record{}, err
-	}
-	record.SourceRevision = snapshot.sourceRevision()
-	return record, nil
-}
-
 func (snapshot *namedReleaseSnapshot) sourceRevision() *string {
 	if snapshot.revision != nil {
 		return snapshot.revision
@@ -136,16 +134,14 @@ func helmReleaseSourceRevision(version int, uid string, deployed time.Time) *str
 	if version < 1 || (uid == "" && deployed.IsZero()) {
 		return nil
 	}
+	if uid != "" {
+		return helmreleases.SourceRevision(version, uid)
+	}
 	var buffer [128]byte
 	data := strconv.AppendInt(buffer[:0], int64(version), 10)
 	data = append(data, 0)
-	if uid != "" {
-		data = append(data, "uid:"...)
-		data = append(data, uid...)
-	} else {
-		data = append(data, "first_deployed:"...)
-		data = deployed.UTC().AppendFormat(data, time.RFC3339Nano)
-	}
+	data = append(data, "first_deployed:"...)
+	data = deployed.UTC().AppendFormat(data, time.RFC3339Nano)
 	digest := sha256.Sum256(data)
 	revision := hex.EncodeToString(digest[:])
 	return &revision
@@ -179,9 +175,6 @@ func queryScope(t resource.ReadTarget) ([]resource.ScopeEntry, error) {
 		return nil, err
 	}
 	dimension, value := "domain", helmLocalDomain
-	if t.Type == ReleaseType {
-		dimension, value = "namespace", ""
-	}
 	empty := false
 	for _, constraint := range t.Scope {
 		repository := t.Type == ChartType && constraint.Dimension == "repository"
@@ -207,7 +200,7 @@ func queryScope(t resource.ReadTarget) ([]resource.ScopeEntry, error) {
 		if len(values) != 1 {
 			return nil, fmt.Errorf("Helm enumeration requires any scope or one exact native scope")
 		}
-		if dimension == "namespace" && values[0] == "" || dimension == "domain" && values[0] != helmLocalDomain {
+		if values[0] != helmLocalDomain {
 			return nil, fmt.Errorf("invalid Helm native scope")
 		}
 		value = values[0]
@@ -217,6 +210,7 @@ func queryScope(t resource.ReadTarget) ([]resource.ScopeEntry, error) {
 	}
 	return []resource.ScopeEntry{{Dimension: dimension, Value: value}}, nil
 }
+
 func finishPage(records []resource.Record, offset, size int, more bool) resource.SourcePage {
 	p := resource.SourcePage{Records: records, Count: resource.Count{Kind: "unknown"}, Coverage: resource.Coverage{Kind: "complete"}, Consistency: resource.ConsistencyBestEffort}
 	if more {
