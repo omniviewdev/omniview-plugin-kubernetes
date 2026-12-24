@@ -1,9 +1,10 @@
 import type { DetailKvRow } from '@omniviewdev/runtime/ui/pages/v1';
 
+import { releaseTarget } from '../../helm';
 import type { Resolve } from '../definition';
 
 import { controllerOf, type DetailMeta } from './object';
-import { momentFact, refFact, textFact } from './overview';
+import { cellFact, momentFact, refFact, textFact } from './overview';
 
 // Who made an object and who keeps it, from what the object says of itself and nothing else: the owner that controls it (a link, where the plugin has a page for the kind), the tool that manages it (`app.kubernetes.io/managed-by`) and, for a
 // Helm release, the release's name. A page that wants more of a release (a Secret that Helm keeps it in) reads its labels (`helmRelease`). Pure: the metadata is the object's own, and no other object is looked at.
@@ -23,13 +24,17 @@ export function ownerFact(meta: DetailMeta, resolve: Resolve | undefined): Detai
 /** The tool that says it manages the object (`Helm`, `kustomize`), as it writes itself. */
 export const managedByFact = (meta: DetailMeta): DetailKvRow | undefined => textFact('managedBy', 'Managed by', meta.labels[MANAGED_BY]);
 
-/** The Helm release the object belongs to, when Helm says so in the annotations it writes (`meta.helm.sh/release-name`), with the chart and the release's namespace in the tip when it says them. */
+/** The Helm release the object belongs to, when Helm says so in the annotations it writes (`meta.helm.sh/release-name`), with the chart and the release's namespace in the tip when it says them. It is a link to the release where both its names are there: the page then says whether Helm still stores it. */
 export function helmReleaseFact(meta: DetailMeta): DetailKvRow | undefined {
   const name = meta.annotations[HELM_NAME];
   const chart = meta.labels[HELM_CHART];
   const namespace = meta.annotations[HELM_NAMESPACE];
   const tip = [chart === undefined ? undefined : `Chart ${chart}`, namespace === undefined ? undefined : `Release namespace ${namespace}`].filter((part): part is string => part !== undefined).join(' · ');
-  return textFact('helmRelease', 'Helm release', name, tip === '' ? {} : { tip });
+  if (name === undefined || name === '' || namespace === undefined || namespace === '') {
+    return textFact('helmRelease', 'Helm release', name, tip === '' ? {} : { tip });
+  }
+
+  return cellFact('helmRelease', 'Helm release', { kind: 'ref', text: name, to: releaseTarget({ name, namespace }), ...(tip === '' ? {} : { tip }) });
 }
 
 /** What Helm writes of a release on the Secret it keeps the release in (`helm.sh/release.v1`): the release's name, its revision and its status are its labels, and the time it was last written, in seconds, is `modifiedAt`. */

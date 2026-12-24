@@ -1,0 +1,82 @@
+import type { IconName } from '@omniviewdev/kit';
+
+import { match, valueOf, type Connection, type Known, type LiveObject, type Member, type ObjectRef, type ReleaseFacts, type Shown } from './facts';
+import { age, hookFace, lastSeen, plural, rev, revRange, unanswered, unseen, type Face } from './words';
+
+/** The glyph of a release: its own, then that of its kind, then one that needs no store. */
+export const releaseGlyph = ({ releaseVisual: type }: Connection, visual?: string) => ({ type, visual, fallback: 'package' as const });
+
+export const releaseTile = ({ releaseVisual: type }: Connection, visual?: string) => ({ type, icon: 'package' as const, tone: 'blue' as const, visual });
+
+export const shownText = (value: Shown, instead = 'value hidden') => value.masked ? instead : value.text;
+
+// ---- Objects ----
+
+const icons: Readonly<Record<string, IconName>> = {
+  Deployment: 'boxes', StatefulSet: 'database', DaemonSet: 'layers', ReplicaSet: 'layers', Pod: 'box', Job: 'workflow', CronJob: 'clock', Service: 'network', Ingress: 'globe',
+  ConfigMap: 'file-cog', Secret: 'key-round', ServiceAccount: 'user', PodDisruptionBudget: 'shield', PersistentVolumeClaim: 'hard-drive',
+};
+
+/** The glyph of an object: that of its kind in the window, then one that needs no store. */
+export const glyphOf = ({ objectVisual }: Connection, ref: ObjectRef) => ({ type: objectVisual?.(ref), fallback: icons[ref.kind] ?? 'box' as const });
+
+export const titleOf = ({ kind, name }: ObjectRef) => `${kind} ${name}`;
+
+const workloads: Readonly<Record<string, readonly string[]>> = { apps: ['DaemonSet', 'Deployment', 'ReplicaSet', 'StatefulSet'], batch: ['CronJob', 'Job'], '': ['Pod', 'ReplicationController'] };
+
+/** A kind that Kubernetes itself runs Pods for. Another kind can run Pods as well, but nothing stored says so. */
+export const isWorkload = ({ group, kind }: ObjectRef) => Object.hasOwn(workloads, group) && workloads[group].includes(kind);
+
+export const isPod = ({ group, kind }: ObjectRef) => group === '' && kind === 'Pod';
+
+/** What to say of an object, whether it was read or not. A hook has the result that Helm stored. */
+export function stateOf(member: Member): Face {
+  if (member.relation === 'hook') return hookFace(member.hook.status);
+  return liveFace(member.live);
+}
+
+export const liveFace = (live: Known<LiveObject>) =>
+  match<LiveObject, Face>(live, { known: value => value.state, stale: value => lastSeen(value.state.label), denied: () => unseen.denied, absent: ({ expected }) => expected ? unseen.missing : unseen.absent, unknown: (_, word) => word ? unanswered(word) : unseen.unknown });
+
+/** A verdict that asks for a look. An object that could not be read is one: nobody knows how it is. */
+export const isIssue = (member: Member) => ['attention', 'error'].includes(stateOf(member).role);
+
+export const isFailing = (member: Member) => member.relation === 'hook' ? member.hook.status === 'Failed' : liveFace(member.live).role === 'error' || valueOf(member.live)?.problem !== undefined;
+
+export function issueOf(member: Member, now: string): string | undefined {
+  if (member.relation === 'hook') return member.hook.message ?? member.hook.reason;
+  if (member.live.state === 'denied') return `Needs ${member.live.needs}`;
+  if (member.live.state === 'absent') return member.live.expected ? undefined : member.live.reason;
+  if (member.live.state === 'unknown') return undefined;
+  const problem = valueOf(member.live)?.problem;
+  return problem && [problem.title, problem.since && age(problem.since, now)].filter(Boolean).join(' · ');
+}
+
+/** `current` or `previous`, where a workload has more than one ReplicaSet. */
+export const rolloutOf = ({ live }: Member) => valueOf(live)?.rollout;
+
+/** Where the release says so: `r42 · deployment.yaml`, `ReplicaSet · r42`, `r43 · pre-upgrade`. */
+export function evidenceOf(member: Member, { coverage, members }: ReleaseFacts): string {
+  if (member.relation === 'hook') return `${rev(member.revision)} · ${member.hook.events}`;
+  if (member.relation === 'manifest') return `${rev(coverage.revision)} · ${member.file ?? 'manifest'}`;
+  const owner = members.find(item => item.id === member.owner);
+  // A Pod has the template of the set that owns it.
+  const template = member.template ?? (owner?.relation === 'controller' ? owner.template : undefined);
+  return [owner?.ref.kind ?? 'Unknown owner', template && revRange(template), rolloutOf(member) ?? (owner && rolloutOf(owner))].filter(Boolean).join(' · ');
+}
+
+const network = ['Service', 'Ingress', 'IngressClass', 'NetworkPolicy', 'HTTPRoute', 'Gateway', 'Endpoints', 'EndpointSlice'];
+/** What runs Pods, then what leads to them, then what they need. */
+export const stepOf = (ref: ObjectRef) => isWorkload(ref) ? 0 : network.includes(ref.kind) ? 1 : 2;
+
+/** Of a Pod only its end is its own. */
+export const podTail = () => 5;
+
+/** The state of a Pod in a table. One that runs now and was started again and again is not a quiet one. */
+export function podStatus(pod: Member): Face {
+  const shown = liveFace(pod.live), restarts = valueOf(pod.live)?.pod?.restarts ?? 0;
+  return shown.role === 'healthy' && restarts > 0 ? { ...shown, label: `${shown.label} · ${plural(restarts, 'restart')}` } : shown;
+}
+
+/** A column of states is wider while they are only the last that were seen, because each says so. */
+export const stateWidth = (members: readonly Member[], usual: number) => members.some(({ live }) => live.state === 'stale') ? usual + 44 : usual;

@@ -1,0 +1,130 @@
+import { describe, expect, it } from 'vitest';
+
+import { liveOf } from './live';
+import { valueOf } from './views/facts';
+
+// The answer of the followed read, as the backend writes it: what the workloads made, what is behind the Services, and which part gave no answer.
+
+const release = { name: 'web', namespace: 'shop' };
+const known = (value: unknown) => ({ state: 'known', value });
+const listed = (...items: unknown[]) => known({ items, more: 0 });
+const pod = (name: string, more: Record<string, unknown> = {}) => ({ name, uid: name, created: '2026-12-23T19:00:00Z', word: 'ready', restarts: 0, replicaSet: 'web-1', node: 'worker-1', ...more });
+const workload = (kind: string, name: string, pods: unknown, more: Record<string, unknown> = {}) =>
+  ({ id: `apps/${kind}//${name}`, kind, name, namespace: 'shop', state: 'observed', health: known({ word: 'ready', ready: 1, desired: 1, failing: [] }), pods, ...more });
+const service = { id: '/Service//web', kind: 'Service', name: 'web', namespace: 'shop', state: 'observed' };
+const answer = (objects: readonly unknown[], more: Record<string, unknown> = {}) => liveOf({
+  revision: 3, status: 'deployed', at: '2026-12-23T19:10:00Z', health: known({ word: 'ready', ready: 1, desired: 1, failing: [] }), objects,
+  services: listed(), ingresses: listed(), budgets: listed(), autoscalers: listed(), ...more,
+}, release, false)!;
+
+describe('the Pods of a release', () => {
+  const sets = known({ more: 0, items: [{ name: 'web-1', uid: 's', created: '2026-12-23T19:00:00Z', revision: 3, newest: true, ready: 1, desired: 1 }] });
+
+  it('stand under the ReplicaSet that made them, and under the workload when none did', () => {
+    const live = answer([
+      workload('Deployment', 'web', known({ total: 1, ready: 1, more: 0, items: [pod('web-1-a')] }), { replicaSets: sets }),
+      workload('StatefulSet', 'db', known({ total: 1, ready: 1, more: 0, items: [pod('db-0', { replicaSet: undefined })] })),
+    ]);
+    const by = new Map(live.made.map((item) => [item.ref.name, item]));
+    expect(by.get('web-1-a')).toMatchObject({ relation: 'controller', owner: by.get('web-1')!.id });
+    expect(by.get('db-0')).toMatchObject({ relation: 'controller', owner: 'apps/StatefulSet//db' });
+    expect(live.pods).toEqual({ state: 'known', value: { total: 2, ready: 2, more: 0, gap: undefined } });
+  });
+
+  it('are counted as far as they are known, with the reason for the rest', () => {
+    const some = answer([workload('Deployment', 'web', known({ total: 2000, ready: 1990, more: 1999, items: [pod('web-1-a')] })), workload('DaemonSet', 'agent', { state: 'denied', needs: 'list pods in shop' })]);
+    expect(some.pods).toMatchObject({ state: 'known', value: { total: 2000, ready: 1990, more: 1999, gap: { state: 'denied', needs: 'list pods in shop' } } });
+    expect(answer([workload('DaemonSet', 'agent', { state: 'denied', needs: 'list pods in shop' })]).pods).toMatchObject({ state: 'denied' });
+  });
+
+  it('say why one of them does not run, and are no problem while they only wait', () => {
+    const cause = { problem: true, reason: 'ImagePullBackOff', message: 'The image "registry.invalid/web:1" could not be pulled. The registry has no such host.', container: 'web', image: 'registry.invalid/web:1' };
+    const live = answer([workload('Deployment', 'web', known({ total: 2, ready: 0, more: 0, items: [pod('a', { cause }), pod('b', { node: undefined, cause: { problem: false, reason: 'Unschedulable' } })] }))]);
+    const [bad, waiting] = live.made.map((item) => valueOf(item.live)!);
+    expect(bad).toMatchObject({ state: { role: 'error', label: 'ImagePullBackOff' }, problem: { title: 'Image not pulled: registry.invalid/web:1', brief: 'web:1', message: 'Container web: ImagePullBackOff. The registry has no such host.' }, pod: { ready: false } });
+    expect(waiting).toMatchObject({ state: { role: 'progress', label: 'Unschedulable' } });
+    expect(waiting?.problem).toBeUndefined();
+  });
+
+  it('name the word of Kubernetes where the message is withheld or missing, so that a cause is never a blank', () => {
+    const titleOf = (cause: Record<string, unknown>) => valueOf(answer([workload('Deployment', 'web', known({ total: 1, ready: 0, more: 0, items: [pod('a', { cause: { problem: true, ...cause } })] }))]).made[0]!.live)?.problem?.title;
+    expect(titleOf({ reason: 'CreateContainerError', message: 'Details withheld.', container: 'web' })).toBe('CreateContainerError');
+    expect(titleOf({ reason: 'CrashLoopBackOff', container: 'web' })).toBe('CrashLoopBackOff');
+  });
+
+  it('stand under a ReplicaSet that says whether the rollout goes to it, where there is more than one', () => {
+    const set = (name: string, newest: boolean, ready: number) => ({ name, uid: name, created: '2026-12-23T19:00:00Z', revision: 1, newest, ready, desired: 1 });
+    const made = (...items: unknown[]) => answer([workload('Deployment', 'web', known({ total: 0, ready: 0, more: 0, items: [] }), { health: { word: 'progressing', problem: true, ready: 1, desired: 1 }, replicaSets: known({ more: 0, items }) })]).made.map((item) => valueOf(item.live)!);
+    const [next, before] = made(set('web-2', true, 0), set('web-1', false, 1));
+    // A rollout that is stopped does not go on, so nothing of it spins.
+    expect(next).toMatchObject({ rollout: 'current', state: { role: 'attention', label: 'Progressing 0/1' } });
+    expect(before).toMatchObject({ rollout: 'previous', state: { role: 'healthy' } });
+    expect(made(set('web-1', true, 1))[0]?.rollout).toBeUndefined();
+  });
+});
+
+describe('the traffic of a release', () => {
+  const objects = [workload('Deployment', 'web', known({ total: 1, ready: 1, more: 0, items: [pod('web-1-a')] })), service];
+  const item = (endpoints: unknown) => ({ name: 'web', namespace: 'shop', manifest: true, type: 'ClusterIP', endpoints });
+
+  it('goes to the Pods that the endpoints name, and to no Pod of the same labels', () => {
+    const live = answer(objects, { services: listed(item(known({ ready: 1, notReady: 0, pods: [{ name: 'web-1-a', ready: true }, { name: 'stranger', ready: true }] }))) });
+    expect(valueOf(live.traffic)).toEqual([expect.objectContaining({ from: '/Service//web', to: live.made[0]!.id, kind: 'selects' })]);
+  });
+
+  it('names an Ingress that leads to a Service of the release and is not of it', () => {
+    const live = answer(objects, { ingresses: listed({ name: 'front', namespace: 'shop', hosts: ['a.example'], services: ['web'], addresses: 1 }) });
+    expect(valueOf(live.objects.get('/Service//web')!)?.facts).toContainEqual({ label: 'Ingress', value: 'front (other release)' });
+    expect(valueOf(live.traffic)).toEqual([]);
+  });
+
+  it('is not known where the endpoints are refused, which is not the same as none', () => {
+    expect(answer(objects, { services: listed(item({ state: 'denied', needs: 'list endpointslices in shop' })) }).traffic).toMatchObject({ state: 'denied' });
+    expect(answer(objects, { services: listed(item(known({ ready: 0, notReady: 0, pods: [] }))) }).traffic).toEqual({ state: 'known', value: [] });
+    expect(answer(objects, { ingresses: { state: 'denied', needs: 'list ingresses in shop' } }).routes).toMatchObject({ state: 'denied' });
+  });
+});
+
+it('verifies nothing in an answer without its moment, its revision or its health', () => {
+  for (const missing of [{ at: undefined }, { revision: undefined }, { health: undefined }]) expect(answer([], missing)).toBeUndefined();
+});
+
+describe('what the answer says of its own edges', () => {
+  it('names the other workloads that fail beside the first one', () => {
+    const failing = ['web', 'worker', 'mail', 'cache', 'cron'].map((name) => `apps/Deployment//${name}`);
+    const health = (count: number) => valueOf(answer([], { health: known({ word: 'degraded', ready: 0, desired: 5, failing: failing.slice(0, count) }) }).health)?.detail ?? '';
+    expect(health(2)).toContain('Also: Deployment worker.');
+    expect(health(5)).toContain('Also: Deployment worker, Deployment mail, Deployment cache and 1 more.');
+    expect(health(1)).not.toContain('Also');
+  });
+
+  it('counts the Pods that ended apart from those that should run', () => {
+    expect(valueOf(answer([workload('Deployment', 'web', known({ total: 1, ready: 1, more: 0, ended: 3, items: [pod('web-1-a')] }))]).pods)).toMatchObject({ total: 1, ended: 3 });
+  });
+
+  it('keeps the moment of an object that is read once beside the ones that are followed', () => {
+    const live = answer([workload('Deployment', 'web', known({ total: 0, ready: 0, more: 0, items: [] }), { followed: false, at: '2026-12-23T19:00:00Z' }), service]);
+    expect(valueOf(live.objects.get('apps/Deployment//web')!)?.readAt).toBe('2026-12-23T19:00:00.000Z');
+    expect(valueOf(live.objects.get('/Service//web')!)?.readAt).toBeUndefined();
+  });
+
+  it('says that a workload without the marks of Helm may not be of the release', () => {
+    expect(valueOf(answer([], { health: known({ word: 'ready', ready: 1, desired: 1, failing: [], unmarked: 1 }) }).health)?.gaps).toContain('1 workload without Helm marks');
+  });
+
+  it('tells a Service without an endpoint from one whose Pods are not ready', () => {
+    const state = (ready: number, notReady: number) => valueOf(answer([service], { services: listed({ name: 'web', namespace: 'shop', manifest: true, type: 'ClusterIP', endpoints: known({ ready, notReady, pods: [] }) }) }).objects.get('/Service//web')!)?.state.label;
+    expect([state(0, 0), state(0, 2)]).toEqual(['ClusterIP · no endpoints', 'ClusterIP · 0/2 ready']);
+  });
+
+  it('names the ports of a Service', () => {
+    const live = answer([service], { services: listed({ name: 'web', namespace: 'shop', manifest: true, type: 'ClusterIP', ports: [{ port: 80, protocol: 'TCP', name: 'http' }, { port: 53, protocol: 'UDP' }], endpoints: known({ ready: 0, notReady: 0, pods: [] }) }) });
+    expect(valueOf(live.objects.get('/Service//web')!)?.facts).toEqual([{ label: 'Ports', value: '80 http, 53/UDP' }]);
+  });
+
+  it('has the objects of a release in the namespace that it installs into, which is not always that of its record', () => {
+    const stored = { name: 'web', namespace: 'flux-system', installedIn: 'shop' };
+    const live = liveOf({ revision: 3, at: '2026-12-23T19:10:00Z', health: known({ word: 'ready', failing: [] }), objects: [workload('Deployment', 'web', known({ total: 1, ready: 1, more: 0, items: [pod('web-1-a')] }))] }, stored, false)!;
+    expect(live.made[0]?.ref.namespace).toBeUndefined();
+  });
+});

@@ -1,0 +1,191 @@
+{
+  "compare": [],
+  "detail": {
+    "appVersion": "3.10",
+    "chart": "web",
+    "chartDescription": "Small pause-based web stand-in",
+    "chartVersion": "1.0.0",
+    "deleted": "2026-12-23T19:01:28Z",
+    "deprecated": false,
+    "description": "Uninstallation complete",
+    "firstDeployed": "2026-12-23T19:01:26Z",
+    "history": [
+      {
+        "appVersion": "3.10",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "web",
+        "chartVersion": "1.0.0",
+        "description": "Uninstallation complete",
+        "payload": "read",
+        "problem": "",
+        "revision": 1,
+        "status": "uninstalled",
+        "updated": "2026-12-23T19:01:26Z"
+      }
+    ],
+    "hooks": [],
+    "manifestCut": false,
+    "metadata": {
+      "name": "retired",
+      "namespace": "payments"
+    },
+    "moreHooks": 0,
+    "moreObjects": 0,
+    "notes": "NOTES: release \u003chidden\u003e revision \u003chidden\u003e in \u003chidden\u003e",
+    "notesHidden": 3,
+    "notesTruncated": false,
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "name": "retired-cfg",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "retired",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "v1",
+        "kind": "Service",
+        "name": "retired",
+        "namespace": ""
+      }
+    ],
+    "omitted": 0,
+    "payload": "read",
+    "problem": "",
+    "revision": 1,
+    "skipped": 0,
+    "status": "uninstalled",
+    "storage": "secret",
+    "updated": "2026-12-23T19:01:26Z"
+  },
+  "live": {
+    "appVersion": "3.10",
+    "at": "2026-12-23T23:56:09.05488Z",
+    "chart": "web",
+    "chartVersion": "1.0.0",
+    "description": "Uninstallation complete",
+    "health": {
+      "state": "known",
+      "unobserved": [],
+      "value": {
+        "failing": [],
+        "problem": false,
+        "word": "noWorkloads"
+      }
+    },
+    "manifestCut": false,
+    "metadata": {
+      "name": "retired",
+      "namespace": "payments"
+    },
+    "moreObjects": 0,
+    "needsSharedReads": [
+      "pods",
+      "replicasets.apps",
+      "events"
+    ],
+    "notJudged": [],
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "at": "2026-12-23T23:56:09.054861Z",
+        "id": "/ConfigMap//retired-cfg",
+        "kind": "ConfigMap",
+        "name": "retired-cfg",
+        "namespace": "payments",
+        "state": "absent"
+      },
+      {
+        "apiVersion": "apps/v1",
+        "at": "2026-12-23T23:56:09.05487Z",
+        "id": "apps/Deployment//retired",
+        "kind": "Deployment",
+        "name": "retired",
+        "namespace": "payments",
+        "state": "absent"
+      },
+      {
+        "apiVersion": "v1",
+        "at": "2026-12-23T23:56:09.05486Z",
+        "id": "/Service//retired",
+        "kind": "Service",
+        "name": "retired",
+        "namespace": "payments",
+        "state": "absent"
+      }
+    ],
+    "payload": "read",
+    "problem": "",
+    "revision": 1,
+    "skipped": 0,
+    "status": "uninstalled",
+    "storage": "secret",
+    "updated": "2026-12-23T19:01:26Z"
+  },
+  "manifests": [
+    {
+      "apiVersion": "v1",
+      "cut": false,
+      "hidden": 1,
+      "hook": false,
+      "kind": "ConfigMap",
+      "metadata": {
+        "name": "retired",
+        "namespace": "payments"
+      },
+      "name": "retired-cfg",
+      "namespace": "",
+      "revision": 1,
+      "withheld": "",
+      "yaml": "apiVersion: v1\ndata:\n  message: \u003chidden\u003e\nkind: ConfigMap\nmetadata:\n  name: retired-cfg\n"
+    },
+    {
+      "apiVersion": "apps/v1",
+      "cut": false,
+      "hidden": 0,
+      "hook": false,
+      "kind": "Deployment",
+      "metadata": {
+        "name": "retired",
+        "namespace": "payments"
+      },
+      "name": "retired",
+      "namespace": "",
+      "revision": 1,
+      "withheld": "",
+      "yaml": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  labels:\n    app.kubernetes.io/instance: retired\n    app.kubernetes.io/managed-by: Helm\n    app.kubernetes.io/name: web\n    helm.sh/chart: web-1.0.0\n  name: retired\nspec:\n  replicas: 1\n  selector:\n    matchLabels:\n      app.kubernetes.io/instance: retired\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/instance: retired\n        app.kubernetes.io/managed-by: Helm\n        app.kubernetes.io/name: web\n        helm.sh/chart: web-1.0.0\n    spec:\n      containers:\n      - image: registry.k8s.io/pause:3.10\n        imagePullPolicy: IfNotPresent\n        name: web\n      terminationGracePeriodSeconds: 1\n"
+    },
+    {
+      "apiVersion": "v1",
+      "cut": false,
+      "hidden": 0,
+      "hook": false,
+      "kind": "Service",
+      "metadata": {
+        "name": "retired",
+        "namespace": "payments"
+      },
+      "name": "retired",
+      "namespace": "",
+      "revision": 1,
+      "withheld": "",
+      "yaml": "apiVersion: v1\nkind: Service\nmetadata:\n  name: retired\nspec:\n  ports:\n  - port: 80\n  selector:\n    app.kubernetes.io/instance: retired\n"
+    }
+  ]
+}

@@ -4,6 +4,7 @@ import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { helmGroup } from '../helm';
 import { CONFIG, KINDS, SIDEBAR_GROUPS, WORKLOADS, sidebarNodes } from '../kinds';
 import * as model from '../landing/model';
 import { change as changeFolders, moveFolder } from '../landing/organization/folders';
@@ -116,7 +117,7 @@ describe('useSidebarNodes: the nodes it answers', () => {
   it('are the skeleton\'s, with the slot of every kind held and no number in it, until the host has counted; the Overview is no kind and holds no slot', () => {
     const { result } = mount();
 
-    expect(result.current).toEqual(sidebarNodes());
+    expect(result.current).toEqual([...sidebarNodes(), helmGroup()]);
     for (const leaf of leaves(result.current ?? [])) {
       if (leaf.id === 'overview') {
         expect(leaf).not.toHaveProperty('count');
@@ -152,7 +153,7 @@ describe('useSidebarNodes: the nodes it answers', () => {
     const { result } = mount(context(GROUPS));
 
     const stripped = (nodes: readonly SidebarNodeV1[]): unknown => nodes.map(({ count: _count, children, ...rest }) => ({ ...rest, ...(children === undefined ? {} : { children: stripped(children) }) }));
-    expect(stripped(result.current ?? [])).toEqual(stripped(sidebarNodes()));
+    expect(stripped(result.current ?? [])).toEqual(stripped([...sidebarNodes(), helmGroup()]));
   });
 
   it('are the same array for as long as no count changes: a render of the host runs nothing again', () => {
@@ -241,7 +242,7 @@ describe('useSidebarNodes: a type the cluster does not serve', () => {
   it('has every entry while the catalog has not answered', () => {
     fake.set({ types: undefined });
 
-    expect(mount().result.current).toEqual(sidebarNodes(new Map()));
+    expect(mount().result.current).toEqual([...sidebarNodes(new Map()), helmGroup()]);
   });
 });
 

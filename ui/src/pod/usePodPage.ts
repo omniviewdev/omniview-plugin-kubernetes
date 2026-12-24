@@ -22,6 +22,8 @@ import { usePodHistory, useUsageNow } from '../metrics/usage';
 import type { PodSubject } from '../podspec/subject';
 import { containersTab } from '../podspec/tab/view';
 import { podPermissionsTab } from '../rbac/workloadTab';
+import { releaseFact } from '../related/release';
+import { usePodRelease } from '../related/usePodRelease';
 
 import { usePod, type PodView } from './data/usePod';
 import { useDebugContainer } from './debug/useDebugContainer';
@@ -180,6 +182,8 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
           page: { plugin, connection: selected, kind: podDefinition.kind, namespace, name },
           actions: { logs: logs.container, shell: shell.container, debug: debug.container, forward: forward.port },
         });
+  const graph = usePageGraph(context, record?.route.connection ?? context.route.connection);
+  const release = usePodRelease(graph, record?.record.reference);
   // The Pod is on screen while it is read, and after a failure that came once it was: a failure does not take away what was shown.
   const presented =
     overview !== undefined &&
@@ -197,6 +201,7 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
           deleteOperation: terminating ? DELETION_IN_PROGRESS : undefined,
           visual,
           resolve: detailTarget,
+          release: releaseFact(release, pod.metadata.labels),
           usage: [...usageNow, ...usageHistory],
           ...(containers === undefined ? {} : { containers }),
           ...(placement === undefined ? {} : { placement }),
@@ -214,7 +219,6 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
   };
   const edited = useDetailEditor(source, view, podDefinition, context, selected, current && connection.unambiguous);
   // The history's tabs, where the window has a history of this connection and the host records Pods: the view's `extraTabs`.
-  const graph = usePageGraph(context, record?.route.connection ?? context.route.connection);
   const withHistory = useHistoryTabs(edited.source, { graph, reference: record?.record.reference, name, kind: podDefinition.kind });
   const displayedDeleteTarget = presented === undefined ? undefined : deleteTarget;
 

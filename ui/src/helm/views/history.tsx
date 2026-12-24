@@ -1,0 +1,102 @@
+import { Button, DataTable, IdentityCell, KeyValue, MissingValue, Notice, SectionCard, SectionGrid, Select, Stack, Status, Text, type DataTableColumn } from '@omniviewdev/kit';
+import { useState, type ReactNode } from 'react';
+
+import { ChangeLine, PlaceTable } from './changes';
+import { hasPlaces, pairOf } from './compared';
+import { sortIn, sortParam } from './conditions';
+import { changeRows, changeText } from './differences';
+import { isUnanswered, valueOf, whyNot, type Asked, type ChangedObject, type ChangeSet, type ReleaseAct, type ReleaseFacts, type ReleaseViewProps, type Revision } from './facts';
+import { shownText } from './objects';
+import { BlockedNotice } from './overview';
+import { Masked, Unknown, When, Word } from './parts';
+import { chartLine } from './standing';
+import { amount, differences, helmFace, helmRank, hookFace, rev, statusProps, when } from './words';
+
+const failure = (row: Revision) => row.status === 'Failed' ? row.note : undefined;
+const line = (row: Revision) => [failure(row), changeText(row.change)].filter(Boolean).join(' · ');
+/** What a revision changed, and before it why it failed. */
+const Line = ({ row }: { readonly row: Revision }) => row.unread ? <Unknown why={row.unread} /> : <>{failure(row) && `${failure(row)} · `}<ChangeLine change={row.change} /></>;
+const changedColumns: readonly DataTableColumn<ChangedObject>[] = [
+  { id: 'change', header: 'Change', fit: 'fixed', width: 84, cell: row => differences[row.change] },
+  { id: 'kind', header: 'Kind', fit: 'flex', text: row => row.ref.kind, cell: row => row.hook ? `${row.ref.kind} (hook)` : row.ref.kind },
+  { id: 'name', header: 'Name', fit: 'id', text: row => row.ref.name, cell: row => row.ref.name },
+];
+
+function revisionColumns({ deployed, head, now }: ReleaseFacts, { link, rollback }: ReleaseAct, shown: Revision): readonly DataTableColumn<Revision>[] {
+  return [
+    { id: 'revision', header: 'Rev.', fit: 'fixed', width: 72, text: row => rev(row.number), sortKind: 'number', sortKey: row => row.number,
+      cell: row => <IdentityCell name={rev(row.number)} to={link.tab('history', { to: rev(row.number) })} marks={row === shown ? [{ icon: 'eye', label: 'Shown below' }] : undefined} /> },
+    { id: 'status', header: 'Helm status', fit: 'fixed', width: 146, sortKind: 'number', sortKey: row => helmRank(row.status),
+      cell: row => row === deployed ? row === head ? 'Deployed' : 'Last deployed' : <Word face={helmFace(row.status)} /> },
+    { id: 'changed', header: 'Changed', fit: 'id', text: line, cell: row => <Line row={row} /> },
+    { id: 'updated', header: 'Updated', fit: 'fixed', width: 258, sortKey: row => row.at, cell: row => row.at ? <When at={row.at} now={now} /> : <MissingValue name="No time" reason={row.unread} /> },
+    ...(rollback ? [{ id: 'rollback', header: 'Rollback', fit: 'fixed', width: 126, align: 'end', cell: row => row === deployed && row === head ? <Text tone="muted">Current</Text>
+      : row.unusable === undefined ? <Button size="row" variant="ghost" icon="undo" description={`Review a rollback to ${rev(row.number)}`} onClick={() => { rollback(row.number); }}>{`Review ${rev(row.number)}…`}</Button>
+      : <MissingValue name="No rollback" reason={row.unusable} /> } satisfies DataTableColumn<Revision>] : []),
+  ];
+}
+
+/** `compared` is what came of the comparison of those two. Without it only neighbours are compared. */
+type HistoryProps = ReleaseViewProps & {
+  readonly compared?: Asked<ChangeSet> | undefined;
+  /** A revision that came while a person reads another pair. The page offers it, and never goes to it by itself. */
+  readonly arrived?: { readonly number: number; readonly show: () => void } | undefined;
+};
+/** Every stored revision, and under them what the chosen one changed. */
+export function History({ facts, act, params, compared, arrived }: HistoryProps) {
+  const { revisions: { items, missing, omitted }, deployed, now, release } = facts;
+  const { link, setParams, compareLive } = act;
+  const { shown, from } = pairOf(facts, params, compared !== undefined);
+  const own = valueOf(shown.change);
+  const answer = !from || !compared || compared.state === 'reading' ? undefined : compared;
+  // What the history itself says of two neighbours stands until the whole answer is there, and where there is none.
+  const change = (answer && valueOf(answer)) ?? (from && from.number === own?.against ? own : undefined);
+  const why = answer && isUnanswered(answer) ? whyNot(answer) : undefined;
+  const several = compared !== undefined && items.length > 1, deep = change && hasPlaces(change);
+  const [unchanged, setUnchanged] = useState(false);
+  const columns = revisionColumns(facts, act, shown);
+  const objects = valueOf(change?.objects ?? { state: 'absent' })?.listed ?? [];
+  const same = change?.unchanged ?? [];
+  const rows = change ? changeRows(change, link.chart) : [];
+  const gap = own && own.against < shown.number - 1 && from?.number === own.against ? items.some(item => item.number === own.against + 1) ? undefined
+    : `${shown.number - 1 - own.against} not stored between` : undefined;
+  const lost = [missing.length > 0 && `Not stored: ${missing.join(', ')}`, omitted > 0 && `${amount(omitted)} older not read`].filter(Boolean).join(' · ');
+  // Places need the width of the page: an image that is cut says nothing.
+  const parts = ({ changes, record }: { readonly changes: ReactNode; readonly record: ReactNode }) => deep || several ? <>{changes}{record}</>
+    : <SectionGrid sections={[{ id: 'changes', content: changes }, { id: 'record', content: record }]} />;
+  return <Stack gap={16}>
+    {arrived && <Notice tone="info" live="status" title={`${rev(arrived.number)} arrived`} actions={<Button size="compact" onClick={arrived.show}>{`Show ${rev(arrived.number)}`}</Button>} />}
+    {deployed && <BlockedNotice facts={facts} act={act} />}
+    <SectionCard title="Revisions" count={items.length} meta={lost || undefined}
+      actions={deployed && compareLive && <Button size="row" variant="ghost" icon="file-diff" onClick={compareLive}>{`Compare ${rev(deployed.number)} with live`}</Button>}>
+      <DataTable label={`Revisions of ${release.name}`} columns={columns} rows={items} getRowKey={row => rev(row.number)} maxHeight={256}
+        sort={sortIn(params) ?? { column: 'revision', direction: 'descending' }} onSortChange={sort => { setParams(sortParam(sort)); }} onRowActivate={row => { setParams({ to: rev(row.number), from: undefined }); }} />
+    </SectionCard>
+    {parts({
+      changes: <SectionCard title={from ? `${rev(from.number)} vs ${rev(shown.number)}` : `Changed in ${rev(shown.number)}`} pad={!change}
+        meta={change ? gap : shown.change.state === 'absent' ? 'First revision' : undefined} actions={change?.withheld && <Masked label="Values withheld" />}>
+        <Stack gap={8}>
+          {(several || rows.length > 0) && <KeyValue rows={[
+            ...(several ? [{ label: 'Compare with', value: <Select width="normal" label={`Compare ${rev(shown.number)} with`} value={from ? rev(from.number) : ''} placeholder="Choose a revision"
+              onValueChange={key => { setParams({ to: rev(shown.number), from: key }); }} options={items.filter(row => row !== shown).map(row => ({ value: rev(row.number), label: rev(row.number) }))} /> }] : []),
+            ...rows, ...(unchanged ? same.map(({ label, value }) => ({ label, value: <Text tone="muted">{`${shownText(value, 'withheld')} · unchanged`}</Text> })) : []),
+          ]} />}
+          {why && <Notice tone="warning" icon="circle-help" title="Not compared">{why}</Notice>}
+          {from && compared?.state === 'reading' && <Text tone="muted">Loading…</Text>}
+          {!change && !from && shown.change.state !== 'absent' && <Unknown word why={shown.change.state === 'unknown' ? shown.change.reason : undefined} />}
+          {change && !rows.length && !deep && <Text tone="muted">No changes</Text>}
+          {deep && <PlaceTable change={change} to={shown.number} act={act} />}
+          {!deep && objects.length > 0 && <DataTable label={`Objects that differ in ${rev(shown.number)}`} rows={objects} maxHeight={240} columns={changedColumns} getRowKey={row => `${row.change}:${row.id}`} />}
+          {same.length > 0 && <Stack direction="row"><Button size="row" variant="ghost" icon={unchanged ? 'chevron-up' : 'chevron-down'} aria-expanded={unchanged} onClick={() => { setUnchanged(!unchanged); }}>{`${unchanged ? 'Hide' : 'Show'} ${same.length} unchanged`}</Button></Stack>}
+        </Stack>
+      </SectionCard>,
+      record: <SectionCard title={rev(shown.number)} meta={shown.at && when(shown.at, now)}>
+        <KeyValue rows={[
+          ...(shown.unread ? [{ label: 'Record', value: <Unknown word why={shown.unread} /> }] : [
+            { label: 'Message', value: shown.note }, { label: 'Chart', value: chartLine(shown) }, { label: 'App version', value: shown.app }, ...(shown.actor ? [{ label: 'Actor', value: shown.actor }] : [])]),
+          ...(shown.hooks ?? []).map(({ name, events, status }) => ({ id: `${name}:${events}`, label: `${events} hook`, value: <Status {...statusProps(hookFace(status))}>{`${name} · ${status}`}</Status> })),
+        ]} />
+      </SectionCard>,
+    })}
+  </Stack>;
+}
