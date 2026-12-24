@@ -28,7 +28,7 @@ const NO_PORT = 'Use a port from 1 to 65535, or leave it empty.';
 
 const WRONG: Readonly<Record<Exclude<LocalPortState, 'free'>, (port: number) => string>> = {
   taken: (port) => `Port ${String(port)} is already in use on this computer.`,
-  denied: (port) => `Port ${String(port)} needs administrator rights on this computer. Use 1024 or higher.`,
+  denied: (port) => `Port ${String(port)} needs administrator rights here. Use 1024 or higher.`,
 };
 
 const digits = (text: string): boolean => /^\d*$/u.test(text);
@@ -77,7 +77,7 @@ export function ForwardSheet({ title, meta, check, running, refused, refusals, b
   return (
     <Sheet size="narrow" icon="network" title={title} {...(meta === undefined ? {} : { meta })} onClose={onClose} footer={actions}>
       <Stack gap={12}>
-        <Field label="Local port" help="Leave empty for a free port." message={message} lane>
+        <Field label="Local port" help="Leave empty for a free port." message={message} lane layout="stacked">
           {/* eslint-disable-next-line jsx-a11y-x/no-autofocus -- the first field of a dialog takes the focus, as the kit says of `autoFocus` */}
           <TextInput value={local} onValueChange={setLocal} onCommit={start} allows={digits} maxLength={5} placeholder="Automatic" mono width="short" autoFocus />
         </Field>
