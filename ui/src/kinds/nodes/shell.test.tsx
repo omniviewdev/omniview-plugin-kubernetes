@@ -77,7 +77,7 @@ describe('Node shell: whether it is available', () => {
 });
 
 describe('Node shell: the confirmation, every time', () => {
-  it('asks first: names the Node, labels what the Pod is, starts on Cancel; then Open opens the host\'s shell once, with the Node\'s identity and no parameters', () => {
+  it('asks first: names the Node, labels what the Pod is, starts on Cancel; then Open opens the host\'s shell once, with the Node\'s identity and no parameters', async () => {
     mount();
     press('Node shell');
     const dialog = screen.getByRole('dialog', { name: 'Open a shell on kind-worker?' });
@@ -89,10 +89,25 @@ describe('Node shell: the confirmation, every time', () => {
     const button = within(dialog).getByRole('button', { name: 'Open shell' });
     fireEvent.click(button);
     fireEvent.click(button);
+    await settle();
     expect(open).toHaveBeenCalledTimes(1);
     expect(open.mock.calls[0]?.[0].record).toBe(NODE);
     expect(open.mock.calls[0]?.[0]).toEqual({ record: NODE, route: { page: 'node', params: { name: 'kind-worker' } } });
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('asks the host for the shell only once the focus is back on the command, so that the terminal it opens can take the keyboard', async () => {
+    // The host gives a new terminal the keyboard unless the focus moves after it was asked for.
+    const focused: Array<Element | null> = [];
+    open.mockImplementation(() => {
+      focused.push(document.activeElement);
+      return Promise.resolve(undefined);
+    });
+    mount();
+    press('Node shell');
+    press('Open shell');
+    await settle();
+    expect(focused).toEqual([screen.getByRole('button', { name: 'Node shell' })]);
   });
 
   it('leaves with nothing opened on Cancel, Close and Escape, gives the focus back to the command that was pressed, and asks again', async () => {
@@ -120,15 +135,16 @@ describe('Node shell: the confirmation, every time', () => {
     expect(next).toHaveFocus();
   });
 
-  it('opens nothing when the host has retired its witness of the Node since the confirmation was drawn', () => {
+  it('opens nothing when the host has retired its witness of the Node since the confirmation was drawn', async () => {
     mount();
     press('Node shell');
     vouched.delete(NODE);
     press('Open shell');
+    await settle();
     expect(open).not.toHaveBeenCalled();
   });
 
-  it('requires a new confirmation when a replacement Node has the same name', () => {
+  it('requires a new confirmation when a replacement Node has the same name', async () => {
     const old = structuredClone(NODE);
     old.record.reference.incarnation = 'original';
     const replacement = structuredClone(old);
@@ -138,23 +154,27 @@ describe('Node shell: the confirmation, every time', () => {
     press('Node shell');
     rerender(<Page {...input({ record: replacement, route: route('kind-a') })} />);
     press('Open shell');
+    await settle();
     expect(open).not.toHaveBeenCalled();
 
     press('Cancel');
     press('Node shell');
     press('Open shell');
+    await settle();
     expect(open).toHaveBeenCalledExactlyOnceWith({ record: replacement, route: { page: 'node', params: { name: 'kind-worker' } } });
   });
 
-  it('stays while the Node is read again, with Open unavailable and saying why, and opens only once the Node is current', () => {
+  it('stays while the Node is read again, with Open unavailable and saying why, and opens only once the Node is current', async () => {
     const { rerender } = mount();
     press('Node shell');
     rerender(<Page {...input({ record: undefined })} />);
     expect(screen.getByRole('button', { name: 'Open shell' })).toHaveAccessibleDescription('Not connected');
     press('Open shell');
+    await settle();
     expect(open).not.toHaveBeenCalled();
     rerender(<Page {...input()} />);
     press('Open shell');
+    await settle();
     expect(open).toHaveBeenCalledTimes(1);
   });
 
@@ -163,15 +183,18 @@ describe('Node shell: the confirmation, every time', () => {
     mount();
     press('Node shell');
     press('Open shell');
+    await settle();
     expect(await screen.findByRole('status', { name: 'Open shell' })).toHaveTextContent(/^Could not open shell/);
     press('Dismiss');
     expect(screen.queryByRole('status')).toBeNull();
     press('Node shell');
     press('Open shell');
+    await settle();
     await screen.findByRole('status');
     open.mockResolvedValue(undefined);
     press('Node shell');
     press('Open shell');
+    await settle();
     expect(screen.queryByRole('status')).toBeNull();
   });
 });
@@ -204,6 +227,7 @@ describe('Node shell: what the confirmation says the shell will run', () => {
     await screen.findByText('ops');
     expect(rows()).toEqual({ Image: 'busybox:1.37.0', Namespace: 'ops' });
     press('Open shell');
+    await settle();
     expect(open.mock.calls[0]?.[0]).toEqual({ record: NODE, route: { page: 'node', params: { name: 'kind-worker' } } });
     expect(logged.flatMap((spy) => spy.mock.calls)).toEqual([]);
   });
