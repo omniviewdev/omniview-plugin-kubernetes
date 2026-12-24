@@ -46,7 +46,7 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
   const pins = organization?.pins;
   const details = identities?.known;
   const [reviewing, setReviewing] = useState(false);
-  const importing = useImport(plugin, reviewing);
+  const importing = useImport(plugin, reviewing, connections);
   const filing = useFolders(plugin);
   const rows = useMemo(() => rowsOf(view.connections, pins, opened, details, filing?.folders), [view.connections, pins, opened, details, filing?.folders]);
   const listed = useMemo(() => homeOrder(rows, pins ?? []), [rows, pins]);
