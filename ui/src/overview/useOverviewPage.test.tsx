@@ -1,6 +1,6 @@
-import type { Cell } from '@omniviewdev/kit';
+import type { Cell, SignalStatus } from '@omniviewdev/kit';
 import type { ContextV1, DetailKvSection, DetailListSection, DetailPageViewV1, DetailTableSection } from '@omniviewdev/runtime/ui/pages/v1';
-import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
+import type { HostRecord, SignalQuery, SignalQueryOptions } from '@omniviewdev/runtime/ui/v2';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, render, renderHook } from '@testing-library/react';
 import { Activity } from 'react';
@@ -29,10 +29,26 @@ import { useOverviewPage } from './useOverviewPage';
 // a fake that keeps count of the reads it is asked for (`sidebar/testing.ts`): a read starts when a request key appears, is in flight until the test answers it, and is dropped, cancelled if it is in flight, when
 // its last observer goes, as the real binding does when its last reader leaves. What is under test is what the page opens and hands the host; what each section says of what it is given is `model.test.ts`, and how it
 // draws is `view.test.tsx`. The factory loads the fakes itself: `vi.mock` is hoisted above the imports of this file, which a static import of the fakes could not be seen from.
+// What the host's signals answer of a Node, by its name. Nothing by default: the metrics API has no sample of it.
+const signals = vi.hoisted(() => ({ asked: [] as unknown[], of: (_node: string, _signal: string): { status: string; value?: number } => ({ status: 'missing' }) }));
 vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   const { hooks: fakes } = await import('../sidebar/testing');
-  return { ...actual, ...fakes };
+  const useSignalQuery = (options: SignalQueryOptions): SignalQuery => {
+    signals.asked.push(options);
+    return {
+      phase: 'ready',
+      error: undefined,
+      stale: false,
+      refresh: () => undefined,
+      resultOf: (subject, signal) => {
+        const { status, value } = signals.of(subject.reference.address.id, signal);
+        const series = value === undefined ? [] : [{ labels: [], unit: undefined, display: undefined, times: [1], values: [value] }];
+        return { status: status as SignalStatus, message: undefined, series, truncated: false };
+      },
+    };
+  };
+  return { ...actual, ...fakes, useSignalQuery };
 });
 
 /** The page as the host mounts it: a component that runs the page's hook. */
@@ -812,5 +828,83 @@ describe('the namespaces the host says are chosen', () => {
       expect(titles(result.current)?.[0]).toBe('1 Pod in CrashLoopBackOff');
       expect(clusterRow(result.current, 'namespaces')).toBe('12');
     });
+  });
+});
+
+// The CPU and memory of the cluster: the sum of what its Nodes use over the sum of their capacity, and no total that leaves a Node out.
+describe('the CPU and memory of the cluster', () => {
+  const sized = (name: string, cpu = '4') => ({ metadata: { name }, status: { conditions: [{ type: 'Ready', status: 'True' }], capacity: { cpu, memory: '8Gi' } } });
+  const USED: Readonly<Record<string, readonly [number, number]>> = { a: [1.2, 2 * 1024 ** 3], b: [1.5, 3 * 1024 ** 3], c: [0.5, 2 * 1024 ** 3] };
+  const measured = (node: string, signal: string) => ({ status: 'ok', value: USED[node]?.[signal === 'cpu.usage' ? 0 : 1] });
+  const THREE = [sized('a'), sized('b'), sized('c', '8')];
+  const shown = (objects: readonly unknown[]) => {
+    const { result } = mount();
+    facts();
+    answer({ [nodeDefinition.type]: records(nodeDefinition.type, objects) });
+    return result;
+  };
+  const usage = (page: DetailPageViewV1) => [clusterRow(page, 'cpu'), clusterRow(page, 'memory')];
+  const asked = () => signals.asked as SignalQueryOptions[];
+
+  beforeEach(() => {
+    signals.asked.length = 0;
+    signals.of = measured;
+  });
+
+  it('the total is the sum of every node', () => {
+    const result = shown(THREE);
+
+    expect(cluster(result.current).rows.filter((row) => row.id === 'cpu' || row.id === 'memory')).toMatchObject([
+      { label: 'CPU', cell: { kind: 'ratio', value: 0.2, text: '3.2 of 16 cores' } },
+      { label: 'Memory', cell: { kind: 'ratio', value: 7 / 24, text: '7 of 24 GiB' } },
+    ]);
+  });
+
+  it('asks the current values every 30 seconds, of the Nodes it holds, 256 to a call', () => {
+    shown(Array.from({ length: 300 }, (_, index) => sized(`n${index}`)));
+
+    const calls = asked().slice(-4);
+    expect(calls.map(({ subjects, enabled }) => [subjects.length, enabled])).toEqual([[256, true], [44, true], [0, false], [0, false]]);
+    for (const call of calls) {
+      expect(call).toMatchObject({ signals: ['cpu.usage', 'memory.working_set'], intervalMs: 30_000 });
+      expect(call.window).toBeUndefined();
+    }
+  });
+
+  it('one node without a sample gives no total', () => {
+    signals.of = (node, signal) => (node === 'b' ? { status: 'missing' } : measured(node, signal));
+
+    expect(usage(shown(THREE).current)).toEqual(['1 of 3 nodes has no sample', '1 of 3 nodes has no sample']);
+  });
+
+  it('1,025 nodes are not totalled', () => {
+    const result = shown(Array.from({ length: 1025 }, (_, index) => sized(`n${index}`)));
+
+    expect(usage(result.current)).toEqual(['Not totalled: more than 1,024 nodes.', 'Not totalled: more than 1,024 nodes.']);
+    expect(asked().every(({ subjects }) => subjects.length === 0)).toBe(true);
+  });
+
+  it('gives no total of a list that is not complete', () => {
+    const { result } = mount();
+    facts();
+    act(() => {
+      for (const read of fake.pending()) {
+        fake.page(read, read.type === nodeDefinition.type ? records(nodeDefinition.type, THREE) : []);
+      }
+    });
+
+    expect(usage(result.current)).toEqual(['Not totalled: the list of nodes is not complete.', 'Not totalled: the list of nodes is not complete.']);
+  });
+
+  it('a refused read says so', () => {
+    signals.of = () => ({ status: 'denied' });
+
+    expect(usage(shown(THREE).current)).toEqual(['The cluster refused this metrics read.', 'The cluster refused this metrics read.']);
+  });
+
+  it('says there is no metrics server in a cluster without one', () => {
+    signals.of = () => ({ status: 'unsupported' });
+
+    expect(usage(shown(THREE).current)).toEqual(['No metrics server in this cluster.', 'No metrics server in this cluster.']);
   });
 });

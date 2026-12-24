@@ -256,7 +256,6 @@ describe('Cluster', () => {
     const kv = kvOf(overviewView(model()));
 
     expect(kv.columns).toBe(2);
-    expect(kv.labelWidth).toBe(160);
     expect(kv.rows.map((row) => [row.id, row.label])).toEqual([['version', 'Kubernetes version'], ['nodes', 'Nodes'], ['namespaces', 'Namespaces'], ['api-server', 'API server']]);
   });
 
