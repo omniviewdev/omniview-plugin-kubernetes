@@ -7,8 +7,11 @@ import (
 
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	apivalidation "k8s.io/apimachinery/pkg/api/validation"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	metavalidation "k8s.io/apimachinery/pkg/apis/meta/v1/validation"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation/field"
 )
 
 // Why the cluster refused a place of a patch. A host reads these words, one for each place of
@@ -47,6 +50,7 @@ func nativeRefusal(err error, gvr schema.GroupVersionResource, patch []resourcev
 	if !policy && !apierrors.IsInvalid(err) {
 		return err
 	}
+	causes = slices.Clip(causes)
 	places := make([][]string, len(causes))
 	for i, cause := range causes {
 		places[i] = causePath(cause.Field)
@@ -55,8 +59,12 @@ func nativeRefusal(err error, gvr schema.GroupVersionResource, patch []resourcev
 			!slices.ContainsFunc(patch, func(change resourcev2.FieldChange) bool { return touches(places[i], change.Path) }) {
 			places[i] = []string{"spec", "clusterIP"}
 		}
-		// A forbidden object with several changes under it says that one of them is not allowed, not which: it names none.
-		if cause.Type == metav1.CauseTypeForbidden && !saysImmutable(cause.Message) && holdsSeveral(places[i], patch) {
+		// A cause above several changes says that one of them is wrong, not which, so it names only those the server's own check of one
+		// member refuses. What cannot change, and what is too long or too many, is true of them together and is said of each.
+		if holdsSeveral(places[i], patch) && !saysImmutable(cause.Message) && cause.Type != metav1.CauseTypeTooLong && cause.Type != metav1.CauseTypeTooMany {
+			for _, bad := range badMembers(places[i], patch) {
+				causes, places = append(causes, cause), append(places, []string(bad))
+			}
 			places[i] = nil
 		}
 	}
@@ -135,6 +143,27 @@ func nearestPlace(places [][]string, path resourcev2.FieldPath) int {
 		}
 	}
 	return nearest
+}
+
+// badMembers are the changes of a map of labels or annotations that the server's own check of one member refuses.
+func badMembers(place []string, patch []resourcev2.FieldChange) []resourcev2.FieldPath {
+	var check func(map[string]string, *field.Path) field.ErrorList
+	switch place[len(place)-1] {
+	case "labels", "matchLabels":
+		check = metavalidation.ValidateLabels
+	case "annotations":
+		check = apivalidation.ValidateAnnotations
+	default:
+		return nil
+	}
+	var bad []resourcev2.FieldPath
+	for _, change := range patch {
+		if len(change.Path) == len(place)+1 && touches(place, change.Path) && change.Value != nil && change.Value.Kind == "string" &&
+			len(check(map[string]string{change.Path[len(place)]: change.Value.String}, field.NewPath(place[0], place[1:]...))) != 0 {
+			bad = append(bad, change.Path)
+		}
+	}
+	return bad
 }
 
 // holdsSeveral reports whether more than one change of the patch is inside the place.
