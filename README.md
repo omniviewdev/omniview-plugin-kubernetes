@@ -470,22 +470,28 @@ A changed name or namespace cannot retarget an edit. Native dialogs own their
 portaled menus, help, and confirmations,
 so these controls remain visible and interactive inside the browser's top layer.
 
-### Workload detail editor
+### Detail YAML editor
 
-The **Editor** tab on Pod, Deployment, StatefulSet, DaemonSet, ReplicaSet, Job,
-and CronJob details offers local YAML and a diff. It does not send edits to
-Kubernetes. Each open detail tab owns its draft; switching to Overview keeps it,
-but closing the detail tab or reloading discards it.
+The **Editor** tab on the detail page of each listed kind except Secret offers
+YAML, a diff, and **Save changes**. Omniview tries the change with a dry run and
+asks before it writes. Each open detail tab owns its draft; switching tabs keeps
+it, but closing the detail tab or reloading discards it.
+
+The YAML and the **Data** tab follow one rule. Both are read-only, with the reason
+on screen, for a Node, ComponentStatus, CSINode, CSIStorageCapacity or VolumeAttachment; an object that a controller owns; an immutable object; the
+Endpoints of a Service; the objects Kubernetes keeps for itself (`system:` roles,
+the default roles, `system-` PriorityClasses); and when the cluster does not let
+you update the object. For an object that Helm, Argo CD or Flux manages, or one in
+`kube-system` or `kube-node-lease`, a warning is shown and repeated before a save.
+
+If an object is deleted and made again while you edit it, the tab offers your
+draft to copy and to discard.
 
 **Live** source follows the cluster until edited. A **Draft** keeps its original
 UID and resource version; compare with the latest source or reset explicitly.
 Local checks reject changes to Kubernetes identity and server-owned fields.
 Snapshot-only, incomplete, or projected observations are **Read-only**. Schema
 assistance is optional and loads only when the editor needs it.
-
-Other detail kinds, including configuration and access control resources, do
-not gain this editor. ReplicationControllers, PodTemplates, and
-ControllerRevisions have no workload detail routes in this UI.
 
 ## Frontend CI
 

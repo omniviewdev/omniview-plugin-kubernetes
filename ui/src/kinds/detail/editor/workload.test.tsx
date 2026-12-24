@@ -1057,7 +1057,7 @@ it.each([
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
 });
 
-it('keeps the deletion receipt and does not reopen its draft on a replacement Pod', async () => {
+it('keeps the deletion receipt, and on a Pod made again under the name offers the draft to copy and to discard', async () => {
   const page = await mountEditor(<Page />);
   fireEvent.change(source(), { target: { value: source().value.replace('busybox:1', 'local:2') } });
   present(initial, {
@@ -1070,9 +1070,23 @@ it('keeps the deletion receipt and does not reopen its draft on a replacement Po
 
   present(record('replacement:1', '18', 'pod-2'));
   page.rerender(<Page />);
-  expect(screen.getByText('Local draft unavailable')).toBeVisible();
+  expect(screen.getByText(/another Pod has this name now/i)).toBeVisible();
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
+
+  const writeText = vi.fn<(text: string) => Promise<void>>(async () => undefined);
+  vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+  try {
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copy draft' })); });
+    expect(writeText.mock.calls[0]?.[0]).toContain('local:2');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+
+  fireEvent.click(screen.getByRole('button', { name: 'Discard draft' }));
+  await settleEditorMount();
+  expect(source().value).toContain('replacement:1');
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Clean');
 });
 
 it.each([
@@ -1299,12 +1313,6 @@ it.each([
   await settleEditorMount();
   expect(screen.getByLabelText('Detail connection')).toHaveTextContent('kind-a');
   expect(yaml().value).toBe(draft);
-});
-
-it('offers the editor only on registered workload details', () => {
-  const editorPages = Object.entries(pages).flatMap(([id, page]) =>
-    page.kind === 'detail' && page.definition.tabs.some((tab) => tab.id === 'editor') ? [id] : []);
-  expect(editorPages.sort()).toEqual(workloadPages.map(({ page }) => page).sort());
 });
 
 it.each(workloadPages)('opens the exact $kind source without loading it on Overview', async ({ page, kind, type }) => {

@@ -65,6 +65,7 @@ func NativeMutate(ctx context.Context, derive *facts.Native, client dynamic.Inte
 	withheld := len(unread) != 0 && (request.DryRun || request.Patch != nil)
 	record := func(object *unstructured.Unstructured, err error) (resourcev2.Record, error) {
 		if err != nil {
+			err = nativeRefusal(err, gvr, request.Patch)
 			if request.DryRun {
 				err = nativeDryRunError(err)
 			} else {

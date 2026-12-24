@@ -43,6 +43,10 @@ func editorActionDescriptors(binding nativeType) []sdkaction.Descriptor {
 			Group: "editor", Order: 10, Scope: sdkaction.ScopeType, Effect: sdkaction.EffectRead,
 		})
 	}
+	// The Editor and the Data tab ask it of the object they show.
+	if verbSliceContains(binding.API.Verbs, "get") && verbSliceContains(binding.API.Verbs, "update") {
+		result = append(result, dataAccessDescriptor())
+	}
 	token := binding.Descriptor.Type
 	switch token {
 	case editorTokenReview, "k8s:authentication.k8s.io/selfsubjectreviews", "k8s:authorization.k8s.io/subjectaccessreviews", "k8s:authorization.k8s.io/selfsubjectaccessreviews", "k8s:authorization.k8s.io/localsubjectaccessreviews", "k8s:authorization.k8s.io/selfsubjectrulesreviews":
