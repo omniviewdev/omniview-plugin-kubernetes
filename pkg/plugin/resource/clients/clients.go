@@ -63,7 +63,9 @@ type ClientSet struct {
 	informersMu     sync.Mutex
 	informers       map[informerKey]*informerSource
 	informersClosed bool
-	informerStop    chan struct{}
+	// widened is closed for a resource when a source of every namespace holds it (InformerLease.Widened).
+	widened      map[schema.GroupVersionResource]chan struct{}
+	informerStop chan struct{}
 	// counts are the count reads of this connection (CountReads); a shutdown drops them with the sources, so that nothing the old clients were answered outlives them.
 	counts *CountReads
 }
@@ -105,6 +107,8 @@ type informerSource struct {
 	// failed is closed, with failure, when the informer met a refusal it does not retry (a point informer's); every lease is told.
 	failed  chan struct{}
 	failure error
+	// watched is told how the API server answered each WATCH (held.go).
+	watched watchState
 	// answered says that the API server answered the last LIST or WATCH of the informer. A refusal or a lost connection clears it until the informer recovers.
 	answered atomic.Bool
 }
@@ -242,6 +246,7 @@ type informerOptions struct {
 	informerKey
 	probeError func(error) error
 	point      bool
+	covered    bool
 }
 
 // InformerOption configures one acquisition. Only the selection determines sharing.
@@ -308,6 +313,11 @@ func (cs *ClientSet) AcquireInformer(ctx context.Context, namespace string, gvr 
 		if cs.informers == nil {
 			cs.informers = make(map[informerKey]*informerSource)
 		}
+		if opts.covered && key.namespace != "" && key.name == "" {
+			if wide := cs.informers[informerKey{resource: gvr}]; wide != nil && !wide.retiring && wide.listable() {
+				key = wide.key
+			}
+		}
 		source := cs.informers[key]
 		if source != nil && source.retiring {
 			// A replacement must not start with data from before retirement.
@@ -340,7 +350,8 @@ func (cs *ClientSet) AcquireInformer(ctx context.Context, namespace string, gvr 
 		}
 		if source == nil {
 			source = &informerSource{key: key, stopCh: make(chan struct{}), done: make(chan struct{}), failed: make(chan struct{})}
-			source.informer = newSourceInformer(cs.DynamicClient, key, selector, initial, &source.answered, trace.SpanContextFromContext(ctx))
+			source.watched.heard = func() { cs.tellWidened(source) }
+			source.informer = newSourceInformer(cs.DynamicClient, key, selector, initial, &source.answered, &source.watched, trace.SpanContextFromContext(ctx))
 			// Setting a handler replaces the default one, which does the logging and the backoff: keep it, and count what it sees.
 			if err := source.informer.SetWatchErrorHandlerWithContext(func(ctx context.Context, r *cache.Reflector, err error) {
 				diag.WatchError(err)
@@ -371,6 +382,13 @@ func (cs *ClientSet) AcquireInformer(ctx context.Context, namespace string, gvr 
 		leases := source.leases
 		if leases == 1 {
 			source.running.Go(func() { source.informer.Run(source.stopCh) })
+			if key.namespace == "" && key.name == "" {
+				go func() {
+					if cache.WaitForCacheSync(source.stopCh, source.informer.HasSynced) {
+						cs.tellWidened(source)
+					}
+				}()
+			}
 		}
 		cs.informersMu.Unlock()
 		informerLog().Debugw("informer lease acquired", informerLogFields(key, "leases", leases)...)
@@ -385,7 +403,7 @@ type probedListWatch struct{ *cache.ListWatch }
 
 func (*probedListWatch) IsWatchListSemanticsUnSupported() bool { return true }
 
-func newSourceInformer(client dynamic.Interface, key informerKey, selector string, initial *unstructured.UnstructuredList, answered *atomic.Bool, parent trace.SpanContext) cache.SharedIndexInformer {
+func newSourceInformer(client dynamic.Interface, key informerKey, selector string, initial *unstructured.UnstructuredList, answered *atomic.Bool, watched *watchState, parent trace.SpanContext) cache.SharedIndexInformer {
 	indexers := cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc}
 	if selector == "" || initial == nil || initial.GetContinue() != "" || initial.GetResourceVersion() == "" || initial.GetResourceVersion() == "0" {
 		initial = nil
@@ -413,6 +431,7 @@ func newSourceInformer(client dynamic.Interface, key informerKey, selector strin
 			options.FieldSelector = selector
 			stream, err := native.Watch(read(ctx, "watch"), options)
 			answered.Store(err == nil)
+			watched.set(err)
 			return stream, err
 		},
 	}
