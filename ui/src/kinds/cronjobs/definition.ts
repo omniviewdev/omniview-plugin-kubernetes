@@ -1,14 +1,14 @@
+import { cronJobLogsCommand } from '../../logs/workload/command';
 import { workloadPermissionsTab } from '../../rbac/workloadTab';
 import { column, typeOf, type KindDefinition, type KindSessionInput, type KindSessions } from '../definition';
 import { templateReader } from '../detail/template';
 import { ageCell, countCell, statusCell, textCell } from '../display';
 import { member } from '../object';
 import { resourceFilters } from '../resourceFilters';
+import { logsRowMenu } from '../rowActions';
 
 import { cronJobOverview } from './detail';
 import { cronJobRecord, cronJobRow, cronJobRows, cronJobSearchText, type CronJobRow } from './row';
-import { logsRowMenu } from '../rowActions';
-import { cronJobLogsCommand } from '../../logs/workload/command';
 
 // The CronJob definition, as the mock's `PRINTER.CronJob` has it (MOCK k8s-resource-definitions.js:762-766; ch17 K60.3): after the name, Schedule, Status, Active, Last schedule and Age. The wide set
 // (Suspend, Time zone) and the Columns chooser's (Containers, Images, Concurrency policy, ...) wait for the list page to have them. The state is the mock's: Active, or Suspended when `spec.suspend`

@@ -5,11 +5,11 @@ import { templateReader } from '../detail/template';
 import { ageCell, countCell, statusCell } from '../display';
 import { member, objects, text } from '../object';
 import { resourceFilters } from '../resourceFilters';
+import { logsRowMenu } from '../rowActions';
 import { replicaSetStateOptions, workloadStateFilter } from '../workload';
 
 import { replicaSetOverview, replicaSetPodCounts } from './detail';
 import { replicaSetRecord, replicaSetRow, replicaSetRows, replicaSetSearchText, type ReplicaSetRow } from './row';
-import { logsRowMenu } from '../rowActions';
 
 // The ReplicaSet definition, as the mock's `PRINTER.ReplicaSet` has it (MOCK k8s-resource-definitions.js:754-757; ch17 K60.3): after the name, Status, Desired, Current, Ready and Age. The wide
 // set (Images) and the Columns chooser's (Containers, Owner, ...) wait for the list page to have them. A ReplicaSet's name is generated (the hash of its Deployment's template), so the end

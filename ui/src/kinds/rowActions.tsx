@@ -7,7 +7,7 @@ import { NO_PANEL } from '../logs/command';
 import { cronJobLogsCommand, workloadLogsCommand } from '../logs/workload/command';
 import { podDetail } from '../pod/data/object';
 import { podLogsCommand } from '../pod/logs/command';
-import { NO_RUNNING, NO_TERMINAL, NO_WITNESS, SHELL_FAILED, shellMenu, shellRequest } from '../pod/terminal/command';
+import { NO_RUNNING, NO_TERMINAL, NO_WITNESS, SHELL_FAILED, SHELL_GROUP, shellEntry, shellRequest } from '../pod/terminal/command';
 import { shellContainers } from '../pod/terminal/containers';
 
 import { rowTarget, type KindDefinition, type KindRow } from './definition';
@@ -33,8 +33,23 @@ type NodeShellAsk = { readonly kind: 'node-shell'; readonly key: string; readonl
 type SaidAsk = { readonly kind: 'said'; readonly title: string; readonly text: string };
 type Ask = NodeShellAsk | SaidAsk;
 
-/** One mounted page of one kind in one connection. `ask` shows a dialog in the page's layer; it is absent while the host draws none. */
-type Holder = { page: ListPage; ask?: ((asked: Ask) => void) | undefined };
+/** One mounted page of one kind in one connection. `ask` shows a dialog in the page's layer; it is absent while the host draws none. The page and its layer write it through its methods, outside React's values. */
+class Holder {
+  page: ListPage;
+  ask: ((asked: Ask) => void) | undefined;
+
+  constructor(page: ListPage) {
+    this.page = page;
+  }
+
+  shows(page: ListPage): void {
+    this.page = page;
+  }
+
+  listen(ask: ((asked: Ask) => void) | undefined): void {
+    this.ask = ask;
+  }
+}
 
 const holders = new Map<string, Set<Holder>>();
 const keyOf = (type: string, connection: string): string => `${type}\n${connection}`;
@@ -150,7 +165,7 @@ function podShell(row: Row): MenuItem {
   const item = { id: 'shell', label: 'Shell', icon: 'square-terminal' } as const;
   return unavailable !== undefined || (pod.spec.containers?.length ?? 0) < 2
     ? { ...item, kind: 'action', ...(unavailable === undefined ? {} : { disabled: unavailable }), onSelect: () => { open(choices[0]?.container); } }
-    : { ...item, kind: 'submenu', items: shellMenu(choices, row.record.addressKey, (target) => { open(target.container); }) };
+    : { ...item, kind: 'submenu', items: [{ ...SHELL_GROUP, items: choices.map((choice): MenuItem => ({ ...shellEntry(choice, row.record.addressKey), kind: 'action', onSelect: () => { open(choice.container); } })) }] };
 }
 
 export function podRowMenu<TRow extends KindRow>(kind: KindDefinition<TRow>, listed: TRow): readonly MenuItem[] {
@@ -239,9 +254,9 @@ function RowNodeShell({ page, asked, onClose }: { readonly page: ListPage; reado
 function RowDialogs({ holder, page }: { readonly holder: Holder; readonly page: ListPage }) {
   const [asked, setAsked] = useState<{ readonly of: Ask; readonly turn: number }>();
   useLayoutEffect(() => {
-    holder.ask = (of) => { setAsked((previous) => ({ of, turn: (previous?.turn ?? 0) + 1 })); };
+    holder.listen((of) => { setAsked((previous) => ({ of, turn: (previous?.turn ?? 0) + 1 })); });
     return () => {
-      holder.ask = undefined;
+      holder.listen(undefined);
     };
   }, [holder]);
   if (asked === undefined) {
@@ -258,11 +273,12 @@ function RowDialogs({ holder, page }: { readonly holder: Holder; readonly page: 
  * Says what a mounted list page has to the menus of its rows, and answers the page's layer. `page` is absent for a kind whose rows have none of these actions, and while no connection is chosen.
  */
 export function useRowActions(type: string, page: ListPage | undefined): { readonly layer?: ReactNode } {
-  const [holder] = useState(() => ({ page }) as Holder);
+  // Registered only while there is a page, which is written to it first.
+  const [holder] = useState(() => new Holder(page as ListPage));
   const key = page === undefined ? undefined : keyOf(type, page.connection);
   useLayoutEffect(() => {
     if (page !== undefined) {
-      holder.page = page;
+      holder.shows(page);
     }
   });
   useLayoutEffect(() => {

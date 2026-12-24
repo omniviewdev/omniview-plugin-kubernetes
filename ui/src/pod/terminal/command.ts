@@ -1,4 +1,4 @@
-import type { MenuItem, PageHeaderCommand, PageOperation } from '@omniviewdev/kit';
+import type { MenuAction, MenuItem, PageHeaderCommand, PageOperation } from '@omniviewdev/kit';
 import type { PanelHostV1, ResourceShellRequestV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { extensionRootOf, type HostRecord } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -43,31 +43,20 @@ export function shellRequest(record: HostRecord, target: RunningContainer): Reso
     : undefined;
 }
 
-/**
- * The menu of the Shell command of a Pod of several containers: one group with a row for each regular container; a container that no shell opens in is listed, disabled, with its reason.
- */
-export function shellMenu(choices: readonly ShellContainer[], addressKey: string | undefined, open: (target: RunningContainer) => void): readonly MenuItem[] {
-  return [
-    {
-      kind: 'group',
-      id: 'shell:containers',
-      label: CONTAINER_KIND_TITLES.regular,
-      items: choices.map(
-        ({ container, state, target, reason }): MenuItem => ({
-          kind: 'action',
-          id: `shell:${container}`,
-          label: container,
-          icon: 'box',
-          ...(addressKey === undefined ? {} : { visual: { visual: containerVisualKey(addressKey, 'regular', container) } }),
-          ...(state === undefined ? {} : { metadata: state }),
-          ...(reason === undefined ? {} : { disabled: reason }),
-          onSelect: () => {
-            if (target) open(target);
-          },
-        }),
-      ),
-    },
-  ];
+/** The group that holds the containers in the Shell menu of a Pod of several. */
+export const SHELL_GROUP = { kind: 'group', id: 'shell:containers', label: CONTAINER_KIND_TITLES.regular } as const;
+
+/** The row of one regular container in that menu, but for what choosing it does: a container that no shell opens in is listed, disabled, with its reason. */
+export function shellEntry({ container, state, reason }: ShellContainer, addressKey: string | undefined): Omit<MenuAction, 'onSelect'> {
+  return {
+    kind: 'action',
+    id: `shell:${container}`,
+    label: container,
+    icon: 'box',
+    ...(addressKey === undefined ? {} : { visual: { visual: containerVisualKey(addressKey, 'regular', container) } }),
+    ...(state === undefined ? {} : { metadata: state }),
+    ...(reason === undefined ? {} : { disabled: reason }),
+  };
 }
 
 /** No Pod shell without the original attested record. A Pod with one regular container opens its shell from the button; one with several offers them as the menu of the button. */
@@ -120,11 +109,14 @@ export function usePodShell(
     [lease, record, terminal, witness],
   );
 
-  // The menu is the containers' (`shellMenu`), the button's and not the overflow menu's. It is rebuilt only when what it draws or what it calls changes, so an open one is not dismissed by a render that changed neither.
+  // The menu is one group with a row for each regular container, the containers being the button's and not the overflow menu's. It is rebuilt only when what it draws or what it calls changes, so an open one is not dismissed by a render that changed neither.
   const several = (pod?.spec.containers?.length ?? 0) > 1;
   const addressKey = record?.addressKey;
   const menu = useMemo(
-    () => (several && !disabledReason ? shellMenu(choices, addressKey, open) : undefined),
+    (): readonly MenuItem[] | undefined =>
+      several && !disabledReason
+        ? [{ ...SHELL_GROUP, items: choices.map((choice): MenuItem => ({ ...shellEntry(choice, addressKey), kind: 'action', onSelect: () => { if (choice.target) open(choice.target); } })) }]
+        : undefined,
     [several, disabledReason, choices, open, addressKey],
   );
 

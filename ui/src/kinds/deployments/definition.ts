@@ -10,6 +10,7 @@ import { templateReader } from '../detail/template';
 import { ageCell, countCell, statusCell, watchedRatioCell } from '../display';
 import { member, text } from '../object';
 import { resourceFilters } from '../resourceFilters';
+import { logsRowMenu } from '../rowActions';
 import { pausedStateOption, workloadStateFilter, workloadStateLegacy } from '../workload';
 
 import { deploymentOverview, deploymentPodCounts } from './detail';
@@ -20,7 +21,6 @@ import {
   deploymentSearchText,
   type DeploymentRow,
 } from './row';
-import { logsRowMenu } from '../rowActions';
 
 // The Deployment definition, as the mock's `PRINTER.Deployment` has it (MOCK k8s-resource-definitions.js:745-749; ch17 K60.3): after the name, Status, Ready, Up-to-date and Age. The wide set
 // (Available, Images) and the Columns chooser's (Containers, Selector, Strategy, ...) wait for the list page to have them. The mock keeps no tail on a Deployment's name: it is not generated.

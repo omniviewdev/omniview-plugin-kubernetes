@@ -7,9 +7,9 @@ import { podBound } from '../../metrics/bounds';
 import { column, typeOf, type KindDefinition, type KindDetail } from '../definition';
 import { ageCell, countCell, none, ratioCell, refCell, statusCell, textCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
+import { podRowMenu } from '../rowActions';
 
 import { podRecord, podRow, podRows, podSearchText, type PodRow } from './row';
-import { podRowMenu } from '../rowActions';
 
 // The Pod definition: the shape of the mock's definition record (docs/ui-next/slices/1a-pods-list.md 2.4; MOCK k8s-resource-definitions.js:1053-1086) with the Pods columns of PRINTER.Pod
 // (:737-742). The generic list page and the data hook read it; they know no Pod rule of their own.

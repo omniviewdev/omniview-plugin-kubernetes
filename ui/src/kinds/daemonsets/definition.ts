@@ -5,11 +5,11 @@ import { templateReader } from '../detail/template';
 import { ageCell, countCell, statusCell } from '../display';
 import { member, text } from '../object';
 import { resourceFilters } from '../resourceFilters';
+import { logsRowMenu } from '../rowActions';
 import { workloadStateFilter, workloadStateLegacy } from '../workload';
 
 import { daemonSetOverview, daemonSetPodCounts } from './detail';
 import { daemonSetRecord, daemonSetRow, daemonSetRows, daemonSetSearchText, type DaemonSetRow } from './row';
-import { logsRowMenu } from '../rowActions';
 
 // The DaemonSet definition, as the mock's `PRINTER.DaemonSet` has it (MOCK k8s-resource-definitions.js:750-753; ch17 K60.3): after the name, Status, Desired, Ready, Up-to-date and Age. The wide set
 // (Available, Current, Images) and the Columns chooser's (Node selector, ...) wait for the list page to have them. The mock keeps no tail on a DaemonSet's name: it is not generated.

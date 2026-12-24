@@ -8,11 +8,11 @@ import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, none, statusCell, textCell } from '../display';
 import { versionText } from '../fields';
 import { resourceFilters } from '../resourceFilters';
+import { nodeRowMenu } from '../rowActions';
 
 import { nodeOverview } from './detail';
 import { nodeRecord, nodeRow, nodeRows, nodeSearchText, type NodeRow } from './row';
 import { useNodeShell } from './shell';
-import { nodeRowMenu } from '../rowActions';
 
 // Nodes are cluster-scoped. The list includes the kubelet version and the internal IP reported by each Node.
 

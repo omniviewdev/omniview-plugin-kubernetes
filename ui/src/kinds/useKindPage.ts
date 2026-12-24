@@ -7,8 +7,8 @@ import { ALL_NAMESPACES, type NamespaceScope } from '../sidebar/scope';
 import { useNamespaceScope } from '../sidebar/useNamespaceScope';
 
 import type { KindDefinition, KindRow } from './definition';
-import { kindFilterListSource } from './source';
 import { useRowActions } from './rowActions';
+import { kindFilterListSource } from './source';
 import { useKindRows } from './useKindRows';
 
 // A kind's list page's one data hook (the contribution contract's `usePage`): which connection it reads, the objects of the kind and the state they are in, and how the
