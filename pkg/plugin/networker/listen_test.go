@@ -13,7 +13,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/utils/loopback"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"k8s.io/apimachinery/pkg/util/httpstream"
+	"k8s.io/apimachinery/pkg/util/httpstream" //nolint:staticcheck // the type that portforward.NewOnAddresses takes
 	"k8s.io/client-go/tools/portforward"
 )
 
@@ -48,7 +48,7 @@ func TestAForwardIsRefusedWhenEitherLoopbackAddressIsTaken(t *testing.T) {
 		case <-ready:
 			t.Errorf("forwarding started while %s was held", held.host)
 			close(stop)
-			<-ended
+			assert.NoError(t, <-ended)
 		case <-time.After(5 * time.Second):
 			t.Fatal("the forwarder did not answer")
 		}
