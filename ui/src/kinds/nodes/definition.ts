@@ -3,6 +3,7 @@ import { nodeTabs } from '@omniviewdev/kubernetes-extension-points';
 
 import { nodePlacement } from '../../extensions/details';
 import { nodeBound } from '../../metrics/bounds';
+import { useNodeUsage } from '../../metrics/usage';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, none, statusCell, textCell } from '../display';
 import { versionText } from '../fields';
@@ -145,6 +146,7 @@ export const nodeDefinition: KindDefinition<NodeRow> = {
     overview: nodeOverview,
     hostDelete: true,
     useSessions: useNodeShell,
+    useSections: useNodeUsage,
     placeExtensions: nodePlacement,
     tabPoints: [nodeTabs.id],
   },
