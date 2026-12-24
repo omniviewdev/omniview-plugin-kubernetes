@@ -117,7 +117,7 @@ describe('the Events list', () => {
   });
 
   it('shows every column the list is read for, with First seen and Source in the chooser', () => {
-    expect(eventDefinition.columns.filter((column) => !column.defaultHidden).map((column) => column.id)).toEqual(['name', 'lastSeen', 'type', 'reason', 'object', 'message', 'count']);
+    expect(eventDefinition.columns.filter((column) => !column.defaultHidden).map((column) => column.id)).toEqual(['name', 'lastSeen', 'type', 'reason', 'object', 'count', 'message']);
     expect(eventDefinition.columns.filter((column) => column.defaultHidden).map((column) => column.id)).toEqual(['firstSeen', 'source']);
   });
 

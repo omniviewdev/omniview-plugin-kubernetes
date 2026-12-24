@@ -23,11 +23,12 @@ export const eventDefinition: KindDefinition<EventRow> = {
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('lastSeen', 'Last seen', 'fixed', 88, 'left', 'time'),
-    column('type', 'Type', 'fixed', 96, 'left', 'text'),
-    column('reason', 'Reason', 'fixed', 144, 'left', 'text'),
-    column('object', 'Object', 'flex', 144, 'left', 'text'),
-    column('message', 'Message', 'flex', 240, 'left', 'text'),
+    column('type', 'Type', 'fixed', 104, 'left', 'text'),
+    column('reason', 'Reason', 'fixed', 132, 'left', 'text'),
+    column('object', 'Object', 'fixed', 176, 'left', 'text'),
+    // The count stands before the message, so that a long message is what a narrow window cuts. Object and message are fixed: left to take what is left, the table gives them too little to read.
     column('count', 'Count', 'fixed', 72, 'right', 'number'),
+    column('message', 'Message', 'fixed', 280, 'left', 'text'),
     column('firstSeen', 'First seen', 'fixed', 88, 'left', 'time', { defaultHidden: true }),
     column('source', 'Source', 'flex', 120, 'left', 'text', { defaultHidden: true }),
   ],
@@ -77,14 +78,14 @@ export const eventDefinition: KindDefinition<EventRow> = {
       display: ({ involved, object, builtin }, resolve) => refCell(involved, object, 'The Event names no object.', builtin ? resolve : undefined),
     },
     {
-      id: 'message',
-      sortValue: (row) => row.message,
-      display: ({ message }) => textCell(message, 'The Event has no message.'),
-    },
-    {
       id: 'count',
       sortValue: (row) => row.count,
       display: ({ count }) => countCell(count, 'The Event states no count.'),
+    },
+    {
+      id: 'message',
+      sortValue: (row) => row.message,
+      display: ({ message }) => textCell(message, 'The Event has no message.'),
     },
     {
       id: 'firstSeen',
