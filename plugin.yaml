@@ -1,5 +1,5 @@
 id: kubernetes
-version: 0.21.2
+version: 0.22.0
 name: Kubernetes
 icon: SiKubernetes
 icon_url: assets/icon.svg
