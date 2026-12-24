@@ -97,6 +97,15 @@ func TestLocalPortStateTellsAPrivilegedPortFromATakenOne(t *testing.T) {
 	assert.Equal(t, "taken", localPortState(8080, nobody, refused(syscall.EADDRINUSE)))
 	// A computer without one of the two loopback families is not one whose port is taken.
 	assert.Equal(t, "free", localPortState(8080, nobody, refused(syscall.EADDRNOTAVAIL)))
+	// The same on Windows, whose numbers are its own, and for a computer that lacks one family only.
+	assert.Equal(t, "free", localPortState(8080, nobody, refused(syscall.Errno(10049))))
+	assert.Equal(t, "free", localPortState(8080, nobody, refused(syscall.Errno(10047))))
+	assert.Equal(t, "taken", localPortState(8080, nobody, func(network, address string) error {
+		if network == "tcp4" {
+			return refused(syscall.EAFNOSUPPORT)(network, address)
+		}
+		return refused(syscall.EADDRINUSE)(network, address)
+	}))
 	// Something answers there, which is the check the host's own start makes: a listener of every address does not stop a bind of one on macOS.
 	assert.Equal(t, "taken", localPortState(8080, func(int32) bool { return true }, func(string, string) error { return nil }))
 }
