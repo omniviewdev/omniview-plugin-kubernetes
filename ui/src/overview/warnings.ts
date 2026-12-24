@@ -29,6 +29,8 @@ export type WarningRow = {
 };
 
 export type Warnings = {
+  /** The section's heading, which says that the warnings are not followed where there are rows: a note under ten rows is out of sight. */
+  readonly title: string;
   /** The newest objects. No total is said: the host lets go of the rows of the objects that a long session named longest ago, so the number it holds is not the number there are. */
   readonly rows: readonly WarningRow[];
   /** What is said beside the rows, or in place of them: that there are none, or that they are not known, and why. */
@@ -92,7 +94,8 @@ function noteOf({ phase, error, incomplete }: SignalEvents, stopped: boolean, no
     return error?.code === 'FORBIDDEN' ? `You do not have permission to read the events of this ${asked}.` : 'Warnings could not be read.';
   }
 
-  if (stopped) {
+  // Of rows that are there, the heading says it (`warningsOf`).
+  if (stopped && none) {
     return 'Warnings are not being followed. Trying again.';
   }
 
@@ -124,6 +127,7 @@ export function warningsOf(read: SignalEvents, scope: NamespaceScope | undefined
   const latest = new Map(Array.from(warnedOf(events, chosen, kept && new Set(kept.map((row) => row.id))), ([id, warned]) => [id, rowOf(id, warned)]));
   const rows = kept === undefined ? [...latest.values()] : kept.map((row) => latest.get(row.id) ?? row);
   return {
+    title: stopped && rows.length > 0 ? 'Recent warnings \u00b7 not followed, trying again' : 'Recent warnings',
     rows,
     note: noteOf(read, stopped, rows.length === 0, chosen.size === 1 ? 'namespace' : 'cluster'),
     // A refusal is the same however often it is asked.

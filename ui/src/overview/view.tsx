@@ -134,11 +134,11 @@ const warningRow = ({ id, title, detail, at, to }: WarningRow): DetailListRow =>
   ...(to === undefined ? {} : { to }),
 });
 
-function warningsSection({ rows, note, retry }: Warnings): DetailListSection {
+function warningsSection({ title, rows, note, retry }: Warnings): DetailListSection {
   return {
     id: 'warnings',
     kind: 'list',
-    title: 'Recent warnings',
+    title,
     placement: 'main',
     priority: 30,
     ...(retry === undefined ? {} : { action: { label: 'Retry', icon: 'refresh' as const, onSelect: retry } }),

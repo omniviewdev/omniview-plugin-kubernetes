@@ -95,12 +95,13 @@ describe('the recent warnings of the Overview', () => {
 
   const state = (message: 'stopped' | 'following'): SignalEventRow => ({ id: 'stream-state', at: Date.UTC(2026, 11, 24, 13), severity: 'info', reason: 'Session', message });
 
-  it('says that the warnings are not followed, and takes it back when they are again', () => {
+  it('says that the warnings are not followed, in the heading where the rows would hide a note, and takes it back when they are again', () => {
     const events = [state('stopped'), event('Pod', 'shop', 'api')];
     const stopped = warningsOf(read({ events }), undefined);
-    expect(stopped.note).toBe('Warnings are not being followed. Trying again.');
+    expect(stopped.title).toBe('Recent warnings \u00b7 not followed, trying again');
+    expect(stopped.note).toBeUndefined();
     expect(stopped.rows.map((row) => row.title)).toEqual(['BackOff \u00b7 Pod api \u00b7 3 times']);
-    expect(warningsOf(read({ events: [state('following'), event('Pod', 'shop', 'api')] }), undefined).note).toBeUndefined();
+    expect(warningsOf(read({ events: [state('following'), event('Pod', 'shop', 'api')] }), undefined).title).toBe('Recent warnings');
     expect(warningsOf(read({ events: [state('stopped')] }), undefined).note).toBe('Warnings are not being followed. Trying again.');
   });
 
