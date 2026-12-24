@@ -145,6 +145,9 @@ func editorActionDescriptors(binding nativeType) []sdkaction.Descriptor {
 	if verbSliceContains(binding.API.Verbs, "get") {
 		result = append(result, serviceEndpointsDescriptors(token, binding.API.Namespaced)...)
 	}
+	if forwardedTypes[token] {
+		result = append(result, localPortDescriptor())
+	}
 	if binding.GVR.Group == "metrics.k8s.io" || binding.GVR.Group == "custom.metrics.k8s.io" || binding.GVR.Group == "external.metrics.k8s.io" {
 		addProtocol(sdkaction.Descriptor{
 			ID: "kubernetes.metrics.v1", Label: "Query metrics", Icon: "activity",
@@ -231,6 +234,10 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 		return result, resourcev2.NewError("INVALID_REQUEST", "Action requires an exact object target")
 	case scope == sdkaction.ScopeType && request.TypeTarget == nil:
 		return result, resourcev2.NewError("INVALID_REQUEST", "Action requires a resource type target")
+	}
+	if request.Action == localPortAction {
+		// It asks this computer and not the cluster.
+		return localPort(request)
 	}
 	if client == nil {
 		return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes client is unavailable")
