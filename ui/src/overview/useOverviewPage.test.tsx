@@ -932,6 +932,13 @@ describe('the Pods by state and the recent warnings', () => {
     expect(byState(view.result.current).rows.map((row) => [row.label, say(row.cell)])).toEqual([['Running', '3'], ['CrashLoopBackOff', '1']]);
   });
 
+  it('says why the Pods are not counted, and never that there are none', () => {
+    const view = mount();
+    const rows = () => byState(view.result.current).rows.map((row) => [row.label, say(row.cell)]);
+    fail(podDefinition.type, FORBIDDEN);
+    expect(rows()).toEqual([['Pods', 'Access denied']]);
+  });
+
   it('reads the warnings of the connection alone, and shows them with a link to the object', () => {
     signals.warnings = [{ id: 'uid\nv1\nPod\nshop\napi-1', at: NOW - MINUTE, severity: 'warning', reason: 'BackOff', message: 'Back-off restarting', count: 2, subject: 'api-1' }];
     const view = mount();
