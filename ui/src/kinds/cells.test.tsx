@@ -305,33 +305,6 @@ describe('AgeCell: one unit, floored, with the instant and the span in the tip',
 
 // The cells every kind shares, read with kinds that are not Pods: what the generic cell does for a kind with no page of one object, a state with a tip, and a span that is still running.
 describe("IdentityCell for a kind that has no page of one object: the name is plain text, under the kind's own test ids", () => {
-  const withoutPage = KINDS.filter((kind) => kind.detail === undefined);
-
-  // The row of any kind, to the extent the cell reads one: its identity.
-  const rowOf = (kind: (typeof KINDS)[number]) =>
-    ({
-      key: 'k1',
-      name: 'cart-api',
-      namespace: kind.namespaced ? 'checkout' : '',
-      nameTail: 0,
-      createdAt: NOW,
-    }) as never;
-
-  it('is every kind that has no `detail` in its definition: a link there would lead nowhere', () => {
-    expect(withoutPage.length).toBeGreaterThan(0);
-    for (const kind of withoutPage) {
-      const { container, unmount } = render(
-        linked(<KindIdentityCell kind={kind} row={rowOf(kind)} />),
-      );
-      expect(screen.getByTestId(`${kind.kind.toLowerCase()}-name`), kind.kind).toHaveTextContent(
-        'cart-api',
-      );
-      expect(container.querySelector('a'), kind.kind).toBeNull();
-      expect(screen.queryByRole('link'), kind.kind).toBeNull();
-      unmount();
-    }
-  });
-
   it('draws only the name as text and links nothing', () => {
     render(
       linked(

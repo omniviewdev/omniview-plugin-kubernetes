@@ -133,7 +133,7 @@ func versioned(api *fake.Clientset, resource, next string) {
 	})
 }
 
-func TestDataActionsAreDeclaredOnTheCoreConfigMapsAndSecretsOnly(t *testing.T) {
+func TestDataUpdateIsDeclaredOnTheCoreConfigMapsAndSecretsOnlyAndAccessOnWhatCanBeUpdated(t *testing.T) {
 	registrations, _ := secretsRegistrations(t)
 	for token, registration := range registrations {
 		var update, access *sdkaction.Descriptor
@@ -147,7 +147,6 @@ func TestDataActionsAreDeclaredOnTheCoreConfigMapsAndSecretsOnly(t *testing.T) {
 		}
 		if token != secretsToken && token != configToken {
 			assert.Nil(t, update, token)
-			assert.Nil(t, access, token)
 			continue
 		}
 		require.NotNil(t, update, token)
@@ -175,8 +174,17 @@ func TestDataActionsAreDeclaredOnTheCoreConfigMapsAndSecretsOnly(t *testing.T) {
 	// A kind of another group that is called `secrets`, and a cluster that does not let the plugin update (or read) the type, offer nothing to write with.
 	for _, binding := range []nativeType{editorTestBinding("example.io", "v1", "secrets", "Secret", true), editorTestBinding("example.io", "v1", "configmaps", "ConfigMap", true)} {
 		for _, descriptor := range editorActionDescriptors(binding) {
-			assert.NotContains(t, []string{dataUpdateID, dataAccessID}, descriptor.ID, "a kind of another group")
+			assert.NotEqual(t, dataUpdateID, descriptor.ID, "a kind of another group")
 		}
+	}
+
+	// The Editor asks of any object whether the person may update it, a kind of any group and of no namespace too.
+	for _, binding := range []nativeType{editorTestBinding("", "v1", "services", "Service", true), editorTestBinding("rbac.authorization.k8s.io", "v1", "clusterroles", "ClusterRole", false)} {
+		ids := []string{}
+		for _, descriptor := range editorActionDescriptors(binding) {
+			ids = append(ids, descriptor.ID)
+		}
+		assert.Contains(t, ids, dataAccessID, binding.GVR.Resource)
 	}
 	for _, verbs := range []metav1.Verbs{{"get", "list", "watch"}, {"update", "list", "watch"}} {
 		secrets := editorTestBinding("", "v1", "secrets", "Secret", true)
