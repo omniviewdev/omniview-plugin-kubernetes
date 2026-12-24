@@ -61,8 +61,9 @@ export function History({ facts, act, params, compared, arrived }: HistoryProps)
   const gap = own && own.against < shown.number - 1 && from?.number === own.against ? items.some(item => item.number === own.against + 1) ? undefined
     : `${shown.number - 1 - own.against} not stored between` : undefined;
   const lost = [missing.length > 0 && `Not stored: ${missing.join(', ')}`, omitted > 0 && `${amount(omitted)} older not read`].filter(Boolean).join(' · ');
+  const nothing = shown.change.state === 'absent' && !several && !from;
   // Places need the width of the page: an image that is cut says nothing.
-  const parts = ({ changes, record }: { readonly changes: ReactNode; readonly record: ReactNode }) => deep || several ? <>{changes}{record}</>
+  const parts = ({ changes, record }: { readonly changes: ReactNode; readonly record: ReactNode }) => nothing ? record : deep || several ? <>{changes}{record}</>
     : <SectionGrid sections={[{ id: 'changes', content: changes }, { id: 'record', content: record }]} />;
   // A comparison of places alone is a table, which sits flush in its card.
   const told = !deep || several || rows.length > 0 || same.length > 0;
