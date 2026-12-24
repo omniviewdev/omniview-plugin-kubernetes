@@ -37,8 +37,8 @@ describe('the page of a ResourceQuota', () => {
   });
 
   it('says what a scope selector narrows it to', () => {
-    const overview = pageOf({ metadata: { name: 'a', namespace: 'b' }, spec: { scopeSelector: { matchExpressions: [{ scopeName: 'PriorityClass', operator: 'In', values: ['high', 'mid'] }, { scopeName: 'BestEffort', operator: 'Exists' }] } } });
-    expect(rowOf(overview, 'Scope selector')).toBe('PriorityClass in (high, mid), BestEffort exists');
+    const overview = pageOf({ metadata: { name: 'a', namespace: 'b' }, spec: { scopeSelector: { matchExpressions: [{ scopeName: 'PriorityClass', operator: 'In', values: ['high', 'mid'] }, { scopeName: 'PriorityClass', operator: 'DoesNotExist' }, { scopeName: 'BestEffort', operator: 'Exists' }] } } });
+    expect(rowOf(overview, 'Scope selector')).toBe('PriorityClass in (high, mid), PriorityClass is not set, BestEffort');
   });
 
   it.each(objects.map((object) => [idOf(object), object] as const))('draws %s of the cluster', (_id, object) => {

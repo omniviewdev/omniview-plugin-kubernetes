@@ -14,14 +14,19 @@ import { resourceQuotaRow } from './row';
 
 const NOTHING: Json = {};
 
-const OPERATORS: Readonly<Record<string, string>> = { In: 'in', NotIn: 'not in', Exists: 'exists', DoesNotExist: 'does not exist' };
+const OPERATORS: Readonly<Record<string, string>> = { In: 'in', NotIn: 'not in', Exists: 'is set', DoesNotExist: 'is not set' };
 
-/** `PriorityClass in (high, mid)`, one piece for each expression of `spec.scopeSelector`. */
+/** `PriorityClass in (high, mid)`, one piece for each expression of `spec.scopeSelector`. A scope that is not about PriorityClass has only its name, as in `spec.scopes`. */
 function scopeSelectorText(selector: unknown): string {
   return (objects(member(selector, 'matchExpressions')) ?? []).map((expression) => {
+    const scope = text(expression.scopeName) ?? '';
     const operator = text(expression.operator) ?? '';
+    if (operator === 'Exists' && scope !== 'PriorityClass') {
+      return scope;
+    }
+
     const values = Array.isArray(expression.values) ? expression.values.filter((value) => typeof value === 'string') : [];
-    return `${text(expression.scopeName) ?? ''} ${OPERATORS[operator] ?? operator}${values.length === 0 ? '' : ` (${values.join(', ')})`}`;
+    return `${scope} ${OPERATORS[operator] ?? operator}${values.length === 0 ? '' : ` (${values.join(', ')})`}`;
   }).join(', ');
 }
 

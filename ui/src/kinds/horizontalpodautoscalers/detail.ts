@@ -85,6 +85,8 @@ export const horizontalPodAutoscalerOverview = overviewModel((host, resolve): Ki
     const value = count(member(body.status, field)) ?? 0;
     return value > 0 || known ? value.toLocaleString('en-US') : UNKNOWN;
   };
+  // The controller's own words for a scale it could not do: it stops at the first of these that is False.
+  const stopped = conditions?.find((candidate) => (candidate.type === 'AbleToScale' || candidate.type === 'ScalingActive') && candidate.status === 'False');
   const metrics = metricRows(objects(member(body.spec, 'metrics')) ?? [], objects(member(body.status, 'currentMetrics')) ?? []);
   return {
     state: row.status,
@@ -95,6 +97,7 @@ export const horizontalPodAutoscalerOverview = overviewModel((host, resolve): Ki
       textFact('max', 'Max replicas', count(member(body.spec, 'maxReplicas'))?.toLocaleString('en-US')),
       textFact('current', 'Current replicas', replicas('currentReplicas', reads)),
       textFact('desired', 'Desired replicas', replicas('desiredReplicas', computes)),
+      textFact('why', 'Why it does not scale', stopped?.message, { wide: true }),
       momentFact('lastScale', 'Last scaled', timeOf(text(member(body.status, 'lastScaleTime')))),
     ),
     sections: presentSections(metrics.length === 0

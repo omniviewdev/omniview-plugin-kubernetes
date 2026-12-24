@@ -27,6 +27,7 @@ describe('the page of a HorizontalPodAutoscaler', () => {
     expect(facts(overview)).toEqual(['Deployment/web', '1', '5', '1', '1']);
     expect(overview.details.find((fact) => fact.label === 'Target')?.cell).toMatchObject({ kind: 'ref', to: { page: 'deployment' } });
     expect(overview.conditions.map((condition) => condition.type)).toContain('AbleToScale');
+    expect(rowOf(overview, 'Why it does not scale')).toBeUndefined();
   });
 
   it('says of each kind of metric what it reads against its target', () => {
@@ -72,6 +73,8 @@ describe('the page of a HorizontalPodAutoscaler', () => {
     expect(facts(overview)).toEqual(['Deployment/web', '2', '8', '2', 'Not known']);
     expect(tableOf(overview, 'metrics')?.[1]).toEqual(['cpu, % of request', 'Not known', '50%']);
     expect(overview.conditions[1]).toMatchObject({ role: 'attention', reason: 'FailedGetResourceMetric', message });
+    // The Conditions card cuts a long message to one line: the Details say it whole.
+    expect(rowOf(overview, 'Why it does not scale')).toBe(message);
   });
 
   it('knows no count before the controller has reported, and none of a target it cannot read', () => {
