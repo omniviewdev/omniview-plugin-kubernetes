@@ -1,0 +1,75 @@
+package kubetest
+
+import (
+	"context"
+	"net"
+	"net/http"
+	"sync"
+	"testing"
+
+	"k8s.io/client-go/rest"
+)
+
+// Local serves a handler in memory and answers how to reach it. Nothing waits for a network, so it works in a
+// bubble of testing/synctest, whose clock moves on when everybody waits: a test of long pauses takes no time.
+func Local(t testing.TB, handler http.Handler) *rest.Config {
+	pipes := &pipes{next: make(chan net.Conn), closed: make(chan struct{})}
+	var handling sync.WaitGroup
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handling.Add(1)
+		defer handling.Done()
+		handler.ServeHTTP(w, r)
+	})}
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		_ = server.Serve(pipes) // It ends with the test.
+	}()
+	transport := &http.Transport{DialContext: pipes.dial}
+	t.Cleanup(func() {
+		transport.CloseIdleConnections()
+		_ = server.Close()
+		<-served
+		handling.Wait()
+	})
+	return &rest.Config{Host: "http://cluster.test", Transport: transport, QPS: -1, WarningHandler: rest.NoWarnings{}}
+}
+
+type pipes struct {
+	next   chan net.Conn
+	closed chan struct{}
+	once   sync.Once
+}
+
+type memory struct{}
+
+func (memory) Network() string { return "memory" }
+func (memory) String() string  { return "cluster.test" }
+
+func (p *pipes) Addr() net.Addr { return memory{} }
+
+func (p *pipes) Close() error {
+	p.once.Do(func() { close(p.closed) })
+	return nil
+}
+
+func (p *pipes) Accept() (net.Conn, error) {
+	select {
+	case conn := <-p.next:
+		return conn, nil
+	case <-p.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+func (p *pipes) dial(ctx context.Context, _, _ string) (net.Conn, error) {
+	client, server := net.Pipe()
+	select {
+	case p.next <- server:
+		return client, nil
+	case <-p.closed:
+		return nil, net.ErrClosed
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
