@@ -341,11 +341,28 @@ at most 256 KiB. Invalid UTF-8 bytes become replacement characters. The remote c
 continue after a timeout. Explicit container selection currently supports regular containers only.
 
 Native resource types, including custom resources without specialized helpers, expose Kubernetes
-events. Catalog types without native event retrieval return `UNSUPPORTED`. Kubernetes exports
-catalog, get, enumerate, and update access for the five Flux toolkit API groups to consumers with
-matching connection requirements. The host enforces the grant and existing connection policy;
-credentials and native clients remain in the Kubernetes plugin. Core resources, including Secrets,
-are not exported through this grant. Flux-specific actions remain in the Flux plugin.
+events. Catalog types without native event retrieval return `UNSUPPORTED`.
+
+Kubernetes shares every type that is not sensitive with other plugins, for reading (catalog, get,
+and enumerate), and update access for the five Flux toolkit API groups alone. A plugin gets only the
+types that its own manifest names, on a connection that the person's window can read. The host
+enforces the grant and the existing connection policy; credentials and native clients remain in the
+Kubernetes plugin. Flux-specific actions remain in the Flux plugin. This needs host 0.37.0 or later.
+
+Never shared are Secrets, ConfigMaps, Helm releases and Helm repositories, and these kinds of other
+projects, whose published schema holds a credential itself (AI agents do not read their values
+either):
+
+| Project | Types |
+| --- | --- |
+| OpenShift | `routes`, `oauthclients`, `oauthaccesstokens`, `useroauthaccesstokens`, `buildconfigs`, `controllerconfigs` |
+| Cluster API | `kubeadmconfigs`, `kubeadmconfigtemplates`, `kubeadmcontrolplanes`, `kubeadmcontrolplanetemplates` |
+| Prometheus Operator | `prometheuses`, `prometheusagents`, `thanosrulers` |
+| Rancher | `tokens`, `samltokens`, `clusterregistrationtokens` |
+| Keycloak | `keycloakrealmimports` |
+
+The list is in `pkg/plugin/resource/facts/history.go`. A custom resource that nobody listed, with a
+password or a key in an ordinary field, is shared as its page shows it.
 
 ## Table column workspace
 

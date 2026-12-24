@@ -33,16 +33,52 @@ func History(group, resourceName string) *resource.HistoryPolicy {
 	return nil
 }
 
+// credentialKinds are the kinds of other projects whose published schema has a
+// field that holds a credential itself, not a reference to a Secret. Each entry
+// names the field. A kind is here only when its schema proves it: a field name
+// that sounds like a secret is no proof, and a hash or an obfuscated copy of one
+// is no credential.
+//
+// A kind that nobody listed, with a credential in its spec, is read as its page
+// shows it.
+var credentialKinds = map[groupResource]bool{
+	// OpenShift.
+	{"route.openshift.io", "routes"}:                           true, // spec.tls.key: a private key
+	{"oauth.openshift.io", "oauthclients"}:                     true, // secret, additionalSecrets
+	{"oauth.openshift.io", "oauthaccesstokens"}:                true, // refreshToken, authorizeToken
+	{"oauth.openshift.io", "useroauthaccesstokens"}:            true, // the same object, of one user
+	{"build.openshift.io", "buildconfigs"}:                     true, // spec.triggers[].<provider>.secret
+	{"machineconfiguration.openshift.io", "controllerconfigs"}: true, // spec.internalRegistryPullSecret
+	// Cluster API: joinConfiguration.discovery.bootstrapToken.token.
+	{"bootstrap.cluster.x-k8s.io", "kubeadmconfigs"}:                  true,
+	{"bootstrap.cluster.x-k8s.io", "kubeadmconfigtemplates"}:          true,
+	{"controlplane.cluster.x-k8s.io", "kubeadmcontrolplanes"}:         true,
+	{"controlplane.cluster.x-k8s.io", "kubeadmcontrolplanetemplates"}: true,
+	// Prometheus Operator: spec.remoteWrite[].bearerToken, deprecated and in clear text.
+	{"monitoring.coreos.com", "prometheuses"}:     true,
+	{"monitoring.coreos.com", "prometheusagents"}: true,
+	{"monitoring.coreos.com", "thanosrulers"}:     true,
+	// Rancher.
+	{"management.cattle.io", "tokens"}:                    true, // token
+	{"management.cattle.io", "samltokens"}:                true, // token
+	{"management.cattle.io", "clusterregistrationtokens"}: true, // status.token
+	// Keycloak: spec.realm.clients[].secret, users[].credentials[].value.
+	{"k8s.keycloak.org", "keycloakrealmimports"}: true,
+}
+
 // AgentValues declares what AI agents may read of the native kind a group and
 // resource name serve, apart from what History keeps of it: a ConfigMap is
 // configuration that an agent reads as the person does, though history keeps no
-// fact of it, and the values of a Secret are never an agent's. Every other kind
-// says nothing.
+// fact of it, and the values of a Secret and of a kind that holds a credential
+// (credentialKinds) are never an agent's. Every other kind says nothing.
+//
+// A host also lends no type that is hidden from agents to another plugin, and
+// this plugin exports every type: a kind with a credential is marked here.
 func AgentValues(group, resourceName string) resource.AgentValues {
-	switch (groupResource{group, resourceName}) {
-	case configMaps:
+	switch key := (groupResource{group, resourceName}); {
+	case key == configMaps:
 		return resource.AgentValuesReadable
-	case secrets:
+	case key == secrets || credentialKinds[key]:
 		return resource.AgentValuesHidden
 	}
 	return resource.AgentValuesUnset
