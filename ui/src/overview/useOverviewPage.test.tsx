@@ -2,7 +2,7 @@ import type { Cell, SignalStatus } from '@omniviewdev/kit';
 import type { ContextV1, DetailKvSection, DetailListSection, DetailPageViewV1, DetailTableSection } from '@omniviewdev/runtime/ui/pages/v1';
 import type { HostRecord, SignalQuery, SignalQueryOptions } from '@omniviewdev/runtime/ui/v2';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
-import { act, cleanup, render, renderHook } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react';
 import { Activity } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -945,5 +945,55 @@ describe('the Pods by state and the recent warnings', () => {
     answer(TROUBLE);
     expect(signals.events.at(-1)).toEqual({ subject: { pluginId: 'kubernetes', route: { connection: 'kind-a' } }, signal: 'warnings', enabled: true });
     expect(warnings(view.result.current).rows.map((row) => [say(row.title), row.to])).toEqual([['BackOff \u00b7 Pod api-1 \u00b7 2 times', { page: 'pod', params: { namespace: 'shop', name: 'api-1' } }]]);
+  });
+
+  const warned = (name: string, ago: number) => ({ id: `uid-${name}\nv1\nPod\nshop\n${name}`, at: NOW - ago, severity: 'warning', reason: 'BackOff', message: 'Back-off restarting', count: 1, subject: name });
+
+  it('asks the one namespace chosen for its warnings, which a person whose rights are in it may read', () => {
+    mount({ ...CONTEXT, scope: [{ dimension: 'namespace', match: 'oneOf', values: ['shop'] }] });
+    answer(TROUBLE);
+    expect(signals.events.at(-1)).toEqual({
+      subject: {
+        pluginId: 'kubernetes',
+        route: { connection: 'kind-a' },
+        reference: { address: { provider: 'kubernetes', authority: 'local:test', type: 'k8s:/namespaces', scope: [], id: 'shop' } },
+      },
+      signal: 'warnings',
+      enabled: true,
+    });
+  });
+
+  it('asks the whole connection where several namespaces are chosen', () => {
+    mount({ ...CONTEXT, scope: [{ dimension: 'namespace', match: 'oneOf', values: ['shop', 'other'] }] });
+    answer(TROUBLE);
+    expect(signals.events.at(-1)).toEqual({ subject: { pluginId: 'kubernetes', route: { connection: 'kind-a' } }, signal: 'warnings', enabled: true });
+  });
+
+  it('moves no warning while the pointer or the focus is in their card', () => {
+    signals.warnings = [warned('a', 2 * MINUTE)];
+    const view = mount();
+    answer(TROUBLE);
+    const titlesOf = () => warnings(view.result.current).rows.map((row) => say(row.title));
+    const card = document.body.appendChild(document.createElement('div'));
+    card.setAttribute('data-detail-section', 'warnings');
+    const row = card.appendChild(document.createElement('button'));
+    const outside = document.body.appendChild(document.createElement('button'));
+    render(<>{view.result.current.source.view?.layer}</>);
+    const later = () => {
+      signals.warnings = [warned('new', 0), warned('a', 2 * MINUTE)];
+      view.rerender({ ...CONTEXT });
+    };
+
+    fireEvent.pointerOver(row);
+    later();
+    expect(titlesOf()).toEqual(['BackOff \u00b7 Pod a']);
+    act(() => row.focus());
+    fireEvent.pointerOver(outside);
+    // The focus is still on it.
+    expect(titlesOf()).toEqual(['BackOff \u00b7 Pod a']);
+    act(() => outside.focus());
+    expect(titlesOf()).toEqual(['BackOff \u00b7 Pod new', 'BackOff \u00b7 Pod a']);
+    card.remove();
+    outside.remove();
   });
 });

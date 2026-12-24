@@ -1,6 +1,6 @@
 import type { ContextV1, DetailPageViewV1, DetailSource, DetailState } from '@omniviewdev/runtime/ui/pages/v1';
 import { useConnectionMetadata, useConnectionReadiness } from '@omniviewdev/runtime/ui/v2';
-import { useEffect, useMemo } from 'react';
+import { createElement, useEffect, useMemo } from 'react';
 
 import { connectionFace, namespacesControl, NO_CONNECTIONS_TEXT, useChosenConnection } from '../connection';
 import { clusterOverviewFacts, clusterPlacement, nodeCountOf } from '../extensions/connection';
@@ -28,6 +28,7 @@ import { pageState } from './state';
 import { useNow } from './useNow';
 import { overviewView } from './view';
 import { useRecentWarnings } from './warnings';
+import { WhileOnSection } from './WhileOnSection';
 
 // The overview's one data hook (the contribution contract's `usePage` of an overview page): which connection it reads, the kinds it reads, the connection's facts, and the state it hands the host. The host calls it
 // inside the page's own error boundary and draws what it returns: the lane's face, and the source of the page, which is the connection's state and, while the connection is ready, the view.
@@ -143,7 +144,13 @@ export function useOverviewPage({ plugin, route, scope: selection }: ContextV1):
 
   const source: DetailSource = {
     state,
-    view: state.kind === 'ready' ? overviewView(overviewModel({ ...inputs, nodesReady, usage, podStates, warnings, facts: readFacts(metadata) }), placement) : undefined,
+    view: state.kind === 'ready'
+      ? {
+          ...overviewView(overviewModel({ ...inputs, nodesReady, usage, podStates, warnings, facts: readFacts(metadata) }), placement),
+          // The rows of the warnings stay where they are while the person is on them.
+          layer: createElement(WhileOnSection, { section: 'warnings', onChange: warnings.hold }),
+        }
+      : undefined,
     refreshing,
     refresh,
   };

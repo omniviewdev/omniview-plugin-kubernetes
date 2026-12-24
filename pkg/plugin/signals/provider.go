@@ -28,6 +28,7 @@ const (
 
 	resourcePods         = "k8s:/pods"
 	resourceNodes        = "k8s:/nodes"
+	resourceNamespaces   = "k8s:/namespaces"
 	resourceDeployments  = "k8s:apps/deployments"
 	resourceStatefulSets = "k8s:apps/statefulsets"
 	resourceDaemonSets   = "k8s:apps/daemonsets"

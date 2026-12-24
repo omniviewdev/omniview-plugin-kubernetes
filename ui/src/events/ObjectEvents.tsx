@@ -3,6 +3,7 @@ import { useSignalEvents, type HostRecord, type SignalEventRow, type SignalEvent
 import { useMemo, useState, type ReactNode } from 'react';
 
 import styles from './events.module.css';
+import { followed } from './state';
 
 // The events of one object, as the plugin's `events` signal reads them: of this object alone (the server selects them), newest first, live, and only while the tab is shown. The list is the kit's, which mounts a
 // screenful of however many there are; the message of a chosen event is under it, whole.
@@ -43,7 +44,8 @@ function EventsBody({ pluginID, record, makesPods = false }: Props) {
   const read = useSignalEvents({ subject: { pluginId: pluginID, route: record.route, reference: record.record.reference }, signal: 'events' });
   const { phase, incomplete, refresh } = read;
   const name = record.record.reference.address.id;
-  const events = useMemo(() => read.events.map((event) => onItsPage(event, name)), [read.events, name]);
+  const { events: heard, stopped } = useMemo(() => followed(read.events), [read.events]);
+  const events = useMemo(() => heard.map((event) => onItsPage(event, name)), [heard, name]);
   const [filter, setFilter] = useState<Filter>('all');
   const [chosen, choose] = useState<string | undefined>(undefined);
   const warnings = useMemo(() => events.filter((event) => event.severity === 'warning'), [events]);
@@ -75,6 +77,7 @@ function EventsBody({ pluginID, record, makesPods = false }: Props) {
               options={[{ value: 'all', label: 'All' }, { value: 'warnings', label: `Warnings (${warnings.length.toLocaleString('en-US')})` }, { value: 'normal', label: 'Info' }]}
             />
           </div>
+          {stopped ? <Notice tone="warning" live="status">New events are not being followed. Trying again.</Notice> : null}
           {incomplete ? <Notice tone="warning" live="status">Some events are not listed.</Notice> : null}
           {phase === 'ended' ? <Notice tone="info" title="New events are no longer followed." actions={<Button size="compact" onClick={refresh}>Try again</Button>} /> : null}
           <div className={styles.list}>

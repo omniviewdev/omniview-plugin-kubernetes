@@ -166,7 +166,7 @@ func (c *logCluster) RoundTrip(request *http.Request) (*http.Response, error) {
 	}
 	query := request.URL.Query()
 	switch path := request.URL.Path; {
-	case strings.HasPrefix(path, "/apis/events.k8s.io/") && c.events != nil:
+	case strings.HasPrefix(path, "/api/v1/") && strings.HasSuffix(path, "/events") && c.events != nil:
 		status, body := c.events.answer(request)
 		response, err := answer(body)
 		if err == nil {

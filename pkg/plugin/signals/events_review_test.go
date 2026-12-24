@@ -11,7 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	eventsv1 "k8s.io/api/events/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	k8stypes "k8s.io/apimachinery/pkg/types"
 
@@ -27,10 +27,10 @@ func nodeSubject(uid string) sdk.QuerySubject {
 
 // nodeEvent is what a kubelet writes about its Node: the name for a UID and no apiVersion until 1.34, and from 1.35 no
 // UID.
-func nodeEvent(id, uid string) eventsv1.Event {
+func nodeEvent(id, uid string) corev1.Event {
 	event := eventAbout("Node", "n1", id, id, at.Add(-time.Minute))
 	event.Namespace = "default"
-	event.Regarding.APIVersion, event.Regarding.Namespace, event.Regarding.UID = "", "", k8stypes.UID(uid)
+	event.InvolvedObject.APIVersion, event.InvolvedObject.Namespace, event.InvolvedObject.UID = "", "", k8stypes.UID(uid)
 	return event
 }
 
@@ -66,7 +66,7 @@ func TestANodesEventsAreReadByItsName(t *testing.T) {
 		}
 	}
 	for _, selector := range cluster.events.selectors {
-		if selector != "regarding.kind=Node,regarding.name=n1" {
+		if selector != "involvedObject.kind=Node,involvedObject.name=n1" {
 			t.Errorf("selector: %q", selector)
 		}
 	}
@@ -101,10 +101,10 @@ func TestAStaticPodsEventsAreReadByItsMirrorUIDToo(t *testing.T) {
 	cluster.mirror = "mirror-hash"
 	cluster.events.put(eventAbout("Pod", "web-1-a", "real", "real", at.Add(-time.Minute)))
 	mirrored := eventAbout("Pod", "web-1-a", "kubelet", "kubelet", at.Add(-time.Minute))
-	mirrored.Regarding.UID = "mirror-hash"
+	mirrored.InvolvedObject.UID = "mirror-hash"
 	cluster.events.put(mirrored)
 	other := eventAbout("Pod", "web-1-a", "before", "before", at.Add(-time.Minute))
-	other.Regarding.UID = "uid-before"
+	other.InvolvedObject.UID = "uid-before"
 	cluster.events.put(other)
 
 	got := sorted(rowsOf(readEvents(t, p, 10, webPodSubject())))
@@ -175,10 +175,10 @@ func TestEventsOfAnUnservedKindAreLeftOutUnmarked(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p, cluster := withEvents(t)
 		unknown := eventAbout("Widget", "w", "widget", "a Widget's", at.Add(-time.Minute))
-		unknown.Regarding.APIVersion = "apps/v1"
+		unknown.InvolvedObject.APIVersion = "apps/v1"
 		cluster.events.put(unknown)
 		unversioned := eventAbout("Gadget", "g", "gadget", "a Gadget's", at.Add(-time.Minute))
-		unversioned.Regarding.APIVersion = ""
+		unversioned.InvolvedObject.APIVersion = ""
 		cluster.events.put(unversioned)
 		sink := &eventSink{}
 		session, err := p.Open(t.Context(), openEventsOf(theConnection()), sink)
@@ -237,7 +237,7 @@ func TestAStaticPodsEventOfAConnectionNamesNoIncarnation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p, cluster := withEvents(t)
 		event := eventAbout("Pod", "web-1-a", "static", "static", at.Add(-time.Minute))
-		event.Regarding.UID = "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+		event.InvolvedObject.UID = "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
 		cluster.events.put(event)
 		sink := &eventSink{}
 		session, err := p.Open(t.Context(), openEventsOf(theConnection()), sink)
@@ -327,9 +327,9 @@ func TestACutListThatShowsNothingIsSaidToBeCut(t *testing.T) {
 	})
 }
 
-func monitoringEvent(kind, id string, when time.Time) eventsv1.Event {
+func monitoringEvent(kind, id string, when time.Time) corev1.Event {
 	event := eventAbout(kind, id, id, id, when)
-	event.Regarding.APIVersion = "observe.example/v1"
+	event.InvolvedObject.APIVersion = "observe.example/v1"
 	return event
 }
 
@@ -430,7 +430,8 @@ func TestStreamingIsSaidAfterWhatTheOutageLeftWaiting(t *testing.T) {
 		close(gate)
 		synctest.Wait()
 
-		if !slices.Equal(sink.streamingAfter, []int{2}) {
+		// The two events, between the rows that say that the session stopped and follows again.
+		if !slices.Equal(sink.streamingAfter, []int{4}) {
 			t.Errorf("said to stream after %v frames", sink.streamingAfter)
 		}
 		cancel()
@@ -507,7 +508,7 @@ func TestARefusedSessionSaysDeniedBeforeItEnds(t *testing.T) {
 func TestPartlyRefusedRowsSayWhichSubjectsWereRefused(t *testing.T) {
 	for name, message := range map[string]string{"rows beside": "of a", "nothing to read": ""} {
 		p, cluster := withEvents(t)
-		cluster.events.refusedSelector = "regarding.uid=uid-web-1-b"
+		cluster.events.refusedSelector = "involvedObject.uid=uid-web-1-b"
 		if message != "" {
 			cluster.events.put(eventAbout("Pod", "web-1-a", "mine", message, at.Add(-time.Minute)))
 		}
@@ -526,8 +527,8 @@ func TestPartlyRefusedRowsSayWhichSubjectsWereRefused(t *testing.T) {
 	}
 }
 
-func seen(event eventsv1.Event, last time.Time) eventsv1.Event {
-	event.Series = &eventsv1.EventSeries{Count: 2, LastObservedTime: metav1.NewMicroTime(last)}
+func seen(event corev1.Event, last time.Time) corev1.Event {
+	event.Series = &corev1.EventSeries{Count: 2, LastObservedTime: metav1.NewMicroTime(last)}
 	return event
 }
 
@@ -650,7 +651,7 @@ func TestOnlyTheMetadataOfAnObjectIsAskedFor(t *testing.T) {
 
 func mirrored(cluster *logCluster) {
 	event := eventAbout("Pod", "web-1-a", "kubelet", "kubelet", at.Add(-time.Minute))
-	event.Regarding.UID = "mirror-hash"
+	event.InvolvedObject.UID = "mirror-hash"
 	cluster.events.put(event)
 }
 
@@ -699,9 +700,9 @@ func TestAnObjectThatIsGoneHasNoEvents(t *testing.T) {
 func TestAResourceOfAnotherVersionThanThePreferredHasItsEvents(t *testing.T) {
 	p, cluster := withEvents(t)
 	event := eventAbout("Scrape", "s", "s", "scraped", at.Add(-time.Minute))
-	event.Regarding.APIVersion = "observe.example/v1alpha1"
+	event.InvolvedObject.APIVersion = "observe.example/v1alpha1"
 	cluster.events.put(event)
-	got := messages(rowsOf(readEvents(t, p, 10, subject("k8s:observe.example/scrapes", "ns", "s", string(event.Regarding.UID)))))
+	got := messages(rowsOf(readEvents(t, p, 10, subject("k8s:observe.example/scrapes", "ns", "s", string(event.InvolvedObject.UID)))))
 	if !slices.Equal(got, []string{"scraped"}) {
 		t.Errorf("rows: %q", got)
 	}
@@ -822,10 +823,10 @@ func TestAnEmptyUIDSelectsNothing(t *testing.T) {
 func TestTheTimesAndCountOfAnEventOfTheOldKindAreRead(t *testing.T) {
 	event := eventAbout("Pod", "web-1-a", "old", "old", at)
 	event.EventTime = metav1.MicroTime{}
-	event.DeprecatedFirstTimestamp = metav1.NewTime(at.Add(-time.Hour))
-	event.DeprecatedLastTimestamp = metav1.NewTime(at)
-	event.DeprecatedCount = 7
-	event.ReportingController, event.DeprecatedSource.Component = "", "kubelet"
+	event.FirstTimestamp = metav1.NewTime(at.Add(-time.Hour))
+	event.LastTimestamp = metav1.NewTime(at)
+	event.Count = 7
+	event.ReportingController, event.Source.Component = "", "kubelet"
 	got := row(&event)
 	if got.Time != at.Add(-time.Hour).UnixMicro() || got.Last != at.UnixMicro() || got.Count != 7 || got.Origin != "kubelet" {
 		t.Errorf("row: %+v", got)

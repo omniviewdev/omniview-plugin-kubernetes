@@ -33,7 +33,7 @@ describe('the recent warnings of the Overview', () => {
     expect(rows[1]?.to).toMatchObject({ params: { name: 'node-1' } });
   });
 
-  it('has one row for each object: its newest warning, how often it was warned about, and how many other warnings it has', () => {
+  it('has one row for each object: its newest warning with that warning\'s own count, and how many other warnings the object has', () => {
     const events = [
       { ...event('Pod', 'shop', 'broken', 'v1', 'Failed'), message: 'Error: ImagePullBackOff', count: 12 },
       event('Pod', 'shop', 'api'),
@@ -45,7 +45,7 @@ describe('the recent warnings of the Overview', () => {
     ];
     const { rows } = warningsOf(read({ events }), undefined);
     expect(rows.map((row) => [row.title, row.detail, row.at])).toEqual([
-      ['Failed \u00b7 Pod broken \u00b7 18 times', 'shop \u00b7 + 2 other warnings \u00b7 Error: ImagePullBackOff', Date.UTC(2026, 11, 24, 12)],
+      ['Failed \u00b7 Pod broken \u00b7 12 times', 'shop \u00b7 + 2 other warnings \u00b7 Error: ImagePullBackOff', Date.UTC(2026, 11, 24, 12)],
       ['BackOff \u00b7 Pod api \u00b7 3 times', 'shop \u00b7 about api', Date.UTC(2026, 11, 24, 12)],
       ['BackOff \u00b7 Service broken \u00b7 3 times', 'shop \u00b7 about broken', Date.UTC(2026, 11, 24, 12)],
       ['BackOff \u00b7 Pod broken \u00b7 3 times', 'other \u00b7 about broken', Date.UTC(2026, 11, 24, 12)],
@@ -85,5 +85,38 @@ describe('the recent warnings of the Overview', () => {
     expect(failed.retry).toBe(refresh);
     expect(say({ incomplete: true }).note).toBe('Not all events were read.');
     expect(say({ incomplete: true, events: [event('Pod', 'shop', 'a')] }).note).toBe('Not all events were read.');
+  });
+
+  it('says of which the events may not be read: of the one namespace that is asked', () => {
+    const denied = read({ phase: 'error', error: { type: 't', title: 't', status: 403, detail: 'x', code: 'FORBIDDEN' } });
+    expect(warningsOf(denied, { kind: 'oneOf', namespaces: ['shop'] }).note).toBe('You do not have permission to read the events of this namespace.');
+    expect(warningsOf(denied, { kind: 'oneOf', namespaces: ['shop', 'other'] }).note).toBe('You do not have permission to read the events of this cluster.');
+  });
+
+  const state = (message: 'stopped' | 'following'): SignalEventRow => ({ id: 'stream-state', at: Date.UTC(2026, 11, 24, 13), severity: 'info', reason: 'Session', message });
+
+  it('says that the warnings are not followed, and takes it back when they are again', () => {
+    const events = [state('stopped'), event('Pod', 'shop', 'api')];
+    const stopped = warningsOf(read({ events }), undefined);
+    expect(stopped.note).toBe('Warnings are not being followed. Trying again.');
+    expect(stopped.rows.map((row) => row.title)).toEqual(['BackOff \u00b7 Pod api \u00b7 3 times']);
+    expect(warningsOf(read({ events: [state('following'), event('Pod', 'shop', 'api')] }), undefined).note).toBeUndefined();
+    expect(warningsOf(read({ events: [state('stopped')] }), undefined).note).toBe('Warnings are not being followed. Trying again.');
+  });
+
+  it('keeps its rows in their places while the person is on them: what is new waits, and a row says the newest of its object', () => {
+    const before = warningsOf(read({ events: [event('Pod', 'shop', 'a'), event('Pod', 'shop', 'b'), event('Pod', 'shop', 'gone')] }), undefined).rows;
+    const later = [
+      event('Pod', 'shop', 'new'),
+      { ...event('Pod', 'shop', 'b', 'v1', 'Failed'), at: Date.UTC(2026, 11, 24, 13), count: 9 },
+      event('Pod', 'shop', 'b'),
+      event('Pod', 'shop', 'a'),
+    ];
+    const held = warningsOf(read({ events: later }), undefined, before).rows;
+    expect(held.map((row) => row.title)).toEqual(['BackOff \u00b7 Pod a \u00b7 3 times', 'Failed \u00b7 Pod b \u00b7 9 times', 'BackOff \u00b7 Pod gone \u00b7 3 times']);
+    expect(held.map((row) => row.id)).toEqual(before.map((row) => row.id));
+    expect(warningsOf(read({ events: later }), undefined).rows.map((row) => row.title)[0]).toBe('BackOff \u00b7 Pod new \u00b7 3 times');
+    // What may no longer be read is not kept on screen.
+    expect(warningsOf(read({ phase: 'error', error: { type: 't', title: 't', status: 403, detail: 'x', code: 'FORBIDDEN' } }), undefined, before).rows).toEqual([]);
   });
 });

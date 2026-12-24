@@ -109,6 +109,19 @@ describe('the Events tab of an object', () => {
     expect(refresh).toHaveBeenCalledOnce();
   });
 
+  it('says that new events are not followed, and lists no row for it', () => {
+    const state: SignalEventRow = { id: 'stream-state', at: Date.UTC(2026, 11, 24, 13), severity: 'info', reason: 'Session', message: 'stopped' };
+    read.answer = { events: [state, ...ROWS] };
+    show();
+    expect(screen.getByText('New events are not being followed. Trying again.')).toBeTruthy();
+    expect(screen.getAllByRole('option')).toHaveLength(2);
+    cleanup();
+    read.answer = { events: [{ ...state, message: 'following' }, ...ROWS] };
+    show();
+    expect(screen.queryByText(/not being followed/)).toBeNull();
+    expect(screen.getAllByRole('option')).toHaveLength(2);
+  });
+
   it('says that some events are not listed', () => {
     read.answer = { events: ROWS, incomplete: true };
     show();

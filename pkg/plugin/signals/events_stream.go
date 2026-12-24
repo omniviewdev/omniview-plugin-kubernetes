@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	eventsv1 "k8s.io/api/events/v1"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -24,6 +24,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"github.com/omniviewdev/plugin-sdk/pkg/severity"
 	sdk "github.com/omniviewdev/plugin-sdk/pkg/signals"
 )
 
@@ -40,6 +41,11 @@ const (
 	maxEventSubjects = 1024
 	// maxEventKinds is the most versions of the API whose kinds a session keeps.
 	maxEventKinds = 64
+
+	// stateID is the id of the row that says that a session no longer follows, or follows again: its message is
+	// `stopped` or `following`. A host tells a page nothing of the state of a session's source, so a row does, which
+	// the page reads and does not list.
+	stateID = "stream-state"
 
 	firstRetry = time.Second
 	lastRetry  = 30 * time.Second
@@ -87,12 +93,15 @@ type eventSession struct {
 	changed chan struct{}
 }
 
+// stateKey is the subject of the row of a session's state: the session's own.
+var stateKey = objectKey{kind: stateID}
+
 // openEvents opens a live session of events.
 func (p *provider) openEvents(ctx context.Context, request sdk.OpenRequest, sink sdk.Sink) (sdk.Session, error) {
 	origin := request.Origin
 	id := request.Signals[0]
 	if origin.PluginID != pluginID || origin.Subject.Part != nil ||
-		id == signalWarnings && origin.Subject.Reference != nil {
+		id == signalWarnings && !warnable(origin.Subject.Reference) {
 		return nil, sdk.Unsupported(nil)
 	}
 	sessionCtx, cancel := context.WithCancel(ctx)
@@ -106,6 +115,11 @@ func (p *provider) openEvents(ctx context.Context, request sdk.OpenRequest, sink
 	// The session is returned before anything is sent.
 	defer close(opened)
 	return s, nil
+}
+
+// warnable says whether warnings are read of what ref names: a connection, which it names nothing of, or a namespace.
+func warnable(ref *resourcev2.ResourceReference) bool {
+	return ref == nil || ref.Address.Type == resourceNamespaces && len(ref.Address.Scope) == 0 && pathPart(ref.Address.ID)
 }
 
 // run holds the client of the connection for as long as the session runs, and says how it ended where the host did not
@@ -160,10 +174,13 @@ func (s *eventSession) serve(ctx context.Context, client kubernetes.Interface) e
 // readScope finds which events are the session's, and reads them.
 func (s *eventSession) readScope(ctx context.Context, client kubernetes.Interface) error {
 	scope := eventScope{}
+	ref := s.request.Origin.Subject.Reference
 	if s.signalID == signalWarnings {
 		scope.warnings, scope.selector = true, warningSelector
-	}
-	if ref := s.request.Origin.Subject.Reference; ref != nil {
+		if ref != nil {
+			scope.namespace = ref.Address.ID
+		}
+	} else if ref != nil {
 		asked := &served{client: client}
 		retry := firstRetry
 		for {
@@ -192,7 +209,7 @@ func (s *eventSession) readScope(ctx context.Context, client kubernetes.Interfac
 func (s *eventSession) read(ctx context.Context, client kubernetes.Interface, scope eventScope) error {
 	retry := firstRetry
 	for {
-		version, more, err := listEvents(ctx, client, scope, s.hold)
+		version, more, err := listEvents(ctx, client, &scope, s.hold)
 		switch {
 		case ctx.Err() != nil:
 			return nil
@@ -237,7 +254,7 @@ func (s *eventSession) watch(
 	for ctx.Err() == nil {
 		options := scope.options(version)
 		options.AllowWatchBookmarks = true
-		watcher, err := client.EventsV1().Events(scope.namespace).Watch(ctx, options)
+		watcher, err := client.CoreV1().Events(scope.listedIn()).Watch(ctx, options)
 		switch {
 		case denied(err):
 			return healthy, err
@@ -292,7 +309,7 @@ func (s *eventSession) follow(
 				}
 				return said, gone, nil
 			}
-			event, ok := change.Object.(*eventsv1.Event)
+			event, ok := change.Object.(*corev1.Event)
 			if !ok {
 				continue
 			}
@@ -316,12 +333,12 @@ func pause(ctx context.Context, wait *time.Duration) bool {
 }
 
 // hold keeps an event for the sender: the newest version of it.
-func (s *eventSession) hold(event *eventsv1.Event) {
+func (s *eventSession) hold(event *corev1.Event) {
 	e := row(event)
 	if e.ID == "" || len(e.ID) > sdk.MaxStringBytes || happened(&e) < s.request.Since {
 		return
 	}
-	about := event.Regarding
+	about := event.InvolvedObject
 	// A kubelet names a Node with no apiVersion, and by its name or nothing for a UID.
 	if about.Kind == "Node" && about.APIVersion == "" {
 		about.APIVersion = "v1"
@@ -451,6 +468,10 @@ func (s *eventSession) send(ctx context.Context, client kubernetes.Interface, re
 			retry = min(2*retry, lastRetry)
 		}
 		if broken != told {
+			// In a row too, which is all of it that a page hears.
+			if err := s.sendFrame(ctx, table, []waiting{{Event: stateRow(broken), regarding: stateKey}}, false); err != nil {
+				return sending(ctx, err)
+			}
 			state := sdk.StateStreaming
 			if broken {
 				state = sdk.StateReconnecting
@@ -494,6 +515,15 @@ func (s *eventSession) send(ctx context.Context, client kubernetes.Interface, re
 			over = !s.request.Follow
 		}
 	}
+}
+
+// stateRow is the row that says whether the session follows, as of now.
+func stateRow(broken bool) sdk.Event {
+	message := "following"
+	if broken {
+		message = "stopped"
+	}
+	return sdk.Event{Time: time.Now().UnixMicro(), Severity: severity.Info, Reason: "Session", Message: message, ID: stateID}
 }
 
 // putBack has the events that could not be named wait to be sent again, where no newer version of one waits.
@@ -632,7 +662,7 @@ func (s *eventSession) sendFrame(ctx context.Context, table *eventTable, batch [
 	unnamed := false
 	for i := range batch {
 		key := batch[i].regarding
-		if s.request.Origin.Subject.Reference != nil {
+		if s.request.Origin.Subject.Reference != nil && key != stateKey {
 			key = objectKey{} // every event of a resource's session is about the resource
 		}
 		entry, known := table.subjects[key]
@@ -715,7 +745,7 @@ func (s *eventSession) retire(ctx context.Context, table *eventTable, rows int) 
 // subjectOf is the subject that an event of the session is about, and whether it can be named. A session of a resource
 // is about that resource; one of the connection names each object, by the type that the server serves its kind as.
 func (s *eventSession) subjectOf(ctx context.Context, table *eventTable, key objectKey) (resourcev2.Subject, bool, error) {
-	if s.request.Origin.Subject.Reference != nil {
+	if s.request.Origin.Subject.Reference != nil || key == stateKey {
 		return s.request.Origin.Subject, true, nil
 	}
 	plurals, err := table.plurals(ctx, key.apiVersion, key.kind)
