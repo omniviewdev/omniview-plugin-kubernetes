@@ -6,6 +6,8 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { hostOf, viewOf } from '../testing';
+
 import { UNREADABLE as FOLDERS_UNREADABLE } from './folders';
 import { UNREADABLE as IDENTITIES_UNREADABLE } from './identities';
 import { useImport } from './import';
@@ -70,6 +72,7 @@ beforeEach(() => {
   world.read.clear();
   world.failing.clear();
   world.listed = LISTED;
+  handle = hostOf(viewOf(), true);
 });
 
 afterEach(cleanup);
@@ -95,9 +98,12 @@ function host(held: { readonly organization?: unknown; readonly record?: unknown
   return disks;
 }
 
+/** The window's handle of the connections, on a host that can rename. */
+let handle = hostOf(viewOf(), true);
+
 function Page({ tell = () => undefined }: { readonly tell?: Parameters<typeof ImportOffer>[0]['tell'] }) {
   const [reviewing, setReviewing] = useState(false);
-  const importing = useImport('kubernetes', reviewing);
+  const importing = useImport('kubernetes', reviewing, handle.connections);
   // The button stands for the header's item, which Home draws only where there is an import to offer, and which opens the sheet whatever the offer says.
   return importing === undefined ? null : (
     <>
@@ -123,6 +129,19 @@ const mount = async (held?: Parameters<typeof host>[0]) => {
   return disks;
 };
 
+describe('the names', () => {
+  it('are offered for both contexts of one name, and given through the host on Import', async () => {
+    await mount({ overrides: { 'prod-dup': { displayName: 'Production East' } } });
+    await press('Review…');
+    expect(list('Names')).toEqual(['prod-dupProduction East', 'prod-dupProduction East']);
+    expect(handle.rename).not.toHaveBeenCalled();
+
+    await press('Import', sheet());
+    expect(handle.rename.mock.calls).toEqual([['dup-a', 'Production East'], ['dup-b', 'Production East']]);
+    expect(within(sheet()).getByRole('status').textContent).toBe('Imported: 2 names');
+  });
+});
+
 describe('the offer', () => {
   it('is made only when something would be added, and the header\'s item only while a previous key holds something to bring, the person decided, an import was done or a document it writes cannot be read (the sheet says which): neither where the host keeps no saved data or has not answered', async () => {
     const record = { version: 1, imported: { connections: { 'prod-use1': ['pin'] } } };
@@ -134,7 +153,8 @@ describe('the offer', () => {
       ['the record holds it', { legacy: ['prod-use1'], record }, 'item'],
       ['pinned already', { legacy: ['prod-use1'], organization: { version: 1, pins: ['use1-aa'] } }, 'item'],
       ['no context matches', { legacy: ['gone-cluster', 'prod-dup'] }, 'item'],
-      ['an override with nothing to bring', { overrides: { 'prod-use1': { displayName: 'Prod US', metricConfig: {} } } }, 'none'],
+      ['an override with nothing to bring: a name that is the context says nothing', { overrides: { 'prod-use1': { displayName: 'prod-use1', metricConfig: {} } } }, 'none'],
+      ['a name to give', { overrides: { 'prod-use1': { displayName: 'Prod US' } } }, 'offer'],
       ['dismissed', { legacy: OLD, record: DISMISSED }, 'item'],
       ['an import finished', { legacy: OLD, record: { version: 1, at: 1, imported: {} } }, 'item'],
       ['a record of a later version', { legacy: OLD, record: { version: 2 } }, 'item'],
@@ -187,7 +207,8 @@ describe('the offer', () => {
     expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Review…', 'Do not ask again', 'Open']);
     expect(document.body.textContent).not.toContain('prod-use1');
     await press('Review…');
-    expect(['Pins', 'Tags', 'Notes', 'Colours', 'Recent'].map((kind) => list(kind))).toEqual([
+    expect(['Names', 'Pins', 'Tags', 'Notes', 'Colours', 'Recent'].map((kind) => list(kind))).toEqual([
+      ['prod-use1Prod US'],
       ['prod-use1', 'prod-apse2', 'kind-dev'],
       ['prod-use1prod, team-a', 'kind-devdev'],
       ['prod-use1Primary US cluster'],
@@ -205,9 +226,9 @@ describe('the offer', () => {
     expect(disks[RECORD].stored()).toEqual({
       version: 1,
       at: expect.any(Number),
-      imported: { connections: { 'prod-use1': ['pin', 'tags', 'note', 'color', 'recent'], 'prod-apse2': ['pin', 'tags'], 'kind-dev': ['pin', 'tags', 'recent'] } },
+      imported: { connections: { 'prod-use1': ['name', 'pin', 'tags', 'note', 'color', 'recent'], 'prod-apse2': ['pin', 'tags'], 'kind-dev': ['pin', 'tags', 'recent'] } },
     });
-    expect(within(sheet()).getByRole('status')).toHaveTextContent('Imported: 3 pins, 2 sets of tags, 1 note, 1 colour, and 2 recent connections');
+    expect(within(sheet()).getByRole('status')).toHaveTextContent('Imported: 1 name, 3 pins, 2 sets of tags, 1 note, 1 colour, and 2 recent connections');
     expect([list('Not imported'), within(sheet()).queryByRole('button', { name: /^Import/ }), review()]).toEqual([['prod-apse2Notes · Too long', 'kind-devColours · No match: Pink', 'gone-clusterNot found', 'gone-twoNot found', 'prod-dupIn two kubeconfigs'], null, null]);
 
     fireEvent.click(within(sheet()).getAllByRole('button', { name: 'Close' }).at(-1) as HTMLElement);
@@ -275,7 +296,7 @@ describe('the offer', () => {
 
     world.failing.clear();
     await press('Import', sheet());
-    expect(within(sheet()).getByRole('status')).toHaveTextContent('Imported: 2 sets of tags, 1 note, 1 colour, and 2 recent connections');
+    expect(within(sheet()).getByRole('status')).toHaveTextContent('Imported: 1 name, 2 sets of tags, 1 note, 1 colour, and 2 recent connections');
     expect([world.swaps, disks[ORGANIZATION].stored()]).toEqual([[ORGANIZATION, IDENTITIES, IDENTITIES, RECENT, RECORD], { version: 1, pins: ['use1-aa', 'apse2-aa', 'dev-aa'] }]);
     expect(Object.keys(disks[RECORD].stored() as object)).toContain('at');
   });

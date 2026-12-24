@@ -12,6 +12,7 @@ const SHOWN = 100;
 
 /** Each kind: its heading, and its name in a count. */
 const KINDS = {
+  name: { title: 'Names', one: 'name', many: 'names' },
   pin: { title: 'Pins', one: 'pin', many: 'pins' },
   tags: { title: 'Tags', one: 'set of tags', many: 'sets of tags' },
   note: { title: 'Notes', one: 'note', many: 'notes' },
