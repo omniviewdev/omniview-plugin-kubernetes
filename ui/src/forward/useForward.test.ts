@@ -444,3 +444,40 @@ describe('useForward: the local port', () => {
     expect(forward).not.toHaveBeenCalled();
   });
 });
+
+describe('useForward: after a port was wrong or a start refused', () => {
+  it('asks the computer again on Enter, so that a port that was freed can be started without typing it again', async () => {
+    computerSays('taken');
+    const { forward, open, type } = mount(ONE);
+    forward.mockReturnValue(new Promise(() => undefined));
+    open(0);
+    await type('8080');
+    expect(said()).toContain('Port 8080 is already in use on this computer.');
+    computerSays('free');
+    const enter = async () => {
+      await act(async () => {
+        fireEvent.keyDown(screen.getByRole('textbox', { name: 'Local port' }), { key: 'Enter' });
+      });
+    };
+    await enter();
+    expect(said()).not.toContain('already in use');
+    await enter();
+    expect(forward).toHaveBeenCalledWith(expect.objectContaining({ localPort: 8080 }));
+  });
+
+  it('takes the refusal of the host away once the field changes: it was of the port that is no longer typed', async () => {
+    const { forward, open, start, type } = mount(ONE);
+    const answer = Promise.withResolvers<PortForwardSessionV1>();
+    forward.mockReturnValue(answer.promise);
+    open(0);
+    await type('9000');
+    start();
+    await act(async () => {
+      answer.reject(refusal('UNAVAILABLE', 'The source is unavailable.'));
+      await answer.promise.catch(() => undefined);
+    });
+    expect(said()).toContain('could not be forwarded');
+    await type('9001');
+    expect(said()).not.toContain('could not be forwarded');
+  });
+});
