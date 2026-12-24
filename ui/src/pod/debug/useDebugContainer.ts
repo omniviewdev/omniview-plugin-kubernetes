@@ -2,7 +2,7 @@ import type { PageHeaderCommand, PageOperation } from '@omniviewdev/kit';
 import type { PanelHostV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import * as host from '@omniviewdev/runtime/ui/v2';
 import { callAction, extensionRootOf, jsonToValue, valueToJSON, type ActionOutcome, type HostRecord } from '@omniviewdev/runtime/ui/v2';
-import { createElement, useState, type ReactNode } from 'react';
+import { createElement, useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { focusPressed } from '../../focusPressed';
 import { isObject } from '../../kinds/object';
@@ -13,8 +13,8 @@ import { runningContainers } from '../terminal/containers';
 
 import { DebugSheet, type DebugAccess } from './DebugSheet';
 
-// Debug a container: one action on a Pod, and on a running container of it. A small form asks for an image and the container to inspect (`DebugSheet.tsx`); everything else is the object on screen's. "Start debugging" opens a terminal in the press
-// itself (the host opens one only from a user action) on a debug container that is not there yet, and then adds it (`debug-start`): the plugin's backend holds the terminal until the container runs and starts its shell
+// Debug a container: one action on a Pod, and on a running container of it. A small form asks for an image and the container to inspect (`DebugSheet.tsx`); everything else is the object on screen's. "Start debugging" opens a terminal in that
+// press (the host opens one only from a user action) on a debug container that is not there yet, and then adds it (`debug-start`): the plugin's backend holds the terminal until the container runs and starts its shell
 // (`pkg/plugin/exec/pod_shell_session.go`). What stops the container from running is said in the terminal; what stops it from being added is said there and in the header's operation slot.
 
 export const DEBUG_START_ACTION = 'debug-start';
@@ -84,6 +84,17 @@ export function useDebugContainer({ plugin, terminal, record }: DebugContainerIn
   const targets = pod ? runningContainers(pod).map(({ container }) => container) : [];
   const [asked, setAsked] = useState<Asked>();
   const [failed, setFailed] = useState<{ readonly incarnation: string | undefined; readonly words: string }>();
+  // What "Start debugging" runs once the form is gone. A Sheet gives the focus back to its opener as it closes, so a terminal opened while it is up would lose the focus to that button. The press is still the person's: the host
+  // asks the window whether one is under way, which lasts past the commit that closes the form.
+  const pressed = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => {
+    const run = pressed.current;
+    if (asked === undefined && run !== undefined) {
+      pressed.current = undefined;
+      // The Sheet restores the focus in a microtask it queued as it left: this one runs after it.
+      queueMicrotask(run);
+    }
+  }, [asked]);
 
   const reason = terminal === undefined ? NO_TERMINAL
     : pod === undefined ? NO_WITNESS
@@ -103,13 +114,12 @@ export function useDebugContainer({ plugin, terminal, record }: DebugContainerIn
     const namespace = address.scope[0]?.value ?? '';
     const name = `debugger-${crypto.randomUUID().slice(0, 8)}`;
     const params = { container: name, containerID: 'pending', containerRestart: '0' };
-    setAsked(undefined);
     setFailed(undefined);
     const fail = (words: string) => {
       setFailed({ incarnation, words });
     };
     try {
-      // The terminal first, in the press itself: nothing is awaited before it, and the Pod has not changed yet, so the host admits the record on screen.
+      // The terminal first: nothing is awaited before it, and the Pod has not changed yet, so the host admits the record on screen.
       await shells.open({ record: current, route: { page: podDefinition.detail.page, params: { namespace, name: address.id, ...params } }, params, title: `${address.id}/${name}` });
     } catch {
       fail(NO_SHELL);
@@ -146,7 +156,9 @@ export function useDebugContainer({ plugin, terminal, record }: DebugContainerIn
     blocked: replaced ? 'This Pod was replaced. Close this and try again.' : reason,
     onStart: (image: string, target: string) => {
       // The record of this render: the one the host has a witness of now.
-      if (record !== undefined && terminal !== undefined && !replaced && reason === undefined) void start(record, terminal, image, target);
+      if (record === undefined || terminal === undefined || replaced || reason !== undefined) return;
+      pressed.current = () => void start(record, terminal, image, target);
+      setAsked(undefined);
     },
     onClose: () => { setAsked(undefined); },
   });

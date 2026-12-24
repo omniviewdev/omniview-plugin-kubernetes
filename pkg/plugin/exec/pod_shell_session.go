@@ -239,8 +239,8 @@ func (t podShellTarget) stream(ctx context.Context, native *clients.ClientSet, t
 	return streamErr
 }
 
-// streamWhenRunning waits for the debug container of an established session and starts its shell. What stops it is written
-// to the terminal, which is where the person looks: the session has no other place for words once it is established. The
+// streamWhenRunning waits for the debug container of an established session and starts its shell. What stops it is what the
+// session ends with, in words, which the terminal prints. The
 // script reports no shell (`podShellReportName`): the host reads that report only at the start of a session's output.
 func (t podShellTarget) streamWhenRunning(ctx context.Context, native *clients.ClientSet, tty *os.File, resize <-chan sdkexec.SessionResizeInput, refused <-chan string) error {
 	if native == nil || native.Clientset == nil {
@@ -249,7 +249,7 @@ func (t podShellTarget) streamWhenRunning(ctx context.Context, native *clients.C
 	_, _ = fmt.Fprintf(tty, "Waiting for the debug container %s to run...\r\n", t.container)
 	status, err := waitForDebugShell(ctx, native.Clientset, t.namespace, t.name, t.uid, t.container, refused)
 	if err != nil {
-		_, _ = fmt.Fprintf(tty, "%s\r\n", err)
+		// The words the session ends with: the terminal prints them.
 		return err
 	}
 	t.id, t.restart = status.ContainerID, strconv.Itoa(int(status.RestartCount))

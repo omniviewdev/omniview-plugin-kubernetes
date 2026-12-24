@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -115,11 +114,9 @@ func TestDebugShellIsEstablishedBeforeTheContainerAndEndsWithARefusal(t *testing
 	require.NoError(t, err)
 	assert.Contains(t, line, "Waiting for the debug container debugger-1a2b")
 	debugwait.Refused(debugwait.Key{Connection: "test", Namespace: "debug-test", Pod: "app", Container: "debugger-1a2b"}, "You may not add a debug container to this Pod.")
-	line, err = lines.ReadString('\n')
-	require.NoError(t, err)
-	assert.Equal(t, "You may not add a debug container to this Pod.", strings.TrimSpace(line))
 	select {
-	case <-stop:
+	case end := <-stop:
+		require.EqualError(t, end, "You may not add a debug container to this Pod.")
 	case <-time.After(5 * time.Second):
 		t.Fatal("the session did not end")
 	}
