@@ -59,6 +59,12 @@ func TestPodShellAdmitsOnlyEstablishedGenerationBoundStream(t *testing.T) {
 						wsstream.ReadChannel, wsstream.WriteChannel, wsstream.IgnoreChannel, wsstream.WriteChannel, wsstream.ReadChannel,
 					}}})
 					_, streams, err := conn.Open(w, r)
+					if err != nil && scenario == "replaced during upgrade" {
+						// The client closes as soon as it has read the replaced container, which may be before Open has returned: that is right, and
+						// nothing was sent.
+						input <- ""
+						return
+					}
 					if err != nil {
 						t.Errorf("open remotecommand streams: %v", err)
 						return

@@ -1,5 +1,5 @@
-import { Button, CodeEditor, ConfirmDialog, DiffEditor, EditorWorkspace, ErrorBody, Icon, IconButton, tip, type EditorView, type IconName } from '@omniviewdev/kit';
-import { exactBody, extensionRootOf, type ExtensionRootV1, type HostRecord, type ResolvedResourceTarget, type ResourceRecord } from '@omniviewdev/runtime/ui/v2';
+import { Button, CodeEditor, ConfirmDialog, DiffEditor, EditorWorkspace, ErrorBody, Icon, IconButton, Notice as Warning, tip, type EditorView, type IconName } from '@omniviewdev/kit';
+import { extensionRootOf, type ExtensionRootV1, type HostRecord, type ResolvedResourceTarget, type ResourceRecord } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react';
 
 import { dataActions } from '../../data/save';
@@ -7,11 +7,10 @@ import { useAccess } from '../../data/useAccess';
 
 import type { DraftStore, ResourceDraft } from './draft';
 import { useFieldOwnershipLens } from './fieldOwnershipLens';
-import { readOnlyReason } from './readOnly';
+import { writeRule, type KindReadOnly } from './readOnly';
 import { keepMine, saveDraft, showStored } from './save';
 import { canDraftSource, checkResourceSource, resourceSourceBody, printSource, type SourceIdentity } from './source';
 import { sameResource, sameResourceRevision } from './sourceIdentity';
-import type { WriteGuard } from './useDetailEditor';
 import { useResourceSchema } from './useResourceSchema';
 import styles from './WorkloadEditor.module.css';
 
@@ -52,11 +51,10 @@ type Props = {
   readonly displayed: ResourceRecord | undefined;
   readonly current: HostRecord | undefined;
   readonly target: ResolvedResourceTarget | undefined;
-  readonly guard?: WriteGuard | undefined;
+  /** What only the kind knows of which of its objects are only read. */
+  readonly kindRule?: KindReadOnly | undefined;
   /** The route of `displayed`. */
   readonly route?: HostRecord['route'] | undefined;
-  /** Why the object is only read, in words. */
-  readonly locked?: string | undefined;
 };
 
 function documentKeys(record: ResourceRecord | undefined) {
@@ -74,22 +72,29 @@ export default function WorkloadEditor(props: Props) {
   if (typeof CodeEditor !== 'function' || typeof DiffEditor !== 'function' || typeof EditorWorkspace !== 'function') {
     return <ErrorBody title="Editor unavailable" message={`This version of Omniview does not support the ${props.identity.kind} editor.`} />;
   }
-  return props.guard === undefined ? <WorkloadEditorWorkspace {...props} /> : <GuardedEditor {...props} guard={props.guard} />;
+  return <GuardedEditor {...props} />;
 }
 
-/** The editor of an object that the policy or the cluster may keep from the person: `locked` says which, and the cluster stays the judge of a write. */
-function GuardedEditor({ guard, ...props }: Props & { readonly guard: WriteGuard }) {
-  const { pluginID, displayed, current, route } = props;
+/** The editor of an object, held to what may be written of it and to what the cluster lets the person update. The cluster stays the judge of a write. */
+function GuardedEditor(props: Props) {
+  const { pluginID, displayed, current, route, kindRule } = props;
   const record = current?.record ?? displayed;
-  const kept = useMemo(() => (record === undefined ? undefined : readOnlyReason(exactBody(record), guard.kindRule)), [record, guard]);
+  const rule = useMemo(() => writeRule(record?.body, kindRule), [record, kindRule]);
   const reference = displayed?.reference;
   const actions = route === undefined || reference === undefined ? undefined : dataActions(pluginID, route, reference);
   const access = useAccess(actions, actions === undefined ? '' : JSON.stringify([pluginID, route, reference?.address, reference?.incarnation]));
-  const locked = kept ?? (access === 'denied' ? 'The cluster does not let you update this object.' : undefined);
-  return <WorkloadEditorWorkspace {...props} locked={locked} />;
+  const locked = rule.locked ?? (access === 'denied' ? 'The cluster does not let you update this object.' : undefined);
+  return <WorkloadEditorWorkspace {...props} locked={locked} warning={locked === undefined ? rule.warning : undefined} />;
 }
 
-function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, current: observed, target, locked }: Props) {
+type WorkspaceProps = Props & {
+  /** Why the object is only read, in words. */
+  readonly locked: string | undefined;
+  /** What the person should know before a change, said above the editor and asked again before a save. */
+  readonly warning: string | undefined;
+};
+
+function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, current: observed, target, locked, warning }: WorkspaceProps) {
   const { name, namespace, kind } = identity;
   const instance = useId();
   const draft = useSyncExternalStore(store.subscribe, store.read);
@@ -109,6 +114,7 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const [view, setView] = useState<EditorView>('source');
   const [againstLatest, setAgainstLatest] = useState(false);
   const [resetting, setResetting] = useState<ResetIntent>();
+  const [confirming, setConfirming] = useState(false);
   const live = useMemo(() => observed !== undefined && canDraftSource(observed.record, identity) ? observed : undefined, [observed, identity]);
   const witness = live === undefined ? undefined : extensionRootOf(live);
   const current = live?.record;
@@ -184,8 +190,13 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
       store.write({ ...existing, check: checkResourceSource(existing.text, existing.baseline, identity) });
     }
   };
-  const save = () => {
+  const send = () => {
     if (live !== undefined && saveReason === undefined) void saveDraft(pluginID, store, live, witness, identity);
+  };
+  // The host's own question cannot say the warning, so it is asked here first.
+  const save = () => {
+    if (warning === undefined) send();
+    else setConfirming(true);
   };
   const reset = () => {
     if (resetting === undefined) return;
@@ -230,7 +241,8 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const descriptionId = `${instance}-editor-feedback`;
 
   return (
-    <div className={styles.workspace}>
+    <div className={styles.workspace} data-warned={warning === undefined ? undefined : ''}>
+      {warning === undefined ? null : <Warning tone="warning">{warning}</Warning>}
       <EditorWorkspace
         view={view}
         views={VIEWS}
@@ -350,6 +362,21 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
           onClick={save}
         />
       </footer>
+      {!confirming || warning === undefined ? null : (
+        <ConfirmDialog
+          title="Save changes"
+          icon="arrow-up-from-line"
+          subject={subject}
+          tier="plain"
+          message={warning}
+          confirmLabel="Save"
+          onConfirm={() => {
+            setConfirming(false);
+            send();
+          }}
+          onCancel={() => { setConfirming(false); }}
+        />
+      )}
       {resetting === undefined ? null : (
         <ConfirmDialog
           title={resetting.saved === undefined ? 'Discard draft' : 'Reset editor'}

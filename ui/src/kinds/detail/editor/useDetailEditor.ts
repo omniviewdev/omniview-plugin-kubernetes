@@ -2,10 +2,11 @@ import { CodeEditor, ErrorBody, Icon } from '@omniviewdev/kit';
 import type { ContextV1, DetailPageViewV1, DetailSource, DetailTab, DetailTabContent } from '@omniviewdev/runtime/ui/pages/v1';
 import { createElement, useEffect, useMemo, useState, useSyncExternalStore, type ComponentProps } from 'react';
 
+import type { KindDetail } from '../../definition';
 import type { KindObjectView } from '../useKindObject';
 
 import { useResourceDraft } from './draft';
-import type { KindReadOnly } from './readOnly';
+import { RemadeDraft } from './RemadeDraft';
 import type { SourceKind } from './source';
 import { sameRepresentation, sameResource } from './sourceIdentity';
 import type * as EditorBundle from './WorkloadEditor';
@@ -43,26 +44,14 @@ function WorkloadEditor(props: ComponentProps<typeof EditorBundle.default>) {
 
 type EditorSource = Pick<DetailPageViewV1, 'source' | 'unsaved'>;
 
-/** Holds an editor to the read-only policy and to what the cluster lets the person update. A workload's has none. */
-export type WriteGuard = { readonly kindRule: KindReadOnly | undefined };
-
-/** The source hook of a guarded editor. It is made once for a page. */
-export function guardedEditor(kindRule: KindReadOnly | undefined): typeof useDetailEditor {
-  const guard: WriteGuard = { kindRule };
-  return function useGuardedEditor(source, view, kind, context, selectedConnection, exact) {
-    return useDetailEditor(source, view, kind, context, selectedConnection, exact, guard);
-  };
-}
-
 /** Keep the draft with this visit, even when the editor tab or live record is gone. */
 export function useDetailEditor(
   source: DetailSource,
   view: KindObjectView,
-  kind: SourceKind & { readonly namespaced: boolean },
+  kind: SourceKind & { readonly namespaced: boolean; readonly detail?: Pick<KindDetail, 'readOnly'> | undefined },
   { plugin, route }: ContextV1,
   selectedConnection: string | undefined,
   exact: boolean,
-  guard?: WriteGuard,
 ): EditorSource {
   const { name = '', namespace = '' } = route.params;
   const identity = useMemo(
@@ -117,6 +106,16 @@ export function useDetailEditor(
   const observed = exact && readable !== undefined ? view.currentRecord : undefined;
   const target = observed !== undefined && view.currentTarget?.target.representation === observed.record.representation.id
     ? view.currentTarget : undefined;
+  // The object the draft was made from is gone and another has its name: it can never be read again, so the draft is offered to the person instead of held for it.
+  const held = privateDraft ? draft.read() : undefined;
+  const remade = held !== undefined && ownsDraft && exact && !lostAccess && readable !== undefined && !sameResource(held.baseline, readable);
+  const discard = () => {
+    const save = draft.readSave();
+    if (save?.kind === 'pending') save.cancel();
+    draft.writeSave(undefined);
+    draft.write(undefined);
+    draft.renew();
+  };
   const failureMessage = state.kind === 'failed' ? state.message : undefined;
   const unavailable = access === 'denied' ? { title: `Access to the ${kind.kind} is denied`, message: failureMessage } :
     access === 'needs-sign-in' ? { title: `Sign in to open the ${kind.kind} editor`, message: failureMessage } :
@@ -126,7 +125,9 @@ export function useDetailEditor(
   const editor: DetailTabContent = {
     kind: 'custom',
     fill: true,
-    content: unavailable !== undefined
+    content: remade
+      ? createElement(RemadeDraft, { kind: kind.kind, text: held.text, onDiscard: discard })
+      : unavailable !== undefined
       ? createElement(ErrorBody, unavailable)
       : createElement(WorkloadEditor, {
           key: selectedConnection === route.connection ? key : JSON.stringify([key, selectedConnection]),
@@ -136,7 +137,7 @@ export function useDetailEditor(
           displayed: readable,
           current: target === undefined ? undefined : observed,
           target,
-          guard,
+          kindRule: kind.detail?.readOnly,
           route: view.readableRecord?.route,
         }),
   };
