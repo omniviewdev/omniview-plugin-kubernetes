@@ -91,8 +91,9 @@ export const nodeDefinition: KindDefinition<NodeRow> = {
     // 179 px holds the longest state word of a Node, `Scheduling disabled`, with its glyph (the mock's worksheet: 7.2 px a character plus 42).
     column('status', 'Status', 'fixed', 179, 'left', 'text'),
     column('version', 'Version', 'fixed', 80, 'left', 'text'),
-    column('address', 'Internal IP', 'fixed', 144, 'left', 'text'),
-    column('osImage', 'OS Image', 'flex', 152, 'left', 'text'),
+    // Internal IP and OS Image are shown by the Columns chooser: CPU and Memory take their room, so that Conditions and Age stay on screen in a 1280 px window.
+    column('address', 'Internal IP', 'fixed', 144, 'left', 'text', { defaultHidden: true }),
+    column('osImage', 'OS Image', 'flex', 152, 'left', 'text', { defaultHidden: true }),
     column('conditions', 'Conditions', 'flex', 136, 'left', 'text'),
     column('age', 'Age', 'fixed', 59, 'left', 'time'),
   ],

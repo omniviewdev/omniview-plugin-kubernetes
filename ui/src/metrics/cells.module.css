@@ -13,3 +13,9 @@
   flex-direction: column;
   gap: var(--ov-spacing-2);
 }
+
+/* The number keeps its whole line box above the bar: squeezed, the foot of its letters is cut. */
+.measured > .text {
+  flex: none;
+  line-height: var(--ov-lh-16);
+}
