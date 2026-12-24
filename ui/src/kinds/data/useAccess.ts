@@ -8,7 +8,8 @@ import type { DataActions } from './save';
 
 export type Access = 'checking' | 'allowed' | 'denied' | 'unknown';
 
-export function useAccess(actions: DataActions, identity: string): Access {
+/** With no `actions` there is no object to ask about yet. */
+export function useAccess(actions: Pick<DataActions, 'access'> | undefined, identity: string): Access {
   const [answer, setAnswer] = useState<{ readonly identity: string; readonly access: Access }>();
   // The call is made again for another object, and not for another copy of the same one: what asks is the latest, and what decides to ask is the identity.
   const latest = useRef(actions);
@@ -17,7 +18,7 @@ export function useAccess(actions: DataActions, identity: string): Access {
   });
   useEffect(() => {
     const controller = new AbortController();
-    void latest.current.access(controller.signal).then(
+    void latest.current?.access(controller.signal).then(
       (allowed) => {
         if (!controller.signal.aborted) {
           setAnswer({ identity, access: allowed ? 'allowed' : 'denied' });

@@ -1,9 +1,9 @@
 import type { Cell } from '@omniviewdev/kit';
-import type { DetailKvRow, DetailKvSection, DetailListRow, DetailListSection, DetailSection, DetailTableColumn, DetailTableSection } from '@omniviewdev/runtime/ui/pages/v1';
+import type { DetailKvRow, DetailKvSection, DetailListRow, DetailListSection, DetailSection, DetailTableSection } from '@omniviewdev/runtime/ui/pages/v1';
 
 import type { Resolve } from '../definition';
 import type { ObjectRef } from '../detail/overview';
-import { none } from '../display';
+import { columnsOf, type CellRow, type ColumnShape } from '../detail/table';
 import { bytesText } from '../fields';
 import { quantityOf } from '../quantity';
 
@@ -21,13 +21,6 @@ const LIMITS = 18;
 const FRESHNESS = 19;
 
 const say = (id: string, title: string, detail: string, meta?: Cell): DetailListRow => ({ id, title: { kind: 'text', text: title }, detail, ...(meta === undefined ? {} : { meta }) });
-
-/** A row of a table of cells, by the id of each column: a column the row has no cell for is a dash that says what is missing. */
-type CellRow = { readonly id: string; readonly cells: Readonly<Record<string, Cell>> };
-type ColumnShape = { readonly id: string; readonly header: string; readonly width?: number; readonly align?: 'start' | 'end' };
-
-const columnsOf = (shapes: readonly ColumnShape[]): ReadonlyArray<DetailTableColumn<CellRow>> =>
-  shapes.map(({ id, header, width, align }) => ({ id, header, ...(width === undefined ? {} : { width }), ...(align === undefined ? {} : { align }), cell: (row: CellRow): Cell => row.cells[id] ?? none(`No ${header.toLowerCase()}`) }));
 
 const grouped = (n: number): string => n.toLocaleString('en-US');
 
@@ -195,14 +188,17 @@ const percent = (ratio: number): string => `${Math.round(ratio * 100).toLocaleSt
 /** A quota near its limit is a warning and one that is spent is an error; the figures beside the bar say the same in words. */
 const TONES = [{ at: 0.9, tone: 'warning' }, { at: 1, tone: 'error' }] as const;
 
-function quotaRow(quota: Quota, resource: QuotaResource): CellRow {
-  const used = quantityText(resource.name, resource.used);
+export function quotaRow(quota: Pick<Quota, 'name' | 'scopes'>, resource: Omit<QuotaResource, 'used'> & { readonly used: string | undefined }): CellRow {
+  const used = resource.used === undefined ? undefined : quantityText(resource.name, resource.used);
   const hard = quantityText(resource.name, resource.hard);
   const tip = quota.scopes.length === 0 ? resource.name : `${resource.name} \u00b7 applies to ${quota.scopes.join(', ')}`;
   const { ratio } = resource;
   // A figure past its limit stays on the track: the share is held at one, and the words beside the bar say the figures.
   const usage: Cell =
-    ratio === undefined
+    used === undefined
+      // The quota's controller has not counted it: not a usage of zero.
+      ? { kind: 'text', text: `Not counted yet, limit ${hard}` }
+      : ratio === undefined
       ? { kind: 'text', text: `${used} of ${hard}` }
       : { kind: 'ratio', value: Math.min(ratio, 1), label: resource.name, text: `${used} of ${hard} \u00b7 ${percent(ratio)}`, thresholds: TONES };
   return { id: `${quota.name}/${resource.name}`, cells: { resource: { kind: 'text', text: resource.name, tip }, usage } };
@@ -238,27 +234,32 @@ function quotaSections({ state, items }: NamespaceLimits['quotas']): readonly De
   );
 }
 
-const QUOTA_COLUMNS = columnsOf([{ id: 'resource', header: 'Resource' }, { id: 'usage', header: 'Used' }]);
+export const QUOTA_COLUMNS = columnsOf([{ id: 'resource', header: 'Resource' }, { id: 'usage', header: 'Used' }]);
 
 // --- the limit ranges -------------------------------------------------------------------------------------------------------------------------------------------------
 
 const LIMIT_SHAPES: readonly ColumnShape[] = [
-  { id: 'range', header: 'Name' },
   { id: 'type', header: 'Applies to', width: 184 },
   { id: 'resource', header: 'Resource', width: 96 },
   { id: 'min', header: 'Min', width: 80, align: 'end' },
   { id: 'max', header: 'Max', width: 80, align: 'end' },
   { id: 'default', header: 'Default', width: 80, align: 'end' },
-  { id: 'defaultRequest', header: 'Request', width: 80, align: 'end' },
+  { id: 'defaultRequest', header: 'Default request', width: 128, align: 'end' },
 ];
-const LIMIT_COLUMNS = columnsOf(LIMIT_SHAPES);
+const RATIO: ColumnShape = { id: 'ratio', header: 'Ratio', width: 72, align: 'end' };
+const NAME: ColumnShape = { id: 'range', header: 'Name' };
 
-/** The ratio a limit may put between a limit and a request is rare: its column is there only for a table that has one. */
-const LIMIT_COLUMNS_WITH_RATIO = columnsOf([...LIMIT_SHAPES, { id: 'ratio', header: 'Ratio', width: 72, align: 'end' }]);
+/** A table of several LimitRanges names each row's; one of a LimitRange's own page does not. The ratio a limit may put between a limit and a request is rare: its column is there only for a table that has one. */
+const COLUMNS = {
+  named: [columnsOf([NAME, ...LIMIT_SHAPES]), columnsOf([NAME, ...LIMIT_SHAPES, RATIO])],
+  own: [columnsOf(LIMIT_SHAPES), columnsOf([...LIMIT_SHAPES, RATIO])],
+} as const;
+
+export const limitColumns = (rows: readonly CellRow[], table: keyof typeof COLUMNS) => COLUMNS[table][rows.some((row) => row.cells.ratio !== undefined) ? 1 : 0];
 
 /** One row for each resource a limit bounds: what it says of the resource, and a dash where it says nothing. */
-function limitRows(range: LimitRange): readonly CellRow[] {
-  return range.limits.flatMap((limit) => {
+export function limitRows(range: LimitRange): readonly CellRow[] {
+  return range.limits.flatMap((limit, index) => {
     const resources = [...new Set([limit.min, limit.max, limit.default, limit.defaultRequest, limit.maxLimitRequestRatio].flatMap((bounds) => Object.keys(bounds ?? {})))].sort();
     return resources.map((resource): CellRow => {
       const at = (id: string, bounds: Readonly<Record<string, string>> | undefined, words: (value: string) => string): Record<string, Cell> => {
@@ -267,7 +268,7 @@ function limitRows(range: LimitRange): readonly CellRow[] {
       };
       const quantity = (value: string): string => quantityText(resource, value);
       return {
-        id: `${range.name}/${limit.type}/${resource}`,
+        id: `${range.name}/${index}:${limit.type}/${resource}`,
         cells: {
           range: { kind: 'text', text: range.name },
           type: { kind: 'text', text: limit.type },
@@ -291,6 +292,5 @@ function limitRangeSection({ state, items }: NamespaceLimits['limitRanges']): De
   }
 
   const rows = items.flatMap(limitRows);
-  const columns = rows.some((row) => row.cells.ratio !== undefined) ? LIMIT_COLUMNS_WITH_RATIO : LIMIT_COLUMNS;
-  return rows.length === 0 ? undefined : { kind: 'table', id: 'limitranges', title: 'Limit ranges', count: rows.length, priority: LIMITS, placement: 'main', columns, rows, getRowKey: (row: CellRow) => row.id };
+  return rows.length === 0 ? undefined : { kind: 'table', id: 'limitranges', title: 'Limit ranges', count: rows.length, priority: LIMITS, placement: 'main', columns: limitColumns(rows, 'named'), rows, getRowKey: (row: CellRow) => row.id };
 }

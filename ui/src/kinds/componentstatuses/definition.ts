@@ -57,5 +57,6 @@ export const componentStatusDefinition: KindDefinition<ComponentStatusRow> = {
     page: 'componentstatus',
     identity: ['name'],
     overview: componentStatusOverview,
+    readOnly: () => 'The cluster reports this health check itself, so it is read-only.',
   },
 };

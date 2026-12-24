@@ -24,8 +24,8 @@ export type ConditionRow = {
   readonly changedAt: number | undefined;
 };
 
-/** A condition whose `True` is a problem: pressure, a failure (a Namespace's deletion has three: discovery, group versions, content), an unavailable network. */
-const ADVERSE = /^(?:.*Pressure|.*Failure|NetworkUnavailable|Failed|Degraded|Dangling|Stalled|Throttled)$/;
+/** A condition whose `True` is a problem: pressure, a failure (a Namespace's deletion has three: discovery, group versions, content), an unavailable network, an autoscaler held at its limit. */
+const ADVERSE = /^(?:.*Pressure|.*Failure|NetworkUnavailable|Failed|Degraded|Dangling|Stalled|Throttled|ScalingLimited)$/;
 
 /** A condition that says what remains of work still going: `True` while it is in progress, `False` once nothing is left (what remains of a Namespace that is being deleted: its content, its finalizers). */
 const REMAINING = /^.*Remaining$/;
