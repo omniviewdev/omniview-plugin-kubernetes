@@ -76,7 +76,7 @@ A read that fails under an open page leaves the rows of its last good read (the 
 | `facts.ts` | The connection's facts through `useConnectionMetadata` (`kubernetes.server.version`, `kubernetes.server`, `kubernetes.platform`, `kubernetes.distribution`, `kubernetes.unavailable_api_groups`; the keys are listed in `pkg/plugin/resource/connection_metadata.go`): each is current, stale, unavailable, absent or on its way, and a fact that is not current is never drawn as current. |
 | `model.ts` | The overview as plain data, a pure function of the observations and the facts: the sections, the summary, the header. Every state of the page is a case of `model.test.ts`. |
 | `podStates.ts` | **Pods by state**: how many Pods show each status word of the Pods list, the most first, from the Pods the page already reads. |
-| `warnings.ts` | **Recent warnings**: the newest ten of the plugin's `warnings` signal (`pkg/plugin/signals`: a live read of the connection's events that the server narrows with `type=Warning`), in the namespaces chosen, each linking to its object. A row's id carries the object, which the host's rows of events do not. |
+| `warnings.ts` | **Recent warnings**: the ten objects that were warned about last, one row each (the newest warning, how often in all, how many others), from the plugin's `warnings` signal (`pkg/plugin/signals`: a live read of the connection's events that the server narrows with `type=Warning`), in the namespaces chosen; a row leads to its object. A row's id carries the object, which the host's rows of events do not. |
 | `view.tsx` | The model as the host's `DetailView`: the rows of its sections are cells of the host's cell vocabulary. |
 | `state.ts` | The state of the page while its connection is not ready: what the Pods list says for the same phase, in the detail page's words (`connectionState`, `connectionSentence`). |
 | `useOverviewPage.ts` | The page's one hook. It reads nine kinds through `useKindRows`, written out (a hook cannot run in a loop), and the connection's facts: nine bindings of a collection, each of which tells the head of its list before its snapshot (the reads of nine lists, none a list does not make). The seven kinds that live in a namespace are read in the namespaces the person chose and Nodes and Namespaces are the cluster's. A page that is not on screen holds none (the host hides it in `Activity`). |
@@ -85,7 +85,7 @@ A read that fails under an open page leaves the rows of its last good read (the 
 
 ## The events of one object (`ui/src/events/`)
 
-Every page of one object has an **Events** tab, added by the generic page (and by the Pod's own), so that no kind declares it. It reads the plugin's `events` signal for that object alone (`useSignalEvents`), live and only while the tab is shown: the server selects the events by the object's UID in its namespace, at most 5,000. A kind with a `podTemplate` says that what it makes has events of its own.
+Every page of one object has an **Events** tab, added by the generic page (and by the Pod's own), so that no kind declares it. It reads the plugin's `events` signal for that object alone (`useSignalEvents`), live and only while the tab is shown: the server selects the events by the object's UID in its namespace, at most 5,000. A row does not repeat the object's name, and names the container that an event is about where its `fieldPath` gives one. A kind with a `podTemplate` says that what it makes has events of its own.
 
 ## The landing (`ui/src/landing/`)
 

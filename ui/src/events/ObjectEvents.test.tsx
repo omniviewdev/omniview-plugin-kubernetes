@@ -51,7 +51,16 @@ describe('the Events tab of an object', () => {
     show();
     expect(read.asked[0]).toEqual({ subject: { pluginId: 'kubernetes', route: RECORD.route, reference: RECORD.record.reference }, signal: 'events' });
     const rows = within(screen.getByRole('listbox', { name: 'Events' })).getAllByRole('option');
-    expect(rows[0]?.getAttribute('aria-label')).toContain('Warning. FailedCreate. web. 4 times. exceeded quota: pods');
+    expect(rows[0]?.getAttribute('aria-label')).toContain('Warning. FailedCreate. 4 times. exceeded quota: pods');
+  });
+
+  it('does not repeat the name of the object on its own page, and names the container that an event is about', () => {
+    read.answer = { events: [{ ...ROWS[0]!, id: '1\nweb' }, { ...ROWS[1]!, id: '2' }] };
+    show();
+    const [ofContainer, ofObject] = screen.getAllByRole('option').map((option) => option.getAttribute('aria-label'));
+    // A container may be named as its Pod is: it is said to be a container.
+    expect(ofContainer).toContain('Warning. FailedCreate. container web. 4 times. exceeded quota: pods');
+    expect(ofObject).toContain('Info. ScalingReplicaSet. 4 times. Scaled up');
   });
 
   it('lists the warnings alone when asked, and says how many there are', () => {

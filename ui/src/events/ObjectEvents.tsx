@@ -1,5 +1,5 @@
 import { Button, EmptyState, EventList, Link, Notice, SegmentedControl, Text } from '@omniviewdev/kit';
-import { useSignalEvents, type HostRecord, type SignalEvents } from '@omniviewdev/runtime/ui/v2';
+import { useSignalEvents, type HostRecord, type SignalEventRow, type SignalEvents } from '@omniviewdev/runtime/ui/v2';
 import { useMemo, useState, type ReactNode } from 'react';
 
 import styles from './events.module.css';
@@ -29,9 +29,21 @@ interface Props {
   readonly makesPods?: boolean;
 }
 
+/**
+ * An event as the object's own page lists it: the page is the object, so its name is not said on each row. An event of one of its containers says which: the backend writes the container in the row's id, on a line of its own
+ * (`pkg/plugin/signals/events.go`, `containerOf`), because the host's rows of events have no place for it.
+ */
+function onItsPage(event: SignalEventRow, name: string): SignalEventRow {
+  const container = event.id.split('\n')[1];
+  const subject = container === undefined ? (event.subject === name ? undefined : event.subject) : `container ${container}`;
+  return subject === event.subject ? event : { ...event, subject };
+}
+
 function EventsBody({ pluginID, record, makesPods = false }: Props) {
   const read = useSignalEvents({ subject: { pluginId: pluginID, route: record.route, reference: record.record.reference }, signal: 'events' });
-  const { events, phase, incomplete, refresh } = read;
+  const { phase, incomplete, refresh } = read;
+  const name = record.record.reference.address.id;
+  const events = useMemo(() => read.events.map((event) => onItsPage(event, name)), [read.events, name]);
   const [filter, setFilter] = useState<Filter>('all');
   const [chosen, choose] = useState<string | undefined>(undefined);
   const warnings = useMemo(() => events.filter((event) => event.severity === 'warning'), [events]);

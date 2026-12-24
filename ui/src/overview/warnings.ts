@@ -5,7 +5,8 @@ import { useMemo } from 'react';
 import { detailTarget, KINDS } from '../kinds';
 import { namespacesOf, type NamespaceScope } from '../sidebar/scope';
 
-// The recent warnings of the cluster, as the plugin's `warnings` signal reads them: the server selects them, they are live, and only the newest few are on the page. A row of the host's events carries the name of its object and no
+// The recent warnings of the cluster, as the plugin's `warnings` signal reads them: the server selects them, and they are live. The page has one row for each object that was warned about, its newest warning, for the newest few
+// objects: one object that keeps failing does not fill the section. A row of the host's events carries the name of its object and no
 // more, so the backend writes the object in the row's id (`pkg/plugin/signals/events.go`, `warningID`): the event's id, then the object's apiVersion, kind, namespace and name, one a line.
 
 export const WARNINGS_SHOWN = 10;
@@ -25,7 +26,7 @@ export type WarningRow = {
 };
 
 export type Warnings = {
-  /** The newest. No total is said: the host lets go of the rows of the objects that a long session named longest ago, so the number it holds is not the number there are. */
+  /** The newest objects. No total is said: the host lets go of the rows of the objects that a long session named longest ago, so the number it holds is not the number there are. */
   readonly rows: readonly WarningRow[];
   /** What is said beside the rows, or in place of them: that there are none, or that they are not known, and why. */
   readonly note: string | undefined;
@@ -45,14 +46,41 @@ function targetOf({ apiVersion, kind, namespace, name }: ReturnType<typeof about
     : undefined;
 }
 
-function rowOf(event: SignalEventRow): WarningRow {
-  const object = about(event);
-  const times = event.count !== undefined && event.count > 1 ? ` \u00b7 ${event.count.toLocaleString('en-US')} times` : '';
+/** What is known of one object: its newest warning, how often it was warned about in all, and how many warnings it has beside the newest. */
+type Warned = { readonly newest: SignalEventRow; times: number; others: number };
+
+/** The newest objects of `events` (newest first) that are in a chosen namespace or in none; one pass, which holds no more than the objects it shows. */
+function warnedOf(events: readonly SignalEventRow[], chosen: ReadonlySet<string>): readonly Warned[] {
+  const objects = new Map<string, Warned>();
+  for (const event of events) {
+    // The object is what follows the event's own id.
+    const object = event.id.slice(event.id.indexOf('\n') + 1);
+    const times = Math.max(event.count ?? 1, 1);
+    const held = objects.get(object);
+    if (held !== undefined) {
+      held.times += times;
+      held.others += 1;
+    } else if (objects.size < WARNINGS_SHOWN) {
+      const { namespace } = chosen.size === 0 ? { namespace: '' } : about(event);
+      if (namespace === '' || chosen.has(namespace)) {
+        objects.set(object, { newest: event, times, others: 0 });
+      }
+    }
+  }
+
+  return [...objects.values()];
+}
+
+function rowOf({ newest, times, others }: Warned): WarningRow {
+  const object = about(newest);
+  const often = times > 1 ? ` \u00b7 ${times.toLocaleString('en-US')} times` : '';
+  // Before the message, which is cut where the row ends.
+  const more = others === 0 ? '' : `+ ${others.toLocaleString('en-US')} other ${others === 1 ? 'warning' : 'warnings'}`;
   return {
-    id: event.id,
-    title: `${`${event.reason} \u00b7 ${object.kind} ${object.name}`.slice(0, TITLE)}${times}`,
-    detail: (object.namespace === '' ? event.message : `${object.namespace} \u00b7 ${event.message}`).slice(0, DETAIL),
-    at: event.at,
+    id: newest.id,
+    title: `${`${newest.reason} \u00b7 ${object.kind} ${object.name}`.slice(0, TITLE)}${often}`,
+    detail: [object.namespace, more, newest.message].filter((part) => part !== '').join(' \u00b7 ').slice(0, DETAIL),
+    at: newest.at,
     to: targetOf(object),
   };
 }
@@ -79,17 +107,11 @@ function noteOf({ phase, error, events, incomplete }: SignalEvents, none: boolea
 
 /** What the Overview says of the warnings, in the namespaces chosen; an object that lives in no namespace (a Node) is the cluster's, whatever is chosen. */
 export function warningsOf(read: SignalEvents, scope: NamespaceScope | undefined): Warnings {
-  const chosen = new Set(scope === undefined ? [] : namespacesOf(scope));
-  const events = chosen.size === 0
-    ? read.events
-    : read.events.filter((event) => {
-        const { namespace } = about(event);
-        return namespace === '' || chosen.has(namespace);
-      });
+  const rows = warnedOf(read.events, new Set(scope === undefined ? [] : namespacesOf(scope))).map(rowOf);
   const { phase, error, refresh } = read;
   return {
-    rows: events.slice(0, WARNINGS_SHOWN).map(rowOf),
-    note: noteOf(read, events.length === 0),
+    rows,
+    note: noteOf(read, rows.length === 0),
     // A refusal is the same however often it is asked.
     retry: (phase === 'error' && error?.code !== 'FORBIDDEN') || phase === 'ended' ? refresh : undefined,
   };

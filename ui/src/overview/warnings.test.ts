@@ -33,6 +33,34 @@ describe('the recent warnings of the Overview', () => {
     expect(rows[1]?.to).toMatchObject({ params: { name: 'node-1' } });
   });
 
+  it('has one row for each object: its newest warning, how often it was warned about, and how many other warnings it has', () => {
+    const events = [
+      { ...event('Pod', 'shop', 'broken', 'v1', 'Failed'), message: 'Error: ImagePullBackOff', count: 12 },
+      event('Pod', 'shop', 'api'),
+      { ...event('Pod', 'shop', 'broken', 'v1', 'ErrImagePull'), at: Date.UTC(2026, 11, 24, 11), count: 5 },
+      { ...event('Pod', 'shop', 'broken', 'v1', 'BackOff'), at: Date.UTC(2026, 11, 24, 10), count: undefined },
+      // Another object of the same name: of another kind, and of another namespace.
+      event('Service', 'shop', 'broken'),
+      event('Pod', 'other', 'broken'),
+    ];
+    const { rows } = warningsOf(read({ events }), undefined);
+    expect(rows.map((row) => [row.title, row.detail, row.at])).toEqual([
+      ['Failed \u00b7 Pod broken \u00b7 18 times', 'shop \u00b7 + 2 other warnings \u00b7 Error: ImagePullBackOff', Date.UTC(2026, 11, 24, 12)],
+      ['BackOff \u00b7 Pod api \u00b7 3 times', 'shop \u00b7 about api', Date.UTC(2026, 11, 24, 12)],
+      ['BackOff \u00b7 Service broken \u00b7 3 times', 'shop \u00b7 about broken', Date.UTC(2026, 11, 24, 12)],
+      ['BackOff \u00b7 Pod broken \u00b7 3 times', 'other \u00b7 about broken', Date.UTC(2026, 11, 24, 12)],
+    ]);
+    expect(warningsOf(read({ events: events.slice(0, 3) }), undefined).rows[0]?.detail).toBe('shop \u00b7 + 1 other warning \u00b7 Error: ImagePullBackOff');
+  });
+
+  it('shows ten objects however many warnings one of them has', () => {
+    const loud = Array.from({ length: 200 }, (_, index) => event('Pod', 'shop', 'broken', 'v1', `r-${String(index)}`));
+    const quiet = Array.from({ length: 20 }, (_, index) => event('Pod', 'shop', `p-${String(index)}`));
+    const { rows } = warningsOf(read({ events: [...loud, ...quiet] }), undefined);
+    expect(rows).toHaveLength(10);
+    expect(rows[1]?.title).toContain('Pod p-0');
+  });
+
   it('holds the newest few, and says no total: a long session holds the warnings of the newest objects only', () => {
     const events = Array.from({ length: 500 }, (_, index) => event('Pod', 'shop', `p-${String(index)}`));
     const warnings = warningsOf(read({ events }), undefined);

@@ -76,6 +76,21 @@ func warningID(id string, about objectKey) string {
 	return strings.Join([]string{id, about.apiVersion, about.kind, about.namespace, about.name}, "\n")
 }
 
+// containerOf is the container that the fieldPath of an event's object names, as a kubelet writes it
+// (`spec.containers{app}`), and empty where it names none. The id of a row of an object's events carries it on a line
+// of its own: the host's rows of events have no place for a part of an object.
+func containerOf(fieldPath string) string {
+	list, name, found := strings.Cut(fieldPath, "{")
+	if !found || list != "spec.containers" && list != "spec.initContainers" && list != "spec.ephemeralContainers" {
+		return ""
+	}
+	name, found = strings.CutSuffix(name, "}")
+	if !found {
+		return ""
+	}
+	return safetext.Printable(name)
+}
+
 // eventScope is which events are read: those of one object, or where kind is empty, all of the connection's.
 type eventScope struct {
 	namespace, name, group, kind string

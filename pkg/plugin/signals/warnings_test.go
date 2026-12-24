@@ -68,3 +68,36 @@ func TestTheWarningsOfAnObjectAreNotOpened(t *testing.T) {
 		t.Errorf("descriptors: %+v", described.Descriptors)
 	}
 }
+
+// A row of an object's events names the container that the event is about, where its fieldPath names one.
+func TestAnEventOfAContainerNamesItInItsID(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p, cluster := withEvents(t)
+		for id, path := range map[string]string{
+			"app": "spec.containers{app}", "init": "spec.initContainers{setup}", "debug": "spec.ephemeralContainers{shell}",
+			"volume": "spec.volumes{data}", "none": "", "unnamed": "spec.containers[0]",
+		} {
+			event := eventAbout("Pod", "web-1-a", id, id, at.Add(-time.Minute))
+			event.Regarding.FieldPath = path
+			cluster.events.put(event)
+		}
+		sink := &eventSink{}
+		session, err := p.Open(t.Context(), openEventsOf(webPodSubject()), sink)
+		if err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+
+		var ids []string
+		for _, row := range sink.rows() {
+			ids = append(ids, row.id)
+		}
+		slices.Sort(ids)
+		if want := []string{"app\napp", "debug\nshell", "init\nsetup", "none", "unnamed", "volume"}; !slices.Equal(ids, want) {
+			t.Errorf("ids: %q, want %q", ids, want)
+		}
+		if err := session.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

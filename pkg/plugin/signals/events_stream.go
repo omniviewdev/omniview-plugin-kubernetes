@@ -337,10 +337,14 @@ func (s *eventSession) hold(event *eventsv1.Event) {
 	regarding := objectKey{
 		apiVersion: about.APIVersion, kind: about.Kind, namespace: about.Namespace, name: about.Name, uid: string(about.UID),
 	}
-	if s.signalID == signalWarnings {
-		if e.ID = warningID(e.ID, regarding); len(e.ID) > sdk.MaxStringBytes {
-			return
-		}
+	switch container := containerOf(about.FieldPath); {
+	case s.signalID == signalWarnings:
+		e.ID = warningID(e.ID, regarding)
+	case container != "" && s.request.Origin.Subject.Reference != nil:
+		e.ID += "\n" + container
+	}
+	if len(e.ID) > sdk.MaxStringBytes {
+		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
