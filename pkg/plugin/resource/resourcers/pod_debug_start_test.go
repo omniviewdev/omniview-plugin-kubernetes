@@ -54,8 +54,8 @@ func TestPodDebugStartAsksForNothingThePageKnows(t *testing.T) {
 	start, ok := found["debug-start"]
 	require.True(t, ok)
 	assert.True(t, start.Hidden, "the page draws the form")
-	// The container cannot be removed, so the host asks the person in a window of its own.
-	assert.Equal(t, sdkaction.EffectDestructive, start.Effect)
+	// The host asks before either: a plain yes or no for a restricted container. A destructive action makes the person type the Pod's name, which Root keeps.
+	assert.Equal(t, sdkaction.EffectWrite, start.Effect)
 	require.NotNil(t, start.Confirmation)
 	assert.Contains(t, start.Confirmation.Title, "{name}")
 	assert.Contains(t, start.Confirmation.Message, "until the Pod ends")
@@ -68,7 +68,12 @@ func TestPodDebugStartAsksForNothingThePageKnows(t *testing.T) {
 	assert.True(t, rooted.Hidden)
 	assert.Equal(t, sdkaction.EffectDestructive, rooted.Effect)
 	assert.Contains(t, rooted.Confirmation.Title, "root")
-	assert.Contains(t, rooted.Confirmation.Message, "Access: Root: full control of the target's files, processes and secrets, and can capture traffic.")
+	assert.Contains(t, rooted.Confirmation.Message, "Access: Root: full control of the target's files, processes and secrets, and of every container that shares its processes")
+	assert.Contains(t, rooted.Confirmation.Message, "until the Pod ends")
+	// The host's window cuts a longer message and says so (`MESSAGE_LIMIT`).
+	for _, question := range []string{start.Confirmation.Message, rooted.Confirmation.Message} {
+		assert.LessOrEqual(t, len([]rune(question)), 300, question)
+	}
 	assert.True(t, found["debug-create"].Hidden, "the form that asks for the Pod's UID is in no menu")
 }
 
@@ -196,7 +201,7 @@ func TestPodDebugSaysThatPodSecurityRefusedRoot(t *testing.T) {
 
 func TestPodDebugRootIsRefusedOnAPodThatSharesTheNode(t *testing.T) {
 	for words, share := range map[string]func(*corev1.PodSpec){
-		"This Pod shares the node's processes: root here would be root on the node.":   func(spec *corev1.PodSpec) { spec.HostPID = true },
+		"This Pod shares the node's processes: root here would be root on the node.":    func(spec *corev1.PodSpec) { spec.HostPID = true },
 		"This Pod uses the node's network: root here could capture the node's traffic.": func(spec *corev1.PodSpec) { spec.HostNetwork = true },
 	} {
 		pod := debugPodFixture()

@@ -216,18 +216,21 @@ func debugStartDescriptor(action string) sdkaction.Descriptor {
 	text := func(description string) sdkaction.SchemaProperty {
 		return sdkaction.SchemaProperty{Type: sdkaction.SchemaString, MinLength: new(uint64(1)), Description: description}
 	}
-	label, order := "Debug container", int32(20)
-	title, access := "Add a debug container to pod {name}?", "Restricted."
+	// A write with a question is a yes or a no. A destructive action makes the person type the Pod's name, which is kept for root.
+	label, order, effect := "Debug container", int32(20), sdkaction.EffectWrite
+	title := "Add a debug container to pod {name}?"
+	message := "Access: Restricted. The image and the target container are listed with this question. The new container shares the Pod's network and sees the target's processes. It cannot be removed: it stays in the Pod until the Pod ends."
 	if action == debugStartRootAction {
-		label, order = "Debug container as root", 40
-		title, access = "Add a root debug container to pod {name}?", "Root: full control of the target's files, processes and secrets, and can capture traffic."
+		label, order, effect = "Debug container as root", 40, sdkaction.EffectDestructive
+		title = "Add a root debug container to pod {name}?"
+		message = "Access: Root: full control of the target's files, processes and secrets, and of every container that shares its processes; can capture traffic. Image and target are listed with this question. It cannot be removed: it stays in the Pod until the Pod ends."
 	}
 	return sdkaction.Descriptor{
 		ID: action, Label: label, Description: "Adds a debug container beside one container of this Pod. It cannot be removed.",
-		Icon: "wrench", Group: "inspection", Order: order, Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectDestructive, Hidden: true,
+		Icon: "wrench", Group: "inspection", Order: order, Scope: sdkaction.ScopeInstance, Effect: effect, Hidden: true,
 		Confirmation: &sdkaction.Confirmation{
 			Title:   title,
-			Message: "Access: " + access + " The image and the target container are listed with this question. The new container shares the Pod's network and sees the target's processes. It cannot be removed: it stays in the Pod until the Pod ends.",
+			Message: message,
 			Label:   "Add Debug Container",
 		},
 		Presentation:    &sdkaction.Presentation{Agent: new(false)},

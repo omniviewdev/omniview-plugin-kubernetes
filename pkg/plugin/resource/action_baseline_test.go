@@ -205,7 +205,7 @@ func TestActionBaselineKubernetesCatalogFixture(t *testing.T) {
 	require.Empty(t, fixture.PluginActions)
 	require.Len(t, ids, 58)
 	require.Equal(t, map[sdkaction.Scope]int{sdkaction.ScopeInstance: 69, sdkaction.ScopeType: 19, sdkaction.ScopeConnection: 4}, scopes)
-	require.Equal(t, map[sdkaction.Effect]int{sdkaction.EffectRead: 56, sdkaction.EffectWrite: 25, sdkaction.EffectDestructive: 11}, effects)
+	require.Equal(t, map[sdkaction.Effect]int{sdkaction.EffectRead: 56, sdkaction.EffectWrite: 26, sdkaction.EffectDestructive: 10}, effects)
 	require.Equal(t, 4, streaming)
 
 	for id, types := range map[string][]string{

@@ -1,5 +1,5 @@
 import { Field, FormActions, Notice, Sheet, Stack, TextInput, type FieldMessage } from '@omniviewdev/kit';
-import { useEffect, useEffectEvent, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 
 import { localPortOf, type LocalPortState } from './localPort';
 
@@ -38,8 +38,11 @@ export function ForwardSheet({ title, meta, check, running, refused, refusals, b
   const port = localPortOf(local);
   const [said, setSaid] = useState<{ readonly port: number; readonly state: LocalPortState | undefined }>();
   const ask = useEffectEvent(check);
-  // Enter on a port the computer refused asks it again: what held it may have let it go.
-  const [again, setAgain] = useState(0);
+  // Enter on a port the computer refused asks it again: what held it may have let it go, and then that press starts. A change of the field, or the dialog's end, gives the question up.
+  const recheck = useRef<AbortController>(undefined);
+  useEffect(() => () => {
+    recheck.current?.abort();
+  }, []);
   // The refusals the field has been changed after: what the host said of the port that was typed then is not said beside another.
   const [passed, setPassed] = useState(0);
 
@@ -58,7 +61,7 @@ export function ForwardSheet({ title, meta, check, running, refused, refusals, b
     return () => {
       cancel.abort();
     };
-  }, [port, refusals, again]);
+  }, [port, refusals]);
 
   const state = said !== undefined && said.port === port ? said.state : undefined;
   const wrong = port === null ? NO_PORT : state === undefined || state === 'free' ? undefined : WRONG[state](said?.port ?? 0);
@@ -70,13 +73,25 @@ export function ForwardSheet({ title, meta, check, running, refused, refusals, b
 
     if (disabledReason === undefined) {
       onStart(port ?? undefined);
-    } else if (blocked === undefined && port !== null) {
-      setSaid(undefined);
-      setAgain((count) => count + 1);
+    } else if (blocked === undefined && port !== null && port !== undefined) {
+      recheck.current?.abort();
+      const cancel = new AbortController();
+      recheck.current = cancel;
+      setPassed(refusals);
+      const answered = (state: LocalPortState | undefined) => {
+        if (cancel.signal.aborted) return;
+        setSaid({ port, state });
+        // Still within the person's action: the computer answers at once. A port it could not be asked about is the host's to judge.
+        if (state !== 'taken' && state !== 'denied') onStart(port);
+      };
+      void check(port, cancel.signal).then(answered, () => {
+        answered(undefined);
+      });
     }
   };
 
   const typed = (text: string) => {
+    recheck.current?.abort();
     setLocal(text);
     setPassed(refusals);
   };

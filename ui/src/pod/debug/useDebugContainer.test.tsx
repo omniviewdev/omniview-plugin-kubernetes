@@ -234,7 +234,7 @@ describe('Debug container: when it cannot be pressed', () => {
 
 describe('Debug container: access', () => {
   const access = () => screen.getByRole('combobox', { name: 'Access' });
-  const ROOT = 'Root: full control of the target\u2019s files, processes and secrets, and can capture traffic.';
+  const ROOT = 'Root: full control of the target\u2019s files, processes and secrets, and of every container that shares its processes, and can capture traffic.';
 
   it('is restricted unless the person chooses root, which says all it gives, and is then another action', async () => {
     const { press, start } = mount();

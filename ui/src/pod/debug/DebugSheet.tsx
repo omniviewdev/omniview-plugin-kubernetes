@@ -17,7 +17,7 @@ const MODES: ReadonlyArray<{ readonly value: DebugMode; readonly label: string }
 ];
 
 /** All that root in the Pod gives, said where it is chosen; the host's question says the same (`pkg/plugin/resource/resourcers/pod_debug.go`). */
-const ROOT_GIVES = 'Root: full control of the target’s files, processes and secrets, and can capture traffic.';
+const ROOT_GIVES = 'Root: full control of the target’s files, processes and secrets, and of every container that shares its processes, and can capture traffic.';
 
 export type DebugSheetProps = {
   readonly pod: string;
