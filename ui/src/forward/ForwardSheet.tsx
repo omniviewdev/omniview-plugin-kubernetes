@@ -76,6 +76,11 @@ export function ForwardSheet({ title, meta, check, running, refused, refusals, b
     }
   };
 
+  const typed = (text: string) => {
+    setLocal(text);
+    setPassed(refusals);
+  };
+
   const message: FieldMessage | undefined = wrong === undefined ? undefined : { kind: 'error', text: wrong };
   const failed = blocked ?? (wrong === undefined && passed !== refusals ? refused : undefined);
   const actions = (
@@ -90,10 +95,7 @@ export function ForwardSheet({ title, meta, check, running, refused, refusals, b
       <Stack gap={12}>
         <Field label="Local port" help="Leave empty for a free port." message={message} lane layout="stacked">
           {/* eslint-disable-next-line jsx-a11y-x/no-autofocus -- the first field of a dialog takes the focus, as the kit says of `autoFocus` */}
-          <TextInput value={local} onValueChange={(text) => {
-            setLocal(text);
-            setPassed(refusals);
-          }} onCommit={start} allows={digits} maxLength={5} placeholder="Automatic" mono width="short" autoFocus />
+          <TextInput value={local} onValueChange={typed} onCommit={start} allows={digits} maxLength={5} placeholder="Automatic" mono width="short" autoFocus />
         </Field>
         {failed === undefined ? null : <Notice tone="error" live="alert">{failed}</Notice>}
       </Stack>
