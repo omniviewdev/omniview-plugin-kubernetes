@@ -1,0 +1,16 @@
+{
+  "source": "kube-apiserver v1.34.0, GET /api/v1/componentstatuses?includeObject=Object with Accept application/json;as=Table;g=meta.k8s.io;v=v1: the object and the printer cells of one response. managedFields removed. Made by hack/kinds-capture/capture.mjs.",
+  "captures": [
+    {
+      "label": "lists-kinds.yaml and what a kind cluster holds",
+      "serverDate": "Thu, 24 Dec 2026 07:58:55 GMT",
+      "columns": ["Name","Status","Message","Error"],
+      "priorities": [0,0,0,0],
+      "rows": [
+        {"cells":["scheduler","Healthy","ok",""],"object":{"kind":"ComponentStatus","apiVersion":"v1","metadata":{"name":"scheduler"},"conditions":[{"type":"Healthy","status":"True","message":"ok"}]}},
+        {"cells":["controller-manager","Healthy","ok",""],"object":{"kind":"ComponentStatus","apiVersion":"v1","metadata":{"name":"controller-manager"},"conditions":[{"type":"Healthy","status":"True","message":"ok"}]}},
+        {"cells":["etcd-0","Healthy","ok",""],"object":{"kind":"ComponentStatus","apiVersion":"v1","metadata":{"name":"etcd-0"},"conditions":[{"type":"Healthy","status":"True","message":"ok"}]}}
+      ]
+    }
+  ]
+}
