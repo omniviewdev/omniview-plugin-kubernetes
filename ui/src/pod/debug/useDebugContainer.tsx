@@ -2,7 +2,7 @@ import type { PageHeaderCommand, PageOperation } from '@omniviewdev/kit';
 import type { PanelHostV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import * as host from '@omniviewdev/runtime/ui/v2';
 import { callAction, extensionRootOf, jsonToValue, valueToJSON, type ActionOutcome, type HostRecord } from '@omniviewdev/runtime/ui/v2';
-import { createElement, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { focusPressed } from '../../focusPressed';
 import { isObject } from '../../kinds/object';
@@ -148,20 +148,22 @@ export function useDebugContainer({ plugin, terminal, record }: DebugContainerIn
   };
 
   const replaced = asked !== undefined && record !== undefined && record.record.reference.incarnation !== asked.incarnation;
-  const dialog = asked === undefined ? undefined : createElement(DebugSheet, {
-    pod: asked.pod,
-    target: asked.target,
-    targets,
-    access: async (signal: AbortSignal) => (record === undefined ? undefined : accessOf(plugin, record, signal)),
-    blocked: replaced ? 'This Pod was replaced. Close this and try again.' : reason,
-    onStart: (image: string, target: string) => {
-      // The record of this render: the one the host has a witness of now.
-      if (record === undefined || terminal === undefined || replaced || reason !== undefined) return;
-      pressed.current = () => void start(record, terminal, image, target);
-      setAsked(undefined);
-    },
-    onClose: () => { setAsked(undefined); },
-  });
+  const dialog = asked === undefined ? undefined : (
+    <DebugSheet
+      pod={asked.pod}
+      target={asked.target}
+      targets={targets}
+      access={async (signal) => (record === undefined ? undefined : accessOf(plugin, record, signal))}
+      blocked={replaced ? 'This Pod was replaced. Close this and try again.' : reason}
+      onStart={(image, target) => {
+        // The record of this render: the one the host has a witness of now.
+        if (record === undefined || terminal === undefined || replaced || reason !== undefined) return;
+        pressed.current = () => void start(record, terminal, image, target);
+        setAsked(undefined);
+      }}
+      onClose={() => { setAsked(undefined); }}
+    />
+  );
 
   const operation: PageOperation | undefined = failed === undefined || (record !== undefined && record.record.reference.incarnation !== failed.incarnation)
     ? undefined
