@@ -1,0 +1,15 @@
+{
+  "source": "kube-apiserver v1.34.0, GET /apis/storage.k8s.io/v1/csistoragecapacities?includeObject=Object with Accept application/json;as=Table;g=meta.k8s.io;v=v1: the object and the printer cells of one response. managedFields removed. Made by hack/kinds-capture/capture.mjs.",
+  "captures": [
+    {
+      "label": "lists-kinds.yaml and what a kind cluster holds",
+      "serverDate": "Thu, 24 Dec 2026 07:58:55 GMT",
+      "columns": ["Name","Created At"],
+      "priorities": [0,0],
+      "rows": [
+        {"cells":["fixture-unsaid","2026-12-24T07:56:59Z"],"object":{"kind":"CSIStorageCapacity","apiVersion":"storage.k8s.io/v1","metadata":{"name":"fixture-unsaid","namespace":"lists","uid":"a55385df-778a-4a5d-b284-7d401c84476a","resourceVersion":"1179","creationTimestamp":"2026-12-24T07:56:59Z","annotations":{"kubectl.kubernetes.io/last-applied-configuration":"{\"apiVersion\":\"storage.k8s.io/v1\",\"kind\":\"CSIStorageCapacity\",\"metadata\":{\"annotations\":{},\"name\":\"fixture-unsaid\",\"namespace\":\"lists\"},\"storageClassName\":\"standard\"}\n"}},"storageClassName":"standard"}},
+        {"cells":["fixture-zone-a","2026-12-24T07:56:59Z"],"object":{"kind":"CSIStorageCapacity","apiVersion":"storage.k8s.io/v1","metadata":{"name":"fixture-zone-a","namespace":"lists","uid":"33301822-10c8-40d3-a71e-a8bce11c66c7","resourceVersion":"1178","creationTimestamp":"2026-12-24T07:56:59Z","annotations":{"kubectl.kubernetes.io/last-applied-configuration":"{\"apiVersion\":\"storage.k8s.io/v1\",\"capacity\":\"100Gi\",\"kind\":\"CSIStorageCapacity\",\"maximumVolumeSize\":\"10Gi\",\"metadata\":{\"annotations\":{},\"name\":\"fixture-zone-a\",\"namespace\":\"lists\"},\"nodeTopology\":{\"matchLabels\":{\"topology.kubernetes.io/zone\":\"a\"}},\"storageClassName\":\"standard\"}\n"}},"nodeTopology":{"matchLabels":{"topology.kubernetes.io/zone":"a"}},"storageClassName":"standard","capacity":"100Gi","maximumVolumeSize":"10Gi"}}
+      ]
+    }
+  ]
+}

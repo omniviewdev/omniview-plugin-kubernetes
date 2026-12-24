@@ -1,0 +1,8 @@
+{
+  "source": "kube-apiserver v1.34.0: every object of the cluster as `kubectl get csistoragecapacities -A -o json` prints it. managedFields removed. Made by hack/kinds-capture/capture-detail.mjs.",
+  "serverDate": "Thu, 24 Dec 2026 07:58:55 GMT",
+  "objects": [
+    {"object":{"apiVersion":"storage.k8s.io/v1","kind":"CSIStorageCapacity","metadata":{"annotations":{"kubectl.kubernetes.io/last-applied-configuration":"{\"apiVersion\":\"storage.k8s.io/v1\",\"kind\":\"CSIStorageCapacity\",\"metadata\":{\"annotations\":{},\"name\":\"fixture-unsaid\",\"namespace\":\"lists\"},\"storageClassName\":\"standard\"}\n"},"creationTimestamp":"2026-12-24T07:56:59Z","name":"fixture-unsaid","namespace":"lists","resourceVersion":"1179","uid":"a55385df-778a-4a5d-b284-7d401c84476a"},"storageClassName":"standard"}},
+    {"object":{"apiVersion":"storage.k8s.io/v1","capacity":"100Gi","kind":"CSIStorageCapacity","maximumVolumeSize":"10Gi","metadata":{"annotations":{"kubectl.kubernetes.io/last-applied-configuration":"{\"apiVersion\":\"storage.k8s.io/v1\",\"capacity\":\"100Gi\",\"kind\":\"CSIStorageCapacity\",\"maximumVolumeSize\":\"10Gi\",\"metadata\":{\"annotations\":{},\"name\":\"fixture-zone-a\",\"namespace\":\"lists\"},\"nodeTopology\":{\"matchLabels\":{\"topology.kubernetes.io/zone\":\"a\"}},\"storageClassName\":\"standard\"}\n"},"creationTimestamp":"2026-12-24T07:56:59Z","name":"fixture-zone-a","namespace":"lists","resourceVersion":"1178","uid":"33301822-10c8-40d3-a71e-a8bce11c66c7"},"nodeTopology":{"matchLabels":{"topology.kubernetes.io/zone":"a"}},"storageClassName":"standard"}}
+  ]
+}

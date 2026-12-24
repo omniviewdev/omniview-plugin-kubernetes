@@ -22,6 +22,7 @@
       {"type":"owns","targetType":"k8s:apps/daemonsets","label":"owned by","direction":"incoming","extractor":{"method":"fieldPath","fieldPath":"metadata.ownerReferences.#(kind==\"DaemonSet\").name"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]},
       {"type":"owns","targetType":"k8s:apps/statefulsets","label":"owned by","direction":"incoming","extractor":{"method":"fieldPath","fieldPath":"metadata.ownerReferences.#(kind==\"StatefulSet\").name"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]},
       {"type":"owns","targetType":"k8s:batch/jobs","label":"owned by","direction":"incoming","extractor":{"method":"fieldPath","fieldPath":"metadata.ownerReferences.#(kind==\"Job\").name"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]},
+      {"type":"owns","targetType":"k8s:/replicationcontrollers","label":"owned by","direction":"incoming","extractor":{"method":"fieldPath","fieldPath":"metadata.ownerReferences.#(kind==\"ReplicationController\").name"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]},
       {"type":"runs_on","targetType":"k8s:/nodes","label":"runs on","extractor":{"method":"fieldPath","fieldPath":"spec.nodeName"},"targetScope":[],"scopeExtractors":null},
       {"type":"uses","targetType":"k8s:/serviceaccounts","label":"runs as","extractor":{"method":"fieldPath","fieldPath":"spec.serviceAccountName"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]},
       {"type":"uses","targetType":"k8s:/persistentvolumeclaims","label":"mounts","extractor":{"method":"fieldPath","fieldPath":"spec.volumes.#.persistentVolumeClaim.claimName"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]},
@@ -40,6 +41,24 @@
       {"type":"uses","targetType":"k8s:/configmaps","label":"reads variables from","extractor":{"method":"fieldPath","fieldPath":"spec.initContainers.#.env.#.valueFrom.configMapKeyRef.name|@flatten"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]},
       {"type":"uses","targetType":"k8s:/secrets","label":"reads variables from","extractor":{"method":"fieldPath","fieldPath":"spec.initContainers.#.env.#.valueFrom.secretKeyRef.name|@flatten"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]}
     ]},
+    {"type":"k8s:/replicationcontrollers","identity":["namespace"],"query":["namespace","name"],"updates":[{"dimension":"name","match":"any"},{"dimension":"namespace","match":"any"}],"links":["owns"],"relationships":[
+      {"type":"uses","targetType":"k8s:/serviceaccounts","label":"runs as","extractor":{"method":"fieldPath","fieldPath":"spec.template.spec.serviceAccountName"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]},
+      {"type":"uses","targetType":"k8s:/persistentvolumeclaims","label":"mounts","extractor":{"method":"fieldPath","fieldPath":"spec.template.spec.volumes.#.persistentVolumeClaim.claimName"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]},
+      {"type":"uses","targetType":"k8s:/configmaps","label":"mounts","extractor":{"method":"fieldPath","fieldPath":"spec.template.spec.volumes.#.configMap.name"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]},
+      {"type":"uses","targetType":"k8s:/secrets","label":"mounts","extractor":{"method":"fieldPath","fieldPath":"spec.template.spec.volumes.#.secret.secretName"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]},
+      {"type":"uses","targetType":"k8s:/secrets","label":"mounts with","extractor":{"method":"fieldPath","fieldPath":"spec.template.spec.volumes.#.csi.nodePublishSecretRef.name"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]},
+      {"type":"uses","targetType":"k8s:/secrets","label":"pulls images with","extractor":{"method":"fieldPath","fieldPath":"spec.template.spec.imagePullSecrets.#.name"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]},
+      {"type":"uses","targetType":"k8s:scheduling.k8s.io/priorityclasses","label":"takes its priority from","extractor":{"method":"fieldPath","fieldPath":"spec.template.spec.priorityClassName"},"targetScope":[],"scopeExtractors":null},
+      {"type":"uses","targetType":"k8s:node.k8s.io/runtimeclasses","label":"runs with","extractor":{"method":"fieldPath","fieldPath":"spec.template.spec.runtimeClassName"},"targetScope":[],"scopeExtractors":null},
+      {"type":"uses","targetType":"k8s:/configmaps","label":"reads variables from","extractor":{"method":"fieldPath","fieldPath":"spec.template.spec.containers.#.envFrom.#.configMapRef.name|@flatten"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]},
+      {"type":"uses","targetType":"k8s:/secrets","label":"reads variables from","extractor":{"method":"fieldPath","fieldPath":"spec.template.spec.containers.#.envFrom.#.secretRef.name|@flatten"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]},
+      {"type":"uses","targetType":"k8s:/configmaps","label":"reads variables from","extractor":{"method":"fieldPath","fieldPath":"spec.template.spec.containers.#.env.#.valueFrom.configMapKeyRef.name|@flatten"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]},
+      {"type":"uses","targetType":"k8s:/secrets","label":"reads variables from","extractor":{"method":"fieldPath","fieldPath":"spec.template.spec.containers.#.env.#.valueFrom.secretKeyRef.name|@flatten"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]},
+      {"type":"uses","targetType":"k8s:/configmaps","label":"reads variables from","extractor":{"method":"fieldPath","fieldPath":"spec.template.spec.initContainers.#.envFrom.#.configMapRef.name|@flatten"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]},
+      {"type":"uses","targetType":"k8s:/secrets","label":"reads variables from","extractor":{"method":"fieldPath","fieldPath":"spec.template.spec.initContainers.#.envFrom.#.secretRef.name|@flatten"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]},
+      {"type":"uses","targetType":"k8s:/configmaps","label":"reads variables from","extractor":{"method":"fieldPath","fieldPath":"spec.template.spec.initContainers.#.env.#.valueFrom.configMapKeyRef.name|@flatten"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]},
+      {"type":"uses","targetType":"k8s:/secrets","label":"reads variables from","extractor":{"method":"fieldPath","fieldPath":"spec.template.spec.initContainers.#.env.#.valueFrom.secretKeyRef.name|@flatten"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]}
+    ]},
     {"type":"k8s:/secrets","identity":["namespace"],"query":["namespace","name"],"updates":[{"dimension":"name","match":"any"},{"dimension":"namespace","match":"any"}],"links":["owns"]},
     {"type":"k8s:/serviceaccounts","identity":["namespace"],"query":["namespace","name"],"updates":[{"dimension":"name","match":"any"},{"dimension":"namespace","match":"any"}],"links":["owns"],"relationships":[
       {"type":"uses","targetType":"k8s:/secrets","label":"pulls images with","extractor":{"method":"fieldPath","fieldPath":"imagePullSecrets.#.name"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]},
@@ -47,6 +66,10 @@
     ]},
     {"type":"k8s:/services","identity":["namespace"],"query":["namespace","name"],"updates":[{"dimension":"name","match":"any"},{"dimension":"namespace","match":"any"}],"links":["owns"],"relationships":[
       {"type":"selects","targetType":"k8s:/pods","label":"selects","extractor":{"method":"labelSelector","fieldPath":"spec.selector"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]}
+    ]},
+    {"type":"k8s:admissionregistration.k8s.io/validatingadmissionpolicies","identity":[],"query":["name"],"updates":[{"dimension":"name","match":"any"}],"links":["owns"]},
+    {"type":"k8s:admissionregistration.k8s.io/validatingadmissionpolicybindings","identity":[],"query":["name"],"updates":[{"dimension":"name","match":"any"}],"links":["owns"],"relationships":[
+      {"type":"uses","targetType":"k8s:admissionregistration.k8s.io/validatingadmissionpolicies","label":"binds","extractor":{"method":"fieldPath","fieldPath":"spec.policyName"},"targetScope":[],"scopeExtractors":null}
     ]},
     {"type":"k8s:apps/daemonsets","identity":["namespace"],"query":["namespace","name"],"updates":[{"dimension":"name","match":"any"},{"dimension":"namespace","match":"any"}],"links":["owns"],"relationships":[
       {"type":"uses","targetType":"k8s:/serviceaccounts","label":"runs as","extractor":{"method":"fieldPath","fieldPath":"spec.template.spec.serviceAccountName"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]},
@@ -154,6 +177,10 @@
     {"type":"k8s:elbv2.k8s.aws/targetgroupbindings","identity":["namespace"],"query":["namespace","name"],"updates":[{"dimension":"name","match":"any"},{"dimension":"namespace","match":"any"}],"links":["owns"],"relationships":[
       {"type":"uses","targetType":"k8s:/services","label":"registers the Pods of","extractor":{"method":"fieldPath","fieldPath":"spec.serviceRef.name"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]}
     ]},
+    {"type":"k8s:flowcontrol.apiserver.k8s.io/flowschemas","identity":[],"query":["name"],"updates":[{"dimension":"name","match":"any"}],"links":["owns"],"relationships":[
+      {"type":"uses","targetType":"k8s:flowcontrol.apiserver.k8s.io/prioritylevelconfigurations","label":"uses","extractor":{"method":"fieldPath","fieldPath":"spec.priorityLevelConfiguration.name"},"targetScope":[],"scopeExtractors":null}
+    ]},
+    {"type":"k8s:flowcontrol.apiserver.k8s.io/prioritylevelconfigurations","identity":[],"query":["name"],"updates":[{"dimension":"name","match":"any"}],"links":["owns"]},
     {"type":"k8s:karpenter.k8s.aws/ec2nodeclasses","identity":[],"query":["name"],"updates":[{"dimension":"name","match":"any"}],"links":["owns"]},
     {"type":"k8s:karpenter.sh/nodeclaims","identity":[],"query":["name"],"updates":[{"dimension":"name","match":"any"}],"links":["owns"],"relationships":[
       {"type":"owns","targetType":"k8s:karpenter.sh/nodepools","label":"owned by","direction":"incoming","extractor":{"method":"fieldPath","fieldPath":"metadata.ownerReferences.#(kind==\"NodePool\").name"},"targetScope":[],"scopeExtractors":null},
@@ -186,7 +213,18 @@
     ]},
     {"type":"k8s:rbac.authorization.k8s.io/roles","identity":["namespace"],"query":["namespace","name"],"updates":[{"dimension":"name","match":"any"},{"dimension":"namespace","match":"any"}],"links":["owns"]},
     {"type":"k8s:scheduling.k8s.io/priorityclasses","identity":[],"query":["name"],"updates":[{"dimension":"name","match":"any"}],"links":["owns"]},
+    {"type":"k8s:storage.k8s.io/csidrivers","identity":[],"query":["name"],"updates":[{"dimension":"name","match":"any"}],"links":["owns"]},
+    {"type":"k8s:storage.k8s.io/csinodes","identity":[],"query":["name"],"updates":[{"dimension":"name","match":"any"}],"links":["owns"],"relationships":[
+      {"type":"uses","targetType":"k8s:storage.k8s.io/csidrivers","label":"uses","extractor":{"method":"fieldPath","fieldPath":"spec.drivers.#.name"},"targetScope":[],"scopeExtractors":null}
+    ]},
+    {"type":"k8s:storage.k8s.io/csistoragecapacities","identity":["namespace"],"query":["namespace","name"],"updates":[{"dimension":"name","match":"any"},{"dimension":"namespace","match":"any"}],"links":["owns"],"relationships":[
+      {"type":"uses","targetType":"k8s:storage.k8s.io/storageclasses","label":"uses","extractor":{"method":"fieldPath","fieldPath":"storageClassName"},"targetScope":[],"scopeExtractors":null}
+    ]},
     {"type":"k8s:storage.k8s.io/storageclasses","identity":[],"query":["name"],"updates":[{"dimension":"name","match":"any"}],"links":["owns"]},
+    {"type":"k8s:storage.k8s.io/volumeattachments","identity":[],"query":["name"],"updates":[{"dimension":"name","match":"any"}],"links":["owns"],"relationships":[
+      {"type":"uses","targetType":"k8s:/persistentvolumes","label":"attaches","extractor":{"method":"fieldPath","fieldPath":"spec.source.persistentVolumeName"},"targetScope":[],"scopeExtractors":null},
+      {"type":"uses","targetType":"k8s:/nodes","label":"attaches to","extractor":{"method":"fieldPath","fieldPath":"spec.nodeName"},"targetScope":[],"scopeExtractors":null}
+    ]},
     {"type":"k8s:vpcresources.k8s.aws/securitygrouppolicies","identity":["namespace"],"query":["namespace","name"],"updates":[{"dimension":"name","match":"any"},{"dimension":"namespace","match":"any"}],"links":["owns"],"relationships":[
       {"type":"selects","targetType":"k8s:/pods","label":"selects","extractor":{"method":"labelSelectorObject","fieldPath":"spec.podSelector"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]}
     ]}
