@@ -2,6 +2,8 @@ import { MissingValue, type DataTableColumn } from '@omniviewdev/kit';
 import type { ListFilterDefinition, RowDetail, FilterListPageV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import type { VisualKey } from '@omniviewdev/runtime/ui/v2';
 
+import { metricColumns } from '../metrics/columns';
+
 import { FieldCell, IdentityCell } from './cells';
 import styles from './cells.module.css';
 import { rowLabel, rowTarget, typeKeyOf, type KindColumn, type KindDefinition, type KindField, type KindRow, type Resolve } from './definition';
@@ -98,6 +100,10 @@ export function listDefinition<TRow extends KindRow>(
   const columns = kind.columns.map((column) => tableColumn(kind, column, resolve));
   if (kind.namespaced) {
     columns.splice(1, 0, namespaceColumn(kind));
+  }
+  const { metrics } = kind;
+  if (metrics !== undefined) {
+    columns.splice(columns.findIndex(({ id }) => id === metrics.before), 0, ...metricColumns(metrics));
   }
 
   return {

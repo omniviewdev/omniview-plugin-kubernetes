@@ -44,15 +44,15 @@ describe('the definition', () => {
     });
   });
 
-  it('lists operational status and inventory by default', () => {
+  it('lists operational status by default and keeps the address and the OS image in the Columns chooser', () => {
     expect(
       nodeDefinition.columns.map((column) => [column.id, column.label, column.defaultHidden]),
     ).toEqual([
       ['name', 'Name', false],
       ['status', 'Status', false],
       ['version', 'Version', false],
-      ['address', 'Internal IP', false],
-      ['osImage', 'OS Image', false],
+      ['address', 'Internal IP', true],
+      ['osImage', 'OS Image', true],
       ['conditions', 'Conditions', false],
       ['age', 'Age', false],
     ]);

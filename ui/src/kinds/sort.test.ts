@@ -79,6 +79,12 @@ describe('every kind sorts as the mock says', () => {
           continue;
         }
 
+        // CPU and Memory are measured of the rows on screen only, so they have no order over the list.
+        if (kind.metrics !== undefined && (column.id === 'cpu' || column.id === 'memory')) {
+          expect(column.sortKey).toBeUndefined();
+          continue;
+        }
+
         const spec = kind.columns.find((candidate) => candidate.id === column.id);
         const label =
           kind.kind === 'Pod' ? (POD_MOCK_LABELS[column.header] ?? column.header) : column.header;

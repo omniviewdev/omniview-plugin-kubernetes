@@ -2,6 +2,7 @@ import type { ListSource, ContextV1, FrameV1, ListFilterPageViewV1 } from '@omni
 import { useEffect } from 'react';
 
 import { connectionFace, namespacesControl, NO_CONNECTIONS_TEXT, useChosenConnection, type PageConnection } from '../connection';
+import { useListMetrics } from '../metrics/list';
 import { ALL_NAMESPACES, type NamespaceScope } from '../sidebar/scope';
 import { useNamespaceScope } from '../sidebar/useNamespaceScope';
 
@@ -64,6 +65,7 @@ export function useKindPage<TRow extends KindRow>(
     filterList: true,
   });
   const { state, connect } = view;
+  useListMetrics(kind, plugin, chosen?.id, view.rows);
   const useRowFacts = kind.list.useRowFacts ?? noRowFacts;
   const { access, received } = view.filtering;
   const authorized = access === 'readable' && received !== 'none';
