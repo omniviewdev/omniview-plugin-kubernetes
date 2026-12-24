@@ -168,6 +168,41 @@ func TestNativeMutationRejectsUint64WithoutRoundingAndCancellation(t *testing.T)
 	}
 }
 
+// A delete that names the object and no version is of that object at whatever version the cluster holds when the write arrives. One that names neither is pinned to
+// what was just read, and one that states a version is held to it, incarnation or not.
+func TestNativeMutationDeletePinsWhatTheRequestNames(t *testing.T) {
+	for _, test := range []struct {
+		name                  string
+		incarnation, revision *string
+		pinned                *string
+	}{
+		{"an incarnation", mutationToken("uid-1"), nil, nil},
+		{"an incarnation and a revision", mutationToken("uid-1"), mutationToken("opaque:9"), mutationToken("opaque:9")},
+		{"neither", nil, nil, mutationToken("opaque:9")},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			backend := boundaryClient(boundaryObject("native-name", "selected"))
+			request := boundaryMutation(t, "delete")
+			request.Reference.Incarnation, request.ExpectedRevision = test.incarnation, test.revision
+			var sent *metav1.Preconditions
+			backend.PrependReactor("delete", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
+				sent = action.(interface{ GetDeleteOptions() metav1.DeleteOptions }).GetDeleteOptions().Preconditions
+				return false, nil, nil
+			})
+			_, err := NativeMutate(context.Background(), nil, backend, boundaryGVR, "Pod", true, []string{"delete"}, request, boundaryRepresentation())
+			require.NoError(t, err)
+			require.NotNil(t, sent)
+			require.Equal(t, "uid-1", string(*sent.UID))
+			require.Equal(t, test.pinned, sent.ResourceVersion)
+		})
+	}
+	backend := boundaryClient(boundaryObject("native-name", "selected"))
+	request := boundaryMutation(t, "delete")
+	request.Reference.Incarnation, request.ExpectedRevision = mutationToken("uid-1"), mutationToken("older")
+	_, err := NativeMutate(context.Background(), nil, backend, boundaryGVR, "Pod", true, []string{"delete"}, request, boundaryRepresentation())
+	require.Equal(t, "CONFLICT", resourcev2.ErrorCode(err), "a caller that states an old version is refused")
+}
+
 func TestNativeMutationDeleteGraceIsExact(t *testing.T) {
 	for _, seconds := range []string{"0", "9223372036854775807"} {
 		t.Run(seconds, func(t *testing.T) {
