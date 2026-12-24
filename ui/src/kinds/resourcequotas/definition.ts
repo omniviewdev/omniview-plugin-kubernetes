@@ -2,6 +2,7 @@ import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, namesCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 
+import { resourceQuotaOverview } from './detail';
 import {
   resourceQuotaRecord,
   resourceQuotaRow,
@@ -85,4 +86,10 @@ export const resourceQuotaDefinition: KindDefinition<ResourceQuotaRow> = {
       display: ({ limit }) => namesCell(limit, Infinity, 'The quota sets no limits.'),
     },
   ],
+  detail: {
+    page: 'resourcequota',
+    identity: ['namespace', 'name'],
+    overview: resourceQuotaOverview,
+    hostDelete: true,
+  },
 };

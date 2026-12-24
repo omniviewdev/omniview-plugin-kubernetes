@@ -30,9 +30,18 @@ export function valueText(cell: Cell): string {
     case 'age': return `at ${new Date(cell.at).toISOString()}`;
     case 'elapsed': return `since ${new Date(cell.since).toISOString()}`;
     case 'status': return cell.label;
+    case 'ratio': return cell.text ?? '';
     case 'none': return '';
     default: return cell.kind;
   }
+}
+
+/** A table section as a person reads it: the headers, then one line of texts for each row (an empty text for a dash). Undefined when the page has no such table. */
+export function tableOf(overview: KindOverview, id: string): ReadonlyArray<readonly string[]> | undefined {
+  const section = overview.sections?.find((candidate) => candidate.id === id);
+  return section?.kind === 'table'
+    ? [section.columns.map((column) => column.header), ...section.rows.map((row) => section.columns.map((column) => valueText(column.cell(row))))]
+    : undefined;
 }
 
 /** The Details card as label and text, in the order the page draws it. */
