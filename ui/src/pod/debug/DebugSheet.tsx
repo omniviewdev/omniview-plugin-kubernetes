@@ -8,6 +8,14 @@ export type DebugAccess = { readonly add: boolean; readonly shell: boolean };
 
 export const DEFAULT_DEBUG_IMAGE = 'busybox:1.37.0';
 
+/** What the debug container may do: `restricted` (user 1000, no capability), or `root` (user 0 with SYS_PTRACE, not privileged). */
+export type DebugMode = 'restricted' | 'root';
+
+const MODES: ReadonlyArray<{ readonly value: DebugMode; readonly label: string }> = [
+  { value: 'restricted', label: 'Restricted' },
+  { value: 'root', label: 'Root: can read the target’s files and capture traffic' },
+];
+
 export type DebugSheetProps = {
   readonly pod: string;
   /** The container the press was about: the first choice. */
@@ -18,7 +26,7 @@ export type DebugSheetProps = {
   /** Why nothing can start from this form now. */
   readonly blocked: string | undefined;
   /** Called in the press or the key that starts it: the host reads that user action. */
-  readonly onStart: (image: string, target: string) => void;
+  readonly onStart: (image: string, target: string, mode: DebugMode) => void;
   readonly onClose: () => void;
 };
 
@@ -33,6 +41,7 @@ function refusalOf(access: DebugAccess | undefined): string | undefined {
 export function DebugSheet({ pod, target, targets, access, blocked, onStart, onClose }: DebugSheetProps) {
   const [image, setImage] = useState(DEFAULT_DEBUG_IMAGE);
   const [chosen, setChosen] = useState(target);
+  const [mode, setMode] = useState<DebugMode>('restricted');
   const [may, setMay] = useState<DebugAccess>();
   const ask = useEffectEvent(access);
 
@@ -52,7 +61,7 @@ export function DebugSheet({ pod, target, targets, access, blocked, onStart, onC
   const refused = blocked ?? refusalOf(may) ?? (targets.includes(chosen) ? undefined : `${chosen} is not running.`);
   const disabledReason = refused ?? wrong;
   const start = () => {
-    if (disabledReason === undefined) onStart(image, chosen);
+    if (disabledReason === undefined) onStart(image, chosen, mode);
   };
 
   const message: FieldMessage | undefined = wrong === undefined ? undefined : { kind: 'error', text: wrong };
@@ -72,6 +81,9 @@ export function DebugSheet({ pod, target, targets, access, blocked, onStart, onC
         </Field>
         <Field label="Target container" layout="stacked">
           <Select value={chosen} onValueChange={setChosen} options={targets.map((name) => ({ value: name, label: name }))} width="fill" />
+        </Field>
+        <Field label="Access" layout="stacked">
+          <Select value={mode} onValueChange={(value) => { setMode(value === 'root' ? 'root' : 'restricted'); }} options={MODES} width="fill" />
         </Field>
         <Text tone="muted">A new container runs beside the target, and a shell opens in it. It shares the Pod’s network and can see the target’s processes. It cannot be removed: it stays in the Pod until the Pod ends.</Text>
         {refused === undefined ? null : <Notice tone="error" live="alert">{refused}</Notice>}

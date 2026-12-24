@@ -247,7 +247,9 @@ func (t podShellTarget) streamWhenRunning(ctx context.Context, native *clients.C
 		return resourcev2.NewError("UNAVAILABLE", "The admitted Pod connection is unavailable")
 	}
 	_, _ = fmt.Fprintf(tty, "Waiting for the debug container %s to run...\r\n", t.container)
-	status, err := waitForDebugShell(ctx, native.Clientset, t.namespace, t.name, t.uid, t.container, refused)
+	status, err := waitForDebugShell(ctx, native.Clientset, t.namespace, t.name, t.uid, t.container, refused, func(image string) {
+		_, _ = fmt.Fprintf(tty, "Its image is %q, which may need downloading first.\r\n", image)
+	})
 	if err != nil {
 		// The words the session ends with: the terminal prints them.
 		return err

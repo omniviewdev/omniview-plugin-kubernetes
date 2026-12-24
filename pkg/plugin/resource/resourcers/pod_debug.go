@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path"
 	"reflect"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -193,18 +194,24 @@ const maxDebugImage = 512
 // terminal that waits for the container (`debugwait`) is open by then, from the press of the form.
 const debugStartAction = "debug-start"
 
+// rootAccess is the form's other choice besides `restricted`; `debug-create` does not declare it.
+const rootAccess = "root"
+
 var errPodReplaced = errors.New("Pod UID changed")
+
+// podSecurityRefusal takes the level from the API server's refusal, and nothing else of its text.
+var podSecurityRefusal = regexp.MustCompile(`violates PodSecurity "(baseline|restricted):`)
 
 func debugStartDescriptor() sdkaction.Descriptor {
 	text := func(description string) sdkaction.SchemaProperty {
 		return sdkaction.SchemaProperty{Type: sdkaction.SchemaString, MinLength: new(uint64(1)), Description: description}
 	}
 	return sdkaction.Descriptor{
-		ID: debugStartAction, Label: "Debug container", Description: "Adds a restricted debug container beside one container of this Pod. It cannot be removed.",
+		ID: debugStartAction, Label: "Debug container", Description: "Adds a debug container beside one container of this Pod. It cannot be removed.",
 		Icon: "wrench", Group: "inspection", Order: 20, Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectDestructive, Hidden: true,
 		Confirmation: &sdkaction.Confirmation{
 			Title:   "Add a debug container to pod {name}?",
-			Message: "The image and the target container are listed with this question. The new container shares the Pod's network and sees the target's processes. It cannot be removed: it stays in the Pod until the Pod ends.",
+			Message: "The image and the target container are listed with this question. The new container shares the Pod's network and sees the target's processes. Root access, when it is asked for here, also reads the target's files and captures traffic. It cannot be removed: it stays in the Pod until the Pod ends.",
 			Label:   "Add Debug Container",
 		},
 		Presentation:    &sdkaction.Presentation{Agent: new(false)},
@@ -214,8 +221,9 @@ func debugStartDescriptor() sdkaction.Descriptor {
 				"name":                text("The name the debug container gets."),
 				"image":               text("The debug container's image."),
 				"targetContainerName": text("The running container to inspect."),
+				"access":              {Type: sdkaction.SchemaString, Enum: []string{"restricted", rootAccess}, Description: "restricted, or root: user 0 with SYS_PTRACE and NET_RAW, not privileged."},
 			},
-			Required:             []string{"name", "image", "targetContainerName"},
+			Required:             []string{"name", "image", "targetContainerName", "access"},
 			AdditionalProperties: new(false),
 		},
 	}
@@ -226,12 +234,14 @@ func (p *PodResourcer) startDebug(ctx context.Context, client *clients.ClientSet
 	name, _ := params["name"].(string)
 	var result resource.Value
 	switch uid := input.Reference.Incarnation; {
-	case err != nil || uid == nil || len(params) != 3:
+	case err != nil || uid == nil || len(params) != 4 || (params["access"] != "restricted" && params["access"] != rootAccess):
 		err = invalidDebugRequest(fmt.Errorf("a name, an image and a target of one Pod are required"))
 	case params["name"] == nil || params["image"] == nil || params["targetContainerName"] == nil:
 		err = invalidDebugRequest(fmt.Errorf("a name, an image and a target are required"))
 	default:
 		params["podUID"] = *uid
+		params["profile"], params["elevatedAcknowledged"] = params["access"], params["access"] == rootAccess
+		delete(params, "access")
 		request := input
 		request.Action = "debug-create"
 		if request.Input, err = resource.ValueFromNative(params); err == nil {
@@ -255,6 +265,9 @@ func debugStartRefusal(err error) *resource.ResourceOperationError {
 	switch {
 	case errors.Is(err, errPodReplaced):
 		code, words = "CONFLICT", "The Pod was replaced. Open it again to debug the new one."
+	case apierrors.IsForbidden(err) && podSecurityRefusal.MatchString(err.Error()):
+		level := podSecurityRefusal.FindStringSubmatch(err.Error())[1]
+		code, words = "UNSUPPORTED", fmt.Sprintf("This namespace enforces the %q Pod Security standard, which does not allow root access. Choose Restricted.", level)
 	case apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err):
 		code, words = "FORBIDDEN", "You may not add a debug container to this Pod. It needs update on pods/ephemeralcontainers, and the cluster's policy must allow it."
 	case apierrors.IsNotFound(err):
@@ -323,7 +336,7 @@ func decodeDebugRequest(params map[string]interface{}) (debugRequest, corev1.Eph
 	if r.Profile == "" {
 		r.Profile = "restricted"
 	}
-	if r.Profile != "restricted" && r.Profile != "netadmin" && r.Profile != "sysadmin" {
+	if r.Profile != "restricted" && r.Profile != "netadmin" && r.Profile != "sysadmin" && r.Profile != rootAccess {
 		return r, entry, fmt.Errorf("unsupported debug profile %q", r.Profile)
 	}
 	if r.Profile != "restricted" && !r.ElevatedAcknowledged {
@@ -337,6 +350,11 @@ func decodeDebugRequest(params map[string]interface{}) (debugRequest, corev1.Eph
 	}
 	uid, nonRoot, no := int64(1000), true, false
 	sc := &corev1.SecurityContext{RunAsUser: &uid, RunAsNonRoot: &nonRoot, AllowPrivilegeEscalation: &no, Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}}, SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}}
+	// Root in the Pod's namespaces, not privileged: SYS_PTRACE reads another user's files and environment through /proc, and NET_RAW captures traffic where the runtime does not give it by default (CRI-O). A Pod that asks for non-root would refuse user 0, so the container says otherwise.
+	if r.Profile == rootAccess {
+		root, asRoot := int64(0), false
+		sc = &corev1.SecurityContext{RunAsUser: &root, RunAsNonRoot: &asRoot, Capabilities: &corev1.Capabilities{Add: []corev1.Capability{"SYS_PTRACE", "NET_RAW"}}, SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}}
+	}
 	if r.Profile == "netadmin" {
 		sc.Capabilities.Add = []corev1.Capability{"NET_ADMIN", "NET_RAW"}
 	}

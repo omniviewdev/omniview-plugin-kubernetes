@@ -25,7 +25,7 @@ var debugAddLimit = 2*time.Minute + 5*time.Second + 30*time.Second
 // waitForDebugShell waits until the debug container runs in the original Pod and answers its status. A container that is in the Pod is
 // waited for with no bound: it ends with what the cluster says, with a refusal of the addition, or when the person closes the terminal. Its errors
 // are the words the terminal says, which hold no text of the cluster's but a reason code.
-func waitForDebugShell(ctx context.Context, client kubernetes.Interface, namespace, name, uid, container string, refused <-chan string) (corev1.ContainerStatus, error) {
+func waitForDebugShell(ctx context.Context, client kubernetes.Interface, namespace, name, uid, container string, refused <-chan string, listed func(image string)) (corev1.ContainerStatus, error) {
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 	var none corev1.ContainerStatus
@@ -45,6 +45,9 @@ func waitForDebugShell(ctx context.Context, client kubernetes.Interface, namespa
 			return none, errors.New("The Pod is ending, so no shell can open.")
 		}
 		if slices.ContainsFunc(pod.Spec.EphemeralContainers, func(c corev1.EphemeralContainer) bool { return c.Name == container }) {
+			if absent != nil && listed != nil {
+				listed(debugImage(pod, container))
+			}
 			absent = nil
 		}
 		if status, err := debugShellStatus(pod, container); status != nil || err != nil {

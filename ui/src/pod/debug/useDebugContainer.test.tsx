@@ -131,7 +131,7 @@ describe('Debug container: the form', () => {
     expect(request).toEqual({ record, route: { page: 'pod', params: { namespace: 'checkout', name: 'cart-api', ...params } }, params, title: `cart-api/${name}` });
     expect(runAction).toHaveBeenCalledWith({
       pluginID: 'kubernetes',
-      request: { route: record?.route, reference: record?.record.reference, action: 'debug-start', input: jsonToValue({ name, image: 'nicolaka/netshoot:v0.14', targetContainerName: 'app' }) },
+      request: { route: record?.route, reference: record?.record.reference, action: 'debug-start', input: jsonToValue({ name, image: 'nicolaka/netshoot:v0.14', targetContainerName: 'app', access: 'restricted' }) },
     });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
@@ -229,5 +229,26 @@ describe('Debug container: when it cannot be pressed', () => {
     expect(command.current.button).toMatchObject({ id: 'debug', label: 'Debug…', disabledReason: reason });
     await press();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+});
+
+describe('Debug container: access', () => {
+  it('is restricted unless the person chooses root, which says what it can do, and sends the choice', async () => {
+    const { press, start } = mount();
+    await press();
+    const access = screen.getByRole('combobox', { name: 'Access' });
+    expect(access).toHaveValue('restricted');
+    expect([...access.querySelectorAll('option')].map((option) => option.textContent)).toEqual(['Restricted', 'Root: can read the target\u2019s files and capture traffic']);
+    fireEvent.change(access, { target: { value: 'root' } });
+    await start();
+    expect(runAction).toHaveBeenCalledWith(expect.objectContaining({ request: expect.objectContaining({ input: expect.objectContaining({ value: expect.objectContaining({ access: expect.objectContaining({ value: 'root' }) }) }) }) }));
+  });
+
+  it('says in plain words that the namespace does not allow root', async () => {
+    runAction.mockResolvedValue({ status: 'error', code: 'UNSUPPORTED', message: 'x' } as ActionOutcome);
+    const { press, start, result } = mount();
+    await press();
+    await start();
+    expect(result.current.operation).toMatchObject({ text: 'This namespace\u2019s Pod Security standard does not allow root access. Choose Restricted.' });
   });
 });

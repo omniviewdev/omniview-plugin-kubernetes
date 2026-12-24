@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -34,7 +35,7 @@ func startDebug(t *testing.T, client *fake.Clientset, uid string, params map[str
 }
 
 func startParams() map[string]any {
-	return map[string]any{"name": "debugger-1a2b", "image": "busybox:1.37.0", "targetContainerName": "app"}
+	return map[string]any{"name": "debugger-1a2b", "image": "busybox:1.37.0", "targetContainerName": "app", "access": "restricted"}
 }
 
 func TestPodDebugStartAsksForNothingThePageKnows(t *testing.T) {
@@ -54,8 +55,9 @@ func TestPodDebugStartAsksForNothingThePageKnows(t *testing.T) {
 	assert.Contains(t, start.Confirmation.Title, "{name}")
 	assert.Contains(t, start.Confirmation.Message, "until the Pod ends")
 	require.NotNil(t, start.ParamsSchema)
-	assert.ElementsMatch(t, []string{"name", "image", "targetContainerName"}, start.ParamsSchema.Required)
-	assert.Len(t, start.ParamsSchema.Properties, 3, "no profile: the form adds a restricted container")
+	assert.ElementsMatch(t, []string{"name", "image", "targetContainerName", "access"}, start.ParamsSchema.Required)
+	assert.ElementsMatch(t, []string{"restricted", "root"}, start.ParamsSchema.Properties["access"].Enum, "no other profile")
+	assert.Contains(t, start.Confirmation.Message, "Root access")
 	assert.True(t, found["debug-create"].Hidden, "the form that asks for the Pod's UID is in no menu")
 }
 
@@ -151,4 +153,36 @@ func TestPodDebugRefusesAnImageThatIsNoReferenceBeforeAnythingIsAdded(t *testing
 		_, err := startDebug(t, client, "original-uid", params)
 		assert.NoError(t, err, image)
 	}
+}
+
+func TestPodDebugRootAccessReadsTheTargetAndIsNotPrivileged(t *testing.T) {
+	client := fake.NewSimpleClientset(debugPodFixture())
+	params := startParams()
+	params["access"] = "root"
+	_, err := startDebug(t, client, "original-uid", params)
+	require.NoError(t, err)
+	pod, err := client.CoreV1().Pods("debug-test").Get(t.Context(), "app", metav1.GetOptions{})
+	require.NoError(t, err)
+	context := pod.Spec.EphemeralContainers[1].SecurityContext
+	require.NotNil(t, context.RunAsUser)
+	assert.Equal(t, int64(0), *context.RunAsUser)
+	require.NotNil(t, context.RunAsNonRoot, "a Pod that asks for non-root would refuse the container")
+	assert.False(t, *context.RunAsNonRoot)
+	assert.Nil(t, context.Privileged)
+	assert.Equal(t, []corev1.Capability{"SYS_PTRACE", "NET_RAW"}, context.Capabilities.Add)
+	assert.Empty(t, context.Capabilities.Drop)
+}
+
+func TestPodDebugSaysThatPodSecurityRefusedRoot(t *testing.T) {
+	client := fake.NewSimpleClientset(debugPodFixture())
+	client.PrependReactor("update", "pods", func(ktesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "pods"}, "app", errors.New(`violates PodSecurity "baseline:latest": non-default capabilities (secret detail)`))
+	})
+	params := startParams()
+	params["access"] = "root"
+	_, err := startDebug(t, client, "original-uid", params)
+	assert.Equal(t, "UNSUPPORTED", resource.ErrorCode(err))
+	var failure *resource.ResourceOperationError
+	require.ErrorAs(t, err, &failure)
+	assert.Equal(t, `This namespace enforces the "baseline" Pod Security standard, which does not allow root access. Choose Restricted.`, failure.Message)
 }

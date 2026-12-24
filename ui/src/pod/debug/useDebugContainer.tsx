@@ -11,7 +11,7 @@ import type { PaneAction } from '../../podspec/tab/actions';
 import { podDetail, type PodDetail } from '../data/object';
 import { runningContainers } from '../terminal/containers';
 
-import { DebugSheet, type DebugAccess } from './DebugSheet';
+import { DebugSheet, type DebugAccess, type DebugMode } from './DebugSheet';
 
 // Debug a container: one action on a Pod, and on a running container of it. A small form asks for an image and the container to inspect (`DebugSheet.tsx`); everything else is the object on screen's. "Start debugging" opens a terminal in that
 // press (the host opens one only from a user action) on a debug container that is not there yet, and then adds it (`debug-start`): the plugin's backend holds the terminal until the container runs and starts its shell
@@ -33,6 +33,7 @@ const NOT_ADDED: Readonly<Partial<Record<string, string>>> = {
   CONFLICT: 'The Pod was replaced. Open it again to debug the new one.',
   NOT_FOUND: 'The Pod no longer exists.',
   INVALID_REQUEST: 'The cluster refused the debug container. Check the image name and the target container.',
+  UNSUPPORTED: 'This namespace’s Pod Security standard does not allow root access. Choose Restricted.',
 };
 const UNKNOWN_OUTCOME = 'The debug container may not have been added. Check the Pod before you try again.';
 
@@ -76,14 +77,34 @@ export type DebugContainerInputs = {
   readonly terminal: PanelHostV1['terminal'];
   /** The verified, current record of the Pod on screen; absent while the page has none. */
   readonly record: HostRecord | undefined;
+  /** Mount with the form open: a list row's entry. */
+  readonly opened?: boolean;
 };
 
-export function useDebugContainer({ plugin, terminal, record }: DebugContainerInputs): DebugContainerCommand {
-  'use no memo'; // The host can renew a record's witness without the record changing: read it on every render.
+/** What of the Pod on screen a debug container can be added to, and why none can. */
+function debuggable(terminal: PanelHostV1['terminal'], record: HostRecord | undefined): { readonly pod: PodDetail | undefined; readonly targets: readonly string[]; readonly reason: string | undefined } {
   const witness = terminal && record ? extensionRootOf?.(record) : undefined;
   const pod = witness && record ? podDetail(record) : undefined;
   const targets = pod ? runningContainers(pod).map(({ container }) => container) : [];
-  const [asked, setAsked] = useState<Asked>();
+  const reason = terminal === undefined ? NO_TERMINAL
+    : pod === undefined ? NO_WITNESS
+      : typeof host.runAction !== 'function' ? NO_ACTIONS
+        : isStatic(pod) ? STATIC_POD
+          : targets.length === 0 ? NO_RUNNING
+            : undefined;
+  return { pod, targets, reason };
+}
+
+/** Why the Debug entry of a Pod cannot be pressed, or nothing when it can. */
+export const debugReason = (terminal: PanelHostV1['terminal'], record: HostRecord): string | undefined => debuggable(terminal, record).reason;
+
+export function useDebugContainer({ plugin, terminal, record, opened = false }: DebugContainerInputs): DebugContainerCommand {
+  'use no memo'; // The host can renew a record's witness without the record changing: read it on every render.
+  const { pod, targets, reason } = debuggable(terminal, record);
+  // A row's entry mounts the form open, for the first container that runs.
+  const [asked, setAsked] = useState<Asked | undefined>(() => (opened && record !== undefined && reason === undefined
+    ? { incarnation: record.record.reference.incarnation, pod: record.record.reference.address.id, target: targets[0] ?? '' }
+    : undefined));
   const [failed, setFailed] = useState<{ readonly incarnation: string | undefined; readonly words: string }>();
   // What "Start debugging" runs once the form is gone. A Sheet gives the focus back to its opener as it closes, so a terminal opened while it is up would lose the focus to that button. The press is still the person's: the host
   // asks the window whether one is under way, which lasts past the commit that closes the form.
@@ -97,20 +118,13 @@ export function useDebugContainer({ plugin, terminal, record }: DebugContainerIn
     }
   }, [asked]);
 
-  const reason = terminal === undefined ? NO_TERMINAL
-    : pod === undefined ? NO_WITNESS
-      : typeof host.runAction !== 'function' ? NO_ACTIONS
-        : isStatic(pod) ? STATIC_POD
-          : targets.length === 0 ? NO_RUNNING
-            : undefined;
-
   const ask = (target: string) => {
     if (reason !== undefined || record === undefined || pod === undefined) return;
     focusPressed();
     setAsked({ incarnation: record.record.reference.incarnation, pod: record.record.reference.address.id, target });
   };
 
-  async function start(current: HostRecord, shells: NonNullable<PanelHostV1['terminal']>, image: string, targetContainerName: string) {
+  async function start(current: HostRecord, shells: NonNullable<PanelHostV1['terminal']>, image: string, targetContainerName: string, access: DebugMode) {
     const { address, incarnation } = current.record.reference;
     const namespace = address.scope[0]?.value ?? '';
     const name = `debugger-${crypto.randomUUID().slice(0, 8)}`;
@@ -127,7 +141,7 @@ export function useDebugContainer({ plugin, terminal, record }: DebugContainerIn
       return;
     }
 
-    const outcome = await host.runAction({ pluginID: plugin, request: { route: current.route, reference: current.record.reference, action: DEBUG_START_ACTION, input: jsonToValue({ name, image, targetContainerName }) } });
+    const outcome = await host.runAction({ pluginID: plugin, request: { route: current.route, reference: current.record.reference, action: DEBUG_START_ACTION, input: jsonToValue({ name, image, targetContainerName, access }) } });
     if (outcome.status === 'ok') return;
     const words = notAdded(outcome);
     if (words !== undefined) fail(words);
@@ -159,10 +173,10 @@ export function useDebugContainer({ plugin, terminal, record }: DebugContainerIn
       targets={targets}
       access={async (signal) => (record === undefined ? undefined : accessOf(plugin, record, signal))}
       blocked={replaced ? 'This Pod was replaced. Close this and try again.' : reason}
-      onStart={(image, target) => {
+      onStart={(image, target, mode) => {
         // The record of this render: the one the host has a witness of now.
         if (record === undefined || terminal === undefined || replaced || reason !== undefined) return;
-        pressed.current = () => void start(record, terminal, image, target);
+        pressed.current = () => void start(record, terminal, image, target, mode);
         setAsked(undefined);
       }}
       onClose={() => { setAsked(undefined); }}

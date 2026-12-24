@@ -6,7 +6,6 @@ import (
 	"strings"
 	"sync"
 
-	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -22,7 +21,7 @@ import (
 //
 // A pod is a source of the session while the workload controls it: its controller owner reference
 // is the workload (a StatefulSet, a DaemonSet, a ReplicaSet or a Job), or a ReplicaSet that the
-// workload controls (a Deployment). A pod that only matches the workload's selector, an orphan or
+// workload controls (a Deployment), or a Job that it controls (a CronJob). A pod that only matches the workload's selector, an orphan or
 // a pod of another workload, is not. Membership is decided again whenever the pod changes, a list
 // is taken, and, for a Deployment, whenever its set of ReplicaSets changes.
 type catalog struct {
@@ -134,20 +133,21 @@ func (c *catalog) fate(pod, container string) (containerFate, bool) {
 // replicaSetChanged takes in what the cluster says about one ReplicaSet of a Deployment. A ReplicaSet
 // that is deleted leaves its pods in the catalog, which go when they do; one that the Deployment lets go
 // of (its owner reference is taken off) takes them with it.
-func (c *catalog) replicaSetChanged(typ watch.EventType, rs *appsv1.ReplicaSet) []siglogs.SourceEvent {
-	_, was := c.owned[rs.UID]
+func (c *catalog) replicaSetChanged(typ watch.EventType, rs metav1.Object) []siglogs.SourceEvent {
+	uid := rs.GetUID()
+	_, was := c.owned[uid]
 	switch controls := c.controls(rs); {
 	case controls && typ == watch.Deleted:
-		c.bury(rs.UID)
+		c.bury(uid)
 	case controls:
-		c.owned[rs.UID] = false
+		c.owned[uid] = false
 	default:
-		delete(c.owned, rs.UID)
+		delete(c.owned, uid)
 	}
-	if _, now := c.owned[rs.UID]; now == was {
+	if _, now := c.owned[uid]; now == was {
 		return nil
 	}
-	return c.reconcile(c.podsOf(rs.UID)...)
+	return c.reconcile(c.podsOf(uid)...)
 }
 
 // bury turns the ReplicaSet with this UID, if the catalog holds it, into a tombstone, or forgets it when no
@@ -185,13 +185,13 @@ func (c *catalog) forgetBuried() {
 // replicaSetsListed takes in the ReplicaSets of a list, which replace every one seen before. A
 // ReplicaSet that the list does not have was deleted; one that it has, and that the Deployment does not
 // control, was let go of.
-func (c *catalog) replicaSetsListed(sets []appsv1.ReplicaSet) []siglogs.SourceEvent {
+func (c *catalog) replicaSetsListed(sets []metav1.Object) []siglogs.SourceEvent {
 	listed := make(map[types.UID]struct{}, len(sets))
 	next := map[types.UID]bool{}
-	for i := range sets {
-		listed[sets[i].UID] = struct{}{}
-		if c.controls(&sets[i]) {
-			next[sets[i].UID] = false
+	for _, set := range sets {
+		listed[set.GetUID()] = struct{}{}
+		if c.controls(set) {
+			next[set.GetUID()] = false
 		}
 	}
 	var names []string
@@ -255,8 +255,8 @@ func (c *catalog) observe(pod *corev1.Pod) *seenPod {
 	return seen
 }
 
-// controls says whether rs is a ReplicaSet of the Deployment of the catalog.
-func (c *catalog) controls(rs *appsv1.ReplicaSet) bool {
+// controls says whether rs is a ReplicaSet of the Deployment of the catalog, or a Job of its CronJob.
+func (c *catalog) controls(rs metav1.Object) bool {
 	ref := metav1.GetControllerOf(rs)
 	return ref != nil && ref.UID == c.uid
 }

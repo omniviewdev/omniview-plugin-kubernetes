@@ -47,7 +47,7 @@ func TestWaitForDebugShellAnswersTheRunningIncarnation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	go func() {
-		status, err := waitForDebugShell(ctx, client, "debug-test", "app", "original-uid", "debugger-1a2b", nil)
+		status, err := waitForDebugShell(ctx, client, "debug-test", "app", "original-uid", "debugger-1a2b", nil, nil)
 		id = status.ContainerID
 		done <- err
 	}()
@@ -78,7 +78,7 @@ func TestWaitForDebugShellSaysInPlainWordsWhyNoShellCanOpen(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			_, err := waitForDebugShell(ctx, fake.NewSimpleClientset(test.pod()), "debug-test", "app", "original-uid", "debugger-1a2b", nil)
+			_, err := waitForDebugShell(ctx, fake.NewSimpleClientset(test.pod()), "debug-test", "app", "original-uid", "debugger-1a2b", nil, nil)
 			require.ErrorContains(t, err, test.words)
 			assert.NotContains(t, err.Error(), "remote text")
 		})
@@ -131,12 +131,22 @@ func TestTheWaitForADebugContainerThatWasNeverAddedEnds(t *testing.T) {
 	t.Cleanup(func() { debugAddLimit = old })
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	_, err := waitForDebugShell(ctx, fake.NewSimpleClientset(shellTargetFixture()), "debug-test", "app", "original-uid", "debugger-1a2b", nil)
+	_, err := waitForDebugShell(ctx, fake.NewSimpleClientset(shellTargetFixture()), "debug-test", "app", "original-uid", "debugger-1a2b", nil, nil)
 	require.EqualError(t, err, "No debug container was added, so no shell was opened.")
 
 	waiting := debuggedPod(corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ContainerCreating"}})
 	short, stop := context.WithTimeout(t.Context(), 700*time.Millisecond)
 	defer stop()
-	_, err = waitForDebugShell(short, fake.NewSimpleClientset(waiting), "debug-test", "app", "original-uid", "debugger-1a2b", nil)
+	_, err = waitForDebugShell(short, fake.NewSimpleClientset(waiting), "debug-test", "app", "original-uid", "debugger-1a2b", nil, nil)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
+func TestTheWaitForADebugContainerNamesItsImageOnce(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 1200*time.Millisecond)
+	defer cancel()
+	var said []string
+	waiting := debuggedPod(corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ContainerCreating"}})
+	_, err := waitForDebugShell(ctx, fake.NewSimpleClientset(waiting), "debug-test", "app", "original-uid", "debugger-1a2b", nil, func(image string) { said = append(said, image) })
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Equal(t, []string{"busybox:nope"}, said)
 }
