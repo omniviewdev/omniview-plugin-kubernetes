@@ -66,6 +66,7 @@ export const volumeAttachmentDefinition: KindDefinition<VolumeAttachmentRow> = {
     page: 'volumeattachment',
     identity: ['name'],
     overview: volumeAttachmentOverview,
+    readOnly: () => 'The cluster writes a VolumeAttachment, so it is read-only.',
     hostDelete: true,
   },
 };

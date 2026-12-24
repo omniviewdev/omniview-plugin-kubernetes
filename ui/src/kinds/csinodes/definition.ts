@@ -44,6 +44,7 @@ export const csiNodeDefinition: KindDefinition<CSINodeRow> = {
     page: 'csinode',
     identity: ['name'],
     overview: csiNodeOverview,
+    readOnly: () => 'The kubelet writes a CSINode, so it is read-only.',
     hostDelete: true,
   },
 };

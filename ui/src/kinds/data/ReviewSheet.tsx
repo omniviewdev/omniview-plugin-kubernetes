@@ -1,4 +1,4 @@
-import { Button, Chip, DiffEditor, ErrorBody, FormActions, Sheet, type ChipTone } from '@omniviewdev/kit';
+import { Button, Chip, DiffEditor, ErrorBody, FormActions, Notice, Sheet, type ChipTone } from '@omniviewdev/kit';
 import { useId, useState } from 'react';
 
 import { bytesText } from '../fields';
@@ -26,6 +26,8 @@ export type ReviewSheetProps = {
   readonly problems: readonly Problem[];
   /** The values are covered until a press: a Secret's. */
   readonly covered: boolean;
+  /** What the person should know before this save. */
+  readonly warning: string | undefined;
   /** The save is out: the sheet cannot be left and the save does not start twice. */
   readonly saving: boolean;
   /** Why the last save did not happen, in the words of its class. */
@@ -79,7 +81,7 @@ function Item({ item, covered }: { readonly item: ReviewItem; readonly covered: 
   );
 }
 
-export function ReviewSheet({ noun, items, problems, covered, saving, error, onSave, onClose }: ReviewSheetProps) {
+export function ReviewSheet({ noun, items, problems, covered, warning, saving, error, onSave, onClose }: ReviewSheetProps) {
   const stopped = problems[0]?.message;
   return (
     <Sheet
@@ -97,6 +99,7 @@ export function ReviewSheet({ noun, items, problems, covered, saving, error, onS
         />
       }
     >
+      {warning === undefined ? null : <Notice tone="warning">{warning}</Notice>}
       {typeof DiffEditor !== 'function' ? <ErrorBody title="Comparison unavailable" message="This version of Omniview has no comparison." /> : null}
       {problems.length === 0 ? null : (
         <ul className={styles.review} aria-label="Problems">
