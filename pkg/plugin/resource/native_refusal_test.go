@@ -39,6 +39,7 @@ func TestKubernetesRefusedPatchSaysWhichPlaceAndWhy(t *testing.T) {
 		tooLong    = "too long or too many"
 		duplicate  = "duplicate"
 		policy     = "forbidden by a policy"
+		frozen     = "cannot be changed while the object is marked immutable"
 	)
 	set := func(path ...string) resourcev2.FieldChange { return setChange(t, secret, path...) }
 	statefulSetSpec := invalid(cause(metav1.CauseTypeForbidden, "spec",
@@ -57,15 +58,19 @@ func TestKubernetesRefusedPatchSaysWhichPlaceAndWhy(t *testing.T) {
 		"a frozen config map": {configMapType, writeConfigMaps, "ConfigMap",
 			invalid(cause(metav1.CauseTypeForbidden, "data", "Forbidden: field is immutable when `immutable` is set")),
 			[]resourcev2.FieldChange{set("data", "password"), set("metadata", "labels", "a")},
-			map[string]string{"/data/password": immutable}},
+			map[string]string{"/data/password": frozen}},
 		"a selector": {deploymentType, writeDeployments, "Deployment",
 			invalid(cause(metav1.CauseTypeFieldValueInvalid, "spec.selector", `Invalid value: {"matchLabels":{"a":"`+secret+`"}}: field is immutable`)),
 			[]resourcev2.FieldChange{set("spec", "selector", "matchLabels", "a")},
 			map[string]string{"/spec/selector/matchLabels/a": immutable}},
-		"a required field inside a list set whole": {deploymentType, writeDeployments, "Deployment",
-			invalid(cause(metav1.CauseTypeFieldValueRequired, "spec.template.spec.containers[0].image", "Required value")),
+		// What is wrong inside a list is said of that place, not of the list.
+		"fields inside a list set whole": {deploymentType, writeDeployments, "Deployment",
+			invalid(
+				cause(metav1.CauseTypeFieldValueRequired, "spec.template.spec.containers[1].image", "Required value"),
+				cause(metav1.CauseTypeFieldValueNotSupported, "spec.template.spec.containers[0].imagePullPolicy", "Unsupported value"),
+			),
 			[]resourcev2.FieldChange{set("spec", "template", "spec", "containers"), set("spec", "replicas")},
-			map[string]string{"/spec/template/spec/containers": required}},
+			map[string]string{"/spec/template/spec/containers/1/image": required, "/spec/template/spec/containers/0/imagePullPolicy": notAllowed}},
 		"a value that is not one of the enum": {deploymentType, writeDeployments, "Deployment",
 			invalid(cause(metav1.CauseTypeFieldValueNotSupported, "spec.template.spec.restartPolicy", `Unsupported value: "`+secret+`": supported values: "Always"`)),
 			[]resourcev2.FieldChange{set("spec", "template", "spec", "restartPolicy")},
@@ -81,7 +86,7 @@ func TestKubernetesRefusedPatchSaysWhichPlaceAndWhy(t *testing.T) {
 			[]resourcev2.FieldChange{set("metadata", "labels", "app.kubernetes.io/name"), set("metadata", "labels", "app"),
 				set("metadata", "annotations", "note"), set("spec", "ports"), set("spec", "paused")},
 			map[string]string{"/metadata/labels/app.kubernetes.io~1name": notValid, "/metadata/annotations/note": tooLong,
-				"/spec/ports": duplicate, "/spec/paused": "refused"}},
+				"/spec/ports/1/name": duplicate, "/spec/paused": "refused"}},
 		"a stateful set's spec": {statefulSetType, writeStatefulSets, "StatefulSet", statefulSetSpec,
 			[]resourcev2.FieldChange{set("spec", "serviceName")},
 			map[string]string{"/spec/serviceName": immutable}},

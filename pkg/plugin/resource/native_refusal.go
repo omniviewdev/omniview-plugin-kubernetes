@@ -15,6 +15,7 @@ import (
 // ResourceOperationError.Fields, and shows no other text of the plugin's.
 const (
 	refusedImmutable  = "cannot be changed after creation"
+	refusedFrozen     = "cannot be changed while the object is marked immutable"
 	refusedRequired   = "required"
 	refusedNotAllowed = "not one of the allowed values"
 	refusedNotValid   = "not valid"
@@ -24,10 +25,14 @@ const (
 	refusedUnsaid     = "refused"
 )
 
+// The server's words for a field of an object that its `immutable` member freezes.
+const saidFrozen = "field is immutable when `immutable` is set"
+
 // nativeRefusal adds to the cluster's refusal of a patch which places of the patch it refused
 // and why. The cluster's messages quote values, so none of their text is sent: a place is
-// named by the patch's own path and the reason is one of the words above. A refusal that names
-// no place of the patch, and every other error, is returned as it is.
+// named by the patch's own path, or by the cause's where that is inside it, and the reason is
+// one of the words above. A refusal that names no place of the patch, and every other error,
+// is returned as it is.
 func nativeRefusal(err error, gvr schema.GroupVersionResource, patch []resourcev2.FieldChange) error {
 	var status apierrors.APIStatus
 	if len(patch) == 0 || !errors.As(err, &status) {
@@ -56,21 +61,27 @@ func nativeRefusal(err error, gvr schema.GroupVersionResource, patch []resourcev
 		}
 	}
 	fields := map[string]string{}
+	say := func(path resourcev2.FieldPath, reason string) {
+		pointer := path.Pointer()
+		if _, said := fields[pointer]; !said && len(pointer) <= resourcev2.MaxConflictKeyBytes && len(fields) < resourcev2.MaxConflictFields {
+			fields[pointer] = reason
+		}
+	}
 	for _, change := range patch {
-		pointer := change.Path.Pointer()
-		if len(pointer) > resourcev2.MaxConflictKeyBytes {
+		if policy {
+			say(change.Path, refusedByPolicy)
 			continue
 		}
-		reason := refusedByPolicy
-		if !policy {
-			i := nearestPlace(places, change.Path)
-			if i < 0 {
-				continue
+		// What is refused at or inside the change is said of its own place, and only then what holds the change.
+		inside := false
+		for i, place := range places {
+			if len(place) >= len(change.Path) && touches(place, change.Path) {
+				inside = true
+				say(place, refusalReason(causes[i]))
 			}
-			reason = refusalReason(causes[i])
 		}
-		if fields[pointer] = reason; len(fields) == resourcev2.MaxConflictFields {
-			break
+		if i := nearestPlace(places, change.Path); !inside && i >= 0 {
+			say(change.Path, refusalReason(causes[i]))
 		}
 	}
 	if len(fields) == 0 {
@@ -141,7 +152,7 @@ func holdsSeveral(place []string, patch []resourcev2.FieldChange) bool {
 // cannot change. A message quotes the refused value before what it says of it, so only its end
 // is read.
 func saysImmutable(message string) bool {
-	return slices.ContainsFunc([]string{"field is immutable", "field is immutable when `immutable` is set", ": may not change once set"},
+	return slices.ContainsFunc([]string{"field is immutable", saidFrozen, ": may not change once set"},
 		func(words string) bool { return strings.HasSuffix(message, words) })
 }
 
@@ -149,6 +160,9 @@ func saysImmutable(message string) bool {
 // words for what cannot change. A StatefulSet's are in the message of a forbidden field, which
 // quotes no value and so is read from its start.
 func refusalReason(cause metav1.StatusCause) string {
+	if strings.HasSuffix(cause.Message, saidFrozen) {
+		return refusedFrozen
+	}
 	if saysImmutable(cause.Message) || cause.Type == metav1.CauseTypeForbidden &&
 		strings.HasPrefix(cause.Message, "Forbidden: updates to statefulset spec for fields other than ") &&
 		strings.HasSuffix(cause.Message, " are forbidden") {
