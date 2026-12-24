@@ -7,6 +7,7 @@ import { conditionRows, type ConditionInput } from '../detail/conditions';
 import { annotationModels, labelModels } from '../detail/metadata';
 import { conditionInputs, detailMeta, podTemplateOf, selectorOf, templateSpecOf, statusBehind, strategyOf, type DetailMeta } from '../detail/object';
 import { facts, overviewModel, refFact, tagsFact, textFact, type KindOverview } from '../detail/overview';
+import { helmReleaseFact } from '../detail/provenance';
 import { counted, selectorItems, strategyText, UPDATE_NOT_OBSERVED, type SelectorDetail, type StrategyDetail } from '../detail/text';
 import { count, flag, isObject, type Json } from '../object';
 
@@ -99,6 +100,7 @@ export const deploymentOverview = overviewModel((host, resolve): KindOverview =>
       textFact('history', 'Revision history', spec.revisionHistoryLimit === undefined ? undefined : counted(spec.revisionHistoryLimit, 'revision')),
       textFact('deadline', 'Progress deadline', spec.progressDeadlineSeconds === undefined ? undefined : formatElapsed(spec.progressDeadlineSeconds)),
       textFact('minReady', 'Minimum ready time', spec.minReadySeconds === undefined || spec.minReadySeconds === 0 ? undefined : formatElapsed(spec.minReadySeconds)),
+      helmReleaseFact(metadata),
     ),
     conditions: conditionRows(status?.conditions),
     labels: labelModels(metadata.labels),

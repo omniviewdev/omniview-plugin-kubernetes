@@ -8,6 +8,7 @@ import { conditionRows, type ConditionInput } from '../detail/conditions';
 import { annotationModels, labelModels } from '../detail/metadata';
 import { conditionInputs, detailMeta, podTemplateOf, selectorOf, templateSpecOf, statusBehind, strategyOf, type DetailMeta } from '../detail/object';
 import { facts, overviewModel, refFact, tagsFact, textFact, type KindOverview } from '../detail/overview';
+import { helmReleaseFact } from '../detail/provenance';
 import { selectorItems, strategyText, UPDATE_NOT_OBSERVED, type SelectorDetail, type StrategyDetail } from '../detail/text';
 import { count, isObject, type Json } from '../object';
 
@@ -87,6 +88,7 @@ export const daemonSetOverview = overviewModel((host, resolve): KindOverview => 
       textFact('strategy', 'Update strategy', strategyText(spec.strategy)),
       textFact('misscheduled', 'Misscheduled', misscheduled === undefined || misscheduled <= 0 ? undefined : String(misscheduled)),
       refFact('serviceAccount', 'Service account', account === undefined ? undefined : { kind: 'ServiceAccount', name: account, namespace: metadata.namespace }, { text: account, resolve }),
+      helmReleaseFact(metadata),
       tagsFact('selector', 'Selector', selectorItems(spec.selector), { wide: true }),
     ),
     conditions: conditionRows(status?.conditions),

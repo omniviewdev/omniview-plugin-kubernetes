@@ -3,16 +3,17 @@ package helm
 import (
 	"context"
 	"fmt"
-	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
-	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
-	"helm.sh/helm/v3/pkg/cli"
-	"helm.sh/helm/v3/pkg/repo"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"helm.sh/helm/v3/pkg/cli"
+	"helm.sh/helm/v3/pkg/repo"
 )
 
 func (h *HelmAncillary) Get(ctx context.Context, client *clients.ClientSet, request resource.GetRequest) (resource.Record, error) {
@@ -23,16 +24,6 @@ func (h *HelmAncillary) Get(ctx context.Context, client *clients.ClientSet, requ
 		return resource.Record{}, resource.NewError("UNSUPPORTED", "unknown Helm representation")
 	}
 	switch request.Reference.Address.Type {
-	case ReleaseType:
-		cfg, err := h.release.getReadConfig(ctx, client, namespaceOf(request.Reference))
-		if err != nil {
-			return resource.Record{}, err
-		}
-		snapshot, err := getNamedRelease(ctx, client, cfg, namespaceOf(request.Reference), request.Reference.Address.ID, nil)
-		if err != nil {
-			return resource.Record{}, err
-		}
-		return releaseRecord(h.connectionKinds(request.Route.Connection), request.Reference, snapshot)
 	case RepositoryType:
 		file, err := loadRepoFile()
 		if err != nil {
@@ -164,7 +155,7 @@ func (h *HelmAncillary) Enumerate(ctx context.Context, c *clients.ClientSet, r r
 	if r.Target.Representation != "" && r.Target.Representation != helmRepresentation {
 		return resource.SourcePage{}, fmt.Errorf("unknown Helm representation")
 	}
-	if r.Target.Type != ReleaseType && r.Target.Type != RepositoryType && r.Target.Type != ChartType {
+	if r.Target.Type != RepositoryType && r.Target.Type != ChartType {
 		return resource.SourcePage{}, fmt.Errorf("unknown Helm type")
 	}
 	if r.PageSize > 256 {
@@ -173,12 +164,6 @@ func (h *HelmAncillary) Enumerate(ctx context.Context, c *clients.ClientSet, r r
 	scope, err := queryScope(r.Target)
 	if err != nil {
 		return resource.SourcePage{}, err
-	}
-	if r.Target.Type == ReleaseType {
-		if len(scope) == 0 {
-			return finishPage([]resource.Record{}, 0, 0, false), nil
-		}
-		return h.enumerateReleases(ctx, c, r)
 	}
 	size, offset, err := pageBounds(r)
 	if err != nil {

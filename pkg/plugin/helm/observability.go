@@ -24,7 +24,16 @@ func helmDebugSink(ctx context.Context) action.DebugLog {
 		if !logger.Enabled(ctx, logging.LevelDebug) {
 			return
 		}
-		logger.Debug(ctx, fmt.Sprintf(format, v...))
+		told := make([]interface{}, len(v))
+		for i, argument := range v {
+			switch argument.(type) {
+			case int, int64, bool, time.Duration:
+				told[i] = argument
+			default: // It can quote a value, or what a server answered.
+				told[i] = "<hidden>"
+			}
+		}
+		logger.Debug(ctx, fmt.Sprintf(format, told...))
 	}
 }
 

@@ -3,7 +3,7 @@
   "types": [
     {"type":"audit:polaris","identity":[],"query":[]},
     {"type":"helm:charts","identity":["domain"],"query":["domain","repository"]},
-    {"type":"helm:releases","identity":["namespace"],"query":["namespace"],"links":["member_of"]},
+    {"type":"helm:releases","identity":["namespace"],"query":["namespace","name"],"updates":[{"dimension":"name","match":"any"},{"dimension":"namespace","match":"any"}],"links":["member_of"]},
     {"type":"helm:repositories","identity":["domain"],"query":["domain"]},
     {"type":"k8s:/configmaps","identity":["namespace"],"query":["namespace","name"],"updates":[{"dimension":"name","match":"any"},{"dimension":"namespace","match":"any"}],"links":["owns"]},
     {"type":"k8s:/nodes","identity":[],"query":["name"],"updates":[{"dimension":"name","match":"any"}],"links":["owns"],"relationships":[

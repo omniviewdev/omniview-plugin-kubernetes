@@ -1,0 +1,148 @@
+package releases
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/omniview/kubernetes/pkg/plugin/manifests"
+)
+
+// Helm writes one sentence for a revision. A person can replace it, and a failure quotes whatever a
+// server answered, so only the wording of Helm and Kubernetes themselves is told.
+var (
+	helmSentence = regexp.MustCompile(`^(?:Install complete|Upgrade complete|Dry run complete|Uninstallation complete|Preparing upgrade|` +
+		`Initial install underway|Deletion in progress \(or silently failed\)|Rollback to [0-9]{1,9})$`)
+	helmFailure = regexp.MustCompile(`(?s)^(Release|Upgrade|Rollback) "([^"]*)" failed: (.*)$`)
+	// What a failure is about, the most telling first.
+	failures = []string{
+		"context deadline exceeded", "context canceled", "timed out waiting for the condition", "BackoffLimitExceeded", "DeadlineExceeded",
+		"another operation (install/upgrade/rollback) is in progress", "cannot re-use a name that is still in use", "has no deployed releases",
+		"invalid ownership metadata", "exceeded quota", "admission webhook", "field is immutable", "is forbidden", "already exists",
+		"no matches for kind", "failed calling webhook", "connection refused",
+		"values don't meet the specifications of the schema", "execution error at", "release: not found",
+	}
+)
+
+func sentence(text string, release string) string {
+	text = strings.TrimSpace(text)
+	if text == "" || helmSentence.MatchString(text) {
+		return text
+	}
+	failed := helmFailure.FindStringSubmatch(text)
+	if failed == nil {
+		return manifests.Withheld
+	}
+	out := failed[1] + " failed: "
+	if failed[2] == release {
+		out = failed[1] + ` "` + release + `" failed: `
+	}
+	return out + Failure(failed[3])
+}
+
+// Failure tells what an error of Helm or of a server is about, in words that it always uses, and nothing else of it.
+func Failure(text string) string {
+	for _, known := range failures {
+		if text == known {
+			return known
+		}
+		if strings.Contains(text, known) {
+			return known + ". " + manifests.Withheld
+		}
+	}
+	return manifests.Withheld
+}
+
+const (
+	maxNoteLines = 500
+	hole         = "\x00"
+)
+
+var templateAction = regexp.MustCompile(`(?s)\{\{.*?\}\}`)
+
+// notes answers the release notes as far as the chart wrote them. Every told character comes from the
+// template that is stored with the release, never from its rendering: what an action put in is hidden.
+func notes(rendered string, body []byte) (text string, hidden int) {
+	if strings.TrimSpace(rendered) == "" {
+		return "", 0
+	}
+	var chart struct {
+		Chart struct {
+			Templates []struct{ Name, Data string }
+		}
+	}
+	_ = json.Unmarshal(body, &chart) // Without its template nothing of the notes is told.
+	var lines []string
+	for _, template := range chart.Chart.Templates {
+		if path.Base(template.Name) != "NOTES.txt" || len(template.Data) > 4*maxNotes {
+			continue
+		}
+		source, err := base64.StdEncoding.DecodeString(template.Data)
+		if err == nil {
+			literal := templateAction.ReplaceAllString(strings.ReplaceAll(string(source), hole, ""), hole)
+			lines = append(lines, strings.Split(literal, "\n")...)
+		}
+		break
+	}
+	for i := range lines {
+		lines[i] = strings.TrimSpace(lines[i])
+	}
+	// A line that starts with an action can match any line by its end, so it would tell how a value ends.
+	lines = slices.DeleteFunc(lines, func(line string) bool { return line == "" || strings.HasPrefix(line, hole) })
+	lines = lines[:min(len(lines), maxNoteLines)]
+	// The line with the most text of its own explains a rendered one best.
+	slices.SortStableFunc(lines, func(a, b string) int {
+		return len(strings.ReplaceAll(b, hole, "")) - len(strings.ReplaceAll(a, hole, ""))
+	})
+	var out []string
+	told, last := false, -1 // where a run of hidden lines is, which is told once: its length is that of a value
+	for i, line := range strings.Split(rendered, "\n") {
+		if line = strings.TrimSpace(line); line == "" {
+			out = append(out, "")
+			continue
+		}
+		at := -1
+		if i < maxNoteLines {
+			at = slices.IndexFunc(lines, func(template string) bool { return renders(template, line) })
+		}
+		if at < 0 {
+			if last >= 0 {
+				out = out[:last+1]
+				continue
+			}
+			hidden++
+			last = len(out)
+			out = append(out, manifests.HiddenText)
+			continue
+		}
+		told, last = true, -1
+		hidden += strings.Count(lines[at], hole)
+		out = append(out, strings.ReplaceAll(lines[at], hole, manifests.HiddenText))
+	}
+	if !told {
+		return manifests.Withheld, hidden
+	}
+	return strings.TrimSpace(strings.Join(out, "\n")), hidden
+}
+
+// renders says that a line is a template line with something, or nothing, in each hole.
+func renders(template, line string) bool {
+	parts := strings.Split(template, hole)
+	rest, ok := strings.CutPrefix(line, parts[0])
+	if !ok || len(parts) == 1 {
+		return ok && rest == ""
+	}
+	last := parts[len(parts)-1]
+	if rest, ok = strings.CutSuffix(rest, last); !ok {
+		return false
+	}
+	for _, part := range parts[1 : len(parts)-1] {
+		if _, rest, ok = strings.Cut(rest, part); !ok {
+			return false
+		}
+	}
+	return true
+}

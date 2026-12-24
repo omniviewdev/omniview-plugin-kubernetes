@@ -1,0 +1,150 @@
+package manifests
+
+import (
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+)
+
+// What may be told of a manifest.
+//
+// Nothing marks a value as secret, so the place of a value decides, and the place alone:
+//
+//  1. A value is told only from a typed field of a built-in kind (rules.go), and only when it has
+//     the shape of that field: an image, a count, a port, a quantity, a word of the Kubernetes API.
+//  2. Everything else says only that it changed: Secret data, ConfigMap data, environment values,
+//     arguments, annotations, everything of a custom resource, and every value without a type.
+//  3. The name of a field that a template or a person chose is told where Kubernetes makes names public
+//     (keys of data, labels and annotations, variables), and not when it looks random.
+//  4. No value is compared with a known secret. A field that is hidden because it equals one would
+//     confirm a guess, and a field can hold a password if a template puts one there: images,
+//     names, ports, sizes and standard labels are shown as stored, and the page has to say so.
+//  5. When a document could not be judged, no value of what it came with is told.
+const (
+	HiddenText = "<hidden>"
+	Withheld   = "Details withheld."
+
+	maxName = 253
+)
+
+// Masker applies the rules. A closed one tells no value.
+type Masker struct{ Closed bool }
+
+var plainName = regexp.MustCompile(`^[/._]{0,2}[A-Za-z0-9]([A-Za-z0-9._/-]*[A-Za-z0-9])?$`)
+
+// Tellable answers whether a name that a template or a person chose may be told. It looks at nothing but the name.
+func Tellable(name string) bool {
+	return len(name) <= maxName && plainName.MatchString(name) &&
+		!slices.ContainsFunc(strings.FieldsFunc(name, func(r rune) bool { return strings.ContainsRune("._/-", r) }), random)
+}
+
+// random is a guess about a word that nobody would type as a name, such as an access key or a digest.
+func random(word string) bool {
+	return len(word) > 32 || len(word) >= 6 && strings.ContainsAny(word, "0123456789") && strings.ContainsFunc(word, unicode.IsLetter)
+}
+
+// show answers the text of a value in a place whose rule allows it.
+func (m Masker) show(r *rule, value any) (string, bool) {
+	if r == given {
+		return r.show(value) // The answer names the object anyway.
+	}
+	if r == nil || m.Closed {
+		return "", false
+	}
+	if r.show != nil {
+		return r.show(value)
+	}
+	switch v := value.(type) {
+	case nil:
+		return "null", r.known()
+	case map[string]any:
+		return "{}", len(v) == 0 && r.known()
+	case []any:
+		if len(v) == 0 {
+			return "[]", r.known()
+		}
+		texts := make([]string, len(v))
+		for i, item := range v {
+			text, ok := m.show(r.items, item)
+			if !ok || r.items.show == nil {
+				return "", false
+			}
+			texts[i] = text
+		}
+		text := strings.Join(texts, ", ")
+		return text, len(text) <= 2*maxName
+	}
+	return "", false
+}
+
+// Mask answers the same object with everything that may not be told replaced, and counts that. A place without
+// rules is replaced whole, so nothing says what it holds or how much.
+func (m Masker) Mask(object Object, fields map[string]any, hidden *int) any {
+	return m.mask(ruleFor(object), fields, hidden)
+}
+
+func (m Masker) mask(r *rule, value any, hidden *int) any {
+	switch v := value.(type) {
+	case map[string]any:
+		if len(v) != 0 && r != nil && (r.fields != nil || r.free) {
+			out := make(map[string]any, len(v))
+			unnamed := 0
+			for _, name := range SortedNames(v) {
+				label := name
+				if !r.names(name) {
+					unnamed++
+					*hidden++
+					label = "<hidden name " + strconv.Itoa(unnamed) + ">"
+				}
+				out[label] = m.mask(r.fields[name], v[name], hidden)
+			}
+			return out
+		}
+	case []any:
+		if len(v) != 0 && r != nil && r.items != nil {
+			out := make([]any, len(v))
+			for i, item := range v {
+				out[i] = m.mask(r.items, item, hidden)
+			}
+			return out
+		}
+	}
+	if _, ok := m.show(r, value); ok {
+		return value
+	}
+	*hidden++
+	return HiddenText
+}
+
+func SortedNames(fields map[string]any) []string {
+	names := make([]string, 0, len(fields))
+	for name := range fields {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// Redacted says that a value holds something that an answer here hid. Whoever writes it back would replace
+// a secret with the word that stands for it.
+func Redacted(value any) bool {
+	switch v := value.(type) {
+	case string:
+		return strings.Contains(v, HiddenText)
+	case []any:
+		for _, item := range v {
+			if Redacted(item) {
+				return true
+			}
+		}
+	case map[string]any:
+		for name, item := range v {
+			if strings.HasPrefix(name, "<hidden name ") || Redacted(item) {
+				return true
+			}
+		}
+	}
+	return false
+}

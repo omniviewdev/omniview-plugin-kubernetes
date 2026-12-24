@@ -240,9 +240,22 @@ describe('the contribution', () => {
   it('gives each page that has an entry the words of its entry: the heading of a list is the plural the sidebar entry says, and the Overview\'s title is its entry\'s label', () => {
     const words = leaves(contributionV1.sidebar.nodes).map((leaf) => {
       const page = contributionV1.pages[leaf.id as keyof typeof contributionV1.pages];
-      return [leaf.label, page.kind === 'detail' ? undefined : page.definition.title];
+      return [leaf.label, page.kind === 'filter-list' || page.kind === 'overview' ? page.definition.title : undefined];
     });
     expect(words.every(([label, title]) => label === title)).toBe(true);
+  });
+
+  // The host refuses an id that a tree has twice, and an entry without a page.
+  it('has a tree of Helm under the tree of the resources, whose entries open pages of the contribution and have ids of their own', () => {
+    const [pane, ...others] = contributionV1.sidebar.panes;
+    expect(others).toEqual([]);
+    expect(pane).toMatchObject({ id: 'helm', title: 'Helm' });
+    expect(pane.nodes.map(({ label }) => label)).toEqual(['This cluster']);
+    expect(leaves(pane.nodes).map(({ label }) => label)).toEqual(['Releases']);
+    const ids = (nodes: readonly SidebarNodeV1[]): readonly string[] => nodes.flatMap((node) => [node.id, ...ids(node.children ?? [])]);
+    const all = ids(pane.nodes);
+    expect(new Set(all).size).toBe(all.length);
+    for (const leaf of leaves(pane.nodes)) expect(contributionV1.pages).toHaveProperty(leaf.id);
   });
 
   // The host admits a detail page only when it names the type it shows, and keeps the page ids that begin `omniview.` for the pages it serves itself. The types are the catalog's: one per resource of the

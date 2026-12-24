@@ -103,17 +103,17 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 	if len(p.helmTypes) != 0 {
 		helmActions = make(map[string][]sdkaction.Descriptor, len(p.helmTypes))
 		for _, typ := range p.helmTypes {
-			actions, err := p.helmAncillary.GetActions(ctx, nil, typ.Type)
-			if err != nil {
-				return nil, err
-			}
-			helmActions[typ.Type] = actions
+			helmActions[typ.Type] = p.helmActions(typ.Type)
 			if typ.Type == helm.ReleaseType {
 				typ.NativeAuthorityHint = identityHint
 				typ.Environment = cloneNativeEnvironment(environment)
+				served := watchScope
+				if slices.ContainsFunc(typ.QueryDimensions, func(d resourcev2.Dimension) bool { return d.Name == nativeNameDimension.Name }) {
+					served = nativeServedScope(true, watchScope)
+				}
 				typ.Capabilities = slices.Clone(typ.Capabilities)
 				for i := range typ.Capabilities {
-					typ.Capabilities[i].Scope = watchScope
+					typ.Capabilities[i].Scope = served
 				}
 			}
 			catalog.Types = append(catalog.Types, typ)

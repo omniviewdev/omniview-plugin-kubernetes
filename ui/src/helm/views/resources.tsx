@@ -1,0 +1,51 @@
+import { IconButton, Stack, type DataTableColumn } from '@omniviewdev/kit';
+import { useMemo, useState } from 'react';
+
+import { Collection, Totals, type Facet } from './collection';
+import { bySeverity, hasState, resourceColumn, stateColumn } from './contents';
+import { apiVersionOf, coverageLine, homeOf, isUnanswered, whyNot, type Member, type ReleaseViewProps } from './facts';
+import { MemberInspector } from './inspector';
+import { evidenceOf, isIssue, issueOf, stateOf, titleOf } from './objects';
+import { NoContents, Unknown } from './parts';
+import styles from './views.module.css';
+import { plural, relations } from './words';
+
+const facets = (members: readonly Member[], placed: boolean): readonly Facet<Member>[] => [
+  ...(hasState(members) ? [{ id: 'attention', label: 'Attention', read: (member: Member) => isIssue(member) ? 'Needs attention' : 'No known issue' }] : []),
+  { id: 'relation', label: 'Relation', read: member => relations[member.relation] },
+  { id: 'type', label: 'Kind', read: member => member.ref.kind },
+  ...(placed ? [{ id: 'place', label: 'Namespace', read: (member: Member) => member.ref.namespace }] : []),
+];
+
+export function Resources({ facts, act, params }: ReleaseViewProps) {
+  const [inspected, setInspected] = useState<string>();
+  const { members, release, health } = facts;
+  const rows = useMemo(() => bySeverity(members), [members]);
+  const current = rows.find(item => item.id === inspected);
+  const issues = rows.filter(isIssue).length;
+  const state = hasState(members);
+  const placed = members.some(({ ref }) => ref.namespace && ref.namespace !== homeOf(release));
+  const columns = useMemo((): readonly DataTableColumn<Member>[] => [
+    resourceColumn(act, facts.connection), ...(state ? [stateColumn(members), { id: 'issue', header: 'Issue', fit: 'flex', text: item => issueOf(item, facts.now) ?? '', cell: item => issueOf(item, facts.now) ?? '' } satisfies DataTableColumn<Member>] : []),
+    ...(placed ? [{ id: 'namespace', header: 'Namespace', fit: 'flex', sortKey: item => item.ref.namespace, text: item => item.ref.namespace ?? '', cell: item => item.ref.namespace ?? '' } satisfies DataTableColumn<Member>] : []),
+    ...(state ? [] : [{ id: 'version', header: 'API version', fit: 'flex', text: item => apiVersionOf(item.ref), cell: item => apiVersionOf(item.ref) } satisfies DataTableColumn<Member>]),
+    // The evidence beside it says the same, and the issue needs the room.
+    { id: 'relation', header: 'Relation', fit: 'fixed', width: 150, defaultHidden: true, sortKey: item => relations[item.relation], cell: item => relations[item.relation] },
+    { id: 'source', header: 'Evidence', fit: 'fixed', width: 172, sortKey: item => evidenceOf(item, facts), text: item => evidenceOf(item, facts), cell: item => evidenceOf(item, facts) },
+    { id: 'inspect', header: 'Inspect', fit: 'fixed', width: 40, hideHeader: true,
+      cell: item => <IconButton size="row" label={`Inspect ${titleOf(item.ref)}`} icon="panel-right-open" onClick={() => { setInspected(item.id); }} /> },
+  ], [act, facts, members, placed, state]);
+  if (!members.length) return <div><NoContents title="Resources" facts={facts} /></div>;
+  const close = () => { setInspected(undefined); };
+  const text = (item: Member) => [item.ref.kind, item.ref.name, item.ref.namespace, stateOf(item).label, evidenceOf(item, facts), issueOf(item, facts.now)].join(' ');
+  return <div className={styles.fill}><Stack direction="row" align="center" gap={8}>
+    <Totals total={plural(rows.length, 'resource')} items={[{ count: state ? issues : 0, label: issues === 1 ? 'needs attention' : 'need attention', to: act.link.tab('resources', { attention: 'Needs attention' }) }]} />
+    {!state && (health.state !== 'unknown' || !health.word) && <Unknown word why={isUnanswered(health) ? whyNot(health) : 'The state in the cluster is not read'} />}
+  </Stack>
+    <Collection label="Release resources" noun="resource" plural="resources" searchLabel="Search resources by kind, name or evidence" params={params} setParams={act.setParams} complete
+      rows={rows} facets={facets(members, placed)} pinned={['attention', 'relation', 'type', 'place']} text={text} yields={['relation', 'source', 'version']}
+      status={coverageLine(facts)}
+      panel={current && { label: 'Resource details', close, content: <MemberInspector member={current} facts={facts} act={act} onClose={close} /> }}
+      table={{ columns, getRowKey: item => item.id, onRowActivate: item => { setInspected(item.id); }, onRowFocus: item => { if (item && inspected) setInspected(item.id); }, rowsAreImmutable: true }} />
+  </div>;
+}

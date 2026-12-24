@@ -1,0 +1,260 @@
+import { amountOf, count, each, instant, members, sentence, textOf, texts, type Fields } from './fields';
+import { denied, homeOf, idOf, known, unknown, valueOf, type Edge, type Health, type Known, type LiveObject, type Member, type ObjectId, type ObjectRef, type PodsRead, type ReleaseFacts, type ReleaseName, type Unanswered } from './views/facts';
+import { face, healthFace, plural, type Face, type HealthWord } from './views/words';
+
+// The live state of a release, as the backend judged it, in the words of the views. This adds no judgment of its own.
+
+const healthWords: Readonly<Record<string, HealthWord>> = {
+  ready: 'Ready', progressing: 'Progressing', degraded: 'Degraded', missing: 'Missing', scaledToZero: 'Scaled to zero', noNodes: 'No matching nodes', noWorkloads: 'No workloads', notObserved: 'Unknown',
+};
+const stop = (text: string) => /[.!?]$/.test(text) ? text : `${text}.`;
+/** `ProgressDeadlineExceeded: ReplicaSet "web-1" has timed out progressing.` The words are those of Kubernetes. */
+const told = ({ reason, message }: Fields) => [textOf(reason), textOf(message)].filter(Boolean).join(': ') || undefined;
+const readyOf = (ready: number, desired: number) => `${ready}/${desired} ready`;
+const LONGEST = 72;
+/** One line. What it leaves out stands in the description. */
+const clip = (text: string) => text.length > LONGEST ? `${text.slice(0, LONGEST - 1).trimEnd()}…` : text;
+/** `Container web: ImagePullBackOff. The image could not be pulled.` */
+function because(cause: Fields): string {
+  const container = textOf(cause.container), message = textOf(cause.message);
+  const where = container ? `${cause.init === true ? 'Init container' : 'Container'} ${container}: ` : '';
+  return `${where}${stop(textOf(cause.reason) ?? 'Not ready')}${message ? ` ${stop(message)}` : ''}`;
+}
+
+/** The cause in one line, and below it where it is, in the word of Kubernetes, with what else was said of it. */
+function reasonOf(cause: Fields): { readonly title: string; readonly brief?: string; readonly message: string | undefined } {
+  const message = textOf(cause.message), reason = textOf(cause.reason) ?? 'Not ready';
+  const end = message?.search(/[.!?](?:\s|$)/) ?? -1, first = end < 0 ? message : message!.slice(0, end);
+  if (!first || first === 'Details withheld') return { title: reason, message: because(cause) };
+  const image = textOf(cause.image);
+  const pull = image && first.endsWith('could not be pulled') ? { title: `Image not pulled: ${image}`, brief: image.slice(image.lastIndexOf('/') + 1).replace(/@.*/, '') } : { title: first, brief: first.split(': ')[0] };
+  const code = count(cause.exitCode);
+  if (code > 0) {
+    const word = /\((\w+)\)/.exec(message ?? '')?.[1], ended = `exit ${code}${word ? ` ${word}` : ''}`;
+    return { title: `${reason} · ${ended}`, brief: ended, message: because(cause) };
+  }
+  if (reason === 'ContainersNotReady') return { title: 'Not ready', message: because(cause) };
+  return { ...pull, title: clip(pull.title), message: because({ ...cause, message: message!.slice(first.length + 1).trim() || undefined }) };
+}
+
+/** One part of the answer, or why it has none. */
+function answered<T>(field: unknown, read: (value: Fields) => T): Known<T> {
+  const fields = members(field), value = fields?.state === 'known' ? members(fields.value) : undefined;
+  if (value) return known(read(value));
+  return fields?.state === 'denied' ? denied(textOf(fields.needs) ?? 'read access to it') : unknown(sentence(textOf(fields?.reason) ?? 'Not read yet'));
+}
+
+/** `gone`: the release was uninstalled, so nobody expects its objects. */
+function liveObject(fields: Fields, gone: boolean): Known<LiveObject> {
+  const said = textOf(fields.reason), reason = said && sentence(said);
+  switch (fields.state) {
+    case 'observed': break;
+    case 'denied': return denied(textOf(fields.needs) ?? 'read access to this object');
+    // An absent object with a reason may well have done its work, such as a Job that Kubernetes removes after it.
+    case 'absent': return { state: 'absent', reason: reason?.startsWith('It may have finished') ? 'May have finished' : reason, expected: !gone && !reason };
+    case 'notServed': return { state: 'unknown', reason: reason ?? 'The cluster does not serve this kind', word: 'Kind not served' };
+    case 'unauthenticated': return { state: 'unknown', reason: reason ?? 'The cluster did not accept the login', word: 'Login not accepted' };
+    default: return { state: 'unknown', reason: reason ?? 'The cluster gave no usable answer', word: 'No answer' };
+  }
+  const created = instant(fields.created), verdict = members(fields.health), word = verdict && healthWords[String(verdict.word)];
+  const other = fields.owner === 'other' ? textOf(fields.claimedBy) ?? 'another release' : undefined;
+  const readAt = fields.followed === false ? instant(fields.at) : undefined;
+  const noted = [
+    ...(fields.owner === 'unmarked' ? [{ label: 'Helm owner', value: 'Unmarked' }] : []),
+  ];
+  const facts = noted.length ? noted : undefined;
+  if (other) return known({ state: face('attention', 'Other release'), problem: { title: `Owned by ${other}` }, readAt, created, facts });
+  if (!verdict || !word) return known({ state: fields.deleting === true ? face('progress', 'Deleting') : face('info', 'Present'), readAt, created, facts });
+  const ready = amountOf(verdict.ready), desired = amountOf(verdict.desired), problem = verdict.problem === true, cause = members(verdict.cause);
+  const replicas = ready === undefined || desired === undefined ? undefined : { ready, desired };
+  return known({
+    state: healthFace({ word, ready, desired, problem }), readAt, created, facts, replicas,
+    ...(problem || word === 'Degraded' ? { problem: { title: replicas && replicas.ready < replicas.desired ? readyOf(replicas.ready, replicas.desired) : textOf(verdict.reason) ?? (word === 'Progressing' ? 'Rollout stopped' : 'Failed'), message: cause ? because(cause) : told(verdict), since: instant(verdict.since) } } : {}),
+  });
+}
+
+/** An object of the manifest, as the answer names it: where it was looked for, beside what the manifest says. */
+type Placed = { readonly id: ObjectId; readonly kind: string; readonly name: string; readonly namespace: string; readonly fields: Fields };
+
+/** `apps/Deployment//web` as `Deployment web`. A list names no object of a release in any other way. */
+function titleIn(id: ObjectId): string {
+  const [, kind, , name] = id.split('/');
+  return kind && name ? `${kind} ${name}` : 'A workload';
+}
+
+/** What the backend says of all the workloads together. `podId` finds the Pod that explains it. */
+export function healthIn(field: unknown, notJudged: readonly ObjectId[] = [], podId: (workload: ObjectId, name: string) => ObjectId | undefined = () => undefined): Known<Health> {
+  const judged = members(field);
+  if (judged?.state === 'denied') return denied(textOf(judged.needs) ?? 'read access to the workloads');
+  const value = judged?.state === 'known' ? members(judged.value) : undefined, word = value && healthWords[String(value.word)];
+  if (!judged || !value || !word) return unknown(sentence(textOf(judged?.reason) ?? 'The state of the workloads could not be judged'));
+  const ready = amountOf(value.ready), desired = amountOf(value.desired), problem = value.problem === true;
+  const failing = texts(value.failing), unobserved = texts(judged.unobserved), cause = members(value.cause);
+  const first = failing[0] === undefined ? undefined : titleIn(failing[0]);
+  const others = failing.length > 1 ? ` +${failing.length - 1}` : '';
+  const title = `${cause ? reasonOf(cause).title : word === 'Missing' ? `Missing: ${first ?? 'a workload'}`
+    : word === 'Degraded' || (word === 'Progressing' && problem) ? `${first ?? 'A workload'}: ${textOf(value.reason) ?? (word === 'Degraded' ? 'failed' : 'rollout stopped')}`
+    : ready !== undefined && desired !== undefined ? readyOf(ready, desired) : word}${others}`;
+  const pod = textOf(cause?.pod), workload = textOf(cause?.workload), verdict = told(value);
+  const opens = pod && workload ? podId(workload, pod) : undefined;
+  const detail = [
+    cause ? `${pod ? `Pod ${pod}. ` : ''}${because(cause)}` : first && verdict && `${first}: ${stop(verdict)}`,
+    failing.length > 1 && `Also: ${failing.slice(1, 4).map(titleIn).join(', ')}${failing.length > 4 ? ` and ${failing.length - 4} more` : ''}.`,
+  ].filter(Boolean).join(' ');
+  const gaps = [
+    count(value.unmarked) > 0 && `${plural(count(value.unmarked), 'workload')} without Helm marks`,
+    unobserved.length > 0 && `${plural(unobserved.length, 'workload')} unknown`,
+    notJudged.length > 0 && `Pods not counted: ${notJudged.slice(0, 3).map(titleIn).join(', ')}${notJudged.length > 3 ? ` +${notJudged.length - 3}` : ''}`,
+  ].filter(Boolean).join(' · ');
+  return known({ word, ready, desired, problem, title, detail: detail || undefined, gaps: gaps || undefined, since: instant(value.since), failing: opens ? [opens, ...failing] : failing });
+}
+
+// ---- What the workloads made, and what stands around them ----
+
+type Around = {
+  /** ReplicaSets and Pods, each under what owns it by UID. */
+  readonly made: readonly Member[]; readonly pods: Known<PodsRead>;
+  readonly traffic: Known<readonly Edge[]>; readonly routes?: Unanswered | undefined;
+  /** What is known of an object of the manifest beside its own answer. */
+  readonly more: ReadonlyMap<ObjectId, Partial<LiveObject>>;
+};
+
+/** An object that is in the namespace of its release says none, as in the manifest. */
+const refIn = (release: ReleaseName, namespace: string, ref: Omit<ObjectRef, 'namespace'>): ObjectRef => ({ ...ref, version: 'v1', namespace: namespace === homeOf(release) ? undefined : namespace });
+
+function podState(fields: Fields): LiveObject {
+  const cause = members(fields.cause), restarts = count(fields.restarts);
+  const problem = cause?.problem === true, image = textOf(cause?.image);
+  const state: Face = cause ? face(problem ? 'error' : 'progress', textOf(cause.reason) ?? 'Not ready') : face('healthy', 'Ready');
+  return {
+    state, created: instant(fields.created), pod: { ready: !cause, node: textOf(fields.node), restarts },
+    ...(cause && problem ? { problem: { ...reasonOf(cause), since: instant(cause.since) } } : {}),
+    ...(image ? { facts: [{ label: 'Image', value: image, mono: true }] } : {}),
+  };
+}
+
+function madeBy({ id: owner, kind, namespace, fields }: Placed, release: ReleaseName): readonly Member[] {
+  const made: Member[] = [], sets = new Map<string, ObjectId>();
+  const listed = <T>(field: unknown, read: (item: Fields) => T | undefined) => valueOf(answered(field, value => each(value.items, read))) ?? [];
+  const verdict = members(fields.health), stuck = verdict?.problem === true || verdict?.word === 'degraded';
+  const all = listed(fields.replicaSets, item => item);
+  all.forEach(item => {
+    const name = textOf(item.name);
+    if (!name) return;
+    const ready = count(item.ready), desired = count(item.desired), ref = refIn(release, namespace, { group: 'apps', kind: 'ReplicaSet', name });
+    sets.set(name, idOf(ref));
+    made.push({ id: idOf(ref), ref, relation: 'controller', owner, live: known({
+      state: healthFace(desired === 0 ? { word: 'Scaled to zero' } : { word: ready < desired ? 'Progressing' : 'Ready', ready, desired, problem: stuck }), created: instant(item.created), replicas: { ready, desired },
+      rollout: all.length > 1 ? item.newest === true ? 'current' : 'previous' : undefined,
+    }) });
+  });
+  // A Pod of the manifest is its own workload.
+  if (kind === 'Pod') return made;
+  listed(fields.pods, item => {
+    const name = textOf(item.name);
+    if (!name) return undefined;
+    const ref = refIn(release, namespace, { group: '', kind: 'Pod', name });
+    made.push({ id: idOf(ref), ref, relation: 'controller', owner: sets.get(textOf(item.replicaSet) ?? '') ?? owner, live: known(podState(item)) });
+    return undefined;
+  });
+  return made;
+}
+
+/** The first reason why one of these parts has no answer. A refusal comes first, because somebody can do something about it. */
+function gapOf(parts: readonly Known<unknown>[]): Unanswered | undefined {
+  const refused = parts.find(part => part.state === 'denied'), silent = parts.find(part => part.state === 'unknown');
+  return (refused ?? silent);
+}
+
+const portsOf = (field: unknown) => {
+  const ports = each(field, ({ port, protocol, name }) => typeof port === 'number' ? `${port}${typeof protocol === 'string' && protocol !== 'TCP' ? `/${protocol}` : ''}${textOf(name) ? ` ${textOf(name)}` : ''}` : undefined);
+  return ports.length ? [{ label: 'Ports', value: ports.join(', ') }] : [];
+};
+function around(body: Fields, objects: readonly Placed[], release: ReleaseName): Around {
+  const workloads = objects.filter(({ fields }) => fields.pods !== undefined);
+  const made = workloads.flatMap(item => madeBy(item, release));
+  const asked = workloads.map(({ fields }) => answered(fields.pods, value => ({ total: count(value.total), ready: count(value.ready), more: count(value.more), ended: count(value.ended) })));
+  const judged = objects.some(({ fields }) => fields.state === 'observed' && fields.health !== undefined && fields.owner !== 'other');
+  const found = asked.flatMap(part => valueOf(part) ?? []), gap = gapOf(asked);
+  const sum = (key: 'total' | 'ready' | 'more' | 'ended') => found.reduce((all, part) => all + part[key], 0);
+  const pods = gap && !found.length ? gap : judged && !workloads.length ? unknown('Pods are not in this answer') : known<PodsRead>({ total: sum('total'), ready: sum('ready'), more: sum('more'), ended: sum('ended') || undefined, gap });
+
+  const more = new Map<ObjectId, Partial<LiveObject>>();
+  const find = (kind: string, item: Fields) => objects.find(object => object.kind === kind && object.name === item.name && object.namespace === item.namespace)?.id;
+  const items = (field: unknown) => answered(field, value => each(value.items, item => item));
+  const add = (id: ObjectId, next: Partial<LiveObject>) => { const before = more.get(id); more.set(id, { ...before, ...next, facts: [...before?.facts ?? [], ...next.facts ?? []] }); };
+  const edges: Edge[] = [], endpoints: Known<unknown>[] = [];
+  const services = items(body.services), ingresses = items(body.ingresses);
+  for (const item of valueOf(services) ?? []) {
+    const id = find('Service', item);
+    if (!id) continue;
+    const type = textOf(item.type) ?? 'Service';
+    const behind = answered(item.endpoints, value => ({ ready: count(value.ready), notReady: count(value.notReady), pods: each(value.pods, pod => textOf(pod.name)) }));
+    endpoints.push(behind);
+    const seen = valueOf(behind);
+    add(id, { state: face('info', seen ? `${type} · ${seen.ready + seen.notReady ? `${seen.ready}/${seen.ready + seen.notReady} ready` : 'no endpoints'}` : type), facts: portsOf(item.ports), ...(seen ? { endpoints: { ready: seen.ready, notReady: seen.notReady } } : {}) });
+    for (const name of seen?.pods ?? []) {
+      const pod = made.find(({ ref }) => ref.kind === 'Pod' && ref.name === name && (ref.namespace ?? homeOf(release)) === item.namespace);
+      if (pod) edges.push({ from: id, to: pod.id, kind: 'selects', proof: 'An endpoint of the Service names this Pod. Only a ready Pod is offered traffic.' });
+    }
+  }
+  for (const item of valueOf(ingresses) ?? []) {
+    const id = find('Ingress', item), name = textOf(item.name) ?? 'Ingress', hosts = texts(item.hosts);
+    if (id) add(id, { state: face('info', hosts.join(', ') || 'Any host'), facts: [{ label: 'Addresses', value: `${count(item.addresses)}` }] });
+    for (const service of texts(item.services)) {
+      const to = find('Service', { name: service, namespace: item.namespace });
+      if (to && id) edges.push({ from: id, to, kind: 'routes', proof: `The Ingress ${name} names this Service as a backend.` });
+      // It leads here, and this release did not bring it.
+      else if (to) add(to, { facts: [{ label: 'Ingress', value: `${name} (other release)` }] });
+    }
+  }
+  for (const item of valueOf(items(body.budgets)) ?? []) {
+    const id = find('PodDisruptionBudget', item);
+    if (id) add(id, { state: face('info', `${count(item.allowed)} may stop now`), keeps: `${count(item.desired)}`, facts: [{ label: 'Healthy Pods', value: `${count(item.healthy)} of ${count(item.expected)}` }] });
+  }
+  for (const item of valueOf(items(body.autoscalers)) ?? []) {
+    const id = find('HorizontalPodAutoscaler', item), range = `${count(item.min)} to ${count(item.max)}`;
+    const target = textOf(item.target) ?? '', [kind = '', name = ''] = target.split('/');
+    if (id) add(id, {
+      state: item.active === false ? face('attention', 'Not active') : face('info', `${count(item.current)} of ${range}`),
+      ...(item.active === false ? { problem: { title: 'Not scaling', message: textOf(item.reason) } } : {}),
+      facts: [{ label: 'Scales', value: target.replace('/', ' ') }, { label: 'Replicas', value: range }, ...(item.limited === true ? [{ label: 'Limited', value: 'Out of range' }] : [])],
+    });
+    else {
+      const scaled = find(kind, { name, namespace: item.namespace });
+      if (scaled) add(scaled, { facts: [{ label: 'Autoscaler', value: `${textOf(item.name) ?? target}, ${range} (other release)` }] });
+    }
+  }
+  return { made, pods, traffic: gapOf([services, ...endpoints]) ?? known(edges), routes: gapOf([ingresses]), more };
+}
+
+export type Live = Pick<ReleaseFacts, 'health' | 'pods' | 'traffic' | 'routes'> & {
+  readonly revision: number; readonly at: string;
+  readonly objects: ReadonlyMap<ObjectId, Known<LiveObject>>; readonly made: readonly Member[];
+};
+/** Undefined: the answer cannot be verified. */
+export function liveOf(body: unknown, release: ReleaseName, gone: boolean): Live | undefined {
+  const fields = members(body), at = instant(fields?.at);
+  if (!fields || !at || !members(fields.health) || typeof fields.revision !== 'number') return undefined;
+  const placed = each(fields.objects, (item): Placed | undefined => {
+    const id = textOf(item.id), kind = textOf(item.kind), name = textOf(item.name);
+    return id && kind && name ? { id, kind, name, namespace: textOf(item.namespace) ?? '', fields: item } : undefined;
+  });
+  const { more, made, ...rest } = around(fields, placed, release);
+  const objects = new Map(placed.map(({ id, fields: item }) => {
+    const live = liveObject(item, gone), added = more.get(id);
+    return [id, live.state === 'known' && added ? known({ ...live.value, ...added, facts: [...live.value.facts ?? [], ...added.facts ?? []] }) : live] as const;
+  }));
+  const podId = (workload: ObjectId, name: string) => {
+    const sets = new Set([workload, ...made.filter(item => item.relation === 'controller' && item.owner === workload).map(item => item.id)]);
+    return made.find(item => item.ref.kind === 'Pod' && item.ref.name === name && item.relation === 'controller' && sets.has(item.owner))?.id;
+  };
+  return { revision: fields.revision, at, objects, made, health: healthIn(fields.health, texts(fields.notJudged), podId), ...rest };
+}
+
+/** The moments of an answer that a page tells an age of. */
+export function momentsOf(body: unknown): readonly (string | undefined)[] {
+  const fields = members(body);
+  const pods = each(fields?.objects, object => each(members(members(object.pods)?.value)?.items, pod => instant(members(pod.cause)?.since) ?? instant(pod.created)));
+  return [instant(fields?.at), ...pods.flat()];
+}
