@@ -1,13 +1,14 @@
 import { Button, CodeEditor, ConfirmDialog, DiffEditor, EditorWorkspace, ErrorBody, Icon, IconButton, Notice as Warning, tip, type EditorView, type IconName } from '@omniviewdev/kit';
-import { extensionRootOf, type ExtensionRootV1, type HostRecord, type ResolvedResourceTarget, type ResourceRecord } from '@omniviewdev/runtime/ui/v2';
+import { exactBody, extensionRootOf, type ExtensionRootV1, type HostRecord, type ResolvedResourceTarget, type ResourceRecord, type Value } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react';
 
+import { VALUES_ELSEWHERE } from '../../data/manifest';
 import { dataActions } from '../../data/save';
 import { useAccess } from '../../data/useAccess';
 
 import type { DraftStore, ResourceDraft } from './draft';
 import { useFieldOwnershipLens } from './fieldOwnershipLens';
-import { writeRule, type KindReadOnly } from './readOnly';
+import { writeRule, type KindReadOnly, type WriteRule } from './readOnly';
 import { keepMine, saveDraft, showStored } from './save';
 import { canDraftSource, checkResourceSource, resourceSourceBody, printSource, type SourceIdentity } from './source';
 import { sameResource, sameResourceRevision } from './sourceIdentity';
@@ -53,6 +54,8 @@ type Props = {
   readonly target: ResolvedResourceTarget | undefined;
   /** What only the kind knows of which of its objects are only read. */
   readonly kindRule?: KindReadOnly | undefined;
+  /** Makes the YAML another document than the object: it is only read. */
+  readonly manifest?: ((body: Value) => Value) | undefined;
   /** The route of `displayed`. */
   readonly route?: HostRecord['route'] | undefined;
 };
@@ -77,11 +80,12 @@ export default function WorkloadEditor(props: Props) {
 
 /** The editor of an object, held to what may be written of it and to what the cluster lets the person update. The cluster stays the judge of a write. */
 function GuardedEditor(props: Props) {
-  const { pluginID, displayed, current, route, kindRule } = props;
+  const { pluginID, displayed, current, route, kindRule, manifest } = props;
   const record = current?.record ?? displayed;
-  const rule = useMemo(() => writeRule(record?.body, kindRule), [record, kindRule]);
+  const rule = useMemo<WriteRule>(() => (manifest !== undefined ? { locked: VALUES_ELSEWHERE } : writeRule(record?.body, kindRule)), [record, kindRule, manifest]);
   const reference = displayed?.reference;
-  const actions = route === undefined || reference === undefined ? undefined : dataActions(pluginID, route, reference);
+  // A document that is never saved asks for no access.
+  const actions = manifest !== undefined || route === undefined || reference === undefined ? undefined : dataActions(pluginID, route, reference);
   const access = useAccess(actions, actions === undefined ? '' : JSON.stringify([pluginID, route, reference?.address, reference?.incarnation]));
   const locked = rule.locked ?? (access === 'denied' ? 'The cluster does not let you update this object.' : undefined);
   return <WorkloadEditorWorkspace {...props} locked={locked} warning={locked === undefined ? rule.warning : undefined} />;
@@ -94,7 +98,7 @@ type WorkspaceProps = Props & {
   readonly warning: string | undefined;
 };
 
-function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, current: observed, target, locked, warning }: WorkspaceProps) {
+function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, current: observed, target, manifest, locked, warning }: WorkspaceProps) {
   const { name, namespace, kind } = identity;
   const instance = useId();
   const draft = useSyncExternalStore(store.subscribe, store.read);
@@ -115,7 +119,7 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const [againstLatest, setAgainstLatest] = useState(false);
   const [resetting, setResetting] = useState<ResetIntent>();
   const [confirming, setConfirming] = useState(false);
-  const live = useMemo(() => observed !== undefined && canDraftSource(observed.record, identity) ? observed : undefined, [observed, identity]);
+  const live = useMemo(() => observed !== undefined && manifest === undefined && canDraftSource(observed.record, identity) ? observed : undefined, [observed, manifest, identity]);
   const witness = live === undefined ? undefined : extensionRootOf(live);
   const current = live?.record;
   const editable = current !== undefined;
@@ -124,7 +128,10 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const compareLatest = view === 'review' && againstLatest && relation === 'changed';
   const editableReview = editable && (relation === 'clean' || relation === 'current');
   const baseline = draft?.baseline ?? displayed;
-  const baselineBody = useMemo(() => baseline === undefined ? undefined : resourceSourceBody(baseline, identity), [baseline, identity]);
+  const baselineBody = useMemo(() => {
+    if (baseline === undefined) return undefined;
+    return manifest === undefined ? resourceSourceBody(baseline, identity) : manifest(exactBody(baseline));
+  }, [baseline, manifest, identity]);
   const baselineText = useMemo(() => draft?.original ?? (baselineBody === undefined ? '' : printSource(baselineBody)),
     [baselineBody, draft?.original]);
   const text = waiting?.text ?? draft?.text ?? baselineText;

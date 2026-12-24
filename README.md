@@ -472,7 +472,7 @@ so these controls remain visible and interactive inside the browser's top layer.
 
 ### Detail YAML editor
 
-The **Editor** tab on the detail page of each listed kind except Secret offers
+The **Editor** tab on the detail page of each listed kind offers
 YAML, a diff, and **Save changes**. Omniview tries the change with a dry run and
 asks before it writes. Each open detail tab owns its draft; switching tabs keeps
 it, but closing the detail tab or reloading discards it.
@@ -486,6 +486,9 @@ you update the object. For an object that Helm, Argo CD or Flux manages, or one 
 
 If an object is deleted and made again while you edit it, the tab offers your
 draft to copy and to discard.
+
+A Secret's YAML is always read-only and holds no value: each key shows only its
+size. Read and change values in the **Data** tab.
 
 **Live** source follows the cluster until edited. A **Draft** keeps its original
 UID and resource version; compare with the latest source or reset explicitly.

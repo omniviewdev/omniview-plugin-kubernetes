@@ -1,5 +1,6 @@
 import { CodeEditor, ErrorBody, Icon } from '@omniviewdev/kit';
 import type { ContextV1, DetailPageViewV1, DetailSource, DetailTab, DetailTabContent } from '@omniviewdev/runtime/ui/pages/v1';
+import type { Value } from '@omniviewdev/runtime/ui/v2';
 import { createElement, useEffect, useMemo, useState, useSyncExternalStore, type ComponentProps } from 'react';
 
 import type { KindDetail } from '../../definition';
@@ -52,6 +53,8 @@ export function useDetailEditor(
   { plugin, route }: ContextV1,
   selectedConnection: string | undefined,
   exact: boolean,
+  /** Makes the YAML another document than the object, for a record that holds no value: it is only read, and no draft of it is ever started. */
+  manifest?: (body: Value) => Value,
 ): EditorSource {
   const { name = '', namespace = '' } = route.params;
   const identity = useMemo(
@@ -138,6 +141,7 @@ export function useDetailEditor(
           current: target === undefined ? undefined : observed,
           target,
           kindRule: kind.detail?.readOnly,
+          manifest,
           route: view.readableRecord?.route,
         }),
   };

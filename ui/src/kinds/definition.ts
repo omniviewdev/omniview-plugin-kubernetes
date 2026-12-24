@@ -210,8 +210,8 @@ export type KindDetail = {
   /** A selected, current-object tab that follows Overview and any template content. */
   readonly secondaryTab?: DetailTabContribution;
   /**
-   * The object holds data that a person reads and edits a key at a time (a ConfigMap, a Secret): the page has the Data tab, drawn from this (`data/`), with a draft of its own beside the Editor's. A kind whose record holds no value
-   * (`covered`) has no Editor.
+   * The object holds data that a person reads and edits a key at a time (a ConfigMap, a Secret): the page has the Data tab, drawn from this (`data/`), with a draft of its own beside the Editor's. The Editor of a kind whose record holds
+   * no value (`covered`) only reads it (`data/manifest.ts`).
    */
   readonly data?: DataSpec;
   /** What only this kind knows of which of its objects the Editor only reads; what an object says of itself (`detail/editor/readOnly.ts`) holds for every kind without this. */
