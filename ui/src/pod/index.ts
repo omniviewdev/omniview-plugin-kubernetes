@@ -1,4 +1,5 @@
 import type { DetailPageDefinition, DetailPageV1 } from '@omniviewdev/runtime/ui/pages/v1';
+import { eventsTab } from '../events/tab';
 import { typeKeyOf } from '../kinds/definition';
 import { EDITOR_TAB } from '../kinds/detail/editor/useDetailEditor';
 import { podDefinition } from '../kinds/pods/definition';
@@ -18,7 +19,7 @@ export const podPageDefinition = {
   tile: { icon: 'box', tone: 'blue', type: typeKeyOf(podDefinition) },
   identity: { name: 'name', facets: ['namespace'] },
   list: { page: 'pods', label: 'Pods' },
-  tabs: [{ id: 'overview', label: 'Overview' }, CONTAINERS_TAB, workloadPermissionsTab.tab, EDITOR_TAB],
+  tabs: [{ id: 'overview', label: 'Overview' }, CONTAINERS_TAB, workloadPermissionsTab.tab, eventsTab.tab, EDITOR_TAB],
   tabPoints: podDefinition.detail.tabPoints,
 } satisfies DetailPageDefinition;
 

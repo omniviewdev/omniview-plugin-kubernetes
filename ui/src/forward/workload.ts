@@ -62,7 +62,7 @@ function useWorkloadSessions({ kind, primaryLogs, podCounts, running, template }
   const spec = record === undefined ? undefined : template(record).spec;
   const declared = spec === undefined ? NO_PORTS : tcpPortsOf(spec);
   const reason = whyNot(found.kind, panel, record, declared, running);
-  const forward = useForward({ panel, record, name, resourceKey: found.type, declared: reason === undefined ? declared : NO_PORTS, grouped: (spec?.containers?.length ?? 0) > 1, resourceData: forwardBody });
+  const forward = useForward({ plugin, panel, record, name, resourceKey: found.type, declared: reason === undefined ? declared : NO_PORTS, grouped: (spec?.containers?.length ?? 0) > 1, resourceData: forwardBody });
   const logs = workloadLogsCommand({ panel, record, name, plugin, namespace: namespace ?? '', scope, route, kind: found, podCounts });
   return {
     commands: {
@@ -70,6 +70,7 @@ function useWorkloadSessions({ kind, primaryLogs, podCounts, running, template }
       menu: reason === undefined ? forward.entries : [{ id: 'forward-port', label: 'Forward port…', onSelect: none, disabled: reason }],
     },
     operation: forward.operation,
+    dialog: forward.dialog,
   };
 }
 

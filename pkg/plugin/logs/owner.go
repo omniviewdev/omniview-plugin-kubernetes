@@ -8,8 +8,9 @@ type Workload struct {
 	// Resource is the key of the workload's resource, and Name and UID are the workload's.
 	Resource, Name string
 	UID            types.UID
-	// ReplicaSets are those that a Deployment controls. ByName is true where they cannot be listed: a pod of a
-	// Deployment is then told by the name of its ReplicaSet.
+	// ReplicaSets are those that a Deployment controls, or the Jobs that a CronJob controls: what a pod of either is
+	// controlled by. ByName is true where the ReplicaSets cannot be listed: a pod of a Deployment is then told by the
+	// name of its ReplicaSet.
 	ReplicaSets map[types.UID]bool
 	ByName      bool
 }
@@ -21,6 +22,10 @@ func (w Workload) Owns(controller types.UID, replicaSet, hash string) bool {
 		if w.ByName {
 			return hash != "" && replicaSet == w.Name+"-"+hash
 		}
+		_, owned := w.ReplicaSets[controller]
+		return owned
+	}
+	if w.Resource == resourceCronJobs {
 		_, owned := w.ReplicaSets[controller]
 		return owned
 	}

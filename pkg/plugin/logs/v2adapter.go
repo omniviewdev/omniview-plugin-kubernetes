@@ -32,7 +32,7 @@ func Register(plugin *sdk.Plugin, borrow ClientBorrower) error {
 // that serves them. It reads the cluster through lend, and counts the replay of a container on clock,
 // within bound.
 //
-// A resource is a Pod or a workload that controls pods (a CronJob is not served). Its dimensions are
+// A resource is a Pod or a workload that controls pods, itself or through the objects it controls (a Deployment, a CronJob). Its dimensions are
 // the pod, the container and the node, in the order the viewer groups and filters by; it supports
 // since, previous and tail; its limit ceiling is the SDK's.
 func registration(lend lender, clock timeutil.Clock, bound time.Duration) logsv2.PluginOpts {

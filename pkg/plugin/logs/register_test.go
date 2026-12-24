@@ -72,8 +72,8 @@ func TestTheRegistrationIsWhatTheSDKAcceptsAndDescribesTheSixResources(t *testin
 		assert.EqualValues(t, logsv2.SDKLimitCeiling, resource.LimitCeiling, "%s: the SDK's ceiling", resource.Resource)
 	}
 	assert.Equal(t, []string{
-		"k8s:/pods", "k8s:apps/daemonsets", "k8s:apps/deployments", "k8s:apps/replicasets", "k8s:apps/statefulsets", "k8s:batch/jobs",
-	}, keys, "no CronJob: its logs are not served")
+		"k8s:/pods", "k8s:apps/daemonsets", "k8s:apps/deployments", "k8s:apps/replicasets", "k8s:apps/statefulsets", "k8s:batch/cronjobs", "k8s:batch/jobs",
+	}, keys)
 
 	assert.Equal(t, []string{"container"}, slices.Sorted(maps.Keys(registered.Kinds)), "one kind of source")
 	kind := registered.Kinds["container"]

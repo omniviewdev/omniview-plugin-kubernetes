@@ -104,8 +104,8 @@ plugin and ignores them. Resource search will be a `search` provider of the plug
 **Resource actions.** Omniview projects the backend action catalog into resource menus,
 detail headers, and the action palette. Declare actions in Go, not in a page command list.
 CronJob Run uses `trigger`, Node taint changes use `add-taint` and `remove-taint`,
-and Pod debug creation uses `debug-create`. `debug-create` adds an ephemeral container;
-it does not start a terminal. Streaming `restart` and unary `rollout-restart` remain distinct.
+and the Pod page's Debug form runs `debug-start`, or `debug-start-root` for root access, which the host asks the person about.
+`debug-create` is hidden: it is called by its exact name, and agents are offered neither. Streaming `restart` and unary `rollout-restart` remain distinct.
 Typed Logs, Shell, and Forward port controls stay with the owning page where supported.
 See [Invocation SDK contract](#invocation-sdk-contract) for authoring guidance.
 
@@ -341,11 +341,40 @@ at most 256 KiB. Invalid UTF-8 bytes become replacement characters. The remote c
 continue after a timeout. Explicit container selection currently supports regular containers only.
 
 Native resource types, including custom resources without specialized helpers, expose Kubernetes
-events. Catalog types without native event retrieval return `UNSUPPORTED`. Kubernetes exports
-catalog, get, enumerate, and update access for the five Flux toolkit API groups to consumers with
-matching connection requirements. The host enforces the grant and existing connection policy;
-credentials and native clients remain in the Kubernetes plugin. Core resources, including Secrets,
-are not exported through this grant. Flux-specific actions remain in the Flux plugin.
+events. Catalog types without native event retrieval return `UNSUPPORTED`.
+
+Kubernetes shares every type that is not sensitive with other plugins, for reading (catalog, get,
+and enumerate), and update access for the five Flux toolkit API groups alone. A plugin gets only the
+types that its own manifest names, on a connection that the person's window can read. The host
+enforces the grant and the existing connection policy; credentials and native clients remain in the
+Kubernetes plugin. Flux-specific actions remain in the Flux plugin. This needs host 0.37.0 or later.
+
+Never shared are Secrets, ConfigMaps, Helm releases and Helm repositories, and these kinds of other
+projects, whose published schema can hold a credential itself (AI agents do not read their values
+either):
+
+| Project | Types |
+| --- | --- |
+| OpenShift | `route.openshift.io`: `routes`; `oauth.openshift.io`: `oauthclients`, `oauthaccesstokens`, `useroauthaccesstokens`; `build.openshift.io`: `buildconfigs`; `machineconfiguration.openshift.io`: `controllerconfigs`, `machineconfigs` |
+| Cluster API (kubeadm, Talos) | `bootstrap.cluster.x-k8s.io`: `kubeadmconfigs`, `kubeadmconfigtemplates`, `talosconfigs`, `talosconfigtemplates`; `controlplane.cluster.x-k8s.io`: `kubeadmcontrolplanes`, `kubeadmcontrolplanetemplates`, `taloscontrolplanes` |
+| Prometheus Operator | `monitoring.coreos.com`: `prometheuses`, `prometheusagents`, `thanosrulers`; `monitoring.rhobs`: `prometheuses`, `prometheusagents`, `thanosrulers` |
+| VictoriaMetrics | `operator.victoriametrics.com`: `vmagents`, `vmsingles`, `vmusers` |
+| Grafana Operator | `grafana.integreatly.org`: `grafanas`, `grafanadatasources` |
+| Rancher | `management.cattle.io`: `tokens`, `samltokens`, `clusterregistrationtokens`, `catalogs`, `clustercatalogs`, `projectcatalogs` |
+| Keycloak | `k8s.keycloak.org`: `keycloakrealmimports`; `keycloak.org`: `keycloakclients`, `keycloakrealms`, `keycloakusers` |
+| Argo Rollouts and Workflows | `argoproj.io`: `analysisruns`, `analysistemplates`, `clusteranalysistemplates`, `clusterworkflowtemplates`, `cronworkflows`, `workflowartifactgctasks`, `workfloweventbindings`, `workflows`, `workflowtaskresults`, `workflowtasksets`, `workflowtemplates` |
+| KEDA | `keda.sh`: `triggerauthentications`, `clustertriggerauthentications` |
+| Datadog | `datadoghq.com`: `datadogagents`, `datadogagentprofiles`, `datadogagentinternals` |
+| Kong | `configuration.konghq.com`: `kongcertificates`, `kongkeys`, `kongcredentialapikeys`, `kongcredentialbasicauths`, `kongcredentialhmacs`, `kongcredentialjwts`; `konnect.konghq.com`: `konnectapiauthconfigurations` |
+| MetalLB and frr-k8s | `metallb.io`: `bgppeers`; `frrk8s.metallb.io`: `frrconfigurations` |
+| Zalando Postgres | `acid.zalan.do`: `postgresqls`, `operatorconfigurations` |
+| Submariner | `submariner.io`: `submariners`, `servicediscoveries` |
+| Velero | `velero.io`: `downloadrequests` |
+
+The list is in `pkg/plugin/resource/facts/history.go`.
+
+**A kind that nobody marked is lent as its page shows it**, with a password or a key that is in an
+ordinary field. The host still takes out what the kind's schema marks `writeOnly`.
 
 ## Table column workspace
 
@@ -441,22 +470,31 @@ A changed name or namespace cannot retarget an edit. Native dialogs own their
 portaled menus, help, and confirmations,
 so these controls remain visible and interactive inside the browser's top layer.
 
-### Workload detail editor
+### Detail YAML editor
 
-The **Editor** tab on Pod, Deployment, StatefulSet, DaemonSet, ReplicaSet, Job,
-and CronJob details offers local YAML and a diff. It does not send edits to
-Kubernetes. Each open detail tab owns its draft; switching to Overview keeps it,
-but closing the detail tab or reloading discards it.
+The **Editor** tab on the detail page of each listed kind offers
+YAML, a diff, and **Save changes**. Omniview tries the change with a dry run and
+asks before it writes. Each open detail tab owns its draft; switching tabs keeps
+it, but closing the detail tab or reloading discards it.
+
+The YAML and the **Data** tab follow one rule. Both are read-only, with the reason
+on screen, for a Node, ComponentStatus, CSINode, CSIStorageCapacity or VolumeAttachment; an object that a controller owns; an immutable object; the
+Endpoints of a Service; the objects Kubernetes keeps for itself (`system:` roles,
+the default roles, `system-` PriorityClasses); and when the cluster does not let
+you update the object. For an object that Helm, Argo CD or Flux manages, or one in
+`kube-system` or `kube-node-lease`, a warning is shown and repeated before a save.
+
+If an object is deleted and made again while you edit it, the tab offers your
+draft to copy and to discard.
+
+A Secret's YAML is always read-only and holds no value: each key shows only its
+size. Read and change values in the **Data** tab.
 
 **Live** source follows the cluster until edited. A **Draft** keeps its original
 UID and resource version; compare with the latest source or reset explicitly.
 Local checks reject changes to Kubernetes identity and server-owned fields.
 Snapshot-only, incomplete, or projected observations are **Read-only**. Schema
 assistance is optional and loads only when the editor needs it.
-
-Other detail kinds, including configuration and access control resources, do
-not gain this editor. ReplicationControllers, PodTemplates, and
-ControllerRevisions have no workload detail routes in this UI.
 
 ## Frontend CI
 

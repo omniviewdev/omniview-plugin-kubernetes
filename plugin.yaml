@@ -51,6 +51,10 @@ exports:
     connections:
         operations: [catalog, get, enumerate, update]
         resource_types:
+            # Every type, for reading alone: "*" never carries update. The host lends none that is marked sensitive or
+            # hidden from agents. It needs host 0.37.0 (.github/workflows/release.yml).
+            - "*"
+            # Named, so that they keep update.
             - "k8s:kustomize.toolkit.fluxcd.io/*"
             - "k8s:helm.toolkit.fluxcd.io/*"
             - "k8s:source.toolkit.fluxcd.io/*"

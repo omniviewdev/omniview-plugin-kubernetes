@@ -2,6 +2,7 @@ import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, namesCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 
+import { endpointsOverview } from './detail';
 import { endpointsRecord, endpointsRow, endpointsRows, endpointsSearchText, type EndpointsRow } from './row';
 
 // The Endpoints definition, as the mock's `PRINTER.Endpoints` has it (MOCK k8s-resource-definitions.js:780-783; ch17 K60.3): after the name, Endpoints and Age. The wide set (Ready, Not ready) and the Columns
@@ -64,4 +65,10 @@ export const endpointsDefinition: KindDefinition<EndpointsRow> = {
         ageCell(createdAt, 'The Endpoints have no creation time.'),
     },
   ],
+  detail: {
+    page: 'endpoints-object',
+    identity: ['namespace', 'name'],
+    overview: endpointsOverview,
+    hostDelete: true,
+  },
 };

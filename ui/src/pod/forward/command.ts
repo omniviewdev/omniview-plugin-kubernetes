@@ -18,6 +18,7 @@ export function declaredTcpPorts({ spec }: PodDetail): readonly DeclaredPort[] {
 }
 
 export type PodForwardInputs = {
+  readonly plugin: string;
   /** What the host gave the page to ask of the bottom panel; absent on a host that predates it, and its `ports` member is absent on a host that predates the forwarding of ports. */
   readonly panel: PanelHostV1 | undefined;
   /** The Pod's record as the host holds it, and the decoded Pod the page reads from it: both are absent while the Pod is read. The forwarder takes the Pod's name and namespace from the record's reference. */
@@ -36,7 +37,7 @@ const NO_PORTS: readonly DeclaredPort[] = [];
  * The Forward port entries of one Pod's header and the state of the forward they start: the ports a running Pod declares, and the Pod's own key and reference for the host's Pod forwarder. A Pod of several containers says its container in a
  * flat entry and groups the ports of a submenu by container.
  */
-export function usePodForward({ panel, record, pod, name }: PodForwardInputs): PodForwardCommand {
+export function usePodForward({ plugin, panel, record, pod, name }: PodForwardInputs): PodForwardCommand {
   const declared = pod === undefined || pod.status.phase !== 'Running' ? NO_PORTS : declaredTcpPorts(pod);
-  return useForward({ panel, record, name, resourceKey: podDefinition.type, declared, grouped: (pod?.spec.containers?.length ?? 0) > 1 });
+  return useForward({ plugin, panel, record, name, resourceKey: podDefinition.type, declared, grouped: (pod?.spec.containers?.length ?? 0) > 1 });
 }

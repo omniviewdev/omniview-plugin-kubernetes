@@ -93,6 +93,10 @@ describe('conditionRows: one row per condition, in the order the API gives them'
     expect(conditionRows([])).toEqual([]);
   });
 
+  it('reads an autoscaler that no limit holds back as healthy, and one that a limit holds as needing attention', () => {
+    expect(conditionRows([{ type: 'ScalingLimited', status: 'False' }, { type: 'ScalingLimited', status: 'True' }]).map((row) => row.role)).toEqual(['healthy', 'attention']);
+  });
+
   it('gives two conditions of one type two keys', () => {
     const keys = conditionRows([{ type: 'Ready', status: 'True' }, { type: 'Ready', status: 'False' }]).map((row) => row.key);
     expect(new Set(keys).size).toBe(2);

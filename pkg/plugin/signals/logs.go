@@ -53,7 +53,7 @@ func (p *provider) Open(ctx context.Context, request sdk.OpenRequest, sink sdk.S
 	switch {
 	case slices.Equal(request.Signals, []string{signalLogs}):
 		return p.logs.Open(ctx, request, sink)
-	case slices.Equal(request.Signals, []string{signalEvents}):
+	case slices.Equal(request.Signals, []string{signalEvents}), slices.Equal(request.Signals, []string{signalWarnings}):
 		return p.openEvents(ctx, request, sink)
 	}
 	return nil, sdk.Unsupported(nil)

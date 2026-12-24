@@ -65,7 +65,7 @@ type logTarget struct {
 }
 
 // logResources are the resources a source of the kind may belong to.
-var logResources = []string{resourcePods, resourceDeployments, resourceStatefulSets, resourceDaemonSets, resourceReplicaSets, resourceJobs}
+var logResources = []string{resourcePods, resourceDeployments, resourceStatefulSets, resourceDaemonSets, resourceReplicaSets, resourceJobs, resourceCronJobs}
 
 // sourceTarget is the container that a source names, checked against the resource of its session. The stream and the
 // replay count both resolve through it, so they can never read two different containers.

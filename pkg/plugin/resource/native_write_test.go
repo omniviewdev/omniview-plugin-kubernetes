@@ -32,6 +32,7 @@ const (
 	writeStatefulSets = "/apis/apps/v1/namespaces/checkout/statefulsets"
 	writeSecrets      = "/api/v1/namespaces/checkout/secrets"
 	writeConfigMaps   = "/api/v1/namespaces/checkout/configmaps"
+	writeServices     = "/api/v1/namespaces/checkout/services"
 )
 
 // writeAPI is an API server as far as a write needs one: it reads an object, replaces it when the body names the
@@ -142,6 +143,7 @@ var writeDiscovery = map[string]metav1.APIResourceList{
 		{Name: "configmaps", Kind: "ConfigMap", Namespaced: true, Verbs: metav1.Verbs{"get", "create", "update"}},
 		{Name: "secrets", Kind: "Secret", Namespaced: true, Verbs: metav1.Verbs{"get", "create", "update"}},
 		{Name: "pods", Kind: "Pod", Namespaced: true, Verbs: metav1.Verbs{"create", "update", "delete"}},
+		{Name: "services", Kind: "Service", Namespaced: true, Verbs: metav1.Verbs{"get", "update"}},
 	}},
 	"/apis/apps/v1": {GroupVersion: "apps/v1", APIResources: []metav1.APIResource{
 		{Name: "deployments", Kind: "Deployment", Namespaced: true, Verbs: metav1.Verbs{"get", "create", "update", "delete"}},
@@ -418,6 +420,7 @@ const (
 	statefulSetType = "k8s:apps/statefulsets"
 	secretType      = "k8s:/secrets"
 	configMapType   = "k8s:/configmaps"
+	serviceType     = "k8s:/services"
 )
 
 func deploymentMembers() map[string]any {

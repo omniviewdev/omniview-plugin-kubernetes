@@ -8,6 +8,7 @@ import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, none, statusCell, textCell } from '../display';
 import { versionText } from '../fields';
 import { resourceFilters } from '../resourceFilters';
+import { nodeRowMenu } from '../rowActions';
 
 import { nodeOverview } from './detail';
 import { nodeRecord, nodeRow, nodeRows, nodeSearchText, type NodeRow } from './row';
@@ -100,6 +101,7 @@ export const nodeDefinition: KindDefinition<NodeRow> = {
   ],
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
+    rowMenu: (row) => nodeRowMenu(nodeDefinition, row),
     identity: { tail: () => 0 },
     filters,
   },
@@ -145,6 +147,7 @@ export const nodeDefinition: KindDefinition<NodeRow> = {
     identity: ['name'],
     overview: nodeOverview,
     hostDelete: true,
+    readOnly: () => 'The kubelet and the control plane write a Node, so its YAML is read-only.',
     useSessions: useNodeShell,
     useSections: useNodeUsage,
     placeExtensions: nodePlacement,

@@ -18,8 +18,8 @@ import {
 } from './row';
 import { useServiceSections } from './sections';
 
-// The Service definition, as the mock's `PRINTER.Service` has it (MOCK k8s-resource-definitions.js:775-780; ch17 K60.3): after the name, Type, Cluster IP, Ports and Age. The wide set (External IP) and the
-// Columns chooser's (Selector, Session affinity, ...) wait for the list page to have them. A Service has no lifecycle state, so it shows none.
+// The Service definition, as the mock's `PRINTER.Service` has it (MOCK k8s-resource-definitions.js:775-780; ch17 K60.3): after the name, Type, Cluster IP, External IP, Ports and Age. The Columns chooser's set
+// (Selector, Session affinity, ...) waits for the list page to have it. A Service has no lifecycle state, so it shows none.
 
 const identity = { group: '', version: 'v1', resource: 'services' } as const;
 
@@ -43,6 +43,7 @@ export const serviceDefinition: KindDefinition<ServiceRow> = {
     // The mock declares 110 px for the type (`LoadBalancer` and `ExternalName` are its longest words) and 113 px for an address.
     column('type', 'Type', 'fixed', 110, 'left', 'text'),
     column('clusterIP', 'Cluster IP', 'fixed', 113, 'left', 'text'),
+    column('externalIP', 'External IP', 'flex', 113, 'left', 'text'),
     column('ports', 'Ports', 'flex', 72, 'left', 'text'),
     column('age', 'Age', 'fixed', 59, 'left', 'time'),
   ],
@@ -102,6 +103,11 @@ export const serviceDefinition: KindDefinition<ServiceRow> = {
       id: 'clusterIP',
       sortValue: (row) => row.clusterIP,
       display: ({ clusterIP }) => textCell(clusterIP, 'The Service has no cluster address.', true),
+    },
+    {
+      id: 'externalIP',
+      sortValue: (row) => row.externalIP?.join(', '),
+      display: ({ externalIP }) => namesCell(externalIP, Infinity, 'The Service has no external address.', true),
     },
     // Every port, joined by a comma and a space (the mock's `Cell.mono(value.join(', '))`); the column cuts what does not fit.
     {

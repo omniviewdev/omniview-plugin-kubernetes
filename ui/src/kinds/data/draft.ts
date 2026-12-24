@@ -178,7 +178,7 @@ export function encodingOf(change: Extract<Change, { readonly op: 'set' }>): 'te
 export type Problem = {
   /** The key of the draft it is about; undefined for the whole draft. */
   readonly id: string | undefined;
-  readonly kind: 'empty' | 'invalid' | 'duplicate' | 'required' | 'size' | 'unread' | 'replaced';
+  readonly kind: 'empty' | 'invalid' | 'duplicate' | 'required' | 'size' | 'unread' | 'replaced' | 'locked';
   readonly message: string;
 };
 
