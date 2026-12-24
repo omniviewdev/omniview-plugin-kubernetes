@@ -12,6 +12,7 @@ import type { TemplateSubject } from '../podspec/subject';
 import type { KindUsedBy } from '../related/plan';
 
 import type { DataSpec } from './data/spec';
+import type { KindReadOnly } from './detail/editor/readOnly';
 import type { KindOverview, ObjectRef } from './detail/overview';
 
 // What a kind of Kubernetes object is, to the plugin's list pages: the shape of the mock's definition record (docs/ui-next/slices/1a-pods-list.md 2.4; MOCK k8s-resource-definitions.js:1053-1086;
@@ -209,10 +210,12 @@ export type KindDetail = {
   /** A selected, current-object tab that follows Overview and any template content. */
   readonly secondaryTab?: DetailTabContribution;
   /**
-   * The object holds data that a person reads and edits a key at a time (a ConfigMap, a Secret): the page has the Data tab, drawn from this (`data/`). It owns a draft above the tab, so a kind with it takes the place of the editor's source hook
-   * (`detail/page.ts`): a kind has the Editor tab or the Data tab.
+   * The object holds data that a person reads and edits a key at a time (a ConfigMap, a Secret): the page has the Data tab, drawn from this (`data/`), with a draft of its own beside the Editor's. A kind whose record holds no value
+   * (`covered`) has no Editor.
    */
   readonly data?: DataSpec;
+  /** What only this kind knows of which of its objects the Editor only reads; what an object says of itself (`detail/editor/readOnly.ts`) holds for every kind without this. */
+  readonly readOnly?: KindReadOnly;
   /**
    * What the object says of the Pods it makes: the template of its spec, with the labels and annotations its Pods are made with and the namespace they are made in. A pure function of the record, read once for each record object
    * (`detail/template.ts`). A kind that has it has the Containers tab on its page, which the definition of the page says before any data is read; no other kind has the tab, and the generic page never asks which kind it is drawing.

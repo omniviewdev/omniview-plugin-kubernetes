@@ -119,7 +119,7 @@ func dataAccessDescriptor() sdkaction.Descriptor {
 	return sdkaction.Descriptor{
 		ID:           dataAccessAction,
 		Label:        "Check update access",
-		Description:  "Asks the cluster whether the person may update this ConfigMap or Secret.",
+		Description:  "Asks the cluster whether the person may update this object.",
 		Icon:         "shield-check",
 		Group:        "access",
 		Order:        65,
@@ -138,12 +138,12 @@ func dataAccessDescriptor() sdkaction.Descriptor {
 	}
 }
 
-// dataDescriptors are the two actions of the data of a ConfigMap and a Secret, for a cluster that serves the type with the verbs they need: the object is read, and it is updated.
+// dataDescriptors is the action that changes the data of a ConfigMap and a Secret, for a cluster that serves the type with the verbs it needs: the object is read, and it is updated.
 func dataDescriptors(binding nativeType) []sdkaction.Descriptor {
 	if !verbSliceContains(binding.API.Verbs, "get") || !verbSliceContains(binding.API.Verbs, "update") {
 		return nil
 	}
-	return []sdkaction.Descriptor{dataUpdateDescriptor(), dataAccessDescriptor()}
+	return []sdkaction.Descriptor{dataUpdateDescriptor()}
 }
 
 // dataBase is what the person saw of a key when the change was made from it: that it was not there, or the bytes it held.
