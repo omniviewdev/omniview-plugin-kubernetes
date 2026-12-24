@@ -3,6 +3,8 @@ package resource
 import (
 	"context"
 
+	"github.com/omniview/kubernetes/pkg/plugin/debugwait"
+
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -57,4 +59,31 @@ func debugAccess(ctx context.Context, client *clients.ClientSet, request resourc
 		return resourcev2.Value{}, err
 	}
 	return resourcev2.ValueFromNative(map[string]any{"add": add, "shell": shell})
+}
+
+// What the page tells the terminal it opened for a debug container that is not coming: the person said no to the host's
+// question, or the host refused the addition, and no action of this backend heard of it. It changes nothing in the cluster.
+const debugCancelAction = "kubernetes.debug-cancel.v1"
+
+func debugCancelDescriptor() sdkaction.Descriptor {
+	return sdkaction.Descriptor{
+		ID: debugCancelAction, Label: "Stop waiting for a debug container", Description: "Ends the terminal that waits for a debug container that was not added.", Icon: "x",
+		Group: "inspection", Order: 50, Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectRead, Hidden: true,
+		Presentation: &sdkaction.Presentation{Agent: ptr.To(false)},
+		ParamsSchema: &sdkaction.Schema{
+			Properties:           map[string]sdkaction.SchemaProperty{"name": {Type: sdkaction.SchemaString, MinLength: ptr.To(uint64(1)), Description: "The name the debug container would have got."}},
+			Required:             []string{"name"},
+			AdditionalProperties: ptr.To(false),
+		},
+	}
+}
+
+func debugCancel(request resourcev2.ActionRequest) (resourcev2.Value, error) {
+	name := request.Input.Map["name"]
+	scope := request.Reference.Address.Scope
+	if len(request.Input.Map) != 1 || name.Kind != "string" || name.String == "" || len(scope) != 1 {
+		return resourcev2.Value{}, resourcev2.NewError("INVALID_REQUEST", "The name of the debug container of one Pod is required")
+	}
+	debugwait.Refused(debugwait.Key{Connection: request.Route.Connection, Namespace: scope[0].Value, Pod: request.Reference.Address.ID, Container: name.String}, "No debug container was added.")
+	return resourcev2.ValueFromNative(map[string]any{})
 }

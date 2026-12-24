@@ -47,7 +47,8 @@ export function DebugSheet({ pod, target, targets, access, blocked, onStart, onC
     };
   }, []);
 
-  const wrong = /^\S+$/u.test(image) ? undefined : 'Type an image name, with no spaces.';
+  // The backend parses the reference; the form says what it can see: an empty one, one with spaces and one too long.
+  const wrong = /^\S{1,512}$/u.test(image) ? undefined : 'Type an image name, with no spaces.';
   const refused = blocked ?? refusalOf(may) ?? (targets.includes(chosen) ? undefined : `${chosen} is not running.`);
   const disabledReason = refused ?? wrong;
   const start = () => {
@@ -72,7 +73,7 @@ export function DebugSheet({ pod, target, targets, access, blocked, onStart, onC
         <Field label="Target container" layout="stacked">
           <Select value={chosen} onValueChange={setChosen} options={targets.map((name) => ({ value: name, label: name }))} width="fill" />
         </Field>
-        <Text tone="muted">A new container runs beside the target and can see its processes. A shell opens in it. It cannot be removed: it stays in the Pod until the Pod ends.</Text>
+        <Text tone="muted">A new container runs beside the target, and a shell opens in it. It shares the Pod’s network and can see the target’s processes. It cannot be removed: it stays in the Pod until the Pod ends.</Text>
         {refused === undefined ? null : <Notice tone="error" live="alert">{refused}</Notice>}
       </Stack>
     </Sheet>

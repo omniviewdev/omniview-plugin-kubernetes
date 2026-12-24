@@ -4,7 +4,10 @@ import (
 	"context"
 	"testing"
 
+	"github.com/omniview/kubernetes/pkg/plugin/debugwait"
+
 	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -34,5 +37,38 @@ func TestEveryActionOfThePodResourcerReachesIt(t *testing.T) {
 			Input:  editorTestValue(t, map[string]any{}),
 		})
 		assert.NotEqual(t, "UNSUPPORTED", resourcev2.ErrorCode(err), descriptor.ID)
+	}
+}
+
+// The page tells the terminal that waits for a container that none is coming: a person's no, or a refusal of the host's,
+// reaches no action of the plugin's.
+func TestDebugCancelEndsTheWaitOfItsTerminal(t *testing.T) {
+	binding := forwardBinding("k8s:/pods")
+	var declared bool
+	for _, descriptor := range editorActionDescriptors(binding) {
+		if descriptor.ID == "kubernetes.debug-cancel.v1" {
+			declared = descriptor.Hidden && descriptor.Effect == sdkaction.EffectRead
+		}
+	}
+	require.True(t, declared)
+	refused, release := debugwait.Expect(debugwait.Key{Connection: "route", Namespace: "shop", Pod: "app", Container: "debugger-1a2b"})
+	defer release()
+	uid := "uid-1"
+	client, _ := typed()
+	_, err := editorAction(context.Background(), client, binding, resourcev2.ActionRequest{
+		Route: resourcev2.AccessRoute{Connection: "route"},
+		Reference: resourcev2.ResourceReference{
+			Address:     resourcev2.ResourceAddress{Provider: "kubernetes", Authority: "authority", Type: "k8s:/pods", ID: "app", Scope: []resourcev2.ScopeEntry{{Dimension: "namespace", Value: "shop"}}},
+			Incarnation: &uid,
+		},
+		Action: "kubernetes.debug-cancel.v1",
+		Input:  editorTestValue(t, map[string]any{"name": "debugger-1a2b"}),
+	})
+	require.NoError(t, err)
+	select {
+	case words := <-refused:
+		assert.Equal(t, "No debug container was added.", words)
+	default:
+		t.Fatal("the waiting terminal was not told")
 	}
 }

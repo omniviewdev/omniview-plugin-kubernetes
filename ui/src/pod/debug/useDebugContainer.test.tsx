@@ -94,6 +94,7 @@ describe('Debug container: the form', () => {
     const target = screen.getByRole('combobox', { name: 'Target container' });
     expect([...target.querySelectorAll('option')].map((option) => option.value)).toEqual(['app', 'proxy']);
     expect(target).toHaveValue('app');
+    expect(said()).toContain('It shares the Pod\u2019s network and can see the target\u2019s processes.');
     expect(said()).toContain('It cannot be removed: it stays in the Pod until the Pod ends.');
     expect(open).not.toHaveBeenCalled();
     expect(runAction).not.toHaveBeenCalled();
@@ -153,17 +154,29 @@ describe('Debug container: the form', () => {
     [{ status: 'denied' }, 'The debug container was not added: it was not approved.'],
   ] as const)('says in plain words that %o added nothing it could confirm', async (outcome, words) => {
     runAction.mockResolvedValue(outcome as ActionOutcome);
-    const { press, start, result: command } = mount();
+    const { press, start, result: command, record } = mount();
     await press();
     await start();
     expect(command.current.operation).toMatchObject({ title: 'Debug container', state: 'failed', text: words });
+    // The terminal that waits for the container is told that none is coming.
+    const name = open.mock.calls[0]?.[0].params?.container ?? '';
+    expect(callAction).toHaveBeenLastCalledWith({ pluginID: 'kubernetes', request: { route: record?.route, reference: record?.record.reference, action: 'kubernetes.debug-cancel.v1', input: jsonToValue({ name }) } });
     act(() => {
       command.current.operation?.onDismiss?.();
     });
     expect(command.current.operation).toBeUndefined();
   });
 
-  it.each(['', 'busy box'])('does not start for the image %j', async (text) => {
+  it('tells a waiting terminal when the person stopped the addition, and says nothing in the header', async () => {
+    runAction.mockResolvedValue({ status: 'cancelled' } as ActionOutcome);
+    const { press, start, result: command } = mount();
+    await press();
+    await start();
+    expect(callAction).toHaveBeenLastCalledWith(expect.objectContaining({ request: expect.objectContaining({ action: 'kubernetes.debug-cancel.v1' }) }));
+    expect(command.current.operation).toBeUndefined();
+  });
+
+  it.each(['', 'busy box', 'a'.repeat(513)])('does not start for the image %j', async (text) => {
     const { press, start } = mount();
     await press();
     fireEvent.change(image(), { target: { value: text } });

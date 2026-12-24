@@ -83,7 +83,7 @@ func editorActionDescriptors(binding nativeType) []sdkaction.Descriptor {
 		}
 	case "k8s:/pods":
 		if verbSliceContains(binding.API.Verbs, "get") {
-			result = append(result, debugAccessDescriptor())
+			result = append(result, debugAccessDescriptor(), debugCancelDescriptor())
 		}
 		if verbSliceContains(binding.Subresources["eviction"].Verbs, "create") {
 			addProtocol(sdkaction.Descriptor{
@@ -237,6 +237,10 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 		return result, resourcev2.NewError("INVALID_REQUEST", "Action requires an exact object target")
 	case scope == sdkaction.ScopeType && request.TypeTarget == nil:
 		return result, resourcev2.NewError("INVALID_REQUEST", "Action requires a resource type target")
+	}
+	if request.Action == debugCancelAction {
+		// It ends a wait of this process and asks the cluster nothing.
+		return debugCancel(request)
 	}
 	if request.Action == localPortAction {
 		// It asks this computer and not the cluster.

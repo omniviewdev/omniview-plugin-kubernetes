@@ -121,3 +121,22 @@ func TestDebugShellIsEstablishedBeforeTheContainerAndEndsWithARefusal(t *testing
 		t.Fatal("the session did not end")
 	}
 }
+
+// A refusal the plugin never hears of (the host's) leaves a Pod with no such container. The wait for it ends after the
+// longest the host lets the question and the action take; a container that is in the Pod is waited for with no bound.
+func TestTheWaitForADebugContainerThatWasNeverAddedEnds(t *testing.T) {
+	assert.Equal(t, 2*time.Minute+5*time.Second+30*time.Second, debugAddLimit)
+	old := debugAddLimit
+	debugAddLimit = 10 * time.Millisecond
+	t.Cleanup(func() { debugAddLimit = old })
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	_, err := waitForDebugShell(ctx, fake.NewSimpleClientset(shellTargetFixture()), "debug-test", "app", "original-uid", "debugger-1a2b", nil)
+	require.EqualError(t, err, "No debug container was added, so no shell was opened.")
+
+	waiting := debuggedPod(corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ContainerCreating"}})
+	short, stop := context.WithTimeout(t.Context(), 700*time.Millisecond)
+	defer stop()
+	_, err = waitForDebugShell(short, fake.NewSimpleClientset(waiting), "debug-test", "app", "original-uid", "debugger-1a2b", nil)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+}

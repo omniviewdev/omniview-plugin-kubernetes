@@ -104,8 +104,8 @@ plugin and ignores them. Resource search will be a `search` provider of the plug
 **Resource actions.** Omniview projects the backend action catalog into resource menus,
 detail headers, and the action palette. Declare actions in Go, not in a page command list.
 CronJob Run uses `trigger`, Node taint changes use `add-taint` and `remove-taint`,
-and Pod debug creation uses `debug-create`. `debug-create` adds an ephemeral container;
-it does not start a terminal. Streaming `restart` and unary `rollout-restart` remain distinct.
+and the Pod page's Debug form runs `debug-start`, which the host asks the person about.
+`debug-create` is hidden: it is called by its exact name, and agents are offered neither. Streaming `restart` and unary `rollout-restart` remain distinct.
 Typed Logs, Shell, and Forward port controls stay with the owning page where supported.
 See [Invocation SDK contract](#invocation-sdk-contract) for authoring guidance.
 

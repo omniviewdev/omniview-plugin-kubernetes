@@ -2,6 +2,7 @@ package resourcers
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/plugin/debugwait"
@@ -47,9 +48,11 @@ func TestPodDebugStartAsksForNothingThePageKnows(t *testing.T) {
 	start, ok := found["debug-start"]
 	require.True(t, ok)
 	assert.True(t, start.Hidden, "the page draws the form")
-	// The host asks in a window of its own for a destructive action, and the shell could not be opened from a press that is then over.
-	assert.Equal(t, sdkaction.EffectWrite, start.Effect)
-	assert.Nil(t, start.Confirmation)
+	// The container cannot be removed, so the host asks the person in a window of its own.
+	assert.Equal(t, sdkaction.EffectDestructive, start.Effect)
+	require.NotNil(t, start.Confirmation)
+	assert.Contains(t, start.Confirmation.Title, "{name}")
+	assert.Contains(t, start.Confirmation.Message, "until the Pod ends")
 	require.NotNil(t, start.ParamsSchema)
 	assert.ElementsMatch(t, []string{"name", "image", "targetContainerName"}, start.ParamsSchema.Required)
 	assert.Len(t, start.ParamsSchema.Properties, 3, "no profile: the form adds a restricted container")
@@ -129,5 +132,23 @@ func TestPodDebugStartNeedsTheIncarnationAndOnlyItsThreeInputs(t *testing.T) {
 		_, err := startDebug(t, client, call.uid, call.params)
 		assert.Equal(t, "INVALID_REQUEST", resource.ErrorCode(err), name)
 		assert.Equal(t, 0, debugMutationCount(t, client), name)
+	}
+}
+
+func TestPodDebugRefusesAnImageThatIsNoReferenceBeforeAnythingIsAdded(t *testing.T) {
+	for _, image := range []string{"team/UPPER", "busybox:", "a//b", "busybox:tag:tag", "http://registry/x", "x\x1b[31m", "busybox@sha256:short", strings.Repeat("a/", 300) + "b"} {
+		client := fake.NewSimpleClientset(debugPodFixture())
+		params := startParams()
+		params["image"] = image
+		_, err := startDebug(t, client, "original-uid", params)
+		assert.Equal(t, "INVALID_REQUEST", resource.ErrorCode(err), "%q", image)
+		assert.Equal(t, 0, debugMutationCount(t, client), "%q", image)
+	}
+	for _, image := range []string{"busybox", "busybox:1.37.0", "nicolaka/netshoot:v0.14", "registry.local:5000/team/tools@sha256:" + strings.Repeat("a", 64)} {
+		client := fake.NewSimpleClientset(debugPodFixture())
+		params := startParams()
+		params["image"] = image
+		_, err := startDebug(t, client, "original-uid", params)
+		assert.NoError(t, err, image)
 	}
 }

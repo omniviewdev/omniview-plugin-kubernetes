@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/distribution/reference"
+
 	"github.com/omniview/kubernetes/pkg/plugin/debugwait"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
@@ -45,7 +47,7 @@ type debugMount struct {
 
 func (p *PodResourcer) GetActions(context.Context, *clients.ClientSet) ([]sdkaction.Descriptor, error) {
 	return []sdkaction.Descriptor{{
-		// Kept for an exact call (and for agents): the Pod page draws its own form and asks `debugStartAction`.
+		// Kept for a call by its exact name. A hidden action is offered to nobody, a person or an agent: the Pod page draws its own form and asks `debugStartAction`.
 		Hidden:      true,
 		ID:          "debug-create",
 		Label:       "Add Debug Container",
@@ -183,9 +185,12 @@ func (p *PodResourcer) ExecuteAction(ctx context.Context, client *clients.Client
 	return resource.Value{}, &resource.ResourceOperationError{Code: "CONFLICT", Title: "Debug creation conflicted", Message: "Debug creation conflicted repeatedly; no new name was submitted."}
 }
 
+// maxDebugImage holds a repository (255), a tag (128) and a digest.
+const maxDebugImage = 512
+
 // The one action of the Pod page's debug form (the new UI): a restricted debug container, from the image and the target the
-// person chose. Nothing the reference knows is asked, and the host asks no question in a window of its own: the form is where
-// the person says yes, and the press that says it has opened the terminal that waits for the container (`debugwait`).
+// person chose. Nothing the reference knows is asked. The container cannot be removed, so the host asks the person first; the
+// terminal that waits for the container (`debugwait`) is open by then, from the press of the form.
 const debugStartAction = "debug-start"
 
 var errPodReplaced = errors.New("Pod UID changed")
@@ -196,7 +201,12 @@ func debugStartDescriptor() sdkaction.Descriptor {
 	}
 	return sdkaction.Descriptor{
 		ID: debugStartAction, Label: "Debug container", Description: "Adds a restricted debug container beside one container of this Pod. It cannot be removed.",
-		Icon: "wrench", Group: "inspection", Order: 20, Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectWrite, Hidden: true,
+		Icon: "wrench", Group: "inspection", Order: 20, Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectDestructive, Hidden: true,
+		Confirmation: &sdkaction.Confirmation{
+			Title:   "Add a debug container to pod {name}?",
+			Message: "The image and the target container are listed with this question. The new container shares the Pod's network and sees the target's processes. It cannot be removed: it stays in the Pod until the Pod ends.",
+			Label:   "Add Debug Container",
+		},
 		Presentation:    &sdkaction.Presentation{Agent: new(false)},
 		DeadlineSeconds: 30,
 		ParamsSchema: &sdkaction.Schema{
@@ -292,8 +302,12 @@ func decodeDebugRequest(params map[string]interface{}) (debugRequest, corev1.Eph
 	if len(validation.IsDNS1123Label(r.Name)) != 0 {
 		return r, entry, fmt.Errorf("name must be a valid DNS label")
 	}
-	if strings.TrimSpace(r.Image) == "" || strings.ContainsAny(r.Image, " \t\r\n\x00") {
-		return r, entry, fmt.Errorf("image must be a nonblank image reference")
+	// An ephemeral container cannot be removed, so a name that no registry could serve is refused before one is added.
+	if len(r.Image) > maxDebugImage {
+		return r, entry, fmt.Errorf("image reference is longer than %d characters", maxDebugImage)
+	}
+	if _, err := reference.ParseNormalizedNamed(r.Image); err != nil {
+		return r, entry, fmt.Errorf("image must be an image reference: %w", err)
 	}
 	if _, exists := params["command"]; !exists {
 		r.Command = []string{"sh"}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -16,13 +17,19 @@ import (
 // opened first, in the person's press, and the shell starts when the container runs. A runtime's ID is `scheme://value`.
 const debugPending = "pending"
 
-// waitForDebugShell waits until the debug container runs in the original Pod and answers its status. It has no bound of its
-// own: it ends with what the cluster says, with a refusal of the addition, or when the person closes the terminal. Its errors
+// debugAddLimit is the longest the host lets an addition take once a page asks for it: its question to the person
+// (`confirmationTimeout`, 2 minutes, the line of questions included), its check of the person's access (`actionAccessDeadline`,
+// 5 s) and the run itself (the deadline `debug-start` declares, 30 s). A Pod that has no such container by then gets none.
+var debugAddLimit = 2*time.Minute + 5*time.Second + 30*time.Second
+
+// waitForDebugShell waits until the debug container runs in the original Pod and answers its status. A container that is in the Pod is
+// waited for with no bound: it ends with what the cluster says, with a refusal of the addition, or when the person closes the terminal. Its errors
 // are the words the terminal says, which hold no text of the cluster's but a reason code.
 func waitForDebugShell(ctx context.Context, client kubernetes.Interface, namespace, name, uid, container string, refused <-chan string) (corev1.ContainerStatus, error) {
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 	var none corev1.ContainerStatus
+	absent := time.After(debugAddLimit)
 	for {
 		pod, err := client.CoreV1().Pods(namespace).Get(ctx, name, metav1.GetOptions{})
 		switch {
@@ -37,6 +44,9 @@ func waitForDebugShell(ctx context.Context, client kubernetes.Interface, namespa
 		case pod.DeletionTimestamp != nil || pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed:
 			return none, errors.New("The Pod is ending, so no shell can open.")
 		}
+		if slices.ContainsFunc(pod.Spec.EphemeralContainers, func(c corev1.EphemeralContainer) bool { return c.Name == container }) {
+			absent = nil
+		}
 		if status, err := debugShellStatus(pod, container); status != nil || err != nil {
 			if err != nil {
 				return none, err
@@ -48,6 +58,8 @@ func waitForDebugShell(ctx context.Context, client kubernetes.Interface, namespa
 			return none, ctx.Err()
 		case words := <-refused:
 			return none, errors.New(words)
+		case <-absent:
+			return none, errors.New("No debug container was added, so no shell was opened.")
 		case <-ticker.C:
 		}
 	}

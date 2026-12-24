@@ -19,6 +19,7 @@ import { DebugSheet, type DebugAccess } from './DebugSheet';
 
 export const DEBUG_START_ACTION = 'debug-start';
 export const DEBUG_ACCESS_ACTION = 'kubernetes.debug-access.v1';
+export const DEBUG_CANCEL_ACTION = 'kubernetes.debug-cancel.v1';
 
 const NO_TERMINAL = 'This version of Omniview cannot open a terminal.';
 const NO_WITNESS = 'Debugging needs a verified, current Pod in this connection.';
@@ -127,8 +128,11 @@ export function useDebugContainer({ plugin, terminal, record }: DebugContainerIn
     }
 
     const outcome = await host.runAction({ pluginID: plugin, request: { route: current.route, reference: current.record.reference, action: DEBUG_START_ACTION, input: jsonToValue({ name, image, targetContainerName }) } });
+    if (outcome.status === 'ok') return;
     const words = notAdded(outcome);
     if (words !== undefined) fail(words);
+    // The terminal waits for a container that is not coming: the backend that holds it is told. It may know already, and a call that fails leaves the terminal to end by itself.
+    void callAction({ pluginID: plugin, request: { route: current.route, reference: current.record.reference, action: DEBUG_CANCEL_ACTION, input: jsonToValue({ name }) } }).catch(() => undefined);
   }
 
   const container = (name: string): PaneAction | undefined => {
