@@ -15,7 +15,7 @@ export function RuntimeSection({ model }: { readonly model: readonly FactRow[] }
 
   return (
     <SectionCard title="Runtime" level={3} pad>
-      <Facts facts={model} resolve={NOWHERE} />
+      <Facts facts={model} resolve={NOWHERE} labelWidth={96} />
     </SectionCard>
   );
 }

@@ -11,8 +11,8 @@ import type { UsedByRead } from './useUsedBy';
 // failed, kinds the host does not read and an answer with a part that was not observed are each a row that says so, and the heading's count is there only when the answer is whole. A Pod is never listed beside the Deployment that makes it: the Pods
 // of a Deployment are its row's number. Pure: the page's hook gives it what it read and what the host says it records, and draws what it returns.
 
-/** The mock's place and order for it: the aside, after the labels and the annotations (K59). */
-const PLACEMENT = { placement: 'aside', priority: 85 } as const;
+/** Before the labels and the annotations, in a row with them where the width holds it. */
+const PLACEMENT = { placement: 'main', priority: 85 } as const;
 
 /** How many rows show before the heading's "View all". */
 export const SHOWN = 8;

@@ -91,6 +91,15 @@ export function facts(...rows: ReadonlyArray<DetailKvRow | undefined>): readonly
   return rows.filter((row): row is DetailKvRow => row !== undefined);
 }
 
+/** The most characters a value has in one of two columns of a card that stands beside another, where the page is not wide. */
+const PAIRED = 24;
+
+/** The rows of a card of two columns, with the ones whose words need the whole width last, each on a line of its own: a name is not broken over two lines, and no row leaves an empty place beside it. */
+export function paired(rows: readonly DetailKvRow[]): readonly DetailKvRow[] {
+  const long = (row: DetailKvRow): boolean => row.wide === true || ((row.cell.kind === 'text' || row.cell.kind === 'ref') && row.cell.text.length > PAIRED);
+  return [...rows.filter((row) => !long(row)), ...rows.filter(long).map((row) => (row.wide === true ? row : { ...row, wide: true }))];
+}
+
 /** What a section the kind adds says besides its rows: where it sits, in what order, how many columns it has and the command in its heading. */
 type SectionOptions = Pick<DetailKvSection, 'columns' | 'labelWidth' | 'placement' | 'priority' | 'action'>;
 

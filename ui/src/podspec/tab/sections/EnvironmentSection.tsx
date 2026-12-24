@@ -21,6 +21,9 @@ type Line = { readonly key: string; readonly row: EnvRow; readonly shadow?: EnvS
 /** The longest a value's whole text is in a tip. */
 const TIP_LIMIT = 2000;
 
+/** What the chip of an object takes beside its name and its key, in px: its edge, its glyph and the gap before the key. */
+const ORIGIN_CHIP = 36;
+
 const originOf = ({ row, shadow }: Line): EnvOrigin => shadow?.origin ?? row.origin;
 const valueOf = ({ row, shadow }: Line): EnvValue => shadow?.value ?? row.value;
 
@@ -211,7 +214,7 @@ function columnsOf({ resolve, namespace, onVariable, flash, covering }: ColumnsI
       fit: 'flex',
       text: (line) => {
         const origin = originOf(line);
-        return [{ text: origin.kind === 'object' ? `${origin.name} ${origin.key}` : origin.kind === 'field' ? origin.path : origin.kind === 'resource' ? origin.resource : '', font: 'mono' }];
+        return [{ text: origin.kind === 'object' ? `${origin.name} ${origin.key}` : origin.kind === 'field' ? origin.path : origin.kind === 'resource' ? origin.resource : '', font: 'mono', extra: origin.kind === 'object' ? ORIGIN_CHIP : 0 }];
       },
       cell: (line) => <OriginView origin={originOf(line)} namespace={namespace} resolve={resolve} drift={line.shadow === undefined && line.row.drift} />,
     },

@@ -1,4 +1,4 @@
-import { Button, Checkbox, Disclosure, EmptyState, Field, KeyValue, Link, Notice, PageHeader, Pending, SectionCard, Stack, Text, Toggle, type KeyValueRow, type PageHeaderCommands, type PageHeaderCrumb, ViewFrame } from '@omniviewdev/kit';
+import { Button, Checkbox, Disclosure, EmptyState, Field, KeyValue, Link, Notice, PageHeader, Pending, SectionCard, SectionGrid, Stack, Text, Toggle, type KeyValueRow, type PageHeaderCommands, type PageHeaderCrumb, ViewFrame } from '@omniviewdev/kit';
 import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { connectionVisualKey } from '@omniviewdev/runtime/ui/v2';
 import { useMemo, useSyncExternalStore } from 'react';
@@ -17,8 +17,8 @@ import { ORGANIZATION_KEY } from './organization/schema';
 import { useAnswered, useOrganization } from './organization/store';
 import { AnswerNotice, FactValue, OrganizationNotice } from './parts';
 
-// The settings of one connection (the mock's `renderConnection`, k8s-connections.js): the connection the route's `id` names, as the host lists it, in the mock's cards and words. Connection: what the kubeconfig states of the context, read-only. Organization: the rows of the
-// connection's menu as controls (the name and tags, whose editor is the menu's own sheet and also sets the environment, which is said beside it; the folders, by hand or, read-only, by the rule that puts it in; the pin), made of the same `organize` and `identify` as the menu's items. Cluster: the facts the table shows. The header has the state,
+// The settings of one connection: the connection the route's `id` names, as the host lists it, in panels that share rows where the width holds them. Connection: what the kubeconfig states of the context, read-only. Cluster: the facts the table shows. Organization: the rows of the
+// connection's menu as controls (the name and tags, whose editor is the menu's own sheet and also sets the environment, which is said beside it; the folders, by hand or, read-only, by the rule that puts it in; the pin), made of the same `organize` and `identify` as the menu's items. The header has the state,
 // the verbs the menu has and the host asks for. Node shell: the plugin's settings that one connection may override, where the host has the accessor for them (`nodeShellSettings.tsx`). What else the mock draws here that is a setting OF the connection (namespaces, refresh, the kubeconfig, authentication) is not drawn.
 
 /** What the kubeconfig states of the context, in the mock's words and order (the keys are `connection_labels.go`'s): a fact the connection does not state is left out, as the mock leaves it out. */
@@ -92,45 +92,65 @@ export function ConnectionSettings({ context }: { readonly context: CustomPageCo
             {row.reason}
           </Notice>
         )}
-        <SectionCard title="Connection" pad>
-          <KeyValue rows={facts} />
-        </SectionCard>
-        {!answered || identify === undefined ? null : (
-          <SectionCard title="Organization" pad>
-            <Stack gap={12}>
-              <Field label={sheetTitle(connections.rename !== undefined)} layout="row" help={row.tags === undefined || row.tags.length === 0 ? undefined : row.tags.join(', ')}>
-                <Button size="compact" icon="pencil" disabledReason={identify.unavailable(row)} onClick={() => { void identify.edit(row); }}>Edit…</Button>
-              </Field>
-              <KeyValue rows={[{ label: 'Environment', value: environmentWord(row.environment) }]} />
-              {foldering === undefined ? null : (
-                <Disclosure title="Folders" meta={`${String(row.folders.length)} of ${String(foldering.folders.length)}`} defaultOpen aside={<Button size="compact" variant="ghost" icon="folder-plus" disabledReason={foldering.sentence} onClick={() => { organize.create(row); }}>New folder…</Button>}>
+        <SectionGrid
+          sections={[
+            {
+              id: 'connection',
+              content: (
+                <SectionCard title="Connection" pad>
+                  <KeyValue rows={facts} />
+                </SectionCard>
+              ),
+            },
+            {
+              id: 'cluster',
+              // The platform and the region are the row's (`rowsOf`: what the labels state), which the folders' rules, the facets and the search read: this page has one notion of each. Only the version has no other source than what the cluster says.
+              content: (
+                <SectionCard title="Cluster" pad>
+                  <KeyValue rows={[{ label: 'Platform', value: row.platform }, { label: 'Region', value: row.region }, { label: 'Kubernetes', value: <FactValue plugin={plugin} row={row} fact="version" /> }]} />
+                </SectionCard>
+              ),
+            },
+            {
+              id: 'organization',
+              content: !answered || identify === undefined ? null : (
+                <SectionCard title="Organization" pad>
                   <Stack gap={12}>
-                    {foldering.folders.length === 0 ? <Text as="p" tone="muted">No folders</Text> : null}
-                    {foldering.folders.map((folder) => {
-                      const { checked, disabled, onChange } = membership(row, folder, organize.save, foldering.change);
-                      const why = disabled === undefined ? undefined : `${disabled}: ${said(folder.rules)}`;
-                      return (
-                        <Field key={folder.id} label={folder.name} layout="row" help={why}>
-                          <Checkbox checked={checked} disabledReason={why ?? organize.unavailable(row, foldering.sentence)} onCheckedChange={onChange} />
-                        </Field>
-                      );
-                    })}
+                    <Field label={sheetTitle(connections.rename !== undefined)} layout="row" help={row.tags === undefined || row.tags.length === 0 ? undefined : row.tags.join(', ')}>
+                      <Button size="compact" icon="pencil" disabledReason={identify.unavailable(row)} onClick={() => { void identify.edit(row); }}>Edit…</Button>
+                    </Field>
+                    <KeyValue rows={[{ label: 'Environment', value: environmentWord(row.environment) }]} />
+                    {foldering === undefined ? null : (
+                      <Disclosure title="Folders" meta={`${String(row.folders.length)} of ${String(foldering.folders.length)}`} defaultOpen aside={<Button size="compact" variant="ghost" icon="folder-plus" disabledReason={foldering.sentence} onClick={() => { organize.create(row); }}>New folder…</Button>}>
+                        <Stack gap={12}>
+                          {foldering.folders.length === 0 ? <Text as="p" tone="muted">No folders</Text> : null}
+                          {foldering.folders.map((folder) => {
+                            const { checked, disabled, onChange } = membership(row, folder, organize.save, foldering.change);
+                            const why = disabled === undefined ? undefined : `${disabled}: ${said(folder.rules)}`;
+                            return (
+                              <Field key={folder.id} label={folder.name} layout="row" help={why}>
+                                <Checkbox checked={checked} disabledReason={why ?? organize.unavailable(row, foldering.sentence)} onCheckedChange={onChange} />
+                              </Field>
+                            );
+                          })}
+                        </Stack>
+                      </Disclosure>
+                    )}
+                    {pin === undefined ? null : (
+                      <Field label="Pinned" layout="row">
+                        <Toggle checked={row.pinned} disabledReason={pin.disabled} onCheckedChange={pin.toggle} />
+                      </Field>
+                    )}
                   </Stack>
-                </Disclosure>
-              )}
-              {pin === undefined ? null : (
-                <Field label="Pinned" layout="row">
-                  <Toggle checked={row.pinned} disabledReason={pin.disabled} onCheckedChange={pin.toggle} />
-                </Field>
-              )}
-            </Stack>
-          </SectionCard>
-        )}
-        {/* The platform and the region are the row's (`rowsOf`: what the labels state), which the folders' rules, the facets and the search read: this page has one notion of each. Only the version has no other source than what the cluster says. */}
-        <SectionCard title="Cluster" pad>
-          <KeyValue rows={[{ label: 'Platform', value: row.platform }, { label: 'Region', value: row.region }, { label: 'Kubernetes', value: <FactValue plugin={plugin} row={row} fact="version" /> }]} />
-        </SectionCard>
-        {settings?.connection === undefined ? null : <NodeShellSettings key={row.key} accessor={settings.connection} connection={row.key} name={row.name} openSettings={settings.open} />}
+                </SectionCard>
+              ),
+            },
+            {
+              id: 'node-shell',
+              content: settings?.connection === undefined ? null : <NodeShellSettings key={row.key} accessor={settings.connection} connection={row.key} name={row.name} openSettings={settings.open} />,
+            },
+          ]}
+        />
         {editing === undefined ? null : <IdentitySheet target={editing} identities={identities} onClose={stopEditing} />}
         {dialog === undefined || filing === undefined ? null : <FolderDialog folders={filing} dialog={dialog} onClose={stopDialog} />}
       </Stack>

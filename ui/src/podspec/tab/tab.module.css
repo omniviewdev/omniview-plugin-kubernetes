@@ -3,17 +3,31 @@
    wins over this file. Tokens only. */
 
 .tab {
-  display: grid;
-  grid-template-columns: clamp(176px, 20%, 288px) minmax(0, 1fr);
-  align-items: start;
-  gap: var(--ov-spacing-16);
+  container-type: inline-size;
   min-inline-size: 0;
+}
+
+/* The tab measures its own place, and a container cannot restyle itself, so the columns are of a box inside it. */
+.layout {
+  display: grid;
+  grid-template-columns: clamp(228px, 20%, 288px) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--ov-spacing-12);
+  min-inline-size: 0;
+}
+
+/* The list and the header of a container are bounded panels, with the edge, the radius and the fill of the kit's section cards that they stand beside. */
+.list,
+.header {
+  box-sizing: border-box;
+  border: 1px solid var(--ov-border-popup);
+  border-radius: var(--ov-radius-popup);
+  background-color: var(--ov-surface-content-cover);
 }
 
 .list {
   position: sticky;
-  padding-inline-end: var(--ov-spacing-8);
-  border-inline-end: 1px solid var(--ov-border-subtle);
+  padding: var(--ov-spacing-4);
   inset-block-start: 0;
   max-block-size: 100dvh;
   min-inline-size: 0;
@@ -25,16 +39,23 @@
   min-inline-size: 0;
 }
 
+/* Where the tab has no room for two columns, the list stands above the panel and scrolls away with it. */
+@container (width < 44rem) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .list {
+    position: static;
+    max-block-size: none;
+  }
+}
+
 .pane {
   display: flex;
   flex-direction: column;
   gap: var(--ov-spacing-12);
   min-inline-size: 0;
-}
-
-.pane > * + * {
-  padding-block-start: var(--ov-spacing-8);
-  border-block-start: 1px solid var(--ov-border-subtle);
 }
 
 /* The matrices of the Pod are the kit's: where the panel is narrower than their columns a matrix scrolls across in a region of its own, and the region is `overflow-x: auto`, which makes it scroll up and down too, so that a classic scrollbar across, which takes the height
@@ -50,6 +71,7 @@
   flex-direction: column;
   gap: var(--ov-spacing-6);
   min-inline-size: 0;
+  padding: var(--ov-spacing-12);
 }
 
 .line {
