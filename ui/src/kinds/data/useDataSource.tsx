@@ -7,8 +7,7 @@ import { DataTab } from './DataTab';
 import { DATA_TAB, type DataSpec } from './spec';
 import { useDraftStore } from './store';
 
-// The Data tab's place in the page of one object: the page's source hook for a kind that has a Data tab (`KindDetail.data`), in the place the Editor tab's is for a kind that has an editor (`detail/page.ts` chooses one for the life of
-// the page). It keeps the draft above the tab, so that it outlives a change of tab and a read that fails, and says the page is unsaved while the draft holds a change (`DetailPageViewV1.unsaved`: the host asks before it
+// The Data tab's place in the page of one object: the source hook of a kind that has a Data tab (`KindDetail.data`), which `detail/page.ts` chains before the Editor's where the kind has both. It keeps the draft above the tab, so that it outlives a change of tab and a read that fails, and says the page is unsaved while the draft holds a change (`DetailPageViewV1.unsaved`: the host asks before it
 // closes a tab that has one). It adds the tab's content, and the number of keys to the tab.
 
 const hooks = new WeakMap<DataSpec, typeof useDetailEditor>();

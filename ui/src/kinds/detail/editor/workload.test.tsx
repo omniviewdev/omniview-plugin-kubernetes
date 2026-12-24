@@ -1301,12 +1301,6 @@ it.each([
   expect(yaml().value).toBe(draft);
 });
 
-it('offers the editor only on registered workload details', () => {
-  const editorPages = Object.entries(pages).flatMap(([id, page]) =>
-    page.kind === 'detail' && page.definition.tabs.some((tab) => tab.id === 'editor') ? [id] : []);
-  expect(editorPages.sort()).toEqual(workloadPages.map(({ page }) => page).sort());
-});
-
 it.each(workloadPages)('opens the exact $kind source without loading it on Overview', async ({ page, kind, type }) => {
   const host = page === 'pod' ? initial : workload(type);
   const apiVersion = host.record.representation.id.slice('kubernetes.object.v1/'.length);

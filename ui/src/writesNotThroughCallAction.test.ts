@@ -86,7 +86,7 @@ async function saveWorkload(): Promise<void> {
 }
 
 /** The values of the runtime that the Editor's modules may use. Its one write is `runAction`; an addition here is a second way out of the Editor. */
-const EDITOR_RUNTIME = ['exactBody', 'extensionRootOf', 'jsonToValue', 'runAction', 'useBinding'];
+const EDITOR_RUNTIME = ['exactBody', 'extensionRootOf', 'jsonToValue', 'runAction', 'useBinding', 'valueToJSON'];
 
 /** Every value of the runtime that a module of the Editor imports by name, or reads from its namespace. */
 function editorRuntimeUses(): string[] {

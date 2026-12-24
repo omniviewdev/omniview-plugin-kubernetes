@@ -230,9 +230,10 @@ describe("the sidebar of the mock (K61.2): the kinds this plugin lists so far, i
     ).toEqual(['Pod']);
   });
 
-  it('names a page of one object by a page id of its own, the Kind in lower case, that no list page has', () => {
+  it('names a page of one object by a page id of its own, the Kind in lower case (with `-object` where a list page has that), that no list page has', () => {
     for (const kind of KINDS.filter((candidate) => candidate.detail !== undefined)) {
-      expect(kind.detail?.page, kind.kind).toBe(kind.kind.toLowerCase());
+      const id = kind.kind.toLowerCase();
+      expect(kind.detail?.page, kind.kind).toBe(id === kind.page ? `${id}-object` : id);
       expect(
         KINDS.some((other) => other.page === kind.detail?.page),
         kind.kind,
@@ -267,7 +268,6 @@ describe('the palette\'s page of a resource the host names', () => {
     const configMap = { ...address, type: 'k8s:/configmaps', scope };
     expect(read({ ...configMap, provider: 'other' })).toBeUndefined();
     expect(read({ ...configMap, type: 'k8s:apps/controllerrevisions' })).toBeUndefined();
-    expect(read({ ...configMap, type: 'k8s:/resourcequotas' })).toBeUndefined();
     expect(read({ ...configMap, id: '' })).toBeUndefined();
     expect(read({ ...configMap, scope: [] })).toBeUndefined();
     expect(read({ ...configMap, type: 'k8s:/namespaces' })).toBeUndefined();

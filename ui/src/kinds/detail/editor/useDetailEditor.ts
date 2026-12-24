@@ -5,6 +5,7 @@ import { createElement, useEffect, useMemo, useState, useSyncExternalStore, type
 import type { KindObjectView } from '../useKindObject';
 
 import { useResourceDraft } from './draft';
+import type { KindReadOnly } from './readOnly';
 import type { SourceKind } from './source';
 import { sameRepresentation, sameResource } from './sourceIdentity';
 import type * as EditorBundle from './WorkloadEditor';
@@ -42,17 +43,32 @@ function WorkloadEditor(props: ComponentProps<typeof EditorBundle.default>) {
 
 type EditorSource = Pick<DetailPageViewV1, 'source' | 'unsaved'>;
 
+/** Holds an editor to the read-only policy and to what the cluster lets the person update. A workload's has none. */
+export type WriteGuard = { readonly kindRule: KindReadOnly | undefined };
+
+/** The source hook of a guarded editor. It is made once for a page. */
+export function guardedEditor(kindRule: KindReadOnly | undefined): typeof useDetailEditor {
+  const guard: WriteGuard = { kindRule };
+  return function useGuardedEditor(source, view, kind, context, selectedConnection, exact) {
+    return useDetailEditor(source, view, kind, context, selectedConnection, exact, guard);
+  };
+}
+
 /** Keep the draft with this visit, even when the editor tab or live record is gone. */
 export function useDetailEditor(
   source: DetailSource,
   view: KindObjectView,
-  kind: SourceKind,
+  kind: SourceKind & { readonly namespaced: boolean },
   { plugin, route }: ContextV1,
   selectedConnection: string | undefined,
   exact: boolean,
+  guard?: WriteGuard,
 ): EditorSource {
   const { name = '', namespace = '' } = route.params;
-  const identity = useMemo(() => ({ kind: kind.kind, type: kind.type, name, namespace }), [kind.kind, kind.type, name, namespace]);
+  const identity = useMemo(
+    () => ({ kind: kind.kind, type: kind.type, name, namespace: kind.namespaced ? namespace : undefined }),
+    [kind.kind, kind.type, kind.namespaced, name, namespace],
+  );
   const key = JSON.stringify([plugin, route.page, route.connection, namespace, name]);
   const draft = useResourceDraft(key);
   const unsaved = useSyncExternalStore(draft.subscribe, draft.dirty);
@@ -120,6 +136,8 @@ export function useDetailEditor(
           displayed: readable,
           current: target === undefined ? undefined : observed,
           target,
+          guard,
+          route: view.readableRecord?.route,
         }),
   };
   if (presented !== undefined) {

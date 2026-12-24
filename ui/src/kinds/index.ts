@@ -13,6 +13,7 @@ import { PROVIDER, rowTarget, typeKeyOf, type KindDefinition } from './definitio
 import { deploymentDefinition } from './deployments/definition';
 import type { ObjectRef } from './detail/overview';
 import { detailPage } from './detail/page';
+import { withPage } from './detail/plain';
 import { hasOverview } from './detail/useKindDetailPage';
 import { endpointsDefinition } from './endpoints/definition';
 import { endpointSliceDefinition } from './endpointslices/definition';
@@ -80,8 +81,8 @@ export const SIDEBAR_GROUPS = [
   { id: 'access', label: 'Access control', icon: 'shield', kinds: ACCESS },
 ] as const satisfies ReadonlyArray<{ readonly id: string; readonly label: string; readonly icon: IconName; readonly kinds: readonly AnyKind[] }>;
 
-/** Every kind, in the order of the sidebar: the pages are made from it. */
-export const KINDS: readonly AnyKind[] = [...CLUSTER, ...WORKLOADS, ...CONFIG, ...NETWORK, ...STORAGE, ...ACCESS];
+/** Every kind, in the order of the sidebar, each with a page of one object: the pages are made from it. */
+export const KINDS: readonly AnyKind[] = [...CLUSTER, ...WORKLOADS, ...CONFIG, ...NETWORK, ...STORAGE, ...ACCESS].map(withPage);
 
 /** The types of the kinds, which the sidebar counts and a prefetch asks the size of: one array, so that both read one binding. */
 export const KIND_TYPES: readonly string[] = KINDS.map(({ type }) => type);
