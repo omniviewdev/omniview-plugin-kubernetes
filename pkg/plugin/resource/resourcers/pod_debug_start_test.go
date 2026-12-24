@@ -25,7 +25,7 @@ func startDebug(t *testing.T, client *fake.Clientset, uid string, params map[str
 	input := debugInput()
 	input.Params = params
 	request := debugActionRequest(t, input)
-	request.Action = "kubernetes.debug-start.v1"
+	request.Action = "debug-start"
 	if uid != "" {
 		request.Reference.Incarnation = &uid
 	}
@@ -44,7 +44,7 @@ func TestPodDebugStartAsksForNothingThePageKnows(t *testing.T) {
 	for _, action := range actions {
 		found[action.ID] = action
 	}
-	start, ok := found["kubernetes.debug-start.v1"]
+	start, ok := found["debug-start"]
 	require.True(t, ok)
 	assert.True(t, start.Hidden, "the page draws the form")
 	// The host asks in a window of its own for a destructive action, and the shell could not be opened from a press that is then over.

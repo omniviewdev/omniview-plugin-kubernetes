@@ -186,7 +186,7 @@ func (p *PodResourcer) ExecuteAction(ctx context.Context, client *clients.Client
 // The one action of the Pod page's debug form (the new UI): a restricted debug container, from the image and the target the
 // person chose. Nothing the reference knows is asked, and the host asks no question in a window of its own: the form is where
 // the person says yes, and the press that says it has opened the terminal that waits for the container (`debugwait`).
-const debugStartAction = "kubernetes.debug-start.v1"
+const debugStartAction = "debug-start"
 
 var errPodReplaced = errors.New("Pod UID changed")
 

@@ -130,7 +130,7 @@ describe('Debug container: the form', () => {
     expect(request).toEqual({ record, route: { page: 'pod', params: { namespace: 'checkout', name: 'cart-api', ...params } }, params, title: `cart-api/${name}` });
     expect(runAction).toHaveBeenCalledWith({
       pluginID: 'kubernetes',
-      request: { route: record?.route, reference: record?.record.reference, action: 'kubernetes.debug-start.v1', input: jsonToValue({ name, image: 'nicolaka/netshoot:v0.14', targetContainerName: 'app' }) },
+      request: { route: record?.route, reference: record?.record.reference, action: 'debug-start', input: jsonToValue({ name, image: 'nicolaka/netshoot:v0.14', targetContainerName: 'app' }) },
     });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });

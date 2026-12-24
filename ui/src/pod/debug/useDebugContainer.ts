@@ -14,10 +14,10 @@ import { runningContainers } from '../terminal/containers';
 import { DebugSheet, type DebugAccess } from './DebugSheet';
 
 // Debug a container: one action on a Pod, and on a running container of it. A small form asks for an image and the container to inspect (`DebugSheet.tsx`); everything else is the object on screen's. "Start debugging" opens a terminal in the press
-// itself (the host opens one only from a user action) on a debug container that is not there yet, and then adds it (`kubernetes.debug-start.v1`): the plugin's backend holds the terminal until the container runs and starts its shell
+// itself (the host opens one only from a user action) on a debug container that is not there yet, and then adds it (`debug-start`): the plugin's backend holds the terminal until the container runs and starts its shell
 // (`pkg/plugin/exec/pod_shell_session.go`). What stops the container from running is said in the terminal; what stops it from being added is said there and in the header's operation slot.
 
-export const DEBUG_START_ACTION = 'kubernetes.debug-start.v1';
+export const DEBUG_START_ACTION = 'debug-start';
 export const DEBUG_ACCESS_ACTION = 'kubernetes.debug-access.v1';
 
 const NO_TERMINAL = 'This version of Omniview cannot open a terminal.';
