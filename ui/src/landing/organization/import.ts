@@ -145,9 +145,10 @@ export type Plan = {
   readonly color: Part<Color>;
   readonly recent: Part<number>;
   readonly folder: Part<Draft>;
-  /** Old ids that no connection listed has as its context, and that two or more have (applied to none). */
+  /** Old ids that no connection listed has as its context. */
   readonly none: readonly string[];
-  readonly many: readonly string[];
+  /** Old ids that two or more have, with the kinds that are applied to none of them. A name is not one: it goes to all of them. */
+  readonly many: ReadonlyArray<readonly [id: string, marks: ReadonlyArray<(typeof MARKS)[number]>]>;
   /** How many old ids were read, done or not. */
   readonly read: number;
   /** The previous keys that could not be read, by what the sheet calls them: nothing of them is imported, and the record is not dated, so that the offer can return. */
@@ -225,7 +226,7 @@ export function planOf(old: Old, listed: ReadonlyArray<Nameable & { readonly id:
   }
 
   const [name, pin, tags, note, color, recent] = [part<string>(), part(), part<readonly string[]>(), part<string>(), part<Color>(), part<number>()];
-  const [seen, none, many] = [new Set<string>(), new Set<string>(), new Set<string>()];
+  const [seen, none, many] = [new Set<string>(), new Set<string>(), new Map<string, Array<(typeof MARKS)[number]>>()];
   for (const [id, raw] of old.names) {
     const to = cleaned(raw);
     // A connection is called by its context until it is named: that name says nothing.
@@ -248,12 +249,12 @@ export function planOf(old: Old, listed: ReadonlyArray<Nameable & { readonly id:
     }
   }
 
-  const each = <X>(mark: string, rows: ReadonlyArray<readonly [string, X]>, visit: (one: Found, x: X) => void): void => {
+  const each = <X>(mark: (typeof MARKS)[number], rows: ReadonlyArray<readonly [string, X]>, visit: (one: Found, x: X) => void): void => {
     for (const [id, x] of rows) {
       seen.add(id);
       const found = byContext.get(id) ?? [];
       if (record.marks.get(id)?.includes(mark) !== true) {
-        if (found.length === 1) { visit({ id, key: found[0].id, name: connectionName(found[0], listed) }, x); } else { (found.length === 0 ? none : many).add(id); }
+        if (found.length === 1) { visit({ id, key: found[0].id, name: connectionName(found[0], listed) }, x); } else if (found.length === 0) { none.add(id); } else { many.set(id, [...(many.get(id) ?? []), mark]); }
       }
     }
   };

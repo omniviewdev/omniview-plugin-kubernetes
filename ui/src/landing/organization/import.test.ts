@@ -88,7 +88,7 @@ describe('the old ids', () => {
     const ids = ['prod-use1', 'prod-apse2', 'gone', 'PROD-EU', ' kind-dev', 'kind-dev', '__proto__', 'constructor', 'toString', 'none-1', '7', 'caf\u00e9', 'cafe\u0301'];
     const plan = planOf(legacy(ids), LISTED, held(), record());
     expect(keys(plan.pin.add)).toEqual(['use1-1', 'dev-1', 'proto-1', 'cafe-1']);
-    expect([plan.none, plan.many, plan.read]).toEqual([['gone', 'PROD-EU', ' kind-dev', 'constructor', 'toString', 'none-1', '7', 'cafe\u0301'], ['prod-apse2'], 13]);
+    expect([plan.none, plan.many, plan.read]).toEqual([['gone', 'PROD-EU', ' kind-dev', 'constructor', 'toString', 'none-1', '7', 'cafe\u0301'], [['prod-apse2', ['pin']]], 13]);
   });
 
   it('are left out of a plan that the record holds the mark of the kind for, and the others of the same id are still offered; pins are kept when pinned already (at the limit too) and counted against the limit: what does not fit is left out whole, in order', () => {

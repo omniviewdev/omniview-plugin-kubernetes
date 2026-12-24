@@ -134,11 +134,20 @@ describe('the names', () => {
     await mount({ overrides: { 'prod-dup': { displayName: 'Production East' } } });
     await press('Review…');
     expect(list('Names')).toEqual(['prod-dupProduction East', 'prod-dupProduction East']);
+    expect(within(sheet()).queryByRole('list', { name: 'Not imported' })).toBeNull();
     expect(handle.rename).not.toHaveBeenCalled();
 
     await press('Import', sheet());
     expect(handle.rename.mock.calls).toEqual([['dup-a', 'Production East'], ['dup-b', 'Production East']]);
     expect(within(sheet()).getByRole('status').textContent).toBe('Imported: 2 names');
+  });
+});
+
+describe('what one context of two kubeconfigs does not get', () => {
+  it('is named by its kind, so that it is not read as the whole cluster beside its imported name', async () => {
+    await mount({ legacy: ['prod-dup'], overrides: { 'prod-dup': { displayName: 'Production East', tags: ['prod'] } } });
+    await press('Review…');
+    expect(list('Not imported')).toEqual(['prod-dupPins, Tags · In two kubeconfigs']);
   });
 });
 
@@ -215,7 +224,7 @@ describe('the offer', () => {
       ['prod-use1Closest: Amber'],
       ['prod-use1', 'kind-dev'],
     ]);
-    expect([list('Not imported'), world.swaps]).toEqual([['prod-apse2Tags · Already set', 'prod-apse2Notes · Too long', 'kind-devColours · No match: Pink', 'gone-clusterNot found', 'gone-twoNot found', 'prod-dupIn two kubeconfigs'], []]);
+    expect([list('Not imported'), world.swaps]).toEqual([['prod-apse2Tags · Already set', 'prod-apse2Notes · Too long', 'kind-devColours · No match: Pink', 'gone-clusterNot found', 'gone-twoNot found', 'prod-dupPins · In two kubeconfigs'], []]);
     expect(sheet().querySelectorAll('p')).toHaveLength(0);
 
     await press('Import', sheet());
@@ -229,7 +238,7 @@ describe('the offer', () => {
       imported: { connections: { 'prod-use1': ['name', 'pin', 'tags', 'note', 'color', 'recent'], 'prod-apse2': ['pin', 'tags'], 'kind-dev': ['pin', 'tags', 'recent'] } },
     });
     expect(within(sheet()).getByRole('status')).toHaveTextContent('Imported: 1 name, 3 pins, 2 sets of tags, 1 note, 1 colour, and 2 recent connections');
-    expect([list('Not imported'), within(sheet()).queryByRole('button', { name: /^Import/ }), review()]).toEqual([['prod-apse2Notes · Too long', 'kind-devColours · No match: Pink', 'gone-clusterNot found', 'gone-twoNot found', 'prod-dupIn two kubeconfigs'], null, null]);
+    expect([list('Not imported'), within(sheet()).queryByRole('button', { name: /^Import/ }), review()]).toEqual([['prod-apse2Notes · Too long', 'kind-devColours · No match: Pink', 'gone-clusterNot found', 'gone-twoNot found', 'prod-dupPins · In two kubeconfigs'], null, null]);
 
     fireEvent.click(within(sheet()).getAllByRole('button', { name: 'Close' }).at(-1) as HTMLElement);
     await press('Open');
@@ -306,7 +315,7 @@ describe('the offer', () => {
     const disks = await mount({ ...full, broken: OVERRIDES_OLD });
     expect(screen.getByText('Import from the previous version')).toBeInTheDocument();
     await press('Review…');
-    expect([within(sheet()).queryByRole('list', { name: 'Tags' }), list('Not imported')]).toEqual([null, ['prod-use1Recent · Log is full', 'kind-devRecent · Log is full', 'gone-clusterNot found', 'prod-dupIn two kubeconfigs', 'Tags, notes and coloursCould not be read']]);
+    expect([within(sheet()).queryByRole('list', { name: 'Tags' }), list('Not imported')]).toEqual([null, ['prod-use1Recent · Log is full', 'kind-devRecent · Log is full', 'gone-clusterNot found', 'prod-dupPins · In two kubeconfigs', 'Tags, notes and coloursCould not be read']]);
     await press('Import', sheet());
     expect(within(sheet()).getByRole('status')).toHaveTextContent('Imported: 3 pins');
     expect([world.swaps, disks[RECORD].stored()]).toEqual([[ORGANIZATION, RECORD], { version: 1, imported: { connections: { 'prod-use1': ['pin'], 'prod-apse2': ['pin'], 'kind-dev': ['pin'] } } }]);
@@ -326,7 +335,7 @@ describe('the offer', () => {
   it('leaves out, whole and in order, the pins that do not fit under the limit of pins, and draws at most 100 rows of a list with the count exact', async () => {
     await mount({ legacy: OLD, organization: { version: 1, pins: Array.from({ length: LIMITS.pins - 1 }, (_, at) => `p${String(at)}`) } });
     await press('Open');
-    expect([list('Pins'), list('Not imported')]).toEqual([['prod-use1'], ['prod-apse2Pins · Over the limit', 'kind-devPins · Over the limit', 'gone-clusterNot found', 'prod-dupIn two kubeconfigs']]);
+    expect([list('Pins'), list('Not imported')]).toEqual([['prod-use1'], ['prod-apse2Pins · Over the limit', 'kind-devPins · Over the limit', 'gone-clusterNot found', 'prod-dupPins · In two kubeconfigs']]);
     cleanup();
     const many = Array.from({ length: 105 }, (_, at) => `ctx-${String(at)}`);
     world.listed = many.map((name, at) => context(`k-${String(at)}`, name));
@@ -373,7 +382,7 @@ describe('the offer', () => {
     for (const broken of [GROUPS_OLD, SECTIONS_OLD]) {
       const disks = await mount({ legacy: OLD, groups: GROUPS, sections: SECTIONS, broken });
       await press('Review…');
-      expect([list('Not imported'), within(sheet()).queryByRole('list', { name: 'Folders' })]).toEqual([['gone-clusterNot found', 'prod-dupIn two kubeconfigs', 'FoldersCould not be read'], null]);
+      expect([list('Not imported'), within(sheet()).queryByRole('list', { name: 'Folders' })]).toEqual([['gone-clusterNot found', 'prod-dupPins · In two kubeconfigs', 'FoldersCould not be read'], null]);
       await press('Import', sheet());
       expect([broken, world.swaps, Object.keys(disks[RECORD].stored() as object).includes('at')]).toEqual([broken, [ORGANIZATION, RECORD], false]);
       cleanup();
