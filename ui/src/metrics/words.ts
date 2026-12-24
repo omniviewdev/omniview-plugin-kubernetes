@@ -1,0 +1,47 @@
+import { formatUnit, type SignalStatus, type UnitId } from '@omniviewdev/kit';
+import type { SignalResult } from '@omniviewdev/runtime/ui/v2';
+
+// What the pages say of CPU and memory: the signals they read, and why a value is not there. A value that is absent is a dash with its reason, never 0.
+
+export type Resource = 'cpu' | 'memory';
+
+export const RESOURCES = [
+  { id: 'cpu', label: 'CPU', signal: 'cpu.usage', unit: 'cores' },
+  { id: 'memory', label: 'Memory', signal: 'memory.working_set', unit: 'bytes' },
+] as const;
+
+export const SIGNALS: readonly string[] = RESOURCES.map(({ signal }) => signal);
+
+const NO_SAMPLE = 'No sample (not running, or older than 2 minutes).';
+export const UNREAD = 'Could not be read.';
+
+/** Why a current value is not there. `ok` is here for an answer with no number in it. */
+export const CURRENT_WORDS: Readonly<Record<SignalStatus, string>> = {
+  ok: NO_SAMPLE,
+  missing: NO_SAMPLE,
+  unsupported: 'No metrics server in this cluster.',
+  denied: 'The cluster refused this metrics read.',
+  failed: UNREAD,
+  invalid_context: UNREAD,
+  invalid_mapping: UNREAD,
+  ambiguous: UNREAD,
+};
+
+/** What is known of one current value: still being read, the value, or why there is none. */
+export type MetricRead =
+  | { readonly kind: 'pending' }
+  | { readonly kind: 'value'; readonly value: number }
+  | { readonly kind: 'none'; readonly reason: string };
+
+/** A current value as the host answered it. */
+export function currentRead({ status, series }: SignalResult): MetricRead {
+  const value = status === 'ok' ? series[0]?.values[0] : undefined;
+  return value === undefined || value === null ? { kind: 'none', reason: CURRENT_WORDS[status] } : { kind: 'value', value };
+}
+
+/** A usage as a share of what bounds it (`24% of the limit (500 m)`), and the tone from 70% (warning) and from 90% (error). */
+export function shareOf(used: number, bound: { readonly value: number; readonly words: string }, unit: UnitId) {
+  const share = used / bound.value;
+  const tone = share >= 0.9 ? ('error' as const) : share >= 0.7 ? ('warning' as const) : undefined;
+  return { words: `${formatUnit(share, 'ratio')} of ${bound.words} (${formatUnit(bound.value, unit)})`, ...(tone === undefined ? {} : { tone }) };
+}

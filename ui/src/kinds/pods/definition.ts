@@ -3,6 +3,7 @@ import { podTabs } from '@omniviewdev/kubernetes-extension-points';
 import { useRowCapabilities } from '../../extensions/capabilities';
 import { podMenu } from '../../extensions/pod';
 import { rowMenu } from '../../extensions/row';
+import { podBound } from '../../metrics/bounds';
 import { column, typeOf, type KindDefinition, type KindDetail } from '../definition';
 import { ageCell, countCell, none, ratioCell, refCell, statusCell, textCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
@@ -10,7 +11,7 @@ import { resourceFilters } from '../resourceFilters';
 import { podRecord, podRow, podRows, podSearchText, type PodRow } from './row';
 
 // The Pod definition: the shape of the mock's definition record (docs/ui-next/slices/1a-pods-list.md 2.4; MOCK k8s-resource-definitions.js:1053-1086) with the Pods columns of PRINTER.Pod
-// (:737-742). The generic list page and the data hook read it; they know no Pod rule of their own. CPU and Memory are not here (tier B, plan 1.2).
+// (:737-742). The generic list page and the data hook read it; they know no Pod rule of their own.
 
 const identity = { group: '', version: 'v1', resource: 'pods' } as const;
 
@@ -136,6 +137,7 @@ export const podDefinition: KindDefinition<PodRow> & { readonly detail: KindDeta
   page: 'pods',
   tile: { icon: 'box', tone: 'blue' },
   model: { row: podRow, rows: podRows, searchText: podSearchText, record: podRecord },
+  metrics: { before: 'age', bound: (row, resource) => podBound(podRecord(row), resource) },
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('ready', 'Ready', 'fixed', 59, 'right', 'ratio'),

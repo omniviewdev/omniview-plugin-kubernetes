@@ -412,6 +412,8 @@ describe('podsPage: what it contributes', () => {
       'Ready',
       'Status',
       'Restarts',
+      'CPU',
+      'Memory',
       'Age',
       'Node',
       'IP',

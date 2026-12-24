@@ -1,0 +1,189 @@
+import type { ContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
+import * as runtime from '@omniviewdev/runtime/ui/v2';
+import type { SignalResult, TableSignalDemand } from '@omniviewdev/runtime/ui/v2';
+import { cleanup, render, screen, within } from '@testing-library/react';
+import { Fragment } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { KindDefinition, KindRow } from '../kinds/definition';
+import { detailTarget } from '../kinds/index';
+import { listPage } from '../kinds/list';
+import { nodeDefinition } from '../kinds/nodes/definition';
+import { podDefinition } from '../kinds/pods/definition';
+import { hostRecord } from '../kinds/testing';
+import * as kindRows from '../kinds/useKindRows';
+
+// The CPU and Memory columns of the Pods and Nodes lists, drawn by the lists' own page hook and cells from what the host's signals answer.
+
+const host = vi.hoisted(() => ({ demand: undefined as unknown, asked: [] as unknown[] }));
+
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => ({
+  ...(await importActual<typeof runtime>()),
+  useConnections: () => ({ connections: { data: [{ id: 'kind-a', name: 'kind-a', labels: {}, data: { context: 'kind-a' } }], isPending: false } }),
+  useConnectionMetadata: () => ({ supported: false, transportAvailable: false, isLoading: false, error: undefined, snapshot: undefined, refresh: () => undefined }),
+  useTableSignalDemand: (options: unknown) => {
+    host.asked.push(options);
+    return host.demand;
+  },
+}));
+vi.mock('../kinds/useKindRows', async (importActual) => ({ ...(await importActual<typeof kindRows>()), useKindRows: vi.fn() }));
+
+const register = vi.fn((_body: object) => () => undefined);
+
+const sample = (value: number): SignalResult => ({ status: 'ok', message: undefined, truncated: false, series: [{ labels: [], unit: undefined, display: undefined, times: [1], values: [value] }] });
+const refused = (status: SignalResult['status']): SignalResult => ({ status, message: undefined, series: [], truncated: false });
+
+/** What the host answered of the rows, by the row's name. */
+function answer(results: Readonly<Record<string, Readonly<Record<string, SignalResult>>>>, over: Partial<TableSignalDemand> = {}): void {
+  host.demand = {
+    metrics: new Map(Object.entries(results).map(([name, signals]) => [name, new Map(Object.entries(signals))])),
+    register,
+    tokenFor: (body: object) => (body as KindRow).name,
+    isLoading: false,
+    isLoadingFor: () => false,
+    isFetching: false,
+    error: undefined,
+    refresh: async () => undefined,
+    ...over,
+  } satisfies TableSignalDemand;
+}
+
+const pod = (name: string, containers: ReadonlyArray<{ readonly requests?: object; readonly limits?: object }>) =>
+  podDefinition.model.row(
+    hostRecord({
+      metadata: { name, namespace: 'shop' },
+      spec: { containers: containers.map((resources, at) => ({ name: `c${at}`, resources })) },
+      status: { phase: 'Running' },
+    }),
+  );
+
+const node = (name: string) => nodeDefinition.model.row(hostRecord({ metadata: { name }, status: { capacity: { cpu: '4', memory: '8Gi' } } }, undefined, 'k8s:/nodes'));
+
+/** The list's page hook, with the CPU and Memory cells of the rows that are on screen. */
+function show<TRow extends KindRow>(kind: KindDefinition<TRow>, rows: readonly TRow[], mounted: readonly TRow[] = rows) {
+  vi.mocked(kindRows.useKindRows).mockReturnValue({
+    filtering: { contextKey: 'k', access: 'readable', received: 'snapshot', enumeration: 'exhausted' },
+    state: { kind: 'loaded' },
+    failure: undefined,
+    rows,
+    complete: true,
+    refreshing: false,
+    connect: async () => undefined,
+    refresh: async () => undefined,
+  } as never);
+  const page = listPage(kind, detailTarget);
+  const context: ContextV1 = { plugin: 'kubernetes', route: { page: kind.page, connection: 'kind-a', params: {} } };
+  const columns = page.definition.columns.filter(({ id }) => id === 'cpu' || id === 'memory');
+  function Table() {
+    page.usePage(context);
+    return (
+      <>
+        {mounted.map((row) => (
+          <div key={row.key} data-testid={row.name}>
+            {columns.map((column) => (
+              <Fragment key={column.id}>{column.cell(row)}</Fragment>
+            ))}
+          </div>
+        ))}
+      </>
+    );
+  }
+
+  render(<Table />);
+  return { page, columns };
+}
+
+const said = (name: string) =>
+  within(screen.getByTestId(name))
+    .getAllByRole('img')
+    .map((cell) => cell.getAttribute('aria-label'));
+
+beforeEach(() => {
+  host.asked.length = 0;
+  register.mockClear();
+  answer({});
+});
+afterEach(cleanup);
+
+describe('the CPU and Memory columns', () => {
+  it('a Pod with a limit shows its CPU as a share of it', () => {
+    const web = pod('web', [
+      { requests: { cpu: '50m' }, limits: { cpu: '200m', memory: '128Mi' } },
+      { requests: { cpu: '50m' }, limits: { cpu: '300m', memory: '128Mi' } },
+    ]);
+    answer({ web: { 'cpu.usage': sample(0.12), 'memory.working_set': sample(64 * 1024 ** 2) } });
+    show(podDefinition, [web]);
+
+    expect(said('web')).toEqual([expect.stringContaining('120 m: 24% of the limit (500 m)'), expect.stringContaining('64 MiB: 25% of the limit (256 MiB)')]);
+  });
+
+  it('a Pod is measured against its request where a container has no limit, and alone where one has neither', () => {
+    const requested = pod('requested', [{ requests: { cpu: '100m' }, limits: { cpu: '200m' } }, { requests: { cpu: '100m' } }]);
+    const bare = pod('bare', [{ requests: { cpu: '100m' } }, {}]);
+    const measured = { 'cpu.usage': sample(0.12), 'memory.working_set': sample(64 * 1024 ** 2) };
+    answer({ requested: measured, bare: measured });
+    show(podDefinition, [requested, bare]);
+
+    expect(said('requested')[0]).toContain('120 m: 60% of the request (200 m)');
+    expect(screen.getByTestId('bare')).toHaveTextContent('120 m64 MiB');
+    expect(within(screen.getByTestId('bare')).queryByRole('img')).toBeNull();
+  });
+
+  it('a Node is measured against its capacity', () => {
+    answer({ worker: { 'cpu.usage': sample(3.8), 'memory.working_set': sample(2 * 1024 ** 3) } });
+    show(nodeDefinition, [node('worker')]);
+
+    expect(said('worker')).toEqual([expect.stringContaining('3.8 cores: 95% of capacity (4 cores)'), expect.stringContaining('2 GiB: 25% of capacity (8 GiB)')]);
+  });
+
+  it('a row with no sample shows a dash and its reason, not 0', () => {
+    answer({ web: { 'cpu.usage': refused('missing'), 'memory.working_set': refused('missing') } });
+    show(podDefinition, [pod('web', [{ limits: { cpu: '1' } }])]);
+
+    const reason = 'Not applicable: No sample (not running, or older than 2 minutes).';
+    expect(said('web')).toEqual([reason, reason]);
+    expect(screen.getByTestId('web')).not.toHaveTextContent('0');
+  });
+
+  it('unsupported says there is no metrics server', () => {
+    answer({ web: { 'cpu.usage': refused('unsupported'), 'memory.working_set': refused('unsupported') } });
+    show(podDefinition, [pod('web', [{}])]);
+
+    expect(said('web')).toEqual(['Not applicable: No metrics server in this cluster.', 'Not applicable: No metrics server in this cluster.']);
+  });
+
+  it('denied says the cluster refused', () => {
+    answer({ worker: { 'cpu.usage': refused('denied'), 'memory.working_set': refused('failed') } });
+    show(nodeDefinition, [node('worker')]);
+
+    expect(said('worker')).toEqual(['Not applicable: The cluster refused this metrics read.', 'Not applicable: Could not be read.']);
+  });
+
+  it('says it is reading while there is no answer yet', () => {
+    answer({}, { isLoadingFor: () => true });
+    show(podDefinition, [pod('web', [{}])]);
+
+    expect(screen.getByTestId('web')).toHaveTextContent('ReadingReading');
+  });
+
+  it('the demand names the two signals, no window, and only mounted rows', () => {
+    const rows = [pod('web', [{}]), pod('off-screen', [{}])];
+    show(podDefinition, rows, rows.slice(0, 1));
+
+    expect(host.asked.at(-1)).toMatchObject({ ownerConnectionID: 'kind-a', resourceKey: 'k8s:/pods', signalIDs: ['cpu.usage', 'memory.working_set'], intervalMs: 30_000, enabled: true });
+    expect(host.asked.at(-1)).not.toHaveProperty('window');
+    expect(new Set(register.mock.calls.map(([body]) => (body as KindRow).name))).toEqual(new Set(['web']));
+  });
+
+  it('are shown by default, between what a list says of a row and its age, and do not sort', () => {
+    const lists = [podDefinition, nodeDefinition].map((kind) => listPage(kind as KindDefinition<KindRow>, detailTarget).definition.columns);
+    for (const columns of lists) {
+      const measured = columns.filter(({ id }) => id === 'cpu' || id === 'memory');
+      expect(measured.map(({ header, defaultHidden }) => [header, defaultHidden])).toEqual([['CPU', undefined], ['Memory', undefined]]);
+      for (const column of measured) {
+        expect(column).not.toHaveProperty('sortKey');
+        expect(column).not.toHaveProperty('sortKind');
+      }
+    }
+  });
+});

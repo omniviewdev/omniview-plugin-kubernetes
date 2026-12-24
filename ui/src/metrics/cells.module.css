@@ -1,0 +1,8 @@
+/* A CPU or memory cell, inside its column: one wider than the column is cut at its edge, never drawn over the next column. */
+.fit,
+.text {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
