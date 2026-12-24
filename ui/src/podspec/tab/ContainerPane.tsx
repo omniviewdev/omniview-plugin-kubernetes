@@ -85,7 +85,8 @@ export function ContainerPane({ subject, kind, name, objects, resolve, actions, 
         platform={models.platform}
         onVariable={onVariable}
         logs={live?.logs(name)}
-        shell={kind === 'regular' ? live?.shell(name) : undefined}
+        shell={kind === 'init' ? undefined : live?.shell(name)}
+        debug={kind === 'regular' ? live?.debug(name) : undefined}
       />
       <SectionGrid sections={sections} />
     </div>

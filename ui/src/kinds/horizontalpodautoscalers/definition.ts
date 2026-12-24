@@ -3,6 +3,7 @@ import { ageCell, countCell, namesCell, statusCell, textCell } from '../display'
 import { member, text } from '../object';
 import { resourceFilters } from '../resourceFilters';
 
+import { horizontalPodAutoscalerOverview } from './detail';
 import {
   horizontalPodAutoscalerRecord,
   horizontalPodAutoscalerRow,
@@ -129,4 +130,10 @@ export const horizontalPodAutoscalerDefinition: KindDefinition<HorizontalPodAuto
         ageCell(createdAt, 'The HorizontalPodAutoscaler has no creation time.'),
     },
   ],
+  detail: {
+    page: 'horizontalpodautoscaler',
+    identity: ['namespace', 'name'],
+    overview: horizontalPodAutoscalerOverview,
+    hostDelete: true,
+  },
 };

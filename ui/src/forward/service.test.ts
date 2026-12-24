@@ -7,7 +7,7 @@ import type { KindSessionInput } from '../kinds/definition';
 import { serviceDefinition } from '../kinds/services/definition';
 import { hostRecord } from '../kinds/testing';
 
-import { inside, panelOf, refusal, session } from './forward.testing';
+import { inside, panelOf, refusal, session, startForward } from './forward.testing';
 
 // Forward port is the Service's primary header command. For one port the page gives the header a
 // command that forwards it, for several a command that is a menu button of the ports (the kit's `PageHeaderCommand.menu`), and for none a command that says why it cannot. What pressing it asks of the host is the Service's own key, the Service's port
@@ -49,17 +49,19 @@ function mount(object: unknown = service(), over: Partial<KindSessionInput> = {}
   };
   const hook = renderHook((props: KindSessionInput) => useSessions(props), { initialProps: { ...base, ...over } });
   const command = () => hook.result.current.commands?.primary;
-  return { forward, record, hook, command };
+  const start = (select: () => void) => {
+    act(select);
+    startForward(hook.result.current.dialog);
+  };
+  return { forward, record, hook, command, start };
 }
 
 describe('the Forward port command of a Service\'s page, for one port', () => {
   it('is the one command that does something, and pressing it asks the host for the Service by its key, its port and the part of its record the forwarder reads', () => {
-    const { forward, record, command } = mount();
+    const { forward, record, command, start } = mount();
     expect(command()?.disabledReason).toBeUndefined();
     forward.mockReturnValue(new Promise(() => undefined));
-    act(() => {
-      command()?.onSelect();
-    });
+    start(() => command()?.onSelect());
     expect(forward).toHaveBeenCalledTimes(1);
     // Exactly these members. The port is the Service's, the one its clients dial (80), and not the Pods' (8080): the forwarder maps it through the ports in the body, which hold the exact numbers and the name a `targetPort` may be.
     expect(forward).toHaveBeenCalledWith({
@@ -73,22 +75,18 @@ describe('the Forward port command of a Service\'s page, for one port', () => {
   });
 
   it('says it waits for the host while the host works, as its reason, and says it is forwarding in the header\'s operation slot', () => {
-    const { forward, hook, command } = mount();
+    const { forward, hook, command, start } = mount();
     forward.mockReturnValue(new Promise(() => undefined));
-    act(() => {
-      command()?.onSelect();
-    });
+    start(() => command()?.onSelect());
     expect(command()?.disabledReason).toBe('Waiting for the host to forward port 80');
     expect(hook.result.current.operation).toEqual({ title: 'Forward port 80 of cart-api', state: 'running', text: 'Forwarding port 80 of cart-api', progress: 'indeterminate' });
   });
 
   it('is at rest once the host has answered, and says what the host refused with in the host\'s own words: the Pods the Service reaches are the host\'s to find, and a Service whose Pods do not run is refused there', async () => {
-    const { forward, hook, command } = mount();
+    const { forward, hook, command, start } = mount();
     const first = Promise.withResolvers<PortForwardSessionV1>();
     forward.mockReturnValueOnce(first.promise);
-    act(() => {
-      command()?.onSelect();
-    });
+    start(() => command()?.onSelect());
     await act(async () => {
       first.reject(refusal('UNAVAILABLE', 'no running pods found matching selector "app=cart-api"'));
       await first.promise.catch(() => undefined);
@@ -97,9 +95,7 @@ describe('the Forward port command of a Service\'s page, for one port', () => {
     expect(command()?.disabledReason).toBeUndefined();
     const second = Promise.withResolvers<PortForwardSessionV1>();
     forward.mockReturnValueOnce(second.promise);
-    act(() => {
-      command()?.onSelect();
-    });
+    start(() => command()?.onSelect());
     await act(async () => {
       second.resolve(session());
       await second.promise;
@@ -112,27 +108,23 @@ describe('the Forward port command of a Service\'s page, for several ports', () 
   const SEVERAL = service([HTTP, HTTPS, { name: 'dns', protocol: 'UDP', port: 53 }]);
 
   it('is a menu button of the TCP ports, by the number the Service serves and its name, and does nothing when pressed itself: the person chooses the port', () => {
-    const { forward, hook, command } = mount(SEVERAL);
+    const { forward, hook, command, start } = mount(SEVERAL);
     expect(command()).toMatchObject({
       menu: [
-        { kind: 'action', id: 'forward-port:0', label: 'Forward port 80 (http)', disabled: false, onSelect: expect.any(Function) },
-        { kind: 'action', id: 'forward-port:1', label: 'Forward port 443 (https)', disabled: false, onSelect: expect.any(Function) },
+        { kind: 'action', id: 'forward-port:0', label: 'Forward port 80 (http)…', disabled: false, onSelect: expect.any(Function) },
+        { kind: 'action', id: 'forward-port:1', label: 'Forward port 443 (https)…', disabled: false, onSelect: expect.any(Function) },
       ],
     });
     expect(command()?.disabledReason).toBeUndefined();
-    act(() => {
-      command()?.onSelect();
-    });
+    start(() => command()?.onSelect());
     expect(forward).not.toHaveBeenCalled();
     expect(hook.result.current.operation).toBeUndefined();
   });
 
   it('forwards the port that is chosen: the Service\'s own port, with the whole of the ports in the body, so that the forwarder finds the one asked for', () => {
-    const { forward, record, command } = mount(SEVERAL);
+    const { forward, record, command, start } = mount(SEVERAL);
     forward.mockReturnValue(new Promise(() => undefined));
-    act(() => {
-      inside(command()?.menu ?? [])[1]?.onSelect();
-    });
+    start(() => inside(command()?.menu ?? [])[1]?.onSelect());
     expect(forward).toHaveBeenCalledTimes(1);
     expect(forward).toHaveBeenCalledWith({
       resourceId: 'cart-api',
@@ -145,11 +137,9 @@ describe('the Forward port command of a Service\'s page, for several ports', () 
   });
 
   it('says the ports wait for the host while it works, in the menu, and leaves the button to open it', () => {
-    const { forward, hook, command } = mount(SEVERAL);
+    const { forward, hook, command, start } = mount(SEVERAL);
     forward.mockReturnValue(new Promise(() => undefined));
-    act(() => {
-      inside(command()?.menu ?? [])[0]?.onSelect();
-    });
+    start(() => inside(command()?.menu ?? [])[0]?.onSelect());
     expect(command()?.disabledReason).toBeUndefined();
     expect(inside(command()?.menu ?? []).map((action) => action.disabled)).toEqual(['Waiting for the host to forward port 80', 'Waiting for the host to forward port 80']);
     expect(hook.result.current.operation).toMatchObject({ state: 'running', text: 'Forwarding port 80 of cart-api' });
@@ -167,12 +157,10 @@ describe('the Forward port command of a Service\'s page, when it cannot be press
     ['no port', service([]), {}, 'This Service declares no TCP port to forward.'],
     ['only ports that are not TCP', service([{ name: 'dns', protocol: 'UDP', port: 53 }, { name: 'sig', protocol: 'SCTP', port: 9999 }]), {}, 'This Service declares no TCP port to forward.'],
   ])('says why, as the command\'s reason, for %s, with no menu to open, and asks the host for nothing', (_, object, over, reason) => {
-    const { forward, hook, command } = mount(object, over);
+    const { forward, hook, command, start } = mount(object, over);
     expect(command()?.disabledReason).toBe(reason);
     expect(command()?.menu).toBeUndefined();
-    act(() => {
-      command()?.onSelect();
-    });
+    start(() => command()?.onSelect());
     expect(forward).not.toHaveBeenCalled();
     expect(hook.result.current.operation).toBeUndefined();
   });

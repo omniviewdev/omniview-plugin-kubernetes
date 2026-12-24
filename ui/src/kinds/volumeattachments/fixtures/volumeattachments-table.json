@@ -1,0 +1,14 @@
+{
+  "source": "kube-apiserver v1.34.0, GET /apis/storage.k8s.io/v1/volumeattachments?includeObject=Object with Accept application/json;as=Table;g=meta.k8s.io;v=v1: the object and the printer cells of one response. managedFields removed. Made by hack/kinds-capture/capture.mjs.",
+  "captures": [
+    {
+      "label": "lists-kinds.yaml and what a kind cluster holds",
+      "serverDate": "Thu, 24 Dec 2026 07:58:55 GMT",
+      "columns": ["Name","Attacher","PV","Node","Attached","Age"],
+      "priorities": [0,0,0,0,0,0],
+      "rows": [
+        {"cells":["csi-fixture-attachment","blocks.csi.example.test","pv-fixture","k8slists-control-plane",false,"116s"],"object":{"kind":"VolumeAttachment","apiVersion":"storage.k8s.io/v1","metadata":{"name":"csi-fixture-attachment","uid":"06ae7622-1e46-43af-8022-166daa7afd83","resourceVersion":"1180","creationTimestamp":"2026-12-24T07:56:59Z","annotations":{"kubectl.kubernetes.io/last-applied-configuration":"{\"apiVersion\":\"storage.k8s.io/v1\",\"kind\":\"VolumeAttachment\",\"metadata\":{\"annotations\":{},\"name\":\"csi-fixture-attachment\"},\"spec\":{\"attacher\":\"blocks.csi.example.test\",\"nodeName\":\"k8slists-control-plane\",\"source\":{\"persistentVolumeName\":\"pv-fixture\"}}}\n"}},"spec":{"attacher":"blocks.csi.example.test","source":{"persistentVolumeName":"pv-fixture"},"nodeName":"k8slists-control-plane"},"status":{"attached":false}}}
+      ]
+    }
+  ]
+}

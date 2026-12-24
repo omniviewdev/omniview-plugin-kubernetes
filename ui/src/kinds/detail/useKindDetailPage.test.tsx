@@ -510,7 +510,7 @@ describe('useKindDetailPage: the Containers tab', () => {
 
   it('stays while a failure follows the object, as the Overview does, and is not there while the object is not', () => {
     useKindObject.mockReturnValue(view({ failure: { kind: 'unreachable', message: 'raw' } }));
-    expect(Object.keys(mount({}, WITH).result.current.source.view?.tabs ?? {})).toEqual(['overview', 'containers']);
+    expect(Object.keys(mount({}, WITH).result.current.source.view?.tabs ?? {})).toEqual(['overview', 'containers', 'events']);
     cleanup();
     useKindObject.mockReturnValue(view({ state: { kind: 'loading' }, record: undefined, currentRecord: undefined }));
     expect(mount({}, WITH).result.current.source.view).toBeUndefined();

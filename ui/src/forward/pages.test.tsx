@@ -8,7 +8,7 @@ import { hasOverview, useKindDetailPage } from '../kinds/detail/useKindDetailPag
 import * as read from '../kinds/detail/useKindObject';
 import { hostRecord } from '../kinds/testing';
 
-import { panelOf } from './forward.testing';
+import { panelOf, startForward } from './forward.testing';
 
 // Workload pages place port choices in overflow. A Service uses one primary button. These tests exercise the header of each owning page.
 vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
@@ -60,7 +60,15 @@ function mount(kind: string, page: string, key: string, body: object, panel?: Pa
   }
 
   const context: ContextV1 = { plugin: 'kubernetes', route: { page, connection: CONNECTION, params: { namespace: 'checkout', name: 'cart-api' } }, panel };
-  return renderHook(() => useKindDetailPage(found, context, () => undefined)).result.current.source.view?.commands;
+  const hook = renderHook(() => useKindDetailPage(found, context, () => undefined));
+  // A press of an entry, then what the person does in the dialog the page's layer holds.
+  const forward = (select: (() => void) | undefined) => {
+    act(() => {
+      select?.();
+    });
+    startForward(hook.result.current.source.view?.layer);
+  };
+  return { ...hook.result.current.source.view?.commands, forward };
 }
 
 beforeEach(() => {
@@ -80,17 +88,15 @@ describe.each(WORKLOADS)('the Forward port item of a $kind\'s page', ({ kind, pa
   it('offers the template port in overflow and opens it for the exact workload', () => {
     const { forward, panel } = panelOf();
     forward.mockReturnValue(new Promise(() => undefined));
-    const menu = mount(kind, page, key, body, panel)?.menu ?? [];
-    expect(menu).toMatchObject([{ id: 'forward-port:0', label: 'Forward port 8080 (http)', disabled: false }]);
-    act(() => {
-      menu[0]?.onSelect?.();
-    });
+    const { menu = [], forward: press } = mount(kind, page, key, body, panel);
+    expect(menu).toMatchObject([{ id: 'forward-port:0', label: 'Forward port 8080 (http)…', disabled: false }]);
+    press(menu[0]?.onSelect);
     expect(forward).toHaveBeenCalledTimes(1);
     expect(forward).toHaveBeenCalledWith(expect.objectContaining({ resourceId: 'cart-api', resourceKey: key, remotePort: 8080 }));
   });
 
   it('explains why forwarding is unavailable when the host has no port forwarder', () => {
-    const menu = mount(kind, page, key, body, { logs: { open: vi.fn() } })?.menu;
+    const { menu } = mount(kind, page, key, body, { logs: { open: vi.fn() } });
     expect(menu).toMatchObject([{ id: 'forward-port', label: 'Forward port…', disabled: NO_PORTS }]);
   });
 });
@@ -102,23 +108,21 @@ describe('the Forward port command of a Service\'s page', () => {
     const { forward, panel } = panelOf();
     forward.mockReturnValue(new Promise(() => undefined));
     const commands = mount('Service', 'service', 'k8s:/services', service([{ name: 'http', port: 80, targetPort: 8080 }]), panel);
-    expect(commands?.primary).toMatchObject({ id: 'forward-port', label: 'Forward port…' });
-    expect(commands?.primary?.disabledReason).toBeUndefined();
-    expect(commands?.primary).not.toHaveProperty('menu');
-    expect(commands?.menu).toBeUndefined();
-    act(() => {
-      commands?.primary?.onSelect();
-    });
+    expect(commands.primary).toMatchObject({ id: 'forward-port', label: 'Forward port…' });
+    expect(commands.primary?.disabledReason).toBeUndefined();
+    expect(commands.primary).not.toHaveProperty('menu');
+    expect(commands.menu).toBeUndefined();
+    commands.forward(commands.primary?.onSelect);
     expect(forward).toHaveBeenCalledWith(expect.objectContaining({ resourceId: 'cart-api', resourceKey: 'k8s:/services', remotePort: 80 }));
   });
 
   it('is a menu button of the ports for a Service of several', () => {
     const commands = mount('Service', 'service', 'k8s:/services', service([{ name: 'http', port: 80 }, { name: 'https', port: 443 }]), panelOf().panel);
-    expect(commands?.primary?.menu?.map((item) => item.kind === 'action' && item.label)).toEqual(['Forward port 80 (http)', 'Forward port 443 (https)']);
+    expect(commands.primary?.menu?.map((item) => item.kind === 'action' && item.label)).toEqual(['Forward port 80 (http)…', 'Forward port 443 (https)…']);
   });
 
   it('says why it cannot be pressed on a host that gave the page no ports member, as its reason', () => {
     const commands = mount('Service', 'service', 'k8s:/services', service([{ name: 'http', port: 80 }]), { logs: { open: vi.fn() } });
-    expect(commands?.primary).toMatchObject({ id: 'forward-port', disabledReason: NO_PORTS });
+    expect(commands.primary).toMatchObject({ id: 'forward-port', disabledReason: NO_PORTS });
   });
 });

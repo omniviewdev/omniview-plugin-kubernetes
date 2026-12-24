@@ -7,6 +7,7 @@ import { templateReader } from '../detail/template';
 import { ageCell, mono, none, statusCell } from '../display';
 import { flag, member } from '../object';
 import { resourceFilters } from '../resourceFilters';
+import { logsRowMenu } from '../rowActions';
 
 import { jobOverview, jobPodCounts, jobRunningCounts } from './detail';
 import { completionsText, jobRecord, jobRow, jobRows, jobSearchText, type JobRow } from './row';
@@ -118,6 +119,7 @@ export const jobDefinition: KindDefinition<JobRow> = {
   ],
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
+    rowMenu: (row) => logsRowMenu(jobDefinition, row, jobPodCounts),
     identity: { tail: (row) => row.nameTail },
     filters,
   },

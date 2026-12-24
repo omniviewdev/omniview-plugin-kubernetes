@@ -4,13 +4,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path"
 	"reflect"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/distribution/reference"
+
+	"github.com/omniview/kubernetes/pkg/plugin/debugwait"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -43,6 +48,8 @@ type debugMount struct {
 
 func (p *PodResourcer) GetActions(context.Context, *clients.ClientSet) ([]sdkaction.Descriptor, error) {
 	return []sdkaction.Descriptor{{
+		// Kept for a call by its exact name. A hidden action is offered to nobody, a person or an agent: the Pod page draws its own form and asks `debugStartAction`.
+		Hidden:      true,
 		ID:          "debug-create",
 		Label:       "Add Debug Container",
 		Description: "Add a targeted ephemeral inspection container",
@@ -85,7 +92,7 @@ func (p *PodResourcer) GetActions(context.Context, *clients.ClientSet) ([]sdkact
 			Required:             []string{"podUID", "name", "targetContainerName", "image"},
 			AdditionalProperties: new(false),
 		},
-	}, podExecActionDescriptor()}, nil
+	}, podExecActionDescriptor(), debugStartDescriptor(debugStartAction), debugStartDescriptor(debugStartRootAction)}, nil
 }
 
 func (p *PodResourcer) StreamAction(context.Context, *clients.ClientSet, resource.ActionRequest, chan<- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]) error {
@@ -99,6 +106,8 @@ func (p *PodResourcer) ExecuteAction(ctx context.Context, client *clients.Client
 	switch input.Action {
 	case "exec":
 		return p.executeExec(ctx, client, input)
+	case debugStartAction, debugStartRootAction:
+		return p.startDebug(ctx, client, input)
 	case "debug-create":
 	default:
 		return resource.Value{}, resource.NewError("UNSUPPORTED", "Unknown Pod action")
@@ -131,7 +140,7 @@ func (p *PodResourcer) ExecuteAction(ctx context.Context, client *clients.Client
 			return resource.Value{}, err
 		}
 		if string(pod.UID) != request.PodUID {
-			return resource.Value{}, invalidDebugRequest(fmt.Errorf("Pod UID changed"))
+			return resource.Value{}, invalidDebugRequest(errPodReplaced)
 		}
 		for _, existing := range pod.Spec.EphemeralContainers {
 			if existing.Name != entry.Name {
@@ -177,6 +186,125 @@ func (p *PodResourcer) ExecuteAction(ctx context.Context, client *clients.Client
 	return resource.Value{}, &resource.ResourceOperationError{Code: "CONFLICT", Title: "Debug creation conflicted", Message: "Debug creation conflicted repeatedly; no new name was submitted."}
 }
 
+// maxDebugImage holds a repository (255), a tag (128) and a digest.
+const maxDebugImage = 512
+
+// The actions of the Pod page's debug form (the new UI): a debug container from the image and the target the person chose,
+// restricted or root. Nothing the reference knows is asked. The container cannot be removed, so the host asks the person first;
+// the terminal that waits for the container (`debugwait`) is open by then, from the press of the form. The access is which
+// action runs, and not a parameter: the host's question is the descriptor's, and Root's says what Root gives.
+const (
+	debugStartAction     = "debug-start"
+	debugStartRootAction = "debug-start-root"
+)
+
+// rootAccess is the profile of `debugStartRootAction`; `debug-create` does not declare it.
+const rootAccess = "root"
+
+// A Pod that shares the node's namespaces gives root in it the node's processes, or its traffic: no root container is added to one.
+var (
+	errRootOnNodeProcesses = errors.New("root access on a Pod with hostPID")
+	errRootOnNodeNetwork   = errors.New("root access on a Pod with hostNetwork")
+)
+
+var errPodReplaced = errors.New("Pod UID changed") //nolint:staticcheck // Pod is the name of the kind.
+
+// podSecurityRefusal takes the level from the API server's refusal, and nothing else of its text.
+var podSecurityRefusal = regexp.MustCompile(`violates PodSecurity "(baseline|restricted):`)
+
+func debugStartDescriptor(action string) sdkaction.Descriptor {
+	text := func(description string) sdkaction.SchemaProperty {
+		return sdkaction.SchemaProperty{Type: sdkaction.SchemaString, MinLength: new(uint64(1)), Description: description}
+	}
+	// A write with a question is a yes or a no. A destructive action makes the person type the Pod's name, which is kept for root.
+	label, order, effect := "Debug container", int32(20), sdkaction.EffectWrite
+	title := "Add a debug container to pod {name}?"
+	message := "Access: Restricted. The image and the target container are listed with this question. The new container shares the Pod's network and sees the target's processes. It cannot be removed: it stays in the Pod until the Pod ends."
+	if action == debugStartRootAction {
+		label, order, effect = "Debug container as root", 40, sdkaction.EffectDestructive
+		title = "Add a root debug container to pod {name}?"
+		message = "Access: Root: full control of the target's files, processes and secrets, and of every container that shares its processes; can capture traffic. Image and target are listed with this question. It cannot be removed: it stays in the Pod until the Pod ends."
+	}
+	return sdkaction.Descriptor{
+		ID: action, Label: label, Description: "Adds a debug container beside one container of this Pod. It cannot be removed.",
+		Icon: "wrench", Group: "inspection", Order: order, Scope: sdkaction.ScopeInstance, Effect: effect, Hidden: true,
+		Confirmation: &sdkaction.Confirmation{
+			Title:   title,
+			Message: message,
+			Label:   "Add Debug Container",
+		},
+		Presentation:    &sdkaction.Presentation{Agent: new(false)},
+		DeadlineSeconds: 30,
+		ParamsSchema: &sdkaction.Schema{
+			Properties: map[string]sdkaction.SchemaProperty{
+				"name":                text("The name the debug container gets."),
+				"image":               text("The debug container's image."),
+				"targetContainerName": text("The running container to inspect."),
+			},
+			Required:             []string{"name", "image", "targetContainerName"},
+			AdditionalProperties: new(false),
+		},
+	}
+}
+
+func (p *PodResourcer) startDebug(ctx context.Context, client *clients.ClientSet, input resource.ActionRequest) (resource.Value, error) {
+	params, err := nativeActionParams(input.Input)
+	name, _ := params["name"].(string)
+	var result resource.Value
+	switch uid := input.Reference.Incarnation; {
+	case err != nil || uid == nil || len(params) != 3:
+		err = invalidDebugRequest(fmt.Errorf("a name, an image and a target of one Pod are required"))
+	case params["name"] == nil || params["image"] == nil || params["targetContainerName"] == nil:
+		err = invalidDebugRequest(fmt.Errorf("a name, an image and a target are required"))
+	default:
+		params["podUID"] = *uid
+		if input.Action == debugStartRootAction {
+			params["profile"], params["elevatedAcknowledged"] = rootAccess, true
+		}
+		request := input
+		request.Action = "debug-create"
+		if request.Input, err = resource.ValueFromNative(params); err == nil {
+			result, err = p.ExecuteAction(ctx, client, request)
+		}
+	}
+	if err == nil {
+		return result, nil
+	}
+	refusal := debugStartRefusal(input.Action, err)
+	if scope := input.Reference.Address.Scope; len(scope) == 1 {
+		debugwait.Refused(debugwait.Key{Connection: input.Route.Connection, Namespace: scope[0].Value, Pod: input.Reference.Address.ID, Container: name}, refusal.Message)
+	}
+	return resource.Value{}, refusal
+}
+
+// debugStartRefusal says why a debug container was not added, in words of its own: the server's can name anything.
+func debugStartRefusal(action string, err error) *resource.ResourceOperationError {
+	code, words := "PROVIDER_ERROR", "The debug container may not have been added. Check the Pod before you try again."
+	var known *resource.ResourceOperationError
+	switch {
+	case errors.Is(err, errRootOnNodeProcesses):
+		code, words = "UNSUPPORTED", "This Pod shares the node's processes: root here would be root on the node."
+	case errors.Is(err, errRootOnNodeNetwork):
+		code, words = "UNSUPPORTED", "This Pod uses the node's network: root here could capture the node's traffic."
+	case errors.Is(err, errPodReplaced):
+		code, words = "CONFLICT", "The Pod was replaced. Open it again to debug the new one."
+	case apierrors.IsForbidden(err) && podSecurityRefusal.MatchString(err.Error()):
+		level := podSecurityRefusal.FindStringSubmatch(err.Error())[1]
+		refused := "root access. Choose Restricted."
+		if action != debugStartRootAction {
+			refused = "a debug container in this Pod."
+		}
+		code, words = "UNSUPPORTED", fmt.Sprintf("This namespace enforces the %q Pod Security standard, which does not allow %s", level, refused)
+	case apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err):
+		code, words = "FORBIDDEN", "You may not add a debug container to this Pod. It needs update on pods/ephemeralcontainers, and the cluster's policy must allow it."
+	case apierrors.IsNotFound(err):
+		code, words = "NOT_FOUND", "The Pod no longer exists."
+	case apierrors.IsInvalid(err) || apierrors.IsBadRequest(err) || errors.As(err, &known) && known.Code == "INVALID_REQUEST":
+		code, words = "INVALID_REQUEST", "The cluster refused the debug container. Check the image name and that the target container is running."
+	}
+	return &resource.ResourceOperationError{Code: code, Title: "Debug container not added", Message: words, Err: err}
+}
+
 func invalidDebugRequest(err error) *resource.ResourceOperationError {
 	return &resource.ResourceOperationError{Code: "INVALID_REQUEST", Title: "Cannot start debug container", Message: "The Pod debug request is invalid or no longer matches the Pod", Err: err}
 }
@@ -214,8 +342,12 @@ func decodeDebugRequest(params map[string]interface{}) (debugRequest, corev1.Eph
 	if len(validation.IsDNS1123Label(r.Name)) != 0 {
 		return r, entry, fmt.Errorf("name must be a valid DNS label")
 	}
-	if strings.TrimSpace(r.Image) == "" || strings.ContainsAny(r.Image, " \t\r\n\x00") {
-		return r, entry, fmt.Errorf("image must be a nonblank image reference")
+	// An ephemeral container cannot be removed, so a name that no registry could serve is refused before one is added.
+	if len(r.Image) > maxDebugImage {
+		return r, entry, fmt.Errorf("image reference is longer than %d characters", maxDebugImage)
+	}
+	if _, err := reference.ParseNormalizedNamed(r.Image); err != nil {
+		return r, entry, fmt.Errorf("image must be an image reference: %w", err)
 	}
 	if _, exists := params["command"]; !exists {
 		r.Command = []string{"sh"}
@@ -231,7 +363,7 @@ func decodeDebugRequest(params map[string]interface{}) (debugRequest, corev1.Eph
 	if r.Profile == "" {
 		r.Profile = "restricted"
 	}
-	if r.Profile != "restricted" && r.Profile != "netadmin" && r.Profile != "sysadmin" {
+	if r.Profile != "restricted" && r.Profile != "netadmin" && r.Profile != "sysadmin" && r.Profile != rootAccess {
 		return r, entry, fmt.Errorf("unsupported debug profile %q", r.Profile)
 	}
 	if r.Profile != "restricted" && !r.ElevatedAcknowledged {
@@ -245,6 +377,11 @@ func decodeDebugRequest(params map[string]interface{}) (debugRequest, corev1.Eph
 	}
 	uid, nonRoot, no := int64(1000), true, false
 	sc := &corev1.SecurityContext{RunAsUser: &uid, RunAsNonRoot: &nonRoot, AllowPrivilegeEscalation: &no, Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}}, SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}}
+	// Root in the Pod's namespaces, not privileged: SYS_PTRACE reads another user's files and environment through /proc, and NET_RAW captures traffic where the runtime does not give it by default (CRI-O). A Pod that asks for non-root would refuse user 0, so the container says otherwise.
+	if r.Profile == rootAccess {
+		root, asRoot := int64(0), false
+		sc = &corev1.SecurityContext{RunAsUser: &root, RunAsNonRoot: &asRoot, Capabilities: &corev1.Capabilities{Add: []corev1.Capability{"SYS_PTRACE", "NET_RAW"}}, SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}}
+	}
 	if r.Profile == "netadmin" {
 		sc.Capabilities.Add = []corev1.Capability{"NET_ADMIN", "NET_RAW"}
 	}
@@ -287,6 +424,12 @@ func validateDebugPod(pod *corev1.Pod, r debugRequest) error {
 	}
 	if source := pod.Annotations["kubernetes.io/config.source"]; source != "" && source != "api" {
 		return fmt.Errorf("static Pods cannot be debugged")
+	}
+	if r.Profile == rootAccess && pod.Spec.HostPID {
+		return errRootOnNodeProcesses
+	}
+	if r.Profile == rootAccess && pod.Spec.HostNetwork {
+		return errRootOnNodeNetwork
 	}
 	target := false
 	for _, c := range pod.Spec.Containers {

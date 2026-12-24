@@ -89,6 +89,9 @@ func (e *engine) open(ctx context.Context, client kubernetes.Interface, s subjec
 		if s.resource == resourceDeployments {
 			feeds = append(feeds, replicaSetFeed(client, s.namespace, opts))
 		}
+		if s.resource == resourceCronJobs {
+			feeds = append(feeds, jobFeed(client, s.namespace))
+		}
 		feeds = append(feeds, podFeed(client, s.namespace, opts))
 	}
 
@@ -234,6 +237,13 @@ func workloadOf(ctx context.Context, client kubernetes.Interface, s subject) (ty
 			return failed(err)
 		}
 		return w.UID, w.Spec.Selector, nil
+	case resourceCronJobs:
+		w, err := client.BatchV1().CronJobs(s.namespace).Get(ctx, s.name, metav1.GetOptions{})
+		if err != nil {
+			return failed(err)
+		}
+		// A CronJob selects nothing. Every pod of a Job carries the name of its Job: those are listed, and its Jobs say which are its own.
+		return w.UID, &metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{{Key: "job-name", Operator: metav1.LabelSelectorOpExists}}}, nil
 	}
 	return "", nil, resourcev2.NewError("UNSUPPORTED", "unsupported log resource")
 }

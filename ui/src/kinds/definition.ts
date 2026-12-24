@@ -1,4 +1,4 @@
-import type { Cell, IconName, KindTileTone, LinkTarget, PageOperation } from '@omniviewdev/kit';
+import type { Cell, IconName, KindTileTone, LinkTarget, MenuItem, PageOperation } from '@omniviewdev/kit';
 import type { ListFilterCatalog, MenuOutlet, ConnectionSettingsV1, DetailSection, DetailTab, DetailView, PanelHostV1, RouteV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { typeVisualKey, type HostRecord, type ResolvedResourceTarget, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import type { ComponentType, ReactNode } from 'react';
@@ -12,6 +12,7 @@ import type { TemplateSubject } from '../podspec/subject';
 import type { KindUsedBy } from '../related/plan';
 
 import type { DataSpec } from './data/spec';
+import type { KindReadOnly } from './detail/editor/readOnly';
 import type { KindOverview, ObjectRef } from './detail/overview';
 
 // What a kind of Kubernetes object is, to the plugin's list pages: the shape of the mock's definition record (docs/ui-next/slices/1a-pods-list.md 2.4; MOCK k8s-resource-definitions.js:1053-1086;
@@ -122,6 +123,8 @@ export type KindDefinition<TRow extends KindRow> = {
     readonly bound: (row: TRow, resource: Resource) => Bound | undefined;
   };
   readonly list: {
+    /** The plugin's own items of a row's context menu (the contract's `rowMenu`), made when the menu opens. */
+    readonly rowMenu?: (row: TRow) => readonly MenuItem[];
     readonly defaultSort: KindSort;
     readonly filters: ListFilterCatalog<TRow>;
     readonly identity: {
@@ -209,10 +212,12 @@ export type KindDetail = {
   /** A selected, current-object tab that follows Overview and any template content. */
   readonly secondaryTab?: DetailTabContribution;
   /**
-   * The object holds data that a person reads and edits a key at a time (a ConfigMap, a Secret): the page has the Data tab, drawn from this (`data/`). It owns a draft above the tab, so a kind with it takes the place of the editor's source hook
-   * (`detail/page.ts`): a kind has the Editor tab or the Data tab.
+   * The object holds data that a person reads and edits a key at a time (a ConfigMap, a Secret): the page has the Data tab, drawn from this (`data/`), with a draft of its own beside the Editor's. The Editor of a kind whose record holds
+   * no value (`covered`) only reads it (`data/manifest.ts`).
    */
   readonly data?: DataSpec;
+  /** What only this kind knows of which of its objects the Editor only reads; what an object says of itself (`detail/editor/readOnly.ts`) holds for every kind without this. */
+  readonly readOnly?: KindReadOnly;
   /**
    * What the object says of the Pods it makes: the template of its spec, with the labels and annotations its Pods are made with and the namespace they are made in. A pure function of the record, read once for each record object
    * (`detail/template.ts`). A kind that has it has the Containers tab on its page, which the definition of the page says before any data is read; no other kind has the tab, and the generic page never asks which kind it is drawing.

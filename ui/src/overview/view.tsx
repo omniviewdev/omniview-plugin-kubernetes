@@ -6,9 +6,10 @@ import { utcStamp } from '../kinds/detail/text';
 import { none } from '../kinds/display';
 
 import type { Attention, AttentionRow, ClusterRow, Figure, OverviewModel, Value, WorkloadRow, Workloads } from './model';
+import type { WarningRow, Warnings } from './warnings';
 
-// The overview as the host draws it (the contribution contract's `DetailView`), from the overview as data (`model.ts`): the header's chip and facts, the Overview tab's three sections, all in the
-// main column: the short ones first, so that they share a row (Needs attention, Cluster), then the Workloads table across the width. What the page says is the model's; the rows are cells of the vocabulary
+// The overview as the host draws it (the contribution contract's `DetailView`), from the overview as data (`model.ts`): the header's chip and facts, the Overview tab's sections, all in the
+// main column: the short ones first, so that they share a row (Needs attention, Cluster), then the Workloads table across the width, the Pods by state and the recent warnings. What the page says is the model's; the rows are cells of the vocabulary
 // `omniview.cell/v1`, which the host checks and draws. The header has no command of its own (the page owns Refresh), and no operation.
 
 // --- Needs attention ----------------------------------------------------------------------------------------------------------------------------------------------------
@@ -117,15 +118,45 @@ function clusterSection(rows: readonly ClusterRow[]): DetailKvSection {
   return { id: 'cluster', kind: 'kv', title: 'Cluster', placement: 'main', priority: 15, columns: 2, labelWidth: 130, rows: rows.map(kvRow) };
 }
 
+// --- Pods by state and recent warnings ------------------------------------------------------------------------------------------------------------------------------------
+
+function podStatesSection(rows: readonly ClusterRow[]): DetailKvSection {
+  return { id: 'pod-states', kind: 'kv', title: 'Pods by state', placement: 'main', priority: 25, columns: 2, labelWidth: 160, rows: rows.map(kvRow) };
+}
+
+const warningRow = ({ id, title, detail, at, to }: WarningRow): DetailListRow => ({
+  id,
+  lead: { kind: 'status', label: 'Warning', role: 'attention' },
+  title: { kind: 'text', text: title },
+  detail,
+  meta: { kind: 'age', at },
+  tip: detail,
+  ...(to === undefined ? {} : { to }),
+});
+
+function warningsSection({ title, rows, note, retry }: Warnings): DetailListSection {
+  return {
+    id: 'warnings',
+    kind: 'list',
+    title,
+    placement: 'main',
+    priority: 30,
+    ...(retry === undefined ? {} : { action: { label: 'Retry', icon: 'refresh' as const, onSelect: retry } }),
+    rows: [...rows.map(warningRow), ...(note === undefined ? [] : [{ id: 'note', title: { kind: 'text' as const, text: note } }])],
+  };
+}
+
 /**
  * The overview's view: what the host draws while the connection is ready. A section that has nothing to say is left out. `placement` is what the page gives the cards of other plugins (`kubernetes/cluster-overview`: the scope key, which is the
  * connection, and the card point with the cluster's facts), which the host draws after these sections; absent, the page places nothing.
  */
-export function overviewView({ state, facts, attention, workloads, cluster }: OverviewModel, placement?: ClusterPlacement): DetailView {
+export function overviewView({ state, facts, attention, workloads, cluster, podStates = [], warnings }: OverviewModel, placement?: ClusterPlacement): DetailView {
   const sections: ReadonlyArray<DetailSection | undefined> = [
     attention === undefined ? undefined : attentionSection(attention),
     cluster.length === 0 ? undefined : clusterSection(cluster),
     workloads === undefined ? undefined : workloadsSection(workloads),
+    podStates.length === 0 ? undefined : podStatesSection(podStates),
+    warnings === undefined ? undefined : warningsSection(warnings),
   ];
   return {
     state,

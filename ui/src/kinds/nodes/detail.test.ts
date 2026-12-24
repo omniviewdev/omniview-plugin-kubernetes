@@ -257,3 +257,22 @@ describe('what the definition says of its page', () => {
     expect(nodeDefinition.detail?.overview).toBe(nodeOverview);
   });
 });
+
+describe('what the Node gives to Pods, and the images it holds', () => {
+  const overview = nodeOverview(record(object));
+
+  it('says the allocatable CPU, memory and Pods of the object', () => {
+    const card = overview.sections?.find((section) => section.id === 'allocatable');
+    expect(card?.kind === 'kv' ? card.rows.map((row) => [row.label, row.cell.kind === 'text' ? row.cell.text : '']) : []).toEqual([['CPU', '18'], ['Memory', '31.3 GiB'], ['Pods', '110']]);
+  });
+
+  it('lists each image by the name a person gave it, with its size', () => {
+    const images = overview.sections?.find((section) => section.id === 'images');
+    expect(images).toMatchObject({ kind: 'list', count: 12 });
+    expect(images?.kind === 'list' ? images.rows[0] : undefined).toMatchObject({ title: { text: 'registry.k8s.io/kube-apiserver:v1.35.0' }, meta: { text: '81 MiB' } });
+  });
+
+  it('has neither card for a Node that states neither', () => {
+    expect(nodeOverview(record({ metadata: { name: 'n' }, status: {} })).sections).toEqual([]);
+  });
+});

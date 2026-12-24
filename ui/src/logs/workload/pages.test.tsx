@@ -221,8 +221,10 @@ describe.each(CASES)('the Logs command of a $kind\'s page', (kind) => {
   });
 });
 
-it.each([false, true])('leaves CronJob actions to the catalog when suspended is %s, without offering Logs', (suspend) => {
+it.each([false, true])('offers Logs beside the catalog actions of a CronJob that has run, suspended or not (%s)', (suspend) => {
   const cronjob = { kind: 'CronJob', page: 'cronjob', key: 'k8s:batch/cronjobs' };
-  const body = { spec: { schedule: '*/5 * * * *', suspend }, status: { active: [{ name: 'cart-api-1' }] } };
-  expect(mount(cronjob, body).commands).toBeUndefined();
+  const body = { spec: { schedule: '*/5 * * * *', suspend }, status: { lastScheduleTime: '2026-12-01T00:00:00Z' } };
+  const { commands, logs } = mount(cronjob, body);
+  expect(commands?.primary).toBeUndefined();
+  expect(logs?.disabledReason).toBeUndefined();
 });

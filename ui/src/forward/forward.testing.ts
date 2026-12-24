@@ -1,5 +1,7 @@
 import type { MenuItem, PageHeaderMenuItem } from '@omniviewdev/kit';
 import type { PanelHostV1, PortForwardSessionV1 } from '@omniviewdev/runtime/ui/pages/v1';
+import { fireEvent, render } from '@testing-library/react';
+import { createElement, Fragment, type ReactNode } from 'react';
 import { vi } from 'vitest';
 
 // Test support only: nothing in the data layer imports this file. The host's panel handle as the tests of a forward hold it: its `forward` is a recorder that answers when the test says, and the refusal it answers with is what the host's `PortForwardError` looks
@@ -30,4 +32,16 @@ export function actionsOf(entries: readonly PageHeaderMenuItem[]): readonly Acti
 /** The actions of the items of a menu, in the order it draws them, those in a group too. */
 export function inside(items: readonly MenuItem[]): Action[] {
   return items.flatMap((item): Action[] => (item.kind === 'group' ? inside(item.items) : item.kind === 'action' ? [item] : []));
+}
+
+/** What a person does in the dialog an entry opened, for a free port: Start forward, and close the dialog, after which the header says what the host does. */
+export function startForward(dialog: ReactNode): void {
+  if (dialog === undefined) {
+    return;
+  }
+
+  const view = render(createElement(Fragment, null, dialog));
+  fireEvent.click(view.getByRole('button', { name: 'Start forward' }));
+  fireEvent.click(view.getByRole('button', { name: 'Cancel' }));
+  view.unmount();
 }
