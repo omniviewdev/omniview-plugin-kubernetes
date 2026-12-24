@@ -38,6 +38,10 @@ export function ForwardSheet({ title, meta, check, running, refused, refusals, b
   const port = localPortOf(local);
   const [said, setSaid] = useState<{ readonly port: number; readonly state: LocalPortState | undefined }>();
   const ask = useEffectEvent(check);
+  // Enter on a port the computer refused asks it again: what held it may have let it go.
+  const [again, setAgain] = useState(0);
+  // The refusals the field has been changed after: what the host said of the port that was typed then is not said beside another.
+  const [passed, setPassed] = useState(0);
 
   useEffect(() => {
     if (port === undefined || port === null) {
@@ -54,19 +58,26 @@ export function ForwardSheet({ title, meta, check, running, refused, refusals, b
     return () => {
       cancel.abort();
     };
-  }, [port, refusals]);
+  }, [port, refusals, again]);
 
   const state = said !== undefined && said.port === port ? said.state : undefined;
   const wrong = port === null ? NO_PORT : state === undefined || state === 'free' ? undefined : WRONG[state](said?.port ?? 0);
   const disabledReason = blocked ?? wrong;
   const start = () => {
-    if (!running && disabledReason === undefined) {
+    if (running) {
+      return;
+    }
+
+    if (disabledReason === undefined) {
       onStart(port ?? undefined);
+    } else if (blocked === undefined && port !== null) {
+      setSaid(undefined);
+      setAgain((count) => count + 1);
     }
   };
 
   const message: FieldMessage | undefined = wrong === undefined ? undefined : { kind: 'error', text: wrong };
-  const failed = blocked ?? (wrong === undefined ? refused : undefined);
+  const failed = blocked ?? (wrong === undefined && passed !== refusals ? refused : undefined);
   const actions = (
     <FormActions
       cancel={{ label: 'Cancel', onSelect: onClose }}
@@ -79,7 +90,10 @@ export function ForwardSheet({ title, meta, check, running, refused, refusals, b
       <Stack gap={12}>
         <Field label="Local port" help="Leave empty for a free port." message={message} lane layout="stacked">
           {/* eslint-disable-next-line jsx-a11y-x/no-autofocus -- the first field of a dialog takes the focus, as the kit says of `autoFocus` */}
-          <TextInput value={local} onValueChange={setLocal} onCommit={start} allows={digits} maxLength={5} placeholder="Automatic" mono width="short" autoFocus />
+          <TextInput value={local} onValueChange={(text) => {
+            setLocal(text);
+            setPassed(refusals);
+          }} onCommit={start} allows={digits} maxLength={5} placeholder="Automatic" mono width="short" autoFocus />
         </Field>
         {failed === undefined ? null : <Notice tone="error" live="alert">{failed}</Notice>}
       </Stack>
