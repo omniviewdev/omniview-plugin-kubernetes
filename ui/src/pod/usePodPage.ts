@@ -102,7 +102,7 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
   const connection = useChosenConnection(plugin, route.connection, 'none');
   const view = usePod({ pluginID: plugin, connectionID: connection.chosen?.id, namespace, name });
   const { pod, record, state, connect } = view;
-  const forward = usePodForward({ panel, record, pod, name });
+  const forward = usePodForward({ plugin, panel, record, pod, name });
   const usageNow = useUsageNow(plugin, record, podBound);
   const usageHistory = usePodHistory(plugin, record);
   useEffect(() => {
@@ -188,6 +188,7 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
           age,
           logs,
           forward,
+          layer: forward.dialog,
           shell,
           remove,
           deleteOperation: terminating ? DELETION_IN_PROGRESS : undefined,

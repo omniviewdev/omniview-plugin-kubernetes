@@ -10,6 +10,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/utils"
 	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
+	"github.com/omniview/kubernetes/pkg/utils/loopback"
 	"github.com/omniview/kubernetes/pkg/utils/remoteerr"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.opentelemetry.io/otel/attribute"
@@ -24,11 +25,9 @@ import (
 	"github.com/omniviewdev/plugin-sdk/pkg/v1/networker"
 )
 
-// localListenAddress is the one address a forward asks client-go to listen on and the host it
-// states as its LocalHost, so that the request and the statement cannot drift. For "localhost"
-// client-go binds both loopback families (127.0.0.1 and ::1) and nothing else. It does not expose
-// its listeners, so the address asked for is what there is to state. portforward.New asks for this
-// same address.
+// localListenAddress is the host a forward states as its LocalHost. It listens on every loopback address that this name
+// means (`listenAddresses`) and on nothing else. client-go does not expose its listeners, so what was asked for is what there
+// is to state.
 const localListenAddress = "localhost"
 
 func Register(plugin *sdk.Plugin) {
@@ -121,7 +120,7 @@ func (f *PodResourceForwarder) ForwardResource(
 		ctx,
 		clients.RestConfig,
 		&url.URL{Scheme: "https", Path: path, Host: hostIP},
-		[]string{localListenAddress},
+		listenAddresses(loopback.ListenOnce),
 		[]string{fmt.Sprintf("%d:%d", opts.Options.LocalPort, opts.Options.RemotePort)},
 		stopCh,
 		readyCh,
@@ -372,7 +371,7 @@ func (f *WorkloadResourceForwarder) forwardToPod(
 		ctx,
 		clients.RestConfig,
 		&url.URL{Scheme: "https", Path: path, Host: hostIP},
-		[]string{localListenAddress},
+		listenAddresses(loopback.ListenOnce),
 		[]string{fmt.Sprintf("%d:%d", localPort, remotePort)},
 		stopCh,
 		readyCh,
