@@ -1,6 +1,7 @@
 import { Chip, FormActions, KeyValue, MissingValue, Sheet, Stack, Text, type KeyValueRow } from '@omniviewdev/kit';
 import { extensionRootOf, type HostRecord } from '@omniviewdev/runtime/ui/v2';
 import { useState } from 'react';
+import { flushSync } from 'react-dom';
 
 import { notInEffect, useConnectionSettings } from '../../connectionSettings';
 import { focusPressed } from '../../focusPressed';
@@ -57,15 +58,19 @@ export function useNodeShell({ name, panel, settings, route: { page, connection 
   };
   const cancel = () => { setAsking(undefined); };
   const open = () => {
-    setAsking(undefined);
+    // The dialog gives the focus back in a microtask of its closing.
+    flushSync(() => { setAsking(undefined); });
     // A replaced Node or retired witness must not inherit consent.
     if (asking === undefined || confirmReason !== undefined || !terminal || !record || extensionRootOf(record) !== witness) {
       return;
     }
 
     setFailed(false);
-    void terminal.open({ record, route: { page: asking.page, params: { name: asking.name } } }).catch(() => {
-      setFailed(true);
+    // Asked for after the focus is back: the host drops the keyboard it holds for a new terminal when the focus moves.
+    queueMicrotask(() => {
+      void terminal.open({ record, route: { page: asking.page, params: { name: asking.name } } }).catch(() => {
+        setFailed(true);
+      });
     });
   };
   return {

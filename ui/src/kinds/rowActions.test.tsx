@@ -133,13 +133,14 @@ describe('the menus of the other rows', () => {
     expect(rowMenu(cronJobDefinition, cronJob({}))[0]).toMatchObject({ disabled: 'This CronJob has not run yet, so it has no logs to read.' });
   });
 
-  it('asks before a Node shell, and opens it on the Node that was clicked', () => {
+  it('asks before a Node shell, and opens it on the Node that was clicked', async () => {
     const node = identified(hostRecord({ metadata: { name: 'worker', uid: 'n' }, status: { nodeInfo: { kubeletVersion: 'v1.34.0', operatingSystem: 'linux' } } }, 'node:worker', nodeDefinition.type), 'n');
     const listed = { records: [node] };
     mount(nodeDefinition.type, listed);
     press(rowMenu(nodeDefinition, node), 'Node shell…');
     expect(openShell).not.toHaveBeenCalled();
-    act(() => { screen.getByRole('button', { name: 'Open shell' }).click(); });
+    // Asked of the host once the dialog is gone.
+    await act(async () => { screen.getByRole('button', { name: 'Open shell' }).click(); });
     expect(openShell).toHaveBeenCalledExactlyOnceWith({ record: node, route: { page: 'node', params: { name: 'worker' } } });
   });
 });
