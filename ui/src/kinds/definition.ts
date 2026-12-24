@@ -1,4 +1,4 @@
-import type { Cell, IconName, KindTileTone, LinkTarget, PageOperation } from '@omniviewdev/kit';
+import type { Cell, IconName, KindTileTone, LinkTarget, MenuItem, PageOperation } from '@omniviewdev/kit';
 import type { ListFilterCatalog, MenuOutlet, ConnectionSettingsV1, DetailSection, DetailTab, DetailView, PanelHostV1, RouteV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { typeVisualKey, type HostRecord, type ResolvedResourceTarget, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import type { ComponentType, ReactNode } from 'react';
@@ -122,6 +122,8 @@ export type KindDefinition<TRow extends KindRow> = {
     readonly bound: (row: TRow, resource: Resource) => Bound | undefined;
   };
   readonly list: {
+    /** The plugin's own items of a row's context menu (the contract's `rowMenu`), made when the menu opens. */
+    readonly rowMenu?: (row: TRow) => readonly MenuItem[];
     readonly defaultSort: KindSort;
     readonly filters: ListFilterCatalog<TRow>;
     readonly identity: {

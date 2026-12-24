@@ -12,6 +12,7 @@ import { resourceFilters } from '../resourceFilters';
 import { nodeOverview } from './detail';
 import { nodeRecord, nodeRow, nodeRows, nodeSearchText, type NodeRow } from './row';
 import { useNodeShell } from './shell';
+import { nodeRowMenu } from '../rowActions';
 
 // Nodes are cluster-scoped. The list includes the kubelet version and the internal IP reported by each Node.
 
@@ -100,6 +101,7 @@ export const nodeDefinition: KindDefinition<NodeRow> = {
   ],
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
+    rowMenu: (row) => nodeRowMenu(nodeDefinition, row),
     identity: { tail: () => 0 },
     filters,
   },

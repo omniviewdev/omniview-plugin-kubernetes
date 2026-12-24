@@ -1,5 +1,5 @@
 import { Chip, FormActions, KeyValue, MissingValue, Sheet, Stack, Text, type KeyValueRow } from '@omniviewdev/kit';
-import { extensionRootOf } from '@omniviewdev/runtime/ui/v2';
+import { extensionRootOf, type HostRecord } from '@omniviewdev/runtime/ui/v2';
 import { useState } from 'react';
 
 import { notInEffect, useConnectionSettings } from '../../connectionSettings';
@@ -15,16 +15,35 @@ type ConfirmationTarget = {
   readonly incarnation: string | undefined;
 };
 
-/** A Node shell starts a privileged Pod. Confirm that exact Node before starting the host session. */
-export function useNodeShell({ name, panel, settings, route: { page, connection }, record }: KindSessionInput): KindSessions {
+/** Why no shell opens on the Node the record holds, or nothing when one can. */
+export function nodeShellReason(terminal: unknown, record: HostRecord | undefined): string | undefined {
+  if (terminal === undefined) {
+    return 'Not in this version';
+  }
+
+  if (record === undefined || extensionRootOf(record) === undefined) {
+    return 'Not connected';
+  }
+
+  const os = nodeDetail(record).metadata.labels['kubernetes.io/os'];
+  if (os !== undefined && os !== 'linux') {
+    return 'Linux nodes only';
+  }
+
+  // A Node with no Details rows says too little to be asked about: the command is not offered.
+  return nodeOverview(record).details.length > 0 ? undefined : 'No node info';
+}
+
+const targetOf = (page: string, name: string, connection: string | undefined, record: HostRecord): ConfirmationTarget =>
+  ({ page, name, connection, addressKey: record.addressKey, incarnation: record.record.reference.incarnation });
+
+/** A Node shell starts a privileged Pod. Confirm that exact Node before starting the host session. `asked` is the Node a row of the list was chosen for: the confirmation is then up from the first render. */
+export function useNodeShell({ name, panel, settings, route: { page, connection }, record }: KindSessionInput, asked?: HostRecord): KindSessions {
   'use no memo'; // The host can renew a record's witness without the record changing: read it on every render.
   const terminal = panel?.terminal;
   const witness = terminal && record ? extensionRootOf(record) : undefined;
-  const os = record === undefined ? undefined : nodeDetail(record).metadata.labels['kubernetes.io/os'];
-  // A Node with no Details rows says too little to be asked about: the command is not offered.
-  const placed = record !== undefined && nodeOverview(record).details.length > 0;
-  const reason = terminal === undefined ? 'Not in this version' : witness === undefined ? 'Not connected' : os !== undefined && os !== 'linux' ? 'Linux nodes only' : placed ? undefined : 'No node info';
-  const [asking, setAsking] = useState<ConfirmationTarget>();
+  const reason = nodeShellReason(terminal, record);
+  const [asking, setAsking] = useState<ConfirmationTarget | undefined>(() => (asked === undefined ? undefined : targetOf(page, name, connection, asked)));
   const [failed, setFailed] = useState(false);
   const changed = asking !== undefined && (asking.page !== page || asking.name !== name || asking.connection !== connection ||
     (record !== undefined && (asking.addressKey !== record.addressKey || asking.incarnation !== record.record.reference.incarnation)));
@@ -35,7 +54,7 @@ export function useNodeShell({ name, panel, settings, route: { page, connection 
     // Safari does not focus clicked buttons. Give Sheet the actual opener to restore if focus is lost.
     const target = window.event?.target;
     if (target instanceof Element) target.closest('button')?.focus({ preventScroll: true });
-    setAsking({ page, name, connection, addressKey: record.addressKey, incarnation: record.record.reference.incarnation });
+    setAsking(targetOf(page, name, connection, record));
   };
   const cancel = () => { setAsking(undefined); };
   const open = () => {

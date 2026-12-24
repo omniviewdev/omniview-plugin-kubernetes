@@ -10,6 +10,7 @@ import { resourceFilters } from '../resourceFilters';
 
 import { jobOverview, jobPodCounts, jobRunningCounts } from './detail';
 import { completionsText, jobRecord, jobRow, jobRows, jobSearchText, type JobRow } from './row';
+import { logsRowMenu } from '../rowActions';
 
 // The Job definition, as the mock's `PRINTER.Job` has it (MOCK k8s-resource-definitions.js:769-774; ch17 K60.3): after the name, Status, Completions, Duration and Age. The wide set (Images, Owner),
 // the Owner facet and the Columns chooser's wait for the list page to have them. A Job's name can be generated (a CronJob's schedule time), so the end of it stays whole when it is cut.
@@ -118,6 +119,7 @@ export const jobDefinition: KindDefinition<JobRow> = {
   ],
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
+    rowMenu: (row) => logsRowMenu(jobDefinition, row, jobPodCounts),
     identity: { tail: (row) => row.nameTail },
     filters,
   },

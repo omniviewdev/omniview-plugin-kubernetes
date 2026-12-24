@@ -1,5 +1,5 @@
 import { workloadPermissionsTab } from '../../rbac/workloadTab';
-import { column, typeOf, type KindDefinition } from '../definition';
+import { column, typeOf, type KindDefinition, type KindSessionInput, type KindSessions } from '../definition';
 import { templateReader } from '../detail/template';
 import { ageCell, countCell, statusCell, textCell } from '../display';
 import { member } from '../object';
@@ -7,6 +7,8 @@ import { resourceFilters } from '../resourceFilters';
 
 import { cronJobOverview } from './detail';
 import { cronJobRecord, cronJobRow, cronJobRows, cronJobSearchText, type CronJobRow } from './row';
+import { logsRowMenu } from '../rowActions';
+import { cronJobLogsCommand } from '../../logs/workload/command';
 
 // The CronJob definition, as the mock's `PRINTER.CronJob` has it (MOCK k8s-resource-definitions.js:762-766; ch17 K60.3): after the name, Schedule, Status, Active, Last schedule and Age. The wide set
 // (Suspend, Time zone) and the Columns chooser's (Containers, Images, Concurrency policy, ...) wait for the list page to have them. The state is the mock's: Active, or Suspended when `spec.suspend`
@@ -89,6 +91,7 @@ export const cronJobDefinition: KindDefinition<CronJobRow> = {
   ],
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
+    rowMenu: (row) => logsRowMenu(cronJobDefinition, row),
     identity: { tail: () => 0 },
     filters,
   },
@@ -133,5 +136,11 @@ export const cronJobDefinition: KindDefinition<CronJobRow> = {
     podTemplate: templateReader('jobTemplate'),
     secondaryTab: workloadPermissionsTab,
     hostDelete: true,
+    useSessions: useCronJobSessions,
   },
 };
+
+/** The page's Logs: of the Pods of the Jobs the CronJob controls, as its row's. */
+function useCronJobSessions({ panel, record, name, plugin, namespace, scope, route }: KindSessionInput): KindSessions {
+  return { commands: { secondary: [cronJobLogsCommand({ panel, record, name, plugin, namespace: namespace ?? '', scope, route, kind: cronJobDefinition })] } };
+}

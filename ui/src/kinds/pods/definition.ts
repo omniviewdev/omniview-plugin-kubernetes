@@ -9,6 +9,7 @@ import { ageCell, countCell, none, ratioCell, refCell, statusCell, textCell } fr
 import { resourceFilters } from '../resourceFilters';
 
 import { podRecord, podRow, podRows, podSearchText, type PodRow } from './row';
+import { podRowMenu } from '../rowActions';
 
 // The Pod definition: the shape of the mock's definition record (docs/ui-next/slices/1a-pods-list.md 2.4; MOCK k8s-resource-definitions.js:1053-1086) with the Pods columns of PRINTER.Pod
 // (:737-742). The generic list page and the data hook read it; they know no Pod rule of their own.
@@ -153,6 +154,8 @@ export const podDefinition: KindDefinition<PodRow> & { readonly detail: KindDeta
   ],
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
+    // Logs and Shell of the Pod, as its page opens them (`../rowActions.tsx`).
+    rowMenu: (row) => podRowMenu(podDefinition, row),
     identity: { tail: (row) => row.nameTail },
     filters,
     // The menu of a Pod's row: the `pod-actions` point and the facts of the row's own Pod, made when the row's menu opens from the record the row came from (`rowMenu`: the Pod is located the way its page locates it, so a row and the page say the same of the same Pod).
