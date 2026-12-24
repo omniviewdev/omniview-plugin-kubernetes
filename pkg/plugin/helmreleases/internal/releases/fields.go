@@ -1,0 +1,317 @@
+package releases
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+
+	"sigs.k8s.io/yaml"
+
+	"github.com/omniview/kubernetes/pkg/plugin/manifests"
+)
+
+const (
+	// Fields that one object may list, and one comparison. The counts are always whole.
+	maxObjectFields  = 100
+	maxCompareFields = 2000
+	maxAnswer        = 256 << 10
+)
+
+var (
+	// ErrMissing says that storage does not hold a revision, or that a revision does not hold an object.
+	ErrMissing = errors.New("not stored")
+	// ErrUnreadable says that storage holds the revision and nobody can read it.
+	ErrUnreadable = errors.New("the stored revision cannot be read")
+	// ErrTooLarge says that a revision holds more than one read may keep.
+	ErrTooLarge = errors.New("the stored revision is too large to read an object of it")
+)
+
+const withheldReason = "Part of this record could not be judged, so no value of it is told."
+
+type ObjectFields struct {
+	ObjectChange
+	manifests.FieldList
+}
+
+// Comparison is two stored revisions, field by field, with everything masked that package manifests does not allow.
+type Comparison struct {
+	Key      Key
+	From, To Release
+	// Withheld says why no value is told, when that is so.
+	Withheld string
+	// ManifestProblem and ValuesProblem say why a part could not be compared.
+	ManifestProblem, ValuesProblem string
+	Added, Removed, Differs        int
+	Unidentified                   bool
+	Objects                        []ObjectFields
+	MoreObjects                    int
+	Values                         manifests.FieldList
+	NotesDiffer                    bool
+}
+
+func (c Comparison) Object() map[string]any {
+	revision := func(r Release) map[string]any {
+		out := r.Object()
+		delete(out, "metadata")
+		delete(out, "storage")
+		return out
+	}
+	part := func(problem string, value map[string]any) map[string]any {
+		if problem != "" {
+			return map[string]any{"state": "unknown", "reason": problem}
+		}
+		return map[string]any{"state": "known", "value": value}
+	}
+	objects := make([]any, len(c.Objects))
+	for i := range c.Objects {
+		o := &c.Objects[i]
+		objects[i] = map[string]any{
+			"change": o.Change, "hook": o.Hook, "apiVersion": o.APIVersion, "kind": o.Kind, "namespace": o.Namespace, "name": o.Name,
+			"fields": o.List(), "moreFields": o.More,
+		}
+	}
+	return map[string]any{
+		"metadata": map[string]any{"name": c.Key.Name, "namespace": c.Key.Namespace},
+		"from":     revision(c.From), "to": revision(c.To), "notesDiffer": c.NotesDiffer, "withheld": c.Withheld,
+		"manifest": part(c.ManifestProblem, map[string]any{
+			"added": c.Added, "removed": c.Removed, "differs": c.Differs, "unidentified": c.Unidentified, "objects": objects, "moreObjects": c.MoreObjects,
+		}),
+		"values": part(c.ValuesProblem, map[string]any{"fields": c.Values.List(), "moreFields": c.Values.More}),
+	}
+}
+
+// opened is one stored revision with its bodies. It never leaves this package.
+type opened struct {
+	row       Release
+	record    record
+	documents map[part][]manifests.Entry
+	order     []part
+	values    map[string]any
+	// unidentified counts what names no object, or could not be read.
+	unidentified bool
+	// Why a part cannot be compared.
+	manifestProblem, valuesProblem string
+}
+
+func (r *Reader) openRevision(ctx context.Context, k Key, revision int) (opened, error) {
+	s, found, err := r.record(ctx, k, revision, mark{})
+	if err != nil {
+		return opened{}, err
+	}
+	if !found {
+		return opened{}, fmt.Errorf("revision %d: %w", revision, ErrMissing)
+	}
+	row, body := project(s, maxExpanded)
+	out := opened{row: row, documents: make(map[part][]manifests.Entry)}
+	if row.Status == statusUnreadable || json.Unmarshal(body, &out.record) != nil {
+		problem := fmt.Sprintf("Revision %d could not be read.", revision)
+		out.row.Status, out.unidentified, out.manifestProblem, out.valuesProblem = statusUnreadable, true, problem, problem
+		return out, nil
+	}
+	var documents manifests.Parser
+	total := 0
+	keep := func(document []byte, hook bool) {
+		if ctx.Err() != nil || total > maxCompared {
+			return
+		}
+		found, skipped, refused := documents.Read(document)
+		out.unidentified = out.unidentified || skipped != 0
+		if refused {
+			out.manifestProblem = fmt.Sprintf("The manifest of revision %d is too large to compare.", revision)
+		}
+		for _, e := range found {
+			if total++; total > maxCompared {
+				out.manifestProblem = fmt.Sprintf("Revision %d has too many objects to compare.", revision)
+				return
+			}
+			p := part{e.Object, hook}
+			if out.documents[p] == nil {
+				out.order = append(out.order, p)
+			}
+			out.documents[p] = append(out.documents[p], e)
+		}
+	}
+	large, cut := manifests.Split(out.record.Manifest, func(document []byte) { keep(document, false) })
+	for _, hook := range out.record.Hooks {
+		more, short := manifests.Split(hook.Manifest, func(document []byte) { keep(document, true) })
+		large, cut = large+more, cut || short
+	}
+	if ctx.Err() != nil {
+		return opened{}, ctx.Err()
+	}
+	if cut {
+		out.manifestProblem = fmt.Sprintf("The manifest of revision %d is too large to compare.", revision)
+	}
+	out.unidentified = out.unidentified || large != 0 || out.manifestProblem != ""
+	if len(out.record.Config) != 0 {
+		decoder := json.NewDecoder(bytes.NewReader(out.record.Config))
+		decoder.UseNumber()
+		if decoder.Decode(&out.values) != nil {
+			out.valuesProblem = fmt.Sprintf("The values of revision %d could not be read.", revision)
+		}
+	}
+	return out, nil
+}
+
+// action admits few of these reads at a time: each holds the whole manifests that it reads.
+func (r *Reader) action(ctx context.Context) (func(), error) {
+	select {
+	case r.actions <- struct{}{}:
+		return func() { <-r.actions }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// Compare reads two stored revisions. A part of either that could not be judged closes both.
+func (r *Reader) Compare(ctx context.Context, namespace, name string, from, to int) (Comparison, error) {
+	done, err := r.action(ctx)
+	if err != nil {
+		return Comparison{}, err
+	}
+	defer done()
+	k := Key{Namespace: namespace, Name: name}
+	older, err := r.openRevision(ctx, k, from)
+	if err != nil {
+		return Comparison{}, err
+	}
+	newer, err := r.openRevision(ctx, k, to)
+	if err != nil {
+		return Comparison{}, err
+	}
+	m := manifests.Masker{Closed: older.unidentified || newer.unidentified}
+	left := maxCompareFields
+	out := Comparison{
+		Key: k, From: older.row, To: newer.row, NotesDiffer: older.record.Info.Notes != newer.record.Info.Notes,
+		Unidentified:    older.unidentified || newer.unidentified,
+		ManifestProblem: older.manifestProblem, ValuesProblem: older.valuesProblem,
+		Values: manifests.NewFieldList(maxCompareFields, &left),
+	}
+	if m.Closed {
+		out.Withheld = withheldReason
+	}
+	if out.ManifestProblem == "" {
+		out.ManifestProblem = newer.manifestProblem
+	}
+	if out.ValuesProblem == "" {
+		out.ValuesProblem = newer.valuesProblem
+	}
+	if out.ValuesProblem == "" {
+		manifests.CompareNames(&out.Values, valueTold, older.values, newer.values)
+	}
+	if out.ManifestProblem == "" {
+		out.compareManifests(ctx, m, &older, &newer, &left)
+	}
+	if ctx.Err() != nil {
+		return Comparison{}, ctx.Err()
+	}
+	return out, nil
+}
+
+func (c *Comparison) compareManifests(ctx context.Context, m manifests.Masker, older, newer *opened, left *int) {
+	parts := slices.Clone(newer.order)
+	for _, p := range older.order {
+		if newer.documents[p] == nil {
+			parts = append(parts, p)
+		}
+	}
+	slices.SortStableFunc(parts, func(a, b part) int { return a.Compare(b.Object) })
+	for _, p := range parts {
+		if ctx.Err() != nil {
+			return
+		}
+		before, after := older.documents[p], newer.documents[p]
+		item := ObjectFields{ObjectChange{part: p, Change: manifests.Differs}, manifests.NewFieldList(maxObjectFields, left)}
+		switch {
+		case before == nil:
+			item.Change = manifests.Added
+			c.Added++
+		case after == nil:
+			item.Change = manifests.Removed
+			c.Removed++
+		case manifests.Same(before, after):
+			continue
+		default:
+			c.Differs++
+			m.Compare(&item.FieldList, p.Object, before, after)
+		}
+		if len(c.Objects) == manifests.MaxObjects {
+			c.MoreObjects++
+			continue
+		}
+		c.Objects = append(c.Objects, item)
+	}
+}
+
+// Masked is the stored manifest of one object of one revision.
+type Masked struct {
+	Key      Key
+	Revision int
+	Object   manifests.Object
+	Hook     bool
+	Text     string
+	// Hidden counts the values and names that were replaced. Cut says that the text ends early.
+	Hidden int
+	Cut    bool
+	// Withheld says why no value is told, when that is so.
+	Withheld string
+}
+
+func (m Masked) Fields() map[string]any {
+	return map[string]any{
+		"metadata": map[string]any{"name": m.Key.Name, "namespace": m.Key.Namespace}, "revision": m.Revision,
+		"apiVersion": m.Object.APIVersion, "kind": m.Object.Kind, "namespace": m.Object.Namespace, "name": m.Object.Name, "hook": m.Hook,
+		"yaml": m.Text, "hidden": m.Hidden, "cut": m.Cut, "withheld": m.Withheld,
+	}
+}
+
+// Manifest answers one object. It is written again from its fields, so no comment of a template is part of it.
+func (r *Reader) Manifest(ctx context.Context, namespace, name string, revision int, object manifests.Object, hook bool) (Masked, error) {
+	done, err := r.action(ctx)
+	if err != nil {
+		return Masked{}, err
+	}
+	defer done()
+	k := Key{Namespace: namespace, Name: name}
+	stored, err := r.openRevision(ctx, k, revision)
+	if err != nil {
+		return Masked{}, err
+	}
+	documents := stored.documents[part{object, hook}]
+	if len(documents) == 0 {
+		switch {
+		case stored.row.Status == statusUnreadable:
+			return Masked{}, ErrUnreadable
+		case stored.manifestProblem != "":
+			return Masked{}, ErrTooLarge
+		}
+		return Masked{}, fmt.Errorf("object: %w", ErrMissing)
+	}
+	m := manifests.Masker{Closed: stored.unidentified}
+	out := Masked{Key: k, Revision: revision, Object: object, Hook: hook}
+	if m.Closed {
+		out.Withheld = withheldReason
+	}
+	var text bytes.Buffer
+	for i, document := range documents {
+		if ctx.Err() != nil {
+			return Masked{}, ctx.Err()
+		}
+		body, err := yaml.Marshal(m.Mask(object, document.Fields, &out.Hidden))
+		if err != nil {
+			return Masked{}, errors.New("could not write the stored object")
+		}
+		if i != 0 {
+			text.WriteString("---\n")
+		}
+		text.Write(body)
+	}
+	if out.Cut = text.Len() > maxAnswer; out.Cut {
+		text.Truncate(bytes.LastIndexByte(text.Bytes()[:maxAnswer], '\n') + 1)
+	}
+	out.Text = text.String()
+	return out, nil
+}
