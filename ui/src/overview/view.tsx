@@ -134,7 +134,7 @@ const warningRow = ({ id, title, detail, at, to }: WarningRow): DetailListRow =>
   ...(to === undefined ? {} : { to }),
 });
 
-function warningsSection({ rows, note, all, retry }: Warnings): DetailListSection {
+function warningsSection({ rows, note, retry }: Warnings): DetailListSection {
   return {
     id: 'warnings',
     kind: 'list',
@@ -142,11 +142,7 @@ function warningsSection({ rows, note, all, retry }: Warnings): DetailListSectio
     placement: 'main',
     priority: 30,
     ...(retry === undefined ? {} : { action: { label: 'Retry', icon: 'refresh' as const, onSelect: retry } }),
-    rows: [
-      ...rows.map(warningRow),
-      ...(note === undefined ? [] : [{ id: 'note', title: { kind: 'text' as const, text: note } }]),
-      ...(all === undefined ? [] : [{ id: 'all', title: { kind: 'text' as const, text: 'All events' }, to: all }]),
-    ],
+    rows: [...rows.map(warningRow), ...(note === undefined ? [] : [{ id: 'note', title: { kind: 'text' as const, text: note } }])],
   };
 }
 

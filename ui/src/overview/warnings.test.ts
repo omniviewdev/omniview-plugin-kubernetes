@@ -21,6 +21,11 @@ describe('the recent warnings of the Overview', () => {
     });
   });
 
+  it('leads to the objects only: there is no list of Events to go to', () => {
+    const warnings = warningsOf(read({ events: [event('Pod', 'shop', 'api-1')] }), undefined);
+    expect(warnings).not.toHaveProperty('all');
+  });
+
   it('links nothing to the page of a kind of another API group that has the same name', () => {
     const { rows } = warningsOf(read({ events: [event('Service', 'shop', 'api', 'serving.knative.dev/v1'), event('Node', '', 'node-1')] }), undefined);
     expect(rows[0]?.to).toBeUndefined();

@@ -29,8 +29,6 @@ export type Warnings = {
   readonly rows: readonly WarningRow[];
   /** What is said beside the rows, or in place of them: that there are none, or that they are not known, and why. */
   readonly note: string | undefined;
-  /** The list of the cluster's Events, when the plugin has one. */
-  readonly all: LinkTarget | undefined;
   readonly retry: (() => void) | undefined;
 };
 
@@ -89,9 +87,7 @@ export function warningsOf(read: SignalEvents, scope: NamespaceScope | undefined
         return namespace === '' || chosen.has(namespace);
       });
   const { phase, error, refresh } = read;
-  const list = KINDS.find((kind) => kind.type === 'k8s:/events');
   return {
-    all: list === undefined ? undefined : { page: list.page },
     rows: events.slice(0, WARNINGS_SHOWN).map(rowOf),
     note: noteOf(read, events.length === 0),
     // A refusal is the same however often it is asked.
