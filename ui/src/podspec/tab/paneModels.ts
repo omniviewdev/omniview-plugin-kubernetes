@@ -34,10 +34,10 @@ export type PaneModels = {
   /** When the current run of the container began, while it is running and has not started (its startup probe has not passed): the moment that Start has a line at, counted by the clock of the section. Not a clock: the instant. */
   readonly waitingSince: number | undefined;
   readonly mounts: MountsModel;
-  /** How the Pod is secured, whose containers hold this one's, and the containers as the names of its matrix: the section of the container is the Pod's picture with this container's row alone. */
+  /** How the Pod is secured, whose containers hold this one's, and the containers as the names of a matrix: the section of the container is this one's checks and the Pod's own, as one checklist. */
   readonly security: PodSecurity;
   readonly containers: ReadonlyMap<string, MatrixHeader>;
-  /** The id of this container's entry in the tab: its row of the matrix of the controls. */
+  /** The id of this container's entry in the tab: which of the containers the section of its security is of. */
   readonly entry: string;
   readonly runtime: readonly FactRow[];
 };

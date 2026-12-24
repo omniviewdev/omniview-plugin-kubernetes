@@ -1,4 +1,4 @@
-/* What the sections of the Containers tab draw around the kit's parts: a list of ports, a row of tiles, the toolbar of the environment. Plugin CSS: the build folds it into the bundle inside `@layer ov.plugin` (`omniviewBundleV1()`),
+/* What the sections of the Containers tab draw around the kit's parts: a list of ports, a row of checks, the toolbar of the environment. Plugin CSS: the build folds it into the bundle inside `@layer ov.plugin` (`omniviewBundleV1()`),
    below the kit's components, so a part's own rule always wins over this file. Tokens only. */
 
 .mono {
@@ -10,10 +10,12 @@
   color: var(--ov-fg-muted);
 }
 
-.stack {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ov-spacing-8);
+/* The addresses beside the ports where the panel holds both, one over the other where it does not. */
+.network {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 32rem), 1fr));
+  align-items: start;
+  gap: var(--ov-spacing-12) var(--ov-spacing-24);
   min-width: 0;
 }
 
@@ -37,7 +39,7 @@
 .meterRow {
   display: flex;
   align-items: center;
-  gap: var(--ov-spacing-6);
+  gap: var(--ov-spacing-8);
   min-width: 0;
 }
 
@@ -54,10 +56,11 @@
   background-color: var(--ov-progress-track);
 }
 
-/* The name of a bar: a fixed column, so that the bars of one section start and end at one place. */
+/* The name of a bar: a fixed column, so that the bars of one section start and end at one place. It is 96 px and 16 px before what it names, as the label of a row of checks and of a fact of the container is, so that the values of all of them start at one place. */
 .meterLabel {
   flex: none;
-  width: 72px;
+  width: 96px;
+  margin-inline-end: var(--ov-spacing-8);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -128,7 +131,7 @@
   justify-content: flex-end;
 }
 
-/* --- tiles ------------------------------------------------------------------------------------------------------------------------------------------------------------ */
+/* --- checks ----------------------------------------------------------------------------------------------------------------------------------------------------------- */
 
 .rows {
   display: flex;
@@ -138,13 +141,13 @@
 
 .tileRow {
   display: grid;
-  grid-template-columns: 88px minmax(0, 1fr);
+  grid-template-columns: 96px minmax(0, 1fr);
   align-items: start;
-  gap: var(--ov-spacing-8);
+  gap: var(--ov-spacing-16);
 }
 
 .tileLabel {
-  min-height: var(--ov-control-height);
+  min-height: 24px;
   display: flex;
   align-items: center;
   color: var(--ov-fg-muted);
@@ -153,21 +156,22 @@
 .tiles {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--ov-spacing-4);
+  gap: var(--ov-spacing-4) var(--ov-spacing-12);
+  min-width: 0;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
+/* A check that was passed and a fact that no profile judges are a glyph and a word; only a check that failed has a box, so that it is what the eye finds first. */
 .tile,
 .tileFact {
   display: inline-flex;
   align-items: center;
   gap: var(--ov-spacing-4);
+  box-sizing: border-box;
   min-height: 24px;
-  padding: 0 var(--ov-spacing-8);
-  border: 1px solid var(--ov-border-subtle);
-  border-radius: var(--ov-radius-control);
+  max-inline-size: 100%;
   color: var(--ov-fg);
   white-space: nowrap;
 }
@@ -178,6 +182,12 @@
 
 .tile[data-state="passed"] > [data-ov-glyph="check"] {
   color: var(--ov-success-fg);
+}
+
+.tile[data-state="failed"] {
+  padding: 0 var(--ov-spacing-8);
+  border: 1px solid;
+  border-radius: var(--ov-radius-control);
 }
 
 .tile[data-state="failed"][data-profile="baseline"] {
@@ -192,12 +202,28 @@
   color: var(--ov-warning-fg);
 }
 
-.tileFact {
-  border-style: dashed;
+/* The value a check failed on, after its word: a value that is longer than the row is cut at its end, and the tip has the whole. */
+.tileValue {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tileValue::before {
+  content: '\00b7\0020' / '';
 }
 
 .inherited {
+  display: inline-flex;
   color: var(--ov-fg-muted);
+}
+
+.toneSuccess {
+  color: var(--ov-success-fg);
+}
+
+.toneWarning {
+  color: var(--ov-warning-fg);
 }
 
 /* --- placement -------------------------------------------------------------------------------------------------------------------------------------------------------- */
@@ -365,11 +391,6 @@
 
 /* --- mounts ----------------------------------------------------------------------------------------------------------------------------------------------------------- */
 
-.mountTree {
-  max-inline-size: 72rem;
-  border-inline-start: 1px solid var(--ov-border-popup);
-}
-
 /* Keep type and source together when PathTree stacks facts below the path. */
 .mountFacts {
   display: grid;
@@ -430,7 +451,7 @@
   gap: var(--ov-spacing-8);
   min-block-size: var(--ov-row-height);
   padding-block: var(--ov-row-pad) var(--ov-spacing-2);
-  padding-inline: var(--ov-spacing-8);
+  padding-inline: var(--ov-spacing-12);
 }
 
 .mountLine:hover {

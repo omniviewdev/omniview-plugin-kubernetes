@@ -4,6 +4,7 @@ import type { DetailKvRow, DetailSection, DetailView } from '@omniviewdev/runtim
 import type { PodPlacement } from '../../extensions/pod';
 import type { Resolve } from '../../kinds/definition';
 import { conditionsSection } from '../../kinds/detail/conditionsSection';
+import { paired } from '../../kinds/detail/overview';
 import { podSpecSections } from '../../podspec/sections';
 import type { ContainersTabView } from '../../podspec/tab/view';
 import type { PodForwardCommand } from '../forward/command';
@@ -42,15 +43,15 @@ function tagsOf(models: readonly TagModel[]): readonly TagItem[] {
 }
 
 /**
- * Keep metadata below the tables so the aside does not push readiness and restarts out of view. The containers and the volumes are the tables of the
+ * The facts of the Pod and its conditions share the first row, so that its readiness is read without a scroll; the tables follow, and the labels and annotations share the last. The containers and the volumes are the tables of the
  * Pod's template, drawn as the template of every workload is (`../../podspec/sections.tsx`), with what the platform says of each container.
  */
 function sectionsOf(overview: PodOverview, resolve: PodViewInputs['resolve']): readonly DetailSection[] {
   const details: readonly DetailKvRow[] = overview.details.map((row) => ({ id: row.id, label: row.label, cell: { kind: 'text', text: row.text, ...(row.mono === true ? { mono: true } : {}) } }));
   const sections: ReadonlyArray<DetailSection | undefined> = [
-    details.length === 0 ? undefined : { id: 'details', kind: 'kv', title: 'Details', priority: 10, columns: 2, rows: details },
+    details.length === 0 ? undefined : { id: 'details', kind: 'kv', title: 'Details', priority: 10, columns: 2, labelWidth: 96, rows: paired(details) },
+    conditionsSection(overview.conditions, 11),
     ...podSpecSections(overview, { resolve, status: true }),
-    conditionsSection(overview.conditions, 90),
     overview.labels.length === 0
       ? undefined
       : { id: 'labels', kind: 'tags', title: 'Labels', count: overview.labels.length, priority: 91, visible: 10, items: tagsOf(overview.labels) },

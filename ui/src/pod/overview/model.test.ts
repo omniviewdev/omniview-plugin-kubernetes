@@ -46,7 +46,7 @@ const containerLine = (row: ContainerRow): string =>
   [
     row.name,
     dash(row.image),
-    dash(row.ports),
+    dash(row.ports?.join(', ')),
     dash(row.resources),
     row.state === undefined ? '—' : `${row.state.word} (${row.state.role ?? 'plain'})`,
     row.ready === undefined ? '—' : row.ready ? 'Yes' : 'No',

@@ -37,7 +37,7 @@ function card(read: UsedByRead, over: Partial<UsedByCard> = {}): UsedByCard {
 describe('an answer that is whole', () => {
   it('counts what uses the object, one row for each, a link where the plugin has a page for the kind and the Pods as the row\'s number', () => {
     const section = usedBySection(card(ready([user({ name: 'api', pods: 3, own: true }), user({ name: 'debug', type: 'k8s:/pods', own: true })])));
-    expect(section).toMatchObject({ id: 'usedby', kind: 'list', title: 'Used by', placement: 'aside', priority: 85, count: 2 });
+    expect(section).toMatchObject({ id: 'usedby', kind: 'list', title: 'Used by', placement: 'main', priority: 85, count: 2 });
     expect(section.rows).toEqual([
       { id: 'id-api', title: { kind: 'text', text: 'Deployment api' }, meta: { kind: 'text', text: '3 Pods' }, to: target },
       { id: 'id-debug', title: { kind: 'text', text: 'Pod debug' } },

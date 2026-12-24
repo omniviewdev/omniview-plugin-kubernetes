@@ -8,7 +8,7 @@ import { none } from '../kinds/display';
 import type { Attention, AttentionRow, ClusterRow, Figure, OverviewModel, Value, WorkloadRow, Workloads } from './model';
 
 // The overview as the host draws it (the contribution contract's `DetailView`), from the overview as data (`model.ts`): the header's chip and facts, the Overview tab's three sections, all in the
-// main column in the mock's order (Needs attention, Workloads, Cluster: k8s-cluster.js:447-461; its aside, Usage and Recent warnings, is not built). What the page says is the model's; the rows are cells of the vocabulary
+// main column: the short ones first, so that they share a row (Needs attention, Cluster), then the Workloads table across the width. What the page says is the model's; the rows are cells of the vocabulary
 // `omniview.cell/v1`, which the host checks and draws. The header has no command of its own (the page owns Refresh), and no operation.
 
 // --- Needs attention ----------------------------------------------------------------------------------------------------------------------------------------------------
@@ -111,7 +111,7 @@ const kvRow = ({ id, label, value, mono, wide }: ClusterRow): DetailKvRow => ({ 
 
 function clusterSection(rows: readonly ClusterRow[]): DetailKvSection {
   // Two columns as the mock's `H.kv(rows, { columns: 2 })`, and a label track that holds `Kubernetes version`.
-  return { id: 'cluster', kind: 'kv', title: 'Cluster', placement: 'main', priority: 30, columns: 2, labelWidth: 160, rows: rows.map(kvRow) };
+  return { id: 'cluster', kind: 'kv', title: 'Cluster', placement: 'main', priority: 15, columns: 2, labelWidth: 160, rows: rows.map(kvRow) };
 }
 
 /**
@@ -121,8 +121,8 @@ function clusterSection(rows: readonly ClusterRow[]): DetailKvSection {
 export function overviewView({ state, facts, attention, workloads, cluster }: OverviewModel, placement?: ClusterPlacement): DetailView {
   const sections: ReadonlyArray<DetailSection | undefined> = [
     attention === undefined ? undefined : attentionSection(attention),
-    workloads === undefined ? undefined : workloadsSection(workloads),
     cluster.length === 0 ? undefined : clusterSection(cluster),
+    workloads === undefined ? undefined : workloadsSection(workloads),
   ];
   return {
     state,

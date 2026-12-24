@@ -46,19 +46,21 @@ export function ContainersTab({ subject, resolve, page, actions }: ContainersTab
   const readSecret = useMemo(() => secretReader(page.plugin), [page.plugin]);
   return (
     <div className={styles.tab}>
-      <div className={styles.list}>
-        <NavList id={id} label="Container list" groups={switcher.groups} selected={selected} onSelect={choose} />
-      </div>
-      <div className={styles.panel}>
-        <ObjectVisualProvider objects={objects}>
-          <TabPanel id={id} selected={selected}>
-            {entry === undefined ? null : entry.kind === 'pod' ? (
-              <PodPane key={entry.id} subject={subject} resolve={resolve} actions={actions} />
-            ) : (
-              <ContainerPane key={entry.id} subject={subject} kind={entry.kind} name={entry.name} objects={objects} resolve={resolve} actions={actions} readSecret={readSecret} />
-            )}
-          </TabPanel>
-        </ObjectVisualProvider>
+      <div className={styles.layout}>
+        <div className={styles.list}>
+          <NavList id={id} label="Container list" groups={switcher.groups} selected={selected} onSelect={choose} />
+        </div>
+        <div className={styles.panel}>
+          <ObjectVisualProvider objects={objects}>
+            <TabPanel id={id} selected={selected}>
+              {entry === undefined ? null : entry.kind === 'pod' ? (
+                <PodPane key={entry.id} subject={subject} resolve={resolve} actions={actions} />
+              ) : (
+                <ContainerPane key={entry.id} subject={subject} kind={entry.kind} name={entry.name} objects={objects} resolve={resolve} actions={actions} readSecret={readSecret} />
+              )}
+            </TabPanel>
+          </ObjectVisualProvider>
+        </div>
       </div>
     </div>
   );

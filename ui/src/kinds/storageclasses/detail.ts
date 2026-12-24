@@ -37,7 +37,7 @@ export const storageClassOverview = overviewModel((host): KindOverview => {
         isObject(parameters)
           ? Object.keys(parameters).sort().map((key) => textFact(key, key, text(parameters[key]), { mono: true }))
           : [],
-        { placement: 'aside', priority: 20 },
+        { placement: 'main', priority: 20 },
       ),
     ),
     conditions: [],
