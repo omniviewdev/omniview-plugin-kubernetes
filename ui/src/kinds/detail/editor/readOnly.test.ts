@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { KINDS } from '../../index';
 import { nodeDefinition } from '../../nodes/definition';
 import { priorityClassDefinition } from '../../priorityclasses/definition';
 
@@ -40,6 +41,12 @@ describe('what may be written', () => {
     [{ namespace: 'kube-node-lease' }, 'This object is in kube-node-lease, a namespace of the control plane. A wrong change here can break the cluster.'],
   ])('warns and does not lock for %j', (metadata, warning) => {
     expect(rule(metadata)).toEqual({ warning });
+  });
+
+  it('reads only what the cluster and its drivers report about themselves', () => {
+    const reported = ['ComponentStatus', 'CSINode', 'CSIStorageCapacity', 'VolumeAttachment'];
+    const read = KINDS.filter(({ kind }) => reported.includes(kind)).map(({ kind, detail }) => [kind, rule({ name: 'x' }, detail?.readOnly).locked !== undefined]);
+    expect(Object.fromEntries(read)).toEqual(Object.fromEntries(reported.map((kind) => [kind, true])));
   });
 
   it('asks the kind for what only the kind knows: a Node, and the PriorityClasses of the cluster', () => {

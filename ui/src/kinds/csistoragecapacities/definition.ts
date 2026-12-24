@@ -56,6 +56,7 @@ export const csiStorageCapacityDefinition: KindDefinition<CSIStorageCapacityRow>
     page: 'csistoragecapacity',
     identity: ['namespace', 'name'],
     overview: csiStorageCapacityOverview,
+    readOnly: () => 'The storage driver writes this report, so it is read-only.',
     hostDelete: true,
   },
 };

@@ -478,7 +478,7 @@ asks before it writes. Each open detail tab owns its draft; switching tabs keeps
 it, but closing the detail tab or reloading discards it.
 
 The YAML and the **Data** tab follow one rule. Both are read-only, with the reason
-on screen, for a Node; an object that a controller owns; an immutable object; the
+on screen, for a Node, ComponentStatus, CSINode, CSIStorageCapacity or VolumeAttachment; an object that a controller owns; an immutable object; the
 Endpoints of a Service; the objects Kubernetes keeps for itself (`system:` roles,
 the default roles, `system-` PriorityClasses); and when the cluster does not let
 you update the object. For an object that Helm, Argo CD or Flux manages, or one in
