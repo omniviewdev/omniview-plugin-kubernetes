@@ -12,6 +12,7 @@ const SHOWN = 100;
 
 /** Each kind: its heading, and its name in a count. */
 const KINDS = {
+  name: { title: 'Names', one: 'name', many: 'names' },
   pin: { title: 'Pins', one: 'pin', many: 'pins' },
   tags: { title: 'Tags', one: 'set of tags', many: 'sets of tags' },
   note: { title: 'Notes', one: 'note', many: 'notes' },
@@ -34,7 +35,7 @@ const notImported = (plan: Plan): Row[] => [
   ]),
   ...plan.folder.add.flatMap(({ key, name, value: { refused } }) => (refused === undefined ? [] : [{ id: `rules:${key}`, title: name, detail: `Rules not imported: ${refused}` }])),
   ...plan.none.map((id) => ({ id: `none:${id}`, title: id, detail: 'Not found' })),
-  ...plan.many.map((id) => ({ id: `many:${id}`, title: id, detail: 'In two kubeconfigs' })),
+  ...plan.many.map(([id, marks]) => ({ id: `many:${id}`, title: id, detail: `${marks.map((mark) => KINDS[mark].title).join(', ')} · In two kubeconfigs` })),
   ...plan.unread.map((what) => ({ id: `unread:${what}`, title: what, detail: 'Could not be read' })),
 ];
 

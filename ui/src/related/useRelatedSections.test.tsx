@@ -83,7 +83,7 @@ describe('when the card is drawn', () => {
 
     await know(history);
 
-    expect(result.current.view?.tabs.overview).toMatchObject({ kind: 'overview', sections: [OWN, { id: 'usedby', kind: 'list', title: 'Used by', placement: 'aside' }] });
+    expect(result.current.view?.tabs.overview).toMatchObject({ kind: 'overview', sections: [OWN, { id: 'usedby', kind: 'list', title: 'Used by', placement: 'main' }] });
     expect(card(result.current)?.rows).toMatchObject([{ id: 'loading', title: { text: 'Reading what uses this' } }]);
     expect(history.readsOf('neighbourhood')).toHaveLength(1);
     expect(history.readsOf('neighbourhood')[0]?.request).toEqual({ target: targetOf(history, CONFIG), up: 3, down: 0, relationships: ['uses', 'owns'], maxNodes: 250 });

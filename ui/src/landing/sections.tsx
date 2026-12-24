@@ -41,7 +41,7 @@ export function ConnectionsSection({ pageEntry, title, rows, limit, to, columns,
         <>
           <DataTable<ConnectionRow> data-page-entry={pageEntry} label={title} rows={rows.slice(0, limit)} getRowKey={rowKey} columns={columns} lines={2} rowMenu={menu} maxHeight={TABLE_MAX_HEIGHT} />
           {rows.length > limit ? (
-            <Stack pad={8}>
+            <Stack pad={12}>
               <Link to={to}>
                 <Icon name="arrow-right" /> View all {String(rows.length)}
               </Link>

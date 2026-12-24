@@ -8,7 +8,7 @@ import { none } from '../kinds/display';
 import type { Attention, AttentionRow, ClusterRow, Figure, OverviewModel, Value, WorkloadRow, Workloads } from './model';
 
 // The overview as the host draws it (the contribution contract's `DetailView`), from the overview as data (`model.ts`): the header's chip and facts, the Overview tab's three sections, all in the
-// main column in the mock's order (Needs attention, Workloads, Cluster: k8s-cluster.js:447-461; its aside, Usage and Recent warnings, is not built). What the page says is the model's; the rows are cells of the vocabulary
+// main column: the short ones first, so that they share a row (Needs attention, Cluster), then the Workloads table across the width. What the page says is the model's; the rows are cells of the vocabulary
 // `omniview.cell/v1`, which the host checks and draws. The header has no command of its own (the page owns Refresh), and no operation.
 
 // --- Needs attention ----------------------------------------------------------------------------------------------------------------------------------------------------
@@ -104,14 +104,17 @@ function valueCell(value: Value, mono: true | undefined): Cell {
       return { kind: 'status', label: 'Loading', role: 'progress' };
     case 'words':
       return { kind: 'text', text: value.text };
+    case 'ratio':
+      // The tone is the value's own: it is at or above the threshold it came from.
+      return { kind: 'ratio', value: value.value, label: value.label, text: value.text, ...(value.tone === undefined ? {} : { thresholds: [{ at: 0, tone: value.tone }] }) };
   }
 }
 
 const kvRow = ({ id, label, value, mono, wide }: ClusterRow): DetailKvRow => ({ id, label, cell: valueCell(value, mono), ...(wide === true ? { wide } : {}) });
 
 function clusterSection(rows: readonly ClusterRow[]): DetailKvSection {
-  // Two columns as the mock's `H.kv(rows, { columns: 2 })`, and a label track that holds `Kubernetes version`.
-  return { id: 'cluster', kind: 'kv', title: 'Cluster', placement: 'main', priority: 30, columns: 2, labelWidth: 160, rows: rows.map(kvRow) };
+  // Two columns as the mock's `H.kv(rows, { columns: 2 })`, and a label track that holds `Kubernetes version` and no more: a usage bar and its words (`853 MiB of 31.3 GiB`) stand beside it in a narrow window.
+  return { id: 'cluster', kind: 'kv', title: 'Cluster', placement: 'main', priority: 15, columns: 2, labelWidth: 130, rows: rows.map(kvRow) };
 }
 
 /**
@@ -121,8 +124,8 @@ function clusterSection(rows: readonly ClusterRow[]): DetailKvSection {
 export function overviewView({ state, facts, attention, workloads, cluster }: OverviewModel, placement?: ClusterPlacement): DetailView {
   const sections: ReadonlyArray<DetailSection | undefined> = [
     attention === undefined ? undefined : attentionSection(attention),
-    workloads === undefined ? undefined : workloadsSection(workloads),
     cluster.length === 0 ? undefined : clusterSection(cluster),
+    workloads === undefined ? undefined : workloadsSection(workloads),
   ];
   return {
     state,

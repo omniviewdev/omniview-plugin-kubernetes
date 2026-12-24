@@ -48,23 +48,13 @@ export function PodPane({ subject, resolve, actions }: PodPaneProps) {
   const ports: readonly PodPort[] = [spec.initContainers, spec.containers, spec.ephemeralContainers].flatMap((containers) =>
     (containers ?? []).flatMap((container) => portsOf(container, spec).map((port) => ({ container: container.name, port }))),
   );
-  // What a section is wide for is said here: the small ones (the budget, where the Pod may run, its settings and its selector) share a row where the panel has the room, the network and the configuration are a pair of their own that shares a row of the panel
-  // (a grid in a row, so that the budget's row does not take them in), and each matrix, each timeline and each list of tags (a key and a value that run long) has a row of its own.
+  // What a section is wide for is said here: the small ones (the budget and what its containers read; at the end its settings and its selector) share a row where the panel has the room. Where it may run and its network have rows of their own, for a
+  // term of a selector and a row of a port say more than half of the panel holds, and so has each matrix, each timeline and each list of tags (a key and a value that run long).
   const sections: readonly SectionGridSection[] = [
     { id: 'budget', content: <BudgetSection model={budgetOf(spec)} qos={qosOfSubject(subject)} /> },
-    { id: 'placement', content: <PlacementSection model={placementOf(spec, pod)} resolve={resolve} /> },
-    {
-      id: 'wiring',
-      content: (
-        <SectionGrid
-          sections={[
-            { id: 'network', content: <NetworkSection facts={facts} ports={ports} forward={live === undefined ? undefined : (container, port) => live.forward(container, port)} /> },
-            { id: 'configuration', content: <ConfigurationSection model={configurationOf(spec, namespace)} containers={headers} resolve={resolve} /> },
-          ]}
-        />
-      ),
-      span: 'full',
-    },
+    { id: 'configuration', content: <ConfigurationSection model={configurationOf(spec, namespace)} containers={headers} resolve={resolve} /> },
+    { id: 'placement', content: <PlacementSection model={placementOf(spec, pod)} resolve={resolve} />, span: 'full' },
+    { id: 'network', content: <NetworkSection facts={facts} ports={ports} forward={live === undefined ? undefined : (container, port) => live.forward(container, port)} />, span: 'full' },
     { id: 'volumes', content: volumes === undefined ? null : <VolumesSection model={volumes} containers={headers} />, span: 'full' },
     { id: 'security', content: (containerCountOf(spec) ?? 0) === 0 ? null : <SecuritySection model={podSecurity(spec)} containers={headers} />, span: 'full' },
     { id: 'startup', content: pod === undefined ? null : <StartupSection pod={pod} />, span: 'full' },

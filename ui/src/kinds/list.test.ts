@@ -31,6 +31,8 @@ describe('list columns', () => {
       ['namespace', undefined],
       ['ready', undefined],
       ['node', true],
+      ['cpu', undefined],
+      ['memory', undefined],
       ['age', undefined],
     ]);
   });
@@ -49,6 +51,8 @@ describe('list columns', () => {
       ['name', undefined],
       ['namespace', undefined],
       ['ready', true],
+      ['cpu', undefined],
+      ['memory', undefined],
       ['age', undefined],
     ]);
   });
@@ -72,10 +76,12 @@ describe('Pods list columns', () => {
       'ready',
       'status',
       'restarts',
+      'cpu',
+      'memory',
       'age',
-      'node',
     ]);
     expect(list.columns.filter((c) => c.defaultHidden === true).map((c) => c.id)).toEqual([
+      'node',
       'ip',
       'containers',
       'controlledBy',

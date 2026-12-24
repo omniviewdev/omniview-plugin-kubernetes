@@ -2,6 +2,8 @@ import type { Cell } from '@omniviewdev/kit';
 import { nodeTabs } from '@omniviewdev/kubernetes-extension-points';
 
 import { nodePlacement } from '../../extensions/details';
+import { nodeBound } from '../../metrics/bounds';
+import { useNodeUsage } from '../../metrics/usage';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, none, statusCell, textCell } from '../display';
 import { versionText } from '../fields';
@@ -84,13 +86,15 @@ export const nodeDefinition: KindDefinition<NodeRow> = {
   page: 'nodes',
   tile: { icon: 'server', tone: 'blue' },
   model: { row: nodeRow, rows: nodeRows, searchText: nodeSearchText, record: nodeRecord },
+  metrics: { before: 'version', bound: (row, resource) => nodeBound(nodeRecord(row), resource) },
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     // 179 px holds the longest state word of a Node, `Scheduling disabled`, with its glyph (the mock's worksheet: 7.2 px a character plus 42).
     column('status', 'Status', 'fixed', 179, 'left', 'text'),
     column('version', 'Version', 'fixed', 80, 'left', 'text'),
-    column('address', 'Internal IP', 'fixed', 144, 'left', 'text'),
-    column('osImage', 'OS Image', 'flex', 152, 'left', 'text'),
+    // Internal IP and OS Image are shown by the Columns chooser: CPU and Memory take their room, so that Conditions and Age stay on screen in a 1280 px window.
+    column('address', 'Internal IP', 'fixed', 144, 'left', 'text', { defaultHidden: true }),
+    column('osImage', 'OS Image', 'flex', 152, 'left', 'text', { defaultHidden: true }),
     column('conditions', 'Conditions', 'flex', 136, 'left', 'text'),
     column('age', 'Age', 'fixed', 59, 'left', 'time'),
   ],
@@ -142,6 +146,7 @@ export const nodeDefinition: KindDefinition<NodeRow> = {
     overview: nodeOverview,
     hostDelete: true,
     useSessions: useNodeShell,
+    useSections: useNodeUsage,
     placeExtensions: nodePlacement,
     tabPoints: [nodeTabs.id],
   },

@@ -12,7 +12,7 @@ import { useRefusedSecrets } from './useRefusedSecrets';
 /** What a mount says of itself in the facts at the end of its line, each a column of the tree: what the volume is of, and whether it can be written. The same two facts, in the same words, as the Overview's table of volumes. */
 const COLUMNS: readonly PathTreeColumn[] = [
   { id: 'source', label: 'Source' },
-  { id: 'access', label: 'Access' },
+  { id: 'access', label: 'Access', align: 'end' },
 ];
 
 /** How a mount is opened, as the Overview's table of volumes says it: the kit's access chip. A device is no mount: it is a path the container is given the device at. */
@@ -121,27 +121,25 @@ export function MountsSection({
   return (
     <SectionCard title="Mounts" level={3} count={mounts.length}>
       {mounts.every(({ path }) => path.startsWith('/')) ? (
-        <div className={styles.mountTree}>
-          <PathTree
-            label="Mounts"
-            columns={COLUMNS}
-            rows={mounts.map(({ row, path }) => ({
-              path,
-              icon: row.files?.length === 1 && row.files[0]?.path === undefined ? 'file-text' as const : 'hard-drive' as const,
-              cells: {
-                source: (
-                  <div className={styles.mountFacts}>
-                    <Type row={row} />
-                    <Source row={row} resolve={resolve} />
-                  </div>
-                ),
-                access: <Access access={row.access} />,
-              },
-              ...(row.row.volume === '' ? {} : { tip: `Volume ${row.row.volume}` }),
-              ...(row.files === undefined || row.files.length === 0 || hasMountsUnder(mounts, path) ? {} : { details: <MountFiles files={row.files} resolve={resolve} namespace={namespace} covering={covering} /> }),
-            }))}
-          />
-        </div>
+        <PathTree
+          label="Mounts"
+          columns={COLUMNS}
+          rows={mounts.map(({ row, path }) => ({
+            path,
+            icon: row.files?.length === 1 && row.files[0]?.path === undefined ? 'file-text' as const : 'hard-drive' as const,
+            cells: {
+              source: (
+                <div className={styles.mountFacts}>
+                  <Type row={row} />
+                  <Source row={row} resolve={resolve} />
+                </div>
+              ),
+              access: <Access access={row.access} />,
+            },
+            ...(row.row.volume === '' ? {} : { tip: `Volume ${row.row.volume}` }),
+            ...(row.files === undefined || row.files.length === 0 || hasMountsUnder(mounts, path) ? {} : { details: <MountFiles files={row.files} resolve={resolve} namespace={namespace} covering={covering} /> }),
+          }))}
+        />
       ) : (
         <ul className={styles.mountLines} aria-label="Mounts">
           {mounts.map(({ row, path }) => (

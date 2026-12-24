@@ -58,6 +58,16 @@ type nativeIdentity struct {
 	release nativeRelease
 	// serving is who serves the group versions, which decides what declares a dry run and a patch.
 	serving nativeServing
+	// unread is what the discovery could not read, as the catalog's Unread says it (nativeUnread).
+	unread []string
+}
+
+// unreadOf is nil safe: a catalog assembled without identity read everything.
+func (i *nativeIdentity) unreadOf() []string {
+	if i == nil {
+		return nil
+	}
+	return i.unread
 }
 
 // servingOf is nil safe: a catalog assembled without identity knows only the built-in groups.

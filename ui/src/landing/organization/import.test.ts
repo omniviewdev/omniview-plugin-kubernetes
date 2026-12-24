@@ -1,5 +1,6 @@
+import type { ConnectionsHostV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import type { PluginData } from '@omniviewdev/runtime/ui/v2';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { Nameable } from '../../connection';
 import { isObject } from '../../kinds/object';
@@ -87,7 +88,7 @@ describe('the old ids', () => {
     const ids = ['prod-use1', 'prod-apse2', 'gone', 'PROD-EU', ' kind-dev', 'kind-dev', '__proto__', 'constructor', 'toString', 'none-1', '7', 'caf\u00e9', 'cafe\u0301'];
     const plan = planOf(legacy(ids), LISTED, held(), record());
     expect(keys(plan.pin.add)).toEqual(['use1-1', 'dev-1', 'proto-1', 'cafe-1']);
-    expect([plan.none, plan.many, plan.read]).toEqual([['gone', 'PROD-EU', ' kind-dev', 'constructor', 'toString', 'none-1', '7', 'cafe\u0301'], ['prod-apse2'], 13]);
+    expect([plan.none, plan.many, plan.read]).toEqual([['gone', 'PROD-EU', ' kind-dev', 'constructor', 'toString', 'none-1', '7', 'cafe\u0301'], [['prod-apse2', ['pin']]], 13]);
   });
 
   it('are left out of a plan that the record holds the mark of the kind for, and the others of the same id are still offered; pins are kept when pinned already (at the limit too) and counted against the limit: what does not fit is left out whole, in order', () => {
@@ -265,6 +266,40 @@ describe('the folders of the previous version', () => {
   });
 });
 
+describe('the names of the previous version', () => {
+  const OVERRIDES = { 'prod-use1': { displayName: 'Production East' }, 'prod-apse2': { displayName: ' Sydney ' }, 'kind-dev': { displayName: 'kind-dev' }, gone: { displayName: 'Gone' } };
+  const renaming = (named: readonly string[] = []): Held => ({ ...held(), renaming: { named: new Set(named) } });
+  const said = (now: Held, stored?: unknown) => planOf(legacy([], OVERRIDES, undefined, NOW), LISTED, now, record(stored));
+  const rows = (part: ReturnType<typeof said>['name']) => [part.add.map(({ key, value }) => [key, value]), keys(part.kept), part.left.map(({ key, text }) => [key, text])];
+
+  it('go to the connections of their context, to both where two contexts have the same name', () => {
+    const plan = said(renaming());
+    expect(rows(plan.name)).toEqual([[['use1-1', 'Production East'], ['apse2-1', 'Sydney'], ['apse2-2', 'Sydney']], [], []]);
+    expect([plan.none, plan.many]).toEqual([['gone'], []]);
+  });
+
+  it('leave a name the person gave here, and are not offered again once recorded', () => {
+    expect(rows(said(renaming(['use1-1'])).name)).toEqual([[['apse2-1', 'Sydney'], ['apse2-2', 'Sydney']], ['use1-1'], []]);
+    expect(rows(said(renaming(), { version: 1, imported: { connections: { 'prod-apse2': ['name'] } } }).name)).toEqual([[['use1-1', 'Production East']], [], []]);
+  });
+
+  it('are listed as left out where the host cannot rename', () => {
+    expect(rows(said(held()).name)).toEqual([[], [], [['use1-1', 'Cannot be renamed here'], ['apse2-1', 'Cannot be renamed here'], ['apse2-2', 'Cannot be renamed here']]]);
+  });
+
+  it('are given through the host before anything is recorded, and a refusal stops the import with its sentence', async () => {
+    const { stores, disks, log } = rig();
+    const rename = vi.fn<NonNullable<ConnectionsHostV1['rename']>>(() => Promise.resolve({ ok: true }));
+    const go = () => run({ ...stores, organization: { change: (operation) => change(stores.organization, operation) }, rename }, said(renaming()));
+    rename.mockResolvedValueOnce({ ok: false, reason: 'The plugin is restarting.' });
+    expect([await go(), log]).toEqual(['The plugin is restarting.', []]);
+    rename.mockClear();
+    expect(await go()).toEqual([3, 0, 0, 0, 0, 0, 0]);
+    expect(rename.mock.calls).toEqual([['use1-1', 'Production East'], ['apse2-1', 'Sydney'], ['apse2-2', 'Sydney']]);
+    expect(disks.migration.stored()).toMatchObject({ imported: { connections: { 'prod-use1': ['name'], 'prod-apse2': ['name'] } } });
+  });
+});
+
 /** The host's five documents as a run writes them, each over a disk of its own: every swap is logged by key, and the one numbered `failing.at` (from 0, over all of them) is refused. */
 function rig(first: { pins?: readonly string[]; identities?: unknown; recent?: unknown; folders?: unknown } = {}) {
   const disks = { organization: diskOf({ version: 1, pins: first.pins ?? ['keep'] }), identities: diskOf(first.identities), recent: diskOf(first.recent), folders: diskOf(first.folders), migration: diskOf() };
@@ -301,7 +336,7 @@ describe('a run', () => {
   it('writes the pins, then the identities (the tags, notes and colors of every connection, in one write), then the recent connections, then the folders (in one write, after the ones there, in the old order) and THEN the record with the marks of every kind, each key whole by one swap, and what was there stays; a second run with nothing new writes nothing', async () => {
     const mine = { id: 'mine', name: 'Mine', members: ['keep'] };
     const { disks, log, go } = rig({ pins: ['dev-1', 'keep'], identities: { version: 1, entries: { 'dev-1': { note: 'mine' } } }, recent: { version: 1, entries: [{ key: 'old', at: 1 }] }, folders: { version: 1, folders: [mine] } });
-    expect(await go(ALL)).toEqual([1, 2, 1, 1, 2, 2]);
+    expect(await go(ALL)).toEqual([0, 1, 2, 1, 1, 2, 2]);
     expect(log).toEqual(['organization', 'identities', 'recent', 'folders', 'migration']);
     expect(disks.organization.stored()).toEqual({ version: 1, pins: ['dev-1', 'keep', 'use1-1'] });
     expect(disks.identities.stored()).toEqual({ version: 1, entries: { 'dev-1': { note: 'mine', tags: ['dev'] }, 'use1-1': { tags: ['prod', 'Team A'], note: 'Primary', color: 'amber' } } });
@@ -316,7 +351,7 @@ describe('a run', () => {
       imported: { connections: { 'prod-use1': ['pin', 'tags', 'note', 'color', 'recent'], 'kind-dev': ['pin', 'tags', 'recent'], 'g-prod': ['folder'], 'g-misc': ['folder'] } },
     });
     log.length = 0;
-    expect([await go(ALL), log]).toEqual([[0, 0, 0, 0, 0, 0], []]);
+    expect([await go(ALL), log]).toEqual([[0, 0, 0, 0, 0, 0, 0], []]);
   });
 
   it('records a mark for every old folder, so that Import again makes neither a folder the person deleted or renamed nor puts back a member they removed; a folder named like one that is here is kept as it is, and recorded', async () => {
@@ -326,28 +361,28 @@ describe('a run', () => {
       const admitted = admitFolders(disks.folders.stored());
       return admitted.kind === 'ready' ? admitted.document.folders : [];
     };
-    expect(await go(ALL)).toEqual([2, 2, 1, 1, 2, 1]);
+    expect(await go(ALL)).toEqual([0, 2, 2, 1, 1, 2, 1]);
     expect([disks.folders.stored(), record(disks.migration.stored()).marks.get('g-misc')]).toEqual([{ version: 1, folders: [mine, expect.objectContaining({ name: 'Production', members: ['use1-1', 'dev-1'] })] }, ['folder']]);
     // The person renames the imported folder and takes a member out, and Import again changes neither; then they delete it, and it does not come back.
     const { id } = read()[1];
     await changeFolders(stores.folders, editFolder(id, { name: 'Prod 2', remove: ['use1-1'] }));
     log.length = 0;
-    expect([plan(ALL).folder, await go(ALL), log]).toEqual([{ add: [], kept: [], left: [] }, [0, 0, 0, 0, 0, 0], []]);
+    expect([plan(ALL).folder, await go(ALL), log]).toEqual([{ add: [], kept: [], left: [] }, [0, 0, 0, 0, 0, 0, 0], []]);
     expect(read().map(({ name, members }) => [name, [...members]])).toEqual([['MISC', ['keep']], ['Prod 2', ['dev-1']]]);
     await changeFolders(stores.folders, deleteFolder(id));
     log.length = 0;
-    expect([await go(ALL), log, disks.folders.stored()]).toEqual([[0, 0, 0, 0, 0, 0], [], { version: 1, folders: [mine] }]);
+    expect([await go(ALL), log, disks.folders.stored()]).toEqual([[0, 0, 0, 0, 0, 0, 0], [], { version: 1, folders: [mine] }]);
   });
 
   it('writes what the plan names and no more: the record never holds what a limit left out (a later run retries it), and a pin that was there when the plan was made and is gone now is not pinned again', async () => {
     const full = rig({ pins: Array.from({ length: LIMITS.pins - 1 }, (_, at) => `k${String(at)}`) });
-    expect(await full.go(legacy(IDS))).toEqual([1, 0, 0, 0, 0, 0]);
+    expect(await full.go(legacy(IDS))).toEqual([0, 1, 0, 0, 0, 0, 0]);
     expect([[...record(full.disks.migration.stored()).marks.keys()], keys(full.plan(legacy(IDS)).pin.left)]).toEqual([['prod-use1'], ['dev-1']]);
 
     const stale = rig({ pins: ['keep', 'use1-1'] });
     const made = stale.plan(legacy(IDS));
     stale.disks.organization.plant({ version: 1, pins: ['keep'] });
-    expect(await stale.go(legacy(IDS), made)).toEqual([1, 0, 0, 0, 0, 0]);
+    expect(await stale.go(legacy(IDS), made)).toEqual([0, 1, 0, 0, 0, 0, 0]);
     expect([stale.disks.organization.stored(), [...record(stale.disks.migration.stored()).marks.keys()]]).toEqual([{ version: 1, pins: ['keep', 'dev-1'] }, ['kind-dev', 'prod-use1']]);
   });
 
@@ -358,14 +393,14 @@ describe('a run', () => {
     disks.identities.plant({ version: 1, entries: { 'use1-1': { tags: ['theirs'] } } });
     disks.recent.plant({ version: 1, entries: Array.from({ length: RECENT_LIMITS.entries }, (_, at) => ({ key: `k${String(at)}`, at: at + 1 })) });
     disks.folders.plant({ version: 1, folders: [{ id: 'theirs', name: 'production', members: [] }] });
-    expect(await go(ALL, made)).toEqual([0, 1, 1, 1, 0, 1]);
+    expect(await go(ALL, made)).toEqual([0, 0, 1, 1, 1, 0, 1]);
     expect(disks.identities.stored()).toEqual({ version: 1, entries: { 'use1-1': { tags: ['theirs'], note: 'Primary', color: 'amber' }, 'dev-1': { tags: ['dev'] } } });
   });
 
   it('is restartable at every write: a failure at any one of the five leaves what was written whole and nothing recorded past it, and a run again completes into the very documents a clean run makes, adds nothing twice, and then writes nothing', async () => {
     const clean = rig();
-    expect(await clean.go(ALL)).toEqual([2, 2, 1, 1, 2, 2]);
-    const [want, rest] = [clean.settled(), [[2, 2, 1, 1, 2, 2], [0, 2, 1, 1, 2, 2], [0, 0, 0, 0, 2, 2], [0, 0, 0, 0, 0, 2], [0, 0, 0, 0, 0, 0]]];
+    expect(await clean.go(ALL)).toEqual([0, 2, 2, 1, 1, 2, 2]);
+    const [want, rest] = [clean.settled(), [[0, 2, 2, 1, 1, 2, 2], [0, 0, 2, 1, 1, 2, 2], [0, 0, 0, 0, 0, 2, 2], [0, 0, 0, 0, 0, 0, 2], [0, 0, 0, 0, 0, 0, 0]]];
     expect(clean.log).toHaveLength(5);
     for (let at = 0; at < clean.log.length; at += 1) {
       const { disks, log, failing, go, settled } = rig();
@@ -376,7 +411,7 @@ describe('a run', () => {
       log.length = 0;
       expect([at, await go(ALL), settled()]).toEqual([at, rest[at], want]);
       log.length = 0;
-      expect([at, await go(ALL), log]).toEqual([at, [0, 0, 0, 0, 0, 0], []]);
+      expect([at, await go(ALL), log]).toEqual([at, [0, 0, 0, 0, 0, 0, 0], []]);
     }
   });
 });

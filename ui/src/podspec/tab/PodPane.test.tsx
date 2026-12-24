@@ -26,14 +26,14 @@ const open = (subject: Parameters<typeof renderTab>[0], over: Parameters<typeof 
 };
 
 describe('the sections of the Pod', () => {
-  it('are the budget of its resources, where it may run, how it is reached, what its containers read and mount, how it is secured, how it started and its other settings, in that order', () => {
+  it('are the budget of its resources, what its containers read, where it may run, how it is reached, what its containers mount, how it is secured, how it started and its other settings, in that order', () => {
     open(podSubject('showcase'));
-    expect(sectionTitles()).toEqual(['Resources', 'Placement', 'Network', 'Configuration', 'Volumes', 'Security', 'Startup', 'Details']);
+    expect(sectionTitles()).toEqual(['Resources', 'Configuration', 'Placement', 'Network', 'Volumes', 'Security', 'Startup', 'Details']);
   });
 
   it('are those of a template for a workload, and the selector its controller finds its Pods by and the labels and annotations its Pods are made with after them', () => {
     open(templateSubject());
-    expect(sectionTitles()).toEqual(['Resources', 'Placement', 'Network', 'Configuration', 'Volumes', 'Security', 'Details', 'Selector', 'Labels', 'Annotations']);
+    expect(sectionTitles()).toEqual(['Resources', 'Configuration', 'Placement', 'Network', 'Volumes', 'Security', 'Details', 'Selector', 'Labels', 'Annotations']);
   });
 
   it('are only those that have something to say: a Pod that says nothing of its resources, its place and its network has its security alone', () => {

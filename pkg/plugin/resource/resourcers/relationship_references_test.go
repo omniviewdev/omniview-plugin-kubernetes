@@ -77,6 +77,17 @@ func TestKarpentersObjectsNameWhatTheyAreOwnedByAndTheNodeClassTheyUse(t *testin
 			map[string][]string{claims: {"owned by: default-abc"}},
 		},
 		{"a Node with no owner", "k8s:/nodes", `{"metadata":{"name":"n"}}`, map[string][]string{}},
+		{
+			"a Node of a NodePool", "k8s:/nodes",
+			`{"metadata":{"name":"n","labels":{"karpenter.sh/nodepool":"default"},"ownerReferences":[{"kind":"NodeClaim","name":"default-abc"}]}}`,
+			map[string][]string{claims: {"owned by: default-abc"}, pools: {"member of: default"}},
+		},
+		{
+			"a Node whose NodeClaim is gone", "k8s:/nodes",
+			`{"metadata":{"name":"n","labels":{"karpenter.sh/nodepool":"default"}}}`,
+			map[string][]string{pools: {"member of: default"}},
+		},
+		{"a Node whose pool label is empty", "k8s:/nodes", `{"metadata":{"name":"n","labels":{"karpenter.sh/nodepool":""}}}`, map[string][]string{}},
 		{"a Node of another owner", "k8s:/nodes", `{"metadata":{"name":"n","ownerReferences":[{"kind":"Machine","name":"m","controller":true}]}}`, map[string][]string{}},
 		{
 			"a NodeClaim", claims,
@@ -96,6 +107,15 @@ func TestKarpentersObjectsNameWhatTheyAreOwnedByAndTheNodeClassTheyUse(t *testin
 	} {
 		got := found(t, RelationshipTable()[tc.source], tc.object)
 		assert.Equal(t, tc.want, got, tc.name)
+	}
+	// A Node is a member of its pool. What a pool owns stays its NodeClaims, so a Node is not counted a second time.
+	if rows := rowsTo(t, "k8s:/nodes", pools, resource.RelMemberOf); len(rows) != 1 {
+		t.Errorf("a pool's page lists a Node once for each row: got %d rows", len(rows))
+	}
+	for _, descriptor := range RelationshipTable()["k8s:/nodes"] {
+		if descriptor.TargetType == pools && descriptor.Type != resource.RelMemberOf {
+			t.Errorf("a Node %s its NodePool", descriptor.Type)
+		}
 	}
 }
 

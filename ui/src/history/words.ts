@@ -164,6 +164,7 @@ export const ACTIONS = {
   affected: 'Affected',
   uncertain: 'Uncertain effect',
   incomplete: 'Incomplete record',
+  notOffered: (actionID: string) => `${actionID} (no longer offered)`,
   skipped: 'Part of what this connection may read was not read, so actions may be missing. That is unknown, not absent.',
   outcomes: {
     succeeded: 'Succeeded',

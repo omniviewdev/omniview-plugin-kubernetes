@@ -43,7 +43,7 @@ function factRows(facts: readonly FactRow[], resolve: Resolve): readonly KeyValu
   return facts.map(({ id, label, value }) => ({ id, label, value: <ValueOf value={value} resolve={resolve} />, ...(value.kind === 'text' && value.mono === true ? { mono: true } : {}) }));
 }
 
-/** The facts as a list: nothing for none. */
-export function Facts({ facts, resolve }: { readonly facts: readonly FactRow[]; readonly resolve: Resolve }) {
-  return facts.length === 0 ? null : <KeyValue rows={factRows(facts, resolve)} labelWidth={130} />;
+/** The facts as a list: nothing for none. `labelWidth` is the kit's: 96 in the panel of a container, whose bars and checks have a label column of that width too. */
+export function Facts({ facts, resolve, labelWidth = 130 }: { readonly facts: readonly FactRow[]; readonly resolve: Resolve; readonly labelWidth?: 96 | 130 | undefined }) {
+  return facts.length === 0 ? null : <KeyValue rows={factRows(facts, resolve)} labelWidth={labelWidth} />;
 }

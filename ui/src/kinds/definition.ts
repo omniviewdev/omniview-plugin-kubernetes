@@ -6,6 +6,8 @@ import type { ComponentType, ReactNode } from 'react';
 import type { ObjectPlacement } from '../extensions/details';
 import type { LocatedObject } from '../extensions/object';
 import type { PageGraph } from '../history/pageGraph';
+import type { Bound } from '../metrics/bounds';
+import type { Resource } from '../metrics/words';
 import type { TemplateSubject } from '../podspec/subject';
 import type { KindUsedBy } from '../related/plan';
 
@@ -114,6 +116,11 @@ export type KindDefinition<TRow extends KindRow> = {
   readonly model: RowModel<TRow>;
   readonly columns: readonly KindColumn[];
   readonly fields: ReadonlyArray<KindField<TRow>>;
+  /** CPU and Memory columns (`../metrics/`): the column they stand before, and what a row's usage is measured against. */
+  readonly metrics?: {
+    readonly before: string;
+    readonly bound: (row: TRow, resource: Resource) => Bound | undefined;
+  };
   readonly list: {
     readonly defaultSort: KindSort;
     readonly filters: ListFilterCatalog<TRow>;

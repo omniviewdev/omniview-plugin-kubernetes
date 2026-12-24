@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { action, actionsOf, answerObjects, choose, layOutTables, matrixCell, matrixOf, noProse, podOf, podSubject, renderTab, section, sectionTitles, templateOf, templateSubject, within } from './testing';
+import { action, actionsOf, answerObjects, choose, layOutTables, noProse, podOf, podSubject, renderTab, section, sectionTitles, templateOf, templateSubject, within } from './testing';
 
 // What a container's panel says of it. The panel is a header (what it is, what state it is in, what it runs, and the buttons that act on it) and the sections that have something to say: its resources as bars, its ports, its lifecycle as
 // timelines, its environment, its mounts, how it is secured, how it runs. A section the spec says nothing for is not there. The environment is its own test (`EnvironmentSection.test.tsx`).
@@ -20,15 +20,15 @@ const pod = (container: Record<string, unknown>, status: Record<string, unknown>
 const nameOf = (element: Element) => element.getAttribute('aria-label') ?? '';
 
 describe('the sections of a container', () => {
-  it('are its resources, ports, lifecycle, environment, mounts, security and how it runs, in that order', () => {
+  it('are its resources, how it runs, its ports, lifecycle, environment, mounts and security, in that order', () => {
     renderTab(podSubject('showcase'));
-    expect(sectionTitles()).toEqual(['Resources', 'Ports', 'Lifecycle', 'Environment', 'Mounts', 'Security', 'Runtime']);
+    expect(sectionTitles()).toEqual(['Resources', 'Runtime', 'Ports', 'Lifecycle', 'Environment', 'Mounts', 'Security']);
   });
 
   it('are only those the container has something to say for', () => {
     renderTab(podSubject('showcase'));
     choose(/worker/);
-    expect(sectionTitles()).toEqual(['Resources', 'Lifecycle', 'Environment', 'Mounts', 'Security', 'Runtime']);
+    expect(sectionTitles()).toEqual(['Resources', 'Runtime', 'Lifecycle', 'Environment', 'Mounts', 'Security']);
     cleanup();
     renderTab(templateOf({ containers: [{ name: 'bare', image: 'busybox:1.37.0' }] }));
     expect(sectionTitles()).toEqual(['Security']);
@@ -239,7 +239,7 @@ describe('the outline of the panel of a container', () => {
     renderTab(podSubject('showcase'));
     const panel = within(screen.getByRole('tabpanel'));
     expect(panel.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)).toEqual(['api']);
-    expect(panel.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual(['Resources', 'Ports', 'Lifecycle', 'Environment', 'Mounts', 'Security', 'Runtime']);
+    expect(panel.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual(['Resources', 'Runtime', 'Ports', 'Lifecycle', 'Environment', 'Mounts', 'Security']);
   });
 });
 
@@ -476,16 +476,15 @@ describe('the mounts of a container', () => {
 
 describe('how a container is secured', () => {
   const restricted = { allowPrivilegeEscalation: false, runAsNonRoot: true, capabilities: { drop: ['ALL'] }, seccompProfile: { type: 'RuntimeDefault' } };
-  const table = () => matrixOf('Controls of c');
+  const checks = (profile: string) => within(within(section('Security')).getByRole('list', { name: profile }));
 
-  it('is the picture the Pod\'s entry draws: the tiles of the Pod under the profile each belongs to, and a matrix of the controls with the container\'s row alone', () => {
+  it('is one checklist: the checks of the container and the Pod\'s own under the profile each belongs to, and no matrix', () => {
     renderTab(pod({ securityContext: { privileged: true } }, { phase: 'Running' }, { hostNetwork: true }));
-    const baseline = within(within(section('Security')).getByRole('list', { name: 'Baseline' }));
-    expect(baseline.getByText('Host namespaces').closest('li')).toHaveAttribute('data-state', 'failed');
-    expect(baseline.getByText('Host path').closest('li')).toHaveAttribute('data-state', 'passed');
-    expect(within(table()).getAllByRole('rowheader').map((head) => head.textContent)).toEqual(['c']);
-    expect(within(matrixCell(table(), 'c', 'Privileged')).getByRole('img')).toHaveAccessibleName('Privileged, Baseline, failed, On');
-    expect(within(matrixCell(table(), 'c', 'Escalation')).getByRole('img')).toHaveAccessibleName('Escalation, Restricted, failed, Unset');
+    expect(checks('Baseline').getByText('Host namespaces').closest('li')).toHaveAttribute('data-state', 'failed');
+    expect(checks('Baseline').getByText('Host path').closest('li')).toHaveAttribute('data-state', 'passed');
+    expect(checks('Baseline').getByText('Privileged').closest('li')).toHaveTextContent('Privileged, failed, On');
+    expect(checks('Restricted').getByText('Escalation').closest('li')).toHaveTextContent('Escalation, failed, Unset');
+    expect(within(section('Security')).queryByRole('table')).not.toBeInTheDocument();
   });
 
   it('says the level of the container: the worst of what it fails', () => {
@@ -500,10 +499,10 @@ describe('how a container is secured', () => {
     expect(level()).toBe('Baseline, 2 of 3');
   });
 
-  it('says the value a check was judged on in the words of its mark, and that a value is the one the Pod sets for all its containers', () => {
+  it('says the value a check was judged on in its words, and that a value is the one the Pod sets for all its containers', () => {
     renderTab(pod({ securityContext: { allowPrivilegeEscalation: false } }, { phase: 'Running' }, { securityContext: { runAsNonRoot: true } }));
-    expect(within(matrixCell(table(), 'c', 'Non-root')).getByRole('img')).toHaveAccessibleName('Non-root, Restricted, passed, true, Set on the Pod');
-    expect(within(matrixCell(table(), 'c', 'Escalation')).getByRole('img')).toHaveAccessibleName('Escalation, Restricted, passed, false');
+    expect(checks('Restricted').getByText('Non-root').closest('li')).toHaveTextContent('Non-root, passed, true, Set on the Pod');
+    expect(checks('Restricted').getByText('Escalation').closest('li')).toHaveTextContent('Escalation, passed, false');
   });
 
   it('says the capabilities it adds and drops, whether its root file system can be written, and who it runs as', () => {

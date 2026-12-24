@@ -20,8 +20,8 @@ import { RuntimeSection } from './sections/RuntimeSection';
 import { SecuritySection } from './sections/SecuritySection';
 import styles from './tab.module.css';
 
-// What the panel says of one container of a Pod, or of its template: the header (what it is, the state it is in, what it runs and the buttons that act on it) and the sections that have something to say, in the order of the design: its resources
-// as bars, its ports, its lifecycle as timelines, its environment, its mounts, how it is secured and how it runs. A section the spec says nothing for is not there. The filter of the environment is the panel's, because a reference to a variable in the
+// What the panel says of one container of a Pod, or of its template: the header (what it is, the state it is in, what it runs and the buttons that act on it) and the sections that have something to say, in order: its resources
+// as bars, how it runs, its ports, its lifecycle as timelines, its environment, its mounts and how it is secured. A section the spec says nothing for is not there. The filter of the environment is the panel's, because a reference to a variable in the
 // command line sets it. The models are made once for the subject, the container and the objects (`paneModelsOf`), and not for each render: a key typed in the search draws the panel again.
 
 export type ContainerPaneProps = {
@@ -55,15 +55,23 @@ export function ContainerPane({ subject, kind, name, objects, resolve, actions, 
   const { listed, namespace, environment } = models;
   const { spec: container, status, state } = listed;
   const live = subject.mode === 'pod' ? actions : undefined;
-  // What a section is wide for is said here, and the grid does the rest at any width of the panel: the resources and the ports share a row where the panel has the room, and how it runs, each tree, table and matrix has a row of its own.
+  // What a section is wide for is said here, and the grid does the rest at any width of the panel: the resources and how it runs are one cell (a grid in a cell) that shares a row with
+  // the ports where the panel has the room, so that the space under the bars is not empty beside a long list of ports, and each timeline, table, tree and checklist has a row of its own.
+  // The resources and how it runs stand one over the other beside the ports, and side by side where there are none.
+  const resources = <ResourcesSection model={models.resources} scales={models.scales} qos={models.qos} />;
+  const runtime = <RuntimeSection model={models.runtime} />;
   const sections: readonly SectionGridSection[] = [
-    { id: 'resources', content: <ResourcesSection model={models.resources} scales={models.scales} qos={models.qos} /> },
-    { id: 'ports', content: <PortsSection model={models.ports} forward={live === undefined ? undefined : (port) => live.forward(name, port)} /> },
+    ...(models.ports.length === 0 ? [
+      { id: 'resources', content: resources },
+      { id: 'runtime', content: runtime },
+    ] : [
+      { id: 'compute', content: models.resources.length === 0 && models.runtime.length === 0 ? null : <SectionGrid sections={[{ id: 'resources', content: resources, span: 'full' }, { id: 'runtime', content: runtime, span: 'full' }]} /> },
+      { id: 'ports', content: <PortsSection model={models.ports} forward={live === undefined ? undefined : (port) => live.forward(name, port)} /> },
+    ]),
     { id: 'lifecycle', content: <LifecycleSection model={models.lifecycle} waitingSince={models.waitingSince} />, span: 'full' },
     { id: 'environment', content: <EnvironmentSection model={environment} resolve={resolve} namespace={namespace} container={name} filter={filter} onFilter={setFilter} onVariable={onVariable} flash={flash} readSecret={readSecret} />, span: 'full' },
     { id: 'mounts', content: <MountsSection model={models.mounts} resolve={resolve} namespace={namespace} container={name} readSecret={readSecret} />, span: 'full' },
     { id: 'security', content: <SecuritySection model={models.security} containers={models.containers} entry={models.entry} level={3} />, span: 'full' },
-    { id: 'runtime', content: <RuntimeSection model={models.runtime} /> },
   ];
   return (
     <div className={styles.pane}>

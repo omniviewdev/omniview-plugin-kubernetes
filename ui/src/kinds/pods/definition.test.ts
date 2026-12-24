@@ -47,7 +47,7 @@ describe('the definition', () => {
       ['status', 'Status', false],
       ['restarts', 'Restarts', false],
       ['age', 'Age', false],
-      ['node', 'Node', false],
+      ['node', 'Node', true],
       ['ip', 'IP', true],
       ['containers', 'Containers', true],
       ['controlledBy', 'Controlled By', true],

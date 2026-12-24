@@ -16,6 +16,7 @@ import { persistentVolumeClaimDefinition } from '../kinds/persistentvolumeclaims
 import { podDefinition } from '../kinds/pods/definition';
 import { statefulSetDefinition } from '../kinds/statefulsets/definition';
 import { settled, useKindRows, type KindView } from '../kinds/useKindRows';
+import { useClusterUsage } from '../metrics/cluster';
 import { ALL_NAMESPACES } from '../sidebar/scope';
 import { useNamespaceScope } from '../sidebar/useNamespaceScope';
 
@@ -98,6 +99,7 @@ export function useOverviewPage({ plugin, route, scope: selection }: ContextV1):
   };
   const nodeRows = nodes.rows;
   const nodesReady = useMemo(() => nodeRows.filter(nodeIsReady).length, [nodeRows]);
+  const usage = useClusterUsage(plugin, nodes);
 
   // The state is the connection's: a connection that is not ready replaces the body, and a read that failed is a row of Needs attention, because one kind that cannot be listed is not a page that cannot be drawn.
   const retryConnection = () => {
@@ -134,7 +136,7 @@ export function useOverviewPage({ plugin, route, scope: selection }: ContextV1):
 
   const source: DetailSource = {
     state,
-    view: state.kind === 'ready' ? overviewView(overviewModel({ ...inputs, nodesReady, facts: readFacts(metadata) }), placement) : undefined,
+    view: state.kind === 'ready' ? overviewView(overviewModel({ ...inputs, nodesReady, usage, facts: readFacts(metadata) }), placement) : undefined,
     refreshing,
     refresh,
   };
