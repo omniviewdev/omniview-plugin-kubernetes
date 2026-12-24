@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path"
 	"reflect"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/omniview/kubernetes/pkg/plugin/debugwait"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -43,6 +45,8 @@ type debugMount struct {
 
 func (p *PodResourcer) GetActions(context.Context, *clients.ClientSet) ([]sdkaction.Descriptor, error) {
 	return []sdkaction.Descriptor{{
+		// Kept for an exact call (and for agents): the Pod page draws its own form and asks `debugStartAction`.
+		Hidden:      true,
 		ID:          "debug-create",
 		Label:       "Add Debug Container",
 		Description: "Add a targeted ephemeral inspection container",
@@ -85,7 +89,7 @@ func (p *PodResourcer) GetActions(context.Context, *clients.ClientSet) ([]sdkact
 			Required:             []string{"podUID", "name", "targetContainerName", "image"},
 			AdditionalProperties: new(false),
 		},
-	}, podExecActionDescriptor()}, nil
+	}, podExecActionDescriptor(), debugStartDescriptor()}, nil
 }
 
 func (p *PodResourcer) StreamAction(context.Context, *clients.ClientSet, resource.ActionRequest, chan<- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]) error {
@@ -99,6 +103,8 @@ func (p *PodResourcer) ExecuteAction(ctx context.Context, client *clients.Client
 	switch input.Action {
 	case "exec":
 		return p.executeExec(ctx, client, input)
+	case debugStartAction:
+		return p.startDebug(ctx, client, input)
 	case "debug-create":
 	default:
 		return resource.Value{}, resource.NewError("UNSUPPORTED", "Unknown Pod action")
@@ -131,7 +137,7 @@ func (p *PodResourcer) ExecuteAction(ctx context.Context, client *clients.Client
 			return resource.Value{}, err
 		}
 		if string(pod.UID) != request.PodUID {
-			return resource.Value{}, invalidDebugRequest(fmt.Errorf("Pod UID changed"))
+			return resource.Value{}, invalidDebugRequest(errPodReplaced)
 		}
 		for _, existing := range pod.Spec.EphemeralContainers {
 			if existing.Name != entry.Name {
@@ -175,6 +181,78 @@ func (p *PodResourcer) ExecuteAction(ctx context.Context, client *clients.Client
 		return resource.Value{}, &resource.ResourceOperationError{Code: "PROVIDER_ERROR", Title: "Debug creation outcome unknown", Message: "The debug container request may have succeeded. Inspect the reserved container before retrying.", Err: err}
 	}
 	return resource.Value{}, &resource.ResourceOperationError{Code: "CONFLICT", Title: "Debug creation conflicted", Message: "Debug creation conflicted repeatedly; no new name was submitted."}
+}
+
+// The one action of the Pod page's debug form (the new UI): a restricted debug container, from the image and the target the
+// person chose. Nothing the reference knows is asked, and the host asks no question in a window of its own: the form is where
+// the person says yes, and the press that says it has opened the terminal that waits for the container (`debugwait`).
+const debugStartAction = "kubernetes.debug-start.v1"
+
+var errPodReplaced = errors.New("Pod UID changed")
+
+func debugStartDescriptor() sdkaction.Descriptor {
+	text := func(description string) sdkaction.SchemaProperty {
+		return sdkaction.SchemaProperty{Type: sdkaction.SchemaString, MinLength: new(uint64(1)), Description: description}
+	}
+	return sdkaction.Descriptor{
+		ID: debugStartAction, Label: "Debug container", Description: "Adds a restricted debug container beside one container of this Pod. It cannot be removed.",
+		Icon: "wrench", Group: "inspection", Order: 20, Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectWrite, Hidden: true,
+		Presentation:    &sdkaction.Presentation{Agent: new(false)},
+		DeadlineSeconds: 30,
+		ParamsSchema: &sdkaction.Schema{
+			Properties: map[string]sdkaction.SchemaProperty{
+				"name":                text("The name the debug container gets."),
+				"image":               text("The debug container's image."),
+				"targetContainerName": text("The running container to inspect."),
+			},
+			Required:             []string{"name", "image", "targetContainerName"},
+			AdditionalProperties: new(false),
+		},
+	}
+}
+
+func (p *PodResourcer) startDebug(ctx context.Context, client *clients.ClientSet, input resource.ActionRequest) (resource.Value, error) {
+	params, err := nativeActionParams(input.Input)
+	name, _ := params["name"].(string)
+	var result resource.Value
+	switch uid := input.Reference.Incarnation; {
+	case err != nil || uid == nil || len(params) != 3:
+		err = invalidDebugRequest(fmt.Errorf("a name, an image and a target of one Pod are required"))
+	case params["name"] == nil || params["image"] == nil || params["targetContainerName"] == nil:
+		err = invalidDebugRequest(fmt.Errorf("a name, an image and a target are required"))
+	default:
+		params["podUID"] = *uid
+		request := input
+		request.Action = "debug-create"
+		if request.Input, err = resource.ValueFromNative(params); err == nil {
+			result, err = p.ExecuteAction(ctx, client, request)
+		}
+	}
+	if err == nil {
+		return result, nil
+	}
+	refusal := debugStartRefusal(err)
+	if scope := input.Reference.Address.Scope; len(scope) == 1 {
+		debugwait.Refused(debugwait.Key{Connection: input.Route.Connection, Namespace: scope[0].Value, Pod: input.Reference.Address.ID, Container: name}, refusal.Message)
+	}
+	return resource.Value{}, refusal
+}
+
+// debugStartRefusal says why a debug container was not added, in words of its own: the server's can name anything.
+func debugStartRefusal(err error) *resource.ResourceOperationError {
+	code, words := "PROVIDER_ERROR", "The debug container may not have been added. Check the Pod before you try again."
+	var known *resource.ResourceOperationError
+	switch {
+	case errors.Is(err, errPodReplaced):
+		code, words = "CONFLICT", "The Pod was replaced. Open it again to debug the new one."
+	case apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err):
+		code, words = "FORBIDDEN", "You may not add a debug container to this Pod. It needs update on pods/ephemeralcontainers, and the cluster's policy must allow it."
+	case apierrors.IsNotFound(err):
+		code, words = "NOT_FOUND", "The Pod no longer exists."
+	case apierrors.IsInvalid(err) || apierrors.IsBadRequest(err) || errors.As(err, &known) && known.Code == "INVALID_REQUEST":
+		code, words = "INVALID_REQUEST", "The cluster refused the debug container. Check the image name and that the target container is running."
+	}
+	return &resource.ResourceOperationError{Code: code, Title: "Debug container not added", Message: words, Err: err}
 }
 
 func invalidDebugRequest(err error) *resource.ResourceOperationError {

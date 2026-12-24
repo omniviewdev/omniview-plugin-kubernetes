@@ -2,6 +2,7 @@ package exec
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"time"
 
@@ -13,7 +14,7 @@ import (
 )
 
 // pods/exec accepts names, not an atomic UID precondition. Recheck the exact
-// incarnation and regular container immediately before opening that subresource.
+// incarnation and container (a regular one, or a debug one) immediately before opening that subresource.
 // The host must independently fence the established session and its menu origin.
 func verifyPodShellTarget(ctx context.Context, client kubernetes.Interface, namespace, name, uid, container, containerID, restart string) error {
 	if namespace == "" || name == "" || uid == "" || container == "" || containerID == "" || restart == "" {
@@ -31,18 +32,16 @@ func verifyPodShellTarget(ctx context.Context, client kubernetes.Interface, name
 	if pod == nil || pod.Namespace != namespace || pod.Name != name || string(pod.UID) != uid || pod.DeletionTimestamp != nil {
 		return resourcev2.NewError("RESET_REQUIRED", "The Pod for this shell is no longer current")
 	}
-	declared := false
-	for i := range pod.Spec.Containers {
-		if pod.Spec.Containers[i].Name == container {
-			declared = true
-			break
-		}
+	statuses := pod.Status.ContainerStatuses
+	declared := slices.ContainsFunc(pod.Spec.Containers, func(c corev1.Container) bool { return c.Name == container })
+	if !declared && slices.ContainsFunc(pod.Spec.EphemeralContainers, func(c corev1.EphemeralContainer) bool { return c.Name == container }) {
+		statuses, declared = pod.Status.EphemeralContainerStatuses, true
 	}
 	if pod.Status.Phase != corev1.PodRunning || !declared {
-		return resourcev2.NewError("UNAVAILABLE", "The selected regular container is not running")
+		return resourcev2.NewError("UNAVAILABLE", "The selected container is not running")
 	}
-	for i := range pod.Status.ContainerStatuses {
-		status := &pod.Status.ContainerStatuses[i]
+	for i := range statuses {
+		status := &statuses[i]
 		if status.Name == container && status.State.Running != nil && status.ContainerID == containerID && strconv.FormatInt(int64(status.RestartCount), 10) == restart {
 			return ctx.Err()
 		}

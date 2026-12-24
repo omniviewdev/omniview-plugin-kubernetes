@@ -82,6 +82,9 @@ func editorActionDescriptors(binding nativeType) []sdkaction.Descriptor {
 			})
 		}
 	case "k8s:/pods":
+		if verbSliceContains(binding.API.Verbs, "get") {
+			result = append(result, debugAccessDescriptor())
+		}
 		if verbSliceContains(binding.Subresources["eviction"].Verbs, "create") {
 			addProtocol(sdkaction.Descriptor{
 				ID: "kubernetes.pod-eviction.v1", Label: "Evict pod",
@@ -243,7 +246,7 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 		return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes client is unavailable")
 	}
 	switch request.Action {
-	case editorReview, "kubernetes.service-account-token.v1", "kubernetes.csr-approval.v1", "kubernetes.pod-eviction.v1", secretValueAction, dataUpdateAction, dataAccessAction, dataInspectAction, serviceEndpointsAction:
+	case editorReview, "kubernetes.service-account-token.v1", "kubernetes.csr-approval.v1", "kubernetes.pod-eviction.v1", secretValueAction, dataUpdateAction, dataAccessAction, dataInspectAction, serviceEndpointsAction, debugAccessAction:
 		if client.KubeClient == nil {
 			return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes typed client is unavailable")
 		}
@@ -290,6 +293,8 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 		return dataInspect(ctx, client, binding, request, namespace)
 	case serviceEndpointsAction:
 		return serviceEndpoints(ctx, client, request, namespace)
+	case debugAccessAction:
+		return debugAccess(ctx, client, request, namespace)
 	case "kubernetes.cert-manager.v1":
 		return editorCertManager(ctx, client, binding, request, namespace)
 	case crossplaneActivationProtocol:

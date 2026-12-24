@@ -1,0 +1,133 @@
+package resourcers
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/omniview/kubernetes/pkg/plugin/debugwait"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
+	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
+
+	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+)
+
+func startDebug(t *testing.T, client *fake.Clientset, uid string, params map[string]any) (resource.Value, error) {
+	t.Helper()
+	input := debugInput()
+	input.Params = params
+	request := debugActionRequest(t, input)
+	request.Action = "kubernetes.debug-start.v1"
+	if uid != "" {
+		request.Reference.Incarnation = &uid
+	}
+	return NewPodResourcer(zap.NewNop().Sugar()).ExecuteAction(t.Context(), &clients.ClientSet{KubeClient: client}, request)
+}
+
+func startParams() map[string]any {
+	return map[string]any{"name": "debugger-1a2b", "image": "busybox:1.37.0", "targetContainerName": "app"}
+}
+
+func TestPodDebugStartAsksForNothingThePageKnows(t *testing.T) {
+	actions, err := NewPodResourcer(zap.NewNop().Sugar()).GetActions(t.Context(), nil)
+	require.NoError(t, err)
+	require.NoError(t, sdkaction.ValidateCatalog(actions))
+	found := map[string]sdkaction.Descriptor{}
+	for _, action := range actions {
+		found[action.ID] = action
+	}
+	start, ok := found["kubernetes.debug-start.v1"]
+	require.True(t, ok)
+	assert.True(t, start.Hidden, "the page draws the form")
+	// The host asks in a window of its own for a destructive action, and the shell could not be opened from a press that is then over.
+	assert.Equal(t, sdkaction.EffectWrite, start.Effect)
+	assert.Nil(t, start.Confirmation)
+	require.NotNil(t, start.ParamsSchema)
+	assert.ElementsMatch(t, []string{"name", "image", "targetContainerName"}, start.ParamsSchema.Required)
+	assert.Len(t, start.ParamsSchema.Properties, 3, "no profile: the form adds a restricted container")
+	assert.True(t, found["debug-create"].Hidden, "the form that asks for the Pod's UID is in no menu")
+}
+
+func TestPodDebugStartAddsARestrictedContainerToTheObjectTheReferenceNames(t *testing.T) {
+	client := fake.NewSimpleClientset(debugPodFixture())
+	_, err := startDebug(t, client, "original-uid", startParams())
+	require.NoError(t, err)
+	pod, err := client.CoreV1().Pods("debug-test").Get(t.Context(), "app", metav1.GetOptions{})
+	require.NoError(t, err)
+	require.Len(t, pod.Spec.EphemeralContainers, 2)
+	added := pod.Spec.EphemeralContainers[1]
+	assert.Equal(t, "debugger-1a2b", added.Name)
+	assert.Equal(t, "busybox:1.37.0", added.Image)
+	assert.Equal(t, "app", added.TargetContainerName)
+	assert.Equal(t, []string{"sh"}, added.Command)
+	assert.True(t, added.Stdin)
+	assert.True(t, added.TTY)
+	require.NotNil(t, added.SecurityContext.RunAsNonRoot)
+	assert.True(t, *added.SecurityContext.RunAsNonRoot)
+}
+
+func TestPodDebugStartSaysWhyInItsOwnCodesAndTellsTheShellThatWaits(t *testing.T) {
+	pods := schema.GroupResource{Resource: "pods"}
+	for _, test := range []struct {
+		name  string
+		uid   string
+		fail  error
+		code  string
+		words string
+	}{
+		{"no right", "original-uid", apierrors.NewForbidden(pods, "app", errors.New("secret server text")), "FORBIDDEN", "You may not add a debug container to this Pod"},
+		{"replaced", "gone-uid", nil, "CONFLICT", "The Pod was replaced"},
+		{"gone", "original-uid", apierrors.NewNotFound(pods, "app"), "NOT_FOUND", "The Pod no longer exists"},
+		{"refused", "original-uid", apierrors.NewInvalid(schema.GroupKind{Kind: "Pod"}, "app", nil), "INVALID_REQUEST", "The cluster refused the debug container"},
+		{"unknown outcome", "original-uid", errors.New("connection reset"), "PROVIDER_ERROR", "may not have been added"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client := fake.NewSimpleClientset(debugPodFixture())
+			client.PrependReactor("update", "pods", func(action ktesting.Action) (bool, runtime.Object, error) {
+				if action.GetSubresource() != "ephemeralcontainers" || test.fail == nil {
+					return false, nil, nil
+				}
+				return true, nil, test.fail
+			})
+			refused, release := debugwait.Expect(debugwait.Key{Connection: "test-connection", Namespace: "debug-test", Pod: "app", Container: "debugger-1a2b"})
+			defer release()
+			_, err := startDebug(t, client, test.uid, startParams())
+			require.Error(t, err)
+			assert.Equal(t, test.code, resource.ErrorCode(err))
+			var failure *resource.ResourceOperationError
+			require.ErrorAs(t, err, &failure)
+			assert.Contains(t, failure.Message, test.words)
+			assert.NotContains(t, failure.Message, "secret server text")
+			select {
+			case words := <-refused:
+				assert.Equal(t, failure.Message, words)
+			default:
+				t.Fatal("the waiting shell was not told")
+			}
+		})
+	}
+}
+
+func TestPodDebugStartNeedsTheIncarnationAndOnlyItsThreeInputs(t *testing.T) {
+	for name, call := range map[string]struct {
+		uid    string
+		params map[string]any
+	}{
+		"no incarnation": {"", startParams()},
+		"a profile":      {"original-uid", map[string]any{"name": "debugger-1a2b", "image": "busybox", "targetContainerName": "app", "profile": "sysadmin"}},
+		"a podUID":       {"original-uid", map[string]any{"name": "debugger-1a2b", "image": "busybox", "targetContainerName": "app", "podUID": "original-uid"}},
+	} {
+		client := fake.NewSimpleClientset(debugPodFixture())
+		_, err := startDebug(t, client, call.uid, call.params)
+		assert.Equal(t, "INVALID_REQUEST", resource.ErrorCode(err), name)
+		assert.Equal(t, 0, debugMutationCount(t, client), name)
+	}
+}

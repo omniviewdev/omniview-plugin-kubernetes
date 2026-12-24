@@ -13,8 +13,11 @@ import (
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	authorizationv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	clienttesting "k8s.io/client-go/testing"
 )
 
 func forwardBinding(token string) nativeType {
@@ -96,4 +99,33 @@ func TestLocalPortStateTellsAPrivilegedPortFromATakenOne(t *testing.T) {
 	assert.Equal(t, "free", localPortState(8080, nobody, refused(syscall.EADDRNOTAVAIL)))
 	// Something answers there, which is the check the host's own start makes: a listener of every address does not stop a bind of one on macOS.
 	assert.Equal(t, "taken", localPortState(8080, func(int32) bool { return true }, func(string, string) error { return nil }))
+}
+
+func TestDebugAccessAsksForTheTwoRightsADebugShellNeeds(t *testing.T) {
+	for name, refuse := range map[string]string{"all": "", "no debug container": "ephemeralcontainers", "no shell": "exec"} {
+		client, api := typed()
+		var asked []authorizationv1.ResourceAttributes
+		api.PrependReactor("create", "selfsubjectaccessreviews", func(action clienttesting.Action) (bool, runtime.Object, error) {
+			attributes := *action.(clienttesting.CreateAction).GetObject().(*authorizationv1.SelfSubjectAccessReview).Spec.ResourceAttributes
+			asked = append(asked, attributes)
+			return true, &authorizationv1.SelfSubjectAccessReview{Status: authorizationv1.SubjectAccessReviewStatus{Allowed: attributes.Subresource != refuse}}, nil
+		})
+		uid := "uid-1"
+		answer, err := editorAction(context.Background(), client, forwardBinding("k8s:/pods"), resourcev2.ActionRequest{
+			Route: resourcev2.AccessRoute{Connection: "route"},
+			Reference: resourcev2.ResourceReference{
+				Address:     resourcev2.ResourceAddress{Provider: "kubernetes", Authority: "authority", Type: "k8s:/pods", ID: "app", Scope: []resourcev2.ScopeEntry{{Dimension: "namespace", Value: "shop"}}},
+				Incarnation: &uid,
+			},
+			Action: "kubernetes.debug-access.v1",
+			Input:  editorTestValue(t, map[string]any{}),
+		})
+		require.NoError(t, err, name)
+		assert.Equal(t, refuse != "ephemeralcontainers", answer.Map["add"].Bool, name)
+		assert.Equal(t, refuse != "exec", answer.Map["shell"].Bool, name)
+		assert.ElementsMatch(t, []authorizationv1.ResourceAttributes{
+			{Namespace: "shop", Verb: "update", Version: "v1", Resource: "pods", Subresource: "ephemeralcontainers", Name: "app"},
+			{Namespace: "shop", Verb: "create", Version: "v1", Resource: "pods", Subresource: "exec", Name: "app"},
+		}, asked, name)
+	}
 }
