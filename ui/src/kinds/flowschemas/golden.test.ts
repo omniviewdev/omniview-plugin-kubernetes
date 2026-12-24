@@ -63,3 +63,7 @@ it('links the priority level, and says nothing of it being missing before the se
   expect(field('priorityLevel').display(row, (ref) => ({ page: ref.kind, params: { name: ref.name } }))).toEqual({ kind: 'ref', text: 'exempt', to: { page: 'PriorityLevelConfiguration', params: { name: 'exempt' } } });
   expect(field('missingLevel').display(row).kind).toBe('none');
 });
+
+it('leaves Conditions to the chooser: Missing PL says what they say', () => {
+  expect(flowSchemaDefinition.columns.find(({ id }) => id === 'conditions')?.defaultHidden).toBe(true);
+});

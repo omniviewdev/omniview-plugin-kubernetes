@@ -19,7 +19,23 @@ describe('the page of a ValidatingAdmissionPolicyBinding', () => {
     expect(rowOf(overview, 'Param ref')).toBe('lists/limits');
     expect(rowOf(overview, 'When not found')).toBe('Deny');
     expect(rowOf(overview, 'Actions')).toBe('Deny, Audit');
-    expect(rowOf(overview, 'Match resources')).toBe('By namespace selector');
+    expect(rowOf(overview, 'Namespace selector')).toBe('environment=production');
+  });
+
+  it('says which objects and resources a binding narrows its policy to', () => {
+    const overview = validatingAdmissionPolicyBindingOverview(hostRecord({
+      metadata: { name: 'narrow' },
+      spec: {
+        policyName: 'p',
+        matchResources: {
+          resourceRules: [{ operations: ['CREATE'], apiGroups: [''], resources: ['pods'] }],
+          excludeResourceRules: [{ operations: ['CREATE'], apiGroups: [''], resources: ['pods'], resourceNames: ['cart'] }],
+          objectSelector: { matchExpressions: [{ key: 'tier', operator: 'Exists' }] },
+        },
+      },
+    }, undefined, validatingAdmissionPolicyBindingDefinition.type));
+    expect([rowOf(overview, 'Rules'), rowOf(overview, 'Excluded rules'), rowOf(overview, 'Object selector'), rowOf(overview, 'Namespace selector')])
+      .toEqual(['CREATE pods', 'CREATE pods named cart', 'tier Exists', undefined]);
   });
 
   it.each(golden.objects.map(({ object }) => [idOf(object), object] as const))('draws %s of the cluster', (name, object) => {

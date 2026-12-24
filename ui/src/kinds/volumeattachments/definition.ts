@@ -21,9 +21,10 @@ export const volumeAttachmentDefinition: KindDefinition<VolumeAttachmentRow> = {
   model: { row: volumeAttachmentRow, rows: volumeAttachmentRows, searchText: volumeAttachmentSearchText, record: volumeAttachmentRecord },
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
-    column('attacher', 'Attacher', 'flex', 120, 'left', 'text'),
-    column('volume', 'PV', 'flex', 120, 'left', 'text'),
-    column('node', 'Node', 'flex', 120, 'left', 'text'),
+    // Set widths: the table has no text to measure for them, and left to take what is left they shrink to their headers.
+    column('attacher', 'Attacher', 'fixed', 160, 'left', 'text'),
+    column('volume', 'PV', 'fixed', 200, 'left', 'text'),
+    column('node', 'Node', 'fixed', 180, 'left', 'text'),
     column('attached', 'Attached', 'fixed', 88, 'left', 'text'),
     column('attachError', 'Attach error', 'flex', 144, 'left', 'text', { defaultHidden: true }),
     column('age', 'Age', 'fixed', 59, 'left', 'time'),

@@ -66,3 +66,9 @@ it('says the holder, the renewal, the duration and the transitions of a held Lea
     expect(field(id).display(unheld).kind, id).toBe('none');
   }
 });
+
+it('gives the holder a set width, and leaves Transitions to the chooser', () => {
+  const columns = new Map(leaseDefinition.columns.map((column) => [column.id, column]));
+  expect(columns.get('holder')).toMatchObject({ fit: 'fixed', width: 200 });
+  expect(columns.get('transitions')?.defaultHidden).toBe(true);
+});

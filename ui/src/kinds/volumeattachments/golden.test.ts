@@ -66,3 +66,8 @@ it('says the attach error, links the volume and the node, and does not call an u
   expect(field('node').display(failed, resolve)).toEqual({ kind: 'ref', text: 'n', to: { page: 'Node', params: {} } });
   expect(field('attached').display(volumeAttachmentRow(hostRecord({ metadata: { name: 'a' } }, undefined, volumeAttachmentDefinition.type))).kind).toBe('none');
 });
+
+it('gives the attacher, the volume and the node set widths: left to take what is left they shrink to their headers', () => {
+  const widths = volumeAttachmentDefinition.columns.filter(({ id }) => ['attacher', 'volume', 'node'].includes(id)).map(({ id, fit, width }) => [id, fit, width]);
+  expect(widths).toEqual([['attacher', 'fixed', 160], ['volume', 'fixed', 200], ['node', 'fixed', 180]]);
+});

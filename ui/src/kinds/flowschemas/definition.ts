@@ -5,7 +5,7 @@ import { resourceFilters } from '../resourceFilters';
 import { flowSchemaOverview } from './detail';
 import { flowSchemaRecord, flowSchemaRow, flowSchemaRows, flowSchemaSearchText, type FlowSchemaRow } from './row';
 
-// The FlowSchema definition, as the mock's `PRINTER.FlowSchema` has it and kubectl lists it: after the name, Priority level, Matching precedence, Distinguisher method, Missing PL, Conditions and Age; Rules in the chooser.
+// The FlowSchema definition, as the mock's `PRINTER.FlowSchema` has it and kubectl lists it: after the name, Priority level, Matching precedence, Distinguisher method, Missing PL and Age; Conditions and Rules in the chooser.
 
 const identity = { group: 'flowcontrol.apiserver.k8s.io', version: 'v1', resource: 'flowschemas' } as const;
 
@@ -25,7 +25,7 @@ export const flowSchemaDefinition: KindDefinition<FlowSchemaRow> = {
     column('precedence', 'Matching precedence', 'fixed', 152, 'right', 'number'),
     column('distinguisher', 'Distinguisher method', 'fixed', 152, 'left', 'text'),
     column('missingLevel', 'Missing PL', 'fixed', 96, 'left', 'text'),
-    column('conditions', 'Conditions', 'flex', 120, 'left', 'text'),
+    column('conditions', 'Conditions', 'flex', 120, 'left', 'text', { defaultHidden: true }),
     column('rules', 'Rules', 'fixed', 64, 'right', 'number', { defaultHidden: true }),
     column('age', 'Age', 'fixed', 59, 'left', 'time'),
   ],

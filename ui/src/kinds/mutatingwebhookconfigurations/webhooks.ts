@@ -1,10 +1,11 @@
-import type { DetailKvSection } from '@omniviewdev/runtime/ui/pages/v1';
+import type { DetailKvRow, DetailKvSection } from '@omniviewdev/runtime/ui/pages/v1';
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 import type { KindRow, Resolve } from '../definition';
 import { annotationModels, labelModels } from '../detail/metadata';
-import { detailMeta } from '../detail/object';
-import { card, facts, presentSections, refFact, textFact, type KindOverview } from '../detail/overview';
+import { detailMeta, selectorOf } from '../detail/object';
+import { card, facts, presentSections, refFact, tagsFact, textFact, type KindOverview } from '../detail/overview';
+import { selectorItems } from '../detail/text';
 import { bytesText } from '../fields';
 import { isObject, member, metadataOf, objects, text, type Json, type ObjectMeta } from '../object';
 import { identityOf } from '../rows';
@@ -32,6 +33,27 @@ export function ruleResources(rule: Json): string {
   const resources = words(rule.resources);
   return words(rule.apiGroups).flatMap((group) => resources.map((resource) => (group === '' ? resource : `${group}/${resource}`))).join(', ');
 }
+
+/** A rule as a page says it: the operations, what they are of, and the names and the scope that narrow it. */
+export function ruleText(rule: Json): string {
+  const names = words(rule.resourceNames);
+  const scope = text(rule.scope);
+  const narrowed = scope === 'Cluster' ? ' (cluster-scoped only)' : scope === 'Namespaced' ? ' (namespaced only)' : '';
+  return `${words(rule.operations).join(', ')} ${ruleResources(rule)}${names.length === 0 ? '' : ` named ${names.join(', ')}`}${narrowed}`;
+}
+
+/** Each rule of a list; empty for none. */
+export const rulesText = (rules: unknown): string => (objects(rules) ?? []).map(ruleText).join(' · ');
+
+/** The namespace and object selectors that narrow what a webhook or a policy is asked about. A selector that matches everything (`{}`) has no row. */
+export const selectorFacts = (narrowed: unknown): ReadonlyArray<DetailKvRow | undefined> => [
+  tagsFact('namespaceSelector', 'Namespace selector', selectorItems(selectorOf(member(narrowed, 'namespaceSelector'))), { wide: true }),
+  tagsFact('objectSelector', 'Object selector', selectorItems(selectorOf(member(narrowed, 'objectSelector'))), { wide: true }),
+];
+
+/** The `matchConditions` of a webhook or a policy, each as its name and expression. */
+export const matchConditionsFact = (narrowed: unknown): DetailKvRow | undefined =>
+  textFact('matchConditions', 'Match conditions', (objects(member(narrowed, 'matchConditions')) ?? []).map((condition) => `${text(condition.name) ?? ''}: ${text(condition.expression) ?? ''}`).join(' · '), { wide: true });
 
 /** The bytes a base64 text holds. */
 const bytesOf = (base64: string): number => Math.floor((base64.length * 3) / 4) - (base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0);
@@ -61,7 +83,7 @@ export function webhookConfigurationObject(host: HostRecord): WebhookConfigurati
         caBytes: bundle === undefined || bundle === '' ? undefined : bytesOf(bundle),
         failurePolicy: text(webhook.failurePolicy),
         sideEffects: text(webhook.sideEffects),
-        rules: (objects(webhook.rules) ?? []).map((rule) => `${words(rule.operations).join(', ')} ${ruleResources(rule)}`),
+        rules: (objects(webhook.rules) ?? []).map(ruleText),
       };
     }),
   };
@@ -92,7 +114,7 @@ export function webhookConfigurationRowOf(host: HostRecord): WebhookConfiguratio
   };
 }
 
-function webhookCard(webhook: Webhook, index: number, resolve: Resolve | undefined): DetailKvSection | undefined {
+function webhookCard(webhook: Webhook, raw: Json | undefined, index: number, resolve: Resolve | undefined): DetailKvSection | undefined {
   const { service } = webhook;
   return card(`webhook-${index}`, webhook.name ?? 'Webhook', [
     service === undefined ? undefined : refFact('service', 'Service', { kind: 'Service', name: service.name, namespace: service.namespace }, { text: `${service.namespace}/${service.name}`, resolve }),
@@ -101,7 +123,10 @@ function webhookCard(webhook: Webhook, index: number, resolve: Resolve | undefin
     textFact('caBundle', 'CA bundle', webhook.caBytes === undefined ? undefined : bytesText(webhook.caBytes)),
     textFact('failurePolicy', 'Failure policy', webhook.failurePolicy),
     textFact('sideEffects', 'Side effects', webhook.sideEffects),
+    textFact('timeout', 'Timeout', typeof raw?.timeoutSeconds === 'number' ? `${raw.timeoutSeconds}s` : undefined),
     textFact('rules', 'Rules', webhook.rules.join(' · '), { wide: true }),
+    ...selectorFacts(raw),
+    matchConditionsFact(raw),
   ], { priority: 20 + index });
 }
 
@@ -109,11 +134,12 @@ function webhookCard(webhook: Webhook, index: number, resolve: Resolve | undefin
 export function webhookConfigurationOverview(host: HostRecord, row: WebhookConfigurationRow, resolve: Resolve | undefined): KindOverview {
   const body = host.record.body;
   const meta = detailMeta(isObject(body) ? body.metadata : undefined);
+  const raw = objects(member(body, 'webhooks'));
   return {
     state: undefined,
     createdAt: row.createdAt,
     details: facts(textFact('webhooks', 'Webhooks', row.webhooks?.toLocaleString('en-US'))),
-    sections: presentSections(...(webhookConfigurationObject(host).webhooks ?? []).map((webhook, index) => webhookCard(webhook, index, resolve))),
+    sections: presentSections(...(webhookConfigurationObject(host).webhooks ?? []).map((webhook, index) => webhookCard(webhook, raw?.[index], index, resolve))),
     conditions: [],
     labels: labelModels(meta.labels),
     annotations: annotationModels(meta.annotations),

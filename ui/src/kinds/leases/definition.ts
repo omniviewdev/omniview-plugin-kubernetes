@@ -5,7 +5,7 @@ import { resourceFilters } from '../resourceFilters';
 import { leaseOverview } from './detail';
 import { leaseRecord, leaseRow, leaseRows, leaseSearchText, type LeaseRow } from './row';
 
-// The Lease definition, as the mock's `PRINTER.Lease` has it, with the columns the first UI showed: after the name, Holder, Renewed, Lease duration, Transitions, Held since and Age.
+// The Lease definition, as the mock's `PRINTER.Lease` has it, with the columns the first UI showed: after the name, Holder, Renewed, Lease duration, Held since and Age; Transitions in the chooser.
 
 const identity = { group: 'coordination.k8s.io', version: 'v1', resource: 'leases' } as const;
 
@@ -21,10 +21,11 @@ export const leaseDefinition: KindDefinition<LeaseRow> = {
   model: { row: leaseRow, rows: leaseRows, searchText: leaseSearchText, record: leaseRecord },
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
-    column('holder', 'Holder', 'flex', 144, 'left', 'text'),
+    // A set width: left to take what is left the holder shrinks to its header.
+    column('holder', 'Holder', 'fixed', 200, 'left', 'text'),
     column('renewed', 'Renewed', 'fixed', 80, 'left', 'time'),
     column('duration', 'Lease duration', 'fixed', 112, 'right', 'number'),
-    column('transitions', 'Transitions', 'fixed', 96, 'right', 'number'),
+    column('transitions', 'Transitions', 'fixed', 96, 'right', 'number', { defaultHidden: true }),
     column('acquired', 'Held since', 'fixed', 88, 'left', 'time'),
     column('age', 'Age', 'fixed', 59, 'left', 'time'),
   ],
