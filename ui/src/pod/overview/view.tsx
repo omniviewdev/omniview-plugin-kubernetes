@@ -70,6 +70,8 @@ export type PodViewInputs = {
   readonly logs: PodLogsCommand;
   /** The entries that forward a port of the Pod and the operation the forward is at: the page's own (`../forward/command.ts`), which asks the host to start the forward, or gives no entry. */
   readonly forward: PodForwardCommand;
+  /** The sheets and dialogs of the page: the host mounts them once, in the top layer, whichever tab is shown. */
+  readonly layer?: DetailView['layer'];
   /** The Pod's shell button, any explicit container choices and a possible native launch failure. */
   readonly shell: PodShellCommand;
   /** The host's confirmed Delete control, if available. */
@@ -90,7 +92,7 @@ export type PodViewInputs = {
 /** The page's view of the Pod: what the host draws while the object is there. A function of the Pod's overview, of the age the clock gives it and of the Logs and Forward port commands the page gives the header. */
 export function podView(
   overview: PodOverview,
-  { age, logs, forward, shell, remove, deleteOperation, placement, visual, resolve, containers, secondaryTabs, usage = [] }: PodViewInputs,
+  { age, logs, forward, layer, shell, remove, deleteOperation, placement, visual, resolve, containers, secondaryTabs, usage = [] }: PodViewInputs,
 ): DetailView {
   const operation = forward.operation ?? shell.operation ?? deleteOperation;
   return {
@@ -104,6 +106,7 @@ export function podView(
       menu: forward.entries.length === 0 ? undefined : forward.entries,
     },
     ...(operation === undefined ? {} : { operation }),
+    ...(layer === undefined ? {} : { layer }),
     ...placement?.view,
     ...(containers?.count === undefined ? {} : { counts: { containers: containers.count } }),
     tabs: {

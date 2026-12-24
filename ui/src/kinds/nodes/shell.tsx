@@ -3,6 +3,7 @@ import { extensionRootOf } from '@omniviewdev/runtime/ui/v2';
 import { useState } from 'react';
 
 import { notInEffect, useConnectionSettings } from '../../connectionSettings';
+import { focusPressed } from '../../focusPressed';
 import type { KindSessionInput, KindSessions } from '../definition';
 
 import { nodeDetail, nodeOverview } from './detail';
@@ -32,9 +33,7 @@ export function useNodeShell({ name, panel, settings, route: { page, connection 
   const ask = () => {
     if (reason !== undefined || record === undefined) return;
 
-    // Safari does not focus clicked buttons. Give Sheet the actual opener to restore if focus is lost.
-    const target = window.event?.target;
-    if (target instanceof Element) target.closest('button')?.focus({ preventScroll: true });
+    focusPressed();
     setAsking({ page, name, connection, addressKey: record.addressKey, incarnation: record.record.reference.incarnation });
   };
   const cancel = () => { setAsking(undefined); };

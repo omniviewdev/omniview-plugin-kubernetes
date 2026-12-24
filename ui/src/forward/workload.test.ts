@@ -11,7 +11,7 @@ import { replicaSetDefinition } from '../kinds/replicasets/definition';
 import { statefulSetDefinition } from '../kinds/statefulsets/definition';
 import { hostRecord } from '../kinds/testing';
 
-import { actionsOf, panelOf, refusal } from './forward.testing';
+import { actionsOf, panelOf, refusal, startForward } from './forward.testing';
 
 // A workload's overflow offers TCP ports from its Pod template. Its request carries the selector, which the host needs to find a Pod.
 
@@ -82,6 +82,7 @@ function mount({ definition }: Case, object: unknown, over: Partial<KindSessionI
     act(() => {
       actionsOf(entries())[index]?.onSelect();
     });
+    startForward(hook.result.current.dialog);
   };
   return { forward, record, hook, entries, press };
 }
@@ -93,7 +94,7 @@ describe.each(CASES)('the Forward port of a $definition.kind\'s page', (kase) =>
   it('offers the one TCP port the Pod template declares as one flat entry, and pressing it asks the host for the workload by its key, with the identity and the selector of its record and nothing else', () => {
     expect(definition.type).toBe(key);
     const { forward, record, entries, press } = mount(kase, workload(ready));
-    expect(entries()).toEqual([{ id: 'forward-port:0', label: 'Forward port 8080 (http)', disabled: false, onSelect: expect.any(Function) }]);
+    expect(entries()).toEqual([{ id: 'forward-port:0', label: 'Forward port 8080 (http)…', disabled: false, onSelect: expect.any(Function) }]);
     forward.mockReturnValue(new Promise(() => undefined));
     press(0);
     expect(forward).toHaveBeenCalledTimes(1);
@@ -115,8 +116,8 @@ describe.each(CASES)('the Forward port of a $definition.kind\'s page', (kase) =>
         id: 'forward-port',
         label: 'Forward port',
         items: [
-          { kind: 'action', id: 'forward-port:0', label: 'Forward port 8080 (http)', disabled: false, onSelect: expect.any(Function) },
-          { kind: 'action', id: 'forward-port:1', label: 'Forward port 9090', disabled: false, onSelect: expect.any(Function) },
+          { kind: 'action', id: 'forward-port:0', label: 'Forward port 8080 (http)…', disabled: false, onSelect: expect.any(Function) },
+          { kind: 'action', id: 'forward-port:1', label: 'Forward port 9090…', disabled: false, onSelect: expect.any(Function) },
         ],
       },
     ]);
@@ -127,8 +128,8 @@ describe.each(CASES)('the Forward port of a $definition.kind\'s page', (kase) =>
         id: 'forward-port',
         label: 'Forward port',
         items: [
-          { kind: 'group', id: 'forward-port:container:app', label: 'app', items: [{ kind: 'action', id: 'forward-port:0', label: 'Forward port 8080 (http)', disabled: false, onSelect: expect.any(Function) }] },
-          { kind: 'group', id: 'forward-port:container:proxy', label: 'proxy', items: [{ kind: 'action', id: 'forward-port:1', label: 'Forward port 9901 (admin)', disabled: false, onSelect: expect.any(Function) }] },
+          { kind: 'group', id: 'forward-port:container:app', label: 'app', items: [{ kind: 'action', id: 'forward-port:0', label: 'Forward port 8080 (http)…', disabled: false, onSelect: expect.any(Function) }] },
+          { kind: 'group', id: 'forward-port:container:proxy', label: 'proxy', items: [{ kind: 'action', id: 'forward-port:1', label: 'Forward port 9901 (admin)…', disabled: false, onSelect: expect.any(Function) }] },
         ],
       },
     ]);
@@ -139,7 +140,7 @@ describe.each(CASES)('the Forward port of a $definition.kind\'s page', (kase) =>
 
   it('names the container in the one entry of a template of several, as the Pod\'s page does', () => {
     const { entries } = mount(kase, workload(ready, template({ name: 'app' }, { name: 'proxy', ports: [{ name: 'admin', containerPort: 9901 }] })));
-    expect(entries()).toEqual([{ id: 'forward-port:0', label: 'Forward port 9901 (admin) in proxy', disabled: false, onSelect: expect.any(Function) }]);
+    expect(entries()).toEqual([{ id: 'forward-port:0', label: 'Forward port 9901 (admin) in proxy…', disabled: false, onSelect: expect.any(Function) }]);
   });
 
   it('offers the port while its pods are not ready yet: the forwarder takes a pod that runs, ready or not', () => {
