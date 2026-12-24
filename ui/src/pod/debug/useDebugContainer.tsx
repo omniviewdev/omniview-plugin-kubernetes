@@ -5,6 +5,7 @@ import { callAction, extensionRootOf, jsonToValue, valueToJSON, type ActionOutco
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { focusPressed } from '../../focusPressed';
+import { specMember } from '../../forward/body';
 import { isObject } from '../../kinds/object';
 import { podDefinition } from '../../kinds/pods/definition';
 import type { PaneAction } from '../../podspec/tab/actions';
@@ -17,7 +18,8 @@ import { DebugSheet, type DebugAccess, type DebugMode } from './DebugSheet';
 // press (the host opens one only from a user action) on a debug container that is not there yet, and then adds it (`debug-start`): the plugin's backend holds the terminal until the container runs and starts its shell
 // (`pkg/plugin/exec/pod_shell_session.go`). What stops the container from running is said in the terminal; what stops it from being added is said there and in the header's operation slot.
 
-export const DEBUG_START_ACTION = 'debug-start';
+/** The access is which action runs: the host's question is the action's, and Root's says what Root gives. */
+export const DEBUG_START_ACTIONS: Readonly<Record<DebugMode, string>> = { restricted: 'debug-start', root: 'debug-start-root' };
 export const DEBUG_ACCESS_ACTION = 'kubernetes.debug-access.v1';
 export const DEBUG_CANCEL_ACTION = 'kubernetes.debug-cancel.v1';
 
@@ -33,7 +35,11 @@ const NOT_ADDED: Readonly<Partial<Record<string, string>>> = {
   CONFLICT: 'The Pod was replaced. Open it again to debug the new one.',
   NOT_FOUND: 'The Pod no longer exists.',
   INVALID_REQUEST: 'The cluster refused the debug container. Check the image name and the target container.',
-  UNSUPPORTED: 'This namespace’s Pod Security standard does not allow root access. Choose Restricted.',
+};
+/** A refusal of Pod Security, or of a Pod that shares the node's: Restricted is advice only to who chose Root. */
+const NOT_ALLOWED: Readonly<Record<DebugMode, string>> = {
+  root: 'This Pod or its namespace does not allow root access. Choose Restricted.',
+  restricted: 'This namespace’s Pod Security standard does not allow a debug container in this Pod.',
 };
 const UNKNOWN_OUTCOME = 'The debug container may not have been added. Check the Pod before you try again.';
 
@@ -43,8 +49,15 @@ function isStatic({ metadata }: PodDetail): boolean {
   return metadata.annotations['kubernetes.io/config.mirror'] !== undefined || (source !== undefined && source !== 'api');
 }
 
+/** Why the Pod takes no root container, or nothing when it does. The backend refuses one the same (`pod_debug.go`). */
+function noRootReason(record: HostRecord | undefined): string | undefined {
+  if (record === undefined) return undefined;
+  if (specMember(record, 'hostPID') === true) return 'This Pod shares the node’s processes: root here would be root on the node.';
+  return specMember(record, 'hostNetwork') === true ? 'This Pod uses the node’s network: root here could capture the node’s traffic.' : undefined;
+}
+
 /** Why the outcome of the addition is no addition, or nothing for one that is. A person who stopped it is told nothing. */
-function notAdded(outcome: ActionOutcome): string | undefined {
+function notAdded(outcome: ActionOutcome, mode: DebugMode): string | undefined {
   switch (outcome.status) {
     case 'ok':
     case 'cancelled':
@@ -52,7 +65,7 @@ function notAdded(outcome: ActionOutcome): string | undefined {
     case 'denied':
       return 'The debug container was not added: it was not approved.';
     case 'error':
-      return NOT_ADDED[outcome.code ?? ''] ?? UNKNOWN_OUTCOME;
+      return outcome.code === 'UNSUPPORTED' ? NOT_ALLOWED[mode] : NOT_ADDED[outcome.code ?? ''] ?? UNKNOWN_OUTCOME;
   }
 }
 
@@ -141,9 +154,9 @@ export function useDebugContainer({ plugin, terminal, record, opened = false }: 
       return;
     }
 
-    const outcome = await host.runAction({ pluginID: plugin, request: { route: current.route, reference: current.record.reference, action: DEBUG_START_ACTION, input: jsonToValue({ name, image, targetContainerName, access }) } });
+    const outcome = await host.runAction({ pluginID: plugin, request: { route: current.route, reference: current.record.reference, action: DEBUG_START_ACTIONS[access], input: jsonToValue({ name, image, targetContainerName }) } });
     if (outcome.status === 'ok') return;
-    const words = notAdded(outcome);
+    const words = notAdded(outcome, access);
     if (words !== undefined) fail(words);
     // The terminal waits for a container that is not coming: the backend that holds it is told. It may know already, and a call that fails leaves the terminal to end by itself.
     void callAction({ pluginID: plugin, request: { route: current.route, reference: current.record.reference, action: DEBUG_CANCEL_ACTION, input: jsonToValue({ name }) } }).catch(() => undefined);
@@ -171,6 +184,7 @@ export function useDebugContainer({ plugin, terminal, record, opened = false }: 
       pod={asked.pod}
       target={asked.target}
       targets={targets}
+      noRoot={noRootReason(record)}
       access={async (signal) => (record === undefined ? undefined : accessOf(plugin, record, signal))}
       blocked={replaced ? 'This Pod was replaced. Close this and try again.' : reason}
       onStart={(image, target, mode) => {

@@ -24,10 +24,15 @@ import (
 
 func startDebug(t *testing.T, client *fake.Clientset, uid string, params map[string]any) (resource.Value, error) {
 	t.Helper()
+	return startDebugAs(t, client, "debug-start", uid, params)
+}
+
+func startDebugAs(t *testing.T, client *fake.Clientset, action, uid string, params map[string]any) (resource.Value, error) {
+	t.Helper()
 	input := debugInput()
 	input.Params = params
 	request := debugActionRequest(t, input)
-	request.Action = "debug-start"
+	request.Action = action
 	if uid != "" {
 		request.Reference.Incarnation = &uid
 	}
@@ -35,7 +40,7 @@ func startDebug(t *testing.T, client *fake.Clientset, uid string, params map[str
 }
 
 func startParams() map[string]any {
-	return map[string]any{"name": "debugger-1a2b", "image": "busybox:1.37.0", "targetContainerName": "app", "access": "restricted"}
+	return map[string]any{"name": "debugger-1a2b", "image": "busybox:1.37.0", "targetContainerName": "app"}
 }
 
 func TestPodDebugStartAsksForNothingThePageKnows(t *testing.T) {
@@ -55,9 +60,15 @@ func TestPodDebugStartAsksForNothingThePageKnows(t *testing.T) {
 	assert.Contains(t, start.Confirmation.Title, "{name}")
 	assert.Contains(t, start.Confirmation.Message, "until the Pod ends")
 	require.NotNil(t, start.ParamsSchema)
-	assert.ElementsMatch(t, []string{"name", "image", "targetContainerName", "access"}, start.ParamsSchema.Required)
-	assert.ElementsMatch(t, []string{"restricted", "root"}, start.ParamsSchema.Properties["access"].Enum, "no other profile")
-	assert.Contains(t, start.Confirmation.Message, "Root access")
+	assert.ElementsMatch(t, []string{"name", "image", "targetContainerName"}, start.ParamsSchema.Required)
+	assert.Len(t, start.ParamsSchema.Properties, 3, "the access is the action, so that its question can say it")
+	assert.Contains(t, start.Confirmation.Message, "Access: Restricted.")
+	rooted, ok := found["debug-start-root"]
+	require.True(t, ok)
+	assert.True(t, rooted.Hidden)
+	assert.Equal(t, sdkaction.EffectDestructive, rooted.Effect)
+	assert.Contains(t, rooted.Confirmation.Title, "root")
+	assert.Contains(t, rooted.Confirmation.Message, "Access: Root: full control of the target's files, processes and secrets, and can capture traffic.")
 	assert.True(t, found["debug-create"].Hidden, "the form that asks for the Pod's UID is in no menu")
 }
 
@@ -157,9 +168,7 @@ func TestPodDebugRefusesAnImageThatIsNoReferenceBeforeAnythingIsAdded(t *testing
 
 func TestPodDebugRootAccessReadsTheTargetAndIsNotPrivileged(t *testing.T) {
 	client := fake.NewSimpleClientset(debugPodFixture())
-	params := startParams()
-	params["access"] = "root"
-	_, err := startDebug(t, client, "original-uid", params)
+	_, err := startDebugAs(t, client, "debug-start-root", "original-uid", startParams())
 	require.NoError(t, err)
 	pod, err := client.CoreV1().Pods("debug-test").Get(t.Context(), "app", metav1.GetOptions{})
 	require.NoError(t, err)
@@ -178,11 +187,38 @@ func TestPodDebugSaysThatPodSecurityRefusedRoot(t *testing.T) {
 	client.PrependReactor("update", "pods", func(ktesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "pods"}, "app", errors.New(`violates PodSecurity "baseline:latest": non-default capabilities (secret detail)`))
 	})
-	params := startParams()
-	params["access"] = "root"
-	_, err := startDebug(t, client, "original-uid", params)
+	_, err := startDebugAs(t, client, "debug-start-root", "original-uid", startParams())
 	assert.Equal(t, "UNSUPPORTED", resource.ErrorCode(err))
 	var failure *resource.ResourceOperationError
 	require.ErrorAs(t, err, &failure)
 	assert.Equal(t, `This namespace enforces the "baseline" Pod Security standard, which does not allow root access. Choose Restricted.`, failure.Message)
+}
+
+func TestPodDebugRootIsRefusedOnAPodThatSharesTheNode(t *testing.T) {
+	for words, share := range map[string]func(*corev1.PodSpec){
+		"This Pod shares the node's processes: root here would be root on the node.":   func(spec *corev1.PodSpec) { spec.HostPID = true },
+		"This Pod uses the node's network: root here could capture the node's traffic.": func(spec *corev1.PodSpec) { spec.HostNetwork = true },
+	} {
+		pod := debugPodFixture()
+		share(&pod.Spec)
+		client := fake.NewSimpleClientset(pod)
+		_, err := startDebugAs(t, client, "debug-start-root", "original-uid", startParams())
+		var failure *resource.ResourceOperationError
+		require.ErrorAs(t, err, &failure, words)
+		assert.Equal(t, words, failure.Message)
+		assert.Equal(t, 0, debugMutationCount(t, client), words)
+		_, err = startDebug(t, client, "original-uid", startParams())
+		assert.NoError(t, err, "a restricted one is still added: %s", words)
+	}
+}
+
+func TestPodDebugDoesNotAdviseRestrictedToWhoChoseIt(t *testing.T) {
+	client := fake.NewSimpleClientset(debugPodFixture())
+	client.PrependReactor("update", "pods", func(ktesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "pods"}, "app", errors.New(`violates PodSecurity "baseline:latest": host namespaces`))
+	})
+	_, err := startDebug(t, client, "original-uid", startParams())
+	var failure *resource.ResourceOperationError
+	require.ErrorAs(t, err, &failure)
+	assert.Equal(t, `This namespace enforces the "baseline" Pod Security standard, which does not allow a debug container in this Pod.`, failure.Message)
 }
