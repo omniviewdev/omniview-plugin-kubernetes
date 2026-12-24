@@ -341,6 +341,54 @@
         "namespaced": false,
         "shortNames": []
       }
+    ],
+    "/apis/coordination.k8s.io/v1": [
+      {
+        "name": "leases",
+        "kind": "Lease",
+        "namespaced": true,
+        "shortNames": []
+      }
+    ],
+    "/apis/flowcontrol.apiserver.k8s.io/v1": [
+      {
+        "name": "flowschemas",
+        "kind": "FlowSchema",
+        "namespaced": false,
+        "shortNames": []
+      },
+      {
+        "name": "prioritylevelconfigurations",
+        "kind": "PriorityLevelConfiguration",
+        "namespaced": false,
+        "shortNames": []
+      }
+    ],
+    "/apis/admissionregistration.k8s.io/v1": [
+      {
+        "name": "mutatingwebhookconfigurations",
+        "kind": "MutatingWebhookConfiguration",
+        "namespaced": false,
+        "shortNames": []
+      },
+      {
+        "name": "validatingadmissionpolicies",
+        "kind": "ValidatingAdmissionPolicy",
+        "namespaced": false,
+        "shortNames": []
+      },
+      {
+        "name": "validatingadmissionpolicybindings",
+        "kind": "ValidatingAdmissionPolicyBinding",
+        "namespaced": false,
+        "shortNames": []
+      },
+      {
+        "name": "validatingwebhookconfigurations",
+        "kind": "ValidatingWebhookConfiguration",
+        "namespaced": false,
+        "shortNames": []
+      }
     ]
   }
 }

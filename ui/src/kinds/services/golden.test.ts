@@ -62,6 +62,13 @@ for (const capture of golden.captures) {
           expect(field('clusterIP').display(row)).toEqual(printed === '<none>' ? { kind: 'none', reason: 'The Service has no cluster address.' } : { kind: 'text', text: printed, mono: true });
         });
 
+        it('External IP: what kubectl prints, Pending for a load balancer with no address yet, and a dash where it prints <none>', () => {
+          const printed = cell(cells, 'External-IP');
+          expect(field('externalIP').display(row)).toEqual(
+            printed === '<none>' ? { kind: 'none', reason: 'The Service has no external address.' } : { kind: 'text', text: printed === '<pending>' ? 'Pending' : printed.split(',').join(', '), mono: true },
+          );
+        });
+
         it('Ports: the ports kubectl prints, joined by a comma and a space, and a dash where it prints <none>', () => {
           const printed = cell(cells, 'Port(s)');
           expect(field('ports').display(row)).toEqual(printed === '<none>' ? { kind: 'none', reason: 'The Service has no ports.' } : { kind: 'text', text: printed.split(',').join(', '), mono: true });
@@ -97,4 +104,9 @@ describe('the fixture covers what the list has to show', () => {
     expect(rows.some((cells) => cells[4] === '53/UDP,53/TCP,9153/TCP')).toBe(true);
     expect(rows).toHaveLength(9);
   });
+});
+
+it("says a load balancer's addresses and host names before the addresses given by hand, as kubectl does", () => {
+  const row = serviceRow(hostRecord({ metadata: { name: 'a', namespace: 'b' }, spec: { type: 'LoadBalancer', externalIPs: ['192.0.2.9'] }, status: { loadBalancer: { ingress: [{ hostname: 'lb.example.test' }, { ip: '192.0.2.1' }] } } }, undefined, serviceDefinition.type));
+  expect(row.externalIP).toEqual(['192.0.2.1', 'lb.example.test', '192.0.2.9']);
 });
