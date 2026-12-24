@@ -39,7 +39,7 @@ describe('detailPage', () => {
       tile: { icon: 'rocket', tone: 'blue', type: 'type:kubernetes/k8s:apps/deployments' },
       identity: { name: 'name', facets: ['namespace'] },
       list: { page: 'deployments', label: 'Deployments' },
-      tabs: [{ id: 'overview', label: 'Overview' }, { id: 'editor', label: 'Editor', icon: 'code' }],
+      tabs: [{ id: 'overview', label: 'Overview' }, { id: 'events', label: 'Events' }, { id: 'editor', label: 'Editor', icon: 'code' }],
     });
   });
 
@@ -63,15 +63,15 @@ describe('detailPage', () => {
   it('has the Editor tab on every page, after the Containers tab for a kind that reads a Pod template', () => {
     const deployment = kindOf('Deployment', 'deployment', ['namespace', 'name']);
     const ids = (kind: DetailedKind) => detailPage(kind, resolve).definition.tabs.map((tab) => [tab.id, tab.label]);
-    expect(ids(withTemplate(deployment))).toEqual([['overview', 'Overview'], ['containers', 'Containers'], ['editor', 'Editor']]);
-    expect(ids(deployment)).toEqual([['overview', 'Overview'], ['editor', 'Editor']]);
+    expect(ids(withTemplate(deployment))).toEqual([['overview', 'Overview'], ['containers', 'Containers'], ['events', 'Events'], ['editor', 'Editor']]);
+    expect(ids(deployment)).toEqual([['overview', 'Overview'], ['events', 'Events'], ['editor', 'Editor']]);
   });
 
   it('has the Data tab before the Editor for a kind that holds data, also for one whose record holds no value', () => {
     const map = kindOf('ConfigMap', 'configmap', ['namespace', 'name']);
     const ids = (kind: DetailedKind) => detailPage(kind, resolve).definition.tabs.map((tab) => tab.id);
-    expect(ids(withData(map))).toEqual(['overview', 'data', 'editor']);
+    expect(ids(withData(map))).toEqual(['overview', 'events', 'data', 'editor']);
     const covered = withData(map);
-    expect(ids({ ...covered, detail: { ...covered.detail, data: { noun: 'Secret', covered: true, dataOf: configMapData } } })).toEqual(['overview', 'data', 'editor']);
+    expect(ids({ ...covered, detail: { ...covered.detail, data: { noun: 'Secret', covered: true, dataOf: configMapData } } })).toEqual(['overview', 'events', 'data', 'editor']);
   });
 });

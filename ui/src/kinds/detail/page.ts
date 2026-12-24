@@ -1,6 +1,7 @@
 import type { LinkTarget } from '@omniviewdev/kit';
 import type { DetailPageV1 } from '@omniviewdev/runtime/ui/pages/v1';
 
+import { eventsTab } from '../../events/tab';
 import { CONTAINERS_TAB } from '../../podspec/tab/view';
 import { withoutValues } from '../data/manifest';
 import { DATA_TAB } from '../data/spec';
@@ -36,6 +37,7 @@ export function detailPage(kind: DetailedKind, resolve: (ref: ObjectRef) => Link
         { id: 'overview', label: 'Overview' },
         ...(kind.detail.podTemplate === undefined ? [] : [CONTAINERS_TAB]),
         ...(kind.detail.secondaryTab ? [kind.detail.secondaryTab.tab] : []),
+        eventsTab.tab,
         ...(data === undefined ? [] : [DATA_TAB]),
         EDITOR_TAB,
       ],
