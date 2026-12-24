@@ -14,14 +14,14 @@ const WORDS: Readonly<Record<StatusRole, readonly string[]>> = {
   healthy: ['Succeeded', 'Completed', 'Available', 'Complete', 'Ready', 'Active', 'Bound', 'Scaling active', 'Healthy'],
   running: ['Running'],
   progress: ['Pending', 'ContainerCreating', 'PodInitializing', 'Terminating', 'Progressing'],
-  attention: ['Unknown', 'Partially ready', 'Released', 'Limited', 'Warning'],
+  attention: ['Unknown', 'Partially ready', 'Released', 'Limited'],
   error: [
     'CrashLoopBackOff', 'Error', 'Failed', 'ImagePullBackOff', 'ErrImagePull', 'ErrImageNeverPull', 'OOMKilled', 'Evicted', 'NotReady',
     'CreateContainerConfigError', 'CreateContainerError', 'RunContainerError', 'InvalidImageName', 'ContainerCannotRun', 'DeadlineExceeded', 'Unavailable',
     'Lost', 'Unable to scale', 'Unhealthy',
   ],
   stopped: ['Terminated', 'Suspended', 'Scaled to zero', 'Paused', 'Scheduling disabled'],
-  info: ['Normal'],
+  info: [],
 };
 
 const ROLE_OF = new Map<string, StatusRole>(Object.entries(WORDS).flatMap(([role, words]) => words.map((word): [string, StatusRole] => [word, role as StatusRole])));

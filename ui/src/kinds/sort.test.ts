@@ -48,8 +48,8 @@ const POD_MOCK_LABELS: Readonly<Record<string, string>> = {
 };
 
 describe('every kind sorts as the mock says', () => {
-  it('lists the 45 kinds the plugin has, and the mock has each of them', () => {
-    expect(KINDS).toHaveLength(45);
+  it('lists the 44 kinds the plugin has, and the mock has each of them', () => {
+    expect(KINDS).toHaveLength(44);
     expect(
       KINDS.filter((kind) => mocked(kind.type) === undefined).map((kind) => kind.type),
     ).toEqual([]);
@@ -82,12 +82,6 @@ describe('every kind sorts as the mock says', () => {
         // CPU and Memory are measured of the rows on screen only, so they have no order over the list.
         if (kind.metrics !== undefined && (column.id === 'cpu' || column.id === 'memory')) {
           expect(column.sortKey).toBeUndefined();
-          continue;
-        }
-
-        // The mock's Events list leads with the object; every list of this plugin leads with the name, which opens the object's page.
-        if (kind.kind === 'Event' && column.id === 'name') {
-          expect(column.sortKind).toBe('text');
           continue;
         }
 

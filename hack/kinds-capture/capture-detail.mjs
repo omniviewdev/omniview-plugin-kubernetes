@@ -36,7 +36,6 @@ const ALL_KINDS = [
   { directory: 'configmaps', resource: 'configmaps', describe: false, namespaces: ['detail', 'more'] },
   { directory: 'namespaces', resource: 'namespaces', describe: true },
   { directory: 'nodes', resource: 'nodes', describe: true, cutDescribeAt: 'Non-terminated Pods:' },
-  { directory: 'events', resource: 'events', describe: false },
   { directory: 'replicationcontrollers', resource: 'replicationcontrollers', describe: false },
   { directory: 'leases', resource: 'leases.coordination.k8s.io', describe: false },
   { directory: 'componentstatuses', resource: 'componentstatuses', describe: false },

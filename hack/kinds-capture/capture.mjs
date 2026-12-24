@@ -63,8 +63,6 @@ const ALL_KINDS = [
   { directory: 'clusterroles', path: '/apis/rbac.authorization.k8s.io/v1/clusterroles' },
   { directory: 'rolebindings', path: '/apis/rbac.authorization.k8s.io/v1/rolebindings' },
   { directory: 'clusterrolebindings', path: '/apis/rbac.authorization.k8s.io/v1/clusterrolebindings' },
-  // events-kinds.yaml makes the Events, which live one hour.
-  { directory: 'events', path: '/api/v1/events' },
   // lists-kinds.yaml, beside what a kind cluster holds already.
   { directory: 'replicationcontrollers', path: '/api/v1/replicationcontrollers' },
   { directory: 'leases', path: '/apis/coordination.k8s.io/v1/leases' },

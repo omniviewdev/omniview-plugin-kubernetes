@@ -70,9 +70,9 @@ const nounsOf = (kinds: readonly { readonly nouns: { readonly other: string } }[
   kinds.map((kind) => kind.nouns.other);
 
 describe("the sidebar of the mock (K61.2): the kinds this plugin lists so far, in the mock's order", () => {
-  it("lists Nodes, Events and Namespaces at the top: they are the mock's top level (the Overview is a page of the plugin and not a kind, `overview/`)", () => {
-    expect(nounsOf(CLUSTER)).toEqual(['Nodes', 'Events', 'Namespaces']);
-    expect(CLUSTER.map((kind) => kind.page)).toEqual(['nodes', 'events', 'namespaces']);
+  it("lists Nodes and Namespaces at the top: they are the mock's top level (the Overview is a page of the plugin and not a kind, `overview/`; Events is not built)", () => {
+    expect(nounsOf(CLUSTER)).toEqual(['Nodes', 'Namespaces']);
+    expect(CLUSTER.map((kind) => kind.page)).toEqual(['nodes', 'namespaces']);
   });
 
   it('lists Pods, Deployments, StatefulSets, DaemonSets, ReplicaSets, ReplicationControllers, Jobs and CronJobs in Workloads (PodTemplates and ControllerRevisions are not built yet)', () => {
@@ -483,9 +483,9 @@ describe.each(KINDS.map((kind) => [kind.kind, kind] as const))(
       }
     });
 
-    it('sorts by a column it has, ascending until told otherwise, and Events newest first', () => {
+    it('sorts by a column it has, ascending, until told otherwise', () => {
       expect(kind.columns.map((column) => column.id)).toContain(kind.list.defaultSort.id);
-      expect(kind.list.defaultSort.direction).toBe(kind.kind === 'Event' ? 'desc' : 'asc');
+      expect(kind.list.defaultSort.direction).toBe('asc');
     });
 
     it('filters exact label values and annotation presence without turning omitted metadata into absence', () => {
@@ -561,7 +561,6 @@ describe.each(KINDS.map((kind) => [kind.kind, kind] as const))(
  */
 const MOCK_KIND_GLYPHS: ReadonlyArray<readonly [kind: string, mock: string, kit: string | null]> = [
   ['Node', 'LuServer', 'server'],
-  ['Event', 'LuActivity', 'activity'],
   ['Namespace', 'LuFolderTree', 'folder-tree'],
   ['Pod', 'LuBox', 'box'],
   ['Deployment', 'LuRocket', 'rocket'],
@@ -789,7 +788,7 @@ describe("sidebarNodes: the keywords of the entries (the palette's aliases)", ()
     nodes.flatMap((node) => (node.children === undefined ? [node] : leavesOf(node.children)));
   const entries = leavesOf(sidebarNodes());
 
-  it('has an entry for each of the 45 kinds, and each carries the Kind first and then its kubectl short names; the Overview is the one entry that is no kind', () => {
+  it('has an entry for each of the 44 kinds, and each carries the Kind first and then its kubectl short names; the Overview is the one entry that is no kind', () => {
     expect(entries.filter((entry) => entry.id !== OVERVIEW_PAGE)).toHaveLength(KINDS.length);
     expect(entries.map((entry) => entry.id)).toContain(OVERVIEW_PAGE);
     for (const kind of KINDS) {
@@ -805,7 +804,6 @@ describe("sidebarNodes: the keywords of the entries (the palette's aliases)", ()
     expect(keywords).toEqual({
       [OVERVIEW_PAGE]: ['cluster', 'summary', 'health'],
       nodes: ['Node', 'no'],
-      events: ['Event', 'ev'],
       namespaces: ['Namespace', 'ns'],
       pods: ['Pod', 'po'],
       deployments: ['Deployment', 'deploy'],
