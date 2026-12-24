@@ -3,9 +3,11 @@ name: PR Validation
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+  # bump-host-packages.yml (on `main`) starts the checks of its pull request: what a job's own token pushes starts no `pull_request` run.
+  workflow_dispatch:
 
 concurrency:
-  group: pr-${{ github.event.pull_request.number }}
+  group: pr-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
