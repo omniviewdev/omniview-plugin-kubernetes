@@ -8,6 +8,9 @@ import { count, isObject, member } from '../object';
 
 const METADATA = ['name', 'namespace', 'uid', 'resourceVersion', 'creationTimestamp', 'deletionTimestamp', 'labels', 'ownerReferences', 'finalizers', 'managedFields'];
 
+/** Why a manifest with no values is only read. */
+export const VALUES_ELSEWHERE = 'Values are not in this YAML. Read and change them in the Data tab.';
+
 /** The manifest of the Secret whose record body is `body`, with no value in it. */
 export function withoutValues(body: Value): Value {
   const source = body.kind === 'map' ? body.value : {};

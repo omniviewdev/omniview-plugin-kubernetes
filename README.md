@@ -448,10 +448,15 @@ YAML, a diff, and **Save changes**. Omniview tries the change with a dry run and
 asks before it writes. Each open detail tab owns its draft; switching tabs keeps
 it, but closing the detail tab or reloading discards it.
 
-Outside the workload kinds, the YAML is read-only, with the reason on screen, for
-a Node; an object that a controller, Helm, Argo CD, Flux, or the control plane
-writes (including everything in `kube-system` and `kube-node-lease`); and when the
-cluster does not let you update the object.
+The YAML and the **Data** tab follow one rule. Both are read-only, with the reason
+on screen, for a Node; an object that a controller owns; an immutable object; the
+Endpoints of a Service; the objects Kubernetes keeps for itself (`system:` roles,
+the default roles, `system-` PriorityClasses); and when the cluster does not let
+you update the object. For an object that Helm, Argo CD or Flux manages, or one in
+`kube-system` or `kube-node-lease`, a warning is shown and repeated before a save.
+
+If an object is deleted and made again while you edit it, the tab offers your
+draft to copy and to discard.
 
 A Secret's YAML is always read-only and holds no value: each key shows only its
 size. Read and change values in the **Data** tab.
