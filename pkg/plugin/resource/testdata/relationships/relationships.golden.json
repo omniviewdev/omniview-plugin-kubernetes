@@ -7,7 +7,8 @@
     {"type":"helm:repositories","identity":["domain"],"query":["domain"]},
     {"type":"k8s:/configmaps","identity":["namespace"],"query":["namespace","name"],"updates":[{"dimension":"name","match":"any"},{"dimension":"namespace","match":"any"}],"links":["owns"]},
     {"type":"k8s:/nodes","identity":[],"query":["name"],"updates":[{"dimension":"name","match":"any"}],"links":["owns"],"relationships":[
-      {"type":"owns","targetType":"k8s:karpenter.sh/nodeclaims","label":"owned by","direction":"incoming","extractor":{"method":"fieldPath","fieldPath":"metadata.ownerReferences.#(kind==\"NodeClaim\").name"},"targetScope":[],"scopeExtractors":null}
+      {"type":"owns","targetType":"k8s:karpenter.sh/nodeclaims","label":"owned by","direction":"incoming","extractor":{"method":"fieldPath","fieldPath":"metadata.ownerReferences.#(kind==\"NodeClaim\").name"},"targetScope":[],"scopeExtractors":null},
+      {"type":"member_of","targetType":"k8s:karpenter.sh/nodepools","label":"member of","extractor":{"method":"fieldPath","fieldPath":"metadata.labels.karpenter\\.sh/nodepool"},"targetScope":[],"scopeExtractors":null}
     ]},
     {"type":"k8s:/persistentvolumeclaims","identity":["namespace"],"query":["namespace","name"],"updates":[{"dimension":"name","match":"any"},{"dimension":"namespace","match":"any"}],"links":["owns"],"relationships":[
       {"type":"uses","targetType":"k8s:/persistentvolumes","label":"uses","extractor":{"method":"fieldPath","fieldPath":"spec.volumeName"},"targetScope":[],"scopeExtractors":null},

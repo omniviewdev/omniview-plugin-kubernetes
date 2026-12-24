@@ -49,6 +49,10 @@ func found(t *testing.T, descriptors []resource.RelationshipDescriptor, object s
 			values = result.Array()
 		}
 		for _, value := range values {
+			// The host names no target from an empty string.
+			if value.Type == gjson.String && value.String() == "" {
+				continue
+			}
 			if value.Type == gjson.String {
 				names[descriptor.TargetType] = append(names[descriptor.TargetType], descriptor.Label+": "+value.String())
 			} else if value.Exists() {
