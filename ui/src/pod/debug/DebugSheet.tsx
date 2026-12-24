@@ -65,11 +65,11 @@ export function DebugSheet({ pod, target, targets, access, blocked, onStart, onC
   return (
     <Sheet size="narrow" icon="square-terminal" title={`Debug ${pod}`} onClose={onClose} footer={actions}>
       <Stack gap={12}>
-        <Field label="Image" message={message} lane>
+        <Field label="Image" message={message} lane layout="stacked">
           {/* eslint-disable-next-line jsx-a11y-x/no-autofocus -- the first field of a dialog takes the focus, as the kit says of `autoFocus` */}
           <TextInput value={image} onValueChange={setImage} onCommit={start} mono autoFocus />
         </Field>
-        <Field label="Target container">
+        <Field label="Target container" layout="stacked">
           <Select value={chosen} onValueChange={setChosen} options={targets.map((name) => ({ value: name, label: name }))} width="fill" />
         </Field>
         <Text tone="muted">A new container runs beside the target and can see its processes. A shell opens in it. It cannot be removed: it stays in the Pod until the Pod ends.</Text>

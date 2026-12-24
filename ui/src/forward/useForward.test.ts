@@ -387,7 +387,7 @@ describe('useForward: the local port', () => {
 
   it.each([
     ['taken', '8080', 'Port 8080 is already in use on this computer.'],
-    ['denied', '80', 'Port 80 needs administrator rights on this computer. Use 1024 or higher.'],
+    ['denied', '80', 'Port 80 needs administrator rights here. Use 1024 or higher.'],
   ] as const)('says before the start that the port is %s, in this connection, and starts no forward to another one', async (state, text, words) => {
     computerSays(state);
     const { forward, record, open, start, type } = mount(ONE);
