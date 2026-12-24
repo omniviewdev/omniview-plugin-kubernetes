@@ -860,6 +860,12 @@ describe('the CPU and memory of the cluster', () => {
     ]);
   });
 
+  it('says millicores as the other pages do', () => {
+    signals.of = (_node, signal) => ({ status: 'ok', value: signal === 'cpu.usage' ? 0.1 : 1024 ** 3 });
+
+    expect(cluster(shown(THREE).current).rows.find((row) => row.id === 'cpu')?.cell).toMatchObject({ text: '300 mCPU of 16 cores' });
+  });
+
   it('asks the current values every 30 seconds, of the Nodes it holds, 256 to a call', () => {
     shown(Array.from({ length: 300 }, (_, index) => sized(`n${index}`)));
 

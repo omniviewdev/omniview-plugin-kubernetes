@@ -1,4 +1,3 @@
-import { formatUnit } from '@omniviewdev/kit';
 import { useSignalQuery, type SignalQuery, type SignalSubjectRequest } from '@omniviewdev/runtime/ui/v2';
 import { useMemo } from 'react';
 
@@ -6,7 +5,7 @@ import { nodeRecord, type NodeRow } from '../kinds/nodes/row';
 import type { ClusterRow, Value } from '../overview/model';
 
 import { nodeBound } from './bounds';
-import { CURRENT_WORDS, currentRead, RESOURCES, shareOf, SIGNALS, UNREAD } from './words';
+import { amount, CURRENT_WORDS, currentRead, RESOURCES, shareOf, SIGNALS, UNREAD } from './words';
 
 // The CPU and memory of the cluster: what its Nodes use over their capacity. A total is said only when every Node answered: one that leaves a Node out is not the cluster's.
 
@@ -60,8 +59,8 @@ function totalOf(queries: ReadonlyArray<{ readonly query: SignalQuery; readonly 
   }
 
   // `3.2 of 16 cores`: the unit is said once where both figures have it.
-  const whole = formatUnit(capacity, unit);
-  const [figure, word] = formatUnit(used, unit).split(' ');
+  const whole = amount(capacity, unit);
+  const [figure, word] = amount(used, unit).split(' ');
   const text = whole.endsWith(` ${word}`) ? `${figure} of ${whole}` : `${figure} ${word} of ${whole}`;
   const { tone } = shareOf(used, { value: capacity, words: 'capacity' }, unit);
   return { kind: 'ratio', value: used / capacity, label, text, ...(tone === undefined ? {} : { tone }) };
