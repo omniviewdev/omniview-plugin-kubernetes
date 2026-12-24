@@ -10,6 +10,9 @@ import (
 	sdkresource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 )
 
+// clusterRejected is the sentence of a request the cluster did not take.
+const clusterRejected = "The cluster rejected the resource request."
+
 // classifyResourceError inspects a Kubernetes API error and returns a structured
 // ResourceOperationError with an appropriate code, title, and suggestions.
 // Returns nil for errors it cannot classify (the gRPC server falls back to INTERNAL).
@@ -27,7 +30,7 @@ func classifyResourceError(err error) error {
 
 		switch {
 		case code == 400 || code == 422:
-			return &sdkresource.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Invalid request", Message: "The cluster rejected the resource request."}
+			return &sdkresource.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Invalid request", Message: clusterRejected}
 		case code == 405:
 			return &sdkresource.ResourceOperationError{Err: err, Code: "UNSUPPORTED", Title: "Unsupported operation", Message: "The cluster does not support this resource operation."}
 		case code == 410:
