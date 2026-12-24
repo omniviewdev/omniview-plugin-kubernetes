@@ -145,3 +145,19 @@ Example, Apple M5 Max, 30 iterations (one iteration is 256 records):
 ## Cluster-backed load
 
 `hack/kind-lab/lab.py` creates and seeds a kind cluster for a realistic load (`create`, `seed`, `churn`); select its kubeconfig in the plugin settings and profile the running plugin as above. This path needs Docker and a running host and was not run for this page.
+
+## Plugin-process profiling
+
+Profiling is off by default. In Omniview 0.15.0 or later, enable plugin profiling in the developer settings, save, and restart the Kubernetes plugin. Capture CPU, heap, or Go execution traces from the plugin process, not the desktop host or Kubernetes workloads. Disabling profiling also requires saving and restarting the plugin; the old endpoint closes when the process stops.
+
+The SDK serves profiling on a loopback-only endpoint. Treat profile files as sensitive process data; do not expose the endpoint or publish captures containing private data.
+
+When host telemetry is enabled, each Kubernetes informer source emits a
+`kubernetes.source.snapshot` span. The span ends when its initial snapshot
+finishes; it does not remain open for the lifetime of the watch. The
+`k8s.resource` attribute identifies the resource type, not a cluster or object.
+
+SDK v0.19.1 adds the host's optional Client ID to plugin trace resources as
+`omniview.client.id` and to Pyroscope profiles as `omniview_client_id`.
+Set the value in the host telemetry settings, then restart Omniview and the
+plugin. Empty Client IDs add no label.
