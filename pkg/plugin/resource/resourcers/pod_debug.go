@@ -207,7 +207,7 @@ var (
 	errRootOnNodeNetwork   = errors.New("root access on a Pod with hostNetwork")
 )
 
-var errPodReplaced = errors.New("Pod UID changed")
+var errPodReplaced = errors.New("Pod UID changed") //nolint:staticcheck // Pod is the name of the kind.
 
 // podSecurityRefusal takes the level from the API server's refusal, and nothing else of its text.
 var podSecurityRefusal = regexp.MustCompile(`violates PodSecurity "(baseline|restricted):`)

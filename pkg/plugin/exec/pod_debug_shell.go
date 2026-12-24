@@ -25,7 +25,7 @@ var debugAddLimit = 2*time.Minute + 5*time.Second + 30*time.Second
 // waitForDebugShell waits until the debug container runs in the original Pod and answers its status. A container that is in the Pod is
 // waited for with no bound: it ends with what the cluster says, with a refusal of the addition, or when the person closes the terminal. Its errors
 // are the words the terminal says, which hold no text of the cluster's but a reason code.
-func waitForDebugShell(ctx context.Context, client kubernetes.Interface, namespace, name, uid, container string, refused <-chan string, listed func(image string)) (corev1.ContainerStatus, error) {
+func waitForDebugShell(ctx context.Context, client kubernetes.Interface, namespace, name, uid, container string, refused <-chan string, listed func(image string)) (corev1.ContainerStatus, error) { //nolint:staticcheck // Its errors are sentences that a person reads in the terminal.
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 	var none corev1.ContainerStatus
@@ -70,7 +70,7 @@ func waitForDebugShell(ctx context.Context, client kubernetes.Interface, namespa
 
 // debugShellStatus answers the status of the debug container once it runs, the words for one that cannot, and neither while
 // it is on its way.
-func debugShellStatus(pod *corev1.Pod, container string) (*corev1.ContainerStatus, error) {
+func debugShellStatus(pod *corev1.Pod, container string) (*corev1.ContainerStatus, error) { //nolint:staticcheck // Its errors are sentences that a person reads in the terminal.
 	for i := range pod.Status.EphemeralContainerStatuses {
 		status := &pod.Status.EphemeralContainerStatuses[i]
 		if status.Name != container {
