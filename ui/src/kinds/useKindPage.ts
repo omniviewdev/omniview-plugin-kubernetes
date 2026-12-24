@@ -7,6 +7,7 @@ import { ALL_NAMESPACES, type NamespaceScope } from '../sidebar/scope';
 import { useNamespaceScope } from '../sidebar/useNamespaceScope';
 
 import type { KindDefinition, KindRow } from './definition';
+import { useRowActions } from './rowActions';
 import { kindFilterListSource } from './source';
 import { useKindRows } from './useKindRows';
 
@@ -47,7 +48,7 @@ export function kindFrame(kind: Pick<KindDefinition<KindRow>, 'namespaced' | 'no
 // The namespaces are what the person chose (`ContextV1.scope`, the same in every tab of the connection): none, for a host that predates the choice, is every namespace.
 export function useKindPage<TRow extends KindRow>(
   kind: KindDefinition<TRow>,
-  { plugin, route, scope: selection, deleteResources }: ContextV1,
+  { plugin, route, scope: selection, deleteResources, panel, settings }: ContextV1,
 ): ListFilterPageViewV1<TRow> {
   const connection = useChosenConnection(plugin, route.connection);
   const { chosen, pending } = connection;
@@ -70,6 +71,20 @@ export function useKindPage<TRow extends KindRow>(
   const { access, received } = view.filtering;
   const authorized = access === 'readable' && received !== 'none';
   useRowFacts({ plugin, connection: chosen?.id, ready: state.kind === 'loaded' && authorized });
+  // What the rows' menus open (Logs, Shell) needs the page's panel and each row's record.
+  const rowActions = useRowActions(kind.type, kind.list.rowMenu === undefined || chosen === undefined
+    ? undefined
+    : {
+      plugin,
+      connection: chosen.id,
+      scope: connection.named ?? '',
+      panel,
+      settings: settings?.connection,
+      current: (key) => {
+        const row = view.rows.find((candidate) => candidate.key === key);
+        return row === undefined ? undefined : { record: view.record?.(row) };
+      },
+    });
   useEffect(() => {
     if (state.kind === 'disconnected') {
       void connect();
@@ -94,5 +109,7 @@ export function useKindPage<TRow extends KindRow>(
     record: view.record,
     typeTarget: view.typeTarget,
     delete: view.delete,
+    // `layer` is the dialogs of the rows' menus: a host that predates it on a list draws none, and the menus then ask nothing.
+    ...rowActions,
   };
 }

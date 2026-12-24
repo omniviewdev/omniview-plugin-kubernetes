@@ -10,6 +10,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -125,7 +126,7 @@ func replicaSetFeed(client kubernetes.Interface, namespace string, opts metav1.L
 				return listing{}, err
 			}
 			return listing{version: sets.ResourceVersion, items: len(sets.Items), reset: func(c *catalog) []siglogs.SourceEvent {
-				return c.replicaSetsListed(sets.Items)
+				return c.replicaSetsListed(objectsOf(sets.Items))
 			}}, nil
 		},
 		watch: func(ctx context.Context, version string) (watch.Interface, error) {
@@ -142,6 +143,45 @@ func replicaSetFeed(client kubernetes.Interface, namespace string, opts metav1.L
 			return func(c *catalog) []siglogs.SourceEvent { return c.replicaSetChanged(event.Type, set) }, set.ResourceVersion, true
 		},
 	}
+}
+
+// jobFeed follows the Jobs of a namespace, of which a CronJob controls some. Its pods are told by them alone: a
+// refused list fails the session.
+func jobFeed(client kubernetes.Interface, namespace string) *feed {
+	return &feed{
+		name: "jobs",
+		list: func(ctx context.Context) (listing, error) {
+			jobs, err := client.BatchV1().Jobs(namespace).List(ctx, fromCache(metav1.ListOptions{}))
+			if err != nil {
+				return listing{}, err
+			}
+			return listing{version: jobs.ResourceVersion, items: len(jobs.Items), reset: func(c *catalog) []siglogs.SourceEvent {
+				return c.replicaSetsListed(objectsOf(jobs.Items))
+			}}, nil
+		},
+		watch: func(ctx context.Context, version string) (watch.Interface, error) {
+			return client.BatchV1().Jobs(namespace).Watch(ctx, metav1.ListOptions{ResourceVersion: version, AllowWatchBookmarks: true})
+		},
+		decode: func(event watch.Event) (applyFunc, string, bool) {
+			job, ok := event.Object.(*batchv1.Job)
+			if !ok {
+				return nil, "", false
+			}
+			return func(c *catalog) []siglogs.SourceEvent { return c.replicaSetChanged(event.Type, job) }, job.ResourceVersion, true
+		},
+	}
+}
+
+// objectsOf is the items of a typed list as objects, which is what an owner is read of.
+func objectsOf[T any, P interface {
+	*T
+	metav1.Object
+}](items []T) []metav1.Object {
+	out := make([]metav1.Object, len(items))
+	for i := range items {
+		out[i] = P(&items[i])
+	}
+	return out
 }
 
 // follow keeps the catalog up to date with the feeds until ctx ends, and sends the events that tell
