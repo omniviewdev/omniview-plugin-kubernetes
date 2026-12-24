@@ -331,6 +331,14 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 					Method: resource.MethodFieldPath, FieldPath: `metadata.ownerReferences.#(kind=="NodeClaim").name`,
 				},
 			},
+			// The pool of a Node is two owners away and a link has one hop, so it is read from the label Karpenter writes. No node class by label: its key changes with the cloud.
+			{
+				Type: resource.RelMemberOf, TargetType: "k8s:karpenter.sh/nodepools",
+				Label: "member of", TargetScope: []resource.ScopeEntry{},
+				Extractor: &resource.RelationshipExtractor{
+					Method: resource.MethodFieldPath, FieldPath: `metadata.labels.karpenter\.sh/nodepool`,
+				},
+			},
 		},
 		"k8s:karpenter.sh/nodeclaims": {
 			{

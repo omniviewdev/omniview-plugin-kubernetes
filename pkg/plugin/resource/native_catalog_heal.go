@@ -11,8 +11,7 @@ import (
 )
 
 // A catalog that lacks an API group because it did not answer discovery is read again while the connection is open, so that the kinds of the group appear when it recovers
-// without a reconnect. INTERIM: the intended end state is an SDK coverage that can say "complete except these named groups" and a host that admits it (see
-// discoverNativeSupport); the heal and the connection fact below go with the workaround.
+// without a reconnect.
 //
 // An attempt shares the bounded discovery refresh: one discovery at a time for a connection, at most one every 30 seconds, and a
 // merge that never takes a kind away on the strength of a group that did not answer or of an index that lists none of the extension groups the catalog knew
@@ -123,9 +122,25 @@ func (p *kubernetesProvider) healCatalog(connectionID string, heal *nativeCatalo
 	}
 }
 
-// The connection fact FactUnavailableAPIGroups names the API group versions the catalog lacks because they did not answer. It is absent while every group answers. Its value is
-// an object: count, how many group versions do not answer, and groups, the first unavailableGroupsListed of them in order, each {groupVersion, reason}.
-// INTERIM: see discoverNativeSupport.
+// nativeUnread is the catalog's Unread for the group versions that did not answer: the types of each such group, each group once. With more groups than a catalog names, it is every type.
+func nativeUnread(unavailable []nativeUnavailable) []string {
+	var unread []string
+	for _, version := range unavailable {
+		if group, _, found := strings.Cut(version.GroupVersion, "/"); found {
+			unread = append(unread, "k8s:"+group+"/*")
+		}
+	}
+	slices.Sort(unread)
+	unread = slices.Compact(unread)
+	if len(unread) > resourcev2.MaxCatalogUnread {
+		return []string{"*"}
+	}
+	return unread
+}
+
+// The connection fact FactUnavailableAPIGroups names the API group versions the catalog lacks because they did not answer, with the reason of each; the catalog's Unread
+// names their types and gives no reason. It is absent while every group answers. Its value is an object: count, how many group versions do not answer, and groups, the
+// first unavailableGroupsListed of them in order, each {groupVersion, reason}.
 
 // unavailableGroupsListed is how many group versions the fact names; the rest are counted. The SDK refuses a metadata value over 16 KiB (resourcev2.MaxConnectionMetadataEntryBytes)
 // and then fails the observation of every fact of the connection, the server address and the version among them, so the fact has to be bounded whatever the cluster has.
