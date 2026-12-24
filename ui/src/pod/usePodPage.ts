@@ -16,6 +16,8 @@ import { deletedTitle } from '../kinds/detail/text';
 import { objectTabContent } from '../kinds/detail/view';
 import { podDefinition } from '../kinds/pods/definition';
 import type { KindFailureKind } from '../kinds/state';
+import { podBound } from '../metrics/bounds';
+import { usePodHistory, useUsageNow } from '../metrics/usage';
 import type { PodSubject } from '../podspec/subject';
 import { containersTab } from '../podspec/tab/view';
 import { podPermissionsTab } from '../rbac/workloadTab';
@@ -101,6 +103,8 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
   const view = usePod({ pluginID: plugin, connectionID: connection.chosen?.id, namespace, name });
   const { pod, record, state, connect } = view;
   const forward = usePodForward({ panel, record, pod, name });
+  const usageNow = useUsageNow(plugin, record, podBound);
+  const usageHistory = usePodHistory(plugin, record);
   useEffect(() => {
     if (state.kind === 'disconnected') {
       void connect();
@@ -189,6 +193,7 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
           deleteOperation: terminating ? DELETION_IN_PROGRESS : undefined,
           visual,
           resolve: detailTarget,
+          usage: [...usageNow, ...usageHistory],
           ...(containers === undefined ? {} : { containers }),
           ...(placement === undefined ? {} : { placement }),
           secondaryTabs: objectTabContent(podPermissionsTab, plugin, view, readableRoute, connection.unambiguous),
