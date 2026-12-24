@@ -23,9 +23,11 @@ import { useNamespaceScope } from '../sidebar/useNamespaceScope';
 import { claimRule, daemonSetRule, failingOf, jobRule, nextStuck, nodeRule, observe, podRule, workloadRule, type KindWords, type Observation, type Rule } from './assess';
 import { readFacts } from './facts';
 import { overviewModel } from './model';
+import { podStatesOf, stateCounts } from './podStates';
 import { pageState } from './state';
 import { useNow } from './useNow';
 import { overviewView } from './view';
+import { useRecentWarnings } from './warnings';
 
 // The overview's one data hook (the contribution contract's `usePage` of an overview page): which connection it reads, the kinds it reads, the connection's facts, and the state it hands the host. The host calls it
 // inside the page's own error boundary and draws what it returns: the lane's face, and the source of the page, which is the connection's state and, while the connection is ready, the view.
@@ -100,6 +102,9 @@ export function useOverviewPage({ plugin, route, scope: selection }: ContextV1):
   const nodeRows = nodes.rows;
   const nodesReady = useMemo(() => nodeRows.filter(nodeIsReady).length, [nodeRows]);
   const usage = useClusterUsage(plugin, nodes);
+  const counts = useMemo(() => stateCounts(pods.rows), [pods.rows]);
+  const podStates = podStatesOf(inputs.pods, counts);
+  const warnings = useRecentWarnings(plugin, connectionID, connected, narrowed);
 
   // The state is the connection's: a connection that is not ready replaces the body, and a read that failed is a row of Needs attention, because one kind that cannot be listed is not a page that cannot be drawn.
   const retryConnection = () => {
@@ -124,6 +129,8 @@ export function useOverviewPage({ plugin, route, scope: selection }: ContextV1):
   const nodeCount = nodeCountOf(inputs.nodes);
   const placement = connectionID === undefined ? undefined : clusterPlacement(connectionID, clusterOverviewFacts(connection.chosen?.labels ?? {}, { snapshot, transportAvailable, supported, isLoading, error }, nodeCount));
   const refresh = async (): Promise<void> => {
+    // The warnings follow the cluster by themselves: only a read of them that failed is asked again.
+    warnings.retry?.();
     // Every read is asked, and the refresh is over when the last has answered. A read whose request the host could not take rejects (`KindView.refresh`), and the page says that the refresh did not finish.
     const answers = await Promise.allSettled([...reads.map(({ view, observation }) => (observation.problem?.retry ?? view.refresh)()), settled(async () => metadata.refresh())]);
     const refused = answers.find((answer) => answer.status === 'rejected');
@@ -136,7 +143,7 @@ export function useOverviewPage({ plugin, route, scope: selection }: ContextV1):
 
   const source: DetailSource = {
     state,
-    view: state.kind === 'ready' ? overviewView(overviewModel({ ...inputs, nodesReady, usage, facts: readFacts(metadata) }), placement) : undefined,
+    view: state.kind === 'ready' ? overviewView(overviewModel({ ...inputs, nodesReady, usage, podStates, warnings, facts: readFacts(metadata) }), placement) : undefined,
     refreshing,
     refresh,
   };

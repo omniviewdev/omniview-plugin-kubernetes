@@ -4,6 +4,7 @@ import { resourceVisualKey } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useMemo } from 'react';
 
 import { connectionFace, namespacesFace, useChosenConnection } from '../connection';
+import { eventsTab } from '../events/tab';
 import { useCapabilities } from '../extensions/capabilities';
 import { locateObject } from '../extensions/object';
 import { podPlacement } from '../extensions/pod';
@@ -196,7 +197,10 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
           usage: [...usageNow, ...usageHistory],
           ...(containers === undefined ? {} : { containers }),
           ...(placement === undefined ? {} : { placement }),
-          secondaryTabs: objectTabContent(podPermissionsTab, plugin, view, readableRoute, connection.unambiguous),
+          secondaryTabs: {
+            ...objectTabContent(podPermissionsTab, plugin, view, readableRoute, connection.unambiguous),
+            ...objectTabContent(eventsTab, plugin, view, readableRoute, connection.unambiguous),
+          },
         })
       : undefined;
   const source: DetailSource = {

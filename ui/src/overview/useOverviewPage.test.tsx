@@ -30,7 +30,7 @@ import { useOverviewPage } from './useOverviewPage';
 // its last observer goes, as the real binding does when its last reader leaves. What is under test is what the page opens and hands the host; what each section says of what it is given is `model.test.ts`, and how it
 // draws is `view.test.tsx`. The factory loads the fakes itself: `vi.mock` is hoisted above the imports of this file, which a static import of the fakes could not be seen from.
 // What the host's signals answer of a Node, by its name. Nothing by default: the metrics API has no sample of it.
-const signals = vi.hoisted(() => ({ asked: [] as unknown[], of: (_node: string, _signal: string): { status: string; value?: number } => ({ status: 'missing' }) }));
+const signals = vi.hoisted(() => ({ asked: [] as unknown[], events: [] as unknown[], warnings: [] as unknown[], of: (_node: string, _signal: string): { status: string; value?: number } => ({ status: 'missing' }) }));
 vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   const { hooks: fakes } = await import('../sidebar/testing');
@@ -48,7 +48,11 @@ vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
       },
     };
   };
-  return { ...actual, ...fakes, useSignalQuery };
+  const useSignalEvents = (options: unknown) => {
+    signals.events.push(options);
+    return { phase: 'ready', error: undefined, events: signals.warnings, incomplete: false, refresh: () => undefined };
+  };
+  return { ...actual, ...fakes, useSignalQuery, useSignalEvents };
 });
 
 /** The page as the host mounts it: a component that runs the page's hook. */
@@ -71,6 +75,7 @@ const mount = (context: ContextV1 = CONTEXT) => renderHook((props: ContextV1) =>
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
   fake.reset(KINDS);
+  signals.warnings = [];
 });
 
 afterEach(() => {
@@ -912,5 +917,26 @@ describe('the CPU and memory of the cluster', () => {
     signals.of = () => ({ status: 'unsupported' });
 
     expect(usage(shown(THREE).current)).toEqual(['No metrics server in this cluster.', 'No metrics server in this cluster.']);
+  });
+});
+
+// --- the Pods by state and the recent warnings --------------------------------------------------------------------------------------------------------------------
+
+describe('the Pods by state and the recent warnings', () => {
+  const byState = (page: DetailPageViewV1) => overview(page).sections.find((section) => section.id === 'pod-states') as DetailKvSection;
+  const warnings = (page: DetailPageViewV1) => overview(page).sections.find((section) => section.id === 'warnings') as DetailListSection;
+
+  it('counts the Pods by the state each shows in the list, the most first', () => {
+    const view = mount();
+    answer(TROUBLE);
+    expect(byState(view.result.current).rows.map((row) => [row.label, say(row.cell)])).toEqual([['Running', '3'], ['CrashLoopBackOff', '1']]);
+  });
+
+  it('reads the warnings of the connection alone, and shows them with a link to the object', () => {
+    signals.warnings = [{ id: 'uid\nv1\nPod\nshop\napi-1', at: NOW - MINUTE, severity: 'warning', reason: 'BackOff', message: 'Back-off restarting', count: 2, subject: 'api-1' }];
+    const view = mount();
+    answer(TROUBLE);
+    expect(signals.events.at(-1)).toEqual({ subject: { pluginId: 'kubernetes', route: { connection: 'kind-a' } }, signal: 'warnings', enabled: true });
+    expect(warnings(view.result.current).rows.map((row) => [say(row.title), row.to])).toEqual([['BackOff \u00b7 Pod api-1 \u00b7 2 times', { page: 'pod', params: { namespace: 'shop', name: 'api-1' } }]]);
   });
 });

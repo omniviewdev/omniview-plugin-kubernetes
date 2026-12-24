@@ -68,10 +68,12 @@ const (
 type objectKey struct{ apiVersion, kind, namespace, name, uid string }
 
 type eventSession struct {
-	request sdk.OpenRequest
-	sink    sdk.Sink
-	cancel  context.CancelFunc
-	done    chan struct{}
+	// signalID is the id of the signal that the session is of: the events, or the warnings.
+	signalID string
+	request  sdk.OpenRequest
+	sink     sdk.Sink
+	cancel   context.CancelFunc
+	done     chan struct{}
 
 	mu      sync.Mutex
 	pending map[string]waiting
@@ -88,12 +90,15 @@ type eventSession struct {
 // openEvents opens a live session of events.
 func (p *provider) openEvents(ctx context.Context, request sdk.OpenRequest, sink sdk.Sink) (sdk.Session, error) {
 	origin := request.Origin
-	if origin.PluginID != pluginID || origin.Subject.Part != nil {
+	id := request.Signals[0]
+	if origin.PluginID != pluginID || origin.Subject.Part != nil ||
+		id == signalWarnings && origin.Subject.Reference != nil {
 		return nil, sdk.Unsupported(nil)
 	}
 	sessionCtx, cancel := context.WithCancel(ctx)
 	s := &eventSession{
-		request: request, sink: sink, cancel: cancel, done: make(chan struct{}), changed: make(chan struct{}, 1),
+		signalID: id,
+		request:  request, sink: sink, cancel: cancel, done: make(chan struct{}), changed: make(chan struct{}, 1),
 		pending: map[string]waiting{}, sent: map[string]sdk.Event{},
 	}
 	opened := make(chan struct{})
@@ -155,6 +160,9 @@ func (s *eventSession) serve(ctx context.Context, client kubernetes.Interface) e
 // readScope finds which events are the session's, and reads them.
 func (s *eventSession) readScope(ctx context.Context, client kubernetes.Interface) error {
 	scope := eventScope{}
+	if s.signalID == signalWarnings {
+		scope.warnings, scope.selector = true, warningSelector
+	}
 	if ref := s.request.Origin.Subject.Reference; ref != nil {
 		asked := &served{client: client}
 		retry := firstRetry
@@ -326,14 +334,20 @@ func (s *eventSession) hold(event *eventsv1.Event) {
 	if about.Kind == "Pod" && about.APIVersion == "v1" && configHash(string(about.UID)) {
 		about.UID = ""
 	}
+	regarding := objectKey{
+		apiVersion: about.APIVersion, kind: about.Kind, namespace: about.Namespace, name: about.Name, uid: string(about.UID),
+	}
+	if s.signalID == signalWarnings {
+		if e.ID = warningID(e.ID, regarding); len(e.ID) > sdk.MaxStringBytes {
+			return
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if last, ok := s.sent[e.ID]; ok && last == e {
 		return
 	}
-	s.pending[e.ID] = waiting{Event: e, regarding: objectKey{
-		apiVersion: about.APIVersion, kind: about.Kind, namespace: about.Namespace, name: about.Name, uid: string(about.UID),
-	}}
+	s.pending[e.ID] = waiting{Event: e, regarding: regarding}
 	if len(s.pending) > maxPendingEvents {
 		// The oldest go, a quarter at a time, so that the order is not made again for each event that comes.
 		kept := slices.SortedFunc(maps.Keys(s.pending), func(a, b string) int {
@@ -437,7 +451,7 @@ func (s *eventSession) send(ctx context.Context, client kubernetes.Interface, re
 			if broken {
 				state = sdk.StateReconnecting
 			}
-			source := sdk.SourceInfo{ID: signalEvents, Kind: signalEvents, Label: "Events", State: state, Selected: true}
+			source := sdk.SourceInfo{ID: s.signalID, Kind: signalEvents, Label: "Events", State: state, Selected: true}
 			if err := s.sink.Report(ctx, sdk.SessionEvent{Kind: sdk.SessionSource, Source: source}); err != nil {
 				return sending(ctx, err)
 			}

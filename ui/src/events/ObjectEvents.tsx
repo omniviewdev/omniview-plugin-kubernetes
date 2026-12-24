@@ -1,0 +1,89 @@
+import { Button, EmptyState, EventList, Link, Notice, SegmentedControl, Text } from '@omniviewdev/kit';
+import { useSignalEvents, type HostRecord, type SignalEvents } from '@omniviewdev/runtime/ui/v2';
+import { useMemo, useState, type ReactNode } from 'react';
+
+import styles from './events.module.css';
+
+// The events of one object, as the plugin's `events` signal reads them: of this object alone (the server selects them), newest first, live, and only while the tab is shown. The list is the kit's, which mounts a
+// screenful of however many there are; the message of a chosen event is under it, whole.
+
+type Filter = 'all' | 'warnings' | 'normal';
+
+const EMPTY: Readonly<Record<Filter, string>> = { all: 'No events.', warnings: 'No warnings.', normal: 'No Info events.' };
+
+/** What the page says in place of the list, or beside it, of a read that gave nothing or stopped. The source's own words are not shown. */
+function problem({ phase, error, refresh }: SignalEvents): ReactNode {
+  if (phase === 'error') {
+    return error?.code === 'FORBIDDEN'
+      ? <EmptyState compact icon="lock" title="You do not have permission to read events here" />
+      : <EmptyState compact icon="activity" title="Events could not be read" action={{ label: 'Try again', onSelect: refresh }} />;
+  }
+
+  return undefined;
+}
+
+interface Props {
+  readonly pluginID: string;
+  readonly record: HostRecord;
+  /** The object makes Pods: their events are not in this list, and the tab says where they are. */
+  readonly makesPods?: boolean;
+}
+
+function EventsBody({ pluginID, record, makesPods = false }: Props) {
+  const read = useSignalEvents({ subject: { pluginId: pluginID, route: record.route, reference: record.record.reference }, signal: 'events' });
+  const { events, phase, incomplete, refresh } = read;
+  const [filter, setFilter] = useState<Filter>('all');
+  const [chosen, choose] = useState<string | undefined>(undefined);
+  const warnings = useMemo(() => events.filter((event) => event.severity === 'warning'), [events]);
+  const shown = useMemo(() => {
+    if (filter === 'all') {
+      return events;
+    }
+
+    return filter === 'warnings' ? warnings : events.filter((event) => event.severity !== 'warning');
+  }, [events, warnings, filter]);
+  const selected = chosen === undefined ? undefined : shown.find((event) => event.id === chosen);
+  const failed = problem(read);
+
+  return (
+    <div className={styles.tab}>
+      {makesPods ? (
+        <Text tone="muted">
+          Only the events of this object are listed. Its Pods, and any ReplicaSet or Job that makes them, have their own events, such as why a Pod could not be made. Open one from
+          {' '}<Link to={{ page: 'pods' }}>Pods</Link>, <Link to={{ page: 'replicasets' }}>ReplicaSets</Link> or <Link to={{ page: 'jobs' }}>Jobs</Link>.
+        </Text>
+      ) : null}
+      {failed ?? (
+        <>
+          <div>
+            <SegmentedControl
+              label="Type of events"
+              value={filter}
+              onValueChange={setFilter}
+              options={[{ value: 'all', label: 'All' }, { value: 'warnings', label: `Warnings (${warnings.length.toLocaleString('en-US')})` }, { value: 'normal', label: 'Info' }]}
+            />
+          </div>
+          {incomplete ? <Notice tone="warning" live="status">Some events are not listed.</Notice> : null}
+          {phase === 'ended' ? <Notice tone="info" title="New events are no longer followed." actions={<Button size="compact" onClick={refresh}>Try again</Button>} /> : null}
+          <div className={styles.list}>
+            <EventList aria-label="Events" events={shown} selectedId={selected?.id} onSelect={choose} emptyText={phase === 'loading' ? 'Loading events.' : EMPTY[filter]} />
+          </div>
+          {selected === undefined ? null : (
+            <div className={styles.chosen}>
+              <Text tone="muted">{selected.reason}</Text>
+              <Text selectable>{selected.message}</Text>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+export function ObjectEvents({ pluginID, record }: Pick<Props, 'pluginID' | 'record'>) {
+  return <EventsBody pluginID={pluginID} record={record} />;
+}
+
+export function WorkloadEvents({ pluginID, record }: Pick<Props, 'pluginID' | 'record'>) {
+  return <EventsBody pluginID={pluginID} record={record} makesPods />;
+}

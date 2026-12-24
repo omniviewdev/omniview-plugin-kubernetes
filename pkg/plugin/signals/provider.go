@@ -92,7 +92,8 @@ func (p *provider) BindConnectionContextProvider(connections resourcev2.Connecti
 // Describe returns the native signals, the recipes, the logs and the events. It reads nothing.
 func (p *provider) Describe(_ context.Context, request sdksignals.DescribeRequest) (sdksignals.Catalog, error) {
 	descriptors := append(natives(request.Connection), recipes(request.Connection)...)
-	descriptors = append(descriptors, p.logsDescriptor(request.Connection), eventsDescriptor(request.Connection))
+	descriptors = append(descriptors, p.logsDescriptor(request.Connection), eventsDescriptor(request.Connection),
+		warningsDescriptor(request.Connection))
 	return sdksignals.Catalog{Descriptors: descriptors, Epoch: "1"}, nil
 }
 
@@ -109,6 +110,8 @@ func (p *provider) Query(ctx context.Context, request sdksignals.QueryRequest) (
 		return p.logRows(ctx, request)
 	case request.Window.Rows != nil && slices.Equal(request.Signals, []string{signalEvents}):
 		return p.eventRows(ctx, request)
+	case request.Window.Rows != nil && slices.Equal(request.Signals, []string{signalWarnings}):
+		return unsupported(sdksignals.KindEvents, "warnings are read live"), nil
 	case request.Window.Rows != nil:
 		return unsupported(sdksignals.KindLogs, "the metrics API holds no rows"), nil
 	}

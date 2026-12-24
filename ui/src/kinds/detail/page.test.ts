@@ -39,7 +39,7 @@ describe('detailPage', () => {
       tile: { icon: 'rocket', tone: 'blue', type: 'type:kubernetes/k8s:apps/deployments' },
       identity: { name: 'name', facets: ['namespace'] },
       list: { page: 'deployments', label: 'Deployments' },
-      tabs: [{ id: 'overview', label: 'Overview' }],
+      tabs: [{ id: 'overview', label: 'Overview' }, { id: 'events', label: 'Events' }],
     });
   });
 
@@ -63,23 +63,23 @@ describe('detailPage', () => {
   it('has the Containers tab right after the Overview, before the Editor, for a kind that reads a Pod template, and no such tab for any other', () => {
     const deployment = kindOf('Deployment', 'deployment', ['namespace', 'name']);
     const ids = (kind: DetailedKind, editor: boolean) => detailPage(kind, resolve, editor).definition.tabs.map((tab) => [tab.id, tab.label]);
-    expect(ids(withTemplate(deployment), true)).toEqual([['overview', 'Overview'], ['containers', 'Containers'], ['editor', 'Editor']]);
-    expect(ids(withTemplate(deployment), false)).toEqual([['overview', 'Overview'], ['containers', 'Containers']]);
-    expect(ids(deployment, true)).toEqual([['overview', 'Overview'], ['editor', 'Editor']]);
-    expect(ids(deployment, false)).toEqual([['overview', 'Overview']]);
+    expect(ids(withTemplate(deployment), true)).toEqual([['overview', 'Overview'], ['containers', 'Containers'], ['events', 'Events'], ['editor', 'Editor']]);
+    expect(ids(withTemplate(deployment), false)).toEqual([['overview', 'Overview'], ['containers', 'Containers'], ['events', 'Events']]);
+    expect(ids(deployment, true)).toEqual([['overview', 'Overview'], ['events', 'Events'], ['editor', 'Editor']]);
+    expect(ids(deployment, false)).toEqual([['overview', 'Overview'], ['events', 'Events']]);
   });
 
   it('has the Data tab after the Overview for a kind that holds data, and no such tab for any other', () => {
     const map = kindOf('ConfigMap', 'configmap', ['namespace', 'name']);
     const ids = (kind: DetailedKind) => detailPage(kind, resolve).definition.tabs.map((tab) => [tab.id, tab.label]);
-    expect(ids(withData(map))).toEqual([['overview', 'Overview'], ['data', 'Data']]);
-    expect(ids(map)).toEqual([['overview', 'Overview']]);
+    expect(ids(withData(map))).toEqual([['overview', 'Overview'], ['events', 'Events'], ['data', 'Data']]);
+    expect(ids(map)).toEqual([['overview', 'Overview'], ['events', 'Events']]);
   });
 
   it('has the Editor tab or the Data tab, never both: the page has one source hook, and a Data tab beside the Editor would have no content', () => {
     const map = withData(kindOf('ConfigMap', 'configmap', ['namespace', 'name']));
     const ids = (editor: boolean) => detailPage(map, resolve, editor).definition.tabs.map((tab) => tab.id);
-    expect(ids(true)).toEqual(['overview', 'editor']);
-    expect(ids(false)).toEqual(['overview', 'data']);
+    expect(ids(true)).toEqual(['overview', 'events', 'editor']);
+    expect(ids(false)).toEqual(['overview', 'events', 'data']);
   });
 });

@@ -2,7 +2,7 @@ package signals
 
 // The events of the cluster, read of events.k8s.io/v1: those of one resource by the object that it is, its UID and its
 // name, so that nothing of an earlier object of its name, or of another object, is shown; and those of a whole
-// connection, live only.
+// connection, live only: all of them, or the warnings alone.
 
 import (
 	"cmp"
@@ -28,8 +28,16 @@ import (
 	"github.com/omniview/kubernetes/pkg/safetext"
 )
 
-// signalEvents is the id of the events signal.
-const signalEvents = "events"
+// signalEvents is the id of the events signal, and signalWarnings that of the warnings of a connection.
+const (
+	signalEvents   = "events"
+	signalWarnings = "warnings"
+)
+
+const (
+	warningType     = "Warning"
+	warningSelector = "type=" + warningType
+)
 
 const (
 	// eventPage and eventPages bound what one list of events reads.
@@ -50,9 +58,29 @@ func eventsDescriptor(connection string) sdk.Descriptor {
 	}
 }
 
+// warningsDescriptor is the warnings of a connection, live: the server selects them, so that what a page of the whole
+// cluster asks for does not grow with what is said of healthy objects. A row's id names the object that it is about,
+// as warningID writes it.
+func warningsDescriptor(connection string) sdk.Descriptor {
+	return sdk.Descriptor{
+		ID: signalWarnings, Kind: sdk.KindEvents, Display: "Warning events",
+		Applies: sdk.Applies{Connection: true},
+		Source:  sdk.Source{PluginID: pluginID, ConnectionID: connection, Native: true}, Stream: true,
+	}
+}
+
+// warningID is the id of a row of the warnings: the event's, and the apiVersion, kind, namespace and name of the
+// object that it is about, one a line. The host's rows of events carry no more of an object than its name, and a page
+// that links to it needs all of them.
+func warningID(id string, about objectKey) string {
+	return strings.Join([]string{id, about.apiVersion, about.kind, about.namespace, about.name}, "\n")
+}
+
 // eventScope is which events are read: those of one object, or where kind is empty, all of the connection's.
 type eventScope struct {
 	namespace, name, group, kind string
+	// warnings is true where the warnings alone are read.
+	warnings bool
 	// uids are the UIDs that an event of the object may name.
 	uids     []string
 	selector string
@@ -66,7 +94,7 @@ func (s eventScope) options(resourceVersion string) metav1.ListOptions {
 // has selected already; an event of another object is not shown whatever it answered.
 func (s eventScope) holds(event *eventsv1.Event) bool {
 	if s.kind == "" {
-		return true
+		return !s.warnings || event.Type == warningType
 	}
 	about := event.Regarding
 	gv, err := schema.ParseGroupVersion(about.APIVersion)
@@ -123,7 +151,7 @@ func row(event *eventsv1.Event) sdk.Event {
 	if last.After(first) {
 		out.Last = last.UnixMicro()
 	}
-	if event.Type == "Warning" {
+	if event.Type == warningType {
 		out.Severity = severity.Warning
 	}
 	return out

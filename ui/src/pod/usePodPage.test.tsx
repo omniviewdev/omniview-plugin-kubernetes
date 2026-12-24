@@ -876,7 +876,7 @@ describe('podPage: what it contributes', () => {
       tile: { icon: 'box', tone: 'blue', type: 'type:kubernetes/k8s:/pods' },
       identity: { name: 'name', facets: ['namespace'] },
       list: { page: 'pods', label: 'Pods' },
-      tabs: [{ id: 'overview', label: 'Overview' }, { id: 'containers', label: 'Containers' }, { id: 'permissions', label: 'Permissions' }, { id: 'editor', label: 'Editor', icon: 'code' }],
+      tabs: [{ id: 'overview', label: 'Overview' }, { id: 'containers', label: 'Containers' }, { id: 'permissions', label: 'Permissions' }, { id: 'events', label: 'Events' }, { id: 'editor', label: 'Editor', icon: 'code' }],
       tabPoints: [podTabs.id],
     });
   });
@@ -895,7 +895,7 @@ describe('podPage: what it contributes', () => {
   it('keeps the Containers tab while a failure comes after the Pod, as it keeps the Overview', () => {
     usePod.mockReturnValue(view({ state: { kind: 'loaded' }, failure: { kind: 'unreachable' } }));
     const { view: shown } = mount().result.current.source;
-    expect(Object.keys(shown?.tabs ?? {})).toEqual(['overview', 'containers', 'permissions', 'editor']);
+    expect(Object.keys(shown?.tabs ?? {})).toEqual(['overview', 'containers', 'permissions', 'events', 'editor']);
   });
 
   it('does not mount a read-only permission lookup for a retained Pod', () => {
