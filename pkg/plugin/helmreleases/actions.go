@@ -1,0 +1,101 @@
+package helmreleases
+
+import (
+	"context"
+	"strconv"
+
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
+	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"k8s.io/apimachinery/pkg/util/validation"
+
+	"github.com/omniview/kubernetes/pkg/plugin/manifests"
+)
+
+const (
+	compareAction  = "helm.release.compare"
+	manifestAction = "helm.release.manifest"
+)
+
+// IsAction says that the module answers an action, and not the code that it replaces.
+func IsAction(id string) bool { return id == compareAction || id == manifestAction }
+
+// readActions answer questions that need more than an address: which revisions, and which object.
+// A stored revision does not change what it holds, so neither declares anything to follow.
+func readActions() []sdkaction.Descriptor {
+	// Agents never get the values of releases, and a masked answer still holds some.
+	never := false
+	revision := func(description string) sdkaction.SchemaProperty {
+		return sdkaction.SchemaProperty{Type: sdkaction.SchemaInteger, Description: description, Minimum: sdkaction.Number("1"), Maximum: sdkaction.Number(strconv.Itoa(1 << 31))}
+	}
+	text := func(description string) sdkaction.SchemaProperty {
+		return sdkaction.SchemaProperty{Type: sdkaction.SchemaString, Description: description}
+	}
+	return []sdkaction.Descriptor{{
+		ID: compareAction, Group: "inspection", Order: 90, Label: "Compare revisions", Description: "Compare two stored revisions field by field. Values that can be secret are hidden.",
+		Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectRead, Idempotent: true, DeadlineSeconds: 60,
+		Presentation: &sdkaction.Presentation{Agent: &never, Palette: &never},
+		ParamsSchema: sdkaction.Schema{
+			Properties:           map[string]sdkaction.SchemaProperty{"from": revision("The older revision."), "to": revision("The newer revision.")},
+			Required:             []string{"from", "to"},
+			AdditionalProperties: &never,
+		}.Ptr(),
+	}, {
+		ID: manifestAction, Group: "inspection", Order: 100, Label: "Read a stored object", Description: "Read one object of a stored manifest. Values that can be secret are hidden.",
+		Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectRead, Idempotent: true, DeadlineSeconds: 60,
+		Presentation: &sdkaction.Presentation{Agent: &never, Palette: &never},
+		ParamsSchema: sdkaction.Schema{
+			Properties: map[string]sdkaction.SchemaProperty{
+				"revision": revision("The stored revision."), "apiVersion": text("The API version in the manifest."), "kind": text("The kind in the manifest."),
+				"name": text("The name in the manifest."), "namespace": text("The namespace in the manifest, when it has one."),
+				"hook": {Type: sdkaction.SchemaBoolean, Description: "The object is a hook."},
+			},
+			Required:             []string{"revision", "apiVersion", "kind", "name"},
+			AdditionalProperties: &never,
+		}.Ptr(),
+	}}
+}
+
+func runAction(ctx context.Context, c *Client, req resource.ActionRequest) (resource.Value, error) {
+	address := req.Reference.Address
+	if req.Reference.Incarnation != nil {
+		return resource.Value{}, resource.NewError("RESET_REQUIRED", "Helm cannot verify a release incarnation.")
+	}
+	namespace := address.Scope[0].Value
+	if len(validation.IsDNS1123Label(namespace)) != 0 || len(validation.IsDNS1123Subdomain(address.ID)) != 0 {
+		return resource.Value{}, resource.NewError("INVALID_REQUEST", "Choose a valid namespace and release name.")
+	}
+	c.reader.Touch(namespace, address.ID)
+	// The controller checked the input against the schema of the action.
+	number := func(name string) int {
+		value := req.Input.Map[name]
+		if value.Kind == "double" { // An integer all the same: the schema admits no other.
+			return int(value.Double)
+		}
+		n, _ := strconv.Atoi(value.Int)
+		return n
+	}
+	var answer map[string]any
+	switch req.Action {
+	case compareAction:
+		from, to := number("from"), number("to")
+		if from < 1 || to < 1 || from == to {
+			return resource.Value{}, resource.NewError("INVALID_INPUT", "Choose two different revisions.")
+		}
+		comparison, err := c.reader.Compare(ctx, namespace, address.ID, from, to)
+		if err != nil {
+			return resource.Value{}, err
+		}
+		answer = comparison.Object()
+	case manifestAction:
+		in := req.Input.Map
+		object := manifests.Object{APIVersion: in["apiVersion"].String, Kind: in["kind"].String, Name: in["name"].String, Namespace: in["namespace"].String}
+		masked, err := c.reader.Manifest(ctx, namespace, address.ID, number("revision"), object, in["hook"].Bool)
+		if err != nil {
+			return resource.Value{}, err
+		}
+		answer = masked.Fields()
+	default:
+		return resource.Value{}, resource.NewError("UNSUPPORTED", "Helm has no such action.")
+	}
+	return resource.ValueFromNative(answer)
+}

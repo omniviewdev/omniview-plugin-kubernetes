@@ -1,7 +1,8 @@
 import { sidebarTools } from '@omniviewdev/kubernetes-extension-points';
 import type { ContributionV1 } from '@omniviewdev/runtime/ui/pages/v1';
 
-import { KIND_PALETTE, kindPages, sidebarNodes } from './kinds';
+import { helmPages, helmPane } from './helm';
+import { KIND_PALETTE, kindPages, objectTarget, objectVisual, sidebarNodes } from './kinds';
 import { LANDING_PAGE } from './landing/entry';
 import { recorded, recordedEach } from './landing/organization/recent';
 import { landingPages } from './landing/pages';
@@ -34,7 +35,7 @@ export const resourceTelemetryKinds = {
 // connections), headed `Connections` (`pluginScope`: the one tree of the resources of a connection is headed `Resources`). The window opens a connection on its Overview (`home`: the cluster overview, `overview/`), which is also the first entry of the sidebar. The
 // sidebar is a static skeleton that draws before any data is read: the Overview, the mock's top level (Nodes, Namespaces) and its groups (Workloads, Config, Network, Storage, Access control), and in them the kinds
 // the plugin lists (`kinds/index.ts`), each with the slot of its count held (`count: null`, which a host that predates the slot refuses by name at admission, so the bundle is never drawn wrong there). `useNodes`
-// fills the counts in (`sidebar/`) once it knows the connection, for the kinds that are on screen only. Each kind's page carries its own definition and its one data hook, and so does the page of one Pod, which has
+// fills the counts in (`sidebar/`) once it knows the connection, for the kinds that are on screen only. Helm has a tree of its own under it (`panes`, `helm/pane.ts`); a host from before the panes gets a group of the main tree instead. Each kind's page carries its own definition and its one data hook, and so does the page of one Pod, which has
 // no sidebar entry (it needs an object): the Pods list's name cell links to it. Every page of a connection records that the connection was opened while it is on screen and connected (`useRecordOpen`, `landing/organization/recent.ts`: a page runs its data hook through `recorded`), which is what the
 // landing's Recent filter and Home's order read. The plugin brings no tool to the bottom panel: the Logs command of a Pod and of a Deployment, a StatefulSet, a DaemonSet, a ReplicaSet and a Job opens a session in the host's Logs tool
 // (`pod/logs`, `logs/workload`), and the plugin says how the card of that session reads (where the resource is, and its Kind for a workload: `logs/card.ts`). It declares ONE dimension a person narrows a connection by, the namespace
@@ -50,9 +51,10 @@ export const contributionV1 = {
     pluginScope: { title: 'Connections', label: 'Kubernetes connections' },
     nodes: sidebarNodes(),
     useNodes: useSidebarNodes,
+    panes: [helmPane],
     useOutletContext: useSidebarFacts,
   },
-  pages: { [OVERVIEW_PAGE]: recorded(overviewPage), ...recordedEach(kindPages()), pod: recorded(podPage), ...landingPages },
+  pages: { [OVERVIEW_PAGE]: recorded(overviewPage), ...recordedEach(kindPages()), pod: recorded(podPage), ...helmPages(objectTarget, objectVisual), ...landingPages },
   home: OVERVIEW_PAGE,
   landing: LANDING_PAGE,
   palette: KIND_PALETTE,

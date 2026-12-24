@@ -6,6 +6,7 @@ import type { PodSpecDetail } from '../../podspec/object';
 import { annotationModels, labelModels } from '../detail/metadata';
 import { detailMeta, templateSpecOf, type DetailMeta } from '../detail/object';
 import { facts, momentFact, overviewModel, textFact, type KindOverview } from '../detail/overview';
+import { helmReleaseFact } from '../detail/provenance';
 import { describeCron } from '../detail/text';
 import { timeOf } from '../fields';
 import { count, flag, isObject, objects, text, type Json } from '../object';
@@ -83,6 +84,7 @@ export const cronJobOverview = overviewModel((host): KindOverview => {
       textFact('active', 'Active Jobs', status === undefined ? undefined : String(status.active)),
       // Both limits or none: half a pair would read as the other one being unlimited.
       textFact('history', 'History limits', successful === undefined || failed === undefined ? undefined : `${successful} successful · ${failed} failed`),
+      helmReleaseFact(metadata),
     ),
     // A CronJob states no conditions.
     conditions: [],

@@ -33,8 +33,8 @@ describe('the pages of a connection', () => {
   it('each record that the connection was opened, when its page is on screen and the connection is connected; the three pages of the landing, which are read in no connection, do not record it', async () => {
     const pages = Object.entries(contributionV1.pages);
     const connectionPages = pages.flatMap(([id, page]) => (page.kind === 'custom' ? [] : [[id, page] as const]));
-    // The Overview, the list of each kind, the page of one object of each kind that has one and the Pod's: every page but the landing's three.
-    expect(connectionPages.length).toBe(pages.length - 3);
+    // The Overview, the list of each kind, the page of one object of each kind that has one and the Pod's. The others are the landing's three and the two of Helm, which draw themselves and record it in their body.
+    expect(connectionPages.length).toBe(pages.length - 5);
 
     for (const [id, page] of connectionPages) {
       const disk = diskOf();

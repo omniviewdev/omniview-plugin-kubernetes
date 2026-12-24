@@ -150,3 +150,6 @@ export function namespacesControl(scope: NamespaceScope, notFiltered: readonly s
 export function namespacesFace(text: string): ShellScopeFace {
   return { label: NAMESPACE_SCOPE.label, icon: NAMESPACE_SCOPE.icon, text };
 }
+
+/** The namespace that the context of a connection names, or nothing. */
+export const homeIn = (connection: Connection | undefined): string | undefined => text(connection?.data?.namespace) || undefined;

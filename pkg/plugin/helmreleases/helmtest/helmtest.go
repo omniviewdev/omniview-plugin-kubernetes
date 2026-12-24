@@ -1,0 +1,54 @@
+// Package helmtest is what Helm stores, for tests of the module against the server of package kubetest.
+package helmtest
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"strconv"
+
+	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	v1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/rest"
+
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/kubetest"
+)
+
+// Connection is the plain one of package kubetest, and knows no facts of a release.
+type Connection struct{ *kubetest.Connection }
+
+var _ host.Connection = (*Connection)(nil)
+
+func Connect(config *rest.Config) (*Connection, error) {
+	c, err := kubetest.Connect(config)
+	return &Connection{c}, err
+}
+
+func (*Connection) Keep([]byte, []manifests.Entry) any { return nil }
+
+func (*Connection) Derive(any, resource.ResourceReference) *resource.DerivedFacts { return nil }
+
+// Release is a stored revision. Extra members, such as manifest or config, go into its record.
+func Release(namespace, name string, revision int, status string, extra map[string]any) v1.Secret {
+	record := map[string]any{
+		"name": name, "namespace": namespace, "version": revision, "info": map[string]any{"status": status},
+		"chart": map[string]any{"metadata": map[string]any{"name": "example", "version": "1.0.0"}},
+	}
+	maps.Copy(record, extra)
+	body, err := json.Marshal(record)
+	if err != nil {
+		panic(err)
+	}
+	return v1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: fmt.Sprintf("sh.helm.release.v1.%s.v%d", name, revision), Namespace: namespace,
+			Labels: map[string]string{"name": name, "version": strconv.Itoa(revision), "owner": "helm", "status": status},
+		},
+		Type: "helm.sh/release.v1",
+		Data: map[string][]byte{"release": []byte(base64.StdEncoding.EncodeToString(body))},
+	}
+}

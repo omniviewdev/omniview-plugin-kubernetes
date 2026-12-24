@@ -112,8 +112,8 @@ func snapshotOf(t testing.TB, served func(groupVersion string) bool, extra ...*m
 	bindings, _, err := discoverNativeTypes(context.Background(), &fake.FakeDiscovery{Fake: &clienttesting.Fake{Resources: append(lists, extra...)}})
 	require.NoError(t, err)
 	logger := zap.NewNop().Sugar()
-	provider := &kubernetesProvider{logger: logger, helpers: nativeSpecializedHelpers(logger), relationships: resourcers.RelationshipTable(), helmTypes: helm.HelmResourceTypes()}
-	provider.helmAncillary = helm.NewHelmAncillary(logger, provider.nativeKinds)
+	provider := &kubernetesProvider{logger: logger, helpers: nativeSpecializedHelpers(logger), relationships: resourcers.RelationshipTable(), helmTypes: helmResourceTypes()}
+	provider.helmAncillary = helm.NewHelmAncillary(logger)
 	snapshot, err := provider.assembleNativeCatalog(context.Background(), "route", bindings, nil, nativeTestAny())
 	require.NoError(t, err)
 	return provider, snapshot

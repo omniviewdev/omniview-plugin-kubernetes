@@ -11,30 +11,6 @@ import (
 	"strings"
 )
 
-// normalizeJSONNumbers preserves integer tokens while adapting Helm's JSON metadata.
-// Release Config bypasses this conversion and retains its original native scalar types.
-func normalizeJSONNumbers(value any) any {
-	switch v := value.(type) {
-	case json.Number:
-		if n, err := v.Int64(); err == nil {
-			return n
-		}
-		if n, err := v.Float64(); err == nil {
-			return n
-		}
-		return v
-	case map[string]interface{}:
-		for key, item := range v {
-			v[key] = normalizeJSONNumbers(item)
-		}
-	case []interface{}:
-		for i, item := range v {
-			v[i] = normalizeJSONNumbers(item)
-		}
-	}
-	return value
-}
-
 func validateActionInput(request resource.ActionRequest) error {
 	if err := resource.ValidateValue(request.Input); err != nil {
 		return err

@@ -1,6 +1,7 @@
 import type { IconName, LinkTarget, PageLinkTarget } from '@omniviewdev/kit';
 import type { PageV1, PaletteResourceAddressV1, PaletteV1, SidebarNodeV1 } from '@omniviewdev/runtime/ui/pages/v1';
 
+import { RELEASE_TYPE, releaseTarget } from '../helm';
 import { OVERVIEW_ENTRY } from '../overview/entry';
 import type { SidebarCounts } from '../sidebar/count';
 
@@ -88,7 +89,7 @@ export const ADMISSION: readonly AnyKind[] = [mutatingWebhookConfigurationDefini
 
 /**
  * The groups of the sidebar, in the mock's order, each with the glyph the mock gives it (`GROUPS` in shell-kubernetes.js: Workloads `LuLayers`, Config `LuSettings2`, Network `LuNetwork`, Storage `LuDatabase`,
- * Access control `LuShield`, Admission `LuShieldCheck`). The mock's Helm group is not here: the plugin lists no kind of it yet. Its Custom resources group is made from the connection's catalog (`sidebar/customResources.ts`).
+ * Access control `LuShield`, Admission `LuShieldCheck`). Helm's is made by its own module (`../helm`), because a release is not a kind of the cluster's API. Its Custom resources group is made from the connection's catalog (`sidebar/customResources.ts`).
  */
 export const SIDEBAR_GROUPS = [
   { id: 'workloads', label: 'Workloads', icon: 'layers', kinds: WORKLOADS },
@@ -112,6 +113,8 @@ function resourceTarget({ provider, type, id, scope }: PaletteResourceAddressV1)
   const namespace = scope[0]?.dimension === 'namespace' ? scope[0].value : undefined;
   const namespaced = namespace !== undefined;
   if (scope.length !== (namespaced ? 1 : 0) || namespace === '') return undefined;
+
+  if (type === RELEASE_TYPE) return namespaced ? releaseTarget({ name: id, namespace }) : undefined;
 
   // A type with no page here, such as a custom resource, is answered with nothing: the host then opens its own page of the object.
   const kind = KINDS.find((candidate) => candidate.type === type);
@@ -173,6 +176,12 @@ export function detailTarget({ kind, name, namespace }: ObjectRef): LinkTarget |
   return rowTarget(found?.detail, { name, namespace });
 }
 
+/** Where the page of an object is that a stored manifest names: `detailTarget` for a reference that says its API group, because another group can have a kind of the same name. */
+export function objectTarget({ group, kind, name, namespace }: ObjectRef & { readonly group: string }) {
+  const found = KINDS.find((candidate) => candidate.kind === kind && candidate.identity.group === group);
+  return rowTarget(found?.detail, { name, namespace });
+}
+
 /**
  * The pages of the kinds, by id: the list page of each kind, by the id of its sidebar entry, and the generic page of one object of each kind that has an overview (`detail/page.ts`), by the id of its own, which has
  * no sidebar entry. A kind whose page of one object is its own (the Pod's) is contributed by the plugin's entry, not made here.
@@ -182,4 +191,10 @@ export function kindPages(): Readonly<Record<string, PageV1>> {
     ...KINDS.map((kind): [string, PageV1] => [kind.page, { ...listPage(kind, detailTarget), usePrefetch: (context) => { usePrefetchKind(kind, context, KIND_TYPES); } }]),
     ...KINDS.filter(hasOverview).map((kind): [string, PageV1] => [kind.detail.page, { ...detailPage(kind, detailTarget), usePrefetch: (context) => { usePrefetchObject(kind, context); } }]),
   ]);
+}
+
+/** The key of the look of an object's kind in the window's store, which every page of the plugin draws it by. */
+export function objectVisual({ group, kind }: { readonly group: string; readonly kind: string }) {
+  const found = KINDS.find((candidate) => candidate.kind === kind && candidate.identity.group === group);
+  return found && typeKeyOf(found);
 }

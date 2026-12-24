@@ -4,6 +4,7 @@ import { conditionRows, type ConditionInput } from '../detail/conditions';
 import { annotationModels, labelModels } from '../detail/metadata';
 import { conditionInputs, detailMeta, selectorOf, type DetailMeta } from '../detail/object';
 import { facts, overviewModel, tagsFact, textFact, type KindOverview } from '../detail/overview';
+import { helmReleaseFact } from '../detail/provenance';
 import { selectorItems, type SelectorDetail } from '../detail/text';
 import { isObject, objects, text, type Json } from '../object';
 
@@ -69,6 +70,7 @@ export const serviceOverview = overviewModel((host): KindOverview => {
       // An ExternalName Service is reached by the name it points to; any other by its balancer, else by the external IPs it lists.
       textFact('external', named ? 'External name' : 'External address', named ? spec.externalName : balancer ?? spec.externalIP, { mono: true }),
       textFact('affinity', 'Session affinity', spec.sessionAffinity === 'None' ? undefined : spec.sessionAffinity),
+      helmReleaseFact(metadata),
       tagsFact('selector', 'Selector', selectorItems(spec.selector), { wide: true }),
     ),
     conditions: conditionRows(conditions),

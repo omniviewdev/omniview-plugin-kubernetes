@@ -1,13 +1,14 @@
 package helm
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/diag"
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -18,6 +19,7 @@ import (
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/cli"
 	"helm.sh/helm/v3/pkg/release"
+	"helm.sh/helm/v3/pkg/releaseutil"
 	"helm.sh/helm/v3/pkg/storage/driver"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
@@ -48,34 +50,105 @@ func (r *ReleaseResourcer) getConfig(
 	return newActionConfig(ctx, client.RESTConfig, client.HTTPClient, namespace)
 }
 
-func (r *ReleaseResourcer) getReadConfig(
-	ctx context.Context,
-	client *clients.ClientSet,
-	namespace string,
-) (*action.Configuration, error) {
-	session, _ := resource.SessionFromContext(ctx)
-	if session.Connection == nil || client == nil || client.RESTConfig == nil {
-		return nil, fmt.Errorf("no connection in context")
+// stored answers the configuration of the storage that holds a release, and with fenced its latest revision too,
+// which has to be the expected one. A release stays where it was installed, whatever Helm is set to now. The storage
+// that Helm is set to counts first, and the other one only where that has no such release, or another than expected.
+func (r *ReleaseResourcer) stored(ctx context.Context, client *clients.ClientSet, namespace, name string, expected *string, fenced bool) (*action.Configuration, namedReleaseSnapshot, error) {
+	cfg, err := r.getConfig(ctx, client, namespace)
+	if err != nil {
+		return nil, namedReleaseSnapshot{}, err
 	}
-	return newNamedReleaseConfig(ctx, client.RESTConfig, client.HTTPClient, namespace)
+	look := func(cfg *action.Configuration) (snapshot namedReleaseSnapshot, err error) {
+		if fenced {
+			return getNamedRelease(ctx, client, cfg, namespace, name, expected)
+		}
+		_, err = latestReleaseIdentity(ctx, client, storageOf(cfg), namespace, name)
+		return snapshot, err
+	}
+	first := storageOf(cfg)
+	if first == "" && !fenced {
+		return cfg, namedReleaseSnapshot{}, nil
+	}
+	snapshot, err := look(cfg)
+	if first != "" && (errors.Is(err, errNoRelease) || resource.ErrorCode(err) == "RESET_REQUIRED") {
+		other := storedInConfigMaps
+		if first == other {
+			other = storedInSecrets
+		}
+		second, failed := newStorageConfig(ctx, client.RESTConfig, client.HTTPClient, namespace, other)
+		if failed != nil {
+			return nil, namedReleaseSnapshot{}, failed
+		}
+		if found, failed := look(second); failed == nil {
+			return second, found, nil
+		}
+	}
+	if err != nil && !fenced {
+		return cfg, snapshot, ctx.Err() // The action itself says what it did not find.
+	}
+	return cfg, snapshot, err
 }
 
-// releaseToMap converts a Helm release to a map for the SDK.
+// releaseToMap is a release as the host may have it: the shape of Helm's own record, with the values and
+// everything of the manifests and notes that can hold a secret masked.
 func releaseToMap(rel *release.Release) map[string]interface{} {
 	data, err := json.Marshal(rel)
-	if err != nil {
-		return map[string]interface{}{"name": rel.Name, "namespace": rel.Namespace}
+	if err == nil {
+		var result map[string]interface{}
+		if result, err = helmreleases.Redact(data); err == nil {
+			return result
+		}
 	}
-	var result map[string]interface{}
-	if err := decodeNativeJSON(data, &result); err != nil {
-		return map[string]interface{}{"name": rel.Name, "namespace": rel.Namespace}
+	return map[string]interface{}{"name": rel.Name, "namespace": rel.Namespace}
+}
+
+// suppliedValues are the values an action brings. An answer of this plugin never holds a value, so one that
+// was copied back would replace a secret with the word that stands for it.
+func suppliedValues(params map[string]interface{}) (map[string]interface{}, error) {
+	values, _ := params["values"].(map[string]interface{})
+	if helmreleases.Redacted(values) {
+		return nil, resource.NewError("INVALID_INPUT", "The values hold <hidden>, which stands for a value that is not shown. Leave them out and set reuse_values, so that the release keeps its own. A value that is left out without reuse_values goes back to the default of the chart.")
 	}
-	result = normalizeJSONNumbers(result).(map[string]interface{})
-	result["version"] = int64(rel.Version)
-	if len(rel.Config) > 0 {
-		result["config"] = rel.Config
+	return values, nil
+}
+
+// upgradeValues are the values of an upgrade, and whether the stored ones stay beside them. Helm drops the stored
+// ones for any new value, unless it is told not to, so an upgrade has to say which it wants.
+func upgradeValues(params map[string]interface{}) (values map[string]interface{}, reuse bool, err error) {
+	if values, err = suppliedValues(params); err != nil {
+		return nil, false, err
 	}
-	return result
+	reuse, stated := params["reuse_values"].(bool)
+	if len(values) != 0 && !stated {
+		return nil, false, resource.NewError("INVALID_INPUT", "Say with reuse_values whether the release keeps the values that are not given. Without them, passwords and other settings go back to the defaults of the chart.")
+	}
+	return values, reuse, nil
+}
+
+// failure tells a person what Helm failed at without quoting anybody: a template and a server can repeat a value.
+type failure struct {
+	told  *resource.ResourceOperationError
+	cause error
+}
+
+func (f failure) Error() string   { return f.told.Error() }
+func (f failure) Unwrap() []error { return []error{f.told, f.cause} }
+
+func failed(what string, err error) error {
+	var told *resource.ResourceOperationError
+	if errors.As(err, &told) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	if errors.As(resource.NewError("PROVIDER_ERROR", what+": "+helmreleases.Failure(err.Error())), &told) {
+		return failure{told, err}
+	}
+	return err
+}
+
+// releaseNotes are the notes of a release without what a template filled in.
+func releaseNotes(rel *release.Release) interface{} {
+	info, _ := releaseToMap(rel)["info"].(map[string]interface{})
+	return info["notes"]
 }
 
 // ================================= ACTIONS ================================= //
@@ -89,7 +162,7 @@ func (r *ReleaseResourcer) GetActions(
 			"chart":                  {Type: sdkaction.SchemaString, Description: "Chart reference (e.g. repo/chart)"},
 			"values":                 {Type: sdkaction.SchemaObject, Description: "Override values"},
 			"version":                {Type: sdkaction.SchemaString, Description: "Chart version constraint"},
-			"reuse_values":           {Type: sdkaction.SchemaBoolean, Description: "Reuse existing values from the release"},
+			"reuse_values":           {Type: sdkaction.SchemaBoolean, Description: "Keep the values of the release that are not given. Required when values are given: false sets everything else back to the defaults of the chart"},
 			"expectedSourceRevision": {Type: sdkaction.SchemaString, Description: "Opaque source revision observed when the upgrade draft was opened"},
 		},
 		Required: []string{"chart", "expectedSourceRevision"},
@@ -138,6 +211,7 @@ func (r *ReleaseResourcer) GetActions(
 				Message: "Helm will apply a previous revision. This can interrupt workloads and does not restore application data.",
 				Label:   "Roll Back Release",
 			},
+			Presentation: &sdkaction.Presentation{Agent: new(false)},
 			ParamsSchema: &sdkaction.Schema{
 				Properties: map[string]sdkaction.SchemaProperty{
 					"revision": {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("0"), Description: "Revision number to rollback to (0 = previous)"},
@@ -170,7 +244,7 @@ func (r *ReleaseResourcer) GetActions(
 		{
 			ID:           "get-values",
 			Label:        "Get Values",
-			Description:  "Get the computed values for a release",
+			Description:  "Get which values are set for a release. The values themselves are hidden.",
 			Scope:        sdkaction.ScopeInstance,
 			Effect:       sdkaction.EffectRead,
 			Group:        "inspection",
@@ -186,7 +260,7 @@ func (r *ReleaseResourcer) GetActions(
 		{
 			ID:           "get-manifest",
 			Label:        "Get Manifest",
-			Description:  "Get the rendered manifest for a release",
+			Description:  "Get the rendered manifest for a release. Values that can be secret are hidden.",
 			Scope:        sdkaction.ScopeInstance,
 			Effect:       sdkaction.EffectRead,
 			Group:        "inspection",
@@ -278,7 +352,7 @@ func (r *ReleaseResourcer) GetActions(
 		{
 			ID:           "diff-revisions",
 			Label:        "Diff Revisions",
-			Description:  "Compare manifests between two revisions",
+			Description:  "Compare manifests between two revisions. Values that can be secret are hidden.",
 			Scope:        sdkaction.ScopeInstance,
 			Effect:       sdkaction.EffectRead,
 			Group:        "inspection",
@@ -300,6 +374,7 @@ func (r *ReleaseResourcer) GetActions(
 			Effect:       sdkaction.EffectWrite,
 			Group:        "helm",
 			Order:        40,
+			Presentation: &sdkaction.Presentation{Agent: new(false)},
 			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 		},
 	}, nil
@@ -332,24 +407,20 @@ func (r *ReleaseResourcer) Action(
 	}
 	trace.SpanFromContext(ctx).AddEvent("configure")
 	var cfg *action.Configuration
-	switch input.Action {
-	case "rollback", "install", "test":
+	var snapshot namedReleaseSnapshot
+	if input.TypeTarget != nil { // What installs a release has none yet.
 		cfg, err = r.getConfig(ctx, client, namespace)
-	default:
-		cfg, err = r.getReadConfig(ctx, client, namespace)
+	} else {
+		cfg, snapshot, err = r.stored(ctx, client, namespace, input.Reference.Address.ID, expectedRevision, fenced)
 	}
 	if err != nil {
 		return resource.Value{}, err
 	}
-	switch input.Action {
-	case "get-manifest", "get-notes", "get-hooks", "diff-revisions":
-		bindSQLReleaseReadStorage(ctx, cfg, input.Reference.Address.ID, 1, nil)
-	}
-	var snapshot namedReleaseSnapshot
-	if fenced {
-		snapshot, err = getNamedRelease(ctx, client, cfg, namespace, input.Reference.Address.ID, expectedRevision)
-		if err != nil {
-			return resource.Value{}, err
+	if input.Action == "rollback" || input.Action == "test" {
+		if rel, err := cfg.Releases.Last(input.Reference.Address.ID); err == nil { // Without one, the action says so itself.
+			if err := installedWhereStored(rel, namespace); err != nil {
+				return resource.Value{}, err
+			}
 		}
 	}
 	trace.SpanFromContext(ctx).AddEvent("run")
@@ -377,7 +448,7 @@ func (r *ReleaseResourcer) Action(
 	case "get-hooks":
 		run = func(context.Context) (resource.Value, error) { return r.executeGetHooks(cfg, input) }
 	case "get-history":
-		run = func(ctx context.Context) (resource.Value, error) { return r.executeGetHistory(ctx, cfg, input) }
+		run = func(context.Context) (resource.Value, error) { return r.executeGetHistory(cfg, input) }
 	case "install":
 		run = func(ctx context.Context) (resource.Value, error) { return r.executeInstall(ctx, cfg, input) }
 	case "dry-run-install":
@@ -429,18 +500,14 @@ func (r *ReleaseResourcer) ResolveSchema(ctx context.Context, client *clients.Cl
 	if chartutil.ValidateReleaseName(name) != nil || len(validation.IsDNS1123Label(namespace)) != 0 {
 		return resource.SchemaBinding{}, resource.NewError("INVALID_REQUEST", "Invalid native Helm release identity")
 	}
-	cfg, err := r.getReadConfig(ctx, client, namespace)
+	cfg, snapshot, err := r.stored(ctx, client, namespace, name, target.SourceRevision, true)
 	if err != nil {
 		return resource.SchemaBinding{}, err
 	}
-	return resolveNamedReleaseSchema(ctx, client, cfg, target)
+	return releaseSchema(ctx, client, cfg, snapshot)
 }
 
-func resolveNamedReleaseSchema(ctx context.Context, client *clients.ClientSet, cfg *action.Configuration, target resource.AuxiliarySchemaTarget) (resource.SchemaBinding, error) {
-	snapshot, err := getNamedRelease(ctx, client, cfg, namespaceOf(target.Reference), target.Reference.Address.ID, target.SourceRevision)
-	if err != nil {
-		return resource.SchemaBinding{}, err
-	}
+func releaseSchema(ctx context.Context, client *clients.ClientSet, cfg *action.Configuration, snapshot namedReleaseSnapshot) (resource.SchemaBinding, error) {
 	if err := ctx.Err(); err != nil {
 		return resource.SchemaBinding{}, err
 	}
@@ -448,6 +515,7 @@ func resolveNamedReleaseSchema(ctx context.Context, client *clients.ClientSet, c
 		return resource.SchemaBinding{State: "unavailable"}, nil
 	}
 	binding := resource.SchemaBinding{State: "unavailable"}
+	var err error
 	if rel := snapshot.release; rel.Chart != nil {
 		if len(rel.Chart.Schema) == 0 {
 			binding.State = "absent"
@@ -478,8 +546,10 @@ func (r *ReleaseResourcer) executeUpgrade(
 		return resource.Value{}, err
 	}
 	chartRef, _ := params["chart"].(string)
-	values, _ := params["values"].(map[string]interface{})
-	reuseValues, _ := params["reuse_values"].(bool)
+	values, reuseValues, err := upgradeValues(params)
+	if err != nil {
+		return resource.Value{}, err
+	}
 
 	if chartRef == "" {
 		return resource.Value{}, fmt.Errorf("chart reference is required for upgrade")
@@ -494,13 +564,6 @@ func (r *ReleaseResourcer) executeUpgrade(
 		return resource.Value{}, err
 	}
 
-	nativeConfig := cfg
-	if nativeConfig.Releases == nil {
-		nativeConfig, err = r.getConfig(ctx, client, namespaceOf(input.Reference))
-		if err != nil {
-			return resource.Value{}, err
-		}
-	}
 	// Helm exposes no revision-conditioned upgrade. Recheck after chart and
 	// native configuration acquisition, immediately before entering Helm.
 	if err := snapshot.verifyCurrent(ctx, client, cfg); err != nil {
@@ -509,13 +572,13 @@ func (r *ReleaseResourcer) executeUpgrade(
 	if err := ctx.Err(); err != nil {
 		return resource.Value{}, err
 	}
-	upgrade := action.NewUpgrade(nativeConfig)
+	upgrade := action.NewUpgrade(cfg)
 	upgrade.Namespace = namespaceOf(input.Reference)
 	upgrade.ReuseValues = reuseValues
 
 	rel, err := upgrade.RunWithContext(ctx, input.Reference.Address.ID, chart, values)
 	if err != nil {
-		return resource.Value{}, fmt.Errorf("failed to upgrade release: %w", err)
+		return resource.Value{}, failed("The upgrade failed", err)
 	}
 
 	return resource.ValueFromNative(map[string]interface{}{
@@ -540,7 +603,7 @@ func (r *ReleaseResourcer) executeRollback(
 	rollback.Version = revision
 
 	if err := rollback.Run(input.Reference.Address.ID); err != nil {
-		return resource.Value{}, fmt.Errorf("failed to rollback release: %w", err)
+		return resource.Value{}, failed("The rollback failed", err)
 	}
 
 	return resource.ValueFromNative(map[string]interface{}{
@@ -558,17 +621,9 @@ func (r *ReleaseResourcer) executeUninstall(
 	if snapshot.identity.version != 0 && snapshot.identity.uid == "" {
 		return resource.Value{}, resource.NewError("RESET_REQUIRED", "Helm storage cannot verify the installed release identity")
 	}
-	nativeConfig := cfg
-	if nativeConfig.Releases == nil {
-		var err error
-		nativeConfig, err = r.getConfig(ctx, client, snapshot.release.Namespace)
-		if err != nil {
-			return resource.Value{}, err
-		}
-	}
 	// Helm reloads history by name inside Run. Check the history it will actually
 	// use, without changing the unwrapped configuration used for current reads.
-	writeConfig, writeStorage := *nativeConfig, *nativeConfig.Releases
+	writeConfig, writeStorage := *cfg, *cfg.Releases
 	writeStorage.Driver = uninstallReleaseDriver{
 		Driver: writeStorage.Driver, ctx: ctx, client: client, config: cfg, snapshot: snapshot,
 	}
@@ -581,7 +636,7 @@ func (r *ReleaseResourcer) executeUninstall(
 	}
 	name := snapshot.release.Name
 	if _, err := action.NewUninstall(&writeConfig).Run(name); err != nil {
-		return resource.Value{}, fmt.Errorf("failed to uninstall release: %w", err)
+		return resource.Value{}, failed("The uninstall failed", err)
 	}
 	return resource.ValueFromNative(map[string]interface{}{
 		"success": true,
@@ -663,7 +718,7 @@ func (r *ReleaseResourcer) executeGetValues(
 	return resource.ValueFromNative(map[string]interface{}{
 		"success": true,
 		"data": map[string]interface{}{
-			"values": values,
+			"values": helmreleases.RedactValues(values),
 		},
 	})
 }
@@ -691,7 +746,7 @@ func (r *ReleaseResourcer) executeGetManifest(
 	return resource.ValueFromNative(map[string]interface{}{
 		"success": true,
 		"data": map[string]interface{}{
-			"manifest": rel.Manifest,
+			"manifest": helmreleases.RedactManifests(rel.Manifest)[0],
 		},
 	})
 }
@@ -706,15 +761,10 @@ func (r *ReleaseResourcer) executeGetNotes(
 		return resource.Value{}, fmt.Errorf("failed to get release: %w", err)
 	}
 
-	notes := ""
-	if rel.Info != nil {
-		notes = rel.Info.Notes
-	}
-
 	return resource.ValueFromNative(map[string]interface{}{
 		"success": true,
 		"data": map[string]interface{}{
-			"notes": notes,
+			"notes": releaseNotes(rel),
 		},
 	})
 }
@@ -754,7 +804,6 @@ func (r *ReleaseResourcer) executeGetHooks(
 }
 
 func (r *ReleaseResourcer) executeGetHistory(
-	ctx context.Context,
 	cfg *action.Configuration,
 	input resource.ActionRequest,
 ) (resource.Value, error) {
@@ -762,17 +811,14 @@ func (r *ReleaseResourcer) executeGetHistory(
 	if err != nil {
 		return resource.Value{}, err
 	}
-	// Helm's History.Run does not apply Max; bound the SQL query itself.
-	limit := maxSQLReleaseHistory
-	if max, ok := params["max"].(int64); ok && max > 0 {
-		limit = int(min(max, maxSQLReleaseHistory))
-	}
-	name := input.Reference.Address.ID
-	bindSQLReleaseReadStorage(ctx, cfg, name, limit, nil)
-
-	releases, err := action.NewHistory(cfg).Run(name)
+	releases, err := action.NewHistory(cfg).Run(input.Reference.Address.ID)
 	if err != nil {
 		return resource.Value{}, fmt.Errorf("failed to get history: %w", err)
+	}
+	// Helm's History.Run does not apply Max.
+	releaseutil.SortByRevision(releases)
+	if limit, ok := params["max"].(int64); ok && limit > 0 && limit < int64(len(releases)) {
+		releases = releases[int64(len(releases))-limit:]
 	}
 
 	revisions := make([]interface{}, 0, len(releases))
@@ -803,7 +849,10 @@ func (r *ReleaseResourcer) executeInstall(
 	if err != nil {
 		return resource.Value{}, err
 	}
-	values, _ := params["values"].(map[string]interface{})
+	values, err := suppliedValues(params)
+	if err != nil {
+		return resource.Value{}, err
+	}
 	version, _ := params["version"].(string)
 
 	if chartRef == "" {
@@ -833,7 +882,7 @@ func (r *ReleaseResourcer) executeInstall(
 
 	rel, err := install.Run(chart, values)
 	if err != nil {
-		return resource.Value{}, fmt.Errorf("failed to install release: %w", err)
+		return resource.Value{}, failed("The install failed", err)
 	}
 
 	return resource.ValueFromNative(map[string]interface{}{
@@ -858,7 +907,10 @@ func (r *ReleaseResourcer) executeDryRunInstall(
 	if err != nil {
 		return resource.Value{}, err
 	}
-	values, _ := params["values"].(map[string]interface{})
+	values, err := suppliedValues(params)
+	if err != nil {
+		return resource.Value{}, err
+	}
 	version, _ := params["version"].(string)
 
 	if chartRef == "" {
@@ -889,19 +941,14 @@ func (r *ReleaseResourcer) executeDryRunInstall(
 
 	rel, err := install.RunWithContext(ctx, chart, values)
 	if err != nil {
-		return resource.Value{}, fmt.Errorf("dry-run install failed: %w", err)
-	}
-
-	notes := ""
-	if rel != nil && rel.Info != nil {
-		notes = rel.Info.Notes
+		return resource.Value{}, failed("The dry run failed", err)
 	}
 
 	return resource.ValueFromNative(map[string]interface{}{
 		"success": true,
 		"data": map[string]interface{}{
-			"manifest": rel.Manifest,
-			"notes":    notes,
+			"manifest": helmreleases.RedactManifests(rel.Manifest)[0],
+			"notes":    releaseNotes(rel),
 		},
 		"message": "Dry-run install completed",
 	})
@@ -919,8 +966,10 @@ func (r *ReleaseResourcer) executeDryRunUpgrade(
 		return resource.Value{}, err
 	}
 	chartRef, _ := params["chart"].(string)
-	values, _ := params["values"].(map[string]interface{})
-	reuseValues, _ := params["reuse_values"].(bool)
+	values, reuseValues, err := upgradeValues(params)
+	if err != nil {
+		return resource.Value{}, err
+	}
 	version, _ := params["version"].(string)
 
 	if chartRef == "" {
@@ -936,9 +985,7 @@ func (r *ReleaseResourcer) executeDryRunUpgrade(
 	}
 
 	name := input.Reference.Address.ID
-	if cfg.Releases == nil {
-		bindSQLReleaseReadStorage(ctx, cfg, name, 1, snapshot.sourceRevision())
-	} else if err := snapshot.verifyCurrent(ctx, client, cfg); err != nil {
+	if err := snapshot.verifyCurrent(ctx, client, cfg); err != nil {
 		return resource.Value{}, err
 	}
 	if err := ctx.Err(); err != nil {
@@ -951,13 +998,13 @@ func (r *ReleaseResourcer) executeDryRunUpgrade(
 
 	rel, err := upgrade.RunWithContext(ctx, name, chart, values)
 	if err != nil {
-		return resource.Value{}, fmt.Errorf("dry-run upgrade failed: %w", err)
+		return resource.Value{}, failed("The dry run failed", err)
 	}
 
 	return resource.ValueFromNative(map[string]interface{}{
 		"success": true,
 		"data": map[string]interface{}{
-			"manifest": rel.Manifest,
+			"manifest": helmreleases.RedactManifests(rel.Manifest)[0],
 		},
 		"message": "Dry-run upgrade completed",
 	})
@@ -990,16 +1037,17 @@ func (r *ReleaseResourcer) executeDiffRevisions(
 		return resource.Value{}, fmt.Errorf("failed to get revision %d: %w", rev2, err)
 	}
 
+	manifests := helmreleases.RedactManifests(rel1.Manifest, rel2.Manifest)
 	return resource.ValueFromNative(map[string]interface{}{
 		"success": true,
 		"data": map[string]interface{}{
 			"revision1": map[string]interface{}{
 				"revision": rev1,
-				"manifest": rel1.Manifest,
+				"manifest": manifests[0],
 			},
 			"revision2": map[string]interface{}{
 				"revision": rev2,
-				"manifest": rel2.Manifest,
+				"manifest": manifests[1],
 			},
 		},
 	})
@@ -1013,7 +1061,7 @@ func (r *ReleaseResourcer) executeTest(
 
 	rel, err := test.Run(input.Reference.Address.ID)
 	if err != nil {
-		return resource.Value{}, fmt.Errorf("release test failed: %w", err)
+		return resource.Value{}, failed("The test failed", err)
 	}
 
 	hooks := make([]interface{}, 0)
@@ -1041,10 +1089,4 @@ func (r *ReleaseResourcer) executeTest(
 		},
 		"message": fmt.Sprintf("Release %s tests completed", input.Reference.Address.ID),
 	})
-}
-
-func decodeNativeJSON(data []byte, out any) error {
-	d := json.NewDecoder(bytes.NewReader(data))
-	d.UseNumber()
-	return d.Decode(out)
 }

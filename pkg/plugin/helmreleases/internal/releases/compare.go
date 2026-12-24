@@ -1,0 +1,241 @@
+package releases
+
+import (
+	"bytes"
+	"cmp"
+	"crypto/sha256"
+	"encoding/json"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/omniview/kubernetes/pkg/plugin/manifests"
+)
+
+const (
+	// A revision with more objects or more settings than this is not compared.
+	maxCompared = 2000
+	// Names a revision may list, and all revisions together. The counts are always whole.
+	maxChanges    = 50
+	maxAllChanges = 1000
+	maxValueNames = 20
+	// Images and counts that one object may tell in a history.
+	maxMain = 20
+)
+
+// The top-level names of values are the ones a chart's templates ask for. Below them a
+// person can supply the names of a map as well, and those can be user names or tokens.
+// The defaults stored with a chart cannot tell the two apart: --reuse-values merges the
+// supplied values into them. So deeper names are counted, never told, and a top-level
+// name is told only when it looks like one a template can ask for.
+var valueName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]{0,39}$`)
+
+// Change says what differs between a revision and the older stored one before it.
+type Change struct {
+	// Against is the older revision, or 0 when there is none to compare with.
+	Against int
+	// Known is false when one of the two could not be read whole.
+	ObjectsKnown, ValuesKnown bool
+	// Unidentified says that a document of either revision names no object.
+	Unidentified            bool
+	Added, Removed, Differs int
+	// Objects lists the first of them, and Values the top-level names under which
+	// settings differ. Settings counts every one that differs.
+	Objects  []ObjectChange
+	Settings int
+	Values   []ValueChange
+}
+
+type ObjectChange struct {
+	part
+	Change string
+	// Main holds the images and the replicas that differ, of what runs Pods.
+	Main manifests.FieldList
+}
+
+type ValueChange struct {
+	Name     string
+	Settings int
+}
+
+func (c Change) object() map[string]any {
+	objects := make([]any, len(c.Objects))
+	for i, o := range c.Objects {
+		objects[i] = map[string]any{"change": o.Change, "hook": o.Hook, "apiVersion": o.APIVersion, "kind": o.Kind, "name": o.Name, "namespace": o.Namespace}
+		if len(o.Main.Fields) != 0 {
+			objects[i].(map[string]any)["fields"] = o.Main.List()
+		}
+		if o.Main.More != 0 { // Also without any field, when the history has told all that it may.
+			objects[i].(map[string]any)["moreFields"] = o.Main.More
+		}
+	}
+	values := make([]any, len(c.Values))
+	for i, v := range c.Values {
+		values[i] = map[string]any{"name": v.Name, "settings": v.Settings}
+	}
+	return map[string]any{
+		"against": c.Against, "objectsKnown": c.ObjectsKnown, "valuesKnown": c.ValuesKnown, "unidentified": c.Unidentified,
+		"added": c.Added, "removed": c.Removed, "differs": c.Differs, "objects": objects, "settings": c.Settings, "values": values,
+	}
+}
+
+type part struct {
+	manifests.Object
+	Hook bool
+}
+
+type setting struct {
+	top   string
+	value manifests.Digest
+}
+
+// contents is what is kept of a revision to compare it: no body, and no value but images and replicas.
+type contents struct {
+	objects                                 map[part]manifests.Digest
+	main                                    map[part]map[string]any
+	settings                                map[manifests.Digest]setting
+	objectsKnown, valuesKnown, unidentified bool
+}
+
+func compare(newer, older contents, against int, names *int) Change {
+	change := Change{
+		Against:      against,
+		ObjectsKnown: newer.objectsKnown && older.objectsKnown,
+		ValuesKnown:  newer.valuesKnown && older.valuesKnown,
+		Unidentified: newer.unidentified || older.unidentified,
+	}
+	if change.ObjectsKnown {
+		change.compareObjects(newer.objects, older.objects, names)
+		mask := manifests.Masker{Closed: change.Unidentified}
+		for i, o := range change.Objects {
+			before, after := older.main[o.part], newer.main[o.part]
+			if o.Change != manifests.Differs || before == nil || after == nil {
+				continue
+			}
+			change.Objects[i].Main = manifests.NewFieldList(maxMain, names)
+			mask.Compare(&change.Objects[i].Main, o.Object, []manifests.Entry{{Fields: before}}, []manifests.Entry{{Fields: after}})
+		}
+	}
+	if change.ValuesKnown {
+		change.compareValues(newer.settings, older.settings, names)
+	}
+	return change
+}
+
+func (c *Change) compareObjects(newer, older map[part]manifests.Digest, names *int) {
+	var found []ObjectChange
+	for object, body := range newer {
+		if before, ok := older[object]; !ok {
+			c.Added++
+			found = append(found, ObjectChange{part: object, Change: manifests.Added})
+		} else if before != body {
+			c.Differs++
+			found = append(found, ObjectChange{part: object, Change: manifests.Differs})
+		}
+	}
+	for object := range older {
+		if _, ok := newer[object]; !ok {
+			c.Removed++
+			found = append(found, ObjectChange{part: object, Change: manifests.Removed})
+		}
+	}
+	slices.SortFunc(found, func(a, b ObjectChange) int {
+		return cmp.Or(cmp.Compare(a.Change, b.Change), a.Compare(b.Object))
+	})
+	c.Objects = found[:min(len(found), maxChanges, *names)]
+	*names -= len(c.Objects)
+}
+
+func (c *Change) compareValues(newer, older map[manifests.Digest]setting, names *int) {
+	tops := make(map[string]int)
+	for path, s := range newer {
+		if older[path] != s {
+			tops[s.top]++
+		}
+	}
+	for path, s := range older {
+		if _, ok := newer[path]; !ok {
+			tops[s.top]++
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(tops)) {
+		c.Settings += tops[name]
+		if len(c.Values) < min(maxValueNames, *names) && valueName.MatchString(name) && manifests.Tellable(name) {
+			c.Values = append(c.Values, ValueChange{name, tops[name]})
+		}
+	}
+	*names -= len(c.Values)
+}
+
+// kept answers what is remembered of a record to compare it.
+func kept(m *manifests.Documents, r *record) contents {
+	out := contents{objects: make(map[part]manifests.Digest), main: make(map[part]map[string]any), objectsKnown: true}
+	keep := func(object part, body manifests.Digest) {
+		// Two documents of one identity are one entry that depends on both.
+		if first, ok := out.objects[object]; ok {
+			body = sha256.Sum256(append(first[:], body[:]...))
+			delete(out.main, object)
+		} else if len(out.objects) == maxCompared {
+			out.objectsKnown = false
+			return
+		}
+		out.objects[object] = body
+	}
+	skipped, cut := m.Each(r.Manifest, func(e manifests.Entry) {
+		object := part{Object: e.Object}
+		if _, twice := out.objects[object]; !twice && e.Main != nil {
+			out.main[object] = e.Main
+		}
+		keep(object, e.Body)
+	})
+	for _, h := range r.Hooks {
+		if object := (manifests.Object{Kind: h.Kind, Name: h.Name}); object.Identified() {
+			keep(part{object, true}, sha256.Sum256([]byte(strings.TrimSpace(h.Manifest))))
+		} else {
+			skipped++
+		}
+	}
+	out.unidentified = skipped != 0
+	out.objectsKnown = out.objectsKnown && !cut && !m.Refused
+	out.settings, out.valuesKnown = settingsOf(r.Config)
+	return out
+}
+
+// settingsOf reduces the supplied values to a manifests.Digest of each path and of its value.
+// A list is one value, because Helm replaces it whole.
+func settingsOf(config json.RawMessage) (map[manifests.Digest]setting, bool) {
+	out := make(map[manifests.Digest]setting)
+	if len(config) == 0 {
+		return out, true
+	}
+	decoder := json.NewDecoder(bytes.NewReader(config))
+	decoder.UseNumber()
+	var values map[string]any
+	if decoder.Decode(&values) != nil {
+		return nil, false
+	}
+	var visit func(top string, path manifests.Digest, value any) bool
+	visit = func(top string, path manifests.Digest, value any) bool {
+		if group, ok := value.(map[string]any); ok && len(group) != 0 {
+			for name, member := range group {
+				if !visit(top, sha256.Sum256(append(path[:], name...)), member) {
+					return false
+				}
+			}
+			return true
+		}
+		body, err := json.Marshal(value)
+		if err != nil || len(out) == maxCompared {
+			return false
+		}
+		out[path] = setting{top, sha256.Sum256(body)}
+		return true
+	}
+	for name, value := range values {
+		if !visit(name, sha256.Sum256([]byte(name)), value) {
+			return nil, false
+		}
+	}
+	return out, true
+}

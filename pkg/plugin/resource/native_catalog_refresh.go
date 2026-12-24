@@ -116,6 +116,7 @@ func (p *kubernetesProvider) updateNativeCatalog(ctx context.Context, connection
 	close(refresh.done)
 	p.mu.Unlock()
 	if installed {
+		p.catalogChanges.tell(connectionID)
 		p.CatalogChanged()
 	}
 	if installed && (previous.rbacTargets.revision != snapshot.rbacTargets.revision ||

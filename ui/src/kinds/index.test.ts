@@ -24,6 +24,7 @@ import {
   STORAGE,
   WORKLOADS,
   detailTarget,
+  objectTarget,
   kindPages,
   sidebarNodes,
 } from './index';
@@ -309,6 +310,13 @@ describe('the palette\'s page of a resource the host names', () => {
     expect(read({ ...configMap, type: 'k8s:/namespaces' })).toBeUndefined();
     expect(read({ ...configMap, scope: [...scope, { dimension: 'namespace', value: 'another' }] })).toBeUndefined();
     expect(read({ ...configMap, scope: [{ dimension: 'zone', value: 'checkout' }] })).toBeUndefined();
+  });
+});
+
+describe('objectTarget: where an object of a stored manifest goes', () => {
+  it('opens the page of a kind only when the API group is that kind\'s too', () => {
+    expect(objectTarget({ group: 'apps', kind: 'Deployment', name: 'web', namespace: 'shop' })).toEqual({ page: 'deployment', params: { namespace: 'shop', name: 'web' } });
+    expect(objectTarget({ group: 'example.com', kind: 'Deployment', name: 'web', namespace: 'shop' })).toBeUndefined();
   });
 });
 
