@@ -65,6 +65,20 @@ const ALL_KINDS = [
   { directory: 'clusterrolebindings', path: '/apis/rbac.authorization.k8s.io/v1/clusterrolebindings' },
   // events-kinds.yaml makes the Events, which live one hour.
   { directory: 'events', path: '/api/v1/events' },
+  // lists-kinds.yaml, beside what a kind cluster holds already.
+  { directory: 'replicationcontrollers', path: '/api/v1/replicationcontrollers' },
+  { directory: 'leases', path: '/apis/coordination.k8s.io/v1/leases' },
+  { directory: 'componentstatuses', path: '/api/v1/componentstatuses' },
+  { directory: 'flowschemas', path: '/apis/flowcontrol.apiserver.k8s.io/v1/flowschemas' },
+  { directory: 'prioritylevelconfigurations', path: '/apis/flowcontrol.apiserver.k8s.io/v1/prioritylevelconfigurations' },
+  { directory: 'csidrivers', path: '/apis/storage.k8s.io/v1/csidrivers' },
+  { directory: 'csinodes', path: '/apis/storage.k8s.io/v1/csinodes' },
+  { directory: 'csistoragecapacities', path: '/apis/storage.k8s.io/v1/csistoragecapacities' },
+  { directory: 'volumeattachments', path: '/apis/storage.k8s.io/v1/volumeattachments' },
+  { directory: 'mutatingwebhookconfigurations', path: '/apis/admissionregistration.k8s.io/v1/mutatingwebhookconfigurations' },
+  { directory: 'validatingwebhookconfigurations', path: '/apis/admissionregistration.k8s.io/v1/validatingwebhookconfigurations' },
+  { directory: 'validatingadmissionpolicies', path: '/apis/admissionregistration.k8s.io/v1/validatingadmissionpolicies' },
+  { directory: 'validatingadmissionpolicybindings', path: '/apis/admissionregistration.k8s.io/v1/validatingadmissionpolicybindings' },
 ];
 const only = process.env.ONLY === undefined ? undefined : new Set(process.env.ONLY.split(','));
 const KINDS = only === undefined ? ALL_KINDS : ALL_KINDS.filter((kind) => only.has(kind.directory));

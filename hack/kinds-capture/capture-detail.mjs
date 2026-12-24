@@ -37,6 +37,19 @@ const ALL_KINDS = [
   { directory: 'namespaces', resource: 'namespaces', describe: true },
   { directory: 'nodes', resource: 'nodes', describe: true, cutDescribeAt: 'Non-terminated Pods:' },
   { directory: 'events', resource: 'events', describe: false },
+  { directory: 'replicationcontrollers', resource: 'replicationcontrollers', describe: false },
+  { directory: 'leases', resource: 'leases.coordination.k8s.io', describe: false },
+  { directory: 'componentstatuses', resource: 'componentstatuses', describe: false },
+  { directory: 'flowschemas', resource: 'flowschemas', describe: false },
+  { directory: 'prioritylevelconfigurations', resource: 'prioritylevelconfigurations', describe: false },
+  { directory: 'csidrivers', resource: 'csidrivers', describe: false },
+  { directory: 'csinodes', resource: 'csinodes', describe: false },
+  { directory: 'csistoragecapacities', resource: 'csistoragecapacities', describe: false },
+  { directory: 'volumeattachments', resource: 'volumeattachments', describe: false },
+  { directory: 'mutatingwebhookconfigurations', resource: 'mutatingwebhookconfigurations', describe: false },
+  { directory: 'validatingwebhookconfigurations', resource: 'validatingwebhookconfigurations', describe: false },
+  { directory: 'validatingadmissionpolicies', resource: 'validatingadmissionpolicies', describe: false },
+  { directory: 'validatingadmissionpolicybindings', resource: 'validatingadmissionpolicybindings', describe: false },
 ];
 const only = process.env.ONLY === undefined ? undefined : new Set(process.env.ONLY.split(','));
 const KINDS = only === undefined ? ALL_KINDS : ALL_KINDS.filter((kind) => only.has(kind.directory));

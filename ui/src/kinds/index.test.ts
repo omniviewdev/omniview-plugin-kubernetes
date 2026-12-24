@@ -15,6 +15,7 @@ import { hostRecord, type Capture } from './testing';
 
 import {
   ACCESS,
+  ADMISSION,
   CLUSTER,
   CONFIG,
   KINDS,
@@ -53,6 +54,16 @@ const CLUSTER_SCOPED = new Set([
   'IngressClass',
   'ClusterRole',
   'ClusterRoleBinding',
+  'FlowSchema',
+  'PriorityLevelConfiguration',
+  'ComponentStatus',
+  'VolumeAttachment',
+  'CSIDriver',
+  'CSINode',
+  'MutatingWebhookConfiguration',
+  'ValidatingWebhookConfiguration',
+  'ValidatingAdmissionPolicy',
+  'ValidatingAdmissionPolicyBinding',
 ]);
 
 const nounsOf = (kinds: readonly { readonly nouns: { readonly other: string } }[]) =>
@@ -64,13 +75,14 @@ describe("the sidebar of the mock (K61.2): the kinds this plugin lists so far, i
     expect(CLUSTER.map((kind) => kind.page)).toEqual(['nodes', 'events', 'namespaces']);
   });
 
-  it('lists Pods, Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs and CronJobs in Workloads (ReplicationControllers, PodTemplates and ControllerRevisions are not built yet)', () => {
+  it('lists Pods, Deployments, StatefulSets, DaemonSets, ReplicaSets, ReplicationControllers, Jobs and CronJobs in Workloads (PodTemplates and ControllerRevisions are not built yet)', () => {
     expect(nounsOf(WORKLOADS)).toEqual([
       'Pods',
       'Deployments',
       'StatefulSets',
       'DaemonSets',
       'ReplicaSets',
+      'ReplicationControllers',
       'Jobs',
       'CronJobs',
     ]);
@@ -80,12 +92,13 @@ describe("the sidebar of the mock (K61.2): the kinds this plugin lists so far, i
       'statefulsets',
       'daemonsets',
       'replicasets',
+      'replicationcontrollers',
       'jobs',
       'cronjobs',
     ]);
   });
 
-  it('lists ConfigMaps, Secrets, ResourceQuotas, LimitRanges, HorizontalPodAutoscalers and PodDisruptionBudgets in Config, with PriorityClasses and RuntimeClasses after them (Leases, FlowSchemas, PriorityLevelConfigurations and ComponentStatuses are not built yet)', () => {
+  it('lists ConfigMaps, Secrets, ResourceQuotas, LimitRanges, HorizontalPodAutoscalers and PodDisruptionBudgets in Config, with PriorityClasses, RuntimeClasses, Leases, FlowSchemas, PriorityLevelConfigurations and ComponentStatuses after them', () => {
     expect(nounsOf(CONFIG)).toEqual([
       'ConfigMaps',
       'Secrets',
@@ -95,6 +108,10 @@ describe("the sidebar of the mock (K61.2): the kinds this plugin lists so far, i
       'PodDisruptionBudgets',
       'PriorityClasses',
       'RuntimeClasses',
+      'Leases',
+      'FlowSchemas',
+      'PriorityLevelConfigurations',
+      'ComponentStatuses',
     ]);
     expect(CONFIG.map((kind) => kind.page)).toEqual([
       'configmaps',
@@ -105,6 +122,10 @@ describe("the sidebar of the mock (K61.2): the kinds this plugin lists so far, i
       'poddisruptionbudgets',
       'priorityclasses',
       'runtimeclasses',
+      'leases',
+      'flowschemas',
+      'prioritylevelconfigurations',
+      'componentstatuses',
     ]);
   });
 
@@ -127,16 +148,24 @@ describe("the sidebar of the mock (K61.2): the kinds this plugin lists so far, i
     ]);
   });
 
-  it('lists PersistentVolumes, PersistentVolumeClaims and StorageClasses in Storage (VolumeAttachments, CSIDrivers, CSINodes and CSIStorageCapacities are not built yet)', () => {
+  it("lists PersistentVolumes, PersistentVolumeClaims, StorageClasses, VolumeAttachments, CSIDrivers, CSINodes and CSIStorageCapacities in Storage, in the mock's order", () => {
     expect(nounsOf(STORAGE)).toEqual([
       'PersistentVolumes',
       'PersistentVolumeClaims',
       'StorageClasses',
+      'VolumeAttachments',
+      'CSIDrivers',
+      'CSINodes',
+      'CSIStorageCapacities',
     ]);
     expect(STORAGE.map((kind) => kind.page)).toEqual([
       'persistentvolumes',
       'persistentvolumeclaims',
       'storageclasses',
+      'volumeattachments',
+      'csidrivers',
+      'csinodes',
+      'csistoragecapacities',
     ]);
   });
 
@@ -157,10 +186,15 @@ describe("the sidebar of the mock (K61.2): the kinds this plugin lists so far, i
     ]);
   });
 
+  it("lists the webhook configurations and the admission policies and their bindings in Admission, in the mock's order", () => {
+    expect(nounsOf(ADMISSION)).toEqual(['MutatingWebhookConfigurations', 'ValidatingWebhookConfigurations', 'ValidatingAdmissionPolicies', 'ValidatingAdmissionPolicyBindings']);
+    expect(ADMISSION.map((kind) => kind.page)).toEqual(['mutatingwebhookconfigurations', 'validatingwebhookconfigurations', 'validatingadmissionpolicies', 'validatingadmissionpolicybindings']);
+  });
+
   // The skeleton is read at admission by a host: a host that predates the count slot refuses a `null` count by name, and one that has it holds the slot at the width of a count from the first frame, so a count that
   // arrives moves no label. So every entry of a kind declares its slot (`count: null`); a group has no count, and so no slot, and neither has the Overview, which is a page of the connection and not a kind.
   // Each entry of a kind also carries the key of its type's visual, the very key the backend sends for the type (`type:<provider>/<type>`): the sidebar draws what the packs and the person's rules say of the type over the kind's glyph.
-  it("is the Overview, then the top-level entries, then the groups Workloads, Config, Network, Storage and Access control: an entry for each kind, with the kind's glyph, its type's visual and its count slot held (`count: null`), and no count on a group", () => {
+  it("is the Overview, then the top-level entries, then the groups Workloads, Config, Network, Storage, Access control and Admission: an entry for each kind, with the kind's glyph, its type's visual and its count slot held (`count: null`), and no count on a group", () => {
     const entry = (kind: (typeof KINDS)[number]) => ({
       id: kind.page,
       label: kind.nouns.other,
@@ -191,6 +225,7 @@ describe("the sidebar of the mock (K61.2): the kinds this plugin lists so far, i
       ['network', 'Network'],
       ['storage', 'Storage'],
       ['access', 'Access control'],
+      ['admission', 'Admission'],
     ]);
     expect(SIDEBAR_GROUPS.map((group) => group.kinds)).toEqual([
       WORKLOADS,
@@ -198,6 +233,7 @@ describe("the sidebar of the mock (K61.2): the kinds this plugin lists so far, i
       NETWORK,
       STORAGE,
       ACCESS,
+      ADMISSION,
     ]);
   });
 
@@ -556,6 +592,19 @@ const MOCK_KIND_GLYPHS: ReadonlyArray<readonly [kind: string, mock: string, kit:
   ['ClusterRole', 'LuBadgeCheck', 'badge-check'],
   ['RoleBinding', 'LuLink2', null],
   ['ClusterRoleBinding', 'LuMerge', null],
+  ['ReplicationController', 'LuRepeat', 'repeat'],
+  ['Lease', 'LuHourglass', 'hourglass'],
+  ['FlowSchema', 'LuWorkflow', 'workflow'],
+  ['PriorityLevelConfiguration', 'LuListFilter', 'list-filter'],
+  ['ComponentStatus', 'LuHeartPulse', 'heart-pulse'],
+  ['CSIDriver', 'LuCircuitBoard', null],
+  ['CSINode', 'LuMemoryStick', 'memory-stick'],
+  ['VolumeAttachment', 'LuLink', 'link'],
+  ['CSIStorageCapacity', 'LuChartPie', null],
+  ['MutatingWebhookConfiguration', 'LuWebhook', 'webhook'],
+  ['ValidatingWebhookConfiguration', 'LuListChecks', 'list-checks'],
+  ['ValidatingAdmissionPolicy', 'LuScale', 'scale'],
+  ['ValidatingAdmissionPolicyBinding', 'LuGitCompare', 'git-compare'],
 ];
 
 const MOCK_GROUP_GLYPHS: ReadonlyArray<readonly [id: string, mock: string, kit: string]> = [
@@ -564,6 +613,7 @@ const MOCK_GROUP_GLYPHS: ReadonlyArray<readonly [id: string, mock: string, kit: 
   ['network', 'LuNetwork', 'network'],
   ['storage', 'LuDatabase', 'database'],
   ['access', 'LuShield', 'shield'],
+  ['admission', 'LuShieldCheck', 'shield-check'],
 ];
 
 describe("the glyphs of the mock (Q2b): each kind and each group wears the kit glyph the mock's one maps to", () => {
@@ -645,6 +695,8 @@ describe('the registry as a whole', () => {
     expect(new Set(own.map((kind) => kind.tile.icon)).size).toBe(own.length);
     expect(KINDS.filter((kind) => kind.tile === GENERIC_TILE).map((kind) => kind.kind)).toEqual([
       'IngressClass',
+      'CSIDriver',
+      'CSIStorageCapacity',
       'ServiceAccount',
       'Role',
       'RoleBinding',
@@ -737,7 +789,7 @@ describe("sidebarNodes: the keywords of the entries (the palette's aliases)", ()
     nodes.flatMap((node) => (node.children === undefined ? [node] : leavesOf(node.children)));
   const entries = leavesOf(sidebarNodes());
 
-  it('has an entry for each of the 32 kinds, and each carries the Kind first and then its kubectl short names; the Overview is the one entry that is no kind', () => {
+  it('has an entry for each of the 45 kinds, and each carries the Kind first and then its kubectl short names; the Overview is the one entry that is no kind', () => {
     expect(entries.filter((entry) => entry.id !== OVERVIEW_PAGE)).toHaveLength(KINDS.length);
     expect(entries.map((entry) => entry.id)).toContain(OVERVIEW_PAGE);
     for (const kind of KINDS) {
@@ -784,6 +836,19 @@ describe("sidebarNodes: the keywords of the entries (the palette's aliases)", ()
       clusterroles: ['ClusterRole'],
       rolebindings: ['RoleBinding'],
       clusterrolebindings: ['ClusterRoleBinding'],
+      replicationcontrollers: ['ReplicationController', 'rc'],
+      leases: ['Lease'],
+      flowschemas: ['FlowSchema'],
+      prioritylevelconfigurations: ['PriorityLevelConfiguration'],
+      componentstatuses: ['ComponentStatus', 'cs'],
+      volumeattachments: ['VolumeAttachment'],
+      csidrivers: ['CSIDriver'],
+      csinodes: ['CSINode'],
+      csistoragecapacities: ['CSIStorageCapacity'],
+      mutatingwebhookconfigurations: ['MutatingWebhookConfiguration'],
+      validatingwebhookconfigurations: ['ValidatingWebhookConfiguration'],
+      validatingadmissionpolicies: ['ValidatingAdmissionPolicy'],
+      validatingadmissionpolicybindings: ['ValidatingAdmissionPolicyBinding'],
     });
   });
 

@@ -1,0 +1,14 @@
+{
+  "source": "kube-apiserver v1.34.0, GET /apis/admissionregistration.k8s.io/v1/validatingadmissionpolicies?includeObject=Object with Accept application/json;as=Table;g=meta.k8s.io;v=v1: the object and the printer cells of one response. managedFields removed. Made by hack/kinds-capture/capture.mjs.",
+  "captures": [
+    {
+      "label": "lists-kinds.yaml and what a kind cluster holds",
+      "serverDate": "Thu, 24 Dec 2026 07:58:55 GMT",
+      "columns": ["Name","Validations","ParamKind","Age"],
+      "priorities": [0,0,0,0],
+      "rows": [
+        {"cells":["fixture-replicas.example.test",2,"v1/ConfigMap","116s"],"object":{"kind":"ValidatingAdmissionPolicy","apiVersion":"admissionregistration.k8s.io/v1","metadata":{"name":"fixture-replicas.example.test","uid":"815c59f0-852c-4f8c-8565-050fd95f5f22","resourceVersion":"1185","generation":1,"creationTimestamp":"2026-12-24T07:56:59Z","annotations":{"kubectl.kubernetes.io/last-applied-configuration":"{\"apiVersion\":\"admissionregistration.k8s.io/v1\",\"kind\":\"ValidatingAdmissionPolicy\",\"metadata\":{\"annotations\":{},\"name\":\"fixture-replicas.example.test\"},\"spec\":{\"failurePolicy\":\"Fail\",\"matchConstraints\":{\"resourceRules\":[{\"apiGroups\":[\"example.test\"],\"apiVersions\":[\"v1\"],\"operations\":[\"CREATE\",\"UPDATE\"],\"resources\":[\"widgets\"]}]},\"paramKind\":{\"apiVersion\":\"v1\",\"kind\":\"ConfigMap\"},\"validations\":[{\"expression\":\"object.spec.replicas \\u003c= 5\",\"message\":\"At most 5 replicas.\"},{\"expression\":\"object.metadata.name != 'forbidden'\"}]}}\n"}},"spec":{"paramKind":{"apiVersion":"v1","kind":"ConfigMap"},"matchConstraints":{"namespaceSelector":{},"objectSelector":{},"resourceRules":[{"operations":["CREATE","UPDATE"],"apiGroups":["example.test"],"apiVersions":["v1"],"resources":["widgets"],"scope":"*"}],"matchPolicy":"Equivalent"},"validations":[{"expression":"object.spec.replicas <= 5","message":"At most 5 replicas."},{"expression":"object.metadata.name != 'forbidden'"}],"failurePolicy":"Fail"},"status":{"observedGeneration":1,"typeChecking":{}}}}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "source": "kube-apiserver v1.34.0: every object of the cluster as `kubectl get componentstatuses -A -o json` prints it. managedFields removed. Made by hack/kinds-capture/capture-detail.mjs.",
+  "serverDate": "Thu, 24 Dec 2026 07:58:55 GMT",
+  "objects": [
+    {"object":{"apiVersion":"v1","conditions":[{"message":"ok","status":"True","type":"Healthy"}],"kind":"ComponentStatus","metadata":{"name":"controller-manager"}}},
+    {"object":{"apiVersion":"v1","conditions":[{"message":"ok","status":"True","type":"Healthy"}],"kind":"ComponentStatus","metadata":{"name":"scheduler"}}},
+    {"object":{"apiVersion":"v1","conditions":[{"message":"ok","status":"True","type":"Healthy"}],"kind":"ComponentStatus","metadata":{"name":"etcd-0"}}}
+  ]
+}

@@ -1,0 +1,145 @@
+# The objects of the goldens of the kinds that the first new UI left out, beside what a kind cluster already holds (its Leases, FlowSchemas, PriorityLevelConfigurations, ComponentStatuses and the
+# CSINode of its Node). Nothing here reaches a workload: the webhooks and the policy match a group that does not exist.
+#   kubectl apply -f hack/kinds-capture/lists-kinds.yaml
+apiVersion: v1
+kind: Namespace
+metadata: { name: lists }
+---
+apiVersion: v1
+kind: ReplicationController
+metadata: { name: legacy-web, namespace: lists }
+spec:
+  replicas: 2
+  selector: { app: legacy-web }
+  template:
+    metadata: { labels: { app: legacy-web } }
+    spec:
+      containers:
+        - { name: web, image: registry.k8s.io/pause:3.10 }
+---
+apiVersion: v1
+kind: ReplicationController
+metadata: { name: legacy-idle, namespace: lists }
+spec:
+  replicas: 0
+  selector: { app: legacy-idle }
+  template:
+    metadata: { labels: { app: legacy-idle } }
+    spec:
+      containers:
+        - { name: web, image: registry.k8s.io/pause:3.10 }
+---
+apiVersion: coordination.k8s.io/v1
+kind: Lease
+metadata: { name: unheld, namespace: lists }
+spec: {}
+---
+apiVersion: flowcontrol.apiserver.k8s.io/v1
+kind: FlowSchema
+metadata: { name: fixture-dangling }
+spec:
+  matchingPrecedence: 1000
+  priorityLevelConfiguration: { name: missing-level }
+  rules:
+    - subjects: [{ kind: Group, group: { name: fixture } }]
+      nonResourceRules: [{ verbs: [get], nonResourceURLs: [/healthz] }]
+---
+apiVersion: storage.k8s.io/v1
+kind: CSIDriver
+metadata: { name: files.csi.example.test }
+spec:
+  attachRequired: false
+  podInfoOnMount: true
+  fsGroupPolicy: File
+  storageCapacity: true
+  volumeLifecycleModes: [Persistent, Ephemeral]
+  tokenRequests: [{ audience: example.test }]
+  requiresRepublish: true
+---
+apiVersion: storage.k8s.io/v1
+kind: CSIDriver
+metadata: { name: blocks.csi.example.test }
+spec: {}
+---
+apiVersion: storage.k8s.io/v1
+kind: CSIStorageCapacity
+metadata: { name: fixture-zone-a, namespace: lists }
+storageClassName: standard
+capacity: 100Gi
+maximumVolumeSize: 10Gi
+nodeTopology: { matchLabels: { topology.kubernetes.io/zone: a } }
+---
+apiVersion: storage.k8s.io/v1
+kind: CSIStorageCapacity
+metadata: { name: fixture-unsaid, namespace: lists }
+storageClassName: standard
+---
+apiVersion: storage.k8s.io/v1
+kind: VolumeAttachment
+metadata: { name: csi-fixture-attachment }
+spec:
+  attacher: blocks.csi.example.test
+  nodeName: k8slists-control-plane
+  source: { persistentVolumeName: pv-fixture }
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingWebhookConfiguration
+metadata: { name: fixture-mutating }
+webhooks:
+  - name: defaults.example.test
+    admissionReviewVersions: [v1]
+    sideEffects: None
+    failurePolicy: Ignore
+    clientConfig:
+      caBundle: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUM2akNDQWRLZ0F3SUJBZ0lVRUxLdG9RSjZId2J1bEZzSkRSejQzV0VKU1hFd0RRWUpLb1pJaHZjTkFRRUwKQlFBd0ZURVRNQkVHQTFVRUF3d0tabWw0ZEhWeVpTMWpZVEFlRncweU5qRXlNalF3TnpVMk5UbGFGdzB5TnpBegpNalF3TnpVMk5UbGFNQlV4RXpBUkJnTlZCQU1NQ21acGVIUjFjbVV0WTJFd2dnRWlNQTBHQ1NxR1NJYjNEUUVCCkFRVUFBNElCRHdBd2dnRUtBb0lCQVFEVlloWlJWSENxbGtlR2dtbXorVk4zNXE2OEdOa3NHY2F2aktNVkNGQ2YKdWZFa3NFc1VxbjMwblA4MkNRajRhbko0T043cERjTDVnNTVGUWZueSs4N1ArZWZJU1BXTWhaa3MrSTZGTVh0NQpTaWFURi9HZWNwZTlCRlF2ZlFwM0V5MzNDN2VvUlNreHhnQmFoeHRDZDV2d2h4VzhnbmdNRGhCL3hmSFVDSGlRCnZwUm4wRlFWMm1TcTBza3dGNDZVbkhudDZNN2pCd3JSUkoyUFZ6YkhVRGNvZkNPZDUySHliUTEwa2I4Uk5CRnUKVmpkbjhQZkpRWTlhQjRDVytCTTFzTG9rTnFlRXVSTmhsOUN3TGk4RVd5dlhFc3lHdkp1eXR5WStjU2lmRkJoUgpjVlpEZnJMRlF1eEdxSVNBV2RLRlFtd2V5bFFNL1ViV1BWWnpicVNZMUNHNUFnTUJBQUdqTWpBd01CMEdBMVVkCkRnUVdCQlF1R00xN2p5VWRtMGdwdEI2L2JnOURZcy9PV1RBUEJnTlZIUk1CQWY4RUJUQURBUUgvTUEwR0NTcUcKU0liM0RRRUJDd1VBQTRJQkFRREw3Y2xacDkzdnZ5L3J3NkxCQjlzbVdFT3Zta3pqdUZhSm9YVG9JOEt2eVNKdApYRmpRQUlYbFowUFJ6RExZTm9mVkJVSDZaTEdDQ0EzWi9NZnBzWFE2d2JPbUhsR3QwSm5ZMnIydDdyeUtxS0FICkZqMnY1YjcybzRVZCtmblp3Q21ybFZqVzU1QXJzMjFXWXZIUTFSZmp2QmYzZHlTTjJ5TmpzcTZ0NWgvS1h6K0sKc2xFdEVRUnJ2d2owU3IyRDVWeFREWHRDUVhlT1UwN3UyOXIzQ0IxdXlpNEV6bXZocU5WREVidUZ4UmlYWTh4VwpTNUNyU21rT2hxc0lud1FaUGNHL1M4eWpkdkFmT2QzcTRURVZ0MGlYUEZlUWlDL2x3Yjc1NGxFRG5XL1BXN1BlCjdVQkVhb0VOOE0zMmlIWUxuc1hmRUFFSnNiVExhUHZrcDU4cEdmTmQKLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=
+      service: { name: defaulter, namespace: lists, path: /mutate }
+    rules: [{ apiGroups: [example.test], apiVersions: [v1], operations: [CREATE], resources: [widgets] }]
+  - name: labels.example.test
+    admissionReviewVersions: [v1]
+    sideEffects: NoneOnDryRun
+    failurePolicy: Fail
+    clientConfig: { url: "https://labels.example.test/mutate" }
+    rules: [{ apiGroups: [example.test], apiVersions: [v1], operations: [UPDATE], resources: [widgets] }]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata: { name: fixture-validating }
+webhooks:
+  - name: widgets.example.test
+    admissionReviewVersions: [v1]
+    sideEffects: None
+    failurePolicy: Ignore
+    clientConfig:
+      service: { name: validator, namespace: lists }
+    rules: [{ apiGroups: [example.test], apiVersions: [v1], operations: [CREATE], resources: [widgets] }]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: { name: fixture-replicas.example.test }
+spec:
+  failurePolicy: Fail
+  paramKind: { apiVersion: v1, kind: ConfigMap }
+  matchConstraints:
+    resourceRules: [{ apiGroups: [example.test], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [widgets] }]
+  validations:
+    - { expression: "object.spec.replicas <= 5", message: "At most 5 replicas." }
+    - { expression: "object.metadata.name != 'forbidden'" }
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: { name: fixture-replicas-binding.example.test }
+spec:
+  policyName: fixture-replicas.example.test
+  paramRef: { name: limits, namespace: lists, parameterNotFoundAction: Deny }
+  validationActions: [Deny, Audit]
+  matchResources:
+    namespaceSelector: { matchLabels: { environment: production } }
+---
+# A node's drivers are the kubelet's to write, so this CSINode is of a node that is not there.
+apiVersion: storage.k8s.io/v1
+kind: CSINode
+metadata: { name: fixture-node }
+spec:
+  drivers:
+    - { name: blocks.csi.example.test, nodeID: node-1, topologyKeys: [topology.kubernetes.io/zone], allocatable: { count: 25 } }
+    - { name: files.csi.example.test, nodeID: node-1, topologyKeys: [topology.kubernetes.io/zone, example.test/rack] }

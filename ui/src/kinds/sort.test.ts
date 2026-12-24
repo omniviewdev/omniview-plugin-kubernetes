@@ -48,8 +48,8 @@ const POD_MOCK_LABELS: Readonly<Record<string, string>> = {
 };
 
 describe('every kind sorts as the mock says', () => {
-  it('lists the 32 kinds the plugin has, and the mock has each of them', () => {
-    expect(KINDS).toHaveLength(32);
+  it('lists the 45 kinds the plugin has, and the mock has each of them', () => {
+    expect(KINDS).toHaveLength(45);
     expect(
       KINDS.filter((kind) => mocked(kind.type) === undefined).map((kind) => kind.type),
     ).toEqual([]);
