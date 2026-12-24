@@ -160,6 +160,7 @@
     {"target": {"provider": "kubernetes", "type": "k8s:flowcontrol.apiserver.k8s.io/*"}, "style": {"asset": "flowschema", "tone": "blue"}},
     {"target": {"provider": "kubernetes", "type": "k8s:internal.apiserver.k8s.io/*"}, "style": {"asset": "storageversion", "tone": "blue"}},
     {"target": {"provider": "kubernetes", "type": "k8s:storagemigration.k8s.io/*"}, "style": {"asset": "migration", "tone": "blue"}},
+    {"target": {"provider": "kubernetes", "type": "k8s:coordination.k8s.io/leases"}, "style": {"asset": "lease", "tone": "blue"}},
     {"target": {"provider": "kubernetes", "type": "k8s:coordination.k8s.io/*"}, "style": {"asset": "lease", "tone": "blue"}},
     {"target": {"provider": "kubernetes", "type": "k8s:events.k8s.io/*"}, "style": {"asset": "event", "tone": "blue"}},
     {"target": {"provider": "kubernetes", "type": "k8s:scheduling.k8s.io/priorityclasses"}, "style": {"asset": "priorityclass", "tone": "blue"}},

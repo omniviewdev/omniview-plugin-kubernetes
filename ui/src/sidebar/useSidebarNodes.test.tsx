@@ -226,6 +226,25 @@ describe('useSidebarNodes: the custom resources of the catalog', () => {
   });
 });
 
+describe('useSidebarNodes: a type the cluster does not serve', () => {
+  const pages = (nodes: readonly SidebarNodeV1[] | undefined) => leaves(nodes ?? []).map((leaf) => leaf.id);
+
+  it('has no entry, and a group with none left is not there', () => {
+    fake.set({ types: KINDS.filter((kind) => kind.kind !== 'ComponentStatus' && !kind.kind.startsWith('Validating') && !kind.kind.startsWith('Mutating')).map(catalogType) });
+    const nodes = mount().result.current;
+
+    expect(pages(nodes)).not.toContain('componentstatuses');
+    expect(pages(nodes)).toContain('leases');
+    expect(nodes?.map((node) => node.id)).not.toContain('admission');
+  });
+
+  it('has every entry while the catalog has not answered', () => {
+    fake.set({ types: undefined });
+
+    expect(mount().result.current).toEqual(sidebarNodes(new Map()));
+  });
+});
+
 describe('useSidebarNodes: the namespaces the host says are chosen', () => {
   const chosen = (...values: readonly string[]): SidebarContextV1['scope'] => [{ dimension: 'namespace', match: 'oneOf', values }];
 

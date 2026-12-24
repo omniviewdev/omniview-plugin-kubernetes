@@ -50,6 +50,14 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 					Method: resource.MethodFieldPath, FieldPath: `metadata.ownerReferences.#(kind=="Job").name`,
 				},
 			},
+			{
+				Type: resource.RelOwns, TargetType: "k8s:/replicationcontrollers",
+				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
+				Label:           "owned by", Direction: resource.EdgeIncoming,
+				Extractor: &resource.RelationshipExtractor{
+					Method: resource.MethodFieldPath, FieldPath: `metadata.ownerReferences.#(kind=="ReplicationController").name`,
+				},
+			},
 			// Direct references
 			{
 				Type: resource.RelRunsOn, TargetType: "k8s:/nodes",
@@ -91,9 +99,25 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 
 		// ── workloads ──────────────────────────────────────────────
 		// What the Pod template reads. What a workload makes is held by what it makes: a Pod, a ReplicaSet and a Job each declare their owner above.
-		"k8s:apps/deployments":  podSpecReferences("spec.template.spec"),
-		"k8s:apps/daemonsets":   podSpecReferences("spec.template.spec"),
-		"k8s:apps/statefulsets": podSpecReferences("spec.template.spec"),
+		"k8s:apps/deployments":        podSpecReferences("spec.template.spec"),
+		"k8s:apps/daemonsets":         podSpecReferences("spec.template.spec"),
+		"k8s:apps/statefulsets":       podSpecReferences("spec.template.spec"),
+		"k8s:/replicationcontrollers": podSpecReferences("spec.template.spec"),
+
+		// ── storage, flow control and admission ────────────────
+		// What each names by one member of its body. All the targets are cluster-scoped.
+		"k8s:storage.k8s.io/volumeattachments": {
+			usesCluster("k8s:/persistentvolumes", "attaches", "spec.source.persistentVolumeName"),
+			usesCluster("k8s:/nodes", "attaches to", "spec.nodeName"),
+		},
+		"k8s:storage.k8s.io/csinodes":             {usesCluster("k8s:storage.k8s.io/csidrivers", "uses", "spec.drivers.#.name")},
+		"k8s:storage.k8s.io/csistoragecapacities": {usesCluster("k8s:storage.k8s.io/storageclasses", "uses", "storageClassName")},
+		"k8s:flowcontrol.apiserver.k8s.io/flowschemas": {
+			usesCluster("k8s:flowcontrol.apiserver.k8s.io/prioritylevelconfigurations", "uses", "spec.priorityLevelConfiguration.name"),
+		},
+		"k8s:admissionregistration.k8s.io/validatingadmissionpolicybindings": {
+			usesCluster("k8s:admissionregistration.k8s.io/validatingadmissionpolicies", "binds", "spec.policyName"),
+		},
 
 		// ── k8s:/serviceaccounts ───────────────────────────────
 		// The Secrets an account names: the ones its Pods pull images with, and the ones it lists as its tokens. Without them the page of a Secret could not say which accounts name it.
@@ -365,6 +389,14 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 				},
 			},
 		},
+	}
+}
+
+// usesCluster is a use of an object that lives in no namespace, named at `path`.
+func usesCluster(target, label, path string) resource.RelationshipDescriptor {
+	return resource.RelationshipDescriptor{
+		Type: resource.RelUses, TargetType: target, Label: label, TargetScope: []resource.ScopeEntry{},
+		Extractor: &resource.RelationshipExtractor{Method: resource.MethodFieldPath, FieldPath: path},
 	}
 }
 
