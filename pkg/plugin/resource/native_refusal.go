@@ -50,6 +50,10 @@ func nativeRefusal(err error, gvr schema.GroupVersionResource, patch []resourcev
 			!slices.ContainsFunc(patch, func(change resourcev2.FieldChange) bool { return touches(places[i], change.Path) }) {
 			places[i] = []string{"spec", "clusterIP"}
 		}
+		// A forbidden object with several changes under it says that one of them is not allowed, not which: it names none.
+		if cause.Type == metav1.CauseTypeForbidden && !saysImmutable(cause.Message) && holdsSeveral(places[i], patch) {
+			places[i] = nil
+		}
 	}
 	fields := map[string]string{}
 	for _, change := range patch {
@@ -59,7 +63,7 @@ func nativeRefusal(err error, gvr schema.GroupVersionResource, patch []resourcev
 		}
 		reason := refusedByPolicy
 		if !policy {
-			i := slices.IndexFunc(places, func(place []string) bool { return touches(place, change.Path) })
+			i := nearestPlace(places, change.Path)
 			if i < 0 {
 				continue
 			}
@@ -111,14 +115,44 @@ func touches(place []string, path resourcev2.FieldPath) bool {
 	return n > 0 && slices.Equal(place[:n], path[:n])
 }
 
-// refusalReason is why a cause refuses its field. The message is read only to know the server's
-// words for a field that cannot change. It quotes the refused value before what it says of it,
-// so only its end is read.
-func refusalReason(cause metav1.StatusCause) string {
-	for _, immutable := range [...]string{"field is immutable", "field is immutable when `immutable` is set", ": may not change once set"} {
-		if strings.HasSuffix(cause.Message, immutable) {
-			return refusedImmutable
+// nearestPlace is the deepest of the places that touch a change, -1 for none.
+func nearestPlace(places [][]string, path resourcev2.FieldPath) int {
+	nearest := -1
+	for i, place := range places {
+		if touches(place, path) && (nearest < 0 || len(place) > len(places[nearest])) {
+			nearest = i
 		}
+	}
+	return nearest
+}
+
+// holdsSeveral reports whether more than one change of the patch is inside the place.
+func holdsSeveral(place []string, patch []resourcev2.FieldChange) bool {
+	held := 0
+	for _, change := range patch {
+		if len(place) < len(change.Path) && touches(place, change.Path) {
+			held++
+		}
+	}
+	return held > 1
+}
+
+// saysImmutable reports whether a cause's message ends in the server's words for a field that
+// cannot change. A message quotes the refused value before what it says of it, so only its end
+// is read.
+func saysImmutable(message string) bool {
+	return slices.ContainsFunc([]string{"field is immutable", "field is immutable when `immutable` is set", ": may not change once set"},
+		func(words string) bool { return strings.HasSuffix(message, words) })
+}
+
+// refusalReason is why a cause refuses its field. The message is read only to know the server's
+// words for what cannot change. A StatefulSet's are in the message of a forbidden field, which
+// quotes no value and so is read from its start.
+func refusalReason(cause metav1.StatusCause) string {
+	if saysImmutable(cause.Message) || cause.Type == metav1.CauseTypeForbidden &&
+		strings.HasPrefix(cause.Message, "Forbidden: updates to statefulset spec for fields other than ") &&
+		strings.HasSuffix(cause.Message, " are forbidden") {
+		return refusedImmutable
 	}
 	switch cause.Type {
 	case metav1.CauseTypeFieldValueRequired:

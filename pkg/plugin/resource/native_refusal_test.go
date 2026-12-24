@@ -41,6 +41,8 @@ func TestKubernetesRefusedPatchSaysWhichPlaceAndWhy(t *testing.T) {
 		policy     = "forbidden by a policy"
 	)
 	set := func(path ...string) resourcev2.FieldChange { return setChange(t, secret, path...) }
+	statefulSetSpec := invalid(cause(metav1.CauseTypeForbidden, "spec",
+		"Forbidden: updates to statefulset spec for fields other than 'replicas', 'ordinals', 'template', 'updateStrategy', 'revisionHistoryLimit', 'persistentVolumeClaimRetentionPolicy' and 'minReadySeconds' are forbidden"))
 	for name, tc := range map[string]struct {
 		typ, path, kind string
 		refusal         metav1.Status
@@ -80,6 +82,24 @@ func TestKubernetesRefusedPatchSaysWhichPlaceAndWhy(t *testing.T) {
 				set("metadata", "annotations", "note"), set("spec", "ports"), set("spec", "paused")},
 			map[string]string{"/metadata/labels/app.kubernetes.io~1name": notValid, "/metadata/annotations/note": tooLong,
 				"/spec/ports": duplicate, "/spec/paused": "refused"}},
+		"a stateful set's spec": {statefulSetType, writeStatefulSets, "StatefulSet", statefulSetSpec,
+			[]resourcev2.FieldChange{set("spec", "serviceName")},
+			map[string]string{"/spec/serviceName": immutable}},
+		// The server refuses the spec as a whole and the replicas may change: it does not say which of the two it means.
+		"a stateful set's spec, two fields": {statefulSetType, writeStatefulSets, "StatefulSet", statefulSetSpec,
+			[]resourcev2.FieldChange{set("spec", "replicas"), set("spec", "serviceName")},
+			nil},
+		"a forbidden field in other words, two fields": {deploymentType, writeDeployments, "Deployment",
+			invalid(cause(metav1.CauseTypeForbidden, "spec", "Forbidden: may not be specified")),
+			[]resourcev2.FieldChange{set("spec", "replicas"), set("spec", "paused")},
+			nil},
+		"the nearest cause of a place": {deploymentType, writeDeployments, "Deployment",
+			invalid(
+				cause(metav1.CauseTypeFieldValueRequired, "spec.template", "Required value"),
+				cause(metav1.CauseTypeFieldValueNotSupported, "spec.template.spec.restartPolicy", "Unsupported value"),
+			),
+			[]resourcev2.FieldChange{set("spec", "template", "spec", "restartPolicy")},
+			map[string]string{"/spec/template/spec/restartPolicy": notAllowed}},
 		"a webhook's denial": {deploymentType, writeDeployments, "Deployment",
 			metav1.Status{Code: http.StatusForbidden, Reason: metav1.StatusReasonForbidden, Message: `admission webhook "guard.example.com" denied the request: ` + secret},
 			[]resourcev2.FieldChange{set("spec", "replicas"), set("spec", "paused")},
@@ -94,7 +114,7 @@ func TestKubernetesRefusedPatchSaysWhichPlaceAndWhy(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			path := tc.path + "/web"
 			version := "v1"
-			if tc.typ == deploymentType {
+			if strings.HasPrefix(tc.typ, "k8s:apps/") {
 				version = "apps/v1"
 			}
 			api.put(t, path, version, tc.kind, map[string]any{})
