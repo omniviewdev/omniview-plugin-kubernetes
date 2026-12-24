@@ -6,17 +6,17 @@ import { DATA_TAB } from '../data/spec';
 import { dataSourceOf } from '../data/useDataSource';
 import { typeKeyOf } from '../definition';
 
-import { EDITOR_TAB, guardedEditor, useDetailEditor } from './editor/useDetailEditor';
+import { EDITOR_TAB, useDetailEditor } from './editor/useDetailEditor';
 import type { ObjectRef } from './overview';
 import { useKindDetailPage, type DetailedKind } from './useKindDetailPage';
 
 // The page of one object as the plugin contributes it (`contributionV1.pages`): its static definition, which the host's detail page draws before it has read anything, and its one data hook. This is the ONE
 // detail contribution beside `listPage` (`../list.tsx`): every kind that has an overview has `detailPage(definition, resolve)`, and nothing here knows which kind it is given. The return type is where
 // the page's types meet the contract's.
-export function detailPage(kind: DetailedKind, resolve: (ref: ObjectRef) => LinkTarget | undefined, workload = false): DetailPageV1 {
+export function detailPage(kind: DetailedKind, resolve: (ref: ObjectRef) => LinkTarget | undefined): DetailPageV1 {
   const { data } = kind.detail;
-  // A workload's Editor is held by the host's apply alone; any other kind's is also held by the read-only policy. A covered record holds no value, so it is no document to edit.
-  const editor = data?.covered ? undefined : workload ? useDetailEditor : guardedEditor(kind.detail.readOnly);
+  // A covered record holds no value, so it is no document to edit: the Data tab changes the values.
+  const editor = data?.covered ? undefined : useDetailEditor;
   const useData = data === undefined ? undefined : dataSourceOf(data);
   const useSource = useData === undefined ? editor : editor === undefined ? useData : bothSources(useData, editor);
   return {
