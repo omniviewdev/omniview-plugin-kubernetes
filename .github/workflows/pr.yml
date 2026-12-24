@@ -94,6 +94,17 @@ jobs:
     needs: ui
     if: always()
     runs-on: ubuntu-latest
+    permissions:
+      statuses: write
     steps:
+      # GitHub does not show a dispatched run on the pull request of its commit; a commit status it does.
+      - name: Show a dispatched result on the pull request
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE: ${{ needs.ui.result == 'success' && 'success' || 'failure' }}
+        run: >-
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f context='UI checks (bump job)' -f state="$STATE"
+          -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
       - name: Require every UI job to succeed
         run: test "${{ needs.ui.result }}" = success
