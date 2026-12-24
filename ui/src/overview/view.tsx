@@ -134,14 +134,13 @@ const warningRow = ({ id, title, detail, at, to }: WarningRow): DetailListRow =>
   ...(to === undefined ? {} : { to }),
 });
 
-function warningsSection({ rows, count, note, all, retry }: Warnings): DetailListSection {
+function warningsSection({ rows, note, all, retry }: Warnings): DetailListSection {
   return {
     id: 'warnings',
     kind: 'list',
     title: 'Recent warnings',
     placement: 'main',
     priority: 30,
-    ...(count === undefined ? {} : { count }),
     ...(retry === undefined ? {} : { action: { label: 'Retry', icon: 'refresh' as const, onSelect: retry } }),
     rows: [
       ...rows.map(warningRow),

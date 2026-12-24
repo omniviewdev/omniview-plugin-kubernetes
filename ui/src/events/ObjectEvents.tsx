@@ -49,7 +49,7 @@ function EventsBody({ pluginID, record, makesPods = false }: Props) {
     <div className={styles.tab}>
       {makesPods ? (
         <Text tone="muted">
-          Only the events of this object are listed. Its Pods, and any ReplicaSet or Job that makes them, have their own events, such as why a Pod could not be made. Open one from
+          Only the events of this object are listed. What it makes (Pods, and ReplicaSets or Jobs) has events of its own, such as why a Pod could not be made: open
           {' '}<Link to={{ page: 'pods' }}>Pods</Link>, <Link to={{ page: 'replicasets' }}>ReplicaSets</Link> or <Link to={{ page: 'jobs' }}>Jobs</Link>.
         </Text>
       ) : null}

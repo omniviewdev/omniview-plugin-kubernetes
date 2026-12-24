@@ -111,6 +111,6 @@ describe('the Events tab of an object', () => {
     expect(screen.queryByText(/Pods/)).toBeNull();
     cleanup();
     show(workloadEventsTab);
-    expect(screen.getByText(/only the events of this object/i).textContent).toContain('Pods');
+    expect(screen.getByText(/only the events of this object/i).textContent).toContain('What it makes (Pods, and ReplicaSets or Jobs) has events of its own');
   });
 });

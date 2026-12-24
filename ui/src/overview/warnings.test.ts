@@ -12,8 +12,7 @@ const read = (answer: Partial<SignalEvents> = {}): SignalEvents => ({ phase: 're
 
 describe('the recent warnings of the Overview', () => {
   it('names each warning by its reason and its object, and links to the page of the object', () => {
-    const { rows, count } = warningsOf(read({ events: [event('Pod', 'shop', 'api-1')] }), undefined);
-    expect(count).toBe(1);
+    const { rows } = warningsOf(read({ events: [event('Pod', 'shop', 'api-1')] }), undefined);
     expect(rows[0]).toMatchObject({
       title: 'BackOff \u00b7 Pod api-1 \u00b7 3 times',
       detail: 'shop \u00b7 about api-1',
@@ -29,18 +28,17 @@ describe('the recent warnings of the Overview', () => {
     expect(rows[1]?.to).toMatchObject({ params: { name: 'node-1' } });
   });
 
-  it('holds the newest few, and says how many there are', () => {
+  it('holds the newest few, and says no total: a long session holds the warnings of the newest objects only', () => {
     const events = Array.from({ length: 500 }, (_, index) => event('Pod', 'shop', `p-${String(index)}`));
-    const { rows, count } = warningsOf(read({ events }), undefined);
-    expect(rows).toHaveLength(WARNINGS_SHOWN);
-    expect(count).toBe(500);
+    const warnings = warningsOf(read({ events }), undefined);
+    expect(warnings.rows).toHaveLength(WARNINGS_SHOWN);
+    expect(warnings).not.toHaveProperty('count');
   });
 
   it('is narrowed to the namespaces chosen, and keeps what lives in no namespace', () => {
     const events = [event('Pod', 'shop', 'a'), event('Pod', 'other', 'b'), event('Node', '', 'n')];
-    const { rows, count } = warningsOf(read({ events }), { kind: 'oneOf', namespaces: ['shop'] });
+    const { rows } = warningsOf(read({ events }), { kind: 'oneOf', namespaces: ['shop'] });
     expect(rows.map((row) => row.title)).toEqual(['BackOff \u00b7 Pod a \u00b7 3 times', 'BackOff \u00b7 Node n \u00b7 3 times']);
-    expect(count).toBe(2);
   });
 
   it('never says none for what it does not know', () => {
@@ -52,7 +50,7 @@ describe('the recent warnings of the Overview', () => {
     const failed = say({ phase: 'error', error: { type: 't', title: 't', status: 500, detail: 'x', code: 'UNAVAILABLE' }, refresh });
     expect(failed.note).toBe('Warnings could not be read.');
     expect(failed.retry).toBe(refresh);
-    expect(say({ incomplete: true })).toMatchObject({ note: 'Not all events were read.', count: undefined });
-    expect(say({ incomplete: true, events: [event('Pod', 'shop', 'a')] })).toMatchObject({ note: 'Not all events were read.', count: undefined });
+    expect(say({ incomplete: true }).note).toBe('Not all events were read.');
+    expect(say({ incomplete: true, events: [event('Pod', 'shop', 'a')] }).note).toBe('Not all events were read.');
   });
 });

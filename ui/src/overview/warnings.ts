@@ -25,9 +25,8 @@ export type WarningRow = {
 };
 
 export type Warnings = {
+  /** The newest. No total is said: the host lets go of the rows of the objects that a long session named longest ago, so the number it holds is not the number there are. */
   readonly rows: readonly WarningRow[];
-  /** How many there are, when all of them were read. */
-  readonly count: number | undefined;
   /** What is said beside the rows, or in place of them: that there are none, or that they are not known, and why. */
   readonly note: string | undefined;
   /** The list of the cluster's Events, when the plugin has one. */
@@ -89,12 +88,11 @@ export function warningsOf(read: SignalEvents, scope: NamespaceScope | undefined
         const { namespace } = about(event);
         return namespace === '' || chosen.has(namespace);
       });
-  const { phase, error, incomplete, refresh } = read;
+  const { phase, error, refresh } = read;
   const list = KINDS.find((kind) => kind.type === 'k8s:/events');
   return {
     all: list === undefined ? undefined : { page: list.page },
     rows: events.slice(0, WARNINGS_SHOWN).map(rowOf),
-    count: phase === 'ready' && !incomplete && events.length > 0 ? events.length : undefined,
     note: noteOf(read, events.length === 0),
     // A refusal is the same however often it is asked.
     retry: (phase === 'error' && error?.code !== 'FORBIDDEN') || phase === 'ended' ? refresh : undefined,
