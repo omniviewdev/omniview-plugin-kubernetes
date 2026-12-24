@@ -7,6 +7,7 @@ import { conditionRows, type ConditionInput } from '../detail/conditions';
 import { annotationModels, labelModels } from '../detail/metadata';
 import { conditionInputs, controllerOf, detailMeta, templateSpecOf, type DetailMeta } from '../detail/object';
 import { facts, momentFact, overviewModel, refFact, runningFact, textFact, type KindOverview } from '../detail/overview';
+import { helmReleaseFact } from '../detail/provenance';
 import { count, isObject, type Json } from '../object';
 
 import { completionsText, jobRow, type JobRow } from './row';
@@ -82,6 +83,7 @@ export const jobOverview = overviewModel((host, resolve): KindOverview => {
       textFact('duration', 'Duration', tookOf(row)),
       textFact('deadline', 'Time limit', spec.activeDeadlineSeconds === undefined || spec.activeDeadlineSeconds <= 0 ? undefined : formatElapsed(spec.activeDeadlineSeconds)),
       textFact('cleanup', 'Cleaned up', spec.ttlSecondsAfterFinished === undefined ? undefined : `${formatElapsed(spec.ttlSecondsAfterFinished)} after it finishes`),
+      helmReleaseFact(metadata),
     ),
     conditions: conditionRows(conditions),
     labels: labelModels(metadata.labels),

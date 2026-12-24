@@ -104,11 +104,11 @@ func TestHelmDebugSinkRoutesToStructuredLoggerAtDebug(t *testing.T) {
 	logging.SetDefault(logging.New(logging.Config{Name: "test", Level: level, Backend: logging.NewSinkBackend(sink)}))
 	t.Cleanup(func() { logging.SetDefault(previous) })
 
-	helmDebugSink(context.Background())("creating %d resource(s)", 3)
+	helmDebugSink(context.Background())("creating %d resource(s), %s", 3, "hunter2")
 	records := sink.Records()
 	require.Len(t, records, 1)
 	require.Equal(t, logging.LevelDebug, records[0].Level)
-	require.Equal(t, "creating 3 resource(s)", records[0].Message)
+	require.Equal(t, "creating 3 resource(s), <hidden>", records[0].Message)
 
 	level.Set(logging.LevelInfo)
 	sink.Reset()

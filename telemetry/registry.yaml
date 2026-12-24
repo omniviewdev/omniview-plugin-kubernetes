@@ -530,7 +530,7 @@ spans:
     expires: never
     sampling: always_keep_errors
     sources: [plugin]
-    attributes: [action, error.class, k8s.reason, k8s.status_code, outcome, plugin, resource.type, stage]
+    attributes: [action, error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome, plugin, resource.type, stage]
   kubernetes.helm.release.diff_revisions:
     owner: kubernetes
     expires: never

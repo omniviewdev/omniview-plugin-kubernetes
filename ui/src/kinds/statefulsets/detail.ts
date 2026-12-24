@@ -6,6 +6,7 @@ import { conditionRows, type ConditionInput } from '../detail/conditions';
 import { annotationModels, labelModels } from '../detail/metadata';
 import { conditionInputs, detailMeta, podTemplateOf, selectorOf, templateSpecOf, statusBehind, strategyOf, type DetailMeta } from '../detail/object';
 import { facts, overviewModel, refFact, tagsFact, textFact, type KindOverview } from '../detail/overview';
+import { helmReleaseFact } from '../detail/provenance';
 import { retentionText, selectorItems, strategyText, UPDATE_NOT_OBSERVED, type RetentionDetail, type SelectorDetail, type StrategyDetail } from '../detail/text';
 import { count, isObject, text, type Json } from '../object';
 
@@ -95,6 +96,7 @@ export const statefulSetOverview = overviewModel((host, resolve): KindOverview =
       textFact('retention', 'Claim retention', retentionText(spec.retention)),
       textFact('revision', 'Revision', status?.updateRevision, { mono: true }),
       refFact('serviceAccount', 'Service account', account === undefined ? undefined : { kind: 'ServiceAccount', name: account, namespace: metadata.namespace }, { text: account, resolve }),
+      helmReleaseFact(metadata),
       tagsFact('selector', 'Selector', selectorItems(spec.selector), { wide: true }),
     ),
     conditions: conditionRows(status?.conditions),

@@ -1,0 +1,486 @@
+package helmreleases
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/helmtest"
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/releases"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/kubetest"
+)
+
+// page keeps the last record and the last coverage that a page got.
+type page struct {
+	resource.SourceEmitter
+	mu       sync.Mutex
+	body     map[string]any
+	coverage resource.SourceCoverage
+	alone    int // coverages that came without a row
+}
+
+func (p *page) keep(record resource.SourceRecord) {
+	native, _ := resource.NativeFromValue(record.Body)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.body, _ = native.(map[string]any)
+}
+
+func (p *page) Snapshot(_ context.Context, rows []resource.SourceObservation) error {
+	for _, row := range rows {
+		p.keep(row.Record)
+	}
+	return nil
+}
+
+func (p *page) EndSnapshot(_ context.Context, coverage resource.SourceCoverage, _ string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.coverage = coverage
+	return nil
+}
+
+func (p *page) Changes(_ context.Context, changes []resource.SourceChange, coverage *resource.SourceCoverage) error {
+	for _, change := range changes {
+		if change.Observation != nil {
+			p.keep(change.Observation.Record)
+		}
+	}
+	if coverage != nil {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.coverage = *coverage
+		if len(changes) == 0 {
+			p.alone++
+		}
+	}
+	return nil
+}
+
+func (p *page) says(path ...string) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var value any = p.body
+	for _, name := range path {
+		fields, _ := value.(map[string]any)
+		value = fields[name]
+	}
+	raw, _ := json.Marshal(value)
+	return string(raw)
+}
+
+func (p *page) stale() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, limitation := range p.coverage.Limitations {
+		if strings.HasPrefix(limitation, "Stale since ") {
+			return limitation
+		}
+	}
+	return ""
+}
+
+func (p *page) until(t *testing.T, want string, path ...string) {
+	t.Helper()
+	until(t, func() bool { return strings.Contains(p.says(path...), want) }, func() string { return p.says(path...) + ", want " + want })
+}
+
+func until(t *testing.T, done func() bool, told func() string) {
+	t.Helper()
+	for range 1000 {
+		if done() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal(told())
+}
+
+func everyKind(server *kubetest.Server) {
+	for _, kind := range [][3]string{
+		{"v1", "Pod", "pods"},
+		{"v1", "Service", "services"},
+		{"v1", "ConfigMap", "configmaps"},
+		{"apps/v1", "Deployment", "deployments"},
+		{"apps/v1", "ReplicaSet", "replicasets"},
+		{"batch/v1", "Job", "jobs"},
+		{"policy/v1", "PodDisruptionBudget", "poddisruptionbudgets"},
+		{"autoscaling/v1", "HorizontalPodAutoscaler", "horizontalpodautoscalers"},
+		{"discovery.k8s.io/v1", "EndpointSlice", "endpointslices"},
+		{"networking.k8s.io/v1", "Ingress", "ingresses"},
+	} {
+		server.Serve(kind[0], kind[1], kind[2], true)
+	}
+}
+
+func openPage(t *testing.T, format, manifest string, prepare func(*kubetest.Server)) (*kubetest.Server, *page) {
+	t.Helper()
+	server := kubetest.New(t)
+	everyKind(server)
+	server.Put(helmtest.Release("payments", "checkout", 1, "deployed", map[string]any{"manifest": manifest}))
+	prepare(server)
+	p := testProvider(t, server.URL)
+	ctx, target := start(t, p)
+	target.Scope = resource.QueryScope{oneOf("namespace", "payments"), oneOf("name", "checkout")}
+	target.Representation = format
+	out := &page{}
+	follow(t, p, ctx, target, out)
+	out.until(t, "state", "health")
+	return server, out
+}
+
+const (
+	oneDeployment = "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web}"
+	oneService    = "apiVersion: v1\nkind: Service\nmetadata: {name: api}"
+)
+
+func ofCheckout(kind, apiVersion, name string, more map[string]any) map[string]any {
+	out := map[string]any{"apiVersion": apiVersion, "kind": kind, "metadata": map[string]any{
+		"name": name, "uid": kind + "/" + name, "annotations": map[string]any{"meta.helm.sh/release-name": "checkout", "meta.helm.sh/release-namespace": "payments"},
+	}}
+	for field, value := range more {
+		out[field] = value
+	}
+	return out
+}
+
+func putEnded(server *kubetest.Server, name, owner, reason string) {
+	server.Object("/api/v1/namespaces/payments/pods/"+name, map[string]any{
+		"apiVersion": "v1", "kind": "Pod",
+		"metadata": map[string]any{"name": name, "uid": name, "creationTimestamp": "2026-12-01T10:00:00Z", "ownerReferences": []any{map[string]any{"uid": owner, "controller": true}}},
+		"status":   map[string]any{"phase": "Failed", "reason": reason},
+	})
+}
+
+func TestAnOldEvictedPodIsNoCause(t *testing.T) {
+	_, page := openPage(t, liveFormat.ID, oneDeployment, func(s *kubetest.Server) {
+		w := workload{s}
+		w.deployment("checkout", 2, 2, 2, 1, "ReplicaSetUpdated")
+		w.replicaSet("web-1", 1)
+		w.pod("web-1-new", "web-1", "ContainerCreating")
+		w.pod("web-1-ok", "web-1", "")
+		putEnded(s, "web-1-old", "web-1", "Evicted")
+	})
+	page.until(t, `"word":"progressing"`, "health")
+	page.until(t, `"ended":1`, "objects")
+	page.until(t, `"total":2`, "objects")
+	if health := page.says("health"); strings.Contains(health, "Evicted") || strings.Contains(health, `"problem":true`) {
+		t.Error(health)
+	}
+}
+
+func TestAJobThatTriesAgainIsNoProblemYet(t *testing.T) {
+	job := func(s *kubetest.Server, conditions ...any) {
+		s.Object("/apis/batch/v1/namespaces/payments/jobs/migrate", ofCheckout("Job", "batch/v1", "migrate", map[string]any{"status": map[string]any{"active": 1, "failed": 1, "conditions": conditions}}))
+	}
+	server, page := openPage(t, liveFormat.ID, "apiVersion: batch/v1\nkind: Job\nmetadata: {name: migrate}", func(s *kubetest.Server) {
+		job(s)
+		putEnded(s, "m1", "Job/migrate", "Error")
+	})
+	page.until(t, `"pod":"m1"`, "health", "value", "cause")
+	if health := page.says("health"); !strings.Contains(health, `"word":"progressing"`) || strings.Contains(health, `"problem":true`) {
+		t.Error(health)
+	}
+	job(server, map[string]any{"type": "Failed", "status": "True", "reason": "BackoffLimitExceeded"})
+	page.until(t, `"word":"degraded"`, "health")
+}
+
+// Slices that somebody wrote by hand have no owner. The label ties them to their Service.
+func TestAServiceWithoutASelectorHasItsEndpoints(t *testing.T) {
+	_, page := openPage(t, liveFormat.ID, oneService, func(s *kubetest.Server) {
+		s.Object("/api/v1/namespaces/payments/services/api", ofCheckout("Service", "v1", "api", nil))
+		for service, name := range map[string]string{"api": "api-1", "another": "another-1"} {
+			s.Object("/apis/discovery.k8s.io/v1/namespaces/payments/endpointslices/"+name, map[string]any{
+				"apiVersion": "discovery.k8s.io/v1", "kind": "EndpointSlice", "metadata": map[string]any{"name": name, "uid": name, "labels": map[string]any{"kubernetes.io/service-name": service}},
+				"endpoints": []any{map[string]any{"addresses": []any{"192.0.2.1"}, "conditions": map[string]any{"ready": true}}},
+			})
+		}
+	})
+	page.until(t, `"ready":1`, "services")
+}
+
+// Somebody deletes the Service of an open release, and an upgrade makes it again. The page goes on telling what happens.
+func TestAPageOutlivesAServiceThatComesBack(t *testing.T) {
+	const services, slices = "/api/v1/namespaces/payments/services/", "/apis/discovery.k8s.io/v1/namespaces/payments/endpointslices/"
+	const deployment = "/apis/apps/v1/namespaces/payments/deployments/web"
+	runs := func(ready int) map[string]any {
+		return ofCheckout("Deployment", "apps/v1", "web", map[string]any{
+			"spec": map[string]any{"replicas": 2}, "status": map[string]any{"replicas": 2, "updatedReplicas": 2, "readyReplicas": ready, "availableReplicas": ready, "unavailableReplicas": 2 - ready},
+		})
+	}
+	// Kubernetes gives a slice both: the label, and the Service as its controller.
+	slice := func(name, service string, ready int) map[string]any {
+		endpoints := make([]any, ready)
+		for i := range endpoints {
+			endpoints[i] = map[string]any{"addresses": []any{fmt.Sprintf("192.0.2.%d", i+1)}, "conditions": map[string]any{"ready": true}}
+		}
+		return map[string]any{"apiVersion": "discovery.k8s.io/v1", "kind": "EndpointSlice", "endpoints": endpoints, "metadata": map[string]any{
+			"name": name, "uid": name, "labels": map[string]any{"kubernetes.io/service-name": "api"}, "ownerReferences": []any{map[string]any{"kind": "Service", "name": "api", "uid": service, "controller": true}},
+		}}
+	}
+	manifest := oneDeployment + "\n---\n" + oneService
+	server, page := openPage(t, liveFormat.ID, manifest, func(s *kubetest.Server) {
+		s.Object(services+"api", ofCheckout("Service", "v1", "api", nil))
+		s.Object(slices+"api-1", slice("api-1", "Service/api", 1))
+		s.Object(deployment, runs(2))
+	})
+	page.until(t, `"notReady":0,"pods":[],"ready":1`, "services")
+
+	server.Object(services+"api", nil)
+	server.Object(slices+"api-1", nil)
+	page.until(t, `"items":[]`, "services")
+
+	server.Put(helmtest.Release("payments", "checkout", 1, "superseded", map[string]any{"manifest": manifest}), helmtest.Release("payments", "checkout", 2, "deployed", map[string]any{"manifest": manifest}))
+	again := ofCheckout("Service", "v1", "api", nil)
+	again["metadata"].(map[string]any)["uid"] = "Service/api-again"
+	server.Object(services+"api", again)
+	page.until(t, `"notReady":0,"pods":[],"ready":0`, "services")
+	server.Object(slices+"api-2", slice("api-2", "Service/api-again", 1))
+	page.until(t, `"ready":1`, "services")
+	server.Object(slices+"api-2", slice("api-2", "Service/api-again", 2))
+	page.until(t, `"ready":2`, "services")
+
+	server.Object(deployment, runs(1))
+	page.until(t, `"ready":1`, "health")
+	server.Object(deployment, nil)
+	page.until(t, `"word":"missing"`, "health")
+}
+
+// A login may read an object by name and not list its kind. Nothing tells then what changes.
+func TestWhatIsNotFollowedIsNotToldAsLive(t *testing.T) {
+	denied := func(kinds ...string) func(string) bool {
+		return func(words string) bool {
+			for _, kind := range kinds {
+				if strings.HasPrefix(words, "list "+kind) || strings.HasPrefix(words, "watch "+kind) {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	_, services := openPage(t, liveFormat.ID, oneService, func(s *kubetest.Server) {
+		s.Object("/api/v1/namespaces/payments/services/api", ofCheckout("Service", "v1", "api", nil))
+		s.Deny = denied("services")
+	})
+	services.until(t, `"needs":"list and watch services in payments","state":"denied"`, "services")
+	services.until(t, `"followed":false`, "objects")
+
+	_, workloads := openPage(t, liveFormat.ID, oneDeployment, func(s *kubetest.Server) {
+		workload{s}.deployment("checkout", 1, 1, 1, 1, "NewReplicaSetAvailable")
+		s.Deny = denied("deployments")
+	})
+	workloads.until(t, `"needs":"list and watch deployments.apps in payments","state":"denied"`, "health")
+	workloads.until(t, `"followed":false`, "objects")
+	workloads.until(t, `"word":"ready"`, "objects")
+}
+
+func TestAnAutoscalerCanGoDownToNothing(t *testing.T) {
+	_, page := openPage(t, liveFormat.ID, oneDeployment, func(s *kubetest.Server) {
+		workload{s}.deployment("checkout", 1, 1, 0, 0, "NewReplicaSetAvailable")
+		for name, spec := range map[string]map[string]any{"zero": {"minReplicas": 0}, "unset": {}} {
+			spec["maxReplicas"], spec["scaleTargetRef"] = 5, map[string]any{"kind": "Deployment", "name": "web"}
+			s.Object("/apis/autoscaling/v1/namespaces/payments/horizontalpodautoscalers/"+name, map[string]any{"apiVersion": "autoscaling/v1", "kind": "HorizontalPodAutoscaler", "metadata": map[string]any{"name": name, "uid": name}, "spec": spec})
+		}
+	})
+	page.until(t, `"min":1,"name":"unset"`, "autoscalers")
+	page.until(t, `"min":0,"name":"zero"`, "autoscalers")
+}
+
+func TestAWorkloadWithoutTheMarksOfHelmIsCounted(t *testing.T) {
+	server, page := openPage(t, healthFormat.ID, oneDeployment, func(s *kubetest.Server) { workload{s}.deployment("checkout", 1, 1, 1, 1, "NewReplicaSetAvailable") })
+	page.until(t, `"word":"ready"`, "health")
+	if health := page.says("health"); strings.Contains(health, "unmarked") {
+		t.Error(health)
+	}
+	workload{server}.deployment("", 1, 1, 1, 1, "NewReplicaSetAvailable")
+	server.Object("/apis/apps/v1/namespaces/payments/deployments/web", map[string]any{
+		"apiVersion": "apps/v1", "kind": "Deployment", "metadata": map[string]any{"name": "web", "uid": "another", "generation": 1}, "spec": map[string]any{"replicas": 1},
+		"status": map[string]any{"observedGeneration": 1, "replicas": 1, "updatedReplicas": 1, "readyReplicas": 1, "availableReplicas": 1},
+	})
+	page.until(t, `"unmarked":1`, "health")
+}
+
+// Flux keeps the records in the namespace of its own object, and installs into another one.
+func TestARecordCanBeStoredBesideAnotherNamespace(t *testing.T) {
+	server := kubetest.New(t)
+	everyKind(server)
+	server.Put(helmtest.Release("flux-system", "checkout", 1, "deployed", map[string]any{"namespace": "payments", "manifest": oneDeployment}))
+	workload{server}.deployment("checkout", 1, 1, 1, 1, "NewReplicaSetAvailable")
+	p := testProvider(t, server.URL)
+	ctx, target := start(t, p)
+	target.Scope = resource.QueryScope{oneOf("namespace", "flux-system"), oneOf("name", "checkout")}
+	for _, format := range []string{healthFormat.ID, liveFormat.ID, detailFormat.ID} {
+		target.Representation = format
+		out := &page{}
+		follow(t, p, ctx, target, out)
+		out.until(t, `"namespace":"flux-system"`, "metadata")
+		out.until(t, `"payments"`, "installedIn")
+		if format != detailFormat.ID {
+			out.until(t, `"word":"ready"`, "health")
+		}
+	}
+	reference := p.from(target).reference(releases.Key{Namespace: "flux-system", Name: "checkout"})
+	input, _ := resource.ValueFromNative(map[string]any{"revision": 1, "apiVersion": "apps/v1", "kind": "Deployment", "name": "web"})
+	if _, err := p.Action(ctx, resource.ActionRequest{Route: target.Route, Reference: reference, Action: manifestAction, Input: input}); err != nil {
+		t.Error(err)
+	}
+}
+
+// A host keeps sources open that nobody looks at. Only the releases that were opened last cost watches.
+func TestOnlyTheLastOpenedReleasesAreFollowed(t *testing.T) {
+	const visited, follows, perRelease = 30, 4, 7 // Deployments, ReplicaSets, Pods, Services, slices, ingresses and the like, one namespace each
+	server := kubetest.New(t)
+	everyKind(server)
+	manifest := oneDeployment + "\n---\n" + oneService
+	for i := range visited {
+		server.Put(helmtest.Release(fmt.Sprintf("team-%02d", i), "checkout", 1, "deployed", map[string]any{"manifest": manifest}))
+	}
+	p := testProvider(t, server.URL)
+	ctx, target := start(t, p)
+	target.Representation = liveFormat.ID
+	pages := make([]*page, visited)
+	one := func(i int) resource.QueryScope {
+		return resource.QueryScope{oneOf("namespace", fmt.Sprintf("team-%02d", i)), oneOf("name", "checkout")}
+	}
+	for i := range pages {
+		pages[i] = &page{}
+		target.Scope = one(i)
+		follow(t, p, ctx, target, pages[i])
+		pages[i].until(t, "missing", "health")
+	}
+	// One watch of its records for each release, and those of the cluster for a few.
+	want := visited + follows*(perRelease+1)
+	until(t, func() bool { return server.Watches() == want }, func() string { return fmt.Sprintf("%d watches, want %d", server.Watches(), want) })
+	for i, page := range pages {
+		if rests := i < visited-follows; (page.stale() != "") != rests || rests && !strings.Contains(page.stale(), "only the 4 releases opened last are followed") {
+			t.Errorf("release %d: %q", i, page.stale())
+		}
+	}
+
+	// A read brings it back, and another one rests for it.
+	server.Object("/apis/apps/v1/namespaces/team-00/deployments/web", map[string]any{
+		"apiVersion": "apps/v1", "kind": "Deployment", "metadata": map[string]any{"name": "web", "uid": "web", "generation": 1, "annotations": map[string]any{"meta.helm.sh/release-name": "checkout", "meta.helm.sh/release-namespace": "team-00"}},
+		"spec": map[string]any{"replicas": 1}, "status": map[string]any{"observedGeneration": 1, "replicas": 1, "updatedReplicas": 1, "readyReplicas": 1, "availableReplicas": 1},
+	})
+	if health := pages[0].says("health"); !strings.Contains(health, "missing") {
+		t.Fatalf("a release that rests moved: %s", health)
+	}
+	revived := func(i, rests int) {
+		t.Helper()
+		until(t, func() bool {
+			return pages[i].stale() == "" && pages[i].says("stale") == "null" && pages[rests].stale() != "" && pages[rests].says("stale") != "null" && server.Watches() == want
+		}, func() string {
+			return fmt.Sprintf("%q, %q, %d watches", pages[i].stale(), pages[rests].stale(), server.Watches())
+		})
+	}
+	pages[0].until(t, `T`, "stale")
+	if stale := pages[visited-1].says("stale"); stale != "null" {
+		t.Fatalf("a release that is followed is stale since %s", stale)
+	}
+	reference := p.from(target).reference(releases.Key{Namespace: "team-00", Name: "checkout"})
+	if _, err := p.Get(ctx, resource.GetRequest{Route: target.Route, Reference: reference, Representation: liveFormat.ID}); err != nil {
+		t.Fatal(err)
+	}
+	pages[0].until(t, `"word":"ready"`, "health")
+	revived(0, visited-follows)
+	// A page reads one release as a query without updates.
+	target.Scope = one(1)
+	if _, err := p.Enumerate(ctx, resource.EnumerateRequest{Target: target}); err != nil {
+		t.Fatal(err)
+	}
+	revived(1, visited-follows+1)
+	for i, page := range pages {
+		page.mu.Lock()
+		if page.alone != 0 { // A host would not tell its window.
+			t.Errorf("release %d got %d coverages without a row", i, page.alone)
+		}
+		page.mu.Unlock()
+	}
+}
+
+// A host drops a row that is what it was, and with it a coverage that changed.
+func TestAnOutageMarksOneRowOfAList(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		server := kubetest.Unserved(t)
+		everyKind(server)
+		for _, name := range []string{"a", "b", "c"} {
+			server.Put(helmtest.Release("payments", name, 1, "deployed", nil))
+		}
+		var down atomic.Bool
+		p := testProviderOn(t, kubetest.Local(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if down.Load() {
+				http.Error(w, "private", http.StatusServiceUnavailable)
+				return
+			}
+			server.ServeHTTP(w, r)
+		})))
+		ctx, target := start(t, p)
+		rows := &marks{rows: make(map[string]bool)}
+		follow(t, p, ctx, target, rows)
+		stale := func() (n int) {
+			rows.mu.Lock()
+			defer rows.mu.Unlock()
+			for _, marked := range rows.rows {
+				if marked {
+					n++
+				}
+			}
+			return n
+		}
+		time.Sleep(5 * time.Second)
+		if n := stale(); n != 0 {
+			t.Fatalf("%d rows are stale before the outage", n)
+		}
+		down.Store(true)
+		server.CloseWatches()
+		time.Sleep(5 * time.Second)
+		if n := stale(); n != 1 {
+			t.Fatalf("%d rows are stale in the outage", n)
+		}
+		down.Store(false)
+		time.Sleep(time.Minute)
+		if n := stale(); n != 0 {
+			t.Fatalf("%d rows are stale after the outage", n)
+		}
+	})
+}
+
+// marks keeps which rows of a list say that they are stale.
+type marks struct {
+	resource.SourceEmitter
+	mu   sync.Mutex
+	rows map[string]bool
+}
+
+func (m *marks) keep(record resource.SourceRecord) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, m.rows[record.Reference.Address.ID] = record.Body.Map["stale"]
+}
+
+func (m *marks) Snapshot(_ context.Context, rows []resource.SourceObservation) error {
+	for _, row := range rows {
+		m.keep(row.Record)
+	}
+	return nil
+}
+
+func (m *marks) EndSnapshot(context.Context, resource.SourceCoverage, string) error { return nil }
+
+func (m *marks) Changes(_ context.Context, changes []resource.SourceChange, _ *resource.SourceCoverage) error {
+	for _, change := range changes {
+		if change.Observation != nil {
+			m.keep(change.Observation.Record)
+		}
+	}
+	return nil
+}

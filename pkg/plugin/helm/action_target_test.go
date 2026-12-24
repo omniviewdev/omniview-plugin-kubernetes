@@ -43,7 +43,7 @@ import (
 // An action that answers what a release holds, its values, its manifest or its hooks, rendered Secrets included, is not
 // offered to AI agents.
 func TestReleaseContentActionsAreNotOfferedToAgents(t *testing.T) {
-	descriptors, err := NewHelmAncillary(zap.NewNop().Sugar(), nil).GetActions(context.Background(), nil, ReleaseType)
+	descriptors, err := NewHelmAncillary(zap.NewNop().Sugar()).GetActions(context.Background(), nil, ReleaseType)
 	require.NoError(t, err)
 	offered := map[string]bool{}
 	for _, descriptor := range descriptors {
@@ -57,7 +57,7 @@ func TestReleaseContentActionsAreNotOfferedToAgents(t *testing.T) {
 }
 
 func TestHelmRegisteredActionsMatchCatalog(t *testing.T) {
-	h := NewHelmAncillary(zap.NewNop().Sugar(), nil)
+	h := NewHelmAncillary(zap.NewNop().Sugar())
 	wantOpenWorld := map[string][]string{
 		ReleaseType:    {"upgrade", "install", "dry-run-install", "dry-run-upgrade"},
 		RepositoryType: {"refresh-repository", "add"},
@@ -151,7 +151,7 @@ func TestHelmRefreshRepositoryUsesOnlyCatalogID(t *testing.T) {
 	repos.Add(&repo.Entry{Name: "fixture", URL: server.URL})
 	require.NoError(t, repos.WriteFile(repoFile(), 0600))
 
-	h := NewHelmAncillary(zap.NewNop().Sugar(), nil)
+	h := NewHelmAncillary(zap.NewNop().Sugar())
 	request := resource.ActionRequest{
 		Reference: resource.ResourceReference{Address: resource.ResourceAddress{
 			Type: RepositoryType, ID: "fixture",
@@ -185,7 +185,7 @@ func TestHelmRefreshRepositoryUsesOnlyCatalogID(t *testing.T) {
 }
 
 func TestHelmTypeActionScopeAndInputAdmission(t *testing.T) {
-	h := NewHelmAncillary(zap.NewNop().Sugar(), nil)
+	h := NewHelmAncillary(zap.NewNop().Sugar())
 	for _, typ := range []string{ReleaseType, RepositoryType} {
 		dimension, value, id := "namespace", "team", "install"
 		if typ == RepositoryType {
@@ -216,7 +216,7 @@ func TestHelmTypeActionScopeAndInputAdmission(t *testing.T) {
 }
 
 func TestHelmInstallHandlersRequireExplicitName(t *testing.T) {
-	r := NewHelmAncillary(zap.NewNop().Sugar(), nil).release
+	r := NewHelmAncillary(zap.NewNop().Sugar()).release
 	values := []string{"team"}
 	request := resource.ActionRequest{
 		TypeTarget: &resource.TypeActionTarget{Type: ReleaseType, Scope: resource.QueryScope{{Dimension: "namespace", Match: resource.ScopeOneOf, Values: &values}}},
@@ -229,7 +229,7 @@ func TestHelmInstallHandlersRequireExplicitName(t *testing.T) {
 }
 
 func TestHelmTypeActionInputCannotWidenNativeScope(t *testing.T) {
-	h := NewHelmAncillary(zap.NewNop().Sugar(), nil)
+	h := NewHelmAncillary(zap.NewNop().Sugar())
 	for _, typ := range []string{ReleaseType, RepositoryType} {
 		dimension, selected, action := "namespace", "team", "install"
 		if typ == RepositoryType {
@@ -263,7 +263,7 @@ func TestHelmActionDiagnostics(t *testing.T) {
 	directory := chartPagingFixture(t)
 	require.NoError(t, repo.NewIndexFile().WriteFile(filepath.Join(directory, "z-selected-index.yaml"), 0600))
 	core, logs := observer.New(zap.InfoLevel)
-	h := NewHelmAncillary(zap.New(core).Sugar(), nil)
+	h := NewHelmAncillary(zap.New(core).Sugar())
 	request := resource.ActionRequest{
 		Reference: resource.ResourceReference{Address: resource.ResourceAddress{
 			Type: RepositoryType, ID: "z-selected",
@@ -326,12 +326,21 @@ type helmReleaseActionFixture struct {
 	denyHistory     atomic.Bool
 }
 
+// observed is what a reader has of a release before it acts: the revision that a row names.
+func observed(ctx context.Context, client *clients.ClientSet, reference resource.ResourceReference) (resource.Record, error) {
+	_, snapshot, err := NewReleaseResourcer(zap.NewNop().Sugar()).stored(ctx, client, namespaceOf(reference), reference.Address.ID, nil, true)
+	if err != nil {
+		return resource.Record{}, err
+	}
+	return resource.Record{SourceRevision: snapshot.sourceRevision()}, nil
+}
+
 func newHelmReleaseActionFixture(t *testing.T) *helmReleaseActionFixture {
 	t.Helper()
 	t.Setenv("HELM_DRIVER", "secrets")
 	fixture := &helmReleaseActionFixture{
 		ctx:       resource.WithSession(context.Background(), resource.Session{Connection: &types.Connection{ID: "owned-cluster"}}),
-		ancillary: NewHelmAncillary(zap.NewNop().Sugar(), nil),
+		ancillary: NewHelmAncillary(zap.NewNop().Sugar()),
 		reference: resource.ResourceReference{Address: resource.ResourceAddress{
 			Provider: "kubernetes", Authority: "fixture-authority", Type: ReleaseType, ID: "installed",
 			Scope: []resource.ScopeEntry{{Dimension: "namespace", Value: "selected"}},
@@ -452,7 +461,7 @@ func (fixture *helmReleaseActionFixture) store(t *testing.T, rel *release.Releas
 
 func (fixture *helmReleaseActionFixture) uninstallRequest(t *testing.T) resource.ActionRequest {
 	t.Helper()
-	record, err := fixture.ancillary.Get(fixture.ctx, fixture.client, resource.GetRequest{Reference: fixture.reference})
+	record, err := observed(fixture.ctx, fixture.client, fixture.reference)
 	require.NoError(t, err)
 	require.NotNil(t, record.SourceRevision)
 	return resource.ActionRequest{
@@ -636,7 +645,7 @@ func TestHelmReleaseDraftActionsRejectChangedSource(t *testing.T) {
 		for _, change := range []string{"upgrade", "reinstall", "storage replacement", "missing current evidence"} {
 			t.Run(actionID+"/"+change, func(t *testing.T) {
 				fixture := newHelmReleaseActionFixture(t)
-				record, err := fixture.ancillary.Get(fixture.ctx, fixture.client, resource.GetRequest{Reference: fixture.reference})
+				record, err := observed(fixture.ctx, fixture.client, fixture.reference)
 				require.NoError(t, err)
 				require.NotNil(t, record.SourceRevision)
 				replacement := *fixture.installed
@@ -681,7 +690,7 @@ func TestHelmReleaseDraftActionsRequireRevisionEvidence(t *testing.T) {
 				}
 				input, err := resource.ValueFromNative(params)
 				require.NoError(t, err)
-				_, err = NewHelmAncillary(zap.NewNop().Sugar(), nil).Action(context.Background(), nil, resource.ActionRequest{
+				_, err = NewHelmAncillary(zap.NewNop().Sugar()).Action(context.Background(), nil, resource.ActionRequest{
 					Reference: resource.ResourceReference{Address: resource.ResourceAddress{
 						Type: ReleaseType, ID: "installed", Scope: []resource.ScopeEntry{{Dimension: "namespace", Value: "selected"}},
 					}},
@@ -695,7 +704,7 @@ func TestHelmReleaseDraftActionsRequireRevisionEvidence(t *testing.T) {
 
 func TestHelmReleaseValuesKeepCurrentDraftSource(t *testing.T) {
 	fixture := newHelmReleaseActionFixture(t)
-	record, err := fixture.ancillary.Get(fixture.ctx, fixture.client, resource.GetRequest{Reference: fixture.reference})
+	record, err := observed(fixture.ctx, fixture.client, fixture.reference)
 	require.NoError(t, err)
 	require.NotNil(t, record.SourceRevision)
 	input, err := resource.ValueFromNative(map[string]interface{}{"all": true, "expectedSourceRevision": *record.SourceRevision})
@@ -706,13 +715,13 @@ func TestHelmReleaseValuesKeepCurrentDraftSource(t *testing.T) {
 	require.NoError(t, err)
 	native, err := resource.NativeFromValue(value)
 	require.NoError(t, err)
-	require.Equal(t, map[string]interface{}{"marker": "original", "default": "chart-default"}, native.(map[string]interface{})["data"].(map[string]interface{})["values"])
+	require.Equal(t, map[string]interface{}{"marker": "<hidden>", "default": "<hidden>"}, native.(map[string]interface{})["data"].(map[string]interface{})["values"])
 	require.Zero(t, fixture.mutations.Load())
 }
 
 func TestHelmReleaseValuesRejectReplacementDuringRead(t *testing.T) {
 	fixture := newHelmReleaseActionFixture(t)
-	record, err := fixture.ancillary.Get(fixture.ctx, fixture.client, resource.GetRequest{Reference: fixture.reference})
+	record, err := observed(fixture.ctx, fixture.client, fixture.reference)
 	require.NoError(t, err)
 	require.NotNil(t, record.SourceRevision)
 	original := fixture.current.Load()
@@ -739,7 +748,7 @@ func TestHelmReleaseValuesRemainReadableWithoutGenerationEvidence(t *testing.T) 
 		Reference: fixture.reference, Action: "get-values", Input: resource.Value{Kind: "map"},
 	})
 	require.NoError(t, err)
-	require.Equal(t, "original", value.Map["data"].Map["values"].Map["marker"].String)
+	require.Equal(t, "<hidden>", value.Map["data"].Map["values"].Map["marker"].String)
 	require.Zero(t, fixture.mutations.Load())
 }
 
@@ -797,7 +806,8 @@ func TestHelmReleaseUpgradeActionsKeepCurrentSource(t *testing.T) {
 			} else {
 				require.Equal(t, 1, current.Version)
 				require.Equal(t, "original", current.Config["marker"])
-				require.Contains(t, value.Map["data"].Map["manifest"].String, "current-draft")
+				require.Contains(t, value.Map["data"].Map["manifest"].String, "marker: <hidden>")
+				require.NotContains(t, value.Map["data"].Map["manifest"].String, "current-draft")
 			}
 		})
 	}
@@ -812,7 +822,7 @@ func TestHelmReleaseUpgradeActionsRecheckAfterChartAcquisition(t *testing.T) {
 			t.Setenv("HELM_REPOSITORY_CACHE", repositoryDirectory)
 			t.Setenv("HELM_REPOSITORY_CONFIG", repositoryConfig)
 			require.NoError(t, os.WriteFile(repositoryConfig, []byte("apiVersion: v1\nrepositories: []\n"), 0600))
-			record, err := fixture.ancillary.Get(fixture.ctx, fixture.client, resource.GetRequest{Reference: fixture.reference})
+			record, err := observed(fixture.ctx, fixture.client, fixture.reference)
 			require.NoError(t, err)
 			require.NotNil(t, record.SourceRevision)
 			original := fixture.current.Load()
@@ -833,7 +843,7 @@ func TestHelmReleaseUpgradeActionsRecheckAfterChartAcquisition(t *testing.T) {
 			t.Cleanup(chartServer.Close)
 			input, err := resource.ValueFromNative(map[string]interface{}{
 				"chart": chartServer.URL + "/fixture-1.0.0.tgz", "expectedSourceRevision": *record.SourceRevision,
-				"values": map[string]interface{}{"marker": "old-draft"},
+				"values": map[string]interface{}{"marker": "old-draft"}, "reuse_values": false,
 			})
 			require.NoError(t, err)
 			_, err = fixture.ancillary.Action(fixture.ctx, fixture.client, resource.ActionRequest{
@@ -844,4 +854,24 @@ func TestHelmReleaseUpgradeActionsRecheckAfterChartAcquisition(t *testing.T) {
 			require.Zero(t, fixture.mutations.Load())
 		})
 	}
+}
+
+func TestHelmWritesAreClosedToAgentsAndToMaskedValues(t *testing.T) {
+	fixture := newHelmReleaseActionFixture(t)
+	record, err := observed(fixture.ctx, fixture.client, fixture.reference)
+	require.NoError(t, err)
+	actions, err := fixture.ancillary.GetActions(fixture.ctx, fixture.client, ReleaseType)
+	require.NoError(t, err)
+	for _, action := range actions {
+		require.False(t, action.AgentEligible(), action.ID)
+	}
+	for _, id := range []string{"upgrade", "dry-run-upgrade"} {
+		input, err := resource.ValueFromNative(map[string]interface{}{
+			"chart": "fixture", "expectedSourceRevision": *record.SourceRevision, "values": map[string]interface{}{"auth": map[string]interface{}{"password": "<hidden>"}},
+		})
+		require.NoError(t, err)
+		_, err = fixture.ancillary.Action(fixture.ctx, fixture.client, resource.ActionRequest{Reference: fixture.reference, Action: id, Input: input})
+		require.Equal(t, "INVALID_INPUT", resource.ErrorCode(err), id)
+	}
+	require.Zero(t, fixture.mutations.Load())
 }

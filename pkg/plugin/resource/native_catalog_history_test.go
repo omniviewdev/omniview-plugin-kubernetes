@@ -109,8 +109,8 @@ func declaredCatalogTypes(t *testing.T) map[string]resourcev2.ResourceType {
 	}}}
 	bindings, _, err := discoverNativeTypes(context.Background(), discovery)
 	require.NoError(t, err)
-	provider := &kubernetesProvider{logger: zap.NewNop().Sugar(), helmTypes: helm.HelmResourceTypes()}
-	provider.helmAncillary = helm.NewHelmAncillary(provider.logger, provider.nativeKinds)
+	provider := &kubernetesProvider{logger: zap.NewNop().Sugar(), helmTypes: helmResourceTypes()}
+	provider.helmAncillary = helm.NewHelmAncillary(provider.logger)
 	scope := resourcev2.QueryScope{{Dimension: "namespace", Match: resourcev2.ScopeAny}}
 	snapshot, err := provider.assembleNativeCatalog(context.Background(), "route", bindings, nil, scope)
 	require.NoError(t, err, "the catalog with its history declarations is not admitted")

@@ -122,8 +122,8 @@ func (f *refreshHTTPFixture) count(path string) int {
 }
 
 func refreshTestProvider() *kubernetesProvider {
-	p := &kubernetesProvider{Controller: new(resourcev2.Controller[clients.ClientSet]), catalogs: map[string]*nativeCatalogSnapshot{}, logger: zap.NewNop().Sugar(), connections: &kubeConnectionProvider{}, helmTypes: helm.HelmResourceTypes()}
-	p.helmAncillary = helm.NewHelmAncillary(p.logger, p.nativeKinds)
+	p := &kubernetesProvider{Controller: new(resourcev2.Controller[clients.ClientSet]), catalogs: map[string]*nativeCatalogSnapshot{}, logger: zap.NewNop().Sugar(), connections: &kubeConnectionProvider{}, helmTypes: helmResourceTypes()}
+	p.helmAncillary = helm.NewHelmAncillary(p.logger)
 	return p
 }
 

@@ -1,0 +1,146 @@
+@layer ov.plugin {
+  /* A list page: its header and totals, then the list, which takes what is left of the place it is given. */
+  .page {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: var(--ov-spacing-12);
+    min-inline-size: 0;
+    min-block-size: 0;
+  }
+
+  /* A tab that fills the frame. Shorter than this it scrolls inside the frame. */
+  .fill {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    gap: var(--ov-spacing-12);
+    min-inline-size: 0;
+    min-block-size: 320px;
+  }
+
+  .fill[data-tall] {
+    min-block-size: 440px;
+  }
+
+  .docked {
+    display: flex;
+    flex: 1 1 0;
+    gap: var(--ov-spacing-16);
+    min-inline-size: 0;
+    min-block-size: 0;
+  }
+
+  .list {
+    display: grid;
+    flex: 1;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    min-inline-size: 0;
+    min-block-size: 0;
+  }
+
+  .panel {
+    flex: 0 0 340px;
+    margin-block-end: var(--ov-spacing-12);
+    border: 1px solid var(--ov-border-subtle);
+    border-radius: var(--ov-radius-popup);
+    overflow: hidden;
+  }
+
+  .panel[hidden] {
+    display: none;
+  }
+
+  /* Focus lands on the panel when it opens. It is a place, not a control. */
+  .panel:focus {
+    outline: none;
+  }
+
+  .document {
+    block-size: 360px;
+  }
+
+  .message {
+    display: grid;
+    flex: 1;
+    place-content: center;
+  }
+
+  .lane,
+  .group,
+  .push {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--ov-spacing-8) var(--ov-spacing-16);
+  }
+
+  .group,
+  .push {
+    gap: var(--ov-spacing-8);
+  }
+
+  .push {
+    margin-inline-start: auto;
+  }
+
+  /* What is asked about, beside what is selected in it. */
+  .split {
+    display: grid;
+    flex: 1 1 0;
+    grid-template-columns: minmax(0, 1fr) clamp(304px, 27vw, 352px);
+    grid-template-rows: minmax(0, 1fr);
+    min-block-size: 0;
+    overflow: hidden;
+    border: 1px solid var(--ov-border-subtle);
+    border-radius: var(--ov-radius-control);
+  }
+
+  .view,
+  .inspector {
+    min-inline-size: 0;
+    min-block-size: 0;
+  }
+
+  .inspector {
+    border-inline-start: 1px solid var(--ov-border-subtle);
+  }
+
+  /* Every state starts on one line, so the column can be scanned down. */
+  .state {
+    display: block;
+    inline-size: 184px;
+  }
+
+  /* A name, a path or a value as it is stored. */
+  .code {
+    font-family: var(--ov-font-code);
+    font-size: var(--ov-fs-12);
+    line-height: var(--ov-lh-16);
+  }
+
+  .code[data-strong] {
+    font-weight: 600;
+  }
+
+  .path {
+    composes: code;
+    overflow: hidden;
+    color: var(--ov-fg-muted);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Glyphs with a count, and the word beside them. */
+  .mark {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ov-spacing-4);
+  }
+
+  .moved {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--ov-spacing-12);
+  }
+}
