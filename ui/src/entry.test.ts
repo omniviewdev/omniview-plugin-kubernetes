@@ -286,7 +286,7 @@ describe('the contribution', () => {
     expect(withTab.sort()).toEqual(['cronjob', 'daemonset', 'deployment', 'job', 'pod', 'replicaset', 'statefulset']);
     for (const id of withTab) {
       const page = contributionV1.pages[id as keyof typeof contributionV1.pages];
-      expect(page.kind === 'detail' ? page.definition.tabs.map((tab) => tab.id) : [], id).toEqual(['overview', 'containers', 'permissions', 'editor']);
+      expect(page.kind === 'detail' ? page.definition.tabs.map((tab) => tab.id) : [], id).toEqual(['overview', 'containers', 'permissions', 'events', 'editor']);
     }
   });
 

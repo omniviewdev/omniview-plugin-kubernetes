@@ -4,6 +4,7 @@ import { resourceVisualKey } from '@omniviewdev/runtime/ui/v2';
 import { createElement, Fragment, useEffect, useMemo } from 'react';
 
 import { connectionFace, namespacesFace, useChosenConnection } from '../../connection';
+import { eventsTab, workloadEventsTab } from '../../events/tab';
 import { useCapabilities } from '../../extensions/capabilities';
 import type { ObjectPlacement } from '../../extensions/details';
 import { locateObject } from '../../extensions/object';
@@ -227,7 +228,10 @@ export function useKindDetailPage(
           layer,
           operation: sessions.operation ?? (terminating ? DELETION_IN_PROGRESS : undefined),
           ownerTabs: primaryTab && objectTabContent(primaryTab, plugin, view, readableRoute, connection.unambiguous),
-          secondaryTabs: secondaryTab && objectTabContent(secondaryTab, plugin, view, readableRoute, connection.unambiguous),
+          secondaryTabs: {
+            ...(secondaryTab && objectTabContent(secondaryTab, plugin, view, readableRoute, connection.unambiguous)),
+            ...objectTabContent(kind.detail.podTemplate === undefined ? eventsTab : workloadEventsTab, plugin, view, readableRoute, connection.unambiguous),
+          },
         })
       : undefined;
   const source: DetailSource = {

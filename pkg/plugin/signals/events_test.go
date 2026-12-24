@@ -15,7 +15,6 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	eventsv1 "k8s.io/api/events/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	k8stypes "k8s.io/apimachinery/pkg/types"
 
@@ -28,11 +27,14 @@ import (
 type eventsAPI struct {
 	mu      sync.Mutex
 	cond    *sync.Cond
-	changes []eventsv1.Event
+	changes []corev1.Event
 	// lists and watches count the requests, and selectors are the field selectors that were asked.
 	lists, watches, open int
 	selectors            []string
 	forbidden            bool
+	// paths are the paths that were asked, and only is the one path whose events may be read.
+	paths []string
+	only  string
 	// refusedSelector is the one field selector whose events may not be read.
 	refusedSelector string
 	// expired ends the watches that are open with 410, once.
@@ -82,7 +84,7 @@ func (a *eventsAPI) Add(message string, at int64) {
 }
 
 // put writes a new event, or a change of the one with its UID.
-func (a *eventsAPI) put(event eventsv1.Event) {
+func (a *eventsAPI) put(event corev1.Event) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	event.ResourceVersion = strconv.Itoa(len(a.changes) + 1)
@@ -103,17 +105,17 @@ func (a *eventsAPI) requests() (lists, watches, open int) {
 	return a.lists, a.watches, a.open
 }
 
-func eventAbout(kind, name, id, message string, at time.Time) eventsv1.Event {
+func eventAbout(kind, name, id, message string, at time.Time) corev1.Event {
 	apiVersion := "v1"
 	if kind == "Deployment" {
 		apiVersion = "apps/v1"
 	}
-	return eventsv1.Event{
-		TypeMeta:   metav1.TypeMeta{Kind: "Event", APIVersion: "events.k8s.io/v1"},
+	return corev1.Event{
+		TypeMeta:   metav1.TypeMeta{Kind: "Event", APIVersion: "v1"},
 		ObjectMeta: metav1.ObjectMeta{Name: id, Namespace: "ns", UID: k8stypes.UID(id)},
-		EventTime:  metav1.NewMicroTime(at), Type: "Warning", Reason: "BackOff", Note: message,
+		EventTime:  metav1.NewMicroTime(at), Type: "Warning", Reason: "BackOff", Message: message,
 		ReportingController: "kubelet",
-		Regarding: corev1.ObjectReference{
+		InvolvedObject: corev1.ObjectReference{
 			APIVersion: apiVersion, Kind: kind, Namespace: "ns", Name: name, UID: k8stypes.UID("uid-" + name),
 		},
 	}
@@ -174,7 +176,8 @@ func (a *eventsAPI) answer(request *http.Request) (int, io.ReadCloser) {
 	defer a.mu.Unlock()
 	query := request.URL.Query()
 	a.selectors = append(a.selectors, query.Get("fieldSelector"))
-	if a.forbidden || a.refusedSelector != "" && query.Get("fieldSelector") == a.refusedSelector {
+	a.paths = append(a.paths, request.URL.Path)
+	if a.only != "" && request.URL.Path != a.only || a.forbidden || a.refusedSelector != "" && query.Get("fieldSelector") == a.refusedSelector {
 		return http.StatusForbidden, io.NopCloser(strings.NewReader(
 			`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Forbidden","code":403}`))
 	}
@@ -208,8 +211,8 @@ func (a *eventsAPI) answer(request *http.Request) (int, io.ReadCloser) {
 	for i := range a.changes {
 		latest[a.changes[i].UID] = i
 	}
-	list := eventsv1.EventList{
-		TypeMeta: metav1.TypeMeta{Kind: "EventList", APIVersion: "events.k8s.io/v1"},
+	list := corev1.EventList{
+		TypeMeta: metav1.TypeMeta{Kind: "EventList", APIVersion: "v1"},
 		ListMeta: metav1.ListMeta{ResourceVersion: strconv.Itoa(len(a.changes))},
 	}
 	for i := range a.changes {
@@ -380,7 +383,7 @@ func webPodSubject() sdk.QuerySubject {
 func TestEventsOfAnEarlierObjectOfTheNameAreNotShown(t *testing.T) {
 	p, cluster := withEvents(t)
 	earlier := eventAbout("Pod", "web-1-a", "earlier", "of the earlier Pod", at.Add(-time.Minute))
-	earlier.Regarding.UID = "uid-before"
+	earlier.InvolvedObject.UID = "uid-before"
 	cluster.events.put(earlier)
 	cluster.events.put(eventAbout("Pod", "web-1-a", "now", "of this Pod", at.Add(-time.Minute)))
 
@@ -397,7 +400,7 @@ func TestEventsOfAnEarlierObjectOfTheNameAreNotShown(t *testing.T) {
 		}
 	}
 	for _, selector := range cluster.events.selectors {
-		if selector != "regarding.uid=uid-web-1-a" {
+		if selector != "involvedObject.uid=uid-web-1-a" {
 			t.Errorf("selector: %q", selector)
 		}
 	}
@@ -443,7 +446,7 @@ func TestASeriesCountGrowsTheSameRow(t *testing.T) {
 			t.Fatal(err)
 		}
 		synctest.Wait()
-		event.Series = &eventsv1.EventSeries{Count: 4, LastObservedTime: metav1.NewMicroTime(at)}
+		event.Series = &corev1.EventSeries{Count: 4, LastObservedTime: metav1.NewMicroTime(at)}
 		cluster.events.put(event)
 		synctest.Wait()
 
@@ -496,7 +499,7 @@ func TestAForbiddenListIsDenied(t *testing.T) {
 // Where one resource's events may not be read and another's may, the others are answered.
 func TestEventsThatMayBeReadAreAnsweredBesideThoseThatMayNot(t *testing.T) {
 	p, cluster := withEvents(t)
-	cluster.events.refusedSelector = "regarding.uid=uid-web-1-b"
+	cluster.events.refusedSelector = "involvedObject.uid=uid-web-1-b"
 	cluster.events.put(eventAbout("Pod", "web-1-a", "mine", "of a", at.Add(-time.Minute)))
 
 	response, err := p.Query(t.Context(), rowsOfEvents(10, webPodSubject(), subject(resourcePods, "ns", "web-1-b", "uid-web-1-b")))
@@ -642,7 +645,7 @@ func TestASlowConsumerKeepsTheNewestOfEachEvent(t *testing.T) {
 		}
 		event := eventAbout("Pod", "web-1-a", "series", "restarting", at.Add(-time.Minute))
 		for i := range 50 {
-			event.Series = &eventsv1.EventSeries{Count: int32(i + 1), LastObservedTime: metav1.NewMicroTime(at)}
+			event.Series = &corev1.EventSeries{Count: int32(i + 1), LastObservedTime: metav1.NewMicroTime(at)}
 			cluster.events.put(event)
 			synctest.Wait()
 		}

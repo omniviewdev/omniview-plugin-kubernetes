@@ -152,7 +152,8 @@ function podShell(row: Row): MenuItem {
     ? NO_TERMINAL
     : extensionRootOf(row.record) === undefined ? NO_WITNESS : choices.some(({ target }) => target !== undefined) ? undefined : NO_RUNNING;
   const failed = (): void => {
-    holder.ask?.({ kind: 'said', title: 'Open shell', text: SHELL_FAILED });
+    // The host does not say why: the right this needs is what a person can check.
+    holder.ask?.({ kind: 'said', title: 'Open shell', text: `${SHELL_FAILED} A shell needs the right to create pods/exec in namespace ${row.namespace}.` });
   };
   const open = (container: string | undefined): void => {
     row.act((record) => {
