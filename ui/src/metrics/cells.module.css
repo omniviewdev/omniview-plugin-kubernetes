@@ -7,11 +7,10 @@
   white-space: nowrap;
 }
 
-/* The number over its bar: side by side they need more of the row than a 1280 px window has. */
+/* The number over its bar: side by side they need more of the row than a 1280 px window has. The two are 20 px, the line of a row, so a row with a bar is no taller than one without. */
 .measured {
   display: flex;
   flex-direction: column;
-  gap: var(--ov-spacing-2);
 }
 
 /* The number keeps its whole line box above the bar: squeezed, the foot of its letters is cut. */
