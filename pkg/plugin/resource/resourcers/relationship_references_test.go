@@ -1,6 +1,7 @@
 package resourcers
 
 import (
+	"maps"
 	"slices"
 	"testing"
 
@@ -179,5 +180,44 @@ func TestARoleBindingUsesTheRoleOrTheClusterRoleItsRoleRefNamesAndNotBoth(t *tes
 	got := found(t, clusterBinding, `{"roleRef":{"apiGroup":"rbac.authorization.k8s.io","kind":"ClusterRole","name":"admin"}}`)["k8s:rbac.authorization.k8s.io/clusterroles"]
 	if !slices.Equal(got, []string{"uses: admin"}) {
 		t.Fatalf("a ClusterRoleBinding uses the ClusterRole it names: got %v", got)
+	}
+}
+
+// Each of these names another object by one member of its body, and names nothing when the member is absent.
+func TestTheStorageFlowControlAndAdmissionKindsUseWhatTheyName(t *testing.T) {
+	table := RelationshipTable()
+	for key, want := range map[string]map[string]string{
+		"k8s:storage.k8s.io/volumeattachments": {
+			"k8s:/persistentvolumes": "spec.source.persistentVolumeName",
+			"k8s:/nodes":             "spec.nodeName",
+		},
+		"k8s:storage.k8s.io/csinodes":             {"k8s:storage.k8s.io/csidrivers": "spec.drivers.#.name"},
+		"k8s:storage.k8s.io/csistoragecapacities": {"k8s:storage.k8s.io/storageclasses": "storageClassName"},
+		"k8s:flowcontrol.apiserver.k8s.io/flowschemas": {
+			"k8s:flowcontrol.apiserver.k8s.io/prioritylevelconfigurations": "spec.priorityLevelConfiguration.name",
+		},
+		"k8s:admissionregistration.k8s.io/validatingadmissionpolicybindings": {
+			"k8s:admissionregistration.k8s.io/validatingadmissionpolicies": "spec.policyName",
+		},
+	} {
+		got := map[string]string{}
+		for _, row := range table[key] {
+			if row.Type != resource.RelUses || row.TargetScope == nil || len(row.TargetScope) != 0 || row.Extractor == nil {
+				t.Errorf("%s: want a use of a cluster-scoped object, got %+v", key, row)
+				continue
+			}
+			got[row.TargetType] = row.Extractor.FieldPath
+		}
+		if !maps.Equal(got, want) {
+			t.Errorf("%s: want %v, got %v", key, want, got)
+		}
+	}
+}
+
+func TestAReplicationControllerReadsWhatItsTemplateSays(t *testing.T) {
+	table := RelationshipTable()
+	want := len(podSpecReferences("spec.template.spec"))
+	if got := len(table["k8s:/replicationcontrollers"]); got != want {
+		t.Errorf("want %d references of the Pod template, got %d", want, got)
 	}
 }

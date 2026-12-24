@@ -26,11 +26,12 @@ describe('the definition', () => {
     });
   });
 
-  it('lists the columns of the mock\'s default set: the identity, Type, Cluster IP, Ports, Age', () => {
+  it('lists the columns of the mock\'s default set: the identity, Type, Cluster IP, External IP, Ports, Age', () => {
     expect(serviceDefinition.columns.map((column) => [column.id, column.label, column.defaultHidden])).toEqual([
       ['name', 'Name', false],
       ['type', 'Type', false],
       ['clusterIP', 'Cluster IP', false],
+      ['externalIP', 'External IP', false],
       ['ports', 'Ports', false],
       ['age', 'Age', false],
     ]);

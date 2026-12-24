@@ -6,8 +6,12 @@ import type { SidebarCounts } from '../sidebar/count';
 
 import { clusterRoleBindingDefinition } from './clusterrolebindings/definition';
 import { clusterRoleDefinition } from './clusterroles/definition';
+import { componentStatusDefinition } from './componentstatuses/definition';
 import { configMapDefinition } from './configmaps/definition';
 import { cronJobDefinition } from './cronjobs/definition';
+import { csiDriverDefinition } from './csidrivers/definition';
+import { csiNodeDefinition } from './csinodes/definition';
+import { csiStorageCapacityDefinition } from './csistoragecapacities/definition';
 import { daemonSetDefinition } from './daemonsets/definition';
 import { PROVIDER, rowTarget, typeKeyOf, type KindDefinition } from './definition';
 import { deploymentDefinition } from './deployments/definition';
@@ -16,12 +20,15 @@ import { detailPage } from './detail/page';
 import { hasOverview } from './detail/useKindDetailPage';
 import { endpointsDefinition } from './endpoints/definition';
 import { endpointSliceDefinition } from './endpointslices/definition';
+import { flowSchemaDefinition } from './flowschemas/definition';
 import { horizontalPodAutoscalerDefinition } from './horizontalpodautoscalers/definition';
 import { ingressClassDefinition } from './ingressclasses/definition';
 import { ingressDefinition } from './ingresses/definition';
 import { jobDefinition } from './jobs/definition';
+import { leaseDefinition } from './leases/definition';
 import { limitRangeDefinition } from './limitranges/definition';
 import { listPage } from './list';
+import { mutatingWebhookConfigurationDefinition } from './mutatingwebhookconfigurations/definition';
 import { namespaceDefinition } from './namespaces/definition';
 import { networkPolicyDefinition } from './networkpolicies/definition';
 import { nodeDefinition } from './nodes/definition';
@@ -31,7 +38,9 @@ import { podDisruptionBudgetDefinition } from './poddisruptionbudgets/definition
 import { podDefinition } from './pods/definition';
 import { usePrefetchKind, usePrefetchObject } from './prefetch';
 import { priorityClassDefinition } from './priorityclasses/definition';
+import { priorityLevelConfigurationDefinition } from './prioritylevelconfigurations/definition';
 import { replicaSetDefinition } from './replicasets/definition';
+import { replicationControllerDefinition } from './replicationcontrollers/definition';
 import { resourceQuotaDefinition } from './resourcequotas/definition';
 import { roleBindingDefinition } from './rolebindings/definition';
 import { roleDefinition } from './roles/definition';
@@ -41,6 +50,10 @@ import { serviceAccountDefinition } from './serviceaccounts/definition';
 import { serviceDefinition } from './services/definition';
 import { statefulSetDefinition } from './statefulsets/definition';
 import { storageClassDefinition } from './storageclasses/definition';
+import { validatingAdmissionPolicyDefinition } from './validatingadmissionpolicies/definition';
+import { validatingAdmissionPolicyBindingDefinition } from './validatingadmissionpolicybindings/definition';
+import { validatingWebhookConfigurationDefinition } from './validatingwebhookconfigurations/definition';
+import { volumeAttachmentDefinition } from './volumeattachments/definition';
 
 // The registry of the kinds the plugin lists, in the order of the mock's sidebar (ch17 K61.2): the sidebar and the pages are made from it, so a kind is added by a definition and a line here, and the
 // order of the sidebar is the order of these lists. The row type is erased in this one place (`any`), as the contribution contract erases it in its own record of pages (`PageV1`): each definition is typed
@@ -52,25 +65,29 @@ type AnyKind = KindDefinition<any>;
 export const CLUSTER: readonly AnyKind[] = [nodeDefinition, namespaceDefinition];
 
 /** The Workloads of the mock, in its order (Pods, Deployments, StatefulSets, DaemonSets, ReplicaSets, ReplicationControllers, Jobs, CronJobs, PodTemplates, ControllerRevisions): the ones this plugin lists so far. */
-export const WORKLOADS: readonly AnyKind[] = [podDefinition, deploymentDefinition, statefulSetDefinition, daemonSetDefinition, replicaSetDefinition, jobDefinition, cronJobDefinition];
+export const WORKLOADS: readonly AnyKind[] = [podDefinition, deploymentDefinition, statefulSetDefinition, daemonSetDefinition, replicaSetDefinition, replicationControllerDefinition, jobDefinition, cronJobDefinition];
 
-/** The Config group of the mock (ConfigMaps, Secrets, ResourceQuotas, LimitRanges, HorizontalPodAutoscalers, PodDisruptionBudgets, PriorityClasses, RuntimeClasses, ...): the ones this plugin lists so far. */
+/** The Config group of the mock (ConfigMaps, Secrets, ResourceQuotas, LimitRanges, HorizontalPodAutoscalers, PodDisruptionBudgets, PriorityClasses, RuntimeClasses, Leases, FlowSchemas, PriorityLevelConfigurations, ComponentStatuses, ...): the ones this plugin lists so far. */
 export const CONFIG: readonly AnyKind[] = [
   configMapDefinition, secretDefinition, resourceQuotaDefinition, limitRangeDefinition, horizontalPodAutoscalerDefinition, podDisruptionBudgetDefinition, priorityClassDefinition, runtimeClassDefinition,
+  leaseDefinition, flowSchemaDefinition, priorityLevelConfigurationDefinition, componentStatusDefinition,
 ];
 
 /** The Network group of the mock (Services, Endpoints, EndpointSlices, Ingresses, IngressClasses, NetworkPolicies): all of it. */
 export const NETWORK: readonly AnyKind[] = [serviceDefinition, endpointsDefinition, endpointSliceDefinition, ingressDefinition, ingressClassDefinition, networkPolicyDefinition];
 
-/** The Storage group of the mock (PersistentVolumes, PersistentVolumeClaims, StorageClasses, VolumeAttachments, CSIDrivers, ...): the ones this plugin lists so far. */
-export const STORAGE: readonly AnyKind[] = [persistentVolumeDefinition, persistentVolumeClaimDefinition, storageClassDefinition];
+/** The Storage group of the mock (PersistentVolumes, PersistentVolumeClaims, StorageClasses, VolumeAttachments, CSIDrivers, CSINodes, CSIStorageCapacities): all of it. */
+export const STORAGE: readonly AnyKind[] = [persistentVolumeDefinition, persistentVolumeClaimDefinition, storageClassDefinition, volumeAttachmentDefinition, csiDriverDefinition, csiNodeDefinition, csiStorageCapacityDefinition];
 
 /** The Access control group of the mock (ServiceAccounts, Roles, ClusterRoles, RoleBindings, ClusterRoleBindings, CertificateSigningRequests): the ones this plugin lists so far. */
 export const ACCESS: readonly AnyKind[] = [serviceAccountDefinition, roleDefinition, clusterRoleDefinition, roleBindingDefinition, clusterRoleBindingDefinition];
 
+/** The Admission group of the mock (webhook configurations, admission policies and their bindings; the mutating policies, which it names too, are not built). */
+export const ADMISSION: readonly AnyKind[] = [mutatingWebhookConfigurationDefinition, validatingWebhookConfigurationDefinition, validatingAdmissionPolicyDefinition, validatingAdmissionPolicyBindingDefinition];
+
 /**
  * The groups of the sidebar, in the mock's order, each with the glyph the mock gives it (`GROUPS` in shell-kubernetes.js: Workloads `LuLayers`, Config `LuSettings2`, Network `LuNetwork`, Storage `LuDatabase`,
- * Access control `LuShield`). The mock's Admission and Helm groups are not here: the plugin lists no kind of them yet. Its Custom resources group is made from the connection's catalog (`sidebar/customResources.ts`).
+ * Access control `LuShield`, Admission `LuShieldCheck`). The mock's Helm group is not here: the plugin lists no kind of it yet. Its Custom resources group is made from the connection's catalog (`sidebar/customResources.ts`).
  */
 export const SIDEBAR_GROUPS = [
   { id: 'workloads', label: 'Workloads', icon: 'layers', kinds: WORKLOADS },
@@ -78,10 +95,11 @@ export const SIDEBAR_GROUPS = [
   { id: 'network', label: 'Network', icon: 'network', kinds: NETWORK },
   { id: 'storage', label: 'Storage', icon: 'database', kinds: STORAGE },
   { id: 'access', label: 'Access control', icon: 'shield', kinds: ACCESS },
+  { id: 'admission', label: 'Admission', icon: 'shield-check', kinds: ADMISSION },
 ] as const satisfies ReadonlyArray<{ readonly id: string; readonly label: string; readonly icon: IconName; readonly kinds: readonly AnyKind[] }>;
 
 /** Every kind, in the order of the sidebar: the pages are made from it. */
-export const KINDS: readonly AnyKind[] = [...CLUSTER, ...WORKLOADS, ...CONFIG, ...NETWORK, ...STORAGE, ...ACCESS];
+export const KINDS: readonly AnyKind[] = [...CLUSTER, ...WORKLOADS, ...CONFIG, ...NETWORK, ...STORAGE, ...ACCESS, ...ADMISSION];
 
 /** The types of the kinds, which the sidebar counts and a prefetch asks the size of: one array, so that both read one binding. */
 export const KIND_TYPES: readonly string[] = KINDS.map(({ type }) => type);
@@ -113,6 +131,7 @@ export const KIND_PALETTE = {
     [typeKeyOf(secretDefinition)]: 'low',
     [typeKeyOf(endpointsDefinition)]: 'low',
     [typeKeyOf(endpointSliceDefinition)]: 'low',
+    [typeKeyOf(leaseDefinition)]: 'low',
   },
 } satisfies PaletteV1;
 
@@ -136,11 +155,12 @@ const entryOf = (kind: AnyKind, counts: SidebarCounts | undefined): SidebarNodeV
  * page of the connection and not a kind (`overview/entry.ts`: it is the same entry whatever it is given). `counts` says what each entry of a kind draws, by the id of its page (`ui/src/sidebar/`: a number, an
  * approximate number, or `null`); an entry it says nothing of draws `null` too, which holds the entry's slot at the width of a count with nothing in it, so that a count that arrives moves no label. Called with no
  * counts it is the static skeleton the host reads at admission, which is why every entry of a kind declares its slot there: a host that predates the slot refuses a `null` count by name, so the bundle is never drawn
- * wrong on it.
+ * wrong on it. `served` are the types of the connection's catalog: a kind the cluster does not serve has no entry, and a group with none left is not there; until the catalog answers every kind has one.
  */
-export function sidebarNodes(counts?: SidebarCounts): readonly SidebarNodeV1[] {
-  const entry = (kind: AnyKind) => entryOf(kind, counts);
-  return [OVERVIEW_ENTRY, ...CLUSTER.map(entry), ...SIDEBAR_GROUPS.map((group) => ({ id: group.id, label: group.label, icon: group.icon, children: group.kinds.map(entry) }))];
+export function sidebarNodes(counts?: SidebarCounts, served?: ReadonlySet<string>): readonly SidebarNodeV1[] {
+  const entries = (kinds: readonly AnyKind[]) => kinds.filter((kind) => served?.has(kind.type) ?? true).map((kind) => entryOf(kind, counts));
+  const groups = SIDEBAR_GROUPS.map((group) => ({ id: group.id, label: group.label, icon: group.icon, children: entries(group.kinds) }));
+  return [OVERVIEW_ENTRY, ...entries(CLUSTER), ...groups.filter((group) => group.children.length > 0)];
 }
 
 /**
