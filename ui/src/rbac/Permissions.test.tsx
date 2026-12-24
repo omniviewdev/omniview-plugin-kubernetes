@@ -320,6 +320,23 @@ it.each(['revision mismatch', 'RESET_REQUIRED'])('restarts discovery without reu
   expect(call.mock.lastCall?.[0].request.input).toEqual(runtime.jsonToValue({ resourceVersion: '1', mode: 'all', pageSize: 32 }));
 });
 
+// The plugin refuses the revision a host last read once its catalog has moved, and the host reads the catalog for the call after it. A group that stops
+// answering moves it twice in a row at most: a first page is asked twice more, and no longer.
+it.each([[2, 'the rules'], [3, 'the refusal']])('after %i catalog refusals in a row draws %s', async (refusals) => {
+  const moved = () => Object.assign(new Error('Catalog changed'), { type: 'omniview:resource/error', status: 409, code: 'RESET_REQUIRED', title: 'Catalog changed', detail: 'Start over.' });
+  for (let i = 0; i < refusals; i++) call.mockRejectedValueOnce(moved());
+  call.mockResolvedValue(data('1', [{ ...rule, resource: 'kept' }], ['get']));
+  render(subject('1'));
+  if (refusals === 2) {
+    await screen.findByRole('rowheader', { name: 'kept' });
+    expect(screen.queryByText('API discovery changed')).toBeNull();
+  } else {
+    await screen.findByText('API discovery changed');
+    expect(screen.queryByRole('rowheader', { name: 'kept' })).toBeNull();
+  }
+  expect(call).toHaveBeenCalledTimes(3);
+});
+
 it('drops an old in-flight inventory when the first current fact arrives, without retrying unrelated metadata changes', async () => {
   const initial = Promise.withResolvers<runtime.Value>();
   const updated = Promise.withResolvers<runtime.Value>();

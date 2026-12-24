@@ -136,16 +136,12 @@ func discoverNativeTypes(ctx context.Context, client discovery.DiscoveryInterfac
 // operations, not an authorization grant for a principal.
 //
 // WHAT THE CATALOG PROMISES: it is complete for every API group that answered
-// discovery; groups that did not are listed in the connection fact
-// kubernetes.unavailable_api_groups (their count and the first 32). The host
-// refuses a connection whose catalog is not complete (Connection admission
-// requires complete discovered support), and one broken aggregated API must not
-// keep a user out of a working cluster.
-//
-// INTERIM. The owner's ruling is that a producer-side signal like this belongs in
-// the SDK. The intended end state is an SDK coverage that can say "complete except
-// these named groups", which the host admits; the plugin then reports its coverage
-// honestly again (partial, the groups named) and the string fact goes.
+// discovery, and the types of the groups that did not are named in its Unread
+// (nativeUnread), so that a host knows that it does not know whether they are
+// there. Coverage stays complete: a host refuses a connection whose catalog is
+// not (Connection admission requires complete discovered support), and one broken
+// aggregated API must not keep a user out of a working cluster. The connection
+// fact kubernetes.unavailable_api_groups gives their count, the first 32 and why.
 //
 // THE LINE between "a group is unavailable" and "the cluster cannot be read". The
 // start fails, and nothing is published, when: the discovery index (/api, /apis)
