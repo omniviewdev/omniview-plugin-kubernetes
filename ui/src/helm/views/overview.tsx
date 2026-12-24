@@ -5,7 +5,7 @@ import { bySeverity, hasState, resourceColumn, stateColumn } from './contents';
 import { changeRows } from './differences';
 import { coverageLine, isUnanswered, nameOf, valueOf, whyNot, type HookMember, type Member, type ReleaseAct, type ReleaseFacts, type ReleaseViewProps } from './facts';
 import { isPod, isWorkload, titleOf, podStatus, podTail, stateWidth } from './objects';
-import { Age, CopyRequest, HookDetails, Needs, NoContents, PodName, Unknown, Unread, When, Word } from './parts';
+import { Age, CopyRequest, FactsCard, HookDetails, Needs, NoContents, PodName, Unknown, Unread, When, Word } from './parts';
 import { OpenRun } from './release';
 import { blockedBy, canWrite, chartLine, isUnfinished } from './standing';
 import { accessRequest, age, amount, clock, hookFace, rev, revRange, statusProps, when, writeRequest } from './words';
@@ -118,21 +118,21 @@ function ChangeCard({ facts, act }: { readonly facts: ReleaseFacts; readonly act
   const rows = [...(change ? changeRows(change, chart) : head.change.state === 'absent' && chartLine(head) ? [{ label: 'Chart', value: chartLine(head) }] : []),
     ...(head.hooks ?? []).map(({ name, events, status }) => ({ id: `${name}:${events}`, label: `${events} hook`, value: <Status {...statusProps(hookFace(status))}>{`${name} · ${status}`}</Status> })),
     ...(settled && newer && chart ? [{ label: 'Newer chart', value: <Link to={chart(newer.version)} label={`Chart ${newer.version}`}>{newer.version}</Link> }] : [])];
-  return <SectionCard title={change || head.change.state !== 'absent' ? `Changed in ${rev(head.number)}` : `Installed as ${rev(head.number)}`} meta={head.at && when(head.at, now)} pad={!rows.length}>
+  return <FactsCard title={change || head.change.state !== 'absent' ? `Changed in ${rev(head.number)}` : `Installed as ${rev(head.number)}`} meta={head.at && when(head.at, now)}>
     {rows.length > 0 && <KeyValue rows={rows} />}
     {!change && head.change.state !== 'absent' && <Unknown word why={head.change.state === 'unknown' ? head.change.reason : undefined} />}
     {change && !rows.length && <Text tone="muted">No changes</Text>}
-  </SectionCard>;
+  </FactsCard>;
 }
 function RollbackCard({ facts, act }: { readonly facts: ReleaseFacts; readonly act: ReleaseAct }) {
   const { rollback, revisions, head, now } = facts;
   if (!act.rollback || !rollback) return null;
   const target = revisions.items.find(item => item.number === rollback.to);
   const ran = (head.hooks ?? []).filter(hook => hook.status === 'Succeeded').map(hook => hook.name);
-  return <SectionCard title={`Rollback to ${rev(rollback.to)}`} meta={target?.at && `Deployed ${when(target.at, now)}`}><Stack gap={8}>
+  return <FactsCard title={`Rollback to ${rev(rollback.to)}`} meta={target?.at && `Deployed ${when(target.at, now)}`}><Stack gap={8}>
     <KeyValue rows={[...changeRows(rollback.change).filter(row => row.id !== 'app'), ...(ran.length ? [{ label: 'Hooks not undone', value: ran.join(', ') }] : [])]} />
     <BlockedNotice facts={facts} act={act} />
-  </Stack></SectionCard>;
+  </Stack></FactsCard>;
 }
 const RecordCard = ({ facts }: { readonly facts: ReleaseFacts }) => {
   const { record, revisions: { missing, omitted }, head, now } = facts;
@@ -144,7 +144,7 @@ const RecordCard = ({ facts }: { readonly facts: ReleaseFacts }) => {
     ...(head.note && !tellsNote(facts) ? [{ label: 'Message', value: head.note }] : []),
     ...(missing.length ? [{ label: 'Not stored', value: missing.join(', ') }] : []), ...(omitted ? [{ label: 'Not read', value: `${amount(omitted)} older` }] : []),
   ];
-  return rows.length ? <SectionCard title="Stored record" meta={record.storage}><KeyValue rows={rows} /></SectionCard> : null;
+  return rows.length ? <FactsCard title="Stored record" meta={record.storage}><KeyValue rows={rows} /></FactsCard> : null;
 };
 
 export function Overview({ facts, act }: ReleaseViewProps) {
@@ -157,16 +157,16 @@ export function Overview({ facts, act }: ReleaseViewProps) {
     <Notices facts={facts} act={act} />
     <SectionGrid sections={[
       { id: 'objects', content: <Stack gap={16}>
-        {failedHook && <SectionCard title={titleOf(failedHook.ref)}><Stack gap={8}>
+        {failedHook && <FactsCard title={titleOf(failedHook.ref)}><Stack gap={8}>
           <HookDetails member={failedHook} now={now} />
           {logs && <Stack direction="row"><CopyRequest copy={act.copy} text={accessRequest(connection.label, logs, `The log says why ${titleOf(failedHook.ref)} of ${nameOf(release)} failed.`)} /></Stack>}
-        </Stack></SectionCard>}
+        </Stack></FactsCard>}
         {!stopped && <><Workloads facts={facts} act={act} /><Contents facts={facts} act={act} /></>}
       </Stack> },
       { id: 'change', content: <Stack gap={16}>
-        {steps && <SectionCard title={`What ${rev(head.number)} did`} meta={head.at && when(head.at, now)} pad><Stack gap={8}>
+        {steps && <FactsCard title={`What ${rev(head.number)} did`} meta={head.at && when(head.at, now)}><Stack gap={8}>
           {steps.map(({ at, face }) => <Status key={at} {...statusProps(face)}>{`${clock(at, true)} · ${face.label}`}</Status>)}
-        </Stack></SectionCard>}
+        </Stack></FactsCard>}
         {!stopped && <><ChangeCard facts={facts} act={act} /><RollbackCard facts={facts} act={act} /></>}
         <RecordCard facts={facts} />
       </Stack> },

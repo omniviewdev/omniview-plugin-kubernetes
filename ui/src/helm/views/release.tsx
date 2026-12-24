@@ -1,11 +1,11 @@
-import { Button, CodeEditor, EmptyState, KeyValue, PageHeader, SectionCard, Sheet, Stack, TabPanel, Tabs, Text, ViewFrame, type PageHeaderCommand, type PageHeaderCommands, type PageHeaderFact, type PageHeaderMenuItem, type PageHeaderState } from '@omniviewdev/kit';
+import { Button, CodeEditor, EmptyState, KeyValue, PageHeader, Sheet, Stack, TabPanel, Tabs, Text, ViewFrame, type PageHeaderCommand, type PageHeaderCommands, type PageHeaderFact, type PageHeaderMenuItem, type PageHeaderState } from '@omniviewdev/kit';
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 
 import type { AskedText } from './compared';
 import { healthFaceOf, managerWord, match, releaseSheets, releaseTabs, valueOf, type HookMember, type Params, type ReleaseAct, type ReleaseFacts, type ReleaseName, type ReleaseSheet, type ReleaseTab, type Revision, type Unanswered } from './facts';
 import { ManifestSheet, type Texts } from './manifest';
 import { releaseTile } from './objects';
-import { HookDetails, Masked, When } from './parts';
+import { FactsCard, HookDetails, Masked, When } from './parts';
 import { chartLine, isStale, isStateOld } from './standing';
 import styles from './views.module.css';
 import { absolute, amount, clock, face, helmFace, rev, when, type Face } from './words';
@@ -152,7 +152,7 @@ function NotesSheet({ facts: { record: { notes }, release, head } }: { readonly 
 function HooksSheet({ facts: { members, now, coverage } }: { readonly facts: ReleaseFacts }) {
   const hooks = members.filter((item): item is HookMember => item.relation === 'hook');
   return <Stack gap={24}>
-    {hooks.length ? hooks.map(hook => <SectionCard key={hook.id} title={hook.ref.name} meta={`${hook.ref.kind} · ${rev(hook.revision)}`}><HookDetails member={hook} now={now} /></SectionCard>)
+    {hooks.length ? hooks.map(hook => <FactsCard key={hook.id} title={hook.ref.name} meta={`${hook.ref.kind} · ${rev(hook.revision)}`}><HookDetails member={hook} now={now} /></FactsCard>)
       : <Text tone="muted">No hooks</Text>}
     {coverage.moreHooks > 0 && <Text tone="muted">{`+${amount(coverage.moreHooks)}`}</Text>}
   </Stack>;

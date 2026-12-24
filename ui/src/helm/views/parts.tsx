@@ -1,4 +1,4 @@
-import { Badge, Button, KeyValue, Link, MiddleEllipsis, MissingValue, Notice, SectionCard, Stack, Status, Text, tip } from '@omniviewdev/kit';
+import { Badge, Button, KeyValue, Link, MiddleEllipsis, MissingValue, Notice, SectionCard, Stack, Status, Text, tip, type SectionCardProps } from '@omniviewdev/kit';
 import { useState, type ReactNode } from 'react';
 
 import { type HookMember, type Member, type ReleaseAct, type ReleaseFacts, type Shown } from './facts';
@@ -59,11 +59,13 @@ export const Marks = ({ added, changed, removed }: { readonly added: number; rea
   {removed > 0 && <Badge icon="minus" tone="error" label="Deleted" count={removed} />}
 </span>;
 
+/** A card of key-value rows, marks or text, which stand on the inset of the card. A table or a list sits flush, in a plain `SectionCard`. */
+export const FactsCard = (props: Omit<SectionCardProps, 'pad'>) => <SectionCard {...props} pad />;
 /** A card whose contents nobody knows. */
 export const Unread = ({ title, why, level, children }: { readonly title: string; readonly why: string; readonly level?: 2 | 3; readonly children?: ReactNode }) =>
-  <SectionCard title={title} level={level} pad><Stack direction="row" align="center" gap={8}><Unknown word why={why} />{children}</Stack></SectionCard>;
+  <FactsCard title={title} level={level}><Stack direction="row" align="center" gap={8}><Unknown word why={why} />{children}</Stack></FactsCard>;
 /** What stands in the place of the contents when there is no list of them: that there are none, or why nobody knows. */
 export function NoContents({ title, facts: { head, coverage } }: { readonly title: string; readonly facts: ReleaseFacts }) {
-  if (!head.unread && !coverage.cut) return <SectionCard title={title} pad><Text tone="muted">No resources</Text></SectionCard>;
+  if (!head.unread && !coverage.cut) return <FactsCard title={title}><Text tone="muted">No resources</Text></FactsCard>;
   return <Unread title={title} why={head.unread ?? 'The manifest was not read'} />;
 }

@@ -1,4 +1,4 @@
-import { DataTable, IconButton, MissingValue, Text, type DataTableColumn } from '@omniviewdev/kit';
+import { DataTable, IconButton, MissingValue, Stack, Text, type DataTableColumn } from '@omniviewdev/kit';
 import { Fragment, useMemo } from 'react';
 
 import { isSame } from './compared';
@@ -64,7 +64,7 @@ export function PlaceTable({ change, to, act }: { readonly change: ChangeSet; re
     ];
   }, [against, to, openManifest]);
   // Only a whole comparison says that nothing differs.
-  if (!rows.length) return isSame(change) ? <Text tone="muted">No changes</Text> : null;
+  if (!rows.length) return isSame(change) ? <Stack pad={12}><Text tone="muted">No changes</Text></Stack> : null;
   return <DataTable label={`Places that differ, ${rev(against)} and ${rev(to)}`} rows={rows} columns={columns} getRowKey={row => row.id} lines={2} maxHeight={320}
     onRowActivate={({ object }) => { if (object) openManifest?.(object.id, true); }} />;
 }

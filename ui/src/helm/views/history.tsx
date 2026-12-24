@@ -8,7 +8,7 @@ import { changeRows, changeText } from './differences';
 import { isUnanswered, valueOf, whyNot, type Asked, type ChangedObject, type ChangeSet, type ReleaseAct, type ReleaseFacts, type ReleaseViewProps, type Revision } from './facts';
 import { shownText } from './objects';
 import { BlockedNotice } from './overview';
-import { Masked, Unknown, When, Word } from './parts';
+import { FactsCard, Masked, Unknown, When, Word } from './parts';
 import { chartLine } from './standing';
 import { amount, differences, helmFace, helmRank, hookFace, rev, statusProps, when } from './words';
 
@@ -64,6 +64,8 @@ export function History({ facts, act, params, compared, arrived }: HistoryProps)
   // Places need the width of the page: an image that is cut says nothing.
   const parts = ({ changes, record }: { readonly changes: ReactNode; readonly record: ReactNode }) => deep || several ? <>{changes}{record}</>
     : <SectionGrid sections={[{ id: 'changes', content: changes }, { id: 'record', content: record }]} />;
+  // A comparison of places alone is a table, which sits flush in its card.
+  const told = !deep || several || rows.length > 0 || same.length > 0;
   return <Stack gap={16}>
     {arrived && <Notice tone="info" live="status" title={`${rev(arrived.number)} arrived`} actions={<Button size="compact" onClick={arrived.show}>{`Show ${rev(arrived.number)}`}</Button>} />}
     {deployed && <BlockedNotice facts={facts} act={act} />}
@@ -73,30 +75,30 @@ export function History({ facts, act, params, compared, arrived }: HistoryProps)
         sort={sortIn(params) ?? { column: 'revision', direction: 'descending' }} onSortChange={sort => { setParams(sortParam(sort)); }} onRowActivate={row => { setParams({ to: rev(row.number), from: undefined }); }} />
     </SectionCard>
     {parts({
-      changes: <SectionCard title={from ? `${rev(from.number)} vs ${rev(shown.number)}` : `Changed in ${rev(shown.number)}`} pad={!change}
+      changes: <SectionCard title={from ? `${rev(from.number)} vs ${rev(shown.number)}` : `Changed in ${rev(shown.number)}`}
         meta={change ? gap : shown.change.state === 'absent' ? 'First revision' : undefined} actions={change?.withheld && <Masked label="Values withheld" />}>
-        <Stack gap={8}>
+        {told && <Stack gap={8} pad={12}>
           {(several || rows.length > 0) && <KeyValue rows={[
             ...(several ? [{ label: 'Compare with', value: <Select width="normal" label={`Compare ${rev(shown.number)} with`} value={from ? rev(from.number) : ''} placeholder="Choose a revision"
               onValueChange={key => { setParams({ to: rev(shown.number), from: key }); }} options={items.filter(row => row !== shown).map(row => ({ value: rev(row.number), label: rev(row.number) }))} /> }] : []),
             ...rows, ...(unchanged ? same.map(({ label, value }) => ({ label, value: <Text tone="muted">{`${shownText(value, 'withheld')} · unchanged`}</Text> })) : []),
           ]} />}
+          {same.length > 0 && <Stack direction="row"><Button size="row" variant="ghost" icon={unchanged ? 'chevron-up' : 'chevron-down'} aria-expanded={unchanged} onClick={() => { setUnchanged(!unchanged); }}>{`${unchanged ? 'Hide' : 'Show'} ${same.length} unchanged`}</Button></Stack>}
           {why && <Notice tone="warning" icon="circle-help" title="Not compared">{why}</Notice>}
           {from && compared?.state === 'reading' && <Text tone="muted">Loading…</Text>}
           {!change && !from && shown.change.state !== 'absent' && <Unknown word why={shown.change.state === 'unknown' ? shown.change.reason : undefined} />}
           {change && !rows.length && !deep && <Text tone="muted">No changes</Text>}
-          {deep && <PlaceTable change={change} to={shown.number} act={act} />}
-          {!deep && objects.length > 0 && <DataTable label={`Objects that differ in ${rev(shown.number)}`} rows={objects} maxHeight={240} columns={changedColumns} getRowKey={row => `${row.change}:${row.id}`} />}
-          {same.length > 0 && <Stack direction="row"><Button size="row" variant="ghost" icon={unchanged ? 'chevron-up' : 'chevron-down'} aria-expanded={unchanged} onClick={() => { setUnchanged(!unchanged); }}>{`${unchanged ? 'Hide' : 'Show'} ${same.length} unchanged`}</Button></Stack>}
-        </Stack>
+        </Stack>}
+        {deep && <PlaceTable change={change} to={shown.number} act={act} />}
+        {!deep && objects.length > 0 && <DataTable label={`Objects that differ in ${rev(shown.number)}`} rows={objects} maxHeight={240} columns={changedColumns} getRowKey={row => `${row.change}:${row.id}`} />}
       </SectionCard>,
-      record: <SectionCard title={rev(shown.number)} meta={shown.at && when(shown.at, now)}>
+      record: <FactsCard title={rev(shown.number)} meta={shown.at && when(shown.at, now)}>
         <KeyValue rows={[
           ...(shown.unread ? [{ label: 'Record', value: <Unknown word why={shown.unread} /> }] : [
             { label: 'Message', value: shown.note }, { label: 'Chart', value: chartLine(shown) }, { label: 'App version', value: shown.app }, ...(shown.actor ? [{ label: 'Actor', value: shown.actor }] : [])]),
           ...(shown.hooks ?? []).map(({ name, events, status }) => ({ id: `${name}:${events}`, label: `${events} hook`, value: <Status {...statusProps(hookFace(status))}>{`${name} · ${status}`}</Status> })),
         ]} />
-      </SectionCard>,
+      </FactsCard>,
     })}
   </Stack>;
 }
