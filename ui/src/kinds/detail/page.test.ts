@@ -67,11 +67,11 @@ describe('detailPage', () => {
     expect(ids(deployment)).toEqual([['overview', 'Overview'], ['editor', 'Editor']]);
   });
 
-  it('has the Data tab before the Editor for a kind that holds data, and no Editor for one whose record holds no value', () => {
+  it('has the Data tab before the Editor for a kind that holds data, also for one whose record holds no value', () => {
     const map = kindOf('ConfigMap', 'configmap', ['namespace', 'name']);
     const ids = (kind: DetailedKind) => detailPage(kind, resolve).definition.tabs.map((tab) => tab.id);
     expect(ids(withData(map))).toEqual(['overview', 'data', 'editor']);
     const covered = withData(map);
-    expect(ids({ ...covered, detail: { ...covered.detail, data: { noun: 'Secret', covered: true, dataOf: configMapData } } })).toEqual(['overview', 'data']);
+    expect(ids({ ...covered, detail: { ...covered.detail, data: { noun: 'Secret', covered: true, dataOf: configMapData } } })).toEqual(['overview', 'data', 'editor']);
   });
 });
