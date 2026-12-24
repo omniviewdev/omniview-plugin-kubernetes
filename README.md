@@ -350,19 +350,31 @@ enforces the grant and the existing connection policy; credentials and native cl
 Kubernetes plugin. Flux-specific actions remain in the Flux plugin. This needs host 0.37.0 or later.
 
 Never shared are Secrets, ConfigMaps, Helm releases and Helm repositories, and these kinds of other
-projects, whose published schema holds a credential itself (AI agents do not read their values
+projects, whose published schema can hold a credential itself (AI agents do not read their values
 either):
 
 | Project | Types |
 | --- | --- |
-| OpenShift | `routes`, `oauthclients`, `oauthaccesstokens`, `useroauthaccesstokens`, `buildconfigs`, `controllerconfigs` |
-| Cluster API | `kubeadmconfigs`, `kubeadmconfigtemplates`, `kubeadmcontrolplanes`, `kubeadmcontrolplanetemplates` |
-| Prometheus Operator | `prometheuses`, `prometheusagents`, `thanosrulers` |
-| Rancher | `tokens`, `samltokens`, `clusterregistrationtokens` |
-| Keycloak | `keycloakrealmimports` |
+| OpenShift | `route.openshift.io`: `routes`; `oauth.openshift.io`: `oauthclients`, `oauthaccesstokens`, `useroauthaccesstokens`; `build.openshift.io`: `buildconfigs`; `machineconfiguration.openshift.io`: `controllerconfigs`, `machineconfigs` |
+| Cluster API (kubeadm, Talos) | `bootstrap.cluster.x-k8s.io`: `kubeadmconfigs`, `kubeadmconfigtemplates`, `talosconfigs`, `talosconfigtemplates`; `controlplane.cluster.x-k8s.io`: `kubeadmcontrolplanes`, `kubeadmcontrolplanetemplates`, `taloscontrolplanes` |
+| Prometheus Operator | `monitoring.coreos.com`: `prometheuses`, `prometheusagents`, `thanosrulers`; `monitoring.rhobs`: `prometheuses`, `prometheusagents`, `thanosrulers` |
+| VictoriaMetrics | `operator.victoriametrics.com`: `vmagents`, `vmsingles`, `vmusers` |
+| Grafana Operator | `grafana.integreatly.org`: `grafanas`, `grafanadatasources` |
+| Rancher | `management.cattle.io`: `tokens`, `samltokens`, `clusterregistrationtokens`, `catalogs`, `clustercatalogs`, `projectcatalogs` |
+| Keycloak | `k8s.keycloak.org`: `keycloakrealmimports`; `keycloak.org`: `keycloakclients`, `keycloakrealms`, `keycloakusers` |
+| Argo Rollouts and Workflows | `argoproj.io`: `analysisruns`, `analysistemplates`, `clusteranalysistemplates`, `clusterworkflowtemplates`, `cronworkflows`, `workflowartifactgctasks`, `workfloweventbindings`, `workflows`, `workflowtaskresults`, `workflowtasksets`, `workflowtemplates` |
+| KEDA | `keda.sh`: `triggerauthentications`, `clustertriggerauthentications` |
+| Datadog | `datadoghq.com`: `datadogagents`, `datadogagentprofiles`, `datadogagentinternals` |
+| Kong | `configuration.konghq.com`: `kongcertificates`, `kongkeys`, `kongcredentialapikeys`, `kongcredentialbasicauths`, `kongcredentialhmacs`, `kongcredentialjwts`; `konnect.konghq.com`: `konnectapiauthconfigurations` |
+| MetalLB and frr-k8s | `metallb.io`: `bgppeers`; `frrk8s.metallb.io`: `frrconfigurations` |
+| Zalando Postgres | `acid.zalan.do`: `postgresqls`, `operatorconfigurations` |
+| Submariner | `submariner.io`: `submariners`, `servicediscoveries` |
+| Velero | `velero.io`: `downloadrequests` |
 
-The list is in `pkg/plugin/resource/facts/history.go`. A custom resource that nobody listed, with a
-password or a key in an ordinary field, is shared as its page shows it.
+The list is in `pkg/plugin/resource/facts/history.go`.
+
+**A kind that nobody marked is lent as its page shows it**, with a password or a key that is in an
+ordinary field. The host still takes out what the kind's schema marks `writeOnly`.
 
 ## Table column workspace
 
