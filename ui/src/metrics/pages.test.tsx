@@ -108,7 +108,7 @@ describe('CPU and memory on the Pod page', () => {
     expect(section(podSections(), 'usage')).toMatchObject({
       kind: 'stats',
       items: [
-        { label: 'CPU', value: '120 m', note: '24% of the limit (500 m)' },
+        { label: 'CPU', value: '120 mCPU', note: '24% of the limit (500 mCPU)' },
         { label: 'Memory', value: '96 MiB', note: '75% of the limit (128 MiB)', tone: 'warning' },
       ],
     });
@@ -116,7 +116,7 @@ describe('CPU and memory on the Pod page', () => {
 
   it('a Pod with a shared data source draws both lines', () => {
     expect(charts(podSections())).toMatchObject([
-      { title: 'CPU, last hour', series: [{ points: [{ timeMs: 0, value: 0.1 }, { timeMs: 60_000, value: 0.2 }] }], thresholds: [{ value: 0.1, label: 'Request 100 m' }, { value: 0.5, label: 'Limit 500 m' }] },
+      { title: 'CPU, last hour', series: [{ points: [{ timeMs: 0, value: 0.1 }, { timeMs: 60_000, value: 0.2 }] }], thresholds: [{ value: 0.1, label: 'Request 100 mCPU' }, { value: 0.5, label: 'Limit 500 mCPU' }] },
       { title: 'Memory, last hour', thresholds: [{ value: 64 * 1024 ** 2, label: 'Request 64 MiB' }, { value: 128 * 1024 ** 2, label: 'Limit 128 MiB' }] },
     ]);
   });
@@ -127,7 +127,7 @@ describe('CPU and memory on the Pod page', () => {
 
     expect(charts(sections)).toEqual([]);
     expect(section(sections, 'history')).toMatchObject({ kind: 'kv', rows: [{ label: 'History', cell: { kind: 'text', text: 'History needs a Prometheus or Grafana data source (add one in Data sources).' } }] });
-    expect(section(sections, 'usage')).toMatchObject({ items: [{ value: '120 m' }, { value: '96 MiB' }] });
+    expect(section(sections, 'usage')).toMatchObject({ items: [{ value: '120 mCPU' }, { value: '96 MiB' }] });
   });
 
   it('says a data source that refused, and one with no point, apart', () => {

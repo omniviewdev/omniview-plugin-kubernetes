@@ -1,4 +1,4 @@
-import { formatUnit, type LineChartSeries, type SignalStatus, type StatItem } from '@omniviewdev/kit';
+import { type LineChartSeries, type SignalStatus, type StatItem } from '@omniviewdev/kit';
 import type { DetailSection } from '@omniviewdev/runtime/ui/pages/v1';
 import { useSignalQuery, type HostRecord, type SignalQuery, type SignalSubjectRequest } from '@omniviewdev/runtime/ui/v2';
 import { useMemo } from 'react';
@@ -6,7 +6,7 @@ import { useMemo } from 'react';
 import type { KindSections, KindSectionsInput } from '../kinds/definition';
 
 import { nodeBound, podAmount, type Bound } from './bounds';
-import { currentRead, RESOURCES, shareOf, SIGNALS, UNREAD, type MetricRead, type Resource } from './words';
+import { amount, currentRead, RESOURCES, shareOf, SIGNALS, UNREAD, type MetricRead, type Resource } from './words';
 
 // The CPU and memory of ONE object's page: what it uses now and, for a Pod, the last hour of it. A value that is absent says why, and is never 0.
 
@@ -60,11 +60,11 @@ export function useUsageNow(pluginID: string, record: HostRecord | undefined, bo
 
       const of = bound(record, id);
       if (of === undefined) {
-        return { label, value: formatUnit(read.value, unit) };
+        return { label, value: amount(read.value, unit) };
       }
 
       const { words, tone } = shareOf(read.value, of, unit);
-      return { label, value: formatUnit(read.value, unit), note: words, ...(tone === undefined ? {} : { tone }) };
+      return { label, value: amount(read.value, unit), note: words, ...(tone === undefined ? {} : { tone }) };
     });
     return [{ id: 'usage', kind: 'stats', title: 'Usage now', priority: PRIORITY, columns: 2, items }];
   }, [record, subjects, query, bound]);
@@ -102,10 +102,10 @@ export function usePodHistory(pluginID: string, record: HostRecord | undefined):
         priority: PRIORITY + 1,
         series: [{ id, label, tone: 'info', area: true, points }],
         thresholds: [
-          ...(request === undefined ? [] : [{ value: request, label: `Request ${formatUnit(request, unit)}`, tone: 'muted' as const }]),
-          ...(limit === undefined ? [] : [{ value: limit, label: `Limit ${formatUnit(limit, unit)}`, tone: 'error' as const }]),
+          ...(request === undefined ? [] : [{ value: request, label: `Request ${amount(request, unit)}`, tone: 'muted' as const }]),
+          ...(limit === undefined ? [] : [{ value: limit, label: `Limit ${amount(limit, unit)}`, tone: 'error' as const }]),
         ],
-        format: (value) => formatUnit(value, unit),
+        format: (value) => amount(value, unit),
       });
     }
 
