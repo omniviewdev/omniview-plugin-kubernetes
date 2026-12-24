@@ -84,7 +84,7 @@ func TestPodResourcerAdvertisesDebugCreate(t *testing.T) {
 	assert.Equal(t, int32(10), a.Order)
 	assert.Equal(t, sdkaction.ScopeInstance, a.Scope)
 	assert.Equal(t, sdkaction.EffectDestructive, a.Effect)
-	assert.False(t, a.Hidden)
+	assert.True(t, a.Hidden, "the page asks for this; no menu draws its raw form")
 	assert.False(t, a.Streaming)
 	require.NotNil(t, a.Confirmation)
 	assert.Contains(t, a.Confirmation.Title, "{name}")

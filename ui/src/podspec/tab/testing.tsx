@@ -85,6 +85,7 @@ export function actionsOf(over: Partial<PodPaneActions> = {}): SpiedActions {
   return {
     logs: vi.fn<PodPaneActions['logs']>(over.logs ?? ((container) => stable(`logs:${container}`))),
     shell: vi.fn<PodPaneActions['shell']>(over.shell ?? ((container) => stable(`shell:${container}`))),
+    debug: vi.fn<PodPaneActions['debug']>(over.debug ?? ((container) => stable(`debug:${container}`))),
     forward: vi.fn<PodPaneActions['forward']>(over.forward ?? ((container, port) => stable(`forward:${container}:${String(port)}`))),
   };
 }

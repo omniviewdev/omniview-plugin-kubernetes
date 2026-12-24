@@ -70,7 +70,7 @@ describe('the menu of a Pod row', () => {
     const listed = { records: [identified(pod('first'), 'first')] };
     mount(podDefinition.type, listed);
     const menu = rowMenu(podDefinition, listed.records[0]!);
-    expect(labels(menu)).toEqual(['Logs', 'Shell']);
+    expect(labels(menu)).toEqual(['Logs', 'Shell', 'Debug…']);
     listed.records = [identified(pod('first', 'containerd://restarted'), 'first')];
     press(itemsOf(menu[1]!), 'agent');
     expect(openShell).toHaveBeenCalledOnce();
@@ -141,5 +141,19 @@ describe('the menus of the other rows', () => {
     expect(openShell).not.toHaveBeenCalled();
     act(() => { screen.getByRole('button', { name: 'Open shell' }).click(); });
     expect(openShell).toHaveBeenCalledExactlyOnceWith({ record: node, route: { page: 'node', params: { name: 'worker' } } });
+  });
+});
+
+describe('the Debug container entry of a Pod\'s row', () => {
+  it('opens the form of that Pod, and starts it in a terminal of that record', async () => {
+    const record = pod('uid-1');
+    mount(podDefinition.type, { records: [record] });
+    press(rowMenu(podDefinition, record), 'Debug…');
+    expect(screen.getByRole('dialog', { name: 'Debug web' })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Image' })).toHaveValue('busybox:1.37.0');
+    await act(async () => {
+      screen.getByRole('button', { name: 'Start debugging' }).click();
+    });
+    expect(openShell).toHaveBeenCalledWith(expect.objectContaining({ record, params: expect.objectContaining({ containerID: 'pending' }) }));
   });
 });

@@ -6,6 +6,7 @@ import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { NO_PANEL } from '../logs/command';
 import { cronJobLogsCommand, workloadLogsCommand } from '../logs/workload/command';
 import { podDetail } from '../pod/data/object';
+import { debugReason, useDebugContainer } from '../pod/debug/useDebugContainer';
 import { podLogsCommand } from '../pod/logs/command';
 import { NO_RUNNING, NO_TERMINAL, NO_WITNESS, SHELL_FAILED, SHELL_GROUP, shellEntry, shellRequest } from '../pod/terminal/command';
 import { shellContainers } from '../pod/terminal/containers';
@@ -31,7 +32,8 @@ export type ListPage = {
 
 type NodeShellAsk = { readonly kind: 'node-shell'; readonly key: string; readonly name: string; readonly opened: HostRecord };
 type SaidAsk = { readonly kind: 'said'; readonly title: string; readonly text: string };
-type Ask = NodeShellAsk | SaidAsk;
+type DebugAsk = { readonly kind: 'debug'; readonly key: string; readonly name: string; readonly opened: HostRecord };
+type Ask = NodeShellAsk | DebugAsk | SaidAsk;
 
 /** One mounted page of one kind in one connection. `ask` shows a dialog in the page's layer; it is absent while the host draws none. The page and its layer write it through its methods, outside React's values. */
 class Holder {
@@ -73,6 +75,7 @@ const gone = (name: string): SaidAsk => ({ kind: 'said', title: `${name} is no l
 
 /** The row a menu was made for, and the way to act on it later. */
 type Row = {
+  readonly key: string;
   readonly holder: Holder;
   readonly record: HostRecord;
   readonly name: string;
@@ -90,6 +93,7 @@ function rowOf<TRow extends KindRow>(kind: KindDefinition<TRow>, row: TRow): Row
 
   const { key, name, namespace } = row;
   return {
+    key,
     holder,
     record,
     name,
@@ -169,10 +173,28 @@ function podShell(row: Row): MenuItem {
     : { ...item, kind: 'submenu', items: [{ ...SHELL_GROUP, items: choices.map((choice): MenuItem => ({ ...shellEntry(choice, row.record.addressKey), kind: 'action', onSelect: () => { open(choice.container); } })) }] };
 }
 
+/** Debug container of a Pod's row: the Pod page's own form, in the list's layer. Absent where the host draws no layer. */
+function podDebug(row: Row): readonly MenuItem[] {
+  const { holder, key, name } = row;
+  if (holder.ask === undefined) {
+    return [];
+  }
+
+  const reason = debugReason(holder.page.panel?.terminal, row.record);
+  return [{
+    kind: 'action',
+    id: 'debug',
+    label: 'Debug…',
+    icon: 'wrench',
+    ...(reason === undefined ? {} : { disabled: reason }),
+    onSelect: () => { row.act((record) => { holder.ask?.({ kind: 'debug', key, name, opened: record }); }); },
+  }];
+}
+
 export function podRowMenu<TRow extends KindRow>(kind: KindDefinition<TRow>, listed: TRow): readonly MenuItem[] {
   const row = rowOf(kind, listed);
   const route = row && pageRoute(kind, row);
-  return row === undefined || route === undefined ? [] : [podLogs(row, route), podShell(row)];
+  return row === undefined || route === undefined ? [] : [podLogs(row, route), podShell(row), ...podDebug(row)];
 }
 
 /** The Logs of a workload's row, or of a CronJob's (which counts no Pods: no `podCounts`): the command its page has, made again on the record the object has at the click. */
@@ -251,6 +273,19 @@ function RowNodeShell({ page, asked, onClose }: { readonly page: ListPage; reado
   return operation === undefined ? dialog : <Said title={operation.title} text={operation.text} onClose={onClose} />;
 }
 
+function RowDebug({ page, asked, onClose }: { readonly page: ListPage; readonly asked: DebugAsk; readonly onClose: () => void }) {
+  const { key, name, opened } = asked;
+  const found = page.current(key);
+  const latest = found?.record;
+  const record = latest !== undefined && sameObject(latest, opened) ? latest : undefined;
+  const { dialog, operation } = useDebugContainer({ plugin: page.plugin, terminal: page.panel?.terminal, record, opened: true });
+  if (dialog !== undefined && (found === undefined || (latest !== undefined && record === undefined))) {
+    return <Said {...gone(name)} onClose={onClose} />;
+  }
+
+  return operation === undefined ? dialog : <Said title={operation.title} text={operation.text ?? ''} onClose={onClose} />;
+}
+
 /** The dialogs of a list page's rows: the host draws it in the page's layer (`ListPageViewV1.layer`), and a host that predates it draws nothing. */
 function RowDialogs({ holder, page }: { readonly holder: Holder; readonly page: ListPage }) {
   const [asked, setAsked] = useState<{ readonly of: Ask; readonly turn: number }>();
@@ -267,7 +302,9 @@ function RowDialogs({ holder, page }: { readonly holder: Holder; readonly page: 
   const close = (): void => { setAsked(undefined); };
   return asked.of.kind === 'said'
     ? <Said key={asked.turn} title={asked.of.title} text={asked.of.text} onClose={close} />
-    : <RowNodeShell key={asked.turn} page={page} asked={asked.of} onClose={close} />;
+    : asked.of.kind === 'debug'
+      ? <RowDebug key={asked.turn} page={page} asked={asked.of} onClose={close} />
+      : <RowNodeShell key={asked.turn} page={page} asked={asked.of} onClose={close} />;
 }
 
 /**

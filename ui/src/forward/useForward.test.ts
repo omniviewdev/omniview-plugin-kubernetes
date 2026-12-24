@@ -446,23 +446,44 @@ describe('useForward: the local port', () => {
 });
 
 describe('useForward: after a port was wrong or a start refused', () => {
-  it('asks the computer again on Enter, so that a port that was freed can be started without typing it again', async () => {
+  const enter = async () => {
+    await act(async () => {
+      fireEvent.keyDown(screen.getByRole('textbox', { name: 'Local port' }), { key: 'Enter' });
+    });
+  };
+
+  it('asks the computer again on Enter and, where the port was freed, starts with that same press', async () => {
     computerSays('taken');
     const { forward, open, type } = mount(ONE);
     forward.mockReturnValue(new Promise(() => undefined));
     open(0);
     await type('8080');
     expect(said()).toContain('Port 8080 is already in use on this computer.');
+    await enter();
+    expect(forward).not.toHaveBeenCalled();
+    expect(said()).toContain('Port 8080 is already in use on this computer.');
     computerSays('free');
-    const enter = async () => {
-      await act(async () => {
-        fireEvent.keyDown(screen.getByRole('textbox', { name: 'Local port' }), { key: 'Enter' });
-      });
-    };
     await enter();
-    expect(said()).not.toContain('already in use');
-    await enter();
+    expect(forward).toHaveBeenCalledTimes(1);
     expect(forward).toHaveBeenCalledWith(expect.objectContaining({ localPort: 8080 }));
+  });
+
+  it('starts again with one Enter after the host refused a port that another program has let go, and says nothing of the old refusal', async () => {
+    const { forward, open, start, type } = mount(ONE);
+    const answer = Promise.withResolvers<PortForwardSessionV1>();
+    forward.mockReturnValueOnce(answer.promise).mockReturnValue(new Promise(() => undefined));
+    open(0);
+    await type('8080');
+    start();
+    computerSays('taken');
+    await act(async () => {
+      answer.reject(refusal('PROVIDER_ERROR', 'The provider could not complete the operation.'));
+      await answer.promise.catch(() => undefined);
+    });
+    computerSays('free');
+    await enter();
+    expect(forward).toHaveBeenCalledTimes(2);
+    expect(said()).not.toContain('could not be forwarded');
   });
 
   it('takes the refusal of the host away once the field changes: it was of the port that is no longer typed', async () => {
