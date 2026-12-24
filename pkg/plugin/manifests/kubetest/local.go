@@ -14,12 +14,17 @@ import (
 // bubble of testing/synctest, whose clock moves on when everybody waits: a test of long pauses takes no time.
 func Local(t testing.TB, handler http.Handler) *rest.Config {
 	pipes := &pipes{next: make(chan net.Conn), closed: make(chan struct{})}
-	var handling sync.WaitGroup
-	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		handling.Add(1)
-		defer handling.Done()
-		handler.ServeHTTP(w, r)
-	})}
+	// Connections are counted, not requests: the server tells a new one before Serve can return, but a request
+	// can still be on its way to the handler then.
+	var open sync.WaitGroup
+	server := &http.Server{Handler: handler, ConnState: func(_ net.Conn, state http.ConnState) {
+		switch state {
+		case http.StateNew:
+			open.Add(1)
+		case http.StateClosed, http.StateHijacked:
+			open.Done()
+		}
+	}}
 	served := make(chan struct{})
 	go func() {
 		defer close(served)
@@ -30,7 +35,7 @@ func Local(t testing.TB, handler http.Handler) *rest.Config {
 		transport.CloseIdleConnections()
 		_ = server.Close()
 		<-served
-		handling.Wait()
+		open.Wait()
 	})
 	return &rest.Config{Host: "http://cluster.test", Transport: transport, QPS: -1, WarningHandler: rest.NoWarnings{}}
 }
