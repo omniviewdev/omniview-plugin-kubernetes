@@ -1,5 +1,6 @@
 import { CodeEditor, ErrorBody, Icon } from '@omniviewdev/kit';
 import type { ContextV1, DetailPageViewV1, DetailSource, DetailTab, DetailTabContent } from '@omniviewdev/runtime/ui/pages/v1';
+import type { Value } from '@omniviewdev/runtime/ui/v2';
 import { createElement, useEffect, useMemo, useState, useSyncExternalStore, type ComponentProps } from 'react';
 
 import type { KindObjectView } from '../useKindObject';
@@ -43,12 +44,15 @@ function WorkloadEditor(props: ComponentProps<typeof EditorBundle.default>) {
 
 type EditorSource = Pick<DetailPageViewV1, 'source' | 'unsaved'>;
 
-/** Holds an editor to the read-only policy and to what the cluster lets the person update. A workload's has none. */
-export type WriteGuard = { readonly kindRule: KindReadOnly | undefined };
+/**
+ * Holds an editor to the read-only policy and to what the cluster lets the person update. A workload's has none. With `manifest` the YAML is another document than the object, made by it from the record, and no draft of it is
+ * ever started.
+ */
+export type WriteGuard = { readonly kindRule: KindReadOnly | undefined; readonly manifest?: ((body: Value) => Value) | undefined };
 
 /** The source hook of a guarded editor. It is made once for a page. */
-export function guardedEditor(kindRule: KindReadOnly | undefined): typeof useDetailEditor {
-  const guard: WriteGuard = { kindRule };
+export function guardedEditor(kindRule: KindReadOnly | undefined, manifest?: WriteGuard['manifest']): typeof useDetailEditor {
+  const guard: WriteGuard = { kindRule, manifest };
   return function useGuardedEditor(source, view, kind, context, selectedConnection, exact) {
     return useDetailEditor(source, view, kind, context, selectedConnection, exact, guard);
   };

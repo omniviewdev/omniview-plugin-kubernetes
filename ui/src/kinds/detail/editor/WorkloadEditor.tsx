@@ -83,13 +83,14 @@ function GuardedEditor({ guard, ...props }: Props & { readonly guard: WriteGuard
   const record = current?.record ?? displayed;
   const kept = useMemo(() => (record === undefined ? undefined : readOnlyReason(exactBody(record), guard.kindRule)), [record, guard]);
   const reference = displayed?.reference;
-  const actions = route === undefined || reference === undefined ? undefined : dataActions(pluginID, route, reference);
+  // A document that is never saved asks for no access.
+  const actions = guard.manifest !== undefined || route === undefined || reference === undefined ? undefined : dataActions(pluginID, route, reference);
   const access = useAccess(actions, actions === undefined ? '' : JSON.stringify([pluginID, route, reference?.address, reference?.incarnation]));
   const locked = kept ?? (access === 'denied' ? 'The cluster does not let you update this object.' : undefined);
-  return <WorkloadEditorWorkspace {...props} locked={locked} />;
+  return <WorkloadEditorWorkspace {...props} guard={guard} locked={locked} />;
 }
 
-function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, current: observed, target, locked }: Props) {
+function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, current: observed, target, guard, locked }: Props) {
   const { name, namespace, kind } = identity;
   const instance = useId();
   const draft = useSyncExternalStore(store.subscribe, store.read);
@@ -109,7 +110,8 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const [view, setView] = useState<EditorView>('source');
   const [againstLatest, setAgainstLatest] = useState(false);
   const [resetting, setResetting] = useState<ResetIntent>();
-  const live = useMemo(() => observed !== undefined && canDraftSource(observed.record, identity) ? observed : undefined, [observed, identity]);
+  const manifest = guard?.manifest;
+  const live = useMemo(() => observed !== undefined && manifest === undefined && canDraftSource(observed.record, identity) ? observed : undefined, [observed, manifest, identity]);
   const witness = live === undefined ? undefined : extensionRootOf(live);
   const current = live?.record;
   const editable = current !== undefined;
@@ -118,7 +120,10 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const compareLatest = view === 'review' && againstLatest && relation === 'changed';
   const editableReview = editable && (relation === 'clean' || relation === 'current');
   const baseline = draft?.baseline ?? displayed;
-  const baselineBody = useMemo(() => baseline === undefined ? undefined : resourceSourceBody(baseline, identity), [baseline, identity]);
+  const baselineBody = useMemo(() => {
+    if (baseline === undefined) return undefined;
+    return manifest === undefined ? resourceSourceBody(baseline, identity) : manifest(exactBody(baseline));
+  }, [baseline, manifest, identity]);
   const baselineText = useMemo(() => draft?.original ?? (baselineBody === undefined ? '' : printSource(baselineBody)),
     [baselineBody, draft?.original]);
   const text = waiting?.text ?? draft?.text ?? baselineText;
