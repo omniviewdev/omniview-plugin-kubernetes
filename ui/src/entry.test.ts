@@ -19,7 +19,7 @@ const leaves = (nodes: readonly SidebarNodeV1[]): readonly SidebarNodeV1[] => no
 
 /** The list pages, in the order of the mock's sidebar (K61.2): the top level, then each group's kinds. */
 const LISTS = [
-  'nodes', 'namespaces',
+  'nodes', 'events', 'namespaces',
   'pods', 'deployments', 'statefulsets', 'daemonsets', 'replicasets', 'jobs', 'cronjobs',
   'configmaps', 'secrets', 'resourcequotas', 'limitranges', 'horizontalpodautoscalers', 'poddisruptionbudgets', 'priorityclasses', 'runtimeclasses',
   'services', 'endpoints', 'endpointslices', 'ingresses', 'ingressclasses', 'networkpolicies',
@@ -28,7 +28,7 @@ const LISTS = [
 ];
 
 /** Well-known detail routes and their public page IDs. */
-const DETAILS = ['node', 'namespace', 'deployment', 'statefulset', 'daemonset', 'replicaset', 'job', 'cronjob', 'configmap', 'secret', 'service', 'persistentvolume', 'persistentvolumeclaim', 'storageclass', 'priorityclass', 'runtimeclass', 'serviceaccount', 'role', 'clusterrole'];
+const DETAILS = ['node', 'event', 'namespace', 'deployment', 'statefulset', 'daemonset', 'replicaset', 'job', 'cronjob', 'configmap', 'secret', 'service', 'persistentvolume', 'persistentvolumeclaim', 'storageclass', 'priorityclass', 'runtimeclass', 'serviceaccount', 'role', 'clusterrole'];
 
 describe('the contribution', () => {
   const { contributionV1 } = entry;
@@ -87,10 +87,11 @@ describe('the contribution', () => {
     }
   });
 
-  it('has the mock\'s top level (Overview, Nodes and Namespaces), then the groups Workloads, Config, Network, Storage and Access control, in the mock\'s order (K61.2)', () => {
+  it('has the mock\'s top level (Overview, Nodes, Events and Namespaces), then the groups Workloads, Config, Network, Storage and Access control, in the mock\'s order (K61.2)', () => {
     expect(contributionV1.sidebar.nodes.map((node) => [node.id, node.label, node.children === undefined ? 'entry' : 'group'])).toEqual([
       ['overview', 'Overview', 'entry'],
       ['nodes', 'Nodes', 'entry'],
+      ['events', 'Events', 'entry'],
       ['namespaces', 'Namespaces', 'entry'],
       ['workloads', 'Workloads', 'group'],
       ['config', 'Config', 'group'],
@@ -101,8 +102,8 @@ describe('the contribution', () => {
   });
 
   it('has, in each group, its entries in the mock\'s order, each with the glyph of its kind (the mock\'s, or the generic tile for the five the kit has none for) and its count slot held (`count: null`: the counts arrive from the sidebar\'s hook)', () => {
-    const [overview, nodes, namespaces, workloads, config, network, storage, access] = contributionV1.sidebar.nodes;
-    expect([overview, nodes, namespaces].map((node) => [node?.id, node?.icon])).toEqual([['overview', 'layout-template'], ['nodes', 'server'], ['namespaces', 'folder-tree']]);
+    const [overview, nodes, events, namespaces, workloads, config, network, storage, access] = contributionV1.sidebar.nodes;
+    expect([overview, nodes, events, namespaces].map((node) => [node?.id, node?.icon])).toEqual([['overview', 'layout-template'], ['nodes', 'server'], ['events', 'activity'], ['namespaces', 'folder-tree']]);
     expect(workloads?.icon).toBe('layers');
     expect(workloads?.children?.map((leaf) => [leaf.id, leaf.label, leaf.icon])).toEqual([
       ['pods', 'Pods', 'box'],
@@ -319,6 +320,7 @@ describe('the contribution', () => {
     };
     expect(DETAILS.map((id) => [id, pageOf(id)?.kind, pageOf(id)?.list?.page, pageOf(id)?.identity.facets])).toEqual([
       ['node', 'Node', 'nodes', undefined],
+      ['event', 'Event', 'events', ['namespace']],
       ['namespace', 'Namespace', 'namespaces', undefined],
       ['deployment', 'Deployment', 'deployments', ['namespace']],
       ['statefulset', 'StatefulSet', 'statefulsets', ['namespace']],

@@ -63,6 +63,8 @@ const ALL_KINDS = [
   { directory: 'clusterroles', path: '/apis/rbac.authorization.k8s.io/v1/clusterroles' },
   { directory: 'rolebindings', path: '/apis/rbac.authorization.k8s.io/v1/rolebindings' },
   { directory: 'clusterrolebindings', path: '/apis/rbac.authorization.k8s.io/v1/clusterrolebindings' },
+  // events-kinds.yaml makes the Events, which live one hour.
+  { directory: 'events', path: '/api/v1/events' },
 ];
 const only = process.env.ONLY === undefined ? undefined : new Set(process.env.ONLY.split(','));
 const KINDS = only === undefined ? ALL_KINDS : ALL_KINDS.filter((kind) => only.has(kind.directory));

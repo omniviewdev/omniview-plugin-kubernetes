@@ -16,6 +16,7 @@ import { detailPage } from './detail/page';
 import { hasOverview } from './detail/useKindDetailPage';
 import { endpointsDefinition } from './endpoints/definition';
 import { endpointSliceDefinition } from './endpointslices/definition';
+import { eventDefinition } from './events/definition';
 import { horizontalPodAutoscalerDefinition } from './horizontalpodautoscalers/definition';
 import { ingressClassDefinition } from './ingressclasses/definition';
 import { ingressDefinition } from './ingresses/definition';
@@ -48,8 +49,8 @@ import { storageClassDefinition } from './storageclasses/definition';
 // oxlint-disable-next-line typescript/no-explicit-any
 type AnyKind = KindDefinition<any>;
 
-/** The mock's top level, below the Overview and above the groups: Nodes, then Namespaces (it has Events between them, which is not built; the Overview is a page of the plugin and not a kind: `overview/`). Both live in no namespace. */
-export const CLUSTER: readonly AnyKind[] = [nodeDefinition, namespaceDefinition];
+/** The mock's top level, below the Overview and above the groups: Nodes, Events, then Namespaces (the Overview is a page of the plugin and not a kind: `overview/`). */
+export const CLUSTER: readonly AnyKind[] = [nodeDefinition, eventDefinition, namespaceDefinition];
 
 /** The Workloads of the mock, in its order (Pods, Deployments, StatefulSets, DaemonSets, ReplicaSets, ReplicationControllers, Jobs, CronJobs, PodTemplates, ControllerRevisions): the ones this plugin lists so far. */
 export const WORKLOADS: readonly AnyKind[] = [podDefinition, deploymentDefinition, statefulSetDefinition, daemonSetDefinition, replicaSetDefinition, jobDefinition, cronJobDefinition];
@@ -113,6 +114,7 @@ export const KIND_PALETTE = {
     [typeKeyOf(secretDefinition)]: 'low',
     [typeKeyOf(endpointsDefinition)]: 'low',
     [typeKeyOf(endpointSliceDefinition)]: 'low',
+    [typeKeyOf(eventDefinition)]: 'low',
   },
 } satisfies PaletteV1;
 

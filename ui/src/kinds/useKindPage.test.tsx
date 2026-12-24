@@ -728,8 +728,8 @@ describe('the namespaces a list reads: what the host says is chosen', () => {
     const CLUSTER_PAGES = ['nodes', 'namespaces', 'ingressclasses', 'persistentvolumes', 'storageclasses', 'priorityclasses', 'runtimeclasses', 'clusterroles', 'clusterrolebindings'];
     const faceOf = (kind: KindDefinition<KindRow>, scope: ContextV1['scope']) => mountIn(scope, kind).result.current.frame.scope?.[1];
 
-    it('is tested over the 29 kinds the plugin lists, and the definitions say that 7 of them live in no namespace', () => {
-      expect(KINDS).toHaveLength(31);
+    it('is tested over the 32 kinds the plugin lists, and the definitions say that 7 of them live in no namespace', () => {
+      expect(KINDS).toHaveLength(32);
       for (const kind of KINDS) {
         expect(kind.namespaced).toBe(!CLUSTER_PAGES.includes(kind.page));
       }

@@ -36,6 +36,7 @@ const ALL_KINDS = [
   { directory: 'configmaps', resource: 'configmaps', describe: false, namespaces: ['detail', 'more'] },
   { directory: 'namespaces', resource: 'namespaces', describe: true },
   { directory: 'nodes', resource: 'nodes', describe: true, cutDescribeAt: 'Non-terminated Pods:' },
+  { directory: 'events', resource: 'events', describe: false },
 ];
 const only = process.env.ONLY === undefined ? undefined : new Set(process.env.ONLY.split(','));
 const KINDS = only === undefined ? ALL_KINDS : ALL_KINDS.filter((kind) => only.has(kind.directory));
