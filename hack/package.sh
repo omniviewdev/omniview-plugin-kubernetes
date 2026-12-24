@@ -21,7 +21,7 @@ VERSION="${1:?usage: hack/package.sh <version> [platform...]}"
 VERSION="${VERSION#v}"
 shift
 if [ "$#" -eq 0 ]; then
-  set -- darwin_arm64 darwin_amd64 linux_amd64 linux_arm64 windows_amd64
+  set -- darwin_arm64 darwin_amd64 linux_amd64 linux_arm64 windows_amd64 windows_arm64
 fi
 
 cd "$(dirname "$0")/.."
