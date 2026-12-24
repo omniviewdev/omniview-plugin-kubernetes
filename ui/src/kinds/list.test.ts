@@ -79,9 +79,9 @@ describe('Pods list columns', () => {
       'cpu',
       'memory',
       'age',
-      'node',
     ]);
     expect(list.columns.filter((c) => c.defaultHidden === true).map((c) => c.id)).toEqual([
+      'node',
       'ip',
       'containers',
       'controlledBy',

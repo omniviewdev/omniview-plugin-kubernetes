@@ -1,10 +1,10 @@
-import { formatUnit, Meter, MissingValue, Pending } from '@omniviewdev/kit';
+import { Meter, MissingValue, Pending } from '@omniviewdev/kit';
 
 import type { KindDefinition, KindRow } from '../kinds/definition';
 
 import styles from './cells.module.css';
 import { useMetricRead } from './list';
-import { RESOURCES, shareOf } from './words';
+import { amount, RESOURCES, shareOf } from './words';
 
 type MetricCellProps<TRow> = {
   readonly resource: (typeof RESOURCES)[number];
@@ -12,7 +12,7 @@ type MetricCellProps<TRow> = {
   readonly row: KindRow & TRow;
 };
 
-/** One row's usage: with a bar against what bounds it, or alone where nothing does. */
+/** One row's usage: the number, over a bar against what bounds it where something does. */
 export function MetricCell<TRow>({ resource, metrics, row }: MetricCellProps<TRow>) {
   const read = useMetricRead(row, resource.signal);
   if (read.kind === 'pending') {
@@ -20,10 +20,10 @@ export function MetricCell<TRow>({ resource, metrics, row }: MetricCellProps<TRo
   }
 
   if (read.kind === 'none') {
-    return <MissingValue reason={read.reason} />;
+    return <MissingValue name="No value" reason={read.reason} />;
   }
 
-  const used = formatUnit(read.value, resource.unit);
+  const used = amount(read.value, resource.unit);
   const bound = metrics.bound(row, resource.id);
   if (bound === undefined) {
     return <span className={styles.text}>{used}</span>;
@@ -31,15 +31,9 @@ export function MetricCell<TRow>({ resource, metrics, row }: MetricCellProps<TRo
 
   const share = shareOf(read.value, bound, resource.unit);
   return (
-    <span className={styles.fit}>
-      <Meter
-        label={resource.label}
-        max={bound.value}
-        parts={[{ value: read.value, label: share.words, ...(share.tone === undefined ? {} : { tone: share.tone }) }]}
-        size="micro"
-        valueText={used}
-        valueWidth={10}
-      />
+    <span className={styles.measured}>
+      <span className={styles.text}>{used}</span>
+      <Meter label={resource.label} max={bound.value} parts={[{ value: read.value, label: share.words, ...(share.tone === undefined ? {} : { tone: share.tone }) }]} size="micro" />
     </span>
   );
 }

@@ -1,8 +1,15 @@
 /* A CPU or memory cell, inside its column: one wider than the column is cut at its edge, never drawn over the next column. */
-.fit,
+.measured,
 .text {
   display: block;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
+}
+
+/* The number over its bar: side by side they need more of the row than a 1280 px window has. */
+.measured {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ov-spacing-2);
 }

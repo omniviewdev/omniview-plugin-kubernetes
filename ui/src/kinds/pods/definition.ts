@@ -144,7 +144,8 @@ export const podDefinition: KindDefinition<PodRow> & { readonly detail: KindDeta
     column('status', 'Status', 'fixed', 157, 'left', 'text'),
     column('restarts', 'Restarts', 'fixed', 72, 'right', 'number'),
     column('age', 'Age', 'fixed', 59, 'left', 'time'),
-    column('node', 'Node', 'fixed', 180, 'left', 'text'),
+    // Shown by the Columns chooser: CPU and Memory take its room, so that they are whole in a 1280 px window and Age stays on screen.
+    column('node', 'Node', 'fixed', 180, 'left', 'text', { defaultHidden: true }),
     column('ip', 'IP', 'fixed', 144, 'left', 'text', { defaultHidden: true }),
     column('containers', 'Containers', 'flex', 128, 'left', 'text', { defaultHidden: true }),
     column('controlledBy', 'Controlled By', 'flex', 136, 'left', 'text', { defaultHidden: true }),

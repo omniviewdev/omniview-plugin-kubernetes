@@ -27,6 +27,11 @@ export const CURRENT_WORDS: Readonly<Record<SignalStatus, string>> = {
   ambiguous: UNREAD,
 };
 
+/** An amount as these pages say it: the kit's, with millicores named as the container tables name them (`250 mCPU`), since a bare `m` is read as metres. */
+export function amount(value: number, unit: UnitId): string {
+  return formatUnit(value, unit).replace(/ m$/, ' mCPU');
+}
+
 /** What is known of one current value: still being read, the value, or why there is none. */
 export type MetricRead =
   | { readonly kind: 'pending' }
@@ -39,9 +44,12 @@ export function currentRead({ status, series }: SignalResult): MetricRead {
   return value === undefined || value === null ? { kind: 'none', reason: CURRENT_WORDS[status] } : { kind: 'value', value };
 }
 
-/** A usage as a share of what bounds it (`24% of the limit (500 m)`), and the tone from 70% (warning) and from 90% (error). */
+/**
+ * A usage as a share of what bounds it (`24% of the limit (500 mCPU)`), and the tone from 70% (warning) and from 90% (error). A request bounds nothing, so a usage against one has no tone: using more
+ * than was asked for is ordinary.
+ */
 export function shareOf(used: number, bound: { readonly value: number; readonly words: string }, unit: UnitId) {
   const share = used / bound.value;
-  const tone = share >= 0.9 ? ('error' as const) : share >= 0.7 ? ('warning' as const) : undefined;
-  return { words: `${formatUnit(share, 'ratio')} of ${bound.words} (${formatUnit(bound.value, unit)})`, ...(tone === undefined ? {} : { tone }) };
+  const tone = bound.words === 'the request' || share < 0.7 ? undefined : share >= 0.9 ? ('error' as const) : ('warning' as const);
+  return { words: `${formatUnit(share, 'ratio')} of ${bound.words} (${amount(bound.value, unit)})`, ...(tone === undefined ? {} : { tone }) };
 }

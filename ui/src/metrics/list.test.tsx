@@ -114,7 +114,9 @@ describe('the CPU and Memory columns', () => {
     answer({ web: { 'cpu.usage': sample(0.12), 'memory.working_set': sample(64 * 1024 ** 2) } });
     show(podDefinition, [web]);
 
-    expect(said('web')).toEqual([expect.stringContaining('120 m: 24% of the limit (500 m)'), expect.stringContaining('64 MiB: 25% of the limit (256 MiB)')]);
+    expect(said('web')).toEqual([expect.stringContaining('CPU: 24% of the limit (500 mCPU)'), expect.stringContaining('Memory: 25% of the limit (256 MiB)')]);
+    // The number stands above its bar and is not said a second time by it.
+    expect(screen.getByTestId('web')).toHaveTextContent('120 mCPU64 MiB');
   });
 
   it('a Pod is measured against its request where a container has no limit, and alone where one has neither', () => {
@@ -124,8 +126,8 @@ describe('the CPU and Memory columns', () => {
     answer({ requested: measured, bare: measured });
     show(podDefinition, [requested, bare]);
 
-    expect(said('requested')[0]).toContain('120 m: 60% of the request (200 m)');
-    expect(screen.getByTestId('bare')).toHaveTextContent('120 m64 MiB');
+    expect(said('requested')[0]).toContain('CPU: 60% of the request (200 mCPU)');
+    expect(screen.getByTestId('bare')).toHaveTextContent('120 mCPU64 MiB');
     expect(within(screen.getByTestId('bare')).queryByRole('img')).toBeNull();
   });
 
@@ -133,14 +135,26 @@ describe('the CPU and Memory columns', () => {
     answer({ worker: { 'cpu.usage': sample(3.8), 'memory.working_set': sample(2 * 1024 ** 3) } });
     show(nodeDefinition, [node('worker')]);
 
-    expect(said('worker')).toEqual([expect.stringContaining('3.8 cores: 95% of capacity (4 cores)'), expect.stringContaining('2 GiB: 25% of capacity (8 GiB)')]);
+    expect(said('worker')).toEqual([expect.stringContaining('CPU: 95% of capacity (4 cores)'), expect.stringContaining('Memory: 25% of capacity (8 GiB)')]);
+  });
+
+  it('a bar against the request has no colour, however far above it the usage is; against a limit or capacity it has', () => {
+    const requested = pod('requested', [{ requests: { cpu: '150m', memory: '32Mi' } }]);
+    const limited = pod('limited', [{ limits: { cpu: '150m', memory: '64Mi' } }]);
+    const measured = { 'cpu.usage': sample(0.15), 'memory.working_set': sample(48 * 1024 ** 2) };
+    answer({ requested: measured, limited: measured });
+    show(podDefinition, [requested, limited]);
+    const tones = (name: string) => [...screen.getByTestId(name).querySelectorAll('[data-ov-part="part"]')].map((part) => part.getAttribute('data-ov-tone'));
+
+    expect(tones('requested')).toEqual([null, null]);
+    expect(tones('limited')).toEqual(['error', 'warning']);
   });
 
   it('a row with no sample shows a dash and its reason, not 0', () => {
     answer({ web: { 'cpu.usage': refused('missing'), 'memory.working_set': refused('missing') } });
     show(podDefinition, [pod('web', [{ limits: { cpu: '1' } }])]);
 
-    const reason = 'Not applicable: No sample (not running, or older than 2 minutes).';
+    const reason = 'No value: No sample (not running, or older than 2 minutes).';
     expect(said('web')).toEqual([reason, reason]);
     expect(screen.getByTestId('web')).not.toHaveTextContent('0');
   });
@@ -149,14 +163,14 @@ describe('the CPU and Memory columns', () => {
     answer({ web: { 'cpu.usage': refused('unsupported'), 'memory.working_set': refused('unsupported') } });
     show(podDefinition, [pod('web', [{}])]);
 
-    expect(said('web')).toEqual(['Not applicable: No metrics server in this cluster.', 'Not applicable: No metrics server in this cluster.']);
+    expect(said('web')).toEqual(['No value: No metrics server in this cluster.', 'No value: No metrics server in this cluster.']);
   });
 
   it('denied says the cluster refused', () => {
     answer({ worker: { 'cpu.usage': refused('denied'), 'memory.working_set': refused('failed') } });
     show(nodeDefinition, [node('worker')]);
 
-    expect(said('worker')).toEqual(['Not applicable: The cluster refused this metrics read.', 'Not applicable: Could not be read.']);
+    expect(said('worker')).toEqual(['No value: The cluster refused this metrics read.', 'No value: Could not be read.']);
   });
 
   it('says it is reading while there is no answer yet', () => {
