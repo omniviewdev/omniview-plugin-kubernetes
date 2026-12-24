@@ -199,3 +199,25 @@ it('reads a workload only, with the words why, for a person the cluster does not
   expect(screen.getByRole('textbox', { name: 'ReplicaSet YAML · api-1' })).toHaveAttribute('readonly');
   expect(words('Deployment api controls this object. Change that Deployment instead.')).toBeVisible();
 });
+
+it('shows a Secret without its values, read-only, and sends nothing', async () => {
+  const secret = record('k8s:/secrets', { metadata: { name: 'login', namespace: 'shop' }, type: 'Opaque', data: { password: { size: 19 } } } as never);
+  present({ ...secret, record: { ...secret.record, coverage: { kind: 'partial', paths: ['/data'], reason: 'Secret values are not sent' } } });
+  await open('secret', { namespace: 'shop', name: 'login' });
+  const source = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Secret YAML · login' });
+  expect(source.value).toContain('kind: Secret');
+  expect(source.value).toContain('password: "<hidden: 19 bytes>"');
+  expect(source).toHaveAttribute('readonly');
+  expect(screen.getByText('Values are not in this YAML. Read and change them in the Data tab.', { selector: 'p, p *' })).toBeVisible();
+  fireEvent.click(save());
+  expect(hostSupport.runAction).not.toHaveBeenCalled();
+});
+
+it('starts no draft of a Secret even from a record that says it is whole, and shows none of what it holds', async () => {
+  present(record('k8s:/secrets', { metadata: { name: 'login', namespace: 'shop' }, data: { password: 'canary-value' } } as never));
+  await open('secret', { namespace: 'shop', name: 'login' });
+  const source = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Secret YAML · login' });
+  expect(source).toHaveAttribute('readonly');
+  expect(document.body.innerHTML).not.toContain('canary');
+  expect(source.value).not.toContain('canary');
+});
