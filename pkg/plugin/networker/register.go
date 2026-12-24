@@ -10,6 +10,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/utils"
 	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
+	"github.com/omniview/kubernetes/pkg/utils/loopback"
 	"github.com/omniview/kubernetes/pkg/utils/remoteerr"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.opentelemetry.io/otel/attribute"
@@ -119,7 +120,7 @@ func (f *PodResourceForwarder) ForwardResource(
 		ctx,
 		clients.RestConfig,
 		&url.URL{Scheme: "https", Path: path, Host: hostIP},
-		listenAddresses(),
+		listenAddresses(loopback.ListenOnce),
 		[]string{fmt.Sprintf("%d:%d", opts.Options.LocalPort, opts.Options.RemotePort)},
 		stopCh,
 		readyCh,
@@ -370,7 +371,7 @@ func (f *WorkloadResourceForwarder) forwardToPod(
 		ctx,
 		clients.RestConfig,
 		&url.URL{Scheme: "https", Path: path, Host: hostIP},
-		listenAddresses(),
+		listenAddresses(loopback.ListenOnce),
 		[]string{fmt.Sprintf("%d:%d", localPort, remotePort)},
 		stopCh,
 		readyCh,

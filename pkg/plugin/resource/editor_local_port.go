@@ -1,13 +1,13 @@
 package resource
 
 import (
-	"context"
 	"errors"
 	"math"
 	"net"
 	"strconv"
 	"syscall"
 
+	"github.com/omniview/kubernetes/pkg/utils/loopback"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/v1/networker"
@@ -60,29 +60,20 @@ func localPort(request resourcev2.ActionRequest) (resourcev2.Value, error) {
 	if port < 1 || port > math.MaxUint16 || len(input) != 1 {
 		return resourcev2.Value{}, invalid
 	}
-	return resourcev2.ValueFromNative(map[string]any{"state": localPortState(int32(port), networker.IsPortUnavailable, listenOnce)})
-}
-
-func listenOnce(network, address string) error {
-	var config net.ListenConfig
-	listener, err := config.Listen(context.Background(), network, address)
-	if err != nil {
-		return err
-	}
-	return listener.Close()
+	return resourcev2.ValueFromNative(map[string]any{"state": localPortState(int32(port), networker.IsPortUnavailable, loopback.ListenOnce)})
 }
 
 // localPortState says `free`, `taken` or `denied` (the system refuses it to this user: a privileged port). A forward listens on
-// both loopback addresses (`networker.localListenAddress`), and the host's start refuses a port where something answers.
+// the loopback addresses (`pkg/utils/loopback`), and the host's start refuses a port where something answers.
 func localPortState(port int32, answers func(int32) bool, listen func(network, address string) error) string {
 	if answers(port) {
 		return "taken"
 	}
 	text := strconv.Itoa(int(port))
-	for _, loopback := range [...]struct{ network, host string }{{"tcp4", "127.0.0.1"}, {"tcp6", "::1"}} {
-		err := listen(loopback.network, net.JoinHostPort(loopback.host, text))
+	for _, address := range loopback.Addresses {
+		err := listen(address.Network, net.JoinHostPort(address.Host, text))
 		switch {
-		case err == nil, errors.Is(err, syscall.EADDRNOTAVAIL), errors.Is(err, syscall.EAFNOSUPPORT):
+		case err == nil, loopback.Absent(err):
 		case errors.Is(err, syscall.EACCES):
 			return "denied"
 		default:
