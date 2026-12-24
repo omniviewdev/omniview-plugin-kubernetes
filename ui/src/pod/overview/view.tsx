@@ -1,5 +1,6 @@
 import type { PageHeaderCommand, PageHeaderFact, PageHeaderState, TagItem } from '@omniviewdev/kit';
 import type { DetailKvRow, DetailSection, DetailView } from '@omniviewdev/runtime/ui/pages/v1';
+import { createElement, Fragment } from 'react';
 
 import type { PodPlacement } from '../../extensions/pod';
 import type { Resolve } from '../../kinds/definition';
@@ -7,6 +8,7 @@ import { conditionsSection } from '../../kinds/detail/conditionsSection';
 import { paired } from '../../kinds/detail/overview';
 import { podSpecSections } from '../../podspec/sections';
 import type { ContainersTabView } from '../../podspec/tab/view';
+import type { DebugContainerCommand } from '../debug/useDebugContainer';
 import type { PodForwardCommand } from '../forward/command';
 import type { PodLogsCommand } from '../logs/command';
 import type { PodShellCommand } from '../terminal/command';
@@ -70,8 +72,8 @@ export type PodViewInputs = {
   readonly logs: PodLogsCommand;
   /** The entries that forward a port of the Pod and the operation the forward is at: the page's own (`../forward/command.ts`), which asks the host to start the forward, or gives no entry. */
   readonly forward: PodForwardCommand;
-  /** The sheets and dialogs of the page: the host mounts them once, in the top layer, whichever tab is shown. */
-  readonly layer?: DetailView['layer'];
+  /** Debug a container: the header's button, its form and why an addition failed (`../debug`). */
+  readonly debug?: DebugContainerCommand;
   /** The Pod's shell button, any explicit container choices and a possible native launch failure. */
   readonly shell: PodShellCommand;
   /** The host's confirmed Delete control, if available. */
@@ -92,16 +94,18 @@ export type PodViewInputs = {
 /** The page's view of the Pod: what the host draws while the object is there. A function of the Pod's overview, of the age the clock gives it and of the Logs and Forward port commands the page gives the header. */
 export function podView(
   overview: PodOverview,
-  { age, logs, forward, layer, shell, remove, deleteOperation, placement, visual, resolve, containers, secondaryTabs, usage = [] }: PodViewInputs,
+  { age, logs, forward, shell, debug, remove, deleteOperation, placement, visual, resolve, containers, secondaryTabs, usage = [] }: PodViewInputs,
 ): DetailView {
-  const operation = forward.operation ?? shell.operation ?? deleteOperation;
+  const operation = forward.operation ?? debug?.operation ?? shell.operation ?? deleteOperation;
+  // The sheets and dialogs of the page: the host mounts them once, in the top layer, whichever tab is shown.
+  const layer = forward.dialog === undefined && debug?.dialog === undefined ? undefined : createElement(Fragment, null, forward.dialog, debug?.dialog);
   return {
     state: stateOf(overview.header.state),
     ...(visual === undefined ? {} : { visual }),
     facts: factsOf(overview.header, age),
     commands: {
       primary: { id: 'logs', label: 'Logs', onSelect: logs.onSelect, disabledReason: logs.disabledReason, menu: logs.menu },
-      secondary: [shell.button],
+      secondary: debug === undefined ? [shell.button] : [shell.button, debug.button],
       danger: remove,
       menu: forward.entries.length === 0 ? undefined : forward.entries,
     },

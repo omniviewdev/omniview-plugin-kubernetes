@@ -1,25 +1,22 @@
 import type { ContainerStatusDetail, PodDetail } from '../data/object';
 import { containersOf, containerStateOf } from '../overview/model';
 
-/** The name selects a regular container; its observed ID and restart count fence reuse. None become contributor input. */
+/** The kinds a shell opens in: a regular container, and a debug (ephemeral) one that runs. */
+export type ShellKind = 'regular' | 'ephemeral';
+
+/** The name selects a container; its observed ID and restart count fence reuse. None become contributor input. */
 export type RunningContainer = {
   readonly container: string;
   readonly containerID: string;
   readonly containerRestart: string;
 };
 
-/** Pair the regular spec containers accepted by this plugin's exec handler with their actual, running incarnations. */
-export function runningContainers(pod: PodDetail): readonly RunningContainer[] {
-  if (
-    pod.status.phase !== 'Running' ||
-    pod.metadata.deletionTimestamp ||
-    !pod.spec.containers ||
-    !pod.status.containerStatuses
-  )
+/** Pair the spec containers accepted by this plugin's exec handler with their actual, running incarnations. */
+export function runningContainers(pod: PodDetail, kind: ShellKind = 'regular'): readonly RunningContainer[] {
+  const listed = containersOf(pod, kind);
+  if (pod.status.phase !== 'Running' || pod.metadata.deletionTimestamp)
     return [];
-  const statuses = new Map(pod.status.containerStatuses.map((status) => [status.name, status]));
-  return pod.spec.containers.flatMap(({ name }) => {
-    const status = statuses.get(name);
+  return listed.flatMap(({ spec: { name }, status }) => {
     const id = status?.containerID;
     const restart = status?.restartCount;
     return name &&
@@ -34,7 +31,7 @@ export function runningContainers(pod: PodDetail): readonly RunningContainer[] {
   });
 }
 
-/** A regular container of the spec as the Shell menu lists it. */
+/** A container of the spec as the Shell menu lists it. */
 export type ShellContainer = {
   readonly container: string;
   /** The word the Pod page's Containers table says of its state (`Running`, `ImagePullBackOff`, `Completed`): absent when its status says none. */
@@ -63,17 +60,17 @@ function noShell({ state }: ContainerStatusDetail = {}): string {
 }
 
 /**
- * The regular containers of the spec in the spec's order, each with what a shell can do in it now. The Shell menu lists every one and not only the running ones, so a container that is waiting or has finished is seen,
- * disabled, with its state and the reason. `runningContainers` alone decides which accept a shell. Init and debug containers are not listed: the exec backend refuses them (`pkg/plugin/exec/native_command.go`).
+ * The containers of one kind in the spec's order, each with what a shell can do in it now. The Shell menu lists every regular one and not only the running ones, so a container that is waiting or has finished is seen,
+ * disabled, with its state and the reason; of the debug containers it lists those that accept a shell. `runningContainers` alone decides which do. Init containers are not listed: the exec backend refuses them (`pkg/plugin/exec/native_command.go`).
  */
-export function shellContainers(pod: PodDetail): readonly ShellContainer[] {
-  const running = new Map(runningContainers(pod).map((target) => [target.container, target]));
-  return containersOf(pod, 'regular').flatMap(({ spec: { name }, status }) => {
-    if (name === '') {
+export function shellContainers(pod: PodDetail, kind: ShellKind = 'regular'): readonly ShellContainer[] {
+  const running = new Map(runningContainers(pod, kind).map((target) => [target.container, target]));
+  return containersOf(pod, kind).flatMap(({ spec: { name }, status }) => {
+    const target = running.get(name);
+    if (name === '' || (kind === 'ephemeral' && target === undefined)) {
       return [];
     }
 
-    const target = running.get(name);
     return [{ container: name, state: containerStateOf(status?.state, pod.status.phase)?.word, target, reason: target === undefined ? noShell(status) : undefined }];
   });
 }

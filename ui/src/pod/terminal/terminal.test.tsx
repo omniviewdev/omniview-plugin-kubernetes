@@ -499,7 +499,7 @@ describe('native Pod shell launch', () => {
     expect(open).not.toHaveBeenCalled();
   });
 
-  it('lists only the regular containers: the exec backend refuses init and debug containers', () => {
+  it('lists the regular containers: init containers are refused, and a debug container with no verified instance is none', () => {
     const record = pod({ containers: [app, agent], init: ['setup'], debug: ['debugger'] });
     observed.add(record);
     const { result } = renderHook(() => usePodShell(terminal, locate(record)));
@@ -738,5 +738,42 @@ describe('native Pod shell launch: the Shell button of one container', () => {
       result.current.container('agent')?.onSelect();
     });
     expect(result.current.operation).toMatchObject({ state: 'failed', text: 'The host could not open a shell for this Pod and container.' });
+  });
+});
+
+describe('a shell in a debug container', () => {
+  const debugged = () => {
+    const record = pod({ debug: ['debugger-1'] });
+    const { status } = record.record.body as unknown as { status: { ephemeralContainerStatuses: Array<Record<string, unknown>> } };
+    Object.assign(status.ephemeralContainerStatuses[0] ?? {}, { containerID: 'containerd://debug', restartCount: 0 });
+    observed.add(record);
+    return record;
+  };
+
+  it('is offered in the Shell menu, in a group of its own, beside the one regular container', () => {
+    const record = debugged();
+    const { result } = renderHook(() => usePodShell(terminal, locate(record)));
+    const menu = result.current.button.menu ?? [];
+    expect(menu.map((item) => item.kind === 'group' && [item.label, item.items.map((entry) => entry.kind === 'action' && entry.label)])).toEqual([['Containers', ['app']], ['Debug containers', ['debugger-1']]]);
+    const group = menu[1];
+    const entry = group?.kind === 'group' ? group.items[0] : undefined;
+    act(() => {
+      if (entry?.kind === 'action') entry.onSelect?.();
+    });
+    const target = { container: 'debugger-1', containerID: 'containerd://debug', containerRestart: '0' };
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ params: target, title: 'api/debugger-1' }));
+    expect(result.current.container('debugger-1')?.disabledReason).toBeUndefined();
+  });
+
+  it('keeps its tab\'s menu, for the session opened before the container ran and for one opened after', () => {
+    const record = debugged();
+    vi.mocked(useKindObject).mockReturnValue(source(record));
+    for (const target of [{ container: 'debugger-1', containerID: 'pending', containerRestart: '0' }, { container: 'debugger-1', containerID: 'containerd://debug', containerRestart: '0' }]) {
+      const { result } = renderHook(usePodTerminalMenu, { initialProps: origin('west', 'first', target) });
+      expect(result.current?.extensionScopeKey).toBe('first');
+    }
+
+    const { result } = renderHook(usePodTerminalMenu, { initialProps: origin('west', 'first', { ...app, containerID: 'pending' }) });
+    expect(result.current).toBeUndefined();
   });
 });

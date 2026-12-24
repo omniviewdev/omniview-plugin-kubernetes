@@ -1,0 +1,159 @@
+import type { PageHeaderCommand, PageOperation } from '@omniviewdev/kit';
+import type { PanelHostV1 } from '@omniviewdev/runtime/ui/pages/v1';
+import * as host from '@omniviewdev/runtime/ui/v2';
+import { callAction, extensionRootOf, jsonToValue, valueToJSON, type ActionOutcome, type HostRecord } from '@omniviewdev/runtime/ui/v2';
+import { createElement, useState, type ReactNode } from 'react';
+
+import { focusPressed } from '../../focusPressed';
+import { isObject } from '../../kinds/object';
+import { podDefinition } from '../../kinds/pods/definition';
+import type { PaneAction } from '../../podspec/tab/actions';
+import { podDetail, type PodDetail } from '../data/object';
+import { runningContainers } from '../terminal/containers';
+
+import { DebugSheet, type DebugAccess } from './DebugSheet';
+
+// Debug a container: one action on a Pod, and on a running container of it. A small form asks for an image and the container to inspect (`DebugSheet.tsx`); everything else is the object on screen's. "Start debugging" opens a terminal in the press
+// itself (the host opens one only from a user action) on a debug container that is not there yet, and then adds it (`kubernetes.debug-start.v1`): the plugin's backend holds the terminal until the container runs and starts its shell
+// (`pkg/plugin/exec/pod_shell_session.go`). What stops the container from running is said in the terminal; what stops it from being added is said there and in the header's operation slot.
+
+export const DEBUG_START_ACTION = 'kubernetes.debug-start.v1';
+export const DEBUG_ACCESS_ACTION = 'kubernetes.debug-access.v1';
+
+const NO_TERMINAL = 'This version of Omniview cannot open a terminal.';
+const NO_WITNESS = 'Debugging needs a verified, current Pod in this connection.';
+const NO_ACTIONS = 'Debugging needs a newer Omniview.';
+const STATIC_POD = 'A static Pod cannot be debugged.';
+const NO_RUNNING = 'Debugging needs a running container.';
+const NO_SHELL = 'The host could not open a terminal, so no debug container was added.';
+
+const NOT_ADDED: Readonly<Partial<Record<string, string>>> = {
+  FORBIDDEN: 'You may not add a debug container to this Pod.',
+  CONFLICT: 'The Pod was replaced. Open it again to debug the new one.',
+  NOT_FOUND: 'The Pod no longer exists.',
+  INVALID_REQUEST: 'The cluster refused the debug container. Check the image name and the target container.',
+};
+const UNKNOWN_OUTCOME = 'The debug container may not have been added. Check the Pod before you try again.';
+
+/** A static Pod is the kubelet's, and the API server takes no debug container for its mirror. */
+function isStatic({ metadata }: PodDetail): boolean {
+  const source = metadata.annotations['kubernetes.io/config.source'];
+  return metadata.annotations['kubernetes.io/config.mirror'] !== undefined || (source !== undefined && source !== 'api');
+}
+
+/** Why the outcome of the addition is no addition, or nothing for one that is. A person who stopped it is told nothing. */
+function notAdded(outcome: ActionOutcome): string | undefined {
+  switch (outcome.status) {
+    case 'ok':
+    case 'cancelled':
+      return undefined;
+    case 'denied':
+      return 'The debug container was not added: it was not approved.';
+    case 'error':
+      return NOT_ADDED[outcome.code ?? ''] ?? UNKNOWN_OUTCOME;
+  }
+}
+
+async function accessOf(pluginID: string, { route, record }: HostRecord, signal: AbortSignal): Promise<DebugAccess | undefined> {
+  const answer = valueToJSON(await callAction({ pluginID, signal, request: { route, reference: record.reference, action: DEBUG_ACCESS_ACTION, input: jsonToValue({}) } }));
+  return isObject(answer) && typeof answer.add === 'boolean' && typeof answer.shell === 'boolean' ? { add: answer.add, shell: answer.shell } : undefined;
+}
+
+export type DebugContainerCommand = {
+  readonly button: PageHeaderCommand;
+  /** The Debug button of one container, as the Containers tab draws it in the header of a regular container. */
+  readonly container: (name: string) => PaneAction | undefined;
+  /** The form, for the page's layer. */
+  readonly dialog?: ReactNode;
+  readonly operation?: PageOperation | undefined;
+};
+
+type Asked = { readonly incarnation: string | undefined; readonly pod: string; readonly target: string };
+
+export type DebugContainerInputs = {
+  readonly plugin: string;
+  readonly terminal: PanelHostV1['terminal'];
+  /** The verified, current record of the Pod on screen; absent while the page has none. */
+  readonly record: HostRecord | undefined;
+};
+
+export function useDebugContainer({ plugin, terminal, record }: DebugContainerInputs): DebugContainerCommand {
+  'use no memo'; // The host can renew a record's witness without the record changing: read it on every render.
+  const witness = terminal && record ? extensionRootOf?.(record) : undefined;
+  const pod = witness && record ? podDetail(record) : undefined;
+  const targets = pod ? runningContainers(pod).map(({ container }) => container) : [];
+  const [asked, setAsked] = useState<Asked>();
+  const [failed, setFailed] = useState<{ readonly incarnation: string | undefined; readonly words: string }>();
+
+  const reason = terminal === undefined ? NO_TERMINAL
+    : pod === undefined ? NO_WITNESS
+      : typeof host.runAction !== 'function' ? NO_ACTIONS
+        : isStatic(pod) ? STATIC_POD
+          : targets.length === 0 ? NO_RUNNING
+            : undefined;
+
+  const ask = (target: string) => {
+    if (reason !== undefined || record === undefined || pod === undefined) return;
+    focusPressed();
+    setAsked({ incarnation: record.record.reference.incarnation, pod: record.record.reference.address.id, target });
+  };
+
+  async function start(current: HostRecord, shells: NonNullable<PanelHostV1['terminal']>, image: string, targetContainerName: string) {
+    const { address, incarnation } = current.record.reference;
+    const namespace = address.scope[0]?.value ?? '';
+    const name = `debugger-${crypto.randomUUID().slice(0, 8)}`;
+    const params = { container: name, containerID: 'pending', containerRestart: '0' };
+    setAsked(undefined);
+    setFailed(undefined);
+    const fail = (words: string) => {
+      setFailed({ incarnation, words });
+    };
+    try {
+      // The terminal first, in the press itself: nothing is awaited before it, and the Pod has not changed yet, so the host admits the record on screen.
+      await shells.open({ record: current, route: { page: podDefinition.detail.page, params: { namespace, name: address.id, ...params } }, params, title: `${address.id}/${name}` });
+    } catch {
+      fail(NO_SHELL);
+      return;
+    }
+
+    const outcome = await host.runAction({ pluginID: plugin, request: { route: current.route, reference: current.record.reference, action: DEBUG_START_ACTION, input: jsonToValue({ name, image, targetContainerName }) } });
+    const words = notAdded(outcome);
+    if (words !== undefined) fail(words);
+  }
+
+  const container = (name: string): PaneAction | undefined => {
+    if (pod !== undefined && !(pod.spec.containers ?? []).some((candidate) => candidate.name === name)) {
+      return undefined;
+    }
+
+    const why = reason ?? (targets.includes(name) ? undefined : NO_RUNNING);
+    return { onSelect: () => { if (why === undefined) ask(name); }, ...(why === undefined ? {} : { disabledReason: why }) };
+  };
+
+  const button: PageHeaderCommand = {
+    id: 'debug',
+    label: 'Debug…',
+    onSelect: () => { ask(targets[0] ?? ''); },
+    ...(reason === undefined ? {} : { disabledReason: reason }),
+  };
+
+  const replaced = asked !== undefined && record !== undefined && record.record.reference.incarnation !== asked.incarnation;
+  const dialog = asked === undefined ? undefined : createElement(DebugSheet, {
+    pod: asked.pod,
+    target: asked.target,
+    targets,
+    access: async (signal: AbortSignal) => (record === undefined ? undefined : accessOf(plugin, record, signal)),
+    blocked: replaced ? 'This Pod was replaced. Close this and try again.' : reason,
+    onStart: (image: string, target: string) => {
+      // The record of this render: the one the host has a witness of now.
+      if (record !== undefined && terminal !== undefined && !replaced && reason === undefined) void start(record, terminal, image, target);
+    },
+    onClose: () => { setAsked(undefined); },
+  });
+
+  const operation: PageOperation | undefined = failed === undefined || (record !== undefined && record.record.reference.incarnation !== failed.incarnation)
+    ? undefined
+    : { title: 'Debug container', state: 'failed', text: failed.words, onDismiss: () => { setFailed(undefined); } };
+
+  return { button, container, ...(dialog === undefined ? {} : { dialog }), ...(operation === undefined ? {} : { operation }) };
+}

@@ -141,7 +141,7 @@ function Command({ line, variables, platform, onVariable }: { readonly line: Com
   );
 }
 
-function ActionButton({ action, icon, children }: { readonly action: PaneAction; readonly icon: 'scroll-text' | 'square-terminal'; readonly children: string }) {
+function ActionButton({ action, icon, children }: { readonly action: PaneAction; readonly icon: 'scroll-text' | 'square-terminal' | 'wrench'; readonly children: string }) {
   return (
     <Button variant="ghost" size="row" icon={icon} disabledReason={action.disabledReason} onClick={action.onSelect}>
       {children}
@@ -164,9 +164,10 @@ export type ContainerHeaderProps = {
   readonly onVariable: (name: string) => void;
   readonly logs?: PaneAction | undefined;
   readonly shell?: PaneAction | undefined;
+  readonly debug?: PaneAction | undefined;
 };
 
-export function ContainerHeader({ kind, container, status, state, visual, variables, platform, onVariable, logs, shell }: ContainerHeaderProps) {
+export function ContainerHeader({ kind, container, status, state, visual, variables, platform, onVariable, logs, shell, debug }: ContainerHeaderProps) {
   const reference = imageReference(container.image);
   const digest = digestOf(reference, status?.imageID);
   const pull = container.imagePullPolicy !== undefined && container.imagePullPolicy !== defaultPullPolicy(reference) ? container.imagePullPolicy : undefined;
@@ -201,7 +202,7 @@ export function ContainerHeader({ kind, container, status, state, visual, variab
             {restarts.text}
           </Chip>
         )}
-        {logs === undefined && shell === undefined ? null : (
+        {logs === undefined && shell === undefined && debug === undefined ? null : (
           <div className={styles.actions}>
             {logs === undefined ? null : (
               <ActionButton action={logs} icon="scroll-text">
@@ -211,6 +212,11 @@ export function ContainerHeader({ kind, container, status, state, visual, variab
             {shell === undefined ? null : (
               <ActionButton action={shell} icon="square-terminal">
                 Shell
+              </ActionButton>
+            )}
+            {debug === undefined ? null : (
+              <ActionButton action={debug} icon="wrench">
+                Debug…
               </ActionButton>
             )}
           </div>

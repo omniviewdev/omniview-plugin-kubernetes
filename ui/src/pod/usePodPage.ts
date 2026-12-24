@@ -23,6 +23,7 @@ import { containersTab } from '../podspec/tab/view';
 import { podPermissionsTab } from '../rbac/workloadTab';
 
 import { usePod, type PodView } from './data/usePod';
+import { useDebugContainer } from './debug/useDebugContainer';
 import { usePodForward } from './forward/command';
 import { podLogsCommand } from './logs/command';
 import { podOverview } from './overview/model';
@@ -146,6 +147,7 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
     [current, plugin, route.connection, currentRecord, namespace, name],
   );
   const shell = usePodShell(panel?.terminal, shellObject);
+  const debug = useDebugContainer({ plugin, terminal: panel?.terminal, record: shellObject?.record });
   // What the Pod's connection serves is read only for a Pod that is on screen and read; not known (or not yet) is no fact, so a contributor's condition on it never matches.
   const capabilities = useCapabilities(plugin, selected, status.kind === 'ready');
   // The three Pod points are placed for the located, current Pod and for no other state of the page: not while it loads, refreshes, has failed, shows a retained Pod or another route's. The page's scope key is the Pod's uid.
@@ -175,7 +177,7 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
           subject,
           resolve: detailTarget,
           page: { plugin, connection: selected, kind: podDefinition.kind, namespace, name },
-          actions: { logs: logs.container, shell: shell.container, forward: forward.port },
+          actions: { logs: logs.container, shell: shell.container, debug: debug.container, forward: forward.port },
         });
   // The Pod is on screen while it is read, and after a failure that came once it was: a failure does not take away what was shown.
   const presented =
@@ -188,8 +190,8 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
           age,
           logs,
           forward,
-          layer: forward.dialog,
           shell,
+          debug,
           remove,
           deleteOperation: terminating ? DELETION_IN_PROGRESS : undefined,
           visual,

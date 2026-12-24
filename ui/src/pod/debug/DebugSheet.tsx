@@ -1,0 +1,80 @@
+import { Field, FormActions, Notice, Select, Sheet, Stack, Text, TextInput, type FieldMessage } from '@omniviewdev/kit';
+import { useEffect, useEffectEvent, useState } from 'react';
+
+// The form of a debug container: an image, with the default the old UI had, and the running container to inspect. It says that the container stays in the Pod, and, before the start, what the person may not do.
+
+/** Whether the cluster lets the person add a debug container to the Pod, and open a shell in it. */
+export type DebugAccess = { readonly add: boolean; readonly shell: boolean };
+
+export const DEFAULT_DEBUG_IMAGE = 'busybox:1.37.0';
+
+export type DebugSheetProps = {
+  readonly pod: string;
+  /** The container the press was about: the first choice. */
+  readonly target: string;
+  /** The containers that run now. */
+  readonly targets: readonly string[];
+  readonly access: (signal: AbortSignal) => Promise<DebugAccess | undefined>;
+  /** Why nothing can start from this form now. */
+  readonly blocked: string | undefined;
+  /** Called in the press or the key that starts it: the host reads that user action. */
+  readonly onStart: (image: string, target: string) => void;
+  readonly onClose: () => void;
+};
+
+function refusalOf(access: DebugAccess | undefined): string | undefined {
+  if (access?.add === false) {
+    return 'You may not add a debug container to this Pod: it needs update on pods/ephemeralcontainers.';
+  }
+
+  return access?.shell === false ? 'You may not open a shell in this Pod: it needs create on pods/exec.' : undefined;
+}
+
+export function DebugSheet({ pod, target, targets, access, blocked, onStart, onClose }: DebugSheetProps) {
+  const [image, setImage] = useState(DEFAULT_DEBUG_IMAGE);
+  const [chosen, setChosen] = useState(target);
+  const [may, setMay] = useState<DebugAccess>();
+  const ask = useEffectEvent(access);
+
+  useEffect(() => {
+    const cancel = new AbortController();
+    // A cluster that could not be asked says nothing: not known is not "may not", and the cluster is the judge of the addition.
+    void ask(cancel.signal).then((answer) => {
+      if (!cancel.signal.aborted) setMay(answer);
+    }, () => undefined);
+    return () => {
+      cancel.abort();
+    };
+  }, []);
+
+  const wrong = /^\S+$/u.test(image) ? undefined : 'Type an image name, with no spaces.';
+  const refused = blocked ?? refusalOf(may) ?? (targets.includes(chosen) ? undefined : `${chosen} is not running.`);
+  const disabledReason = refused ?? wrong;
+  const start = () => {
+    if (disabledReason === undefined) onStart(image, chosen);
+  };
+
+  const message: FieldMessage | undefined = wrong === undefined ? undefined : { kind: 'error', text: wrong };
+  const actions = (
+    <FormActions
+      cancel={{ label: 'Cancel', onSelect: onClose }}
+      primary={{ label: 'Start debugging', onSelect: start, disabledReason }}
+    />
+  );
+
+  return (
+    <Sheet size="narrow" icon="square-terminal" title={`Debug ${pod}`} onClose={onClose} footer={actions}>
+      <Stack gap={12}>
+        <Field label="Image" message={message} lane>
+          {/* eslint-disable-next-line jsx-a11y-x/no-autofocus -- the first field of a dialog takes the focus, as the kit says of `autoFocus` */}
+          <TextInput value={image} onValueChange={setImage} onCommit={start} mono autoFocus />
+        </Field>
+        <Field label="Target container">
+          <Select value={chosen} onValueChange={setChosen} options={targets.map((name) => ({ value: name, label: name }))} width="fill" />
+        </Field>
+        <Text tone="muted">A new container runs beside the target and can see its processes. A shell opens in it. It cannot be removed: it stays in the Pod until the Pod ends.</Text>
+        {refused === undefined ? null : <Notice tone="error" live="alert">{refused}</Notice>}
+      </Stack>
+    </Sheet>
+  );
+}
