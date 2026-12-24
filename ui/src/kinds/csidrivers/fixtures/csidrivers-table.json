@@ -1,0 +1,15 @@
+{
+  "source": "kube-apiserver v1.34.0, GET /apis/storage.k8s.io/v1/csidrivers?includeObject=Object with Accept application/json;as=Table;g=meta.k8s.io;v=v1: the object and the printer cells of one response. managedFields removed. Made by hack/kinds-capture/capture.mjs.",
+  "captures": [
+    {
+      "label": "lists-kinds.yaml and what a kind cluster holds",
+      "serverDate": "Thu, 24 Dec 2026 07:58:55 GMT",
+      "columns": ["Name","AttachRequired","PodInfoOnMount","StorageCapacity","TokenRequests","RequiresRepublish","Modes","Age"],
+      "priorities": [0,0,0,0,0,0,0,0],
+      "rows": [
+        {"cells":["blocks.csi.example.test",true,false,false,"<unset>",false,"Persistent","116s"],"object":{"kind":"CSIDriver","apiVersion":"storage.k8s.io/v1","metadata":{"name":"blocks.csi.example.test","uid":"ed16fc0e-ddb9-46df-9416-ef55a952ff27","resourceVersion":"1177","creationTimestamp":"2026-12-24T07:56:59Z","annotations":{"kubectl.kubernetes.io/last-applied-configuration":"{\"apiVersion\":\"storage.k8s.io/v1\",\"kind\":\"CSIDriver\",\"metadata\":{\"annotations\":{},\"name\":\"blocks.csi.example.test\"},\"spec\":{}}\n"}},"spec":{"attachRequired":true,"podInfoOnMount":false,"volumeLifecycleModes":["Persistent"],"storageCapacity":false,"fsGroupPolicy":"ReadWriteOnceWithFSType","requiresRepublish":false,"seLinuxMount":false}}},
+        {"cells":["files.csi.example.test",false,true,true,"example.test",true,"Persistent,Ephemeral","116s"],"object":{"kind":"CSIDriver","apiVersion":"storage.k8s.io/v1","metadata":{"name":"files.csi.example.test","uid":"17d6baa6-7719-43d0-bf41-88ce7fc6f08f","resourceVersion":"1175","creationTimestamp":"2026-12-24T07:56:59Z","annotations":{"kubectl.kubernetes.io/last-applied-configuration":"{\"apiVersion\":\"storage.k8s.io/v1\",\"kind\":\"CSIDriver\",\"metadata\":{\"annotations\":{},\"name\":\"files.csi.example.test\"},\"spec\":{\"attachRequired\":false,\"fsGroupPolicy\":\"File\",\"podInfoOnMount\":true,\"requiresRepublish\":true,\"storageCapacity\":true,\"tokenRequests\":[{\"audience\":\"example.test\"}],\"volumeLifecycleModes\":[\"Persistent\",\"Ephemeral\"]}}\n"}},"spec":{"attachRequired":false,"podInfoOnMount":true,"volumeLifecycleModes":["Persistent","Ephemeral"],"storageCapacity":true,"fsGroupPolicy":"File","tokenRequests":[{"audience":"example.test"}],"requiresRepublish":true,"seLinuxMount":false}}}
+      ]
+    }
+  ]
+}

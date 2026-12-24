@@ -147,6 +147,7 @@ export const nodeDefinition: KindDefinition<NodeRow> = {
     identity: ['name'],
     overview: nodeOverview,
     hostDelete: true,
+    readOnly: () => 'The kubelet and the control plane write a Node, so its YAML is read-only.',
     useSessions: useNodeShell,
     useSections: useNodeUsage,
     placeExtensions: nodePlacement,

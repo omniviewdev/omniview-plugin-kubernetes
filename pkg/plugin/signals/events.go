@@ -1,8 +1,9 @@
 package signals
 
-// The events of the cluster, read of events.k8s.io/v1: those of one resource by the object that it is, its UID and its
+// The events of the cluster, read of the core API, which the built-in roles `view`, `edit` and `admin` allow and the
+// events.k8s.io API they do not: those of one resource by the object that it is, its UID and its
 // name, so that nothing of an earlier object of its name, or of another object, is shown; and those of a whole
-// connection, live only.
+// connection, live only: all of them, or the warnings alone.
 
 import (
 	"cmp"
@@ -13,7 +14,7 @@ import (
 	"slices"
 	"strings"
 
-	eventsv1 "k8s.io/api/events/v1"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
@@ -28,8 +29,16 @@ import (
 	"github.com/omniview/kubernetes/pkg/safetext"
 )
 
-// signalEvents is the id of the events signal.
-const signalEvents = "events"
+// signalEvents is the id of the events signal, and signalWarnings that of the warnings of a connection.
+const (
+	signalEvents   = "events"
+	signalWarnings = "warnings"
+)
+
+const (
+	warningType     = "Warning"
+	warningSelector = "type=" + warningType
+)
 
 const (
 	// eventPage and eventPages bound what one list of events reads.
@@ -50,9 +59,48 @@ func eventsDescriptor(connection string) sdk.Descriptor {
 	}
 }
 
+// warningsDescriptor is the warnings of a connection or of one namespace of it, live: the server selects them, so that
+// what a page of the whole cluster asks for does not grow with what is said of healthy objects, and a person whose
+// rights are in a namespace reads that namespace's. A row's id names the object that it is about, as warningID writes
+// it.
+func warningsDescriptor(connection string) sdk.Descriptor {
+	return sdk.Descriptor{
+		ID: signalWarnings, Kind: sdk.KindEvents, Display: "Warning events",
+		Applies: sdk.Applies{Connection: true, Targets: []sdk.Target{{Provider: resourceProvider, Type: resourceNamespaces}}},
+		Source:  sdk.Source{PluginID: pluginID, ConnectionID: connection, Native: true}, Stream: true,
+	}
+}
+
+// warningID is the id of a row of the warnings: the event's, and the apiVersion, kind, namespace and name of the
+// object that it is about, one a line. The host's rows of events carry no more of an object than its name, and a page
+// that links to it needs all of them.
+func warningID(id string, about objectKey) string {
+	return strings.Join([]string{id, about.apiVersion, about.kind, about.namespace, about.name}, "\n")
+}
+
+// containerOf is the container that the fieldPath of an event's object names, as a kubelet writes it
+// (`spec.containers{app}`), and empty where it names none. The id of a row of an object's events carries it on a line
+// of its own: the host's rows of events have no place for a part of an object.
+func containerOf(fieldPath string) string {
+	list, name, found := strings.Cut(fieldPath, "{")
+	if !found || list != "spec.containers" && list != "spec.initContainers" && list != "spec.ephemeralContainers" {
+		return ""
+	}
+	name, found = strings.CutSuffix(name, "}")
+	if !found {
+		return ""
+	}
+	return safetext.Printable(name)
+}
+
 // eventScope is which events are read: those of one object, or where kind is empty, all of the connection's.
 type eventScope struct {
 	namespace, name, group, kind string
+	// warnings is true where the warnings alone are read.
+	warnings bool
+	// in is the namespace that the events of a resource of the cluster are listed in, where they may not be listed
+	// everywhere.
+	in string
 	// uids are the UIDs that an event of the object may name.
 	uids     []string
 	selector string
@@ -62,27 +110,35 @@ func (s eventScope) options(resourceVersion string) metav1.ListOptions {
 	return metav1.ListOptions{ResourceVersion: resourceVersion, FieldSelector: s.selector}
 }
 
+// listedIn is the namespace that the events are listed in, and empty for every one.
+func (s eventScope) listedIn() string { return cmp.Or(s.in, s.namespace) }
+
 // holds says whether event is of the scope: of the object's kind, namespace and name, and of a UID of its own. The server
 // has selected already; an event of another object is not shown whatever it answered.
-func (s eventScope) holds(event *eventsv1.Event) bool {
+func (s eventScope) holds(event *corev1.Event) bool {
 	if s.kind == "" {
-		return true
+		return !s.warnings || event.Type == warningType
 	}
-	about := event.Regarding
+	about := event.InvolvedObject
 	gv, err := schema.ParseGroupVersion(about.APIVersion)
 	return err == nil && gv.Group == s.group && about.Kind == s.kind && about.Namespace == s.namespace &&
 		about.Name == s.name && slices.Contains(s.uids, string(about.UID))
 }
 
 // listEvents gives every event of the scope to take, page by page, as far as the bound; and says where a watch goes on
-// from, and whether the bound left events out.
+// from, and whether the bound left events out. The events of a resource of the cluster are in the namespace `default`. A person who is refused them everywhere is
+// asked for there, and the scope says so to the watch that follows.
 func listEvents(
-	ctx context.Context, client kubernetes.Interface, scope eventScope, take func(*eventsv1.Event),
+	ctx context.Context, client kubernetes.Interface, scope *eventScope, take func(*corev1.Event),
 ) (resourceVersion string, more bool, err error) {
 	options := scope.options("")
 	options.Limit = eventPage
 	for range eventPages {
-		list, err := client.EventsV1().Events(scope.namespace).List(ctx, options)
+		list, err := client.CoreV1().Events(scope.listedIn()).List(ctx, options)
+		if apierrors.IsForbidden(err) && scope.kind != "" && scope.listedIn() == "" {
+			scope.in = metav1.NamespaceDefault
+			list, err = client.CoreV1().Events(scope.in).List(ctx, options)
+		}
 		if err != nil {
 			return "", false, err
 		}
@@ -103,27 +159,27 @@ func listEvents(
 var lines = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ")
 
 // row is an event as a frame holds it, without its subject.
-func row(event *eventsv1.Event) sdk.Event {
+func row(event *corev1.Event) sdk.Event {
 	first := event.EventTime.Time
 	if first.IsZero() {
-		first = event.DeprecatedFirstTimestamp.Time
+		first = event.FirstTimestamp.Time
 	}
 	if first.IsZero() {
 		first = event.CreationTimestamp.Time
 	}
-	last, count := event.DeprecatedLastTimestamp.Time, int64(event.DeprecatedCount)
+	last, count := event.LastTimestamp.Time, int64(event.Count)
 	if series := event.Series; series != nil {
 		last, count = series.LastObservedTime.Time, int64(series.Count)
 	}
 	out := sdk.Event{
 		Time: first.UnixMicro(), Severity: severity.Info,
-		Reason: safetext.Printable(event.Reason), Message: safetext.Printable(lines.Replace(event.Note)),
-		Count: max(count, 0), ID: string(event.UID), Origin: safetext.Printable(cmp.Or(event.ReportingController, event.DeprecatedSource.Component)),
+		Reason: safetext.Printable(event.Reason), Message: safetext.Printable(lines.Replace(event.Message)),
+		Count: max(count, 0), ID: string(event.UID), Origin: safetext.Printable(cmp.Or(event.ReportingController, event.Source.Component)),
 	}
 	if last.After(first) {
 		out.Last = last.UnixMicro()
 	}
-	if event.Type == "Warning" {
+	if event.Type == warningType {
 		out.Severity = severity.Warning
 	}
 	return out
@@ -324,14 +380,14 @@ func (s *served) scopeOf(ctx context.Context, ref *resourcev2.ResourceReference)
 	}
 	scope.uids = []string{uid}
 	named := fields.AndSelectors(
-		fields.OneTermEqualSelector("regarding.kind", kind), fields.OneTermEqualSelector("regarding.name", scope.name)).String()
+		fields.OneTermEqualSelector("involvedObject.kind", kind), fields.OneTermEqualSelector("involvedObject.name", scope.name)).String()
 	switch {
 	case node:
 		scope.uids, scope.selector = append(scope.uids, scope.name, ""), named
 	case mirror != "":
 		scope.uids, scope.selector = append(scope.uids, mirror), named
 	default:
-		scope.selector = fields.OneTermEqualSelector("regarding.uid", uid).String()
+		scope.selector = fields.OneTermEqualSelector("involvedObject.uid", uid).String()
 	}
 	return scope, true, nil
 }
@@ -410,7 +466,7 @@ func (p *provider) eventRows(ctx context.Context, request sdk.QueryRequest) (sdk
 			if err != nil || !there {
 				return err
 			}
-			_, more, err := listEvents(ctx, client, scope, func(event *eventsv1.Event) {
+			_, more, err := listEvents(ctx, client, &scope, func(event *corev1.Event) {
 				e := row(event)
 				if when := happened(&e); e.ID != "" && when >= rows.Since && (rows.Until == 0 || when <= rows.Until) {
 					found.add(foundEvent{Event: e, subject: i})

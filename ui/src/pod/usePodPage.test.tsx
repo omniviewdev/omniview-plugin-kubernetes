@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@te
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { podFacts } from '../extensions/pod';
+import { startForward } from '../forward/forward.testing';
 import { detailTarget } from '../kinds';
 import { listDefinition } from '../kinds/list';
 import { podDefinition } from '../kinds/pods/definition';
@@ -834,12 +835,13 @@ describe('usePodPage: the Forward port entries of the header (PF3)', () => {
     const menu = mounted.result.current.source.view?.commands?.menu;
     expect(menu?.map((item) => item.label)).toEqual(['Forward port']);
     const ports = menu?.[0]?.items ?? [];
-    expect(ports.map((item) => (item.kind === 'action' ? item.label : item.kind))).toEqual(['Forward port 8080 (http)', 'Forward port 9090 (metrics)']);
+    expect(ports.map((item) => (item.kind === 'action' ? item.label : item.kind))).toEqual(['Forward port 8080 (http)…', 'Forward port 9090 (metrics)…']);
     const second = ports[1];
     if (second?.kind !== 'action') throw new Error('no second port');
     act(() => {
       second.onSelect();
     });
+    startForward(mounted.result.current.source.view?.layer);
     expect(forward).toHaveBeenCalledTimes(1);
     expect(forward).toHaveBeenCalledWith({ resourceId: 'cart-api', resourceKey: 'k8s:/pods', reference: servingRecord.record.reference, remotePort: 9090, protocol: 'TCP' });
   });
@@ -852,6 +854,7 @@ describe('usePodPage: the Forward port entries of the header (PF3)', () => {
     act(() => {
       first.onSelect();
     });
+    startForward(mounted.result.current.source.view?.layer);
     expect(mounted.result.current.source.view?.operation).toMatchObject({ state: 'running', text: 'Forwarding port 8080 of cart-api' });
   });
 
@@ -876,7 +879,7 @@ describe('podPage: what it contributes', () => {
       tile: { icon: 'box', tone: 'blue', type: 'type:kubernetes/k8s:/pods' },
       identity: { name: 'name', facets: ['namespace'] },
       list: { page: 'pods', label: 'Pods' },
-      tabs: [{ id: 'overview', label: 'Overview' }, { id: 'containers', label: 'Containers' }, { id: 'permissions', label: 'Permissions' }, { id: 'editor', label: 'Editor', icon: 'code' }],
+      tabs: [{ id: 'overview', label: 'Overview' }, { id: 'containers', label: 'Containers' }, { id: 'permissions', label: 'Permissions' }, { id: 'events', label: 'Events' }, { id: 'editor', label: 'Editor', icon: 'code' }],
       tabPoints: [podTabs.id],
     });
   });
@@ -895,7 +898,7 @@ describe('podPage: what it contributes', () => {
   it('keeps the Containers tab while a failure comes after the Pod, as it keeps the Overview', () => {
     usePod.mockReturnValue(view({ state: { kind: 'loaded' }, failure: { kind: 'unreachable' } }));
     const { view: shown } = mount().result.current.source;
-    expect(Object.keys(shown?.tabs ?? {})).toEqual(['overview', 'containers', 'permissions', 'editor']);
+    expect(Object.keys(shown?.tabs ?? {})).toEqual(['overview', 'containers', 'permissions', 'events', 'editor']);
   });
 
   it('does not mount a read-only permission lookup for a retained Pod', () => {

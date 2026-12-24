@@ -22,7 +22,7 @@ import { useSidebarCounts } from './useSidebarCounts';
  * The sidebar's data hook (the contribution contract's `useNodes`). The host calls it with the context every hook of the plugin gets, the groups of the tree that are open on screen and the plugin's connections, and draws
  * what it answers in place of the skeleton.
  *
- * On a page of a connection it answers the skeleton's nodes with the count of each entry, and nothing (so that the skeleton stays) while it does not know which connection it is for (the plugin's connections are on
+ * On a page of a connection it answers the skeleton's nodes, without the kinds the cluster does not serve, with the count of each entry, and nothing (so that the skeleton stays) while it does not know which connection it is for (the plugin's connections are on
  * their way, or it has none). The connection is the one the pages read: the route's when the plugin knows it, else the plugin's first. The answer is the same array until a count changes, which the host does not run
  * again for a render of its own, and none of the connections' own changes (their states, what the host is doing to them) is one. The counts are of the namespaces the person chose (`ContextV1.scope`, the same in every tab of the
  * connection, as the lists read them): a host that predates the choice says nothing, which is every namespace.
@@ -39,6 +39,7 @@ export function useSidebarNodes({ plugin, route, connections, scope: selection }
   const catalogRoute = useMemo(() => ({ connection: connection ?? '' }), [connection]);
   const catalog = useResourceTypes({ pluginID: plugin, route: catalogRoute, enabled: connection !== undefined }).resourceTypes.data;
   const custom = useMemo(() => customResources(catalog), [catalog]);
+  const served = useMemo(() => catalog && new Set(catalog.map(({ type }) => type)), [catalog]);
   const known = connection !== undefined;
   const view = useSyncExternalStore(connections.subscribe, connections.getSnapshot);
   const { params } = route;
@@ -50,9 +51,9 @@ export function useSidebarNodes({ plugin, route, connections, scope: selection }
   const identities = useIdentities(plugin, landing)?.known;
   const resources = useMemo(() => {
     if (!known) return undefined;
-    const nodes = sidebarNodes(counts);
+    const nodes = sidebarNodes(counts, served);
     return custom === undefined ? nodes : [...nodes, custom];
-  }, [known, counts, custom]);
+  }, [known, counts, served, custom]);
   // The rows (with who is in each folder) are made when the connections or what the person did change, and not at each state of the page.
   const rows = useMemo(() => (landing ? rowsOf(view.connections, pins, opened, identities, folders) : undefined), [landing, view.connections, pins, opened, identities, folders]);
   const navigator = useMemo(() => (rows === undefined ? undefined : navigatorOf(plugin, view, params, rows, folders, saved)), [plugin, view, params, rows, folders, saved]);

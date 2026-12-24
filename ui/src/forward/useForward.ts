@@ -1,21 +1,22 @@
 import type { MenuItem, PageHeaderMenuItem, PageOperation } from '@omniviewdev/kit';
 import type { PanelHostV1, PortForwardRequestV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import type { HostRecord, Value } from '@omniviewdev/runtime/ui/v2';
-import { useState } from 'react';
+import { createElement, useState, type ReactNode } from 'react';
 
+import { focusPressed } from '../focusPressed';
 import type { PaneAction } from '../podspec/tab/actions';
 
+import { ForwardSheet } from './ForwardSheet';
+import { localPortState } from './localPort';
 import { labelOf, type ForwardPort } from './ports';
 
 // The Forward port entries of a resource's page (PF3), for every kind that has ports to forward: a Pod, the workloads that make Pods and a Service. The mock puts `port-forward` in the menu of the page's header (MOCK k8s-resource.js:560, `LAYOUT.Pod`:
-// menu ['port-forward', 'debug', 'events', 'copy'], labelled 'Forward port…' at :528) and opens a dialog from it (k8s-forwards.js:280-295): a Remote port to choose among the ports the resource declares (`declaredPorts`, :27-36), a Local port to type
-// ("Leave empty for a free port."), "Start forward" and the errors in the dialog. A page of this plugin has no place to mount a dialog from a header command: the header is the host's and is drawn from data (`DetailView.commands`, whose overflow entries
-// run or open a submenu), and the page is given no surface of its own. So THIS slice takes the dialog's choice into the menu: a resource that declares one TCP port has one entry for it, and a resource that declares several has ONE entry, Forward port, that
-// opens a submenu of them (in a group for each container, when the resource has several); pressing a port asks the host to forward it. Left out, for a later slice that needs a host mount slot: the Remote port Select, the Local port field (the host takes
-// a free local port and its Ports tool says which) and the errors in the dialog, which are said in the header's operation slot instead (`DetailView.operation`, the kit's `PageOperation`) in the host's own words: it says it is forwarding while the host
-// works, says what the host refused with and can be dismissed, and is at rest once the host has answered (the host then shows its Ports tool).
+// menu ['port-forward', 'debug', 'events', 'copy'], labelled 'Forward port…' at :528) and opens a dialog from it (k8s-forwards.js:280-295). A resource that declares one TCP port has one entry for it, and a resource that declares several has ONE entry,
+// Forward port, that opens a submenu of them (in a group for each container, when the resource has several). An entry, and the Forward button of a port in the Containers tab, opens the dialog for that port (`ForwardSheet.tsx`): the person types a local
+// port or leaves it empty, and "Start forward" asks the host.
 //
 // The call to the host is made IN THE PRESS, before anything is awaited: the host starts a forward only from a user action (a click, a key press) and reads it at the call, and the action that made a press lasts a few seconds.
+// The dialog holds what the host refused with. A person who closes it while the host still works is told in the header's operation slot (`DetailView.operation`, the kit's `PageOperation`): that it is forwarding, and then what the host refused with.
 // An entry that cannot be pressed because the host is starting a forward says why as its `disabled` reason (the Menu's tip). A resource with no TCP port to forward and a host that gave the page no `ctx.panel.ports` have no entry at all, and a
 // kind's page says what it offers in their place (the Pod's menu keeps its unavailable `Forward port…`, `../pod/overview/commands.ts`; a workload's and a Service's say why).
 
@@ -37,15 +38,21 @@ function wordsOf(error: unknown): string {
   return error instanceof Error && error.name === 'PortForwardError' && error.message.trim() !== '' ? error.message : COULD_NOT_START;
 }
 
-/** What the forward is at, for the header's operation slot: at rest, under way for a port, or refused for a port in the host's words. */
-type Forwarding =
-  | { readonly kind: 'idle' }
-  | { readonly kind: 'running'; readonly port: number }
-  | { readonly kind: 'refused'; readonly port: number; readonly words: string };
-
-const IDLE: Forwarding = { kind: 'idle' };
+/** The forward the person asked for: the port of the resource, of the object they were shown, and what came of starting it. */
+type Asked = {
+  readonly port: ForwardPort;
+  readonly incarnation: string | undefined;
+  /** The dialog is on screen: a person who closed it while the host worked reads the header's operation slot. */
+  readonly shown: boolean;
+  /** Absent while the person chooses. */
+  readonly state?: 'running' | 'refused';
+  readonly words?: string;
+  readonly refusals: number;
+};
 
 export type ForwardInputs = {
+  /** The plugin whose backend says what this computer can listen on. */
+  readonly plugin: string;
   /** What the host gave the page to ask of the bottom panel; absent on a host that predates it, and its `ports` member is absent on a host that predates the forwarding of ports. */
   readonly panel: PanelHostV1 | undefined;
   /** The resource's record as the host holds it: the verified, current one of the page; absent while the page reads it. The forwarder takes the resource's name and namespace from the record's reference. */
@@ -66,6 +73,8 @@ export type ForwardInputs = {
 export type ForwardCommand = {
   readonly entries: readonly PageHeaderMenuItem[];
   readonly operation?: PageOperation | undefined;
+  /** The dialog of the port that is being forwarded, for the page's layer. */
+  readonly dialog?: ReactNode;
   /** The Forward button of one port of one container, as the Containers tab draws it beside the port: the entry of that port, which says what the entry says while the host works. None for a port the host cannot forward (not TCP, not of a regular container, not declared), for a resource the page offers none for, and where the host offers no forwarding. */
   readonly port: (container: string, port: number) => PaneAction | undefined;
 };
@@ -74,17 +83,17 @@ export type ForwardCommand = {
  * The overflow menu's entries for the ports a resource declares: none for none; for one port, one flat entry that says its container when the resource has several; for several, ONE submenu entry, Forward port, with an action for each port, in a
  * group named for its container when the resource has several (the labels then do not say it). `disabled` is the reason the ports cannot be pressed now, or `false`.
  */
-function entriesOf(declared: readonly ForwardPort[], grouped: boolean, disabled: string | false, start: (port: ForwardPort) => void): readonly PageHeaderMenuItem[] {
+function entriesOf(declared: readonly ForwardPort[], grouped: boolean, disabled: string | false, ask: (port: ForwardPort) => void): readonly PageHeaderMenuItem[] {
   const [only, ...more] = declared;
   if (only === undefined) {
     return [];
   }
 
   if (more.length === 0) {
-    return [{ id: 'forward-port:0', label: `${labelOf(only)}${grouped && only.container !== undefined ? ` in ${only.container}` : ''}`, onSelect: () => { start(only); }, disabled }];
+    return [{ id: 'forward-port:0', label: `${labelOf(only)}${grouped && only.container !== undefined ? ` in ${only.container}` : ''}…`, onSelect: () => { ask(only); }, disabled }];
   }
 
-  const actions = declared.map((port, index): MenuItem => ({ kind: 'action', id: `forward-port:${String(index)}`, label: labelOf(port), onSelect: () => { start(port); }, disabled }));
+  const actions = declared.map((port, index): MenuItem => ({ kind: 'action', id: `forward-port:${String(index)}`, label: `${labelOf(port)}…`, onSelect: () => { ask(port); }, disabled }));
   const items: readonly MenuItem[] = grouped
     ? [...new Set(declared.flatMap(({ container }) => (container === undefined ? [] : [container])))].map((container): MenuItem => ({
       kind: 'group',
@@ -96,20 +105,39 @@ function entriesOf(declared: readonly ForwardPort[], grouped: boolean, disabled:
   return [{ id: 'forward-port', label: 'Forward port', items }];
 }
 
+// What the host's answer makes of the forward that was asked for. Apart from the hook's `try`, which the React Compiler leaves uncompiled with a conditional in it.
+const started = (asked: Asked | undefined): Asked | undefined => asked && { ...asked, state: 'running' };
+
+const refusedWith = (words: string) => (asked: Asked | undefined): Asked | undefined => asked && { ...asked, state: 'refused', words, refusals: asked.refusals + 1 };
+
 /**
- * The request that asks the host to forward one port of the resource that `target` is the record of: the resource's id, its key and its reference, the port, and TCP (the host forwards no other), and a body only when the resource's forwarder reads
- * one. It names no local port: the host takes a free one, and its Ports tool says which. It is made apart from the hook's press because the React Compiler leaves a hook that has a conditional inside a `try` as it is, and this hook is compiled so
- * that its entries are the same array while their inputs are the same.
+ * The request that asks the host to forward one port of the resource that `target` is the record of: the resource's id, its key and its reference, the port, and TCP (the host forwards no other), a body only when the resource's forwarder reads
+ * one, and a local port only when the person typed one: the host takes a free one otherwise, and its Ports tool says which. It is made apart from the hook's press because the React Compiler leaves a hook that has a conditional inside a `try` as it is,
+ * and this hook is compiled so that its entries are the same array while their inputs are the same.
  */
-function requestOf({ name, resourceKey, resourceData }: Pick<ForwardInputs, 'name' | 'resourceKey' | 'resourceData'>, target: HostRecord, port: number): PortForwardRequestV1 {
+function requestOf({ name, resourceKey, resourceData }: Pick<ForwardInputs, 'name' | 'resourceKey' | 'resourceData'>, target: HostRecord, port: number, localPort: number | undefined): PortForwardRequestV1 {
   return {
     resourceId: name,
     resourceKey,
     reference: target.record.reference,
     ...(resourceData === undefined ? {} : { resourceData: resourceData(target) }),
     remotePort: port,
+    ...(localPort === undefined ? {} : { localPort }),
     protocol: 'TCP',
   };
+}
+
+/** Why the dialog cannot start a forward any more: the page lost the object, or shows another one of the same name, or the object no longer offers the port. */
+function whyBlocked(asked: Asked, record: HostRecord | undefined, declared: readonly ForwardPort[], name: string): string | undefined {
+  if (record === undefined) {
+    return `Reading ${name} again.`;
+  }
+
+  if (record.record.reference.incarnation !== asked.incarnation) {
+    return `${name} was replaced. Close this and try again.`;
+  }
+
+  return declared.some(({ container, port }) => container === asked.port.container && port === asked.port.port) ? undefined : `${name} no longer offers port ${String(asked.port.port)}.`;
 }
 
 /**
@@ -117,57 +145,83 @@ function requestOf({ name, resourceKey, resourceData }: Pick<ForwardInputs, 'nam
  * reference the host holds of it (the forwarders read its name and namespace from it, and the host takes the plugin, the connection and the route from the page), and by a body only for a forwarder that reads one (`resourceData`: the host bounds it, and
  * the record's own can pass the bound, so a page sends the part its forwarder reads). Only one forward is under way at a time: the entries cannot be pressed while the host works.
  */
-export function useForward({ panel, record, name, resourceKey, declared, grouped = false, resourceData }: ForwardInputs): ForwardCommand {
-  const [forwarding, setForwarding] = useState<Forwarding>(IDLE);
+export function useForward({ plugin, panel, record, name, resourceKey, declared, grouped = false, resourceData }: ForwardInputs): ForwardCommand {
+  const [asked, setAsked] = useState<Asked>();
   const ports = panel?.ports;
 
-  async function start(host: Ports, target: HostRecord, { port }: ForwardPort) {
+  const ask = (port: ForwardPort) => {
+    setAsked({ port, incarnation: record?.record.reference.incarnation, shown: true, refusals: 0 });
+  };
+
+  async function start(host: Ports, target: HostRecord, { port }: ForwardPort, localPort: number | undefined) {
     try {
       // The call comes first, in the press itself: the host reads the user action that made it at the call, and nothing is awaited before it.
-      const answer = host.forward(requestOf({ name, resourceKey, resourceData }, target, port));
-      setForwarding({ kind: 'running', port });
+      const answer = host.forward(requestOf({ name, resourceKey, resourceData }, target, port, localPort));
+      setAsked(started);
       await answer;
       // The host has started the forward and shows its Ports tool: what is left to say is nothing.
-      setForwarding(IDLE);
+      setAsked(undefined);
     } catch (error: unknown) {
-      setForwarding({ kind: 'refused', port, words: wordsOf(error) });
+      setAsked(refusedWith(wordsOf(error)));
     }
   }
 
-  const unavailable = forwarding.kind === 'running' ? `Waiting for the host to forward port ${String(forwarding.port)}` : false;
+  const running = asked?.state === 'running';
+  const unavailable = running ? `Waiting for the host to forward port ${String(asked.port.port)}` : false;
   const forwardable = ports === undefined || record === undefined ? undefined : { ports, record };
-  const entries: readonly PageHeaderMenuItem[] =
-    forwardable === undefined
-      ? []
-      : entriesOf(declared, grouped, unavailable, (port) => {
-        void start(forwardable.ports, forwardable.record, port);
-      });
+  const entries: readonly PageHeaderMenuItem[] = forwardable === undefined ? [] : entriesOf(declared, grouped, unavailable, ask);
   const port = (container: string, number: number): PaneAction | undefined => {
     const found = declared.find((candidate) => candidate.container === container && candidate.port === number);
     return forwardable === undefined || found === undefined
       ? undefined
       : {
         onSelect: () => {
-          void start(forwardable.ports, forwardable.record, found);
+          focusPressed();
+          ask(found);
         },
         ...(unavailable === false ? {} : { disabledReason: unavailable }),
       };
   };
 
-  if (forwarding.kind === 'idle') {
+  if (asked === undefined) {
     return { entries, port };
   }
 
-  const title = `Forward port ${String(forwarding.port)} of ${name}`;
+  const number = String(asked.port.port);
+  const refused = asked.state === 'refused' ? `Port ${number} could not be forwarded. ${asked.words ?? ''}` : undefined;
+  if (asked.shown) {
+    const blocked = running ? undefined : whyBlocked(asked, record, declared, name);
+    const dialog = createElement(ForwardSheet, {
+      title: `${labelOf(asked.port)} of ${name}`,
+      meta: grouped ? asked.port.container : undefined,
+      check: async (localPort: number, signal: AbortSignal) => (record === undefined ? undefined : localPortState(plugin, record, localPort, signal)),
+      running,
+      refused,
+      refusals: asked.refusals,
+      blocked,
+      onStart: (localPort: number | undefined) => {
+        if (forwardable !== undefined) {
+          void start(forwardable.ports, forwardable.record, asked.port, localPort);
+        }
+      },
+      onClose: () => {
+        // Read of the state as it is now: a person who closes a dialog whose forward is under way hears the rest in the header.
+        setAsked((current) => (current?.state === 'running' ? { ...current, shown: false } : undefined));
+      },
+    });
+    return { entries, port, dialog };
+  }
+
+  const title = `Forward port ${number} of ${name}`;
   const operation: PageOperation =
-    forwarding.kind === 'running'
-      ? { title, state: 'running', text: `Forwarding port ${String(forwarding.port)} of ${name}`, progress: 'indeterminate' }
+    refused === undefined
+      ? { title, state: 'running', text: `Forwarding port ${number} of ${name}`, progress: 'indeterminate' }
       : {
         title,
         state: 'failed',
-        text: `Port ${String(forwarding.port)} could not be forwarded. ${forwarding.words}`,
+        text: refused,
         onDismiss: () => {
-          setForwarding(IDLE);
+          setAsked(undefined);
         },
       };
   return { entries, operation, port };

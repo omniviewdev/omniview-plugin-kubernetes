@@ -43,6 +43,10 @@ func editorActionDescriptors(binding nativeType) []sdkaction.Descriptor {
 			Group: "editor", Order: 10, Scope: sdkaction.ScopeType, Effect: sdkaction.EffectRead,
 		})
 	}
+	// The Editor and the Data tab ask it of the object they show.
+	if verbSliceContains(binding.API.Verbs, "get") && verbSliceContains(binding.API.Verbs, "update") {
+		result = append(result, dataAccessDescriptor())
+	}
 	token := binding.Descriptor.Type
 	switch token {
 	case editorTokenReview, "k8s:authentication.k8s.io/selfsubjectreviews", "k8s:authorization.k8s.io/subjectaccessreviews", "k8s:authorization.k8s.io/selfsubjectaccessreviews", "k8s:authorization.k8s.io/localsubjectaccessreviews", "k8s:authorization.k8s.io/selfsubjectrulesreviews":
@@ -145,6 +149,9 @@ func editorActionDescriptors(binding nativeType) []sdkaction.Descriptor {
 	if verbSliceContains(binding.API.Verbs, "get") {
 		result = append(result, serviceEndpointsDescriptors(token, binding.API.Namespaced)...)
 	}
+	if forwardedTypes[token] {
+		result = append(result, localPortDescriptor())
+	}
 	if binding.GVR.Group == "metrics.k8s.io" || binding.GVR.Group == "custom.metrics.k8s.io" || binding.GVR.Group == "external.metrics.k8s.io" {
 		addProtocol(sdkaction.Descriptor{
 			ID: "kubernetes.metrics.v1", Label: "Query metrics", Icon: "activity",
@@ -231,6 +238,10 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 		return result, resourcev2.NewError("INVALID_REQUEST", "Action requires an exact object target")
 	case scope == sdkaction.ScopeType && request.TypeTarget == nil:
 		return result, resourcev2.NewError("INVALID_REQUEST", "Action requires a resource type target")
+	}
+	if request.Action == localPortAction {
+		// It asks this computer and not the cluster.
+		return localPort(request)
 	}
 	if client == nil {
 		return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes client is unavailable")
