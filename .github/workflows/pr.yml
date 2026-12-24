@@ -15,9 +15,11 @@ permissions:
 jobs:
   ui-checks:
     name: UI checks
-    uses: omniviewdev/omniview/.github/workflows/e2e-runner.yml@main
+    # This branch is the plugin of the released host: SDK v0.20 and the first UI. The host on `main` has a newer SDK that does not compile this plugin,
+    # and it refuses the plugin at start; feature/ui-next is the plugin of that host. Move both refs together when go.mod takes a newer SDK.
+    uses: omniviewdev/omniview/.github/workflows/e2e-runner.yml@v0.36.0
     with:
-      host-ref: main
+      host-ref: v0.36.0
       kubernetes-repository: ${{ github.event.pull_request.head.repo.full_name }}
       kubernetes-ref: ${{ github.event.pull_request.head.sha }}
       kubernetes-checks: true
