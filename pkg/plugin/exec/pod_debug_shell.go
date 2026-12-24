@@ -25,7 +25,7 @@ var debugAddLimit = 2*time.Minute + 5*time.Second + 30*time.Second
 // waitForDebugShell waits until the debug container runs in the original Pod and answers its status. A container that is in the Pod is
 // waited for with no bound: it ends with what the cluster says, with a refusal of the addition, or when the person closes the terminal. Its errors
 // are the words the terminal says, which hold no text of the cluster's but a reason code.
-func waitForDebugShell(ctx context.Context, client kubernetes.Interface, namespace, name, uid, container string, refused <-chan string, listed func(image string)) (corev1.ContainerStatus, error) { //nolint:staticcheck // Its errors are sentences that a person reads in the terminal.
+func waitForDebugShell(ctx context.Context, client kubernetes.Interface, namespace, name, uid, container string, refused <-chan string, listed func(image string)) (corev1.ContainerStatus, error) {
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 	var none corev1.ContainerStatus
@@ -36,13 +36,13 @@ func waitForDebugShell(ctx context.Context, client kubernetes.Interface, namespa
 		case ctx.Err() != nil:
 			return none, ctx.Err()
 		case apierrors.IsNotFound(err):
-			return none, errors.New("The Pod no longer exists.")
+			return none, errors.New("The Pod no longer exists.") //nolint:staticcheck // A person reads this sentence in the terminal.
 		case err != nil:
-			return none, errors.New("The Pod could not be read, so no shell was opened.")
+			return none, errors.New("The Pod could not be read, so no shell was opened.") //nolint:staticcheck // A person reads this sentence in the terminal.
 		case string(pod.UID) != uid:
-			return none, errors.New("The Pod was replaced. The debug container belonged to the Pod that is gone.")
+			return none, errors.New("The Pod was replaced. The debug container belonged to the Pod that is gone.") //nolint:staticcheck // A person reads this sentence in the terminal.
 		case pod.DeletionTimestamp != nil || pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed:
-			return none, errors.New("The Pod is ending, so no shell can open.")
+			return none, errors.New("The Pod is ending, so no shell can open.") //nolint:staticcheck // A person reads this sentence in the terminal.
 		}
 		if slices.ContainsFunc(pod.Spec.EphemeralContainers, func(c corev1.EphemeralContainer) bool { return c.Name == container }) {
 			if absent != nil && listed != nil {
@@ -62,7 +62,7 @@ func waitForDebugShell(ctx context.Context, client kubernetes.Interface, namespa
 		case words := <-refused:
 			return none, errors.New(words)
 		case <-absent:
-			return none, errors.New("No debug container was added, so no shell was opened.")
+			return none, errors.New("No debug container was added, so no shell was opened.") //nolint:staticcheck // A person reads this sentence in the terminal.
 		case <-ticker.C:
 		}
 	}
@@ -70,14 +70,14 @@ func waitForDebugShell(ctx context.Context, client kubernetes.Interface, namespa
 
 // debugShellStatus answers the status of the debug container once it runs, the words for one that cannot, and neither while
 // it is on its way.
-func debugShellStatus(pod *corev1.Pod, container string) (*corev1.ContainerStatus, error) { //nolint:staticcheck // Its errors are sentences that a person reads in the terminal.
+func debugShellStatus(pod *corev1.Pod, container string) (*corev1.ContainerStatus, error) {
 	for i := range pod.Status.EphemeralContainerStatuses {
 		status := &pod.Status.EphemeralContainerStatuses[i]
 		if status.Name != container {
 			continue
 		}
 		if ended := status.State.Terminated; ended != nil {
-			return nil, fmt.Errorf("The debug container ended before a shell could open (%s, exit %d). The image may have no sh.", safeContainerReason(ended.Reason), ended.ExitCode)
+			return nil, fmt.Errorf("The debug container ended before a shell could open (%s, exit %d). The image may have no sh.", safeContainerReason(ended.Reason), ended.ExitCode) //nolint:staticcheck // A person reads this sentence in the terminal.
 		}
 		if status.State.Running != nil && status.ContainerID != "" {
 			return status, nil
@@ -86,9 +86,9 @@ func debugShellStatus(pod *corev1.Pod, container string) (*corev1.ContainerStatu
 			switch waiting.Reason {
 			case "", "ContainerCreating", "PodInitializing":
 			case "ErrImagePull", "ImagePullBackOff", "InvalidImageName", "ImageInspectError", "RegistryUnavailable":
-				return nil, fmt.Errorf("The image %q could not be pulled. Check its name, and that the cluster can reach the registry.", debugImage(pod, container))
+				return nil, fmt.Errorf("The image %q could not be pulled. Check its name, and that the cluster can reach the registry.", debugImage(pod, container)) //nolint:staticcheck // A person reads this sentence in the terminal.
 			default:
-				return nil, fmt.Errorf("The debug container could not start (%s). The image may have no sh.", safeContainerReason(waiting.Reason))
+				return nil, fmt.Errorf("The debug container could not start (%s). The image may have no sh.", safeContainerReason(waiting.Reason)) //nolint:staticcheck // A person reads this sentence in the terminal.
 			}
 		}
 	}
