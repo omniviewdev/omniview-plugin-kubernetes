@@ -142,7 +142,7 @@ func TestNativeWarmConcurrentQueriesShareEveryNamespaceListAtOnce(t *testing.T) 
 	})
 }
 
-func TestNativeQueryReadsAtMostFourNamespacesAtOnce(t *testing.T) {
+func TestNativeQueryReadsAtMostEightNamespacesAtOnce(t *testing.T) {
 	for _, test := range []struct {
 		name     string
 		parallel int
@@ -150,7 +150,7 @@ func TestNativeQueryReadsAtMostFourNamespacesAtOnce(t *testing.T) {
 		elapsed  time.Duration
 	}{
 		{"sequential", 1, 1, 20 * 25 * time.Millisecond},
-		{"default", nativeParallelism, nativeParallelism, 5 * 25 * time.Millisecond},
+		{"default", nativeParallelism, 8, 3 * 25 * time.Millisecond},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

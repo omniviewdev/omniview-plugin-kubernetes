@@ -124,6 +124,8 @@ export type KindDefinition<TRow extends KindRow> = {
   readonly list: {
     /** The plugin's own items of a row's context menu (the contract's `rowMenu`), made when the menu opens. */
     readonly rowMenu?: (row: TRow) => readonly MenuItem[];
+    /** The items of `rowMenu` a person can add to the rows as buttons (the contract's `rowActions`). */
+    readonly rowActions?: ReadonlyArray<{ readonly id: string; readonly label: string; readonly icon: string }>;
     readonly defaultSort: KindSort;
     readonly filters: ListFilterCatalog<TRow>;
     readonly identity: {

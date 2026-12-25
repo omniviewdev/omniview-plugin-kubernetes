@@ -3,9 +3,11 @@ import type { Value } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { newTextOf, optionParams, optionsIn, storageIn, textOf, useChange, useReview } from './change';
+import { withPicked } from './charts/model';
 import { draftOf, dropDraft, keepDraft } from './drafts';
 import { usePlan } from './operate';
 import { PLAN_UPGRADE, upgradePlanOf } from './operations';
+import { chartIn } from './fleet/links';
 import type { ReleaseProps } from './pages';
 import { useSources } from './sources';
 import { useKept, useStored } from './useRelease';
@@ -25,15 +27,15 @@ import { goesOn, namingLogin, nothingChosen, sourceOf, useWizard, versionIn, way
 const baseOf = ({ deployed, head }: ReleaseFacts) => deployed ?? head;
 
 export function Upgrade(props: ReleaseProps) {
-  const { plugin, params, release, act, missing, connection, facts, subject, reach, now: clock, run, id } = useChange(props);
+  const { plugin, params, release, act, missing, facts, subject, reach, now: clock, run, id } = useChange(props);
   const { connection: where } = props.context.route, anew = !params.again;
   const [draft] = useState(() => anew ? undefined : draftOf(where, release));
   useEffect(() => { if (anew) dropDraft(where, release); }, [anew, where, release]);
-  const [picked, pick] = useState<Partial<Choice>>(draft?.choice ?? {}), [strategy, choose] = useState<Strategy>(draft?.strategy ?? 'resetThenReuse');
+  const [picked, pick] = useState<Partial<Choice>>({}), [strategy, choose] = useState<Strategy>(draft?.strategy ?? 'resetThenReuse');
   const base = facts && baseOf(facts), never = facts && cannotUpgrade(facts.head);
-  const choice: Choice = { ...nothingChosen, source: 'release', chart: base?.chart ?? '', ...picked };
-  const sources = useSources(plugin, choice.source === 'repository' ? id : undefined, choice.repository, choice.chart);
-  const lacks = never ?? lacking(choice);
+  const choice = withPicked(draft?.choice ?? { ...nothingChosen, source: 'release', chart: base?.chart ?? '', ...chartIn(params) }, picked);
+  const sources = useSources(plugin, choice.source === 'repository' ? id : undefined, choice);
+  const lacks = never ?? lacking(choice) ?? (sources.changed ? 'Source changed' : sources.removed ? 'Choose a repository' : undefined);
   const { step, open, chosen, text, write, checked, blocked, discard, check, guard, line, question } = useWizard({ noun: 'upgrade', icon: 'arrow-up', params, setParams: props.context.setParams, choice, lacks, draft });
 
   const options = optionsIn(params, 'upgrade'), { wait, timeout, onFailure } = options, storage = facts && storageIn(facts);
@@ -62,7 +64,7 @@ export function Upgrade(props: ReleaseProps) {
       lines={[{ text: plan && step === 'values' && plan.chart ? `${plan.chart.name} ${plan.chart.version}` : `${base.chart ?? 'Chart'} ${base.version ?? ''}`.trim() }, { text: rev(base.number) }]}
       primary={step === 'chart' ? { id: 'next', label: 'Values', icon: 'arrow-right', disabledReason: lacks, onSelect: () => { open('values'); } } : { id: 'next', label: 'Review', icon: 'arrow-right', disabledReason: blocked, onSelect: () => { open('review'); } }}
       secondary={step === 'values' && text ? [{ id: 'discard', label: 'Discard', icon: 'rotate-ccw', onSelect: discard }] : undefined} />{line}</>}>
-      <div className={styles.change}>{step === 'chart' ? <ChartStep now={facts.now} connection={connection} base={base} choice={choice} change={next => { pick(last => ({ ...last, ...next })); }} {...sources} />
+      <div className={styles.change}>{step === 'chart' ? <ChartStep now={facts.now} base={base} choice={choice} change={next => { pick(last => ({ ...last, ...next })); }} {...sources} />
         : <Stack gap={16}>
           {/* Another run is told in the review. What a plan says of another text than the one on screen helps nobody. What it refuses in the text stands under the text. */}
           {!isActive(run) && (refused !== undefined || checked === text) && <PlanNotices noun="upgrade" facts={facts} act={ways} standing={standing} instead={instead} told={['values']} />}

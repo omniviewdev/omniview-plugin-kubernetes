@@ -45,6 +45,8 @@ const (
 	DataChangedAt   = "dataChangedAt"
 	Status          = "status"
 	StatusRole      = "statusRole"
+	OwnerKind       = "ownerKind"
+	OwnerName       = "ownerName"
 )
 
 // Part categories of a Pod's containers.
@@ -140,7 +142,7 @@ func Fields(group, resourceName string) []resource.FactField {
 	}
 	switch {
 	case key == pods:
-		fields = append(fields, podFields...)
+		fields = append(append(fields, podFields...), problemFields...)
 	case workload:
 		fields = append(fields, templatePartFields...)
 	case key == secrets:
@@ -247,6 +249,8 @@ func (x *Extractor) Extract(object *unstructured.Unstructured, derived *resource
 	if n.workload {
 		size-- // Image belongs to each part, not the object.
 		if n.template == nil {
+			// The facts of a problem are of the few Pods that have one.
+			size -= len(problemFields)
 			// Before the kubelet reports a Pod's start time, don't reserve
 			// a larger map for that time, readiness and restarts.
 			if status, _ := object.Object["status"].(map[string]any); status["startTime"] == nil {
@@ -273,6 +277,9 @@ func (x *Extractor) Extract(object *unstructured.Unstructured, derived *resource
 			}
 		}
 	case n.workload:
+		if n.template == nil {
+			podProblems(object.Object, metadata, facts)
+		}
 		template := object.Object
 		for _, step := range n.template {
 			template, _ = template[step].(map[string]any)

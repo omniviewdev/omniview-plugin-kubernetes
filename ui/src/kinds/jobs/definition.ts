@@ -8,6 +8,7 @@ import { ageCell, mono, none, statusCell } from '../display';
 import { flag, member } from '../object';
 import { resourceFilters } from '../resourceFilters';
 import { logsRowMenu } from '../rowActions';
+import { LOGS_ROW_ACTIONS } from '../rowItems';
 
 import { jobOverview, jobPodCounts, jobRunningCounts } from './detail';
 import { completionsText, jobRecord, jobRow, jobRows, jobSearchText, type JobRow } from './row';
@@ -120,6 +121,7 @@ export const jobDefinition: KindDefinition<JobRow> = {
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     rowMenu: (row) => logsRowMenu(jobDefinition, row, jobPodCounts),
+    rowActions: LOGS_ROW_ACTIONS,
     identity: { tail: (row) => row.nameTail },
     filters,
   },

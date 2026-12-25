@@ -21,7 +21,7 @@ import { Overview } from './views/overview';
 import { MissingRelease, ReleaseFrame } from './views/release';
 import { Resources } from './views/resources';
 import { Topology } from './views/topology';
-import { helmFace, helmStatuses } from './views/words';
+import { clock, helmFace, helmStatuses } from './views/words';
 
 // What a person reads in each state. The answers are the ones that the plugin's own backend gave in a cluster.
 
@@ -48,7 +48,7 @@ vi.mock('./host', async original => ({
   useChosenConnection: () => ({ chosen: { id: 'work' }, named: 'work', pending: false, unambiguous: true }),
   useRecordOpen: () => undefined,
 }));
-const { 'helm-releases': releases, 'helm-release': release } = helmPages(({ kind, name, namespace }) => kind === 'Deployment' || kind === 'Pod' ? { page: kind.toLowerCase(), params: { namespace: namespace!, name } } : undefined, () => undefined);
+const { 'helm-releases': releases, 'helm-release': release } = helmPages(({ kind, name, namespace }) => kind === 'Deployment' || kind === 'Pod' ? { page: kind.toLowerCase(), params: { namespace: namespace!, name } } : undefined, () => undefined, () => null);
 
 const failed = checkoutAnswer.detail, storefront = storefrontAnswer.detail;
 const now = '2026-12-23T19:10:00.000Z';
@@ -98,13 +98,32 @@ describe('a release', () => {
   it('says that the upgrade failed and what Helm reported, once', () => {
     const page = overview(factsFrom(failed));
     expect(page).toContain('r2 failed');
-    expect(times(page, 'context deadline exceeded')).toBe(1);
+    expect(times(page, 'timed out')).toBe(1);
+  });
+
+  it('counts the Pod of a hook to no Pods of the release, and says that a test did not run', () => {
+    const facts = factsFrom({ ...storefront, hooks: [{ kind: 'Pod', name: 'web-test-x1', events: ['test'] }, { kind: 'Job', name: 'load', events: ['post-upgrade'] }] });
+    const page = overview({ ...facts, pods: known(noPods), members: [...facts.members, pod] });
+    const listed = [...document.querySelectorAll('[aria-label="Pods"] tbody tr')].map(row => row.textContent);
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toContain('checkout-1');
+    expect(page).toContain('web-test-x1 · Not run');
+    expect(page).toContain('load · No record');
+    expect(topology(facts, 'traffic')).not.toContain('web-test-x1');
+  });
+
+  it('has the upgrade of a healthy release in sight, also beside its last run', () => {
+    const base = factsFrom(storefront), facts = { ...base, deployed: base.head, health: known({ word: 'Ready' as const, failing: [] }) } as ReleaseFacts;
+    const shown = (act: ReleaseAct) => { show(<ReleaseFrame facts={facts} act={act} params={{}} tab="overview">{null}</ReleaseFrame>); return [...document.querySelectorAll('header button')].map(item => item.textContent); };
+    const upgrade = () => undefined;
+    expect(shown({ ...way, upgrade, openRun: upgrade })).toEqual(expect.arrayContaining(['View rollout', 'Upgrade…']));
+    expect(shown({ ...way, upgrade })).toContain('Upgrade…');
   });
 
   it('says what a stored record tells of an attempt without an end, of an uninstall and of notes that were cut', () => {
     expect(overview(factsFrom({ ...failed, status: 'pending-upgrade', updated: '2026-12-23T18:50:00Z', history: [] }))).toContain('r2 has no result');
     const gone = factsFrom({ ...failed, status: 'uninstalled', history: [], deleted: '2026-12-23T19:05:00Z' });
-    expect(overview(gone)).toMatch(/Uninstalled · 19:05 UTC/);
+    expect(overview(gone)).toContain(`Uninstalled · ${clock('2026-12-23T19:05:00Z')}`);
     const notes = factsFrom({ ...failed, notesTruncated: true });
     expect(notes.pending).toBeUndefined();
     expect(factsFrom({ ...failed, status: 'pending-upgrade', history: [] }).pending).toBeDefined();
@@ -136,10 +155,10 @@ describe('a release', () => {
     const old: Member['live'] = { state: 'stale', since: now, value: { state: { role: 'healthy', label: 'Running' } } };
     expect(overview({ ...facts, pods: known(noPods), members: [...facts.members, { ...pod, live: old }] })).toContain('Was Running');
     const frame = (more: Partial<ReleaseFacts>) => show(<ReleaseFrame facts={{ ...facts, ...more }} act={way} params={{}} tab="overview">{null}</ReleaseFrame>);
-    expect(frame({})).toContain('19:10 UTC');
+    expect(frame({})).toContain(clock('2026-12-23T19:10:00Z'));
     expect(said()).not.toContain('Live');
     expect(frame({ reading: { state: 'stale', since: '2026-12-23T18:58:00Z' }, health: { state: 'stale', since: '2026-12-23T18:58:00Z', value: { word: 'Ready', ready: 1, desired: 1, title: '1 replica is ready', failing: [] } } }))
-      .toMatch(/Was Ready 1\/1.*Stale · 18:58 UTC/);
+      .toMatch(new RegExp(`Was Ready 1/1.*Stale · ${clock('2026-12-23T18:58:00Z')}`));
   });
 
   it.each<[string, Known<readonly never[]>, string]>([
@@ -375,7 +394,7 @@ describe('the list', () => {
     host.answer = binding => (binding as ReleaseBinding).updates === 'none' ? { state: { phase: 'ready', freshness: 'stale' }, data: rows } : { state: { phase: 'denied' } };
     const page = pageOf(releases, {});
     expect(page).toContain('Live needs watch secrets in every namespace');
-    expect(page).toContain('19:10 UTC');
+    expect(page).toContain(clock('2026-12-23T19:10:00Z'));
     expect(document.querySelector('[aria-label="Refresh releases"]')).not.toBeNull();
     expect(host.asked.map(namespacesIn)).not.toContainEqual(['shop']);
   });
@@ -391,7 +410,7 @@ describe('the list', () => {
     answers(() => ({ state: { phase: 'ready', coverage: 'partial', freshness: 'stale' }, data: rows }));
     pageOf(releases, { read: 'shop,payments' });
     press('Partial coverage');
-    expect(said()).toContain('19:10:00 UTC');
+    expect(said()).toContain(clock('2026-12-23T19:10:00Z', true));
   });
 
   it('opens the history from the menu of a row, and shows no chart of a record that was not read', () => {
@@ -507,7 +526,7 @@ describe('the page of a release', () => {
 
   it('asks for the objects as it may ask for the record, and only for a release that is there', () => {
     host.answer = binding => (binding as ReleaseBinding).updates === 'none' ? answering(brokenAnswer)(binding) : { state: { phase: 'denied' } };
-    expect(pageOf(release, { namespace: 'shop', name: 'pull-broken' })).toMatch(/web 1\.0\.0[^L]*UTC/);
+    expect(pageOf(release, { namespace: 'shop', name: 'pull-broken' })).toMatch(/web 1\.0\.0[^L]*\d\d:\d\d/);
     const live = host.asked.filter(item => (item as ReleaseBinding).representation === 'helm.release.live') as readonly ReleaseBinding[];
     expect(new Set(live.map(({ updates }) => updates))).toEqual(new Set(['none']));
     host.asked = [];

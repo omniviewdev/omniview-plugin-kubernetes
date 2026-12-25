@@ -108,6 +108,11 @@ func podSessionHandler(borrow clients.Borrower) sdkexec.TTYHandlerFunc {
 		_, hasRestart := opts.Params["containerRestart"]
 		if !hasID && !hasRestart {
 			// Ordinary exec and debug attach do not claim this attested origin.
+			if pc != nil && pc.Connection != nil {
+				if err := borrow.RefuseMoved(pc.Context, pc.Connection.ID); err != nil {
+					return err
+				}
+			}
 			return PodHandler(pc, opts, tty, stop, resize)
 		}
 		if pc == nil || pc.Context == nil || tty == nil || opts.Reference == nil || opts.Reference.Incarnation == nil || opts.Route == nil || opts.ResourceData != nil ||
@@ -199,6 +204,10 @@ func (t podShellTarget) stream(ctx context.Context, native *clients.ClientSet, t
 	if native == nil || native.Clientset == nil || native.StreamingClientset == nil || native.RESTConfig == nil ||
 		native.RESTConfig.Transport != nil || native.RESTConfig.Dial != nil {
 		return resourcev2.NewError("UNAVAILABLE", "The admitted Pod connection is unavailable")
+	}
+	// A shell changes whatever it is told to, on a stream that is not sent by the client that asks before each write.
+	if err := native.RefuseWrite(); err != nil {
+		return err
 	}
 	setup, endSetup := context.WithTimeout(ctx, 5*time.Second)
 	defer endSetup()

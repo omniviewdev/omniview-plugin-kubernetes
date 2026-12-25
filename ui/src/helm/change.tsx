@@ -18,11 +18,11 @@ import { rev } from './views/words';
 // What the pages of a change of a release share: what they read, the ways out of them, and how a plan stands on its page.
 
 /** What all of these pages read, and the ways out that they share. */
-export function useChange({ context, objectVisual }: ReleaseProps, counting = false) {
+export function useChange({ context, objectVisual }: ReleaseProps, counting = false, looks = true) {
   useRecordOpen(context);
   const { plugin, route: { params }, openPage, setParams } = context;
   const { namespace = '', name = '' } = params;
-  const read = useRelease(context, objectVisual, counting), { id, facts, snapshot, needs, refresh, readAgain, reach } = read;
+  const read = useRelease(context, objectVisual, counting, looks), { id, facts, snapshot, needs, refresh, readAgain, reach } = read;
   const followed = useRun(useMemo(() => runOfRelease(plugin, id, { namespace, name }), [plugin, id, namespace, name]), reach);
   const release = useMemo(() => ({ namespace, name }), [namespace, name]);
   const act = {

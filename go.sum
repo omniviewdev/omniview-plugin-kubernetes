@@ -298,8 +298,8 @@ github.com/omniviewdev/cel-go v0.33.2-0.20261028172556-d7bb038d8c7b h1:HxSRMZlGZ
 github.com/omniviewdev/cel-go v0.33.2-0.20261028172556-d7bb038d8c7b/go.mod h1:DnVip7tpJSsgZymwfT+m1tnEVy3ivAjSMXPx12YrMkU=
 github.com/omniviewdev/grpc-go v1.85.1-0.20261221020036-f971715c210a h1:pWyS42wjyQb7CopZR4akWlROklcuMgbZlG9csg/vWbA=
 github.com/omniviewdev/grpc-go v1.85.1-0.20261221020036-f971715c210a/go.mod h1:0rQrOD58yjal/0EaVbGBANindixsCZNQPDV3VKtaKuQ=
-github.com/omniviewdev/plugin-sdk v0.70.0 h1:m9DWdE09j2PsPDszUv3/Z94FzzGcJx4D6nT5EUArx24=
-github.com/omniviewdev/plugin-sdk v0.70.0/go.mod h1:0UEI2bhZVhLTP6OeyTNYXh8kTxlHCVomiYkvYlBsmOE=
+github.com/omniviewdev/plugin-sdk v0.72.0 h1:SAr50+jjzG9U+KhSYt5N0/BhNPNxO65gSF0oX/4noAE=
+github.com/omniviewdev/plugin-sdk v0.72.0/go.mod h1:0UEI2bhZVhLTP6OeyTNYXh8kTxlHCVomiYkvYlBsmOE=
 github.com/onsi/ginkgo/v2 v2.33.1 h1:62XfWJbEIjPSCSDYrsCPP/SHcmH7O0M8ne8zfqQ2iz4=
 github.com/onsi/ginkgo/v2 v2.33.1/go.mod h1:+aXOY+vzZ5mu2iI2HpTZUPmM//oQfsNFX6gU9kNcA44=
 github.com/onsi/gomega v1.44.0 h1:eAiGl3Pw5jz5GQdDff0BcxYpAX1JxW8xD7mFUuwNfZQ=

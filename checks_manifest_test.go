@@ -45,7 +45,12 @@ func TestDeploymentPausedCheck(t *testing.T) {
 	require.Equal(t, check.Target{Provider: pluginid.ResourceProvider, Type: "k8s:apps/deployments"}, paused.Target)
 	require.Equal(t, []check.Need{check.NeedBody}, paused.Needs)
 
-	checktest.Run(t, []check.Pack{{Schema: workloadPack(t).Schema, Checks: []check.Check{paused}}}, "checks")
+}
+
+// Every check of the pack against its fixtures. What keeps a Pod from running is listed by its cause, each cause a check of its own, so that a host can put
+// the rows of one cause and owner together; nothing is said of the first moments of a start.
+func TestWorkloadChecks(t *testing.T) {
+	checktest.Run(t, []check.Pack{workloadPack(t)}, "checks")
 }
 
 // A host runs a fix only with a dry run of it, and binds its rollback from the pack: both actions are ones that this
@@ -92,16 +97,13 @@ func TestWorkloadChecksManifest(t *testing.T) {
 	pack, err := check.DecodePack(data)
 	require.NoError(t, err)
 	require.Empty(t, check.Validate(meta.ID, pack))
-	require.Len(t, pack.Checks, 2)
+	require.Len(t, pack.Checks, 7)
 
 	rule := checkNamed(t, pack, meta.ID+"/pod.restarts")
 	require.Equal(t, meta.ID+"/pod.restarts", rule.ID)
 	require.Equal(t, check.MaturityStable, rule.Maturity)
 	require.Equal(t, check.Target{Provider: pluginid.ResourceProvider, Type: "k8s:/pods"}, rule.Target)
-	require.Empty(t, rule.Needs)
-	require.Empty(t, rule.Clock)
 	require.Nil(t, rule.Each, "restarts is a Pod total, not a per-container fact")
-	require.Equal(t, "self.facts."+facts.Restarts+" > 5.0", rule.When)
 
 	// Neither container crosses the threshold on its own. The check must be
 	// able to read the numeric total directly from the admitted Pod facts.

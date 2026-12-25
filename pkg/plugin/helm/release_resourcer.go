@@ -207,15 +207,12 @@ func (r *ReleaseResourcer) Action(
 	client *clients.ClientSet,
 	input resource.ActionRequest,
 ) (resource.Value, error) {
-	namespace, err := actionNamespace(input)
-	if err != nil {
-		return resource.Value{}, err
-	}
+	namespace := namespaceOf(input.Reference)
 	fenced := input.Action == "get-values"
 	var expectedRevision *string
 	if fenced {
-		expectedRevision, err = releaseActionSourceRevision(input)
-		if err != nil {
+		var err error
+		if expectedRevision, err = releaseActionSourceRevision(input); err != nil {
 			return resource.Value{}, err
 		}
 	}

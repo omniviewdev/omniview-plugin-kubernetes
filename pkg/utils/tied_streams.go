@@ -337,7 +337,9 @@ func (e *tiedExecutor) Stream(options remotecommand.StreamOptions) error {
 	return e.StreamWithContext(e.session, options)
 }
 
-// StreamWithContext streams under ctx, which has to be tied too: it is the session or one that derives from it.
+// StreamWithContext streams under ctx, which has to be tied too: it is the session or one that derives from it. A stream whose session is
+// over when it returns is told as ended with it, never as one that ended of itself: the end stops the input and closes the connections,
+// which the cluster can answer with a clean end before the executor notices the context.
 func (e *tiedExecutor) StreamWithContext(ctx context.Context, options remotecommand.StreamOptions) error {
 	if err := requireTied(ctx); err != nil {
 		return err
@@ -350,7 +352,10 @@ func (e *tiedExecutor) StreamWithContext(ctx context.Context, options remotecomm
 			options.TerminalSizeQueue = fencedSizes{TerminalSizeQueue: options.TerminalSizeQueue, session: ctx}
 		}
 	}
-	return e.Executor.StreamWithContext(ctx, options)
+	if err := e.Executor.StreamWithContext(ctx, options); err != nil {
+		return err
+	}
+	return ctx.Err()
 }
 
 // NewFiniteExecExecutor opens at most one POST to the Pod exec subresource. It does not follow redirects or fall back to another protocol:

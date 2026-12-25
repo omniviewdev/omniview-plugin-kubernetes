@@ -28,8 +28,8 @@ export function usePageConnection({ plugin, route }: CustomPageContextV1): PageC
   return useMemo(() => ({ id, label, home, pending }), [id, label, home, pending]);
 }
 
-/** `counting`: the clock moves each second. */
-export function useRelease(context: CustomPageContextV1, objectVisual: ObjectVisual, counting = false) {
+/** `counting`: the clock moves each second. `looks`: the page shows the objects in the cluster, so they are followed. */
+export function useRelease(context: CustomPageContextV1, objectVisual: ObjectVisual, counting = false, looks = true) {
   const { plugin, route: { params: { namespace = '', name = '' } } } = context;
   const connected = usePageConnection(context);
   const { id } = connected;
@@ -38,7 +38,7 @@ export function useRelease(context: CustomPageContextV1, objectVisual: ObjectVis
   const [row] = snapshot.rows;
   // The objects are read as the record is, and only for a release that is there.
   const there = row !== undefined;
-  const { answer: live, followed, refresh: readAgain, refreshing: readingAgain } = useLive(useMemo(() => there && binding ? liveOf(binding) : undefined, [there, binding]), reach);
+  const { answer: live, followed, refresh: readAgain, refreshing: readingAgain } = useLive(useMemo(() => looks && there && binding ? liveOf(binding) : undefined, [looks, there, binding]), reach);
   const record = row && records?.[0];
   const body = record?.record.body;
   // Every delivery of the record is another object. The questions about it stay the same ones.

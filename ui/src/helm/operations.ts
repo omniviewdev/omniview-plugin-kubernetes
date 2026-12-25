@@ -3,13 +3,13 @@ import { valueToJSON, type Value } from '@omniviewdev/runtime/ui/v2';
 import { amountOf, count, each, instant, members, textOf, texts, type Fields } from './fields';
 import { releaseOf, type ReleaseBinding } from './releases';
 import { masked, text as shown, type ObjectRef, type ReleaseName } from './views/facts';
-import { brief, grantIds, isOver, refIn, strategies, usual, type Charted, type Check, type Definition, type Fallback, type InstallPlan, type Left, type LiveRun, type Mark, type Options, type PlannedAction, type PlannedChart, type PlannedField, type PlannedHook, type PlannedObject, type PlannedValues, type Reached, type RecoveryPlan, type RollbackPlan, type Run, type RunState, type RunStep, type Setter, type StepState, type UninstallPlan, type UpgradePlan, type Warning } from './views/operations';
+import { brief, grantIds, isOver, refIn, strategies, usual, type Charted, type Check, type Definition, type Fallback, type InstallPlan, type Left, type LiveRun, type Mark, type Options, type PlannedAction, type PlannedChart, type PlannedField, type PlannedHook, type PlannedObject, type PlannedValues, type Reached, type RecoveryPlan, type RollbackPlan, type Rollout, type RolloutItem, type RolloutPod, type RolloutSide, type Run, type RunState, type RunStep, type Setter, type StepState, type UninstallPlan, type UpgradePlan, type Warning } from './views/operations';
 import { helmStatusOf } from './views/words';
 
 // The one way from an answer about a change of a release to what the views may know of it. An answer that is not what was asked for, or that has a word nobody knows, is no answer.
 
 export const RUN_TYPE = 'helm:runs';
-export const PLAN_ROLLBACK = 'helm.release.rollback.plan', ROLL_BACK = 'helm.release.rollback', PLAN_UPGRADE = 'helm.release.upgrade.plan', UPGRADE = 'helm.release.upgrade', PLAN_INSTALL = 'helm.release.install.plan', INSTALL = 'helm.release.install', PLAN_UNINSTALL = 'helm.release.uninstall.plan', UNINSTALL = 'helm.release.uninstall', PLAN_RECOVERY = 'helm.release.recovery.plan', RECOVER = 'helm.release.recover', STOP = 'helm.run.stop';
+export const PLAN_ROLLBACK = 'helm.release.rollback.plan', ROLL_BACK = 'helm.release.rollback', PLAN_UPGRADE = 'helm.release.upgrade.plan', UPGRADE = 'helm.release.upgrade', PLAN_INSTALL = 'helm.release.install.plan', INSTALL = 'helm.release.install', PLAN_UNINSTALL = 'helm.release.uninstall.plan', UNINSTALL = 'helm.release.uninstall', PLAN_RECOVERY = 'helm.release.recovery.plan', RECOVER = 'helm.release.recover', STOP = 'helm.run.stop', READ_LOGS = 'helm.run.logs';
 
 /** The run of one release, or what its newest record says where no run is known. */
 export function runOfRelease(plugin: string, connection: string | undefined, { namespace, name }: ReleaseName): ReleaseBinding | undefined {
@@ -58,7 +58,7 @@ function objectOf(fields: Fields): PlannedObject | undefined {
 }
 function hookOf(fields: Fields): PlannedHook | undefined {
   const named = refOf(fields), event = textOf(fields.event);
-  return named && event ? { ...named, event, weight: typeof fields.weight === 'number' ? fields.weight : 0, policies: texts(fields.deletePolicies), versus: oneOf(fields.versus, 'new', 'changed', 'same'), exists: fields.exists === true, text: textOf(fields.text) } : undefined;
+  return named && event ? { ...named, event, weight: typeof fields.weight === 'number' ? fields.weight : 0, policies: texts(fields.deletePolicies), versus: oneOf(fields.versus, 'new', 'changed', 'same'), exists: fields.exists === true, unsteady: fields.renders === 'once', text: textOf(fields.text) } : undefined;
 }
 /** The answer names the definitions of the charts too. Helm makes them with an install and changes none afterwards, so a rollback leaves nothing of them undone. */
 function leftOf(fields: Fields): Left | undefined {
@@ -82,7 +82,7 @@ function planned(answer: Value, operation: string, action: string, { namespace, 
   const id = textOf(fields?.plan), digest = textOf(fields?.digest), expires = instant(fields?.expires);
   if (!fields || fields.operation !== operation || release?.name !== name || release.namespace !== namespace || !id || !digest || !expires) return undefined;
   const execute = executeOf(answer, action);
-  return { fields, execute, common: { id, digest, expires, made: instant(fields.made), deployed: markOf(fields.deployed), ready: fields.ready === true && execute !== undefined, checks: each(fields.checks, checkOf), warnings: each(fields.warnings, warningOf) } };
+  return { fields, execute, common: { id, digest, basis: textOf(fields.basis) ?? digest, expires, made: instant(fields.made), deployed: markOf(fields.deployed), ready: fields.ready === true && execute !== undefined, checks: each(fields.checks, checkOf), warnings: each(fields.warnings, warningOf) } };
 }
 const contentsOf = (fields: Fields) => ({ options: optionsOf(fields.options), objects: each(fields.objects, objectOf), hooks: each(fields.hooks, hookOf) });
 /** What a plan of a rollback and one of an upgrade say alike. */
@@ -182,6 +182,13 @@ function stepOf(fields: Fields): RunStep | undefined {
   return id && phase && kind ? { id, phase, kind, object: textOf(fields.object), name: textOf(fields.name), planned: textOf(fields.planned), state: oneOf<StepState>(fields.state, 'queued', 'active', 'passed', 'failed', 'skipped') ?? 'unknown',
     result: textOf(fields.result), started: instant(fields.started), ended: instant(fields.ended), text: textOf(fields.text) } : undefined;
 }
+/** The last lines of one Pod that failed in a run, which the plugin read before the Pod went. `object`: its workload. */
+export type KeptLog = { readonly object: string; readonly reason: string; readonly pod: string; readonly uid: string; readonly container: string; readonly at: string; readonly lines: readonly { readonly at: string; readonly text: string }[] };
+export const keptLogsOf = (answer: Value): readonly KeptLog[] => each(members(valueToJSON(answer))?.logs, fields => {
+  const object = textOf(fields.object), reason = textOf(fields.reason), pod = textOf(fields.pod), uid = textOf(fields.uid), container = textOf(fields.container), at = instant(fields.at);
+  // An empty line is a line.
+  return object && reason && pod && uid && container && at ? { object, reason, pod, uid, container, at, lines: each(fields.lines, line => typeof line.text === 'string' ? { at: textOf(line.at) ?? '', text: line.text } : undefined) } : undefined;
+});
 const undoneOf = (field: unknown) => field === undefined ? undefined : oneOf(field, 'no', 'succeeded', 'failed', 'stopped', 'refused') ?? 'unknown';
 const storedOf = (value: unknown) => { const mark = markOf(value); return mark && { revision: mark.revision, status: mark.status }; };
 /** The run in a record of the type `helm:runs`. Undefined: it is not about this release, or it says something that this page does not understand. */
@@ -195,6 +202,25 @@ export function runOf(body: unknown, { namespace, name }: ReleaseName): Run | un
     return state && stored ? { source: 'storage', state, text, record: stored, recoverable } : undefined;
   }
   return fields.source === 'live' ? liveRunOf(fields) : undefined;
+}
+const podWords = ['ready', 'starting', 'notReady', 'failing', 'stopping', 'ended'] as const;
+const rolledPodOf = (fields: Fields): RolloutPod | undefined => {
+  const uid = textOf(fields.uid), name = textOf(fields.name);
+  return uid && name ? { uid, name, word: oneOf(fields.word, ...podWords) ?? 'unknown', created: instant(fields.created), node: textOf(fields.node), restarts: count(fields.restarts), reason: textOf(fields.reason), ended: textOf(fields.ended),
+    container: textOf(fields.container), exitCode: typeof fields.exitCode === 'number' ? fields.exitCode : undefined, why: textOf(fields.why), unstable: fields.unstable === true } : undefined;
+};
+function sideOf(value: unknown): RolloutSide | undefined {
+  const fields = members(value);
+  return fields && { ready: count(fields.ready), desired: count(fields.desired), total: count(fields.total), failing: count(fields.failing), items: each(fields.items, rolledPodOf),
+    causes: each(fields.causes, cause => { const reason = textOf(cause.reason); return reason ? { reason, count: count(cause.count) } : undefined; }) };
+}
+function rolledOf(fields: Fields): RolloutItem | undefined {
+  const id = textOf(fields.id), ref = id && refIn(id), current = sideOf(fields.new), attempts = members(fields.attempts);
+  return id && ref && current ? { id, ref, hook: textOf(fields.hook), attempts: attempts && { failed: count(attempts.failed), limit: count(attempts.limit) }, sided: fields.sided === true, current, previous: sideOf(fields.old) } : undefined;
+}
+function rolloutOf(value: unknown): Rollout | undefined {
+  const fields = members(value), at = instant(fields?.at);
+  return fields && at ? { at, items: each(fields.items, rolledOf), more: count(fields.more), needs: fields.state === 'denied' ? textOf(fields.needs) : undefined, partial: fields.state !== 'known' } : undefined;
 }
 /** `outer`: the upgrade whose failure began this rollback. Where the rollback names no run or plan of its own, it is a part of that one. */
 function liveRunOf(fields: Fields, outer?: { readonly id: string; readonly plan: string }): LiveRun | undefined {
@@ -212,7 +238,7 @@ function liveRunOf(fields: Fields, outer?: { readonly id: string; readonly plan:
     record: stored && { ...stored, settled: record?.settled === true, previous: storedOf(record?.previous) },
     outcome: outcome && code ? { code, text: textOf(outcome.text) ?? '', applied: count(outcome.applied), notApplied: count(outcome.notApplied), unknown: count(outcome.unknown), stillRunning: texts(outcome.stillRunning), notReady: texts(outcome.notReady), lostData: texts(outcome.lostData), rollbackReason: textOf(outcome.rollbackReason), rolledBack: operation === 'upgrade' ? undoneOf(outcome.rolledBack) : undefined,
       uninstalled: operation === 'install' ? undoneOf(outcome.uninstalled) : undefined, uninstallReason: textOf(outcome.uninstallReason), left: texts(outcome.left) } : undefined,
-    recoverable: members(fields.recovery)?.possible === true,
+    recoverable: members(fields.recovery)?.possible === true, rollout: rolloutOf(fields.rollout),
   };
   // An end without its outcome says nothing about how it ended.
   return isOver(run) && !run.outcome ? undefined : run;

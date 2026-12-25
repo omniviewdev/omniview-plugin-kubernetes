@@ -163,6 +163,49 @@ func TestKindUpgradeThatNeverGetsReady(t *testing.T) {
 	require.NotEmpty(t, l.in("get", "configmap", "web-old", "-o", "name"))
 }
 
+// The rollback deletes the Pod that crashed. What it wrote last is there all the same, for the question of the page alone.
+func TestKindUpgradeKeepsTheLogOfWhatItRollsBack(t *testing.T) {
+	l := newUpgradeLab(t, "crash")
+	template := filepath.Join(l.dir, "chart", "templates", "all.yaml")
+	body, err := os.ReadFile(template)
+	require.NoError(t, err)
+	quiet := `{name: web, image: "{{ .Values.image }}",`
+	require.Contains(t, string(body), quiet)
+	crash := `{name: web, image: "docker.io/kindest/local-path-helper:v20241212-8ac705d0", command: [bash, -c, "echo starting; echo panic: no database; exit 3"],`
+	require.NoError(t, os.WriteFile(template, []byte(strings.Replace(string(body), quiet, crash, 1)), 0o600))
+	l.pack("2.1.0")
+	l.repo("update")
+	run := l.follow()
+	require.Error(t, <-l.start(l.plan("color: blue\n", map[string]any{"version": "2.1.0", "onFailure": "rollback"})))
+	last := l.ends(run, "failed", "notReady")
+	require.Equal(t, "succeeded", last["outcome"].(map[string]any)["rolledBack"])
+	require.NotContains(t, mustJSON(t, last), "no database")
+	require.Contains(t, mustJSON(t, last["rollout"]), `"exitCode":3`)
+	answer, err := l.call(helmreleases.RunType, "helm.run.logs", map[string]any{"run": last["run"]})
+	require.NoError(t, err)
+	l.keep("run-logs", answer)
+	logs := answer["logs"].([]any)
+	require.Len(t, logs, 1, "one cause")
+	kept := logs[0].(map[string]any)
+	require.Equal(t, "Crashed", kept["reason"])
+	l.until("the Pod is gone", func() bool { return l.in("get", "pod", kept["pod"].(string), "--ignore-not-found") == "" })
+	lines := kept["lines"].([]any)
+	require.Len(t, lines, 2)
+	require.Equal(t, "panic: no database", lines[1].(map[string]any)["text"])
+
+	// Another opening of the connection can have another login. The run is still told, and its lines are gone.
+	_, err = l.provider.StopConnection(t.Context(), "lab")
+	require.NoError(t, err)
+	_, err = l.provider.StartConnection(t.Context(), "lab")
+	require.NoError(t, err)
+	l.ctx = l.current()
+	state, _ := l.waits(last["run"])
+	require.Equal(t, "failed", state)
+	answer, err = l.call(helmreleases.RunType, "helm.run.logs", map[string]any{"run": last["run"]})
+	require.NoError(t, err)
+	require.Empty(t, answer["logs"])
+}
+
 func TestKindUpgradeStops(t *testing.T) {
 	t.Run("before the first change", func(t *testing.T) {
 		l := newUpgradeLab(t, "stop-before", "many=150")
@@ -431,6 +474,10 @@ func TestKindUpgradeAppliesWhatWasReviewed(t *testing.T) {
 	}
 	require.Subset(t, ids, []string{"renders", "crds"})
 	time.Sleep(1100 * time.Millisecond) // Another second, so another text.
+	again := l.plan("color: blue", map[string]any{"wait": "hooks"})
+	require.NotEqual(t, plan["digest"], again["digest"])
+	require.Equal(t, plan["basis"], again["basis"], "nobody changed anything")
+	plan = again
 	l.in("annotate", "configmap", "web-config", "upgrade-lab.test/x=y")
 	require.NoError(t, <-l.start(plan))
 	stored := l.client("helm", "get", "manifest", "web")
@@ -440,6 +487,28 @@ func TestKindUpgradeAppliesWhatWasReviewed(t *testing.T) {
 	}
 	require.True(t, strings.HasSuffix(random, " red"), "it looked at the cluster when the plan was made")
 	require.Empty(t, l.kubectl("get", "crd", "things.upgrade-lab.test", "--ignore-not-found"), "Helm does not make it")
+}
+
+// The sentence of a revision that did not get ready names what it waited for, whichever client wrote it.
+func TestKindAFailureNamesWhatWasNotReady(t *testing.T) {
+	l := newUpgradeLab(t, "late")
+	says := func() string {
+		record, err := l.provider.Get(l.ctx, resourcev2.GetRequest{Route: l.route, Representation: "helm.release.detail", Reference: resourcev2.ResourceReference{Address: resourcev2.ResourceAddress{
+			Provider: l.catalog.Provider, Authority: "host", Type: helm.ReleaseType, ID: "web", Scope: []resourcev2.ScopeEntry{{Dimension: "namespace", Value: l.namespace}},
+		}}})
+		require.NoError(t, err)
+		return record.Body.Map["description"].String
+	}
+	require.Error(t, <-l.start(l.plan("image: registry.k8s.io/pause:no-such-tag", map[string]any{"onFailure": "leave"})))
+	require.Equal(t, `Upgrade "web" failed: not ready in time: Deployment web`, says())
+	for client, want := range map[string]string{"helm": `Upgrade "web" failed: timed out`, os.Getenv("HELM_ROLLBACK_HELM4"): `Upgrade "web" failed: not ready in time: Deployment web`} {
+		if client == "" {
+			continue
+		}
+		_, err := l.command(client, "-n", l.namespace, "upgrade", "web", filepath.Join(l.dir, "chart"), "--set", "image=registry.k8s.io/pause:no-such-tag", "--wait", "--timeout", "8s")
+		require.Error(t, err)
+		require.Equal(t, want, says(), client)
+	}
 }
 
 // Real charts of the public, planned from one version to a newer one. HELM_UPGRADE_PUBLIC turns it on: it needs a

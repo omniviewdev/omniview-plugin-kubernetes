@@ -6,6 +6,7 @@ import { ageCell, countCell, statusCell, textCell } from '../display';
 import { member } from '../object';
 import { resourceFilters } from '../resourceFilters';
 import { logsRowMenu } from '../rowActions';
+import { LOGS_ROW_ACTIONS } from '../rowItems';
 
 import { cronJobOverview } from './detail';
 import { cronJobRecord, cronJobRow, cronJobRows, cronJobSearchText, type CronJobRow } from './row';
@@ -92,6 +93,7 @@ export const cronJobDefinition: KindDefinition<CronJobRow> = {
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     rowMenu: (row) => logsRowMenu(cronJobDefinition, row),
+    rowActions: LOGS_ROW_ACTIONS,
     identity: { tail: () => 0 },
     filters,
   },

@@ -20,6 +20,9 @@ var (
 	replicaSetKind = cluster.Kind{Group: "apps", Resource: "replicasets"}
 	jobKind        = cluster.Kind{Group: "batch", Resource: "jobs"}
 	deploymentKind = cluster.Kind{Group: "apps", Resource: "deployments"}
+	statefulKind   = cluster.Kind{Group: "apps", Resource: "statefulsets"}
+	daemonSetKind  = cluster.Kind{Group: "apps", Resource: "daemonsets"}
+	revisionKind   = cluster.Kind{Group: "apps", Resource: "controllerrevisions"}
 )
 
 // Pods is what runs a workload.

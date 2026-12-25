@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	sdk "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -448,50 +449,57 @@ func hardInstall(t *testing.T, fails bool) (*installLab, map[string]any) {
 	return l, given
 }
 
-func TestAStopAtEveryRequestOfAnInstall(t *testing.T) {
-	onceConfined(t)
-	patiently(t, 200*time.Millisecond)
+func stopInstall(t *testing.T) {
 	for _, fails := range []bool{false, true} {
-		atOnce(func(n int) bool {
-			l, given := hardInstall(t, fails)
-			var before []string
-			took := false
-			hit := l.nth(n, func(http.ResponseWriter, call) { took = l.Run(shop).stop(errByPerson); before = l.wrote() })
-			_, _ = l.Install(t.Context(), l.api, shop, given)
-			<-l.Run(shop).done
-			if hit.Load() == nil {
-				if n < 40 {
-					t.Error("only", n, "requests")
+		first := 1
+		if fails { // Before the request that fails, a stop leaves nothing that the other half did not see.
+			first = numberOf(t, "create widgets one", func(t *testing.T) (lab, func()) {
+				l, given := hardInstall(t, true)
+				return l.lab, func() { _, _ = l.Install(t.Context(), l.api, shop, given); <-l.Run(shop).done }
+			})
+		}
+		for n, more := first, true; more; n++ {
+			synctest.Test(t, func(t *testing.T) {
+				l, given := hardInstall(t, fails)
+				var before []string
+				took := false
+				hit := l.nth(n, func(http.ResponseWriter, call) { took = l.Run(shop).stop(errByPerson); before = l.wrote() })
+				_, _ = l.Install(t.Context(), l.api, shop, given)
+				<-l.Run(shop).done
+				if hit.Load() == nil {
+					if n < 40 {
+						t.Error("only", n, "requests")
+					}
+					more = false
+					return
 				}
-				return false
-			}
-			time.Sleep(10 * time.Millisecond)
-			late := objectWrites(l.wrote()[len(before):])
-			if took && (len(late) > 1 || len(late) == 1 && late[0] != hit.Load()) {
-				t.Errorf("%d %s: written after the stop: %v", n, hit.Load(), late)
-			}
-			l.whole(fmt.Sprint("fails=", fails, " ", n, " ", hit.Load()))
-			return true
-		})
+				time.Sleep(10 * time.Millisecond)
+				late := objectWrites(l.wrote()[len(before):])
+				if took && (len(late) > 1 || len(late) == 1 && late[0] != hit.Load()) {
+					t.Errorf("%d %s: written after the stop: %v", n, hit.Load(), late)
+				}
+				l.whole(fmt.Sprint("fails=", fails, " ", n, " ", hit.Load()))
+			})
+		}
 	}
 }
 
-func TestEveryAnswerOfAnInstallIsLostInTurn(t *testing.T) {
-	onceConfined(t)
-	patiently(t, 300*time.Millisecond)
+func loseInstall(t *testing.T) {
 	for _, fails := range []bool{false, true} {
-		atOnce(func(n int) bool {
-			l, given := hardInstall(t, fails)
-			var target atomic.Bool
-			hit := l.nth(n, func(_ http.ResponseWriter, it call) { target.Store(it.verb != "watch") })
-			l.lose = func(it call) bool { return it.String() == hit.Load() && target.CompareAndSwap(true, false) }
-			_, _ = l.Install(t.Context(), l.api, shop, given)
-			<-l.Run(shop).done
-			if hit.Load() == nil {
-				return false
-			}
-			l.whole(fmt.Sprint("fails=", fails, " ", n, " ", hit.Load()))
-			return true
-		})
+		for n, more := 1, true; more; n++ {
+			synctest.Test(t, func(t *testing.T) {
+				l, given := hardInstall(t, fails)
+				var target atomic.Bool
+				hit := l.nth(n, func(_ http.ResponseWriter, it call) { target.Store(it.verb != "watch") })
+				l.lose = func(it call) bool { return it.String() == hit.Load() && target.CompareAndSwap(true, false) }
+				_, _ = l.Install(t.Context(), l.api, shop, given)
+				<-l.Run(shop).done
+				if hit.Load() == nil {
+					more = false
+					return
+				}
+				l.whole(fmt.Sprint("fails=", fails, " ", n, " ", hit.Load()))
+			})
+		}
 	}
 }

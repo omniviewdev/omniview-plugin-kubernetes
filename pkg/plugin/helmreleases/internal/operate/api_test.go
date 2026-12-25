@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -28,6 +29,7 @@ import (
 	jsonpatch "gopkg.in/evanphx/json-patch.v4"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/cluster"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/kubetest"
 )
 
@@ -51,6 +53,9 @@ type api struct {
 	// deny refuses a permission.
 	deny func(verb, resource, name string) bool
 
+	// reviewed is told what is asked about a permission. It answers true when it answered itself.
+	reviewed func(w http.ResponseWriter, body string) bool
+
 	// login is who the API server takes the person for.
 	login string
 	// tape is every request that came, as the API server judges it.
@@ -64,6 +69,8 @@ type api struct {
 	// homes has it refuse an object whose namespace does not exist.
 	homes bool
 
+	// sees is the shared watches, for a test about Pods.
+	sees cluster.Connection
 	// charts is the source of charts.
 	charts func(host.ChartRef) (host.Package, error)
 
@@ -134,6 +141,32 @@ func newAPI(t *testing.T) *api {
 	}
 	a.access = host.Access{Config: config, Client: client}
 	return a
+}
+
+// The shared watches of the connection. Most tests have none, so the run finds no Pods.
+func (a *api) Resolve(ctx context.Context, apiVersion, kind string) (cluster.Served, error) {
+	if a.sees == nil {
+		return cluster.Served{}, cluster.ErrNotServed
+	}
+	return a.sees.Resolve(ctx, apiVersion, kind)
+}
+
+func (a *api) Changed() <-chan struct{} {
+	if a.sees == nil {
+		return nil
+	}
+	return a.sees.Changed()
+}
+
+func (a *api) Follow(ctx context.Context, query cluster.Query, emit func(cluster.Event) error) error {
+	if a.sees == nil {
+		return cluster.ErrNotServed
+	}
+	return a.sees.Follow(ctx, query, emit)
+}
+
+func (a *api) Get(ctx context.Context, ref cluster.Ref) (*unstructured.Unstructured, error) {
+	return a.sees.Get(ctx, ref)
 }
 
 func (a *api) Chart(ctx context.Context, ref host.ChartRef) (host.Package, error) {
@@ -256,6 +289,9 @@ func (m mirroring) Write(p []byte) (int, error) {
 func (m mirroring) Flush() { m.ResponseWriter.(http.Flusher).Flush() }
 
 func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Go sends a read again by itself when its connection was used before, and the loss of its answer is not seen. Which
+	// connection a request gets depends on the load, so each has one of its own.
+	w.Header().Set("Connection", "close")
 	path := strings.Trim(r.URL.Path, "/")
 	if at, ok := strings.CutPrefix(path, "apis/"+mirrored+"/"); ok && a.mirror {
 		body, _ := io.ReadAll(r.Body)
@@ -301,6 +337,9 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasSuffix(path, "selfsubjectaccessreviews") {
+		if a.reviewed != nil && a.reviewed(w, string(sent)) {
+			return
+		}
 		var review struct {
 			Spec struct {
 				ResourceAttributes struct{ Verb, Resource, Name string }

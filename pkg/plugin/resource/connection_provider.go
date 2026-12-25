@@ -43,14 +43,39 @@ type kubeConnectionProvider struct {
 	build func(context.Context, *types.Connection) (*kubeauth.KubeClientBundle, error)
 	// connected is told of every connection that starts. It may be nil.
 	connected ConnectedHook
+	// stale holds a signal for the watch to read the kubeconfigs again (listStale).
+	stale     chan struct{}
+	staleOnce sync.Once
+}
+
+// listStale is signalled when a start finds that the list the host holds is not what the files say, which the watch may not have heard of: a file that an entry
+// names can lie outside every watched folder.
+func (p *kubeConnectionProvider) listStale() chan struct{} {
+	p.staleOnce.Do(func() { p.stale = make(chan struct{}, 1) })
+	return p.stale
 }
 
 // loadClients builds the clients of the connection from its kubeconfig.
 func (p *kubeConnectionProvider) loadClients(ctx context.Context, conn *types.Connection) (*kubeauth.KubeClientBundle, error) {
-	if p.build != nil {
-		return p.build(ctx, conn)
+	// Read ahead of the clients: a file that changes in between has them refuse to write rather than write elsewhere.
+	built, guard := writeGuard(conn)
+	// What a person opens is the cluster that is listed: its grants and its drafts are of that one.
+	if conn.Target != "" && built != "" && built != conn.Target {
+		select {
+		case p.listStale() <- struct{}{}:
+		default:
+		}
+		return nil, errClusterChanged
 	}
-	return LoadBoundedResourceClients(ctx, conn)
+	build := p.build
+	if build == nil {
+		build = LoadBoundedResourceClients
+	}
+	bundle, err := build(ctx, conn)
+	if bundle != nil {
+		bundle.GuardWrites(guard)
+	}
+	return bundle, err
 }
 
 // connectionLogger returns the SDK logger for connection diagnostics.
@@ -128,6 +153,7 @@ func (p *kubeConnectionProvider) CreateClient(ctx context.Context) (*clients.Cli
 		HTTPClient:          bundle.HTTPClient,
 		StreamingClientset:  bundle.StreamingClientset,
 		StreamingHTTPClient: bundle.StreamingHTTPClient,
+		WriteRefusal:        bundle.WriteRefusal,
 	}
 	if generation != nil {
 		set.Credential = generation
@@ -214,6 +240,11 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 			Details:    "No client was provided to check the connection",
 			Error:      "client is required",
 		}, "no_client", nil
+	}
+
+	// A connection that the host still holds as connected, such as a saved one with a configuration of its own, leads elsewhere than its file does: it is not healthy.
+	if err := client.RefuseWrite(); err != nil {
+		return types.ConnectionStatus{Connection: conn, Status: types.ConnectionStatusError, Details: err.Error(), Error: err.Error()}, "cluster_changed", nil
 	}
 
 	if client.DiscoveryClient == nil {
@@ -475,6 +506,8 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 		<-timer.C
 	}
 
+	stale := p.listStale()
+
 	go func() {
 		defer func() {
 			cancelSubscription()
@@ -496,6 +529,9 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 			select {
 			case <-ctx.Done():
 				return
+
+			case <-stale:
+				pushRefresh()
 
 			case <-configChanged:
 				paths, err := session.PluginConfig.GetStringSlice("kubeconfigs")
@@ -558,6 +594,7 @@ func (p *kubeConnectionProvider) RefreshClient(ctx context.Context, client *clie
 	client.Clientset = fresh.Clientset
 	client.KubeClient = fresh.Clientset
 	client.DiscoveryClient = fresh.Discovery
+	client.WriteRefusal = fresh.WriteRefusal
 	client.DynamicClient = fresh.Dynamic
 	client.MetadataClient = fresh.Metadata
 	client.RESTConfig = fresh.RestConfig

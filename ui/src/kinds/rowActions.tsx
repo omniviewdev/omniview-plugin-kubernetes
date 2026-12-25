@@ -12,6 +12,7 @@ import { NO_RUNNING, NO_TERMINAL, NO_WITNESS, SHELL_FAILED, SHELL_GROUP, shellEn
 import { shellContainers } from '../pod/terminal/containers';
 
 import { rowTarget, type KindDefinition, type KindRow } from './definition';
+import { DEBUG, LOGS, NODE_SHELL, SHELL } from './rowItems';
 import { nodeShellReason, startNodeShell } from './nodes/shell';
 
 // What a row of a list opens that its object's page opens: Logs, Shell and the Node shell, made by the same commands and held to the same checks. A row's menu is made outside React, from the row alone, so the list page that is
@@ -135,7 +136,7 @@ const whileListed = (row: Row, items: readonly MenuItem[]): readonly MenuItem[] 
 function podLogs(row: Row, route: RouteV1): MenuItem {
   const { plugin, panel, scope } = row.holder.page;
   const command = podLogsCommand({ plugin, panel, record: row.record, pod: podDetail(row.record), namespace: row.namespace, name: row.name, scope, route });
-  const item = { id: 'logs', label: 'Logs', icon: 'scroll-text' } as const;
+  const item = LOGS;
   return command.menu === undefined
     ? { ...item, kind: 'action', ...(command.disabledReason === undefined ? {} : { disabled: command.disabledReason }), onSelect: () => { row.act(command.onSelect); } }
     : { ...item, kind: 'submenu', items: whileListed(row, command.menu) };
@@ -166,7 +167,7 @@ function podShell(row: Row): MenuItem {
       void panel.terminal.open(request).catch(failed);
     });
   };
-  const item = { id: 'shell', label: 'Shell', icon: 'square-terminal' } as const;
+  const item = SHELL;
   return unavailable !== undefined || (pod.spec.containers?.length ?? 0) < 2
     ? { ...item, kind: 'action', ...(unavailable === undefined ? {} : { disabled: unavailable }), onSelect: () => { open(choices[0]?.container); } }
     : { ...item, kind: 'submenu', items: [{ ...SHELL_GROUP, items: choices.map((choice): MenuItem => ({ ...shellEntry(choice, row.record.addressKey), kind: 'action', onSelect: () => { open(choice.container); } })) }] };
@@ -182,9 +183,7 @@ function podDebug(row: Row): readonly MenuItem[] {
   const reason = debugReason(holder.page.panel?.terminal, row.record);
   return [{
     kind: 'action',
-    id: 'debug',
-    label: 'Debug…',
-    icon: 'wrench',
+    ...DEBUG,
     ...(reason === undefined ? {} : { disabled: reason }),
     onSelect: () => { row.act((record) => { holder.ask?.({ kind: 'debug', key, name, opened: record }); }); },
   }];
@@ -212,9 +211,7 @@ export function logsRowMenu<TRow extends KindRow>(kind: KindDefinition<TRow>, li
   const reason = panel === undefined ? NO_PANEL : commandOf(row.record).disabledReason;
   return [{
     kind: 'action',
-    id: 'logs',
-    label: 'Logs',
-    icon: 'scroll-text',
+    ...LOGS,
     ...(reason === undefined ? {} : { disabled: reason }),
     onSelect: () => { row.act((record) => { commandOf(record).onSelect(); }); },
   }];
@@ -233,9 +230,7 @@ export function nodeRowMenu<TRow extends KindRow>(kind: KindDefinition<TRow>, li
   const reason = nodeShellReason(panel?.terminal, settings, record);
   return [{
     kind: 'action',
-    id: 'node-shell',
-    label: 'Node shell…',
-    icon: 'square-terminal',
+    ...NODE_SHELL,
     ...(reason === undefined ? {} : { disabled: reason }),
     onSelect: () => {
       row.act((latest) => {

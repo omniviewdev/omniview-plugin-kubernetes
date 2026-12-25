@@ -1,11 +1,13 @@
 package releases
 
 import (
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
@@ -42,7 +44,49 @@ func sentence(text string, release string) string {
 	if failed[2] == release {
 		out = failed[1] + ` "` + release + `" failed: `
 	}
-	return out + Failure(failed[3])
+	return out + cmp.Or(waited(failed[3]), ended(Failure(failed[3])))
+}
+
+// Helm writes one line for each object that a wait gave up on. Kinds and names are told, and nothing of the message.
+var unready = regexp.MustCompile(`resource ([A-Z][A-Za-z0-9]{0,62})/[a-z0-9.-]{0,253}/([a-z0-9][a-z0-9.:-]{0,252}) not ready\. status: ([A-Za-z]{1,20})\b`)
+
+const maxWaited = 4
+
+// waited says what a wait gave up on, or nothing when Helm does not name it.
+func waited(text string) string {
+	var open, broken []string
+	for _, found := range unready.FindAllStringSubmatch(text, -1) {
+		if what := found[1] + " " + found[2]; found[3] == "Failed" {
+			broken = append(broken, what)
+		} else {
+			open = append(open, what)
+		}
+	}
+	list := func(names []string) string {
+		if more := len(names) - maxWaited; more > 0 {
+			return strings.Join(names[:maxWaited], ", ") + " and " + strconv.Itoa(more) + " more"
+		}
+		return strings.Join(names, ", ")
+	}
+	switch {
+	case len(broken) != 0:
+		return list(broken) + " failed"
+	case len(open) == 0:
+		return ""
+	case strings.Contains(text, "context canceled"):
+		return "stopped before it was ready: " + list(open)
+	}
+	return "not ready in time: " + list(open)
+}
+
+// ended says in plain words that a wait was over.
+func ended(text string) string {
+	for _, known := range []string{"context deadline exceeded", "timed out waiting for the condition"} {
+		if rest, ok := strings.CutPrefix(text, known); ok {
+			return "timed out" + rest
+		}
+	}
+	return text
 }
 
 // Failure tells what an error of Helm or of a server is about, in words that it always uses, and nothing else of it.

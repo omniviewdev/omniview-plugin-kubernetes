@@ -47,6 +47,9 @@ func helmResourceDefinitions() map[string]resourcev2.ResourceDefinition {
 func (p *kubernetesProvider) helmRegistrations() []resourcev2.Registration[clients.ClientSet] {
 	registrations := p.helmAncillary.Registrations()
 	for i := range registrations {
+		if registrations[i].Type == helm.ChartType {
+			registrations[i] = p.chartCatalog(registrations[i])
+		}
 		if registrations[i].Type == helm.ReleaseType {
 			registrations[i] = helmreleases.Registration(registrations[i], p.helmClient)
 			registrations[i].Source = labelSource(untilInformersStop(registrations[i].Source))
@@ -137,10 +140,12 @@ func (p *kubernetesProvider) helmClient(_ context.Context, client *clients.Clien
 		}
 		p.helmClients.operations[route.Connection] = operations
 	}
-	opened := &helmClient{client: helmreleases.NewClient(&helmConnection{newModuleCluster(p, client, route.Connection), rand.Text()}, operations), stop: stop}
+	session := rand.Text()
+	opened := &helmClient{client: helmreleases.NewClient(&helmConnection{newModuleCluster(p, client, route.Connection), session}, operations), stop: stop}
 	p.helmClients.open[client] = opened
 	go func() {
 		<-stop
+		operations.Forget(session) // The next opening can have another login.
 		p.helmClients.mu.Lock()
 		defer p.helmClients.mu.Unlock()
 		if p.helmClients.open[client] == opened {
@@ -173,6 +178,9 @@ func (c *helmConnection) Operate(ctx context.Context, work func(context.Context,
 	return c.provider.WithClient(context.WithoutCancel(ctx), resourcev2.AccessRoute{Connection: c.connection}, func(ctx context.Context, client *clients.ClientSet) error {
 		if client != c.client || client.RESTConfig == nil || client.StreamingHTTPClient == nil {
 			return resourcev2.NewError("RESET_REQUIRED", "The connection was opened again. Read the release once more.")
+		}
+		if err := client.RefuseWrite(); err != nil {
+			return err
 		}
 		work(ctx, host.Access{Config: client.RESTConfig, Client: client.StreamingHTTPClient, Session: c.session})
 		return nil

@@ -248,6 +248,40 @@ func TestSourceInitialInventoryExceedsLiveQueue(t *testing.T) {
 	require.Equal(t, "after-snapshot", event.changes[0].Observation.Record.Reference.Address.ID)
 }
 
+// An initial add that races with the snapshot is in the snapshot or in the live queue, and never ends the plugin.
+func TestInitialAddsThatRaceWithTheSnapshotAreNotLost(t *testing.T) {
+	const count = 500
+	queue := newSourceQueue(sourceQueueCapacity)
+	initial := &initialAdds{objects: make(map[string]*unstructured.Unstructured)}
+	handler := initial.handler(t.Context(), makeSourceHandler(t.Context(), queue))
+	half, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range count {
+			if i == count/2 {
+				close(half)
+			}
+			handler.OnAdd(newTestPod(fmt.Sprintf("pod-%d", i), "default"), true)
+		}
+	}()
+	<-half
+	staging := initial.take()
+	<-done
+	handler.OnAdd(newTestPod("late", "default"), true)
+
+	seen := make(map[string]int)
+	for key := range staging {
+		seen[key]++
+	}
+	live := queue.take()
+	for _, event := range live {
+		seen[event.object.GetNamespace()+"/"+event.object.GetName()]++
+	}
+	require.Len(t, seen, count+1)
+	require.Len(t, live, count+1-len(staging), "each object comes once")
+	require.Equal(t, "late", live[len(live)-1].object.GetName())
+}
+
 // TestSourceReconcilesQueuedStartupUpdate verifies that a queued informer update
 // replaces the initial snapshot value before later live changes are published.
 func TestSourceReconcilesQueuedStartupUpdate(t *testing.T) {

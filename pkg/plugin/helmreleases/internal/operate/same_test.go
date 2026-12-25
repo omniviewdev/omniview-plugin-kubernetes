@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"helm.sh/helm/v4/pkg/release/common"
 )
@@ -31,11 +32,13 @@ func TestAnObjectCanBecomeAHook(t *testing.T) {
 		"helm.sh/hook: pre-rollback": {"delete", "none"},
 	} {
 		t.Run(notes, func(t *testing.T) {
-			l := thingLab(t, notes)
-			plan := l.plans(upgradeOptions(), ofRepository(""))
-			expect(t, []any{actionOf(plan, "thing"), stateOf(plan, "hookObjects"), plan["ready"]}, []any{c.does, pass, true})
-			run := l.does(plan)
-			expect(t, []any{run["state"], outcomeOf(run)["text"] != "", l.color("thing")}, []any{succeeded, true, c.color})
+			synctest.Test(t, func(t *testing.T) {
+				l := thingLab(t, notes)
+				plan := l.plans(upgradeOptions(), ofRepository(""))
+				expect(t, []any{actionOf(plan, "thing"), stateOf(plan, "hookObjects"), plan["ready"]}, []any{c.does, pass, true})
+				run := l.does(plan)
+				expect(t, []any{run["state"], outcomeOf(run)["text"] != "", l.color("thing")}, []any{succeeded, true, c.color})
+			})
 		})
 	}
 }

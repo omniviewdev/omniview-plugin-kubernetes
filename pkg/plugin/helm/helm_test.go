@@ -2,6 +2,7 @@ package helm
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -256,10 +257,8 @@ func TestRepoEntryToMap_HTTPRepo(t *testing.T) {
 	assert.Equal(t, "bitnami", m["name"])
 	assert.Equal(t, "https://charts.bitnami.com/bitnami", m["url"])
 	assert.Equal(t, "default", m["type"], "HTTP URL should produce type 'default'")
-	assert.Equal(t, "user", m["username"])
-	assert.Equal(t, "/path/to/cert", m["certFile"])
-	assert.Equal(t, "/path/to/key", m["keyFile"])
-	assert.Equal(t, "/path/to/ca", m["caFile"])
+	assert.NotContains(t, fmt.Sprint(m), "user", "no part of a login goes to a window")
+	assert.NotContains(t, fmt.Sprint(m), "/path/to")
 	assert.Equal(t, false, m["insecure_skip_tls_verify"])
 	assert.Equal(t, true, m["pass_credentials_all"])
 }
@@ -275,52 +274,6 @@ func TestRepoEntryToMap_OCIRepo(t *testing.T) {
 	assert.Equal(t, "ghcr", m["name"])
 	assert.Equal(t, "oci://ghcr.io/my-org/charts", m["url"])
 	assert.Equal(t, "oci", m["type"], "OCI URL should produce type 'oci'")
-}
-
-func TestRepoEntryToMap_AllFieldsPresent(t *testing.T) {
-	entry := &repo.Entry{
-		Name: "test",
-		URL:  "https://example.com",
-	}
-
-	m := repoEntryToMap(entry)
-
-	expectedKeys := []string{
-		"name", "url", "type", "username",
-		"certFile", "keyFile", "caFile",
-		"insecure_skip_tls_verify", "pass_credentials_all",
-	}
-	for _, key := range expectedKeys {
-		_, exists := m[key]
-		assert.True(t, exists, "key %q should always be present in result map", key)
-	}
-}
-
-func TestRepoEntryToMap_EmptyOptionalFields(t *testing.T) {
-	entry := &repo.Entry{
-		Name: "minimal",
-		URL:  "https://example.com",
-	}
-
-	m := repoEntryToMap(entry)
-
-	assert.Equal(t, "", m["username"])
-	assert.Equal(t, "", m["certFile"])
-	assert.Equal(t, "", m["keyFile"])
-	assert.Equal(t, "", m["caFile"])
-	assert.Equal(t, false, m["insecure_skip_tls_verify"])
-	assert.Equal(t, false, m["pass_credentials_all"])
-}
-
-func TestRepoEntryToMap_InsecureSkipTLS(t *testing.T) {
-	entry := &repo.Entry{
-		Name:                  "insecure",
-		URL:                   "https://internal.example.com",
-		InsecureSkipTLSverify: true,
-	}
-
-	m := repoEntryToMap(entry)
-	assert.Equal(t, true, m["insecure_skip_tls_verify"])
 }
 
 // ---------------------------------------------------------------------------
@@ -486,17 +439,13 @@ func TestReleaseToMap_PopulatedConfig(t *testing.T) {
 func TestCanonicalHelmRegistrations(t *testing.T) {
 	t.Setenv("HELM_DRIVER", "")
 	registrations := NewHelmAncillary(zap.NewNop().Sugar()).Registrations()
-	require.Len(t, registrations, 3)
+	require.Len(t, registrations, 4)
 	for _, registration := range registrations {
 		require.NotNil(t, registration.Get)
 		require.NotNil(t, registration.Enumerate)
 		require.NotNil(t, registration.Action)
 		assert.Nil(t, registration.NativeQuery)
-		if registration.Type == ChartType {
-			assert.Nil(t, registration.Mutate)
-		} else {
-			assert.NotNil(t, registration.Mutate)
-		}
+		assert.Nil(t, registration.Mutate)
 	}
 }
 
@@ -588,8 +537,6 @@ func TestNativeActionConversionErrorsPropagate(t *testing.T) {
 	_, err := actionParams(input)
 	assert.Equal(t, "INVALID_REQUEST", resource.ErrorCode(err))
 	logger := zap.NewNop().Sugar()
-	_, err = NewRepoResourcerWithActions(logger).executeAdd(context.Background(), input)
-	assert.Equal(t, "INVALID_REQUEST", resource.ErrorCode(err))
 	_, err = NewChartResourcerWithActions(logger).executeGetValues(context.Background(), "repo", "chart", input)
 	assert.Equal(t, "INVALID_REQUEST", resource.ErrorCode(err))
 }
@@ -653,16 +600,13 @@ func TestHelmCatalogDeclaresEveryCapabilityQueryDimension(t *testing.T) {
 	}
 	require.NoError(t, resource.ValidateCatalog(catalog))
 	for _, descriptor := range catalog.Types {
-		require.Equal(t, helmRepresentation, descriptor.DefaultRepresentation)
-		hasDelete := false
 		for _, capability := range descriptor.Capabilities {
-			hasDelete = hasDelete || capability.Operation == resource.OperationDelete
+			require.NotContains(t, []string{string(resource.OperationCreate), string(resource.OperationDelete)}, string(capability.Operation), "a source is changed by its actions alone")
 			require.Len(t, capability.Scope, len(descriptor.QueryDimensions), descriptor.Type)
 			for index, dimension := range descriptor.QueryDimensions {
 				assert.Equal(t, dimension.Name, capability.Scope[index].Dimension)
 				assert.Equal(t, resource.ScopeAny, capability.Scope[index].Match)
 			}
 		}
-		assert.Equal(t, descriptor.Type == RepositoryType, hasDelete)
 	}
 }

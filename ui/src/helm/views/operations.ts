@@ -50,7 +50,9 @@ export type Check = {
 export type Warning = { readonly id: string; readonly title: string; readonly text: string; readonly objects: readonly ObjectId[] };
 /** What a plan and a recovery have in common. `execute` is what the backend takes back: no view reads or changes it. */
 type Planned = {
-  readonly id: string; readonly digest: string; readonly made?: string | undefined; readonly expires: string;
+  readonly id: string; readonly digest: string;
+  /** What the plan was made of. Two plans with the same one are the same change, whatever the templates of its chart drew anew. */
+  readonly basis: string; readonly made?: string | undefined; readonly expires: string;
   readonly deployed?: Mark | undefined;
   /** Whether it can start. */
   readonly ready: boolean;
@@ -78,6 +80,8 @@ export type PlannedHook = {
   /** Compared with the newest revision. */
   readonly versus?: 'new' | 'changed' | 'same' | undefined;
   readonly exists: boolean;
+  /** Its text is another one in each render. */
+  readonly unsteady?: boolean | undefined;
   readonly text?: string | undefined;
 };
 /** Something that the rollback leaves as it is, although a person could expect otherwise. */
@@ -205,6 +209,29 @@ export type Outcome = {
   readonly left: readonly string[];
 };
 export type Undone = 'no' | 'succeeded' | 'failed' | 'stopped' | 'refused' | 'unknown';
+/** A Pod as a run saw it last. */
+export type RolloutPod = {
+  readonly uid: string; readonly name: string; readonly word: 'ready' | 'starting' | 'notReady' | 'failing' | 'stopping' | 'ended' | 'unknown';
+  readonly created?: string | undefined; readonly node?: string | undefined; readonly restarts: number;
+  /** Why, in the word of Kubernetes, and why its container ended the last time. */
+  readonly reason?: string | undefined; readonly ended?: string | undefined;
+  readonly container?: string | undefined; readonly exitCode?: number | undefined;
+  /** It ended badly in this run and runs again. What it says of its cause is of that end, and it counts as failing. */
+  readonly unstable?: boolean | undefined;
+  /** The cause in a sentence of the plugin: `The registry has no such image`. */
+  readonly why?: string | undefined;
+};
+/** The numbers are of all its Pods, and `items` has some of them, the bad ones first. */
+export type RolloutSide = { readonly ready: number; readonly desired: number; readonly total: number; readonly failing: number; readonly causes: readonly { readonly reason: string; readonly count: number }[]; readonly items: readonly RolloutPod[] };
+export type RolloutItem = {
+  readonly id: ObjectId; readonly ref: ObjectRef;
+  /** The event of the hook that made it: `pre-upgrade`. */
+  readonly hook?: string | undefined; readonly attempts?: { readonly failed: number; readonly limit: number } | undefined;
+  /** False: nobody can tell its new Pods from its old ones, and all of them are in `current`. */
+  readonly sided: boolean; readonly current: RolloutSide; readonly previous?: RolloutSide | undefined;
+};
+/** The Pods of what a run waits for and of its hooks, as they are while it works, and as they were seen last after it. */
+export type Rollout = { readonly at: string; readonly items: readonly RolloutItem[]; readonly more: number; /** The right that lacks to see all of it. */ readonly needs?: string | undefined; readonly partial: boolean };
 /** A run that the plugin made and saw. */
 export type LiveRun = {
   readonly source: 'live'; readonly id: string; readonly plan: string; readonly operation: Operation; readonly state: RunState; readonly text: string;
@@ -222,6 +249,7 @@ export type LiveRun = {
   /** What was stored of the new revision. `settled`: with a result. */
   readonly record?: { readonly revision: number; readonly status: HelmStatus; readonly settled: boolean; readonly previous?: { readonly revision: number; readonly status: HelmStatus } | undefined } | undefined;
   readonly outcome?: Outcome | undefined; readonly recoverable: boolean;
+  readonly rollout?: Rollout | undefined;
 };
 /** What the newest record says where no run is known, for example because the plugin was started again. */
 export type StoredRun = { readonly source: 'storage'; readonly state: 'recorded' | 'unknown'; readonly text: string; readonly record: { readonly revision: number; readonly status: HelmStatus }; readonly recoverable: boolean };
@@ -387,17 +415,18 @@ const first = ['record', 'target', 'name', 'namespace', 'crds', 'served', 'base'
 export const isCompared = ({ checks }: Pick<Planned, 'checks'>) => !checks.some(({ id, state }) => state === 'fail' && first.includes(id));
 
 const key = (object: { readonly ref: ObjectRef }) => idOf(object.ref);
-/** What differs between two plans of one change, in a few words each. Values that are hidden have no text, so a digest can differ where nothing else does. Undefined: only the yes to the loss of data differs, which the page says elsewhere. */
+/** What differs between two plans of one change, in a few words each. Values that are hidden have no text, so a basis can differ where nothing else does. What a chart renders differently each time is no change by itself. Undefined: only the yes to the loss of data differs, which the page says elsewhere. */
 export function movedBetween(old: ChangePlan, now: ChangePlan): readonly string[] | undefined {
-  if (old.digest === now.digest) return [];
+  if (old.basis === now.basis) return [];
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const steady = <T extends { readonly unsteady?: boolean | undefined }>(items: readonly T[]) => items.filter(({ unsteady }) => !unsteady);
   const before = new Map(old.objects.map(item => [key(item), item])), after = new Set(now.objects.map(key));
-  const objects = [...now.objects.filter(item => !same(item, before.get(key(item)))), ...old.objects.filter(item => !after.has(key(item)))];
+  const objects = [...steady(now.objects).filter(item => !same(item, before.get(key(item)))), ...steady(old.objects).filter(item => !after.has(key(item)))];
   const states = new Map(old.checks.map(({ id, state }) => [id, state]));
   const said = [
     old.head && now.head && (now.head.revision !== old.head.revision ? `${rev(old.head.revision)} → ${rev(now.head.revision)}` : now.head.status !== old.head.status && `${rev(now.head.revision)} ${now.head.status.toLowerCase()}`),
     objects.length > 0 && some(objects.map(({ ref }) => titleOf(ref)), 1),
-    !same(old.hooks, now.hooks) && 'hooks',
+    !same(steady(old.hooks), steady(now.hooks)) && 'hooks',
     ...('crds' in old && 'crds' in now ? [
       old.chart?.digest !== now.chart?.digest && 'chart package',
       !same(old.values, now.values) && 'values',

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"reflect"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -123,7 +124,7 @@ func TestNodeResourcer_GetActions(t *testing.T) {
 	}{
 		"cordon":           {"scheduling", 10, sdkaction.EffectWrite, ""},
 		"uncordon":         {"scheduling", 20, sdkaction.EffectWrite, ""},
-		"drain":            {"maintenance", 10, sdkaction.EffectDestructive, "Force can bypass disruption budgets"},
+		"drain":            {"maintenance", 10, sdkaction.EffectDestructive, "Force ignores disruption budgets"},
 		"add-taint":        {"scheduling", 30, sdkaction.EffectDestructive, "evict pods"},
 		"remove-taint":     {"scheduling", 40, sdkaction.EffectDestructive, "all taints with the selected key"},
 		"get-conditions":   {"inspection", 10, sdkaction.EffectRead, ""},
@@ -1001,15 +1002,21 @@ func checkDrainProgress(t *testing.T) {
 	require.NoError(t, newTestNodeResourcer().StreamAction(ctx, cs, workloadActionRequest("drain", "worker", "", nil), stream))
 	close(stream)
 	waiting := 0
+	var told *resource.Value
 	for event := range stream {
 		if event.Type == sdkaction.EventReady || event.Type == sdkaction.EventAffected {
 			continue
 		}
 		require.NotNil(t, event.Activity)
 		require.NoError(t, resource.ValidateActivityPresentation(*event.Activity))
-		if event.Data.Map["stage"].String == "waiting" {
-			waiting++
+		if event.Data.Map["stage"].String != "waiting" {
+			continue
 		}
+		if reflect.DeepEqual(event.Data, told) {
+			require.NotNil(t, event.Activity.Run, "the same again tells a new state of the Pods")
+			continue
+		}
+		waiting, told = waiting+1, event.Data
 	}
 	require.Equal(t, 3, observations)
 	require.Equal(t, 2, waiting, "initial waiting and changed removal count only")

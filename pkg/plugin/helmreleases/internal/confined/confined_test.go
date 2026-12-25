@@ -97,7 +97,7 @@ func TestAProcessHasNothingOfTheProgram(t *testing.T) {
 	}
 	for line := range strings.Lines(string(out)) {
 		switch name, _, _ := strings.Cut(strings.TrimSpace(line), "="); name {
-		case "GOTRACEBACK", "GOMAXPROCS", "SYSTEMROOT", argument:
+		case "GOTRACEBACK", "GOMAXPROCS", "GORACE", "SYSTEMROOT", argument:
 		default:
 			t.Errorf("the process has %s", line)
 		}

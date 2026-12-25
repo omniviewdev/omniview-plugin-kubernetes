@@ -16,17 +16,21 @@ const HOUR = { durationMs: 3_600_000, stepMs: 60_000 } as const;
 const PRIORITY = 12;
 
 const HISTORY_NONE = 'No points in the last hour.';
-/** Why a signal has no history. */
-const HISTORY_WORDS: Readonly<Record<SignalStatus, string>> = {
+/** The statuses of a history that are the source's: none reads it, or the one that does refused or did not answer. They are not said in words: the chart says that it needs a source, and the host says what it knows of one. */
+const OF_THE_SOURCE: ReadonlySet<SignalStatus | undefined> = new Set(['unsupported', 'denied', 'failed']);
+/** Why a signal has no history, otherwise. */
+const HISTORY_WORDS: Readonly<Record<Exclude<SignalStatus, 'unsupported' | 'denied' | 'failed'>, string>> = {
   ok: HISTORY_NONE,
   missing: HISTORY_NONE,
-  unsupported: 'History needs a Prometheus or Grafana data source (add one in Data sources).',
-  denied: 'The data source refused.',
-  failed: UNREAD,
   invalid_context: UNREAD,
   invalid_mapping: UNREAD,
   ambiguous: UNREAD,
 };
+
+/** A chart that says it has no history from a source: the connection has none, or the one it has refused or did not answer. A host draws over it the way to add one, or the source's state; one that does not know the member draws it empty. */
+type ChartNeedingSource = Extract<DetailSection, { readonly kind: 'chart' }> & { readonly needsSource: 'metrics' };
+/** A chart whose readings are on their way: a host shows its loading placeholder in the plot's place; one that does not know the member draws the chart empty. */
+type ChartBeingRead = Extract<DetailSection, { readonly kind: 'chart' }> & { readonly loading: true };
 
 /** The one subject of a page: the host's own record of the object, never one rebuilt from its body. None without it, so nothing is asked. */
 function useSubjects(pluginID: string, record: HostRecord | undefined): readonly SignalSubjectRequest[] {
@@ -81,32 +85,52 @@ export function usePodHistory(pluginID: string, record: HostRecord | undefined):
 
     const charts: DetailSection[] = [];
     const without: Array<{ readonly label: string; readonly words: string }> = [];
-    for (const { id, label, signal, unit } of RESOURCES) {
+    const chartOf = ({ id, label, unit }: (typeof RESOURCES)[number], points: LineChartSeries['points']) => {
+      const request = podAmount(record, 'requests', id);
+      const limit = podAmount(record, 'limits', id);
+      return {
+        id: `history-${id}`,
+        kind: 'chart' as const,
+        title: `${label}, last hour`,
+        priority: PRIORITY + 1,
+        series: [{ id, label, tone: 'info' as const, area: true, points }],
+        thresholds: [
+          ...(request === undefined ? [] : [{ value: request, label: `Request ${amount(request, unit)}`, tone: 'muted' as const }]),
+          ...(limit === undefined ? [] : [{ value: limit, label: `Limit ${amount(limit, unit)}`, tone: 'error' as const }]),
+        ],
+        format: (value: number) => amount(value, unit),
+      };
+    };
+    // With nothing from a source for any of them the page says so in one place.
+    const sourceless = RESOURCES.every(({ signal }) => OF_THE_SOURCE.has(query.resultOf(subject, signal)?.status));
+    // While neither is answered yet, as when a source was just shared, the card stands at its height and says nothing of either. Off, nothing is being read.
+    if (!query.off && query.phase !== 'ready' && query.phase !== 'error' && RESOURCES.every(({ signal }) => query.resultOf(subject, signal) === undefined)) {
+      const reading: ChartBeingRead = { ...chartOf(RESOURCES[0], []), id: 'history', title: 'Last hour', loading: true };
+      return [reading];
+    }
+
+    for (const resource of RESOURCES) {
+      const { label, signal } = resource;
       const result = query.resultOf(subject, signal);
+      if (result !== undefined && OF_THE_SOURCE.has(result.status)) {
+        if (!sourceless || resource === RESOURCES[0]) {
+          const chart: ChartNeedingSource = { ...chartOf(resource, []), ...(sourceless ? { id: 'history', title: 'Last hour' } : {}), needsSource: 'metrics' };
+          charts.push(chart);
+        }
+
+        continue;
+      }
+
       const series = result?.status === 'ok' ? result.series[0] : undefined;
       // A `null` is a gap and stays one. A value whose source said no time has no place on a chart.
       const points: LineChartSeries['points'] = series?.times.flatMap((time, at) => (time === null ? [] : [{ timeMs: time / 1000, value: series.values[at] ?? null }])) ?? [];
       if (!points.some(({ value }) => value !== null)) {
         const unread = query.off ? OFF : query.phase === 'ready' || query.phase === 'error' ? UNREAD : 'Still reading history.';
-        without.push({ label, words: result === undefined ? unread : HISTORY_WORDS[result.status] });
+        without.push({ label, words: result === undefined ? unread : HISTORY_WORDS[result.status as keyof typeof HISTORY_WORDS] });
         continue;
       }
 
-      const request = podAmount(record, 'requests', id);
-      const limit = podAmount(record, 'limits', id);
-      const title = `${label}, last hour`;
-      charts.push({
-        id: `history-${id}`,
-        kind: 'chart',
-        title,
-        priority: PRIORITY + 1,
-        series: [{ id, label, tone: 'info', area: true, points }],
-        thresholds: [
-          ...(request === undefined ? [] : [{ value: request, label: `Request ${amount(request, unit)}`, tone: 'muted' as const }]),
-          ...(limit === undefined ? [] : [{ value: limit, label: `Limit ${amount(limit, unit)}`, tone: 'error' as const }]),
-        ],
-        format: (value) => amount(value, unit),
-      });
+      charts.push(chartOf(resource, points));
     }
 
     const [first] = without;

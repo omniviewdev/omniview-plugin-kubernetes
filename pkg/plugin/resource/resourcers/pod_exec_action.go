@@ -34,7 +34,7 @@ func podExecActionDescriptor() sdkaction.Descriptor {
 		Label: "Run Command",
 		Description: "Run one command in a pod container without a TTY and return stdout, stderr and exit code. " +
 			"Each stream is capped at 256 KiB. On timeout (default 30s, max 100s) the stream closes; the remote process may keep running.",
-		Icon:   "square-terminal",
+		Icon:   "zap",
 		Scope:  sdkaction.ScopeInstance,
 		Effect: sdkaction.EffectDestructive,
 		Group:  "access",
@@ -201,6 +201,10 @@ func (p *PodResourcer) executeExec(ctx context.Context, client *clients.ClientSe
 	}
 	if client == nil || client.KubeClient == nil || client.RESTConfig == nil {
 		return resource.Value{}, resource.NewError("UNAVAILABLE", "Kubernetes client is required")
+	}
+	// The exec stream is not sent by the client that asks before each write.
+	if err := client.RefuseWrite(); err != nil {
+		return resource.Value{}, err
 	}
 	telemetry.stage, telemetry.operation = "fetching", "get_pod"
 	pod, err := client.KubeClient.CoreV1().Pods(namespace).Get(ctx, input.Reference.Address.ID, metav1.GetOptions{})

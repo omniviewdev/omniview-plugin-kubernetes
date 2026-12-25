@@ -1,9 +1,11 @@
 import { Badge, Button, EmptyState, InspectorPanel, ListRows, Pipeline, PipelineTree, SearchField, SegmentedControl, Text, Timeline, Toolbar, type IconName, type PipelineTreeRow, type TimelineRow, type VisualRef } from '@omniviewdev/kit';
 import { useMemo, useState, type ReactNode } from 'react';
 
-import type { Connection } from './facts';
+import type { Connection, ReleaseName } from './facts';
 import { glyphOf } from './objects';
 import { appliedIn, brief, focusOf, nameOfStep, nounOf, plannedWord, refIn, runFace, spent, stepFace, type LiveRun, type Phase, type RunStep, type StepState } from './operations';
+import { Clock } from './parts';
+import { explains, RolloutView, type RolloutAct } from './rollout';
 import styles from './views.module.css';
 import { clock, face, statusProps, type Face } from './words';
 
@@ -62,7 +64,7 @@ function eventsOf(run: LiveRun, scope: ReadonlySet<string> | undefined, query: s
   return [...told, ...asked].map((event, index) => ({ event, index })).sort((a, b) => Date.parse(b.event.at) - Date.parse(a.event.at) || b.index - a.index).map(({ event }) => event).filter(({ name, result, why }) => !wanted || `${name} ${result} ${why ?? ''}`.toLowerCase().includes(wanted));
 }
 const Events = ({ events, empty }: { readonly events: readonly Event[]; readonly empty: string }) => <div className={styles.events}>{events.length ? <ListRows label="Events" rows={events.map(({ id, at, face: { role, label }, name, result, why }) => ({
-  id, icon: <Badge status={role} label={label} focusable={false} />, title: <><span className={styles.moment}>{clock(at, true).slice(0, 8)}</span>{name}</>, detail: why, meta: result }))} /> : <EmptyState compact icon="activity" title={empty} />}</div>;
+  id, icon: <Badge status={role} label={label} focusable={false} />, title: <><span className={styles.moment}><Clock at={at} /></span>{name}</>, detail: why, meta: result }))} /> : <EmptyState compact icon="activity" title={empty} />}</div>;
 
 const axes = [1, 2, 3, 4, 5, 10, 15, 30, 60];
 function Timing({ run, rows, now, selected, onSelect }: { readonly run: LiveRun; readonly rows: readonly PipelineTreeRow[]; readonly now: string; readonly selected: string; readonly onSelect: (id: string) => void }) {
@@ -79,10 +81,10 @@ function Timing({ run, rows, now, selected, onSelect }: { readonly run: LiveRun;
 }
 
 type ExplorerProps = {
-  readonly run: LiveRun; readonly connection: Connection; readonly now: string;
+  readonly run: LiveRun; readonly release: ReleaseName; readonly connection: Connection; readonly now: string;
   /** Nobody follows the run now. */
   readonly lost: boolean;
-  readonly open: (object: string) => (() => void) | undefined;
+  readonly act: RolloutAct;
   /** What stands beside the search. */
   readonly aside?: ReactNode;
 };
@@ -97,8 +99,10 @@ export function Explorer({ run, ...rest }: ExplorerProps) {
     <Steps key={shown.id} run={shown} {...rest} />
   </section>;
 }
-function Steps({ run, connection, now, lost, open, aside }: ExplorerProps) {
-  const [mode, setMode] = useState<'events' | 'timing'>('events');
+function Steps({ run, release, connection, now, lost, act, aside }: ExplorerProps) {
+  const rollout = run.rollout && (run.rollout.items.length > 0 || run.rollout.partial) ? run.rollout : undefined;
+  // The Pods come first while something waits for them, and where one of them is why it failed.
+  const [picked, setMode] = useState<'rollout' | 'events' | 'timing'>(), sought = explains(run) || run.waiting !== undefined || run.steps.some(({ kind, state }) => state === 'active' && (kind === 'wait' || kind === 'hook')), mode = rollout ? picked ?? (sought ? 'rollout' : 'events') : picked === 'timing' ? 'timing' : 'events';
   const [selected, setSelected] = useState<string>(), [query, setQuery] = useState('');
   const [folded, setFolded] = useState<readonly string[]>();
   const list = useMemo(() => stagesOf(run), [run]);
@@ -119,13 +123,19 @@ function Steps({ run, connection, now, lost, open, aside }: ExplorerProps) {
   const scope = useMemo(() => step ? new Set([step.id]) : chosen ? new Set(chosen.steps.map(({ id }) => id)) : undefined, [step, chosen]);
   const events = useMemo(() => eventsOf(run, scope, query), [run, scope, query]);
   const live = !lost && run.ended === undefined;
-  const openIt = step?.object ? open(step.object) : undefined, shown = step && stepFace(step, run, lost);
+  const openIt = step?.object ? act.openObject(step.object) : undefined, shown = step && stepFace(step, run, lost);
+  /** A stage that made Pods leads to them, and every other one to its events. */
+  const selectStage = (id: string) => {
+    const steps = list.find(({ id: own, single, steps: [first] }) => id === (single ? first.id : own))?.steps ?? [], hooks = rollout?.items.filter(({ hook }) => hook).map(({ id: object }) => object);
+    setSelected(id);
+    if (mode !== 'timing') setMode(rollout && steps.some(({ kind, object }) => kind === 'wait' || (kind === 'hook' && object && hooks?.includes(object))) ? 'rollout' : 'events');
+  };
   return <>
-    <Pipeline label="Stages" live={live} selectedId={stage?.id} onSelect={setSelected} columns={rows.map(row => [{ id: row.id, label: row.label, status: row.status, role: row.role, queued: row.queued, elapsed: row.elapsed }])} />
+    <div className={styles.stages}><Pipeline label="Stages" live={live} selectedId={stage?.id} onSelect={selectStage} columns={rows.map(row => [{ id: row.id, label: row.label, status: row.status, role: row.role, queued: row.queued, elapsed: row.elapsed }])} /></div>
     <div className={styles.tools}><Toolbar label="Run evidence" size="compact"
-      start={<SegmentedControl<'events' | 'timing'> label="Evidence" value={mode} onValueChange={setMode} options={[{ value: 'events', label: 'Events' }, { value: 'timing', label: 'Timing' }]} />}
+      start={<SegmentedControl<'rollout' | 'events' | 'timing'> label="Evidence" value={mode} onValueChange={setMode} options={[...(rollout ? [{ value: 'rollout' as const, label: 'Rollout' }] : []), { value: 'events', label: 'Events' }, { value: 'timing', label: 'Timing' }]} />}
       end={mode === 'events' && <>{aside}{selected !== undefined && <Button size="row" variant="ghost" onClick={() => { setSelected(undefined); }}>All events</Button>}<SearchField label="Find in events" placeholder="Find in events" size="row" value={query} onValueChange={setQuery} /></>} /></div>
-    {mode === 'timing' ? <div className={styles.timing}><Timing run={run} rows={rows} now={now} selected={marked} onSelect={setSelected} /></div>
+    {mode === 'rollout' && rollout ? <RolloutView run={run} rollout={rollout} release={release} connection={connection} now={now} act={act} /> : mode === 'timing' ? <div className={styles.timing}><Timing run={run} rows={rows} now={now} selected={marked} onSelect={setSelected} /></div>
       : <div className={styles.steps}>
         <PipelineTree label="Steps" rows={rows} selectedId={marked} onSelect={setSelected} collapsedIds={collapsed} onCollapsedIdsChange={setFolded} live={live} />
         <div className={styles.evidence} data-step={step ? true : undefined}>

@@ -9,6 +9,7 @@ import { ageCell, none, statusCell, textCell } from '../display';
 import { versionText } from '../fields';
 import { resourceFilters } from '../resourceFilters';
 import { nodeRowMenu } from '../rowActions';
+import { NODE_ROW_ACTIONS } from '../rowItems';
 
 import { nodeOverview } from './detail';
 import { nodeRecord, nodeRow, nodeRows, nodeSearchText, type NodeRow } from './row';
@@ -102,6 +103,7 @@ export const nodeDefinition: KindDefinition<NodeRow> = {
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     rowMenu: (row) => nodeRowMenu(nodeDefinition, row),
+    rowActions: NODE_ROW_ACTIONS,
     identity: { tail: () => 0 },
     filters,
   },

@@ -28,6 +28,55 @@ func ReadChart(ctx context.Context, data []byte) (ChartContents, error) {
 	return operate.ReadChart(ctx, data)
 }
 
+// ChartPackage and ChartDifference are what a person reads of a chart before it is chosen.
+type (
+	ChartPackage    = operate.Package
+	ChartDifference = operate.Difference
+	ChartMaintainer = operate.Maintainer
+	ChartPart       = operate.Part
+	ChartDefinition = operate.BroughtDefinition
+	ChartImage      = operate.Image
+	ChartField      = operate.Field
+	ChartFile       = operate.File
+	ChartChanges    = operate.Changes
+	ChartChange     = operate.Change
+)
+
+// DescribeChart and CompareCharts open packages as ReadChart does.
+func DescribeChart(ctx context.Context, data []byte) (*ChartPackage, error) {
+	return operate.DescribeChart(ctx, data)
+}
+func CompareCharts(ctx context.Context, from, to []byte) (*ChartDifference, error) {
+	return operate.CompareCharts(ctx, from, to)
+}
+
+// What can be wrong with an index.
+var ErrNoIndex, ErrIndexLimit = operate.ErrNoIndex, operate.ErrIndexLimit
+
+// ReadIndex answers the short form of the index in a file, as JSON with the names that Helm has and the newest version
+// first. Like a chart it is read in a process of its own, and the answer is bounded. What describes a chart (the
+// description, the keywords, the icon, the home page and the maintainers) stands only at its first version and at its
+// newest one that is no pre-release.
+func ReadIndex(ctx context.Context, path string) ([]byte, error) { return operate.ReadIndex(ctx, path) }
+
+// Stable says that a version is no pre-release.
+func Stable(version string) bool { return operate.Stable(version) }
+
+// Excludes says that a chart does not allow the Kubernetes of a cluster. A chart that names no range, and a cluster whose
+// version nobody knows, exclude nothing.
+func Excludes(asks, cluster string) bool { return operate.Excludes(asks, cluster) }
+
+// Offered says that a version can be chosen for a person who named none: no pre-release, not given up by its author, and
+// allowed on the cluster.
+func Offered(version, asks string, deprecated bool, cluster string) bool {
+	return Stable(version) && !deprecated && !Excludes(asks, cluster)
+}
+
+// ReadIndexNames answers only the names of its charts.
+func ReadIndexNames(ctx context.Context, path string) ([]string, error) {
+	return operate.ReadIndexNames(ctx, path)
+}
+
 const (
 	// RunType is a change of a release as it runs. Its address is that of the release: each has one run at most.
 	RunType = "helm:runs"
@@ -37,6 +86,7 @@ const (
 	planInstall  = "helm.release.install.plan"
 	planRecovery = "helm.release.recovery.plan"
 	stopRun      = "helm.run.stop"
+	readLogs     = "helm.run.logs"
 
 	planUninstall = "helm.release.uninstall.plan"
 
@@ -104,7 +154,7 @@ func changeActions() []sdkaction.Descriptor {
 		Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectRead, OpenWorld: true, DeadlineSeconds: 180, Presentation: hidden(false),
 		ParamsSchema: schema([]string{"source"}, map[string]sdkaction.SchemaProperty{
 			"source":     choice("Where the chart comes from: the release itself, a configured repository, or a registry.", operate.FromRelease, operate.FromRepository, operate.FromRegistry),
-			"repository": text("The name of the configured repository."), "chart": text("The name of the chart in it."), "reference": text("The chart in a registry: oci://host/path/chart."),
+			"repository": text("The name of the configured repository."), "mark": text("Which address that repository has to have: a hash of it."), "chart": text("The name of the chart in it."), "reference": text("The chart in a registry: oci://host/path/chart."),
 			"version": text("One exact version."), "digest": text("The digest that the package must have: sha256:…"),
 			"values":         text("The values that change, as YAML. They are kept only as long as the plan."),
 			"strategy":       choice("What happens to the values of the release.", operate.ResetThenReuse, operate.Reset, operate.Reuse),
@@ -133,7 +183,7 @@ func changeActions() []sdkaction.Descriptor {
 		ParamsSchema: schema([]string{"name", "source", "version"}, map[string]sdkaction.SchemaProperty{
 			"name":       text("The name of the new release."),
 			"source":     choice("Where the chart comes from: a configured repository, or a registry.", operate.FromRepository, operate.FromRegistry),
-			"repository": text("The name of the configured repository."), "chart": text("The name of the chart in it."), "reference": text("The chart in a registry: oci://host/path/chart."),
+			"repository": text("The name of the configured repository."), "mark": text("Which address that repository has to have: a hash of it."), "chart": text("The name of the chart in it."), "reference": text("The chart in a registry: oci://host/path/chart."),
 			"version": text("One exact version."), "digest": text("The digest that the package must have: sha256:…"),
 			"values":          text("The values, as YAML. They are kept only as long as the plan."),
 			"createNamespace": {Type: sdkaction.SchemaBoolean, Description: "Make the namespace when it is missing."},
@@ -189,7 +239,7 @@ func changeActions() []sdkaction.Descriptor {
 		Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectWrite, DeadlineSeconds: 60, Presentation: hidden(false),
 		Confirmation: &sdkaction.Confirmation{
 			Title:   "Mark the unfinished operation of {name} as failed?",
-			Message: "Marks the pending revision as failed. No other client may still work on it.",
+			Message: "No other client may still work on it. Marks the pending revision as failed.",
 			Label:   "Mark as failed",
 		},
 		ParamsSchema: schema([]string{"plan", "digest", "release", "revision", "summary"}, map[string]sdkaction.SchemaProperty{
@@ -241,6 +291,7 @@ func chosen(given map[string]any) (operate.Options, operate.Upgrade) {
 		"wait": &options.Wait, "onFailure": &options.OnFailure, "storage": &options.Storage, "strategy": &options.Strategy,
 		"values": &asked.Values, "source": &asked.Source.Kind, "repository": &asked.Source.Repository, "chart": &asked.Source.Chart,
 		"reference": &asked.Source.Reference, "version": &asked.Source.Version, "digest": &asked.Source.Digest,
+		"mark": &asked.Source.Mark,
 	} {
 		if text, ok := given[name].(string); ok {
 			*value = text
@@ -261,6 +312,13 @@ func runActions() []sdkaction.Descriptor {
 		},
 		ParamsSchema: sdkaction.Schema{
 			Properties: map[string]sdkaction.SchemaProperty{"run": {Type: sdkaction.SchemaString, Description: "The run to stop."}}, Required: []string{"run"}, AdditionalProperties: &never,
+		}.Ptr(),
+	}, {
+		// A program can write a secret into its log, so no agent has this.
+		ID: readLogs, Group: "inspection", Order: 20, Label: "Read the last lines", Description: "Read the last log lines of the Pods that failed in this run.",
+		Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectRead, DeadlineSeconds: 10, Presentation: &sdkaction.Presentation{Agent: &never, Palette: &never},
+		ParamsSchema: sdkaction.Schema{
+			Properties: map[string]sdkaction.SchemaProperty{"run": {Type: sdkaction.SchemaString, Description: "The run."}}, Required: []string{"run"}, AdditionalProperties: &never,
 		}.Ptr(),
 	}}
 }
@@ -404,10 +462,15 @@ func RunRegistration[T any](client func(context.Context, *T, resource.AccessRout
 			if err != nil {
 				return resource.Value{}, err
 			}
-			if req.Action != stopRun {
+			var answer map[string]any
+			switch id := req.Input.Map["run"].String; req.Action {
+			case stopRun:
+				answer, err = c.operations.Stop(k, id)
+			case readLogs:
+				answer, err = c.operations.Logs(ctx, c.from, k, id)
+			default:
 				return resource.Value{}, resource.NewError("UNSUPPORTED", "A run has no such action.")
 			}
-			answer, err := c.operations.Stop(k, req.Input.Map["run"].String)
 			if err != nil {
 				return resource.Value{}, classify(err)
 			}

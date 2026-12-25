@@ -1,12 +1,14 @@
 package exec
 
 import (
+	"context"
 	"errors"
 	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/pluginid"
 	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -68,7 +70,14 @@ func TestPodSessionHandlerKeepsEveryOtherLauncherOnItsOwnPath(t *testing.T) {
 			loaded = 0
 			opts := attested()
 			tc.change(&opts)
-			err := podSessionHandler(nil)(testPluginContext(), opts, tty, nil, nil)
+			// The ordinary handler asks the connection first whether its file still leads where its clients do.
+			var borrow clients.Borrower
+			if tc.path == "ordinary" {
+				borrow = func(ctx context.Context, _ resourcev2.AccessRoute, use func(context.Context, *clients.ClientSet) error) error {
+					return use(ctx, &clients.ClientSet{})
+				}
+			}
+			err := podSessionHandler(borrow)(testPluginContext(), opts, tty, nil, nil)
 			require.Error(t, err)
 			switch tc.path {
 			case "ordinary":

@@ -104,6 +104,8 @@ func (r *Run) work(leased context.Context, access way.Changing) {
 	waits, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	x := &execution{Run: r, leased: leased, access: access, acting: acting, reads: newLane(whole, access.Looking(), r.Key.Namespace), open: make(map[int]*release.Release), until: waits, names: make(map[string]string), who: make(map[string]*identity)}
+	r.rolls = newRolls(leased, r, r.sees, access.Looking())
+	defer r.rolls.end()
 	x.acts = newActor(acting, access, r.Key.Namespace, x.still)
 	r.onStop(func(why error) {
 		x.acts.close(why)
@@ -582,6 +584,7 @@ func (x *execution) settle(err error) {
 		x.end(atResult, failed, "", "The result could not be stored.")
 	}
 	x.recounts()
+	x.rolls.end() // What follows a failure is another rollout.
 	how := &outcome{code: code, notReady: x.failure.notReady}
 	state := failed
 	if why != nil {
@@ -765,6 +768,7 @@ func (c *client) Create(list kube.ResourceList, options ...kube.ClientCreateOpti
 	}
 	switch {
 	case err == nil:
+		x.follows(id, x.who[placeOf(list[0])].uid)
 		return made, nil
 	case attempt.other != "":
 		c.hookFailed(id, failed, "objectTaken", " "+attempt.other+", so it was not started.")
@@ -1057,6 +1061,9 @@ func (c *client) deleteHook(list kube.ResourceList, policy metav1.DeletionPropag
 	if len(list) != 1 {
 		return nil, []error{errNoPlan}
 	}
+	if x.failure.code == "hookFailed" {
+		x.rolls.settle(x.names[placeOf(list[0])]) // Its Pods go with it, and their logs say why.
+	}
 	attempt := c.touch(list[0])
 	if attempt.at != nil {
 		attempt.at.ours = false // A hook has no marks. Its identity is that of the plan, or of what this run made.
@@ -1152,6 +1159,7 @@ func (w waiter) WaitWithJobs(targets kube.ResourceList, limit time.Duration) (er
 		return nil
 	}
 	x.begin(atWait, atWait)
+	x.rolls.add(x.plan.rolling()...)
 	done := w.await("workloads", targets, limit)
 	err = w.Waiter.WaitWithJobs(targets, limit)
 	done()

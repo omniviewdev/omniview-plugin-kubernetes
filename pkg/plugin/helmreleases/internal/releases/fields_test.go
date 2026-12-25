@@ -246,6 +246,7 @@ func TestNoAnswerDependsOnWhatASecretHolds(t *testing.T) {
 }
 
 func TestARecordThatWasNotJudgedWholeTellsNoValue(t *testing.T) {
+	t.Parallel()
 	secret := "apiVersion: v1\nkind: Secret\nmetadata: {name: k}\nstringData: {p: hunter2x}"
 	web := fmt.Sprintf(webText, "web", "r/app:hunter2x")
 	for name, documents := range map[string][]string{
@@ -458,7 +459,14 @@ func TestHelmsOwnSentenceIsToldAndNothingElse(t *testing.T) {
 	for text, want := range map[string]string{
 		"Upgrade complete": "Upgrade complete",
 		"Rollback to 41":   "Rollback to 41",
-		`Upgrade "checkout" failed: context deadline exceeded`:            `Upgrade "checkout" failed: context deadline exceeded`,
+		`Upgrade "checkout" failed: context deadline exceeded`:                                                                                                `Upgrade "checkout" failed: timed out`,
+		`Upgrade "checkout" failed: timed out waiting for the condition`:                                                                                      `Upgrade "checkout" failed: timed out`,
+		`Upgrade "checkout" failed: hunter2: context deadline exceeded`:                                                                                       `Upgrade "checkout" failed: timed out. Details withheld.`,
+		"Upgrade \"checkout\" failed: resource Deployment/shop/web not ready. status: InProgress, message: hunter2 Available: 0/1\ncontext deadline exceeded": `Upgrade "checkout" failed: not ready in time: Deployment web`,
+		"Upgrade \"checkout\" failed: resource Deployment/shop/web not ready. status: InProgress, message: x\nresource StatefulSet/shop/db not ready. status: InProgress, message: x\ncontext deadline exceeded": `Upgrade "checkout" failed: not ready in time: Deployment web, StatefulSet db`,
+		"Upgrade \"checkout\" failed: pre-upgrade hooks failed: resource Job/shop/load not ready. status: Failed, message: Job Failed. failed: 1/1 hunter2":                                                      `Upgrade "checkout" failed: Job load failed`,
+		"Upgrade \"checkout\" failed: resource Job/shop/load not ready. status: InProgress, message: Job in progress\ncontext canceled":                                                                          `Upgrade "checkout" failed: stopped before it was ready: Job load`,
+		"Upgrade \"checkout\" failed: resource Deployment/shop/HUNTER2 not ready. status: InProgress\ncontext deadline exceeded":                                                                                 `Upgrade "checkout" failed: timed out. Details withheld.`,
 		`Release "checkout" failed: bad value "hunter2"`:                  `Release "checkout" failed: Details withheld.`,
 		`Release "hunter2" failed: x`:                                     `Release failed: Details withheld.`,
 		"Upgrade \"checkout\" failed: secrets \"hunter2\" already exists": `Upgrade "checkout" failed: already exists. Details withheld.`,

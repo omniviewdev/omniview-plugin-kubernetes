@@ -10,6 +10,9 @@ Work with your Kubernetes clusters in [Omniview](https://omniview.dev): browse w
 - **Logs and terminals.** Follow logs, open a shell in a container, add a debug container to a Pod, or open a shell on a node.
 - **Port forwarding** from your computer to a Pod or a Service.
 - **Helm.** See the releases in a cluster and what each one installed. Install, upgrade, roll back and uninstall a release. Each change is reviewed first, and can be followed and stopped.
+- **Helm across clusters.** All releases of your connected clusters in one list, the versions of each chart side by side, and which releases have a newer chart.
+- **Charts.** Search the charts of all your repositories, open a chart of a registry by its name, look into a chart and compare two versions of it. The digest of a package is compared with the one its repository states. Signatures are not verified.
+- **Chart sources.** One list of the chart repositories of your Helm client and of OCI registries. Add one by its address, test, refresh, edit or remove it, log in and log out.
 - **Metrics.** CPU and memory now, from metrics-server. History needs Prometheus or Grafana.
 - **For other plugins.** Another plugin that asks for them can read and change Nodes, Karpenter node pools and claims, and Flux objects.
 
@@ -27,6 +30,7 @@ Work with your Kubernetes clusters in [Omniview](https://omniview.dev): browse w
 
 - It reads your kubeconfig files and watches them for changes. It does not change them.
 - It keeps its settings, your preferences and a note of each node shell Pod that still exists in Omniview's own folder.
+- It reads and changes the chart repositories and logins of your Helm client, so both see the same ones. A login goes where the client keeps it, which for a repository is plain text in `repositories.yaml`.
 - While a cluster is connected, Omniview also follows its main resource types and saves their changes on this computer. You can change this in **Settings → Resource History**.
 
 **In your clusters**

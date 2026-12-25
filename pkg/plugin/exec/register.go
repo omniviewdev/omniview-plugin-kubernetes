@@ -47,7 +47,7 @@ func podExecHandler(borrow clients.Borrower) exec.Handler {
 		Plugin:               pluginid.ResourceProvider,
 		Resource:             "k8s:/pods",
 		TTYHandler:           podSessionHandler(borrow),
-		NativeCommandHandler: podNativeCommand,
+		NativeCommandHandler: podNativeCommand(borrow),
 		HandlesResize:        true,
 		DefaultCommand:       podShellCommand(),
 		TargetBuilder: sdkaction.TargetBuilder{

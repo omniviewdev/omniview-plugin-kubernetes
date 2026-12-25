@@ -3,7 +3,7 @@ import type { Source } from './operations';
 // What a person can choose to install or to upgrade with, and why a choice is not whole yet. What stands in a registry or an index is not judged here.
 
 /** The chart that a person chose. Each source reads its own members of it. */
-export type Choice = { readonly source: Source; readonly repository: string; readonly chart: string; readonly version: string; readonly reference: string; readonly tag: string; readonly digest: string };
+export type Choice = { readonly source: Source; readonly repository: string; /** Which address the repository had when it was chosen (the plugin makes it): another one can take its name. */ readonly mark: string; readonly chart: string; readonly version: string; readonly reference: string; readonly tag: string; readonly digest: string };
 
 const exact = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const reference = /^oci:\/\/[^\s/@:]+(?::\d+)?(?:\/[^\s/@:]+)+$/;

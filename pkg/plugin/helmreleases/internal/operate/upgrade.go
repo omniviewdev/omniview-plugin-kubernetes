@@ -200,6 +200,9 @@ func (m *maker) fitsCluster(made *chart.Chart) bool {
 	return state.state == pass
 }
 
+// otherTime is a year, a month, a day, an hour, a minute and a second: a date in any format is another one.
+const otherTime = (365+31+1)*24*time.Hour + time.Hour + time.Minute + time.Second
+
 // maxRendered is more than a record can hold of a manifest that nobody could compress.
 const maxRendered = 16 << 20
 
@@ -230,7 +233,13 @@ func (m *maker) render(made *chart.Chart, config map[string]any, values common.V
 		m.say(check{id: "limits", state: fail, text: text})
 		return false
 	}
-	if again, err := m.templates(made, values); err == nil {
+	// The second time is another day, so that a template which uses the clock differs as well.
+	m.later = otherTime
+	again, err := m.templates(made, values)
+	if m.later = 0; err != nil { // Such as a chart that refuses to be used after a date.
+		again, err = m.templates(made, values)
+	}
+	if err == nil {
 		if others, text, err := sorted(again); err == nil {
 			m.Unsteady = differing(hooks, manifest, others, text)
 		}
@@ -251,7 +260,7 @@ func (m *maker) templates(made *chart.Chart, values common.Values) (files map[st
 			files, err = nil, errRender
 		}
 	}()
-	renderer := engine.Engine{CustomTemplateFuncs: template.FuncMap{"lookup": m.lookup, "now": func() time.Time { m.Clock = true; return time.Now() }}}
+	renderer := engine.Engine{CustomTemplateFuncs: template.FuncMap{"lookup": m.lookup, "now": func() time.Time { m.Clock = true; return time.Now().Add(m.later) }}}
 	if files, err = renderer.RenderWithContext(context.Background(), made, values); err != nil {
 		return nil, err
 	}
@@ -286,6 +295,48 @@ func sorted(files map[string]string) ([]*release.Hook, string, error) {
 		fmt.Fprintf(&out, "---\n# Source: %s\n%s\n", m.Name, m.Content)
 	}
 	return hooks, out.String(), nil
+}
+
+// basis is what a plan was made of: the records, the chart, the values, the options, what is live, and what the templates
+// make of it each time. What they draw anew for each plan is left out, so that two plans of one change are the same.
+func (w *work) basis(objects, hooks []any) []any {
+	u := w.upgrade
+	parts := []any{w.key, w.store.kind, w.headMark.revision, w.headMark.status, w.headMark.uid, w.deployedMark.revision, w.baseMark.revision, w.Options, u.asked, u.chart.digest}
+	if w.head != nil {
+		body, _ := content(w.head)
+		parts = append(parts, string(body))
+	}
+	for i, it := range w.objects {
+		if !u.unsteady[it.id] {
+			parts = append(parts, objects[i], it.live)
+		} else if it.exists {
+			parts = append(parts, it.id, it.live)
+		}
+	}
+	for i, h := range w.hooks {
+		if !u.unsteady[h.id] {
+			parts = append(parts, hooks[i])
+		}
+	}
+	for _, c := range w.checks {
+		parts = append(parts, c.id, c.state, c.needs)
+	}
+	if w.target == nil {
+		return parts
+	}
+	manifest := []string{w.target.Manifest}
+	for _, h := range w.target.Hooks {
+		manifest = append(manifest, h.Manifest)
+	}
+	for _, text := range manifest {
+		_, entries := idsOf(text, "")
+		for _, e := range entries {
+			if !u.unsteady[e.ID()] {
+				parts = append(parts, e.ID(), e.Body)
+			}
+		}
+	}
+	return parts
 }
 
 // differing answers the ids of what two renderings of the same templates disagree on.
@@ -595,4 +646,9 @@ func copied(c *chart.Chart) (*chart.Chart, error) {
 	}
 	out := &chart.Chart{}
 	return out, json.Unmarshal(body, out)
+}
+
+// Excludes says that a chart asks for another Kubernetes than that of the cluster. What nobody stated excludes nothing.
+func Excludes(asks, cluster string) bool {
+	return asks != "" && cluster != "" && !chartutil.IsCompatibleRange(asks, cluster)
 }
