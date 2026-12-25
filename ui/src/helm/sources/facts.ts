@@ -3,7 +3,7 @@ import { face, type Face } from '../views/words';
 
 // What the plugin says of the places that charts come from, and the short words for it. A login is in none of it.
 
-export const SOURCES_PAGE = 'helm-sources', SOURCE_TYPE = 'helm:sources', SOURCE_FORMAT = 'helm.source', DOMAIN = 'helm-client';
+export const SOURCES_PAGE = 'helm-sources';
 
 const kinds = { repository: 'Repository', registry: 'Registry' } as const;
 export type Kind = keyof typeof kinds;
@@ -57,6 +57,12 @@ export function sourceIn(body: unknown): Source | undefined {
       docker: login.docker === true, heldBack: textOf(login.heldBack) || undefined, allowed: Array.isArray(login.allowed) ? login.allowed.filter(item => typeof item === 'string') : [] },
     tls: { insecure: tls.insecure === true, plainHttp: tls.plainHttp === true, ca: tls.ca === true, clientCertificate: tls.clientCertificate === true, allHosts: tls.allHosts === true },
   };
+}
+
+/** Every source, in the order of the files that name them. */
+export function sourcesIn(body: unknown): readonly Source[] | undefined {
+  const list = members(body)?.sources;
+  return Array.isArray(list) ? each(list, sourceIn) : undefined;
 }
 
 export const seen = ({ address, clear }: Source) => clear ?? address;

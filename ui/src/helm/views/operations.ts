@@ -264,11 +264,11 @@ const unsent = { window: 'needs the desktop app', questions: 'too many open ques
 export type Unsent = keyof typeof unsent;
 export const unsentWhy = (reason: Unsent) => unsent[reason];
 /** What a person was asked and how that ended. The outcome says only that the call ended: the run record says what happened. */
-export type Sent = { readonly state: 'asked' } | { readonly state: 'over'; readonly at: string; readonly outcome: { readonly status: 'ok' | 'cancelled' | 'denied' } | { readonly status: 'unsent'; readonly reason: Unsent } | ({ readonly status: 'error' } & Refusal) };
-/** The host answers the same call again as declined for this long, and asks nobody. */
+export type Sent = { readonly state: 'asked' } | { readonly state: 'over'; readonly at: string; readonly outcome: { readonly status: 'ok' | 'cancelled' } | { readonly status: 'denied'; /** For how many seconds the host asks nobody about the same. */ readonly wait: number } | { readonly status: 'unsent'; readonly reason: Unsent } | ({ readonly status: 'error' } & Refusal) };
+/** After a no the host answers the same request as declined for this long, and asks nobody. Another plan is another request. */
 export const DECLINED_FOR = 30;
 /** How many seconds are left of that. */
-export const restOf = (sent: Sent | undefined, now: string) => sent?.state === 'over' && sent.outcome.status === 'denied' ? Math.max(0, DECLINED_FOR - Math.floor((Date.parse(now) - Date.parse(sent.at)) / 1000)) : 0;
+export const restOf = (sent: Sent | undefined, now: string) => sent?.state === 'over' && sent.outcome.status === 'denied' ? Math.max(0, sent.outcome.wait - Math.floor((Date.parse(now) - Date.parse(sent.at)) / 1000)) : 0;
 
 /** The plugin or the host refused the call, so nothing began. Every other error leaves that open. */
 export const isRefusal = (code: string) => ['CONFLICT', 'INVALID_INPUT', 'INVALID_REQUEST'].includes(code);

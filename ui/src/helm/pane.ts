@@ -1,9 +1,9 @@
 import type { PaneContextV1, SidebarContextV1, SidebarNodeV1, SidebarPaneHeaderV1, SidebarPaneV1, TreeV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useLayoutEffect, useMemo, useSyncExternalStore } from 'react';
 
-import { CHARTS_PAGE } from './charts/model';
+import { CHART_PAGE, CHARTS_PAGE } from './charts/model';
 import { ALL_NAMESPACES, homeIn, isLandingPage, useChosenConnection, useNamespaceScope } from './host';
-import { ALL_RELEASES_PAGE, INSTALL_PAGE, isFleetPage, RELEASE_PAGE, RELEASE_VISUAL, releasePages, RELEASES_PAGE, UPDATES_PAGE, VERSIONS_PAGE } from './releases';
+import { ALL_RELEASES_PAGE, INSTALL_PAGE, RELEASE_PAGE, RELEASE_VISUAL, releasePages, RELEASES_PAGE, UPDATES_PAGE, VERSIONS_PAGE } from './releases';
 import { clusterEntries, summaryOf, useHelm, useHelmClosed, type Told } from './sidebar';
 import { SOURCES_PAGE } from './sources/facts';
 import type { ReleaseName } from './views/facts';
@@ -21,14 +21,16 @@ const groups: readonly Group[] = [
     { id: VERSIONS_PAGE, label: 'Chart versions', icon: 'list-ordered', page: VERSIONS_PAGE },
     { id: UPDATES_PAGE, label: 'Updates', icon: 'arrow-up', page: UPDATES_PAGE },
   ] },
-  // The host reads nothing for a page without a connection, so these stand in a cluster alone.
-  { id: 'helm-charts-group', label: 'Charts', icon: 'archive', entries: [
+  { id: 'helm-charts-group', label: 'Charts', icon: 'archive', everywhere: true, entries: [
     { id: CHARTS_PAGE, label: 'Catalog', icon: 'archive', page: CHARTS_PAGE },
     { id: SOURCES_PAGE, label: 'Sources', icon: 'database', page: SOURCES_PAGE },
   ] },
   { id: 'helm-running', label: 'Running', icon: 'activity', everywhere: true, entries: [{ id: 'helm-runs', label: 'Operations', icon: 'activity', page: 'helm-runs' }] },
 ];
 const pages: ReadonlySet<string> = new Set([RELEASES_PAGE, RELEASE_PAGE, ALL_RELEASES_PAGE, VERSIONS_PAGE, UPDATES_PAGE, CHARTS_PAGE, SOURCES_PAGE]);
+
+/** Whether a page of Helm is read in no connection. */
+export const isPluginPage = (page: string): boolean => [ALL_RELEASES_PAGE, VERSIONS_PAGE, UPDATES_PAGE, CHARTS_PAGE, CHART_PAGE, SOURCES_PAGE].includes(page);
 
 const treeOf = (told: Told | undefined, inCluster: boolean, open?: ReleaseName): readonly SidebarNodeV1[] => groups.flatMap(({ entries, everywhere, ...group }) => {
   const drawn = inCluster || everywhere ? entries.filter(({ page }) => pages.has(page)) : [];
@@ -54,7 +56,7 @@ export function useOpenRelease({ page, params: { namespace, name } }: SidebarCon
 }
 
 function useCluster({ plugin, route, scope }: SidebarContextV1) {
-  const { chosen, pending } = useChosenConnection(plugin, route.connection), nowhere = isLandingPage(route.page) || isFleetPage(route.page);
+  const { chosen, pending } = useChosenConnection(plugin, route.connection), nowhere = isLandingPage(route.page) || isPluginPage(route.page);
   return { plugin, pending: pending && !nowhere, connection: nowhere ? undefined : chosen?.id, scope: useNamespaceScope(scope) ?? ALL_NAMESPACES, home: homeIn(chosen) };
 }
 

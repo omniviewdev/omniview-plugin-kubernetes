@@ -230,12 +230,12 @@ it('counts the lines of the updates in the footer, and has namespaces only besid
   expect(screen.getByRole('columnheader', { name: 'Namespace' })).toBeTruthy();
 });
 
-it('compares each chart once with all sources, through one cluster that is connected, and fetches nothing by itself', async () => {
+it('compares each chart once with all sources, in no connection, and fetches nothing by itself', async () => {
   host.rows = { eu: [release('checkout'), release('orders')], us: [release('checkout')] };
   host.sources = [{ ...lab, installed: found('1.1.0', 'minor') }, { id: 'oci:reg.test/charts', state: 'notListed', address: 'oci://reg.test/charts', installed: [] }];
   const page = open('helm-updates', connectionsOf(connection('dev', 'disconnected'), connection('eu', 'connected'), connection('us', 'connected')).handle);
   await answers();
-  expect(host.calls.filter(({ charts }) => (charts as unknown[]).length)).toEqual([{ action: 'helm.charts.newer', connection: 'eu', charts: [{ name: 'web', version: '1.0.0', appVersion: '7' }] }]);
+  expect(host.calls.filter(({ charts }) => (charts as unknown[]).length)).toEqual([{ action: 'helm.charts.newer', connection: '', charts: [{ name: 'web', version: '1.0.0', appVersion: '7' }] }]);
   expect(host.runs).toEqual([]);
   expect(said()).toContain('3 updates');
   expect(said()).toContain('Index 2 days old');
@@ -247,9 +247,8 @@ it('compares each chart once with all sources, through one cluster that is conne
   fireEvent.click(screen.getByRole('link', { name: 'Review upgrade of orders in eu to 1.1.0' }));
   expect(followed.map(({ target }) => 'resource' in target && [target.resource.connection, target.resource.reference.address.scope])).toEqual([['eu', [
     { dimension: 'namespace', value: 'shop' }, { dimension: 'source', value: 'repo:lab' }, { dimension: 'chart', value: 'web' }, { dimension: 'version', value: '1.1.0' }, { dimension: 'mark', value: 'mark-of-lab' }]]]);
-  // What the update changes, in the pages about charts of a cluster that is connected.
-  fireEvent.click(screen.getByRole('link', { name: 'Compare web 1.0.0 with 1.1.0' }));
-  expect(followed.map(({ target }) => 'resource' in target && [target.resource.connection, target.resource.reference.address.type]).at(-1)).toEqual(['eu', 'helm:chart-page']);
+  // What the update changes, on the page of the chart, which says what a cluster of these releases has.
+  expect(JSON.parse(screen.getByRole('link', { name: 'Compare web 1.0.0 with 1.1.0' }).getAttribute('href')!.slice(1))).toEqual({ page: 'helm-chart', params: { source: 'repo:lab', mark: 'mark-of-lab', name: 'web', version: '1.1.0', tab: 'versions', from: '1.0.0', cluster: 'eu' } });
   // A search shows what it found, also of a chart that was unfolded before it.
   page.with({ q: 'orders' });
   expect(lines()).toHaveLength(2);
@@ -375,17 +374,6 @@ it('keeps nothing of a login that was lost while no page was open', () => {
   open('helm-all-releases', connections.handle);
   expect(lines()).toHaveLength(1);
 });
-it('keeps the updates when a cluster before the one that carries the reads connects', async () => {
-  host.sources = [{ ...lab, installed: found('1.1.0', 'minor') }];
-  host.rows = { eu: [release('checkout')], dev: [release('checkout')] };
-  const connections = connectionsOf(connection('dev', 'disconnected'), connection('eu', 'connected'));
-  open('helm-updates', connections.handle);
-  await answers();
-  connections.tell(connection('dev', 'connected'), connection('eu', 'connected'));
-  await answers();
-  expect(new Set(host.calls.map(item => item.connection))).toEqual(new Set(['eu']));
-});
-
 it('fetches every index when a person asks, and compares again with the sources that were still read', async () => {
   host.rows = { eu: [release('checkout')] };
   host.sources = [{ ...lab, state: 'reading' }];

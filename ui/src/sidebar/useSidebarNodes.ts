@@ -3,7 +3,7 @@ import { useResourceTypes } from '@omniviewdev/runtime/ui/v2';
 import { useMemo, useSyncExternalStore } from 'react';
 
 import { homeIn, useChosenConnection } from '../connection';
-import { HELM_GROUP, helmGroup, isFleetPage, useHasPane, useHelm, useOpenRelease } from '../helm';
+import { HELM_GROUP, helmGroup, isPluginPage, useHasPane, useHelm, useOpenRelease } from '../helm';
 import { sidebarNodes } from '../kinds';
 import { isLandingPage } from '../landing/entry';
 import { rowsOf } from '../landing/model';
@@ -34,7 +34,7 @@ const nothingChosen: SidebarContextV1['route']['params'] = {};
  * drawn from the connections, what the person pinned, opened lately and gave a color (`landing/organization/`) and the parameters of the page on screen (`route.params`). Nothing is counted there: no connection is read.
  */
 export function useSidebarNodes({ plugin, route, connections, open, scope: selection }: SidebarContextV1): readonly SidebarNodeV1[] | undefined {
-  const own = isLandingPage(route.page), landing = own || isFleetPage(route.page);
+  const own = isLandingPage(route.page), landing = own || isPluginPage(route.page);
   const { chosen } = useChosenConnection(plugin, route.connection);
   const connection = landing ? undefined : chosen?.id;
   const scope = useNamespaceScope(selection) ?? ALL_NAMESPACES;

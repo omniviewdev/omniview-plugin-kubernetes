@@ -137,7 +137,7 @@ describe('the CPU and Memory columns', () => {
     const [cpu] = within(screen.getByTestId('web')).getAllByRole('img');
 
     expect(cpu).toHaveAttribute('data-ov-cap', 'error');
-    expect(cpu).toHaveAccessibleName('CPU, 900 mCPU: 600% of limit (150 mCPU); Request 50 mCPU; Limit 150 mCPU');
+    expect(cpu).toHaveAccessibleName('CPU, 900 mCPU: 600% of limit (150 mCPU), over; Request 50 mCPU; Limit 150 mCPU');
   });
 
   it('a Node is measured against what it can allocate', () => {

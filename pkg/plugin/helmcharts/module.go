@@ -2,8 +2,9 @@
 // all sources, the versions of a chart, what is in its package, and what changed between two of them. It writes nothing.
 //
 // It comes before the charts of package helm: Registration takes its own actions and leaves the others. Every package is
-// opened in a process of its own, by package helmreleases. A chart of a registry has no record, so all actions are about
-// the type, and name the source, the chart and the version in their input.
+// opened in a process of its own, by package helmreleases. A chart of a registry has no record, so all actions name the
+// source, the chart and the version in their input. They are actions of the type, for a page that says which charts a
+// cluster has and takes, and of the plugin itself, for one that is read in no connection.
 package helmcharts
 
 import (
@@ -42,8 +43,6 @@ func IsAction(id string) bool { return strings.HasPrefix(id, "helm.charts.") }
 
 // Options is what the module gets of the plugin. T is the plugin's client of a connection.
 type Options[T any] struct {
-	// Registries lists the registries that the plugin keeps itself. It can be missing.
-	Registries func() []Registry
 	// Installs answers the releases that are held for a connection. It asks the cluster nothing.
 	Installs func(context.Context, *T, resource.AccessRoute) Installs
 	// Cluster answers the version of Kubernetes, or nothing.
@@ -58,28 +57,41 @@ type Module struct {
 	packages   packages
 }
 
+// New returns the module. registries lists the registries that the plugin keeps itself. It can be missing.
+func New(registries func() []Registry) *Module { return &Module{registries: registries} }
+
+// PluginActions are the same actions without a connection: which releases there are and which Kubernetes is unknown then.
+func (m *Module) PluginActions() *resource.PluginActionRegistration {
+	return &resource.PluginActionRegistration{Actions: descriptors(sdkaction.ScopePlugin), Action: func(ctx context.Context, req resource.ActionRequest) (resource.Value, error) {
+		return m.answer(ctx, req, func() Installs { return Installs{} }, func() string { return "" })
+	}}
+}
+
 // Registration puts the actions of the module before those of former.
-func Registration[T any](former resource.Registration[T], o Options[T]) resource.Registration[T] {
-	m := &Module{registries: o.Registries}
+func Registration[T any](former resource.Registration[T], m *Module, o Options[T]) resource.Registration[T] {
 	out := former
-	out.Actions = slices.Concat(former.Actions, descriptors())
+	out.Actions = slices.Concat(former.Actions, descriptors(sdkaction.ScopeType))
 	out.Action = func(ctx context.Context, client *T, req resource.ActionRequest) (resource.Value, error) {
 		if !IsAction(req.Action) {
 			return former.Action(ctx, client, req)
 		}
-		answer, err := m.run(ctx, req, func() Installs { return o.Installs(ctx, client, req.Route) }, func() string { return o.Cluster(ctx, client) })
-		if err != nil {
-			return resource.Value{}, err
+		if req.TypeTarget == nil {
+			return resource.Value{}, resource.NewError("INVALID_REQUEST", "This action is about the charts of all sources.")
 		}
-		return resource.ValueFromNative(answer)
+		return m.answer(ctx, req, func() Installs { return o.Installs(ctx, client, req.Route) }, func() string { return o.Cluster(ctx, client) })
 	}
 	return out
 }
 
-func (m *Module) run(ctx context.Context, req resource.ActionRequest, installs func() Installs, cluster func() string) (map[string]any, error) {
-	if req.TypeTarget == nil {
-		return nil, resource.NewError("INVALID_REQUEST", "This action is about the charts of all sources.")
+func (m *Module) answer(ctx context.Context, req resource.ActionRequest, installs func() Installs, cluster func() string) (resource.Value, error) {
+	answer, err := m.run(ctx, req, installs, cluster)
+	if err != nil {
+		return resource.Value{}, err
 	}
+	return resource.ValueFromNative(answer)
+}
+
+func (m *Module) run(ctx context.Context, req resource.ActionRequest, installs func() Installs, cluster func() string) (map[string]any, error) {
 	native, err := resource.NativeFromValue(req.Input)
 	if err != nil {
 		return nil, err
@@ -145,7 +157,7 @@ func queryOf(in map[string]any) (query, error) {
 	return q, nil
 }
 
-func descriptors() []sdkaction.Descriptor {
+func descriptors(scope sdkaction.Scope) []sdkaction.Descriptor {
 	never := false
 	text := func(description string) sdkaction.SchemaProperty {
 		return sdkaction.SchemaProperty{Type: sdkaction.SchemaString, Description: description}
@@ -161,7 +173,7 @@ func descriptors() []sdkaction.Descriptor {
 	}
 	read := func(id, label, description string, order int32, network bool, required []string, properties map[string]sdkaction.SchemaProperty) sdkaction.Descriptor {
 		return sdkaction.Descriptor{
-			ID: id, Group: "inspection", Order: order, Label: label, Description: description, Scope: sdkaction.ScopeType, Effect: sdkaction.EffectRead, Idempotent: true, OpenWorld: network, DeadlineSeconds: 180,
+			ID: id, Group: "inspection", Order: order, Label: label, Description: description, Scope: scope, Effect: sdkaction.EffectRead, Idempotent: true, OpenWorld: network, DeadlineSeconds: 180,
 			Presentation: &sdkaction.Presentation{Agent: &never, Palette: &never},
 			ParamsSchema: sdkaction.Schema{Properties: properties, Required: required, AdditionalProperties: &never}.Ptr(),
 		}

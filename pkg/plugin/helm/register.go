@@ -40,6 +40,9 @@ var sourceList = helmsources.New(helmsources.Options{Client: repositoryClient, R
 // Registries are those of the list of chart sources, with an address to show.
 func Registries() []helmsources.Registry { return sourceList.Registries() }
 
+// SourceActions are what a person does with the list of chart sources. No connection is needed for them.
+func SourceActions() *resource.PluginActionRegistration { return sourceList.Actions() }
+
 type HelmAncillary struct {
 	release    *ReleaseResourcer
 	repository *RepoResourcerWithActions

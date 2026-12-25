@@ -5,7 +5,7 @@ import { withPicked } from '../charts/model';
 import { unknown, type ReleaseRow } from '../views/facts';
 import { nothingChosen } from '../wizard';
 
-import { chartIn, chartPageIn, reviewIn, reviewTarget } from './links';
+import { chartIn, installIn, reviewIn, reviewTarget } from './links';
 import { choiceId, groupLines, homeOf, homesOf, sourcesIn, updateOf, updateRows, type Offer, type Source } from './newer';
 import { behindIn, chartLines, clustersOf, fleetRows, grouped, type Cluster, type Reading } from './rows';
 import { compareVersions } from './semver';
@@ -182,10 +182,9 @@ it('names the cluster, the release and the chart of a review in its link', () =>
   expect(withPicked({ ...nothingChosen, source: 'release', ...given }, { version: '1.2.0' })).toMatchObject({ version: '1.2.0', digest: '' });
   expect(withPicked({ ...nothingChosen, source: 'release', ...given }, {})).toMatchObject({ version: '1.1.0', digest });
   for (const params of [{}, { source: 'repo:lab', chart: 'web' }, { source: 'file:/etc', chart: 'web', version: '1.1.0' }]) expect(chartIn(params)).toEqual({});
-  const chart = chartPageIn('kubernetes', 'eu', { page: 'helm-chart', params: { source: 'repo:lab', name: 'web', tab: 'versions', from: '1.0.0' } });
-  expect('resource' in chart && reviewTarget(chart.resource.reference.address)).toEqual({ page: 'helm-chart', params: { source: 'repo:lab', name: 'web', tab: 'versions', from: '1.0.0' } });
-  // An address opens no page but those.
-  expect(reviewTarget({ type: 'helm:chart-page', id: 'web', scope: [{ dimension: 'page', value: 'helm-uninstall' }] })).toBeUndefined();
+  const params = { repository: 'lab', mark: 'm', chart: 'web', version: '1.0.0', digest: 'sha256:a' }, install = installIn('kubernetes', 'eu', 'web', params);
+  expect('resource' in install && [install.resource.connection, reviewTarget(install.resource.reference.address)]).toEqual(['eu', { page: 'helm-install', params }]);
+  expect(reviewTarget({ type: 'helm:install-review', id: 'web', scope: [{ dimension: 'step', value: 'review' }] })).toBeUndefined();
   expect(reviewTarget({ type: 'helm:releases', id: 'web', scope: [{ dimension: 'namespace', value: 'shop' }] })).toBeUndefined();
 });
 

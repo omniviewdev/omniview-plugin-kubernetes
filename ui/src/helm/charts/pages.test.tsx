@@ -11,8 +11,7 @@ import { chartPages } from '.';
 
 vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
   ...await original<typeof import('@omniviewdev/runtime/ui/v2')>(), callAction: vi.fn(),
-  useResolvedResourceTarget: () => place.target ? resolved : { data: undefined, error: null },
-  useConnectionReadiness: () => ({ phase: place.phase, connect: place.connect, retry: place.connect, connection: { name: 'work', data: {} } }),
+  useResolvedResourceTarget: ({ enabled, route: { connection } }: { readonly enabled: boolean; readonly route: { readonly connection: string } }) => !enabled ? nothing : place.silent ? unreached : resolved[connection],
   // The plugin's own saved data, as one window holds it.
   pluginData: () => saved.store,
 }));
@@ -24,21 +23,39 @@ const saved = vi.hoisted(() => {
   };
   return held;
 });
-const place = vi.hoisted(() => ({ phase: 'connected', target: true, gone: false, connect: vi.fn(async () => undefined) }));
-const resolved = vi.hoisted(() => ({ data: { targetId: 'one', target: { route: { connection: 'work' }, provider: 'kubernetes', authority: 'a', type: 'helm:charts', scope: [], representation: '' } }, error: null }));
+const place = vi.hoisted(() => ({ silent: false }));
+const nothing = vi.hoisted(() => ({ data: undefined, error: null }));
+const unreached = vi.hoisted(() => ({ data: undefined, error: new Error('silent') }));
+const resolved = vi.hoisted((): Record<string, unknown> => Object.fromEntries(['work', 'other'].map(connection => [connection, { data: { targetId: 'one', target: { route: { connection }, provider: 'kubernetes', authority: 'a', type: 'helm:charts', scope: [], representation: '' } }, error: null }])));
 vi.mock('@omniviewdev/kit', async original => ({
   ...await original<typeof kit>(),
   CodeEditor: ({ value, accessibleLabel, select }: kit.CodeEditorProps) => <textarea aria-label={accessibleLabel} readOnly value={value} data-select={select && value.slice(select.start, select.end)} />,
   DiffEditor: ({ original: before, modified, accessibleLabel }: kit.DiffEditorProps) => <div aria-label={accessibleLabel}>{`${before} => ${modified}`}</div>,
 }));
-vi.mock('../host', async original => ({ ...await original<typeof import('../host')>(), useChosenConnection: () => ({ chosen: place.gone ? undefined : { id: 'work' }, named: place.gone ? undefined : 'work', unchosen: place.gone ? 'work is not in the kubeconfig any more. Choose another connection.' : undefined, pending: false }), useRecordOpen: () => undefined, useServerVersion: () => 'v1.35.0' }));
+vi.mock('../host', async original => ({ ...await original<typeof import('../host')>(), useServerVersion: (_: string, connection?: string) => connection && 'v1.35.0' }));
 
 const call = vi.mocked(callAction);
 type Asked = { readonly action: string; readonly input: Record<string, unknown> };
-let asked: Asked[] = [];
+let asked: Asked[] = [], routes: string[] = [];
+const connection = (key: string, state = 'connected') => ({ key, name: key, labels: {}, state, word: state === 'connected' ? 'Connected' : 'Disconnected', role: state === 'connected' ? 'healthy' : 'stopped' });
+/** The connections of the plugin. One that a person connects is connected. */
+let clusters = [connection('work')], refusing = '';
+const listeners = new Set<() => void>(), connect = vi.fn(async (key: string) => {
+  if (refusing) return { ok: false, reason: refusing };
+  clusters = clusters.map(item => item.key === key ? connection(key) : item);
+  view = { ...view, connections: clusters };
+  for (const listener of listeners) listener();
+  return { ok: true };
+});
+let view = { loaded: true, failed: false, connections: clusters };
+const connections = { subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, getSnapshot: () => view, connect, refresh: async () => undefined };
+const among = (...list: typeof clusters) => { clusters = list; view = { loaded: true, failed: false, connections: list }; };
+/** What a link to a page in a cluster says of it. */
+const inCluster = (cluster: string, type: string, id: string, scope: Record<string, string>) => ({ plugin: 'kubernetes', connection: cluster, reference: { address: { provider: 'kubernetes', type, id, scope: Object.entries(scope).map(([dimension, value]) => ({ dimension, value })) } } });
 /** Answers by the action. An error is thrown, as the host does it. */
 function answer(answers: Readonly<Record<string, unknown>>) {
-  call.mockImplementation(async ({ request: { action, input } }) => {
+  call.mockImplementation(async ({ request: { action, input, route } }) => {
+    routes.push(route.connection);
     const question = { action, input: valueToJSON(input!) as Record<string, unknown> };
     asked.push(question);
     const found: unknown = answers[action], value: unknown = typeof found === 'function' ? (found as (input: Asked['input']) => unknown)(question.input) : found;
@@ -52,7 +69,7 @@ const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(20); })
 async function show(page: keyof typeof chartPages, given: Record<string, string>) {
   const opened: unknown[] = [], { Body } = chartPages[page];
   let params: Readonly<Record<string, string>> = given;
-  const view = () => <LinkProvider handler={{ hrefOf: ({ page: to, params: more }) => `#${to}?${new URLSearchParams(more).toString()}`, onOpen: target => { opened.push(target); } }}><MenuHost><Body context={{ plugin: 'kubernetes', route: { page, connection: 'work', params }, openPage: (target: unknown) => { opened.push(target); }, setParams: (next: typeof params) => { params = next; drawn.rerender(view()); } } as unknown as CustomPageContextV1} /></MenuHost></LinkProvider>;
+  const view = () => <LinkProvider handler={{ hrefOf: ({ page: to, params: more }) => `#${to}?${new URLSearchParams(more).toString()}`, onOpen: target => { opened.push(target); }, resources: { hrefOf: () => '#', onOpen: target => { opened.push(target); } } }}><MenuHost><Body context={{ plugin: 'kubernetes', connections, route: { page, params }, openPage: (target: unknown) => { opened.push(target); }, setParams: (next: typeof params) => { params = next; drawn.rerender(view()); } } as unknown as CustomPageContextV1} /></MenuHost></LinkProvider>;
   const drawn = render(view());
   await settle();
   return { opened, params: () => params };
@@ -86,7 +103,7 @@ beforeAll(() => {
   Element.prototype.scrollIntoView = () => undefined;
   Object.defineProperties(HTMLElement.prototype, { offsetHeight: { get: () => 600 }, offsetWidth: { get: () => 1200 }, clientHeight: { get: () => 600 }, clientWidth: { get: () => 1200 } });
 });
-beforeEach(() => { vi.useFakeTimers({ now: new Date('2026-12-25T00:00:00Z') }); asked = []; });
+beforeEach(() => { vi.useFakeTimers({ now: new Date('2026-12-25T00:00:00Z') }); asked = []; routes = []; refusing = ''; place.silent = false; connect.mockClear(); among(connection('work')); });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 it('searches with each key, and keeps the charts in sight until the next answer', async () => {
@@ -178,7 +195,8 @@ it('draws a readme without its HTML and pictures, and what is known of the packa
   expect(document.querySelectorAll('img, script')).toHaveLength(0);
   for (const text of ['Fits v1.35.0', 'Matches source', 'Not signed', 'Not installed', 'MIT', 'Ann']) expect(said()).toContain(text);
   await press('Install…');
-  expect(page.opened).toEqual([{ page: 'helm-install', params: { repository: 'lab', mark: 'm', chart: 'web', version: '1.1.0', digest: `sha256:${'a'.repeat(64)}` } }]);
+  fireEvent.click(document.querySelector('ul[aria-label="Connected"] a')!);
+  expect(page.opened).toEqual([inCluster('work', 'helm:install-review', 'web', { repository: 'lab', mark: 'm', chart: 'web', version: '1.1.0', digest: `sha256:${'a'.repeat(64)}` })]);
 });
 
 it('shows where a link of a readme leads, whatever its author says, and copies that', async () => {
@@ -225,7 +243,7 @@ it('says where a chart is installed, and where nobody knows whether the release 
   expect(rows.map(row => row.textContent)).toEqual([expect.stringContaining('front'), expect.stringContaining('stranger')]);
   expect(rows[1].querySelector('[aria-label^="Source?"]')).not.toBeNull();
   fireEvent.click(rows[0].querySelector('a')!);
-  expect(page.opened).toEqual([{ page: 'helm-release', params: { namespace: 'shop', name: 'front' } }]);
+  expect(page.opened).toEqual([inCluster('work', 'helm:releases', 'front', { namespace: 'shop' })]);
   cleanup();
   answer({ ...chartAnswers, 'helm.charts.versions': versions({ installs: 'unknown' }) });
   await show('helm-chart', web);
@@ -263,8 +281,8 @@ it('leads from a chart to its source, to its releases in all clusters, and from 
   const compared = await show('helm-chart', { ...web, tab: 'versions', from: '1.0.0' });
   // Another chart of the name is offered nothing.
   expect(button('Upgrade stranger…')).toBeUndefined();
-  await press('Upgrade front…');
-  expect(compared.opened).toEqual([{ page: 'helm-upgrade', params: { namespace: 'shop', name: 'front', source: 'repo:lab', mark: 'm', chart: 'web', version: '1.1.0', digest: `sha256:${'a'.repeat(64)}` } }]);
+  follow('Upgrade front…');
+  expect(compared.opened).toEqual([inCluster('work', 'helm:upgrade-review', 'front', { namespace: 'shop', source: 'repo:lab', chart: 'web', version: '1.1.0', mark: 'm', digest: `sha256:${'a'.repeat(64)}` })]);
 });
 
 it('asks only for the source that its address meant, and leads to nothing of another one', async () => {
@@ -281,10 +299,10 @@ it('lists every release that can be upgraded under one button, and the first fiv
   answer({ ...chartAnswers, 'helm.charts.versions': versions({ releases }), 'helm.charts.newer': newer({ 'repo:lab': ['1.0.0'] }), 'helm.charts.compare': failed });
   const compared = await show('helm-chart', { ...web, tab: 'versions', from: '1.0.0' });
   await press('Upgrade…');
-  const items = [...document.querySelectorAll('[role="menuitem"]')];
+  const items = [...document.querySelectorAll('ul[aria-label="Releases"] a')];
   expect(items.map(item => item.textContent.replace('shop', ''))).toEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g']);
   fireEvent.click(items[6]);
-  expect(compared.opened).toMatchObject([{ page: 'helm-upgrade', params: { name: 'g', version: '1.1.0' } }]);
+  expect(compared.opened).toMatchObject([{ connection: 'work', reference: { address: { type: 'helm:upgrade-review', id: 'g' } } }]);
   cleanup();
   await show('helm-chart', web);
   const rows = () => document.querySelectorAll('ul[aria-label="Installed in"] > li').length;
@@ -299,7 +317,7 @@ it('offers an upgrade to a release that a registry can be the source of, and the
   const releases = [{ namespace: 'shop', name: 'front', version: '1.0.0' }, { namespace: 'shop', name: 'other', version: '0.9.0' }, { namespace: 'shop', name: 'newer', version: '2.0.0' }];
   answer({ ...chartAnswers, 'helm.charts.versions': versions({ address, releases }), 'helm.charts.newer': newer({ [source]: ['1.0.0'] }) });
   const page = await show('helm-chart', { source, name: 'web' }), row = (name: string) => [...document.querySelectorAll('ul[aria-label="Installed in"] > li')].find(item => item.textContent.includes(name))!;
-  const buttons = (name: string) => [...row(name).querySelectorAll('button')].map(item => item.textContent);
+  const buttons = (name: string) => [...row(name).querySelectorAll('button, a')].map(item => item.textContent).filter(text => /…|Use|Forget/.test(text));
   expect(buttons('front')).toEqual(['Upgrade…']);
   expect(buttons('other')).toEqual(['Use source']);
   expect(buttons('newer')).toEqual([]);
@@ -308,8 +326,8 @@ it('offers an upgrade to a release that a registry can be the source of, and the
   // The same choice as in the updates of all clusters.
   expect(saved.snapshot.value).toEqual({ version: 1, entries: { work: { 'shop/other': { chart: 'web', source, mark: 'm' } } } });
   expect(row('other').textContent).toContain('Chosen');
-  fireEvent.click([...row('other').querySelectorAll('button')].find(item => item.textContent === 'Upgrade…')!);
-  expect(page.opened).toEqual([{ page: 'helm-upgrade', params: { namespace: 'shop', name: 'other', source, chart: 'web', version: '1.1.0', digest: `sha256:${'a'.repeat(64)}` } }]);
+  fireEvent.click([...row('other').querySelectorAll('a')].find(item => item.textContent === 'Upgrade…')!);
+  expect(page.opened).toEqual([inCluster('work', 'helm:upgrade-review', 'other', { namespace: 'shop', source, chart: 'web', version: '1.1.0', digest: `sha256:${'a'.repeat(64)}` })]);
   await press('Forget choice');
   expect(buttons('other')).toEqual(['Use source']);
   cleanup();
@@ -322,7 +340,7 @@ it('offers an upgrade to a release that a registry can be the source of, and the
 
 it('offers no upgrade while more than one source has the installed version, or the chosen one is gone', async () => {
   const releases = [{ namespace: 'shop', name: 'front', version: '1.0.0' }], given = { ...chartAnswers, 'helm.charts.versions': versions({ releases }) };
-  const row = () => [...document.querySelectorAll('ul[aria-label="Installed in"] > li')].find(item => item.textContent.includes('front'))!, buttons = () => [...row().querySelectorAll('button')].map(item => item.textContent);
+  const row = () => [...document.querySelectorAll('ul[aria-label="Installed in"] > li')].find(item => item.textContent.includes('front'))!, buttons = () => [...row().querySelectorAll('button, a')].map(item => item.textContent).filter(text => /…|Use/.test(text));
   saved.set(undefined);
   answer({ ...given, 'helm.charts.newer': newer({ 'repo:lab': ['1.0.0'], 'repo:other': ['1.0.0'] }) });
   await show('helm-chart', web);
@@ -344,30 +362,62 @@ it('offers no upgrade while more than one source has the installed version, or t
   expect(buttons()).toEqual([]);
 });
 
-it('ends in a state with the way out where its cluster is not connected', async () => {
-  answer({ ...chartAnswers, 'helm.charts.search': catalog([chart('web')]) });
-  for (const [page, params] of [['helm-chart', web], ['helm-charts', {}]] as const) {
-    Object.assign(place, { phase: 'disconnected', target: false });
-    await show(page, params);
-    // One that is stopped when the page opens is started once, as on every page of the plugin.
-    expect(place.connect).toHaveBeenCalledTimes(1);
+it('reads charts with no connected cluster, connects none, and says that nobody knows what is installed', async () => {
+  answer({ ...chartAnswers, 'helm.charts.search': catalog([chart('web')], { installs: 'unknown' }), 'helm.charts.versions': versions({ installs: 'unknown', cluster: '' }) });
+  for (const list of [[], [connection('work', 'disconnected')]]) {
+    among(...list);
+    await show('helm-charts', {});
+    expect(said()).toContain('10,000 charts');
+    expect(document.querySelector('[aria-label="Installed in"]')).toBeNull();
     cleanup();
-    place.phase = 'error';
-    await show(page, params);
-    expect(said()).toContain('work not connected');
-    await press('Connect');
-    expect(place.connect).toHaveBeenCalledTimes(2);
+    await show('helm-chart', web);
+    expect(said()).toMatch(/Installed in\s*Unknown/);
+    expect(said()).toContain('Matches source');
     cleanup();
-    place.connect.mockClear();
-    Object.assign(place, { gone: true });
-    const { opened } = await show(page, params);
-    expect(said()).toContain('work is not in the kubeconfig any more. Choose another connection.');
-    await press('All releases');
-    expect(opened).toEqual([{ page: 'helm-all-releases' }]);
-    cleanup();
-    place.connect.mockClear();
-    Object.assign(place, { phase: 'connected', target: true, gone: false });
   }
+  expect(new Set(routes)).toEqual(new Set(['']));
+  expect(connect).not.toHaveBeenCalled();
+});
+
+it('asks through the cluster that the address names and never another, chooses none of several, and asks the plugin where that one is silent', async () => {
+  answer({ 'helm.charts.search': catalog([chart('web', { installed: 1 })]) });
+  among(connection('away', 'disconnected'), connection('other'), connection('work'));
+  for (const params of [{}, { cluster: 'away' }, { cluster: 'gone' }] as Record<string, string>[]) {
+    await show('helm-charts', params);
+    expect(new Set(routes)).toEqual(new Set(['']));
+    expect(said()).toContain('Choose cluster');
+    cleanup();
+    routes = [];
+  }
+  const page = await show('helm-charts', { cluster: 'work' });
+  expect(new Set(routes)).toEqual(new Set(['work']));
+  fireEvent.click(document.querySelector('[data-results] a')!);
+  expect(page.opened).toEqual([{ page: 'helm-chart', params: { source: 'repo:lab', name: 'web', cluster: 'work' } }]);
+  cleanup();
+  routes = [];
+  place.silent = true;
+  await show('helm-charts', { cluster: 'work' });
+  expect(said()).toContain('10,000 charts');
+  expect(new Set(routes)).toEqual(new Set(['']));
+});
+
+it('asks for the cluster of an install, connects one there, and says why one did not', async () => {
+  answer(chartAnswers);
+  among(connection('other', 'disconnected'));
+  const { opened } = await show('helm-chart', web), digest = `sha256:${'a'.repeat(64)}`;
+  await press('Install…');
+  expect(opened).toEqual([]);
+  expect(connect).not.toHaveBeenCalled();
+  refusing = 'Login refused';
+  await press('Connect');
+  expect(said()).toContain('other not connected');
+  expect(document.body.textContent).toContain('Login refused');
+  refusing = '';
+  await press('Connect');
+  const row = document.querySelector('ul[aria-label="Connected"] a')!;
+  expect(row.textContent).toContain('other');
+  fireEvent.click(row);
+  expect(opened).toEqual([inCluster('other', 'helm:install-review', 'web', { repository: 'lab', mark: 'm', chart: 'web', version: '1.1.0', digest })]);
 });
 
 it('says that the source of a chart was removed, and stops a slow one', async () => {

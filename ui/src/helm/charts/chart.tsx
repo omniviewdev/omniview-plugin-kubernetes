@@ -1,4 +1,4 @@
-import { EmptyState, Field, LoadingBody, PageHeader, RichSelect, Stack, TabPanel, Tabs, Text, TextInput, tip, ViewFrame, WorkspaceToolbar } from '@omniviewdev/kit';
+import { EmptyState, Field, LoadingBody, PageHeader, RichSelect, Stack, TabPanel, Tabs, Text, TextInput, tip, ViewFrame, WorkspaceToolbar, type LinkTarget } from '@omniviewdev/kit';
 import { useState, type ReactNode } from 'react';
 
 import { versionFault } from '../views/choice';
@@ -31,10 +31,11 @@ export type ChartAct = {
   readonly change: (next: Params) => void;
   /** Another tab, with parameters of its own alone. */
   readonly at: (next: Params) => void;
-  readonly openCatalog: (params?: Params) => void; readonly install?: (() => void) | undefined; /** Begins the review of an upgrade of a release to the version on screen. */ readonly upgrade?: ((release: InstalledRelease) => void) | undefined; readonly copyReference: () => Promise<void>;
+  readonly openCatalog: (params?: Params) => void; /** Asks for the cluster of an install. */ readonly install: () => void;
+  /** The page of a release in its cluster. */ readonly release?: ((release: InstalledRelease) => LinkTarget) | undefined; /** The review of an upgrade of a release to the version on screen. */ readonly upgrade?: ((release: InstalledRelease) => LinkTarget) | undefined; readonly copyReference: () => Promise<void>;
 };
 type ViewProps = Pick<Asking, 'plugin' | 'charts' | 'chart' | 'version'> & {
-  readonly listing: Answer<ChartVersions> | undefined; readonly reading: Answer<Contents> | undefined; readonly now: string; readonly tab: ChartTab; readonly params: Params; readonly act: ChartAct;
+  readonly listing: Answer<ChartVersions> | undefined; readonly reading: Answer<Contents> | undefined; readonly now: string; readonly tab: ChartTab; /** The cluster that the releases are of. */ readonly cluster: string | undefined; readonly params: Params; readonly act: ChartAct;
 };
 
 /** An exact version, for a registry that does not say which it has. */
@@ -57,7 +58,7 @@ function VersionBar({ version, listing, reading, act }: Pick<ViewProps, 'version
   </WorkspaceToolbar>;
 }
 
-export function ChartView({ chart, version, listing, reading, now, tab, params, plugin, charts, act }: ViewProps) {
+export function ChartView({ chart, version, listing, reading, now, tab, params, plugin, charts, cluster, act }: ViewProps) {
   const contents = reading?.state === 'ready' ? reading.value : undefined, versions = listing?.state === 'ready' ? listing.value : undefined, own = versions?.items.find(item => item.version === version);
   const [copied, say] = useState<{ readonly version: string; readonly word: string }>();
   const { source, name } = chart, asking: Asking = { plugin, charts, chart, version, digest: contents?.digest, readAgain: act.readAgain };
@@ -82,7 +83,7 @@ export function ChartView({ chart, version, listing, reading, now, tab, params, 
       case 'crds': return body(value => <Crds contents={value} chart={chart} version={version} />);
       case 'images': return body(value => <Images contents={value} chart={chart} version={version} />);
       case 'versions': return <Versions asking={asking} listing={listing} from={params.from} now={now} act={act} />;
-      default: return body(value => <Readme asking={asking} label={label} contents={value} versions={versions} published={own?.created} now={now} origin={act.origin} upgrade={value.library ? undefined : act.upgrade} />);
+      default: return body(value => <Readme asking={asking} label={label} contents={value} versions={versions} published={own?.created} now={now} act={act} cluster={cluster} upgrade={value.library ? undefined : act.upgrade} />);
     }
   };
   if (!source || !name) return <EmptyState icon="archive" title="No chart chosen" action={{ label: 'Open catalog', onSelect: () => { act.openCatalog(); } }} />;
@@ -91,7 +92,7 @@ export function ChartView({ chart, version, listing, reading, now, tab, params, 
     <PageHeader title={name} tile={{ icon: 'archive', tone: 'blue' }} path={[{ label: 'Chart catalog', onSelect: () => { act.openCatalog(); } }, { label, onSelect: () => { act.openCatalog({ source }); } }, { label: name }]}
       state={contents?.deprecated || own?.deprecated ? { role: 'attention', label: 'Deprecated' } : undefined}
       facts={[{ text: label, icon: 'database' }, ...(contents?.app ?? own?.app ? [{ text: `App ${contents?.app ?? own?.app}` }] : []), ...(library ? [{ text: 'Library' }] : []), ...(own?.created ? [{ text: `${age(own.created, now)} old`, icon: 'clock' as const }] : [])]}
-      commands={{ primary: { id: 'install', label: 'Install…', icon: 'plus', disabledReason: library ? 'Library chart' : !contents ? 'Chart not read' : act.install ? undefined : 'Not here', onSelect: () => { act.install?.(); } },
+      commands={{ primary: { id: 'install', label: 'Install…', icon: 'plus', disabledReason: library ? 'Library chart' : !contents ? 'Chart not read' : undefined, onSelect: act.install },
         // The Helm client cannot use an address with a masked part.
         secondary: version && !isMasked(source) ? [{ id: 'copy', label: copied?.version === version ? copied.word : 'Copy reference', icon: 'copy', onSelect: () => { act.copyReference().then(() => { say({ version, word: 'Copied' }); }, () => { say({ version, word: 'Copy failed' }); }); } }] : undefined }} />
     {contents?.about && <div className={styles.summary} {...tip(contents.about)}>{contents.about}</div>}
