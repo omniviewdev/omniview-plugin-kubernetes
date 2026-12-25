@@ -31,7 +31,7 @@ Work with your Kubernetes clusters in [Omniview](https://omniview.dev): browse w
 
 **In your clusters**
 
-While a cluster is connected, Omniview also follows its main resource types and saves their changes on this computer. You can change this in **Settings → Resource History**. Secret values stay hidden until you reveal a key. The plugin changes something only when you ask for it:
+Secret values stay hidden until you reveal a key. The plugin changes something only when you ask for it:
 
 - What you edit, delete or act on.
 - A **debug container** is added to the Pod you choose. Kubernetes cannot remove it again: it runs until its program ends or the Pod is deleted.
