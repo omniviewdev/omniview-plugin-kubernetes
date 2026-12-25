@@ -17,7 +17,7 @@ const scaleStateAction = "scale-state"
 func scaleStateDescriptor() sdkaction.Descriptor {
 	return sdkaction.Descriptor{
 		ID:           scaleStateAction,
-		Label:        "Read scale",
+		Label:       "Scale state",
 		Description:  "The replicas a workload has and the bounds its autoscaler keeps",
 		Icon:         "scaling",
 		Scope:        sdkaction.ScopeInstance,
