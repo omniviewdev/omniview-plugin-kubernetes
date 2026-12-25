@@ -15,6 +15,9 @@ import { sameResource, sameResourceRevision } from './sourceIdentity';
 import { useResourceSchema } from './useResourceSchema';
 import styles from './WorkloadEditor.module.css';
 
+/** How many clean texts an Undo is recognised against. One that is put back stands on the Undo stack again, so Undo does not go further than the last one. */
+const SHOWN_TEXTS = 8;
+
 const VIEWS = [{ value: 'source', label: 'YAML' }, { value: 'review', label: 'Review changes' }] as const;
 
 type Feedback = { readonly icon: IconName; readonly label: string };
@@ -134,16 +137,19 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const baselineText = useMemo(() => draft?.original ?? (baselineBody === undefined ? '' : printSource(baselineBody)),
     [baselineBody, draft?.original]);
   // Undo in that document can give an older revision's text back. That is no edit of the person's: the current text is put back, after `undone` has shown the old
-  // one for one render, so that the editor sees its value change.
+  // one for one render, so that the editor sees its value change. `shown` holds the last clean texts; a change that is put back is one Undo away from them.
   const [undone, setUndone] = useState<string>();
-  const [revisions] = useState(() => new Set<string>());
-  useLayoutEffect(() => {
-    if (baseline?.sourceRevision !== undefined) revisions.add(baseline.sourceRevision);
-  }, [baseline, revisions]);
+  const [shown] = useState(() => new Set<string>());
   useLayoutEffect(() => {
     if (undone !== undefined) setUndone(undefined);
   }, [undone]);
   const text = waiting?.text ?? draft?.text ?? undone ?? baselineText;
+  useLayoutEffect(() => {
+    if (draft !== undefined) return;
+    shown.delete(text);
+    shown.add(text);
+    if (shown.size > SHOWN_TEXTS) shown.delete(shown.values().next().value!);
+  }, [draft, text, shown]);
   const compared = compareLatest ? current : undefined;
   const original = useMemo(() => compared === undefined ? baselineText : printSource(resourceSourceBody(compared, identity)),
     [baselineText, compared, identity]);
@@ -190,11 +196,11 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const checked = draft?.check;
   const checkLabel = checked?.kind === 'invalid' ? 'Retry check' : 'Check changes';
 
-  const edit = (next: string) => {
+  // `change` says that an Undo or a Redo made the text. A kit that does not say it gives no text back: all it reports is the person's.
+  const edit = (next: string, change?: { readonly history: boolean }) => {
     const existing = store.read();
     if (existing?.text === next) return;
-    const printed = existing === undefined ? /^ {2}resourceVersion: "?([^"\n]+)/m.exec(next)?.[1] : undefined;
-    if (printed !== undefined && printed !== displayed?.sourceRevision && revisions.has(printed)) {
+    if (existing === undefined && change?.history === true && shown.has(next)) {
       setUndone(next);
       return;
     }

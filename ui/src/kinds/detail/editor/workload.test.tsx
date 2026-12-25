@@ -29,6 +29,8 @@ vi.mock('@omniviewdev/runtime/ui/v2', async (importOriginal) => ({
 }));
 vi.mock('../../../pod/data/usePod', () => ({ usePod: vi.fn() }));
 
+type Changed = (value: string, change: { readonly history: boolean }) => void;
+
 function SourceSurface({ uri, accessibleLabel, value, onChange, readOnly, schema, autoFocus, presentation }: kit.CodeEditorProps) {
   const model = useRef<{ uri: string; value: string; undo?: string }>({ uri, value });
   const input = useRef<HTMLTextAreaElement>(null);
@@ -55,14 +57,14 @@ function SourceSurface({ uri, accessibleLabel, value, onChange, readOnly, schema
         onChange={(event) => {
           const next = event.currentTarget.value;
           model.current = { uri, value: next, undo: model.current.value };
-          onChange?.(next);
+          (onChange as Changed | undefined)?.(next, { history: false });
         }}
         onKeyDown={(event) => {
           const undo = model.current.undo;
           if (event.key !== 'z' || !event.ctrlKey || undo === undefined || readOnly) return;
           event.preventDefault();
           model.current = { uri, value: undo };
-          onChange?.(undo);
+          (onChange as Changed | undefined)?.(undo, { history: true });
         }}
       />
       {marks?.length ? (
@@ -1009,6 +1011,19 @@ it('does not let Undo resurrect a previous live revision or replaced Pod', async
   fireEvent.keyDown(source(), { key: 'z', ctrlKey: true });
   expect(source().value).toBe(saved);
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Clean');
+});
+
+it.each<[string, (copied: string) => string]>([
+  ['edited elsewhere', (copied) => copied.replace('busybox:1', 'local:1')],
+  ['as it was copied', (copied) => copied],
+])('keeps YAML that is pasted back %s after the object changed, as a draft', async (_name, pasted) => {
+  const page = await mountEditor(<Page />);
+  const copied = source().value;
+  present(record('remote:2', '18'));
+  page.rerender(<Page />);
+  fireEvent.change(source(), { target: { value: pasted(copied) } });
+  expect(source().value).toBe(pasted(copied));
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
 });
 
 it('does not take focus from section navigation when Editor mounts', async () => {
