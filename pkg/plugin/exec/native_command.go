@@ -37,13 +37,20 @@ func podNativeCommand(borrow clients.Borrower) func(*types.PluginContext, exec.S
 				return nil, err
 			}
 		}
-		return podNativeCommandWithProvider(func(bound *types.PluginContext) (kubernetes.Interface, *rest.Config, error) {
+		command, err := podNativeCommandWithProvider(func(bound *types.PluginContext) (kubernetes.Interface, *rest.Config, error) {
 			bundle, err := defaultClientProvider(bound)
 			if err != nil {
 				return nil, nil, err
 			}
 			return bundle.Clientset, bundle.RestConfig, nil
 		}, ctx, opts)
+		// The command was made from the file as it was read just now: the connection is asked once more.
+		if err == nil && ctx != nil && ctx.Connection != nil {
+			if err := borrow.RefuseMoved(ctx.Context, ctx.Connection.ID); err != nil {
+				return nil, err
+			}
+		}
+		return command, err
 	}
 }
 

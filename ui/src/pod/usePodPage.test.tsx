@@ -280,7 +280,7 @@ describe('usePodPage: the state of the page', () => {
   });
 
   it('does not show the runtime\'s text for a cause the data layer classified: it is fixed and generic, or the raw detail of a connection', () => {
-    expect(stateOf({ state: { kind: 'unreachable', message: 'resource operation failed' }, pod: undefined }).state).toMatchObject({ kind: 'failed', message: 'The cluster did not answer.' });
+    expect(stateOf({ state: { kind: 'unreachable', message: 'dead-east does not answer since 14:05.' }, pod: undefined }).state).toMatchObject({ kind: 'failed', message: 'dead-east does not answer since 14:05.' });
     expect(stateOf({ state: { kind: 'needs-sign-in', message: 'dial tcp 10.0.0.1:443: i/o timeout' }, pod: undefined }).state).toMatchObject({ kind: 'failed', message: 'The connection needs you to sign in.' });
   });
 
@@ -289,8 +289,8 @@ describe('usePodPage: the state of the page', () => {
   });
 
   it('keeps the view of the Pod beside a failure that came after it, and says the cause', () => {
-    const source = stateOf({ state: { kind: 'loaded' }, failure: { kind: 'unreachable', message: 'the cluster stopped answering' } });
-    expect(source.state).toMatchObject({ kind: 'failed', message: 'The cluster did not answer.' });
+    const source = stateOf({ state: { kind: 'loaded' }, failure: { kind: 'unreachable', message: 'dead-east does not answer since 14:05.' } });
+    expect(source.state).toMatchObject({ kind: 'failed', message: 'dead-east does not answer since 14:05.' });
     expect(source.view).toBeDefined();
     const unclassified = stateOf({ state: { kind: 'loaded' }, failure: { kind: 'failed', message: 'the watch broke' } });
     expect(unclassified.state).toMatchObject({ kind: 'failed', message: 'the watch broke' });

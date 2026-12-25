@@ -54,8 +54,8 @@ export type ObjectWords = {
 };
 
 /**
- * What the page says of each failure. The runtime's own words are used only for a failure the data layer could not classify (`failed`): for a classified one they are the host's fixed sentence (a denial and a
- * sign-in always get the same generic text) or the raw detail of a connection that failed, so the page says the cause itself. A refusal is never said in the runtime's words: the plugin's own sentence
+ * What the page says of each failure. The runtime's own words are used for a server that does not answer (they name it and say since when, as the list does) and for a failure the data layer could not classify
+ * (`failed`): for the others they are the host's fixed sentence (a denial and a sign-in always get the same generic text), so the page says the cause itself. A refusal is never said in the runtime's words: the plugin's own sentence
  * names what the user may not read (decision on the lists, Q2), and asking again cannot change it, so it has no Retry.
  */
 function sentence(kind: Exclude<KindFailureKind | 'not-found', 'denied'>, { kind: noun, plural }: ObjectWords): string {
@@ -77,7 +77,7 @@ function failed(kind: KindFailureKind | 'not-found', message: string | undefined
     return { kind: 'failed', message: `You do not have permission to read ${words.kind} ${words.name} in ${whereOf(words)}.`, ...trace };
   }
 
-  const said = (kind === 'failed' || traceId !== undefined) && message ? message : sentence(kind, words);
+  const said = (kind === 'failed' || kind === 'unreachable' || traceId !== undefined) && message ? message : sentence(kind, words);
   // Where asking again cannot help (a cluster that serves no such kind, a connection that is gone) a Retry would be a button that does nothing.
   if (kind === 'unsupported' || kind === 'not-found') {
     return { kind: 'failed', message: said, ...trace };

@@ -93,6 +93,19 @@ func NewClientCache(opts ClientCacheOpts) *ClientCache {
 // Get returns cached kube clients for the connection, creating them if absent.
 // Each successful Get refreshes the TTL.
 func (c *ClientCache) Get(ctx context.Context, connectionID string, conn *types.Connection) (*kubeauth.KubeClientBundle, error) {
+	bundle, err := c.get(ctx, connectionID, conn)
+	if err != nil || conn == nil {
+		return bundle, err
+	}
+	// Asked at every use, and after a build, which read the file.
+	if err := refuseMoved(ctx, conn.ID); err != nil {
+		c.Evict(connectionID)
+		return nil, err
+	}
+	return bundle, nil
+}
+
+func (c *ClientCache) get(ctx context.Context, connectionID string, conn *types.Connection) (*kubeauth.KubeClientBundle, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

@@ -82,12 +82,18 @@ func openNodeShell(t *testing.T, kube *fake.Clientset, config settings.Provider,
 // openNodeShellOn opens a terminal on the connection of generation, whose end a lease reports as the SDK's does.
 func openNodeShellOn(t *testing.T, generation context.Context, kube *fake.Clientset, config settings.Provider, opts exec.SessionOptions) (*shellTerminal, error) {
 	t.Helper()
+	return openNodeShellWith(t, generation, &clients.ClientSet{KubeClient: kube}, config, opts)
+}
+
+// openNodeShellWith is openNodeShellOn with the clients of the connection.
+func openNodeShellWith(t *testing.T, generation context.Context, native *clients.ClientSet, config settings.Provider, opts exec.SessionOptions) (*shellTerminal, error) {
+	t.Helper()
 	read, write, err := os.Pipe()
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(func() { cancel(); _ = write.Close(); _ = read.Close() })
 	borrow := func(_ context.Context, _ resourcev2.AccessRoute, use func(context.Context, *clients.ClientSet) error) error {
-		return leaseOf(generation, &clients.ClientSet{KubeClient: kube}, use)
+		return leaseOf(generation, native, use)
 	}
 	pc := &types.PluginContext{Context: ctx, PluginConfig: config, Connection: &types.Connection{ID: opts.Route.Connection}}
 	shell := &shellTerminal{stop: make(chan error, 1), out: bufio.NewReader(read), write: write, close: cancel}

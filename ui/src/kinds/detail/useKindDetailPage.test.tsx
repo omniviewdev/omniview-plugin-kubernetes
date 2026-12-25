@@ -295,7 +295,6 @@ describe('detailState: the object\'s page, in the words of the object', () => {
   it('says the cause itself for a failure the data layer classified, and offers a Retry that asks the read again', () => {
     for (const [kind, message] of [
       ['needs-sign-in', 'The connection needs you to sign in.'],
-      ['unreachable', 'The cluster did not answer.'],
     ] as const) {
       const failed = state({ state: { kind, message: 'raw detail' }, record: undefined });
       expect(failed).toEqual({ kind: 'failed', message, retry: expect.any(Function) });
@@ -304,7 +303,7 @@ describe('detailState: the object\'s page, in the words of the object', () => {
       }
     }
 
-    expect(retry).toHaveBeenCalledTimes(2);
+    expect(retry).toHaveBeenCalledTimes(1);
   });
 
   it('uses the runtime\'s words only for a failure it could not classify', () => {
@@ -318,8 +317,15 @@ describe('detailState: the object\'s page, in the words of the object', () => {
   });
 
   it('keeps the object beside a failure that came after it', () => {
-    const after = state({ failure: { kind: 'unreachable', message: 'raw' } });
+    const after = state({ failure: { kind: 'unreachable' } });
     expect(after).toEqual({ kind: 'failed', message: 'The cluster did not answer.', retry: expect.any(Function) });
+  });
+
+  it('says of a silent server what the list says: the runtime\'s sentence, which names it and says since when', () => {
+    const message = 'dead-east does not answer since 14:05.';
+    const said = { kind: 'failed', message, retry: expect.any(Function) };
+    expect(state({ state: { kind: 'unreachable', message }, record: undefined })).toEqual(said);
+    expect(state({ failure: { kind: 'unreachable', message } })).toEqual(said);
   });
 });
 

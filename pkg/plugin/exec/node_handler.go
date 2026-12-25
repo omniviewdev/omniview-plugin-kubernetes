@@ -105,6 +105,10 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 	case !validNamespace(namespace):
 		return resourcev2.NewError("INVALID_REQUEST", "Invalid namespace")
 	}
+	// A refusal of the create is read as an answer that was lost, so clients that may not write are refused before the person is asked.
+	if err := native.RefuseWrite(); err != nil {
+		return err
+	}
 	pods := native.KubeClient.CoreV1().Pods(namespace)
 	// The delete at the end of the shell is often what the end of the connection causes, so it goes through the clients of the
 	// same connection whose requests that end does not cancel.
@@ -168,6 +172,10 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 	defer stopMaking()
 	defer context.AfterFunc(answered.Asked, stopMaking)()
 	const outOfTime = "Not started · the request ran out of time"
+
+	if err := native.RefuseWrite(); err != nil { // the file may have changed while the question was up
+		return err
+	}
 
 	// Define the privileged debug pod.
 	var id [4]byte
