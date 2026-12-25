@@ -2,7 +2,7 @@ import type { DetailListRow } from '@omniviewdev/runtime/ui/pages/v1';
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 import { conditionRows, type ConditionInput } from '../detail/conditions';
-import { conditionProblems, problemSection } from '../detail/problemSection';
+import { CONDITION_HEADINGS, conditionProblems, problemSection } from '../detail/problemSection';
 import { annotationModels, labelModels } from '../detail/metadata';
 import { conditionInputs, detailMeta, type DetailMeta } from '../detail/object';
 import { card, facts, listOf, overviewModel, presentSections, textFact, type KindOverview } from '../detail/overview';
@@ -95,7 +95,7 @@ export const nodeOverview = overviewModel((host): KindOverview => {
         textFact('pods', 'Pods', text(member(allocatable, 'pods'))),
       ], { priority: 20 }),
       listOf('images', 'Images', imageRows(objects(member(status, 'images')) ?? []), { priority: 60 }),
-      problemSection(conditionProblems(conditionRows(conditions))),
+      problemSection(conditionProblems(conditionRows(conditions)), CONDITION_HEADINGS),
     ),
     details: facts(
       textFact('kubelet', 'Kubelet version', info.kubeletVersion),

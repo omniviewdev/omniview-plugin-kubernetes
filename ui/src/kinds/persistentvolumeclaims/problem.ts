@@ -32,7 +32,7 @@ export function useClaimProblem({ pluginID, shown }: KindSectionsInput): KindSec
       // A line from the first frame, so that the reason that comes changes no height.
       detail: said?.message ?? NO_EVENT,
       ...(said === undefined ? {} : { note: said.message, at: said.at }),
-    }]);
+    }], { of: 'Claim', figure: 'Since' });
     return section === undefined ? [] : [section];
   }, [waiting, phase, shown, read.events]);
   return { sections };

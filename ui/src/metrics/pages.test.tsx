@@ -282,11 +282,11 @@ describe('the page of a Pod that does not run', () => {
   it('says what is wrong first, with the way to its log, and draws no usage', () => {
     const sections = [...crashing()].sort((a, b) => (a.priority ?? 50) - (b.priority ?? 50));
     const problem = sections[0];
-    if (problem?.kind === 'list') {
+    if (problem?.kind === 'table') {
       problem.action?.onSelect();
     }
     expect(open).toHaveBeenCalledTimes(1);
-    expect(sections[0]).toMatchObject({ id: 'problem', title: 'Problem', action: { label: 'Logs' }, rows: [{ lead: { label: 'CrashLoopBackOff' }, title: { text: 'app' }, detail: 'FATAL: no database' }] });
+    expect(sections[0]).toMatchObject({ id: 'problem', title: 'Problem', action: { label: 'Logs' }, rows: [{ word: 'CrashLoopBackOff', subject: 'app', detail: 'FATAL: no database' }] });
     expect(section(sections, 'usage')).toBeUndefined();
   });
 

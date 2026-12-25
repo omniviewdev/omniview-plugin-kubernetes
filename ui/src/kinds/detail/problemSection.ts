@@ -1,9 +1,9 @@
-import type { StatusRole } from '@omniviewdev/kit';
-import type { DetailListSection } from '@omniviewdev/runtime/ui/pages/v1';
+import type { Cell, StatusRole } from '@omniviewdev/kit';
+import type { DetailTableSection } from '@omniviewdev/runtime/ui/pages/v1';
 
 import { notOk, type ConditionRow } from './conditions';
 
-// What is wrong with an object, said before everything else on its page: one list for every kind. It is drawn from the object the page already holds, so that nothing moves when it is there.
+// What is wrong with an object, said before everything else on its page: one table for every kind. It is drawn from the object the page already holds, so that nothing moves when it is there.
 
 export type Problem = {
   /** Names the row: the same while the problem lasts. */
@@ -26,27 +26,52 @@ export type Problem = {
 /** Above the facts of the object (10). */
 const PRIORITY = 1;
 
-/** The list of problems, with the command that mends the first of them in its heading. Nothing for none. */
-export function problemSection(problems: readonly Problem[], action?: DetailListSection['action']): DetailListSection | undefined {
+/** What the columns that differ from kind to kind are headed, and the command that mends the first problem. */
+export type ProblemHeadings = {
+  /** What a problem's subject is ("Container", "Condition"). */
+  readonly of: string;
+  /** What its figure or its time says ("Exit", "Since"). */
+  readonly figure: string;
+};
+
+const figureCell = ({ meta, at }: Problem): Cell =>
+  meta !== undefined ? { kind: 'text', text: meta } : at === undefined ? { kind: 'text', text: '' } : { kind: 'age', at };
+
+// One set of columns for each pair of headings: a table takes new columns for a change of its shape.
+const columnsOf = new Map<string, DetailTableSection<Problem>['columns']>();
+
+function columns({ of, figure }: ProblemHeadings): DetailTableSection<Problem>['columns'] {
+  const key = `${of}\n${figure}`;
+  let made = columnsOf.get(key);
+  if (made === undefined) {
+    made = [
+      { id: 'reason', header: 'Reason', width: 200, cell: ({ word, role }) => ({ kind: 'status', label: word, role }) },
+      { id: 'of', header: of, width: 200, cell: ({ subject }) => ({ kind: 'text', text: subject }) },
+      { id: 'message', header: 'Message', cell: ({ detail, note }) => ({ kind: 'text', text: detail ?? '', ...(note === undefined ? {} : { tip: note }) }) },
+      { id: 'figure', header: figure, width: 180, align: 'end', cell: figureCell },
+    ];
+    columnsOf.set(key, made);
+  }
+
+  return made;
+}
+
+/** The table of problems, full width and first, with the command that mends the first of them in its heading. Nothing for none. */
+export function problemSection(problems: readonly Problem[], headings: ProblemHeadings, action?: DetailTableSection<Problem>['action']): DetailTableSection<Problem> | undefined {
   if (problems.length === 0) {
     return undefined;
   }
 
   return {
     id: 'problem',
-    kind: 'list',
+    kind: 'table',
     title: problems.length === 1 ? 'Problem' : 'Problems',
     ...(problems.length === 1 ? {} : { count: problems.length }),
     priority: PRIORITY,
     ...(action === undefined ? {} : { action }),
-    rows: problems.map(({ key, word, role, subject, detail, meta, at, note }) => ({
-      id: key,
-      lead: { kind: 'status', label: word, role },
-      title: { kind: 'text', text: subject },
-      ...(detail === undefined ? {} : { detail }),
-      ...(meta !== undefined ? { meta: { kind: 'text', text: meta } } : at === undefined ? {} : { meta: { kind: 'age', at } }),
-      ...(note === undefined ? {} : { note }),
-    })),
+    columns: columns(headings),
+    rows: problems,
+    getRowKey: ({ key }) => key,
   };
 }
 
@@ -61,3 +86,6 @@ export function conditionProblems(rows: readonly ConditionRow[]): readonly Probl
     ...(changedAt === undefined ? {} : { at: changedAt }),
   }));
 }
+
+/** The headings of problems that are conditions. */
+export const CONDITION_HEADINGS: ProblemHeadings = { of: 'Condition', figure: 'Since' };

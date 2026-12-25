@@ -210,7 +210,7 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
           resolve: detailTarget,
           release: releaseFact(release, pod.metadata.labels),
           usage: [...usageNow, ...usageHistory],
-          problem: problemSection(found?.problems ?? [], logsOf === undefined || logsOf.disabledReason !== undefined ? undefined : { label: 'Logs', onSelect: logsOf.onSelect }),
+          problem: problemSection(found?.problems ?? [], { of: 'Container', figure: 'Exit' }, logsOf === undefined || logsOf.disabledReason !== undefined ? undefined : { label: 'Logs', onSelect: logsOf.onSelect }),
           ...(containers === undefined ? {} : { containers }),
           ...(placement === undefined ? {} : { placement }),
           secondaryTabs: {
