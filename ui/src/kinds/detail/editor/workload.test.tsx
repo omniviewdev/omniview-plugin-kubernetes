@@ -1,8 +1,8 @@
 import * as kit from '@omniviewdev/kit';
 import type { ContextV1, PageV1, PanelHostV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
-import { act, cleanup, fireEvent, render, screen, waitFor, within, type RenderResult } from '@testing-library/react';
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { Activity, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { Parser } from 'yaml';
 
@@ -29,6 +29,8 @@ vi.mock('@omniviewdev/runtime/ui/v2', async (importOriginal) => ({
 }));
 vi.mock('../../../pod/data/usePod', () => ({ usePod: vi.fn() }));
 
+type Changed = (value: string, change: { readonly history: boolean }) => void;
+
 function SourceSurface({ uri, accessibleLabel, value, onChange, readOnly, schema, autoFocus, presentation }: kit.CodeEditorProps) {
   const model = useRef<{ uri: string; value: string; undo?: string }>({ uri, value });
   const input = useRef<HTMLTextAreaElement>(null);
@@ -49,19 +51,20 @@ function SourceSurface({ uri, accessibleLabel, value, onChange, readOnly, schema
         aria-label={accessibleLabel}
         value={value}
         readOnly={readOnly}
+        data-document={uri}
         data-schema={schema?.$id}
         data-folded={fold && lines?.slice(fold.startLineNumber, fold.endLineNumber).join('\n')}
         onChange={(event) => {
           const next = event.currentTarget.value;
           model.current = { uri, value: next, undo: model.current.value };
-          onChange?.(next);
+          (onChange as Changed | undefined)?.(next, { history: false });
         }}
         onKeyDown={(event) => {
           const undo = model.current.undo;
           if (event.key !== 'z' || !event.ctrlKey || undo === undefined || readOnly) return;
           event.preventDefault();
           model.current = { uri, value: undo };
-          onChange?.(undo);
+          (onChange as Changed | undefined)?.(undo, { history: true });
         }}
       />
       {marks?.length ? (
@@ -681,16 +684,50 @@ it('lets a person cancel a save the host never answers, and does not count a lat
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
 });
 
-it.each<[string, (page: RenderResult) => void]>([
-  ['another object is opened', (page) => page.rerender(<Page location={{ plugin: 'kubernetes', route: { ...route, params: { namespace: 'checkout', name: 'orders' } } }} />)],
-  ['the page is closed', (page) => page.unmount()],
-])('stops the call when %s', async (_name, leave) => {
+it('leaves a question to the host when the tab is hidden, and says what the host answers', async () => {
   const call = unansweredSave();
-  const page = await mountEditor(<Page />);
+  // The host keeps a tab that was left in an `Activity`: its state stays, and its effects are cleaned up.
+  const shown = (mode: 'visible' | 'hidden') => <Activity mode={mode}><Page /></Activity>;
+  const page = await mountEditor(shown('visible'));
   editImage();
   save();
-  leave(page);
-  expect(call.signal()?.aborted).toBe(true);
+  page.rerender(shown('hidden'));
+  expect(call.signal()?.aborted).toBe(false);
+  await act(async () => { call.resolve({ status: 'denied', withdrawn: true } as runtime.ActionOutcome); });
+  page.rerender(shown('visible'));
+  await settleEditorMount();
+  expect(printed('Not saved')).toHaveTextContent('The page changed before the change was sent, so nothing was saved. Your draft is kept.');
+  expect(document.body).not.toHaveTextContent(/may have been saved/);
+  expect(source().value).toContain('busybox:2');
+});
+
+it('keeps one document while its object changes, so that focus, caret and scroll stay where they are', async () => {
+  const page = await mountEditor(<Page />);
+  const opened = source().dataset.document;
+  for (const revision of ['18', '19']) {
+    present(statused(revision, `Running-${revision}`));
+    page.rerender(<Page />);
+    expect(source().value).toContain(`phase: Running-${revision}`);
+    expect(source().dataset.document).toBe(opened);
+  }
+
+  present(record('replaced:1', '20', 'pod-2'));
+  page.rerender(<Page />);
+  expect(source().dataset.document).not.toBe(opened);
+});
+
+it('saves a draft of the same object after its connection was opened again', async () => {
+  const page = await mountEditor(<Page />);
+  editImage();
+  // Each start of a connection gives its objects a new authority. The UID stays: a cluster gives no other object the same.
+  const { reference } = initial.record;
+  const again = { ...initial, record: { ...initial.record, reference: { ...reference, address: { ...reference.address, authority: 'local:started-again' } } } };
+  present(again, { currentTarget: { ...target, target: { ...target.target, authority: 'local:started-again' } } });
+  page.rerender(<Page />);
+  await act(async () => { save(); });
+  expect(screen.queryByRole('img', { name: /pod replaced/i })).toBeNull();
+  expect(sent()).toHaveLength(1);
+  expect(sent()[0].reference).toEqual(again.record.reference);
 });
 
 it('keeps the call while only the section changes', async () => {
@@ -918,6 +955,9 @@ it.each(['9007199254740993.0', '9223372036854775808'])('sends nothing for the nu
   expect(printed('Not saved')).toHaveTextContent('/spec/priority');
 });
 
+/** Ctrl+Z in the YAML, and what the editor does of its own after it. */
+const undo = () => act(async () => { fireEvent.keyDown(source(), { key: 'z', ctrlKey: true }); });
+
 it('shows what was sent, read-only, until the stored object arrives in a fresh editor', async () => {
   const page = await mountEditor(<Page />);
   editImage();
@@ -931,7 +971,7 @@ it('shows what was sent, read-only, until the stored object arrives in a fresh e
   expect(printed('Saved')).toHaveTextContent('The Pod was saved.');
   expect(source().value).toContain('resourceVersion: "18"');
   expect(source()).not.toHaveAttribute('readonly');
-  fireEvent.keyDown(source(), { key: 'z', ctrlKey: true });
+  await undo();
   expect(source().value).toContain('resourceVersion: "18"');
 });
 
@@ -942,7 +982,7 @@ it('lets a person leave the wait when the cluster stored no change', async () =>
   fireEvent.click(screen.getByRole('button', { name: 'Show stored object' }));
   expect(source().value).toContain('busybox:1');
   expect(source()).not.toHaveAttribute('readonly');
-  fireEvent.keyDown(source(), { key: 'z', ctrlKey: true });
+  await undo();
   expect(source().value).toContain('busybox:1');
 });
 
@@ -963,7 +1003,7 @@ it('does not let Undo resurrect a previous live revision or replaced Pod', async
   for (const [image, revision, uid] of [['busybox:2', '18', 'pod-1'], ['busybox:3', '19', 'pod-2']]) {
     present(record(image, revision, uid));
     page.rerender(<Page />);
-    fireEvent.keyDown(source(), { key: 'z', ctrlKey: true });
+    await undo();
     expect(source().value).toContain(`image: ${image}`);
     expect(source().value).toContain(`uid: ${uid}`);
     expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Clean');
@@ -971,9 +1011,22 @@ it('does not let Undo resurrect a previous live revision or replaced Pod', async
 
   const saved = source().value;
   fireEvent.change(source(), { target: { value: saved.replace('busybox:3', 'local:1') } });
-  fireEvent.keyDown(source(), { key: 'z', ctrlKey: true });
+  await undo();
   expect(source().value).toBe(saved);
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Clean');
+});
+
+it.each<[string, (copied: string) => string]>([
+  ['edited elsewhere', (copied) => copied.replace('busybox:1', 'local:1')],
+  ['as it was copied', (copied) => copied],
+])('keeps YAML that is pasted back %s after the object changed, as a draft', async (_name, pasted) => {
+  const page = await mountEditor(<Page />);
+  const copied = source().value;
+  present(record('remote:2', '18'));
+  page.rerender(<Page />);
+  fireEvent.change(source(), { target: { value: pasted(copied) } });
+  expect(source().value).toBe(pasted(copied));
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
 });
 
 it('does not take focus from section navigation when Editor mounts', async () => {

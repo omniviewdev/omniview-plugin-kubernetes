@@ -3,6 +3,7 @@ import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { textContent } from './content';
 import { DataTab } from './DataTab';
 import { configMapData } from './entries';
 import { configMapRecord } from './records';
@@ -541,5 +542,60 @@ describe('a file saved from the page', () => {
     await waitFor(() => { expect(click).toHaveBeenCalledTimes(1); });
     const [blob] = createObjectURL.mock.calls[0] as unknown as [Blob];
     await expect(blob.text()).resolves.toBe('hello');
+  });
+});
+
+// The language of a key without an extension is read from its text, so it changes while the person types. The document is the object's and the key's, so the person keeps typing into it.
+describe('typing where the text changes what it reads as', () => {
+  const value = (key: string) => within(card(key)).getByRole<HTMLTextAreaElement>('textbox', { name: `Value of ${key}` });
+  /** `text` typed a character at a time after what the field holds, into the one document it was opened as; answers the languages it was drawn in, one for each change. */
+  const type = (key: string, text: string): string[] => {
+    const field = value(key);
+    const document = field.dataset.uri;
+    field.focus();
+    const languages: string[] = [];
+    for (const character of text) {
+      fireEvent.change(field, { target: { value: `${field.value}${character}` } });
+      expect(value(key)).toHaveFocus();
+      expect(value(key).dataset.uri).toBe(document);
+      const language = value(key).dataset.language ?? '';
+      if (language !== languages.at(-1)) languages.push(language);
+    }
+
+    return languages;
+  };
+
+  it('keeps the document and the focus while the guess flips both ways, and the whole text arrives', async () => {
+    const { store } = open();
+    await settled();
+    press('Edit blank');
+    const languages = type('blank', 'debug: true\nEND');
+    expect(languages).toEqual(['text', 'yaml', 'text']);
+    expect(value('blank')).toHaveValue('debug: true\nEND');
+    expect(store.read()?.items.get('blank')?.value).toEqual(textContent('debug: true\nEND'));
+  });
+
+  it('keeps the document when the key is given an extension while its value is typed', async () => {
+    open();
+    await settled();
+    press('Edit greeting');
+    const document = value('greeting').dataset.uri;
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name of greeting' }), { target: { value: 'app2.yaml' } });
+    expect(value('app2.yaml').dataset.uri).toBe(document);
+    expect(value('app2.yaml').dataset.language).toBe('yaml');
+    type('app2.yaml', '!');
+    expect(value('app2.yaml')).toHaveValue('hello!');
+  });
+
+  it('keeps a key that is being edited on the page while its name stops matching the filter', async () => {
+    open(configMapRecord({ data: Object.fromEntries(Array.from({ length: 9 }, (_, at) => [`key-${String(at)}`, 'x'])) }));
+    await settled();
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Filter keys' }), { target: { value: 'key-3' } });
+    press('Edit key-3');
+    const name = screen.getByRole('textbox', { name: 'Name of key-3' });
+    name.focus();
+    fireEvent.change(name, { target: { value: 'ke' } });
+    expect(name).toHaveFocus();
+    expect(value('ke')).toHaveValue('x');
   });
 });
