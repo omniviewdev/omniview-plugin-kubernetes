@@ -580,3 +580,6 @@ func expand(data []byte, limit int) ([]byte, error) {
 	}
 	return body, err
 }
+
+// Expand answers the JSON of a stored record, and no more than any other read of it may hold.
+func Expand(data []byte) ([]byte, error) { return expand(data, maxExpanded) }

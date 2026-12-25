@@ -2,6 +2,7 @@ package resource
 
 import (
 	"context"
+	"crypto/rand"
 	"sync"
 
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
@@ -112,7 +113,7 @@ func (p *kubernetesProvider) helmClient(_ context.Context, client *clients.Clien
 	if p.helmClients.open == nil {
 		p.helmClients.open = make(map[*clients.ClientSet]*helmClient)
 	}
-	opened := &helmClient{client: helmreleases.NewClient(&helmConnection{newModuleCluster(p, client, route.Connection)}), stop: stop}
+	opened := &helmClient{client: helmreleases.NewClient(&helmConnection{newModuleCluster(p, client, route.Connection), rand.Text()}), stop: stop}
 	p.helmClients.open[client] = opened
 	go func() {
 		<-stop
@@ -126,7 +127,11 @@ func (p *kubernetesProvider) helmClient(_ context.Context, client *clients.Clien
 }
 
 // helmConnection is all that the module gets of the plugin.
-type helmConnection struct{ *moduleCluster }
+type helmConnection struct {
+	*moduleCluster
+	// session names this opening of the connection.
+	session string
+}
 
 var _ host.Connection = (*helmConnection)(nil)
 
@@ -137,6 +142,18 @@ func (c *helmConnection) ConfigMaps() core.ConfigMapsGetter {
 	return helmConfigMaps{c.client.Clientset.CoreV1()}
 }
 func (c *helmConnection) Metadata() metadata.Interface { return helmMetadata{c.client.MetadataClient} }
+
+// Operate holds the clients of the connection for a change of the cluster. The streaming transport has the login and no
+// limit of its own, and still answers when the connection is being closed, so that a change can store its result.
+func (c *helmConnection) Operate(ctx context.Context, work func(context.Context, host.Access)) error {
+	return c.provider.WithClient(context.WithoutCancel(ctx), resourcev2.AccessRoute{Connection: c.connection}, func(ctx context.Context, client *clients.ClientSet) error {
+		if client != c.client || client.RESTConfig == nil || client.StreamingHTTPClient == nil {
+			return resourcev2.NewError("RESET_REQUIRED", "The connection was opened again. Read the release once more.")
+		}
+		work(ctx, host.Access{Config: client.RESTConfig, Client: client.StreamingHTTPClient, Session: c.session})
+		return nil
+	})
+}
 
 // The module reads records through these, which count each request as every other read of the plugin.
 type (
@@ -197,4 +214,9 @@ func (c *helmConnection) Keep(record []byte, objects []manifests.Entry) any {
 func (c *helmConnection) Derive(kept any, release resourcev2.ResourceReference) *resourcev2.DerivedFacts {
 	facts, _ := kept.(*helm.KeptFacts)
 	return facts.Derive(release, c.provider.nativeKinds(c.connection))
+}
+
+// Chart fetches a chart as the Helm client of this machine would.
+func (c *helmConnection) Chart(ctx context.Context, ref host.ChartRef) (host.Package, error) {
+	return helm.FetchChart(ctx, ref)
 }

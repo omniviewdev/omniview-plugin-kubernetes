@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
@@ -138,6 +139,41 @@ func (p *Parser) Read(document []byte) (found []Entry, skipped int, refused bool
 	return found, skipped, false
 }
 
+// Whole answers every object of a document, and whether that is all that a client can read in it. Kubernetes takes
+// anything with a field items for a list, whatever it calls itself, so only a plain object, and a plain list of plain
+// objects, are what they look like.
+func (p *Parser) Whole(document []byte) (found []Entry, ok bool) {
+	found, skipped, refused := p.Read(document)
+	if skipped != 0 || refused {
+		return nil, false
+	}
+	value, err := p.parse(document)
+	if err != nil {
+		return nil, false
+	}
+	fields, _ := value.(map[string]any)
+	if fields == nil {
+		return found, true
+	}
+	items, list := fields["items"]
+	if !list {
+		return found, true
+	}
+	all, ok := items.([]any)
+	kind := Object{APIVersion: textOf(fields["apiVersion"]), Kind: textOf(fields["kind"])}
+	of := strings.TrimSuffix(kind.Kind, "List")
+	if !ok || of == kind.Kind || !kind.builtin() || of == "" && kind.APIVersion != "v1" || len(found) != len(all) {
+		return nil, false
+	}
+	for i, e := range found {
+		item, _ := all[i].(map[string]any)
+		if _, nested := item["items"]; nested || of != "" && (e.Kind != of || e.APIVersion != kind.APIVersion) {
+			return nil, false
+		}
+	}
+	return found, true
+}
+
 func unlist(value any, depth int) (found []Entry, skipped int) {
 	if value == nil {
 		return nil, 0 // A comment or an empty template renders to nothing and is no object.
@@ -157,6 +193,9 @@ func unlist(value any, depth int) (found []Entry, skipped int) {
 			found, skipped = append(found, more...), skipped+missed
 		}
 		return found, skipped
+	}
+	if _, hides := fields["items"]; hides { // A client reads it as a list, so it is not what it says.
+		return nil, 1
 	}
 	metadata, _ := fields["metadata"].(map[string]any)
 	object := Object{APIVersion: textOf(fields["apiVersion"]), Kind: textOf(fields["kind"]), Name: textOf(metadata["name"]), Namespace: textOf(metadata["namespace"])}
@@ -318,6 +357,20 @@ func headerOf(document []byte) string {
 
 // Split visits the documents of a manifest and counts the ones too large to be an object.
 func Split(manifest string, visit func([]byte)) (large int, cut bool) {
+	return Exactly(manifest, func(document []byte) {
+		// The reader leaves a separator that opens the manifest in the first document,
+		// which would then differ from the same document in another place.
+		document = bytes.TrimSpace(document)
+		if first, rest, _ := bytes.Cut(document, []byte("\n")); string(bytes.TrimSpace(first)) == "---" {
+			document = bytes.TrimSpace(rest)
+		}
+		visit(document)
+	})
+}
+
+// Exactly visits the same documents as the client of Kubernetes reads them. A text at the end of one keeps its last line
+// break, which is a part of its value.
+func Exactly(manifest string, visit func([]byte)) (large int, cut bool) {
 	if cut = len(manifest) > MaxManifest; cut {
 		manifest = manifest[:MaxManifest]
 	}
@@ -327,13 +380,7 @@ func Split(manifest string, visit func([]byte)) (large int, cut bool) {
 		if err != nil {
 			return large, cut || !errors.Is(err, io.EOF)
 		}
-		// The reader leaves a separator that opens the manifest in the first document,
-		// which would then differ from the same document in another place.
-		document = bytes.TrimSpace(document)
-		if first, rest, _ := bytes.Cut(document, []byte("\n")); string(bytes.TrimSpace(first)) == "---" {
-			document = bytes.TrimSpace(rest)
-		}
-		if len(document) > MaxDocument {
+		if len(bytes.TrimSpace(document)) > MaxDocument {
 			large++
 			continue
 		}
@@ -368,6 +415,17 @@ func Clip(text string, limit int) string {
 		cut--
 	}
 	return text[:cut] + mark
+}
+
+// Plain is a text without characters that a page or a terminal obeys: controls, and those that change the direction or
+// that nobody sees. Lines and tabs stay.
+func Plain(text string) string {
+	return strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Cf, r) && r != '\u200d') { // Some emoji are joined.
+			return -1
+		}
+		return r
+	}, text)
 }
 
 // List is names as a value of an answer.
