@@ -12,10 +12,14 @@ export function refusalOf(error: unknown): Refusal {
   const [field, message] = Object.entries(fields ?? {})[0] ?? [];
   return { code: code ?? type, message: message ?? detail, field };
 }
-/** What an action is about: a release that is there, or a type: for an install that in one namespace, for charts that of all sources. */
-export type Subject = HostRecord | { readonly route: HostRecord['route']; readonly typeTarget: TypeActionTarget };
-export const requestFor = (plugin: string, subject: Subject, action: string, input: Value) =>
-  ({ pluginID: plugin, request: { route: subject.route, action, input, ...('typeTarget' in subject ? { typeTarget: subject.typeTarget } : { reference: subject.record.reference }) } });
+/** What an action is about: a release that is there, a type (for an install that in one namespace, for charts that of all sources), or the plugin itself, which needs no connection. */
+export type Subject = HostRecord | { readonly route: HostRecord['route']; readonly typeTarget: TypeActionTarget } | typeof OF_PLUGIN;
+/** For what is about this machine alone. The host looks such an action up in the plugin's own list, and its question names the plugin and no cluster. */
+export const OF_PLUGIN = { route: { connection: '' } } as const;
+export const requestFor = (plugin: string, subject: Subject, action: string, input: Value): Parameters<typeof callAction>[0] => ({
+  pluginID: plugin,
+  request: 'typeTarget' in subject ? { route: subject.route, action, input, typeTarget: subject.typeTarget } : 'record' in subject ? { route: subject.route, action, input, reference: subject.record.reference } : { route: subject.route, action, input },
+});
 
 type Input = Readonly<Record<string, number | string | boolean | readonly string[]>>;
 /** One wish of a person for another plan. `accepted` holds for that one plan: another input, another record or another wish drops it. */
@@ -73,7 +77,7 @@ function tell(about: string, state: Sent) {
 }
 /** The last question that a person declined, by what the host remembers of it: the action and its target, and not the plan. For a while it answers another press there by itself. */
 const declined = new Map<string, Sent & { readonly state: 'over' }>();
-const placeOf = (subject: Subject, action: string) => JSON.stringify([action, subject.route.connection, 'typeTarget' in subject ? subject.typeTarget : subject.record.reference.address]);
+const placeOf = (subject: Subject, action: string) => JSON.stringify([action, subject.route.connection, 'typeTarget' in subject ? subject.typeTarget : 'record' in subject ? subject.record.reference.address : undefined]);
 /** What came of a call about this. One that was never sent, or was declined, takes the last answer of the person at the same place. */
 export const useSent = (about: string | undefined, subject?: Subject, action?: string): Sent | undefined => useSyncExternalStore(subscribe, useCallback(() => {
   const own = about === undefined ? undefined : sent.get(about);

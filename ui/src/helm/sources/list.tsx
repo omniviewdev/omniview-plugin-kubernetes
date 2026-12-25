@@ -8,20 +8,19 @@ import { Age, When } from '../views/parts';
 import styles from '../views/views.module.css';
 import { amount, plural, statusProps } from '../views/words';
 
-import type { Row } from './ask';
 import { causeFace, faceOf, kindWord, loginWord, marksOf, seen, SOURCES_PAGE, stateRank, type Progress, type Source } from './facts';
 
 /** The word for a state without the turning of a refresh, to filter by. */
 const stateWord = (row: Source) => faceOf(row).label;
-const facets: readonly Facet<Row>[] = [
+const facets: readonly Facet<Source>[] = [
   { id: 'state', label: 'State', read: stateWord },
   { id: 'kind', label: 'Kind', read: row => kindWord(row.kind) },
   { id: 'login', label: 'Login', read: row => row.login.state === 'helper' ? 'Helper' : loginWord(row.login) },
   { id: 'warning', label: 'Warning', read: row => marksOf(row)[0]?.label ?? 'None' },
 ];
 const pinned = ['state', 'kind', 'login'];
-const textIn = (row: Row) => [row.name, seen(row), kindWord(row.kind), stateWord(row)].join(' ');
-const keyOf = (row: Row) => row.id;
+const textIn = (row: Source) => [row.name, seen(row), kindWord(row.kind), stateWord(row)].join(' ');
+const keyOf = (row: Source) => row.id;
 
 const PLAIN = 'Stored in plain text';
 function LoginCell({ login }: { readonly login: Source['login'] }) {
@@ -36,18 +35,18 @@ function State({ source, going }: { readonly source: Source; readonly going?: st
 
 export type ListAct = {
   readonly setParams: (next: Params) => void; readonly add: () => void; readonly refresh?: ((sources: readonly string[]) => void) | undefined; readonly stop?: (() => void) | undefined;
-  readonly test: (row: Row) => void; readonly edit: (row: Row) => void; readonly login: (row: Row) => void; readonly logout: (row: Row) => void; readonly remove: (row: Row) => void; /** Lets the login go to the address that asked for it. */ readonly allow: (row: Row) => void;
-  readonly copy: (text: string) => void; readonly charts?: ((row: Row) => void) | undefined;
+  readonly test: (row: Source) => void; readonly edit: (row: Source) => void; readonly login: (row: Source) => void; readonly logout: (row: Source) => void; readonly remove: (row: Source) => void; /** Lets the login go to the address that asked for it. */ readonly allow: (row: Source) => void;
+  readonly copy: (text: string) => void; readonly charts?: ((row: Source) => void) | undefined;
 };
 type ListProps = {
-  readonly rows: readonly Row[]; readonly complete: boolean; readonly empty: DataViewState; readonly params: Params; readonly now: string; readonly visual: string; readonly place: string;
+  readonly rows: readonly Source[]; readonly complete: boolean; readonly empty: DataViewState; readonly params: Params; readonly now: string; readonly visual: string; readonly place: string;
   readonly progress: Progress | undefined; readonly busy: boolean;
   /** Sources that are asked now, one by one. */
   readonly testing: ReadonlySet<string>; readonly act: ListAct;
 };
 const DOCKER = 'Docker keeps this login';
 
-function SourcePanel({ row, now, visual, menu, act, going, busy }: Pick<ListProps, 'now' | 'visual' | 'act' | 'busy'> & { readonly row: Row; readonly menu: string; readonly going?: string | undefined }) {
+function SourcePanel({ row, now, visual, menu, act, going, busy }: Pick<ListProps, 'now' | 'visual' | 'act' | 'busy'> & { readonly row: Source; readonly menu: string; readonly going?: string | undefined }) {
   const { kind, login, tls, charts, checked, fetched, address } = row, shown = faceOf(row, going);
   return <InspectorPanel title={row.name} visual={{ type: visual, fallback: 'database' }} meta={kindWord(kind)} status={shown.role === 'progress' ? { role: 'progress', label: shown.label, motion: shown.motion } : { role: shown.role, label: shown.label }}
     onClose={() => { act.setParams({ source: undefined }); }} menu={{ id: menu, key: row.id }}
@@ -83,7 +82,7 @@ function SourcePanel({ row, now, visual, menu, act, going, busy }: Pick<ListProp
 export function SourceList({ rows, complete, empty, params, now, visual, place, progress, busy, testing, act }: ListProps) {
   const goingOf = (id: string) => testing.has(id) ? 'running' : progress?.of.get(id);
   /** `inPanel`: beside the buttons of the panel, which are not said twice. */
-  const itemsOf = (row: Row, inPanel: boolean): readonly MenuItem[] => {
+  const itemsOf = (row: Source, inPanel: boolean): readonly MenuItem[] => {
     const { login } = row, none = login.state === 'none' || login.state === 'refused';
     return [
       ...(inPanel ? [] : [{ kind: 'action', id: 'refresh', icon: 'refresh', label: 'Refresh', disabled: busy ? 'Refresh running' : undefined, onSelect: () => { act.refresh?.([row.id]); } } as const]),
@@ -100,7 +99,7 @@ export function SourceList({ rows, complete, empty, params, now, visual, place, 
   };
   const menuFor = (inPanel: boolean) => (key: string | undefined) => { const row = rows.find(item => item.id === key); return row ? itemsOf(row, inPanel) : null; };
   const menu = useMenu(menuFor(false)), more = useMenu(menuFor(true));
-  const columns: readonly DataTableColumn<Row>[] = [
+  const columns: readonly DataTableColumn<Source>[] = [
     { id: 'name', header: 'Source', fit: 'id', lead: 26, sortKey: row => row.name, text: row => row.name, cell: row => <IdentityCell name={row.name} to={{ page: SOURCES_PAGE, params: { source: row.id } }} lead={<ResourceGlyph type={visual} fallback="database" size={20} tone="blue" />} /> },
     { id: 'state', header: 'State', fit: 'fixed', width: 196, required: true, sortKind: 'number', sortKey: stateRank, cell: row => <State source={row} going={goingOf(row.id)} /> },
     { id: 'charts', header: 'Charts', fit: 'fixed', width: 72, align: 'end', sortKind: 'number', sortKey: row => row.charts, cell: row => row.charts === undefined ? <MissingValue name="Unknown" /> : amount(row.charts) },
@@ -115,7 +114,7 @@ export function SourceList({ rows, complete, empty, params, now, visual, place, 
   const sorted = useMemo(() => [...rows].sort((a, b) => stateRank(a) - stateRank(b)), [rows]);
   const totals = useMemo(() => {
     const failing = rows.filter(row => row.state === 'failing' && row.cause !== 'login'), closed = rows.filter(row => row.state === 'failing' && row.cause === 'login'), stale = rows.filter(row => row.state === 'stale');
-    const where = (label: string, of: readonly Row[]) => ({ count: of.length, label, to: { page: SOURCES_PAGE, params: { state: conditionOf(...new Set(of.map(stateWord))) ?? '' } } });
+    const where = (label: string, of: readonly Source[]) => ({ count: of.length, label, to: { page: SOURCES_PAGE, params: { state: conditionOf(...new Set(of.map(stateWord))) ?? '' } } });
     return [where('failing', failing), where('need a login', closed), where('out of date', stale)];
   }, [rows]);
   const ended = progress ? progress.total - progress.waiting - [...progress.of.values()].filter(state => state === 'running').length : 0;

@@ -96,8 +96,15 @@ func TestActionCatalogScopesThroughGRPC(t *testing.T) {
 		for _, observation := range []context.Context{ctx, staleDefault} {
 			actions, err := client.GetActions(observation, pluginRoute, "")
 			require.NoError(t, err)
-			require.NotNil(t, actions, "an unregistered scope has a known empty catalog")
-			require.Empty(t, actions)
+			require.NotEmpty(t, actions)
+			for _, action := range actions {
+				require.Equal(t, sdkaction.ScopePlugin, action.Scope, action.ID)
+				require.Regexp(t, `^helm\.(charts|source)\.`, action.ID, "only what is about this machine needs no connection")
+			}
+		}
+		for _, id := range []string{"kubernetes.server-info.v1", "helm.release.install"} {
+			_, err := client.Action(ctx, resourcev2.ActionRequest{Route: pluginRoute, Action: id, Input: resourcev2.Value{Kind: "map"}})
+			require.Error(t, err, "%s is of a connection", id)
 		}
 	})
 	t.Run("connection", func(t *testing.T) {

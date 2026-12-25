@@ -20,7 +20,6 @@ import (
 	"helm.sh/helm/v3/pkg/cli"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmsources"
-	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 )
 
 const oneChart = "apiVersion: v1\nentries:\n  web:\n  - {name: web, version: 1.0.0, urls: [web-1.0.0.tgz]}\n"
@@ -40,10 +39,7 @@ func sourceFixture(t *testing.T) func(action string, input map[string]any) (map[
 	return func(action string, input map[string]any) (map[string]any, error) {
 		value, err := resource.ValueFromNative(input)
 		require.NoError(t, err)
-		values := []string{helmLocalDomain}
-		answer, err := helmsources.Registration[clients.ClientSet](list).Action(t.Context(), nil, resource.ActionRequest{
-			Action: action, Input: value, TypeTarget: &resource.TypeActionTarget{Type: helmsources.Type, Scope: resource.QueryScope{{Dimension: "domain", Match: resource.ScopeOneOf, Values: &values}}},
-		})
+		answer, err := list.Actions().Action(t.Context(), resource.ActionRequest{Action: action, Input: value})
 		if err != nil {
 			return nil, err
 		}

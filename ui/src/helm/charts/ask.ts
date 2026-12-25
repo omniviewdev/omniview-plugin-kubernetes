@@ -1,11 +1,12 @@
 import { callAction, jsonToValue, useResolvedResourceTarget, valueToJSON } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { refusalOf, requestFor, type Subject } from '../operate';
+import { OF_PLUGIN, refusalOf, requestFor, type Subject } from '../operate';
 
+import type { Compared } from './compared';
 import { catalogOf, CHART_TYPE, fileTextOf, type CatalogChart, type CatalogPage, type ChartRef } from './model';
 
-// How the pages of charts ask the plugin. A chart of a registry has no record, so every question is about the type.
+// How the pages of charts ask the plugin. A chart of a registry has no record, so every question names it in its input.
 
 export type Refused = { readonly code: string; readonly message: string; readonly field?: string | undefined };
 /** What came of a question. */
@@ -14,15 +15,18 @@ const reading = { state: 'reading' } as const;
 export const readyIn = <T>(answer: Answer<T> | undefined) => answer?.state === 'ready' ? answer.value : undefined;
 
 const everywhere = [{ dimension: 'domain', match: 'any' as const }, { dimension: 'repository', match: 'any' as const }];
-export type Charts = { readonly subject?: Subject | undefined; readonly refused?: Refused | undefined };
-/** The type of charts in one connection. */
-export function useCharts(plugin: string, connection: string | undefined): Charts {
+/** Undefined: nobody knows yet who is asked. */
+export type Charts = { readonly subject?: Subject | undefined };
+/** Whom the questions about charts go to. With a cluster the answers say which charts it has and takes. Without one, or where it does not answer, the plugin itself says the rest. */
+export function useCharts(plugin: string, { id: connection, pending }: Pick<Compared, 'id' | 'pending'>): Charts {
   const { data, error } = useResolvedResourceTarget({ pluginID: plugin, route: { connection: connection ?? '' }, type: CHART_TYPE, scope: everywhere, enabled: connection !== undefined });
   return useMemo(() => {
-    if (!data) return error ? { refused: refusalOf(error) } : {};
+    if (pending) return {};
+    if (connection === undefined || error) return { subject: OF_PLUGIN };
+    if (!data) return {};
     const { route, provider, authority, type, scope } = data.target;
     return { subject: { route, typeTarget: { provider, authority, type, scope } } };
-  }, [data, error]);
+  }, [data, error, connection, pending]);
 }
 
 type Input = Readonly<Record<string, string | number | boolean | readonly string[]>>;
@@ -30,7 +34,7 @@ const ask = async (plugin: string, subject: Subject, action: string, input: Inpu
 const unverified: Refused = { code: 'UNVERIFIED', message: 'Answer not verified' }, stopped: Refused = { code: 'STOPPED', message: 'Stopped' };
 
 /** The answer to one question. Another question, or `again`, asks once more. Without an input nothing is asked. `read` stays the same function. */
-export function useAnswer<T>(plugin: string, { subject, refused }: Charts, action: string, input: Input | undefined, read: (body: unknown) => T | undefined): { readonly answer: Answer<T> | undefined; readonly again: () => void; readonly stop: () => void } {
+export function useAnswer<T>(plugin: string, { subject }: Charts, action: string, input: Input | undefined, read: (body: unknown) => T | undefined): { readonly answer: Answer<T> | undefined; readonly again: () => void; readonly stop: () => void } {
   const key = input && JSON.stringify(input), [turn, setTurn] = useState(0);
   const asked = useMemo(() => subject && key ? { subject, key, turn } : undefined, [subject, key, turn]);
   const [held, setHeld] = useState<{ readonly asked: object; readonly answer: Answer<T> }>(), going = useRef<AbortController>(undefined);
@@ -45,7 +49,7 @@ export function useAnswer<T>(plugin: string, { subject, refused }: Charts, actio
     return () => { controller.abort(); };
   }, [plugin, action, asked, read]);
   const again = useCallback(() => { setTurn(last => last + 1); }, []), stop = useCallback(() => { if (!asked) return; going.current?.abort(); setHeld({ asked, answer: { state: 'failed', refused: stopped } }); }, [asked]);
-  return { answer: !key ? undefined : refused ? { state: 'failed', refused } : held && held.asked === asked ? held.answer : reading, again, stop };
+  return { answer: !key ? undefined : held && held.asked === asked ? held.answer : reading, again, stop };
 }
 
 /** How a tab reads what belongs to the version on screen. */
@@ -65,7 +69,7 @@ export type Catalog = {
   readonly charts: readonly CatalogChart[]; readonly page: CatalogPage | undefined; readonly searching: boolean; readonly refused: Refused | undefined; readonly again: () => void;
 };
 /** The charts that a search finds, page by page until there are as many as are wanted. */
-export function useCatalog(plugin: string, { subject, refused }: Charts, query: Query, wanted: number): Catalog {
+export function useCatalog(plugin: string, { subject }: Charts, query: Query, wanted: number): Catalog {
   const key = JSON.stringify(query), [turn, setTurn] = useState(0), [held, setHeld] = useState<Rows>(), [fault, setFault] = useState<{ readonly of: object; readonly refused: Refused }>();
   const asked = useMemo(() => subject && { subject, key, turn }, [subject, key, turn]);
   const current = held !== undefined && held.subject === subject && held.key === key && held.turn === turn;
@@ -93,5 +97,5 @@ export function useCatalog(plugin: string, { subject, refused }: Charts, query: 
     const next = setTimeout(again, 600);
     return () => { clearTimeout(next); };
   }, [more, held, again]);
-  return { charts: held?.charts ?? [], page: held?.page, searching: subject !== undefined && !failed && !current, refused: refused ?? (failed ? fault.refused : undefined), again };
+  return { charts: held?.charts ?? [], page: held?.page, searching: subject !== undefined && !failed && !current, refused: failed ? fault.refused : undefined, again };
 }

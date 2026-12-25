@@ -139,7 +139,7 @@ export function Release({ context, objectTarget, objectVisual }: ReleaseProps) {
     // What is followed comes by itself. The rest is asked for again.
     refresh: reading.state === 'live' && followed ? undefined : () => { if (reading.state !== 'live') refresh?.(); if (!followed) readAgain(); },
     // Helm does not say which source a chart is from, so its name leads to a search in all of them.
-    link: { tab: (tab, more) => ({ page: RELEASE_PAGE, params: at(tab, more) }), object, chart: facts.head.chart ? () => ({ page: CHARTS_PAGE, params: { q: facts.head.chart! } }) : undefined },
+    link: { tab: (tab, more) => ({ page: RELEASE_PAGE, params: at(tab, more) }), object, chart: facts.head.chart ? () => ({ page: CHARTS_PAGE, params: written({ q: facts.head.chart, cluster: id }) }) : undefined },
     openObject(member) { const target = object(member); if (target) openPage?.(target); },
     openTab: (tab, more) => { setParams(at(tab, more), { history: 'push' }); },
     setParams: change,

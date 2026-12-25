@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/require"
 	helmchart "helm.sh/helm/v3/pkg/chart"
@@ -41,6 +42,7 @@ type lab struct {
 	installs Installs
 	cluster  string
 	more     []Registry
+	module   *Module
 	run      func(context.Context, *client, resource.ActionRequest) (resource.Value, error)
 }
 
@@ -51,10 +53,10 @@ func newLab(t testing.TB) *lab {
 	} {
 		t.Setenv(name, value)
 	}
-	l.run = Registration(resource.Registration[client]{}, Options[client]{
-		Registries: func() []Registry { return l.more },
-		Installs:   func(context.Context, *client, resource.AccessRoute) Installs { return l.installs },
-		Cluster:    func(context.Context, *client) string { return l.cluster },
+	l.module = New(func() []Registry { return l.more })
+	l.run = Registration(resource.Registration[client]{}, l.module, Options[client]{
+		Installs: func(context.Context, *client, resource.AccessRoute) Installs { return l.installs },
+		Cluster:  func(context.Context, *client) string { return l.cluster },
 	}).Action
 	return l
 }
@@ -406,4 +408,26 @@ func BenchmarkSearchTenThousandCharts(b *testing.B) {
 			}
 		})
 	}
+}
+
+// A page that is read in no connection asks the same of the plugin itself. It learns nothing of a cluster, and is not told that there is no release.
+func TestChartsAreReadWithNoConnection(t *testing.T) {
+	l := newLab(t)
+	l.installs = Installs{Known: true, All: true}
+	l.source("lab", "https://lab.test", &repo.ChartVersion{Metadata: &helmchart.Metadata{Name: "web", Version: "1.0.0", KubeVersion: ">=1.30.0"}})
+	own := l.module.PluginActions()
+	require.NoError(t, sdkaction.ValidateCatalog(own.Actions))
+	require.Len(t, own.Actions, len(descriptors(sdkaction.ScopeType)))
+	l.run = func(ctx context.Context, _ *client, request resource.ActionRequest) (resource.Value, error) {
+		request.TypeTarget = nil
+		return own.Action(ctx, request)
+	}
+	require.Eventually(t, func() bool {
+		found := l.must(searchAction, map[string]any{})
+		require.Equal(t, "unknown", found["installs"])
+		return len(found["charts"].([]any)) == 1
+	}, 5*time.Second, 10*time.Millisecond)
+	versions := l.must(versionsAction, map[string]any{"source": "repo:lab", "name": "web"})
+	require.Equal(t, "unknown", versions["installs"])
+	require.Equal(t, []string{"unknown"}, column(versions["versions"], "fits"))
 }

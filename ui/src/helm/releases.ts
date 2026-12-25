@@ -5,9 +5,8 @@ import { rowOf } from './record';
 import { apiVersionOf, type ReleaseRow, type StoredObject } from './views/facts';
 
 export const RELEASES_PAGE = 'helm-releases', RELEASE_PAGE = 'helm-release', ROLLBACK_PAGE = 'helm-rollback', UPGRADE_PAGE = 'helm-upgrade', INSTALL_PAGE = 'helm-install', UNINSTALL_PAGE = 'helm-uninstall', RUN_PAGE = 'helm-run', RECOVERY_PAGE = 'helm-recovery';
-/** The pages of all clusters. They are read in no connection. */
+/** The pages of all clusters. They are read in no connection, as those of charts are. */
 export const ALL_RELEASES_PAGE = 'helm-all-releases', UPDATES_PAGE = 'helm-updates', VERSIONS_PAGE = 'helm-versions';
-export const isFleetPage = (page: string): boolean => [ALL_RELEASES_PAGE, VERSIONS_PAGE, UPDATES_PAGE].includes(page);
 /** The pages that are about one release. */
 export const releasePages: readonly string[] = [RELEASE_PAGE, ROLLBACK_PAGE, UPGRADE_PAGE, UNINSTALL_PAGE, RUN_PAGE, RECOVERY_PAGE];
 /** The name that the plugin's catalog gives the type. */

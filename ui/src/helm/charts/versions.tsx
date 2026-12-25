@@ -1,4 +1,4 @@
-import { Button, Chip, DataTable, DiffEditor, EmptyState, IconButton, Link, ListRows, LoadingBody, menuTrigger, MissingValue, SearchField, SectionCard, Select, Sheet, Stack, Status, Text, useMenu, type DataTableColumn } from '@omniviewdev/kit';
+import { Button, Chip, DataTable, DiffEditor, EmptyState, IconButton, Link, ListRows, LoadingBody, MissingValue, SearchField, SectionCard, Select, Sheet, Stack, Status, Text, type DataTableColumn } from '@omniviewdev/kit';
 import { useMemo, useState } from 'react';
 
 import { Age } from '../views/parts';
@@ -49,9 +49,12 @@ function Comparison({ asking, from }: { readonly asking: Asking; readonly from: 
 /** The upgrade of a release from the one version to the other. With several the person says which. */
 function UpgradeTo({ version, from, versions, act: { upgrade, origin } }: { readonly version: string; readonly from: string; readonly versions: ChartVersions; readonly act: ChartAct }) {
   const releases = upgrade ? versions.releases.filter(release => release.version === from && origin.standing(release) === 'ours' && isOlder(release, version)).sort(byName) : [];
-  const menu = useMenu(() => releases.map(release => ({ kind: 'action', id: `${release.namespace}/${release.name}`, label: release.name, metadata: release.namespace, onSelect: () => { upgrade?.(release); } })));
-  if (!releases.length) return null;
-  return releases.length === 1 ? <Button size="compact" icon="arrow-up" onClick={() => { upgrade?.(releases[0]); }}>{`Upgrade ${releases[0].name}…`}</Button> : <Button size="compact" icon="arrow-up" chevron {...menuTrigger(menu, 'releases')}>Upgrade…</Button>;
+  const [choosing, choose] = useState(false);
+  if (!releases.length || !upgrade) return null;
+  return releases.length === 1 ? <Link to={upgrade(releases[0])}>{`Upgrade ${releases[0].name}…`}</Link> : <>
+    <Button size="compact" icon="arrow-up" onClick={() => { choose(true); }}>Upgrade…</Button>
+    {choosing && <Sheet title={`Upgrade to ${version}`} icon="arrow-up" size="narrow" onClose={() => { choose(false); }}><ListRows label="Releases" rows={releases.map(release => ({ id: `${release.namespace}/${release.name}`, title: release.name, detail: release.namespace, to: upgrade(release) }))} /></Sheet>}
+  </>;
 }
 
 export function Versions({ asking, listing, from, now, act }: VersionsProps) {

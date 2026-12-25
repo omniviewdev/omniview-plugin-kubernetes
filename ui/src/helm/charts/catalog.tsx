@@ -8,6 +8,7 @@ import { age, amount, plural } from '../views/words';
 
 import type { Catalog } from './ask';
 import styles from './charts.module.css';
+import type { Compared } from './compared';
 import { chartTarget, isFault, isRegistry, sourceLabel, stateWords, type CatalogChart, type CatalogSource, type ChartRef, type SourceState } from './model';
 import { ChartChips, InstalledMark } from './parts';
 import { shows, sorts, type Show, type Sort } from './shows';
@@ -15,6 +16,10 @@ import { shows, sorts, type Show, type Sort } from './shows';
 type ViewProps = {
   readonly catalog: Catalog; readonly view: 'cards' | 'list'; readonly show: Show; readonly sort: Sort; readonly text: string; readonly source: string; readonly now: string;
   readonly change: (next: Params) => void; readonly showMore: () => void; readonly open: (ref: ChartRef) => void;
+  /** The cluster that the address names. */
+  readonly cluster: string | undefined;
+  /** The one that the marks of installed charts are of. */
+  readonly compared: Compared;
   /** All sources, or one of them. */
   readonly openSources: (source?: string) => void; readonly openReleases: () => void;
 };
@@ -37,8 +42,8 @@ function moveInResults(root: HTMLElement, event: KeyboardEvent) {
   else go(at - columns < 0 ? search : links[at - columns]);
 }
 
-const columnsOf = (matcher: Matcher | undefined, now: string): readonly DataTableColumn<CatalogChart>[] => [
-  { id: 'name', header: 'Chart', fit: 'id', lead: 28, required: true, text: ({ name }) => name, cell: ({ source, mark, name }) => <IdentityCell name={name} to={chartTarget({ source, mark, name })} lead={<ChartMark name={name} />} /> },
+const columnsOf = (matcher: Matcher | undefined, now: string, cluster: string | undefined): readonly DataTableColumn<CatalogChart>[] => [
+  { id: 'name', header: 'Chart', fit: 'id', lead: 28, required: true, text: ({ name }) => name, cell: ({ source, mark, name }) => <IdentityCell name={name} to={chartTarget({ source, mark, name, cluster })} lead={<ChartMark name={name} />} /> },
   { id: 'about', header: 'Description', fit: 'flex', text: ({ about }) => about ?? '', cell: ({ about, library, deprecated, installed, update }) => <span className={styles.about}>
     <ChartChips library={library} deprecated={deprecated}><InstalledMark installed={installed} update={update} /></ChartChips>
     <span className={styles.clip}>{about ? <Highlight text={about} matcher={matcher} /> : <MissingValue name="No description" />}</span></span> },
@@ -48,8 +53,8 @@ const columnsOf = (matcher: Matcher | undefined, now: string): readonly DataTabl
   { id: 'updated', header: 'Updated', fit: 'fixed', width: 88, cell: ({ created }) => created ? <Age at={created} now={now} /> : <MissingValue name="No date" /> },
 ];
 
-function Cards({ charts, now }: { readonly charts: readonly CatalogChart[]; readonly now: string }) {
-  return <CardGrid label="Charts" items={charts} getKey={({ key }) => key} renderCard={chart => <ResourceCard title={chart.name} to={chartTarget({ source: chart.source, mark: chart.mark, name: chart.name })} lead={<ChartMark name={chart.name} />}
+function Cards({ charts, now, cluster }: { readonly charts: readonly CatalogChart[]; readonly now: string; readonly cluster: string | undefined }) {
+  return <CardGrid label="Charts" items={charts} getKey={({ key }) => key} renderCard={chart => <ResourceCard title={chart.name} to={chartTarget({ source: chart.source, mark: chart.mark, name: chart.name, cluster })} lead={<ChartMark name={chart.name} />}
     status={<Text tone="muted" variant="caption">{chart.version}</Text>} meta={chart.about ?? 'No description'}
     actions={<span className={styles.foot}><span className={styles.clip}>{[chart.label, chart.created && age(chart.created, now)].filter(Boolean).join(' · ')}</span>
       <ChartChips library={chart.library} deprecated={chart.deprecated}><InstalledMark installed={chart.installed} update={chart.update} /></ChartChips></span>} />} />;
@@ -68,10 +73,10 @@ function OpenByName({ source, label, open }: { readonly source: string; readonly
 const wordsOf = (state: SourceState) => state === 'ready' ? 'Ready' : stateWords[state];
 const described = ({ state, matched, fetched }: CatalogSource, now: string) => state === 'ready' ? [amount(matched), fetched && `${age(fetched, now)} old`].filter(Boolean).join(' · ') : stateWords[state];
 
-export function CatalogView({ catalog: { charts, page, searching, refused, again }, view, show, sort, text, source, now, change, showMore, open, openSources, openReleases }: ViewProps) {
+export function CatalogView({ catalog: { charts, page, searching, refused, again }, view, show, sort, text, source, cluster, now, compared, change, showMore, open, openSources, openReleases }: ViewProps) {
   const root = useRef<HTMLDivElement>(null), sources = page?.sources ?? [], chosen = sources.find(({ id }) => id === source), faults = sources.filter(({ state }) => isFault(state)), coming = sources.filter(({ state }) => state === 'reading');
   const term = text.trim(), matcher = useMemo(() => { const made = createMatcher(term); return term && !('error' in made) ? made : undefined; }, [term]);
-  const columns = useMemo(() => columnsOf(matcher, now), [matcher, now]);
+  const columns = useMemo(() => columnsOf(matcher, now, cluster), [matcher, now, cluster]);
   const unheld = page?.installs === 'unknown' ? 'Releases not read' : undefined, matched = page?.matched ?? 0, filtered = term !== '' || show !== 'all' || source !== '';
   useEffect(() => {
     const place = root.current;
@@ -103,13 +108,15 @@ export function CatalogView({ catalog: { charts, page, searching, refused, again
         options={[{ value: 'all', label: 'All sources', description: page && amount(sources.reduce((sum, { matched: found }) => sum + found, 0)) }, ...sources.map(item => ({ value: item.id, label: item.label, description: described(item, now) })), ...(source && page && !chosen ? [{ value: source, label: sourceLabel(source), description: 'Not configured' }] : [])]} /></div>
       <div className={styles.pick}><RichSelect label="Show" value={show} onValueChange={next => { change({ show: next === 'all' ? undefined : next }); }}
         options={Object.entries(shows).map(([value, label]) => ({ value, label, disabledReason: value === 'installed' || value === 'updates' ? unheld : undefined }))} /></div>
+      {compared.choices.length > 0 && <div className={styles.pick}><RichSelect label="Installed in" value={compared.id ?? ''} onValueChange={cluster => { change({ cluster: cluster || undefined }); }}
+        options={[...(compared.id === undefined ? [{ value: '', label: 'Choose cluster' }] : []), ...compared.choices.map(({ id, name }) => ({ value: id, label: name }))]} /></div>}
     </WorkspaceToolbar>
     {refused && page && <Notice tone="warning" live="status" title={refused.message.replace(/\.$/, '')} actions={<Button size="compact" icon="refresh" onClick={again}>Retry</Button>} />}
     <div className={styles.results} data-results aria-busy={searching}>
       {!page && !refused ? <LoadingBody label="Charts" columns={3} />
         : !charts.length && (chosen ? chosen.state === 'reading' : coming.length > 0) ? <LoadingBody label="Charts" columns={3} />
         : !charts.length ? searching ? null : <div className={styles.message}>{empty}</div>
-        : view === 'cards' ? <div className={styles.cards}><Cards charts={charts} now={now} /></div>
+        : view === 'cards' ? <div className={styles.cards}><Cards charts={charts} now={now} cluster={cluster} /></div>
         : <div className={styles.table}><DataTable label="Charts" rows={charts} columns={columns} getRowKey={({ key }) => key} rowGlyph={20} rowsAreImmutable onRowActivate={({ source: of, name }) => { open({ source: of, name }); }} /></div>}
       {charts.length > 0 && <Stack direction="row" align="center" gap={12}>
         <CollectionFooter shown={charts.length} total={{ kind: 'exact', value: matched }} noun="chart" plural="charts" status={page?.installs === 'partial' ? { text: 'Installed: partial' } : undefined} />

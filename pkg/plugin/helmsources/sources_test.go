@@ -83,29 +83,23 @@ func (w *world) read(path string) string {
 
 func (w *world) try(id, action string, input map[string]any) (map[string]any, error) {
 	w.t.Helper()
-	if at := slices.IndexFunc(actions(), func(one sdkaction.Descriptor) bool { return one.ID == action }); id != "" && actions()[at].Scope == sdkaction.ScopeType {
+	if id != "" {
 		// It names its source as a parameter, so that the question can.
+		at := slices.IndexFunc(actions(), func(one sdkaction.Descriptor) bool { return one.ID == action })
 		more := map[string]any{"source": id}
-		if _, names := actions()[at].ParamsSchema.Properties["name"]; names {
+		if slices.Contains(actions()[at].ParamsSchema.Required, "name") {
+			more["name"] = "gone"
 			if source, _, err := w.m.find(id); err == nil {
 				more["name"] = source.entry.Name
-			} else {
-				more["name"] = "gone"
 			}
 		}
 		maps.Copy(more, input)
-		id, input = "", more
+		input = more
 	}
 	value, err := resource.ValueFromNative(input)
 	require.NoError(w.t, err)
 	request := resource.ActionRequest{Action: action, Input: value}
-	values := []string{domain}
-	if id == "" {
-		request.TypeTarget = &resource.TypeActionTarget{Type: Type, Scope: resource.QueryScope{{Dimension: "domain", Match: resource.ScopeOneOf, Values: &values}}}
-	} else {
-		request.Reference = resource.ResourceReference{Address: resource.ResourceAddress{Type: Type, ID: id, Scope: []resource.ScopeEntry{{Dimension: "domain", Value: domain}}}}
-	}
-	answer, err := Registration[struct{}](w.m).Action(w.t.Context(), nil, request)
+	answer, err := w.m.Actions().Action(w.t.Context(), request)
 	if err != nil {
 		told, _ := json.Marshal(err)
 		w.quiet(fmt.Sprintf("%v %s", err, told))
@@ -581,6 +575,20 @@ func TestANameThatLooksLikeAnother(t *testing.T) {
 	require.NotEqual(t, list["repo:shop"]["imitates"] == "", list["repo:sh0p"]["imitates"] == "", "one of the two is marked")
 }
 
+// The page of the sources is read in no connection, so it asks for the list as it asks for everything else, and gets what the records say.
+func TestTheListOfSourcesNeedsNoConnection(t *testing.T) {
+	w := newWorld(t)
+	w.repositories("repositories:\n- {name: shop, url: 'https://a.example.com'}\n- {name: team, url: 'https://b.example.com'}\n")
+	body := w.do("", listAction, map[string]any{})
+	listed := map[string]map[string]any{}
+	for _, one := range body["sources"].([]any) {
+		facts := one.(map[string]any)
+		listed[facts["id"].(string)] = facts
+	}
+	require.Equal(t, w.sources(), listed)
+	require.Empty(t, Registration[struct{}](w.m).Actions, "no action about a source is asked of a connection")
+}
+
 func TestActionsOfASource(t *testing.T) {
 	require.NoError(t, sdkaction.ValidateCatalog(actions()))
 	for _, one := range actions() {
@@ -604,7 +612,7 @@ func TestQuestionsNameTheSource(t *testing.T) {
 	} {
 		one := actions()[slices.IndexFunc(actions(), func(one sdkaction.Descriptor) bool { return one.ID == id })]
 		require.Equal(t, title, one.Confirmation.Title)
-		require.Equal(t, []any{sdkaction.ScopeType, sdkaction.EffectWrite}, []any{one.Scope, one.Effect}, id)
+		require.Equal(t, []any{sdkaction.ScopePlugin, sdkaction.EffectWrite}, []any{one.Scope, one.Effect}, id)
 		for _, name := range regexp.MustCompile(`\{params\.(\w+)\}`).FindAllStringSubmatch(title, -1) {
 			require.Contains(t, one.ParamsSchema.Required, name[1], id)
 			require.Equal(t, sdkaction.SchemaString, one.ParamsSchema.Properties[name[1]].Type)

@@ -12,7 +12,7 @@ import styles from '../views/views.module.css';
 import { age, amount, face, healthRank, helmRank, plural, standingFace, statusProps, when } from '../views/words';
 
 import type { Fleet } from './clusters';
-import { chartPageIn, releaseIn } from './links';
+import { releaseIn } from './links';
 import { emptyOf, factsOf, isWhole, useClusters } from './parts';
 import { grouped, groupingIn, groupOf, type FleetRow, type Grouping } from './rows';
 
@@ -46,7 +46,7 @@ function columnsOf(plugin: string, now: string, health: boolean, width: number):
     { id: 'status', header: 'Helm status', fit: 'fixed', width: 150, required: true, sortKind: 'number', sortKey: row => helmRank(row.status), cell: row => <Word face={helm(row)} /> },
     ...(health ? [{ id: 'health', header: 'Health', fit: 'fixed', width: 142, sortKind: 'number', sortKey: row => healthRank(healthOf(row.health)),
       cell: row => row.health.state === 'unknown' ? <MissingValue name="Not read" /> : <Status {...statusProps(healthFaceOf(row.health))}>{healthFaceOf(row.health).label}</Status> } satisfies DataTableColumn<FleetRow>] : []),
-    { id: 'chart', header: 'Chart', fit: 'flex', sortKey: row => row.chart, text: row => row.chart ?? '', cell: row => !row.chart ? missing(row, 'No chart') : row.since ? row.chart : <Link to={chartPageIn(plugin, row.cluster, { page: CHARTS_PAGE, params: { q: row.chart } })}>{row.chart}</Link> },
+    { id: 'chart', header: 'Chart', fit: 'flex', sortKey: row => row.chart, text: row => row.chart ?? '', cell: row => !row.chart ? missing(row, 'No chart') : row.since ? row.chart : <Link to={{ page: CHARTS_PAGE, params: { q: row.chart, cluster: row.cluster } }}>{row.chart}</Link> },
     { id: 'version', header: 'Version', fit: 'fixed', width: 88, sortKey: row => row.version, cell: row => row.version ?? missing(row, 'No version') },
     { id: 'app', header: 'App version', fit: 'fixed', width: 98, sortKey: row => row.app, cell: row => row.app ?? missing(row, 'No app version') },
     { id: 'updated', header: 'Updated', fit: 'fixed', width: 86, sortKind: 'number', sortKey: row => row.time || undefined, cell: row => row.updated ? <Age at={row.updated} now={now} /> : missing(row, 'No update time') },
