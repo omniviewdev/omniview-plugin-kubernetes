@@ -16,7 +16,7 @@ import real from './answers/upgrades.json';
 import { helmPages } from './contribution';
 import { installPlanOf, recoveryPlanOf, rollbackPlanOf, runOf, uninstallPlanOf, upgradePlanOf } from './operations';
 import type { ReleaseBinding } from './releases';
-import { lossIn } from './views/operations';
+import { lossIn, movedBetween, titleIn } from './views/operations';
 import { clock } from './views/words';
 
 // What a person reads and can do in each state of a rollback, an upgrade, an install, an uninstall, a run and a recovery. The host is a double: what it was asked is kept, and it answers what a test tells it to.
@@ -695,6 +695,14 @@ describe('the review', () => {
     await act(async () => { deliver(); });
     await settle();
     expect(said()).toContain('Plan changed: Deployment checkout');
+  });
+
+  it('calls a plan the same whose chart only drew other names and passwords', () => {
+    const { objects: [first, ...others], hooks } = upgrades.plan(), drawn = (name: string) => ({ ...first, id: `/ConfigMap//${name}`, name, renders: 'once' });
+    const plan = (name: string, more: object = {}) => upgradePlanOf(jsonToValue({ ...upgrades.plan(), digest: name, basis: 'same', objects: [first, ...others, drawn(name)], hooks: [...hooks, { ...hooks[0], id: `batch/Job//${name}`, name, renders: 'once' }], ...more }), answers.release, '2.10.0')!.plan;
+    expect(movedBetween(plan('one'), plan('two'))).toEqual([]);
+    expect(movedBetween(plan('one'), plan('two', { basis: 'other', objects: [...others, drawn('two')] }))).toEqual([titleIn(first!.id)]);
+    expect(movedBetween(plan('one'), plan('two', { basis: 'other' }))).toEqual(['a hidden value']);
   });
 
   it('cannot start while the connection is closed', async () => {

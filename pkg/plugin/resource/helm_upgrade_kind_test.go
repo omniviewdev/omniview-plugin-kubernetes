@@ -474,6 +474,10 @@ func TestKindUpgradeAppliesWhatWasReviewed(t *testing.T) {
 	}
 	require.Subset(t, ids, []string{"renders", "crds"})
 	time.Sleep(1100 * time.Millisecond) // Another second, so another text.
+	again := l.plan("color: blue", map[string]any{"wait": "hooks"})
+	require.NotEqual(t, plan["digest"], again["digest"])
+	require.Equal(t, plan["basis"], again["basis"], "nobody changed anything")
+	plan = again
 	l.in("annotate", "configmap", "web-config", "upgrade-lab.test/x=y")
 	require.NoError(t, <-l.start(plan))
 	stored := l.client("helm", "get", "manifest", "web")
@@ -483,6 +487,28 @@ func TestKindUpgradeAppliesWhatWasReviewed(t *testing.T) {
 	}
 	require.True(t, strings.HasSuffix(random, " red"), "it looked at the cluster when the plan was made")
 	require.Empty(t, l.kubectl("get", "crd", "things.upgrade-lab.test", "--ignore-not-found"), "Helm does not make it")
+}
+
+// The sentence of a revision that did not get ready names what it waited for, whichever client wrote it.
+func TestKindAFailureNamesWhatWasNotReady(t *testing.T) {
+	l := newUpgradeLab(t, "late")
+	says := func() string {
+		record, err := l.provider.Get(l.ctx, resourcev2.GetRequest{Route: l.route, Representation: "helm.release.detail", Reference: resourcev2.ResourceReference{Address: resourcev2.ResourceAddress{
+			Provider: l.catalog.Provider, Authority: "host", Type: helm.ReleaseType, ID: "web", Scope: []resourcev2.ScopeEntry{{Dimension: "namespace", Value: l.namespace}},
+		}}})
+		require.NoError(t, err)
+		return record.Body.Map["description"].String
+	}
+	require.Error(t, <-l.start(l.plan("image: registry.k8s.io/pause:no-such-tag", map[string]any{"onFailure": "leave"})))
+	require.Equal(t, `Upgrade "web" failed: not ready in time: Deployment web`, says())
+	for client, want := range map[string]string{"helm": `Upgrade "web" failed: timed out`, os.Getenv("HELM_ROLLBACK_HELM4"): `Upgrade "web" failed: not ready in time: Deployment web`} {
+		if client == "" {
+			continue
+		}
+		_, err := l.command(client, "-n", l.namespace, "upgrade", "web", filepath.Join(l.dir, "chart"), "--set", "image=registry.k8s.io/pause:no-such-tag", "--wait", "--timeout", "8s")
+		require.Error(t, err)
+		require.Equal(t, want, says(), client)
+	}
 }
 
 // Real charts of the public, planned from one version to a newer one. HELM_UPGRADE_PUBLIC turns it on: it needs a

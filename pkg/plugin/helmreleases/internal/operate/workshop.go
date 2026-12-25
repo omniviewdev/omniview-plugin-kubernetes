@@ -169,6 +169,8 @@ type maker struct {
 	looked  map[lookup]json.RawMessage
 	// refused is why a template got no answer to what it looked up.
 	refused string
+	// later is how far ahead the clock of the templates is.
+	later time.Duration
 }
 
 func (m *maker) say(c check) {

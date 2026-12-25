@@ -59,7 +59,7 @@ function commandsOf(facts: ReleaseFacts, act: ReleaseAct): PageHeaderCommands {
     menu: [...recovery, ...upgradeItem, ...reads, ...last],
   };
   const leads = newer !== undefined || !view;
-  return { primary: leads ? upgrade[0] : view, secondary: compare, menu: [...rollback, ...(leads ? [] : upgradeItem), ...reads, ...last], utility };
+  return { primary: leads ? upgrade[0] : view, secondary: [...(leads ? [] : upgrade), ...compare], menu: [...rollback, ...reads, ...last], utility };
 }
 
 type FrameProps = { readonly facts: ReleaseFacts; readonly act: ReleaseAct; readonly params: Params; readonly tab: ReleaseTab; readonly refreshing?: boolean | undefined; readonly children: ReactNode;

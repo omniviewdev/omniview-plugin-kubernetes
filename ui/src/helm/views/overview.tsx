@@ -5,7 +5,7 @@ import { Activity, drawsPods } from './activity';
 import { bySeverity, hasState, resourceColumn, stateColumn } from './contents';
 import { changeRows } from './differences';
 import { coverageLine, isUnanswered, nameOf, valueOf, whyNot, type HookMember, type Member, type ReleaseAct, type ReleaseFacts, type ReleaseViewProps } from './facts';
-import { isPod, isWorkload, titleOf, podStatus, podTail, stateWidth } from './objects';
+import { isWorkload, titleOf, podStatus, podTail, runsPod, stateWidth } from './objects';
 import { Age, CopyRequest, FactsCard, HookDetails, Needs, NoContents, PodName, Unknown, Unread, When, Word } from './parts';
 import { blockedBy, canWrite, chartLine, isRolling, isRunning, isUnfinished } from './standing';
 import { accessRequest, age, amount, clock, hookFace, rev, revRange, statusProps, when, writeRequest } from './words';
@@ -68,7 +68,7 @@ function templateOf(pod: Member, byId: ReadonlyMap<string, Member>) {
 /** The Pods that were found, or what is known of there being none. While nobody looked, the resources that Helm stored stand alone. */
 function Workloads({ facts, act }: { readonly facts: ReleaseFacts; readonly act: ReleaseAct }) {
   const { members, now, health, pods: looked } = facts;
-  const pods = useMemo(() => bySeverity(members.filter(item => isPod(item.ref))), [members]);
+  const pods = useMemo(() => bySeverity(members.filter(runsPod)), [members]);
   const byId = useMemo(() => new Map(members.map(item => [item.id, item])), [members]);
   // A Pod that says the name of its workload needs no column for it.
   const placed = pods.some(pod => !pod.ref.name.startsWith(rootOf(pod, byId).ref.name));

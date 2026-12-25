@@ -28,6 +28,8 @@ const workloads: Readonly<Record<string, readonly string[]>> = { apps: ['DaemonS
 export const isWorkload = ({ group, kind }: ObjectRef) => Object.hasOwn(workloads, group) && workloads[group].includes(kind);
 
 export const isPod = ({ group, kind }: ObjectRef) => group === '' && kind === 'Pod';
+/** A Pod that the release runs. The one of a hook, such as a test, is none. */
+export const runsPod = ({ ref, relation }: Member) => relation !== 'hook' && isPod(ref);
 
 /** What to say of an object, whether it was read or not. A hook has the result that Helm stored. */
 export function stateOf(member: Member): Face {
