@@ -326,7 +326,12 @@ func nativePrinterColumn(definition map[string]any) (resourcev2.ColumnHint, bool
 	var none resourcev2.ColumnHint
 	title, _ := definition["name"].(string)
 	expression, _ := definition["jsonPath"].(string)
-	if definition["format"] == "password" || strings.TrimSpace(title) == "" {
+	// A secret's text and encoded bytes are no column of a list.
+	switch definition["format"] {
+	case "password", "binary", "byte":
+		return none, false
+	}
+	if strings.TrimSpace(title) == "" {
 		return none, false
 	}
 	path, ok := nativeMemberPath(expression)

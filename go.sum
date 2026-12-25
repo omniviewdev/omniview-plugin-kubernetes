@@ -300,6 +300,8 @@ github.com/omniviewdev/grpc-go v1.85.1-0.20261221020036-f971715c210a h1:pWyS42wj
 github.com/omniviewdev/grpc-go v1.85.1-0.20261221020036-f971715c210a/go.mod h1:0rQrOD58yjal/0EaVbGBANindixsCZNQPDV3VKtaKuQ=
 github.com/omniviewdev/plugin-sdk v0.70.0 h1:m9DWdE09j2PsPDszUv3/Z94FzzGcJx4D6nT5EUArx24=
 github.com/omniviewdev/plugin-sdk v0.70.0/go.mod h1:0UEI2bhZVhLTP6OeyTNYXh8kTxlHCVomiYkvYlBsmOE=
+github.com/omniviewdev/plugin-sdk v0.71.0 h1:fs+VQj6gbSaGt1TajVFFEqJPpZ7gVkfndoneIX5dz1E=
+github.com/omniviewdev/plugin-sdk v0.71.0/go.mod h1:0UEI2bhZVhLTP6OeyTNYXh8kTxlHCVomiYkvYlBsmOE=
 github.com/onsi/ginkgo/v2 v2.33.1 h1:62XfWJbEIjPSCSDYrsCPP/SHcmH7O0M8ne8zfqQ2iz4=
 github.com/onsi/ginkgo/v2 v2.33.1/go.mod h1:+aXOY+vzZ5mu2iI2HpTZUPmM//oQfsNFX6gU9kNcA44=
 github.com/onsi/gomega v1.44.0 h1:eAiGl3Pw5jz5GQdDff0BcxYpAX1JxW8xD7mFUuwNfZQ=

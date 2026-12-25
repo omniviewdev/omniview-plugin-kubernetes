@@ -584,3 +584,45 @@ func TestNativeDefinitionWatchDeniedGivesNoHints(t *testing.T) {
 	require.Zero(t, signals)
 	require.Zero(t, hints.size())
 }
+
+func TestNativeConditionsWithNoStatusAreSaidSo(t *testing.T) {
+	read := func(members map[string]any) *resourcev2.ConditionsHint {
+		_, hint := newNativeSchema(map[string]any{"type": "object", "properties": map[string]any{"status": map[string]any{"type": "object", "properties": map[string]any{
+			"conditions": map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": members}},
+		}}}}).status()
+		return hint
+	}
+	word := map[string]any{"type": "string"}
+	hint := read(map[string]any{"type": word, "message": word, "lastTransitionTime": word})
+	require.NotNil(t, hint)
+	require.True(t, hint.WithoutStatus)
+	require.Empty(t, hint.Status)
+	require.Nil(t, read(map[string]any{"type": word, "message": word, "status": map[string]any{"type": "object"}}), "a status that cannot be drawn is not none")
+	require.Nil(t, read(map[string]any{"type": word}), "a name alone says nothing")
+
+	custom := nativeType{GVR: schema.GroupVersionResource{Group: "example.com", Version: "v1", Resource: "widgets"}, Definition: &nativeDefinitionHints{Conditions: hint}}
+	require.Empty(t, nativeTypePresentation(custom).StatusConditions)
+}
+
+func TestNativeArgoApplicationsDrawTheirSyncAndHealthAsStatuses(t *testing.T) {
+	columns := []resourcev2.ColumnHint{
+		{ID: "sync", Title: "Sync Status", Path: resourcev2.FieldPath{"status", "sync", "status"}, Cell: resourcev2.CellKindText},
+		{ID: "health", Title: "Health Status", Path: resourcev2.FieldPath{"status", "health", "status"}, Cell: resourcev2.CellKindText},
+	}
+	application := nativeType{GVR: schema.GroupVersionResource{Group: "argoproj.io", Version: "v1alpha1", Resource: "applications"}, Definition: &nativeDefinitionHints{Columns: columns}}
+	presentation := nativeTypePresentation(application)
+	require.Equal(t, resourcev2.CellKindStatus, presentation.Columns[0].Cell)
+	require.Equal(t, resourcev2.CellKindStatus, presentation.Columns[1].Cell)
+	require.Equal(t, resourcev2.FieldPath{"status", "health", "status"}, presentation.StatusField)
+	require.Equal(t, resourcev2.StatusRoleError, presentation.StatusRoles["Degraded"])
+	require.Equal(t, resourcev2.StatusRoleAttention, presentation.StatusRoles["OutOfSync"])
+	require.Equal(t, resourcev2.CellKindText, columns[0].Cell, "the definition's columns are as they were read")
+	require.NoError(t, presentation.Validate())
+}
+
+func TestNativeColumnsOfEncodedBytesAreLeftOut(t *testing.T) {
+	for _, format := range []string{"byte", "binary", "password"} {
+		_, kept := nativePrinterColumn(map[string]any{"name": "Bundle", "type": "string", "format": format, "jsonPath": ".spec.bundle"})
+		require.False(t, kept, format)
+	}
+}

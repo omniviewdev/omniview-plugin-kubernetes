@@ -108,7 +108,8 @@ func (s *nativeSchema) scalar(path resourcev2.FieldPath) bool {
 	return ok && nativeScalar(at)
 }
 
-// status reads what the schema declares under status: a phase word, and conditions with at least a type and a status.
+// status reads what the schema declares under status: a phase word, and conditions with at least a type and a status, or a
+// type and something to say of it where they declare no status at all (each is then listed while it holds).
 func (s *nativeSchema) status() (phase bool, conditions *resourcev2.ConditionsHint) {
 	root, _ := s.enter(nil, s.root)
 	status, _ := s.member(root, "status")
@@ -130,7 +131,14 @@ func (s *nativeSchema) status() (phase bool, conditions *resourcev2.ConditionsHi
 		Path: nativeConditionsPath, Type: member("type"), Status: member("status"),
 		Reason: member("reason"), Message: member("message"), Time: member("lastTransitionTime"),
 	}
-	if hint.Type == "" || hint.Status == "" {
+	if hint.Status == "" {
+		// A status that the schema declares and that cannot be drawn is not the same as none.
+		if _, declared := s.member(item, "status"); declared || hint.Reason == "" && hint.Message == "" {
+			return phase, nil
+		}
+		hint.WithoutStatus = true
+	}
+	if hint.Type == "" {
 		return phase, nil
 	}
 	return phase, &hint
