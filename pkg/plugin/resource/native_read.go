@@ -196,6 +196,8 @@ func nativeEnumerate(ctx context.Context, derive *facts.Native, client dynamic.I
 	budgetFull := false
 	// serverRemaining is how many objects the API server said remain after the last List the page took, when it said.
 	var serverRemaining *int64
+	// unpaged is the length of a whole collection that a count read was answered with.
+	unpaged := 0
 acquire:
 	for calls := 0; cursor.Slot < len(slots) && len(page.Records) < int(request.PageSize) && calls < int(request.PageSize)+len(slots); {
 		slot := slots[cursor.Slot]
@@ -246,7 +248,12 @@ acquire:
 			if len(page.Records) > 0 {
 				break
 			}
-			return resourcev2.SourcePage{}, resourcev2.NewError("RESOURCE_LIMIT", "The complete native source page exceeds the requested page size")
+			// A server that does not page (ComponentStatuses) answers a count read with the whole collection: its length is the count. No other page is cut, since what it left out could not be asked for again.
+			if request.PageSize != 1 || request.Cursor != nil || len(slots) != 1 {
+				return resourcev2.SourcePage{}, resourcev2.NewError("RESOURCE_LIMIT", "The complete native source page exceeds the requested page size")
+			}
+			unpaged = len(list.Items)
+			list.Items = list.Items[:1]
 		}
 		if continuation != "" && continuation == cursor.Continue {
 			return resourcev2.SourcePage{}, resourcev2.NewError("RESET_REQUIRED", "The API server did not advance the native source continuation")
@@ -359,6 +366,10 @@ acquire:
 		}
 	}
 	page.Count = nativePageCount(page, request.Cursor != nil, selector == "" && len(slots) == 1 && slots[0].name == "", serverRemaining)
+	if unpaged != 0 {
+		page.Count = nativeCount("exact", int64(unpaged))
+		page.Coverage = resourcev2.Coverage{Kind: "partial", Paths: []string{}, Reason: "The API server does not page this list: only its first object is here."}
+	}
 	if err := resourcev2.ValidateSourcePage(page); err != nil {
 		return resourcev2.SourcePage{}, err
 	}
