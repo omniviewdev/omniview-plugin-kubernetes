@@ -86,8 +86,8 @@ function podSections(): readonly DetailSection[] {
 
 const BARE = hostRecord({ metadata: { name: 'web', namespace: 'shop' }, spec: { containers: [{ name: 'app', image: 'nginx' }] }, status: { phase: 'Running' } });
 
-function overviewSections(): readonly DetailSection[] {
-  const context: ContextV1 = { plugin: 'kubernetes', route: { page: 'pod', connection: 'kind-test', params: { namespace: 'shop', name: 'web' } } };
+function overviewSections(panel?: ContextV1['panel']): readonly DetailSection[] {
+  const context: ContextV1 = { plugin: 'kubernetes', ...(panel === undefined ? {} : { panel }), route: { page: 'pod', connection: 'kind-test', params: { namespace: 'shop', name: 'web' } } };
   const { result } = renderHook(() => usePodPage(context));
   const overview = result.current.source.view?.tabs.overview;
   return overview?.kind === 'overview' ? overview.sections : [];
@@ -222,11 +222,11 @@ describe('CPU and memory on the Pod page', () => {
   it('says no metrics server, a refusal and still reading apart, with no value of 0', () => {
     host.history = both(refused('unsupported'));
 
-    host.current = both(refused('unsupported'));
-    expect(usage()).toMatchObject([{ note: 'No metrics server in this cluster.' }, { note: 'No metrics server in this cluster.' }]);
+    host.current = { 'cpu.usage': refused('unsupported'), 'memory.working_set': series([1024]) };
+    expect(usage()).toMatchObject([{ note: 'No metrics server in this cluster.' }, { value: '1 KiB' }]);
     cleanup();
     host.current = both(refused('denied'));
-    expect(usage()).toMatchObject([{ note: 'The cluster refused this metrics read.' }, {}]);
+    expect(section(podSections(), 'usage')).toMatchObject({ kind: 'kv', rows: [{ cell: { text: 'The cluster refused this metrics read.' } }] });
     cleanup();
     host.current = {};
     host.phase = 'loading';
@@ -275,11 +275,17 @@ describe('the page of a Pod that does not run', () => {
   const crashing = () => {
     const of = hostRecord({ metadata: { name: 'web', namespace: 'shop' }, spec: { containers: [{ name: 'app', image: 'nginx' }] }, status: { phase: 'Running', containerStatuses: [{ name: 'app', ready: false, restartCount: 5, state: { waiting: { reason: 'CrashLoopBackOff' } }, lastState: { terminated: { exitCode: 1, reason: 'Error', message: 'FATAL: no database' } } }] } });
     vi.mocked(read.usePod).mockReturnValue({ state: { kind: 'loaded' }, failure: undefined, pod: podDetail(of), record: of, currentRecord: of, deleted: false, live: true, refreshing: false, connect: async () => undefined, retry: async () => undefined, refresh: async () => undefined } as never);
-    return overviewSections();
+    return overviewSections({ logs: { open } } as unknown as ContextV1['panel']);
   };
+  const open = vi.fn();
 
   it('says what is wrong first, with the way to its log, and draws no usage', () => {
     const sections = [...crashing()].sort((a, b) => (a.priority ?? 50) - (b.priority ?? 50));
+    const problem = sections[0];
+    if (problem?.kind === 'list') {
+      problem.action?.onSelect();
+    }
+    expect(open).toHaveBeenCalledTimes(1);
     expect(sections[0]).toMatchObject({ id: 'problem', title: 'Problem', action: { label: 'Logs' }, rows: [{ lead: { label: 'CrashLoopBackOff' }, title: { text: 'app' }, detail: 'FATAL: no database' }] });
     expect(section(sections, 'usage')).toBeUndefined();
   });

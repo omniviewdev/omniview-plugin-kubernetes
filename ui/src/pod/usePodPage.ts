@@ -17,6 +17,7 @@ import { deletedTitle } from '../kinds/detail/text';
 import { objectTabContent, unfollowedOperation } from '../kinds/detail/view';
 import { podDefinition } from '../kinds/pods/definition';
 import type { KindFailureKind } from '../kinds/state';
+import { problemSection } from '../kinds/detail/problemSection';
 import { podReferences, podUnbounded } from '../metrics/bounds';
 import { usePodHistory, useUsageNow } from '../metrics/usage';
 import type { PodSubject } from '../podspec/subject';
@@ -29,6 +30,7 @@ import { usePod, type PodView } from './data/usePod';
 import { useDebugContainer } from './debug/useDebugContainer';
 import { usePodForward } from './forward/command';
 import { podLogsCommand } from './logs/command';
+import { podProblems } from './overview/problems';
 import { podOverview } from './overview/model';
 import { podView } from './overview/view';
 import { usePodShell } from './terminal/command';
@@ -106,7 +108,9 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
   const view = usePod({ pluginID: plugin, connectionID: connection.chosen?.id, namespace, name });
   const { pod, record, state, connect } = view;
   const forward = usePodForward({ plugin, panel, record, pod, name });
-  const usageNow = useUsageNow(plugin, record, podReferences, podUnbounded);
+  // What is wrong, from the Pod's own status. A Pod of which no container runs has nothing to measure.
+  const found = useMemo(() => (pod === undefined ? undefined : podProblems(pod, Date.now())), [pod]);
+  const usageNow = useUsageNow(plugin, record, podReferences, podUnbounded, found?.idle !== true);
   const usageHistory = usePodHistory(plugin, record);
   useEffect(() => {
     if (state.kind === 'disconnected') {
@@ -172,6 +176,8 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
           scope: connection.named ?? '',
           route,
         });
+  // The way to mend the first crash: the log of the container that stopped.
+  const logsOf = found?.crashed === undefined ? undefined : logs?.container(found.crashed);
   // The Containers tab: the Pod as the subject of the tab, and the page's own commands asked for one container or one port. The element holds nothing until the host shows the tab.
   const subject = useMemo((): PodSubject | undefined => (pod === undefined ? undefined : { mode: 'pod', pod, addressKey }), [pod, addressKey]);
   const containers =
@@ -204,6 +210,7 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
           resolve: detailTarget,
           release: releaseFact(release, pod.metadata.labels),
           usage: [...usageNow, ...usageHistory],
+          problem: problemSection(found?.problems ?? [], logsOf === undefined || logsOf.disabledReason !== undefined ? undefined : { label: 'Logs', onSelect: logsOf.onSelect }),
           ...(containers === undefined ? {} : { containers }),
           ...(placement === undefined ? {} : { placement }),
           secondaryTabs: {

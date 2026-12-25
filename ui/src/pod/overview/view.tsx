@@ -48,12 +48,13 @@ function tagsOf(models: readonly TagModel[]): readonly TagItem[] {
  * The facts of the Pod and its conditions share the first row, so that its readiness is read without a scroll; the tables follow, and the labels and annotations share the last. The containers and the volumes are the tables of the
  * Pod's template, drawn as the template of every workload is (`../../podspec/sections.tsx`), with what the platform says of each container.
  */
-function sectionsOf(overview: PodOverview, { resolve, release, usage = [] }: Pick<PodViewInputs, 'resolve' | 'release' | 'usage'>): readonly DetailSection[] {
+function sectionsOf(overview: PodOverview, { resolve, release, usage = [], problem }: Pick<PodViewInputs, 'resolve' | 'release' | 'usage' | 'problem'>): readonly DetailSection[] {
   const own: readonly DetailKvRow[] = overview.details.map((row) => ({ id: row.id, label: row.label, cell: { kind: 'text', text: row.text, ...(row.mono === true ? { mono: true } : {}) },
     // A name of another object has a line of its own.
     ...(row.id === 'node' || row.id === 'controller' ? { wide: true } : {}) }));
   const details = release === undefined ? own : [...own, release];
   const sections: ReadonlyArray<DetailSection | undefined> = [
+    problem,
     details.length === 0 ? undefined : { id: 'details', kind: 'kv', title: 'Details', priority: 10, columns: 2, labelWidth: 96, rows: paired(details) },
     conditionsSection(overview.conditions, 11),
     ...usage,
@@ -92,6 +93,8 @@ export type PodViewInputs = {
   /** The Containers tab: the content the host draws as given, and the number of containers on the tab. */
   readonly containers?: ContainersTabView | undefined;
   readonly secondaryTabs?: DetailView['tabs'];
+  /** What is wrong with the Pod, said first (`./problems.ts`). */
+  readonly problem?: DetailSection | undefined;
   /** What the Pod uses now and over the last hour (`../../metrics/usage.ts`). */
   readonly usage?: readonly DetailSection[] | undefined;
 };
@@ -99,7 +102,7 @@ export type PodViewInputs = {
 /** The page's view of the Pod: what the host draws while the object is there. A function of the Pod's overview, of the age the clock gives it and of the Logs and Forward port commands the page gives the header. */
 export function podView(
   overview: PodOverview,
-  { age, logs, forward, shell, debug, remove, objectOperation, placement, visual, resolve, release, containers, secondaryTabs, usage }: PodViewInputs,
+  { age, logs, forward, shell, debug, remove, objectOperation, placement, visual, resolve, release, containers, secondaryTabs, usage, problem }: PodViewInputs,
 ): DetailView {
   const operation = forward.operation ?? debug?.operation ?? shell.operation ?? objectOperation;
   // The sheets and dialogs of the page: the host mounts them once, in the top layer, whichever tab is shown.
@@ -121,7 +124,7 @@ export function podView(
     tabs: {
       overview: {
         kind: 'overview',
-        sections: sectionsOf(overview, { resolve, release, usage }),
+        sections: sectionsOf(overview, { resolve, release, usage, problem }),
         ...(placement === undefined || placement.overview.length === 0
           ? {}
           : { outlets: placement.overview }),
