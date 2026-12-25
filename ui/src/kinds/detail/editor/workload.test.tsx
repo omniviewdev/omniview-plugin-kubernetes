@@ -584,6 +584,16 @@ it.each<[string, (text: string) => string, RegExp]>([
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
 });
 
+it('prints why a local check failed, until the text is edited', async () => {
+  await mountEditor(<Page />);
+  fireEvent.change(source(), { target: { value: `${source().value}  broken: [` } });
+  fireEvent.click(screen.getByRole('button', { name: 'Check changes' }));
+  expect(printed('Check failed')).toHaveTextContent(/invalid yaml at line \d+/i);
+  expect(printed('Check failed')).toBeVisible();
+  editImage();
+  expect(screen.queryByText('Check failed', { selector: 'strong' })).toBeNull();
+});
+
 it('says a host without the run lane is too old, and keeps the draft', async () => {
   hostSupport.lane = false;
   await mountEditor(<Page />);
