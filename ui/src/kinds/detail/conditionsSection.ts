@@ -24,7 +24,9 @@ export function conditionsSection(rows: readonly ConditionRow[], priority: numbe
       lead: { kind: 'status', label: row.type, role: row.role },
       title: { kind: 'text', text: row.reason === undefined ? row.status : `${row.status} \u00b7 ${row.reason}` },
       ...(row.changedAt === undefined ? {} : { meta: { kind: 'age', at: row.changedAt } }),
-      ...(row.message === undefined ? {} : { tip: row.message, note: row.message }),
+      ...(row.message === undefined ? {} : { tip: row.message }),
+      // What the row may cut and the card holds whole.
+      ...((row.message ?? row.reason) === undefined ? {} : { note: row.message ?? row.reason }),
     })),
   };
 }

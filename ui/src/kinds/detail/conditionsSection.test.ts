@@ -29,6 +29,7 @@ describe('a condition is one line, whatever it says', () => {
     const message = 'x'.repeat(2000);
     expect(row({ ...broken, message })).toMatchObject({ tip: message, note: message });
     expect(row(ready)).not.toHaveProperty('note');
+    expect(row({ ...ready, reason: 'MinimumReplicasAvailable' })).toMatchObject({ note: 'MinimumReplicasAvailable' });
   });
 });
 
