@@ -231,6 +231,7 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 		close(tried)
 	}
 	var uid string // of the created Pod, when the server's answer says it
+	var lost bool  // the answer to the create never came: the server may store the Pod yet
 	left := shellRecord{Connection: connection, Namespace: namespace, Name: debugPodName, Node: nodeName, Machine: machineID(), PID: os.Getpid(), Created: time.Now().UTC()}
 	record := func() {
 		if err := recordShell(left); err != nil {
@@ -255,6 +256,9 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 			case delErr == nil:
 				log.Debugw(baseCtx, "node debug pod deleted", "resource_id", debugPodName)
 				forget()
+			case apierrors.IsNotFound(delErr) && lost:
+				// Not there now is not never: the record stays, and the next connect looks again.
+				delErr = nil
 			case apierrors.IsNotFound(delErr), apierrors.IsConflict(delErr):
 				// Already gone, or another Pod has its name: nothing left to clean up.
 				log.Debugw(baseCtx, "node debug pod already deleted", "resource_id", debugPodName)
@@ -285,6 +289,7 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 	record()                              // and recorded before it exists, so that a process that dies leaves its name
 	created, err := pods.Create(making, pod, metav1.CreateOptions{})
 	if err == nil || !refused(err) { // a refused Create stored nothing, and its name may be another's; any other end may have stored the Pod
+		lost = err != nil
 		defer cleanup()
 	} else {
 		forget()
