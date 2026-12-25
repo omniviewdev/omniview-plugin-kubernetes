@@ -213,7 +213,7 @@ func (m *Manager) probe(ctx context.Context, text, name string, options certific
 	}
 	out := map[string]any{
 		"kind": found.kind, "address": found.shown(), "id": found.id, "name": name, "cause": came.cause, "imitates": imitated(name, found.address()),
-		"plainHttp": found.plainHTTP || strings.HasPrefix(found.entry.URL, "http://"), "exists": "", "open": came.open,
+		"plainHttp": found.plainHTTP || strings.HasPrefix(found.entry.URL, "http://"), "exists": "", "open": came.open, "at": came.at(),
 	}
 	for _, source := range list {
 		if source.address() == found.address() {
@@ -623,7 +623,7 @@ func (m *Manager) checkLogin(ctx context.Context, id, username, password string)
 		came.cause = causeOpen
 	}
 	helper, words := placeFor(source, openLogins())
-	out := map[string]any{"cause": came.cause, "address": source.shown(), "store": words, "storePlain": helper == ""}
+	out := map[string]any{"cause": came.cause, "address": source.shown(), "store": words, "storePlain": helper == "", "at": came.at()}
 	if came.cause == "" {
 		if out["check"], err = m.tried.keep(attempt{id: source.id, tried: source.connection(), given: given}); err != nil {
 			return nil, err

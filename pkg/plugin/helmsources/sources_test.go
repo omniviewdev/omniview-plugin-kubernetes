@@ -6,12 +6,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	neturl "net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -81,6 +83,19 @@ func (w *world) read(path string) string {
 
 func (w *world) try(id, action string, input map[string]any) (map[string]any, error) {
 	w.t.Helper()
+	if at := slices.IndexFunc(actions(), func(one sdkaction.Descriptor) bool { return one.ID == action }); id != "" && actions()[at].Scope == sdkaction.ScopeType {
+		// It names its source as a parameter, so that the question can.
+		more := map[string]any{"source": id}
+		if _, names := actions()[at].ParamsSchema.Properties["name"]; names {
+			if source, _, err := w.m.find(id); err == nil {
+				more["name"] = source.entry.Name
+			} else {
+				more["name"] = "gone"
+			}
+		}
+		maps.Copy(more, input)
+		id, input = "", more
+	}
 	value, err := resource.ValueFromNative(input)
 	require.NoError(w.t, err)
 	request := resource.ActionRequest{Action: action, Input: value}
@@ -250,7 +265,7 @@ func TestARegistryWithALogin(t *testing.T) {
 			id := "oci:" + strings.TrimPrefix(address, "oci://")
 			require.Equal(t, "login", w.do("", probeAction, map[string]any{"address": address})["cause"])
 			require.Equal(t, id, w.do("", addAction, map[string]any{"address": address, "name": "team", "untested": true})["id"])
-			require.Equal(t, []Registry{{id, address}}, w.m.Registries())
+			require.Equal(t, []Registry{{id, "team", address}}, w.m.Registries())
 
 			checked := w.do(id, checkAction, map[string]any{"username": user, "password": secret})
 			require.Equal(t, helper == "", checked["storePlain"])
@@ -579,6 +594,52 @@ func TestActionsOfASource(t *testing.T) {
 		at := slices.IndexFunc(actions(), func(one sdkaction.Descriptor) bool { return one.ID == id })
 		require.Equal(t, asks, actions()[at].Confirmation != nil, id)
 	}
+}
+
+// A question says what a person knows a source by. Nobody types an id, and no cluster is the target.
+func TestQuestionsNameTheSource(t *testing.T) {
+	for id, title := range map[string]string{
+		loginAction: "Store login for {params.address}: {params.store}?", allowAction: "Send login of {params.name} to {params.address}?",
+		logoutAction: "Log out of {params.name}?", removeAction: "Remove {params.name}?",
+	} {
+		one := actions()[slices.IndexFunc(actions(), func(one sdkaction.Descriptor) bool { return one.ID == id })]
+		require.Equal(t, title, one.Confirmation.Title)
+		require.Equal(t, []any{sdkaction.ScopeType, sdkaction.EffectWrite}, []any{one.Scope, one.Effect}, id)
+		for _, name := range regexp.MustCompile(`\{params\.(\w+)\}`).FindAllStringSubmatch(title, -1) {
+			require.Contains(t, one.ParamsSchema.Required, name[1], id)
+			require.Equal(t, sdkaction.SchemaString, one.ParamsSchema.Properties[name[1]].Type)
+		}
+	}
+	w := newWorld(t)
+	w.repositories("repositories:\n- {name: a, url: 'https://a.example.com'}\n- {name: b, url: 'https://b.example.com'}\n")
+	for _, action := range []string{removeAction, logoutAction} {
+		_, err := w.try("repo:a", action, map[string]any{"name": "b"})
+		require.Equal(t, "CONFLICT", resource.ErrorCode(err), "the question named another source")
+	}
+	require.Len(t, w.sources(), 2)
+}
+
+// The index is on another server that wants the login too. That one is named, and nothing calls the login wrong.
+func TestALoginThatAnotherServerWants(t *testing.T) {
+	w := newWorld(t)
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer other.Close()
+	home := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !signedIn(r) {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		http.Redirect(w, r, other.URL+"/files/index.yaml", http.StatusFound)
+	}))
+	defer home.Close()
+	found := w.do("", probeAction, map[string]any{"address": home.URL, "username": user, "password": secret})
+	require.Equal(t, []any{"elsewhere", other.URL + "/files"}, []any{found["cause"], found["at"]})
+	require.NotContains(t, found, "check")
+	w.do("", addAction, map[string]any{"address": home.URL, "name": "a", "untested": true})
+	checked := w.do("repo:a", checkAction, map[string]any{"username": user, "password": secret})
+	require.Equal(t, []any{"elsewhere", other.URL + "/files"}, []any{checked["cause"], checked["at"]})
 }
 
 // told keeps what a follower was sent.

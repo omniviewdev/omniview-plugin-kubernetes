@@ -17,6 +17,13 @@ const maxInstalled = 500
 
 type installed struct{ name, version, app string }
 
+// is says whether a version of a source can be the installed one: the same number, and the same version of the app where
+// both state one.
+func (c installed) is(v version) bool {
+	app := plain(c.app, manifests.MaxText)
+	return v.text == c.version && (app == "" || v.app == "" || v.app == app)
+}
+
 func installedIn(charts any) ([]installed, error) {
 	items, ok := charts.([]any)
 	if !ok || len(items) > maxInstalled {
@@ -103,11 +110,9 @@ func (o offer) answer(at int, c installed) map[string]any {
 // source tells more of them than their numbers.
 func look(versions []version, c installed, described bool) offer {
 	out := offer{deprecated: versions[0].deprecated}
-	app := plain(c.app, manifests.MaxText)
 	for _, v := range versions {
-		same := v.text == c.version
-		out.has = out.has || same
-		out.listed = out.listed || described && same && (app == "" || v.app == "" || v.app == app)
+		out.has = out.has || v.text == c.version
+		out.listed = out.listed || described && c.is(v)
 	}
 	stable := slices.IndexFunc(versions, func(v version) bool { number, _, _ := strings.Cut(v.text, "+"); return !strings.Contains(number, "-") })
 	if stable < 0 {

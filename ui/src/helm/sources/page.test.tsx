@@ -101,7 +101,7 @@ it('sends a typed login once by the quiet lane, and has the word for it stored',
   await press('Log in');
   const checks = sent(call).filter(({ action }) => action === 'helm.source.login.check');
   expect(checks).toEqual([{ action: 'helm.source.login.check', id: 'repo:vault', input: { username: USER, password: SECRET } }]);
-  expect(sent(start)).toEqual([{ action: 'helm.source.login', id: 'repo:vault', input: { check: 'WORD', address: 'https://vault.example.com', store: 'Plain text in repositories.yaml' } }]);
+  expect(sent(start)).toEqual([{ action: 'helm.source.login', id: undefined, input: { source: 'repo:vault', check: 'WORD', address: 'https://vault.example.com', store: 'Plain text in repositories.yaml' } }]);
   expect(document.querySelector('dialog')).toBeNull();
   quiet(page.params());
 });
@@ -157,7 +157,7 @@ it('looks at an address before it adds it, and stores its login as a second step
   await press('Add source');
   expect(sent(start)).toEqual([
     { action: 'helm.source.add', id: undefined, input: { address: 'oci://ghcr.io/team', name: 'team', untested: true } },
-    { action: 'helm.source.login', id: 'oci:ghcr.io/team', input: { check: 'WORD', address: 'oci://ghcr.io/team', store: 'Credential helper vault' } },
+    { action: 'helm.source.login', id: undefined, input: { source: 'oci:ghcr.io/team', check: 'WORD', address: 'oci://ghcr.io/team', store: 'Credential helper vault' } },
   ]);
   expect(page.params()).toEqual({ source: 'oci:ghcr.io/team' });
   quiet(page.params());
@@ -175,6 +175,71 @@ it('forgets what was found once the address changes, and says at the field what 
   await type('Address', 'https://b.example.com');
   expect(said()).not.toContain('2 charts');
   expect(() => button('Add source')).toThrow();
+});
+
+it('shows a result only for exactly what was checked, says what it asks, and stops', async () => {
+  await show();
+  const waiting: { readonly input: Record<string, unknown>; readonly signal: AbortSignal | undefined; readonly end: (body: object) => void }[] = [], former = call.getMockImplementation()!;
+  call.mockImplementation(async options => options.request.action !== 'helm.source.probe' ? former(options)
+    : new Promise(resolve => { waiting.push({ input: valueToJSON(options.request.input!) as Record<string, unknown>, signal: options.signal, end: body => { resolve(jsonToValue(body as never)); } }); }));
+  const found = (name: string, charts: number) => ({ kind: 'repository', address: `https://${name}.example.com`, name, cause: '', charts }), end = async (at: number, body: object) => { await act(async () => { waiting[at].end(body); }); await settle(); };
+  await press('Add source…');
+  await type('Address', 'https://slow.example.com');
+  await press('Check');
+  expect(said()).toContain('Asking slow.example.com');
+  await type('Address', 'https://next.example.com');
+  expect(waiting[0].signal?.aborted).toBe(true);
+  await end(0, found('slow', 4));
+  expect(said()).not.toContain('4 charts');
+  expect(() => button('Add source')).toThrow();
+  // The next one can be checked at once, and its answer counts.
+  await press('Check');
+  await end(1, found('next', 7));
+  expect(said()).toContain('7 charts');
+  // Another option, or another login, is another question.
+  await press('Connection');
+  fireEvent.click(document.querySelector('[role="checkbox"], input[type="checkbox"]')!);
+  await settle();
+  expect(said()).not.toContain('7 charts');
+  await press('Check');
+  await end(2, { ...found('next', 0), cause: 'login' });
+  await type('User name', USER);
+  expect(document.querySelector('dialog')?.textContent).not.toContain('Login needed');
+  await type('Password or token', SECRET);
+  await press('Check');
+  await type('Password or token', 'other');
+  await end(3, { ...found('next', 9), check: 'WORD' });
+  expect(said()).not.toContain('9 charts');
+  await press('Check');
+  await press('Stop');
+  expect(waiting[4].signal?.aborted).toBe(true);
+  expect(said()).not.toContain('Asking');
+});
+
+it('stores no login that was changed while the server was asked', async () => {
+  await show({ source: 'repo:vault' });
+  const { promise, resolve } = Promise.withResolvers<never>();
+  call.mockImplementation(async ({ request }) => request.action === 'helm.source.login.check' ? promise : jsonToValue(answers[request.action] as never));
+  await press('Log in…');
+  await type('User name', USER);
+  await type('Password or token', SECRET);
+  await press('Log in');
+  await type('Password or token', 'other');
+  await act(async () => { resolve(jsonToValue({ cause: '', address: 'https://vault.example.com', store: 'x', check: 'WORD' }) as never); });
+  await settle();
+  expect(start).not.toHaveBeenCalled();
+  expect(document.querySelector('dialog')).not.toBeNull();
+});
+
+it('names the other server that wants the login', async () => {
+  await show({ source: 'repo:vault' });
+  answers['helm.source.login.check'] = { cause: 'elsewhere', at: 'https://files.example.com/x', address: 'https://vault.example.com', store: 'x' };
+  await press('Log in…');
+  await type('User name', USER);
+  await type('Password or token', SECRET);
+  await press('Log in');
+  expect(said()).toContain('Login needed at https://files.example.com/x');
+  expect(said()).not.toContain('Login refused');
 });
 
 it('shows how far each source of a refresh is, and stops it', async () => {
@@ -214,7 +279,7 @@ it('names the address that got no login, and has the host ask before it does', a
   expect(said()).toContain('Docker');
   start.mockResolvedValue({ status: 'ok', value: jsonToValue({}) });
   await press('Send login…');
-  expect(sent(start)).toEqual([{ action: 'helm.source.login.allow', id: 'repo:files', input: { address: 'https://files.example.com/other' } }]);
+  expect(sent(start)).toEqual([{ action: 'helm.source.login.allow', id: undefined, input: { source: 'repo:files', name: 'files', address: 'https://files.example.com/other' } }]);
 });
 
 it('shows the person an address that only can have a token, and copies and records the masked one', async () => {
@@ -244,7 +309,7 @@ it('has the host ask before it removes a source, and stays when the person said 
   await press('More actions');
   fireEvent.click([...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.includes('Remove…'))!);
   await settle();
-  expect(sent(start)).toEqual([{ action: 'helm.source.remove', id: 'repo:shop', input: {} }]);
+  expect(sent(start)).toEqual([{ action: 'helm.source.remove', id: undefined, input: { source: 'repo:shop', name: 'shop' } }]);
   expect(page.params()).toEqual({ source: 'repo:shop' });
 });
 

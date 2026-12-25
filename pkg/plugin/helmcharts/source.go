@@ -31,7 +31,7 @@ const (
 
 // Registry is a source that the plugin keeps itself, because the Helm client has no list of them. Its address is one to
 // show.
-type Registry struct{ ID, Address string }
+type Registry struct{ ID, Name, Address string }
 
 // source is a place that charts come from. It has one id everywhere.
 type source struct {
@@ -75,16 +75,19 @@ func (m *Module) configured() ([]source, error) {
 		return nil, err
 	}
 	out := make([]source, 0, len(repositories))
-	registry := func(id, address string) {
-		label := registryLabel(id)
-		if label != "" && !slices.ContainsFunc(out, func(s source) bool { return s.id == id }) {
+	registry := func(id, name, address string) {
+		label := plain(name, 253)
+		if label == "" {
+			label = registryLabel(id)
+		}
+		if registryLabel(id) != "" && !slices.ContainsFunc(out, func(s source) bool { return s.id == id }) {
 			out = append(out, source{id: id, label: label, address: address})
 		}
 	}
 	paths := make([]string, 0, len(repositories))
 	for _, r := range repositories {
 		if r.Index == "" {
-			registry(r.ID, r.Address)
+			registry(r.ID, r.Name, r.Address)
 			continue
 		}
 		paths = append(paths, r.Index)
@@ -92,7 +95,7 @@ func (m *Module) configured() ([]source, error) {
 	}
 	if m.registries != nil {
 		for _, r := range m.registries() {
-			registry(r.ID, r.Address)
+			registry(r.ID, r.Name, r.Address)
 		}
 	}
 	m.indexes.keep(paths)

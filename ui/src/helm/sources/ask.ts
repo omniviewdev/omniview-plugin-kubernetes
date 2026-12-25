@@ -8,18 +8,16 @@ import { addressesIn, DOMAIN, progressIn, SOURCE_FORMAT, SOURCE_TYPE, sourceIn, 
 
 // How the page asks for the sources and changes them. A typed login goes through `ask` alone, the quiet call whose input the host neither records nor shows. What is recorded or asked about has a word that stands for it.
 
-/** One source as the host gave it, one that was just made, or all of them. */
-export type About = Subject | { readonly route: HostRecord['route']; readonly reference: HostRecord['record']['reference'] };
 type Input = Readonly<Record<string, string | boolean | readonly string[]>>;
-const requestOf = (subject: About, action: string, input: Input) =>
-  ({ route: subject.route, action, input: jsonToValue(input), ...('typeTarget' in subject ? { typeTarget: subject.typeTarget } : { reference: 'reference' in subject ? subject.reference : subject.record.reference }) });
+const requestOf = (subject: Subject, action: string, input: Input) =>
+  ({ route: subject.route, action, input: jsonToValue(input), ...('typeTarget' in subject ? { typeTarget: subject.typeTarget } : { reference: subject.record.reference }) });
 /** Why something did not work, with the field that is wrong. */
 export type Fault = { readonly text: string; readonly field?: string | undefined };
 export type Said<T> = { readonly value: T; readonly fault?: undefined } | { readonly fault: Fault; readonly value?: undefined } | { readonly fault?: undefined; readonly value?: undefined };
 
 const plain = (text: string) => text.replace(/\.$/, '');
 /** A quiet read. */
-export async function ask<T>(plugin: string, subject: About, action: string, input: Input, read: (body: unknown) => T | undefined, signal?: AbortSignal): Promise<Said<T>> {
+export async function ask<T>(plugin: string, subject: Subject, action: string, input: Input, read: (body: unknown) => T | undefined, signal?: AbortSignal): Promise<Said<T>> {
   try {
     const value = read(valueToJSON(await callAction({ pluginID: plugin, request: requestOf(subject, action, input), ...(signal ? { signal } : {}) })));
     return value === undefined ? { fault: { text: 'Answer not verified' } } : { value };
@@ -30,7 +28,7 @@ export async function ask<T>(plugin: string, subject: About, action: string, inp
   }
 }
 /** A change. The host records it, and asks the person when it stores or deletes a login or removes a source. Nothing at all: the person said no, or stopped it. */
-export async function change<T>(plugin: string, subject: About, action: string, input: Input, read: (body: unknown) => T | undefined, signal?: AbortSignal): Promise<Said<T>> {
+export async function change<T>(plugin: string, subject: Subject, action: string, input: Input, read: (body: unknown) => T | undefined, signal?: AbortSignal): Promise<Said<T>> {
   const outcome = await runAction({ pluginID: plugin, request: requestOf(subject, action, input), ...(signal ? { signal } : {}) });
   if (outcome.status === 'cancelled' || outcome.status === 'denied') return {};
   if (outcome.status === 'error') { const [field, text] = Object.entries(outcome.fields ?? {})[0] ?? []; return { fault: { text: plain(text ?? outcome.message), field: field?.slice(1) } }; }

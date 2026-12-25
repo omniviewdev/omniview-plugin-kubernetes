@@ -123,9 +123,15 @@ func (m *Module) search(ctx context.Context, q query, installs Installs) (map[st
 	if err != nil {
 		return nil, err
 	}
-	releases := make(map[string][]string, len(installs.Releases))
+	releases := make(map[string][]inUse, len(installs.Releases))
 	for _, r := range installs.Releases {
-		releases[r.Chart] = append(releases[r.Chart], r.Version)
+		c := installed{r.Chart, r.Version, r.App}
+		at := slices.IndexFunc(releases[r.Chart], func(known inUse) bool { return known.installed == c })
+		if at < 0 {
+			at = len(releases[r.Chart])
+			releases[r.Chart] = append(releases[r.Chart], inUse{installed: c, homes: m.homes(sources, c)})
+		}
+		releases[r.Chart][at].count++
 	}
 	total := 0
 	var found []match
@@ -220,12 +226,29 @@ func (q query) order(a, b match) int {
 	return cmp.Or(cmp.Compare(a.rank, b.rank), cmp.Compare(last(a), last(b)), byName())
 }
 
-// installed counts the releases with a version that this source lists, and says whether one is older than the newest.
-func (c *chart) installed(versions []string) (count int, update bool) {
-	for _, text := range versions {
-		if at := c.place(text); at >= 0 {
+// inUse is a chart that runs in one version, with how many releases have it and how many sources can be theirs.
+type inUse struct {
+	installed
+	count, homes int
+}
+
+// homes counts the sources that an installed chart can be from.
+func (m *Module) homes(sources []searched, c installed) (count int) {
+	for _, s := range sources {
+		if versions := m.known(s, c.name); versions != nil && slices.ContainsFunc(versions, c.is) {
 			count++
-			update = update || c.stable && at > c.newest
+		}
+	}
+	return count
+}
+
+// installed counts the releases with a version that this source lists, and says whether one is older than the newest. With
+// two sources that have it nobody knows whose it is, so none of them has an update for it.
+func (c *chart) installed(all []inUse) (count int, update bool) {
+	for _, r := range all {
+		if at := slices.IndexFunc(c.versions, r.is); at >= 0 {
+			count += r.count
+			update = update || r.homes == 1 && c.stable && at > c.newest
 		}
 	}
 	return count, update
@@ -314,14 +337,8 @@ func (m *Module) versions(ctx context.Context, id, name, cluster string, install
 		if r.Chart != name {
 			continue
 		}
-		// This is about the chart that a person looks at. That a release came from here is nowhere stored.
-		listed := slices.ContainsFunc(list, func(v version) bool { return v.text == r.Version })
-		if listed {
-			counts[r.Version]++
-		}
-		releases = append(releases, map[string]any{
-			"namespace": r.Namespace, "name": r.Name, "version": r.Version, "listed": listed,
-		})
+		counts[r.Version]++
+		releases = append(releases, map[string]any{"namespace": r.Namespace, "name": r.Name, "version": r.Version, "appVersion": r.App})
 	}
 	told := make([]any, 0, min(len(list), maxVersions))
 	for _, v := range list[:min(len(list), maxVersions)] {
@@ -331,7 +348,7 @@ func (m *Module) versions(ctx context.Context, id, name, cluster string, install
 		}
 		told = append(told, one)
 	}
-	return map[string]any{"address": s.address, "state": state, "versions": told, "total": int64(len(list)), "partial": partial, "cluster": cluster, "installs": installs.state(), "releases": releases}, nil
+	return map[string]any{"address": s.address, "label": s.label, "state": state, "versions": told, "total": int64(len(list)), "partial": partial, "cluster": cluster, "installs": installs.state(), "releases": releases}, nil
 }
 
 // stateOf says what a registry that listed no tags is, or nothing for an error that is about something else.

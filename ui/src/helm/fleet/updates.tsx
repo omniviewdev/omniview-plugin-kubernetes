@@ -1,7 +1,7 @@
 import { Badge, Button, Checkbox, Chip, ColumnChooser, IdentityCell, InspectorPanel, Link, ListRows, MissingValue, Notice, PageHeader, ResourceGlyph, Stack, Status, Text, useMenu, WorkspaceToolbar, type DataTableColumn, type DataViewState, type ListRow } from '@omniviewdev/kit';
 import { useCallback, useMemo, useRef, useState } from 'react';
 
-import { CHARTS_PAGE, chartTarget, sourceLabel } from '../charts/model';
+import { CHARTS_PAGE, chartTarget } from '../charts/model';
 import { UPDATES_PAGE } from '../releases';
 import { SOURCES_PAGE } from '../sources/facts';
 import { Collection, Totals, type Facet } from '../views/collection';
@@ -29,7 +29,7 @@ function reviewOf(plugin: string, row: UpdateRow) {
 const unclear = ({ verdict }: UpdateRow) => verdict === 'Several sources' || verdict === 'Source?';
 const roles: Partial<Record<Verdict, 'attention' | 'info'>> = { Major: 'attention', Minor: 'info', Patch: 'info', 'Several sources': 'attention', 'Source?': 'attention' };
 const Step = ({ word }: { readonly word: Verdict }) => { const role = roles[word]; return role ? <Status role={role}>{word}</Status> : <Text tone="muted">{word}</Text>; };
-const sourcesOf = ({ from, offers }: UpdateRow) => (from ? [from] : offers).map(({ source }) => sourceLabel(source)).join(', ');
+const sourcesOf = ({ from, offers }: UpdateRow) => (from ? [from] : offers).map(({ label }) => label).join(', ');
 /** A cluster that is connected, to read the pages about charts in. */
 const hereIn = (line: UpdateLine) => (line.group?.rows ?? [line]).find(({ since }) => !since)?.cluster;
 /** The chart in the source that a release is from, else a search for its name in all of them. */
@@ -73,7 +73,7 @@ const facets: readonly Facet<UpdateRow>[] = [
   { id: 'step', label: 'Step', read: row => row.verdict },
   { id: 'cluster', label: 'Cluster', read: row => row.clusterLabel },
   { id: 'chart', label: 'Chart', read: row => row.unread ? 'Unknown' : row.chart },
-  { id: 'source', label: 'Source', read: row => row.from ? sourceLabel(row.from.source) : (row.offers.length ? 'Not known' : undefined) },
+  { id: 'source', label: 'Source', read: row => row.from ? row.from.label : (row.offers.length ? 'Not known' : undefined) },
   { id: 'deprecated', label: 'Deprecated', read: row => row.deprecated ? 'Yes' : 'No' },
   { id: 'namespace', label: 'Namespace', read: row => row.namespace },
 ];
@@ -87,9 +87,9 @@ function OffersPanel({ plugin, rows, now, sources, fetched, choices, close }: { 
   const line = (offer: Offer): ListRow => {
     const at = fetched.get(offer.source), taken = rows.every(row => row.from === offer || (row.chosen && row.from?.source === offer.source));
     return {
-      id: offer.source, title: [sourceLabel(offer.source), offer.newest].filter(Boolean).join(' · '), meta: taken ? <Chip tone="info">{first.chosen ? 'Chosen' : 'Source'}</Chip> : undefined,
+      id: offer.source, title: [offer.label, offer.newest].filter(Boolean).join(' · '), meta: taken ? <Chip tone="info">{first.chosen ? 'Chosen' : 'Source'}</Chip> : undefined,
       detail: [offer.step, offer.deprecated && 'Deprecated', `${offer.has ? 'Has' : 'Does not have'} ${first.version ?? ''}`, at && `${age(at, now)} ago`].filter(Boolean).join(' · '),
-      aside: taken ? undefined : <Button size="row" onClick={() => { use(sources.find(({ id }) => id === offer.source)); }}>{`Use ${sourceLabel(offer.source)}`}</Button>,
+      aside: taken ? undefined : <Button size="row" onClick={() => { use(sources.find(({ id }) => id === offer.source)); }}>{`Use ${offer.label}`}</Button>,
     };
   };
   return <InspectorPanel title={one ? first.name : first.chart ?? 'Unknown'} icon="package" meta={one ? `${first.clusterLabel} / ${first.namespace}` : plural(rows.length, 'release')} onClose={close}
@@ -142,7 +142,7 @@ export function Updates({ plugin, fleet, rows: all, comparison, choices, params,
   });
   const base = emptyOf(fleet, control, 'No Helm releases');
   const usable = sources.filter(source => source.state === 'ready'), silent = sources.filter(source => source.state === 'none' || source.state === 'failed').length;
-  const empty: DataViewState = !all.length ? base : state === 'reading' || checking ? { kind: 'loading' } : state === 'failed' ? { kind: 'empty', title: 'Sources not read' }
+  const empty: DataViewState = !all.length || !through ? base : state === 'reading' || checking ? { kind: 'loading' } : state === 'failed' ? { kind: 'empty', title: 'Sources not read' }
     : !sources.length ? { kind: 'empty', title: 'No chart sources' } : !usable.length ? { kind: 'empty', title: 'No index', action: fetchAll && { label: 'Refresh indexes', onSelect: fetchAll } } : { kind: 'empty', title: 'Up to date' };
   const looked = state === 'ready' && usable.length > 0, oldest = usable.map(source => source.fetched).filter(at => at !== undefined).sort()[0];
   const link = (conditions: Record<string, string>) => ({ page: UPDATES_PAGE, params: conditions });

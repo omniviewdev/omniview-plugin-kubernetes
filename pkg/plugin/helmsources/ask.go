@@ -52,6 +52,7 @@ const (
 	causeOpen        = "open"   // A login was typed, and the server asks for none.
 	causeReader      = "reader" // The process that reads an index did not run.
 	causeBrowser     = "browser"
+	causeElsewhere   = "elsewhere" // It led to another server, and that one wants a login.
 )
 
 const (
@@ -159,6 +160,14 @@ func (a *answer) end() {
 	}
 }
 
+// at is the other server that wants a login, to show, or nothing.
+func (a *answer) at() string {
+	if a.cause != causeElsewhere {
+		return ""
+	}
+	return PublicAddress(aroundPackage(a.from, a.from))
+}
+
 // ask asks a source with a login, or with the one that Helm would take when given is empty.
 func (m *Manager) ask(ctx context.Context, source configured, given auth.Credential) *answer {
 	ctx, cancel := context.WithTimeout(ctx, askTime)
@@ -207,6 +216,9 @@ func (m *Manager) askRepository(ctx context.Context, source configured, given au
 		return first
 	}
 	out := m.fetchIndex(ctx, source, client, home, given)
+	if out.cause == causeRefused && out.from != nil && !sameOrigin(home, out.from) {
+		out.cause = causeElsewhere // The login did not go there, so nobody refused it.
+	}
 	if out.cause == "" && !Within(home, out.from) {
 		out.end()
 		out.cause, out.place = causeRedirect, nil // Another server answered, and it did not see the login.

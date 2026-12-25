@@ -11,7 +11,7 @@ import { ReadmeText } from '../views/readme';
 import { useFile, type Asking } from './ask';
 import type { ChartAct, Origin } from './chart';
 import styles from './charts.module.css';
-import { chartTarget, isOlder, sourceLabel, type ChartVersions, type Contents, type InstalledRelease } from './model';
+import { chartTarget, isOlder, type ChartVersions, type Contents, type InstalledRelease } from './model';
 import { Copied, Fault } from './parts';
 
 const bare = (address: string) => address.replace(/^https?:\/\//, '').replace(/\/$/, '');
@@ -28,8 +28,8 @@ function About({ asking: { chart, version }, contents, published, now }: { reado
   ]} /></FactsCard>;
 }
 /** What is known of the package itself. Nobody verified a signature, so nothing here is a verdict about who made it. */
-const Package = ({ contents: { digest, stated, manifestDigest, provenance: signed }, source }: { readonly contents: Contents; readonly source: string }) => <FactsCard title="Package"><KeyValue labelWidth={96} rows={[
-  { label: 'From', value: <Link to={{ page: SOURCES_PAGE, params: { source } }}>{sourceLabel(source)}</Link> },
+const Package = ({ contents: { digest, stated, manifestDigest, provenance: signed }, source, label }: { readonly contents: Contents; readonly source: string; readonly label: string }) => <FactsCard title="Package"><KeyValue labelWidth={96} rows={[
+  { label: 'From', value: <Link to={{ page: SOURCES_PAGE, params: { source } }}>{label}</Link> },
   { label: 'Digest', value: stated ? <Status role="healthy">Matches source</Status> : <Status role="stopped">Not stated</Status> },
   { label: 'SHA-256', value: <Copied text={digest} label="digest"><code className={styles.mono}>{digest.replace('sha256:', '').slice(0, 16)}…</code></Copied> },
   ...(manifestDigest ? [{ label: 'Manifest', value: <Copied text={manifestDigest} label="manifest digest"><code className={styles.mono}>{manifestDigest.replace('sha256:', '').slice(0, 16)}…</code></Copied> }] : []),
@@ -38,30 +38,30 @@ const Package = ({ contents: { digest, stated, manifestDigest, provenance: signe
 
 type InstalledProps = { readonly versions: ChartVersions | undefined; readonly version: string; readonly name: string; readonly origin: Origin; readonly upgrade?: ChartAct['upgrade'] };
 /** The releases that have the chart. One with an older version can take the one on screen, once it is known to be of this source. */
-export function InstalledIn({ versions, version, name, origin: { isOurs, isChosen, choose }, upgrade }: InstalledProps) {
+export function InstalledIn({ versions, version, name, origin: { standing, isChosen, choose }, upgrade }: InstalledProps) {
   const [fault, setFault] = useState<string>();
   if (!versions) return null;
   const { installs, releases } = versions, all = <Link to={{ page: RELEASES_PAGE }}>Open releases</Link>;
   if (installs === 'unknown') return <Unread title="Installed in" why="Releases not read">{all}</Unread>;
   const keep = (release: InstalledRelease, on: boolean) => { setFault(undefined); void choose(release, on).then(setFault); };
   const rowOf = (release: InstalledRelease): ListRow => {
-    const ours = isOurs(release), chosen = isChosen(release), older = upgrade !== undefined && isOlder(release, version);
+    const stand = standing(release), ours = stand === 'ours', word = typeof stand === 'object' ? stand.word : undefined, chosen = isChosen(release), older = upgrade !== undefined && stand !== undefined && isOlder(release, version);
     return {
-      id: `${release.namespace}/${release.name}`, title: release.name, detail: release.namespace, to: releaseTarget(release), tip: ours ? undefined : 'Only the chart name is the same',
+      id: `${release.namespace}/${release.name}`, title: release.name, detail: release.namespace, to: releaseTarget(release),
       aside: older || chosen ? <span className={styles.chips}>
         {chosen && <IconButton icon="undo" size="row" label="Forget choice" onClick={() => { keep(release, false); }} />}
         {older && (ours ? <Button size="row" onClick={() => { upgrade(release); }}>Upgrade…</Button> : <Button size="row" onClick={() => { keep(release, true); }}>Use source</Button>)}
       </span> : undefined,
-      meta: <span className={styles.chips}>{chosen ? <Chip size="small" tone="info">Chosen</Chip> : !ours && <Badge icon="circle-help" label="Same name only" focusable={false} />}{release.version === version ? <Text>{release.version}</Text> : release.version}</span>,
+      meta: <span className={styles.chips}>{chosen ? <Chip size="small" tone="info">Chosen</Chip> : word && <Badge icon="circle-help" label={word} focusable={false} />}{release.version === version ? <Text>{release.version}</Text> : release.version}</span>,
     };
   };
   return <SectionCard title="Installed in" count={releases.length} meta={installs === 'partial' ? 'Partial' : undefined} actions={<Link to={{ page: ALL_RELEASES_PAGE, params: { chart: conditionOf(name) ?? '' } }}>All clusters</Link>}>
     {fault !== undefined && <Notice tone="error" live="status" title={fault} />}
-    <ListRows label="Installed in" rows={releases.length ? [...releases].sort((a, b) => Number(isOurs(b)) - Number(isOurs(a))).map(rowOf) : [{ id: 'none', title: <Text tone="muted">{installs === 'partial' ? 'None found' : 'Not installed'}</Text> }]} />
+    <ListRows label="Installed in" rows={releases.length ? [...releases].sort((a, b) => Number(standing(b) === 'ours') - Number(standing(a) === 'ours')).map(rowOf) : [{ id: 'none', title: <Text tone="muted">{installs === 'partial' ? 'None found' : 'Not installed'}</Text> }]} />
   </SectionCard>;
 }
 
-export function Readme({ asking, contents, versions, published, now, origin, upgrade }: { readonly origin: Origin; readonly upgrade: ChartAct['upgrade']; readonly asking: Asking; readonly contents: Contents; readonly versions: ChartVersions | undefined; readonly published?: string | undefined; readonly now: string }) {
+export function Readme({ asking, label, contents, versions, published, now, origin, upgrade }: { readonly origin: Origin; readonly upgrade: ChartAct['upgrade']; readonly asking: Asking; readonly label: string; readonly contents: Contents; readonly versions: ChartVersions | undefined; readonly published?: string | undefined; readonly now: string }) {
   const readme = contents.files.find(({ kind }) => kind === 'readme'), { answer, again } = useFile(asking, readme?.state === 'text' ? readme.path : undefined);
   return <div className={styles.detail}>
     <div className={styles.prose}>
@@ -69,6 +69,6 @@ export function Readme({ asking, contents, versions, published, now, origin, upg
         : answer?.state === 'ready' ? <ReadmeText name={asking.chart.name} uri={`helm-chart:/${asking.chart.source}/${asking.chart.name}/${asking.version}/${readme.path}`} text={answer.value} copy={copy} />
         : answer?.state === 'failed' ? <Fault refused={answer.refused} source={asking.chart.source} retry={again} /> : <LoadingBody label="Readme" columns={1} />}
     </div>
-    <div className={styles.column}><InstalledIn versions={versions} version={asking.version} name={asking.chart.name} origin={origin} upgrade={upgrade} /><About asking={asking} contents={contents} published={published} now={now} /><Package contents={contents} source={asking.chart.source} /></div>
+    <div className={styles.column}><InstalledIn versions={versions} version={asking.version} name={asking.chart.name} origin={origin} upgrade={upgrade} /><About asking={asking} contents={contents} published={published} now={now} /><Package contents={contents} source={asking.chart.source} label={label} /></div>
   </div>;
 }

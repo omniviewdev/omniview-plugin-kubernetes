@@ -42,7 +42,7 @@ const columnsOf = (matcher: Matcher | undefined, now: string): readonly DataTabl
   { id: 'about', header: 'Description', fit: 'flex', text: ({ about }) => about ?? '', cell: ({ about, library, deprecated, installed, update }) => <span className={styles.about}>
     <ChartChips library={library} deprecated={deprecated}><InstalledMark installed={installed} update={update} /></ChartChips>
     <span className={styles.clip}>{about ? <Highlight text={about} matcher={matcher} /> : <MissingValue name="No description" />}</span></span> },
-  { id: 'source', header: 'Source', fit: 'fixed', width: 160, text: ({ source }) => sourceLabel(source), cell: ({ source }) => sourceLabel(source) },
+  { id: 'source', header: 'Source', fit: 'fixed', width: 160, text: ({ label }) => label, cell: ({ label }) => label },
   { id: 'version', header: 'Version', fit: 'fixed', width: 88, cell: ({ version }) => version },
   { id: 'app', header: 'App version', fit: 'fixed', width: 96, cell: ({ app }) => app ?? <MissingValue name="No app version" /> },
   { id: 'updated', header: 'Updated', fit: 'fixed', width: 88, cell: ({ created }) => created ? <Age at={created} now={now} /> : <MissingValue name="No date" /> },
@@ -51,16 +51,16 @@ const columnsOf = (matcher: Matcher | undefined, now: string): readonly DataTabl
 function Cards({ charts, now }: { readonly charts: readonly CatalogChart[]; readonly now: string }) {
   return <CardGrid label="Charts" items={charts} getKey={({ key }) => key} renderCard={chart => <ResourceCard title={chart.name} to={chartTarget({ source: chart.source, name: chart.name })} lead={<ChartMark name={chart.name} />}
     status={<Text tone="muted" variant="caption">{chart.version}</Text>} meta={chart.about ?? 'No description'}
-    actions={<span className={styles.foot}><span className={styles.clip}>{[sourceLabel(chart.source), chart.created && age(chart.created, now)].filter(Boolean).join(' · ')}</span>
+    actions={<span className={styles.foot}><span className={styles.clip}>{[chart.label, chart.created && age(chart.created, now)].filter(Boolean).join(' · ')}</span>
       <ChartChips library={chart.library} deprecated={chart.deprecated}><InstalledMark installed={chart.installed} update={chart.update} /></ChartChips></span>} />} />;
 }
 
 /** A registry does not say which charts it has. One that a person knows can be opened. */
-function OpenByName({ source, open }: { readonly source: string; readonly open: ViewProps['open'] }) {
+function OpenByName({ source, label, open }: { readonly source: string; readonly label: string; readonly open: ViewProps['open'] }) {
   const [typed, type] = useState(''), name = typed.trim(), wrong = name !== '' && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name);
   const go = () => { if (name && !wrong) open({ source, name }); };
   return <Stack gap={12}>
-    <Field label={`Chart in ${sourceLabel(source)}`} layout="stacked" message={wrong ? { kind: 'error', text: 'Letters, digits, -, _ and .' } : undefined}><TextInput width="normal" mono value={typed} invalid={wrong} onValueChange={type} onCommit={go} /></Field>
+    <Field label={`Chart in ${label}`} layout="stacked" message={wrong ? { kind: 'error', text: 'Letters, digits, -, _ and .' } : undefined}><TextInput width="normal" mono value={typed} invalid={wrong} onValueChange={type} onCommit={go} /></Field>
     <Stack direction="row"><Button variant="primary" onClick={go} disabledReason={name && !wrong ? undefined : 'Enter a chart'}>Open chart</Button></Stack>
   </Stack>;
 }
@@ -82,7 +82,7 @@ export function CatalogView({ catalog: { charts, page, searching, refused, again
   }, []);
   const clear = () => { change({ q: undefined, show: undefined, source: undefined }); };
   const empty = !page ? refused ? <Notice tone="warning" live="status" title={refused.message.replace(/\.$/, '')} actions={<Button size="compact" icon="refresh" onClick={again}>Retry</Button>} /> : undefined
-    : isRegistry(source) ? <OpenByName key={source} source={source} open={open} />
+    : isRegistry(source) ? <OpenByName key={source} source={source} label={chosen?.label ?? sourceLabel(source)} open={open} />
     : unheld && (show === 'installed' || show === 'updates') ? <EmptyState icon="circle-help" title={unheld} action={{ label: 'Open releases', onSelect: openReleases }} />
     : chosen && isFault(chosen.state) ? <EmptyState icon="triangle-alert" title={wordsOf(chosen.state)} action={{ label: 'Open source', onSelect: () => { openSources(chosen.id); } }} />
     : filtered ? <EmptyState icon="search-x" title={show === 'updates' && !term && !source ? 'No updates' : 'No matching charts'} action={{ label: 'Clear filters', onSelect: clear }} />

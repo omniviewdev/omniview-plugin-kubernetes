@@ -102,5 +102,7 @@ export function useSources(plugin: string, connection: string | undefined, repos
     });
   }, [plugin, owner, refresh]);
   const own = owner && fetched?.of === owner ? fetched : undefined;
-  return { repositories, charts, found: choices, search: typed, searchFor: search, target, versions, fetchAgain, fetching: own !== undefined && own.fault === undefined, fault: own?.fault };
+  // A link can name a repository that was removed since.
+  const removed = repositories.state === 'ready' && repository !== '' && !repositories.items.some(({ name }) => name === repository);
+  return { repositories, removed, charts, found: choices, search: typed, searchFor: search, target, versions, fetchAgain, fetching: own !== undefined && own.fault === undefined, fault: own?.fault };
 }

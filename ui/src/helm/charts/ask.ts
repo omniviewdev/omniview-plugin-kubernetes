@@ -1,5 +1,5 @@
 import { callAction, jsonToValue, useResolvedResourceTarget, valueToJSON } from '@omniviewdev/runtime/ui/v2';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { refusalOf, requestFor, type Subject } from '../operate';
 
@@ -27,24 +27,25 @@ export function useCharts(plugin: string, connection: string | undefined): Chart
 
 type Input = Readonly<Record<string, string | number | boolean | readonly string[]>>;
 const ask = async (plugin: string, subject: Subject, action: string, input: Input, signal: AbortSignal) => valueToJSON(await callAction({ ...requestFor(plugin, subject, action, jsonToValue(input)), signal }));
-const unverified: Refused = { code: 'UNVERIFIED', message: 'Answer not verified' };
+const unverified: Refused = { code: 'UNVERIFIED', message: 'Answer not verified' }, stopped: Refused = { code: 'STOPPED', message: 'Stopped' };
 
 /** The answer to one question. Another question, or `again`, asks once more. Without an input nothing is asked. `read` stays the same function. */
-export function useAnswer<T>(plugin: string, { subject, refused }: Charts, action: string, input: Input | undefined, read: (body: unknown) => T | undefined): { readonly answer: Answer<T> | undefined; readonly again: () => void } {
+export function useAnswer<T>(plugin: string, { subject, refused }: Charts, action: string, input: Input | undefined, read: (body: unknown) => T | undefined): { readonly answer: Answer<T> | undefined; readonly again: () => void; readonly stop: () => void } {
   const key = input && JSON.stringify(input), [turn, setTurn] = useState(0);
   const asked = useMemo(() => subject && key ? { subject, key, turn } : undefined, [subject, key, turn]);
-  const [held, setHeld] = useState<{ readonly asked: object; readonly answer: Answer<T> }>();
+  const [held, setHeld] = useState<{ readonly asked: object; readonly answer: Answer<T> }>(), going = useRef<AbortController>(undefined);
   useEffect(() => {
     if (!asked) return;
     const controller = new AbortController(), { signal } = controller;
+    going.current = controller;
     const hold = (answer: Answer<T>) => { if (!signal.aborted) setHeld({ asked, answer }); };
     ask(plugin, asked.subject, action, JSON.parse(asked.key) as Input, signal).then(
       body => { const value = read(body); hold(value === undefined ? { state: 'failed', refused: unverified } : { state: 'ready', value }); },
       (error: unknown) => { hold({ state: 'failed', refused: refusalOf(error) }); });
     return () => { controller.abort(); };
   }, [plugin, action, asked, read]);
-  const again = useCallback(() => { setTurn(last => last + 1); }, []);
-  return { answer: !key ? undefined : refused ? { state: 'failed', refused } : held && held.asked === asked ? held.answer : reading, again };
+  const again = useCallback(() => { setTurn(last => last + 1); }, []), stop = useCallback(() => { if (!asked) return; going.current?.abort(); setHeld({ asked, answer: { state: 'failed', refused: stopped } }); }, [asked]);
+  return { answer: !key ? undefined : refused ? { state: 'failed', refused } : held && held.asked === asked ? held.answer : reading, again, stop };
 }
 
 /** How a tab reads what belongs to the version on screen. */

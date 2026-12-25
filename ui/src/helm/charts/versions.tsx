@@ -67,7 +67,7 @@ export function Versions({ asking, listing, from, now, act }: VersionsProps) {
   if (from && version && from !== version) return <Stack gap={16}>
     <Stack direction="row" align="center" gap={8}><Select label="Compare with" value={from} options={items.filter(item => item.version !== version).map(item => ({ value: item.version, label: item.version }))} onValueChange={next => { act.change({ from: next }); }} />
       <Text>{`→ ${version}`}</Text><Button size="compact" variant="ghost" icon="list" onClick={() => { act.change({ from: undefined }); }}>All versions</Button>
-      {act.upgrade && versions.releases.filter(release => release.version === from && act.origin.isOurs(release) && isOlder(release, version)).slice(0, 3).map(release => <Button key={`${release.namespace}/${release.name}`} size="compact" icon="arrow-up" onClick={() => { act.upgrade?.(release); }}>{`Upgrade ${release.name}…`}</Button>)}</Stack>
+      {act.upgrade && versions.releases.filter(release => release.version === from && act.origin.standing(release) === 'ours' && isOlder(release, version)).slice(0, 3).map(release => <Button key={`${release.namespace}/${release.name}`} size="compact" icon="arrow-up" onClick={() => { act.upgrade?.(release); }}>{`Upgrade ${release.name}…`}</Button>)}</Stack>
     <Comparison key={`${from} ${version}`} asking={asking} from={from} />
   </Stack>;
   return <div className={styles.whole}>

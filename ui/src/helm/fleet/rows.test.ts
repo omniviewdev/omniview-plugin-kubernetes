@@ -6,7 +6,7 @@ import { unknown, type ReleaseRow } from '../views/facts';
 import { nothingChosen } from '../wizard';
 
 import { chartIn, chartPageIn, reviewIn, reviewTarget } from './links';
-import { choiceId, groupLines, homesOf, sourcesIn, updateOf, updateRows, type Offer, type Source } from './newer';
+import { choiceId, groupLines, homeOf, homesOf, sourcesIn, updateOf, updateRows, type Offer, type Source } from './newer';
 import { behindIn, chartLines, clustersOf, fleetRows, grouped, type Cluster, type Reading } from './rows';
 import { compareVersions } from './semver';
 
@@ -78,8 +78,8 @@ it('calls a version behind only within one chart, and only one that can be order
   expect(versions(everywhere, '2.0.0-rc.1', '2.0.0')).toEqual(['2.0.0', undefined]);
 });
 
-const offer = (source: string, more: Partial<Offer> = {}): Offer => ({ source, newest: '1.1.0', step: 'Minor', deprecated: false, listed: true, has: true, ...more });
-const source = (id: string, found?: Offer, more: Partial<Source> = {}): Source => ({ id, address: '', state: 'ready', offers: new Map([['web 1.0.0 ', found]]), ...more });
+const offer = (source: string, more: Partial<Offer> = {}): Offer => ({ source, label: source, newest: '1.1.0', step: 'Minor', deprecated: false, listed: true, has: true, ...more });
+const source = (id: string, found?: Offer, more: Partial<Source> = {}): Source => ({ id, label: id, address: '', state: 'ready', offers: new Map([['web 1.0.0 ', found]]), ...more });
 it('takes a source for the one of a release only when it has the installed version, or when the person said so', () => {
   const verdict = (...sources: readonly Source[]) => updateOf(row('web'), sources).verdict, current = { step: 'Up to date' as const, newest: '1.0.0' }, foreign = { step: 'Major' as const, newest: '9.0.0', listed: false };
   expect(verdict(source('a', offer('a')))).toBe('Minor');
@@ -97,6 +97,25 @@ it('takes a source for the one of a release only when it has the installed versi
   expect(updateOf(row('web'), [source('a', offer('a', { ...foreign, deprecated: true }))]).deprecated).toBe(false);
   expect(homesOf(row('web'), [source('a', offer('a')), source('b', offer('b', foreign))])).toEqual(['a']);
   expect(homesOf(row('web'), [source('a', offer('a')), source('b', offer('b', foreign))], choiceId({ id: 'b', address: '' }))).toEqual(['b']);
+});
+it('never takes another source in the place of the chosen one', () => {
+  const chosen = choiceId({ id: 'gone', address: 'https://gone.test' }), only = [source('a', offer('a'))];
+  expect(updateOf(row('web'), only)).toMatchObject({ verdict: 'Minor', from: { source: 'a' } });
+  // The source was removed, or another one has its name now.
+  expect(updateOf(row('web'), only, chosen)).toMatchObject({ verdict: 'Source?', from: undefined, chosen: false });
+  expect(homesOf(row('web'), only, chosen)).toEqual([]);
+  // It is there and cannot be read at the moment, so nobody has to choose again.
+  const silent = source('gone', undefined, { state: 'failed', offers: new Map(), address: 'https://gone.test' });
+  expect(updateOf(row('web'), [...only, silent], chosen)).toMatchObject({ verdict: 'Unknown', from: undefined });
+});
+it('counts a registry with the installed version among those that it could be', () => {
+  const tagged = source('oci:r', offer('oci:r', { listed: false }), { state: 'registry' }), both = [source('a', offer('a')), tagged];
+  expect(updateOf(row('web'), both)).toMatchObject({ verdict: 'Several sources', from: undefined });
+  expect(homeOf([offer('a'), offer('oci:r', { listed: false })], undefined)).toEqual({ why: 'Several sources' });
+  // Alone it proves nothing, but who looks at its chart sees where the upgrade comes from.
+  expect(homeOf([offer('oci:r', { listed: false })], undefined)).toEqual({ why: 'Source?' });
+  expect(homeOf([offer('oci:r', { listed: false })], undefined, 'oci:r').from?.source).toBe('oci:r');
+  expect(homeOf([offer('a')], undefined, 'oci:r').from?.source).toBe('a');
 });
 it('says that a chart is nowhere only when every index answered', () => {
   const verdict = (...sources: readonly Source[]) => updateOf(row('web'), sources).verdict;

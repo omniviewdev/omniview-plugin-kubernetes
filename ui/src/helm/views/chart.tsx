@@ -15,7 +15,7 @@ export type ChartVersion = { readonly version: string; readonly app?: string | u
 export type Charts = { readonly state: 'reading' | 'failed' } | { readonly state: 'ready'; readonly names: readonly string[]; readonly cut: boolean };
 export type Versions = { readonly state: 'reading' } | { readonly state: 'failed'; readonly reason: string } | { readonly state: 'ready'; readonly items: readonly ChartVersion[]; readonly total: number };
 export type Sources = {
-  readonly repositories: Repositories; readonly charts: Charts | undefined; readonly versions: Versions | undefined;
+  readonly repositories: Repositories; /** The chosen repository is not there any more. */ readonly removed: boolean; readonly charts: Charts | undefined; readonly versions: Versions | undefined;
   /** The charts to choose from while none is chosen, and what they are searched for. */
   readonly found: Found | undefined; readonly search: string; readonly searchFor: (text: string) => void;
   /** Has Helm fetch the index of the chosen repository. `fault`: why that did not work. What is listed is then still that of before. */
@@ -57,7 +57,7 @@ function VersionList({ now, base, choice, change, versions }: Pick<ChartProps, '
 
 /** The first step of an upgrade and of an install: which chart, in which exact version. */
 export function ChartStep(props: ChartProps) {
-  const { now, base, choice, change, about, repositories, charts, found, search, searchFor, versions, fetchAgain, fetching, fault } = props;
+  const { now, base, choice, change, about, repositories, removed, charts, found, search, searchFor, versions, fetchAgain, fetching, fault } = props;
   const [touched, touch] = useState<Partial<Record<'chart' | 'reference' | 'tag' | 'digest', boolean>>>({});
   const said = (field: keyof typeof touched, fault: string | undefined, value: string) => (touched[field] || value) && fault ? { kind: 'error', text: fault } as const : undefined;
   const items = repositories.state === 'ready' ? repositories.items : [], repository = items.find(({ name }) => name === choice.repository);
@@ -70,6 +70,7 @@ export function ChartStep(props: ChartProps) {
       <Stack gap={12}>
         {fault !== undefined && <Notice tone="warning" live="status" title={`Index not refreshed: ${fault}`} />}
         {repositories.state === 'failed' && <Notice tone="warning" title="Repositories not read" />}
+        {removed && <Notice tone="warning" title={`${choice.repository} removed`} />}
         {charts?.state === 'failed' && <Notice tone="warning" title="Index not read" />}
         <div className={styles.fields} data-action={charts ? true : undefined}>
           <Field label="Repository" layout="stacked" info={repository?.address || undefined}><Select width="fill" value={choice.repository} placeholder={repositories.state === 'reading' ? 'Reading…' : 'Choose a repository'} options={items.map(item => ({ value: item.name, label: item.name }))}

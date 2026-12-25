@@ -2,6 +2,7 @@ package helmsources
 
 import (
 	"context"
+	"slices"
 	"strconv"
 
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
@@ -68,6 +69,18 @@ func actions() []sdkaction.Descriptor {
 	params := func(required []string, properties map[string]sdkaction.SchemaProperty) *sdkaction.Schema {
 		return sdkaction.Schema{Properties: properties, Required: required, AdditionalProperties: &never}.Ptr()
 	}
+	// What asks the person is an action of the type with its source as a parameter. The title of a question can name a
+	// parameter, and an object only by its id, which nobody knows a source by.
+	about := func(more map[string]sdkaction.SchemaProperty, required ...string) *sdkaction.Schema {
+		if more == nil {
+			more = map[string]sdkaction.SchemaProperty{}
+		}
+		more["source"] = text("The id of the source.")
+		if slices.Contains(required, "name") {
+			more["name"] = text("The name of the source, for the question.")
+		}
+		return params(append(required, "source"), more)
+	}
 	// The options of a connection go with every action that can set them.
 	options := func(more map[string]sdkaction.SchemaProperty) map[string]sdkaction.SchemaProperty {
 		more["caFile"], more["certFile"], more["keyFile"] = text("The file of the certificate authority."), text("The file of the client certificate."), text("The file of its key.")
@@ -111,8 +124,8 @@ func actions() []sdkaction.Descriptor {
 		},
 		{
 			ID: removeAction, Group: "helm", Order: 40, Label: "Remove source", Description: "Remove the source from this machine.",
-			Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectDestructive, Hidden: true, DeadlineSeconds: 60, Presentation: page, ParamsSchema: params(nil, nil),
-			Confirmation: &sdkaction.Confirmation{Title: "Remove {name}?", Message: "The Helm client loses it too. Releases stay. A login that other programs can use stays too.", Label: "Remove"},
+			Scope: sdkaction.ScopeType, Effect: sdkaction.EffectWrite, Hidden: true, DeadlineSeconds: 60, Presentation: page, ParamsSchema: about(nil, "name"),
+			Confirmation: &sdkaction.Confirmation{Title: "Remove {params.name}?", Message: "Helm loses it too.", Label: "Remove"},
 		},
 		{
 			ID: checkAction, Group: "inspection", Order: 50, Label: "Check a login", Description: "Try a login against the source, without storing it.",
@@ -135,20 +148,20 @@ func actions() []sdkaction.Descriptor {
 		},
 		{
 			ID: allowAction, Group: "helm", Order: 70, Label: "Send login to address", Description: "Let the login of the source go to one more address.",
-			Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectWrite, Hidden: true, DeadlineSeconds: 60, Presentation: page,
-			ParamsSchema: params([]string{"address"}, map[string]sdkaction.SchemaProperty{"address": text("The address that asked for it.")}),
-			Confirmation: &sdkaction.Confirmation{Title: "Send the login of {name} to another address?", Message: "Charts of this source are there. Log out to take it back.", Label: "Send login"},
+			Scope: sdkaction.ScopeType, Effect: sdkaction.EffectWrite, Hidden: true, DeadlineSeconds: 60, Presentation: page,
+			ParamsSchema: about(map[string]sdkaction.SchemaProperty{"address": text("The address that asked for it.")}, "name", "address"),
+			Confirmation: &sdkaction.Confirmation{Title: "Send login of {params.name} to {params.address}?", Label: "Send login"},
 		},
 		{
 			ID: loginAction, Group: "helm", Order: 50, Label: "Log in", Description: "Store a login that was checked, where the Helm client keeps it.",
-			Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectWrite, OpenWorld: true, Hidden: true, DeadlineSeconds: 300, Presentation: page,
-			ParamsSchema: params([]string{"check", "address", "store"}, map[string]sdkaction.SchemaProperty{"check": text("What the check answered. It is not the login."), "address": text("The address of the source."), "store": text("Where the login goes.")}),
-			Confirmation: &sdkaction.Confirmation{Title: "Store the login of {name}?", Message: "The Helm client uses it too, and Docker when both have the same credential helper.", Label: "Store"},
+			Scope: sdkaction.ScopeType, Effect: sdkaction.EffectWrite, OpenWorld: true, Hidden: true, DeadlineSeconds: 300, Presentation: page,
+			ParamsSchema: about(map[string]sdkaction.SchemaProperty{"check": text("What the check answered. It is not the login."), "address": text("The address of the source."), "store": text("Where the login goes.")}, "check", "address", "store"),
+			Confirmation: &sdkaction.Confirmation{Title: "Store login for {params.address}: {params.store}?", Label: "Store"},
 		},
 		{
 			ID: logoutAction, Group: "helm", Order: 60, Label: "Log out", Description: "Delete the stored login of the source.",
-			Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectDestructive, Hidden: true, DeadlineSeconds: 120, Presentation: page, ParamsSchema: params(nil, nil),
-			Confirmation: &sdkaction.Confirmation{Title: "Log out of {name}?", Message: "The login is deleted for the Helm client too, for every source on the same registry, and for Docker and other programs that have the same credential helper.", Label: "Log out"},
+			Scope: sdkaction.ScopeType, Effect: sdkaction.EffectWrite, Hidden: true, DeadlineSeconds: 120, Presentation: page, ParamsSchema: about(nil, "name"),
+			Confirmation: &sdkaction.Confirmation{Title: "Log out of {params.name}?", Message: "Every program with this login loses it.", Label: "Log out"},
 		},
 	}
 }
@@ -295,6 +308,14 @@ func (m *Manager) act(ctx context.Context, request resource.ActionRequest) (reso
 		defer m.tell()
 	}
 	in, id := given(request.Input.Map), request.Reference.Address.ID
+	if source := in.text("source"); source != "" {
+		id = source
+		if name := in.optional("name"); name != nil {
+			if err := m.isNamed(id, *name); err != nil {
+				return none, err
+			}
+		}
+	}
 	answer := func(body map[string]any, err error) (resource.Value, error) {
 		if err != nil {
 			return none, err
@@ -367,6 +388,15 @@ func (m *Manager) act(ctx context.Context, request resource.ActionRequest) (reso
 		return answer(map[string]any{"cause": cause}, err)
 	}
 	return answer(map[string]any{}, m.logout(ctx, id))
+}
+
+// isNamed says whether the question named the source that is changed.
+func (m *Manager) isNamed(id, name string) error {
+	source, _, err := m.find(id)
+	if err == nil && source.entry.Name != name {
+		err = resource.NewError("CONFLICT", "Another program changed this source. Open it again.")
+	}
+	return err
 }
 
 // standing says how far each source of the last refresh is. Those that wait are only counted.

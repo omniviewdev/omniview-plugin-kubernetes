@@ -1,42 +1,49 @@
 import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useMemo } from 'react';
 
+import { useCarried } from '../connected';
 import { useChoices } from '../fleet/choices';
-import { choiceId } from '../fleet/newer';
+import { choiceId, homeAt, pairKey, taggedOffer } from '../fleet/newer';
+import { useOffers } from '../fleet/sources';
 import { useRecordOpen } from '../host';
 import { UPGRADE_PAGE } from '../releases';
 import { useNow } from '../source';
-import { copy, usePageConnection, written } from '../useRelease';
+import { copy, written } from '../useRelease';
 import type { Params } from '../views/facts';
 
 import { readyIn, useAnswer, useCharts } from './ask';
 import { ChartView, type Origin } from './chart';
-import { CHARTS_PAGE, contentsOf, helmArguments, installTarget, newestIn, versionsOf, type InstalledRelease } from './model';
+import { CHARTS_PAGE, contentsOf, helmArguments, installTarget, newestIn, sourceLabel, versionsOf, type InstalledRelease } from './model';
 import { tabIn } from './shows';
 
 /** One chart of one source, in one version. */
 export function Chart({ context }: { readonly context: CustomPageContextV1 }) {
   useRecordOpen(context);
   const { plugin, route: { params }, setParams, openPage } = context, { source = '', name = '' } = params;
-  const { id } = usePageConnection(context), charts = useCharts(plugin, id), now = useNow();
+  const { id, missing } = useCarried(context), charts = useCharts(plugin, id), now = useNow();
   const { answer: listing, again: listAgain } = useAnswer(plugin, charts, 'helm.charts.versions', useMemo(() => source && name ? { source, name } : undefined, [source, name]), versionsOf);
   const versions = readyIn(listing), version = params.version ?? (versions && newestIn(versions.items)) ?? '';
-  const { answer: reading, again: readAgain } = useAnswer(plugin, charts, 'helm.charts.read', useMemo(() => version ? { source, name, version } : undefined, [source, name, version]), contentsOf);
+  const { answer: reading, again: readAgain, stop: stopReading } = useAnswer(plugin, charts, 'helm.charts.read', useMemo(() => version ? { source, name, version } : undefined, [source, name, version]), contentsOf);
   const contents = readyIn(reading), digest = contents && (contents.manifestDigest ?? contents.digest);
-  const { chosenFor, choose } = useChoices(plugin), address = versions?.address ?? '';
+  const { chosenFor, choose } = useChoices(plugin), pairs = useMemo(() => versions?.releases.map(({ version: installed, app }) => ({ name, version: installed, app })) ?? [], [versions, name]);
+  const { sources } = useOffers(plugin, pairs.length ? charts.subject : undefined, pairs);
   const origin = useMemo((): Origin => {
-    const here = choiceId({ id: source, address }), rowOf = ({ namespace, name: release }: InstalledRelease) => ({ cluster: id ?? '', namespace, name: release, chart: name });
+    const address = versions?.address ?? '', own = { id: source, address }, rowOf = ({ namespace, name: release }: InstalledRelease) => ({ cluster: id ?? '', namespace, name: release, chart: name });
+    // A chart can be opened from a registry that is no source. What it has is what this page read.
+    const all = sources && (sources.some(item => item.id === source) ? sources : [...sources, { ...own, label: sourceLabel(source), state: 'registry' as const, offers: new Map(pairs.map(pair => [pairKey(pair), taggedOffer(source, versions?.items.some(item => item.version === pair.version) === true)])) }]);
+    const homeFor = (release: InstalledRelease) => all && homeAt({ name, version: release.version, app: release.app }, all, chosenFor(rowOf(release)), source);
     return {
-      isChosen: release => chosenFor(rowOf(release)) === here,
-      isOurs: release => { const chosen = chosenFor(rowOf(release)); return chosen === undefined ? release.listed : chosen === here; },
-      choose: (release, on) => choose([rowOf(release)], on ? { id: source, address } : undefined),
+      isChosen: release => chosenFor(rowOf(release)) === choiceId(own),
+      standing: release => { const home = homeFor(release); return home && (home.from?.source === source ? 'ours' : { word: home.why ?? `From ${home.from.label}` }); },
+      choose: (release, on) => choose([rowOf(release)], on ? own : undefined),
     };
-  }, [chosenFor, choose, id, source, address, name]);
+  }, [versions, sources, pairs, chosenFor, choose, id, source, name]);
+  if (missing && !versions && !contents) return missing;
   // Each tab has parameters of its own. Only the chart and its version go with them all.
   const at = (next: Params) => { setParams(written({ source, name, version: params.version, ...next })); };
   return <ChartView chart={{ source, name }} version={version} listing={listing} reading={reading} now={now} tab={tabIn(params.tab)} params={params} plugin={plugin} charts={charts}
     act={{
-      listAgain, readAgain, at, origin,
+      listAgain, readAgain, stopReading, at, origin,
       choose: next => { setParams(written({ ...params, version: next, from: undefined, file: undefined })); },
       change: next => { setParams(written({ ...params, ...next })); },
       openCatalog: more => { openPage?.({ page: CHARTS_PAGE, params: written(more ?? {}) }); },

@@ -29,6 +29,7 @@
     gap: var(--ov-spacing-16);
     min-inline-size: 0;
     min-block-size: 0;
+    container: docked / inline-size;
   }
 
   .list {
@@ -54,6 +55,18 @@
 
   .panel[hidden] {
     display: none;
+  }
+
+  /* Without room for both, the panel stands in the place of the list until it is closed. */
+  @container docked (max-width: 640px) {
+    .panel {
+      flex: 1 1 0;
+      min-inline-size: 0;
+    }
+
+    .list:has(~ .panel:not([hidden])) {
+      display: none;
+    }
   }
 
   /* Focus lands on the panel when it opens. It is a place, not a control. */

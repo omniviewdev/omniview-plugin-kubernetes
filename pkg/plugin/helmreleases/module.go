@@ -315,7 +315,7 @@ func classify(err error) error {
 }
 
 // Installed is a release with its chart, as the open lists of a connection hold it.
-type Installed struct{ Namespace, Name, Chart, Version string }
+type Installed struct{ Namespace, Name, Chart, Version, App string }
 
 // Installed answers the releases that are followed at the moment, and asks the cluster nothing. An uninstalled one of
 // which only the history is left is none of them. all says that no release can be missing, and known that anybody
@@ -324,7 +324,7 @@ func (c *Client) Installed() (installed []Installed, all, known bool) {
 	rows, all, known := c.reader.Installed()
 	for _, row := range rows {
 		if row.Status != "uninstalled" {
-			installed = append(installed, Installed{row.Namespace, row.Name, row.Chart, row.ChartVersion})
+			installed = append(installed, Installed{row.Namespace, row.Name, row.Chart, row.ChartVersion, row.AppVersion})
 		}
 	}
 	return installed, all, known

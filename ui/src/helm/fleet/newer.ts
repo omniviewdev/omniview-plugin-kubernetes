@@ -1,5 +1,7 @@
 import { each, instant, members, textOf } from '../fields';
 
+import { isRegistry, sourceLabel } from '../charts/model';
+
 import type { ChartRef } from './links';
 import type { FleetRow, Homes } from './rows';
 
@@ -8,7 +10,7 @@ import type { FleetRow, Homes } from './rows';
 const steps = { major: 'Major', minor: 'Minor', patch: 'Patch', current: 'Up to date', preRelease: 'Only pre-releases', unknown: 'Unknown' } as const;
 export type Step = (typeof steps)[keyof typeof steps];
 /** What one source has under the name of a chart. */
-export type Offer = { readonly source: string; readonly newest?: string | undefined; readonly app?: string | undefined; readonly step: Step; readonly deprecated: boolean; /** It has a version of the same number. */ readonly has: boolean; /** That is the installed one, with the same version of the app where both state one. A registry never proves it. */ readonly listed: boolean };
+export type Offer = { readonly source: string; /** The source as a person knows it. */ readonly label: string; readonly newest?: string | undefined; readonly app?: string | undefined; readonly step: Step; readonly deprecated: boolean; /** It has a version of the same number. */ readonly has: boolean; /** That is the installed one, with the same version of the app where both state one. A registry never proves it. */ readonly listed: boolean };
 export const isNewer = ({ step, newest }: Offer) => newest !== undefined && (step === 'Major' || step === 'Minor' || step === 'Patch');
 
 export type Pair = { readonly name: string; readonly version: string; /** The version of the app that the installed chart states. */ readonly app?: string | undefined };
@@ -23,7 +25,7 @@ export function pairsOf(rows: readonly FleetRow[]): readonly Pair[] {
 
 export type Source = {
   /** `repo:<name>` or `oci:<host>/<path>`, as the parts of the module name a source to each other. */
-  readonly id: string; readonly address: string;
+  readonly id: string; readonly label: string; readonly address: string;
   /** `registry`: it has no list of its charts, so only those are known whose versions somebody looked at. `none`: its index was never fetched. */
   readonly state: 'reading' | 'ready' | 'registry' | 'none' | 'failed';
   /** When its index was fetched. */
@@ -41,13 +43,13 @@ export function sourcesIn(body: unknown, asked: readonly Pair[]): readonly Sourc
     const id = textOf(item.id), state = statesOf[textOf(item.state) ?? ''];
     if (!id || !state || !Array.isArray(item.installed)) return undefined;
     // What is asked for and not named is not there. Of a source that is not read, or of a registry, nobody can say that.
-    const offers = new Map<string, Offer | undefined>(state === 'ready' ? asked.map(pair => [pairKey(pair), undefined]) : []);
+    const label = textOf(item.label) ?? sourceLabel(id), offers = new Map<string, Offer | undefined>(state === 'ready' ? asked.map(pair => [pairKey(pair), undefined]) : []);
     for (const one of item.installed) {
       const fields = members(one), pair = typeof fields?.at === 'number' ? asked[fields.at] : undefined, step = Object.entries(steps).find(([word]) => word === fields?.step)?.[1];
       if (!fields || !pair || pair.name !== fields.name || pair.version !== fields.version || !step) return undefined;
-      offers.set(pairKey(pair), { source: id, newest: textOf(fields.newest), app: textOf(fields.appVersion), step, deprecated: fields.deprecated === true, has: fields.has === true, listed: fields.listed === true });
+      offers.set(pairKey(pair), { source: id, label, newest: textOf(fields.newest), app: textOf(fields.appVersion), step, deprecated: fields.deprecated === true, has: fields.has === true, listed: fields.listed === true });
     }
-    return { id, address: textOf(item.address) ?? '', state, fetched: instant(item.fetched), offers };
+    return { id, label, address: textOf(item.address) ?? '', state, fetched: instant(item.fetched), offers };
   });
   return found.length === all.length ? found : undefined;
 }
@@ -75,16 +77,41 @@ export function addressMark(address: string): string {
 }
 /** What a choice is of: a source and its address, because another source can take the name. */
 export const choiceId = ({ id, address }: Pick<Source, 'id' | 'address'>) => `${id} ${addressMark(address)}`;
-/** What the source that the person chose has. */
-function chosenIn(offers: readonly Offer[], sources: readonly Source[], chosen: string | undefined): Offer | undefined {
-  const source = chosen === undefined ? undefined : sources.find(item => choiceId(item) === chosen);
-  return source && offers.find(offer => offer.source === source.id);
+/** What a person chose for a release: what that source has, or `gone` when it is no longer there or has the chart no more. */
+type Chosen = Offer | 'gone' | undefined;
+function chosenIn(offers: readonly Offer[], sources: readonly Source[], chosen: string | undefined): Chosen {
+  if (chosen === undefined) return undefined;
+  const source = sources.find(item => choiceId(item) === chosen);
+  return (source && offers.find(offer => offer.source === source.id)) ?? 'gone';
 }
+/** The sources that have the installed version. A registry tells only the number of it. */
+const couldBe = (offers: readonly Offer[]) => offers.filter(({ source, listed, has }) => listed || (has && isRegistry(source)));
+/** The source of a release, or why nobody can say. */
+export type Home = { readonly from: Offer; readonly why?: undefined } | { readonly from?: undefined; readonly why: 'Several sources' | 'Source?' };
+/**
+ * The one rule for which source a release is from, on every page. The person's choice counts, and nothing takes its place when it is gone. Without a choice it is the only one that has the installed version.
+ * Two that have it are never told apart by a guess, and a tag of a registry proves nothing, except to who looks at the chart of that registry: `here`.
+ */
+export function homeOf(offers: readonly Offer[], chosen: Chosen, here?: string): Home {
+  if (chosen === 'gone') return { why: 'Source?' };
+  if (chosen) return { from: chosen };
+  const [one, ...others] = couldBe(offers);
+  if (others.length) return { why: 'Several sources' };
+  return one && (one.listed || one.source === here) ? { from: one } : { why: 'Source?' };
+}
+/** Whether a source that has an index did not answer yet for a chart. */
+const waits = (pair: Pair, sources: readonly Source[]) => sources.some(({ state, offers }) => state === 'reading' || (state === 'ready' && !offers.has(pairKey(pair))));
 const offersOf = (pair: Pair, sources: readonly Source[]) => { const key = pairKey(pair); return sources.flatMap(source => source.offers.get(key) ?? []); };
 /** The sources that a release can be from: the one that the person chose, else each that has the installed version. */
 export function homesOf(row: Asked, sources: readonly Source[], chosen?: string): readonly string[] {
   const pair = pairIn(row), offers = pair ? offersOf(pair, sources) : [], own = chosenIn(offers, sources, chosen);
-  return own ? [own.source] : offers.filter(({ listed }) => listed).map(({ source }) => source);
+  return own === 'gone' ? [] : own ? [own.source] : offers.filter(({ listed }) => listed).map(({ source }) => source);
+}
+/** The source of one release for who looks at a chart of the source `here`. Undefined: not every source answered yet. */
+export function homeAt(pair: Pair, sources: readonly Source[], chosen: string | undefined, here: string): Home | undefined {
+  if (waits(pair, sources)) return undefined;
+  const offers = offersOf(pair, sources);
+  return homeOf(offers, chosenIn(offers, sources, chosen), here);
 }
 /** `homesOf` for many releases: those with one chart in one version have one answer. */
 export function homesIn(sources: readonly Source[], chosenFor: ChosenFor): Homes {
@@ -99,15 +126,21 @@ export function homesIn(sources: readonly Source[], chosenFor: ChosenFor): Homes
 export function updateOf(row: Asked, sources: readonly Source[], chosen?: string): Update {
   const pair = pairIn(row), none = { offers: [], chosen: false, deprecated: false };
   if (!pair) return { ...none, verdict: row.awaited ? 'Checking' : 'Unknown' };
-  const key = pairKey(pair), asked = sources.filter(({ state }) => state !== 'registry'), offers = offersOf(pair, sources);
-  if (asked.some(source => source.state === 'reading' || (source.state === 'ready' && !source.offers.has(key)))) return { ...none, offers, verdict: 'Checking' };
-  const own = chosenIn(offers, sources, chosen), listed = offers.filter(offer => offer.listed), from = own ?? (listed.length === 1 ? listed[0] : undefined);
-  const deprecated = (from ? [from] : listed).some(offer => offer.deprecated);
-  const silent = !asked.length || asked.some(({ state }) => state !== 'ready');
-  const verdict = from ? from.step : listed.length ? listed.some(isNewer) ? 'Several sources' : listed.find(({ step }) => step !== 'Up to date')?.step ?? 'Up to date'
-    : offers.some(isNewer) ? 'Source?' : silent ? 'Unknown' : 'Not found';
-  return { verdict, offers, from, chosen: own !== undefined, deprecated };
+  const asked = sources.filter(({ state }) => state !== 'registry'), offers = offersOf(pair, sources);
+  if (waits(pair, sources)) return { ...none, offers, verdict: 'Checking' };
+  const own = chosenIn(offers, sources, chosen), { from, why } = homeOf(offers, own), candidates = couldBe(offers);
+  const deprecated = (from ? [from] : candidates).some(offer => offer.deprecated), silent = !asked.length || asked.some(({ state }) => state !== 'ready');
+  const verdict = (): Verdict => {
+    if (from) return from.step;
+    // The chosen source is there and cannot be read at the moment: the choice stands.
+    if (own === 'gone' && sources.some(source => source.state !== 'ready' && choiceId(source) === chosen)) return 'Unknown';
+    if (why === 'Several sources') return candidates.some(isNewer) ? why : candidates.find(({ step }) => step !== 'Up to date')?.step ?? 'Up to date';
+    return (own === 'gone' ? offers.length > 0 : offers.some(isNewer)) ? 'Source?' : silent ? 'Unknown' : 'Not found';
+  };
+  return { verdict: verdict(), offers, from, chosen: from !== undefined && from === own, deprecated };
 }
+/** What is known of a chart in a registry that is no source: whether it has a tag of the installed version. */
+export const taggedOffer = (source: string, has: boolean): Offer => ({ source, label: sourceLabel(source), step: 'Unknown', deprecated: false, has, listed: false });
 export const refOf = (chart: string, { source, newest }: Offer): ChartRef | undefined => newest === undefined ? undefined : { source, name: chart, version: newest };
 
 export type UpdateRow = FleetRow & Update;

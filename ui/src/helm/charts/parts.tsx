@@ -1,5 +1,5 @@
 import { Badge, Button, Chip, IconButton, Link, Notice, Stack, Status, type StatusRole } from '@omniviewdev/kit';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 
 import { loginRefused } from '../sources';
 import { SOURCES_PAGE } from '../sources/facts';
@@ -38,13 +38,19 @@ export function Copied({ text, label, children }: { readonly text: string; reado
 function faultWords({ code, field, message }: Refused, source: string): { readonly title: string; readonly tone: 'warning' | 'error' } {
   switch (code) {
     case 'CONFLICT': return { tone: 'error', title: field === '/version' ? 'Package is another chart' : 'Digest does not match' };
-    case 'NOT_FOUND': return { tone: 'warning', title: field === '/source' ? 'Source not found' : field === '/name' ? 'Chart not found' : 'Version not found' };
+    case 'NOT_FOUND': return { tone: 'warning', title: field === '/source' || field === '/repository' ? 'Source removed' : field === '/name' ? 'Chart not found' : 'Version not found' };
     case 'UNAUTHORIZED': return { tone: 'warning', title: loginRefused(isRegistry(source) ? 'registry' : 'repository') };
     case 'UNAVAILABLE': case 'CONNECTION_ERROR': case 'TIMEOUT': return { tone: 'warning', title: 'Source not responding' };
     case 'RESOURCE_LIMIT': return { tone: 'warning', title: 'Package too large' };
     case 'UNSUPPORTED': return { tone: 'warning', title: 'Package not readable' };
     default: return { tone: 'warning', title: message.replace(/\.$/, '') };
   }
+}
+/** What a slow server is asked, once a person can wonder. */
+export function Waiting({ children, stop }: { readonly children: string; readonly stop: () => void }) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => { const timer = window.setTimeout(() => { setSlow(true); }, 1000); return () => { window.clearTimeout(timer); }; }, []);
+  return slow && <Stack direction="row" align="center" gap={8}><Status role="progress">{children}</Status><Button size="compact" icon="square" onClick={stop}>Stop</Button></Stack>;
 }
 /** Why there is nothing to read, and what to do next. */
 export function Fault({ refused, source, retry, children }: { readonly refused: Refused; readonly source: string; readonly retry: () => void; readonly children?: ReactNode }) {

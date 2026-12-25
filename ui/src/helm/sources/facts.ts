@@ -75,9 +75,11 @@ export function takenIn(body: unknown): { readonly address: string; readonly pla
 const causes: Readonly<Record<string, string>> = {
   login: 'Login needed', refused: 'Login refused', helper: 'Credential helper failed', certificate: 'Certificate not trusted', clientCertificate: 'Certificate file not read',
   timeout: 'Timed out', unreachable: 'Not reachable', private: 'Leads to private address', linkLocal: 'Link-local address', redirect: 'Unsafe redirect',
-  notFound: 'Nothing at this address', notSource: 'Not a chart source', tooLarge: 'Index too large', server: 'Server error', files: 'Cache not writable', stopped: 'Stopped', plain: 'Login needs encryption', open: 'No login needed', reader: 'Index not read', browser: 'Needs a browser login',
+  notFound: 'Nothing at this address', notSource: 'Not a chart source', tooLarge: 'Index too large', server: 'Server error', files: 'Cache not writable', stopped: 'Stopped', plain: 'Login needs encryption', open: 'No login needed', reader: 'Index not read', browser: 'Needs a browser login', elsewhere: 'Login needed at another server',
 };
 export const causeWord = (cause: string) => causes[cause] ?? 'Failed';
+/** With the other server that wants the login, where one does. */
+export const causeText = (cause: string, at?: string) => cause === 'elsewhere' && at ? `Login needed at ${at}` : causeWord(cause);
 /** Another login can help. */
 export const wantsLogin = (cause: string) => cause === 'login' || cause === 'refused' || cause === 'browser';
 export const causeFace = (cause: string) => face(cause === 'stopped' ? 'stopped' : cause === 'login' ? 'attention' : 'error', causeWord(cause));
@@ -119,16 +121,18 @@ export type Found = {
   readonly place?: string | undefined;
   /** A login was typed, and the server asks for none. */
   readonly open: boolean;
+  /** Another server that it led to and that wants a login. */
+  readonly at?: string | undefined;
 };
 export function foundIn(body: unknown): Found | undefined {
   const fields = members(body), address = textOf(fields?.address);
   if (!fields || !address || !isKind(fields.kind)) return undefined;
-  return { kind: fields.kind, address, clear: textOf(fields.clear) ?? address, name: textOf(fields.name) ?? '', cause: textOf(fields.cause) ?? '', charts: amountOf(fields.charts), exists: textOf(fields.exists), imitates: textOf(fields.imitates), plainHttp: fields.plainHttp === true, store: textOf(fields.store) ?? '', storePlain: fields.storePlain === true, check: textOf(fields.check), place: textOf(fields.place), open: fields.open === true };
+  return { kind: fields.kind, address, clear: textOf(fields.clear) ?? address, name: textOf(fields.name) ?? '', cause: textOf(fields.cause) ?? '', charts: amountOf(fields.charts), exists: textOf(fields.exists), imitates: textOf(fields.imitates), plainHttp: fields.plainHttp === true, store: textOf(fields.store) ?? '', storePlain: fields.storePlain === true, check: textOf(fields.check), place: textOf(fields.place), open: fields.open === true, at: textOf(fields.at) };
 }
-export type Tried = { readonly cause: string; readonly address: string; readonly store: string; readonly check?: string | undefined };
+export type Tried = { readonly cause: string; readonly address: string; readonly store: string; readonly check?: string | undefined; readonly at?: string | undefined };
 export function triedIn(body: unknown): Tried | undefined {
   const fields = members(body), address = textOf(fields?.address);
-  return fields && address ? { cause: textOf(fields.cause) ?? '', address, store: textOf(fields.store) ?? '', check: textOf(fields.check) } : undefined;
+  return fields && address ? { cause: textOf(fields.cause) ?? '', address, store: textOf(fields.store) ?? '', check: textOf(fields.check), at: textOf(fields.at) } : undefined;
 }
 export type Suggestion = { readonly name: string; readonly address: string; readonly about: string };
 export const suggestionsIn = (body: unknown): readonly Suggestion[] => each(members(body)?.suggestions, item => {

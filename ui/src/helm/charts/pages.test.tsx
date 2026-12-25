@@ -11,7 +11,8 @@ import { chartPages } from '.';
 
 vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
   ...await original<typeof import('@omniviewdev/runtime/ui/v2')>(), callAction: vi.fn(),
-  useResolvedResourceTarget: () => resolved,
+  useResolvedResourceTarget: () => place.target ? resolved : { data: undefined, error: null },
+  useConnectionReadiness: () => ({ phase: place.phase, connect: place.connect, retry: place.connect, connection: { name: 'work', data: {} } }),
   // The plugin's own saved data, as one window holds it.
   pluginData: () => saved.store,
 }));
@@ -23,13 +24,14 @@ const saved = vi.hoisted(() => {
   };
   return held;
 });
+const place = vi.hoisted(() => ({ phase: 'connected', target: true, gone: false, connect: vi.fn(async () => undefined) }));
 const resolved = vi.hoisted(() => ({ data: { targetId: 'one', target: { route: { connection: 'work' }, provider: 'kubernetes', authority: 'a', type: 'helm:charts', scope: [], representation: '' } }, error: null }));
 vi.mock('@omniviewdev/kit', async original => ({
   ...await original<typeof kit>(),
   CodeEditor: ({ value, accessibleLabel, select }: kit.CodeEditorProps) => <textarea aria-label={accessibleLabel} readOnly value={value} data-select={select && value.slice(select.start, select.end)} />,
   DiffEditor: ({ original: before, modified, accessibleLabel }: kit.DiffEditorProps) => <div aria-label={accessibleLabel}>{`${before} => ${modified}`}</div>,
 }));
-vi.mock('../host', async original => ({ ...await original<typeof import('../host')>(), useChosenConnection: () => ({ chosen: { id: 'work' }, named: 'work', pending: false }), useRecordOpen: () => undefined }));
+vi.mock('../host', async original => ({ ...await original<typeof import('../host')>(), useChosenConnection: () => ({ chosen: place.gone ? undefined : { id: 'work' }, named: place.gone ? undefined : 'work', pending: false }), useRecordOpen: () => undefined }));
 
 const call = vi.mocked(callAction);
 type Asked = { readonly action: string; readonly input: Record<string, unknown> };
@@ -71,6 +73,9 @@ const contents = (more: object = {}) => ({
   trust: { digest: `sha256:${'a'.repeat(64)}`, stated: 'matches', manifestDigest: '', provenance: 'unsigned' }, ...more,
 });
 const texts: Readonly<Record<string, string>> = { 'README.md': '# Web\n\n<script>alert(1)</script>\n\n![badge](https://spy.test/a.png) [docs](https://docs.test)', 'values.yaml': 'image:\n  tag: "1"\nother: 1\n', 'templates/a.yaml': 'kind: {{ .Values.kind }}' };
+/** What the sources have of the charts that run: each by its id with the versions that it lists. */
+const newer = (sources: Readonly<Record<string, readonly string[]>>) => ({ charts }: Asked['input']) => ({ sources: Object.entries(sources).map(([id, listed]) => ({ id, label: id.replace(/^\w+:/, ''), address: id === 'repo:lab' ? '' : 'oci://ghcr.test/org', state: id.startsWith('oci:') ? 'notListed' : 'ready',
+  installed: (charts as readonly { readonly name: string; readonly version: string }[]).map(({ name, version }, at) => ({ at, name, version, newest: '1.1.0', step: 'minor', deprecated: false, has: listed.includes(version), listed: !id.startsWith('oci:') && listed.includes(version) })) })) });
 const chartAnswers = { 'helm.charts.versions': versions(), 'helm.charts.read': contents(), 'helm.charts.file': ({ path }: Asked['input']) => ({ path, state: 'text', text: texts[path as string] }) };
 const web = { source: 'repo:lab', name: 'web' };
 
@@ -213,12 +218,12 @@ it('asks for each file of the package on screen, and reads the chart again when 
   expect(asked[0]?.action).toBe('helm.charts.read');
 });
 
-it('says where a chart is installed, and where only its name is the same', async () => {
-  answer({ ...chartAnswers, 'helm.charts.versions': versions({ releases: [{ namespace: 'b', name: 'stranger', version: '9.9.9', listed: false }, { namespace: 'shop', name: 'front', version: '1.0.0', listed: true }] }) });
+it('says where a chart is installed, and where nobody knows whether the release is from here', async () => {
+  answer({ ...chartAnswers, 'helm.charts.versions': versions({ releases: [{ namespace: 'b', name: 'stranger', version: '9.9.9' }, { namespace: 'shop', name: 'front', version: '1.0.0' }] }), 'helm.charts.newer': newer({ 'repo:lab': ['1.0.0'] }) });
   const page = await show('helm-chart', web);
   const rows = [...document.querySelectorAll('ul[aria-label="Installed in"] > li')];
   expect(rows.map(row => row.textContent)).toEqual([expect.stringContaining('front'), expect.stringContaining('stranger')]);
-  expect(rows[1].querySelector('[aria-label^="Same name only"]')).not.toBeNull();
+  expect(rows[1].querySelector('[aria-label^="Source?"]')).not.toBeNull();
   fireEvent.click(rows[0].querySelector('a')!);
   expect(page.opened).toEqual([{ page: 'helm-release', params: { namespace: 'shop', name: 'front' } }]);
   cleanup();
@@ -248,8 +253,8 @@ it('compares a version with the one on screen, down to the text of a template', 
 });
 
 it('leads from a chart to its source, to its releases in all clusters, and from a comparison to the review of an upgrade', async () => {
-  const none = { items: [], more: 0 }, front = { namespace: 'shop', name: 'front', version: '1.0.0', listed: true };
-  answer({ ...chartAnswers, 'helm.charts.versions': versions({ releases: [front, { namespace: 'b', name: 'stranger', version: '1.0.0', listed: false }] }), 'helm.charts.compare': { values: none, schema: none, images: none, dependencies: none, templates: none } });
+  const none = { items: [], more: 0 }, front = { namespace: 'shop', name: 'front', version: '1.0.0' };
+  answer({ ...chartAnswers, 'helm.charts.versions': versions({ releases: [front, { namespace: 'b', name: 'stranger', version: '0.9.0' }] }), 'helm.charts.newer': newer({ 'repo:lab': ['1.0.0'] }), 'helm.charts.compare': { values: none, schema: none, images: none, dependencies: none, templates: none } });
   const page = await show('helm-chart', web), follow = (name: string) => { fireEvent.click([...document.querySelectorAll('a')].find(link => link.textContent === name)!); };
   follow('lab');
   follow('All clusters');
@@ -265,8 +270,8 @@ it('leads from a chart to its source, to its releases in all clusters, and from 
 it('offers an upgrade to a release that a registry can be the source of, and the choice for one that it cannot', async () => {
   saved.set(undefined);
   const source = 'oci:ghcr.test/org', address = 'oci://ghcr.test/org';
-  const releases = [{ namespace: 'shop', name: 'front', version: '1.0.0', listed: true }, { namespace: 'shop', name: 'other', version: '0.9.0', listed: false }, { namespace: 'shop', name: 'newer', version: '2.0.0', listed: false }];
-  answer({ ...chartAnswers, 'helm.charts.versions': versions({ address, releases }) });
+  const releases = [{ namespace: 'shop', name: 'front', version: '1.0.0' }, { namespace: 'shop', name: 'other', version: '0.9.0' }, { namespace: 'shop', name: 'newer', version: '2.0.0' }];
+  answer({ ...chartAnswers, 'helm.charts.versions': versions({ address, releases }), 'helm.charts.newer': newer({ [source]: ['1.0.0'] }) });
   const page = await show('helm-chart', { source, name: 'web' }), row = (name: string) => [...document.querySelectorAll('ul[aria-label="Installed in"] > li')].find(item => item.textContent.includes(name))!;
   const buttons = (name: string) => [...row(name).querySelectorAll('button')].map(item => item.textContent);
   expect(buttons('front')).toEqual(['Upgrade…']);
@@ -287,6 +292,75 @@ it('offers an upgrade to a release that a registry can be the source of, and the
   await show('helm-chart', { source, name: 'web' });
   expect(buttons('front')).toEqual(['Use source']);
   saved.set(undefined);
+});
+
+it('offers no upgrade while more than one source has the installed version, or the chosen one is gone', async () => {
+  const releases = [{ namespace: 'shop', name: 'front', version: '1.0.0' }], given = { ...chartAnswers, 'helm.charts.versions': versions({ releases }) };
+  const row = () => [...document.querySelectorAll('ul[aria-label="Installed in"] > li')].find(item => item.textContent.includes('front'))!, buttons = () => [...row().querySelectorAll('button')].map(item => item.textContent);
+  saved.set(undefined);
+  answer({ ...given, 'helm.charts.newer': newer({ 'repo:lab': ['1.0.0'], 'repo:other': ['1.0.0'] }) });
+  await show('helm-chart', web);
+  expect(buttons()).toEqual(['Use source']);
+  expect(row().querySelector('[aria-label="Several sources"]')).not.toBeNull();
+  cleanup();
+  await show('helm-chart', { ...web, tab: 'versions', from: '1.0.0' });
+  expect(button('Upgrade front…')).toBeUndefined();
+  cleanup();
+  saved.set({ version: 1, entries: { work: { 'shop/front': { chart: 'web', source: 'repo:gone', address: '0123456789abcdef' } } } });
+  answer({ ...given, 'helm.charts.newer': newer({ 'repo:lab': ['1.0.0'] }) });
+  await show('helm-chart', web);
+  expect(buttons()).toEqual(['Use source']);
+  saved.set(undefined);
+  cleanup();
+  // Nobody knows yet, or the answer failed.
+  answer({ ...given, 'helm.charts.newer': refusal('UNAVAILABLE') });
+  await show('helm-chart', web);
+  expect(buttons()).toEqual([]);
+});
+
+it('ends in a state with the way out where its cluster is not connected', async () => {
+  answer({ ...chartAnswers, 'helm.charts.search': catalog([chart('web')]) });
+  for (const [page, params] of [['helm-chart', web], ['helm-charts', {}]] as const) {
+    Object.assign(place, { phase: 'disconnected', target: false });
+    await show(page, params);
+    // One that is stopped when the page opens is started once, as on every page of the plugin.
+    expect(place.connect).toHaveBeenCalledTimes(1);
+    cleanup();
+    place.phase = 'error';
+    await show(page, params);
+    expect(said()).toContain('work not connected');
+    await press('Connect');
+    expect(place.connect).toHaveBeenCalledTimes(2);
+    cleanup();
+    place.connect.mockClear();
+    Object.assign(place, { gone: true });
+    const { opened } = await show(page, params);
+    expect(said()).toContain('Connection removed');
+    await press('All releases');
+    expect(opened).toEqual([{ page: 'helm-all-releases' }]);
+    cleanup();
+    place.connect.mockClear();
+    Object.assign(place, { phase: 'connected', target: true, gone: false });
+  }
+});
+
+it('says that the source of a chart was removed, and stops a slow one', async () => {
+  answer({ ...chartAnswers, 'helm.charts.versions': refusal('NOT_FOUND', '/source'), 'helm.charts.read': refusal('NOT_FOUND', '/version') });
+  await show('helm-chart', { ...web, version: '1.0.0' });
+  expect(said()).toContain('Source removed');
+  expect(said()).not.toContain('Version not found');
+  cleanup();
+  answer(chartAnswers);
+  const { promise } = Promise.withResolvers<never>(), former = call.getMockImplementation()!;
+  let signal: AbortSignal | undefined;
+  call.mockImplementation(async options => { if (options.request.action !== 'helm.charts.read') return former(options); signal = options.signal; return promise; });
+  await show('helm-chart', web);
+  expect(button('Stop')).toBeUndefined();
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+  expect(said()).toContain('Fetching web 1.1.0 from lab');
+  await press('Stop');
+  expect(signal?.aborted).toBe(true);
+  expect(said()).toContain('Stopped');
 });
 
 it('refuses a package with another digest in words of its own, and offers no install', async () => {

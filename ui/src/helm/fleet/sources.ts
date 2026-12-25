@@ -33,12 +33,10 @@ export type Comparison = {
   readonly fault?: string | undefined;
 };
 const nobody: readonly Source[] = [];
-/** `through`: the connection that carries the reads. The answer to the charts of before stays until there is one to these. */
-export function useComparison(plugin: string, through: string | undefined, pairs: readonly Pair[]): Comparison {
-  const { subject, refused } = useCharts(plugin, through), refreshing = useRefreshing(plugin, useAll(plugin, through)), { busy, refresh, fault } = refreshing;
-  const [turn, setTurn] = useState(0), asked = useMemo(() => subject && { subject, pairs, turn, busy }, [subject, pairs, turn, busy]);
+/** What every source has of these charts. The answer to the charts of before stays until there is one to these. Another `turn` asks again. */
+export function useOffers(plugin: string, subject: Subject | undefined, pairs: readonly Pair[], turn?: unknown) {
+  const [again, setAgain] = useState(0), asked = useMemo(() => subject && { subject, pairs, again, turn }, [subject, pairs, again, turn]);
   const [held, hold] = useState<{ readonly of: object; readonly sources?: readonly Source[] | undefined }>();
-  // Once when the pages open, for each chart that is new, and again when a fetch ends.
   useEffect(() => {
     if (!asked) return;
     const controller = new AbortController(), { signal } = controller;
@@ -50,9 +48,14 @@ export function useComparison(plugin: string, through: string | undefined, pairs
   const answered = held !== undefined && held.of === asked, waits = answered && held.sources?.some(({ state }) => state === 'reading') === true;
   useEffect(() => {
     if (!waits) return;
-    const next = setTimeout(() => { setTurn(last => last + 1); }, PAUSE);
+    const next = setTimeout(() => { setAgain(last => last + 1); }, PAUSE);
     return () => { clearTimeout(next); };
   }, [waits, held]);
-  const sources = held?.sources ?? nobody, fetchAll = useCallback(() => { void refresh([]); }, [refresh]);
-  return { state: held?.sources ? 'ready' : refused || answered ? 'failed' : 'reading', sources, through, fetchAll: sources.length ? fetchAll : undefined, fetching: busy, fault };
+  return { sources: held?.sources, answered };
+}
+/** `through`: the connection that carries the reads. They are compared when the page opens, for each chart that is new, and when a fetch ends. */
+export function useComparison(plugin: string, through: string | undefined, pairs: readonly Pair[]): Comparison {
+  const { subject, refused } = useCharts(plugin, through), { busy, refresh, fault } = useRefreshing(plugin, useAll(plugin, through));
+  const { sources: held, answered } = useOffers(plugin, subject, pairs, busy), sources = held ?? nobody, fetchAll = useCallback(() => { void refresh([]); }, [refresh]);
+  return { state: held ? 'ready' : refused || answered ? 'failed' : 'reading', sources, through, fetchAll: sources.length ? fetchAll : undefined, fetching: busy, fault };
 }

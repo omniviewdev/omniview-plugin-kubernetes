@@ -3,6 +3,7 @@ package helm
 import (
 	"context"
 	"encoding/base64"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -124,10 +125,12 @@ func TestAChartAtAnotherAddressAsksThePerson(t *testing.T) {
 	}
 	require.ErrorContains(t, fetch("/artifactory/team/web-1.0.0.tgz"), "Login not sent: other address")
 	do := func(action string, input map[string]any) (resource.Value, error) {
-		value, err := resource.ValueFromNative(input)
+		about := map[string]any{"source": "repo:lab", "name": "lab"}
+		maps.Copy(about, input)
+		value, err := resource.ValueFromNative(about)
 		require.NoError(t, err)
-		return helmsources.Registration[clients.ClientSet](sourceList).Action(t.Context(), nil, resource.ActionRequest{Action: action, Input: value, Reference: resource.ResourceReference{
-			Address: resource.ResourceAddress{Type: helmsources.Type, ID: "repo:lab", Scope: []resource.ScopeEntry{{Dimension: "domain", Value: helmLocalDomain}}},
+		return helmsources.Registration[clients.ClientSet](sourceList).Action(t.Context(), nil, resource.ActionRequest{Action: action, Input: value, TypeTarget: &resource.TypeActionTarget{
+			Type: helmsources.Type, Scope: resource.QueryScope{{Dimension: "domain", Match: resource.ScopeAny}},
 		}})
 	}
 	_, err := do("helm.source.login.allow", map[string]any{"address": server.URL})

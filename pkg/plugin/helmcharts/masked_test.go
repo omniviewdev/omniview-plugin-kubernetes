@@ -38,7 +38,7 @@ func TestARegistryWithAMaskedPathIsAskedByItsWholeAddress(t *testing.T) {
 	one := sources[0].(map[string]any)
 	id := one["id"].(string)
 	require.Regexp(t, `^oci:[0-9.:]+/\*\*\*/charts~[0-9a-f]{12}$`, id)
-	require.Equal(t, strings.TrimPrefix(id[:strings.Index(id, "~")], "oci:"), one["label"])
+	require.Equal(t, "one", one["label"], "a registry has the name that the person gave it")
 
 	in := map[string]any{"source": id, "name": "web", "version": "1.0.0"}
 	versions := l.must(versionsAction, map[string]any{"source": id, "name": "web"})

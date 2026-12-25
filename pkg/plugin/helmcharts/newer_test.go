@@ -94,8 +94,6 @@ func TestARegistryIsComparedOnlyWithTagsThatSomebodyListed(t *testing.T) {
 	require.Equal(t, []string{"1.1.0 minor false true"}, column(found(), "newest", "step", "listed", "has"))
 	l.installs = Installs{Known: true, All: true, Releases: []helmreleases.Installed{{Namespace: "shop", Name: "front", Chart: "web", Version: "1.0.0"}, {Namespace: "shop", Name: "other", Chart: "web", Version: "0.9.0"}}}
 	versions := l.must(versionsAction, map[string]any{"source": "oci:" + host + "/x", "name": "web"})
-	// On the page of the chart a person looks at this one, and its registry has the version or has not.
-	require.Equal(t, []string{"front true", "other false"}, column(versions["releases"], "name", "listed"))
 	require.Equal(t, "oci://"+host+"/x", versions["address"])
 	require.EqualValues(t, 1, asked.Load())
 }

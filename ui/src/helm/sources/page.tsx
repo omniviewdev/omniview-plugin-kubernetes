@@ -1,34 +1,32 @@
-import { Button, EmptyState, Notice, type DataViewState } from '@omniviewdev/kit';
+import { Button, Notice, type DataViewState } from '@omniviewdev/kit';
 import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { typeVisualKey } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { CHARTS_PAGE } from '../charts/model';
+import { useCarried } from '../connected';
 import { PROVIDER, useRecordOpen } from '../host';
-import type { Subject } from '../operate';
-import { useNow, useReach } from '../source';
-import { copy, usePageConnection, written } from '../useRelease';
+import { useNow } from '../source';
+import { copy, written } from '../useRelease';
 import type { Params } from '../views/facts';
 import styles from '../views/views.module.css';
 
-import { ask, causeIn, change, done, idIn, keptIn, useAll, useClear, useList, useRefreshing, type About, type Fault, type Row } from './ask';
+import { ask, causeIn, change, done, idIn, keptIn, useAll, useClear, useList, useRefreshing, type Fault, type Row } from './ask';
 import { AddSource, EditSource, SignIn } from './dialogs';
-import { causeWord, DOMAIN, foundIn, suggestionsIn, takenIn, triedIn, type Suggestion } from './facts';
+import { causeText, causeWord, foundIn, suggestionsIn, takenIn, triedIn, type Suggestion } from './facts';
 import { SourceList } from './list';
 
 const VISUAL = typeVisualKey(PROVIDER, 'helm:repositories');
 type Open = { readonly form: 'add' } | { readonly form: 'edit' | 'login'; readonly row: Row };
+/** A question names a source as a person knows it. */
+const named = ({ id, name }: Row) => ({ source: id, name });
 const KEPT = 'Login kept', DECLINED = 'Login not stored', GONE: Fault = { text: 'Connection unavailable' };
-
-/** A source that was just stored, before the list has it. */
-const made = ({ route, typeTarget: { provider, authority, type } }: Extract<Subject, { readonly typeTarget: unknown }>, id: string): About =>
-  ({ route, reference: { address: { provider, authority, type, id, scope: [{ dimension: 'domain', value: DOMAIN }] } } });
 
 /** Where charts come from on this machine: the repositories of the Helm client, and registries. */
 export function Sources({ context }: { readonly context: CustomPageContextV1 }) {
   useRecordOpen(context);
   const { plugin, route: { params }, setParams, openPage } = context;
-  const { id: connection, pending } = usePageConnection(context), { reach } = useReach(plugin, connection, connection !== undefined);
+  const { id: connection, reach, missing } = useCarried(context);
   const all = useAll(plugin, reach === 'there' ? connection : undefined), { rows: told, state, read } = useList(plugin, connection), rows = useClear(plugin, all, told);
   const { progress, busy, fault, refresh, stop } = useRefreshing(plugin, all);
   const [form, show] = useState<Open>(), [notice, tell] = useState<string>(), [testing, setTesting] = useState<ReadonlySet<string>>(new Set()), [suggestions, suggest] = useState<readonly Suggestion[]>([]);
@@ -46,11 +44,13 @@ export function Sources({ context }: { readonly context: CustomPageContextV1 }) 
   /** Something was done with one source. What went wrong stands above the list. */
   const settle = (wrong: string | undefined, next?: Params) => { tell(wrong); if (next) move(next); };
   async function act(row: Row, action: string, input: Readonly<Record<string, string>> = {}) {
-    const { fault: wrong, value } = await change(plugin, row.record, action, input, done);
+    if (!all) { settle(GONE.text); return; }
+    const { fault: wrong, value } = await change(plugin, all, action, { ...named(row), ...input }, done);
     if (wrong || value) settle(wrong?.text);
   }
   async function remove(row: Row) {
-    const { fault: wrong, value } = await change(plugin, row.record, 'helm.source.remove', {}, keptIn);
+    if (!all) { settle(GONE.text); return; }
+    const { fault: wrong, value } = await change(plugin, all, 'helm.source.remove', named(row), keptIn);
     if (wrong) settle(wrong.text);
     else if (value) settle(value.kept ? KEPT : undefined, { source: undefined });
   }
@@ -61,17 +61,18 @@ export function Sources({ context }: { readonly context: CustomPageContextV1 }) 
     setTesting(last => new Set([...last].filter(id => id !== row.id)));
   }
   /** Has the host ask whether the login that was tried is stored. Only the word that stands for it goes along. */
-  async function keep(subject: About, check: string, address: string, store: string): Promise<string | undefined> {
-    const { fault: wrong, value } = await change(plugin, subject, 'helm.source.login', { check, address, store }, causeIn);
+  async function keep(source: string, check: string, address: string, store: string, signal?: AbortSignal): Promise<string | undefined> {
+    if (!all) return GONE.text;
+    const { fault: wrong, value } = signal?.aborted ? {} : await change(plugin, all, 'helm.source.login', { source, check, address, store }, causeIn, signal);
     if (value) return value.cause ? causeWord(value.cause) : undefined;
-    if (all) void ask(plugin, all, 'helm.source.login.forget', { check }, done);
+    void ask(plugin, all, 'helm.source.login.forget', { check }, done);
     return wrong?.text ?? DECLINED;
   }
 
-  const problem = !connection ? (pending ? undefined : 'No cluster connected') : reach !== 'there' ? 'Connection unavailable' : undefined;
+  const problem = missing ? GONE.text : undefined;
   const empty: DataViewState = state.phase === 'failed' || state.phase === 'unavailable' || state.phase === 'denied' ? { kind: 'error', message: 'Helm configuration not read', onRetry: () => { void read(); } }
     : state.phase === 'ready' ? { kind: 'empty', title: 'No sources', action: { label: 'Add source…', onSelect: () => { show({ form: 'add' }); } } } : { kind: 'loading' };
-  if (problem && !rows) return <div className={styles.message}><EmptyState icon="plug" title={problem} /></div>;
+  if (missing && !rows) return missing;
   const shown = rows ?? [], error = fault ?? notice ?? problem;
   return <div className={styles.page}>
     {error && <Notice tone={error === KEPT ? 'info' : 'warning'} live="status" title={error} dismiss={error === notice ? { label: 'Dismiss', onDismiss: () => { tell(undefined); } } : undefined} />}
@@ -85,9 +86,9 @@ export function Sources({ context }: { readonly context: CustomPageContextV1 }) 
       charts: openPage ? row => { openPage({ page: CHARTS_PAGE, params: { source: row.id } }); } : undefined,
     }} />
     {adding && <AddSource suggestions={suggestions} close={close} open={source => { close(); move({ source }); }}
-      look={async ({ address, name, options, username }, password) => {
+      look={async ({ address, name, options, username }, password, signal) => {
         if (!all) return { fault: GONE };
-        const { value, fault: wrong } = await ask(plugin, all, 'helm.source.probe', { address, ...(name ? { name } : {}), ...options, ...(username && password ? { username, password } : {}) }, foundIn);
+        const { value, fault: wrong } = await ask(plugin, all, 'helm.source.probe', { address, ...(name ? { name } : {}), ...options, ...(username && password ? { username, password } : {}) }, foundIn, signal);
         return { found: value, fault: wrong };
       }}
       add={async ({ name, options }, found) => {
@@ -95,7 +96,7 @@ export function Sources({ context }: { readonly context: CustomPageContextV1 }) 
         const { value: source, fault: wrong } = await change(plugin, all, 'helm.source.add', { address: found.address, ...(found.place ? { place: found.place } : {}), name: name.trim(), ...options, ...(found.cause || found.check ? { untested: true } : {}) }, idIn);
         if (!source) return wrong ?? { text: 'Source not added' };
         // The source is there from here on, whatever comes of its login.
-        const left = found.check && 'typeTarget' in all ? await keep(made(all, source), found.check, found.address, found.store) : undefined;
+        const left = found.check ? await keep(source, found.check, found.address, found.store) : undefined;
         close();
         settle(left, { source });
         // Nobody asked it with what is stored now.
@@ -115,10 +116,10 @@ export function Sources({ context }: { readonly context: CustomPageContextV1 }) 
       if (next.address !== undefined) void refresh([source]);
       return undefined;
     }} />}
-    {form?.form === 'login' && <SignIn source={form.row} close={close} sign={async (username, password) => {
-      const { value: tried, fault: wrong } = await ask(plugin, form.row.record, 'helm.source.login.check', { username, password }, triedIn);
-      if (!tried?.check) return wrong ?? { text: causeWord(tried?.cause ?? ''), ...(tried?.cause === 'refused' ? { field: 'password' } : {}) };
-      const left = await keep(form.row.record, tried.check, tried.address, tried.store);
+    {form?.form === 'login' && <SignIn source={form.row} close={close} sign={async (username, password, signal) => {
+      const { value: tried, fault: wrong } = await ask(plugin, form.row.record, 'helm.source.login.check', { username, password }, triedIn, signal);
+      if (!tried?.check) return wrong ?? { text: causeText(tried?.cause ?? '', tried?.at), ...(tried?.cause === 'refused' ? { field: 'password' } : {}) };
+      const left = await keep(form.row.id, tried.check, tried.address, tried.store, signal);
       if (left) return { text: left };
       close();
       settle(undefined);

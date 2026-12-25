@@ -133,6 +133,17 @@ it('keeps the last rows of a cluster that went away with their age, until the lo
   expect(lines()).toHaveLength(1);
 });
 
+it('says that no cluster is connected in Updates too, with the rows of before in memory', async () => {
+  const connections = connectionsOf(connection('eu', 'connected'));
+  open('helm-all-releases', connections.handle);
+  cleanup();
+  connections.tell(connection('eu', 'disconnected'));
+  open('helm-updates', connections.handle);
+  await answers();
+  expect(said()).toContain('No connected clusters');
+  expect(screen.getByRole('button', { name: 'Connect…' })).toBeTruthy();
+});
+
 it('forgets the rows of a cluster that refuses the read', () => {
   const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected'));
   open('helm-all-releases', connections.handle);

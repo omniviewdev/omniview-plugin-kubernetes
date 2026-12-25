@@ -201,9 +201,15 @@ func TestInstalledChartsAreMarkedFromWhatIsHeld(t *testing.T) {
 	l.installs.All = true
 	require.Equal(t, []string{"web"}, column(l.must(searchAction, map[string]any{"updates": true})["charts"], "name"))
 
+	// Two sources have the installed version, so nobody knows whose update it is.
+	l.source("copy", "https://unused.invalid", meta("web", "9.0.0"), meta("web", "1.0.0"), meta("web", "2.0.0"))
+	require.Empty(t, l.must(searchAction, map[string]any{"updates": true})["charts"])
+	require.Equal(t, []string{"repo:copy 2 false", "repo:lab 2 false"}, column(l.must(searchAction, map[string]any{"query": "web", "installed": true, "sort": "name"})["charts"], "source", "installed", "update"))
+
 	versions := l.must(versionsAction, map[string]any{"source": "repo:lab", "name": "web"})
+	require.Equal(t, "lab", versions["label"])
 	require.Equal(t, []string{"2.1.0-rc.1 0 unstated", "2.0.0 1 unstated", "1.0.0 1 no"}, column(versions["versions"], "version", "installed", "fits"))
-	require.Equal(t, []string{"one true", "two true", "other false"}, column(versions["releases"], "name", "listed"))
+	require.Equal(t, []string{"one 1.0.0", "two 2.0.0", "other 7.7.7"}, column(versions["releases"], "name", "version"))
 	require.Equal(t, []any{"known", "ready"}, []any{versions["installs"], versions["state"]})
 	require.Equal(t, "notFound", l.must(versionsAction, map[string]any{"source": "repo:lab", "name": "gone"})["state"])
 	for _, id := range []string{"repo:gone", "lab", "oci:Upper.test/x", "oci:a.test/x/../y", "oci:user@a.test/x"} {

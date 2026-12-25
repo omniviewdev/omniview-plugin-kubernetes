@@ -230,7 +230,7 @@ func (m *Manager) find(id string) (configured, stored, error) {
 }
 
 // Registry is a registry of the list. Its address is one to show.
-type Registry struct{ ID, Address string }
+type Registry struct{ ID, Name, Address string }
 
 // Registries are those of both lists.
 func (m *Manager) Registries() []Registry {
@@ -241,7 +241,7 @@ func (m *Manager) Registries() []Registry {
 	out := []Registry{}
 	for _, source := range list {
 		if source.kind == registryKind {
-			out = append(out, Registry{source.id, source.shown()})
+			out = append(out, Registry{source.id, source.entry.Name, source.shown()})
 		}
 	}
 	return out

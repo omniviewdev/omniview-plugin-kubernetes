@@ -54,7 +54,7 @@ export const isFault = (state: SourceState) => state !== 'ready' && state !== 'r
 export type Installs = 'known' | 'partial' | 'unknown';
 export type CatalogSource = { readonly id: string; readonly label: string; readonly state: SourceState; readonly charts: number; readonly matched: number; readonly fetched?: string | undefined };
 export type CatalogChart = {
-  readonly key: string; readonly source: string; readonly name: string; readonly version: string; readonly app?: string | undefined; readonly about?: string | undefined; readonly library: boolean; readonly deprecated: boolean;
+  readonly key: string; readonly source: string; /** The source as a person knows it. */ readonly label: string; readonly name: string; readonly version: string; readonly app?: string | undefined; readonly about?: string | undefined; readonly library: boolean; readonly deprecated: boolean;
   readonly created?: string | undefined; readonly versions: number; readonly installed: number; readonly update: boolean;
 };
 export type CatalogPage = { readonly charts: readonly CatalogChart[]; readonly matched: number; readonly total: number; readonly next?: number | undefined; readonly snapshot: string; readonly installs: Installs; readonly sources: readonly CatalogSource[] };
@@ -62,12 +62,13 @@ export type CatalogPage = { readonly charts: readonly CatalogChart[]; readonly m
 export function catalogOf(body: unknown): CatalogPage | undefined {
   const fields = members(body), snapshot = textOf(fields?.snapshot), installs = oneOf(fields?.installs, 'known', 'partial', 'unknown');
   if (!fields || !snapshot || !installs || !Array.isArray(fields.charts)) return undefined;
+  const labels = new Map(each(fields.sources, item => ({ id: textOf(item.id), label: textOf(item.label) })).map(({ id, label }) => [id, label]));
   const next = fields.next === undefined ? undefined : count(fields.next);
   return {
     snapshot, installs, matched: count(fields.matched), total: count(fields.total), next: next || undefined,
     charts: each(fields.charts, item => {
       const source = textOf(item.source), name = textOf(item.name), version = textOf(item.version);
-      return source && name && version ? { key: `${source}/${name}`, source, name, version, app: textOf(item.appVersion), about: textOf(item.description), library: item.type === 'library', deprecated: yes(item.deprecated),
+      return source && name && version ? { key: `${source}/${name}`, source, label: labels.get(source) ?? sourceLabel(source), name, version, app: textOf(item.appVersion), about: textOf(item.description), library: item.type === 'library', deprecated: yes(item.deprecated),
         created: instant(item.created), versions: count(item.versions), installed: count(item.installed), update: yes(item.update) } : undefined;
     }),
     sources: each(fields.sources, item => {
@@ -83,16 +84,16 @@ export function catalogOf(body: unknown): CatalogPage | undefined {
 export type Fits = 'yes' | 'no' | 'unstated' | 'unknown';
 const fitsOf = (field: unknown): Fits => oneOf(field, 'yes', 'no', 'unstated') ?? 'unknown';
 export type ChartVersion = { readonly version: string; readonly app?: string | undefined; readonly kube?: string | undefined; readonly fits: Fits; readonly created?: string | undefined; readonly deprecated: boolean; readonly installed: number };
-/** `listed`: this source has the version of the release. Otherwise only the name of the chart is the same. */
-export type InstalledRelease = { readonly namespace: string; readonly name: string; readonly version: string; readonly listed: boolean };
-export type ChartVersions = { readonly state: SourceState; readonly items: readonly ChartVersion[]; readonly total: number; /** The registry stopped before the end of its list. */ readonly partial: boolean; readonly installs: Installs; readonly releases: readonly InstalledRelease[]; /** That of the source, to show. */ readonly address: string };
+/** A release of a chart of this name. Which source it is from is another question (`homeOf`). */
+export type InstalledRelease = { readonly namespace: string; readonly name: string; readonly version: string; readonly app?: string | undefined };
+export type ChartVersions = { readonly state: SourceState; readonly items: readonly ChartVersion[]; readonly total: number; /** The registry stopped before the end of its list. */ readonly partial: boolean; readonly installs: Installs; readonly releases: readonly InstalledRelease[]; /** Those of the source, to show. */ readonly address: string; readonly label?: string | undefined };
 export function versionsOf(body: unknown): ChartVersions | undefined {
   const fields = members(body), state = oneOf(fields?.state, ...states), installs = oneOf(fields?.installs, 'known', 'partial', 'unknown');
   if (!fields || !state || !installs) return undefined;
   return {
-    state, installs, address: textOf(fields.address) ?? '', total: count(fields.total), partial: yes(fields.partial),
+    state, installs, address: textOf(fields.address) ?? '', label: textOf(fields.label), total: count(fields.total), partial: yes(fields.partial),
     items: each(fields.versions, item => { const version = textOf(item.version); return version ? { version, app: textOf(item.appVersion), kube: textOf(item.kubeVersion), fits: fitsOf(item.fits), created: instant(item.created), deprecated: yes(item.deprecated), installed: count(item.installed) } : undefined; }),
-    releases: each(fields.releases, item => { const namespace = textOf(item.namespace), name = textOf(item.name), version = textOf(item.version); return namespace && name && version ? { namespace, name, version, listed: yes(item.listed) } : undefined; }),
+    releases: each(fields.releases, item => { const namespace = textOf(item.namespace), name = textOf(item.name), version = textOf(item.version); return namespace && name && version ? { namespace, name, version, app: textOf(item.appVersion) } : undefined; }),
   };
 }
 export const isOlder = ({ version }: InstalledRelease, next: string) => compareVersions(version, next) < 0;
