@@ -105,7 +105,7 @@ describe('useKindDetailPage: which object it reads, and where', () => {
     know('kind-a', 'kind-b');
     const { result } = mount({ connection: 'kind-gone' });
     expect(useKindObject).toHaveBeenLastCalledWith(DEPLOYMENT, expect.objectContaining({ connectionID: undefined }));
-    expect(result.current.source).toMatchObject({ state: { kind: 'not-found' }, view: undefined });
+    expect(result.current.source).toMatchObject({ state: { kind: 'not-found', title: 'This connection is not in the kubeconfig any more. Choose another connection.' }, view: undefined });
   });
 
   it('reads the plugin it is installed under: the id the host tells it', () => {
@@ -141,7 +141,7 @@ describe('useKindDetailPage: which object it reads, and where', () => {
 
     know('kind-a', 'kind-b');
     rerender(context());
-    expect(result.current.source.state.kind).toBe('ready');
+    expect(result.current.source.state).toMatchObject({ kind: 'not-found', title: 'Choose a connection.' });
     expect(result.current.record?.()).toBeUndefined();
 
     rerender(context({ connection: idOf('kind-a'), params: { name: 'cart-api', namespace: 'checkout', connection: idOf('kind-b') } }));
@@ -383,7 +383,7 @@ describe('useKindDetailPage: what it hands the host', () => {
 
     know('kind-a', 'kind-b');
     rerender(context(route));
-    expect(result.current.source.view).toBeDefined();
+    expect(result.current.source.view).toBeUndefined();
     expect(result.current.deleteTarget?.()).toBeUndefined();
     expect(result.current.deleteGeneration).toBeUndefined();
   });
@@ -406,8 +406,8 @@ describe('useKindDetailPage: what it hands the host', () => {
 
     know('kind-a', 'kind-b');
     rerender(active);
-    expect(command()?.disabledReason).toBeDefined();
-    command()?.onSelect();
+    expect(result.current.source.state).toMatchObject({ kind: 'not-found', title: 'Choose a connection.' });
+    expect(command()).toBeUndefined();
     expect(deleteResources).not.toHaveBeenCalled();
 
     know('kind-a');
@@ -595,5 +595,23 @@ describe('useKindDetailPage: an object that is read and not followed', () => {
 
   it('says nothing of it for an object that is followed', () => {
     expect(said({ unfollowed: false, live: true })).toBeUndefined();
+  });
+});
+
+describe('useKindDetailPage: a route that names a connection which is not in the kubeconfig any more', () => {
+  it('reads nothing and says which one is gone, not that the object is', () => {
+    know('dev', 'kind-a');
+    const { result } = mount({ connection: 'prod-0123456789' });
+    expect(useKindObject).toHaveBeenLastCalledWith(DEPLOYMENT, expect.objectContaining({ connectionID: undefined }));
+    expect(result.current.source.state).toEqual({ kind: 'not-found', title: 'prod is not in the kubeconfig any more. Choose another connection.', message: 'Nothing was read.' });
+  });
+});
+
+describe('useKindDetailPage: a route that names no connection, where there are several', () => {
+  it('reads none and asks for one', () => {
+    know('dev', 'kind-a');
+    const { result } = mount();
+    expect(useKindObject).toHaveBeenLastCalledWith(DEPLOYMENT, expect.objectContaining({ connectionID: undefined }));
+    expect(result.current.source.state).toEqual({ kind: 'not-found', title: 'Choose a connection.', message: 'Nothing was read.' });
   });
 });

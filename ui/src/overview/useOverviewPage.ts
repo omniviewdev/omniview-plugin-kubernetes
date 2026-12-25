@@ -111,7 +111,8 @@ export function useOverviewPage({ plugin, route, scope: selection }: ContextV1):
   const retryConnection = () => {
     void settled(retry);
   };
-  const state = connection.chosen === undefined ? (connection.pending ? WAITING : NO_CONNECTIONS) : (pageState(phase, message, retryConnection) ?? READY);
+  const nothing: DetailState = connection.unchosen === undefined ? NO_CONNECTIONS : { kind: 'failed', message: connection.unchosen };
+  const state = connection.chosen === undefined ? (connection.pending ? WAITING : nothing) : (pageState(phase, message, retryConnection) ?? READY);
 
   // Refresh re-reads every source the page holds. A read that failed is asked again from where it failed (the catalog, the target or the collection); the others refresh their collection.
   const reads = [
