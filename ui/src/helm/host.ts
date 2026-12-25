@@ -7,7 +7,7 @@ export { isLandingPage } from '../landing/entry';
 export { useRecordOpen } from '../landing/organization/recent';
 export { bytesOf, readRecordDocument } from '../landing/organization/schema';
 export { changeIn, useStored, type Kind } from '../landing/organization/store';
-export { usePodEvidence } from '../pod/logs/evidence';
+export type { PodEvidenceOptions, PodEvidenceRead } from '../pod/logs/evidence';
 export { useServerVersion } from '../serverVersion';
 export { ALL_NAMESPACES, MAX_NAMESPACE_READS, namespacesOf, type NamespaceScope } from '../sidebar/scope';
 export { useNamespaceScope } from '../sidebar/useNamespaceScope';

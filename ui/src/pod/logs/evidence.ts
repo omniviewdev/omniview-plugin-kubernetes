@@ -1,7 +1,7 @@
 import type { LogFeed } from '@omniviewdev/kit';
 import type { PanelHostV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useSignalEvents, type HostRecord, type SignalEventRow } from '@omniviewdev/runtime/ui/v2';
-import { useMemo, useState, useSyncExternalStore } from 'react';
+import { useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 
 import { followed } from '../../events/state';
 import { podDefinition } from '../../kinds/pods/definition';
@@ -86,4 +86,9 @@ export function usePodEvidence({ plugin, connection, scope, panel, namespace, na
     container: chosen, log, logState: !speaks ? undefined : log ? 'lines' : written?.state ?? 'opening', warnings: there ? warnings : NONE, eventsDenied: there && read.phase === 'error' && read.error?.code === 'FORBIDDEN',
     openLog: there && chosen ? podLogsCommand({ plugin, panel, record: record!, pod, namespace, name, scope, route: { page: podDefinition.detail.page, connection, params: {} } }).container(chosen) : undefined,
   };
+}
+
+/** Reads one Pod for as long as it is drawn. A module that the plugin's kinds link to cannot import this file without a circle, so it is handed the component. */
+export function PodEvidence({ draw, ...asked }: PodEvidenceOptions & { readonly draw: (read: PodEvidenceRead) => ReactNode }) {
+  return draw(usePodEvidence(asked));
 }

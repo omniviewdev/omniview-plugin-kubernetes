@@ -52,7 +52,7 @@ vi.mock('@omniviewdev/kit', async original => ({
 vi.mock('./host', async original => ({ ...await original<typeof import('./host')>(), useChosenConnection: () => ({ chosen: { id: 'work' }, named: 'work', pending: false, unambiguous: true }), useRecordOpen: () => undefined }));
 
 const call = vi.mocked(callAction), start = vi.mocked(runAction);
-const pages = helmPages(({ kind, name }) => kind === 'Job' || kind === 'Deployment' ? { page: kind.toLowerCase(), params: { name } } : undefined, () => undefined);
+const pages = helmPages(({ kind, name }) => kind === 'Job' || kind === 'Deployment' ? { page: kind.toLowerCase(), params: { name } } : undefined, () => undefined, () => null);
 const DETAIL = 'helm.release.detail', RUN = 'helm.run';
 
 const record = (type: string, body: { readonly metadata: typeof answers.release }): HostRecord => ({
