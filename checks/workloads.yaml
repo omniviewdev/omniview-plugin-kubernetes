@@ -82,10 +82,9 @@ checks:
       has(self.facts.crashLoop) && now - timestamp(self.facts.crashLoop.since) < duration('10m')
     evidence:
       container: self.facts.crashLoop.container
-      exitCode: self.facts.crashLoop.exitCode
       ownerKind: "has(self.facts.ownerKind) ? self.facts.ownerKind : ''"
       ownerName: "has(self.facts.ownerName) ? self.facts.ownerName : ''"
-    message: 'Container {evidence.container} keeps stopping, the last time with exit code {evidence.exitCode}.'
+    message: 'Container {evidence.container} keeps stopping.'
     tests:
       fires: [fixtures/pod-problems.fires.yaml]
       clears: [fixtures/pod-problems.clears.yaml]

@@ -103,7 +103,7 @@ func TestWhatStopsAPodIsToldFromItsFacts(t *testing.T) {
 		{name: "a secret", pod: brokenPod(old, containers(waits("app", "CreateContainerConfigError", `secret "db" not found`))),
 			want: map[string]string{"pod.container-config": `Container app cannot be started: secret "db" not found`}},
 		{name: "a loop", pod: brokenPod(old, containers(stopped(9, "Error", 2*time.Minute))),
-			want: map[string]string{"pod.crash-loop": "Container app keeps stopping, the last time with exit code 1."}},
+			want: map[string]string{"pod.crash-loop": "Container app keeps stopping."}},
 		{name: "memory", pod: brokenPod(old, containers(stopped(3, "OOMKilled", 20*time.Minute))),
 			want: map[string]string{"pod.oom-killed": "Container app is killed again and again because memory ran out."}},
 		{name: "no node", pod: brokenPod(old, map[string]any{"phase": "Pending", "conditions": []any{map[string]any{"type": "PodScheduled", "status": "False", "reason": "Unschedulable", "message": "0/3 nodes are available.", "lastTransitionTime": ago(10 * time.Minute)}}}),
@@ -146,6 +146,11 @@ func (shown) Redact(_ context.Context, _ *eval.Subject, _ string, value json.Raw
 	return value, nil
 }
 
+func exitedWith(code int64, container map[string]any) map[string]any {
+	container["lastState"].(map[string]any)["terminated"].(map[string]any)["exitCode"] = code
+	return container
+}
+
 // A problem that stays says the same at every restart and every pull: a host ends a snooze "when it changes" by the sentence and the evidence.
 func TestAProblemThatStaysSaysTheSame(t *testing.T) {
 	old := 30 * time.Minute
@@ -153,7 +158,7 @@ func TestAProblemThatStaysSaysTheSame(t *testing.T) {
 		check        string
 		before, after map[string]any
 	}{
-		{check: "pod.crash-loop", before: containers(stopped(3, "Error", 8*time.Minute)), after: containers(stopped(4, "Error", time.Minute))},
+		{check: "pod.crash-loop", before: containers(stopped(3, "Error", 8*time.Minute)), after: containers(exitedWith(137, stopped(4, "Error", time.Minute)))},
 		{check: "pod.oom-killed", before: containers(stopped(2, "OOMKilled", 8*time.Minute)), after: containers(stopped(3, "OOMKilled", time.Minute))},
 		{check: "pod.image-pull", before: containers(waits("app", "ErrImagePull", "a")), after: containers(waits("app", "ImagePullBackOff", "b"))},
 	} {

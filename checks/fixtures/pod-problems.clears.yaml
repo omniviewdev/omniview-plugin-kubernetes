@@ -31,7 +31,7 @@ subjects:
   type: "k8s:/pods"
   provider: kubernetes
   address: {id: recovered, scope: {namespace: shop}}
-  facts: {"restarts": 4, "crashLoop": {"container": "app", "exitCode": "1", "since": "2026-11-30T23:30:00Z"}, "ownerKind": "Deployment", "ownerName": "web"}
+  facts: {"restarts": 4, "crashLoop": {"container": "app", "since": "2026-11-30T23:30:00Z"}, "ownerKind": "Deployment", "ownerName": "web"}
 - id: fed-again
   type: "k8s:/pods"
   provider: kubernetes
