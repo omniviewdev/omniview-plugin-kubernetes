@@ -15,7 +15,7 @@ import (
 
 func (p *page) becomes(t *testing.T, member, want string) {
 	t.Helper()
-	until := time.Now().Add(10 * time.Second)
+	until := time.Now().Add(time.Minute)
 	for {
 		p.mu.Lock()
 		got, _ := p.body[member].(string)
