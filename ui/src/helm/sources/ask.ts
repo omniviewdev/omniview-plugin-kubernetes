@@ -30,7 +30,8 @@ export async function ask<T>(plugin: string, action: string, input: Input, read:
 export async function change<T>(plugin: string, action: string, input: Input, read: (body: unknown) => T | undefined, signal?: AbortSignal): Promise<Said<T>> {
   const outcome = await runAction({ ...requestFor(plugin, OF_PLUGIN, action, jsonToValue(input)), ...(signal ? { signal } : {}) });
   if (outcome.status === 'cancelled') return {};
-  if (outcome.status === 'denied') return { declined: true };
+  // Nobody was asked: the person said no to the same, or to three like it, a moment ago.
+  if (outcome.status === 'denied') return outcome.retryAfterSeconds ? { fault: { text: `Paused for ${outcome.retryAfterSeconds} s` } } : { declined: true };
   if (outcome.status === 'error') { const [field, text] = Object.entries(outcome.fields ?? {})[0] ?? []; return { fault: { text: plain(text ?? outcome.message), field: field?.slice(1) } }; }
   const value = read(valueToJSON(outcome.value));
   return value === undefined ? { fault: { text: 'Answer not verified' } } : { value };

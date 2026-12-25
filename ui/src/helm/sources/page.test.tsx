@@ -104,7 +104,10 @@ it('says that a login was refused at its field, and that one was not stored when
   answers['helm.source.login.check'] = { cause: '', address: 'https://vault.example.com', store: 'x', check: 'WORD' };
   start.mockResolvedValue({ status: 'denied' });
   await press('Log in');
-  expect(said()).toContain('Login not stored. Paused for 30 s');
+  expect(said()).toContain('Login not stored');
+  start.mockResolvedValue({ status: 'denied', code: 'PAUSED', retryAfterSeconds: 24 });
+  await press('Log in');
+  expect(said()).toContain('Paused for 24 s');
   expect(document.querySelector('dialog')).not.toBeNull();
   expect(sent(call).at(-1)).toEqual({ action: 'helm.source.login.forget', input: { check: 'WORD' } });
 });
@@ -298,6 +301,13 @@ it('has the host ask before it removes a source, and stays when the person said 
   await settle();
   expect(sent(start)).toEqual([{ action: 'helm.source.remove', input: { source: 'repo:shop', name: 'shop' } }]);
   expect(page.params()).toEqual({ source: 'repo:shop' });
+  expect(said()).not.toContain('Paused');
+  // The host asks nobody about the same for a while: the press must not look dead.
+  start.mockResolvedValue({ status: 'denied', code: 'PAUSED', retryAfterSeconds: 24 });
+  await press('More actions');
+  fireEvent.click([...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.includes('Remove…'))!);
+  await settle();
+  expect(said()).toContain('Paused for 24 s');
 });
 
 it('has an empty state with the way on, and says when the files cannot be read', async () => {

@@ -75,7 +75,7 @@ type Reviewing<T> = {
 };
 /** A plan as it stands on its page: what was sent, what changed since, and what of its loss a person accepted. The person who approved it goes with it to its run, once. */
 export function useReview<T extends ChangePlan>({ plugin, planning, subject, facts, run, reach, clock, openRun, follows }: Reviewing<T>) {
-  const { plan, execute } = planning, sent = useSent(plan?.id, subject, execute?.action);
+  const { plan, execute } = planning, sent = useSent(plan?.id);
   const asking = sent?.state === 'over' && sent.outcome.status === 'denied', now = useNow(clock, asking);
   // A yes is for what stood on the page. A plan that loses more, or that risks something else, has none for it.
   const [accepted, setAccepted] = useState<Loss>(), [risks, setRisks] = useState<Readonly<Record<string, string>>>({});

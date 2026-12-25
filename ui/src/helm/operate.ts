@@ -75,16 +75,8 @@ function tell(about: string, state: Sent) {
   sent.set(about, state);
   for (const listener of listeners) listener();
 }
-/** The last question that a person declined, by what the host remembers of it: the action and its target, and not the plan. For a while it answers another press there by itself. */
-const declined = new Map<string, Sent & { readonly state: 'over' }>();
-const placeOf = (subject: Subject, action: string) => JSON.stringify([action, subject.route.connection, 'typeTarget' in subject ? subject.typeTarget : 'record' in subject ? subject.record.reference.address : undefined]);
-/** What came of a call about this. One that was never sent, or was declined, takes the last answer of the person at the same place. */
-export const useSent = (about: string | undefined, subject?: Subject, action?: string): Sent | undefined => useSyncExternalStore(subscribe, useCallback(() => {
-  const own = about === undefined ? undefined : sent.get(about);
-  if (about === undefined || !subject || !action || (own && (own.state === 'asked' || own.outcome.status !== 'denied'))) return own;
-  const last = declined.get(placeOf(subject, action));
-  return last && Date.now() - Date.parse(last.at) < DECLINED_FOR * 1000 ? last : own;
-}, [about, subject, action]));
+/** What came of a call about this. */
+export const useSent = (about: string | undefined): Sent | undefined => useSyncExternalStore(subscribe, useCallback(() => about === undefined ? undefined : sent.get(about), [about]));
 
 /** An Omniview that cannot let a page start a change that goes on refuses it as unsupported, and asks nobody.
  * The sentences of the host for a call that never began. Their codes stand for other failures too, so the code alone does not say that. A sentence that is not here is an ordinary error. */
@@ -92,6 +84,8 @@ const neverBegan: Readonly<Record<string, Unsent>> = {
   'UNAVAILABLE The confirmation window is unavailable.': 'window', 'RESOURCE_LIMIT Too many confirmations are waiting.': 'questions', 'RESOURCE_LIMIT Too many active actions.': 'calls',
 };
 function whatCame(outcome: ActionOutcome): Extract<Sent, { state: 'over' }>['outcome'] {
+  // A no holds back the same request, and three of them the action. The host says how long where it asked nobody.
+  if (outcome.status === 'denied') return { status: 'denied', wait: outcome.retryAfterSeconds ?? DECLINED_FOR };
   if (outcome.status !== 'error') return { status: outcome.status };
   const { code, fields } = outcome, message = Object.values(fields ?? {})[0] ?? outcome.message;
   const reason = neverBegan[`${code} ${message}`] ?? (code === 'CONFLICT' && fields?.['/busy'] !== undefined ? 'runs' : code === 'UNSUPPORTED' ? 'host' : undefined);
@@ -102,8 +96,6 @@ export function send(plugin: string, record: Subject, about: string, { action, i
   if (sent.get(about)?.state === 'asked') return;
   tell(about, { state: 'asked' });
   void runAction(requestFor(plugin, record, action, input)).then(outcome => {
-    const over = { state: 'over', at: new Date().toISOString(), outcome: whatCame(outcome) } as const;
-    if (over.outcome.status === 'denied') declined.set(placeOf(record, action), over);
-    tell(about, over);
+    tell(about, { state: 'over', at: new Date().toISOString(), outcome: whatCame(outcome) });
   });
 }

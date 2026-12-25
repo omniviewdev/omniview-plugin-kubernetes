@@ -67,7 +67,7 @@ export function Rollout({ PodEvidence, ...props }: ReleaseProps & { readonly Pod
   // What this page saw step by step stays when a later answer knows less.
   const [seen, setSeen] = useState<LiveRun>();
   if (run?.source === 'live' && run !== seen) setSeen(run);
-  const about = run?.source === 'live' ? `stop ${run.id}` : undefined, sent = useSent(about, record, STOP);
+  const about = run?.source === 'live' ? `stop ${run.id}` : undefined, sent = useSent(about);
   const done = run?.source === 'live' && run.state === 'succeeded';
   useEffect(() => { if (done) dropDraft(where, release); }, [done, where, release]);
   // An uninstall takes the release away in the middle of a run. What the run did stays to be read.
@@ -91,7 +91,7 @@ export function RecoveryReview(props: ReleaseProps) {
   const { plugin, release, act, missing, facts, subject, reach, now: clock, run } = useChange(props);
   const storage = facts && storageIn(facts);
   const planning = usePlan(plugin, subject, PLAN_RECOVERY, useMemo(() => storage && { storage }, [storage]), useCallback((answer: Value) => recoveryPlanOf(answer, release), [release]));
-  const { plan, execute } = planning, sent = useSent(plan?.id, subject, execute?.action);
+  const { plan, execute } = planning, sent = useSent(plan?.id);
   const now = useNow(clock, sent?.state === 'over' && sent.outcome.status === 'denied'), moved = useMoved(facts, plan, plan?.record);
   if (!facts) return missing;
   return <Recovery facts={facts} standing={{ ...planning, sent, run, moved, away: awayFor(reach, facts), now }} act={{ ...act, openRun: () => { act.openRun(); }, start: () => { if (subject && plan && execute) send(plugin, subject, plan.id, execute); } }} />;

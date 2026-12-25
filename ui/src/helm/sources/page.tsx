@@ -8,7 +8,6 @@ import { PROVIDER } from '../host';
 import { useNow } from '../source';
 import { copy, written } from '../useRelease';
 import type { Params } from '../views/facts';
-import { DECLINED_FOR } from '../views/operations';
 import styles from '../views/views.module.css';
 
 import { ask, causeIn, change, done, idIn, keptIn, useClear, useList, useRefreshing } from './ask';
@@ -20,7 +19,7 @@ const VISUAL = typeVisualKey(PROVIDER, 'helm:repositories');
 type Open = { readonly form: 'add' } | { readonly form: 'edit' | 'login'; readonly row: Source };
 /** A question names a source as a person knows it. */
 const named = ({ id, name }: Source) => ({ source: id, name });
-const KEPT = 'Login kept', NOT_STORED = 'Login not stored', PAUSED = `${NOT_STORED}. Paused for ${DECLINED_FOR} s`;
+const KEPT = 'Login kept', NOT_STORED = 'Login not stored';
 
 /** Where charts come from on this machine: the repositories of the Helm client, and registries. */
 export function Sources({ context }: { readonly context: CustomPageContextV1 }) {
@@ -58,11 +57,10 @@ export function Sources({ context }: { readonly context: CustomPageContextV1 }) 
   }
   /** Has the host ask whether the login that was tried is stored. Only the word that stands for it goes along. */
   async function keep(source: string, check: string, address: string, store: string, signal?: AbortSignal): Promise<string | undefined> {
-    const { fault: wrong, value, declined } = signal?.aborted ? { declined: undefined } : await change(plugin, 'helm.source.login', { source, check, address, store }, causeIn, signal);
+    const { fault: wrong, value } = signal?.aborted ? {} : await change(plugin, 'helm.source.login', { source, check, address, store }, causeIn, signal);
     if (value) return value.cause ? causeWord(value.cause) : undefined;
     void ask(plugin, 'helm.source.login.forget', { check }, done);
-    // The host answers the next press by itself for a while, and asks nobody.
-    return wrong?.text ?? (declined ? PAUSED : NOT_STORED);
+    return wrong?.text ?? NOT_STORED;
   }
 
   const empty: DataViewState = !rows ? unread ? { kind: 'error', message: 'Helm configuration not read', onRetry: () => { void read(); } } : { kind: 'loading' }

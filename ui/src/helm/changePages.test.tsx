@@ -134,7 +134,7 @@ beforeEach(() => {
 });
 /** The texts that stand on the page and are longer than a line, or are whole sentences. What a tip or a hidden description says is not on the page. */
 const prose = () => [...document.querySelectorAll('body *')].filter(item => item.childElementCount === 0 && !item.closest('[hidden], textarea, style, script')).map(item => item.textContent.trim()).filter(text => text.length > 80 || /\w\.$/.test(text));
-/** The host answers a press after a declined one by itself and asks nobody, whichever plan it is for. So the page must not offer it. */
+/** A no is for the plan that was asked about. Another plan is offered at once, and where the host asks nobody the page says for how long. */
 async function declined(open: () => Promise<unknown>, name: string) {
   const answer = question();
   await open();
@@ -143,11 +143,14 @@ async function declined(open: () => Promise<unknown>, name: string) {
   cleanup();
   await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
   await open();
-  expect(isOff(name)).toBe(true);
-  expect(document.body.innerHTML).toMatch(/Ask again in 2\d s/);
+  expect(isOff(name)).toBe(false);
+  const second = question();
   await press(name);
-  expect(start).toHaveBeenCalledTimes(1);
-  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  expect(start).toHaveBeenCalledTimes(2);
+  await second({ status: 'denied', code: 'PAUSED', retryAfterSeconds: 12 });
+  expect(isOff(name)).toBe(true);
+  expect(document.body.innerHTML).toMatch(/Ask again in 1\d s/);
+  await act(async () => { await vi.advanceTimersByTimeAsync(13_000); });
   expect(isOff(name)).toBe(false);
 }
 let own = true;
@@ -459,7 +462,7 @@ describe('the review', () => {
     expect(isOff('Roll back…')).toBe(false);
   });
 
-  it('says how long to wait after a declined question on a new plan too', async () => {
+  it('asks about a new plan after a declined question, and says how long to wait where the host asks nobody', async () => {
     await declined(async () => { answerPlans(fresh(answers.plan())); await show('helm-rollback', { to: 'r3' }); }, 'Roll back…');
   });
 
@@ -1374,7 +1377,7 @@ describe('an upgrade and an install', () => {
       return page;
     }
 
-    it('says how long to wait after a declined question on a new plan too', async () => {
+    it('asks about a new plan after a declined question, and says how long to wait where the host asks nobody', async () => {
       await declined(() => review(upgrades.plan()), 'Upgrade…');
     });
 
@@ -1685,7 +1688,7 @@ describe('an upgrade and an install', () => {
       return page;
     }
 
-    it('says how long to wait after a declined question on the plan of another release too', async () => {
+    it('asks about the plan of another release after a declined question, and says how long to wait where the host asks nobody', async () => {
       const { plan } = installed, names = ['one', 'two'];
       await declined(async () => { await openReal({ ...plan, release: { ...plan.release, name: names.shift()! } }); await press('Review'); }, 'Install…');
     });
@@ -2068,7 +2071,7 @@ describe('an uninstall', () => {
     expect(opened.at(-1)).toEqual({ page: 'helm-uninstall', params: answers.release });
   });
 
-  it('says how long to wait after a declined question on a new plan too', async () => {
+  it('asks about a new plan after a declined question, and says how long to wait where the host asks nobody', async () => {
     await declined(() => review(gone.plan), 'Uninstall…');
   });
 
