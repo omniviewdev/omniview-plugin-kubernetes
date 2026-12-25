@@ -121,13 +121,28 @@ describe('CPU and memory on the Pod page', () => {
     ]);
   });
 
-  it('without one the page says history needs a data source', () => {
+  it('without one a chart of the hour says that it needs a source, once for both', () => {
     host.history = both(refused('unsupported'));
     const sections = podSections();
 
-    expect(charts(sections)).toEqual([]);
-    expect(section(sections, 'history')).toMatchObject({ kind: 'kv', rows: [{ label: 'History', cell: { kind: 'text', text: 'History needs a Prometheus or Grafana data source (add one in Data sources).' } }] });
+    expect(charts(sections)).toEqual([expect.objectContaining({ id: 'history', title: 'Last hour', needsSource: 'metrics' })]);
+    // The chart as it would be drawn, with no reading: the host draws its way in at that height.
+    expect(charts(sections)[0]).toMatchObject({ series: [{ id: 'cpu', points: [] }], thresholds: [{ value: 0.1, label: 'Request 100 mCPU' }, { value: 0.5, label: 'Limit 500 mCPU' }] });
     expect(section(sections, 'usage')).toMatchObject({ items: [{ value: '120 mCPU' }, { value: '96 MiB' }] });
+  });
+
+  it('asks for a source for the one that has none, and nothing while it is still reading or was refused', () => {
+    host.history = { 'cpu.usage': series([1, 2]), 'memory.working_set': refused('unsupported') };
+    expect(charts(podSections())).toEqual([expect.objectContaining({ id: 'history-cpu' }), expect.objectContaining({ id: 'history-memory', title: 'Memory, last hour', needsSource: 'metrics' })]);
+    cleanup();
+
+    host.history = both(refused('denied'));
+    expect(charts(podSections())).toEqual([]);
+    cleanup();
+
+    host.history = {};
+    host.phase = 'loading';
+    expect(charts(podSections())).toEqual([]);
   });
 
   it('says a data source that refused, and one with no point, apart', () => {
