@@ -62,21 +62,54 @@ describe('useChosenConnection: the name the frame gives the connection', () => {
     expect(result.current.named).toBe('kind-a');
   });
 
-  it('reads the first connection for a route it does not know, and says its name: a stale id is never printed', () => {
-    know(conn('kind-a'), conn('kind-b'));
-    for (const stale of ['kind-b', 'kind-gone-0123456789', 'arn:aws:eks:eu-west-1:1:cluster/prod']) {
-      const { result } = mount(stale);
-      expect(result.current.chosen?.id).toBe('kind-a-54c660ecd1');
-      expect(result.current.named).toBe('kind-a');
-      expect(connectionFace(result.current).text).toBe('kind-a');
+  it('reads nothing for a route that names a connection the list does not hold, and says which one is gone', () => {
+    know(conn('dev'), conn('kind-a'));
+    const { result } = mount('prod-0123456789');
+    expect(result.current.chosen).toBeUndefined();
+    expect(result.current.named).toBeUndefined();
+    expect(result.current.unambiguous).toBe(false);
+    expect(result.current.gone).toBe('prod is not in the kubeconfig any more. Choose another connection.');
+    expect(connectionFace(result.current).text).toBe('Choose connection');
+  });
+
+  it('says the name it last read for a connection that leaves the list while the page is open', () => {
+    const id = 'arn-aws-eks-eu-west-1-1-cluster-hm2-0123456789';
+    know(conn('hm2', { id }), conn('dev'));
+    const { result, rerender } = mount(id);
+    expect(result.current.chosen?.id).toBe(id);
+    know(conn('dev'));
+    rerender({ route: id });
+    expect(result.current.chosen).toBeUndefined();
+    expect(result.current.gone).toBe('hm2 is not in the kubeconfig any more. Choose another connection.');
+  });
+
+  it('prints no id for a gone connection whose id has no readable part', () => {
+    know(conn('dev'));
+    for (const route of ['kind-b', 'arn:aws:eks:eu-west-1:1:cluster/prod']) {
+      expect(mount(route).result.current.gone).toBe('This connection is not in the kubeconfig any more. Choose another connection.');
       cleanup();
     }
   });
 
+  it('offers no other connection where the list has none to offer', () => {
+    know();
+    expect(mount('prod-0123456789').result.current.gone).toBe('prod is not in the kubeconfig any more.');
+  });
+
+  it('claims nothing is gone before the list is read, and reads no other connection meanwhile', () => {
+    pending();
+    const waiting = mount('prod-0123456789').result.current;
+    expect([waiting.chosen, waiting.gone, waiting.pending]).toEqual([undefined, undefined, true]);
+    cleanup();
+    connections.mockReturnValue({ connections: { data: undefined, isPending: false } } as never);
+    const failed = mount('prod-0123456789').result.current;
+    expect([failed.chosen, failed.gone]).toEqual([undefined, undefined]);
+  });
+
   it('has no connection and no name when the plugin has none', () => {
     know();
-    const { result } = mount('kind-a-54c660ecd1');
-    expect(result.current).toEqual({ chosen: undefined, pending: false, named: undefined, unambiguous: false });
+    const { result } = mount();
+    expect(result.current).toEqual({ chosen: undefined, pending: false, named: undefined, gone: undefined, unambiguous: false });
     expect(connectionFace(result.current)).toEqual({ label: 'Connection', icon: 'server', text: 'None', role: 'connection' });
   });
 

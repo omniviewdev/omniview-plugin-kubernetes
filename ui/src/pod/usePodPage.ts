@@ -103,7 +103,7 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
   const { plugin, route, panel, deleteResources } = context;
   const namespace = route.params.namespace ?? '';
   const name = route.params.name ?? '';
-  const connection = useChosenConnection(plugin, route.connection, 'none');
+  const connection = useChosenConnection(plugin, route.connection);
   const view = usePod({ pluginID: plugin, connectionID: connection.chosen?.id, namespace, name });
   const { pod, record, state, connect } = view;
   const forward = usePodForward({ plugin, panel, record, pod, name });
@@ -121,7 +121,7 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
   const age = useAge(pod?.metadata.creationTimestamp, compactAge);
   const status = named
     ? detailState(view, namespace, name)
-    : ({ kind: 'not-found' } satisfies DetailState);
+    : ((connection.gone === undefined ? { kind: 'not-found' } : { kind: 'not-found', title: connection.gone, message: 'Nothing was read.' }) satisfies DetailState);
   // The Pod's address key while the page shows it: the key of its visual in the window's store, and the base of its containers' keys.
   const addressKey = status.kind === 'ready' ? record?.addressKey : undefined;
   const visual = addressKey === undefined ? undefined : resourceVisualKey(addressKey);

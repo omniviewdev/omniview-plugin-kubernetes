@@ -23,9 +23,9 @@ export const listTarget = (connection: string | undefined) => ({ page: RELEASES_
 
 /** The connection that every page of the plugin reads for this route, by the name that all of them say. */
 export function usePageConnection({ plugin, route }: CustomPageContextV1): PageConnection {
-  const { chosen, named, pending } = useChosenConnection(plugin, route.connection, 'none');
+  const { chosen, named, pending, gone } = useChosenConnection(plugin, route.connection);
   const id = chosen?.id, label = named ?? '', home = homeIn(chosen);
-  return useMemo(() => ({ id, label, home, pending }), [id, label, home, pending]);
+  return useMemo(() => ({ id, label, home, pending, gone }), [id, label, home, pending, gone]);
 }
 
 /** `counting`: the clock moves each second. `looks`: the page shows the objects in the cluster, so they are followed. */

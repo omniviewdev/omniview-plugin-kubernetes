@@ -29,7 +29,7 @@ const unread: Reading = { state: 'reading', rows: [] };
 type Tell = (id: string, reading: Reading) => void;
 const Reader = memo(function Reader({ plugin, id, tell }: { readonly plugin: string; readonly id: string; readonly tell: Tell }): ReactNode {
   const list = useMemo(() => listOf(plugin, id, none), [plugin, id]), plain = useMemo(() => plainOf(plugin, id), [plugin, id]);
-  const held = useHeld(list), kube = useServerVersion(plugin, id), home = homeIn(useChosenConnection(plugin, id, 'none').chosen);
+  const held = useHeld(list), kube = useServerVersion(plugin, id), home = homeIn(useChosenConnection(plugin, id).chosen);
   const { records, state, binding } = useAllowed(held ?? plain, useMemo(() => home ? [home] : none, [home]), projection, 'there');
   const rows = useMemo(() => binding && records ? releasesOf(records, binding) : undefined, [binding, records]);
   const reading = useMemo((): Reading => {

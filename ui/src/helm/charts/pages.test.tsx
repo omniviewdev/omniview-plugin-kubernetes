@@ -31,7 +31,7 @@ vi.mock('@omniviewdev/kit', async original => ({
   CodeEditor: ({ value, accessibleLabel, select }: kit.CodeEditorProps) => <textarea aria-label={accessibleLabel} readOnly value={value} data-select={select && value.slice(select.start, select.end)} />,
   DiffEditor: ({ original: before, modified, accessibleLabel }: kit.DiffEditorProps) => <div aria-label={accessibleLabel}>{`${before} => ${modified}`}</div>,
 }));
-vi.mock('../host', async original => ({ ...await original<typeof import('../host')>(), useChosenConnection: () => ({ chosen: place.gone ? undefined : { id: 'work' }, named: place.gone ? undefined : 'work', pending: false }), useRecordOpen: () => undefined, useServerVersion: () => 'v1.35.0' }));
+vi.mock('../host', async original => ({ ...await original<typeof import('../host')>(), useChosenConnection: () => ({ chosen: place.gone ? undefined : { id: 'work' }, named: place.gone ? undefined : 'work', gone: place.gone ? 'work is not in the kubeconfig any more. Choose another connection.' : undefined, pending: false }), useRecordOpen: () => undefined, useServerVersion: () => 'v1.35.0' }));
 
 const call = vi.mocked(callAction);
 type Asked = { readonly action: string; readonly input: Record<string, unknown> };
@@ -361,7 +361,7 @@ it('ends in a state with the way out where its cluster is not connected', async 
     place.connect.mockClear();
     Object.assign(place, { gone: true });
     const { opened } = await show(page, params);
-    expect(said()).toContain('Connection removed');
+    expect(said()).toContain('work is not in the kubeconfig any more. Choose another connection.');
     await press('All releases');
     expect(opened).toEqual([{ page: 'helm-all-releases' }]);
     cleanup();

@@ -145,7 +145,7 @@ export function useKindDetailPage(
   const inNamespace = kind.detail.identity.length === 2;
   const name = route.params.name ?? '';
   const namespace = inNamespace ? (route.params.namespace ?? '') : undefined;
-  const connection = useChosenConnection(plugin, route.connection, 'none');
+  const connection = useChosenConnection(plugin, route.connection);
   const view = useKindObject(kind, { pluginID: plugin, connectionID: connection.chosen?.id, namespace, name });
   const { record, state, connect } = view;
   useEffect(() => {
@@ -165,7 +165,7 @@ export function useKindDetailPage(
   const age = useAge(overview?.createdAt, compactAge);
   const status: DetailState = named
     ? detailState(view, { kind: kind.kind, plural: kind.nouns.other, name, namespace })
-    : { kind: 'not-found' };
+    : connection.gone === undefined ? { kind: 'not-found' } : { kind: 'not-found', title: connection.gone, message: 'Nothing was read.' };
   // The key of the object's visual in the window's store, while the page shows the object.
   const visual = status.kind === 'ready' && record !== undefined ? resourceVisualKey(record.addressKey) : undefined;
   const { currentRecord } = view;

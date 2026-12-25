@@ -114,7 +114,7 @@ describe('usePodPage: which Pod it reads, and where', () => {
     know('kind-a', 'kind-b');
     const { result } = mount({ connection: 'kind-gone' });
     expect(usePod).toHaveBeenLastCalledWith(expect.objectContaining({ connectionID: undefined }));
-    expect(result.current.source).toMatchObject({ state: { kind: 'not-found' }, view: undefined });
+    expect(result.current.source).toMatchObject({ state: { kind: 'not-found', title: 'This connection is not in the kubeconfig any more. Choose another connection.' }, view: undefined });
   });
 
   it('reads the plugin it is installed under: the id the host tells it', () => {
@@ -187,7 +187,7 @@ describe('usePodPage: the scope lane is there from the first render', () => {
     know('kind-a', 'kind-b');
     expect(lane(mount({ connection: idOf('kind-b') }).result.current.scope)).toEqual(['Connection: kind-b', 'Namespaces: checkout']);
     cleanup();
-    expect(lane(mount({ connection: 'kind-b' }).result.current.scope)).toEqual(['Connection: None', 'Namespaces: checkout']);
+    expect(lane(mount({ connection: 'kind-b' }).result.current.scope)).toEqual(['Connection: Choose connection', 'Namespaces: checkout']);
     cleanup();
     connections.mockReturnValue({ connections: { data: undefined, isPending: true } } as never);
     const { result } = mount({ connection: idOf('kind-b') });
@@ -907,5 +907,14 @@ describe('podPage: what it contributes', () => {
     if (permissions?.kind !== 'custom') throw new Error('Expected a custom Permissions tab');
     render(permissions.content);
     expect(screen.getByText('Permissions unavailable')).toBeInTheDocument();
+  });
+});
+
+describe('usePodPage: a route that names a connection which is not in the kubeconfig any more', () => {
+  it('reads nothing and says which one is gone, not that the Pod is', () => {
+    know('dev', 'kind-a');
+    const { result } = mount({ connection: 'prod-0123456789' });
+    expect(usePod).toHaveBeenLastCalledWith(expect.objectContaining({ connectionID: undefined }));
+    expect(result.current.source.state).toEqual({ kind: 'not-found', title: 'prod is not in the kubeconfig any more. Choose another connection.', message: 'Nothing was read.' });
   });
 });

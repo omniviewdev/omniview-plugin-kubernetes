@@ -648,7 +648,7 @@ describe('Delete on the list', () => {
 
     know('kind-a');
     rerender({ ...restored, route: { ...restored.route, connection: 'removed' } });
-    expect(result.current.source.rows[0]).toBe(row);
+    expect(result.current.source.rows).toEqual([]);
     expect(result.current.delete).toBeUndefined();
   });
 
