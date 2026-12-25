@@ -266,7 +266,7 @@ function RowNodeShell({ page, asked, onClose }: { readonly page: ListPage; reado
     route: { page: 'node', connection: page.connection, params: { name } },
   }, opened);
 
-  if (found === undefined || (latest !== undefined && record === undefined)) {
+  if (dialog !== undefined && (found === undefined || (latest !== undefined && record === undefined))) {
     return <Said {...gone(name)} onClose={onClose} />;
   }
 
