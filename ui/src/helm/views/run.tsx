@@ -3,14 +3,14 @@ import type { ReactNode } from 'react';
 
 import { valueOf, type ChangeFacts } from './facts';
 import { isWorkload } from './objects';
-import { appliedIn, brief, focusOf, hasChanged, isActive, isOver, nameOfStep, nounOf, refIn, restOf, revStep, runFace, some, spent, stepFace, titleIn, titleOfRun, undoneFace, unsentWhy, type LiveRun, type Mark, type Outcome, type Run, type RunStep, type Sent, type StoredRun } from './operations';
+import { appliedIn, brief, focusOf, hasChanged, isActive, isOver, nameOfStep, nounOf, pastCause, pastFace, refIn, restOf, revStep, runFace, some, spent, stepFace, storedOf, titleIn, titleOfRun, undoneFace, unsentWhy, type LiveRun, type Mark, type Outcome, type PastRun, type Run, type RunStep, type Sent, type StoredRun } from './operations';
 import { Needs, Unknown } from './parts';
 import { ChangeHeader, type ChangeAct } from './planned';
 import { notReadyIn, triesIn, type RolloutAct } from './rollout';
 import { headFace, isRunning } from './standing';
 import { Explorer } from './steps';
 import styles from './views.module.css';
-import { accessRequest, age, clock, helmFace, rev, statusProps, type Face } from './words';
+import { accessRequest, age, clock, helmFace, rev, statusProps, when, type Face } from './words';
 
 export type RunAct = Pick<ChangeAct, 'copy' | 'openReleases' | 'recover'> & {
   readonly openRelease: () => void;
@@ -24,6 +24,8 @@ export type RunAct = Pick<ChangeAct, 'copy' | 'openReleases' | 'recover'> & {
   /** Opens the review of an uninstall. */
   readonly uninstall: () => void;
   readonly openNotes: () => void;
+  /** Opens what changed between two stored revisions. */
+  readonly compare: (from: number, to: number) => void;
   /** Reads the run and the release once more. */
   readonly readAgain: () => void;
 } & RolloutAct;
@@ -31,6 +33,8 @@ export type RunFacts = {
   /** The last run that this page saw step by step. `run` can know less: after a restart of the plugin only storage answers. */
   readonly seen?: LiveRun | undefined;
   readonly run?: Run | undefined;
+  /** What the address says of the run. It counts only where nobody knows the run any more. */
+  readonly past?: PastRun | undefined;
   /** Why nobody follows it now, and since when. */
   readonly lost?: { readonly since?: string | undefined; readonly reason: string } | undefined;
   readonly denied?: boolean | undefined; readonly reading?: boolean | undefined;
@@ -161,11 +165,32 @@ function Finished({ run, facts, act }: { readonly run: LiveRun; readonly facts: 
 const OnlyStored = ({ run, facts, act }: { readonly run: StoredRun; readonly facts: ChangeFacts; readonly act: RunAct }) =>
   <Line live actions={run.recoverable && act.recover && <Button size="compact" onClick={act.recover}>Review recovery…</Button>}>{facts.head && isRunning(facts) && facts.head.number === run.record.revision ? <State face={headFace({ ...facts, head: facts.head })}>{`${rev(run.record.revision)} ${headFace({ ...facts, head: facts.head }).label.toLowerCase()}`}</State> : <Stored {...run.record} />}</Line>;
 
-function headerState({ run, lost, reading, denied }: RunFacts, seen: LiveRun | undefined): PageHeaderState {
+/** The run of this page, of which only its own record is left. */
+function Kept({ run, past, facts, seen, act }: { readonly run: StoredRun; readonly past: PastRun; readonly facts: ChangeFacts; readonly seen: boolean; readonly act: RunAct }) {
+  const items = facts.revisions?.items ?? [], stored = storedOf(past, items), before = items.find(({ number }) => number === past.from), { head } = facts, why = pastCause(past, stored);
+  // The record that can be recovered is the newest one.
+  const recover = run.recoverable && run.record.revision === past.revision && stored ? act.recover : undefined;
+  return <>
+    <Line live actions={<>
+      {stored && before && <Button size="compact" icon="file-diff" onClick={() => { act.compare(before.number, stored.number); }}>{`Compare with ${rev(before.number)}`}</Button>}
+      {recover && <Button size="compact" onClick={recover}>Review recovery…</Button>}
+    </>}>
+      {why && <State face={pastFace(past, stored)}>{why}</State>}
+      {stored ? <Stored revision={stored.number} status={stored.status} /> : <Text tone="muted">{`Record of ${rev(past.revision)} not found`}</Text>}
+      {before && <Stored revision={before.number} status={before.status} />}
+      {head && head.number > past.revision && <Text tone="muted">{`${rev(head.number)} is newer`}</Text>}
+    </Line>
+    <Line><Text tone="muted">{seen ? 'Steps end at the restart' : NOT_KEPT}</Text></Line>
+  </>;
+}
+const NOT_KEPT = 'Steps are not kept after a restart';
+
+function headerState({ run, lost, reading, denied }: RunFacts, seen: LiveRun | undefined, how: Face | undefined): PageHeaderState {
   if (denied) return { role: 'attention', label: 'No access' };
   if (lost) return { role: 'attention', label: 'Unknown' };
   if (run?.source === 'live') { const face = runFace(run); return face.role === 'progress' ? { role: 'progress', label: face.label, motion: 'auto' } : { role: face.role, label: face.label }; }
-  return run ? { role: 'attention', label: seen ? 'Steps lost' : 'Steps unknown' } : reading ? { role: 'progress', label: 'Reading', motion: 'auto' } : { role: 'stopped', label: 'No run' };
+  if (how) return { role: how.role, label: how.label };
+  return run ? { role: 'attention', label: seen ? 'Steps lost' : 'Run unknown' } : reading ? { role: 'progress', label: 'Reading', motion: 'auto' } : { role: 'stopped', label: 'No run' };
 }
 
 export function RunView({ facts, run: read, act }: { readonly facts: ChangeFacts; readonly run: RunFacts; readonly act: RunAct }) {
@@ -175,16 +200,21 @@ export function RunView({ facts, run: read, act }: { readonly facts: ChangeFacts
   const over = shown !== undefined && !blind && shown.ended, part = shown?.rollback ?? shown, step = part && focusOf(part), unlisted = shown ? appliedIn(shown).unlisted : 0;
   // An install that stored nothing or took it away again, and an uninstall that deleted the history, leave no release to open.
   const none = over && (shown.operation === 'install' || (shown.operation === 'uninstall' && shown.state === 'succeeded')) && !shown.record && shown.state !== 'unknown' && shown.outcome?.code !== 'internal';
+  const past = run?.source === 'storage' ? read.past : undefined, items = facts.revisions?.items ?? [], stored = past && storedOf(past, items), older = past && items.find(({ number }) => number === past.from)?.version;
+  // Whether the chart moved is known only with both records.
+  const title = shown ?? (past && { ...past, chart: stored?.version && older ? { name: '', from: older, to: stored.version } : undefined });
   const way: PageHeaderCommand[] = (run || seen) && !none ? [{ id: 'release', label: 'Open release', icon: 'package', onSelect: act.openRelease }] : [];
-  return <ViewFrame label={`Run of ${release.name}`} fill header={<ChangeHeader title={shown ? titleOfRun(shown, release.name) : `Run of ${release.name}`} crumb="Rollout" icon="activity" facts={facts} act={act} state={headerState(read, seen)} secondary={way}
-    lines={shown ? [...(shown.operation === 'install' && shown.chart ? [{ text: `${shown.chart.name} ${shown.chart.to}` }] : []), { text: revStep(shown.base ?? shown.from, shown.result) }, { text: blind ? clock(shown.started, true) : spent(shown.started, over || now), icon: 'clock' }] : []} />}>
+  return <ViewFrame label={`Run of ${release.name}`} fill header={<ChangeHeader title={title ? titleOfRun(title, release.name) : `Run of ${release.name}`} crumb="Rollout" icon="activity" facts={facts} act={act} state={headerState(read, seen, past && pastFace(past, stored))} secondary={way}
+    lines={shown ? [...(shown.operation === 'install' && shown.chart ? [{ text: `${shown.chart.name} ${shown.chart.to}` }] : []), { text: revStep(shown.base ?? shown.from, shown.result) }, { text: blind ? clock(shown.started, true) : spent(shown.started, over || now), icon: 'clock' }]
+      // The time in the record of an uninstall is that of the change before it.
+      : past ? [{ text: revStep(past.from, past.revision) }, ...(past.operation === 'uninstall' ? [] : [{ text: when(past.at, now), icon: 'clock' as const }])] : []} />}>
     <div className={styles.run}>
       {replaced && <Notice tone="warning" title="A newer run is shown" />}
       {!run && !seen ? denied ? <Needs needs={`list secrets in ${release.namespace}`} copy={act.copy} text={accessRequest(connection.label, `list secrets in ${release.namespace}`, 'It shows the run of a Helm release.')} />
         : lost ? <Notice tone="warning" title={lost.reason} /> : reading ? <LoadingBody label="Run" columns={2} /> : <EmptyState icon="activity" title="No run" action={{ label: 'Open release', onSelect: act.openRelease }} />
         : <section className={styles.status} aria-label="Run status">
           {lost && shown && !isOver(shown) ? <Line live><Status role="attention">{`Was ${step ? `at ${nameOfStep(step, part)}` : runFace(shown).label.toLowerCase()}`}</Status>{lost.since && <span {...tip(clock(lost.since, true))} className={styles.time}>{`${age(lost.since, now)} ago`}</span>}</Line>
-            : run?.source === 'storage' ? <OnlyStored run={run} facts={facts} act={act} />
+            : run?.source === 'storage' ? past ? <Kept run={run} past={past} facts={facts} seen={seen !== undefined} act={act} /> : <><OnlyStored run={run} facts={facts} act={act} />{!seen && <Line><Text tone="muted">{NOT_KEPT}</Text></Line>}</>
             : isActive(shown) ? <Working run={shown} facts={read} act={act} /> : shown && <Finished run={shown} facts={facts} act={act} />}
         </section>}
       {shown && !blind && <LeftOver run={shown} act={act} />}
