@@ -98,6 +98,12 @@ func TestNodeShellOnACluster(t *testing.T) {
 			run()
 		})
 	}
+	ready := func(id, mark string) { // what is typed before the shell is open is dropped: type until it answers
+		require.Eventually(t, func() bool {
+			input <- exec.StreamInput{SessionID: id, Data: []byte("echo " + mark + "-$((6*7))\n")}
+			return strings.Contains(shown(), mark+"-42\r\n")
+		}, 60*time.Second, 500*time.Millisecond, shown())
+	}
 	if namespace := os.Getenv("OMNIVIEW_NODE_SHELL_ORPHAN"); namespace != "" { // the plugin that the last step kills
 		require.NoError(t, provider.SetSettings(map[string]any{nodeShellNamespaceID: namespace}))
 		_, err = open("orphan")
@@ -112,6 +118,7 @@ func TestNodeShellOnACluster(t *testing.T) {
 	require.Eventually(t, func() bool { return pods("kube-system") == "kube-system busybox:1.37.0 "+node+" 14400 false Running" }, 60*time.Second, 500*time.Millisecond)
 	assert.Regexp(t, `\nomniview-node-shell-[0-9a-f]{8} · kube-system · busybox:1.37.0\r\n`, shown(), "the first line names the Pod, namespace and image")
 	t.Log("spec as stored:", kubectl("get", "pods", "-n", "kube-system", "-l", nodeShellLabel+"=true", "-o", "jsonpath={.items[0].spec}"))
+	ready(session.ID, "up")
 	require.NoError(t, manager.ResizeSession(nil, session.ID, 31, 97))
 	input <- exec.StreamInput{SessionID: session.ID, Data: []byte("stty size\n")}
 	require.Eventually(t, func() bool { return strings.Contains(string(output.AllData()), "31 97\r\n") }, 20*time.Second, 100*time.Millisecond, "the remote tty did not take the size")
@@ -125,6 +132,7 @@ func TestNodeShellOnACluster(t *testing.T) {
 		return pods("omniview-shell") == "omniview-shell alpine:3.22 "+node+" 14400 false Running"
 	}, 60*time.Second, 500*time.Millisecond)
 	assert.Empty(t, pods("kube-system"))
+	ready(session.ID, "again")
 	input <- exec.StreamInput{SessionID: session.ID, Data: []byte("exit\n")} // the shell ends by itself
 	require.Eventually(t, func() bool {
 		_, err := manager.GetSession(pc, session.ID)
@@ -168,8 +176,7 @@ func TestNodeShellOnACluster(t *testing.T) {
 		require.NoError(t, provider.SetSettings(map[string]any{nodeShellImageID: debugPodImage, nodeShellNamespaceID: "omniview-shell"}))
 		session, err := open("no-delete")
 		require.NoError(t, err)
-		input <- exec.StreamInput{SessionID: session.ID, Data: []byte("echo ok-$((6*7))\n")}
-		require.Eventually(t, func() bool { return strings.Contains(shown(), "ok-42\r\n") }, 60*time.Second, 100*time.Millisecond, shown())
+		ready(session.ID, "ok")
 		pod := strings.TrimPrefix(kubectl("get", "pods", "-n", "omniview-shell", "-o", "name"), "pod/")
 		input <- exec.StreamInput{SessionID: session.ID, Data: []byte("exit\n")}
 		left := "\r\nPrivileged Pod left running on " + node + " · remove it with: " + removalCommand("omniview-shell", pod) + "\r\n"
@@ -180,8 +187,7 @@ func TestNodeShellOnACluster(t *testing.T) {
 	sub("killed mid-shell", func() { // a shell that works and loses its Pod is no start that failed: the stream's error ends it, and no label is told
 		session, err := open("killed")
 		require.NoError(t, err)
-		input <- exec.StreamInput{SessionID: session.ID, Data: []byte("echo ko-$((6*7))\n")}
-		require.Eventually(t, func() bool { return strings.Contains(shown(), "ko-42\r\n") }, 60*time.Second, 100*time.Millisecond, shown())
+		ready(session.ID, "ko")
 		kubectl("delete", kubectl("get", "pods", "-n", "omniview-shell", "-o", "name"), "-n", "omniview-shell", "--grace-period=0", "--force")
 		require.Eventually(t, func() bool { _, err := manager.GetSession(pc, session.ID); return err != nil }, 30*time.Second, 200*time.Millisecond)
 		assert.NotNil(t, output.WaitForSignal(exec.StreamSignalError, time.Second), "the stream's error ends the shell as an error")
