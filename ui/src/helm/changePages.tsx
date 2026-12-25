@@ -1,5 +1,5 @@
 import { jsonToValue, type Value } from '@omniviewdev/runtime/ui/v2';
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { awayFor, optionParams, optionsIn, storageIn, textOf, useChange, useMoved, useReview } from './change';
 import type { PodReader } from './contribution';
@@ -12,12 +12,13 @@ import { INSTALL_PAGE, RELEASE_PAGE, UPGRADE_PAGE } from './releases';
 import { useNow } from './source';
 import { useKept, useStored, written } from './useRelease';
 import { homeOf } from './views/facts';
-import { refIn, type LiveRun } from './views/operations';
+import { noPast, pastIn, pastOf, pastParams, refIn, type LiveRun } from './views/operations';
 import { Recovery } from './views/recovery';
 import { NoTarget, Review } from './views/review';
 import type { PodEvidence as Evidence, PodQuestion } from './views/rollout';
 import { RunView } from './views/run';
 import { UninstallReview } from './views/uninstall';
+import { rev } from './views/words';
 
 // The pages of a change of a release. Each of them follows the release and its run, so that a page never says more than those two do.
 
@@ -62,12 +63,20 @@ function Kept({ plugin, record, question: { run, object, pod }, read, draw }: { 
 }
 
 export function Rollout({ PodEvidence, ...props }: ReleaseProps & { readonly PodEvidence: PodReader }) {
-  const { objectTarget, context: { openPage, panel, route: { connection: where } } } = props;
+  const { objectTarget, context: { openPage, setParams, panel, route: { connection: where } } } = props;
   const { plugin, params, release, act, missing, facts: read, connection, run, record, reading, now, id } = useChange(props, true, false);
   // What this page saw step by step stays when a later answer knows less.
   const [seen, setSeen] = useState<LiveRun>();
   if (run?.source === 'live' && run !== seen) setSeen(run);
   const about = run?.source === 'live' ? `stop ${run.id}` : undefined, sent = useSent(about);
+  const replaced = params.plan !== undefined && run?.source === 'live' && run.plan !== params.plan;
+  // The plugin forgets its runs when it is started again. The address is what is left of this one then.
+  const kept = pastIn(params), live = run?.source === 'live' && !replaced ? run : undefined, past = live && read ? pastOf(live, read.revisions.items) : undefined;
+  // Until the record of a newer run is read, the address says nothing rather than something of the run before it.
+  const other = live && kept && (kept.revision !== live.result || kept.operation !== live.operation) ? noPast : undefined, own = past ? pastParams(past) : other, noted = own && written({ ...params, ...own });
+  const note = useRef(setParams), asked = noted && JSON.stringify(noted) !== JSON.stringify(written({ ...params })) ? JSON.stringify(noted) : undefined;
+  useEffect(() => { note.current = setParams; });
+  useEffect(() => { if (asked) note.current(JSON.parse(asked) as Record<string, string>); }, [asked]);
   const done = run?.source === 'live' && run.state === 'succeeded';
   useEffect(() => { if (done) dropDraft(where, release); }, [done, where, release]);
   // An uninstall takes the release away in the middle of a run. What the run did stays to be read.
@@ -78,8 +87,9 @@ export function Rollout({ PodEvidence, ...props }: ReleaseProps & { readonly Pod
     const with_ = { ...optionParams(options), step: 'values' };
     openPage?.(operation === 'install' ? { page: INSTALL_PAGE, params: written({ ...with_, namespace: release.namespace, again: release.name }) } : { page: UPGRADE_PAGE, params: written({ ...with_, ...release, again: '1' }) });
   };
-  return <RunView facts={facts} run={{ run, seen, sent, now, lost: reading.state === 'lost' ? reading : undefined, denied: reading.state === 'denied', reading: reading.state === 'reading', replaced: params.plan !== undefined && run?.source === 'live' && run.plan !== params.plan }} act={{
+  return <RunView facts={facts} run={{ run, past: kept, seen, sent, now, lost: reading.state === 'lost' ? reading : undefined, denied: reading.state === 'denied', reading: reading.state === 'reading', replaced }} act={{
     ...act, again,
+    compare: (from, to) => { openPage?.({ page: RELEASE_PAGE, params: { ...release, tab: 'history', to: rev(to), from: rev(from) } }); },
     stop: () => { if (record && about && run?.source === 'live') send(plugin, record, about, { action: STOP, input: jsonToValue({ run: run.id }) }); },
     evidence: (question, draw) => { const { namespace, pod, previous, once, quiet, went } = question; return <PodEvidence key={pod.uid} quiet={quiet} plugin={plugin} connection={id} scope={connection.label} panel={panel} namespace={namespace} name={pod.name} uid={pod.uid} container={pod.container} previous={previous} once={once}
       draw={({ warnings, eventsDenied, ...rest }) => { const read: Evidence = { ...rest, events: warnings, denied: eventsDenied ? 'events' : undefined }; return !quiet && (went || read.state === 'gone') ? <Kept plugin={plugin} record={record} question={question} read={read} draw={draw} /> : draw(read); }} />; },

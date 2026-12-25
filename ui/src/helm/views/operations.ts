@@ -1,8 +1,8 @@
 import type { PageHeaderState, StatusRole } from '@omniviewdev/kit';
 
-import { idOf, type ObjectId, type ObjectRef, type ReleaseName, type Shown } from './facts';
+import { idOf, type ObjectId, type ObjectRef, type Params, type ReleaseName, type Revision, type Shown } from './facts';
 import { titleOf } from './objects';
-import { clock, face, plural, rev, type Face, type HelmStatus } from './words';
+import { clock, face, isPending, plural, rev, type Face, type HelmStatus } from './words';
 
 // What the views know of a change of a release: the plan that a person reviews, the run that follows it, and the recovery of one that nobody ended.
 // The backend decides all of it. Nothing here guesses what will happen or how a run ended.
@@ -336,6 +336,54 @@ const runFaces: Record<RunState, Face> = {
 };
 export const runFace = ({ state, undoing, operation }: LiveRun) => state === 'running' && (undoing || operation === 'uninstall') ? face('progress', 'Uninstalling') : state === 'succeeded' && operation === 'uninstall' ? face('healthy', 'Uninstalled') : runFaces[state];
 
+// ---- A run after a restart ----
+
+/** What tells the run of a page from every other one when only storage is left: its revision, and the time in that record, which no other record has. A page writes it to its address while it sees the run. */
+export type PastRun = {
+  readonly operation: Operation; readonly revision: number; readonly at: string;
+  readonly from?: number | undefined; readonly to?: number | undefined;
+  /** How it ended, when the page saw that. */
+  readonly end?: 'succeeded' | 'failed' | 'stopped' | undefined;
+};
+type Stored = Pick<Revision, 'number' | 'status' | 'at' | 'version' | 'note'>;
+const operations: readonly string[] = ['rollback', 'upgrade', 'install', 'uninstall'] satisfies readonly Operation[];
+const endIn = (word: string | undefined) => word === 'succeeded' || word === 'failed' || word === 'stopped' ? word : undefined;
+/** Undefined while the record of the run is not among the ones that were read. */
+export function pastOf({ operation, record, started, ended, base, from, to, state }: LiveRun, revisions: readonly Stored[]): PastRun | undefined {
+  const at = record && revisions.find(({ number }) => number === record.revision)?.at;
+  if (!record || !at) return undefined;
+  // Another release of this name can have the number as well. An uninstall makes no revision, so its record is older than it.
+  const made = Math.floor(Date.parse(at) / 1000), began = Math.floor(Date.parse(started) / 1000);
+  if (operation === 'uninstall' ? made > began : made < began || (ended !== undefined && Date.parse(at) > Date.parse(ended))) return undefined;
+  return { operation, revision: record.revision, at, from: base ?? from, to, end: endIn(state) };
+}
+const numberIn = (word: string | undefined) => Number(/^r([1-9]\d{0,8})$/.exec(word ?? '')?.[1]) || undefined;
+export function pastIn({ did, rev: revision, at, from, back, end }: Params): PastRun | undefined {
+  const number = numberIn(revision), to = numberIn(back);
+  if (!did || !operations.includes(did) || !number || !at || Number.isNaN(Date.parse(at)) || (did === 'rollback' && !to)) return undefined;
+  return { operation: did as Operation, revision: number, at, from: numberIn(from), to, end: endIn(end) };
+}
+export const pastParams = ({ operation, revision, at, from, to, end }: PastRun): Params => ({ did: operation, rev: rev(revision), at, from: from ? rev(from) : undefined, back: to ? rev(to) : undefined, end });
+export const noPast: Params = { did: undefined, rev: undefined, at: undefined, from: undefined, back: undefined, end: undefined };
+/** The very record of the run, when storage still has it. */
+export const storedOf = ({ revision, at }: PastRun, revisions: readonly Revision[]) => revisions.find(item => item.number === revision && item.at === at);
+/** Why it failed, in Helm's sentence without the name of the change and of the release, which are the title of the page. */
+export function pastCause({ operation }: PastRun, stored: Stored | undefined): string | undefined {
+  const why = operation !== 'uninstall' && stored?.status === 'Failed' && stored.note ? brief(stored.note.replace(/^\w+ "[^"]*" failed: /, '')) : undefined;
+  return why && capital(why);
+}
+/** How it ended, as the page saw it or as its record says. The record of an uninstall can have its status from before it. */
+export function pastFace({ operation, end }: PastRun, stored: Stored | undefined): Face {
+  const why = operation !== 'uninstall' && stored?.status === 'Failed' ? stored.note : undefined, cut = face('attention', 'Interrupted');
+  if (why?.endsWith('the connection was closed in Omniview')) return cut;
+  if (end) return end === 'succeeded' && operation === 'uninstall' ? face('healthy', 'Uninstalled') : runFaces[end];
+  if (stored && isPending(stored.status)) return cut;
+  if (stored && operation === 'uninstall') { if (stored.status === 'Uninstalled') return face('healthy', 'Uninstalled'); }
+  else if (stored?.status === 'Deployed' || stored?.status === 'Superseded') return runFaces.succeeded;
+  else if (stored?.status === 'Failed') return why?.endsWith('marked as failed in Omniview') ? cut : runFaces[why?.endsWith('stopped in Omniview') ? 'stopped' : 'failed'];
+  return face('attention', 'Result unknown');
+}
+
 const stepWords: Record<StepState, Face> = {
   queued: face('progress', 'Queued'), active: face('progress', 'Running'), passed: face('healthy', 'Passed'), failed: face('error', 'Failed'), skipped: face('stopped', 'Not run'), unknown: face('attention', 'Unknown'),
 };
@@ -445,7 +493,7 @@ export function movedBetween(old: ChangePlan, now: ChangePlan): readonly string[
 // ---- The steps of a run ----
 
 /** `Roll back web to r3`, `Upgrade web to 2.10.0`, `Install web`. An upgrade that keeps its chart changes values alone. */
-export const titleOfRun = ({ operation, to, chart }: LiveRun, name: string) => operation === 'rollback' ? `Roll back ${name} to ${rev(to ?? 0)}` : operation === 'install' ? `Install ${name}` : operation === 'uninstall' ? `Uninstall ${name}` : `Upgrade ${name}${chart && chart.from !== chart.to ? ` to ${chart.to}` : ''}`;
+export const titleOfRun = ({ operation, to, chart }: Pick<LiveRun, 'operation' | 'to' | 'chart'>, name: string) => operation === 'rollback' ? `Roll back ${name} to ${rev(to ?? 0)}` : operation === 'install' ? `Install ${name}` : operation === 'uninstall' ? `Uninstall ${name}` : `Upgrade ${name}${chart && chart.from !== chart.to ? ` to ${chart.to}` : ''}`;
 export const nounOf = ({ operation, to }: LiveRun) => operation === 'rollback' ? `Rollback to ${rev(to ?? 0)}` : capital(operation);
 /** Whether an object of the cluster is not what it was before the run, or may not be. What a hook did nobody knows. */
 export const hasChanged = ({ steps, outcome }: LiveRun) => (outcome?.unknown ?? 0) > 0 || steps.some(({ kind, result }) => (kind === 'object' || kind === 'definition' || kind === 'namespace') && ['created', 'changed', 'deleted', 'removed', 'unknown'].includes(result ?? ''));
