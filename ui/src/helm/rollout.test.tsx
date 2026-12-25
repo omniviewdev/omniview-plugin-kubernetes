@@ -32,7 +32,7 @@ function Evidence({ question, draw }: { readonly question: PodQuestion; readonly
   const [evidence] = useState((): PodEvidence => ({ state: 'there', events: [], ...told.evidence }));
   useEffect(() => { asked.add(question); return () => { asked.delete(question); }; }, [question]);
   const { pod: { name }, previous } = question;
-  useEffect(() => { opened.push(`${name}${previous ? ', previous' : ''}`); }, [name, previous]);
+  useEffect(() => { if (!question.quiet) opened.push(`${name}${previous ? ', previous' : ''}`); }, [name, previous, question.quiet]);
   return draw(evidence);
 }
 const opened: string[] = [];
@@ -93,6 +93,35 @@ describe('what opens by itself', () => {
     expect(opened).toEqual(['web-a']);
     expect(parts()).toEqual(['▾ Deployment web', '▸ Deployment worker']);
     expect(marked()).toBe(1);
+  });
+});
+
+describe('a Pod that never gets ready', () => {
+  const unhealthy = { events: [{ id: 'one', at: Date.parse(NOW), severity: 'warning' as const, reason: 'Unhealthy', message: 'Readiness probe failed: connection refused' }] };
+  const other_ = { events: [{ ...unhealthy.events[0]!, reason: 'FailedMount' }] };
+  const slow = () => web(side(0, 1, [pod('web-a', 'notReady', { container: 'app' })]));
+
+  it.each([['its probe was refused', { ...unhealthy, runs: '2026-12-23T19:10:09Z' }, true], ['it runs for 10 s and there is a warning', { ...other_, runs: '2026-12-23T19:10:00Z' }, true],
+    ['it runs for 9 s and there is a warning', { ...other_, runs: '2026-12-23T19:10:01Z' }, false], ['it runs for a minute without a warning', { runs: '2026-12-23T19:09:10Z' }, false]])('opens by itself while the run works, or stays closed: %s', (_, evidence, opens) => {
+    told.evidence = evidence;
+    show(seen([slow()]));
+    expect(opened).toEqual(opens ? ['web-a'] : []);
+  });
+
+  it('gives its place to the first that fails, once, and a Pod that a person opened does not', () => {
+    told.evidence = unhealthy;
+    const page = show(seen([slow(), other(side(1, 1, [pod('worker-a', 'ready')]))]));
+    page.rerender(pageOf(seen([slow(), other(side(0, 1, [crash('worker-a')]))])));
+    expect(opened).toEqual(['web-a', 'worker-a, previous']);
+    page.rerender(pageOf(seen([web(side(0, 1, [crash('web-a')])), other(side(0, 1, [crash('worker-a')]))])));
+    expect(opened).toEqual(['web-a', 'worker-a, previous']);
+    cleanup();
+    opened.length = 0;
+    const again = show(seen([slow(), other(side(1, 1, [pod('worker-a', 'ready')]))]));
+    click('web-a');
+    click('web-a');
+    again.rerender(pageOf(seen([slow(), other(side(0, 1, [crash('worker-a')]))])));
+    expect(opened).toEqual(['web-a', 'web-a']);
   });
 });
 
@@ -203,8 +232,9 @@ describe('the Pods of a run', () => {
 
   it('keeps the last state after the end, reads the open Pod once, and says when it is gone', () => {
     told.evidence = { state: 'gone' };
-    show(seen([web(side(0, 1, [crash('web-new')]))]), 'failed');
-    expect(said()).toContain('As of 19:10:10 UTC');
+    show(seen([web(side(0, 1, [crash('web-new')]))]), 'failed', { ended: '2026-12-23T19:12:00Z' });
+    // The last change was before the end.
+    expect(said()).toContain('As of 19:12:00 UTC');
     expect(questions()).toMatchObject([{ once: true }]);
     expect(said()).toContain('Gone');
     expect(button('Open Pod')?.getAttribute('aria-disabled')).toBe('true');

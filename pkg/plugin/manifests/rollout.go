@@ -38,10 +38,8 @@ type Rollout struct {
 	session *Session
 	of      []Rolling
 	// left is the last state of each hook: Helm can delete its object as soon as it ended.
-	left map[string]*rolled
-	// since is when the change began, and crashed the last cause of each Pod that failed since then, by its uid.
-	since   time.Time
-	crashed map[string]string
+	left  map[string]*rolled
+	since time.Time // when the change began
 	// timer pokes when a container that crashed has stayed up for long enough.
 	timer *time.Timer
 	poke  func()
@@ -54,8 +52,6 @@ const staysUp = 30 * time.Second
 // look is one reading of the Pods.
 type look struct {
 	since, now time.Time
-	before     map[string]string // Rollout.crashed as it was
-	crashed    map[string]string
 	due        time.Time
 	staysUp    time.Duration // of the workload that is looked at
 }
@@ -95,8 +91,8 @@ func (r *Rollout) Read(ctx context.Context, of []Rolling) (map[string]any, error
 	if err != nil {
 		return nil, err
 	}
-	at := &look{since: r.since, now: time.Now(), before: r.crashed, crashed: make(map[string]string)}
-	defer func() { r.crashed = at.crashed; r.sleep(at.due) }()
+	at := &look{since: r.since, now: time.Now()}
+	defer func() { r.sleep(at.due) }()
 	var why gap
 	var items []*rolled
 	for i := range state.Objects {
@@ -332,12 +328,6 @@ func (s *side) add(found seen, of cluster.Kind, at *look) {
 		pod.rank = 1
 		pod.fields["word"] = wordOf(cause)
 	}
-	if last := at.before[uid]; last != "" {
-		at.crashed[uid] = last
-	}
-	if down && cause.Problem && cause.Exited && cause.Reason != "ContainersNotReady" && at.crashed[uid] != "CrashLoopBackOff" {
-		at.crashed[uid] = cause.Reason
-	}
 	// A container that runs again hides how it ended. It is as bad as before until it stayed up for a while.
 	if !down || cause.Reason == "ContainersNotReady" {
 		if last, up, ok := health.Crashed(found.object, at.since); ok && at.now.Before(up.Add(at.staysUp)) {
@@ -348,23 +338,20 @@ func (s *side) add(found seen, of cluster.Kind, at *look) {
 			if down {
 				word = "notReady"
 			}
-			last.Reason, last.Problem = cmp.Or(at.crashed[uid], last.LastEnd, "Error"), true
+			last.Reason, last.Problem = "Error", true
 			cause, down = last, true
 			pod.fields["word"], pod.fields["unstable"] = word, true
 		}
 	}
 	if down {
 		if cause.Problem {
+			cause.Reason = failure(cause)
 			pod.rank = 0
 			s.failing++
 			if s.causes == nil {
 				s.causes = make(map[string]int64)
 			}
-			reason := cause.Reason
-			if cause.LastEnd == "OOMKilled" {
-				reason = cause.LastEnd // The back-off only follows it.
-			}
-			s.causes[reason]++
+			s.causes[cause.Reason]++
 		}
 		for name, text := range map[string]string{"reason": cause.Reason, "ended": cause.LastEnd, "container": cause.Container, "why": cause.Why} {
 			if text != "" {
@@ -379,6 +366,20 @@ func (s *side) add(found seen, of cluster.Kind, at *look) {
 		}
 	}
 	s.pods = append(s.pods, pod)
+}
+
+// failure names what went wrong. The end of a container, the pause after it and its next run are one failure, so they
+// have one word: how it ended where Kubernetes knows that, or that it crashed.
+func failure(cause health.Cause) string {
+	switch {
+	case cause.LastEnd == "OOMKilled":
+		return cause.LastEnd
+	case cause.Reason != "Error" && cause.Reason != "CrashLoopBackOff":
+		return cause.Reason
+	case cause.LastEnd != "" && cause.LastEnd != "Error":
+		return cause.LastEnd
+	}
+	return "Crashed"
 }
 
 func wordOf(cause health.Cause) string {

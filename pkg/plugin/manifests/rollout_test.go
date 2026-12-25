@@ -149,7 +149,7 @@ func TestADeploymentHasASideForEachReplicaSet(t *testing.T) {
 	got := r.read(of("apps/v1", "Deployment", "web"))
 	r.says(got, `"id":"id/web"`, `"sided":true`, `"state":"known"`,
 		`"new":{"causes":[{"count":22,"reason":"OOMKilled"},{"count":3,"reason":"ImagePullBackOff"}],"desired":30,"failing":25,`,
-		`"container":"app","created":"2026-12-25T00:00:00Z","ended":"OOMKilled","exitCode":137,"name":"new-00","node":"n1","reason":"CrashLoopBackOff","restarts":3,"uid":"new-00","word":"failing"`,
+		`"container":"app","created":"2026-12-25T00:00:00Z","ended":"OOMKilled","exitCode":137,"name":"new-00","node":"n1","reason":"OOMKilled","restarts":3,"uid":"new-00","word":"failing"`,
 		`"old":{"causes":[],"desired":25,"failing":0,`)
 	if n := strings.Count(got, `"more":5`); n != 2 {
 		t.Errorf("each side lists 20 of 25: %s", got)
@@ -210,12 +210,12 @@ func TestAHookKeepsItsLastState(t *testing.T) {
 	r.pod("migrate-1", "migrate", "", "oom")
 	hook := of("batch/v1", "Job", "migrate")
 	hook.Hook, hook.UID = "pre-upgrade", "migrate"
-	r.says(r.read(hook), `"hook":"pre-upgrade"`, `"attempts":{"failed":1,"limit":3}`, `"sided":false`, `"reason":"CrashLoopBackOff"`)
+	r.says(r.read(hook), `"hook":"pre-upgrade"`, `"attempts":{"failed":1,"limit":3}`, `"sided":false`, `"reason":"OOMKilled"`)
 	r.server.Object("/apis/batch/v1/namespaces/shop/jobs/migrate", nil)
 	r.server.Object("/api/v1/namespaces/shop/pods/migrate-1", nil)
 	r.put("batch/v1", "jobs", "other", "", nil)
 	<-r.news
-	r.says(r.read(hook), `"reason":"CrashLoopBackOff"`)
+	r.says(r.read(hook), `"reason":"OOMKilled"`)
 
 	// A Job of the name that the run did not make is not its hook.
 	hook.UID = "another"
@@ -289,23 +289,21 @@ func (r *rolling) crashing(status fields, spec fields) manifests.Rolling {
 // Between two crashes the Pod is ready, and a run that ended then would look like one that went well.
 func TestACrashIsNotForgottenWhileItRunsAgain(t *testing.T) {
 	r := openRollout(t, "")
+	// The end, the pause after it and the next run are one failure, with one word.
+	const crashed = `"causes":[{"count":1,"reason":"Crashed"}]`
 	for i, status := range states(t) {
 		web := r.crashing(aged(status, 0), fields{"replicas": 1})
 		if i > 0 {
 			r.until(fmt.Sprintf(`"restarts":%v`, aged(status, 0)["containerStatuses"].([]any)[0].(fields)["restartCount"]), web)
-		}
-		if strings.Contains(string(status), `"reason":"CrashLoopBackOff"`) {
-			r.until(`"reason":"CrashLoopBackOff","restarts"`, web)
 		}
 		runs := strings.Contains(string(status), `"state":{"running"`)
 		switch got := r.until(map[bool]string{true: `"ready":1`, false: `"ready":0`}[runs], web); {
 		case i < 2: // It did not crash yet.
 			r.says(got, `"failing":0`)
 		case runs:
-			r.says(got, `"failing":1`, `"word":"ready"`, `"unstable":true`, `"container":"app"`, `"exitCode":1`, `"ended":"Error"`,
-				`"reason":"`+map[bool]string{true: "Error", false: "CrashLoopBackOff"}[i == 3]+`"`)
+			r.says(got, crashed, `"failing":1`, `"word":"ready"`, `"unstable":true`, `"container":"app"`, `"exitCode":1`, `"ended":"Error"`, `"reason":"Crashed"`)
 		default:
-			r.says(got, `"failing":1`, `"word":"failing"`, `"exitCode":1`)
+			r.says(got, crashed, `"failing":1`, `"word":"failing"`, `"exitCode":1`, `"reason":"Crashed"`)
 		}
 	}
 }

@@ -18,8 +18,8 @@ function session() {
     },
   };
 }
-function open() {
-  const from = session(), excerpt = excerptOf(() => from.made), told = vi.fn(), leave = excerpt.subscribe(told);
+function open(ended = false) {
+  const from = session(), excerpt = excerptOf(() => from.made, ended), told = vi.fn(), leave = excerpt.subscribe(told);
   return { ...from, excerpt, told, leave, texts: () => excerpt.now()!.feed.read(100).lines.map(({ text }) => text) };
 }
 
@@ -50,6 +50,23 @@ describe('the log that an excerpt draws', () => {
     expect(excerpt.now()?.state).toBe('lines');
     says({ sources: [source('failed', { code: 'FORBIDDEN' })] });
     expect(excerpt.now()?.state).toBe('denied');
+  });
+
+  it('starts a long trace of a container that ended where it says what went wrong', () => {
+    const { says, texts } = open(true), trace = Array.from({ length: 20 }, (_, n) => [`main.step${n}(0x1, 0x2)`, `\t/app/main.go:${n} +0x1d`]).flat();
+    says({ state: 'streaming' }, ...['starting', 'error: cache is cold', 'listening', 'panic: no database', '', 'goroutine 1 [running]:', ...trace, 'exit status 2'].map(text => [text, 'current'] as const));
+    const lines = texts();
+    expect(lines.slice(-12)[0]).toBe('panic: no database');
+    expect(lines).toHaveLength(15);
+  });
+
+  it('keeps the last words of a program that went on after a trace, and every line of one that still runs', () => {
+    const lines = ['Error: retry', ...Array.from({ length: 20 }, (_, n) => `    at step (/app/main.js:${n})`), 'gave up: no database'].map(text => [text, 'current'] as const);
+    const ended = open(true), running = open();
+    ended.says({ state: 'streaming' }, ...lines);
+    expect(ended.texts().at(-1)).toBe('gave up: no database');
+    running.says({ state: 'streaming' }, ...lines);
+    expect(running.texts()).toHaveLength(22);
   });
 
   it('tells of a change of its state and not of each line, and closes the session once', () => {

@@ -40,12 +40,12 @@ export function podSourceVisual(addressKey: string, kinds: ReadonlyMap<string, C
   };
 }
 
-/** The lines wanted of an excerpt: the fewest that the host gives a source. */
-const EXCERPT = 50;
+/** The lines wanted of an excerpt: the fewest that the host gives a source, and of a container that ended enough to reach the head of a trace. */
+const EXCERPT = 50, TRACE = 500;
 
 /** The end of the log of one container, for a page that shows it beside something else. The caller closes the session. `previous`: the container before its restart. */
 export function openPodExcerpt({ plugin, record, name, container, previous, follow }: { readonly plugin: string; readonly record: HostRecord; readonly name: string; readonly container: string; readonly previous: boolean; readonly follow: boolean }): LogSession {
-  return openLogs({ plugin, key: podDefinition.type, name, record, selection: pinned(container), tail: EXCERPT, follow }, previous ? { previous } : undefined);
+  return openLogs({ plugin, key: podDefinition.type, name, record, selection: pinned(container), tail: follow ? EXCERPT : TRACE, follow }, previous ? { previous } : undefined);
 }
 
 export type PodLogTargetInputs = {
