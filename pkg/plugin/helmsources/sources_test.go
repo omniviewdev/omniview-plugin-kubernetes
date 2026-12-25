@@ -608,7 +608,7 @@ func TestActionsOfASource(t *testing.T) {
 func TestQuestionsNameTheSource(t *testing.T) {
 	for id, title := range map[string]string{
 		loginAction: "Store login for {params.address}: {params.store}?", allowAction: "Send login of {params.name} to {params.address}?",
-		logoutAction: "Log out of {params.name}?", removeAction: "Remove {params.name}?",
+		logoutAction: "Log out of {params.name}?", removeAction: "Remove chart source {params.name}?",
 	} {
 		one := actions()[slices.IndexFunc(actions(), func(one sdkaction.Descriptor) bool { return one.ID == id })]
 		require.Equal(t, title, one.Confirmation.Title)

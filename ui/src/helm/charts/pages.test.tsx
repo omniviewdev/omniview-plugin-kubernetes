@@ -193,7 +193,7 @@ it('draws a readme without its HTML and pictures, and what is known of the packa
   const page = await show('helm-chart', web);
   expect(asked.map(({ action, input }) => `${action} ${String(input.version ?? '')}`)).toEqual(['helm.charts.versions ', 'helm.charts.read 1.1.0', 'helm.charts.file 1.1.0']);
   expect(document.querySelectorAll('img, script')).toHaveLength(0);
-  for (const text of ['Fits v1.35.0', 'Matches source', 'Not signed', 'Not installed', 'MIT', 'Ann']) expect(said()).toContain(text);
+  for (const text of ['Kubernetes: >=1.30.0', 'Matches source', 'Not signed', 'Not installed', 'MIT', 'Ann']) expect(said()).toContain(text);
   await press('Install…');
   fireEvent.click(document.querySelector('ul[aria-label="Connected"] a')!);
   expect(page.opened).toEqual([inCluster('work', 'helm:install-review', 'web', { repository: 'lab', mark: 'm', chart: 'web', version: '1.1.0', digest: `sha256:${'a'.repeat(64)}` })]);
@@ -412,17 +412,36 @@ it('asks for the cluster of an install, connects one there, and says why one did
   expect(connect).not.toHaveBeenCalled();
   refusing = 'Login refused';
   await press('Connect');
-  expect(said()).toContain('other not connected');
-  expect(document.body.textContent).toContain('Login refused');
+  expect(document.querySelector('ul[aria-label="Not connected"]')?.textContent).toContain('Login refused');
+  expect(said()).toContain('Login refused');
   refusing = '';
   await press('Connect');
   const row = document.querySelector('ul[aria-label="Connected"] a')!;
   expect(row.textContent).toContain('other');
+  expect(row.textContent).toContain('Install here');
   fireEvent.click(row);
   await settle();
   // The review stands in a tab of its own: a dialog that stayed in this one would hold the whole window.
   expect(document.querySelector('dialog')).toBeNull();
   expect(opened).toEqual([inCluster('other', 'helm:install-review', 'web', { repository: 'lab', mark: 'm', chart: 'web', version: '1.1.0', digest })]);
+});
+
+it('says in the row of a cluster why it is not connected, as the host tells it', async () => {
+  answer(chartAnswers);
+  among({ ...connection('down', 'unreachable'), reason: 'connection refused.' }, { ...connection('quiet', 'disconnected') });
+  await show('helm-chart', web);
+  await press('Install…');
+  const rows = [...document.querySelectorAll('ul[aria-label="Not connected"] > li')].map(row => row.textContent);
+  expect(rows[0]).toContain('connection refused');
+  expect(rows[1]).toBe('Connect quietDisconnectedConnect');
+  // Each has a name of its own for a screen reader.
+  expect(document.querySelectorAll('ul[aria-label="Not connected"] > li > button')).toHaveLength(2);
+});
+
+it.each([[{ kubeVersion: '', fits: 'unstated' }, 'Kubernetes: any'], [{ kubeVersion: '>=1.99.0', fits: 'no' }, 'Needs Kubernetes >=1.99.0'], [{ kubeVersion: '>=1.30.0', fits: 'unknown' }, 'Kubernetes: >=1.30.0'], [{ kubeVersion: '', fits: 'unknown' }, 'Kubernetes: unknown']])('says which Kubernetes a chart asks for: %o', async (more, word) => {
+  answer({ ...chartAnswers, 'helm.charts.read': contents(more) });
+  await show('helm-chart', web);
+  expect(said()).toContain(word);
 });
 
 it('says that the source of a chart was removed, and stops a slow one', async () => {

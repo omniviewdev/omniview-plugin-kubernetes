@@ -156,7 +156,7 @@ export const utc = (iso: string) => `${dayInUtc.format(Date.parse(iso))}, ${new 
 export const plus = (iso: string, seconds: number) => new Date(Date.parse(iso) + seconds * 1000).toISOString();
 /** `14:08`, or `14:08:00` with seconds. */
 export const clock = (iso: string, seconds = false) => time.format(Date.parse(iso)).slice(0, seconds ? 8 : 5);
-/** `22 min`, `3 days`. The largest whole unit; never rounded up. */
+/** `22 min`, `3 days`, `4 years`. The largest whole unit; never rounded up. */
 export function age(iso: string, now: string) {
   const seconds = Math.max(0, Math.floor((Date.parse(now) - Date.parse(iso)) / 1000));
   const minutes = Math.floor(seconds / 60);
@@ -165,7 +165,8 @@ export function age(iso: string, now: string) {
   if (minutes < 60) return `${minutes}\u00a0min`;
   const hours = Math.floor(minutes / 60);
   if (hours < 48) return `${hours}\u00a0${hours === 1 ? 'hour' : 'hours'}`;
-  return `${Math.floor(hours / 24)}\u00a0days`;
+  const days = Math.floor(hours / 24), years = Math.floor(days / 365);
+  return years ? `${years}\u00a0${years === 1 ? 'year' : 'years'}` : `${days}\u00a0days`;
 }
 const isSameDay = (one: string, other: string) => day.format(Date.parse(one)) === day.format(Date.parse(other));
 /** `14:08`, or `13 Dec 2026, 09:14` on another day. */

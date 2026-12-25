@@ -314,6 +314,7 @@ it('has an empty state with the way on, and says when the files cannot be read',
   fake.rows = [];
   await show();
   expect(said()).toContain('No sources');
+  expect([...document.querySelectorAll('button')].map(item => item.textContent).filter(text => /Add source|Refresh all/.test(text))).toEqual(['Add source…']);
   cleanup();
   fake.unread = true;
   await show();

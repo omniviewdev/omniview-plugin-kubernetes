@@ -23,7 +23,7 @@ export const releaseVisual = { type: RELEASE_VISUAL, fallback: 'package' } as co
 export const tile = { type: RELEASE_VISUAL, icon: 'package', tone: 'blue' } as const;
 /** The first column: the release, which opens in its own cluster. */
 const releaseColumn = (plugin: string): DataTableColumn<FleetRow> => ({
-  id: 'name', header: 'Release', fit: 'id', lead: 26, sortKey: row => `${row.name}/${row.namespace}`, text: row => row.name,
+  id: 'name', header: 'Release', fit: 'id', lead: 28, sortKey: row => `${row.name}/${row.namespace}`, text: row => row.name,
   cell: row => <IdentityCell name={row.name} to={releaseIn(plugin, row.cluster, row)} lead={<ResourceGlyph {...releaseVisual} visual={row.visual} size={20} tone="blue" />} />,
 });
 const agoOf = ({ since, lost }: FleetRow, now: string) => since && (lost ? `Lost contact ${age(since, now)}` : `${age(since, now)} ago`);

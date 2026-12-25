@@ -17,4 +17,8 @@ describe('the time on a page', () => {
     expect(words.absolute('2026-12-23T19:00:00Z', '2026-12-24T17:00:00Z')).toBe('00:30');
     expect(words.interval('2026-12-23T19:10:05Z', '2026-12-23T19:10:09Z')).toBe('00:40:05 – 00:40:09');
   });
+
+  it.each([['2026-12-20T00:00:00Z', '5 days'], ['2025-12-26T00:00:00Z', '364 days'], ['2025-12-25T00:00:00Z', '1 year'], ['2022-09-02T00:00:00Z', '4 years']])('has an age in its largest whole unit: %s', (at, text) => {
+    expect(words.age(at, '2026-12-25T00:00:00Z').replace('\u00a0', ' ')).toBe(text);
+  });
 });

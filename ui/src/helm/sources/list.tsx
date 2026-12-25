@@ -100,7 +100,7 @@ export function SourceList({ rows, complete, empty, params, now, visual, place, 
   const menuFor = (inPanel: boolean) => (key: string | undefined) => { const row = rows.find(item => item.id === key); return row ? itemsOf(row, inPanel) : null; };
   const menu = useMenu(menuFor(false)), more = useMenu(menuFor(true));
   const columns: readonly DataTableColumn<Source>[] = [
-    { id: 'name', header: 'Source', fit: 'id', lead: 26, sortKey: row => row.name, text: row => row.name, cell: row => <IdentityCell name={row.name} to={{ page: SOURCES_PAGE, params: { source: row.id } }} lead={<ResourceGlyph type={visual} fallback="database" size={20} tone="blue" />} /> },
+    { id: 'name', header: 'Source', fit: 'id', lead: 28, sortKey: row => row.name, text: row => row.name, cell: row => <IdentityCell name={row.name} to={{ page: SOURCES_PAGE, params: { source: row.id } }} lead={<ResourceGlyph type={visual} fallback="database" size={20} tone="blue" />} /> },
     { id: 'state', header: 'State', fit: 'fixed', width: 196, required: true, sortKind: 'number', sortKey: stateRank, cell: row => <State source={row} going={goingOf(row.id)} /> },
     { id: 'charts', header: 'Charts', fit: 'fixed', width: 72, align: 'end', sortKind: 'number', sortKey: row => row.charts, cell: row => row.charts === undefined ? <MissingValue name="Unknown" /> : amount(row.charts) },
     { id: 'fetched', header: 'Fetched', fit: 'fixed', width: 86, sortKey: row => row.fetched ?? row.checked, cell: row => { const at = row.fetched ?? (row.kind === 'registry' ? row.checked : undefined); return at ? <Age at={at} now={now} /> : <MissingValue name="Never" />; } },
@@ -121,8 +121,9 @@ export function SourceList({ rows, complete, empty, params, now, visual, place, 
   const failed = progress ? [...progress.of.values()].filter(state => !['ok', 'running', 'stopped'].includes(state)).length : 0;
   return <>
     <PageHeader title="Chart sources" tile={{ type: visual, icon: 'database', tone: 'blue' }} facts={[{ text: place }]} commands={{
-      primary: { id: 'add', label: 'Add source…', icon: 'plus', onSelect: act.add },
-      secondary: [{ id: 'refresh', label: 'Refresh all', icon: 'refresh', busy, disabledReason: rows.length ? undefined : 'No sources', onSelect: () => { if (!busy) act.refresh?.([]); } }],
+      // Without a source the list itself says how to add one.
+      ...(rows.length || empty.kind !== 'empty' ? { primary: { id: 'add', label: 'Add source…', icon: 'plus', onSelect: act.add } } : {}),
+      ...(rows.length ? { secondary: [{ id: 'refresh', label: 'Refresh all', icon: 'refresh', busy, onSelect: () => { if (!busy) act.refresh?.([]); } }] } : {}),
     }} />
     <WorkspaceToolbar label="Totals" endSizing="remaining" end={busy && <Stack direction="row" align="center" gap={8} justify="end">
       <div className={styles.progress}><ProgressBar label="Refresh" value={progress?.total ? ended / progress.total * 100 : 'indeterminate'} valueText={progress ? `${ended} of ${progress.total}` : undefined} /></div>

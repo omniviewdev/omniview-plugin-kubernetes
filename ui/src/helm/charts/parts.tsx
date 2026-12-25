@@ -1,4 +1,4 @@
-import { Badge, Button, Chip, IconButton, Link, Notice, Stack, Status, type StatusRole } from '@omniviewdev/kit';
+import { Badge, Button, Chip, IconButton, Link, Notice, Stack, Status, tip, type StatusRole } from '@omniviewdev/kit';
 import { useEffect, useState, type ReactNode } from 'react';
 
 import { loginRefused } from '../sources';
@@ -19,11 +19,11 @@ export function InstalledMark({ installed, update }: { readonly installed: numbe
   return update ? <Chip size="small" tone="info" icon="arrow-up" tip={`${installed} installed, one of them older`}>Update</Chip> : <Chip size="small" tone="success" icon="check" tip={`${installed} installed`}>Installed</Chip>;
 }
 
-const fitWords: Readonly<Record<Fits, { readonly role: StatusRole; readonly word: string }>> = { yes: { role: 'healthy', word: 'Fits' }, no: { role: 'error', word: 'Does not fit' }, unstated: { role: 'stopped', word: 'No range stated' }, unknown: { role: 'stopped', word: 'Unknown' } };
-/** Whether the chart allows the Kubernetes of this cluster. */
+const fitRoles: Readonly<Record<Fits, StatusRole>> = { yes: 'healthy', no: 'error', unstated: 'stopped', unknown: 'stopped' };
+/** The Kubernetes that the chart asks for, and whether that of the cluster is one of them. */
 export function KubeFit({ fits, kube, cluster }: { readonly fits: Fits; readonly kube?: string | undefined; readonly cluster?: string | undefined }) {
-  const { role, word } = fitWords[fits];
-  return role === 'progress' ? null : <Status role={role}>{fits === 'no' ? `Needs ${kube ?? 'another version'}` : fits === 'yes' ? `Fits ${cluster ?? ''}`.trim() : word}</Status>;
+  const role = fitRoles[fits], asks = kube ?? (fits === 'unstated' ? 'any' : 'unknown');
+  return role === 'progress' ? null : <span {...tip(cluster && `Cluster: ${cluster}`)}><Status role={role}>{fits === 'no' ? `Needs Kubernetes ${kube ?? ''}`.trim() : `Kubernetes: ${asks}`}</Status></span>;
 }
 
 const marks = { added: { icon: 'plus', tone: 'success', label: 'Added' }, changed: { icon: 'pencil', tone: 'info', label: 'Changed' }, removed: { icon: 'minus', tone: 'error', label: 'Removed' } } as const;
