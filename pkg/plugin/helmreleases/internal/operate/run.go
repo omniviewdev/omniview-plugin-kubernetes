@@ -15,6 +15,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/way"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/cluster"
 )
 
 // States of a run.
@@ -117,6 +118,10 @@ type Run struct {
 	left []made_
 	// undo is the rollback that followed a failure. It never locks this run, so this one may ask it while it is locked.
 	undo *Run
+	// sees is the shared watches of the connection. rolls follows the Pods with them, and rollout is what it saw last.
+	sees    cluster.Connection
+	rolls   *rolls
+	rollout map[string]any
 }
 
 // last is the part of the run that wrote the newest record.
@@ -252,6 +257,9 @@ func (r *Run) finish(state, code, text string, notReady ...string) {
 }
 
 func (r *Run) conclude(state string, how *outcome) {
+	if r.rolls != nil {
+		r.rolls.end()
+	}
 	r.change(func() {
 		now := time.Now()
 		r.condition, r.over_, r.waits = state, now, nil
@@ -411,7 +419,10 @@ func (r *Run) Object() map[string]any {
 		"from": int64(p.head.revision), "result": int64(p.result()), "options": p.options.answer(), "storage": p.storage,
 		"started": stamp(r.started), "ended": stamp(r.over_), "steps": steps, "waiting": nil, "outcome": nil,
 		"stop":   map[string]any{"possible": possible, "requested": stamp(r.asked), "reason": why},
-		"record": nil,
+		"record": nil, "rollout": nil,
+	}
+	if r.rollout != nil {
+		out["rollout"] = r.rollout
 	}
 	switch p.op {
 	case upgrades:

@@ -48,7 +48,7 @@ vi.mock('./host', async original => ({
   useChosenConnection: () => ({ chosen: { id: 'work' }, named: 'work', pending: false, unambiguous: true }),
   useRecordOpen: () => undefined,
 }));
-const { 'helm-releases': releases, 'helm-release': release } = helmPages(({ kind, name, namespace }) => kind === 'Deployment' || kind === 'Pod' ? { page: kind.toLowerCase(), params: { namespace: namespace!, name } } : undefined, () => undefined);
+const { 'helm-releases': releases, 'helm-release': release } = helmPages(({ kind, name, namespace }) => kind === 'Deployment' || kind === 'Pod' ? { page: kind.toLowerCase(), params: { namespace: namespace!, name } } : undefined, () => undefined, () => null);
 
 const failed = checkoutAnswer.detail, storefront = storefrontAnswer.detail;
 const now = '2026-12-23T19:10:00.000Z';

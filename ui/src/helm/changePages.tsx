@@ -2,6 +2,7 @@ import { jsonToValue, type Value } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { awayFor, optionParams, optionsIn, storageIn, textOf, useChange, useMoved, useReview } from './change';
+import type { PodReader } from './contribution';
 import { dropDraft } from './drafts';
 import { send, usePlan, useSent } from './operate';
 import { PLAN_RECOVERY, PLAN_ROLLBACK, PLAN_UNINSTALL, recoveryPlanOf, rollbackPlanOf, STOP, uninstallPlanOf } from './operations';
@@ -13,7 +14,7 @@ import { homeOf } from './views/facts';
 import { refIn, type LiveRun } from './views/operations';
 import { Recovery } from './views/recovery';
 import { NoTarget, Review } from './views/review';
-import { notReadyIn, RunView } from './views/run';
+import { RunView } from './views/run';
 import { UninstallReview } from './views/uninstall';
 
 // The pages of a change of a release. Each of them follows the release and its run, so that a page never says more than those two do.
@@ -51,9 +52,9 @@ export function Uninstall(props: ReleaseProps) {
   }} />;
 }
 
-export function Rollout(props: ReleaseProps) {
-  const { objectTarget, context: { openPage, route: { connection: where } } } = props;
-  const { plugin, params, release, act, missing, facts: read, connection, run, record, reading, now } = useChange(props, true);
+export function Rollout({ PodEvidence, ...props }: ReleaseProps & { readonly PodEvidence: PodReader }) {
+  const { objectTarget, context: { openPage, panel, route: { connection: where } } } = props;
+  const { plugin, params, release, act, missing, facts: read, connection, run, record, reading, now, id } = useChange(props, true, false);
   // What this page saw step by step stays when a later answer knows less.
   const [seen, setSeen] = useState<LiveRun>();
   if (run?.source === 'live' && run !== seen) setSeen(run);
@@ -68,9 +69,11 @@ export function Rollout(props: ReleaseProps) {
     const with_ = { ...optionParams(options), step: 'values' };
     openPage?.(operation === 'install' ? { page: INSTALL_PAGE, params: written({ ...with_, namespace: release.namespace, again: release.name }) } : { page: UPGRADE_PAGE, params: written({ ...with_, ...release, again: '1' }) });
   };
-  return <RunView facts={facts} run={{ run, seen, sent, now, notReady: read ? notReadyIn(read) : [], lost: reading.state === 'lost' ? reading : undefined, denied: reading.state === 'denied', reading: reading.state === 'reading', replaced: params.plan !== undefined && run?.source === 'live' && run.plan !== params.plan }} act={{
+  return <RunView facts={facts} run={{ run, seen, sent, now, lost: reading.state === 'lost' ? reading : undefined, denied: reading.state === 'denied', reading: reading.state === 'reading', replaced: params.plan !== undefined && run?.source === 'live' && run.plan !== params.plan }} act={{
     ...act, again,
     stop: () => { if (record && about && run?.source === 'live') send(plugin, record, about, { action: STOP, input: jsonToValue({ run: run.id }) }); },
+    evidence: ({ namespace, pod, previous, once, quiet }, draw) => <PodEvidence key={pod.uid} quiet={quiet} plugin={plugin} connection={id} scope={connection.label} panel={panel} namespace={namespace} name={pod.name} uid={pod.uid} container={pod.container} previous={previous} once={once}
+      draw={({ warnings, eventsDenied, ...read }) => draw({ ...read, events: warnings, denied: eventsDenied ? 'events' : undefined })} />,
     openObject: object => { const ref = refIn(object), target = ref && objectTarget({ ...ref, namespace: ref.namespace ?? home }); return target && openPage ? () => { openPage(target); } : undefined; },
   }} />;
 }

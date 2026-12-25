@@ -37,7 +37,7 @@ const facts = (name: string, more: object = {}) => ({
 const record = (body: ReturnType<typeof facts>): HostRecord => ({ key: body.id, addressKey: body.id, targetId: 'one', route: { connection: 'work' }, record: {
   reference: { address: { provider: 'kubernetes', authority: 'a', type: 'helm:sources', id: body.id, scope: [{ dimension: 'domain', value: 'helm-client' }] } }, coverage: { kind: 'complete', paths: [] }, representation: { id: 'helm.source', revision: '1' }, ...tellBody(jsonToValue(body)) } });
 const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(20); });
-const { Body } = helmPages(() => undefined, () => undefined)['helm-sources'];
+const { Body } = helmPages(() => undefined, () => undefined, () => null)['helm-sources'];
 async function show(params: Record<string, string> = {}) {
   let now = params;
   const view = () => <LinkProvider handler={{ hrefOf: () => '#', onOpen: () => undefined }}><MenuHost><Body context={{ plugin: 'kubernetes', route: { page: 'helm-sources', connection: 'work', params: now }, openPage: () => undefined, setParams: (next: typeof now) => { now = next; drawn.rerender(view()); } } as unknown as CustomPageContextV1} /></MenuHost></LinkProvider>;

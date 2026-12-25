@@ -10,6 +10,7 @@ import { logsCard } from './logs/card';
 import { OVERVIEW_PAGE } from './overview/entry';
 import { overviewPage } from './overview/page';
 import { podPage } from './pod';
+import { PodEvidence } from './pod/logs/evidence';
 import { usePodTerminalMenu } from './pod/terminal/menu';
 import { NAMESPACE_SCOPE } from './sidebar/scope';
 import { useSidebarFacts } from './sidebar/useSidebarFacts';
@@ -54,7 +55,7 @@ export const contributionV1 = {
     panes: [helmPane],
     useOutletContext: useSidebarFacts,
   },
-  pages: { [OVERVIEW_PAGE]: recorded(overviewPage), ...recordedEach(kindPages()), pod: recorded(podPage), ...helmPages(objectTarget, objectVisual), ...landingPages },
+  pages: { [OVERVIEW_PAGE]: recorded(overviewPage), ...recordedEach(kindPages()), pod: recorded(podPage), ...helmPages(objectTarget, objectVisual, PodEvidence), ...landingPages },
   home: OVERVIEW_PAGE,
   landing: LANDING_PAGE,
   palette: KIND_PALETTE,

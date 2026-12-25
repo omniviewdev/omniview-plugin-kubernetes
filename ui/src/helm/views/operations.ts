@@ -205,6 +205,29 @@ export type Outcome = {
   readonly left: readonly string[];
 };
 export type Undone = 'no' | 'succeeded' | 'failed' | 'stopped' | 'refused' | 'unknown';
+/** A Pod as a run saw it last. */
+export type RolloutPod = {
+  readonly uid: string; readonly name: string; readonly word: 'ready' | 'starting' | 'notReady' | 'failing' | 'stopping' | 'ended' | 'unknown';
+  readonly created?: string | undefined; readonly node?: string | undefined; readonly restarts: number;
+  /** Why, in the word of Kubernetes, and why its container ended the last time. */
+  readonly reason?: string | undefined; readonly ended?: string | undefined;
+  readonly container?: string | undefined; readonly exitCode?: number | undefined;
+  /** It ended badly in this run and runs again. What it says of its cause is of that end, and it counts as failing. */
+  readonly unstable?: boolean | undefined;
+  /** The cause in a sentence of the plugin: `The registry has no such image`. */
+  readonly why?: string | undefined;
+};
+/** The numbers are of all its Pods, and `items` has some of them, the bad ones first. */
+export type RolloutSide = { readonly ready: number; readonly desired: number; readonly total: number; readonly failing: number; readonly causes: readonly { readonly reason: string; readonly count: number }[]; readonly items: readonly RolloutPod[] };
+export type RolloutItem = {
+  readonly id: ObjectId; readonly ref: ObjectRef;
+  /** The event of the hook that made it: `pre-upgrade`. */
+  readonly hook?: string | undefined; readonly attempts?: { readonly failed: number; readonly limit: number } | undefined;
+  /** False: nobody can tell its new Pods from its old ones, and all of them are in `current`. */
+  readonly sided: boolean; readonly current: RolloutSide; readonly previous?: RolloutSide | undefined;
+};
+/** The Pods of what a run waits for and of its hooks, as they are while it works, and as they were seen last after it. */
+export type Rollout = { readonly at: string; readonly items: readonly RolloutItem[]; readonly more: number; /** The right that lacks to see all of it. */ readonly needs?: string | undefined; readonly partial: boolean };
 /** A run that the plugin made and saw. */
 export type LiveRun = {
   readonly source: 'live'; readonly id: string; readonly plan: string; readonly operation: Operation; readonly state: RunState; readonly text: string;
@@ -222,6 +245,7 @@ export type LiveRun = {
   /** What was stored of the new revision. `settled`: with a result. */
   readonly record?: { readonly revision: number; readonly status: HelmStatus; readonly settled: boolean; readonly previous?: { readonly revision: number; readonly status: HelmStatus } | undefined } | undefined;
   readonly outcome?: Outcome | undefined; readonly recoverable: boolean;
+  readonly rollout?: Rollout | undefined;
 };
 /** What the newest record says where no run is known, for example because the plugin was started again. */
 export type StoredRun = { readonly source: 'storage'; readonly state: 'recorded' | 'unknown'; readonly text: string; readonly record: { readonly revision: number; readonly status: HelmStatus }; readonly recoverable: boolean };

@@ -3,7 +3,7 @@ import { valueToJSON, type Value } from '@omniviewdev/runtime/ui/v2';
 import { amountOf, count, each, instant, members, textOf, texts, type Fields } from './fields';
 import { releaseOf, type ReleaseBinding } from './releases';
 import { masked, text as shown, type ObjectRef, type ReleaseName } from './views/facts';
-import { brief, grantIds, isOver, refIn, strategies, usual, type Charted, type Check, type Definition, type Fallback, type InstallPlan, type Left, type LiveRun, type Mark, type Options, type PlannedAction, type PlannedChart, type PlannedField, type PlannedHook, type PlannedObject, type PlannedValues, type Reached, type RecoveryPlan, type RollbackPlan, type Run, type RunState, type RunStep, type Setter, type StepState, type UninstallPlan, type UpgradePlan, type Warning } from './views/operations';
+import { brief, grantIds, isOver, refIn, strategies, usual, type Charted, type Check, type Definition, type Fallback, type InstallPlan, type Left, type LiveRun, type Mark, type Options, type PlannedAction, type PlannedChart, type PlannedField, type PlannedHook, type PlannedObject, type PlannedValues, type Reached, type RecoveryPlan, type RollbackPlan, type Rollout, type RolloutItem, type RolloutPod, type RolloutSide, type Run, type RunState, type RunStep, type Setter, type StepState, type UninstallPlan, type UpgradePlan, type Warning } from './views/operations';
 import { helmStatusOf } from './views/words';
 
 // The one way from an answer about a change of a release to what the views may know of it. An answer that is not what was asked for, or that has a word nobody knows, is no answer.
@@ -196,6 +196,25 @@ export function runOf(body: unknown, { namespace, name }: ReleaseName): Run | un
   }
   return fields.source === 'live' ? liveRunOf(fields) : undefined;
 }
+const podWords = ['ready', 'starting', 'notReady', 'failing', 'stopping', 'ended'] as const;
+const rolledPodOf = (fields: Fields): RolloutPod | undefined => {
+  const uid = textOf(fields.uid), name = textOf(fields.name);
+  return uid && name ? { uid, name, word: oneOf(fields.word, ...podWords) ?? 'unknown', created: instant(fields.created), node: textOf(fields.node), restarts: count(fields.restarts), reason: textOf(fields.reason), ended: textOf(fields.ended),
+    container: textOf(fields.container), exitCode: typeof fields.exitCode === 'number' ? fields.exitCode : undefined, why: textOf(fields.why), unstable: fields.unstable === true } : undefined;
+};
+function sideOf(value: unknown): RolloutSide | undefined {
+  const fields = members(value);
+  return fields && { ready: count(fields.ready), desired: count(fields.desired), total: count(fields.total), failing: count(fields.failing), items: each(fields.items, rolledPodOf),
+    causes: each(fields.causes, cause => { const reason = textOf(cause.reason); return reason ? { reason, count: count(cause.count) } : undefined; }) };
+}
+function rolledOf(fields: Fields): RolloutItem | undefined {
+  const id = textOf(fields.id), ref = id && refIn(id), current = sideOf(fields.new), attempts = members(fields.attempts);
+  return id && ref && current ? { id, ref, hook: textOf(fields.hook), attempts: attempts && { failed: count(attempts.failed), limit: count(attempts.limit) }, sided: fields.sided === true, current, previous: sideOf(fields.old) } : undefined;
+}
+function rolloutOf(value: unknown): Rollout | undefined {
+  const fields = members(value), at = instant(fields?.at);
+  return fields && at ? { at, items: each(fields.items, rolledOf), more: count(fields.more), needs: fields.state === 'denied' ? textOf(fields.needs) : undefined, partial: fields.state !== 'known' } : undefined;
+}
 /** `outer`: the upgrade whose failure began this rollback. Where the rollback names no run or plan of its own, it is a part of that one. */
 function liveRunOf(fields: Fields, outer?: { readonly id: string; readonly plan: string }): LiveRun | undefined {
   const record = members(fields.record), stored = storedOf(record), chart = members(fields.chart), chartName = textOf(chart?.name), chartTo = textOf(chart?.to);
@@ -212,7 +231,7 @@ function liveRunOf(fields: Fields, outer?: { readonly id: string; readonly plan:
     record: stored && { ...stored, settled: record?.settled === true, previous: storedOf(record?.previous) },
     outcome: outcome && code ? { code, text: textOf(outcome.text) ?? '', applied: count(outcome.applied), notApplied: count(outcome.notApplied), unknown: count(outcome.unknown), stillRunning: texts(outcome.stillRunning), notReady: texts(outcome.notReady), lostData: texts(outcome.lostData), rollbackReason: textOf(outcome.rollbackReason), rolledBack: operation === 'upgrade' ? undoneOf(outcome.rolledBack) : undefined,
       uninstalled: operation === 'install' ? undoneOf(outcome.uninstalled) : undefined, uninstallReason: textOf(outcome.uninstallReason), left: texts(outcome.left) } : undefined,
-    recoverable: members(fields.recovery)?.possible === true,
+    recoverable: members(fields.recovery)?.possible === true, rollout: rolloutOf(fields.rollout),
   };
   // An end without its outcome says nothing about how it ended.
   return isOver(run) && !run.outcome ? undefined : run;

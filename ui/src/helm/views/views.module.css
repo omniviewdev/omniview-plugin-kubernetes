@@ -488,6 +488,64 @@
     min-block-size: 0;
   }
 
+  /* What a run rolls out: a workload in each part, its Pods on two sides, and what the open one says. */
+  .rollout {
+    overflow: auto;
+    min-block-size: 0;
+    padding-inline: var(--ov-spacing-12);
+  }
+
+  .rolled {
+    min-inline-size: 0;
+  }
+
+  .cause {
+    margin-block: var(--ov-spacing-8) var(--ov-spacing-12);
+    border: 1px solid var(--ov-border-subtle);
+    border-radius: var(--ov-radius-control);
+    overflow: hidden;
+  }
+
+  .cause > .row {
+    padding-inline: var(--ov-spacing-12);
+  }
+
+  .said {
+    display: grid;
+    border-block-start: 1px solid var(--ov-border-subtle);
+  }
+
+  .said[data-halves='2'] {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
+
+  .lines {
+    min-inline-size: 0;
+  }
+
+  .warned {
+    display: grid;
+    align-content: start;
+    gap: var(--ov-spacing-8);
+    min-inline-size: 0;
+    margin: 0;
+    padding: var(--ov-spacing-8) var(--ov-spacing-12);
+    list-style: none;
+  }
+
+  .lines + .warned {
+    border-inline-start: 1px solid var(--ov-border-subtle);
+  }
+
+  /* What an event says. The rest of a long one is in its tip. */
+  .told {
+    display: -webkit-box;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
   .moment {
     margin-inline-end: var(--ov-spacing-8);
     color: var(--ov-fg-muted);

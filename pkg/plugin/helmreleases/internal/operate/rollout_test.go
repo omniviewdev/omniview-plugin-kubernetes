@@ -1,0 +1,92 @@
+package operate
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
+	release "helm.sh/helm/v4/pkg/release/v1"
+
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/kubetest"
+)
+
+const podsAt = "/api/v1/namespaces/shop/pods/"
+
+// What a program wrote, or an event says, is read by the page for the open Pod alone. It is in no answer of the run, and
+// in nothing that the host keeps or hands to an agent.
+func TestARunTellsItsPodsAndNoWordOfThem(t *testing.T) {
+	l := newLab(t, hooked(release.HookPreRollback))
+	given := input(t, l.planned(options()))
+	sees, err := kubetest.Connect(l.access.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.sees = sees
+	w := l.wire(RollbackAction, 600)
+	events, _ := w.starts(t.Context(), RollbackAction, given)
+	for l.get(jobsAt+"hook") == nil {
+		time.Sleep(time.Millisecond)
+	}
+	owner := metadataOf(l.get(jobsAt + "hook"))["uid"]
+	made := map[string]any{"message": "canary-log", "exitCode": 137, "reason": "OOMKilled"}
+	l.put("/api/v1/namespaces/shop/events/hook-1", func(o map[string]any) { o["message"] = "canary-event" })
+	l.put(podsAt+"hook-1", func(o map[string]any) {
+		o["apiVersion"], o["kind"] = "v1", "Pod"
+		m := metadataOf(o)
+		m["name"], m["namespace"] = "hook-1", "shop"
+		m["ownerReferences"] = []any{map[string]any{"uid": owner, "controller": true}}
+		o["spec"] = map[string]any{"containers": []any{map[string]any{"name": "app", "image": "x", "env": []any{map[string]any{"name": "P", "value": "canary-env"}}}}}
+		o["status"] = map[string]any{"phase": "Failed", "message": "canary-status", "containerStatuses": []any{map[string]any{"name": "app", "state": map[string]any{"terminated": made}}}}
+	})
+	var told []string
+	until := time.After(10 * time.Second)
+	for l.Run(shop) == nil || !strings.Contains(printed(l.seen()["rollout"]), "hook-1") {
+		select {
+		case e := <-events:
+			told = append(told, printed(e))
+		case <-until:
+			t.Fatal(printed(l.seen()))
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	live := printed(l.seen()["rollout"])
+	for _, want := range []string{`"hook":"pre-rollback"`, `"name":"hook-1"`, `"ended":"OOMKilled"`, `"state":"known"`} {
+		if !strings.Contains(live, want) {
+			t.Error(live, " without ", want)
+		}
+	}
+	// The hook fails, and Helm or somebody else takes everything away. The run still says what it saw.
+	l.put(jobsAt+"hook", func(o map[string]any) {
+		o["status"] = map[string]any{"conditions": []any{map[string]any{"type": "Failed", "status": "True", "message": "canary-job"}}}
+	})
+	for {
+		e := <-events
+		told = append(told, printed(e))
+		if e.Type != sdkaction.EventProgress && e.Type != sdkaction.EventReady {
+			break
+		}
+	}
+	run := l.seen()
+	if !strings.Contains(printed(run["rollout"]), `"ended":"OOMKilled"`) {
+		t.Error(printed(run["rollout"]))
+	}
+	if all := printed(run) + strings.Join(told, ""); strings.Contains(all, "canary-") {
+		t.Error("a foreign text is told: ", all)
+	}
+	l.api.mu.Lock()
+	defer l.api.mu.Unlock()
+	for _, r := range l.tape {
+		if strings.Contains(r.what, "/events") || strings.Contains(r.what, "/log") {
+			t.Error("the run asked for ", r.what)
+		}
+	}
+}
+
+// Whoever has no shared watches, or no right to them, has a run like before.
+func TestARunNeedsNoRollout(t *testing.T) {
+	l := newLab(t, hooked(release.HookPreRollback))
+	l.ends("Complete")
+	run, err := l.run(options())
+	expect(t, []any{err, run["state"], run["rollout"]}, []any{nil, succeeded, nil})
+}
