@@ -13,6 +13,7 @@ import (
 	"k8s.io/client-go/rest"
 
 	"github.com/omniview/kubernetes/pkg/diag"
+	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	"github.com/omniview/kubernetes/pkg/utils/tie"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 )
@@ -34,7 +35,7 @@ func beforeTheCallerStops(ctx context.Context) (context.Context, context.CancelF
 // ask sends request and reports false where the time for an answer ran out while the request still waited for its login command: client-go runs the command
 // before it sends, and waits for it whatever becomes of the request, which is left to end with the command.
 func (p *kubeConnectionProvider) ask(ctx context.Context, config *rest.Config, request func(context.Context) rest.Result) (rest.Result, bool) {
-	if config == nil || config.ExecProvider == nil {
+	if !kubeauth.RunsLoginCommand(config) {
 		return request(ctx), true
 	}
 	patience := p.answerBy

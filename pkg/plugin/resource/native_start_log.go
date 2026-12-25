@@ -8,6 +8,7 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 )
@@ -32,7 +33,7 @@ func (p *kubernetesProvider) startNativeConnectionObserved(ctx context.Context, 
 // loginPendingAt says that the login command of a connection that is starting has not ended in the time the start has. A start that waited it out would say that
 // connecting took too long.
 func (p *kubernetesProvider) loginPendingAt(ctx context.Context, client *clients.ClientSet) bool {
-	if client.RESTConfig == nil || client.RESTConfig.ExecProvider == nil || client.DiscoveryClient == nil {
+	if !kubeauth.RunsLoginCommand(client.RESTConfig) || client.DiscoveryClient == nil {
 		return false
 	}
 	_, sent := p.connections.ask(ctx, client.RESTConfig, func(ctx context.Context) rest.Result {
