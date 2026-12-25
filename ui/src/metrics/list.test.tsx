@@ -57,7 +57,7 @@ const pod = (name: string, containers: ReadonlyArray<{ readonly requests?: objec
     }),
   );
 
-const node = (name: string) => nodeDefinition.model.row(hostRecord({ metadata: { name }, status: { capacity: { cpu: '4', memory: '8Gi' } } }, undefined, 'k8s:/nodes'));
+const node = (name: string) => nodeDefinition.model.row(hostRecord({ metadata: { name }, status: { capacity: { cpu: '8', memory: '16Gi' }, allocatable: { cpu: '4', memory: '8Gi' } } }, undefined, 'k8s:/nodes'));
 
 /** The list's page hook, with the CPU and Memory cells of the rows that are on screen. */
 function show<TRow extends KindRow>(kind: KindDefinition<TRow>, rows: readonly TRow[], mounted: readonly TRow[] = rows) {
@@ -114,8 +114,8 @@ describe('the CPU and Memory columns', () => {
     answer({ web: { 'cpu.usage': sample(0.12), 'memory.working_set': sample(64 * 1024 ** 2) } });
     show(podDefinition, [web]);
 
-    expect(said('web')).toEqual([expect.stringContaining('CPU: 24% of the limit (500 mCPU)'), expect.stringContaining('Memory: 25% of the limit (256 MiB)')]);
-    // The number stands above its bar and is not said a second time by it.
+    expect(said('web')).toEqual(['CPU, 120 mCPU: 24% of limit (500 mCPU); Request 100 mCPU; Limit 500 mCPU', 'Memory, 64 MiB: 25% of limit (256 MiB); Limit 256 MiB']);
+    // The number stands above its bar.
     expect(screen.getByTestId('web')).toHaveTextContent('120 mCPU64 MiB');
   });
 
@@ -126,19 +126,28 @@ describe('the CPU and Memory columns', () => {
     answer({ requested: measured, bare: measured });
     show(podDefinition, [requested, bare]);
 
-    expect(said('requested')[0]).toContain('CPU: 60% of the request (200 mCPU)');
+    expect(said('requested')[0]).toContain('CPU, 120 mCPU: 60% of request (200 mCPU)');
     expect(screen.getByTestId('bare')).toHaveTextContent('120 mCPU64 MiB');
-    expect(within(screen.getByTestId('bare')).queryByRole('img')).toBeNull();
+    expect(said('bare')).toEqual(['CPU, 120 mCPU', 'Memory, 64 MiB']);
   });
 
-  it('a Node is measured against its capacity', () => {
+  it('a usage over its limit fills the bar, keeps the marks and draws an end past it', () => {
+    answer({ web: { 'cpu.usage': sample(0.9), 'memory.working_set': sample(64 * 1024 ** 2) } });
+    show(podDefinition, [pod('web', [{ requests: { cpu: '50m' }, limits: { cpu: '150m' } }])]);
+    const [cpu] = within(screen.getByTestId('web')).getAllByRole('img');
+
+    expect(cpu).toHaveAttribute('data-ov-cap', 'error');
+    expect(cpu).toHaveAccessibleName('CPU, 900 mCPU: 600% of limit (150 mCPU); Request 50 mCPU; Limit 150 mCPU');
+  });
+
+  it('a Node is measured against what it can allocate', () => {
     answer({ worker: { 'cpu.usage': sample(3.8), 'memory.working_set': sample(2 * 1024 ** 3) } });
     show(nodeDefinition, [node('worker')]);
 
-    expect(said('worker')).toEqual([expect.stringContaining('CPU: 95% of capacity (4 cores)'), expect.stringContaining('Memory: 25% of capacity (8 GiB)')]);
+    expect(said('worker')).toEqual([expect.stringContaining('95% of allocatable (4 cores)'), expect.stringContaining('25% of allocatable (8 GiB)')]);
   });
 
-  it('a bar against the request has no colour, however far above it the usage is; against a limit or capacity it has', () => {
+  it('a bar against the request has no colour, however far above it the usage is; against a limit or an allocatable amount it has', () => {
     const requested = pod('requested', [{ requests: { cpu: '150m', memory: '32Mi' } }]);
     const limited = pod('limited', [{ limits: { cpu: '150m', memory: '64Mi' } }]);
     const measured = { 'cpu.usage': sample(0.15), 'memory.working_set': sample(48 * 1024 ** 2) };
@@ -177,7 +186,7 @@ describe('the CPU and Memory columns', () => {
     answer({}, { isLoadingFor: () => true });
     show(podDefinition, [pod('web', [{}])]);
 
-    expect(screen.getByTestId('web')).toHaveTextContent('ReadingReading');
+    expect(said('web')).toEqual(['CPU, reading', 'Memory, reading']);
   });
 
   it('the demand names the two signals, no window, and only mounted rows', () => {
