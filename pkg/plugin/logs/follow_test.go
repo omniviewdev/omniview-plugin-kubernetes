@@ -1,9 +1,12 @@
 package logs
 
 import (
+	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +17,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
+	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
 )
 
@@ -276,10 +280,10 @@ func TestTheRestOfAContainerIsReadHoweverLongItsLogsAreAway(t *testing.T) {
 			r.advances("the log to be tried often", func() bool { return len(r.reads("web-1")) > 20 })
 			r.kubelet.writeNumbered(c, "first", 3, 2)
 			r.kubelet.rotate(c)
-			restarts, want := 2, []string{"first 000001", "first 000002", "first 000003", "first 000004", "restarted: OOMKilled", "second 000001", "second 000002"}
+			restarts, want := 2, []string{"first 000001", "first 000002", "the log cannot be reached", "first 000003", "first 000004", "restarted: OOMKilled", "second 000001", "second 000002"}
 			if gone {
 				r.kubelet.rotate(c)
-				restarts, want = 3, []string{"first 000001", "first 000002", "some lines may be missing", "restarted: OOMKilled", "second 000001", "second 000002"}
+				restarts, want = 3, []string{"first 000001", "first 000002", "the log cannot be reached", "some lines may be missing", "restarted: OOMKilled", "second 000001", "second 000002"}
 			}
 			r.kubelet.writeNumbered(c, "second", 1, 2)
 			pods.Modify(webPod("web-1", restarted("app", restarts, "OOMKilled", 137)))
@@ -397,6 +401,156 @@ func TestAPodThatIsDeletedAndMadeAgainLeavesNoGap(t *testing.T) {
 	require.NoError(t, err, "the end of the log is the end of the source")
 	assert.Contains(t, string(body), "first 000002")
 	assert.NotContains(t, string(body), "may be missing")
+}
+
+// linesOf reads the lines of a stream as they come, without their times.
+func linesOf(stream io.Reader) <-chan string {
+	lines := make(chan string, 100)
+	go func() {
+		defer close(lines)
+		scanner := bufio.NewScanner(stream)
+		for scanner.Scan() {
+			_, text, _ := strings.Cut(scanner.Text(), " ")
+			lines <- text
+		}
+	}()
+	return lines
+}
+
+func nextLine(t *testing.T, lines <-chan string) string {
+	t.Helper()
+	select {
+	case line := <-lines:
+		return line
+	case <-time.After(mustHappen):
+		require.FailNow(t, "no line came")
+		return ""
+	}
+}
+
+// While a log cannot be reached the stream says so, once however often it is tried, and says that it is reached again only where no line of the log does.
+func TestALogThatCannotBeReachedIsSaidOnce(t *testing.T) {
+	for _, missed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("lines were written meanwhile: %t", missed), func(t *testing.T) {
+			r := newKindRig(t)
+			c := r.kubelet.container("ns", "web-1", "app")
+			r.kubelet.writeNumbered(c, "first", 1, 1)
+			r.kubelet.setPod(testPod("web-1"))
+			stream, err := r.open(r.request("web-1", "app"))
+			require.NoError(t, err)
+			defer func() { _ = stream.Close() }()
+			lines := linesOf(stream)
+			assert.Equal(t, "first 000001", nextLine(t, lines))
+
+			back := r.logsAway(c)
+			c.current.end()
+			assert.Equal(t, "--- the log cannot be reached; trying again ---", nextLine(t, lines))
+			require.Eventually(t, func() bool { return len(r.kubelet.Requests()) > 20 }, mustHappen, time.Millisecond)
+			if missed {
+				r.kubelet.writeNumbered(c, "first", 2, 1)
+				back()
+			} else {
+				back()
+				assert.Equal(t, "--- reached again ---", nextLine(t, lines))
+				// However long it was away, the next stream that ends is read on like the first.
+				c.current.end()
+				r.kubelet.writeNumbered(c, "first", 2, 1)
+			}
+			assert.Equal(t, "first 000002", nextLine(t, lines))
+		})
+	}
+}
+
+// A cut that the first retry heals says nothing.
+func TestACutThatTheFirstRetryHealsSaysNothing(t *testing.T) {
+	r := newKindRig(t)
+	c := r.kubelet.container("ns", "web-1", "app")
+	r.kubelet.writeNumbered(c, "first", 1, 1)
+	r.kubelet.setPod(testPod("web-1"))
+	// The read at once after the cut is refused, and the one after a wait is not.
+	r.kubelet.setOnRequest(func(ordinal int, _ url.Values) {
+		r.kubelet.mu.Lock()
+		defer r.kubelet.mu.Unlock()
+		c.status = 0
+		if ordinal == 2 {
+			c.status = http.StatusInternalServerError
+		}
+	})
+	written := c.current.lines[0]
+	cut := make(chan struct{})
+	c.serve = func(w http.ResponseWriter, _ *http.Request) {
+		r.kubelet.mu.Lock()
+		c.serve = nil
+		r.kubelet.mu.Unlock()
+		_, _ = w.Write([]byte(written.at.UTC().Format(kubeletTimeFormat) + " " + written.text + "\n"))
+		w.(http.Flusher).Flush()
+		<-cut
+		panic(http.ErrAbortHandler)
+	}
+	stream, err := r.open(r.request("web-1", "app"))
+	require.NoError(t, err)
+	defer func() { _ = stream.Close() }()
+	lines := linesOf(stream)
+	assert.Equal(t, "first 000001", nextLine(t, lines))
+
+	close(cut)
+	require.Eventually(t, func() bool { return len(r.kubelet.Requests()) > 2 }, mustHappen, time.Millisecond)
+	r.kubelet.writeNumbered(c, "first", 2, 1)
+
+	assert.Equal(t, "first 000002", nextLine(t, lines))
+}
+
+// A right to the log that is taken away ends the source with the reason, and the log is not asked for again.
+func TestALogThatMayNoLongerBeReadEndsWithTheReason(t *testing.T) {
+	r := newKindRig(t)
+	c := r.kubelet.container("ns", "web-1", "app")
+	r.kubelet.writeNumbered(c, "first", 1, 1)
+	r.kubelet.setPod(testPod("web-1"))
+	stream, err := r.open(r.request("web-1", "app"))
+	require.NoError(t, err)
+	r.kubelet.mu.Lock()
+	c.status = http.StatusForbidden
+	r.kubelet.mu.Unlock()
+	c.current.end()
+
+	body, err := io.ReadAll(stream)
+	require.NoError(t, stream.Close())
+
+	assert.Equal(t, "FORBIDDEN", resourcev2.ErrorCode(err))
+	assert.Contains(t, string(body), "may be missing")
+	assert.NotContains(t, string(body), "trying again")
+	assert.Len(t, r.kubelet.Requests(), 2)
+}
+
+// The follows that one outage cut off do not all try again at the same moment: each wait is the one the jitter makes of it.
+func TestTheWaitsOfAFollowAreSpreadByTheJitter(t *testing.T) {
+	r := newKindRig(t)
+	spread := make(chan time.Duration, 100)
+	r.kind.jitter = func(d time.Duration) time.Duration {
+		spread <- d
+		return 7 * time.Second
+	}
+	c := r.kubelet.container("ns", "web-1", "app")
+	r.kubelet.writeNumbered(c, "first", 1, 1)
+	r.kubelet.setPod(testPod("web-1"))
+	stream, err := r.open(r.request("web-1", "app"))
+	require.NoError(t, err)
+	read := readsAll(stream)
+	gets := len(r.kubelet.Gets())
+	c.current.end()
+
+	waitCtx, cancel := context.WithTimeout(t.Context(), mustHappen)
+	defer cancel()
+	require.NoError(t, r.clock.WaitForTimers(waitCtx, 1), "the follow waits")
+	r.clock.Advance(7*time.Second - time.Millisecond)
+	assert.Equal(t, 1, r.clock.PendingTimers(), "the wait is the jitter's")
+	assert.Len(t, r.kubelet.Gets(), gets)
+	r.clock.Advance(time.Millisecond)
+
+	require.Eventually(t, func() bool { return len(r.kubelet.Gets()) == gets+1 }, mustHappen, time.Millisecond)
+	assert.Len(t, spread, 1+r.clock.PendingTimers())
+	require.NoError(t, stream.Close())
+	<-read
 }
 
 // A read of a Pod that began before a stream ended says nothing of that end, and is not shared with it.

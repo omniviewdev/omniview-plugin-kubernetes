@@ -26,9 +26,13 @@ import (
 // a cut connection) the plugin asks the Pod what became of that one container before the source hears anything of it: while it runs, the same stream reads on from
 // its last line; once another container stands under the name, what was not read of it is read from the previous container's log, and only then does the source
 // end. Where the rest cannot be read, the stream says so. The source's new instance then says why, and reads the new container from its first line.
+//
+// The SDK shows a source as reconnecting only once its stream has ended, and the stream that knows how far the log was read must not: while the log cannot be
+// reached, it says so in a line of its own, once, and says that it is reached again where nothing else does.
 
 // followWaits are the waits between two tries of a follow whose stream ended: the kubelet ends the stream of a container that exits before the status says it
-// has, and a log or a Pod may be out of reach for a while. The last one is waited again for as long as it takes.
+// has, and a log or a Pod may be out of reach for a while. The last one is waited again for as long as it takes. Each wait is spread by the kind's jitter, so
+// that the follows that one outage cut off do not all try again in the same instant.
 var followWaits = []time.Duration{250 * time.Millisecond, time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 15 * time.Second}
 
 const (
@@ -40,6 +44,9 @@ const (
 	// lostText is what the stream says, as a line of its own, where the rest of a container's log cannot be read. A plugin has no way to write a marker of
 	// the SDK's: its stream is bytes, so the line is drawn to read as one.
 	lostText = "--- some lines may be missing: the end of this container's log could not be read ---"
+	// awayText is said once when a retry of a log has failed, and reachedText when the log is read again and has nothing new to say so.
+	awayText    = "--- the log cannot be reached; trying again ---"
+	reachedText = "--- reached again ---"
 )
 
 // errAnotherContainer refuses, or ends, the log of a container that has been replaced under its name. It is one to try again: the pod watch gives the source
@@ -121,6 +128,10 @@ type containerFollow struct {
 	skipAt, skipped int
 
 	tries int
+	// resume goes on with the tries of an end of src, after what was said meanwhile has been taken.
+	resume func()
+	// failed says that a try since the last good one failed, and away that it was said that the log cannot be reached.
+	failed, away bool
 	// uid is the Pod of the container, where it is known: another one under the name is not asked for this one's log.
 	uid types.UID
 	// ended marks, in the order of the reads of Pods, when src last ended.
@@ -139,6 +150,11 @@ func (f *containerFollow) Read(p []byte) (int, error) {
 		}
 		if f.end != nil {
 			return 0, f.end
+		}
+		if resume := f.resume; resume != nil {
+			f.resume = nil
+			resume()
+			continue
 		}
 		chunk, err := f.src.ReadSlice('\n')
 		long := errors.Is(err, bufio.ErrBufferFull)
@@ -252,11 +268,28 @@ func (f *containerFollow) finish(end error, partial []byte) {
 	f.end = end
 }
 
+// say puts a line of the stream's own after what is still to be taken.
+func (f *containerFollow) say(text string) {
+	f.out = append(f.out, saidLine(f.point(), text)...)
+}
+
+// point is how far the log was read, or where nothing was, where the source was taken up from.
+func (f *containerFollow) point() int64 {
+	switch {
+	case f.last != 0:
+		return f.last
+	case f.req.resume != nil:
+		return f.req.resume.After.UnixNano()
+	default:
+		return f.k.clock.Now().UnixNano()
+	}
+}
+
 // gone ends the follow of a container whose Pod is no more. A stream that ended cleanly had all of the log; one that failed may not have.
 func (f *containerFollow) gone(clean bool, partial []byte) {
 	f.finish(io.EOF, partial)
 	if !clean {
-		f.out = append(f.out, lostLine(f.last)...)
+		f.say(lostText)
 	}
 }
 
@@ -285,8 +318,27 @@ func (f *containerFollow) over(cause error, partial []byte) {
 		f.end = errAnotherContainer
 		return
 	}
-	clean := cause == io.EOF
 	f.ended = f.k.gets.mark()
+	f.pursue(cause, partial)
+}
+
+// failedTry notes a try that did not reach the log or the Pod. The first try after a wait that fails is said, and the tries go on once that line is taken: a
+// cut that the first retry heals says nothing.
+func (f *containerFollow) failedTry(cause error, partial []byte) bool {
+	f.failed = true
+	if f.away || f.tries == 0 {
+		return false
+	}
+	f.away = true
+	f.say(awayText)
+	f.tries++
+	f.resume = func() { f.pursue(cause, partial) }
+	return true
+}
+
+// pursue tries, for as long as it takes, to learn what became of the container and to read on.
+func (f *containerFollow) pursue(cause error, partial []byte) {
+	clean := cause == io.EOF
 	for ; ; f.tries++ {
 		if f.tries > 0 && !f.wait(followWaits[min(f.tries, len(followWaits))-1]) {
 			f.end = cause
@@ -311,6 +363,9 @@ func (f *containerFollow) over(cause error, partial []byte) {
 					return
 				}
 			case err != nil:
+				if f.failedTry(cause, partial) {
+					return
+				}
 				continue
 			case !found:
 				f.gone(clean, partial)
@@ -332,6 +387,9 @@ func (f *containerFollow) over(cause error, partial []byte) {
 			if f.again(fate, true, false) {
 				return
 			}
+			if f.failedTry(cause, partial) {
+				return
+			}
 		case fate.running:
 			// The status may not have caught up with the end of a stream that ended cleanly.
 			if clean && f.tries < statusReads {
@@ -339,6 +397,9 @@ func (f *containerFollow) over(cause error, partial []byte) {
 			}
 			if f.again(fate, false, true) {
 				f.tries++
+				return
+			}
+			if f.failedTry(cause, partial) {
 				return
 			}
 		default:
@@ -349,12 +410,18 @@ func (f *containerFollow) over(cause error, partial []byte) {
 			// The kubelet ends the follow of a container that exited once it has sent all of it; a stream that failed has not.
 			if clean {
 				f.finish(result, partial)
+				if f.away {
+					f.say(reachedText)
+				}
 				return
 			}
 			if f.again(fate, false, false) {
 				if !f.final {
 					f.final, f.finalEnd = true, result
 				}
+				return
+			}
+			if f.failedTry(cause, partial) {
 				return
 			}
 		}
@@ -418,15 +485,8 @@ func (f *containerFollow) replacedByLog(fate containerFate) bool {
 
 // lose says that the rest of the container's log is lost, after whatever is still to be taken.
 func (f *containerFollow) lose() {
-	after := f.last
-	switch {
-	case after != 0:
-	case f.req.resume != nil:
-		after = f.req.resume.After.UnixNano()
-	default:
-		after = f.k.clock.Now().UnixNano()
-	}
-	f.out, f.end = append(f.out, lostLine(after)...), errAnotherContainer
+	f.say(lostText)
+	f.end = errAnotherContainer
 }
 
 // options are those of a read of the log from the point on: the current log, or the previous.
@@ -442,22 +502,20 @@ func (f *containerFollow) options(previous, follow bool) *corev1.PodLogOptions {
 	return opts
 }
 
-// again reads the log of the container from the last line on: the current one, or the previous. A previous log that the API server does not have ends the follow
-// with the gap said. It says false where the log could not be asked for, to try again.
+// again reads the log of the container from the last line on: the current one, or the previous. It says false where the log could not be asked for, to try
+// again.
 func (f *containerFollow) again(fate containerFate, previous, follow bool) bool {
+	// Whether the log holds anything new, to speak for itself, is asked before it is opened. A previous log is of a restart, which says so.
+	quiet := false
+	if f.away && !previous {
+		var err error
+		if quiet, err = f.quiet(); err != nil {
+			return f.refused(err, previous)
+		}
+	}
 	body, err := f.client.CoreV1().Pods(f.req.target.namespace).GetLogs(f.req.target.pod, f.options(previous, follow)).Stream(f.ctx)
 	if err != nil {
-		switch _, refused := badRequest(err); {
-		case previous && refused:
-			f.lose()
-			return true
-		case apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) || apierrors.IsNotFound(err):
-			// Trying again would not read it: the rest is out of reach, and the source ends with the reason.
-			f.lose()
-			f.end = safeLogError(f.ctx, f.log, "read", err)
-			return true
-		}
-		return false
+		return f.refused(err, previous)
 	}
 	// The log was read by name: a container that is followed must still be the one when its stream is open.
 	if !previous && f.replacedByLog(fate) {
@@ -475,7 +533,64 @@ func (f *containerFollow) again(fate containerFate, previous, follow bool) bool 
 	if f.last != 0 {
 		f.skipping, f.skip, f.skipAt, f.skipped = true, f.last, f.atLast, 0
 	}
+	// What failed before says nothing of the next end of the stream, whose tries begin anew.
+	if f.failed {
+		f.failed, f.tries = false, 0
+	}
+	f.away = false
+	if quiet {
+		f.say(reachedText)
+	}
 	return true
+}
+
+// refused takes a failure to ask for the log, and says false where asking again may get it. A previous log that the API server does not have, and a log that
+// is no longer the plugin's to read, end the follow with the gap said.
+func (f *containerFollow) refused(err error, previous bool) bool {
+	_, bad := badRequest(err)
+	switch {
+	case previous && bad:
+		f.lose()
+	case apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err):
+		// Trying again would not read it: the source ends with the reason.
+		f.lose()
+		f.end = safeLogError(f.ctx, f.log, "read", err)
+	case apierrors.IsNotFound(err):
+		// The Pod is gone, and its log with it.
+		f.lose()
+		f.end = io.EOF
+	default:
+		return false
+	}
+	return true
+}
+
+// quiet says that the log holds no line after the point.
+func (f *containerFollow) quiet() (bool, error) {
+	body, err := f.client.CoreV1().Pods(f.req.target.namespace).GetLogs(f.req.target.pod, f.options(false, false)).Stream(f.ctx)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = body.Close() }()
+	lines := bufio.NewReader(body)
+	at := 0
+	for {
+		line, err := lines.ReadSlice('\n')
+		if ts, timed := lineTime(line); timed {
+			if ts == f.last {
+				at++
+			}
+			if ts > f.last || ts == f.last && at > f.atLast {
+				return false, nil
+			}
+		}
+		switch {
+		case errors.Is(err, io.EOF):
+			return true, nil
+		case err != nil && !errors.Is(err, bufio.ErrBufferFull):
+			return false, err
+		}
+	}
 }
 
 // wait waits out d, and says false once the stream is closed.
@@ -487,7 +602,7 @@ func (f *containerFollow) wait(d time.Duration) bool {
 		return false
 	default:
 	}
-	if d <= 0 {
+	if d = f.k.spread(d); d <= 0 {
 		return true
 	}
 	select {

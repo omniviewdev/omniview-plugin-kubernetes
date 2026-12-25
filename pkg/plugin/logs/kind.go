@@ -36,6 +36,16 @@ type logKind struct {
 	catalogs *liveCatalogs
 	// gets shares the reads of one Pod that the follows of its containers make at once.
 	gets podReads
+	// jitter spreads the waits between the tries of a follow; nil: defaultJitter.
+	jitter func(time.Duration) time.Duration
+}
+
+// spread is the delay d as the kind's jitter spreads it.
+func (k *logKind) spread(d time.Duration) time.Duration {
+	if k.jitter == nil {
+		return defaultJitter(d)
+	}
+	return k.jitter(d)
 }
 
 // openRequest is what a session asks of the log of a container, whichever contract it is of.
