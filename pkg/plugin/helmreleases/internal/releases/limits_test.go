@@ -53,6 +53,7 @@ func TestAChangedRecordIsNotReadInALoop(t *testing.T) {
 			}
 			return false
 		})
+		synctest.Wait() // The watch is open.
 		down.Store(true)
 		server.CloseWatches()
 		time.Sleep(50 * time.Millisecond)
@@ -91,6 +92,7 @@ func TestChangedRecordsAreNotPagedInALoop(t *testing.T) {
 		})
 		reader.pause = pauseBefore
 		followed(t, reader, Scope{})
+		synctest.Wait() // The watch is open.
 		down.Store(true)
 		server.CloseWatches()
 		time.Sleep(50 * time.Millisecond)
@@ -106,64 +108,66 @@ func TestChangedRecordsAreNotPagedInALoop(t *testing.T) {
 }
 
 func TestALeavingReaderIsNoOutage(t *testing.T) {
-	var slow atomic.Bool
-	slow.Store(true)
-	server := filled(t, 8)
-	var open atomic.Int32
-	reader := between(t, server, func(r *http.Request) int {
-		if payload(r) && slow.Load() {
-			open.Add(1)
-			defer open.Add(-1)
-			select {
-			case <-r.Context().Done():
-			case <-time.After(5 * time.Second):
+	synctest.Test(t, func(t *testing.T) {
+		var slow atomic.Bool
+		slow.Store(true)
+		server := filled(t, 8)
+		var open atomic.Int32
+		reader := between(t, server, func(r *http.Request) int {
+			if payload(r) && slow.Load() {
+				open.Add(1)
+				defer open.Add(-1)
+				select {
+				case <-r.Context().Done():
+				case <-time.After(5 * time.Second):
+				}
 			}
+			return 0
+		})
+		reader.pause = pauseBefore
+		for range 6 {
+			w, err := reader.Follow(t.Context(), []Scope{{}}, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; open.Load() < 8 && i < 100; i++ {
+				time.Sleep(5 * time.Millisecond)
+			}
+			w.Close()
+			for i := 0; open.Load() > 0 && i < 100; i++ {
+				time.Sleep(5 * time.Millisecond)
+			}
+			reader.mu.Lock()
+			reader.hold.until = time.Time{} // Pretend that the person took longer than the pause.
+			reader.mu.Unlock()
 		}
-		return 0
-	})
-	reader.pause = pauseBefore
-	for range 6 {
-		w, err := reader.Follow(t.Context(), []Scope{{}}, true)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for i := 0; open.Load() < 8 && i < 100; i++ {
-			time.Sleep(5 * time.Millisecond)
-		}
-		w.Close()
-		for i := 0; open.Load() > 0 && i < 100; i++ {
-			time.Sleep(5 * time.Millisecond)
+		// One more visit that is cut short, then the reader stays and the cluster is fast.
+		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		_, _ = reader.List(ctx, Scope{})
+		cancel()
+		slow.Store(false)
+		started := time.Now()
+		w := followed(t, reader, Scope{})
+		for time.Since(started) < 5*time.Second {
+			done := 0
+			for _, row := range w.Rows(w.Stored()) {
+				if row.Payload == PayloadRead {
+					done++
+				}
+			}
+			if done == 8 {
+				t.Logf("rows are read after %v", time.Since(started))
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
 		reader.mu.Lock()
-		reader.hold.until = time.Time{} // Pretend that the person took longer than the pause.
+		pause := time.Until(reader.hold.until)
 		reader.mu.Unlock()
-	}
-	// One more visit that is cut short, then the reader stays and the cluster is fast.
-	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-	_, _ = reader.List(ctx, Scope{})
-	cancel()
-	slow.Store(false)
-	started := time.Now()
-	w := followed(t, reader, Scope{})
-	for time.Since(started) < 5*time.Second {
-		done := 0
-		for _, row := range w.Rows(w.Stored()) {
-			if row.Payload == PayloadRead {
-				done++
-			}
+		if time.Since(started) > time.Second {
+			t.Errorf("a healthy cluster is not asked: hold for another %v", pause.Round(time.Second))
 		}
-		if done == 8 {
-			t.Logf("rows are read after %v", time.Since(started))
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	reader.mu.Lock()
-	pause := time.Until(reader.hold.until)
-	reader.mu.Unlock()
-	if time.Since(started) > time.Second {
-		t.Errorf("a healthy cluster is not asked: hold for another %v", pause.Round(time.Second))
-	}
+	})
 }
 
 func TestAListDuringTheFillReadsNoPageAgain(t *testing.T) {
@@ -260,21 +264,23 @@ func TestBadRecordsDoNotHoldBackAnUpgrade(t *testing.T) {
 }
 
 func TestRowsDoNotWaitForTheWatch(t *testing.T) {
-	server := filled(t, 3)
-	reader := between(t, server, func(r *http.Request) int {
-		if isWatch(r) {
-			<-r.Context().Done()
+	synctest.Test(t, func(t *testing.T) {
+		server := filled(t, 3)
+		reader := between(t, server, func(r *http.Request) int {
+			if isWatch(r) {
+				<-r.Context().Done()
+			}
+			return 0
+		})
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		w, err := reader.Follow(ctx, []Scope{{}}, true)
+		if err != nil {
+			counts := counted(server)
+			t.Fatalf("the metadata was read (%v), and no row is shown: %v", counts, err)
 		}
-		return 0
+		w.Close()
 	})
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-	defer cancel()
-	w, err := reader.Follow(ctx, []Scope{{}}, true)
-	if err != nil {
-		counts := counted(server)
-		t.Fatalf("the metadata was read (%v), and no row is shown: %v", counts, err)
-	}
-	w.Close()
 }
 
 func noted(template, rendered string) string {
