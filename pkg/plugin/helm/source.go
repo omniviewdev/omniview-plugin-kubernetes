@@ -93,6 +93,9 @@ func fetchIndexed(ctx context.Context, file *repo.File, entry *repo.Entry, ref h
 		}
 		return fetchFromRegistry(ctx, file, nil, index, reference, ref.Version, ref.Repository)
 	}
+	if digest == "" && strings.HasPrefix(strings.ToLower(entry.URL), "https:") && strings.HasPrefix(strings.ToLower(address), "http:") {
+		return host.Package{}, resource.NewError("UNSUPPORTED", "The index names this package over http without a digest, so nobody can tell whether it is the right one. Nothing was fetched.")
+	}
 	out, err := fetchPackage(ctx, entry, address)
 	if err != nil {
 		return host.Package{}, err
@@ -360,7 +363,7 @@ func repositoryClient(entry *repo.Entry, configured *neturl.URL) (*http.Client, 
 func clientThat(entry *repo.Entry, configured *neturl.URL, carries func(*neturl.URL) bool) (*http.Client, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.DialContext = dialer(false)
-	config := &tls.Config{InsecureSkipVerify: entry.InsecureSkipTLSverify, MinVersion: tls.VersionTLS12} //nolint:gosec // The person set this for the repository.
+	config := &tls.Config{MinVersion: tls.VersionTLS12}
 	var certificates []tls.Certificate
 	if entry.CertFile != "" && entry.KeyFile != "" {
 		pair, err := tls.LoadX509KeyPair(entry.CertFile, entry.KeyFile)
@@ -380,6 +383,7 @@ func clientThat(entry *repo.Entry, configured *neturl.URL, carries func(*neturl.
 	transport.TLSClientConfig = config
 	own := transport.Clone()
 	own.TLSClientConfig.Certificates = certificates
+	own.TLSClientConfig.InsecureSkipVerify = entry.InsecureSkipTLSverify // The person set this for the repository, not for where it leads.
 	home, _ := neturl.Parse(entry.URL)
 	if home != nil && home.Scheme == registry.OCIScheme {
 		home.Scheme = "https"

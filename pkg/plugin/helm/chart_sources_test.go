@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -124,6 +125,29 @@ func TestARegistryDoesNotSendALoginInTheClear(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "redirect", out["cause"])
 	require.Zero(t, got)
+	require.NotContains(t, out, "check")
+}
+
+// Who skips the verification of a registry does not skip that of the server of its tokens, which gets the login.
+func TestAnotherServerIsAlwaysVerified(t *testing.T) {
+	act := sourceFixture(t)
+	var got atomic.Int64
+	tokens := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		got.Add(1)
+		_, _ = w.Write([]byte(`{"token":"t"}`))
+	}))
+	defer tokens.Close()
+	asked := false
+	registry := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked = true
+		w.Header().Set("WWW-Authenticate", `Bearer realm="`+tokens.URL+`/token",service="x"`)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer registry.Close()
+	out, err := act("helm.source.probe", map[string]any{"address": strings.Replace(registry.URL, "https", "oci", 1), "insecure": true, "username": "u", "password": "p"})
+	require.NoError(t, err)
+	require.True(t, asked)
+	require.Zero(t, got.Load())
 	require.NotContains(t, out, "check")
 }
 

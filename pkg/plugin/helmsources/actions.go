@@ -476,6 +476,9 @@ func (m *Manager) edit(ctx context.Context, id, revision string, name, text *str
 	if source.hasLogin() && next.inTheClear() && !source.inTheClear() {
 		return "", refuse("plainHttp", "Log out before you turn encryption off.")
 	}
+	if source.hasLogin() && next.entry.InsecureSkipTLSverify && !source.entry.InsecureSkipTLSverify {
+		return "", refuse("insecure", "Log out before you turn verification off.")
+	}
 	changed := fromEntry(next.entry)
 	next.id = changed.id
 	list, _, err := m.all()

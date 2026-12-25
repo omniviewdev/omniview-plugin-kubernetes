@@ -92,6 +92,24 @@ func TestAPackageComesWithWhatItsSourceSays(t *testing.T) {
 	}
 }
 
+// Without encryption and without a digest anybody on the way can give another package.
+func TestAnIndexCannotNameAPackageThatNobodyCanCheck(t *testing.T) {
+	asked := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { asked++; _, _ = w.Write([]byte("package")) }))
+	defer server.Close()
+	fetch := func(repository, digest string) error {
+		configured(t, &repo.Entry{Name: "lab", URL: repository}, &repo.ChartVersion{URLs: []string{server.URL + "/web.tgz"}, Digest: digest})
+		_, err := FetchChart(t.Context(), web)
+		return err
+	}
+	err := fetch("https://127.0.0.1/charts", "")
+	require.Equal(t, "UNSUPPORTED", resource.ErrorCode(err))
+	require.ErrorContains(t, err, "without a digest")
+	require.Zero(t, asked)
+	require.NoError(t, fetch("https://127.0.0.1/charts", digestOf([]byte("package"))))
+	require.NoError(t, fetch(server.URL, ""), "the repository itself has no encryption")
+}
+
 func TestALoginStaysWithItsRepository(t *testing.T) {
 	logins := make(map[string]string)
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -258,9 +276,14 @@ func TestARepositoryCannotSendTheClientAnywhere(t *testing.T) {
 	own.StartTLS()
 	entry := &repo.Entry{URL: own.URL, InsecureSkipTLSverify: true}
 	entry.CertFile, entry.KeyFile = certificateOf(t)
+	authority := filepath.Join(t.TempDir(), "ca")
+	require.NoError(t, os.WriteFile(authority, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: other.Certificate().Raw}), 0o600))
 	fetch := func() error { _, err := fetchPackage(t.Context(), entry, own.URL+"/web.tgz"); return err }
 
 	to = other.URL
+	require.Error(t, fetch(), "only the server of the repository goes without verification")
+	require.Contains(t, certificates, "own")
+	entry.CAFile = authority
 	require.NoError(t, fetch())
 	require.NotContains(t, certificates, "other", "the certificate of a repository goes to it alone")
 	require.Contains(t, certificates, "own")

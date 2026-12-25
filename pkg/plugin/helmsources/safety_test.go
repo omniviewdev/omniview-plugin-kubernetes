@@ -397,3 +397,17 @@ func TestControlCharactersInANameAreNotWritten(t *testing.T) {
 	files, _ := cacheFiles("a")
 	require.Equal(t, "web\n", w.read(files.charts))
 }
+
+func TestVerificationStaysOnWhileThereIsALogin(t *testing.T) {
+	w := newWorld(t)
+	w.repositories("repositories:\n- {name: a, url: 'https://a.example.com', username: u, password: p4ss}\n- {name: b, url: 'https://b.example.com'}\n- {name: c, url: 'https://c.example.com', username: u, password: p4ss, insecure_skip_tls_verify: true}\n")
+	edit := func(id string, insecure bool) error {
+		_, err := w.try(id, editAction, map[string]any{"revision": w.sources()[id]["revision"], "insecure": insecure})
+		return err
+	}
+	require.ErrorContains(t, edit("repo:a", true), "Log out before you turn verification off.")
+	require.NotContains(t, strings.Split(w.read(cli.New().RepositoryConfig), "name: b")[0], "insecure_skip_tls_verify: true")
+	require.NoError(t, edit("repo:b", true))
+	require.NoError(t, edit("repo:c", true), "it was off before")
+	require.NoError(t, edit("repo:c", false))
+}

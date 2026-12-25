@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -217,7 +218,7 @@ func (m *maker) unpack() *chart.Chart {
 	switch {
 	case next.Metadata.Type == "library":
 		return refuse("The chart is a library for other charts. It cannot be installed.")
-	case m.Source.Kind == FromRepository && next.Name() != m.Source.Chart, strings.TrimPrefix(next.Metadata.Version, "v") != strings.TrimPrefix(m.Source.Version, "v"):
+	case next.Name() != m.Source.name(), strings.TrimPrefix(next.Metadata.Version, "v") != strings.TrimPrefix(m.Source.Version, "v"):
 		return refuse("The package says that it is " + m.Chart.title() + ", which is not what was asked for.")
 	}
 	m.say(opened)
@@ -238,6 +239,15 @@ func (m *maker) unpack() *chart.Chart {
 		return nil
 	}
 	return next
+}
+
+// name is that of the chart that was asked for. In a registry it is the end of the reference.
+func (s Source) name() string {
+	if s.Kind == FromRepository {
+		return s.Chart
+	}
+	name, _, _ := strings.Cut(path.Base(s.Reference), "~") // What names a masked source is no part of it.
+	return name
 }
 
 func describe(c *chart.Chart) described {
