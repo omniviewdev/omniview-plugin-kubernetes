@@ -169,6 +169,9 @@ func TestNodeShellOnACluster(t *testing.T) {
 	sub("rbac without delete", func() { // the shell works and its Pod cannot be deleted: the terminal says it is left, and it is the person's to delete
 		kubectl("create", "role", "nodelete", "-n", "omniview-shell", "--verb=create,get,list", "--resource=pods", "--resource=pods/exec")
 		kubectl("create", "rolebinding", "nodelete", "-n", "omniview-shell", "--role=nodelete", "--user=nodelete")
+		kubectl("create", "clusterrole", "nodelete", "--verb=get", "--resource=nodes") // a start reads the Node it was asked about
+		kubectl("create", "clusterrolebinding", "nodelete", "--clusterrole=nodelete", "--user=nodelete")
+		t.Cleanup(func() { kubectl("delete", "clusterrole,clusterrolebinding", "nodelete") })
 		as := rest.CopyConfig(config)
 		as.Impersonate = rest.ImpersonationConfig{UserName: "nodelete"}
 		lent, lentConfig = kubernetes.NewForConfigOrDie(as), as
