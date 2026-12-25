@@ -11,6 +11,7 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
+	"golang.org/x/sync/singleflight"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -36,6 +37,9 @@ type logKind struct {
 	catalogs *liveCatalogs
 	// ended are the containers whose logs were read to their end after they were replaced.
 	ended endedLogs
+	// gaveUp are the containers whose logs could not be read to their end, and gets shares the reads of one Pod that are made at once.
+	gaveUp givenUp
+	gets   singleflight.Group
 }
 
 // openRequest is what a session asks of the log of a container, whichever contract it is of.
@@ -138,8 +142,7 @@ func (k *logKind) stream(base context.Context, log logging.Logger, req openReque
 			if err != nil {
 				return err
 			}
-			pod, err := stillNamed(nativeCtx, client, req)
-			if err != nil {
+			if _, err := stillNamed(nativeCtx, client, req); err != nil {
 				_ = body.Close()
 				return err
 			}
@@ -147,9 +150,10 @@ func (k *logKind) stream(base context.Context, log logging.Logger, req openReque
 			switch {
 			case req.follows():
 				follow := &containerFollow{k: k, log: log, ctx: nativeCtx, stop: r.stop, client: client, req: req, attach: r.attach}
-				if r.body, err = follow.opened(body, pod); err != nil {
+				if r.body, err = follow.opened(body); err != nil {
 					return err
 				}
+				follow.inherit()
 				r.reader = follow
 			case req.follow && !req.previous:
 				// The end of the stream of the current container is not always the end of its source.
@@ -184,22 +188,18 @@ func (k *logKind) stream(base context.Context, log logging.Logger, req openReque
 	return nil, failure
 }
 
-// stillNamed refuses a log of another Pod than the one of the source, and gives the Pod where it was read. A log is read by the name of its Pod and of its
-// container, so nothing of one is released before this has said, of a read that no cache answers, what the names stand for now. A UID never comes back, so the
-// name was of the Pod when the log was opened too. The Pod is read where the source holds a UID to read it against, and for the follow of a container, whose
-// name may stand for another one by now (containerFollow); another open reads no Pod.
+// stillNamed refuses a log of another Pod than the one of the source, and gives the Pod where it was read. A log is read by the name of its Pod, so nothing
+// of one is released before this has said, of a read that no cache answers, that the name is still of that Pod: a UID never comes back, so it was of it when
+// the log was opened too. Which container the name of a follow stands for is the follow's to say (containerFollow).
 func stillNamed(ctx context.Context, client kubernetes.Interface, req openRequest) (*corev1.Pod, error) {
-	if req.pod == "" && !req.follows() {
+	if req.pod == "" {
 		return nil, nil
 	}
 	pod, err := client.CoreV1().Pods(req.target.namespace).Get(ctx, req.target.pod, metav1.GetOptions{})
-	switch {
-	case err != nil && req.pod == "":
-		// No UID to hold the log to: a Pod that cannot be read says nothing of its containers.
-		return nil, nil
-	case err != nil:
+	if err != nil {
 		return nil, err
-	case req.pod != "" && pod.UID != req.pod:
+	}
+	if pod.UID != req.pod {
 		return nil, errAnotherIncarnation
 	}
 	return pod, nil

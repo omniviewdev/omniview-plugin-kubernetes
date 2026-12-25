@@ -241,6 +241,22 @@ func (k *fakeKubelet) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	namespace, pod := parts[3], parts[5]
 	query := r.URL.Query()
 
+	// The plugin's look at the last line of the previous log (containerFollow.replacedByLog) is no read of a source's log: it is served and not recorded.
+	if query.Get("previous") == "true" && query.Get("tailLines") == "1" {
+		k.mu.Lock()
+		var previous *fakeLog
+		if c := k.containers[namespace+"/"+pod+"/"+query.Get("container")]; c != nil {
+			previous = c.previous
+		}
+		k.mu.Unlock()
+		if previous == nil {
+			fakeStatus(w, http.StatusBadRequest, "BadRequest", "previous terminated container not found")
+			return
+		}
+		serveLog(w, r, previous, query, false, k.serverNow())
+		return
+	}
+
 	k.mu.Lock()
 	ordinal := len(k.requests) + 1
 	k.requests = append(k.requests, fakeRequest{Ordinal: ordinal, Pod: pod, Container: query.Get("container"), Query: query})

@@ -2,6 +2,7 @@ package logs
 
 import (
 	"slices"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 )
@@ -25,8 +26,12 @@ type containerFate struct {
 	// deleted and has not ended, and its restart policy, or the rules of the container's own, say so for
 	// the way it ended.
 	restarts bool
-	// previous is the ID of the container that ran before it under the name.
-	previous string
+	// previous is the ID of the container that ran before it under the name, and previousEnded when it ended.
+	previous      string
+	previousEnded time.Time
+	// restarted says that the status holds an earlier end under the name, and started when this container started.
+	restarted bool
+	started   time.Time
 }
 
 // goesOn says whether the end of the stream of the container with this ID is not the end of its source:
@@ -38,9 +43,20 @@ func (f containerFate) goesOn(instance string) bool {
 // fate is the fate of the container c of pod, from its status.
 func (c podContainer) fate(pod *corev1.Pod) containerFate {
 	fate := containerFate{instance: c.status.ContainerID, running: c.status.State.Running != nil}
-	// In a back-off the last state is that of the container the status still holds, which nothing has replaced.
-	if ended := c.status.LastTerminationState.Terminated; ended != nil && ended.ContainerID != fate.instance {
-		fate.previous = ended.ContainerID
+	switch state := c.status.State; {
+	case state.Running != nil:
+		fate.started = state.Running.StartedAt.Time
+	case state.Terminated != nil:
+		fate.started = state.Terminated.StartedAt.Time
+	}
+	if ended := c.status.LastTerminationState.Terminated; ended != nil {
+		fate.restarted = true
+		// In a back-off the last state is that of the container the status still holds, which nothing has replaced.
+		if ended.ContainerID != fate.instance {
+			fate.previous, fate.previousEnded = ended.ContainerID, ended.FinishedAt.Time
+		} else if fate.started.IsZero() {
+			fate.started = ended.StartedAt.Time
+		}
 	}
 	if fate.running || pod.DeletionTimestamp != nil || terminal(pod) {
 		return fate
