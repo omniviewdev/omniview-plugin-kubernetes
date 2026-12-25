@@ -63,6 +63,9 @@ const (
 	nativePersistentFailureTTL = 30 * time.Second
 	nativeTransientFailureTTL  = 5 * time.Second
 	nativeMaxFailureTTL        = 10 * time.Minute
+	// A metrics server can be installed at any time, so a missing metrics API is
+	// asked again this often at least. That is one request.
+	nativeMaxUnavailableTTL = time.Minute
 	// nativeDeadlineMessage reports a namespace that did not finish because the
 	// query reached its deadline: it was cut off or never started.
 	nativeDeadlineMessage = "Native metrics namespace scan did not finish before the deadline"
@@ -220,7 +223,11 @@ func (p *nativeProvider) recordScanFailure(lane *nativeLane, key nativeScanKey, 
 		if lane.unavailable == nil {
 			lane.unavailable = make(map[string]nativeScanFailure)
 		}
-		lane.unavailable[key.resource] = nativeNextFailure(previous, known, err, now)
+		failure := nativeNextFailure(previous, known, err, now)
+		if latest := now.Add(nativeMaxUnavailableTTL); failure.until.After(latest) {
+			failure.until = latest
+		}
+		lane.unavailable[key.resource] = failure
 		delete(lane.confirmed, key.resource)
 		return
 	}
