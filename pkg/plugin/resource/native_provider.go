@@ -582,11 +582,12 @@ func (p *kubernetesProvider) checkConnection(ctx context.Context, connection typ
 	defer func() { identitySpan.End(trace.WithTimestamp(time.Now())) }()
 	identity, err := nativeClusterIdentity(checktrace.WithOperation(ctx), client.KubeClient)
 	if err != nil {
-		// An unreadable identity is reported as retryable and is never taken
-		// for a different one; only a UID that was read and differs resets.
+		// A transient failure is reported as retryable. An identity that cannot
+		// be read is unknown and never taken for a different one: only a UID
+		// that was read and differs resets.
 		return status, err
 	}
-	if identity == nil || hint.ID != *identity {
+	if identity != nil && hint.ID != *identity {
 		return status, resourcev2.NewError("RESET_REQUIRED", "Native Kubernetes backing identity changed; reconnect before acquiring resources")
 	}
 	return status, nil

@@ -125,9 +125,9 @@ func TestNativeCheckConnectionDistinguishesUnreadableFromChangedIdentity(t *test
 		{"503", respondUnavailable, "UNAVAILABLE", 3},
 		{"429", respondTooManyRequests, "UNAVAILABLE", 3},
 		{"500", respondServerError, "UNAVAILABLE", 3},
-		// Losing permission to read the UID keeps today's documented result.
-		{"forbidden", forbidden, "RESET_REQUIRED", 1},
-		{"unauthorized", unauthorized, "RESET_REQUIRED", 1},
+		// Losing permission to read the UID says nothing of which cluster answers: only a UID that was read and differs is another one.
+		{"forbidden", forbidden, "", 1},
+		{"unauthorized", unauthorized, "", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			recordRetries(t, 3)
@@ -203,6 +203,11 @@ func TestNativeRefreshKeepsStoredHintWhenIdentityIsUnreadable(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, "UNAVAILABLE", resourcev2.ErrorCode(err), "unreadable is retryable, not RESET_REQUIRED")
 	require.Same(t, original, i.provider.catalogs[i.connection.ID], "the installed snapshot and its hint are kept")
+
+	i.serveIdentity(respondStatus(http.StatusForbidden, metav1.StatusReasonForbidden))
+	require.NoError(t, refresh(), "an identity that may no longer be read is unknown, not another one")
+	require.Equal(t, "uid-1", i.hint().ID, "what was read before is kept, so a later UID is compared with it")
+	original = i.provider.catalogs[i.connection.ID]
 
 	i.serveIdentity(respondNamespace("uid-2"))
 	err = refresh()
