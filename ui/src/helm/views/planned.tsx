@@ -43,7 +43,7 @@ export function PlanNotices({ noun, facts, act, standing, moved, instead, told =
   const retry = (label: string) => <Button size="compact" icon="refresh" disabledReason={making ? 'Planning' : away} onClick={again}>{label}</Button>, openRun = <Button size="compact" onClick={act.openRun}>Open run</Button>;
   const [first, ...others] = plan ? blockers(plan.checks) : [], needs = [...new Set([first, ...others].flatMap(check => check?.needs ?? []))];
   const expired = plan && Date.parse(now) >= Date.parse(plan.expires);
-  const used = isUsed(sent);
+  const used = isUsed(sent), said = first && (first.id === LOSS && loss ? { title: loss } : first.id === 'pending' && facts.head && isRunning(facts) ? { title: runningWord(facts.head.status) } : blockLine(first, needs, about?.(first.id)));
   return <>
     {over?.status === 'unsent' && <Notice tone="warning" live="alert" title={`Not started: ${unsentWhy(over.reason)}`} />}
     {over?.status === 'ok' && <Notice tone="info" live="status" title={`${capital(noun)} started`} actions={openRun} />}
@@ -54,8 +54,8 @@ export function PlanNotices({ noun, facts, act, standing, moved, instead, told =
     {refused && <Notice tone="error" live="alert" title={`No plan: ${brief(refused.message)}`} actions={instead ?? retry('Try again')} />}
     {!used && change && <Notice tone="warning" live="alert" title={`Plan out of date: ${change}`} actions={retry('Plan again')} />}
     {!used && !change && expired && <Notice tone="warning" live="status" title="Plan expired" actions={retry('Plan again')} />}
-    {!used && !change && first && !told.includes(first.id) && <Notice tone="error" title={first.id === LOSS && loss ? loss : first.id === 'pending' && facts.head && isRunning(facts) ? runningWord(facts.head.status) : `${blockLine(first, about?.(first.id))}${needs.length > 1 ? ` and ${needs.length - 1} more` : ''}`} description={first.text}
-      actions={children || <>{needs.length > 0 && <CopyRequest copy={act.copy} text={accessRequest(facts.connection.label, needs.join(', '), `${/^[aeiou]/.test(noun) ? 'An' : 'A'} ${noun} of ${nameOf(facts.release)} is blocked without it.`)} />}{retry('Check again')}</>} />}
+    {!used && !change && first && said && !told.includes(first.id) && <Notice tone="error" title={said.title} description={'why' in said ? undefined : first.text}
+      actions={children || <>{needs.length > 0 && <CopyRequest copy={act.copy} text={accessRequest(facts.connection.label, needs.join(', '), `${/^[aeiou]/.test(noun) ? 'An' : 'A'} ${noun} of ${nameOf(facts.release)} is blocked without it.`)} />}{retry('Check again')}</>}>{'why' in said ? said.why : undefined}</Notice>}
     {plan && before && moved && <Notice tone={moved.length ? 'warning' : 'info'} live="status" title={moved.length ? `Plan changed: ${some(moved, 2)}` : 'Plan unchanged'} />}
   </>;
 }

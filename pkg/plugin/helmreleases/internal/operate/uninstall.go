@@ -242,6 +242,7 @@ func (w *work) compareAway() (bool, error) {
 	}); err != nil {
 		return false, err
 	}
+	entries, states = w.onceEach(entries, states)
 	reads := check{id: "read", state: pass, blocks: true, text: "Every object can be read."}
 	var missed []*object
 	for i, o := range w.objects {
@@ -280,6 +281,25 @@ func (w *work) compareAway() (bool, error) {
 	}
 	w.going = documents(going)
 	return true, nil
+}
+
+// onceEach leaves one row of an object that the revisions name by two API groups. It stays when either row says so.
+func (w *work) onceEach(entries []manifests.Entry, states []told) ([]manifests.Entry, []told) {
+	first := make(map[string]int)
+	var objects []*object
+	var of []manifests.Entry
+	var said []told
+	for i, o := range w.objects {
+		at, twice := first[o.who.uid]
+		if o.who.uid == "" || !twice {
+			first[o.who.uid] = len(objects)
+			objects, of, said = append(objects, o), append(of, entries[i]), append(said, states[i])
+		} else if o.action == keep {
+			objects[at], of[at], said[at] = o, entries[i], states[i]
+		}
+	}
+	w.objects = objects
+	return of, said
 }
 
 // tried asks the API server whether it would delete an object.

@@ -1,8 +1,9 @@
 import { Stack, ViewFrame } from '@omniviewdev/kit';
 import type { Value } from '@omniviewdev/runtime/ui/v2';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { newTextOf, optionParams, optionsIn, storageIn, textOf, useChange, useReview } from './change';
+import { draftOf, dropDraft, keepDraft } from './drafts';
 import { usePlan } from './operate';
 import { PLAN_UPGRADE, upgradePlanOf } from './operations';
 import type { ReleaseProps } from './pages';
@@ -25,26 +26,28 @@ const baseOf = ({ deployed, head }: ReleaseFacts) => deployed ?? head;
 
 export function Upgrade(props: ReleaseProps) {
   const { plugin, params, release, act, missing, connection, facts, subject, reach, now: clock, run, id } = useChange(props);
-  const [picked, pick] = useState<Partial<Choice>>({}), [strategy, choose] = useState<Strategy>('resetThenReuse');
+  const { connection: where } = props.context.route, anew = !params.again;
+  const [draft] = useState(() => anew ? undefined : draftOf(where, release));
+  useEffect(() => { if (anew) dropDraft(where, release); }, [anew, where, release]);
+  const [picked, pick] = useState<Partial<Choice>>(draft?.choice ?? {}), [strategy, choose] = useState<Strategy>(draft?.strategy ?? 'resetThenReuse');
   const base = facts && baseOf(facts), never = facts && cannotUpgrade(facts.head);
   const choice: Choice = { ...nothingChosen, source: 'release', chart: base?.chart ?? '', ...picked };
   const sources = useSources(plugin, choice.source === 'repository' ? id : undefined, choice.repository, choice.chart);
   const lacks = never ?? lacking(choice);
-  const { step, open, chosen, text, write, checked, blocked, discard, check, guard, line, question } = useWizard({ noun: 'upgrade', icon: 'arrow-up', params, setParams: props.context.setParams, choice, lacks });
+  const { step, open, chosen, text, write, checked, blocked, discard, check, guard, line, question } = useWizard({ noun: 'upgrade', icon: 'arrow-up', params, setParams: props.context.setParams, choice, lacks, draft });
 
   const options = optionsIn(params, 'upgrade'), { wait, timeout, onFailure } = options, storage = facts && storageIn(facts);
   const input = useMemo(() => storage && chosen ? { ...sourceOf(chosen), values: checked, strategy, wait, timeoutSeconds: timeout, onFailure, storage } : undefined, [storage, chosen, checked, strategy, wait, timeout, onFailure]);
   const version = versionIn(chosen);
   const planning = namingLogin(usePlan(plugin, subject, PLAN_UPGRADE, input, useCallback((answer: Value) => upgradePlanOf(answer, release, version), [release, version])), chosen);
   const { plan, refused, making } = planning;
-  const { standing: whole, ...own } = useReview({ plugin, planning, subject, facts, run, reach, clock, openRun: act.openRun, follows: goesOn });
-  // The run that refused this plan says no more than the answer of the call, and that one offers another plan.
-  const standing = run?.source === 'live' && run.state === 'refused' && run.plan === plan?.id ? { ...whole, run: undefined } : whole;
+  const { standing, ...own } = useReview({ plugin, planning, subject, facts, run, reach, clock, openRun: act.openRun, follows: goesOn });
   const made = newTextOf(plan, params), asked = made?.asked ?? textOf(plan, params), object = useKept(asked?.chosen), before = useStored(plugin, subject, release, asked?.before, object);
   if (!facts || !base) return missing;
 
   const guarded = guard(standing.sent?.state === 'over' && standing.sent.outcome.status === 'ok'), change = (next: Params) => { act.setParams(next); };
-  const ways = { ...act, ...own, openReleases: guarded(act.openReleases), openRelease: guarded(act.openRelease), openRun: guarded(own.openRun), recover: act.recover && guarded(act.recover) };
+  const start = () => { if (chosen) keepDraft(where, release, { choice: chosen, text: checked, strategy }); own.start(); };
+  const ways = { ...act, ...own, start, openReleases: guarded(act.openReleases), openRelease: guarded(act.openRelease), openRun: guarded(own.openRun), recover: act.recover && guarded(act.recover) };
   const { fix, instead } = waysBack(planning, sources, open);
   if (step === 'review') return <>
     <UpgradeReview facts={facts} last={facts.deployed?.number} options={options} standing={standing} steps={line} instead={instead} fix={fix} asked={asked} texts={{ before, after: made?.after }} act={{

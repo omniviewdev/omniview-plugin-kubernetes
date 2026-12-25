@@ -213,6 +213,9 @@ func (w *work) rightsBack(need func(o *object, verbs ...string)) {
 			need(o, "patch")
 		}
 	}
+	for _, o := range w.becomes {
+		need(o, "get", "create", "patch")
+	}
 	for _, h := range w.backHooks {
 		need(h.object, "get", "list", "watch", "create", "delete")
 	}

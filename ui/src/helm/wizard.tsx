@@ -1,6 +1,7 @@
 import { Button, ConfirmDialog, WizardSteps } from '@omniviewdev/kit';
 import { useState } from 'react';
 
+import type { Draft } from './drafts';
 import type { Planning } from './operate';
 import { loginRefused } from './sources';
 import { written } from './useRelease';
@@ -12,7 +13,7 @@ import { hiddenIn } from './views/place';
 import styles from './views/views.module.css';
 
 // The way of an upgrade and of an install: a chart, the values that a person changes, and the review of the plan that is made of both.
-// What is typed is in the memory of the page and goes into the question for a plan. It never goes into an address, a store or a log, and it ends with the page.
+// What is typed is in the memory of the page and goes into the question for a plan. It never goes into an address, a store or a log. It ends with the page, or with the run that was started with it.
 
 const steps = [{ id: 'chart', label: 'Chart' }, { id: 'values', label: 'Values' }, { id: 'review', label: 'Review' }] as const;
 export type Step = (typeof steps)[number]['id'];
@@ -36,9 +37,11 @@ type Wizard = {
   readonly lacks: string | undefined;
   /** Why there can be no review, beside the text itself. */
   readonly holds?: string | undefined;
+  /** What was typed for the run that the page comes back from. */
+  readonly draft?: Draft | undefined;
 };
-export function useWizard({ noun, icon, params, setParams, choice, lacks, holds }: Wizard) {
-  const [chosen, setChosen] = useState<Choice>(), [text, write] = useState(''), [checked, setChecked] = useState('');
+export function useWizard({ noun, icon, params, setParams, choice, lacks, holds, draft }: Wizard) {
+  const [chosen, setChosen] = useState(draft?.choice), [text, write] = useState(draft?.text ?? ''), [checked, setChecked] = useState(text);
   const [leaving, leave] = useState<{ readonly go: () => void }>();
   // A tab that comes back at a later step has no chart and no text any more, so it begins again.
   const wanted = steps.find(({ id }) => id === params.step)?.id ?? 'chart', blocked = hiddenIn(text) ? 'Remove <hidden> first' : holds;

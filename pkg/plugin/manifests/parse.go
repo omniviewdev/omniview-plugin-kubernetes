@@ -20,8 +20,10 @@ import (
 const (
 	// MaxManifest is how much of one manifest is read.
 	MaxManifest = 8 << 20
-	// MaxDocument is what an API server can store, so a larger document is not one.
-	MaxDocument = 1 << 20
+	// MaxDocument bounds the text of one document. YAML with indents and comments is longer than the JSON that is sent.
+	MaxDocument = 4 << 20
+	// MaxObject is the JSON of one request that an API server takes.
+	MaxObject = 3 << 20
 	// MaxText bounds a name.
 	MaxText = 253
 	// What aliases may add to the documents of one read. A few kilobytes of YAML can otherwise name gigabytes.
@@ -39,18 +41,26 @@ var errBudget = errors.New("the document is too large when it is read")
 // Parser reads documents of a record. Its budget is shared by all of them.
 type Parser struct{ aliased, separators, containers int }
 
+func separatorsIn(document []byte) (n int) {
+	for _, c := range document {
+		switch c {
+		case ',', ':', '{', '[', '\n':
+			n++
+		}
+	}
+	return n
+}
+
+// Dense says that a document has more values than Whole reads, which reads it twice. It is asked before anything parses
+// the document: that takes far more memory than its text.
+func Dense(document []byte) bool { return separatorsIn(document) > maxSeparators/2 }
+
 // Renew gives it its whole budget again.
 func (p *Parser) Renew() { *p = Parser{} }
 
 // parse answers nil for a document that holds nothing.
 func (p *Parser) parse(document []byte) (any, error) {
-	for _, c := range document {
-		switch c {
-		case ',', ':', '{', '[', '\n':
-			p.separators++
-		}
-	}
-	if p.separators > maxSeparators {
+	if p.separators += separatorsIn(document); p.separators > maxSeparators {
 		return nil, errBudget
 	}
 	if bytes.IndexByte(document, '&') >= 0 && bytes.IndexByte(document, '*') >= 0 {
@@ -137,6 +147,20 @@ func (p *Parser) Read(document []byte) (found []Entry, skipped int, refused bool
 		found[i].Body = sha256.Sum256(body)
 	}
 	return found, skipped, false
+}
+
+// Size is how long the JSON is that a client sends of the object.
+func (e Entry) Size() (int, error) {
+	var n counter
+	err := json.NewEncoder(&n).Encode(e.Fields)
+	return int(n), err
+}
+
+type counter int
+
+func (n *counter) Write(p []byte) (int, error) {
+	*n += counter(len(p))
+	return len(p), nil
 }
 
 // Whole answers every object of a document, and whether that is all that a client can read in it. Kubernetes takes

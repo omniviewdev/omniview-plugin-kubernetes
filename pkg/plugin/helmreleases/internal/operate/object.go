@@ -103,6 +103,13 @@ func idsOf(manifest, namespace string) (ids, []manifests.Entry) {
 	return out, entries
 }
 
+func (all ids) fieldsOf(info *resource.Info) map[string]any {
+	if info == nil {
+		return nil
+	}
+	return all.of(info).fields
+}
+
 func (all ids) of(info *resource.Info) named {
 	if it, ok := all[placeOf(info)]; ok {
 		return it
@@ -440,6 +447,14 @@ func count(n int, one string) string {
 		return "1 " + one
 	}
 	return strconv.Itoa(n) + " " + one + "s"
+}
+
+// number picks the words for one or for many.
+func number(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }
 
 func names(objects []*object) []string {

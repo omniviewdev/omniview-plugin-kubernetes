@@ -46,10 +46,15 @@ export const workOf = (status: HelmStatus) => works[status];
 export const runningWord = (status: HelmStatus) => `${workOf(status)?.noun ?? 'Operation'} running`;
 /** The same rule as the recovery of the backend has: before that long without a trace, a client can still be at work. */
 export const QUIET_MS = 10 * 60_000;
-/** Whether an operation without a result has stopped. `traces` are the moments at which something was still done for it. Without any nobody can say so, and then it is not called stuck. While Pods are seen to move without a problem it goes on. */
-export function isStuck({ status, health, traces }: { readonly status: HelmStatus; readonly health: Known<HealthFact>; readonly traces: readonly (string | undefined)[] }, now: string): boolean {
+/** When an operation has been quiet for that long. `traces` are the moments at which something was still done for it. */
+export function quietAt(traces: readonly (string | undefined)[]): string | undefined {
   const last = Math.max(...traces.flatMap(at => at ? [Date.parse(at)] : []));
-  return isPending(status) && Number.isFinite(last) && Date.parse(now) - last >= QUIET_MS && !(health.state === 'known' && health.value.word === 'Progressing' && !health.value.problem);
+  return Number.isFinite(last) ? new Date(last + QUIET_MS).toISOString() : undefined;
+}
+/** Whether an operation without a result has stopped. Without any trace nobody can say so, and then it is not called stuck. While Pods are seen to move without a problem it goes on. */
+export function isStuck({ status, health, traces }: { readonly status: HelmStatus; readonly health: Known<HealthFact>; readonly traces: readonly (string | undefined)[] }, now: string): boolean {
+  const quiet = quietAt(traces);
+  return isPending(status) && quiet !== undefined && now !== '' && Date.parse(now) >= Date.parse(quiet) && !(health.state === 'known' && health.value.word === 'Progressing' && !health.value.problem);
 }
 /** Helm's status for the eye. One without a result says what is being done, or asks for a look once nothing is done any more. */
 export const standingFace = (status: HelmStatus, stuck: boolean): Face => { const work = workOf(status); return !work ? helmFace(status) : stuck ? face('attention', status) : { role: 'progress', label: work.doing, motion: 'auto' }; };

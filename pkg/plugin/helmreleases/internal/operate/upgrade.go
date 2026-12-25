@@ -356,6 +356,7 @@ func (r *rendered) upgrade(config *action.Configuration, p *plan) error {
 	change.Timeout = p.options.Timeout
 	change.WaitStrategy = kube.StatusWatcherStrategy
 	change.WaitForJobs = true
+	change.TakeOwnership = p.adopts
 	_, err := change.Run(p.key.Name, reviewed, map[string]any{})
 	return err
 }
@@ -511,6 +512,12 @@ func (w *work) leftBehind(warn func(id, text, detail string, objects ...string))
 	known := make(map[string]bool)
 	for _, o := range w.objects {
 		known[o.place()] = true
+		if o.who.uid != "" {
+			known[o.who.uid] = true // It can be served by another group as well.
+		}
+	}
+	for at := range w.moved {
+		known[at] = true
 	}
 	var left []*object
 	looked := 0
@@ -540,7 +547,7 @@ func (w *work) leftBehind(warn func(id, text, detail string, objects ...string))
 			if err != nil {
 				continue
 			}
-			if notOwn(live, w.key) == "" {
+			if notOwn(live, w.key) == "" && !known[identityOf(live).uid] {
 				left = append(left, &object{Object: objectOf(info), id: found.of(info).id})
 			}
 		}

@@ -135,7 +135,10 @@ func TestTheQuestionsAreShort(t *testing.T) {
 				t.Errorf("%s asks with the name of a field: %s", action.ID, field)
 			}
 		}
-		// The target of an install has no name, so its title cannot say one.
+		// The target of an install has no name, so its title says what it is asked for.
+		if action.ID == "helm.release.install" && action.Confirmation.Title != "Install {params.chart} as {params.release}?" {
+			t.Errorf("an install asks %q", action.Confirmation.Title)
+		}
 		if named := strings.Contains(action.Confirmation.Title, "{name}"); named != (action.Scope == sdkaction.ScopeInstance) && action.ID != stopRun {
 			t.Errorf("%s has the title %q", action.ID, action.Confirmation.Title)
 		}

@@ -9,9 +9,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	sdk "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -21,6 +23,7 @@ import (
 	authentication "k8s.io/api/authentication/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/cli-runtime/pkg/resource"
 	logins "k8s.io/client-go/kubernetes/typed/authentication/v1"
 
@@ -122,6 +125,12 @@ type plan struct {
 	agreed agreement
 	risks  []risk
 	lost   loss
+	// moved is where an object is applied that the former manifest has at another place, by those places.
+	moved map[string]string
+	// becomes are objects that a hook replaces before anything is applied.
+	becomes []*object
+	// adopts says that Helm may write into objects without its marks. The plan looked at each.
+	adopts bool
 	// undone is what a rollback after a failure deletes.
 	undone loss
 
@@ -255,6 +264,12 @@ type work struct {
 	accepted []string
 	// agreed is set for a rollback after a failure: its yes covers what the upgrade named, and nothing else.
 	agreed agreement
+	// moved is where an object is applied that the former manifest has at another place, by those places.
+	moved map[string]string
+	// becomes are objects that a hook replaces before anything is applied.
+	becomes []*object
+	// adopts says that Helm may write into objects without its marks: each was looked at.
+	adopts bool
 	// strange are the objects with the name of a hook that nothing proves to be its own.
 	strange []*object
 	hooked  map[string]string
@@ -544,19 +559,24 @@ func (w *work) records(running bool) {
 func (w *work) plainShapes(of ...*release.Release) bool {
 	w.sends = make(contents)
 	for i, r := range of {
-		w.shape.odd = w.shape.odd || show(r.Manifest).odd
-		if i != len(of)-1 { // Only the last one runs its hooks.
+		all := show(r.Manifest)
+		w.shape.odd, w.shape.large = w.shape.odd || all.odd, cmp.Or(w.shape.large, all.large)
+		if i != len(of)-1 { // Only the last one is sent, and runs its hooks.
 			continue
+		}
+		if w.op != uninstalls {
+			w.shape.large = cmp.Or(w.shape.large, all.unsendable())
 		}
 		for _, h := range slices.Concat(hooksFor(r, w.op.pre), hooksFor(r, w.op.post)) {
 			it := show(h.Manifest)
-			w.shape.odd = w.shape.odd || it.odd || len(it.entries) != 1
+			w.shape.odd, w.shape.large = w.shape.odd || it.odd || it.large == "" && len(it.entries) != 1, cmp.Or(w.shape.large, it.large, it.unsendable())
 		}
 	}
-	if w.shape.odd {
+	if w.shape.odd || w.shape.large != "" {
 		w.say(w.shape.check())
+		return false
 	}
-	return !w.shape.odd
+	return true
 }
 
 // covered compares what the client read of a manifest with what is shown of it.
@@ -627,24 +647,30 @@ func (w *work) built() (former, target kube.ResourceList, ok bool, err error) {
 func (w *work) compare(former, target kube.ResourceList) error {
 	was, _ := idsOf(w.base.Manifest, w.key.Namespace)
 	will, _ := idsOf(w.target.Manifest, w.key.Namespace)
+	stated := make(map[*object]map[string]any) // by the former manifest
 	for _, info := range target {
 		it := will.of(info)
 		before := former.Get(info)
 		o := &object{Object: objectOf(info), id: it.id, gvr: info.Mapping.Resource, target: info, former: before}
-		var stated map[string]any
 		if before != nil {
-			stated = was.of(before).fields
+			stated[o] = was.of(before).fields
 		}
-		o.declared = shapeOf(stated, it.fields)
 		w.objects = append(w.objects, o)
 	}
+	early := w.earlyHooks()
 	for _, info := range former.Difference(target) {
 		it := was.of(info)
-		w.objects = append(w.objects, &object{Object: objectOf(info), id: it.id, gvr: info.Mapping.Resource, former: info, declared: shapeOf(it.fields)})
+		o := &object{Object: objectOf(info), id: it.id, gvr: info.Mapping.Resource, former: info}
+		if early[o.place()] { // The hook takes its place before anything is applied, and deleting it afterwards would delete the hook's.
+			w.becomes = append(w.becomes, o)
+			continue
+		}
+		stated[o] = it.fields
+		w.objects = append(w.objects, o)
 	}
-	afters := make([]map[string]any, len(w.objects))
-	refusals := make([]told, len(w.objects))
-	unread := make([]told, len(w.objects))
+	lives := make(map[*object]map[string]any, len(w.objects))
+	missing := make(map[*object]told)
+	var mu sync.Mutex
 	if err := each(w.ctx, len(w.objects), func(i int) {
 		o := w.objects[i]
 		info := o.target
@@ -652,9 +678,23 @@ func (w *work) compare(former, target kube.ResourceList) error {
 			info = o.former
 		}
 		live, err := read(info)
-		if err != nil && !apierrors.IsNotFound(err) {
+		mu.Lock()
+		defer mu.Unlock()
+		if lives[o] = live; err != nil && !apierrors.IsNotFound(err) {
+			missing[o] = explain(err, w.where(o))
+		}
+	}); err != nil {
+		return err
+	}
+	w.sameObjects(lives, stated)
+	afters := make([]map[string]any, len(w.objects))
+	refusals := make([]told, len(w.objects))
+	if err := each(w.ctx, len(w.objects), func(i int) {
+		o := w.objects[i]
+		live := lives[o]
+		o.declared = shapeOf(stated[o], will.fieldsOf(o.target))
+		if _, unread := missing[o]; unread {
 			o.action = unknown
-			unread[i] = explain(err, w.where(o))
 			return
 		}
 		o.is, o.exists, o.live, o.who = live, live != nil, o.declared.seen(live), identityOf(live)
@@ -672,23 +712,23 @@ func (w *work) compare(former, target kube.ResourceList) error {
 			return
 		}
 		marked(o.target, w.key.Name, w.key.Namespace)
-		var stated map[string]any
+		var before map[string]any
 		if o.former != nil {
-			stated = normal(was.of(o.former).fields)
+			before = normal(stated[o])
 		}
 		wanted, err := plain(o.target.Object)
 		if err != nil {
 			wanted = will.of(o.target).fields
 		}
-		before := o.former
-		if before == nil && live != nil && w.op == upgrades {
+		from := o.former
+		if from == nil && live != nil && w.op == upgrades {
 			// An upgrade compares an object that only the new manifest has with that manifest, and a rollback with what is live.
-			before = &resource.Info{Client: o.target.Client, Mapping: o.target.Mapping, Namespace: o.target.Namespace, Name: o.target.Name, Object: o.target.Object.DeepCopyObject()}
+			from = as(o.target, o.target.Object.DeepCopyObject())
 		}
-		after, err := w.dry.try(before, o.target, updateOptions(w.onServer, w.takesFields()))
+		after, err := w.dry.try(from, o.target, updateOptions(w.onServer, w.takesFields()))
 		if o.tried = err == nil; !o.tried {
 			refusals[i] = explain(err, w.where(o))
-			after, _ = guess(own(live), stated, normal(wanted)).(map[string]any)
+			after, _ = guess(own(live), before, normal(wanted)).(map[string]any)
 		}
 		afters[i] = own(after)
 		o.after = afters[i]
@@ -709,10 +749,10 @@ func (w *work) compare(former, target kube.ResourceList) error {
 	away := false
 	for i, o := range w.objects {
 		if o.action == unknown {
-			o.reason = unread[i].text
-			away = away || unread[i].away
+			o.reason = missing[o].text
+			away = away || missing[o].away
 			missed = append(missed, o)
-			if unread[i].denied {
+			if missing[o].denied {
 				needs = append(needs, "get "+w.where(o))
 			}
 			continue
@@ -731,12 +771,12 @@ func (w *work) compare(former, target kube.ResourceList) error {
 		if o.is == nil || o.target == nil {
 			continue
 		}
-		var stated map[string]any
+		var before map[string]any
 		if o.former != nil {
-			stated = normal(was.of(o.former).fields)
+			before = normal(stated[o])
 		}
 		o.fields = manifests.NewThreeList(maxObjectFields, &left)
-		manifests.Masker{}.CompareThree(&o.fields, o.Object, stated, own(o.is), afters[i])
+		manifests.Masker{}.CompareThree(&o.fields, o.Object, before, own(o.is), afters[i])
 	}
 	if away {
 		return sdk.NewError("UNAVAILABLE", "The cluster did not answer for every object of the release.")
@@ -747,6 +787,48 @@ func (w *work) compare(former, target kube.ResourceList) error {
 	}
 	w.say(reads)
 	return nil
+}
+
+// earlyHooks are the places of the hooks that run before anything is applied.
+func (w *work) earlyHooks() map[string]bool {
+	out := make(map[string]bool)
+	for _, h := range hooksFor(w.target, w.op.pre) {
+		if infos, err := build(w.dry.client, h.Manifest, false); err == nil && len(infos) == 1 { // Else a check of the hooks refuses it.
+			out[placeOf(infos[0])] = true
+		}
+	}
+	return out
+}
+
+// sameObjects joins what is one object in the cluster: it can be served by two API groups, and a revision can name it by
+// another one than the revision before. Helm takes that for two, and deletes the one that it has just applied.
+func (w *work) sameObjects(lives, stated map[*object]map[string]any) {
+	kept := make(map[string]*object)
+	for _, o := range w.objects {
+		if uid := identityOf(lives[o]).uid; o.target != nil && uid != "" {
+			kept[uid] = o
+		}
+	}
+	w.moved = make(map[string]string)
+	w.objects = slices.DeleteFunc(w.objects, func(o *object) bool {
+		uid := identityOf(lives[o]).uid
+		to := kept[uid]
+		if o.target != nil || uid == "" || to == nil {
+			return false
+		}
+		w.moved[o.place()] = to.place()
+		if to.former == nil {
+			fields := maps.Clone(stated[o])
+			fields["apiVersion"], fields["kind"] = to.APIVersion, to.Kind
+			to.former, stated[to] = as(to.target, o.former.Object), fields
+		}
+		return true
+	})
+}
+
+// as is an object at the place of another one.
+func as(at *resource.Info, object runtime.Object) *resource.Info {
+	return &resource.Info{Client: at.Client, Mapping: at.Mapping, Namespace: at.Namespace, Name: at.Name, Object: object}
 }
 
 // where names the kind and the place of an object as a permission does.
@@ -779,6 +861,8 @@ func (w *work) judge() {
 			others = append(others, o)
 			owners[other] = true
 		case notOwn(o.is, w.key) == "":
+		case o.former == nil && unowned && w.provesHook(&hook{object: o}): // It was a hook, and Helm replaces that without a question.
+			w.adopts = true
 		// Helm asks for the marks of an object that only the new manifest has, and an upgrade of it for the label as well.
 		case o.former == nil && (unowned || w.op == upgrades) && !w.agreed.has("unmarked", o):
 			foreign = append(foreign, o)
@@ -797,7 +881,7 @@ func (w *work) judge() {
 		}
 	case len(foreign) != 0:
 		mine.state, mine.objects = fail, idsFrom(foreign)
-		mine.text = list(names(foreign)) + " exists and has no mark of this release. Helm would take it over without a question."
+		mine.text = list(names(foreign)) + number(len(foreign), " exists and has no mark of this release. Helm would take it over without a question.", " exist and have no mark of this release. Helm would take them over without a question.")
 	}
 	w.say(mine)
 	w.saysUnmarked(unmarked)
@@ -828,11 +912,11 @@ func (w *work) sayManagers(managers map[string][]string, detail string) {
 func (w *work) saysUnmarked(of []*object) {
 	c := check{id: "unmarked", state: pass, blocks: true, text: "Every object that changes has the marks of this release."}
 	if len(of) != 0 {
+		w.adopts = true
 		c.state, c.objects = fail, idsFrom(of)
-		c.text = list(names(of)) + " has no marks of this release, though a revision names it. Somebody took them away or made it. This would write into it and mark it."
-		if len(of) > 1 {
-			c.text = strings.Replace(c.text, " has no marks", " have no marks", 1)
-		}
+		c.text = list(names(of)) + number(len(of),
+			" has no marks of this release, though a revision names it. Somebody took them away or made it. This would write into it and mark it.",
+			" have no marks of this release, though a revision names them. Somebody took these away or made the objects. This would write into them and mark them.")
 		w.needsYes(&c, "Takes over "+strings.Join(names(of), ", "))
 	}
 	w.say(c)
@@ -847,7 +931,7 @@ func (w *work) saysOfDry() {
 	}
 	w.refusedBy(&dry)
 	if len(w.immutable) != 0 {
-		fixed.state, fixed.text, fixed.objects = fail, list(names(w.immutable))+" cannot be changed in place. It has to be deleted and made again.", idsFrom(w.immutable)
+		fixed.state, fixed.text, fixed.objects = fail, list(names(w.immutable))+" cannot be changed in place. "+number(len(w.immutable), "It has", "They have")+" to be deleted and made again.", idsFrom(w.immutable)
 	}
 	w.say(dry)
 	w.say(fixed)
@@ -938,6 +1022,9 @@ func (w *work) plannedHooks() error {
 			}
 			live, err := read(info)
 			switch {
+			case event == w.op.post && slices.ContainsFunc(w.objects, func(o *object) bool { return o.place() == it.place() && o.action == remove }):
+				untried++ // The object is deleted first, and the hook makes its own then.
+				it.held = identityOf(live).uid
 			case err == nil:
 				it.exists, it.is, it.who = true, live, identityOf(live)
 				it.held = it.who.uid
@@ -951,6 +1038,7 @@ func (w *work) plannedHooks() error {
 				// Helm never deletes a definition, so it cannot make this one again.
 				case it.Kind == definition || len(h.DeletePolicies) != 0 && !slices.Contains(h.DeletePolicies, release.HookBeforeHookCreation):
 					state.state, state.text = fail, it.name()+" exists, and Helm does not remove it first. The hook would fail."
+				case slices.ContainsFunc(w.becomes, func(o *object) bool { return o.place() == it.place() }) && notOwn(live, w.key) == "": // Its own object.
 				case !w.provesHook(it):
 					w.strangeHook(it)
 				}
@@ -1013,6 +1101,9 @@ func (w *work) warn() {
 	}
 	if drifted := which(w.objects, func(o *object) bool { return o.fields.Drifted }); len(drifted) != 0 {
 		w.warnings = append(w.warnings, warning{"drift", list(names(drifted)) + " changed since revision " + strconv.Itoa(w.baseMark.revision), "The live object is not what Helm stored. Who changed it is not recorded.", idsFrom(drifted)})
+	}
+	if len(w.becomes) != 0 {
+		w.warnings = append(w.warnings, warning{"becomesHook", list(names(w.becomes)) + number(len(w.becomes), " becomes a hook", " become hooks"), "A hook replaces what is there before anything else changes. Helm does not look after it any more.", idsFrom(w.becomes)})
 	}
 	if len(w.hooks) != 0 {
 		it := warning{id: "hooks", text: "Runs " + count(len(w.hooks), "hook"), detail: "Omniview cannot tell what a hook changes. Nothing undoes it."}
@@ -1205,7 +1296,7 @@ func (o *Operations) keep(w *work) (*plan, map[string]any) {
 	now := time.Now()
 	p := &plan{
 		id: rand.Text(), op: w.op, key: w.key, storage: w.store.kind, expires: now.Add(planLives), options: w.Options, head: w.headMark, target: w.targetMark, deployed: w.deployedMark, base: w.baseMark,
-		onServer: w.onServer, objects: w.objects, hooks: w.hooks, sends: w.sends, session: w.from.Session(), other: w.other, hooked: w.hooked, agreed: w.agreesTo(), who: w.who, risks: w.risks, lost: w.lost, undone: w.undone,
+		onServer: w.onServer, objects: w.objects, hooks: w.hooks, sends: w.sends, session: w.from.Session(), other: w.other, hooked: w.hooked, agreed: w.agreesTo(), moved: w.moved, becomes: w.becomes, adopts: w.adopts, who: w.who, risks: w.risks, lost: w.lost, undone: w.undone,
 	}
 	counts := map[string]int{create: 0, change: 0, same: 0, remove: 0, keep: 0, notOurs: 0, gone: 0, unknown: 0}
 	switch w.op {

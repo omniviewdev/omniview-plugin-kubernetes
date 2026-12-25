@@ -8,7 +8,7 @@ var titles = map[string]string{
 	"pending": "Pending operation", "quiet": "Recent writes", "read": "Cluster objects", "record": "Stored record", "render": "Templates", "rollback": "Rollback on failure",
 	"run": "Running change", "served": "Served kinds", "signature": "Signature", "storage": "Record access", "target": "Target revision", "values": "Values",
 	"otherStore": "Other release store", "hookObjects": "Hook objects", "unmarked": "Unmarked objects",
-	"exists": "Existing objects", "shape": "Object shapes", "name": "Release name", "namespace": "Namespace",
+	"exists": "Existing objects", "shape": "Object shapes", "size": "Object too large", "name": "Release name", "namespace": "Namespace",
 }
 
 // warningTitles are the names of the warnings.
@@ -20,7 +20,7 @@ var warningTitles = map[string]string{
 
 	"notOurs": "Not this release's", "stays": "Left in place", "hooksSkipped": "Hooks skipped",
 
-	"deletesData": "Deletes data", "hookObjects": "Replaces existing objects", "hooks": "Hooks", "noDeployed": "Nothing deployed",
+	"deletesData": "Deletes data", "becomesHook": "Becomes a hook", "hookObjects": "Replaces existing objects", "hooks": "Hooks", "noDeployed": "Nothing deployed",
 
 	"crds": "Definitions not upgraded", "deprecated": "Deprecated chart", "downgrade": "Older chart version", "drift": "Changed in cluster", "gitops": "Managed by GitOps",
 	"leftBehind": "Left after failure", "noWait": "Does not wait", "notDeployed": "Base not deployed", "otherChart": "Another chart", "reads": "Reads while rendering", "renders": "Renders differently",

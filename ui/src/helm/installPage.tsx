@@ -3,6 +3,7 @@ import { useResolvedResourceTarget, type Value } from '@omniviewdev/runtime/ui/v
 import { useCallback, useMemo, useState } from 'react';
 
 import { newTextOf, optionParams, optionsIn, useReview } from './change';
+import { draftOf, keepDraft } from './drafts';
 import { namespacesOf, useNamespaceScope, useRecordOpen } from './host';
 import { refusalOf, usePlan, type Subject } from './operate';
 import { installPlanOf, PLAN_INSTALL, runOfRelease } from './operations';
@@ -37,18 +38,19 @@ function useTypeIn(plugin: string, connection: string | undefined, namespace: st
 /** A new release: a chart, its name, its namespace and its values, and the review of what it makes. The address can name a chart, so a list of charts can lead here. */
 export function Install({ context, objectVisual }: ReleaseProps) {
   useRecordOpen(context);
-  const { plugin, route: { params }, openPage, setParams, scope: selection } = context;
+  const { plugin, route: { params, connection: where }, openPage, setParams, scope: selection } = context, { again, namespace: given = '' } = params;
+  const [draft] = useState(() => again ? draftOf(where, { namespace: given, name: again }) : undefined);
   const { id, label, home } = usePageConnection(context), { reach } = useReach(plugin, id, id !== undefined), clock = useNow();
   const connection = useMemo(() => ({ id: id ?? '', label, releaseVisual: RELEASE_VISUAL, objectVisual }), [id, label, objectVisual]);
-  const [picked, pick] = useState<Partial<Choice>>({}), choice: Choice = { ...nothingChosen, source: 'repository', repository: params.repository ?? '', chart: params.chart ?? '', version: params.version ?? '', ...picked };
+  const [picked, pick] = useState<Partial<Choice>>(draft?.choice ?? {}), choice: Choice = { ...nothingChosen, source: 'repository', repository: params.repository ?? '', chart: params.chart ?? '', version: params.version ?? '', ...picked };
   const sources = useSources(plugin, id, choice.repository, choice.chart), { target } = sources;
 
   // The one namespace that is chosen for the connection, else the one of its context, as with Helm.
   const scope = useNamespaceScope(selection), only = scope ? namespacesOf(scope) : [];
-  const [typed, rename] = useState<Partial<ReleaseName>>({});
+  const [typed, rename] = useState<Partial<ReleaseName>>(again ? { name: again } : {});
   const release = { name: typed.name ?? proposedName(choice), namespace: typed.namespace ?? params.namespace ?? (only.length === 1 ? only[0] : home ?? 'default') };
   const wrong = nameFault(release.name) ?? namespaceFault(release.namespace), lacks = lacking(choice);
-  const { step, open, chosen, text, write, checked, blocked, discard, check, guard, line, question } = useWizard({ noun: 'install', icon: 'plus', params, setParams, choice, lacks, holds: wrong });
+  const { step, open, chosen, text, write, checked, blocked, discard, check, guard, line, question } = useWizard({ noun: 'install', icon: 'plus', params, setParams, choice, lacks, holds: wrong, draft });
 
   // A name is asked about once a person stops typing it.
   const name = useSettled(release.name, PAUSE), namespace = useSettled(release.namespace, PAUSE), settled = name === release.name && namespace === release.namespace && !wrong;
@@ -61,8 +63,7 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   const planning = unreached ? { ...made, making: false, refused: unreached } : made, { plan, refused, making } = planning;
   const { run } = useRun(useMemo(() => asking ? runOfRelease(plugin, id, about) : undefined, [asking, plugin, id, about]), reach);
   const openRun = (planned?: string) => { openPage?.({ page: RUN_PAGE, params: written({ ...about, plan: planned }) }); };
-  const { standing: whole, ...own } = useReview({ plugin, planning, subject, facts: undefined, run, reach, clock, openRun, follows: goesOn });
-  const standing = run?.source === 'live' && run.state === 'refused' && run.plan === plan?.id ? { ...whole, run: undefined } : whole;
+  const { standing, ...own } = useReview({ plugin, planning, subject, facts: undefined, run, reach, clock, openRun, follows: goesOn });
 
   const [reading, read] = useState(false), readme = useChartFile(plugin, reading && step === 'chart' ? target : undefined, choice.version || (sources.versions?.state === 'ready' ? sources.versions.items[0]?.version ?? '' : ''), 'readme');
   const defaults = useChartFile(plugin, step === 'values' && chosen?.source === 'repository' ? target : undefined, chosen?.version ?? '', 'values');
@@ -70,7 +71,7 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   const guarded = guard(standing.sent?.state === 'over' && standing.sent.outcome.status === 'ok'), change = (next: Params) => { setParams(written({ ...params, ...next })); };
   const choose = (next: Partial<Options>) => { change(optionParams({ ...options, ...next })); }, facts = { release, connection };
   const act = {
-    ...own, copy, setParams: change, openReleases: guarded(() => { openPage?.(listTarget(id)); }), openRun: guarded(own.openRun),
+    ...own, start: () => { if (chosen) keepDraft(where, about, { choice: chosen, text: checked }); own.start(); }, copy, setParams: change, openReleases: guarded(() => { openPage?.(listTarget(id)); }), openRun: guarded(own.openRun),
     openTaken: guarded(() => { openPage?.({ page: RELEASE_PAGE, params: about }); }), recoverTaken: guarded(() => { openPage?.({ page: RECOVERY_PAGE, params: about }); }),
   };
   const { fix, instead, toValues } = waysBack(planning, sources, open), planned = newTextOf(plan, params);

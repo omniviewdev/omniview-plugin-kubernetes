@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react';
 
 import type { Connection, ReleaseAct } from './facts';
 import { releaseGlyph } from './objects';
+import { brief } from './operations';
 import styles from './views.module.css';
 import { age, amount } from './words';
 
@@ -42,7 +43,7 @@ export function Readme({ title, file, copy, close }: { readonly title: string; r
   return <section className={styles.readme} aria-label={`Readme of ${title}`}><InspectorPanel title={title} meta="Readme" icon="file-text" onClose={close}>
     <Stack gap={12}>
       {copied && <div role="status"><Status role="info">{copied}</Status></div>}
-      {file.state === 'reading' ? <LoadingBody label="Readme" columns={1} /> : file.state === 'failed' ? <Notice tone="warning" title="Readme not read" description={file.reason} />
+      {file.state === 'reading' ? <LoadingBody label="Readme" columns={1} /> : file.state === 'failed' ? <Notice tone="warning" title="Readme not read">{brief(file.reason)}</Notice>
         : file.text.trim() ? <Markdown label="Readme" source={file.text} onOpenLink={url => { void copy(url).then(() => { setCopied('Address copied'); }, () => { setCopied('Copy failed'); }); }} /> : <EmptyState compact icon="file-text" title="No readme" />}
     </Stack>
   </InspectorPanel></section>;
@@ -52,5 +53,5 @@ export const ReadmeButton = ({ chart, open }: { readonly chart: string; readonly
 /** The defaults of a chart, to read beside what a person types. */
 export const Defaults = ({ file, uri }: { readonly file: ChartFile; readonly uri: string }) => <div className={styles.typed}>
   <div className={styles.editor}>{file.state === 'ready' ? <CodeEditor uri={uri} language="yaml" readOnly value={file.text} accessibleLabel="Chart defaults" />
-    : <Stack pad={12}>{file.state === 'reading' ? <LoadingBody label="Chart defaults" columns={1} /> : <Notice tone="warning" title="Chart defaults not read" description={file.reason} />}</Stack>}</div>
+    : <Stack pad={12}>{file.state === 'reading' ? <LoadingBody label="Chart defaults" columns={1} /> : <Notice tone="warning" title="Chart defaults not read">{brief(file.reason)}</Notice>}</Stack>}</div>
 </div>;

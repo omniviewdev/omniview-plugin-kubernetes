@@ -375,8 +375,12 @@ export function aboutOf({ id, objects, line, places = [], text, until }: Check):
   if (id === 'values') return line ? `line ${line}` : places.length ? plural(places.length, 'problem') : undefined;
   return id === 'render' ? /[\w./-]+\.(?:ya?ml|tpl|txt)(?:(?:, line |:)\d+)?/.exec(text)?.[0] : id === 'kubeVersion' ? /[<>=~^]+ ?v?[\d.]+\S*/.exec(text)?.[0].replace(/,$/, '') : undefined;
 }
-/** Why it is blocked, in one line. `about`: what the page knows of it beside the check. */
-export const blockLine = (check: Check, about = aboutOf(check)) => check.needs.length ? `Needs ${some(check.needs, 1)}` : [check.title, about].filter(Boolean).join(' · ');
+/** What blocks, and why, in one line. `about`: what the page knows of it beside the check, which then says enough. `needs`: every permission that lacks. */
+export function blockLine(check: Check, needs: readonly string[], about: string | undefined): { readonly title: string; readonly why?: string | undefined } {
+  if (check.needs.length) return { title: `Needs ${some(needs, 1)}` };
+  const why = about ? '' : brief(check.text).replace(/\b([A-Z]\w+)\/(?=[a-z0-9])/g, '$1 '), known = about ?? (check.until || check.places?.length || !why ? aboutOf(check) : undefined);
+  return { title: [check.title, known].filter(Boolean).join(' · '), why: why || undefined };
+}
 
 /** Without one of these there are no two manifests to compare, so the plan compares nothing. That is not the same as no change. */
 const first = ['record', 'target', 'name', 'namespace', 'crds', 'served', 'base', 'chart', 'digest', 'dependencies', 'kubeVersion', 'limits', 'values', 'render', 'shape'];

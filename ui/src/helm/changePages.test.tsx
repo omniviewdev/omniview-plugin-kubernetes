@@ -226,6 +226,11 @@ describe('an operation of another client', () => {
     expect(said().includes('r9 has no result')).toBe(!runs);
   });
 
+  it.each([['2026-12-23T19:05:00Z', 'Recovery from 19:15'], ['2026-12-23T19:09:50Z', undefined]])('says from when a recovery is possible once nothing was done for a while, last at %s', async (last, word) => {
+    await open(upgrading(last));
+    if (word) expect(said()).toContain(word); else expect(said()).not.toContain('Recovery from');
+  });
+
   it.each([['2026-12-23T19:08:30Z', 'Succeeded'], ['2026-12-23T19:09:30Z', 'Running']])('takes a hook before the objects as passed once it made a newer ReplicaSet, begun at %s: %s', async (started, word) => {
     await open(upgrading('2026-12-23T19:08:00Z', { hooks: [{ id: 'batch/Job//migrate', apiVersion: 'batch/v1', kind: 'Job', name: 'migrate', namespace: 'shop', events: ['pre-upgrade'], phase: 'Running', started }] }), moving('pending-upgrade'));
     expect(rowsIn('Hooks of this operation')).toEqual([expect.stringContaining(word)]);
@@ -411,6 +416,23 @@ describe('the review', () => {
     expect(row('held')).toContain('Why held');
     expect(row('held')).not.toContain('Not tried');
     expect(row('refused')).toContain('Not tried');
+  });
+
+  it.each([
+    [{ id: 'chart', title: 'Chart', text: 'This chart has subcharts, and Helm does not store them with the release. Choose web 1.0.0 from the repository or registry that it came from.' }, 'This chart has subcharts, and Helm does not store them with the release'],
+    [{ id: 'ownership', title: 'Object owner', objects: ['/Secret//a'], text: 'Secret/a exists and has no mark of this release. Helm would take it over without a question.' }, 'Secret a exists and has no mark of this release'],
+  ])('says beside the name of a check why it blocks: $id', async (failing, reason) => {
+    answerPlans(fresh(answers.blocked(answers.check(failing.id, 'fail', { blocks: true, ...failing }))));
+    await show('helm-rollback', { to: 'r3' });
+    const [notice] = [...document.querySelectorAll('strong')].filter(item => item.textContent === failing.title).map(item => item.parentElement!);
+    expect(notice?.textContent).toContain(reason);
+  });
+
+  it('counts the permissions that lack once', async () => {
+    answerPlans(fresh(answers.blocked(answers.check('access', 'fail', { blocks: true, needs: ['patch a in shop', 'patch b in shop', 'patch c in shop'] }))));
+    await show('helm-rollback', { to: 'r3' });
+    expect(said()).toContain('Needs patch a in shop and 2 more');
+    expect(said()).not.toContain('2 more and 2 more');
   });
 
   it('lists every object without the marks of the release before the yes to them', async () => {
@@ -707,7 +729,7 @@ describe('the run', () => {
   it('shows the step in progress, what it waits for with its limit, and the time that passes', async () => {
     await open(runs.waiting, pending);
     expect(status()).toContain('Readiness0:09 / 1:00');
-    expect(status()).toContain('ConfigMap web-config, ConfigMap web-old and 1 more');
+    expect(status()).toContain('Deployment web');
     expect(document.querySelector('header')?.textContent ?? said()).toContain('0:10');
     await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
     expect(document.querySelector('header')?.textContent ?? said()).toContain('0:13');
@@ -837,6 +859,37 @@ describe('the run', () => {
   it('draws no step of a run that succeeded as failed', async () => {
     await open(runs.succeeded, [[3, 'deployed'], [2, 'superseded'], [1, 'superseded']]);
     expect(said()).not.toContain('Failed');
+  });
+
+  it.each([
+    ['helm-rollback', 'Roll back…', { ...answers.plan(), plan: 'PLAN-REFUSED-ROLLBACK' }, { to: 'r3' }],
+    ['helm-uninstall', 'Uninstall…', { ...gone.plan, plan: 'PLAN-REFUSED-UNINSTALL', expires: '2026-12-23T19:25:00Z' }, {}],
+  ] as const)('leads from %s to the run also when that refused the plan', async (page, start, plan, params) => {
+    const release = plan.release, refused = { ...runs.refused, metadata: release, plan: plan.plan };
+    vi.setSystemTime(Date.parse('2026-12-23T19:10:10Z'));
+    fake.rows[DETAIL] = [record('helm:releases', answers.detailOf(release, [plan.head.revision, plan.head.status]))];
+    fake.rows[RUN] = [];
+    answerPlans(plan as Parameters<typeof answerPlans>[0]);
+    const answer = question();
+    const { opened } = await show(page, { ...release, ...params });
+    await press(start);
+    await answer({ status: 'ok', output: {} });
+    await tell(RUN, refused);
+    expect(opened.at(-1)).toEqual({ page: 'helm-run', params: { ...release, plan: plan.plan } });
+  });
+
+  it('names the workload that is not ready, with its Pods, and no object that is never waited for', async () => {
+    const metadata = { ...runs.waiting.metadata, name: 'hangs' }, health = { word: 'progressing', ready: 1, desired: 3, failing: [] };
+    const body = answers.detailOf(metadata, ...pending), live = 'helm.release.live', known = (value: unknown) => ({ state: 'known', value }), none = known({ items: [], more: 0 });
+    fake.rows[live] = [record('helm:releases', { metadata, revision: 3, status: 'pending-rollback', at: runs.waiting.waiting.since, health: known(health), services: none, ingresses: none, budgets: none, autoscalers: none,
+      objects: [{ id: 'apps/Deployment//web', kind: 'Deployment', name: 'web', namespace: metadata.namespace, state: 'observed', health, replicaSets: none, pods: known({ total: 3, ready: 1, more: 0, items: [] }) }] })];
+    vi.setSystemTime(Date.parse(runs.waiting.started) + 10_000);
+    fake.rows[DETAIL] = [record('helm:releases', { ...body, objects: [{ id: 'apps/Deployment//web', apiVersion: 'apps/v1', kind: 'Deployment', name: 'web' }] } as unknown as typeof body)];
+    fake.rows[RUN] = [record('helm:runs', { ...runs.waiting, metadata })];
+    await show('helm-run', metadata);
+    delete fake.rows[live];
+    expect(status()).toContain('Deployment web 1/3');
+    expect(status()).not.toContain('ConfigMap');
   });
 
   it('says that nothing was changed when the check refused, and offers another plan only', async () => {
@@ -1412,6 +1465,49 @@ describe('an upgrade and an install', () => {
       expect(editor().value).toBe(TYPED);
     });
 
+    it('says that the run refused a plan that the host had taken, and plans again with the same text', async () => {
+      const plan = fresh(stored());
+      serve(fresh(stored()), plan);
+      const answer = question();
+      const { opened } = await show('helm-upgrade');
+      await press('Values');
+      await type(TYPED);
+      await press('Review');
+      await press('Upgrade…');
+      await answer({ status: 'ok', output: {} });
+      await tell(RUN, { ...upgrades.run('refused', { ended: '2026-12-23T19:10:09Z', outcome: { code: 'planDiffers', text: 'Secret/checkout-key changed since the plan was made. Nothing was changed.', applied: 0, notApplied: 2, unknown: 0, stillRunning: [], notReady: [], rolledBack: 'no' }, record: null }), plan: plan.plan });
+      expect(opened).toEqual([]);
+      expect(said()).toContain('Refused: Secret/checkout-key changed since the plan was made');
+      expect(said()).not.toContain('Upgrade started');
+      await press('Plan again');
+      await goTo('Values');
+      expect(editor().value).toBe(TYPED);
+    });
+
+    it('comes back from a run that failed with the chart, the version and the values of it', async () => {
+      const plan = fresh(stored()), metadata = answers.release;
+      serve(plan, fresh(stored()));
+      question();
+      await show('helm-upgrade');
+      await press('Values');
+      await type(TYPED);
+      await press('Review');
+      await press('Upgrade…');
+      cleanup();
+      fake.rows[DETAIL] = [record('helm:releases', answers.detail([8, 'failed'], [6, 'deployed']))];
+      fake.rows[RUN] = [record('helm:runs', { ...upgrades.rolledBack('succeeded', { run: 'RUN-AGAIN' }), metadata })];
+      const { opened } = await show('helm-run');
+      await press('Plan again…');
+      const { page, params } = opened.at(-1)!;
+      expect(page).toBe('helm-upgrade');
+      expect(JSON.stringify(params)).not.toContain('s3cret');
+      cleanup();
+      fake.rows[RUN] = [];
+      serve(fresh(stored()));
+      await show('helm-upgrade', params);
+      expect(editor().value).toBe(TYPED);
+    });
+
     it('says that nothing was started where the host has no window to ask in', async () => {
       const page = review(stored());
       const { opened } = await page, answer = question();
@@ -1438,6 +1534,12 @@ describe('an upgrade and an install', () => {
       question();
       await press('Stop upgrade…');
       expect(sentTo(start)).toEqual([{ action: 'helm.run.stop', type: 'helm:runs', input: { run: 'RUN-ONE' } }]);
+    });
+
+    it('names what an upgrade left because it is not of the release', async () => {
+      const failed = upgrades.rolledBack('succeeded', { run: 'RUN-LEFT' }) as unknown as { readonly metadata: typeof answers.release; readonly steps: readonly object[] };
+      await follow({ ...failed, steps: [...failed.steps, { id: 'apply:/ConfigMap//old', phase: 'apply', kind: 'object', name: 'ConfigMap/old', object: '/ConfigMap//old', state: 'passed', result: 'notOurs', text: '' }] } as typeof failed);
+      expect(rowsIn('Left in cluster')).toEqual(['ConfigMap oldNot ours']);
     });
 
     it('shows the rollback as a second part while it works, with one stop for both', async () => {
@@ -1741,7 +1843,7 @@ describe('an upgrade and an install', () => {
     it('names what exists already and who has it, and offers no way to take it over', async () => {
       await openReal(installed.planObjectExists);
       await press('Review');
-      expect(said()).toContain('Existing objects · ConfigMap web-config');
+      expect(said()).toContain('ConfigMap web-config exists');
       expect(document.querySelector('tbody [aria-label^="Exists already"]')).not.toBeNull();
       expect(isOff('Install…')).toBe(true);
     });
@@ -1845,7 +1947,7 @@ describe('an upgrade and an install', () => {
       expect(buttons('Open Job')).toHaveLength(0);
       expect(buttons('Open release')).toHaveLength(0);
       await press('Install again…');
-      expect(opened.at(-1)).toEqual({ page: 'helm-install', params: { namespace: installed.uninstalled.metadata.namespace } });
+      expect(opened.at(-1)).toMatchObject({ page: 'helm-install', params: { namespace: installed.uninstalled.metadata.namespace, again: installed.uninstalled.metadata.name } });
     });
 
     it('names what a failed install left, with the way to each, and goes on with an upgrade, because the name is taken', async () => {
@@ -1979,7 +2081,7 @@ describe('an uninstall', () => {
 
   it('asks for a yes that names its risk, sends it for that plan alone, and takes it back', async () => {
     await review(gone.planHookName as unknown as typeof gone.plan, {}, gone.planHookNameAccepted, gone.planHookName);
-    expect(said()).toContain('Hook objects · ConfigMap shared');
+    expect(said()).toContain('ConfigMap shared exists with the name of a hook');
     expect(said()).toContain('Accept the risk first');
     await press('Accept risk…');
     expect(said()).toContain('Helm deletes them before the hook runs');

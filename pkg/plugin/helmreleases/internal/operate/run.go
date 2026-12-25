@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -315,7 +316,10 @@ func (r *Run) dirty() bool {
 			}
 		}
 	}
-	return false
+	// A hook that took the place of an object replaced it.
+	return slices.ContainsFunc(r.plan.hooks, func(h *hook) bool {
+		return h.who.uid != h.held && slices.ContainsFunc(r.plan.becomes, func(o *object) bool { return o.place() == h.place() })
+	})
 }
 
 // lostData names what this run deleted and what had data in it.

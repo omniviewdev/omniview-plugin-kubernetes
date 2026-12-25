@@ -2,6 +2,7 @@ package helm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,8 +15,10 @@ import (
 )
 
 // maxIndexBytes bounds a repository index file. Refresh refuses to store a
-// larger index, so every index that was refreshed successfully can be read.
-const maxIndexBytes = 16 << 20
+// larger index, so every index that was refreshed successfully can be read. The
+// largest public one, of Bitnami, has 27 MiB. maxParsedIndexBytes keeps one of
+// this size.
+const maxIndexBytes = 32 << 20
 
 // transferTimeout is the HTTP timeout for one Helm transfer: Helm's own default,
 // shortened to the caller's remaining deadline. An already finished context is
@@ -92,7 +95,7 @@ func downloadRepoIndex(ctx context.Context, entry *repo.Entry, settings *cli.Env
 		return "", err
 	}
 	if info.Size() > maxIndexBytes {
-		return "", fmt.Errorf("Helm index exceeds 16 MiB")
+		return "", errors.New("the Helm index exceeds 32 MiB")
 	}
 	finalIndex := filepath.Join(settings.RepositoryCache, helmpath.CacheIndexFile(entry.Name))
 	// The chart name list is an optional completion aid; keep it with its index.

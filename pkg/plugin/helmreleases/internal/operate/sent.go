@@ -41,17 +41,40 @@ type shown struct {
 	entries []manifests.Entry
 	// odd says that a document is no plain object and no plain list of them.
 	odd bool
+	// large says what is too long to be read.
+	large string
 }
 
 func show(manifest string) shown {
 	var out shown
 	large, cut := manifests.Exactly(manifest, func(document []byte) {
+		if manifests.Dense(document) {
+			out.large = "A document has more values than Omniview reads. Use the Helm client."
+			return
+		}
 		var parser manifests.Parser
 		found, ok := parser.Whole(document)
 		out.entries, out.odd = append(out.entries, found...), out.odd || !ok
 	})
-	out.odd = out.odd || large != 0 || cut
+	switch {
+	case cut && len(manifest) > manifests.MaxManifest:
+		out.large = "The manifest has more than " + strconv.Itoa(manifests.MaxManifest>>20) + " MiB of text. Use the Helm client."
+	case large != 0:
+		out.large = "A document has more than " + strconv.Itoa(manifests.MaxDocument>>20) + " MiB of text. Use the Helm client."
+	default:
+		out.odd = out.odd || cut
+	}
 	return out
+}
+
+// unsendable names an object that is longer than an API server takes.
+func (s shown) unsendable() string {
+	for _, e := range s.entries {
+		if size, err := e.Size(); err == nil && size > manifests.MaxObject {
+			return e.Kind + "/" + e.Name + " has " + strconv.FormatFloat(float64(size)/(1<<20), 'f', 1, 64) + " MiB as JSON. An API server takes " + strconv.Itoa(manifests.MaxObject>>20) + " MiB at most."
+		}
+	}
+	return ""
 }
 
 // covers adds the objects that the client read to those that may be sent, and names the first one that was not shown as
@@ -163,10 +186,14 @@ func sameNumbers(value any) any {
 // coverage is the check that everything is shown, for each manifest and each hook that Helm will read.
 type coverage struct {
 	odd    bool
+	large  string
 	hidden string
 }
 
 func (s coverage) check() check {
+	if s.large != "" { // What was cut off can look odd as well.
+		return check{id: "size", state: fail, blocks: true, text: s.large}
+	}
 	out := check{id: "shape", state: pass, blocks: true, text: "Every object is shown."}
 	if s.odd {
 		out.state, out.text = fail, "A document is a list in disguise, or is no object. It can hide others."

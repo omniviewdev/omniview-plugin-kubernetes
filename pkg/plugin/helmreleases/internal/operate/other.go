@@ -95,7 +95,11 @@ func (w *work) theirsAway() (map[string]bool, error) {
 		if err != nil && !errors.Is(err, errUnreadable) && !apierrors.IsForbidden(err) {
 			return nil, err
 		}
-		if err != nil || show(r.Manifest).odd {
+		manifest := ""
+		if err == nil {
+			manifest = r.Manifest
+		}
+		if it := show(manifest); err != nil || it.odd || it.large != "" {
 			c.state, c.text = unknown, "Revision "+strconv.Itoa(m.revision)+" of this name in the "+b.name()+" cannot be read. Nobody knows what it names."
 			w.needsYes(&c, "Revision "+strconv.Itoa(m.revision)+" of this name in the "+b.name()+" could not be read")
 			continue
@@ -196,7 +200,7 @@ func (w *work) saysHookObjects() {
 	if len(w.strange) != 0 {
 		names, ids := names(w.strange), idsFrom(w.strange)
 		c.state, c.objects = fail, ids
-		c.text = list(names) + " exists with the name of a hook. Nothing proves that the hook made it, and Helm deletes it first."
+		c.text = list(names) + number(len(names), " exists with the name of a hook. Nothing proves that the hook made it, and Helm deletes it first.", " exist with the names of hooks. Nothing proves that the hooks made them, and Helm deletes them first.")
 		w.needsYes(&c, "Hooks replace "+strings.Join(names, ", "))
 		w.warnings = append(w.warnings, warning{"hookObjects", "Hooks replace " + list(names), "Look at what is there now. It is deleted before the hook runs.", ids})
 	}
@@ -259,8 +263,14 @@ func hookedBy(r *Run) map[string]string {
 		out[at] = uid
 	}
 	for _, h := range r.plan.hooks {
-		if h.who.uid != "" && h.who.uid != h.held {
-			out[h.place()] = h.who.uid
+		uid, held := h.who.uid, h.held
+		for _, o := range r.plan.objects { // The run kept one identity for both: the object was deleted, and the hook made its own.
+			if o.place() == h.place() {
+				uid = o.who.uid
+			}
+		}
+		if uid != "" && uid != held {
+			out[h.place()] = uid
 		}
 	}
 	return out

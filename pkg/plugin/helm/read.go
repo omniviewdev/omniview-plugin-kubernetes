@@ -2,6 +2,7 @@ package helm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -63,7 +64,7 @@ func loadIndex(name string) (*repo.IndexFile, error) {
 		return nil, e
 	}
 	if info.Size() > maxIndexBytes {
-		return nil, fmt.Errorf("Helm index exceeds 16 MiB")
+		return nil, errors.New("the Helm index exceeds 32 MiB")
 	}
 	if index := parsedIndexes.get(path, info); index != nil {
 		return index, nil

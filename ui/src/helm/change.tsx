@@ -5,13 +5,13 @@ import { useRecordOpen } from './host';
 import { send, useSent, type Planning, type Subject } from './operate';
 import { runOfRelease } from './operations';
 import type { ReleaseProps } from './pages';
-import { INSTALL_PAGE, RECOVERY_PAGE, RELEASE_PAGE, releasesNamed, ROLLBACK_PAGE, RUN_PAGE, UNINSTALL_PAGE, UPGRADE_PAGE } from './releases';
+import { RECOVERY_PAGE, RELEASE_PAGE, releasesNamed, ROLLBACK_PAGE, RUN_PAGE, UNINSTALL_PAGE, UPGRADE_PAGE } from './releases';
 import { missingOf } from './snapshot';
 import { useNow, useRun, type Reach } from './source';
 import { copy, listTarget, useRelease, written } from './useRelease';
 import type { AskedText } from './views/compared';
 import { known, type Asked, type Params, type ReleaseFacts, type StoredObject, type StoredText } from './views/facts';
-import { acceptedIn, beyondIn, isActive, isOver, lossIn, usual, type ChangePlan, type Check, type LiveRun, type Loss, type Mark, type Operation, type Options, type PlannedHook, type PlannedObject, type Run, type Standing } from './views/operations';
+import { acceptedIn, beyondIn, isActive, isOver, lossIn, usual, type ChangePlan, type Check, type LiveRun, type Loss, type Mark, type Operation, type Options, type PlannedHook, type PlannedObject, type Run, type Sent, type Standing } from './views/operations';
 import { MissingRelease } from './views/release';
 import { rev } from './views/words';
 
@@ -28,7 +28,7 @@ export function useChange({ context, objectVisual }: ReleaseProps, counting = fa
   const act = {
     copy, openReleases: () => { openPage?.(listTarget(id)); }, openRelease: () => { openPage?.({ page: RELEASE_PAGE, params: release }); },
     openRun: (plan?: string) => { openPage?.({ page: RUN_PAGE, params: written({ ...release, plan }) }); }, review: (to: number) => { openPage?.({ page: ROLLBACK_PAGE, params: { ...release, to: rev(to) } }); },
-    upgrade: () => { openPage?.({ page: UPGRADE_PAGE, params: release }); }, install: () => { openPage?.({ page: INSTALL_PAGE, params: { namespace } }); }, openNotes: () => { openPage?.({ page: RELEASE_PAGE, params: { ...release, sheet: 'notes' } }); },
+    upgrade: () => { openPage?.({ page: UPGRADE_PAGE, params: release }); }, openNotes: () => { openPage?.({ page: RELEASE_PAGE, params: { ...release, sheet: 'notes' } }); },
     uninstall: () => { openPage?.({ page: UNINSTALL_PAGE, params: release }); },
     // What storage says of an operation of another client is no reason yet: it can be at work.
     recover: (facts?.pending?.stuck || (followed.run?.source === 'live' && followed.run.recoverable)) && !isActive(followed.run) ? () => { openPage?.({ page: RECOVERY_PAGE, params: release }); } : undefined,
@@ -88,7 +88,11 @@ export function useReview<T extends ChangePlan>({ plugin, planning, subject, fac
   const open = useRef(openRun);
   useEffect(() => { open.current = openRun; });
   useEffect(() => { if (mine && !went.current) { went.current = true; open.current(plan?.id); } }, [mine, plan?.id]);
-  const standing: Standing<T> = { ...planning, sent, run, moved, away: awayFor(reach, facts), now };
+  // The host takes a plan before the check at its start. When that check refuses it, only the run says so, and a page that stays says it in the place of the start.
+  const refused = own?.state === 'refused' && follows?.(own) === false ? own : undefined;
+  const told: Sent | undefined = refused && sent && !(sent.state === 'over' && sent.outcome.status === 'error')
+    ? { state: 'over', at: refused.ended ?? now, outcome: { status: 'error', code: 'CONFLICT', message: refused.outcome?.text ?? 'The plan does not hold' } } : sent;
+  const standing: Standing<T> = { ...planning, sent: told, run: refused ? undefined : run, moved, away: awayFor(reach, facts), now };
   return {
     standing,
     openRun: () => { openRun(own && plan?.id); },

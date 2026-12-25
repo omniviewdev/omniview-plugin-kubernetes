@@ -4,7 +4,7 @@ import { useState, type ReactNode } from 'react';
 import { ChartList, ChosenChart, type Found } from './charts';
 import { digestFault, referenceFault, versionFault, type Choice } from './choice';
 import type { Connection, Revision } from './facts';
-import type { Source } from './operations';
+import { brief, type Source } from './operations';
 import { Age } from './parts';
 import styles from './views.module.css';
 import { local, rev } from './words';
@@ -42,7 +42,7 @@ function VersionList({ now, base, choice, change, versions }: Pick<ChartProps, '
   return <SectionCard title="Version" count={versions.state === 'ready' ? versions.total : undefined} actions={items.length > SHOWN && <SearchField label="Find a version" placeholder="Find a version" size="row" value={query} onValueChange={setQuery} />}>
     <Stack gap={8}>
       {versions.state === 'reading' && <LoadingBody label="Versions" columns={2} />}
-      {versions.state === 'failed' && <Stack pad={12}><Notice tone="warning" title="Versions not read" description={versions.reason} /></Stack>}
+      {versions.state === 'failed' && <Stack pad={12}><Notice tone="warning" title="Versions not read">{brief(versions.reason)}</Notice></Stack>}
       {versions.state === 'ready' && (listed.length ? <ListRows label={`Versions of ${choice.chart}`} rows={listed.map(({ version, app, at, deprecated, kube }) => ({
         id: version, selected: version === choice.version, icon: <Icon name={version === choice.version ? 'circle-dot' : 'circle'} />, title: version,
         detail: [app && `App ${app}`, kube && `Kubernetes ${kube}`].filter(Boolean).join(' · ') || undefined, tip: at && local(at), onActivate: () => { change({ version }); },

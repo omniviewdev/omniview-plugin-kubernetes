@@ -114,6 +114,7 @@ export function Changes({ plan, noun, connection, loss, openText }: ChangesProps
         <Mark object={object} />{inside ? <MiddleEllipsis>{object.ref.name}</MiddleEllipsis> : <ResourceRef kind={object.ref.kind} name={object.ref.name} {...glyphOf(connection, object.ref)} />}
         {loss?.objects.includes(object.id) && <Badge status="error" label={loss.sure ? 'Deletes data' : 'May delete data'} />}
         {loss?.later.includes(object.id) && <Badge status="error" label={`Data deleted on ${undoOf(operation)}`} />}
+        {(object.action === 'keep' || object.action === 'notOurs') && <Text tone="muted">{actionWord(object.action)}</Text>}
         {object.unsteady && <Badge status="attention" label="Renders differently each time" />}
         {!settled.has(object.action) && (object.reason ?? (!object.tried && (object.action === 'create' || object.action === 'change'))) && <Badge icon="circle-help" label="Not tried" detail={object.reason} />}
       </span> },

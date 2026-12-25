@@ -149,7 +149,7 @@ func changeActions() []sdkaction.Descriptor {
 		ID: operate.InstallAction, Group: "helm", Order: 30, Label: "Install", Description: "Install a chart as a plan says. The run tells each step.", Icon: "package-plus",
 		Scope: sdkaction.ScopeType, Effect: sdkaction.EffectWrite, Streaming: true, Cancellation: sdkaction.CancellationStop, DeadlineSeconds: longest, Presentation: hidden(false),
 		Confirmation: &sdkaction.Confirmation{
-			Title:   "Install this chart?",
+			Title:   "Install {params.chart} as {params.release}?",
 			Message: "Makes the reviewed release. Existing objects are not changed.",
 			Label:   "Install",
 		},

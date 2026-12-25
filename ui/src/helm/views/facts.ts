@@ -231,6 +231,8 @@ export type ReleaseFacts = {
     readonly run?: { readonly label: string; readonly seen: boolean } | undefined;
     /** Nothing was heard of it for so long that its client may be gone. Only then is a recovery offered. */
     readonly stuck: boolean; readonly since?: string | undefined;
+    /** When that is so, if nothing more is heard of it. */
+    readonly quietAt?: string | undefined;
   } | undefined;
   /** The revision to offer first in a rollback review. */
   readonly rollback?: { readonly to: number } | undefined;

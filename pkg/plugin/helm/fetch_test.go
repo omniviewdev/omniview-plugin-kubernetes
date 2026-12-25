@@ -213,7 +213,7 @@ func TestDownloadRepoIndexStagesChecksSizeAndKeepsPreviousIndex(t *testing.T) {
 		}
 	}
 	_, err = downloadRepoIndex(context.Background(), entry, settings)
-	require.ErrorContains(t, err, "exceeds 16 MiB")
+	require.ErrorContains(t, err, "exceeds 32 MiB")
 	after, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, before, after, "previous index must survive a rejected refresh")

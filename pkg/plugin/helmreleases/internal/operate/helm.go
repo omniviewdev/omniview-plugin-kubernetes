@@ -731,6 +731,11 @@ func (x *execution) touch(info *resource.Info) *attempt {
 	return x.acts.begin(x.who[placeOf(info)], at)
 }
 
+// early says that a hook which ran before anything was applied has this place.
+func (x *execution) early(place string) bool {
+	return slices.ContainsFunc(x.plan.hooks, func(h *hook) bool { return h.before() && h.place() == place })
+}
+
 func objectName(info *resource.Info) string {
 	return info.Mapping.GroupVersionKind.Kind + "/" + info.Name
 }
@@ -818,7 +823,11 @@ func (c *client) Update(former, target kube.ResourceList, options ...kube.Client
 		id := "apply:" + x.names[placeOf(info)]
 		x.begin(id, apply)
 		attempt := c.touch(info)
-		did, err := applies(x.acts.client, former.Get(info), info, options)
+		was := former.Get(info)
+		if at := slices.IndexFunc(former, func(o *resource.Info) bool { return x.plan.moved[placeOf(o)] == placeOf(info) }); at >= 0 {
+			was = as(info, former[at].Object)
+		}
+		did, err := applies(x.acts.client, was, info, options)
 		if did != nil {
 			all.Updated = append(all.Updated, did.Updated...)
 			if attempt.made { // Nothing that this run did not make is ever cleaned up.
@@ -827,7 +836,7 @@ func (c *client) Update(former, target kube.ResourceList, options ...kube.Client
 		}
 		created := did != nil && len(did.Created) != 0
 		if err != nil {
-			c.notApplied(id, former.Get(info), info, attempt, options, err)
+			c.notApplied(id, was, info, attempt, options, err)
 			return all, err
 		}
 		result := "changed"
@@ -842,6 +851,9 @@ func (c *client) Update(former, target kube.ResourceList, options ...kube.Client
 	for _, info := range former.Difference(target) {
 		if why := c.halted(); why != nil {
 			return all, why
+		}
+		if x.plan.moved[placeOf(info)] != "" || x.early(placeOf(info)) {
+			continue // It is the one that was just applied, or a hook made it.
 		}
 		id := "apply:" + x.names[placeOf(info)]
 		if at := slices.IndexFunc(x.plan.objects, func(o *object) bool { return o.place() == placeOf(info) }); at < 0 || x.plan.objects[at].action == notOurs {
@@ -1044,6 +1056,9 @@ func (c *client) deleteHook(list kube.ResourceList, policy metav1.DeletionPropag
 		return nil, []error{errNoPlan}
 	}
 	attempt := c.touch(list[0])
+	if attempt.at != nil {
+		attempt.at.ours = false // A hook has no marks. Its identity is that of the plan, or of what this run made.
+	}
 	did, errs := c.Client.Delete(list, policy)
 	if len(errs) == 0 {
 		return did, nil // It is gone when the wait for it ends.

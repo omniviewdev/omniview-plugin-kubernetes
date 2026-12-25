@@ -1,18 +1,19 @@
 import { jsonToValue, type Value } from '@omniviewdev/runtime/ui/v2';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { awayFor, optionParams, optionsIn, storageIn, textOf, useChange, useMoved, useReview } from './change';
+import { dropDraft } from './drafts';
 import { send, usePlan, useSent } from './operate';
 import { PLAN_RECOVERY, PLAN_ROLLBACK, PLAN_UNINSTALL, recoveryPlanOf, rollbackPlanOf, STOP, uninstallPlanOf } from './operations';
 import type { ReleaseProps } from './pages';
-import { RELEASE_PAGE } from './releases';
+import { INSTALL_PAGE, RELEASE_PAGE, UPGRADE_PAGE } from './releases';
 import { useNow } from './source';
-import { useKept, useStored } from './useRelease';
+import { useKept, useStored, written } from './useRelease';
 import { homeOf } from './views/facts';
 import { refIn, type LiveRun } from './views/operations';
 import { Recovery } from './views/recovery';
 import { NoTarget, Review } from './views/review';
-import { RunView } from './views/run';
+import { notReadyIn, RunView } from './views/run';
 import { UninstallReview } from './views/uninstall';
 
 // The pages of a change of a release. Each of them follows the release and its run, so that a page never says more than those two do.
@@ -51,18 +52,24 @@ export function Uninstall(props: ReleaseProps) {
 }
 
 export function Rollout(props: ReleaseProps) {
-  const { objectTarget, context: { openPage } } = props;
+  const { objectTarget, context: { openPage, route: { connection: where } } } = props;
   const { plugin, params, release, act, missing, facts: read, connection, run, record, reading, now } = useChange(props, true);
   // What this page saw step by step stays when a later answer knows less.
   const [seen, setSeen] = useState<LiveRun>();
   if (run?.source === 'live' && run !== seen) setSeen(run);
   const about = run?.source === 'live' ? `stop ${run.id}` : undefined, sent = useSent(about, record, STOP);
+  const done = run?.source === 'live' && run.state === 'succeeded';
+  useEffect(() => { if (done) dropDraft(where, release); }, [done, where, release]);
   // An uninstall takes the release away in the middle of a run. What the run did stays to be read.
   const facts = read ?? (run?.source === 'live' || seen ? { release, connection } : undefined);
   if (!facts) return missing;
   const home = homeOf(facts.release);
-  return <RunView facts={facts} run={{ run, seen, sent, now, lost: reading.state === 'lost' ? reading : undefined, denied: reading.state === 'denied', reading: reading.state === 'reading', replaced: params.plan !== undefined && run?.source === 'live' && run.plan !== params.plan }} act={{
-    ...act,
+  const again = ({ operation, options }: LiveRun) => {
+    const with_ = { ...optionParams(options), step: 'values' };
+    openPage?.(operation === 'install' ? { page: INSTALL_PAGE, params: written({ ...with_, namespace: release.namespace, again: release.name }) } : { page: UPGRADE_PAGE, params: written({ ...with_, ...release, again: '1' }) });
+  };
+  return <RunView facts={facts} run={{ run, seen, sent, now, notReady: read ? notReadyIn(read) : [], lost: reading.state === 'lost' ? reading : undefined, denied: reading.state === 'denied', reading: reading.state === 'reading', replaced: params.plan !== undefined && run?.source === 'live' && run.plan !== params.plan }} act={{
+    ...act, again,
     stop: () => { if (record && about && run?.source === 'live') send(plugin, record, about, { action: STOP, input: jsonToValue({ run: run.id }) }); },
     openObject: object => { const ref = refIn(object), target = ref && objectTarget({ ...ref, namespace: ref.namespace ?? home }); return target && openPage ? () => { openPage(target); } : undefined; },
   }} />;

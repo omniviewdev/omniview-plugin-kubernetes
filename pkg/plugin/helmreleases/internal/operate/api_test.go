@@ -58,6 +58,8 @@ type api struct {
 	careless bool
 	// blind has it fail for what begins with this path.
 	blind string
+	// mirror has it serve every object of the core group by a second group as well, as Kubernetes does with events.
+	mirror bool
 	// homes has it refuse an object whose namespace does not exist.
 	homes bool
 
@@ -100,6 +102,9 @@ func (a *api) kinds() map[string][]string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	out := maps.Clone(served)
+	if a.mirror {
+		out[mirrored] = served["v1"]
+	}
 	for path, object := range a.objects {
 		if strings.HasPrefix(path, definitionsAt) {
 			of, kind := kindOf(object)
@@ -237,8 +242,30 @@ func changes(r *http.Request, body []byte) bool {
 	return !slices.Equal(r.URL.Query()["dryRun"], []string{"All"})
 }
 
+const mirrored = "mirror.test/v1"
+
 func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.Trim(r.URL.Path, "/")
+	if at, ok := strings.CutPrefix(path, "apis/"+mirrored+"/"); ok && a.mirror {
+		body, _ := io.ReadAll(r.Body)
+		body = bytes.ReplaceAll(body, []byte(mirrored), []byte("v1"))
+		to := r.Clone(r.Context())
+		to.URL.Path, to.Body, to.ContentLength = "/api/v1/"+at, io.NopCloser(bytes.NewReader(body)), int64(len(body))
+		recorder := httptest.NewRecorder()
+		a.ServeHTTP(recorder, to)
+		answered := recorder.Body.Bytes()
+		if recorder.Code < 300 {
+			var object map[string]any
+			if json.Unmarshal(answered, &object) == nil && object["kind"] != "Status" {
+				object["apiVersion"] = mirrored
+				answered, _ = json.Marshal(object)
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(recorder.Code)
+		_, _ = w.Write(answered)
+		return
+	}
 	sent, _ := io.ReadAll(r.Body)
 	r.Body = io.NopCloser(bytes.NewReader(sent))
 	a.mu.Lock()

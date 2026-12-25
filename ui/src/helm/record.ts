@@ -1,7 +1,7 @@
 import { count, each, instant, members, sentence, textOf, type Fields } from './fields';
 import { healthIn, liveOf } from './live';
 import { absent, apiVersionOf, idOf, isUnanswered, known, masked, text as shown, unknown, valueOf, type ChangedObject, type ChangeSet, type Connection, type FieldChange, type HookMember, type Known, type LiveObject, type Member, type ObjectId, type ObjectRef, type Place, type Reading, type ReleaseFacts, type ReleaseName, type ReleaseRow, type Revision, type StoredObject, type StoredText, type Twin } from './views/facts';
-import { helmStatusOf, hookStatusOf, isPending, isStuck, sawFail } from './views/words';
+import { helmStatusOf, hookStatusOf, isPending, isStuck, quietAt, sawFail } from './views/words';
 
 // The one way from a record of the backend to what the views may know. It copies display fields
 // by name and keeps nothing of the body, so a field that the backend should not have sent never gets further.
@@ -209,7 +209,7 @@ export function factsOf(row: ReleaseRow, body: unknown, { connection, now, readi
   const deployed = all.find(({ status }) => status === 'Deployed');
   // Helm writes the record when the operation begins and around each hook.
   const began = head.status === 'Uninstalling' ? instant(fields.deleted) : head.at;
-  const stuck = isStuck({ status: head.status, health: live ? dated(live.health) : row.health, traces: [began, ...hooks.flatMap(({ hook: { from, to } }) => [from, to])] }, now);
+  const traces = [began, ...hooks.flatMap(({ hook: { from, to } }) => [from, to])], stuck = isStuck({ status: head.status, health: live ? dated(live.health) : row.health, traces }, now);
   const listed = distinct(objects), back = items.find(item => item.number !== head.number && item.unusable === undefined);
   return {
     connection, release, visual: row.visual, now, reading, observedAt: followed ? undefined : live?.at, head, deployed,
@@ -219,7 +219,7 @@ export function factsOf(row: ReleaseRow, body: unknown, { connection, now, readi
     pods: live ? dated(live.pods) : answer === notRead.health ? notRead.pods : why, traffic: live ? dated(live.traffic) : answer === notRead.health ? notRead.traffic : why, routes: live?.routes,
     members: [...listed, ...(live?.made.map((item): Member => ({ ...item, live: dated(item.live) })) ?? []), ...distinct(hooks)],
     coverage: { revision: row.revision, manifest: objects.length + moreObjects, observed: live ? listed.filter(({ live }) => valueOf(live)).length : undefined, denied: listed.filter(({ live }) => live.state === 'denied').map(({ id }) => id), moreObjects, moreHooks: count(fields.moreHooks), unidentified: count(fields.skipped), cut: fields.manifestCut === true },
-    ...(isPending(head.status) ? { pending: { stuck, since: began } } : {}),
+    ...(isPending(head.status) ? { pending: { stuck, since: began, quietAt: quietAt(traces) } } : {}),
     ...(back ? { rollback: { to: back.number } } : {}),
     record: {
       storage: storageOf(fields.storage), also: alsoOf(fields.also), firstDeployed: instant(fields.firstDeployed), deleted: instant(fields.deleted), description: textOf(fields.chartDescription), deprecated: fields.deprecated === true,
