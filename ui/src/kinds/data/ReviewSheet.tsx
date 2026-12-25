@@ -1,4 +1,4 @@
-import { Button, Chip, DiffEditor, ErrorBody, FormActions, Notice, Sheet, type ChipTone } from '@omniviewdev/kit';
+import { Button, Chip, DiffEditor, ErrorBody, Sheet, type ChipTone } from '@omniviewdev/kit';
 import { useId, useState } from 'react';
 
 import { bytesText } from '../fields';
@@ -6,11 +6,10 @@ import { bytesText } from '../fields';
 import { textOfContent } from './content';
 import styles from './data.module.css';
 import { detect } from './detect';
-import type { Problem } from './draft';
 import type { ReviewItem, ReviewKind } from './review';
 
-// The review of what is about to be written: one line for each key that changed, what was done to it, and the comparison of its text when the page holds both sides. A Secret's values stay covered here too: its comparison is
-// opened for a key by a press, and put away by another. The save is the one filled command of the sheet; what stops it is said where the person reads the sheet, and the commands beside it say why they cannot run.
+// What the draft would change, for the person who asks: one line for each key that changed, what was done to it, and the comparison of its text when the page holds both sides. A Secret's values stay covered here
+// too: its comparison is opened for a key by a press, and put away by another.
 
 const KIND: Readonly<Record<ReviewKind, { readonly label: string; readonly tone: ChipTone }>> = {
   added: { label: 'Added', tone: 'success' },
@@ -22,17 +21,8 @@ const KIND: Readonly<Record<ReviewKind, { readonly label: string; readonly tone:
 export type ReviewSheetProps = {
   readonly noun: string;
   readonly items: readonly ReviewItem[];
-  /** What stops the save: shown at the head of the sheet, and the save does not run. */
-  readonly problems: readonly Problem[];
   /** The values are covered until a press: a Secret's. */
   readonly covered: boolean;
-  /** What the person should know before this save. */
-  readonly warning: string | undefined;
-  /** The save is out: the sheet cannot be left and the save does not start twice. */
-  readonly saving: boolean;
-  /** Why the last save did not happen, in the words of its class. */
-  readonly error: string | undefined;
-  readonly onSave: () => void;
   readonly onClose: () => void;
 };
 
@@ -81,33 +71,10 @@ function Item({ item, covered }: { readonly item: ReviewItem; readonly covered: 
   );
 }
 
-export function ReviewSheet({ noun, items, problems, covered, warning, saving, error, onSave, onClose }: ReviewSheetProps) {
-  const stopped = problems[0]?.message;
+export function ReviewSheet({ noun, items, covered, onClose }: ReviewSheetProps) {
   return (
-    <Sheet
-      title="Review changes"
-      meta={`${noun} · ${String(items.length)} ${items.length === 1 ? 'key' : 'keys'}`}
-      icon="git-compare"
-      size="wide"
-      onClose={onClose}
-      closeDisabledReason={saving ? 'Saving' : undefined}
-      footer={
-        <FormActions
-          lead={error === undefined ? undefined : <span className={styles.problem} role="alert" data-ov-prose="data">{error}</span>}
-          cancel={{ label: 'Back', onSelect: onClose }}
-          primary={{ label: 'Save', icon: 'check', busy: saving, disabledReason: stopped, onSelect: onSave }}
-        />
-      }
-    >
-      {warning === undefined ? null : <Notice tone="warning">{warning}</Notice>}
+    <Sheet title="Changes" meta={`${noun} · ${String(items.length)} ${items.length === 1 ? 'key' : 'keys'}`} icon="git-compare" size="wide" onClose={onClose}>
       {typeof DiffEditor !== 'function' ? <ErrorBody title="Comparison unavailable" message="This version of Omniview has no comparison." /> : null}
-      {problems.length === 0 ? null : (
-        <ul className={styles.review} aria-label="Problems">
-          {problems.map((problem) => (
-            <li key={`${problem.id ?? ''}:${problem.kind}`} className={styles.problem} role="alert">{problem.message}</li>
-          ))}
-        </ul>
-      )}
       <ol className={styles.review} aria-label="Changes">
         {items.map((item) => <Item key={item.id} item={item} covered={covered} />)}
       </ol>

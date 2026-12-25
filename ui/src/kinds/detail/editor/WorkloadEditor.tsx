@@ -132,7 +132,7 @@ function GuardedEditor(props: Props) {
 type WorkspaceProps = Props & {
   /** Why the object is only read, in words. */
   readonly locked: string | undefined;
-  /** What the person should know before a change, said above the editor and asked again before a save. */
+  /** What the person should know before a change, said above the editor. */
   readonly warning: string | undefined;
 };
 
@@ -158,7 +158,6 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   // The comparison with the latest is asked for one draft: it ends with that draft, saved or undone, and with a view that is chosen.
   if (againstLatest && draft === undefined) setAgainstLatest(false);
   const [resetting, setResetting] = useState<ResetIntent>();
-  const [confirming, setConfirming] = useState(false);
   const live = useMemo(() => observed !== undefined && manifest === undefined && canDraftSource(observed.record, identity) ? observed : undefined, [observed, manifest, identity]);
   const witness = live === undefined ? undefined : extensionRootOf(live);
   const current = live?.record;
@@ -259,7 +258,7 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
       store.write({ ...existing, check: checkResourceSource(existing.text, existing.baseline, identity) });
     }
   };
-  const send = () => {
+  const save = () => {
     if (live === undefined || saveReason !== undefined) return;
     void saveDraft(pluginID, store, live, witness, identity).then(() => {
       const came = store.readSave();
@@ -271,12 +270,6 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
       setAgainstLatest(false);
       return reread?.();
     });
-  };
-  // The host's own question cannot say the warning, so it is asked here first.
-  const save = () => {
-    if (saveReason !== undefined) return;
-    if (warning === undefined) send();
-    else setConfirming(true);
   };
   const reset = () => {
     if (resetting === undefined) return;
@@ -474,21 +467,6 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
           }}>Show stored object</Button>
         )}
       </>} />}
-      {!confirming || warning === undefined ? null : (
-        <ConfirmDialog
-          title="Save changes"
-          icon="arrow-up-from-line"
-          subject={subject}
-          tier="plain"
-          message={warning}
-          confirmLabel="Save"
-          onConfirm={() => {
-            setConfirming(false);
-            send();
-          }}
-          onCancel={() => { setConfirming(false); }}
-        />
-      )}
       {resetting === undefined ? null : (
         <ConfirmDialog
           title="Discard draft"

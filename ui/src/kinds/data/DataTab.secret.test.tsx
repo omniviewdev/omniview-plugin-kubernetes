@@ -195,8 +195,7 @@ describe('editing a key', () => {
     await settled();
     await press('Edit password', card('password'));
     fireEvent.change(within(card('password')).getByRole('textbox', { name: 'Value of password' }), { target: { value: 'rotated' } });
-    await press('Review changes');
-    await press('Save', screen.getByRole('dialog'));
+    await press('Save');
     await waitFor(() => { expect(updates()).toHaveLength(1); });
     expect(updates()[0]?.input).toEqual(runtime.jsonToValue({
       resourceVersion: '7',
@@ -238,12 +237,12 @@ describe('editing a key', () => {
     }
   });
 
-  it('keeps the values of a Secret covered in the review until a press asks to see them', async () => {
+  it('keeps the values of a Secret covered in the changes until a press asks to see them', async () => {
     open();
     await settled();
     await press('Edit password', card('password'));
     fireEvent.change(within(card('password')).getByRole('textbox', { name: 'Value of password' }), { target: { value: 'rotated' } });
-    await press('Review changes');
+    await press('Changes');
     const sheet = screen.getByRole('dialog');
     expect(within(sheet).queryByLabelText('Before')).not.toBeInTheDocument();
     expect(sheet.textContent).not.toContain('rotated');
@@ -262,8 +261,7 @@ describe('editing a key', () => {
     expect(store.dirty()).toBe(false);
     typeInto(within(card('password')).getByRole('textbox', { name: 'Value of password' }), 'typed-new-value');
     expect(store.dirty()).toBe(true);
-    await press('Review changes');
-    await press('Save', screen.getByRole('dialog'));
+    await press('Save');
     await waitFor(() => { expect(updates()).toHaveLength(1); });
     expect(updates()[0]?.input).toEqual(runtime.jsonToValue({
       resourceVersion: '7',
@@ -290,8 +288,7 @@ describe('editing a key', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Name of the new key' }), { target: { value: 'api-key' } });
     typeInto(within(card('api-key')).getByRole('textbox', { name: 'Value of api-key' }), 'new-secret');
     await press('Remove username', card('username'));
-    await press('Review changes');
-    await press('Save', screen.getByRole('dialog'));
+    await press('Save');
     await waitFor(() => { expect(updates()).toHaveLength(1); });
     expect(updates()[0]?.input).toEqual(runtime.jsonToValue({
       resourceVersion: '7',
@@ -308,8 +305,7 @@ describe('editing a key', () => {
     await settled();
     await press('Edit username', card('username'));
     fireEvent.change(within(card('username')).getByRole('textbox', { name: 'Name of username' }), { target: { value: 'login' } });
-    await press('Review changes');
-    await press('Save', screen.getByRole('dialog'));
+    await press('Save');
     await waitFor(() => { expect(updates()).toHaveLength(1); });
     expect(updates()[0]?.input).toEqual(runtime.jsonToValue({
       resourceVersion: '7',
@@ -326,14 +322,12 @@ describe('editing a key', () => {
     await press('Edit password', card('password'));
     fireEvent.change(within(card('password')).getByRole('textbox', { name: 'Value of password' }), { target: { value: 'rotated' } });
     served.update = { status: 'conflict', resourceVersion: '9', keys: ['password'] };
-    await press('Review changes');
-    await press('Save', screen.getByRole('dialog'));
+    await press('Save');
     await waitFor(() => { expect(screen.getByText('1 key marked')).toBeInTheDocument(); });
     expect(store.read()?.version).toBe('9');
     served.update = undefined;
     await press('Keep mine', card('password'));
-    await press('Review changes');
-    await press('Save', screen.getByRole('dialog'));
+    await press('Save');
     await waitFor(() => { expect(updates()).toHaveLength(2); });
     expect(updates()[1]?.input).toEqual(runtime.jsonToValue({
       resourceVersion: '9',
@@ -386,10 +380,8 @@ describe('what stops a save', () => {
     open(secretRecord({ sizes: { 'tls.crt': 1139, 'tls.key': 1704 }, type: 'kubernetes.io/tls' }));
     await settled();
     await press('Remove tls.key', card('tls.key'));
-    await press('Review changes');
-    const sheet = screen.getByRole('dialog');
-    expect(within(sheet).getAllByRole('alert')[0]).toHaveTextContent('kubernetes.io/tls needs tls.key');
-    expect(within(sheet).getByRole('button', { name: 'Save' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveAccessibleDescription(/kubernetes\.io\/tls needs tls\.key/u);
     expect(updates()).toHaveLength(0);
   });
 });

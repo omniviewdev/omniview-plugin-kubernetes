@@ -340,12 +340,10 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
             case 'saved':
               store.write(undefined);
               setEditing(new Set());
-              setReviewing(false);
               setOutcome({ kind: 'saved' });
               break;
             case 'conflict':
               store.write(markConflicts(draft, result.keys, result.version));
-              setReviewing(false);
               setOutcome({ kind: 'conflict', keys: result.keys.length });
               break;
             case 'failed':
@@ -422,7 +420,7 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
       {shown.length === 0 ? (
         <EmptyState icon="database" title={filter === '' ? 'No keys' : 'No matching keys'} compact />
       ) : (
-        <ul className={styles.list} aria-label="Keys">
+        <ul className={styles.list} aria-label="Keys" inert={saving}>
           {shown.map((row) => (
             <EntryCard
               key={row.id}
@@ -446,22 +444,13 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
         <div className={styles.changes} role="group" aria-label="Unsaved changes">
           <span data-ov-prose="data">{`${String(changed)} unsaved ${changed === 1 ? 'change' : 'changes'}`}</span>
           <Button variant="ghost" disabledReason={saving ? 'Saving' : undefined} onClick={discard}>Discard</Button>
-          <Button variant="primary" icon="git-compare" disabledReason={replaced ? 'Object replaced' : undefined} onClick={() => { setReviewing(true); }}>Review changes</Button>
+          <Button variant="ghost" icon="git-compare" disabledReason={saving ? 'Saving' : undefined} onClick={() => { setReviewing(true); }}>Changes</Button>
+          <Button variant="primary" icon="check" busy={saving} disabledReason={stops[0]?.message} onClick={save}>Save</Button>
         </div>
       ) : null}
       {viewing !== undefined ? <InspectedSheet pluginID={pluginID} record={record} sourceKey={viewing} object={reference.address.id} onClose={() => { setViewing(undefined); }} /> : null}
       {reviewing && draft !== undefined ? (
-        <ReviewSheet
-          noun={spec.noun}
-          items={reviewOf(draft, data)}
-          problems={stops}
-          covered={covered}
-          warning={rule.warning}
-          saving={saving}
-          error={outcome?.kind === 'failed' ? outcome.failure.message : undefined}
-          onSave={save}
-          onClose={() => { setReviewing(false); }}
-        />
+        <ReviewSheet noun={spec.noun} items={reviewOf(draft, data)} covered={covered} onClose={() => { setReviewing(false); }} />
       ) : null}
     </div>
   );
