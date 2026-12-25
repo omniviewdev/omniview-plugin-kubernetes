@@ -16,6 +16,7 @@ const host = vi.hoisted(() => ({
   asked: [] as unknown[],
   current: {} as Record<string, unknown>,
   history: {} as Record<string, unknown>,
+  last: {} as Record<string, unknown>,
   phase: 'ready' as string,
 }));
 
@@ -36,6 +37,7 @@ vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
         stale: false,
         resultOf: (_subject, signal) => results[signal] as SignalResult | undefined,
         refresh: () => undefined,
+        lastOf: (_subject, signal) => host.last[signal] as ReturnType<SignalQuery['lastOf']>,
       };
     },
   };
@@ -98,20 +100,26 @@ const charts = (sections: readonly DetailSection[]) => sections.filter((candidat
 beforeEach(() => {
   host.asked.length = 0;
   host.phase = 'ready';
+  host.last = {};
   host.current = { 'cpu.usage': series([0.12]), 'memory.working_set': series([96 * 1024 ** 2]) };
   host.history = both(series([0.1, 0.2]));
 });
 afterEach(cleanup);
 
 describe('CPU and memory on the Pod page', () => {
+  /** The items of the usage section, each with its amounts in the words the meter says. */
+  const usage = (sections: readonly DetailSection[] = podSections()) => {
+    const found = section(sections, 'usage');
+    return found?.kind === 'meters'
+      ? found.items.map(({ label, value, references, format, note, pending, age }) => ({ label, value: value === undefined ? undefined : format(value), against: references?.map(({ name, value }) => `${name} ${format(value)}`), note, pending, age }))
+      : undefined;
+  };
+
   it('says what is used now against what bounds it', () => {
-    expect(section(podSections(), 'usage')).toMatchObject({
-      kind: 'stats',
-      items: [
-        { label: 'CPU', value: '120 mCPU', note: '24% of limit (500 mCPU)' },
-        { label: 'Memory', value: '96 MiB', note: '75% of limit (128 MiB)', tone: 'warning' },
-      ],
-    });
+    expect(usage()).toEqual([
+      { label: 'CPU', value: '120 mCPU', against: ['Request 100 mCPU', 'Limit 500 mCPU'] },
+      { label: 'Memory', value: '96 MiB', against: ['Request 64 MiB', 'Limit 128 MiB'] },
+    ]);
   });
 
   it('a Pod with a shared data source draws both lines', () => {
@@ -127,7 +135,7 @@ describe('CPU and memory on the Pod page', () => {
 
     expect(charts(sections)).toEqual([]);
     expect(section(sections, 'history')).toMatchObject({ kind: 'kv', rows: [{ label: 'History', cell: { kind: 'text', text: 'History needs a Prometheus or Grafana data source (add one in Data sources).' } }] });
-    expect(section(sections, 'usage')).toMatchObject({ items: [{ value: '120 mCPU' }, { value: '96 MiB' }] });
+    expect(section(sections, 'usage')).toMatchObject({ items: [{ value: 0.12 }, { value: 96 * 1024 ** 2 }] });
   });
 
   it('says a data source that refused, and one with no point, apart', () => {
@@ -149,19 +157,28 @@ describe('CPU and memory on the Pod page', () => {
 
   it('says no metrics server, a refusal and still reading apart, with no value of 0', () => {
     host.history = both(refused('unsupported'));
-    const notes = () => section(podSections(), 'usage');
 
     host.current = both(refused('unsupported'));
-    expect(notes()).toMatchObject({ items: [{ note: 'No metrics server in this cluster.' }, { note: 'No metrics server in this cluster.' }] });
+    expect(usage()).toMatchObject([{ note: 'No metrics server in this cluster.' }, { note: 'No metrics server in this cluster.' }]);
     cleanup();
     host.current = both(refused('denied'));
-    expect(notes()).toMatchObject({ items: [{ note: 'The cluster refused this metrics read.' }, {}] });
+    expect(usage()).toMatchObject([{ note: 'The cluster refused this metrics read.' }, {}]);
     cleanup();
     host.current = {};
     host.phase = 'loading';
-    expect(notes()).toMatchObject({ items: [{ note: 'Still reading.' }, { note: 'Still reading.' }] });
-    expect(notes()).not.toHaveProperty('items.0.value');
-    expect(notes()).not.toHaveProperty('items.1.value');
+    expect(usage()).toMatchObject([{ pending: true, value: undefined }, { pending: true, value: undefined }]);
+    cleanup();
+    host.phase = 'idle';
+    expect(usage()).toMatchObject([{ note: 'Live metrics are off.', value: undefined }, { note: 'Live metrics are off.', value: undefined }]);
+  });
+
+  it('shows what this window last read of the Pod while there is no answer, with its age once it is old', () => {
+    host.current = {};
+    host.phase = 'loading';
+    const readAt = Date.now() - 120_000;
+    host.last = { 'cpu.usage': { result: series([0.25]), readAt, old: true }, 'memory.working_set': { result: series([32 * 1024 ** 2]), readAt: Date.now(), old: false } };
+
+    expect(usage()).toMatchObject([{ value: '250 mCPU', age: '2m ago', pending: undefined }, { value: '32 MiB', age: undefined, pending: undefined }]);
   });
 
   it('reads the current values every 15 seconds and an hour of history every minute, of its own Pod', () => {
@@ -180,7 +197,7 @@ describe('CPU and memory on a Node page', () => {
   it('says what is used now against what can be allocated', () => {
     host.current = { 'cpu.usage': series([3.8]), 'memory.working_set': series([2 * 1024 ** 3]) };
 
-    expect(nodeSections()).toMatchObject([{ id: 'usage', items: [{ value: '3.8 cores', note: '95% of allocatable (4 cores)', tone: 'error' }, { value: '2 GiB', note: '25% of allocatable (8 GiB)' }] }]);
+    expect(nodeSections()).toMatchObject([{ id: 'usage', kind: 'meters', items: [{ value: 3.8, references: [{ role: 'ceiling', name: 'Allocatable', value: 4 }] }, { value: 2 * 1024 ** 3, references: [{ name: 'Allocatable', value: 8 * 1024 ** 3 }] }] }]);
   });
 
   it('a Node page asks for no range', () => {
