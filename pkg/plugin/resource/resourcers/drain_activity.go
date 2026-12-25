@@ -3,7 +3,10 @@ package resourcers
 import (
 	"cmp"
 	"errors"
+	"net/http"
 	"regexp"
+	"strconv"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -31,6 +34,7 @@ type drainRun struct {
 	pods   []*drainPod
 	byUID  map[string]*drainPod
 	groups []drainGroup
+	until  string
 	// changed says that something was not reported yet, and told when the last report was.
 	changed bool
 	told    time.Time
@@ -41,6 +45,7 @@ type drainPod struct {
 	group           string
 	state           resource.ActivityState
 	reason, message string
+	budget          string // that holds it, if it has a name
 }
 
 type drainGroup struct {
@@ -49,8 +54,8 @@ type drainGroup struct {
 	namespace string
 }
 
-func newDrainRun(node resource.ResourceAddress) *drainRun {
-	return &drainRun{node: node, byUID: make(map[string]*drainPod), phases: []resource.ActivityPhase{
+func newDrainRun(node resource.ResourceAddress, deadline time.Time) *drainRun {
+	return &drainRun{node: node, until: deadline.UTC().Format(time.RFC3339), byUID: make(map[string]*drainPod), phases: []resource.ActivityPhase{
 		{ID: drainCordon, Title: "Cordon node", State: resource.ActivityWaiting},
 		{ID: drainEvict, Title: "Evict Pods", State: resource.ActivityWaiting},
 		{ID: drainWait, Title: "Wait for Pods to stop", State: resource.ActivityWaiting},
@@ -65,8 +70,11 @@ func (d *drainRun) begin(id string) {
 		switch {
 		case p.ID == id:
 			p.State, p.Started = resource.ActivityRunning, now
+			if id != drainCordon {
+				p.Until = d.until
+			}
 		case p.State == resource.ActivityRunning:
-			p.State, p.Ended = resource.ActivityDone, now
+			p.State, p.Ended, p.Until = resource.ActivityDone, now, ""
 		}
 	}
 	d.changed = true
@@ -91,36 +99,102 @@ func (d *drainRun) selects(pods []*corev1.Pod) {
 
 func (d *drainRun) set(pod *corev1.Pod, state resource.ActivityState, reason, message string) {
 	if it := d.byUID[string(pod.UID)]; it != nil {
-		it.state, it.reason, it.message = state, reason, message
+		it.state, it.reason, it.message, it.budget = state, reason, message, ""
 		d.changed = true
 	}
 }
 
-// refused says why a Pod stays. A disruption budget holds it up; anything else is a failure, or nobody knows.
+// waitsFor says what a Pod waits for that is asked for again.
+func (d *drainRun) waitsFor(pod *corev1.Pod, err error) {
+	it := d.byUID[string(pod.UID)]
+	before, changed := *it, d.changed
+	if apierrors.HasStatusCause(err, policyv1.DisruptionBudgetCause) {
+		name, says := budgetSays(err)
+		reason := string(policyv1.DisruptionBudgetCause)
+		if name != "" && len(name) <= maxReason {
+			reason = name
+		}
+		d.set(pod, resource.ActivityBlocked, reason, says)
+		it.budget = name
+	} else {
+		d.set(pod, resource.ActivityRunning, refusalWord(err), "")
+	}
+	d.changed = changed || before != *it // The same answer again is nothing new.
+}
+
+// refused says why a Pod stays that is not asked for again.
 func (d *drainRun) refused(pod *corev1.Pod, err error, uncertain bool) {
 	switch {
-	case apierrors.HasStatusCause(err, policyv1.DisruptionBudgetCause):
-		d.set(pod, resource.ActivityBlocked, string(policyv1.DisruptionBudgetCause), budgetSays(err))
 	case uncertain:
 		d.set(pod, resource.ActivityUnknown, "", "The answer of the API server was lost.")
+	case apierrors.HasStatusCause(err, policyv1.DisruptionBudgetCause):
+		name, says := budgetSays(err)
+		d.set(pod, resource.ActivityBlocked, string(policyv1.DisruptionBudgetCause), says)
+		d.byUID[string(pod.UID)].budget = name
+	case saysTwoBudgets(err):
+		d.set(pod, resource.ActivityFailed, "", "More than one disruption budget selects this Pod, and Kubernetes evicts none of those.")
 	default:
 		d.set(pod, resource.ActivityFailed, refusalWord(err), "")
 	}
 }
 
-var budgetText = regexp.MustCompile(`^The disruption budget [a-z0-9.-]{1,253} needs [0-9]{1,9} healthy pods and has [0-9]{1,9} currently$`)
+// fails is for a phase that is over without having done all of it.
+func (d *drainRun) fails(id, reason string) {
+	for i := range d.phases {
+		if d.phases[i].ID == id {
+			d.phases[i].State, d.phases[i].Reason = resource.ActivityFailed, reason
+		}
+	}
+	d.changed = true
+}
 
-// budgetSays repeats the one sentence of Kubernetes that names the budget, and no other text.
-func budgetSays(err error) string {
+// holdsSay is what the Pods wait for that are not evicted yet: the first one with its budget, and how many others wait.
+func (d *drainRun) holdsSay() string {
+	says, more := "", 0
+	for _, it := range d.pods {
+		switch {
+		case it.state != resource.ActivityBlocked:
+		case says != "":
+			more++
+		case it.budget != "":
+			says = it.pod.Name + " waits for budget " + it.budget
+		default:
+			says = it.pod.Name + " waits for a disruption budget"
+		}
+	}
+	if says == "" {
+		return "Evicting selected pods"
+	}
+	if more != 0 {
+		says += ", +" + strconv.Itoa(more)
+	}
+	return says
+}
+
+// held says that budgets hold every Pod that is left, while the drain goes on.
+func (d *drainRun) held() bool { return d.phases[1].State == resource.ActivityRunning && d.stuck() }
+
+// maxReason is the longest reason that an activity takes.
+const maxReason = 64
+
+var budgetText = regexp.MustCompile(`^The disruption budget ([a-z0-9.-]{1,253}) (?:needs [0-9]{1,9} healthy pods and has [0-9]{1,9} currently|is still being processed by the server\.)$`)
+
+// budgetSays answers the name of the budget and the one sentence of Kubernetes that has it, and no other text.
+func budgetSays(err error) (name, says string) {
 	var status apierrors.APIStatus
 	if errors.As(err, &status) && status.Status().Details != nil {
 		for _, cause := range status.Status().Details.Causes {
-			if cause.Type == policyv1.DisruptionBudgetCause && budgetText.MatchString(cause.Message) {
-				return cause.Message + "."
+			if found := budgetText.FindStringSubmatch(cause.Message); found != nil && cause.Type == policyv1.DisruptionBudgetCause {
+				return found[1], strings.TrimSuffix(cause.Message, ".") + "."
 			}
 		}
 	}
-	return "A disruption budget allows no eviction now."
+	return "", "A disruption budget allows no eviction now."
+}
+
+func saysTwoBudgets(err error) bool {
+	var status apierrors.APIStatus
+	return errors.As(err, &status) && status.Status().Code == http.StatusInternalServerError && strings.HasPrefix(status.Status().Message, "This pod has more than one PodDisruptionBudget")
 }
 
 // refusalWord answers the reasons that Kubernetes defines, and nothing for another one: a server can write any text there.
@@ -140,13 +214,13 @@ func (d *drainRun) ends(state resource.ActivityState, reason string) {
 	for i := range d.phases {
 		switch p := &d.phases[i]; p.State {
 		case resource.ActivityRunning:
-			p.State, p.Reason, p.Ended = state, reason, now
+			p.State, p.Reason, p.Ended, p.Until = state, reason, now, ""
 		case resource.ActivityWaiting:
 			p.State = resource.ActivitySkipped
 		}
 	}
 	for _, it := range d.pods {
-		if it.state == resource.ActivityWaiting {
+		if it.state == resource.ActivityWaiting || it.state == resource.ActivityRunning && it.reason != "Terminating" {
 			it.state = resource.ActivitySkipped
 		}
 	}
@@ -154,7 +228,14 @@ func (d *drainRun) ends(state resource.ActivityState, reason string) {
 }
 
 // done is for a drain that got through.
-func (d *drainRun) done() { d.begin("") }
+func (d *drainRun) done() {
+	for i := range d.phases {
+		if p := &d.phases[i]; p.State == resource.ActivityFailed { // What was refused is gone all the same.
+			p.State, p.Reason = resource.ActivityRunning, ""
+		}
+	}
+	d.begin("")
+}
 
 // waits says that something is left to be told, and that its time came.
 func (d *drainRun) waits() bool { return d.changed && time.Since(d.told) >= drainRunEvery }
@@ -174,6 +255,9 @@ func (d *drainRun) due(last bool) *resource.ActivityRun {
 	}
 	d.changed, d.told = false, time.Now()
 	out := &resource.ActivityRun{Phases: append([]resource.ActivityPhase(nil), d.phases...)}
+	if evict := &out.Phases[1]; d.held() {
+		evict.State, evict.Reason = resource.ActivityBlocked, string(policyv1.DisruptionBudgetCause)
+	}
 	counts := make(map[string]*resource.ActivityGroup, len(d.groups))
 	out.Groups = make([]resource.ActivityGroup, len(d.groups))
 	for i, g := range d.groups {
@@ -203,10 +287,46 @@ func (d *drainRun) due(last bool) *resource.ActivityRun {
 			g.State, g.Reason, g.Message = it.state, it.reason, it.message
 		}
 	}
+	out.Groups = append(out.Groups, d.budgets()...)
 	for i := range out.Groups {
 		if g := &out.Groups[i]; g.State == resource.ActivityDone && g.Done < g.Total {
 			g.State = resource.ActivityRunning // Others of it are still waiting.
 		}
+	}
+	return out
+}
+
+// stuck says that nothing goes on: a budget holds every Pod that is left.
+func (d *drainRun) stuck() bool {
+	held := false
+	for _, it := range d.pods {
+		switch it.state {
+		case resource.ActivityWaiting, resource.ActivityRunning:
+			return false
+		case resource.ActivityBlocked:
+			held = true
+		}
+	}
+	return held
+}
+
+// budgets are those that hold a Pod now, each with the way to it.
+func (d *drainRun) budgets() (out []resource.ActivityGroup) {
+	at := make(map[string]int)
+	for _, it := range d.pods {
+		if it.state != resource.ActivityBlocked || it.budget == "" {
+			continue
+		}
+		id := "budget/" + it.pod.Namespace + "/" + it.budget
+		i, known := at[id]
+		if !known {
+			i, at[id] = len(out), len(out)
+			out = append(out, resource.ActivityGroup{
+				ID: id, Title: it.budget, Kind: "PodDisruptionBudget", Phase: drainEvict, State: resource.ActivityBlocked, Message: it.message,
+				Resource: d.reference("k8s:policy/poddisruptionbudgets", it.pod.Namespace, it.budget, ""),
+			})
+		}
+		out[i].Total++
 	}
 	return out
 }
