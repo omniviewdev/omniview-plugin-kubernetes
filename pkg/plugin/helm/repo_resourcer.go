@@ -115,15 +115,21 @@ func (r *RepoResourcerWithActions) GetActions(
 			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 		},
 		{
-			ID:           "list-charts",
-			Label:        "List Charts",
-			Description:  "List all charts in this repository",
-			Icon:         "layout-list",
-			Scope:        sdkaction.ScopeInstance,
-			Effect:       sdkaction.EffectRead,
-			Group:        "inspection",
-			Order:        10,
-			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
+			ID:          "list-charts",
+			Label:       "List Charts",
+			Description: "List the charts of this repository that match a search, from the index on this machine",
+			Icon:        "layout-list",
+			Scope:       sdkaction.ScopeInstance,
+			Effect:      sdkaction.EffectRead,
+			Group:       "inspection",
+			Order:       10,
+			ParamsSchema: &sdkaction.Schema{
+				Properties: map[string]sdkaction.SchemaProperty{
+					"search": {Type: sdkaction.SchemaString, Description: "Words that the name, the description or the keywords have"},
+					"limit":  {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("1"), Maximum: sdkaction.Number("256"), Description: "Maximum number of charts to return (default 100)"},
+				},
+				AdditionalProperties: new(false),
+			},
 		},
 		{
 			ID:           "add",
@@ -225,37 +231,6 @@ func (r *RepoResourcerWithActions) executeRefresh(ctx context.Context, input res
 			"refreshedAt": time.Now().Format(time.RFC3339),
 		},
 		"message": fmt.Sprintf("Repository %s refreshed", entry.Name),
-	})
-}
-
-func (r *RepoResourcerWithActions) executeListCharts(input resource.ActionRequest) (resource.Value, error) {
-	repoName := input.Reference.Address.ID
-
-	idx, ok, err := loadConfiguredIndex(repoName)
-	if err != nil {
-		return resource.Value{}, err
-	}
-	if !ok {
-		return resource.Value{}, fmt.Errorf("repository %s index not found in local cache", repoName)
-	}
-
-	if len(idx.Entries) > 256 {
-		return resource.Value{}, fmt.Errorf("repository chart action exceeds 256 entries; use chart enumeration")
-	}
-	charts := make([]interface{}, 0, len(idx.Entries))
-	for _, versions := range idx.Entries {
-		if len(versions) == 0 {
-			continue
-		}
-		charts = append(charts, chartVersionToMap(repoName, versions[0]))
-	}
-
-	return resource.ValueFromNative(map[string]interface{}{
-		"success": true,
-		"data": map[string]interface{}{
-			"charts": charts,
-		},
-		"message": fmt.Sprintf("Found %d charts in %s", len(charts), repoName),
 	})
 }
 

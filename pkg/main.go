@@ -11,6 +11,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/credentials"
 	"github.com/omniview/kubernetes/pkg/plugin/exec"
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
 	"github.com/omniview/kubernetes/pkg/plugin/klogconfig"
 	"github.com/omniview/kubernetes/pkg/plugin/logbridge"
 	pluginlogs "github.com/omniview/kubernetes/pkg/plugin/logs"
@@ -63,6 +64,10 @@ func init() {
 }
 
 func main() {
+	// In a process that opens charts this does that, without anything else of the plugin. It comes first.
+	if helmreleases.Worker() {
+		return
+	}
 	defer klog.Flush()
 
 	// Block and mutex profiles stay empty unless the host opted into profiling;

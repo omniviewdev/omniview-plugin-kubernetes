@@ -34,12 +34,13 @@ func helmResourceTypes() []resourcev2.ResourceType {
 			types[i] = helmreleases.Describe(types[i])
 		}
 	}
-	return types
+	return append(types, helmreleases.RunResourceType())
 }
 
 func helmResourceDefinitions() map[string]resourcev2.ResourceDefinition {
 	definitions := helm.HelmResourceDefinitions()
 	definitions[helm.ReleaseType] = helmreleases.Definition()
+	definitions[helmreleases.RunType] = helmreleases.RunDefinition()
 	return definitions
 }
 
@@ -49,12 +50,16 @@ func (p *kubernetesProvider) helmRegistrations() []resourcev2.Registration[clien
 		if registrations[i].Type == helm.ReleaseType {
 			registrations[i] = helmreleases.Registration(registrations[i], p.helmClient)
 			registrations[i].Source = labelSource(untilInformersStop(registrations[i].Source))
-			registrations[i].Action = observedHelmRead(registrations[i].Action)
+			registrations[i].Action = observedHelmAction(helm.ReleaseType, helmreleases.IsAction, registrations[i].Action)
+			registrations[i].StreamAction = observedHelmStream(registrations[i].StreamAction)
 			registrations[i].Enumerate = observedHelmPage(registrations[i].Enumerate)
 			registrations[i].Source = observedHelmSource(registrations[i].Source)
 		}
 	}
-	return registrations
+	runs := helmreleases.RunRegistration(p.helmClient)
+	runs.Source = labelSource(untilInformersStop(runs.Source))
+	runs.Action = observedHelmAction(helmreleases.RunType, func(string) bool { return true }, runs.Action)
+	return append(registrations, runs)
 }
 
 func (p *kubernetesProvider) helmActions(token string) []sdkaction.Descriptor {
@@ -75,17 +80,27 @@ func untilInformersStop(next func(context.Context, *clients.ClientSet, resourcev
 	}
 }
 
-// observedHelmRead gives the actions of the module the span that the Helm package gives its own.
-func observedHelmRead(next func(context.Context, *clients.ClientSet, resourcev2.ActionRequest) (resourcev2.Value, error)) func(context.Context, *clients.ClientSet, resourcev2.ActionRequest) (resourcev2.Value, error) {
+// observedHelmAction gives the actions of the module the span that the Helm package gives its own.
+func observedHelmAction(typ string, observed func(action string) bool, next func(context.Context, *clients.ClientSet, resourcev2.ActionRequest) (resourcev2.Value, error)) func(context.Context, *clients.ClientSet, resourcev2.ActionRequest) (resourcev2.Value, error) {
 	return func(ctx context.Context, client *clients.ClientSet, request resourcev2.ActionRequest) (resourcev2.Value, error) {
-		if !helmreleases.IsAction(request.Action) {
+		if !observed(request.Action) {
 			return next(ctx, client, request)
 		}
 		ctx, span := diag.Tracer().Start(ctx, "kubernetes.helm.action")
-		span.SetAttributes(attribute.String("action", request.Action), attribute.String("plugin", "kubernetes"), attribute.String("resource.type", helm.ReleaseType))
+		span.SetAttributes(attribute.String("action", request.Action), attribute.String("plugin", "kubernetes"), attribute.String("resource.type", typ))
 		value, err := next(ctx, client, request)
 		diag.EndSpan(span, err, false)
 		return value, err
+	}
+}
+
+// observedHelmStream is the same for a change, whose span is as long as somebody follows it.
+func observedHelmStream(next func(context.Context, *clients.ClientSet, resourcev2.ActionRequest, chan<- helmreleases.Event) error) func(context.Context, *clients.ClientSet, resourcev2.ActionRequest, chan<- helmreleases.Event) error {
+	return func(ctx context.Context, client *clients.ClientSet, request resourcev2.ActionRequest, events chan<- helmreleases.Event) error {
+		_, err := observedHelmAction(helm.ReleaseType, func(string) bool { return true }, func(ctx context.Context, client *clients.ClientSet, request resourcev2.ActionRequest) (resourcev2.Value, error) {
+			return resourcev2.Value{}, next(ctx, client, request, events)
+		})(ctx, client, request)
+		return err
 	}
 }
 
@@ -93,6 +108,8 @@ func observedHelmRead(next func(context.Context, *clients.ClientSet, resourcev2.
 type helmClients struct {
 	mu   sync.Mutex
 	open map[*clients.ClientSet]*helmClient
+	// operations are the plans and runs of each connection. A run that ended can be read after a reconnect.
+	operations map[string]*helmreleases.Operations
 }
 
 type helmClient struct {
@@ -113,7 +130,14 @@ func (p *kubernetesProvider) helmClient(_ context.Context, client *clients.Clien
 	if p.helmClients.open == nil {
 		p.helmClients.open = make(map[*clients.ClientSet]*helmClient)
 	}
-	opened := &helmClient{client: helmreleases.NewClient(&helmConnection{newModuleCluster(p, client, route.Connection), rand.Text()}), stop: stop}
+	operations := p.helmClients.operations[route.Connection]
+	if operations == nil {
+		if operations = helmreleases.NewOperations(); p.helmClients.operations == nil {
+			p.helmClients.operations = make(map[string]*helmreleases.Operations)
+		}
+		p.helmClients.operations[route.Connection] = operations
+	}
+	opened := &helmClient{client: helmreleases.NewClient(&helmConnection{newModuleCluster(p, client, route.Connection), rand.Text()}, operations), stop: stop}
 	p.helmClients.open[client] = opened
 	go func() {
 		<-stop

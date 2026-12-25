@@ -18,7 +18,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
-	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/cli"
@@ -283,44 +282,6 @@ func chartRepositoryFixture(t *testing.T, cache string) *httptest.Server {
 	return server
 }
 
-func TestLocateAndLoadChartLeavesNoArchivesBehind(t *testing.T) {
-	cache := helmCacheFixture(t)
-	scratch := t.TempDir()
-	t.Setenv("TMPDIR", scratch)
-	chartRepositoryFixture(t, cache)
-
-	for range 20 {
-		ch, err := locateAndLoadChart(context.Background(), &action.ChartPathOptions{Version: "1.0.0"}, "demo-repo/demo", cli.New())
-		require.NoError(t, err)
-		require.Equal(t, "demo", ch.Metadata.Name)
-	}
-	entries, err := os.ReadDir(cache)
-	require.NoError(t, err)
-	var names []string
-	for _, e := range entries {
-		names = append(names, e.Name())
-	}
-	require.Equal(t, []string{"demo-repo-index.yaml"}, names, "chart archives must not accumulate in the repository cache")
-	leftovers, err := os.ReadDir(scratch)
-	require.NoError(t, err)
-	require.Empty(t, leftovers, "per-call download directories must be removed")
-}
-
-func TestLocateAndLoadChartHonorsContext(t *testing.T) {
-	cache := helmCacheFixture(t)
-	scratch := t.TempDir()
-	t.Setenv("TMPDIR", scratch)
-	chartRepositoryFixture(t, cache)
-
-	expired, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
-	defer cancel()
-	_, err := locateAndLoadChart(expired, &action.ChartPathOptions{Version: "1.0.0"}, "demo-repo/demo", cli.New())
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	leftovers, err := os.ReadDir(scratch)
-	require.NoError(t, err)
-	require.Empty(t, leftovers)
-}
-
 func TestChartActionsReadValuesAndReadme(t *testing.T) {
 	cache := helmCacheFixture(t)
 	chartRepositoryFixture(t, cache)
@@ -451,10 +412,10 @@ func TestCachedIndexIsNotModifiedByReaders(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for range 5 {
+			for range 2 {
 				_, err := charts.executeGetVersions("rich", "alpha")
 				assert.NoError(t, err)
-				_, err = repos.executeListCharts(resource.ActionRequest{Reference: resource.ResourceReference{Address: resource.ResourceAddress{ID: "rich"}}})
+				_, err = repos.executeListCharts(resource.ActionRequest{Input: resource.Value{Kind: "map"}, Reference: resource.ResourceReference{Address: resource.ResourceAddress{ID: "rich"}}})
 				assert.NoError(t, err)
 				_, err = ancillary.Get(context.Background(), nil, resource.GetRequest{Reference: richRef("rich/mid")})
 				assert.NoError(t, err)

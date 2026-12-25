@@ -24,6 +24,7 @@ import (
 
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/repo"
 
@@ -194,6 +195,25 @@ func TestAChartOfARegistry(t *testing.T) {
 	configured(t, &repo.Entry{Name: "lab", URL: place, Username: "bob", Password: "hunter2"}, &repo.ChartVersion{})
 	_, err = FetchChart(t.Context(), web)
 	require.Error(t, err, "a layer that is not what its digest says")
+}
+
+func TestVersionsOfAChartWithALongHistory(t *testing.T) {
+	configured(t, &repo.Entry{Name: "lab", URL: "https://x.test"}, &repo.ChartVersion{})
+	path := filepath.Join(filepath.Dir(repoFile()), "cache", "lab-index.yaml")
+	index, err := repo.LoadIndexFile(path)
+	require.NoError(t, err)
+	index.Entries["web"] = nil
+	for i := range 300 {
+		index.Entries["web"] = append(index.Entries["web"], &repo.ChartVersion{Metadata: &chart.Metadata{Name: "web", Version: fmt.Sprintf("%d.0.0", i), APIVersion: "v2"}, URLs: []string{"x"}})
+	}
+	require.NoError(t, os.Remove(path))
+	require.NoError(t, index.WriteFile(path, 0o600))
+	value, err := NewChartResourcerWithActions(zap.NewNop().Sugar()).executeGetVersions("lab", "web")
+	require.NoError(t, err)
+	data := value.Map["data"].Map
+	require.Equal(t, "300", data["total"].Int)
+	require.Len(t, data["versions"].List, 256)
+	require.Equal(t, "299.0.0", data["versions"].List[0].Map["version"].String)
 }
 
 // certificateOf writes a client certificate, and answers how a server asks for it and whether it came.

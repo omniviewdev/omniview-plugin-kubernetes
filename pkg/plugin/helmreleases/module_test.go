@@ -39,11 +39,6 @@ func (unavailable) ClassifyError(err error) error {
 	return resource.NewError("UNCLASSIFIED", err.Error())
 }
 
-func testProvider(t *testing.T, host string) *provider {
-	t.Helper()
-	return testProviderOn(t, &rest.Config{Host: host, QPS: -1, WarningHandler: rest.NoWarnings{}})
-}
-
 func testProviderOn(t *testing.T, config *rest.Config) *provider {
 	t.Helper()
 	scope := resource.QueryScope{{Dimension: "namespace", Match: resource.ScopeAny}}
@@ -56,6 +51,14 @@ func testProviderOn(t *testing.T, config *rest.Config) *provider {
 	clients := make(map[*helmtest.Connection]*Client)
 	var mu sync.Mutex
 	never := false
+	client := func(_ context.Context, from *helmtest.Connection, _ resource.AccessRoute) (*Client, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if clients[from] == nil {
+			clients[from] = NewClient(from, NewOperations())
+		}
+		return clients[from], nil
+	}
 	registration := Registration(resource.Registration[helmtest.Connection]{
 		Type: releaseType,
 		Get: func(_ context.Context, _ *helmtest.Connection, req resource.GetRequest) (resource.Record, error) {
@@ -69,19 +72,12 @@ func testProviderOn(t *testing.T, config *rest.Config) *provider {
 			return resource.ValueFromNative("former")
 		},
 		Actions: []sdkaction.Descriptor{{ID: "former", Label: "Former", Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectRead, Presentation: &sdkaction.Presentation{Agent: &never}, ParamsSchema: &sdkaction.Schema{}}},
-	}, func(_ context.Context, from *helmtest.Connection, _ resource.AccessRoute) (*Client, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		if clients[from] == nil {
-			clients[from] = NewClient(from)
-		}
-		return clients[from], nil
-	})
+	}, client)
 	controller, err := resource.NewController(resource.Config[helmtest.Connection]{
 		Catalog: func(context.Context, resource.CatalogRequest) (resource.Catalog, error) {
-			return resource.Catalog{Provider: "kubernetes", Revision: "1", Coverage: resource.Coverage{Kind: "complete"}, Types: []resource.ResourceType{typ}}, nil
+			return resource.Catalog{Provider: "kubernetes", Revision: "1", Coverage: resource.Coverage{Kind: "complete"}, Types: []resource.ResourceType{typ, RunResourceType()}}, nil
 		},
-		Registrations: []resource.Registration[helmtest.Connection]{registration}, ErrorClassifier: unavailable{},
+		Registrations: []resource.Registration[helmtest.Connection]{registration, RunRegistration(client)}, ErrorClassifier: unavailable{},
 		Lifecycle: &resource.Lifecycle[helmtest.Connection]{
 			LoadConnections: func(context.Context) ([]types.Connection, error) {
 				return []types.Connection{{ID: "lab", Name: "lab"}}, nil
@@ -339,7 +335,7 @@ func follow(t *testing.T, p *provider, ctx context.Context, target resource.Read
 	ctx, cancel := context.WithCancel(ctx)
 	done, ended := make(chan error, 1), make(chan struct{})
 	t.Cleanup(func() { cancel(); <-ended })
-	revision := map[string]string{releaseFormat.ID: releaseFormat.Revision, detailFormat.ID: detailFormat.Revision, liveFormat.ID: liveFormat.Revision, healthFormat.ID: healthFormat.Revision, indexFormat.ID: indexFormat.Revision}[target.Representation]
+	revision := map[string]string{releaseFormat.ID: releaseFormat.Revision, detailFormat.ID: detailFormat.Revision, liveFormat.ID: liveFormat.Revision, healthFormat.ID: healthFormat.Revision, indexFormat.ID: indexFormat.Revision, runFormat.ID: runFormat.Revision}[target.Representation]
 	go func() {
 		defer close(ended)
 		done <- p.OpenSource(ctx, resource.SourceOpenRequest{
@@ -553,12 +549,12 @@ func TestReadActionsAnswerMaskedAndOnlyToPeople(t *testing.T) {
 	}
 	_, p, ctx, target := clusterWith(t, helmtest.Release("payments", "checkout", 1, "superseded", manifest("1")), helmtest.Release("payments", "checkout", 2, "deployed", manifest("2")))
 	offered, err := p.GetActions(ctx, target.Route, releaseType)
-	if err != nil || len(offered) != 3 {
+	if err != nil || len(offered) != 13 {
 		t.Fatalf("%v %v", offered, err)
 	}
 	for _, action := range offered {
-		if action.AgentEligible() || action.Effect != "read" {
-			t.Errorf("%s is offered to agents or writes", action.ID)
+		if writes := action.ID == "helm.release.install" || action.ID == "helm.release.rollback" || action.ID == "helm.release.upgrade" || action.ID == "helm.release.uninstall" || action.ID == "helm.release.recover"; action.AgentEligible() || writes == (action.Effect == "read") || writes && action.Confirmation == nil {
+			t.Errorf("%s is offered to agents, or writes without a question", action.ID)
 		}
 	}
 	run := func(action string, input map[string]any) (string, error) {
