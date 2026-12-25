@@ -573,6 +573,52 @@ func TestCallerOnlyEditorActionsThroughGRPC(t *testing.T) {
 	require.Equal(t, int32(1), evictions.Load())
 }
 
+// A stop ends the wait for a budget at once, and the last event still says how far the drain came.
+func TestNativeDrainStopThroughGRPC(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	asked := make(chan struct{}, 1)
+	client, route, catalog := startActionTransport(t, ctx, func(w http.ResponseWriter, r *http.Request) bool {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/nodes/worker":
+			_, _ = io.WriteString(w, `{"apiVersion":"v1","kind":"Node","metadata":{"name":"worker","uid":"worker-uid"},"spec":{"unschedulable":true}}`)
+		case "/api/v1/pods":
+			_, _ = io.WriteString(w, `{"apiVersion":"v1","kind":"PodList","items":[{"metadata":{"name":"db-0","namespace":"shop","uid":"db-uid"},"spec":{"nodeName":"worker"},"status":{"phase":"Running"}}]}`)
+		case "/api/v1/namespaces/shop/pods/db-0/eviction":
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"TooManyRequests","code":429,"details":{"causes":[{"reason":"DisruptionBudget","message":"The disruption budget db needs 1 healthy pods and has 1 currently"}]}}`)
+			asked <- struct{}{}
+		default:
+			return false
+		}
+		return true
+	})
+	client.Announce(resourcev2.FeatureActivityRun)
+	ctx = resourcev2.WithCatalogRevisionForRoute(ctx, catalog.Provider, route, catalog.Revision)
+	uid := "worker-uid"
+	request := discoveredStreamRequest(t, ctx, client, route, resourcev2.ResourceReference{
+		Address:     resourcev2.ResourceAddress{Provider: catalog.Provider, Authority: "fixture-authority", Type: "k8s:/nodes", ID: "worker"},
+		Incarnation: &uid,
+	}, "drain")
+	request.OperationID = "drain"
+	events := make(chan sdkaction.Event[resourcev2.Value, resourcev2.ResourceOperationError, resourcev2.ActivityPresentation], 100)
+	done := make(chan error, 1)
+	go func() { done <- client.StreamAction(ctx, request, events); close(events) }()
+	<-asked
+	found, err := client.CancelAction(ctx, "drain")
+	require.NoError(t, err)
+	require.True(t, found)
+	require.NoError(t, <-done, "the last event has the outcome")
+	var last sdkaction.Event[resourcev2.Value, resourcev2.ResourceOperationError, resourcev2.ActivityPresentation]
+	for event := range events {
+		last = event
+	}
+	require.Equal(t, sdkaction.EventCancelled, last.Type)
+	require.Equal(t, "Stopped. 0 of 1 Pod was evicted. Left: shop/db-0. Node worker stays cordoned.", last.Activity.Message)
+	require.Equal(t, "Stopped", last.Activity.Run.Phases[1].Reason)
+}
+
 func TestNativeDrainAdmissionThroughGRPC(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()

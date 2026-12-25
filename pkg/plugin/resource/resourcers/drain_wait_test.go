@@ -1,0 +1,515 @@
+package resourcers
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	policyv1 "k8s.io/api/policy/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	k8stypes "k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
+
+	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
+	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+)
+
+var podsResource = corev1.SchemeGroupVersion.WithResource("pods")
+
+// try is one eviction that the API server was asked for.
+type try struct {
+	pod string
+	at  time.Duration
+}
+
+// siege is a drain whose evictions a test answers. The clock is that of a bubble.
+type siege struct {
+	*testing.T
+	set     *clients.ClientSet
+	client  *fake.Clientset
+	params  map[string]any
+	evict   func(name string, n int) error
+	start   time.Time
+	tries   []try
+	deletes []string
+	ctx     context.Context
+	drained
+}
+
+func newSiege(t *testing.T, params map[string]any, pods ...*corev1.Pod) *siege {
+	objects := []runtime.Object{testNode("worker")}
+	for _, pod := range pods {
+		objects = append(objects, pod)
+	}
+	cs := newNodeClientSet(objects...)
+	s := &siege{T: t, set: cs, client: cs.KubeClient.(*fake.Clientset), params: params, start: time.Now(), ctx: t.Context()}
+	seen := make(map[string]int)
+	s.client.PrependReactor("create", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		eviction := action.(k8stesting.CreateAction).GetObject().(*policyv1.Eviction)
+		s.tries = append(s.tries, try{eviction.Name, time.Since(s.start)})
+		seen[eviction.Name]++
+		if err := s.evict(eviction.Name, seen[eviction.Name]); err != nil {
+			return true, nil, err
+		}
+		s.gone(eviction.Namespace, eviction.Name)
+		return true, nil, nil
+	})
+	s.client.PrependReactor("delete", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		s.deletes = append(s.deletes, action.(k8stesting.DeleteAction).GetName())
+		return false, nil, nil
+	})
+	return s
+}
+
+func (s *siege) gone(namespace, name string) {
+	require.NoError(s, s.client.Tracker().Delete(podsResource, namespace, name))
+}
+
+func (s *siege) after(d time.Duration, f func()) { time.AfterFunc(d, f) }
+
+func (s *siege) run() {
+	s.Helper()
+	stream, done := make(chan nodeDrainEvent), make(chan error, 1)
+	go func() {
+		request := workloadActionRequest("drain", "worker", "", s.params)
+		request.Reference.Address.Provider, request.Reference.Address.Authority = "kubernetes", "cluster"
+		done <- newTestNodeResourcer().StreamAction(s.ctx, s.set, request, stream)
+		close(stream)
+	}()
+	for event := range stream {
+		s.events = append(s.events, event)
+		if event.Activity == nil {
+			continue
+		}
+		require.NoError(s, resource.ValidateActivityPresentation(event.Activity.WithBoundedRun()))
+		require.NotContains(s, textOfEvent(event), "canary")
+		if event.Activity.Run != nil {
+			s.runs, s.at = append(s.runs, event.Activity.Run), append(s.at, time.Now())
+		}
+	}
+	s.err = <-done
+	if end := s.last(); end.Type == sdkaction.EventError {
+		// The wire takes no other shape.
+		require.Nil(s, end.Data)
+		require.NotNil(s, end.Error)
+	}
+}
+
+func (s *siege) last() nodeDrainEvent { return s.events[len(s.events)-1] }
+
+func (s *siege) triesOf(name string) (out []time.Duration) {
+	for _, t := range s.tries {
+		if t.pod == name {
+			out = append(out, t.at)
+		}
+	}
+	return out
+}
+
+const dbNeeds = "The disruption budget db needs 1 healthy pods and has 1 currently"
+
+func stateOf(run *resource.ActivityRun) resource.ActivityState {
+	if len(run.Items) == 0 {
+		return ""
+	}
+	return run.Items[0].State
+}
+
+func siegeOf(t *testing.T, f func(t *testing.T)) { t.Helper(); synctest.Test(t, f) }
+
+// Every five seconds, as kubectl does it, and the other Pods do not wait for that.
+func TestDrainAsksABudgetAgainAndGoesOnWithTheOthers(t *testing.T) {
+	siegeOf(t, func(t *testing.T) {
+		s := newSiege(t, nil, testPodOnNode("db-0", "shop", "worker", ownedBy("StatefulSet", "db")), testPodOnNode("web-1", "shop", "worker", ownedBy("ReplicaSet", "web")))
+		s.evict = func(name string, n int) error {
+			if name == "db-0" && n < 4 {
+				return refusedByBudget(dbNeeds)
+			}
+			return nil
+		}
+		s.run()
+		require.NoError(t, s.err)
+		require.Equal(t, sdkaction.EventComplete, s.last().Type)
+		require.Equal(t, []time.Duration{0, 5 * time.Second, 10 * time.Second, 15 * time.Second}, s.triesOf("db-0"))
+		require.Equal(t, []time.Duration{0}, s.triesOf("web-1"))
+		require.Equal(t, "2", s.last().Data.Map["drained"].Int)
+
+		held := slices.IndexFunc(s.runs, func(run *resource.ActivityRun) bool {
+			return slices.ContainsFunc(run.Items, func(it resource.ActivityItem) bool { return it.State == resource.ActivityBlocked })
+		})
+		require.GreaterOrEqual(t, held, 0)
+		held = slices.IndexFunc(s.runs, func(run *resource.ActivityRun) bool { return run.Phases[1].State == resource.ActivityBlocked })
+		require.GreaterOrEqual(t, held, 0, "nothing else goes on")
+		run := s.runs[held]
+		require.Equal(t, s.start.Add(10*time.Minute).UTC().Format(time.RFC3339), run.Phases[1].Until)
+		require.Equal(t, []any{"db", dbNeeds + "."}, []any{run.Items[0].Reason, run.Items[0].Message})
+		at := slices.IndexFunc(run.Groups, func(g resource.ActivityGroup) bool { return g.Kind == "PodDisruptionBudget" })
+		require.GreaterOrEqual(t, at, 0)
+		budget := run.Groups[at]
+		require.Equal(t, []any{"db", resource.ActivityBlocked, "k8s:policy/poddisruptionbudgets", "db", "shop"},
+			[]any{budget.Title, budget.State, budget.Resource.Address.Type, budget.Resource.Address.ID, budget.Resource.Address.Scope[0].Value})
+		end := s.last().Activity.Run
+		require.False(t, slices.ContainsFunc(end.Groups, func(g resource.ActivityGroup) bool { return g.Kind == "PodDisruptionBudget" }), "nothing is held any more")
+		require.Equal(t, []string{"phase cordon done ", "phase evict done ", "phase wait done "}, standsOf(end)[:3])
+	})
+}
+
+func TestDrainGivesUpAtItsTimeout(t *testing.T) {
+	siegeOf(t, func(t *testing.T) {
+		s := newSiege(t, map[string]any{"timeoutSeconds": int64(12)}, testPodOnNode("db-0", "shop", "worker", ownedBy("StatefulSet", "db")), testPodOnNode("web-1", "shop", "worker"))
+		s.evict = func(name string, _ int) error {
+			if name == "db-0" {
+				return refusedByBudget(dbNeeds)
+			}
+			return nil
+		}
+		s.run()
+		require.ErrorIs(t, s.err, context.DeadlineExceeded)
+		require.Equal(t, 12*time.Second, time.Since(s.start))
+		require.Len(t, s.triesOf("db-0"), 3)
+		require.Equal(t, []any{sdkaction.EventError, "PARTIAL_RESULT"}, []any{s.last().Type, s.last().Error.Code})
+		says := "Timed out after 12 seconds. 1 of 2 Pods was evicted. Left: shop/db-0. Node worker stays cordoned."
+		require.Equal(t, []any{says, says}, []any{s.last().Error.Message, s.last().Activity.Message})
+		end := s.last().Activity.Run
+		require.Equal(t, []string{"phase evict failed Timeout", "phase wait skipped "}, standsOf(end)[1:3])
+		require.Equal(t, resource.ActivityBlocked, end.Items[0].State)
+		require.Empty(t, s.deletes)
+	})
+}
+
+// A Pod that was told to go can take longer than the drain has.
+func TestDrainGivesUpOnAPodThatDoesNotStop(t *testing.T) {
+	siegeOf(t, func(t *testing.T) {
+		s := newSiege(t, map[string]any{"timeoutSeconds": int64(30)}, testPodOnNode("slow", "shop", "worker"))
+		s.client.PrependReactor("create", "pods", func(k8stesting.Action) (bool, runtime.Object, error) { return true, nil, nil })
+		s.run()
+		require.ErrorIs(t, s.err, context.DeadlineExceeded)
+		require.Equal(t, "Timed out after 30 seconds. 1 of 1 Pod was evicted. Left: shop/slow. Node worker stays cordoned.", s.last().Error.Message)
+		require.Equal(t, []string{"phase evict done ", "phase wait failed Timeout"}, standsOf(s.last().Activity.Run)[1:3])
+	})
+}
+
+// The API server can ask for time because it is busy. No budget has to do with that.
+func TestDrainWaitsForABusyServer(t *testing.T) {
+	siegeOf(t, func(t *testing.T) {
+		s := newSiege(t, nil, testPodOnNode("web", "shop", "worker"))
+		s.evict = func(_ string, n int) error {
+			switch n {
+			case 1:
+				return apierrors.NewTooManyRequests("canary", 2)
+			case 2:
+				return apierrors.NewTooManyRequestsError("canary")
+			case 3:
+				return apierrors.NewTooManyRequests("canary", 3600)
+			}
+			return nil
+		}
+		s.run()
+		require.NoError(t, s.err)
+		require.Equal(t, []time.Duration{0, 2 * time.Second, 7 * time.Second, 37 * time.Second}, s.triesOf("web"))
+		for _, run := range s.runs {
+			require.NotEqual(t, resource.ActivityBlocked, stateOf(run))
+		}
+	})
+}
+
+func TestDrainStopsAtOnce(t *testing.T) {
+	siegeOf(t, func(t *testing.T) {
+		s := newSiege(t, nil, testPodOnNode("db-0", "shop", "worker"), testPodOnNode("web-1", "shop", "worker"))
+		s.evict = func(name string, _ int) error {
+			if name == "db-0" {
+				return refusedByBudget(dbNeeds)
+			}
+			return nil
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		s.ctx = ctx
+		s.after(7*time.Second, cancel)
+		s.run()
+		require.ErrorIs(t, s.err, context.Canceled)
+		require.Equal(t, 7*time.Second, time.Since(s.start))
+		require.Len(t, s.triesOf("db-0"), 2)
+	})
+}
+
+// The last eviction can be accepted while somebody stops the drain. It is counted.
+func TestDrainCountsAnEvictionThatWasAcceptedDuringTheStop(t *testing.T) {
+	siegeOf(t, func(t *testing.T) {
+		q := &drainQueue{node: "worker"}
+		a, b := testPodOnNode("a", "shop", "worker"), testPodOnNode("b", "shop", "worker")
+		q.takes([]*corev1.Pod{a, b})
+		run := newDrainRun(resource.ResourceAddress{}, time.Now())
+		run.selects([]*corev1.Pod{a, b})
+		q.pods[0].accepted(run, true)
+		require.Equal(t, "1 of 2 Pods was evicted. Left: shop/a, shop/b. Node worker stays cordoned.", q.says(true))
+		require.Equal(t, "Terminating", run.pods[0].reason)
+	})
+}
+
+// With force nothing waits for a budget, as before.
+func TestDrainWithForceDoesNotWait(t *testing.T) {
+	siegeOf(t, func(t *testing.T) {
+		s := newSiege(t, map[string]any{"force": true}, testPodOnNode("db-0", "shop", "worker"))
+		s.evict = func(string, int) error { return refusedByBudget(dbNeeds) }
+		s.run()
+		require.NoError(t, s.err)
+		require.Equal(t, []string{"db-0"}, s.deletes)
+		require.Len(t, s.tries, 1)
+		require.Zero(t, time.Since(s.start))
+	})
+}
+
+func TestDrainWithForceGivesUpWhereTheDeletionIsRefused(t *testing.T) {
+	siegeOf(t, func(t *testing.T) {
+		s := newSiege(t, map[string]any{"force": true}, testPodOnNode("db-0", "shop", "worker"))
+		s.evict = func(string, int) error { return refusedByBudget(dbNeeds) }
+		s.client.PrependReactor("delete", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, apierrors.NewTooManyRequests("canary", 1)
+		})
+		s.run()
+		require.True(t, apierrors.IsTooManyRequests(s.err))
+		require.Len(t, s.tries, 1)
+		require.Zero(t, time.Since(s.start))
+	})
+}
+
+// The drain looks at a Pod that stops every second. It does not ask the budget as often.
+func TestDrainAsksABudgetNoFasterWhileAnotherPodStops(t *testing.T) {
+	siegeOf(t, func(t *testing.T) {
+		s := newSiege(t, map[string]any{"timeoutSeconds": int64(12)}, testPodOnNode("db-0", "shop", "worker"), testPodOnNode("slow", "shop", "worker"))
+		s.client.PrependReactor("create", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			name := action.(k8stesting.CreateAction).GetObject().(*policyv1.Eviction).Name
+			if name == "slow" {
+				return true, nil, nil
+			}
+			return false, nil, nil
+		})
+		s.evict = func(string, int) error { return refusedByBudget(dbNeeds) }
+		s.run()
+		require.Equal(t, []time.Duration{0, 5 * time.Second, 10 * time.Second}, s.triesOf("db-0"))
+	})
+}
+
+// What happens to a Pod while a budget holds it.
+func TestDrainSeesWhatBecomesOfAPodThatWaits(t *testing.T) {
+	held := func(change func(s *siege, pod *corev1.Pod)) *siege {
+		var s *siege
+		siegeOf(t, func(t *testing.T) {
+			pod := testPodOnNode("db-0", "shop", "worker", ownedBy("StatefulSet", "db"))
+			s = newSiege(t, map[string]any{"timeoutSeconds": int64(60)}, pod)
+			s.evict = func(string, int) error { return refusedByBudget(dbNeeds) }
+			s.after(7*time.Second, func() { change(s, pod.DeepCopy()) })
+			s.run()
+			require.Len(t, s.tries, 2, "it is not asked for again")
+			require.Less(t, time.Since(s.start), 15*time.Second)
+		})
+		return s
+	}
+	update := func(s *siege, pod *corev1.Pod) {
+		require.NoError(s, s.client.Tracker().Update(podsResource, pod, pod.Namespace))
+	}
+	t.Run("somebody deletes it", func(t *testing.T) {
+		s := held(func(s *siege, pod *corev1.Pod) { s.gone(pod.Namespace, pod.Name) })
+		require.NoError(t, s.err)
+		require.Equal(t, "1", s.last().Data.Map["drained"].Int)
+	})
+	t.Run("a new one of its name runs elsewhere", func(t *testing.T) {
+		s := held(func(s *siege, pod *corev1.Pod) {
+			pod.UID, pod.Spec.NodeName = "another", "other-node"
+			update(s, pod)
+		})
+		require.NoError(t, s.err)
+		require.Equal(t, "1", s.last().Data.Map["drained"].Int)
+		require.Empty(t, s.deletes)
+	})
+	t.Run("it ends", func(t *testing.T) {
+		s := held(func(s *siege, pod *corev1.Pod) { pod.Status.Phase = corev1.PodSucceeded; update(s, pod) })
+		require.NoError(t, s.err)
+		require.Equal(t, []string{"0", "1"}, []string{s.last().Data.Map["drained"].Int, s.last().Data.Map["skipped"].Int})
+	})
+	t.Run("somebody else tells it to stop", func(t *testing.T) {
+		s := held(func(s *siege, pod *corev1.Pod) {
+			now := metav1.Now()
+			pod.DeletionTimestamp, pod.Finalizers = &now, []string{"x/y"}
+			update(s, pod)
+			s.after(4*time.Second, func() { s.gone(pod.Namespace, pod.Name) })
+		})
+		require.NoError(t, s.err)
+		require.Equal(t, "1", s.last().Data.Map["drained"].Int)
+	})
+}
+
+// A StatefulSet puts a new Pod of the same name elsewhere. The eviction names the UID, and the API server answers a conflict.
+func TestDrainDoesNotTakeAConflictForTheSamePod(t *testing.T) {
+	siegeOf(t, func(t *testing.T) {
+		pod := testPodOnNode("db-0", "shop", "worker")
+		s := newSiege(t, nil, pod)
+		s.evict = func(string, int) error {
+			another := pod.DeepCopy()
+			another.UID = "another"
+			require.NoError(t, s.client.Tracker().Update(podsResource, another, pod.Namespace))
+			return apierrors.NewConflict(schema.GroupResource{Resource: "pods"}, "db-0", errors.New("canary: the UID in the precondition does not match"))
+		}
+		s.run()
+		require.NoError(t, s.err)
+		require.Len(t, s.tries, 1)
+		require.Equal(t, "1", s.last().Data.Map["drained"].Int)
+	})
+}
+
+// A DaemonSet puts its Pod on a cordoned node again at once. The drain takes what was there when it began, and ends.
+func TestDrainDoesNotChaseTheNewPodsOfADaemonSet(t *testing.T) {
+	siegeOf(t, func(t *testing.T) {
+		s := newSiege(t, map[string]any{"ignoreDaemonSets": false}, testPodOnNode("agent-1", "shop", "worker", ownedBy("DaemonSet", "agent")))
+		s.evict = func(string, int) error {
+			return s.client.Tracker().Add(testPodOnNode("agent-2", "shop", "worker", ownedBy("DaemonSet", "agent")))
+		}
+		s.run()
+		require.NoError(t, s.err)
+		require.Equal(t, []try{{"agent-1", 0}}, s.tries)
+	})
+}
+
+func TestDrainEndsWithItsNode(t *testing.T) {
+	nodes := corev1.SchemeGroupVersion.WithResource("nodes")
+	for name, c := range map[string]struct {
+		change func(s *siege)
+		says   string
+	}{
+		"deleted": {func(s *siege) { require.NoError(s, s.client.Tracker().Delete(nodes, "", "worker")) }, "Node worker was deleted during the drain. 0 of 1 Pod was evicted. Left: shop/db-0."},
+		"replaced": {func(s *siege) {
+			node := testNode("worker")
+			node.UID = k8stypes.UID("another")
+			require.NoError(s, s.client.Tracker().Update(nodes, node, ""))
+		}, "Another node has the name worker now. 0 of 1 Pod was evicted. Left: shop/db-0."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			siegeOf(t, func(t *testing.T) {
+				s := newSiege(t, nil, testPodOnNode("db-0", "shop", "worker"))
+				s.evict = func(string, int) error { return refusedByBudget(dbNeeds) }
+				s.after(7*time.Second, func() { c.change(s) })
+				s.run()
+				require.Error(t, s.err)
+				require.Equal(t, c.says, s.last().Error.Message)
+				require.Len(t, s.tries, 2)
+			})
+		})
+	}
+}
+
+// Without the right any more, each Pod is asked for once, and those that were told to go are waited for.
+func TestDrainWithoutTheRightAnyMore(t *testing.T) {
+	siegeOf(t, func(t *testing.T) {
+		s := newSiege(t, nil, testPodOnNode("a", "shop", "worker"), testPodOnNode("b", "shop", "worker"), testPodOnNode("c", "shop", "worker"))
+		s.evict = func(name string, _ int) error {
+			if name == "a" {
+				return nil
+			}
+			return apierrors.NewForbidden(schema.GroupResource{Resource: "pods"}, name, errors.New("canary"))
+		}
+		s.run()
+		require.True(t, apierrors.IsForbidden(s.err))
+		require.Len(t, s.tries, 3)
+		require.Equal(t, "The eviction of 2 Pods was refused: Forbidden. 1 of 3 Pods was evicted. Left: shop/b, shop/c. Node worker stays cordoned.", s.last().Error.Message)
+		require.Equal(t, "phase evict failed Forbidden", standsOf(s.last().Activity.Run)[1])
+	})
+}
+
+// Kubernetes evicts no Pod that two budgets select, however long somebody waits.
+func TestDrainDoesNotWaitWhereTwoBudgetsHoldAPod(t *testing.T) {
+	siegeOf(t, func(t *testing.T) {
+		s := newSiege(t, nil, testPodOnNode("a", "shop", "worker"))
+		s.evict = func(string, int) error {
+			return &apierrors.StatusError{ErrStatus: metav1.Status{Status: "Failure", Code: 500, Message: "This pod has more than one PodDisruptionBudget, which the eviction subresource does not support."}}
+		}
+		s.run()
+		require.Error(t, s.err)
+		require.Len(t, s.tries, 1)
+		it := s.last().Activity.Run.Items[0]
+		require.Equal(t, []any{resource.ActivityFailed, "More than one disruption budget selects this Pod, and Kubernetes evicts none of those."}, []any{it.State, it.Message})
+	})
+}
+
+func TestDrainNamesAFewOfThePodsThatAreLeft(t *testing.T) {
+	siegeOf(t, func(t *testing.T) {
+		var pods []*corev1.Pod
+		for i := range 30 {
+			pods = append(pods, testPodOnNode(fmt.Sprintf("db-%02d", i), "shop", "worker"))
+		}
+		s := newSiege(t, map[string]any{"timeoutSeconds": int64(3600)}, pods...)
+		s.evict = func(string, int) error { return refusedByBudget(dbNeeds) }
+		s.run()
+		require.Equal(t, "Timed out after 1 hour. 0 of 30 Pods were evicted. Left: shop/db-00, shop/db-01, shop/db-02, shop/db-03 and 26 others. Node worker stays cordoned.", s.last().Error.Message)
+		require.Less(t, len(s.events), 100, "nothing changes, so nothing is told for an hour")
+		require.Equal(t, 1, strings.Count(textOfEvent(s.last()), `"kind":"PodDisruptionBudget"`))
+	})
+}
+
+func TestDrainTimeoutHasLimits(t *testing.T) {
+	for _, value := range []int64{0, -1, 21001} {
+		err := newTestNodeResourcer().StreamAction(t.Context(), nil, workloadActionRequest("drain", "worker", "", map[string]any{"timeoutSeconds": value}), make(chan nodeDrainEvent, 16))
+		require.ErrorContains(t, err, "timeoutSeconds")
+	}
+	actions, err := newTestNodeResourcer().GetActions(t.Context(), nil)
+	require.NoError(t, err)
+	for _, action := range actions {
+		if action.ID == "drain" {
+			require.JSONEq(t, "600", string(action.ParamsSchema.Properties["timeoutSeconds"].Default))
+			require.Greater(t, action.DeadlineSeconds, uint32(21000), "the drain says itself that its time is over")
+			require.Equal(t, "Cordons the node and evicts its pods: workloads can stop and emptyDir data can be lost. Force ignores disruption budgets.", action.Confirmation.Message)
+			require.Equal(t, []any{sdkaction.EffectDestructive, sdkaction.CancellationStop}, []any{action.Effect, action.Cancellation})
+		}
+	}
+}
+
+// The stop ends the request that is on its way. That is no Pod that nobody can see any more.
+func TestDrainThatIsStoppedWhileItLooksIsCancelled(t *testing.T) {
+	for _, what := range []string{"pods", "nodes"} {
+		siegeOf(t, func(t *testing.T) {
+			s := newSiege(t, nil, testPodOnNode("slow", "shop", "worker"))
+			s.client.PrependReactor("create", "pods", func(k8stesting.Action) (bool, runtime.Object, error) { return true, nil, nil })
+			ctx, cancel := context.WithCancel(t.Context())
+			s.ctx = ctx
+			s.client.PrependReactor("get", what, func(k8stesting.Action) (bool, runtime.Object, error) {
+				if time.Since(s.start) < 3*time.Second {
+					return false, nil, nil
+				}
+				cancel()
+				return true, nil, context.Canceled
+			})
+			s.run()
+			require.ErrorIs(t, s.err, context.Canceled)
+			for _, run := range s.runs {
+				for _, p := range run.Phases {
+					require.NotEqual(t, resource.ActivityUnknown, p.State, what)
+				}
+				require.NotEqual(t, resource.ActivityUnknown, stateOf(run), what)
+			}
+		})
+	}
+}
+
+// What came too soon after the last report is told when its time comes, not when the Pod is asked for again.
+func TestDrainTellsSoonThatABudgetHoldsAPod(t *testing.T) {
+	siegeOf(t, func(t *testing.T) {
+		s := newSiege(t, map[string]any{"timeoutSeconds": int64(12)}, testPodOnNode("db-0", "shop", "worker"))
+		s.evict = func(string, int) error { return refusedByBudget(dbNeeds) }
+		s.run()
+		held := slices.IndexFunc(s.runs, func(run *resource.ActivityRun) bool { return stateOf(run) == resource.ActivityBlocked })
+		require.GreaterOrEqual(t, held, 0)
+		require.LessOrEqual(t, s.at[held].Sub(s.start), drainRunEvery)
+		require.Len(t, s.tries, 3)
+	})
+}

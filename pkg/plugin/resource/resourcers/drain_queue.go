@@ -1,0 +1,193 @@
+package resourcers
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	policyv1 "k8s.io/api/policy/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+
+	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+)
+
+const (
+	// drainTimeout and drainLongest are the seconds that a drain has when nothing is said, and at most. The longest leaves
+	// it the time to say what is left before the deadline of the action.
+	drainTimeout = 600
+	drainLongest = 21000
+	// drainEvery is the pause before a Pod that a budget holds is asked for again, as kubectl has it.
+	drainEvery = 5 * time.Second
+	// drainBusy is the longest pause that a busy API server can ask for.
+	drainBusy = 30 * time.Second
+	// drainLastAnswer is how long the answer to a last request is waited for after the timeout.
+	drainLastAnswer = 10 * time.Second
+	// drainNamed is how many Pods the end of a drain names.
+	drainNamed = 4
+)
+
+var (
+	errDrainTimeout      = fmt.Errorf("the drain took too long: %w", context.DeadlineExceeded)
+	errDrainNodeGone     = errors.New("the node was deleted during the drain")
+	errDrainNodeReplaced = errors.New("node incarnation changed during drain")
+)
+
+type queuedState int
+
+const (
+	podWaits   queuedState = iota // for its turn, for a budget or for the API server
+	podStops                      // it was told to
+	podGone                       // or another one has its name
+	podEnded                      // by itself, before anybody told it to
+	podRefused                    // and asking again does not help
+	podUnknown                    // whether the eviction was taken
+)
+
+type queuedPod struct {
+	pod            *corev1.Pod
+	state          queuedState
+	tried, evicted bool
+	next           time.Time
+}
+
+// accepted is for a Pod that stops now, by this drain or because it was gone already.
+func (it *queuedPod) accepted(run *drainRun, evicted bool) {
+	it.state, it.evicted = podStops, evicted
+	run.set(it.pod, resource.ActivityRunning, "Terminating", "")
+}
+
+// drainQueue is the Pods of a drain in their order.
+type drainQueue struct {
+	node string
+	pods []*queuedPod
+	// failed is the first error of a Pod that is not asked for again, with the Pod and what was done.
+	failed    error
+	first     *corev1.Pod
+	operation string
+}
+
+func (q *drainQueue) takes(pods []*corev1.Pod) {
+	for _, pod := range pods {
+		q.pods = append(q.pods, &queuedPod{pod: pod})
+	}
+}
+
+func (q *drainQueue) count(state queuedState) (n int) {
+	for _, it := range q.pods {
+		if it.state == state {
+			n++
+		}
+	}
+	return n
+}
+
+func (q *drainQueue) fails(it *queuedPod, err error, operation string) {
+	if q.failed == nil {
+		q.failed, q.first, q.operation = err, it.pod, operation
+	}
+}
+
+// next is when to look again: in a second while a Pod stops, or else when the first one is asked for again.
+func (q *drainQueue) next(now, deadline time.Time) time.Time {
+	next := deadline
+	for _, it := range q.pods {
+		at := now.Add(time.Second)
+		if it.state == podWaits {
+			at = it.next
+		} else if it.state != podStops {
+			continue
+		}
+		if at.Before(next) {
+			next = at
+		}
+	}
+	return next
+}
+
+// drainAgain is when to ask for a Pod again, or nothing when that does not help.
+func drainAgain(err error) time.Duration {
+	switch {
+	case apierrors.HasStatusCause(err, policyv1.DisruptionBudgetCause), apierrors.HasStatusCause(err, corev1.NamespaceTerminatingCause):
+		return drainEvery // The namespace deletes the Pod itself.
+	case !apierrors.IsTooManyRequests(err):
+		return 0
+	}
+	if seconds, ok := apierrors.SuggestsClientDelay(err); ok && seconds > 0 {
+		return min(time.Duration(seconds)*time.Second, drainBusy)
+	}
+	return drainEvery
+}
+
+// says is how far a drain came that did not get through.
+func (q *drainQueue) says(cordoned bool) string {
+	evicted, all := 0, 0
+	var left []string
+	for _, it := range q.pods {
+		if it.evicted {
+			evicted++
+		}
+		if it.state != podEnded {
+			all++
+		}
+		if it.state != podGone && it.state != podEnded {
+			left = append(left, it.pod.Namespace+"/"+it.pod.Name)
+		}
+	}
+	verb := " were"
+	if evicted == 1 || all == 1 {
+		verb = " was"
+	}
+	out := strconv.Itoa(evicted) + " of " + podsSay(all) + verb + " evicted."
+	if more := len(left) - drainNamed; more > 0 {
+		out += " Left: " + strings.Join(left[:drainNamed], ", ") + " and " + strconv.Itoa(more) + " " + map[bool]string{true: "other", false: "others"}[more == 1] + "."
+	} else if len(left) != 0 {
+		out += " Left: " + strings.Join(left, ", ") + "."
+	}
+	if cordoned {
+		out += " Node " + q.node + " stays cordoned."
+	}
+	return out
+}
+
+// whyEnded says why in our own words. The text of the API server is not repeated.
+func (q *drainQueue) whyEnded(err error) string {
+	refused, unknown := q.count(podRefused), q.count(podUnknown)
+	switch {
+	case errors.Is(err, errDrainNodeGone):
+		return "Node " + q.node + " was deleted during the drain."
+	case errors.Is(err, errDrainNodeReplaced):
+		return "Another node has the name " + q.node + " now."
+	case refused != 0 && drainEndWord(err) != "":
+		return "The eviction of " + podsSay(refused) + " was refused: " + drainEndWord(err) + "."
+	case refused != 0:
+		return "The eviction of " + podsSay(refused) + " was refused."
+	case unknown != 0:
+		return "The eviction of " + podsSay(unknown) + " got no answer."
+	}
+	return "The drain could not go on."
+}
+
+func podsSay(n int) string {
+	if n == 1 {
+		return "1 Pod"
+	}
+	return strconv.Itoa(n) + " Pods"
+}
+
+func durationSays(d time.Duration) string {
+	n, unit := int(d/time.Second), "second"
+	switch {
+	case d%time.Hour == 0:
+		n, unit = int(d/time.Hour), "hour"
+	case d%time.Minute == 0:
+		n, unit = int(d/time.Minute), "minute"
+	}
+	if n != 1 {
+		unit += "s"
+	}
+	return strconv.Itoa(n) + " " + unit
+}

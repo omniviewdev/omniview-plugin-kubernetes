@@ -391,7 +391,7 @@ func readDrainThroughEvicting(t *testing.T, stream <-chan nodeDrainEvent, pods i
 
 func TestNodeResourcer_Drain_MutationReceipts(t *testing.T) {
 	gone := apierrors.NewNotFound(schema.GroupResource{Resource: "pods"}, "app")
-	rejected := apierrors.NewTooManyRequests("PDB blocks eviction", 0)
+	rejected := apierrors.NewForbidden(schema.GroupResource{Resource: "pods"}, "app", errors.New("refused"))
 	conflict := apierrors.NewConflict(schema.GroupResource{Resource: "pods"}, "app", errors.New("UID changed"))
 	timeout := apierrors.NewTimeoutError("eviction outcome unknown", 0)
 	for _, tc := range []struct {
@@ -638,7 +638,7 @@ func TestNodeResourcer_Drain_CancellationRetainsReceipts(t *testing.T) {
 }
 
 func TestNodeResourcer_Drain_ReceiptLossDoesNotStopEvictions(t *testing.T) {
-	rejected := apierrors.NewTooManyRequests("PDB blocks last eviction", 0)
+	rejected := apierrors.NewForbidden(schema.GroupResource{Resource: "pods"}, "app", errors.New("refused"))
 	for _, tc := range []struct {
 		name            string
 		stallAfter, cap int
@@ -1080,7 +1080,7 @@ func TestNodeResourcer_Drain_ErrorsNeverComplete(t *testing.T) {
 			client := cs.KubeClient.(*fake.Clientset)
 			client.PrependReactor("create", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
 				if stage == "eviction" {
-					return true, nil, apierrors.NewTooManyRequests("PDB blocks eviction", 0)
+					return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "pods"}, "app", errors.New("refused"))
 				}
 				if stage == "cancellation" {
 					cancel()
