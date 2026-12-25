@@ -28,7 +28,7 @@ export const ingressClassOverview = overviewModel((host, resolve): KindOverview 
     state: undefined,
     createdAt: row.createdAt,
     details: facts(
-      textFact('controller', 'Controller', row.controller, { mono: true }),
+      textFact('controller', 'Controller', row.controller, { mono: true, wide: true }),
       textFact('default', 'Default class', meta.annotations[DEFAULT_CLASS] === 'true' ? 'Yes' : undefined, { tip: 'An Ingress that names no class is served by this one.' }),
       kind === undefined || name === undefined
         ? undefined

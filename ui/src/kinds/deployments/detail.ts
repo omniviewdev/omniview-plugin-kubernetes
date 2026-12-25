@@ -92,7 +92,7 @@ export const deploymentOverview = overviewModel((host, resolve): KindOverview =>
     template: podSpecModel(spec.template, metadata.namespace, host.addressKey),
     details: facts(
       textFact('replicas', 'Replicas', replicasOf(row, detail)),
-      textFact('strategy', 'Strategy', strategyText(spec.strategy)),
+      textFact('strategy', 'Strategy', strategyText(spec.strategy), { wide: true }),
       textFact('revision', 'Revision', metadata.annotations[REVISION]),
       textFact('cause', 'Change cause', cause, { tip: cause, wide: true }),
       tagsFact('selector', 'Selector', selectorItems(spec.selector), { wide: true }),

@@ -81,7 +81,7 @@ describe('a DaemonSet that says every optional row of the Details card (detail/s
   it('draws the Node selector as chips, spans the whole width for the selector only, and names the service account as an object', () => {
     const { details } = daemonSetOverview(record(object));
     expect(details.find((fact) => fact.label === 'Node selector')?.cell.kind).toBe('tags');
-    expect(details.filter((fact) => fact.wide === true).map((fact) => fact.label)).toEqual(['Selector']);
+    expect(details.filter((fact) => fact.wide === true).map((fact) => fact.label)).toEqual(['Update strategy', 'Selector']);
     expect(details.find((fact) => fact.label === 'Service account')?.cell).toEqual({ kind: 'ref', text: 'builder' });
   });
 });

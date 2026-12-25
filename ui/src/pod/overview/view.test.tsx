@@ -191,7 +191,7 @@ describe('the Overview', () => {
     }
   });
 
-  it('draws the Details card in two columns, with a stable key for each row, and a value too long for half a card last, on a line of its own', () => {
+  it('draws the Details card in two columns, with a stable key for each row, and the names of other objects last, each on a line of its own', () => {
     const details = detailsOf(view);
     expect(details).toMatchObject({ kind: 'kv', title: 'Details', columns: 2 });
     expect(details.rows.map((row) => row.id)).toEqual(['podIP', 'hostIP', 'qos', 'serviceAccount', 'created', 'restarts', 'node']);

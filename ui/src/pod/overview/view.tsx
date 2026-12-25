@@ -49,7 +49,9 @@ function tagsOf(models: readonly TagModel[]): readonly TagItem[] {
  * Pod's template, drawn as the template of every workload is (`../../podspec/sections.tsx`), with what the platform says of each container.
  */
 function sectionsOf(overview: PodOverview, { resolve, release, usage = [] }: Pick<PodViewInputs, 'resolve' | 'release' | 'usage'>): readonly DetailSection[] {
-  const own: readonly DetailKvRow[] = overview.details.map((row) => ({ id: row.id, label: row.label, cell: { kind: 'text', text: row.text, ...(row.mono === true ? { mono: true } : {}) } }));
+  const own: readonly DetailKvRow[] = overview.details.map((row) => ({ id: row.id, label: row.label, cell: { kind: 'text', text: row.text, ...(row.mono === true ? { mono: true } : {}) },
+    // A name of another object has a line of its own.
+    ...(row.id === 'node' || row.id === 'controller' ? { wide: true } : {}) }));
   const details = release === undefined ? own : [...own, release];
   const sections: ReadonlyArray<DetailSection | undefined> = [
     details.length === 0 ? undefined : { id: 'details', kind: 'kv', title: 'Details', priority: 10, columns: 2, labelWidth: 96, rows: paired(details) },

@@ -83,7 +83,7 @@ describe('a Deployment that states every optional row of the Details card (detai
 
   it('spans the whole width for the change cause and the selector, as the mock does', () => {
     const wide = deploymentOverview(record(object)).details.filter((fact) => fact.wide === true).map((fact) => fact.label);
-    expect(wide).toEqual(['Change cause', 'Selector']);
+    expect(wide).toEqual(['Strategy', 'Change cause', 'Selector']);
   });
 
   it('says what the Service account is as plain text: the plugin has no page of that kind, so there is no link to nowhere', () => {

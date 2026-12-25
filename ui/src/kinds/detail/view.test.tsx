@@ -20,7 +20,7 @@ const OVERVIEW: KindOverview = {
   state: { word: 'Available', role: 'healthy' },
   createdAt: NOW - 6 * 86_400_000,
   details: facts(
-    textFact('strategy', 'Strategy', 'Rolling update · max surge 25%, max unavailable 25%'),
+    textFact('strategy', 'Strategy', 'Rolling update · max surge 25%, max unavailable 25%', { wide: true }),
     textFact('revision', 'Revision', '1'),
     tagsFact('selector', 'Selector', [{ key: 'app', value: 'cart-api' }], { wide: true }),
     refFact('owner', 'Owner', { kind: 'CronJob', name: 'nightly', namespace: 'batch' }, { resolve }),
@@ -124,13 +124,13 @@ describe('the Overview', () => {
     expect(details.columns).toBe(2);
     expect(details.rows.map((row) => [row.id, row.label, row.wide === true, row.cell.kind])).toEqual([
       ['revision', 'Revision', false, 'text'],
-      ['owner', 'Owner', false, 'ref'],
-      ['account', 'Service account', false, 'ref'],
       ['last', 'Last schedule', false, 'age'],
       ['duration', 'Duration', false, 'elapsed'],
       ['ip', 'Cluster IP', false, 'text'],
       ['strategy', 'Strategy', true, 'text'],
       ['selector', 'Selector', true, 'tags'],
+      ['owner', 'Owner', true, 'ref'],
+      ['account', 'Service account', true, 'ref'],
     ]);
   });
 

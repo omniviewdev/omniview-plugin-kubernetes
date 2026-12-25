@@ -91,7 +91,7 @@ export const statefulSetOverview = overviewModel((host, resolve): KindOverview =
     details: facts(
       textFact('replicas', 'Replicas', replicasOf(row, detail)),
       refFact('service', 'Service', service === undefined ? undefined : { kind: 'Service', name: service, namespace: metadata.namespace }, { text: service, resolve }),
-      textFact('strategy', 'Update strategy', strategyText(spec.strategy)),
+      textFact('strategy', 'Update strategy', strategyText(spec.strategy), { wide: true }),
       textFact('management', 'Pod management', spec.podManagementPolicy),
       textFact('retention', 'Claim retention', retentionText(spec.retention)),
       textFact('revision', 'Revision', status?.updateRevision, { mono: true }),
