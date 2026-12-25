@@ -517,3 +517,13 @@ describe('the containers of a Pod by kind, as the commands that act on one conta
     expect(containersOf(pods, 'regular').map(({ status, spec }) => [spec.name, containerStateOf(status?.state, pods.status.phase)?.word])).toEqual(rows.map((row) => [row.name, row.state?.word]));
   });
 });
+
+describe('the conditions of a Pod that has finished', () => {
+  const conditions = ['PodReadyToStartContainers', 'Initialized', 'Ready', 'ContainersReady', 'PodScheduled'].map((type) => ({ type, status: type === 'Initialized' || type === 'PodScheduled' ? 'True' : 'False', reason: 'PodCompleted' }));
+  const roles = (phase: string) => podOverview(toPodDetail({ metadata: { name: 'p', namespace: 'n' }, status: { phase, conditions } })).conditions.map((found) => found.role);
+
+  it('say nothing is wrong with what a finished Pod no longer is', () => {
+    expect(roles('Succeeded')).toEqual(['info', 'healthy', 'info', 'info', 'healthy']);
+    expect(roles('Running')).toEqual(['attention', 'healthy', 'error', 'error', 'healthy']);
+  });
+});
