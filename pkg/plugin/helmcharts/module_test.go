@@ -295,6 +295,7 @@ controller:
 		"values.yaml": strings.ReplaceAll(strings.ReplaceAll(values, "tag: 1.27", "tag: 1.28"), "replicas: 1", "replicas: 2\nadded: true"), "values.schema.json": strings.Replace(schema, `"integer"`, `"number"`, 1),
 		"templates/a.yaml": "changed", "templates/b.yaml": "new", "charts/sub/Chart.yaml": "apiVersion: v2\nname: sub\nversion: 2.0.0\n",
 	})
+	var mu sync.Mutex
 	asked := []string{}
 	served := map[string][]byte{"/web-1.0.0.tgz": data, "/web-1.1.0.tgz": next, "/web-1.2.0.tgz": packed(t, "web", "1.2.0", "", map[string]string{}), "/web-1.3.0.tgz": data}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -302,7 +303,9 @@ controller:
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
+		mu.Lock()
 		asked = append(asked, r.URL.Path)
+		mu.Unlock()
 		_, _ = w.Write(served[r.URL.Path])
 	}))
 	defer server.Close()

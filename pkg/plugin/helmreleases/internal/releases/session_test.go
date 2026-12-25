@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
@@ -65,6 +66,10 @@ func putBroken(server *kubetest.Server, namespace, name string) {
 }
 
 func TestAnOpenReleaseFollowsWhatRunsAndWhatStandsAroundIt(t *testing.T) {
+	synctest.Test(t, anOpenReleaseFollows)
+}
+
+func anOpenReleaseFollows(t *testing.T) {
 	reader, server := serving(t, stored(t, 1, map[string]any{"manifest": manifestOf(
 		"apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web}", "apiVersion: v1\nkind: Service\nmetadata: {name: web}", "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: settings}",
 	)}))
@@ -119,6 +124,7 @@ func TestAnOpenReleaseFollowsWhatRunsAndWhatStandsAroundIt(t *testing.T) {
 
 	// A change of a Pod is told without any request.
 	eventually(t, "not every watch is open", func() bool { return server.Watches() == 8 })
+	synctest.Wait() // The reader knows it too.
 	server.Requests()
 	server.Object("/apis/apps/v1/namespaces/payments/deployments/web", running("web"))
 	server.Object("/api/v1/namespaces/payments/pods/web-2-a", nil)
@@ -127,6 +133,7 @@ func TestAnOpenReleaseFollowsWhatRunsAndWhatStandsAroundIt(t *testing.T) {
 		got, err = session.Read(t.Context(), false)
 		return err == nil && got.State.Health.Word == "ready"
 	})
+	synctest.Wait()
 	if counts, _ := server.Requests(); len(counts) != 0 {
 		t.Errorf("a change cost %v", counts)
 	}
@@ -135,7 +142,9 @@ func TestAnOpenReleaseFollowsWhatRunsAndWhatStandsAroundIt(t *testing.T) {
 }
 
 // A list looks into the Pods of a bounded number of releases, in a bounded number of namespaces.
-func TestAListExplainsTheFirstBrokenReleases(t *testing.T) {
+func TestAListExplainsTheFirstBrokenReleases(t *testing.T) { synctest.Test(t, aListExplains) }
+
+func aListExplains(t *testing.T) {
 	server := kubetest.InMemory(t)
 	serveAll(server)
 	const namespaces, each = 14, 4
@@ -176,6 +185,7 @@ func TestAListExplainsTheFirstBrokenReleases(t *testing.T) {
 		overview.Observe(t.Context(), nil, nil)
 		return len(explained()) == 20
 	})
+	synctest.Wait() // A list is told before its watch is open.
 	counts, _ := server.Requests()
 	watched := 0
 	for words, n := range counts {
@@ -205,6 +215,10 @@ func TestAListExplainsTheFirstBrokenReleases(t *testing.T) {
 }
 
 func TestRecordsComeFromSecretsThatAnotherReaderHolds(t *testing.T) {
+	synctest.Test(t, recordsOfAnotherReader)
+}
+
+func recordsOfAnotherReader(t *testing.T) {
 	reader, server := serving(t)
 	object := func(revision int, version string) *unstructured.Unstructured {
 		secret := stored(t, revision, nil)
@@ -237,6 +251,7 @@ func TestRecordsComeFromSecretsThatAnotherReaderHolds(t *testing.T) {
 	if rows := settled(t, watch); rows[0].Revision != 1 {
 		t.Fatalf("%+v", rows)
 	}
+	synctest.Wait()
 	requests(t, server, map[string]int{})
 	// The other reader leaves, and the index goes on by itself.
 	server.Put(stored(t, 5, nil))
