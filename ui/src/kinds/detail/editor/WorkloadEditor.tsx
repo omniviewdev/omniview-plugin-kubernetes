@@ -42,7 +42,7 @@ function resetProblem(intent: ResetIntent, draft: ResourceDraft | undefined, cur
   if (saved === undefined) return undefined;
   const previous = saved.host.record;
   if (current === undefined || !sameResource(previous, current) || !sameResourceRevision(previous, current) ||
-      saved.witness === undefined || extensionRootOf(saved.host) !== saved.witness) {
+      extensionRootOf(saved.host) !== saved.witness) {
     return `The saved ${kind} changed. Nothing was reset.`;
   }
   return undefined;
@@ -61,6 +61,8 @@ type Props = {
   readonly manifest?: ((body: Value) => Value) | undefined;
   /** The route of `displayed`. */
   readonly route?: HostRecord['route'] | undefined;
+  /** Reads the object again, where the page does not follow it: nothing else brings what a Save stored. */
+  readonly reread?: (() => Promise<void>) | undefined;
 };
 
 function documentKeys(record: ResourceRecord | undefined) {
@@ -100,7 +102,7 @@ type WorkspaceProps = Props & {
   readonly warning: string | undefined;
 };
 
-function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, current: observed, target, manifest, locked, warning }: WorkspaceProps) {
+function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, current: observed, target, manifest, locked, warning, reread }: WorkspaceProps) {
   const { name, namespace, kind } = identity;
   const instance = useId();
   const draft = useSyncExternalStore(store.subscribe, store.read);
@@ -219,7 +221,8 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
     }
   };
   const send = () => {
-    if (live !== undefined && saveReason === undefined) void saveDraft(pluginID, store, live, witness, identity);
+    if (live === undefined || saveReason !== undefined) return;
+    void saveDraft(pluginID, store, live, witness, identity).then(() => (store.readSave()?.kind === 'saved' ? reread?.() : undefined));
   };
   // The host's own question cannot say the warning, so it is asked here first.
   const save = () => {

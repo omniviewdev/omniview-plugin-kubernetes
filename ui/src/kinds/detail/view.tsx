@@ -75,6 +75,25 @@ function sectionsOf(overview: KindOverview, resolve: Resolve): readonly DetailSe
   return sections.filter((section): section is DetailSection => section !== undefined);
 }
 
+/** Say first on the Overview that an object read by its name alone does not change on the page by itself (`KindObjectView.unfollowed`). */
+export function unfollowedView(view: DetailView, kind: string, plural: string, namespace: string | undefined): DetailView {
+  const { overview } = view.tabs;
+  if (overview?.kind !== 'overview') {
+    return view;
+  }
+
+  const where = namespace === undefined ? '' : ` in namespace ${namespace}`;
+  const notice: DetailSection = {
+    id: 'unfollowed', kind: 'list', title: 'Updates', priority: 1,
+    rows: [{
+      id: 'unfollowed',
+      title: { kind: 'text', text: 'This page does not follow changes' },
+      detail: `You may not list ${plural}${where}, so what changes this ${kind} does not appear by itself. Use Refresh to read it again.`,
+    }],
+  };
+  return { ...view, tabs: { ...view.tabs, overview: { ...overview, sections: [notice, ...overview.sections] } } };
+}
+
 /** Construct the selected tab's element, not its data. The host mounts it only when the tab is shown. */
 export function objectTabContent(
   { tab, Body, fill }: DetailTabContribution,

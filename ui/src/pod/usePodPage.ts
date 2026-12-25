@@ -14,7 +14,7 @@ import { detailTarget } from '../kinds';
 import { DELETION_IN_PROGRESS, deletionInProgress, detailDeleteCommand } from '../kinds/delete';
 import { useDetailEditor } from '../kinds/detail/editor/useDetailEditor';
 import { deletedTitle } from '../kinds/detail/text';
-import { objectTabContent } from '../kinds/detail/view';
+import { objectTabContent, unfollowedView } from '../kinds/detail/view';
 import { podDefinition } from '../kinds/pods/definition';
 import type { KindFailureKind } from '../kinds/state';
 import { podBound } from '../metrics/bounds';
@@ -213,7 +213,7 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
       : undefined;
   const source: DetailSource = {
     state: status,
-    view: presented,
+    view: presented && view.unfollowed ? unfollowedView(presented, podDefinition.kind, podDefinition.nouns.other, namespace) : presented,
     refreshing: view.refreshing,
     refresh: view.refresh,
   };

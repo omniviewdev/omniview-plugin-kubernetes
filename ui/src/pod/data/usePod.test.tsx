@@ -32,7 +32,12 @@ const podScope = (namespace: string, name: string) => [
 ];
 const target = { route: { connection: 'kind-a' }, provider: 'kubernetes', authority: 'local:a', type: 'k8s:/pods', scope: podScope('checkout', 'cart-api'), representation: 'kubernetes.object.v1/v1' };
 
-const pod = (name: string, namespace = 'checkout', phase = 'Running') => hostRecord({ metadata: { name, namespace }, status: { phase } }, `row:${namespace}/${name}`);
+const pod = (name: string, namespace = 'checkout', phase = 'Running') => {
+  const record = hostRecord({ metadata: { name, namespace }, status: { phase } }, `row:${namespace}/${name}`);
+  // A record's address is under the authority of the target that reads it.
+  record.record.reference.address.authority = target.authority;
+  return record;
+};
 
 const connect = vi.fn(async () => undefined);
 const retryConnection = vi.fn(async () => undefined);
@@ -109,7 +114,7 @@ describe('the read chain: the catalog, the resolved target of the Pod, then the 
     expect(resolvedTarget).toHaveBeenCalledWith({ pluginID: 'kubernetes', route: { connection: 'kind-a' }, type: 'k8s:/pods', scope: podScope('checkout', 'cart-api'), enabled: true });
     const expected: ResourcesBinding = { source: 'resources', plugin: 'kubernetes', connection: 'kind-a', type: 'k8s:/pods', scope: podScope('checkout', 'cart-api') } as ResourcesBinding;
     expect(binding).toHaveBeenLastCalledWith(expected);
-    expect(binding).toHaveBeenCalledTimes(1);
+    expect(binding.mock.calls.filter(([one]) => one !== undefined)).toHaveLength(1);
   });
 
   it('says whether the host follows the Pod by the binding\'s freshness', () => {

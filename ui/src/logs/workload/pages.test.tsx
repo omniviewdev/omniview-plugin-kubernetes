@@ -118,7 +118,7 @@ const refresh = vi.fn(async () => undefined);
 
 /** What the page's read answers for the workload: loaded and current, unless a test says otherwise. */
 function view(record: read.KindObjectView['record'], over: Partial<read.KindObjectView> = {}): read.KindObjectView {
-  return { state: { kind: 'loaded' }, failure: undefined, record, currentRecord: record, deleted: false, live: true, refreshing: false, connect, retry, refresh, ...over };
+  return { state: { kind: 'loaded' }, failure: undefined, record, currentRecord: record, deleted: false, unfollowed: false, live: true, refreshing: false, connect, retry, refresh, ...over };
 }
 
 /** The page of the workload as the host mounts it: the panel handle records what it is asked, and the header's Logs command is the one of its commands that has the id `logs`. */

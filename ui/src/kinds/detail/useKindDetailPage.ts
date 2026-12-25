@@ -23,7 +23,7 @@ import type { KindOverview, ObjectRef } from './overview';
 import { deletedTitle } from './text';
 import { useKindObject, type KindObjectView } from './useKindObject';
 import { useRefreshes } from './useRefreshes';
-import { detailView, objectTabContent } from './view';
+import { detailView, objectTabContent, unfollowedView } from './view';
 
 // The page of one object's data hook, for every kind (the contribution contract's `usePage` of a detail page): which connection it reads, the object and the state it is in, and the scope it sits in. The
 // host calls it inside the page's own error boundary with the route's parameters (the identity the kind's definition names) and draws what it returns: the lane's faces, and the object's source. It is the
@@ -234,10 +234,11 @@ export function useKindDetailPage(
           },
         })
       : undefined;
+  const drawn = ordinary && view.unfollowed ? unfollowedView(ordinary, kind.kind, kind.nouns.other, namespace) : ordinary;
   const source: DetailSource = {
     state: status,
     // The object is on screen while it is read, and after a failure that came once it was: a failure does not take away what was shown.
-    view: ordinary && placement ? placedView(ordinary, placement) : ordinary,
+    view: drawn && placement ? placedView(drawn, placement) : drawn,
     refreshing: view.refreshing,
     refresh,
   };
