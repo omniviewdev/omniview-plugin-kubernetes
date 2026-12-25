@@ -440,9 +440,23 @@ func TestTheSearchOfNamesReadsNoPayload(t *testing.T) {
 }
 
 func TestARefusedWatchLeavesTheSnapshot(t *testing.T) {
-	server, p, ctx, target := clusterWith(t, deployed("payments", "checkout", 1))
+	server := kubetest.Unserved(t)
+	server.Put(deployed("payments", "checkout", 1))
 	server.Deny = func(request string) bool { return strings.HasPrefix(request, "watch") }
+	// The record is read by a request of its own, which can answer before the first row is told. It waits for that row.
+	told := make(chan struct{})
+	p := testProviderOn(t, kubetest.Local(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.RawQuery, "metadata.name") {
+			select {
+			case <-told:
+			case <-r.Context().Done():
+			}
+		}
+		server.ServeHTTP(w, r)
+	})))
+	ctx, target := start(t, p)
 	expect(t, open(t, p, ctx, target), "payments/checkout 1 pending", "end exhausted", "failed FORBIDDEN")
+	close(told)
 	target.Representation = releaseFormat.ID
 	if page, err := p.Enumerate(ctx, resource.EnumerateRequest{Target: target}); err != nil || page.Records[0].Body.Map["payload"].String != "read" {
 		t.Fatalf("%v", err)
