@@ -244,6 +244,7 @@ type Reader struct {
 	rows    map[Key]decoded
 	failed  map[Key]failure
 	fresh   map[Key]time.Time // changed while somebody waits for the payload
+	due     map[Key]struct{}  // not fresh any more, and its read is not claimed yet
 	filling *filler
 	follows map[*follow]struct{}
 	loading map[Key]chan struct{}
@@ -262,7 +263,7 @@ func New(from host.Connection, store *storage) *Reader {
 	r := &Reader{
 		from: from, store: store, pause: pauseBefore,
 		reads: make(chan struct{}, maxReads), paging: make(chan struct{}, 1), actions: make(chan struct{}, maxActions),
-		failed: make(map[Key]failure), fresh: make(map[Key]time.Time),
+		failed: make(map[Key]failure), fresh: make(map[Key]time.Time), due: make(map[Key]struct{}),
 		rows: make(map[Key]decoded), follows: make(map[*follow]struct{}), loading: make(map[Key]chan struct{}), opening: make(map[Key]chan struct{}),
 	}
 	r.whole = r.Describe
@@ -580,3 +581,6 @@ func expand(data []byte, limit int) ([]byte, error) {
 	}
 	return body, err
 }
+
+// Expand answers the JSON of a stored record, and no more than any other read of it may hold.
+func Expand(data []byte) ([]byte, error) { return expand(data, maxExpanded) }

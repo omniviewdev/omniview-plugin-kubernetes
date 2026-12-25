@@ -1,7 +1,7 @@
 import { count, each, instant, members, sentence, textOf, type Fields } from './fields';
 import { healthIn, liveOf } from './live';
 import { absent, apiVersionOf, idOf, isUnanswered, known, masked, text as shown, unknown, valueOf, type ChangedObject, type ChangeSet, type Connection, type FieldChange, type HookMember, type Known, type LiveObject, type Member, type ObjectId, type ObjectRef, type Place, type Reading, type ReleaseFacts, type ReleaseName, type ReleaseRow, type Revision, type StoredObject, type StoredText, type Twin } from './views/facts';
-import { helmStatusOf, hookStatusOf, isPending } from './views/words';
+import { helmStatusOf, hookStatusOf, isPending, isStuck, quietAt, sawFail } from './views/words';
 
 // The one way from a record of the backend to what the views may know. It copies display fields
 // by name and keeps nothing of the body, so a field that the backend should not have sent never gets further.
@@ -186,16 +186,20 @@ export function factsOf(row: ReleaseRow, body: unknown, { connection, now, readi
   const aged = (fact: Known<LiveObject>): Known<LiveObject> => fact.state === 'known' && fact.value.readAt && fact.value.state.role !== 'info' && Date.parse(now) - Date.parse(fact.value.readAt) > OLD_AFTER ? { state: 'stale', value: fact.value, since: fact.value.readAt } : fact;
   const liveAt = (id: ObjectId): Known<LiveObject> => live ? aged(dated(live.objects.get(id) ?? notRead.live)) : answer === notRead.health ? notRead.live : why;
   const objects = each(fields.objects, (item): Member | undefined => { const ref = refOf(item); return ref && { id: idOf(ref), ref, relation: 'manifest', live: liveAt(idOf(ref)) }; });
+  // Helm notes the end of a hook only at the end of the operation. It makes objects after every hook before them has passed, so a new ReplicaSet tells of that end.
+  const applied = Math.max(...(live && !old ? live.made : []).flatMap(({ live: set }) => { const value = valueOf(set); return value?.rollout === 'current' && value.created ? [Date.parse(value.created)] : []; }));
   const hooks = each(fields.hooks, (item): HookMember | undefined => {
     const ref = refOf({ kind: 'Hook', ...item });
-    const events = Array.isArray(item.events) ? item.events.filter(event => typeof event === 'string').join(', ') : '';
+    const events = Array.isArray(item.events) ? item.events.filter(event => typeof event === 'string').join(', ') : '', from = instant(item.started), word = hookStatusOf(textOf(item.phase));
+    const passed = word === 'Running' && /^pre-(install|upgrade|rollback)$/.test(events) && from !== undefined && applied > Date.parse(from);
+    const gaveUp = word === 'Failed' && !sawFail(textOf(fields.description));
     return ref && { id: `${idOf(ref)}#${events}`, ref, relation: 'hook', live: notRead.live, revision: row.revision,
-      hook: { events, weight: typeof item.weight === 'number' ? item.weight : 0, status: hookStatusOf(textOf(item.phase)), from: instant(item.started), to: instant(item.completed), logs: notRead.logs } };
+      hook: { events, weight: typeof item.weight === 'number' ? item.weight : 0, status: passed ? 'Succeeded' : gaveUp ? 'Unknown' : word, from, to: gaveUp ? undefined : instant(item.completed), logs: notRead.logs } };
   });
   const history = each(fields.history, item => { const stored = storedOf(item); return stored && { stored, change: item.change }; });
   const items = history.map(({ stored, change }, index): Revision => ({
     ...stored, change: changeOf(stored, history[index + 1]?.stored, change, omitted),
-    unusable: stored.status === 'Failed' ? `r${stored.number} was never deployed.` : isPending(stored.status) ? 'It has no result.' : stored.unread ? 'Its record was not read.' : undefined,
+    unusable: stored.status === 'Failed' ? `r${stored.number} was never deployed.` : isPending(stored.status) ? 'It has no result.' : stored.unread ? 'Its record was not read.' : stored.status === 'Deployed' || stored.status === 'Superseded' ? undefined : `Helm records it as ${stored.status.toLowerCase()}.`,
     ...(index === 0 && hooks.length ? { hooks: hooks.map(({ ref: { name }, hook: { events, status } }) => ({ name, events, status })) } : {}),
   }));
   // A detail always starts with its latest revision. One that does not still has the row.
@@ -203,7 +207,10 @@ export function factsOf(row: ReleaseRow, body: unknown, { connection, now, readi
   const all = items.length ? items : [head];
   const notes = textOf(fields.notes);
   const deployed = all.find(({ status }) => status === 'Deployed');
-  const listed = distinct(objects);
+  // Helm writes the record when the operation begins and around each hook.
+  const began = head.status === 'Uninstalling' ? instant(fields.deleted) : head.at;
+  const traces = [began, ...hooks.flatMap(({ hook: { from, to } }) => [from, to])], stuck = isStuck({ status: head.status, health: live ? dated(live.health) : row.health, traces }, now);
+  const listed = distinct(objects), back = items.find(item => item.number !== head.number && item.unusable === undefined);
   return {
     connection, release, visual: row.visual, now, reading, observedAt: followed ? undefined : live?.at, head, deployed,
     revisions: { items: all, missing: missingRevisions(items.map(({ number }) => number), omitted), omitted },
@@ -212,7 +219,8 @@ export function factsOf(row: ReleaseRow, body: unknown, { connection, now, readi
     pods: live ? dated(live.pods) : answer === notRead.health ? notRead.pods : why, traffic: live ? dated(live.traffic) : answer === notRead.health ? notRead.traffic : why, routes: live?.routes,
     members: [...listed, ...(live?.made.map((item): Member => ({ ...item, live: dated(item.live) })) ?? []), ...distinct(hooks)],
     coverage: { revision: row.revision, manifest: objects.length + moreObjects, observed: live ? listed.filter(({ live }) => valueOf(live)).length : undefined, denied: listed.filter(({ live }) => live.state === 'denied').map(({ id }) => id), moreObjects, moreHooks: count(fields.moreHooks), unidentified: count(fields.skipped), cut: fields.manifestCut === true },
-    ...(isPending(head.status) ? { pending: {} } : {}),
+    ...(isPending(head.status) ? { pending: { stuck, since: began, quietAt: quietAt(traces) } } : {}),
+    ...(back ? { rollback: { to: back.number } } : {}),
     record: {
       storage: storageOf(fields.storage), also: alsoOf(fields.also), firstDeployed: instant(fields.firstDeployed), deleted: instant(fields.deleted), description: textOf(fields.chartDescription), deprecated: fields.deprecated === true,
       notes: notes ? known({ text: notes, cut: fields.notesTruncated === true, hidden: count(fields.notesHidden) }) : absent,

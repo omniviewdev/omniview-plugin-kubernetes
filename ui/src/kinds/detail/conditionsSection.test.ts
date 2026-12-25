@@ -43,3 +43,56 @@ describe('which way is good is said for known types only', () => {
     expect(conditionRole('FailureTarget', 'False')).toBe('healthy');
   });
 });
+
+describe('a row is named by its type', () => {
+  it('keeps its name when another condition comes in front, and tells two of a type apart', () => {
+    const ids = (...types: string[]) => conditionRows(types.map((type) => ({ type, status: 'True' }))).map((found) => found.key);
+    expect(ids('Ready', 'Synced', 'Ready')).toEqual(['Ready:0', 'Synced:0', 'Ready:1']);
+    expect(ids('New', 'Ready', 'Synced', 'Ready').slice(1)).toEqual(ids('Ready', 'Synced', 'Ready'));
+  });
+});
+
+describe('what is known to be bad', () => {
+  it('reads an error condition that is on as a problem', () => {
+    expect([conditionRole('ModifyVolumeError', 'True'), conditionRole('ModifyVolumeError', 'False')]).toEqual(['attention', 'healthy']);
+  });
+
+  it('knows that True is good for the readiness gates a Pod lists, and for no other name of its own', () => {
+    const conditions = [{ type: 'shop.example.com/warmed', status: 'False' }, { type: 'shop.example.com/other', status: 'False' }];
+    expect(conditionRows(conditions, ['shop.example.com/warmed']).map((found) => found.role)).toEqual(['attention', 'info']);
+    expect(conditionRows([{ type: 'shop.example.com/warmed', status: 'True' }], ['shop.example.com/warmed'])[0]?.role).toBe('healthy');
+  });
+
+  it('says in the heading how many are not as they should be, and nothing when all are', () => {
+    expect(conditionsSection(conditionRows([{ type: 'Ready', status: 'False' }, { type: 'MemoryPressure', status: 'True' }, { type: 'Initialized', status: 'True' }]), 10)).toMatchObject({ count: 3, meta: '2 not OK' });
+    expect(conditionsSection(conditionRows([{ type: 'Ready', status: 'True' }]), 10)).not.toHaveProperty('meta');
+  });
+});
+
+describe('what is not broken is not counted as not OK', () => {
+  const section = (...conditions: Parameters<typeof conditionRows>[0] & object) => conditionsSection(conditionRows(conditions), 10);
+
+  it('leaves out a budget that allows no disruption, and an autoscaler at its limit or switched off', () => {
+    const held = section(
+      { type: 'DisruptionAllowed', status: 'False', reason: 'InsufficientPods' },
+      { type: 'ScalingLimited', status: 'True', reason: 'TooManyReplicas' },
+      { type: 'ScalingActive', status: 'False', reason: 'ScalingDisabled' },
+    );
+    expect(held).not.toHaveProperty('meta');
+    expect(held?.rows.map((found) => found.lead?.kind === 'status' && found.lead.role)).toEqual(['attention', 'attention', 'attention']);
+  });
+
+  it('counts the same conditions when something is broken', () => {
+    expect(section({ type: 'DisruptionAllowed', status: 'False', reason: 'SyncFailed' }, { type: 'ScalingActive', status: 'False', reason: 'FailedGetResourceMetric' })).toMatchObject({ meta: '2 not OK' });
+  });
+});
+
+describe('names that decide nothing', () => {
+  it('never judges a Pod\'s own readiness gate by its name', () => {
+    expect(conditionRows([{ type: 'www.example.com/LoadError', status: 'True' }, { type: 'BackendPressure', status: 'False' }], ['www.example.com/LoadError', 'BackendPressure']).map((found) => found.role)).toEqual(['healthy', 'attention']);
+  });
+
+  it.each(['NoError', 'NoFailure', 'NoDiskPressure'])('does not read %s as a problem', (type) => {
+    expect(conditionRole(type, 'True')).toBe('info');
+  });
+});

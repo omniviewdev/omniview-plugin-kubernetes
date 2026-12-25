@@ -1,6 +1,7 @@
 import { detailStateOf, useBinding, useConnectionReadiness, valueToJSON, type BindingProjection, type ConnectionReadinessPhase, type DataState, type HostRecord, type ReadBinding } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { runOf } from './operations';
 import { OLD_AFTER } from './record';
 import { follows, inNamespaces, once, RELEASE_VISUAL, releasesOf, type ReleaseBinding } from './releases';
 import { isBroken, readingOf, type Snapshot } from './snapshot';
@@ -37,7 +38,7 @@ export function snapshotOf(state: DataState, rows: readonly ReleaseRow[] | undef
 }
 
 /** `away`: the connection does not answer, so the host holds nothing for it. `revoked`: the login or the right to it is gone. */
-type Reach = 'there' | 'away' | 'revoked';
+export type Reach = 'there' | 'away' | 'revoked';
 function reachOf(phase: ConnectionReadinessPhase): Reach {
   return phase === 'checking' || phase === 'connecting' || phase === 'connected' ? 'there' : phase === 'disconnected' || phase === 'error' ? 'away' : 'revoked';
 }
@@ -89,10 +90,10 @@ function useAnswer(binding: ReleaseBinding | undefined, fields: BindingProjectio
   return { records: waits && !answer?.length && !gone && last?.key === key ? last.data : answer, state, refresh };
 }
 
-/** The clock of a page, for ages. It moves twice a minute, and each second while the newest of what is shown is younger than a minute. It is never behind that. */
-export function useNow(newest?: string): string {
+/** The clock of a page, for ages. It moves twice a minute, and each second while the newest of what is shown is younger than a minute. It is never behind that. `counting`: it moves each second in any case. */
+export function useNow(newest?: string, counting = false): string {
   const [now, setNow] = useState(() => new Date().toISOString());
-  const young = newest !== undefined && Date.parse(now) - Date.parse(newest) < 60_000;
+  const young = counting || (newest !== undefined && Date.parse(now) - Date.parse(newest) < 60_000);
   useEffect(() => {
     const timer = window.setInterval(() => { setNow(new Date().toISOString()); }, young ? 1000 : 30_000);
     return () => { window.clearInterval(timer); };
@@ -141,28 +142,29 @@ function useLost(broken: boolean, answered: boolean, key: string): string | unde
   return lost?.key === key && !sound ? lost.since : undefined;
 }
 
-/** The connection that a page reads: its key, and its name for a person. */
-export type PageConnection = { readonly id: string | undefined; readonly label: string; /** The connections of the plugin are on their way. */ readonly pending: boolean };
+/** The connection that a page reads: its key, and its name for a person. `home`: the namespace of its context. */
+export type PageConnection = { readonly id: string | undefined; readonly label: string; readonly home?: string | undefined; /** The connections of the plugin are on their way. */ readonly pending: boolean };
 type Asking = {
   readonly fields?: BindingProjection;
   /** The namespaces to read when every namespace is refused. Without them it is the one of the context, as with Helm. */
   readonly instead?: readonly string[] | undefined;
 };
-/**
- * Reads releases, and says how far to trust them. A connection that is stopped when the page opens is started once, as every page of the plugin does.
- * One that a person stops afterwards stays stopped.
- */
-export function useRows(plugin: string, { id: connection, label, pending }: PageConnection, wide: ReleaseBinding | undefined, { fields, instead }: Asking = {}) {
-  const readiness = useConnectionReadiness({ pluginID: plugin, connectionID: connection ?? '', enabled: !!wide });
-  const configured: unknown = readiness.connection?.data.namespace;
-  const home = typeof configured === 'string' ? configured : '';
-  const others = useMemo(() => instead ?? (home ? [home] : []), [instead, home]);
+/** Whether a connection answers. One that is stopped when the page opens is started once, as every page of the plugin does. One that a person stops afterwards stays stopped. */
+export function useReach(plugin: string, connection: string | undefined, enabled: boolean) {
+  const readiness = useConnectionReadiness({ pluginID: plugin, connectionID: connection ?? '', enabled });
   const { phase, connect } = readiness;
   const [started, setStarted] = useState(false);
   if (!started && phase !== 'disconnected' && phase !== 'checking') setStarted(true);
   const starting = !started && phase === 'disconnected';
   useEffect(() => { if (starting) void connect(); }, [starting, connect]);
-  const reach = starting ? 'there' : reachOf(phase);
+  return { readiness, reach: starting ? 'there' as const : reachOf(phase) };
+}
+/** Reads releases, and says how far to trust them. */
+export function useRows(plugin: string, { id: connection, label, pending }: PageConnection, wide: ReleaseBinding | undefined, { fields, instead }: Asking = {}) {
+  const { readiness, reach } = useReach(plugin, connection, !!wide), { phase } = readiness;
+  const configured: unknown = readiness.connection?.data.namespace;
+  const home = typeof configured === 'string' ? configured : '';
+  const others = useMemo(() => instead ?? (home ? [home] : []), [instead, home]);
   const { records, state, refresh: refreshView, binding, narrow } = useAllowed(wide, others, fields, reach);
   const rows = useMemo(() => binding && records ? releasesOf(records, binding) : undefined, [binding, records]);
 
@@ -279,4 +281,27 @@ export function useAsked<T>(binding: ReadBinding | undefined, needs: string, rea
       }
     }
   }, [data, state, needs, read]);
+}
+
+/** What is known of a run, and how far to trust it. `none`: the source answered, and it has nothing. `lost`: nobody follows it now, and `run` is the last that was seen. */
+export type RunReading = { readonly state: 'reading' | 'live' | 'none' } | { readonly state: 'lost'; readonly since?: string | undefined; readonly reason: string } | { readonly state: 'denied' };
+/** The run of one release as it goes. */
+export function useRun(binding: ReleaseBinding | undefined, reach: Reach) {
+  const { records, state, refresh: readAgain } = useAnswer(binding, undefined, reach);
+  const { refresh } = useRefresh(readAgain);
+  const [namespaces, names] = binding?.scope ?? [], namespace = namespaces?.match === 'oneOf' ? namespaces.values[0] : undefined, name = names?.match === 'oneOf' ? names.values[0] : undefined;
+  // While the host follows more runs than this one, its answer can hold those of other releases too, and in any order.
+  const record = records?.find(({ record: { reference: { address } } }) => address.id === name && address.scope[0]?.value === namespace);
+  const read = useMemo(() => record && namespace !== undefined && name !== undefined ? runOf(record.record.body, { namespace, name }) : undefined, [namespace, name, record]);
+  const broken = reach !== 'there' || state.phase === 'failed' || state.phase === 'unavailable' || (state.phase === 'ready' && (state.freshness === 'stale' || (record !== undefined && !read)));
+  const since = useLost(broken, state.phase === 'ready', JSON.stringify(binding) ?? '');
+  const reading = useMemo((): RunReading => {
+    if (state.phase === 'denied') return { state: 'denied' };
+    if (broken || since) {
+      const told = detailStateOf(state);
+      return { state: 'lost', since, reason: reach !== 'there' ? 'The connection is not open' : record && !read ? 'The answer about the run could not be verified' : 'message' in told && told.message ? told.message.replace(/\.$/, '') : 'The run is not followed now' };
+    }
+    return { state: state.phase !== 'ready' && !read ? 'reading' : read ? 'live' : 'none' };
+  }, [state, broken, since, reach, record, read]);
+  return { run: read, record, reading, refresh };
 }

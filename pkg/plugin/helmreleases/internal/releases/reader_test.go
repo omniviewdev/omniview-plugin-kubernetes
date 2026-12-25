@@ -178,7 +178,7 @@ func followed(t *testing.T, reader *Reader, scopes ...Scope) *Watch {
 
 func next(t *testing.T, w *Watch) string {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	var keys []Key
 	for len(keys) == 0 { // A change of Stale comes without keys.

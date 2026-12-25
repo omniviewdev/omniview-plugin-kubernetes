@@ -30,7 +30,7 @@ it('has the releases of the open cluster, and nothing where no cluster is open, 
   const [cluster, ...others] = nodes('pods', ['helm-cluster']);
   expect(others).toEqual([]);
   expect(cluster).toMatchObject({ label: 'This cluster', expanded: true });
-  expect(cluster?.children?.map(({ label, count }) => [label, count])).toEqual([['Releases', 4], ['Needs attention', 3]]);
+  expect(cluster?.children?.map(({ label, count }) => [label, count])).toEqual([['Releases', 4], ['Needs attention', 2], ['Running', 1]]);
   expect(tree('landing', [])).toEqual({ state: 'ready', nodes: [] });
 });
 
@@ -61,11 +61,16 @@ it('gives each entry an id of its own in the tree', () => {
 });
 
 it('says while it is closed what needs a look, and that the health is not in it', () => {
-  expect(header([])).toEqual({ status: { role: 'error', label: '2+ failed' } });
+  expect(header([])).toMatchObject({ status: { role: 'error', label: '2+ failed' } });
   host.data = [release('c', 'pending-upgrade')];
-  expect(header([])).toEqual({ status: { role: 'progress', label: '1+ pending' } });
+  expect(header([])).toMatchObject({ status: { role: 'progress', label: '1+ running' } });
   host.data = [];
-  expect(header([])).toBeUndefined();
+  expect(header([])?.status).toBeUndefined();
+});
+
+it('leads to an install in the open cluster, and nowhere without one', () => {
+  expect(header(['helm-cluster'])?.actions).toEqual([{ id: 'install', label: 'Install chart…', icon: 'plus', page: 'helm-install', connection: 'work' }]);
+  expect(renderHook(() => helmPane.useHeader!(context('landing', []))).result.current).toBeUndefined();
 });
 
 it('asks once for the rows: the header leaves them to an open tree', () => {

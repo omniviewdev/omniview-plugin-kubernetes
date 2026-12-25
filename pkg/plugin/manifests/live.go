@@ -108,7 +108,7 @@ type LiveObject struct {
 }
 
 func newLiveObject(o Planned) LiveObject {
-	return LiveObject{Object: o.Object, ID: o.id(), expires: o.Expires}
+	return LiveObject{Object: o.Object, ID: o.ID(), expires: o.Expires}
 }
 
 func (o *LiveObject) ref() cluster.Ref {
@@ -123,7 +123,8 @@ func (o Object) group() string {
 	return group
 }
 
-func (o Object) id() string { return o.group() + "/" + o.Kind + "/" + o.Namespace + "/" + o.Name }
+// ID names an object as its manifest does: group/kind/namespace/name.
+func (o Object) ID() string { return o.group() + "/" + o.Kind + "/" + o.Namespace + "/" + o.Name }
 
 // Decides says that the health of the whole depends on an object.
 func (o Object) Decides() bool { return health.Judged(o.group(), o.Kind) || o.unjudged() }

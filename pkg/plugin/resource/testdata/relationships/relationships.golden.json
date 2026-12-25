@@ -5,6 +5,7 @@
     {"type":"helm:charts","identity":["domain"],"query":["domain","repository"]},
     {"type":"helm:releases","identity":["namespace"],"query":["namespace","name"],"updates":[{"dimension":"name","match":"any"},{"dimension":"namespace","match":"any"}],"links":["member_of"]},
     {"type":"helm:repositories","identity":["domain"],"query":["domain"]},
+    {"type":"helm:runs","identity":["namespace"],"query":["namespace","name"],"updates":[{"dimension":"name","match":"any"},{"dimension":"namespace","match":"any"}]},
     {"type":"k8s:/configmaps","identity":["namespace"],"query":["namespace","name"],"updates":[{"dimension":"name","match":"any"},{"dimension":"namespace","match":"any"}],"links":["owns"]},
     {"type":"k8s:/nodes","identity":[],"query":["name"],"updates":[{"dimension":"name","match":"any"}],"links":["owns"],"relationships":[
       {"type":"owns","targetType":"k8s:karpenter.sh/nodeclaims","label":"owned by","direction":"incoming","extractor":{"method":"fieldPath","fieldPath":"metadata.ownerReferences.#(kind==\"NodeClaim\").name"},"targetScope":[],"scopeExtractors":null},

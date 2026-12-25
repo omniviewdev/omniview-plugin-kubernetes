@@ -136,7 +136,7 @@ func TestAnOpenReleaseFollowsWhatRunsAndWhatStandsAroundIt(t *testing.T) {
 
 // A list looks into the Pods of a bounded number of releases, in a bounded number of namespaces.
 func TestAListExplainsTheFirstBrokenReleases(t *testing.T) {
-	server := kubetest.New(t)
+	server := kubetest.InMemory(t)
 	serveAll(server)
 	const namespaces, each = 14, 4
 	for n := range namespaces {
@@ -149,7 +149,7 @@ func TestAListExplainsTheFirstBrokenReleases(t *testing.T) {
 			server.Object("/apis/apps/v1/namespaces/"+namespace+"/deployments/"+name, body)
 		}
 	}
-	reader := New(connected(t, server.URL), inSecrets)
+	reader := New(connected(t, server.Config), inSecrets)
 	rows, err := reader.List(t.Context(), Scope{})
 	if err != nil {
 		t.Fatal(err)

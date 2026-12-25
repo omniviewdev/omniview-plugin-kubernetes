@@ -12,6 +12,13 @@ import (
 // maxQueries is how many kinds and namespaces one reader follows. An object beyond it is read by name.
 const maxQueries = 48
 
+// An object that only a read by name answers can come after the others, and nothing tells when. What was not there is
+// asked for again, less and less often.
+const (
+	firstAgain = 2 * time.Second
+	lastAgain  = time.Minute
+)
+
 // Session follows the live state of one Set: its objects, their Pods, and what stands around them. It ends
 // with Close.
 type Session struct {
@@ -22,15 +29,58 @@ type Session struct {
 	before map[string]LiveObject
 	opened map[cluster.Query]bool
 	kinds  <-chan struct{}
+	poke   func()
+	// timer pokes at due, when what was not there is asked for again. pause is how long it waits then.
+	timer *time.Timer
+	due   time.Time
+	pause time.Duration
 }
 
 // OpenSession calls poke when Read can answer something new. pause says how long to wait before a watch that
 // was lost is tried again.
 func OpenSession(ctx context.Context, from cluster.Connection, pause func(int) time.Duration, poke func()) *Session {
-	return &Session{from: from, board: newBoard(ctx, from, pause, poke), kinds: from.Changed(), opened: make(map[cluster.Query]bool)}
+	return &Session{from: from, board: newBoard(ctx, from, pause, poke), kinds: from.Changed(), opened: make(map[cluster.Query]bool), poke: poke}
 }
 
-func (s *Session) Close() { s.board.close() }
+func (s *Session) Close() {
+	s.rest()
+	s.board.close()
+}
+
+func (s *Session) rest() {
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
+	}
+}
+
+// askAgain reads what was not there by its name, when it is time to.
+func (s *Session) askAgain(ctx context.Context, fresh bool) {
+	if fresh {
+		s.rest()
+		s.pause = firstAgain
+	}
+	var ask []*LiveObject
+	for i := range s.live.Objects {
+		o := &s.live.Objects[i]
+		// Without its kind nothing can be read, and a change of the kinds comes by itself.
+		if (o.State == Absent || o.State == Unknown) && o.served.Kind != (cluster.Kind{}) && !s.follows(o) {
+			ask = append(ask, o)
+		}
+	}
+	if len(ask) == 0 || s.live.Set.Phase == Leaving {
+		s.rest()
+		return
+	}
+	if s.timer != nil {
+		if time.Now().Before(s.due) {
+			return
+		}
+		readObjects(ctx, s.from, s.live.Set.Owner, ask)
+		s.pause = min(2*s.pause, lastAgain)
+	}
+	s.due, s.timer = time.Now().Add(s.pause), time.AfterFunc(s.pause, s.poke)
+}
 
 // Read answers the live state now. For a fresh Set, which is another one than before, it waits for the first
 // answer of what it has to follow, and asks for what it cannot.
@@ -51,6 +101,10 @@ func (s *Session) Read(ctx context.Context, set Set, fresh bool) (State, error) 
 			s.live.Objects = nil
 			return State{}, ctx.Err()
 		}
+	}
+	if s.askAgain(ctx, fresh); ctx.Err() != nil {
+		s.live.Objects = nil
+		return State{}, ctx.Err()
 	}
 	out := s.live
 	out.Objects = slices.Clone(s.live.Objects)

@@ -2,6 +2,7 @@
 package helmtest
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -19,18 +20,30 @@ import (
 )
 
 // Connection is the plain one of package kubetest, and knows no facts of a release.
-type Connection struct{ *kubetest.Connection }
+type Connection struct {
+	*kubetest.Connection
+	access host.Access
+}
 
 var _ host.Connection = (*Connection)(nil)
 
 func Connect(config *rest.Config) (*Connection, error) {
 	c, err := kubetest.Connect(config)
-	return &Connection{c}, err
+	if err != nil {
+		return nil, err
+	}
+	client, err := rest.HTTPClientFor(config)
+	return &Connection{c, host.Access{Config: config, Client: client}}, err
 }
 
 func (*Connection) Keep([]byte, []manifests.Entry) any { return nil }
 
 func (*Connection) Derive(any, resource.ResourceReference) *resource.DerivedFacts { return nil }
+
+// Chart has no source: what fetches charts is tested where it is.
+func (*Connection) Chart(context.Context, host.ChartRef) (host.Package, error) {
+	return host.Package{}, resource.NewError("NOT_FOUND", "This test has no charts.")
+}
 
 // Release is a stored revision. Extra members, such as manifest or config, go into its record.
 func Release(namespace, name string, revision int, status string, extra map[string]any) v1.Secret {
@@ -51,4 +64,10 @@ func Release(namespace, name string, revision int, status string, extra map[stri
 		Type: "helm.sh/release.v1",
 		Data: map[string][]byte{"release": []byte(base64.StdEncoding.EncodeToString(body))},
 	}
+}
+
+// Operate gives the login of the test server. Nobody closes the connection of a test.
+func (c *Connection) Operate(ctx context.Context, work func(context.Context, host.Access)) error {
+	work(context.WithoutCancel(ctx), c.access)
+	return nil
 }
