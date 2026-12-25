@@ -18,7 +18,4 @@ allowBuilds:
 # `@eslint-react` takes `@typescript-eslint/typescript-estree` as `^8.72.0`. From 8.73 on its optional peer `@typescript/native` wants a TypeScript 7.1
 # build, and this project's native check runs 7.0.2: stay on the version `typescript-eslint` itself resolves until the two meet.
 overrides:
-  '@omniviewdev/kit': file:/tmp/uxpack.H8GRzl/omniviewdev-kit-0.7.4.tgz
-  '@omniviewdev/runtime': file:/tmp/uxpack.H8GRzl/omniviewdev-runtime-0.7.4.tgz
-  '@omniviewdev/vite-plugin': file:/tmp/uxpack.H8GRzl/omniviewdev-vite-plugin-0.7.4.tgz
   '@typescript-eslint/typescript-estree': 8.72.1
