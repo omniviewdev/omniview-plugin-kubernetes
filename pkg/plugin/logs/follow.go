@@ -139,6 +139,8 @@ type containerFollow struct {
 	// final says that src is the last stream of this container, and finalEnd how the source's stream ends after it.
 	final    bool
 	finalEnd error
+	// short says that a log that was read again did not reach back to the last line: it may be of another container (another).
+	short bool
 }
 
 func (f *containerFollow) Read(p []byte) (int, error) {
@@ -224,8 +226,13 @@ func (f *containerFollow) keep(line []byte) []byte {
 		}
 		f.skipping = false
 		if f.skipped < f.skipAt {
-			gap = f.said(lostText)
+			gap, f.short = f.said(lostText), true
 		}
+	}
+	// What was shown stays; the source says that it restarted, and reads the container that has the name from its start.
+	if f.short && f.another(ts) {
+		f.end = errAnotherContainer
+		return f.said(lostText)
 	}
 	switch {
 	case ts > f.last:
@@ -237,6 +244,15 @@ func (f *containerFollow) keep(line []byte) []byte {
 		return append(gap, line...)
 	}
 	return line
+}
+
+// another says that a line is not this container's: the log fell short of the last line when it was read again, the pod watch has told since of two containers
+// after this one, and the line was written after the one between them had ended. A log asked for while the status lagged is then the newest container's.
+func (f *containerFollow) another(ts int64) bool {
+	fate, known := f.seen()
+	// The status tells its times to the second.
+	return known && fate.instance != "" && fate.instance != f.req.instance && fate.previous != f.req.instance &&
+		!fate.previousEnded.IsZero() && time.Unix(0, ts).After(fate.previousEnded.Add(time.Second))
 }
 
 func lineTime(line []byte) (int64, bool) {

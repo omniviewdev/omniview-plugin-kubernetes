@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	sdk "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -40,24 +41,6 @@ func patiently(t *testing.T, d time.Duration) {
 	settled, looked, read := settleFor, lookFor, readFor
 	settleFor, lookFor, readFor = d, d, d
 	t.Cleanup(func() { settleFor, lookFor, readFor = settled, looked, read })
-}
-
-// atOnce does one case for each request of a run, some of them side by side: they mostly wait. Each has a cluster of its
-// own. A case answers false when the run has no request of its number.
-func atOnce(each func(n int) bool) {
-	var last atomic.Int64
-	var over atomic.Bool
-	var workers sync.WaitGroup
-	for range 6 { // Fewer than the changes that the program does together.
-		workers.Go(func() {
-			for !over.Load() {
-				if !each(int(last.Add(1))) {
-					over.Store(true)
-				}
-			}
-		})
-	}
-	workers.Wait()
 }
 
 func (l lab) loseOnce(what string) {
@@ -92,44 +75,52 @@ func TestWhatBelongsToAnotherIsNeverWritten(t *testing.T) {
 	for who, mark := range marks {
 		for _, name := range []string{"a", "new"} {
 			t.Run(name+" of "+who, func(t *testing.T) {
-				l := newLab(t, hooked(release.HookPreRollback))
-				given := input(t, l.planned(options()))
-				l.duringHook(func() {
-					l.put(objectsAt+name, func(o map[string]any) { mark(o); metadataOf(o)["name"] = name })
+				synctest.Test(t, func(t *testing.T) {
+					l := newLab(t, hooked(release.HookPreRollback))
+					given := input(t, l.planned(options()))
+					l.duringHook(func() {
+						l.put(objectsAt+name, func(o map[string]any) { mark(o); metadataOf(o)["name"] = name })
+					})
+					was := l.color(name)
+					_, err := l.Rollback(t.Context(), l.api, shop, given)
+					expect(t, sdk.ErrorCode(err), "PARTIAL_RESULT")
+					expect(t, l.color(name), was)
+					run := l.seen()
+					expect(t, []any{run["state"], outcomeOf(run)["code"], l.status(3)}, []any{failed, "objectTaken", "failed"})
 				})
-				was := l.color(name)
-				_, err := l.Rollback(t.Context(), l.api, shop, given)
-				expect(t, sdk.ErrorCode(err), "PARTIAL_RESULT")
-				expect(t, l.color(name), was)
-				run := l.seen()
-				expect(t, []any{run["state"], outcomeOf(run)["code"], l.status(3)}, []any{failed, "objectTaken", "failed"})
 			})
 		}
 	}
 	t.Run("between the look at an object and its write", func(t *testing.T) {
-		for _, c := range []struct{ at, name string }{{"patch configmaps a", "a"}, {"delete configmaps new", "new"}} {
-			l := newLab(t)
-			given := input(t, l.planned(options()))
-			was := l.color(c.name)
-			l.at(c.at, func() { l.put(objectsAt+c.name, ofOther("ConfigMap", c.name)) })
-			_, _ = l.Rollback(t.Context(), l.api, shop, given)
-			expect(t, l.color(c.name), was)
-			expect(t, outcomeOf(l.seen())["code"], "objectTaken")
-		}
+		synctest.Test(t, func(t *testing.T) {
+			for _, c := range []struct{ at, name string }{{"patch configmaps a", "a"}, {"delete configmaps new", "new"}} {
+				l := newLab(t)
+				given := input(t, l.planned(options()))
+				was := l.color(c.name)
+				l.at(c.at, func() { l.put(objectsAt+c.name, ofOther("ConfigMap", c.name)) })
+				_, _ = l.Rollback(t.Context(), l.api, shop, given)
+				expect(t, l.color(c.name), was)
+				expect(t, outcomeOf(l.seen())["code"], "objectTaken")
+			}
+		})
 	})
 	t.Run("what a controller writes meanwhile stops nothing", func(t *testing.T) {
-		l := newLab(t)
-		given := input(t, l.planned(options()))
-		l.at("patch configmaps a", func() { l.put(objectsAt+"a", func(o map[string]any) { o["status"] = "x" }) })
-		_, err := l.Rollback(t.Context(), l.api, shop, given)
-		expect(t, []any{err, l.color("a"), l.status(3)}, []any{nil, "red", "deployed"})
+		synctest.Test(t, func(t *testing.T) {
+			l := newLab(t)
+			given := input(t, l.planned(options()))
+			l.at("patch configmaps a", func() { l.put(objectsAt+"a", func(o map[string]any) { o["status"] = "x" }) })
+			_, err := l.Rollback(t.Context(), l.api, shop, given)
+			expect(t, []any{err, l.color("a"), l.status(3)}, []any{nil, "red", "deployed"})
+		})
 	})
 	t.Run("what was made meanwhile is not taken over", func(t *testing.T) {
-		l := newLab(t, hooked(release.HookPreRollback))
-		given := input(t, l.planned(options()))
-		l.duringHook(func() { l.put(objectsAt+"old", ofOther("ConfigMap", "old")) })
-		_, _ = l.Rollback(t.Context(), l.api, shop, given)
-		expect(t, []any{l.color("old"), outcomeOf(l.seen())["code"]}, []any{"", "objectTaken"})
+		synctest.Test(t, func(t *testing.T) {
+			l := newLab(t, hooked(release.HookPreRollback))
+			given := input(t, l.planned(options()))
+			l.duringHook(func() { l.put(objectsAt+"old", ofOther("ConfigMap", "old")) })
+			_, _ = l.Rollback(t.Context(), l.api, shop, given)
+			expect(t, []any{l.color("old"), outcomeOf(l.seen())["code"]}, []any{"", "objectTaken"})
+		})
 	})
 }
 
@@ -175,67 +166,79 @@ func TestTheReleaseGoesWhileItIsRolledBack(t *testing.T) {
 		}
 	}
 	t.Run("uninstalled during a hook", func(t *testing.T) {
-		l := newLab(t, hooked(release.HookPreRollback))
-		given := input(t, l.planned(options()))
-		l.duringHook(func() { uninstall(l) })
-		_, err := l.Rollback(t.Context(), l.api, shop, given)
-		expect(t, sdk.ErrorCode(err), "CANCELLED")
-		run := l.seen()
-		expect(t, []any{run["state"], outcomeOf(run)["code"], run["record"], l.color("a"), l.color("old"), l.status(3)}, []any{stopped, "takenOver", nil, "none", "none", "none"})
+		synctest.Test(t, func(t *testing.T) {
+			l := newLab(t, hooked(release.HookPreRollback))
+			given := input(t, l.planned(options()))
+			l.duringHook(func() { uninstall(l) })
+			_, err := l.Rollback(t.Context(), l.api, shop, given)
+			expect(t, sdk.ErrorCode(err), "CANCELLED")
+			run := l.seen()
+			expect(t, []any{run["state"], outcomeOf(run)["code"], run["record"], l.color("a"), l.color("old"), l.status(3)}, []any{stopped, "takenOver", nil, "none", "none", "none"})
+		})
 	})
 	t.Run("uninstalled before an object is made", func(t *testing.T) {
-		l := newLab(t)
-		given := input(t, l.planned(options()))
-		l.at("patch configmaps a", func() { uninstall(l) })
-		_, _ = l.Rollback(t.Context(), l.api, shop, given)
-		expect(t, []any{outcomeOf(l.seen())["code"], l.color("old")}, []any{"takenOver", "none"})
+		synctest.Test(t, func(t *testing.T) {
+			l := newLab(t)
+			given := input(t, l.planned(options()))
+			l.at("patch configmaps a", func() { uninstall(l) })
+			_, _ = l.Rollback(t.Context(), l.api, shop, given)
+			expect(t, []any{outcomeOf(l.seen())["code"], l.color("old")}, []any{"takenOver", "none"})
+		})
 	})
 	t.Run("another client made a newer revision", func(t *testing.T) {
-		l := newLab(t, hooked(release.HookPreRollback))
-		given := input(t, l.planned(options()))
-		l.duringHook(func() { l.record(4, common.StatusDeployed, second) })
-		_, _ = l.Rollback(t.Context(), l.api, shop, given)
-		run := l.seen()
-		expect(t, []any{outcomeOf(run)["code"], l.color("a"), l.status(3), l.status(4), recordOf(run)["settled"]}, []any{"takenOver", "blue", "failed", "deployed", true})
+		synctest.Test(t, func(t *testing.T) {
+			l := newLab(t, hooked(release.HookPreRollback))
+			given := input(t, l.planned(options()))
+			l.duringHook(func() { l.record(4, common.StatusDeployed, second) })
+			_, _ = l.Rollback(t.Context(), l.api, shop, given)
+			run := l.seen()
+			expect(t, []any{outcomeOf(run)["code"], l.color("a"), l.status(3), l.status(4), recordOf(run)["settled"]}, []any{"takenOver", "blue", "failed", "deployed", true})
+		})
 	})
 	t.Run("a newer revision at the end is not written over", func(t *testing.T) {
-		l := newLab(t)
-		given := input(t, l.planned(options()))
-		l.at("delete configmaps new", func() { l.record(4, common.StatusDeployed, second) })
-		_, _ = l.Rollback(t.Context(), l.api, shop, given)
-		expect(t, []any{outcomeOf(l.seen())["code"], l.status(3), l.status(4)}, []any{"takenOver", "failed", "deployed"})
+		synctest.Test(t, func(t *testing.T) {
+			l := newLab(t)
+			given := input(t, l.planned(options()))
+			l.at("delete configmaps new", func() { l.record(4, common.StatusDeployed, second) })
+			_, _ = l.Rollback(t.Context(), l.api, shop, given)
+			expect(t, []any{outcomeOf(l.seen())["code"], l.status(3), l.status(4)}, []any{"takenOver", "failed", "deployed"})
+		})
 	})
 	t.Run("the record changes at the very end", func(t *testing.T) {
-		patiently(t, time.Second)
-		l := newLab(t)
-		given := input(t, l.planned(options()))
-		l.at("update secrets "+keyOf("web", 3), func() {
-			l.put(secretsAt+keyOf("web", 3), func(o map[string]any) {
-				metadataOf(o)["labels"].(map[string]any)["status"] = "uninstalled"
-				delete(o, "data")
+		synctest.Test(t, func(t *testing.T) {
+			patiently(t, time.Second)
+			l := newLab(t)
+			given := input(t, l.planned(options()))
+			l.at("update secrets "+keyOf("web", 3), func() {
+				l.put(secretsAt+keyOf("web", 3), func(o map[string]any) {
+					metadataOf(o)["labels"].(map[string]any)["status"] = "uninstalled"
+					delete(o, "data")
+				})
 			})
+			_, _ = l.Rollback(t.Context(), l.api, shop, given)
+			run := l.seen()
+			expect(t, []any{outcomeOf(run)["code"], recordOf(run)["status"]}, []any{"takenOver", "uninstalled"})
 		})
-		_, _ = l.Rollback(t.Context(), l.api, shop, given)
-		run := l.seen()
-		expect(t, []any{outcomeOf(run)["code"], recordOf(run)["status"]}, []any{"takenOver", "uninstalled"})
 	})
 	t.Run("the head changes after the check", func(t *testing.T) {
-		l := newLab(t)
-		given := input(t, l.planned(options()))
-		var once sync.Once
-		l.on = func(_ http.ResponseWriter, r *http.Request, c call) bool {
-			// Helm lists whole records, which the check does not.
-			if c.String() == "list secrets" && !strings.Contains(r.Header.Get("Accept"), "Partial") {
-				once.Do(func() {
-					l.erase(secretsAt + keyOf("web", 2))
-					l.record(2, common.StatusDeployed, second+configMap("other", "x"))
-					l.install(configMap("other", "x"))
-				})
+		synctest.Test(t, func(t *testing.T) {
+			l := newLab(t)
+			given := input(t, l.planned(options()))
+			var once sync.Once
+			l.on = func(_ http.ResponseWriter, r *http.Request, c call) bool {
+				// Helm lists whole records, which the check does not.
+				if c.String() == "list secrets" && !strings.Contains(r.Header.Get("Accept"), "Partial") {
+					once.Do(func() {
+						l.erase(secretsAt + keyOf("web", 2))
+						l.record(2, common.StatusDeployed, second+configMap("other", "x"))
+						l.install(configMap("other", "x"))
+					})
+				}
+				return false
 			}
-			return false
-		}
-		_, _ = l.Rollback(t.Context(), l.api, shop, given)
-		expect(t, []any{l.seen()["state"], l.color("other"), l.color("a"), l.status(3)}, []any{refused, "x", "blue", "none"})
+			_, _ = l.Rollback(t.Context(), l.api, shop, given)
+			expect(t, []any{l.seen()["state"], l.color("other"), l.color("a"), l.status(3)}, []any{refused, "x", "blue", "none"})
+		})
 	})
 }
 
@@ -250,16 +253,18 @@ func TestTheAnswerOfARecordIsLost(t *testing.T) {
 		"of the last one":   {"update secrets " + third, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			patiently(t, time.Second)
-			l := newLab(t)
-			if c.hook {
-				l = newLab(t, hooked(release.HookPreRollback))
-				l.ends("Complete")
-			}
-			given := input(t, l.planned(options()))
-			l.loseOnce(c.lost)
-			_, err := l.Rollback(t.Context(), l.api, shop, given)
-			expect(t, []any{err, l.seen()["state"], l.status(3), l.status(2)}, []any{nil, succeeded, "deployed", "superseded"})
+			synctest.Test(t, func(t *testing.T) {
+				patiently(t, time.Second)
+				l := newLab(t)
+				if c.hook {
+					l = newLab(t, hooked(release.HookPreRollback))
+					l.ends("Complete")
+				}
+				given := input(t, l.planned(options()))
+				l.loseOnce(c.lost)
+				_, err := l.Rollback(t.Context(), l.api, shop, given)
+				expect(t, []any{err, l.seen()["state"], l.status(3), l.status(2)}, []any{nil, succeeded, "deployed", "superseded"})
+			})
 		})
 	}
 	// away has no record be read or written from a request on.
@@ -287,33 +292,37 @@ func TestTheAnswerOfARecordIsLost(t *testing.T) {
 	}
 	for name, reached := range map[string]bool{"stored": true, "not stored": false} {
 		t.Run("of the new one, and nobody can read it: "+name, func(t *testing.T) {
-			patiently(t, time.Second)
-			l := newLab(t)
-			given := input(t, l.planned(options()))
-			away(l, "create secrets "+third, reached)
-			_, err := l.Rollback(t.Context(), l.api, shop, given)
-			expect(t, sdk.ErrorCode(err), "UNAVAILABLE")
-			run := l.seen()
-			expect(t, []any{run["state"], outcomeOf(run)["code"], run["recovery"], l.color("a")}, []any{unknown, "recordUnknown", map[string]any{"possible": true}, "blue"})
+			synctest.Test(t, func(t *testing.T) {
+				patiently(t, time.Second)
+				l := newLab(t)
+				given := input(t, l.planned(options()))
+				away(l, "create secrets "+third, reached)
+				_, err := l.Rollback(t.Context(), l.api, shop, given)
+				expect(t, sdk.ErrorCode(err), "UNAVAILABLE")
+				run := l.seen()
+				expect(t, []any{run["state"], outcomeOf(run)["code"], run["recovery"], l.color("a")}, []any{unknown, "recordUnknown", map[string]any{"possible": true}, "blue"})
+			})
 		})
 	}
 	t.Run("of the last one, and nobody can read it", func(t *testing.T) {
-		patiently(t, time.Second)
-		l := newLab(t)
-		given := input(t, l.planned(options()))
-		back := away(l, "update secrets "+third, true)
-		_, _ = l.Rollback(t.Context(), l.api, shop, given)
-		run := l.seen()
-		expect(t, []any{run["state"], outcomeOf(run)["code"], run["recovery"]}, []any{unknown, "recordUnknown", map[string]any{"possible": true}})
-		if text := outcomeOf(run)["text"].(string); strings.Contains(text, "could not be stored") {
-			t.Error("nobody knows that: ", text)
-		}
-		back()
-		if err := l.Settle(t.Context(), l.api, l.Run(shop)); err != nil {
-			t.Fatal(err)
-		}
-		run = l.seen()
-		expect(t, []any{l.status(3), run["state"], recordOf(run)["settled"], run["recovery"]}, []any{"deployed", succeeded, true, map[string]any{"possible": false}})
+		synctest.Test(t, func(t *testing.T) {
+			patiently(t, time.Second)
+			l := newLab(t)
+			given := input(t, l.planned(options()))
+			back := away(l, "update secrets "+third, true)
+			_, _ = l.Rollback(t.Context(), l.api, shop, given)
+			run := l.seen()
+			expect(t, []any{run["state"], outcomeOf(run)["code"], run["recovery"]}, []any{unknown, "recordUnknown", map[string]any{"possible": true}})
+			if text := outcomeOf(run)["text"].(string); strings.Contains(text, "could not be stored") {
+				t.Error("nobody knows that: ", text)
+			}
+			back()
+			if err := l.Settle(t.Context(), l.api, l.Run(shop)); err != nil {
+				t.Fatal(err)
+			}
+			run = l.seen()
+			expect(t, []any{l.status(3), run["state"], recordOf(run)["settled"], run["recovery"]}, []any{"deployed", succeeded, true, map[string]any{"possible": false}})
+		})
 	})
 }
 
@@ -321,25 +330,27 @@ func TestTheAnswerOfARecordIsLost(t *testing.T) {
 func TestAWriteWithoutAnAnswerLandsLater(t *testing.T) {
 	for name, after := range map[string]time.Duration{"while it is looked for": 300 * time.Millisecond, "after that": 1500 * time.Millisecond} {
 		t.Run(name, func(t *testing.T) {
-			patiently(t, time.Second)
-			l := newLab(t)
-			given := input(t, l.planned(options()))
-			landed := make(chan struct{})
-			l.at("patch configmaps a", func() {
-				go func() {
-					time.Sleep(after)
-					l.put(objectsAt+"a", func(o map[string]any) { o["data"].(map[string]any)["color"] = "red" })
-					close(landed)
-				}()
-				panic(http.ErrAbortHandler)
+			synctest.Test(t, func(t *testing.T) {
+				patiently(t, time.Second)
+				l := newLab(t)
+				given := input(t, l.planned(options()))
+				landed := make(chan struct{})
+				l.at("patch configmaps a", func() {
+					go func() {
+						time.Sleep(after)
+						l.put(objectsAt+"a", func(o map[string]any) { o["data"].(map[string]any)["color"] = "red" })
+						close(landed)
+					}()
+					panic(http.ErrAbortHandler)
+				})
+				_, _ = l.Rollback(t.Context(), l.api, shop, given)
+				<-landed
+				want := map[string]string{"while it is looked for": "changed", "after that": unknown}[name]
+				run := l.seen()
+				if !strings.HasPrefix(results(run), "ConfigMap/a "+want+",") {
+					t.Error(results(run), outcomeOf(run)["text"])
+				}
 			})
-			_, _ = l.Rollback(t.Context(), l.api, shop, given)
-			<-landed
-			want := map[string]string{"while it is looked for": "changed", "after that": unknown}[name]
-			run := l.seen()
-			if !strings.HasPrefix(results(run), "ConfigMap/a "+want+",") {
-				t.Error(results(run), outcomeOf(run)["text"])
-			}
 		})
 	}
 }
@@ -424,31 +435,69 @@ func (l lab) nth(n int, do func(http.ResponseWriter, call)) *atomic.Value {
 	return hit
 }
 
-func TestAStopAtEveryRequest(t *testing.T) {
-	patiently(t, 200*time.Millisecond)
-	atOnce(func(n int) bool {
-		l := newLab(t, hooked(release.HookPreRollback, release.HookPostRollback))
-		l.ends("Complete")
-		given := input(t, l.planned(options()))
-		l.reset()
-		var before []string
-		took := false
-		hit := l.nth(n, func(http.ResponseWriter, call) { took = l.Run(shop).stop(errByPerson); before = l.wrote() })
-		_, _ = l.Rollback(t.Context(), l.api, shop, given)
-		if hit.Load() == nil {
-			if n < 30 {
-				t.Error("only", n, "requests")
+// A run is stopped at each of its requests, and loses the answer of each. The loops share the processors, each case in a
+// bubble of its own: one loop alone waits for one goroutine most of the time.
+func TestEveryRequest(t *testing.T) {
+	patiently(t, 300*time.Millisecond)
+	for name, loop := range map[string]func(*testing.T){
+		"stop of a rollback": stopRollback, "stop of an upgrade": stopUpgrade, "stop of an install": stopInstall, "stop of an uninstall": stopUninstall,
+		"answers of a rollback": loseRollback, "answers of an upgrade": loseUpgrade, "answers of an install": loseInstall, "answers of an uninstall": loseUninstall,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			loop(t)
+		})
+	}
+}
+
+// numberOf counts the requests of a run up to the first one that is what, dry runs aside.
+func numberOf(t *testing.T, what string, begin func(*testing.T) (lab, func())) (n int) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		l, run := begin(t)
+		var count, at atomic.Int64
+		next := l.on
+		l.on = func(w http.ResponseWriter, r *http.Request, c call) bool {
+			if i := count.Add(1); c.String() == what && !c.dry {
+				at.CompareAndSwap(0, i)
 			}
-			return false
+			return next != nil && next(w, r, c)
 		}
-		time.Sleep(20 * time.Millisecond)
-		late := objectWrites(l.wrote()[len(before):])
-		if took && (len(late) > 1 || len(late) == 1 && late[0] != hit.Load()) {
-			t.Errorf("%d %s: written after the stop: %v", n, hit.Load(), late)
-		}
-		l.agrees(fmt.Sprint(n, " ", hit.Load()))
-		return true
+		run()
+		n = int(at.Load())
 	})
+	if n == 0 {
+		t.Fatal("the run has no request ", what)
+	}
+	return n
+}
+
+func stopRollback(t *testing.T) {
+	for n, more := 1, true; more; n++ {
+		synctest.Test(t, func(t *testing.T) {
+			l := newLab(t, hooked(release.HookPreRollback, release.HookPostRollback))
+			l.ends("Complete")
+			given := input(t, l.planned(options()))
+			l.reset()
+			var before []string
+			took := false
+			hit := l.nth(n, func(http.ResponseWriter, call) { took = l.Run(shop).stop(errByPerson); before = l.wrote() })
+			_, _ = l.Rollback(t.Context(), l.api, shop, given)
+			if hit.Load() == nil {
+				if n < 30 {
+					t.Error("only", n, "requests")
+				}
+				more = false
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+			late := objectWrites(l.wrote()[len(before):])
+			if took && (len(late) > 1 || len(late) == 1 && late[0] != hit.Load()) {
+				t.Errorf("%d %s: written after the stop: %v", n, hit.Load(), late)
+			}
+			l.agrees(fmt.Sprint(n, " ", hit.Load()))
+		})
+	}
 }
 
 // The gate alone has to hold, whatever the code before it does.
@@ -474,31 +523,32 @@ func TestNothingPassesAShutGate(t *testing.T) {
 	})
 }
 
-func TestEveryAnswerIsLostInTurn(t *testing.T) {
-	patiently(t, 300*time.Millisecond)
+func loseRollback(t *testing.T) {
 	for _, reached := range []bool{true, false} {
-		atOnce(func(n int) bool {
-			l := newLab(t, hooked(release.HookPreRollback, release.HookPostRollback))
-			l.ends("Complete")
-			given := input(t, l.planned(options()))
-			var target atomic.Bool
-			hit := l.nth(n, func(_ http.ResponseWriter, c call) {
-				switch {
-				case c.verb == "watch":
-				case !reached:
-					panic(http.ErrAbortHandler)
-				default:
-					target.Store(true)
+		for n, more := 1, true; more; n++ {
+			synctest.Test(t, func(t *testing.T) {
+				l := newLab(t, hooked(release.HookPreRollback, release.HookPostRollback))
+				l.ends("Complete")
+				given := input(t, l.planned(options()))
+				var target atomic.Bool
+				hit := l.nth(n, func(_ http.ResponseWriter, c call) {
+					switch {
+					case c.verb == "watch":
+					case !reached:
+						panic(http.ErrAbortHandler)
+					default:
+						target.Store(true)
+					}
+				})
+				l.lose = func(c call) bool { return c.String() == hit.Load() && target.CompareAndSwap(true, false) }
+				_, _ = l.Rollback(t.Context(), l.api, shop, given)
+				if hit.Load() == nil {
+					more = false
+					return
 				}
+				l.agrees(fmt.Sprint("reached=", reached, " ", n, " ", hit.Load()))
 			})
-			l.lose = func(c call) bool { return c.String() == hit.Load() && target.CompareAndSwap(true, false) }
-			_, _ = l.Rollback(t.Context(), l.api, shop, given)
-			if hit.Load() == nil {
-				return false
-			}
-			l.agrees(fmt.Sprint("reached=", reached, " ", n, " ", hit.Load()))
-			return true
-		})
+		}
 	}
 }
 
@@ -716,32 +766,38 @@ func TestTheRecordOfAnotherSettlesNoRun(t *testing.T) {
 	}
 	third := " secrets " + keyOf("web", 3)
 	t.Run("ours never came", func(t *testing.T) {
-		l, back := deaf(t, "create"+third)
-		back()
-		l.record(3, common.StatusDeployed, second) // helm upgrade
-		run := learnt(t, l)
-		expect(t, []any{run["state"], run["record"], run["recovery"]}, []any{unknown, nil, map[string]any{"possible": false}})
+		synctest.Test(t, func(t *testing.T) {
+			l, back := deaf(t, "create"+third)
+			back()
+			l.record(3, common.StatusDeployed, second) // helm upgrade
+			run := learnt(t, l)
+			expect(t, []any{run["state"], run["record"], run["recovery"]}, []any{unknown, nil, map[string]any{"possible": false}})
+		})
 	})
 	t.Run("ours was replaced", func(t *testing.T) {
-		l, back := deaf(t, "update"+third)
-		back()
-		l.erase(secretsAt + keyOf("web", 3))
-		l.record(3, common.StatusDeployed, second)
-		run := learnt(t, l)
-		expect(t, []any{run["state"], run["record"]}, []any{unknown, nil})
+		synctest.Test(t, func(t *testing.T) {
+			l, back := deaf(t, "update"+third)
+			back()
+			l.erase(secretsAt + keyOf("web", 3))
+			l.record(3, common.StatusDeployed, second)
+			run := learnt(t, l)
+			expect(t, []any{run["state"], run["record"]}, []any{unknown, nil})
+		})
 	})
 	t.Run("ours was marked as failed", func(t *testing.T) {
-		l, back := deaf(t, "update"+third)
-		back()
-		plan, err := l.PlanRecovery(t.Context(), l.api, shop, "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := l.Recover(t.Context(), l.api, shop, input(t, plan)); err != nil {
-			t.Fatal(err)
-		}
-		run := learnt(t, l)
-		expect(t, []any{run["state"], recordOf(run)["status"], run["recovery"]}, []any{unknown, "failed", map[string]any{"possible": false}})
+		synctest.Test(t, func(t *testing.T) {
+			l, back := deaf(t, "update"+third)
+			back()
+			plan, err := l.PlanRecovery(t.Context(), l.api, shop, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := l.Recover(t.Context(), l.api, shop, input(t, plan)); err != nil {
+				t.Fatal(err)
+			}
+			run := learnt(t, l)
+			expect(t, []any{run["state"], recordOf(run)["status"], run["recovery"]}, []any{unknown, "failed", map[string]any{"possible": false}})
+		})
 	})
 }
 
@@ -921,30 +977,34 @@ func TestAnAnswerHasAnEnd(t *testing.T) {
 }
 
 func TestNoRecordIsSentAfterAStop(t *testing.T) {
-	patiently(t, time.Second)
-	l := newLab(t)
-	given := input(t, l.planned(options()))
-	var n atomic.Int64
-	l.on = func(w http.ResponseWriter, _ *http.Request, c call) bool {
-		if c.String() == "create secrets "+keyOf("web", 3) && !c.dry && n.Add(1) == 1 {
-			l.halt()
-			answer(w, 503, problem(503, "ServiceUnavailable", "x"))
-			return true
+	synctest.Test(t, func(t *testing.T) {
+		patiently(t, time.Second)
+		l := newLab(t)
+		given := input(t, l.planned(options()))
+		var n atomic.Int64
+		l.on = func(w http.ResponseWriter, _ *http.Request, c call) bool {
+			if c.String() == "create secrets "+keyOf("web", 3) && !c.dry && n.Add(1) == 1 {
+				l.halt()
+				answer(w, 503, problem(503, "ServiceUnavailable", "x"))
+				return true
+			}
+			return false
 		}
-		return false
-	}
-	_, _ = l.Rollback(t.Context(), l.api, shop, given)
-	expect(t, []any{n.Load(), l.status(3), l.seen()["state"]}, []any{int64(1), "none", unknown})
+		_, _ = l.Rollback(t.Context(), l.api, shop, given)
+		expect(t, []any{n.Load(), l.status(3), l.seen()["state"]}, []any{int64(1), "none", unknown})
+	})
 }
 
 func TestTwoDeployedRevisionsAreTold(t *testing.T) {
-	patiently(t, 300*time.Millisecond)
-	l := newLab(t)
-	given := input(t, l.planned(options()))
-	l.on = refuse("update secrets "+keyOf("web", 2), 403, problem(403, "Forbidden", "no"))
-	_, _ = l.Rollback(t.Context(), l.api, shop, given)
-	record, _ := l.seen()["record"].(map[string]any)
-	expect(t, record["previous"], any(map[string]any{"revision": int64(2), "status": "deployed"}))
+	synctest.Test(t, func(t *testing.T) {
+		patiently(t, 300*time.Millisecond)
+		l := newLab(t)
+		given := input(t, l.planned(options()))
+		l.on = refuse("update secrets "+keyOf("web", 2), 403, problem(403, "Forbidden", "no"))
+		_, _ = l.Rollback(t.Context(), l.api, shop, given)
+		record, _ := l.seen()["record"].(map[string]any)
+		expect(t, record["previous"], any(map[string]any{"revision": int64(2), "status": "deployed"}))
+	})
 }
 
 // A panic in one run must not end the plugin and every other run with it.
@@ -1002,17 +1062,19 @@ func TestClosingADeafClusterIsQuick(t *testing.T) {
 		"during the last one":   {"update secrets " + keyOf("web", 3), unknown, "recordUnknown", "pending-rollback"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			l := newLab(t)
-			given := input(t, l.planned(options()))
-			deaf(l, c.at)
-			p, err := l.approve(shop, given, rollbacks)
-			if err != nil {
-				t.Fatal(err)
-			}
-			quick(t, l.start(t.Context(), l.api, p).done)
-			run := l.seen()
-			expect(t, []any{run["state"], outcomeOf(run)["code"], l.status(3)}, []any{c.state, c.code, c.third})
-			expect(t, run["recovery"], map[string]any{"possible": c.at != "get configmaps new"})
+			synctest.Test(t, func(t *testing.T) {
+				l := newLab(t)
+				given := input(t, l.planned(options()))
+				deaf(l, c.at)
+				p, err := l.approve(shop, given, rollbacks)
+				if err != nil {
+					t.Fatal(err)
+				}
+				quick(t, l.start(t.Context(), l.api, p).done)
+				run := l.seen()
+				expect(t, []any{run["state"], outcomeOf(run)["code"], l.status(3)}, []any{c.state, c.code, c.third})
+				expect(t, run["recovery"], map[string]any{"possible": c.at != "get configmaps new"})
+			})
 		})
 	}
 	for name, do := range map[string]func(lab) error{
@@ -1030,31 +1092,35 @@ func TestClosingADeafClusterIsQuick(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			l := newLab(t)
-			done := make(chan struct{})
-			go func() {
-				defer close(done)
-				if do(l) == nil {
-					t.Error("it passed")
-				}
-			}()
-			quick(t, done)
+			synctest.Test(t, func(t *testing.T) {
+				l := newLab(t)
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					if do(l) == nil {
+						t.Error("it passed")
+					}
+				}()
+				quick(t, done)
+			})
 		})
 	}
 	t.Run("one that is only slow has its result stored", func(t *testing.T) {
-		l := newLab(t)
-		given := input(t, l.planned(options()))
-		var began atomic.Bool
-		l.on = func(_ http.ResponseWriter, _ *http.Request, c call) bool {
-			if c.String() == "patch configmaps a" && !c.dry && began.CompareAndSwap(false, true) {
-				l.close()
+		synctest.Test(t, func(t *testing.T) {
+			l := newLab(t)
+			given := input(t, l.planned(options()))
+			var began atomic.Bool
+			l.on = func(_ http.ResponseWriter, _ *http.Request, c call) bool {
+				if c.String() == "patch configmaps a" && !c.dry && began.CompareAndSwap(false, true) {
+					l.close()
+				}
+				if began.Load() {
+					time.Sleep(300 * time.Millisecond)
+				}
+				return false
 			}
-			if began.Load() {
-				time.Sleep(300 * time.Millisecond)
-			}
-			return false
-		}
-		_, _ = l.Rollback(t.Context(), l.api, shop, given)
-		expect(t, []any{l.status(3), recordOf(l.seen())["settled"], l.color("a")}, []any{"failed", true, "red"})
+			_, _ = l.Rollback(t.Context(), l.api, shop, given)
+			expect(t, []any{l.status(3), recordOf(l.seen())["settled"], l.color("a")}, []any{"failed", true, "red"})
+		})
 	})
 }

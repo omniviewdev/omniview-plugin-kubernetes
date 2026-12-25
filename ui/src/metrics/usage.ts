@@ -1,11 +1,11 @@
-import { type LineChartSeries, type SignalStatus, type StatItem } from '@omniviewdev/kit';
+import { type LineChartSeries, type MeterReference, type SignalStatus, type StatItem } from '@omniviewdev/kit';
 import type { DetailSection } from '@omniviewdev/runtime/ui/pages/v1';
 import { useSignalQuery, type HostRecord, type SignalQuery, type SignalSubjectRequest } from '@omniviewdev/runtime/ui/v2';
 import { useMemo } from 'react';
 
 import type { KindSections, KindSectionsInput } from '../kinds/definition';
 
-import { nodeBound, podAmount, type Bound } from './bounds';
+import { nodeReferences, podAmount } from './bounds';
 import { amount, currentRead, RESOURCES, shareOf, SIGNALS, UNREAD, type MetricRead, type Resource } from './words';
 
 // The CPU and memory of ONE object's page: what it uses now and, for a Pod, the last hour of it. A value that is absent says why, and is never 0.
@@ -43,7 +43,7 @@ function nowRead(query: SignalQuery, subject: SignalSubjectRequest, signal: stri
 }
 
 /** What the object uses now, each value against what bounds it. */
-export function useUsageNow(pluginID: string, record: HostRecord | undefined, bound: (record: HostRecord, resource: Resource) => Bound | undefined): readonly DetailSection[] {
+export function useUsageNow(pluginID: string, record: HostRecord | undefined, references: (record: HostRecord, resource: Resource) => readonly MeterReference[]): readonly DetailSection[] {
   const subjects = useSubjects(pluginID, record);
   const query = useSignalQuery({ subjects, signals: SIGNALS, intervalMs: NOW_INTERVAL_MS, enabled: subjects.length > 0 });
   return useMemo(() => {
@@ -58,7 +58,9 @@ export function useUsageNow(pluginID: string, record: HostRecord | undefined, bo
         return { label, note: read.kind === 'pending' ? 'Still reading.' : read.reason };
       }
 
-      const of = bound(record, id);
+      // The limit where there is one, else the request.
+      const bounds = references(record, id);
+      const of = bounds.find(({ role }) => role === 'ceiling') ?? bounds[0];
       if (of === undefined) {
         return { label, value: amount(read.value, unit) };
       }
@@ -67,7 +69,7 @@ export function useUsageNow(pluginID: string, record: HostRecord | undefined, bo
       return { label, value: amount(read.value, unit), note: words, ...(tone === undefined ? {} : { tone }) };
     });
     return [{ id: 'usage', kind: 'stats', title: 'Usage now', priority: PRIORITY, columns: 2, items }];
-  }, [record, subjects, query, bound]);
+  }, [record, subjects, query, references]);
 }
 
 /** The last hour of a Pod's CPU and memory with its request and limit across them, and in place of a chart that cannot be drawn, why. */
@@ -131,5 +133,5 @@ export function usePodHistory(pluginID: string, record: HostRecord | undefined):
 
 /** A Node's page says what it uses now against its capacity, and no history: no data source has a recipe of a Node. */
 export function useNodeUsage({ pluginID, shown }: KindSectionsInput): KindSections {
-  return { sections: useUsageNow(pluginID, shown, nodeBound) };
+  return { sections: useUsageNow(pluginID, shown, nodeReferences) };
 }

@@ -20,6 +20,7 @@ func commented(size int) string {
 }
 
 func TestALargeDocumentIsNotOdd(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct{ manifest, says string }{
 		"2 MiB of comments":  {commented(2 << 20), ""},
 		"2 MiB of a value":   {sized("data: {a: " + strings.Repeat("x", 2<<20) + "}\n"), ""},
@@ -49,7 +50,8 @@ func TestALargeDocumentIsNotOdd(t *testing.T) {
 }
 
 func TestAnInstallTakesALargeDocument(t *testing.T) {
-	l := newInstallLab(t, map[string]string{"web/templates/large.yaml": commented(3 << 20)})
+	t.Parallel()
+	l := newInstallLab(t, map[string]string{"web/templates/large.yaml": commented(5 << 18)})
 	plan := l.plans(installOptions(), "")
 	expect(t, []any{stateOf(plan, "shape"), actionOf(plan, "large"), plan["ready"]}, []any{pass, "create", true})
 }

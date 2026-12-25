@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	sdk "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -217,49 +218,59 @@ func newAwayLab(t *testing.T, change ...func(*release.Release)) lab {
 func TestTheHooksOfAnUninstall(t *testing.T) {
 	both := removing(release.HookPreDelete, release.HookPostDelete)
 	t.Run("pass", func(t *testing.T) {
-		l := newAwayLab(t, both)
-		plan := l.plansAway(awayOptions())
-		expect(t, plan["summary"], "Uninstalls web (r2). Deletes 3, runs 2 hooks.")
-		l.ends("Complete")
-		run := l.goesAway(plan)
-		expect(t, []any{run["state"], strings.HasPrefix(results(run), "Job/hook succeeded, ConfigMap/"), strings.HasSuffix(results(run), "Job/hook succeeded")}, []any{succeeded, true, true})
+		synctest.Test(t, func(t *testing.T) {
+			l := newAwayLab(t, both)
+			plan := l.plansAway(awayOptions())
+			expect(t, plan["summary"], "Uninstalls web (r2). Deletes 3, runs 2 hooks.")
+			l.ends("Complete")
+			run := l.goesAway(plan)
+			expect(t, []any{run["state"], strings.HasPrefix(results(run), "Job/hook succeeded, ConfigMap/"), strings.HasSuffix(results(run), "Job/hook succeeded")}, []any{succeeded, true, true})
+		})
 	})
 	t.Run("skipped", func(t *testing.T) {
-		l := newAwayLab(t, both)
-		o := awayOptions()
-		o.Away.SkipHooks = true
-		plan := l.plansAway(o)
-		expect(t, []any{len(plan["hooks"].([]any)), slices.Contains(warned(plan), "hooksSkipped")}, []any{0, true})
-		expect(t, l.goesAway(plan)["state"], succeeded)
-		if slices.ContainsFunc(l.wrote(), func(s string) bool { return strings.Contains(s, " jobs ") }) {
-			t.Error(l.wrote())
-		}
+		synctest.Test(t, func(t *testing.T) {
+			l := newAwayLab(t, both)
+			o := awayOptions()
+			o.Away.SkipHooks = true
+			plan := l.plansAway(o)
+			expect(t, []any{len(plan["hooks"].([]any)), slices.Contains(warned(plan), "hooksSkipped")}, []any{0, true})
+			expect(t, l.goesAway(plan)["state"], succeeded)
+			if slices.ContainsFunc(l.wrote(), func(s string) bool { return strings.Contains(s, " jobs ") }) {
+				t.Error(l.wrote())
+			}
+		})
 	})
 	t.Run("fails before", func(t *testing.T) {
-		l := newAwayLab(t, both)
-		plan := l.plansAway(awayOptions())
-		l.ends("Failed")
-		run := l.goesAway(plan)
-		expect(t, []any{run["state"], outcomeOf(run)["code"], l.color("a"), l.status(2)}, []any{failed, "hookFailed", "blue", "failed"})
+		synctest.Test(t, func(t *testing.T) {
+			l := newAwayLab(t, both)
+			plan := l.plansAway(awayOptions())
+			l.ends("Failed")
+			run := l.goesAway(plan)
+			expect(t, []any{run["state"], outcomeOf(run)["code"], l.color("a"), l.status(2)}, []any{failed, "hookFailed", "blue", "failed"})
+		})
 	})
 	t.Run("fails after", func(t *testing.T) {
-		l := newAwayLab(t, removing(release.HookPostDelete))
-		plan := l.plansAway(awayOptions())
-		l.ends("Failed")
-		run := l.goesAway(plan)
-		expect(t, []any{run["state"], outcomeOf(run)["code"], l.color("a"), l.status(2)}, []any{failed, "hookFailed", "none", "failed"})
+		synctest.Test(t, func(t *testing.T) {
+			l := newAwayLab(t, removing(release.HookPostDelete))
+			plan := l.plansAway(awayOptions())
+			l.ends("Failed")
+			run := l.goesAway(plan)
+			expect(t, []any{run["state"], outcomeOf(run)["code"], l.color("a"), l.status(2)}, []any{failed, "hookFailed", "none", "failed"})
+		})
 	})
 	t.Run("not after an object that does not go", func(t *testing.T) {
-		l := newAwayLab(t, removing(release.HookPostDelete))
-		o := awayOptions()
-		o.Timeout = time.Second
-		plan := l.plansAway(o)
-		l.stuck("a")
-		run := l.goesAway(plan)
-		expect(t, []any{run["state"], outcomeOf(run)["text"], outcomeOf(run)["left"], l.status(2)}, []any{failed, "ConfigMap/a is still being deleted.", []any{"ConfigMap/a"}, "failed"})
-		if l.get(jobsAt+"hook") != nil {
-			t.Error("the hook ran before the objects were gone")
-		}
+		synctest.Test(t, func(t *testing.T) {
+			l := newAwayLab(t, removing(release.HookPostDelete))
+			o := awayOptions()
+			o.Timeout = time.Second
+			plan := l.plansAway(o)
+			l.stuck("a")
+			run := l.goesAway(plan)
+			expect(t, []any{run["state"], outcomeOf(run)["text"], outcomeOf(run)["left"], l.status(2)}, []any{failed, "ConfigMap/a is still being deleted.", []any{"ConfigMap/a"}, "failed"})
+			if l.get(jobsAt+"hook") != nil {
+				t.Error("the hook ran before the objects were gone")
+			}
+		})
 	})
 }
 
@@ -441,49 +452,58 @@ func hardAway(t *testing.T, fails bool) (lab, map[string]any) {
 	return l, given
 }
 
-func TestAStopAtEveryRequestOfAnUninstall(t *testing.T) {
-	patiently(t, 200*time.Millisecond)
+func stopUninstall(t *testing.T) {
 	for _, fails := range []bool{false, true} {
-		atOnce(func(n int) bool {
-			l, given := hardAway(t, fails)
-			var before []string
-			took := false
-			hit := l.nth(n, func(http.ResponseWriter, call) { took = l.Run(shop).stop(errByPerson); before = l.wrote() })
-			_, _ = l.Uninstall(t.Context(), l.api, shop, given)
-			<-l.Run(shop).done
-			if hit.Load() == nil {
-				if n < 30 {
-					t.Error("only", n, "requests")
+		first := 1
+		if fails { // Before the request that fails, a stop leaves nothing that the other half did not see.
+			first = numberOf(t, "delete configmaps b", func(t *testing.T) (lab, func()) {
+				l, given := hardAway(t, true)
+				return l, func() { _, _ = l.Uninstall(t.Context(), l.api, shop, given); <-l.Run(shop).done }
+			})
+		}
+		for n, more := first, true; more; n++ {
+			synctest.Test(t, func(t *testing.T) {
+				l, given := hardAway(t, fails)
+				var before []string
+				took := false
+				hit := l.nth(n, func(http.ResponseWriter, call) { took = l.Run(shop).stop(errByPerson); before = l.wrote() })
+				_, _ = l.Uninstall(t.Context(), l.api, shop, given)
+				<-l.Run(shop).done
+				if hit.Load() == nil {
+					if n < 30 {
+						t.Error("only", n, "requests")
+					}
+					more = false
+					return
 				}
-				return false
-			}
-			time.Sleep(10 * time.Millisecond)
-			late := objectWrites(l.wrote()[len(before):])
-			if took && (len(late) > 1 || len(late) == 1 && late[0] != hit.Load()) {
-				t.Errorf("%d %s: written after the stop: %v", n, hit.Load(), late)
-			}
-			l.told(fmt.Sprint("fails=", fails, " ", n, " ", hit.Load()))
-			return true
-		})
+				time.Sleep(10 * time.Millisecond)
+				late := objectWrites(l.wrote()[len(before):])
+				if took && (len(late) > 1 || len(late) == 1 && late[0] != hit.Load()) {
+					t.Errorf("%d %s: written after the stop: %v", n, hit.Load(), late)
+				}
+				l.told(fmt.Sprint("fails=", fails, " ", n, " ", hit.Load()))
+			})
+		}
 	}
 }
 
-func TestEveryAnswerOfAnUninstallIsLostInTurn(t *testing.T) {
-	patiently(t, 300*time.Millisecond)
+func loseUninstall(t *testing.T) {
 	for _, fails := range []bool{false, true} {
-		atOnce(func(n int) bool {
-			l, given := hardAway(t, fails)
-			var target atomic.Bool
-			hit := l.nth(n, func(_ http.ResponseWriter, it call) { target.Store(it.verb != "watch") })
-			l.lose = func(it call) bool { return it.String() == hit.Load() && target.CompareAndSwap(true, false) }
-			_, _ = l.Uninstall(t.Context(), l.api, shop, given)
-			<-l.Run(shop).done
-			if hit.Load() == nil {
-				return false
-			}
-			l.told(fmt.Sprint("fails=", fails, " ", n, " ", hit.Load()))
-			return true
-		})
+		for n, more := 1, true; more; n++ {
+			synctest.Test(t, func(t *testing.T) {
+				l, given := hardAway(t, fails)
+				var target atomic.Bool
+				hit := l.nth(n, func(_ http.ResponseWriter, it call) { target.Store(it.verb != "watch") })
+				l.lose = func(it call) bool { return it.String() == hit.Load() && target.CompareAndSwap(true, false) }
+				_, _ = l.Uninstall(t.Context(), l.api, shop, given)
+				<-l.Run(shop).done
+				if hit.Load() == nil {
+					more = false
+					return
+				}
+				l.told(fmt.Sprint("fails=", fails, " ", n, " ", hit.Load()))
+			})
+		}
 	}
 }
 

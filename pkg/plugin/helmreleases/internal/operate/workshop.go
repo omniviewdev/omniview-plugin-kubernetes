@@ -45,32 +45,41 @@ const (
 // Worker does the work of the process that a plan starts. It is the first call of the program, and answers false when
 // this is the program itself.
 func Worker() bool {
-	return confined.Main(func(p *confined.Process, input []byte) []byte {
-		m := &maker{process: p, looked: make(map[lookup]json.RawMessage)}
-		if err := json.Unmarshal(input, &m.task); err != nil {
-			panic("no task")
-		}
-		switch m.Do {
-		case toRead:
-			m.read()
-		case toDescribe:
-			m.describe()
-		case toDiffer:
-			m.differ()
-		case toIndex, toNames:
-			m.index()
-		default:
-			m.compose()
-			m.made.Values = m.values.valuesTold
-		}
-		var out bytes.Buffer
-		body := json.NewEncoder(&out)
-		body.SetEscapeHTML(false)
-		if err := body.Encode(m.made); err != nil {
-			panic("no answer")
-		}
-		return out.Bytes()
-	})
+	return confined.Main(func(p *confined.Process, input []byte) []byte { return makes(p, input) })
+}
+
+// program is what the process knows of the one that started it.
+type program interface {
+	Note(body []byte)
+	Ask(question []byte) []byte
+}
+
+// makes does the task that a process got.
+func makes(p program, input []byte) []byte {
+	m := &maker{program: p, looked: make(map[lookup]json.RawMessage)}
+	if err := json.Unmarshal(input, &m.task); err != nil {
+		panic("no task")
+	}
+	switch m.Do {
+	case toRead:
+		m.read()
+	case toDescribe:
+		m.describe()
+	case toDiffer:
+		m.differ()
+	case toIndex, toNames:
+		m.index()
+	default:
+		m.compose()
+		m.made.Values = m.values.valuesTold
+	}
+	var out bytes.Buffer
+	body := json.NewEncoder(&out)
+	body.SetEscapeHTML(false)
+	if err := body.Encode(m.made); err != nil {
+		panic("no answer")
+	}
+	return out.Bytes()
 }
 
 // task is what the process gets.
@@ -155,7 +164,7 @@ type madeRevision struct {
 type maker struct {
 	task
 	made
-	process *confined.Process
+	program program
 	values  valuesReport
 	looked  map[lookup]json.RawMessage
 	// refused is why a template got no answer to what it looked up.
@@ -176,7 +185,7 @@ type progress struct {
 
 func (m *maker) reach(stage string) {
 	if body, err := json.Marshal(progress{stage, m.Checks, m.Chart, m.values.valuesTold}); err == nil {
-		m.process.Note(body)
+		m.program.Note(body)
 	}
 }
 
@@ -333,7 +342,7 @@ func (m *maker) ask(what lookup) (answer found, err error) {
 	if err != nil {
 		return answer, err
 	}
-	return answer, json.Unmarshal(m.process.Ask(question), &answer)
+	return answer, json.Unmarshal(m.program.Ask(question), &answer)
 }
 
 // beyond says that a chart asks for more than it gets.
@@ -461,7 +470,7 @@ type end struct {
 	progress
 }
 
-// runConfined starts the process. A test that plans the same hundreds of times keeps its answer.
+// runConfined starts the process. Most tests do its work without one.
 var runConfined = confined.Run
 
 // confineTask has a process of its own do a task. It answers what that made with its size, or the limit that it reached.

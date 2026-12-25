@@ -4,10 +4,10 @@ import { useMemo } from 'react';
 import { nodeRecord, type NodeRow } from '../kinds/nodes/row';
 import type { ClusterRow, Value } from '../overview/model';
 
-import { nodeBound } from './bounds';
+import { nodeReferences } from './bounds';
 import { amount, CURRENT_WORDS, currentRead, RESOURCES, shareOf, SIGNALS, UNREAD } from './words';
 
-// The CPU and memory of the cluster: what its Nodes use over their capacity. A total is said only when every Node answered: one that leaves a Node out is not the cluster's.
+// The CPU and memory of the cluster: what its Nodes use over what they can allocate. A total is said only when every Node answered: one that leaves a Node out is not the cluster's.
 
 const INTERVAL_MS = 30_000;
 /** The subjects of one query, the most the host takes. */
@@ -24,7 +24,7 @@ function useCurrent(subjects: readonly SignalSubjectRequest[]): SignalQuery {
 
 function totalOf(queries: ReadonlyArray<{ readonly query: SignalQuery; readonly subjects: readonly SignalSubjectRequest[] }>, rows: readonly NodeRow[], { id, label, signal, unit }: (typeof RESOURCES)[number]): Value {
   let used = 0;
-  let capacity = 0;
+  let allocatable = 0;
   let without = 0;
   let at = 0;
   for (const { query, subjects } of queries) {
@@ -45,12 +45,12 @@ function totalOf(queries: ReadonlyArray<{ readonly query: SignalQuery; readonly 
 
       const row = rows[at];
       at += 1;
-      const of = row === undefined ? undefined : nodeBound(nodeRecord(row), id);
+      const [of] = row === undefined ? [] : nodeReferences(nodeRecord(row), id);
       if (of === undefined) {
-        return { kind: 'words', text: 'Not totalled: a node reports no capacity.' };
+        return { kind: 'words', text: 'Not totalled: a node reports no allocatable amount.' };
       }
 
-      capacity += of.value;
+      allocatable += of.value;
     }
   }
 
@@ -59,11 +59,11 @@ function totalOf(queries: ReadonlyArray<{ readonly query: SignalQuery; readonly 
   }
 
   // `3.2 of 16 cores`: the unit is said once where both figures have it.
-  const whole = amount(capacity, unit);
+  const whole = amount(allocatable, unit);
   const [figure, word] = amount(used, unit).split(' ');
   const text = whole.endsWith(` ${word}`) ? `${figure} of ${whole}` : `${figure} ${word} of ${whole}`;
-  const { tone } = shareOf(used, { value: capacity, words: 'capacity' }, unit);
-  return { kind: 'ratio', value: used / capacity, label, text, ...(tone === undefined ? {} : { tone }) };
+  const { tone } = shareOf(used, { role: 'ceiling', name: 'Allocatable', value: allocatable }, unit);
+  return { kind: 'ratio', value: used / allocatable, label, text, ...(tone === undefined ? {} : { tone }) };
 }
 
 /** The Cluster section's CPU and Memory rows. None of a cluster with no Node. */

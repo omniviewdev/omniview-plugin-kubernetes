@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
@@ -261,42 +262,44 @@ func TestAChangeEndsWhenItIsDone(t *testing.T) {
 	for action, make_ := range held() {
 		for _, refuses := range []bool{false, true} {
 			t.Run(action+" refused="+strconv.FormatBool(refuses), func(t *testing.T) {
-				l, given, write := make_(t)
-				reached, hold := make(chan struct{}), make(chan struct{})
-				var once atomic.Bool
-				l.on = func(w http.ResponseWriter, _ *http.Request, it call) bool {
-					if it.String() != write || it.dry || !once.CompareAndSwap(false, true) {
-						return false
+				synctest.Test(t, func(t *testing.T) {
+					l, given, write := make_(t)
+					reached, hold := make(chan struct{}), make(chan struct{})
+					var once atomic.Bool
+					l.on = func(w http.ResponseWriter, _ *http.Request, it call) bool {
+						if it.String() != write || it.dry || !once.CompareAndSwap(false, true) {
+							return false
+						}
+						close(reached)
+						<-hold
+						if refuses {
+							answer(w, 403, problem(403, "Forbidden", `configmaps "a" is forbidden: User "x" cannot patch resource "configmaps": PRIVATE`))
+						}
+						return refuses
 					}
-					close(reached)
-					<-hold
-					if refuses {
-						answer(w, 403, problem(403, "Forbidden", `configmaps "a" is forbidden: User "x" cannot patch resource "configmaps": PRIVATE`))
+					w := l.wire(action, 600)
+					events, told := w.starts(t.Context(), action, given)
+					w.ready(events, told)
+					<-reached
+					w.catalog.Add(1)
+					time.Sleep(3 * progressEvery)
+					if l.Run(shop).ended() {
+						t.Fatal("it ended while its write was held")
 					}
-					return refuses
-				}
-				w := l.wire(action, 600)
-				events, told := w.starts(t.Context(), action, given)
-				w.ready(events, told)
-				<-reached
-				w.catalog.Add(1)
-				time.Sleep(3 * progressEvery)
-				if l.Run(shop).ended() {
-					t.Fatal("it ended while its write was held")
-				}
-				for len(events) != 0 {
-					if e := <-events; e.Type != sdkaction.EventProgress {
-						t.Fatalf("%s while a write is held", e.Type)
+					for len(events) != 0 {
+						if e := <-events; e.Type != sdkaction.EventProgress {
+							t.Fatalf("%s while a write is held", e.Type)
+						}
 					}
-				}
-				close(hold)
-				last := w.last(events)
-				expect(t, []any{last.Type, l.Run(shop).state(), <-told}, map[bool][]any{
-					false: {sdkaction.EventComplete, succeeded, nil}, true: {sdkaction.EventError, failed, nil},
-				}[refuses])
-				if refuses && (last.Error.Code != "PARTIAL_RESULT" || strings.Contains(printed(last), "PRIVATE")) {
-					t.Error(printed(last))
-				}
+					close(hold)
+					last := w.last(events)
+					expect(t, []any{last.Type, l.Run(shop).state(), <-told}, map[bool][]any{
+						false: {sdkaction.EventComplete, succeeded, nil}, true: {sdkaction.EventError, failed, nil},
+					}[refuses])
+					if refuses && (last.Error.Code != "PARTIAL_RESULT" || strings.Contains(printed(last), "PRIVATE")) {
+						t.Error(printed(last))
+					}
+				})
 			})
 		}
 	}
@@ -330,28 +333,30 @@ func TestAPlanThatIsNotTakenIsNeverReady(t *testing.T) {
 
 // A person stops it in the host's own list.
 func TestAStopThatTheHostAskedFor(t *testing.T) {
-	l := newLab(t)
-	given := input(t, l.planned(options()))
-	reached, hold := make(chan struct{}), make(chan struct{})
-	l.at("patch configmaps a", func() { close(reached); <-hold })
-	w := l.wire(RollbackAction, 600)
-	events, told := w.starts(t.Context(), RollbackAction, given)
-	w.ready(events, told)
-	<-reached
-	found, err := w.CancelAction(t.Context(), "one")
-	expect(t, []any{found, err}, []any{true, nil})
-	for l.Run(shop).state() != stopping {
-		time.Sleep(time.Millisecond)
-	}
-	time.Sleep(2 * progressEvery)
-	for len(events) != 0 {
-		if _, ends := (<-events).Type.Outcome(); ends {
-			t.Fatal("it ended before the write that was on its way")
+	synctest.Test(t, func(t *testing.T) {
+		l := newLab(t)
+		given := input(t, l.planned(options()))
+		reached, hold := make(chan struct{}), make(chan struct{})
+		l.at("patch configmaps a", func() { close(reached); <-hold })
+		w := l.wire(RollbackAction, 600)
+		events, told := w.starts(t.Context(), RollbackAction, given)
+		w.ready(events, told)
+		<-reached
+		found, err := w.CancelAction(t.Context(), "one")
+		expect(t, []any{found, err}, []any{true, nil})
+		for l.Run(shop).state() != stopping {
+			time.Sleep(time.Millisecond)
 		}
-	}
-	close(hold)
-	expect(t, w.last(events).Type, sdkaction.EventCancelled)
-	expect(t, []any{l.Run(shop).state(), l.status(3), l.color("b")}, []any{stopped, "failed", "same"})
+		time.Sleep(2 * progressEvery)
+		for len(events) != 0 {
+			if _, ends := (<-events).Type.Outcome(); ends {
+				t.Fatal("it ended before the write that was on its way")
+			}
+		}
+		close(hold)
+		expect(t, w.last(events).Type, sdkaction.EventCancelled)
+		expect(t, []any{l.Run(shop).state(), l.status(3), l.color("b")}, []any{stopped, "failed", "same"})
+	})
 }
 
 // Every end of the call that nobody asked for as a stop leaves the run alone, and none is told as a success.
@@ -362,104 +367,112 @@ func TestAHostThatGoesAwayStopsNothing(t *testing.T) {
 		"the deadline is over": func(*wire, context.CancelFunc) {},
 	} {
 		t.Run(name, func(t *testing.T) {
-			l := newLab(t)
-			given := input(t, l.planned(options()))
-			reached, hold := make(chan struct{}), make(chan struct{})
-			l.at("patch configmaps a", func() { close(reached); <-hold })
-			w := l.wire(RollbackAction, 2)
-			ctx, leave := context.WithCancel(t.Context())
-			defer leave()
-			events, told := w.starts(ctx, RollbackAction, given)
-			w.ready(events, told)
-			<-reached
-			leaves(w, leave)
-			last := w.last(events)
-			if name == "the deadline is over" {
-				expect(t, last.Type, sdkaction.EventUnknown)
-			} else if _, ends := last.Type.Outcome(); ends {
-				t.Error(last.Type)
-			}
-			expect(t, l.Run(shop).state(), running)
-			close(hold)
-			<-l.Run(shop).done
-			expect(t, []any{l.seen()["state"], l.status(3)}, []any{succeeded, "deployed"})
+			synctest.Test(t, func(t *testing.T) {
+				l := newLab(t)
+				given := input(t, l.planned(options()))
+				reached, hold := make(chan struct{}), make(chan struct{})
+				l.at("patch configmaps a", func() { close(reached); <-hold })
+				w := l.wire(RollbackAction, 2)
+				ctx, leave := context.WithCancel(t.Context())
+				defer leave()
+				events, told := w.starts(ctx, RollbackAction, given)
+				w.ready(events, told)
+				<-reached
+				leaves(w, leave)
+				last := w.last(events)
+				if name == "the deadline is over" {
+					expect(t, last.Type, sdkaction.EventUnknown)
+				} else if _, ends := last.Type.Outcome(); ends {
+					t.Error(last.Type)
+				}
+				expect(t, l.Run(shop).state(), running)
+				close(hold)
+				<-l.Run(shop).done
+				expect(t, []any{l.seen()["state"], l.status(3)}, []any{succeeded, "deployed"})
+			})
 		})
 	}
 }
 
 // The connection is closed in Omniview. The run stops, and the host is told that end.
 func TestAClosedConnectionIsToldAsStopped(t *testing.T) {
-	l := newLab(t)
-	given := input(t, l.planned(options()))
-	l.at("patch configmaps a", func() { l.close(); time.Sleep(lastFor) }) // Longer than the first look at the run.
-	ctx, leave := context.WithCancel(t.Context())
-	defer leave()
-	defer context.AfterFunc(l.closed, leave)()
-	out := make(chan Event, 1000)
-	_ = l.Stream(ctx, l.api, shop, given, RollbackAction, out)
-	close(out)
-	var last Event
-	for e := range out {
-		last = e
-	}
-	expect(t, []any{last.Type, outcomeOf(l.seen())["code"]}, []any{sdkaction.EventCancelled, "connectionClosed"})
+	synctest.Test(t, func(t *testing.T) {
+		l := newLab(t)
+		given := input(t, l.planned(options()))
+		l.at("patch configmaps a", func() { l.close(); time.Sleep(lastFor) }) // Longer than the first look at the run.
+		ctx, leave := context.WithCancel(t.Context())
+		defer leave()
+		defer context.AfterFunc(l.closed, leave)()
+		out := make(chan Event, 1000)
+		_ = l.Stream(ctx, l.api, shop, given, RollbackAction, out)
+		close(out)
+		var last Event
+		for e := range out {
+			last = e
+		}
+		expect(t, []any{last.Type, outcomeOf(l.seen())["code"]}, []any{sdkaction.EventCancelled, "connectionClosed"})
+	})
 }
 
 // Nobody accepted the first event, so nothing began, and the plan can still be used.
 func TestAPlanThatNobodyWaitsForIsGivenBack(t *testing.T) {
-	l := newLab(t)
-	given := input(t, l.planned(options()))
-	l.reset()
-	ctx, leave := context.WithCancel(t.Context())
-	out := make(chan Event, 1) // The queue of the server. It takes ready, and the server refuses it.
-	time.AfterFunc(50*time.Millisecond, leave)
-	if err := l.Stream(ctx, l.api, shop, given, RollbackAction, out); !errors.Is(err, context.Canceled) {
-		t.Error(err)
-	}
-	expect(t, []any{l.Run(shop) == nil, l.wrote(), l.running(shop), together.Load()}, []any{true, []string(nil), false, int32(0)})
-	if _, err := l.Rollback(t.Context(), l.api, shop, given); err != nil {
-		t.Error(err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		l := newLab(t)
+		given := input(t, l.planned(options()))
+		l.reset()
+		ctx, leave := context.WithCancel(t.Context())
+		out := make(chan Event, 1) // The queue of the server. It takes ready, and the server refuses it.
+		time.AfterFunc(50*time.Millisecond, leave)
+		if err := l.Stream(ctx, l.api, shop, given, RollbackAction, out); !errors.Is(err, context.Canceled) {
+			t.Error(err)
+		}
+		expect(t, []any{l.Run(shop) == nil, l.wrote(), l.running(shop), together.Load()}, []any{true, []string(nil), false, int32(0)})
+		if _, err := l.Rollback(t.Context(), l.api, shop, given); err != nil {
+			t.Error(err)
+		}
+	})
 }
 
 // Many objects make no flood: the events have a distance, whatever the run does between them.
 func TestProgressIsBounded(t *testing.T) {
-	l := newLab(t)
-	var many strings.Builder
-	for i := range 150 {
-		many.WriteString(configMap("many-"+strconv.Itoa(i), "x"))
-	}
-	l.record(3, "deployed", many.String())
-	l.install(many.String())
-	l.on = func(_ http.ResponseWriter, _ *http.Request, it call) bool {
-		if it.verb == "delete" && !it.dry {
-			time.Sleep(10 * time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		l := newLab(t)
+		var many strings.Builder
+		for i := range 150 {
+			many.WriteString(configMap("many-"+strconv.Itoa(i), "x"))
 		}
-		return false
-	}
-	given := input(t, l.plansAway(awayOptions()))
-	out := make(chan Event, 10_000)
-	began := time.Now()
-	if err := l.Stream(t.Context(), l.api, shop, given, UninstallAction, out); err != nil {
-		t.Fatal(err)
-	}
-	took := time.Since(began)
-	close(out)
-	var events []Event
-	for e := range out {
-		events = append(events, e)
-	}
-	l.protocol(events)
-	if most := int(took/progressEvery) + 4; len(events) > most || len(events) < 6 {
-		t.Errorf("%d events in %s", len(events), took)
-	}
-	done := make([]int, 0, len(events))
-	for _, e := range events[3:] {
-		n, _ := strconv.Atoi(e.Activity.Progress.Current)
-		done = append(done, n)
-	}
-	last := events[len(events)-1].Activity
-	expect(t, []any{slices.IsSorted(done), last.Title, last.Message, last.Progress.Current == last.Progress.Total}, []any{true, "Uninstall web", "Uninstalled web.", true})
+		l.record(3, "deployed", many.String())
+		l.install(many.String())
+		l.on = func(_ http.ResponseWriter, _ *http.Request, it call) bool {
+			if it.verb == "delete" && !it.dry {
+				time.Sleep(10 * time.Millisecond)
+			}
+			return false
+		}
+		given := input(t, l.plansAway(awayOptions()))
+		out := make(chan Event, 10_000)
+		began := time.Now()
+		if err := l.Stream(t.Context(), l.api, shop, given, UninstallAction, out); err != nil {
+			t.Fatal(err)
+		}
+		took := time.Since(began)
+		close(out)
+		var events []Event
+		for e := range out {
+			events = append(events, e)
+		}
+		l.protocol(events)
+		if most := int(took/progressEvery) + 4; len(events) > most || len(events) < 6 {
+			t.Errorf("%d events in %s", len(events), took)
+		}
+		done := make([]int, 0, len(events))
+		for _, e := range events[3:] {
+			n, _ := strconv.Atoi(e.Activity.Progress.Current)
+			done = append(done, n)
+		}
+		last := events[len(events)-1].Activity
+		expect(t, []any{slices.IsSorted(done), last.Title, last.Message, last.Progress.Current == last.Progress.Total}, []any{true, "Uninstall web", "Uninstalled web.", true})
+	})
 }
 
 // An upgrade that failed is a failure also when its rollback succeeded.

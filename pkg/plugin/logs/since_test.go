@@ -62,7 +62,7 @@ func TestASessionWithATailAndASinceStillCountsItsReplay(t *testing.T) {
 
 	r.start(resourceDeployments, "web", logtest.WithSince(sinceSession), logtest.WithTail(100), logtest.WithReplayMarkers())
 
-	r.h.FlushLines(idOf("web-a", "app"), 100)
+	r.flushLines(idOf("web-a", "app"), 100)
 	r.h.WaitEvent(logsv2.EventSourceCaughtUp, 1)
 	reads := r.reads("web-a")
 	require.Len(t, reads, 2, "a bounded read is counted: one read to count and one to stream")
