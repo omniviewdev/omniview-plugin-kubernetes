@@ -52,7 +52,7 @@ const (
 	// How long a list of all namespaces answers the next queries too: less than the 30 s between one reader's polls.
 	nativeWholeFresh = 25 * time.Second
 	// A list of all namespaces past this is large: up to nativeSmallNamespaces namespaces are then read each by itself,
-	// three rounds of the reads in flight.
+	// two rounds of the reads in flight.
 	nativeWholeLarge      = 2 << 20
 	nativeSmallNamespaces = 12
 	// A missing or unavailable metrics API and a refused caller stay that way
@@ -96,7 +96,9 @@ type nativeLane struct {
 	failures      map[nativeScanKey]nativeScanFailure // Protected by nativeProvider.mu.
 	unavailable   map[string]nativeScanFailure        // By resource; a metrics API that is not served. Protected by nativeProvider.mu.
 	confirmed     map[string]bool                     // By resource; the API has answered a list since it last failed to. Protected by nativeProvider.mu.
-	byNamespace   time.Time                           // Until then the list of all namespaces is not read: it was past its budget or too slow. Protected by nativeProvider.mu.
+	byNamespace   time.Time                           // Until then the list of all namespaces is not read: it was past its budget or its time. Protected by nativeProvider.mu.
+	overtaken     int                                 // Until overtakenEnd, a query of this many namespaces or fewer reads them one by one: that many were faster than the list. Protected by nativeProvider.mu.
+	overtakenEnd  time.Time                           // Protected by nativeProvider.mu.
 	wholeBytes    int64                               // What the last list of all namespaces held, and when it was read. Protected by nativeProvider.mu.
 	wholeAt       time.Time                           // Protected by nativeProvider.mu.
 	whole         map[string]nativeWholePage          // The pages of a list of all namespaces, by continuation. Protected by nativeProvider.mu.

@@ -39,7 +39,7 @@ func (p *nativeProvider) wholeList(lane *nativeLane, namespaces int) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := p.now()
-	if now.Before(lane.byNamespace) {
+	if now.Before(lane.byNamespace) || now.Before(lane.overtakenEnd) && namespaces <= lane.overtaken {
 		return false
 	}
 	// Of a large cluster a few namespaces are far fewer bytes than all of it. What it held is forgotten after a while.
@@ -53,9 +53,21 @@ func (p *nativeProvider) readByNamespace(lane *nativeLane) {
 	lane.byNamespace = p.now().Add(nativeMaxFailureTTL)
 }
 
+// overtook remembers that the reads of that many namespaces were faster than the list of all of them. It says nothing of
+// more namespaces than that, which take longer one by one.
+func (p *nativeProvider) overtook(lane *nativeLane, namespaces int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := p.now()
+	if !now.Before(lane.overtakenEnd) {
+		lane.overtaken = 0
+	}
+	lane.overtaken, lane.overtakenEnd = max(lane.overtaken, namespaces), now.Add(nativeMaxFailureTTL)
+}
+
 // race reads the list of all namespaces into whole and, where that has not answered after nativeHedgeAfter, each
 // namespace as well: the first to have read everything is the answer and the other is stopped. A list that its
-// namespaces overtook is not read for a while.
+// namespaces overtook is not read for a while by a query of that many namespaces or fewer.
 func (p *nativeProvider) race(ctx context.Context, lane *nativeLane, whole *nativeAttempt, readWhole func(context.Context) bool,
 	eachNamespace func(context.Context) (*nativeAttempt, int)) (*nativeAttempt, int) {
 	var reads sync.WaitGroup
@@ -106,7 +118,7 @@ func (p *nativeProvider) race(ctx context.Context, lane *nativeLane, whole *nati
 	case each := <-done:
 		crash.rethrow()
 		if each.unreached == 0 && ctx.Err() == nil && each.attempt.answered() {
-			p.readByNamespace(lane)
+			p.overtook(lane, len(each.attempt.scans))
 			return each.attempt, 0
 		}
 		handled := <-answered
