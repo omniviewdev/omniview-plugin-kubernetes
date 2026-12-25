@@ -113,7 +113,7 @@ func (n *NodeResourcer) GetActions(
 				Properties: map[string]sdkaction.SchemaProperty{
 					"gracePeriodSeconds": {Type: sdkaction.SchemaInteger, Title: "Grace period (s)", Minimum: sdkaction.Number("-1"), Maximum: sdkaction.Number("9223372036854775807"), Description: "Seconds that a pod has to stop. Default: each pod's own."},
 					"ignoreDaemonSets":   {Type: sdkaction.SchemaBoolean, Title: "Ignore DaemonSets", Default: json.RawMessage(`true`), Description: "Skips DaemonSet pods."},
-					"deleteEmptyDirData": {Type: sdkaction.SchemaBoolean, Title: "Delete emptyDir data", Default: json.RawMessage(`true`), Description: "The Pods' local data is lost. If off, a pod with emptyDir stops the drain."},
+					"deleteEmptyDirData": {Type: sdkaction.SchemaBoolean, Title: "Delete emptyDir data", Default: json.RawMessage(`false`), Description: "The Pods' local data is lost. If off, a pod with emptyDir stops the drain."},
 					"force":              {Type: sdkaction.SchemaBoolean, Title: "Force", Default: json.RawMessage(`false`), Description: "Deletes pods that fail eviction at once, also against disruption budgets. When a deletion is refused, the other pods still go."},
 					"evictUnowned":       {Type: sdkaction.SchemaBoolean, Title: evictUnownedTitle, Default: json.RawMessage(`false`), Description: "Nothing starts them again elsewhere. If off, such a pod stops the drain before anything is changed."},
 					"timeoutSeconds":     {Type: sdkaction.SchemaInteger, Title: "Timeout (s)", Minimum: sdkaction.Number("1"), Maximum: sdkaction.Number(strconv.Itoa(drainLongest)), Default: json.RawMessage(strconv.Itoa(drainTimeout)), Description: "How long to wait for disruption budgets and for pods to stop."},
@@ -422,7 +422,7 @@ func (n *NodeResourcer) executeDrain(
 	if err != nil {
 		return err
 	}
-	deleteEmptyDirData, err := boolParam("deleteEmptyDirData", true)
+	deleteEmptyDirData, err := boolParam("deleteEmptyDirData", false)
 	if err != nil {
 		return err
 	}
@@ -584,7 +584,7 @@ func (n *NodeResourcer) executeDrain(
 	}
 	// choose answers the Pods that have to go, and refuses the drain when one of them may not.
 	choose := func(pods []corev1.Pod) (chosen []*corev1.Pod, passed int, refusal string, err error) {
-		var unowned []string
+		var unowned, scratch []string
 		for i := range pods {
 			pod := &pods[i]
 			_, mirror := pod.Annotations[corev1.MirrorPodAnnotationKey]
@@ -594,7 +594,7 @@ func (n *NodeResourcer) executeDrain(
 				continue
 			}
 			if !deleteEmptyDirData && slices.ContainsFunc(pod.Spec.Volumes, func(v corev1.Volume) bool { return v.EmptyDir != nil }) {
-				return nil, passed, pod.Namespace + "/" + pod.Name + " has data in an emptyDir, which goes with it.", nil
+				scratch = append(scratch, pod.Namespace+"/"+pod.Name)
 			}
 			if pod.UID == "" {
 				failedPodName, failedPodNamespace = pod.Name, pod.Namespace
@@ -607,6 +607,10 @@ func (n *NodeResourcer) executeDrain(
 		}
 		if len(unowned) != 0 {
 			refusal = unownedSay(unowned) + " \"" + evictUnownedTitle + "\" evicts such Pods."
+		}
+		// Every Pod that keeps data is named, and before the others: that data is what a person cannot get back.
+		if len(scratch) != 0 {
+			refusal = scratchSay(scratch)
 		}
 		return chosen, passed, refusal, nil
 	}
