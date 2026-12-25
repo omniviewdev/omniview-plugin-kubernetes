@@ -163,7 +163,7 @@ func TestAnUpgradeDoesWhatItsPlanSays(t *testing.T) {
 	l := newUpgradeLab(t, nil)
 	plan := l.plans(upgradeOptions(), ofRepository("extra: true\nsecretly: canary-typed\n"))
 	expect(t, l.wrote(), []string(nil))
-	expect(t, plan["counts"], map[string]any{create: int64(1), change: int64(1), same: int64(1), remove: int64(1), keep: int64(0), gone: int64(0), unknown: int64(0)})
+	expect(t, plan["counts"], map[string]any{create: int64(1), change: int64(1), same: int64(1), remove: int64(1), keep: int64(0), notOurs: int64(0), gone: int64(0), unknown: int64(0)})
 	run := l.does(plan)
 	expect(t, run["state"], succeeded)
 	expect(t, outcomeOf(run)["text"], "Upgraded to web 2.0.0 (r3).")

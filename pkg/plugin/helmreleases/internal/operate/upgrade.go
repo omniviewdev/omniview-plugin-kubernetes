@@ -51,8 +51,11 @@ type upgrade struct {
 	crds     []*crd
 	unsteady map[string]bool // ids of the objects that render differently each time
 	lookups  int
-	clock    bool
-	undo     map[string]any
+	// elsewhere is what the templates read in other namespaces, and every Secret.
+	elsewhere []string
+	secrets   bool
+	clock     bool
+	undo      map[string]any
 }
 
 func (u *upgrade) sentence() string {
@@ -475,6 +478,13 @@ func (w *work) beside() error {
 
 func (w *work) warnOfRendering(warn func(id, text, detail string, objects ...string)) {
 	u := w.upgrade
+	if len(u.elsewhere) != 0 {
+		text := "Reads other namespaces while rendering"
+		if u.secrets {
+			text = "Reads Secrets while rendering"
+		}
+		warn("reads", text, list(u.elsewhere)+". A chart can copy what it reads into its own objects.")
+	}
 	if len(u.unsteady) != 0 || u.lookups != 0 || u.clock {
 		var parts []string
 		if n := len(u.unsteady); n == 1 {
@@ -530,7 +540,7 @@ func (w *work) leftBehind(warn func(id, text, detail string, objects ...string))
 			if err != nil {
 				continue
 			}
-			if other, unowned := owner(live, w.key.Name, w.key.Namespace); other == "" && !unowned {
+			if notOwn(live, w.key) == "" {
 				left = append(left, &object{Object: objectOf(info), id: found.of(info).id})
 			}
 		}

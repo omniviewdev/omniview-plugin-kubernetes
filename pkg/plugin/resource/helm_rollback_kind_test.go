@@ -376,7 +376,7 @@ func TestKindRollbackPlain(t *testing.T) {
 	l.in("delete", "configmap", "web-new")
 	plan := l.plan(1, nil)
 	t.Log(mustJSON(t, plan))
-	require.Equal(t, map[string]any{"create": int64(1), "change": int64(2), "same": int64(0), "delete": int64(0), "keep": int64(0), "gone": int64(1), "unknown": int64(0)}, plan["counts"])
+	require.Equal(t, map[string]any{"create": int64(1), "change": int64(2), "same": int64(0), "delete": int64(0), "keep": int64(0), "notOurs": int64(0), "gone": int64(1), "unknown": int64(0)}, plan["counts"])
 	require.Empty(t, l.in("get", "configmap", "web-old", "--ignore-not-found"), "a dry run changed something")
 	run := l.follow()
 	require.Equal(t, "recorded", run()["state"])

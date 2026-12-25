@@ -7,7 +7,7 @@ var titles = map[string]string{
 	"immutable": "Fixed fields", "kubeVersion": "Kubernetes version", "limits": "Chart limits", "manager": "Field owner", "ownership": "Object owner",
 	"pending": "Pending operation", "quiet": "Recent writes", "read": "Cluster objects", "record": "Stored record", "render": "Templates", "rollback": "Rollback on failure",
 	"run": "Running change", "served": "Served kinds", "signature": "Signature", "storage": "Record access", "target": "Target revision", "values": "Values",
-	"otherStore": "Other release store", "hookObjects": "Hook objects",
+	"otherStore": "Other release store", "hookObjects": "Hook objects", "unmarked": "Unmarked objects",
 	"exists": "Existing objects", "shape": "Object shapes", "name": "Release name", "namespace": "Namespace",
 }
 
@@ -23,6 +23,6 @@ var warningTitles = map[string]string{
 	"deletesData": "Deletes data", "hookObjects": "Replaces existing objects", "hooks": "Hooks", "noDeployed": "Nothing deployed",
 
 	"crds": "Definitions not upgraded", "deprecated": "Deprecated chart", "downgrade": "Older chart version", "drift": "Changed in cluster", "gitops": "Managed by GitOps",
-	"leftBehind": "Left after failure", "noWait": "Does not wait", "notDeployed": "Base not deployed", "otherChart": "Another chart", "renders": "Renders differently",
+	"leftBehind": "Left after failure", "noWait": "Does not wait", "notDeployed": "Base not deployed", "otherChart": "Another chart", "reads": "Reads while rendering", "renders": "Renders differently",
 	"rollbackDeletesData": "Rollback deletes data", "valuesDropped": "Values dropped", "valuesType": "Value types differ", "valuesUnknown": "Unknown values",
 }

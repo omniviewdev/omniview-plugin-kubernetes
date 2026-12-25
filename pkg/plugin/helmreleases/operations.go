@@ -84,7 +84,7 @@ func changeActions() []sdkaction.Descriptor {
 			"to": number("The stored revision to go back to."), "wait": choice("What to wait for.", operate.WaitHooks, operate.WaitWorkloads),
 			"timeoutSeconds": {Type: sdkaction.SchemaInteger, Description: "The limit of each wait.", Minimum: sdkaction.Number("60"), Maximum: sdkaction.Number("3600")},
 			"onFailure":      choice("What to do when applying fails.", operate.Leave, operate.RemoveCreated), "storage": storage,
-			"deletesData": {Type: sdkaction.SchemaBoolean, Description: "Accept that the data in what the plan names is deleted."}, "accept": accept("otherStore", "hookObjects"),
+			"deletesData": {Type: sdkaction.SchemaBoolean, Description: "Accept that the data in what the plan names is deleted."}, "accept": accept("otherStore", "hookObjects", "unmarked", "manager"),
 		}),
 	}, {
 		ID: operate.RollbackAction, Group: "helm", Order: 20, Label: "Roll back", Description: "Roll a release back as a plan says. The run tells each step.", Icon: "undo",
@@ -111,7 +111,7 @@ func changeActions() []sdkaction.Descriptor {
 			"wait":           choice("What to wait for.", operate.WaitHooks, operate.WaitWorkloads),
 			"timeoutSeconds": {Type: sdkaction.SchemaInteger, Description: "The limit of each wait.", Minimum: sdkaction.Number("60"), Maximum: sdkaction.Number("3600")},
 			"onFailure":      choice("What to do when the upgrade fails.", operate.Leave, operate.RollBack), "storage": storage,
-			"deletesData": {Type: sdkaction.SchemaBoolean, Description: "Accept that the data in what the plan names is deleted."}, "accept": accept("otherStore", "hookObjects"),
+			"deletesData": {Type: sdkaction.SchemaBoolean, Description: "Accept that the data in what the plan names is deleted."}, "accept": accept("otherStore", "hookObjects", "unmarked", "manager"),
 		}),
 	}, {
 		ID: operate.UpgradeAction, Group: "helm", Order: 10, Label: "Upgrade", Description: "Upgrade a release as a plan says. The run tells each step.", Icon: "arrow-up",

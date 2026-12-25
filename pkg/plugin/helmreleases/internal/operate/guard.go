@@ -20,7 +20,9 @@ import (
 // no object.
 type identity struct {
 	uid, release, namespace, policy string
-	tools                           [len(toolMarks)]string
+	// manager is what the label says that Helm asks for.
+	manager string
+	tools   [len(toolMarks)]string
 }
 
 // toolMarks are where Flux and Argo CD write that an object is theirs.
@@ -33,7 +35,7 @@ func identityOf(live map[string]any) identity {
 	metadata, _ := live["metadata"].(map[string]any)
 	uid, _ := metadata["uid"].(string)
 	out := identity{
-		uid: uid, release: textIn(live, "annotations", releaseName), namespace: textIn(live, "annotations", releaseNamespace), policy: textIn(live, "annotations", kube.ResourcePolicyAnno),
+		uid: uid, release: textIn(live, "annotations", releaseName), namespace: textIn(live, "annotations", releaseNamespace), policy: textIn(live, "annotations", kube.ResourcePolicyAnno), manager: textIn(live, "labels", managedBy),
 	}
 	for i, mark := range toolMarks {
 		out.tools[i] = textIn(live, mark.group, mark.name)
@@ -51,6 +53,9 @@ func (planned identity) became(now identity) string {
 			return "has no mark of this release any more"
 		}
 		return "belongs to release " + manifests.Clip(now.namespace+"/"+now.release, 200) + " now"
+	}
+	if now.manager != planned.manager {
+		return "has another label for who manages it now"
 	}
 	for i, mark := range toolMarks {
 		if now.tools[i] != planned.tools[i] {
@@ -128,6 +133,10 @@ func (g *gate) careful(req *http.Request) (*http.Response, error) {
 				}
 				if other := a.who.became(identityOf(live)); other != "" {
 					g.note(func(a *attempt) { a.other = other })
+					return nil, errOthers
+				}
+				if why := notOwn(live, a.at.key); a.at.ours && req.Method == http.MethodDelete && why != "" {
+					g.note(func(a *attempt) { a.other = strings.TrimSuffix(strings.TrimPrefix(why, "It "), ".") })
 					return nil, errOthers
 				}
 				version = versionOf(found)

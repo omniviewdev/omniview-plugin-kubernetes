@@ -192,6 +192,8 @@ type sending struct {
 	// contents are those that a creation can have.
 	contents []digest
 	key      Key
+	// ours says that it is an object of a manifest: a deletion needs the marks of the release.
+	ours bool
 }
 
 func sentAs(info *resource.Info, key Key, contents ...digest) *sending {

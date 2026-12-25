@@ -274,7 +274,7 @@ func TestAPlanSaysWhatTheRunDoes(t *testing.T) {
 	plan := l.planned(options())
 	expect(t, l.wrote(), []string(nil))
 	expect(t, plan["ready"], true)
-	expect(t, plan["counts"], map[string]any{create: int64(1), change: int64(2), same: int64(0), remove: int64(1), keep: int64(0), gone: int64(0), unknown: int64(0)})
+	expect(t, plan["counts"], map[string]any{create: int64(1), change: int64(2), same: int64(0), remove: int64(1), keep: int64(0), notOurs: int64(0), gone: int64(0), unknown: int64(0)})
 	expect(t, plan["digest"], l.planned(options())["digest"])
 	run, err := l.run(options())
 	if err != nil {
@@ -373,15 +373,6 @@ func TestAPlanIsBlocked(t *testing.T) {
 		plan := l.planned(options())
 		expect(t, stateOf(plan, "immutable"), fail)
 		expect(t, plan["objects"].([]any)[0].(map[string]any)["reason"], "It cannot be changed in place: spec.selector.")
-	})
-	t.Run("Flux only warns", func(t *testing.T) {
-		l := newLab(t)
-		l.put(objectsAt+"a", func(o map[string]any) {
-			metadataOf(o)["labels"].(map[string]any)["helm.toolkit.fluxcd.io/name"] = "web"
-		})
-		plan := l.planned(options())
-		expect(t, stateOf(plan, "manager"), fail)
-		expect(t, plan["ready"], true)
 	})
 }
 

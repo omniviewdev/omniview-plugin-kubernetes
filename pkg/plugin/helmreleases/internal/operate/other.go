@@ -2,6 +2,7 @@ package operate
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -122,12 +123,65 @@ func anyGroup(kind, namespace, name string) string { return kind + "/" + namespa
 // needsYes has a check block until the person accepts it by its id. asked is what the question then names.
 func (w *work) needsYes(c *check, asked string) {
 	c.accept, c.blocks, c.insists = c.id, true, true
-	if slices.Contains(w.Accept, c.id) {
+	if w.agreed == nil && slices.Contains(w.Accept, c.id) || w.agreed != nil && w.agreed.covers(w, c) {
 		c.blocks = false
 		if !slices.Contains(w.accepted, asked) {
 			w.accepted = append(w.accepted, asked)
 		}
 	}
+}
+
+// agreement is what an upgrade named under each check that was accepted: the ids of the objects and their uids.
+type agreement map[string]map[string]string
+
+func (a agreement) has(id string, o *object) bool {
+	uid, named := a[id][o.id]
+	return named && uid == o.who.uid
+}
+
+// covers says whether a rollback after a failure needs no other yes than the one of its upgrade.
+func (a agreement) covers(w *work, c *check) bool {
+	if len(c.objects) == 0 {
+		return slices.Contains(w.Accept, c.id)
+	}
+	return !slices.ContainsFunc(c.objects, func(id string) bool {
+		same := func(o *object) bool { return o.id == id && a.has(c.id, o) }
+		return !slices.ContainsFunc(w.objects, same) && !slices.ContainsFunc(w.strange, same)
+	})
+}
+
+// agreesTo keeps what was accepted for the rollback after a failure.
+func (w *work) agreesTo() agreement {
+	out := make(agreement)
+	for _, c := range w.checks {
+		if c.accept == "" || c.blocks {
+			continue
+		}
+		out[c.id] = make(map[string]string)
+		for _, o := range slices.Concat(w.objects, w.strange) {
+			if slices.Contains(c.objects, o.id) {
+				out[c.id][o.id] = o.who.uid
+			}
+		}
+	}
+	return out
+}
+
+// agreed is the agreement of the plan with what the run made itself, which can carry the marks of a tool as well.
+func (x *execution) agreed() agreement {
+	out := make(agreement)
+	for id, of := range x.plan.agreed {
+		out[id] = maps.Clone(of)
+	}
+	if out["manager"] == nil {
+		out["manager"] = make(map[string]string)
+	}
+	for _, o := range x.plan.objects {
+		if x.at("apply:"+o.id).result == "created" {
+			out["manager"][o.id] = o.who.uid
+		}
+	}
+	return out
 }
 
 // strangeHook says that an object which nobody can prove to be a hook's own has its name. Helm deletes it, and makes the hook.

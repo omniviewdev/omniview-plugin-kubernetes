@@ -76,7 +76,7 @@ func (w *work) rights() ([]right, map[right][]string) {
 		default:
 			need(o, "get")
 		}
-		if w.Wait == WaitWorkloads && o.action != remove && o.action != keep && o.action != gone {
+		if w.Wait == WaitWorkloads && o.action != remove && o.action != keep && o.action != notOurs && o.action != gone {
 			need(o, "list", "watch")
 			if o.gvr.Group == "apps" {
 				pods(o.Namespace)

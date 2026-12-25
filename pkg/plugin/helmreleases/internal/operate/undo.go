@@ -54,7 +54,7 @@ func (x *execution) planBack() (*plan, string) {
 	defer cancel()
 	options := x.plan.options
 	options.To, options.OnFailure, options.Strategy, options.Storage = x.plan.base.revision, Leave, "", x.plan.storage
-	w := &work{ctx: ctx, from: x.access.Looking(), key: x.Key, op: rollbacks, Options: options, hooked: hookedBy(x.Run)}
+	w := &work{ctx: ctx, from: x.access.Looking(), key: x.Key, op: rollbacks, Options: options, hooked: hookedBy(x.Run), agreed: x.agreed()}
 	if err := w.do(false); err != nil {
 		return nil, explain(err, "the objects of the release").text
 	}
@@ -209,6 +209,8 @@ func (w *work) rightsBack(need func(o *object, verbs ...string)) {
 			need(o, "delete")
 		case remove, gone:
 			need(o, "create")
+		case notOurs:
+			need(o, "patch")
 		}
 	}
 	for _, h := range w.backHooks {

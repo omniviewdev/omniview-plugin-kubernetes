@@ -365,6 +365,21 @@ func owner(live map[string]any, name, namespace string) (other string, unowned b
 	return "", false
 }
 
+// notOwn says why a live object is not this release's, or nothing. Every change asks this. That a stored manifest names an
+// object proves nothing: a person can have taken the marks away to keep it, or made one of their own with its name.
+func notOwn(live map[string]any, key Key) string {
+	other, unowned := owner(live, key.Name, key.Namespace)
+	switch {
+	case other != "":
+		return "It belongs to release " + manifests.Clip(other, 320) + "."
+	case unowned:
+		return "It has no mark of this release."
+	case textIn(live, "labels", managedBy) != "Helm":
+		return "It has no label that says that Helm manages it."
+	}
+	return ""
+}
+
 // manager names the tool whose marks an object has.
 func manager(live map[string]any) string {
 	for _, mark := range toolMarks {

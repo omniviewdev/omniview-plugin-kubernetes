@@ -259,7 +259,7 @@ func (x *execution) fence(ctx context.Context) (differs string, err error) {
 			other[i] = o.name()
 		case err != nil && !apierrors.IsNotFound(err):
 			failures[i] = err
-		case (live != nil) != o.exists || o.declared.seen(live) != o.live:
+		case (live != nil) != o.exists || o.declared.seen(live) != o.live || live != nil && o.who.became(identityOf(live)) != "":
 			other[i] = o.name()
 		}
 	}); err != nil {
@@ -726,7 +726,9 @@ func (x *execution) touch(info *resource.Info) *attempt {
 	if len(contents) == 0 {
 		return x.acts.begin(nil, nil)
 	}
-	return x.acts.begin(x.who[placeOf(info)], sentAs(info, x.Key, contents...))
+	at := sentAs(info, x.Key, contents...)
+	at.ours = x.isObject(info)
+	return x.acts.begin(x.who[placeOf(info)], at)
 }
 
 func objectName(info *resource.Info) string {
@@ -842,6 +844,13 @@ func (c *client) Update(former, target kube.ResourceList, options ...kube.Client
 			return all, why
 		}
 		id := "apply:" + x.names[placeOf(info)]
+		if at := slices.IndexFunc(x.plan.objects, func(o *object) bool { return o.place() == placeOf(info) }); at < 0 || x.plan.objects[at].action == notOurs {
+			if at < 0 {
+				return all, errNoPlan
+			}
+			x.end(id, passed, notOurs, x.plan.objects[at].reason)
+			continue
+		}
 		x.begin(id, apply)
 		attempt := c.touch(info)
 		did, err := c.Client.Update(kube.ResourceList{info}, nil, options...)

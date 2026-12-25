@@ -87,7 +87,7 @@ func (w *work) reaches() {
 		}
 	}
 	add := func(o *object) {
-		if _, known := was[o.id]; known || o.action == remove || o.action == keep || o.action == gone {
+		if _, known := was[o.id]; known || o.action == remove || o.action == keep || o.action == notOurs || o.action == gone {
 			return
 		}
 		switch {

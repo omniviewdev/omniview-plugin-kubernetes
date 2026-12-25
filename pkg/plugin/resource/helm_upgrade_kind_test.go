@@ -91,7 +91,7 @@ func TestKindUpgradePlain(t *testing.T) {
 	l.in("scale", "deployment", "web", "--replicas=3")
 	plan := l.plan("color: blue\nextra: new\n", nil)
 	l.keep("plan", plan)
-	require.Equal(t, map[string]any{"create": int64(1), "change": int64(2), "same": int64(0), "delete": int64(1), "keep": int64(0), "gone": int64(0), "unknown": int64(0)}, plan["counts"])
+	require.Equal(t, map[string]any{"create": int64(1), "change": int64(2), "same": int64(0), "delete": int64(1), "keep": int64(0), "notOurs": int64(0), "gone": int64(0), "unknown": int64(0)}, plan["counts"])
 	require.Empty(t, l.in("get", "configmap", "web-new", "--ignore-not-found"), "a dry run changed something")
 	run := l.follow()
 	require.NoError(t, <-l.start(plan))

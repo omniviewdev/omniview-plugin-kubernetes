@@ -327,8 +327,32 @@ func (b beyond) Error() string { return string(b) }
 // finder answers what templates look up, with the login of the connection. It only reads.
 type finder struct {
 	reads *getter
+	// home is the namespace of the release.
+	home  string
 	asked int
 	size  int
+	// secrets says that a Secret was asked for, and elsewhere names those and what is in other namespaces.
+	secrets   bool
+	elsewhere []string
+}
+
+// notes keeps what a person would not expect a chart to read.
+func (f *finder) notes(what lookup, namespaced bool) {
+	secret := what.Kind == "Secret" && what.APIVersion == "v1"
+	if !secret && (!namespaced || what.Namespace == f.home) {
+		return
+	}
+	f.secrets = f.secrets || secret
+	name := what.Kind + "/" + what.Namespace + "/" + what.Name
+	switch {
+	case what.Namespace == "":
+		name = what.Kind + " in every namespace"
+	case what.Name == "":
+		name = what.Kind + " in " + what.Namespace
+	}
+	if name = manifests.Clip(name, 200); !slices.Contains(f.elsewhere, name) {
+		f.elsewhere = append(f.elsewhere, name)
+	}
 }
 
 func (f *finder) answer(ctx context.Context, question []byte) ([]byte, error) {
@@ -397,6 +421,7 @@ func (f *finder) find(ctx context.Context, what lookup) (json.RawMessage, error)
 		if slices.ContainsFunc([]string{what.Name, what.Namespace}, func(name string) bool { return len(rest.IsValidPathSegmentName(name)) != 0 }) {
 			return nil, nil // No object can have such a name.
 		}
+		f.notes(what, kind.Namespaced)
 		body, err := client.RESTClient().Get().AbsPath(path...).Do(ctx).Raw()
 		if apierrors.IsNotFound(err) {
 			return nil, nil
@@ -453,7 +478,9 @@ func confineTask(ctx context.Context, t *task, answers func(context.Context, []b
 
 // confine has the chart of a plan worked on. It answers nothing when that reached a limit, which is a check that blocks.
 func (w *work) confine(t *task) (*made, error) {
-	out, size, at, err := confineTask(w.ctx, t, (&finder{reads: w.reads}).answer)
+	looks := &finder{reads: w.reads, home: w.key.Namespace}
+	out, size, at, err := confineTask(w.ctx, t, looks.answer)
+	w.upgrade.elsewhere, w.upgrade.secrets = looks.elsewhere, looks.secrets
 	if at != nil {
 		w.learn(at.progress)
 		w.say(check{id: "limits", state: fail, blocks: true, text: at.text})

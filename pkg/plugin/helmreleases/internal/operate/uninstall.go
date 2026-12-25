@@ -28,7 +28,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 )
 
-// notOurs is what an uninstall does with an object that carries the name of one of the release and is another's.
+// notOurs is what a change does with an object that it would delete, and that carries only the name of one of the release.
 const notOurs = "notOurs"
 
 // Away is what a person asked of an uninstall.
@@ -294,15 +294,10 @@ func (w *work) fateOf(o *object, stated, live map[string]any, known map[string]s
 		return gone, ""
 	}
 	o.is, o.exists, o.who = live, true, identityOf(live)
-	other, unowned := owner(live, w.key.Name, w.key.Namespace)
 	uid := known[o.place()]
-	switch {
-	case other != "":
-		return notOurs, "It belongs to release " + manifests.Clip(other, 320) + "."
-	case unowned:
-		return notOurs, "It has no mark of this release."
-	case textIn(live, "labels", managedBy) != "Helm":
-		return notOurs, "Its label does not say that Helm manages it."
+	switch why := notOwn(live, w.key); {
+	case why != "":
+		return notOurs, why
 	case theirs[anyGroup(o.Kind, o.Namespace, o.Name)]:
 		return notOurs, "The release of this name in the " + w.other.name() + " names it too."
 	case uid != "" && uid != o.who.uid:
@@ -358,15 +353,6 @@ func (w *work) managedAway() {
 		}
 	}
 	w.sayManagers(managers, "It can make these objects again. Remove the release where it is declared.")
-	if len(managers) == 0 {
-		return
-	}
-	var parts []string
-	for _, name := range manifests.SortedNames(anyMap(managers)) {
-		of := which(w.objects, func(o *object) bool { return slices.Contains(managers[name], o.id) })
-		parts = append(parts, name+" manages "+list(names(of)))
-	}
-	w.needsYes(&w.checks[len(w.checks)-1], strings.Join(parts, ", "))
 }
 
 // claimFits has the API server say whether it takes the record that says uninstalling.

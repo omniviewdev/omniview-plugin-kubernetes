@@ -119,6 +119,7 @@ type plan struct {
 	other besides
 	// hooked are the objects that hooks of former runs of this process made: their places and uids.
 	hooked map[string]string
+	agreed agreement
 	risks  []risk
 	lost   loss
 	// undone is what a rollback after a failure deletes.
@@ -252,6 +253,8 @@ type work struct {
 	other   besides
 	// accepted is what the question names of the checks that the person accepted.
 	accepted []string
+	// agreed is set for a rollback after a failure: its yes covers what the upgrade named, and nothing else.
+	agreed agreement
 	// strange are the objects with the name of a hook that nothing proves to be its own.
 	strange []*object
 	hooked  map[string]string
@@ -659,6 +662,8 @@ func (w *work) compare(former, target kube.ResourceList) error {
 			switch {
 			case live == nil:
 				o.action = gone
+			case notOwn(live, w.key) != "":
+				o.action, o.reason = notOurs, notOwn(live, w.key)
 			case kept(live):
 				o.action = keep
 			default:
@@ -756,11 +761,13 @@ func whereIs(o *object) string {
 }
 
 func (w *work) judge() {
-	var others, foreign []*object
+	var others, foreign, unmarked []*object
 	owners := make(map[string]bool)
 	managers := make(map[string][]string)
+	// A rollback after a failure writes into what the upgrade leaves, because the former revision has it.
+	back := w.op == upgrades && w.OnFailure == RollBack && w.deployed != nil
 	for _, o := range w.objects {
-		if o.is == nil || o.action == keep {
+		if o.is == nil || o.action == keep || o.action == notOurs && !back {
 			continue
 		}
 		if m := manager(o.is); m != "" {
@@ -771,9 +778,12 @@ func (w *work) judge() {
 		case other != "":
 			others = append(others, o)
 			owners[other] = true
-		// An upgrade of Helm asks for the label as well, and ends without it.
-		case o.former == nil && (unowned || w.op == upgrades && o.target != nil && textIn(o.is, "labels", managedBy) != "Helm"):
+		case notOwn(o.is, w.key) == "":
+		// Helm asks for the marks of an object that only the new manifest has, and an upgrade of it for the label as well.
+		case o.former == nil && (unowned || w.op == upgrades) && !w.agreed.has("unmarked", o):
 			foreign = append(foreign, o)
+		default:
+			unmarked = append(unmarked, o)
 		}
 	}
 	mine := check{id: "ownership", state: pass, blocks: true, text: "No object belongs to another release."}
@@ -790,6 +800,7 @@ func (w *work) judge() {
 		mine.text = list(names(foreign)) + " exists and has no mark of this release. Helm would take it over without a question."
 	}
 	w.say(mine)
+	w.saysUnmarked(unmarked)
 	w.sayManagers(managers, "It can replace this change. Change the release where it is declared.")
 	w.saysOfDry()
 }
@@ -803,8 +814,28 @@ func (w *work) sayManagers(managers map[string][]string, detail string) {
 		by := strings.Join(manifests.SortedNames(anyMap(managers)), " and ")
 		tool.state, tool.text = fail, "Marks of "+by+" were found."
 		w.warnings = append(w.warnings, warning{"gitops", by + " manages this release", detail, tool.objects})
+		var parts []string
+		for _, name := range manifests.SortedNames(anyMap(managers)) {
+			of := which(w.objects, func(o *object) bool { return slices.Contains(managers[name], o.id) })
+			parts = append(parts, name+" manages "+list(names(of)))
+		}
+		w.needsYes(&tool, strings.Join(parts, ", "))
 	}
 	w.say(tool)
+}
+
+// saysUnmarked asks for a yes to what the stored manifest names and what has no mark of the release any more.
+func (w *work) saysUnmarked(of []*object) {
+	c := check{id: "unmarked", state: pass, blocks: true, text: "Every object that changes has the marks of this release."}
+	if len(of) != 0 {
+		c.state, c.objects = fail, idsFrom(of)
+		c.text = list(names(of)) + " has no marks of this release, though a revision names it. Somebody took them away or made it. This would write into it and mark it."
+		if len(of) > 1 {
+			c.text = strings.Replace(c.text, " has no marks", " have no marks", 1)
+		}
+		w.needsYes(&c, "Takes over "+strings.Join(names(of), ", "))
+	}
+	w.say(c)
 }
 
 func (w *work) saysOfDry() {
@@ -977,6 +1008,9 @@ func (w *work) recordFits() {
 
 func (w *work) warn() {
 	w.warnOfData()
+	if left := which(w.objects, func(o *object) bool { return o.action == notOurs }); len(left) != 0 {
+		w.warnings = append(w.warnings, warning{"notOurs", "Leaves " + list(names(left)), "It is there and does not belong to this release.", idsFrom(left)})
+	}
 	if drifted := which(w.objects, func(o *object) bool { return o.fields.Drifted }); len(drifted) != 0 {
 		w.warnings = append(w.warnings, warning{"drift", list(names(drifted)) + " changed since revision " + strconv.Itoa(w.baseMark.revision), "The live object is not what Helm stored. Who changed it is not recorded.", idsFrom(drifted)})
 	}
@@ -1067,7 +1101,7 @@ func (w *work) notUndone() (out []any, more int) {
 		spec, _ := o.is["spec"].(map[string]any)
 		claims, _ := spec["volumeClaimTemplates"].([]any)
 		switch {
-		case o.action == keep:
+		case o.action == keep || o.action == notOurs:
 			add(func() map[string]any { return map[string]any{"kind": "kept", "id": o.id, "name": o.name()} })
 		case o.Kind == "PersistentVolumeClaim" && o.exists || o.Kind == "StatefulSet" && len(claims) != 0:
 			add(func() map[string]any { return map[string]any{"kind": "data", "id": o.id, "name": o.name()} })
@@ -1153,6 +1187,9 @@ func (w *work) summary(counts map[string]int) string {
 			does = append(does, part.word+" "+strconv.Itoa(n))
 		}
 	}
+	if n := counts[notOurs]; n != 0 {
+		does = append(does, "leaves "+strconv.Itoa(n))
+	}
 	if len(w.hooks) != 0 {
 		does = append(does, "runs "+count(len(w.hooks), "hook"))
 	}
@@ -1168,9 +1205,9 @@ func (o *Operations) keep(w *work) (*plan, map[string]any) {
 	now := time.Now()
 	p := &plan{
 		id: rand.Text(), op: w.op, key: w.key, storage: w.store.kind, expires: now.Add(planLives), options: w.Options, head: w.headMark, target: w.targetMark, deployed: w.deployedMark, base: w.baseMark,
-		onServer: w.onServer, objects: w.objects, hooks: w.hooks, sends: w.sends, session: w.from.Session(), other: w.other, hooked: w.hooked, who: w.who, risks: w.risks, lost: w.lost, undone: w.undone,
+		onServer: w.onServer, objects: w.objects, hooks: w.hooks, sends: w.sends, session: w.from.Session(), other: w.other, hooked: w.hooked, agreed: w.agreesTo(), who: w.who, risks: w.risks, lost: w.lost, undone: w.undone,
 	}
-	counts := map[string]int{create: 0, change: 0, same: 0, remove: 0, keep: 0, gone: 0, unknown: 0}
+	counts := map[string]int{create: 0, change: 0, same: 0, remove: 0, keep: 0, notOurs: 0, gone: 0, unknown: 0}
 	switch w.op {
 	case installs:
 		counts = map[string]int{create: 0, existing: 0, unknown: 0}
