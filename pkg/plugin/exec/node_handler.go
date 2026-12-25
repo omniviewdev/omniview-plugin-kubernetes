@@ -311,7 +311,7 @@ func sweepEnded(ctx context.Context, pods typedcorev1.PodInterface, olderThan ti
 		}
 		switch err := pods.Delete(ctx, pod.Name, deletePinned(string(pod.UID))); {
 		case err == nil:
-			logging.Default().Named("exec").Info(ctx, "removed a node debug pod that was over", logging.String("pod", pod.Name), logging.String("node", pod.Spec.NodeName))
+			logging.Default().Info(ctx, "removed a node debug pod that was over", logging.String("pod", pod.Name), logging.String("node", pod.Spec.NodeName))
 		case !apierrors.IsNotFound(err) && !apierrors.IsConflict(err):
 			failed = append(failed, err)
 		}

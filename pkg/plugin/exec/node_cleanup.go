@@ -52,7 +52,7 @@ func SweepLeftNodeShells(ctx context.Context, connection types.Connection, nativ
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		if err := sweepLeft(ctx, connection.ID, pods); err != nil {
-			logging.Default().Named("exec").Warnw(ctx, "node debug pod left behind was not removed", diag.ClassifyError(err, false).LogFields()...)
+			logging.Default().Warnw(ctx, "node debug pod left behind was not removed", diag.ClassifyError(err, false).LogFields()...)
 		}
 	}()
 }
@@ -96,7 +96,7 @@ func removeLeft(ctx context.Context, pods typedcorev1.PodInterface, shell shellR
 	}
 	switch err := pods.Delete(ctx, shell.Name, deletePinned(uid)); {
 	case err == nil:
-		logging.Default().Named("exec").Info(ctx, "removed a node debug pod that was left behind",
+		logging.Default().Info(ctx, "removed a node debug pod that was left behind",
 			logging.String("pod", shell.Name), logging.String("node", shell.Node))
 		return gone(ctx, shell.Name)
 	case apierrors.IsNotFound(err), apierrors.IsConflict(err): // the Pod is gone, or another has its name
