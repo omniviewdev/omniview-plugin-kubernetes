@@ -541,10 +541,13 @@ func TestAHistoryThatDoesNotGoIsTold(t *testing.T) {
 func TestAnUninstallThatCannotStoreItsEndOffersARecovery(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l, given := hardAway(t, true)
-		next, ended := l.on, false
+		next := l.on
+		var ended atomic.Bool
 		l.on = func(w http.ResponseWriter, r *http.Request, it call) bool {
-			ended = ended || it.String() == "delete configmaps b" && !it.dry
-			if ended && it.String() == "update secrets "+keyOf("web", 2) {
+			if it.String() == "delete configmaps b" && !it.dry {
+				ended.Store(true)
+			}
+			if ended.Load() && it.String() == "update secrets "+keyOf("web", 2) {
 				answer(w, 503, problem(503, "ServiceUnavailable", "PRIVATE"))
 				return true
 			}
