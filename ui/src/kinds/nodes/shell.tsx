@@ -1,6 +1,6 @@
 import { Chip, FormActions, KeyValue, MissingValue, Sheet, Stack, Text, type KeyValueRow } from '@omniviewdev/kit';
 import { extensionRootOf, type HostRecord } from '@omniviewdev/runtime/ui/v2';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { notInEffect, useConnectionSettings } from '../../connectionSettings';
 import { focusPressed } from '../../focusPressed';
@@ -46,11 +46,16 @@ export function useNodeShell({ name, panel, settings, route: { page, connection 
   const reason = nodeShellReason(terminal, record);
   const [asking, setAsking] = useState<ConfirmationTarget | undefined>(() => (asked === undefined ? undefined : targetOf(page, name, connection, asked)));
   const [failed, setFailed] = useState(false);
-  const [start, setStart] = useState<{ readonly run: () => void }>();
-  // Runs once the confirmed dialog is gone. It gives the focus back in a microtask of its closing, and the shell is asked for after that: the host drops the keyboard it holds for a new terminal when the focus moves.
+  // What "Open shell" runs once the dialog is gone. The dialog gives the focus back in a microtask of its closing, and the shell is asked for after that: the host drops the keyboard it holds for a new terminal when the
+  // focus moves. It is taken out before it runs: the effects of a page run again when the page is shown again, and one press opens one shell.
+  const pressed = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
-    if (start !== undefined) queueMicrotask(start.run);
-  }, [start]);
+    const run = pressed.current;
+    if (asking === undefined && run !== undefined) {
+      pressed.current = undefined;
+      queueMicrotask(run);
+    }
+  }, [asking]);
   const changed = asking !== undefined && (asking.page !== page || asking.name !== name || asking.connection !== connection ||
     (record !== undefined && (asking.addressKey !== record.addressKey || asking.incarnation !== record.record.reference.incarnation)));
   const confirmReason = changed ? 'The Node changed. Cancel and confirm again.' : reason;
@@ -69,11 +74,11 @@ export function useNodeShell({ name, panel, settings, route: { page, connection 
     }
 
     setFailed(false);
-    setStart({ run: () => {
+    pressed.current = () => {
       void terminal.open({ record, route: { page: asking.page, params: { name: asking.name } } }).catch(() => {
         setFailed(true);
       });
-    } });
+    };
   };
   return {
     commands: { secondary: [{ id: 'node-shell', label: 'Node shell', disabledReason: reason, onSelect: ask }] },
