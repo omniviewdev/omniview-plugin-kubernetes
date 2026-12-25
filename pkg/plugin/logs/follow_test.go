@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,9 +17,11 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	siglogs "github.com/omniviewdev/plugin-sdk/pkg/signals/logs"
 	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
 )
 
@@ -599,50 +602,80 @@ func TestALineOfTheStreamsOwnHasNoTimeThatIsNotInTheLog(t *testing.T) {
 	}
 }
 
-// Restarted twice while the status lags, with a middle container that wrote nothing, the log under the name passes every look at it. It does not reach back to
-// the last line, though, and the status that arrives after it tells whose it is: none of it is shown as the old container's. A log that was cut short while the
-// container still runs is its own, and is shown with the gap said.
-func TestALogThatDoesNotReachBackIsShownOnlyWhereItIsStillThisContainers(t *testing.T) {
-	for _, replaced := range []bool{false, true} {
-		t.Run(fmt.Sprintf("another container has the name: %t", replaced), func(t *testing.T) {
-			r := newKindRig(t)
-			c := r.kubelet.container("ns", "web-1", "app")
-			r.kubelet.writeNumbered(c, "first", 1, 2)
-			r.kubelet.setPod(testPod("web-1"))
-			stream, err := r.open(r.request("web-1", "app"))
-			require.NoError(t, err)
-			defer func() { _ = stream.Close() }()
-			lines := linesOf(stream)
-			assert.Equal(t, "first 000001", nextLine(t, lines))
-			assert.Equal(t, "first 000002", nextLine(t, lines))
-			if replaced {
-				// The status tells of it only once the log has been asked for again.
-				r.kubelet.setOnRequest(func(int, url.Values) {
-					r.kubelet.setPod(testPod("web-1", restarted("app", 3, "OOMKilled", 137)))
-				})
-			}
+// A container that writes more than is read again while its log is cut off, and crashes: nothing is held back from what the reread gives, so the reason of the
+// crash, its last line, is shown although the status tells of the restart as soon as the log has been asked for.
+func TestTheLastLinesBeforeACrashAreShownAfterACutInAFlood(t *testing.T) {
+	r := newKindRig(t)
+	c := r.kubelet.container("ns", "web-1", "app")
+	r.kubelet.writeNumbered(c, "first", 1, 2)
+	r.kubelet.setPod(testPod("web-1"))
+	stream, err := r.open(r.request("web-1", "app"))
+	require.NoError(t, err)
+	defer func() { _ = stream.Close() }()
+	lines := linesOf(stream)
+	assert.Equal(t, "first 000001", nextLine(t, lines))
+	assert.Equal(t, "first 000002", nextLine(t, lines))
+	// While the stream is cut the container writes more than a reread gives, then why it crashes; the status tells of the restart once the log was asked for.
+	var flooded atomic.Bool
+	r.kubelet.setOnRequest(func(int, url.Values) {
+		if flooded.CompareAndSwap(false, true) {
+			r.kubelet.writeNumbered(c, "flood", 1, siglogs.ResumeMaxLines+10)
+			r.kubelet.write(c, "panic: the reason of the crash")
+			r.kubelet.setPod(testPod("web-1", restarted("app", 2, "Error", 2)))
+		}
+	})
+	c.current.end()
 
-			first := c.current
-			r.kubelet.rotate(c)
-			if replaced {
-				r.kubelet.rotate(c)
-			} else {
-				r.kubelet.mu.Lock()
-				c.previous = nil
-				r.kubelet.mu.Unlock()
-			}
-			r.kubelet.writeNumbered(c, "second", 1, 2)
-			first.end()
-
-			assert.Equal(t, lostText, nextLine(t, lines))
-			if !replaced {
-				assert.Equal(t, "second 000001", nextLine(t, lines))
-				assert.Equal(t, "second 000002", nextLine(t, lines))
-				return
-			}
-			assert.Empty(t, nextLine(t, lines), "the stream ends, with nothing of the other container")
-		})
+	assert.Equal(t, lostText, nextLine(t, lines))
+	for line := nextLine(t, lines); line != "panic: the reason of the crash"; line = nextLine(t, lines) {
+		require.NotEmpty(t, line, "the stream ended without the reason of the crash")
+		require.NotContains(t, line, "may be missing")
 	}
+}
+
+// Restarted twice while the status lags, with a middle container that wrote nothing, the log under the name passes every look at it and the newest container's
+// lines are read as the old one's. Once the status tells, the stream says the gap and ends at the next line: what was shown stays, and the source restarts.
+func TestAStreamThatReadsALaterContainerEndsOnceTheStatusTells(t *testing.T) {
+	r := newWorkloadRig(t, webPod("web-1"))
+	c := r.kubelet.container("ns", "web-1", "app")
+	r.kubelet.writeNumbered(c, "first", 1, 2)
+	id := idOf("web-1", "app")
+	r.start(resourceDeployments, "web")
+	pods := r.api.watcher("pods")
+	require.Len(t, r.flushLines(id, 2), 2)
+
+	first := c.current
+	r.kubelet.rotate(c)
+	r.kubelet.rotate(c)
+	r.kubelet.writeNumbered(c, "second", 1, 2)
+	first.end()
+	require.Len(t, r.flushLines(id, 5), 5)
+
+	next := webPod("web-1", restarted("app", 3, "OOMKilled", 137))
+	next.Status.ContainerStatuses[0].LastTerminationState.Terminated.FinishedAt = metav1.NewTime(time.Date(2026, 11, 22, 9, 59, 58, 0, time.UTC))
+	r.api.setPods(next)
+	pods.Modify(next)
+	// The watch is taken in by and by: the container writes on until the stream has heard of it.
+	n := 2
+	r.advances("the source to restart", func() bool {
+		n++
+		r.kubelet.writeNumbered(c, "second", n, 1)
+		return slices.ContainsFunc(r.h.Texts(id), func(line string) bool { return strings.Contains(line, "restarted") })
+	})
+	r.advances("the new container to be read from its start", func() bool {
+		got := r.h.Texts(id)
+		return len(got) > 0 && strings.Contains(got[len(got)-1], fmt.Sprintf("second %06d", n))
+	})
+
+	got := r.h.Texts(id)
+	restart := slices.IndexFunc(got, func(line string) bool { return strings.Contains(line, "restarted: OOMKilled") })
+	require.Greater(t, restart, 5, "%q", got)
+	// What was shown stays, the gap is said after it, and the source restarts and reads the new container from its first line.
+	for i, want := range []string{"first 000001", "first 000002", "may be missing", "second 000001", "second 000002"} {
+		assert.Contains(t, got[i], want)
+	}
+	assert.Contains(t, got[restart-1], "may be missing")
+	assert.Equal(t, []string{"second 000001", "second 000002"}, got[restart+1:restart+3])
 }
 
 // A read of a Pod that began before a stream ended says nothing of that end, and is not shared with it.

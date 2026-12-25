@@ -139,8 +139,8 @@ type containerFollow struct {
 	// final says that src is the last stream of this container, and finalEnd how the source's stream ends after it.
 	final    bool
 	finalEnd error
-	// ofPrevious says that src was asked of the previous log.
-	ofPrevious bool
+	// short says that a log that was read again did not reach back to the last line: it may be of another container (another).
+	short bool
 }
 
 func (f *containerFollow) Read(p []byte) (int, error) {
@@ -226,12 +226,13 @@ func (f *containerFollow) keep(line []byte) []byte {
 		}
 		f.skipping = false
 		if f.skipped < f.skipAt {
-			if !f.stillOwn() {
-				f.end = errAnotherContainer
-				return f.said(lostText)
-			}
-			gap = f.said(lostText)
+			gap, f.short = f.said(lostText), true
 		}
+	}
+	// What was shown stays; the source says that it restarted, and reads the container that has the name from its start.
+	if f.short && f.another(ts) {
+		f.end = errAnotherContainer
+		return f.said(lostText)
 	}
 	switch {
 	case ts > f.last:
@@ -245,26 +246,13 @@ func (f *containerFollow) keep(line []byte) []byte {
 	return line
 }
 
-// stillOwn says whether a log that was read again and does not reach back to the last line is this container's: cut short, or of a container that has taken the
-// name since, which a status that lagged did not tell when the log was asked for. The status is given as long to tell it as one that lags after a clean end.
-func (f *containerFollow) stillOwn() bool {
-	for try := 0; ; try++ {
-		fate, known := f.seen()
-		if !known || fate.instance == f.req.instance || fate.instance == "" {
-			f.ended = f.k.gets.mark()
-			if read, found, err := f.look(); err == nil && found {
-				fate, known = read, true
-			}
-		}
-		switch {
-		case known && f.uid != "" && fate.pod != "" && fate.pod != f.uid:
-			return false
-		case known && fate.instance != "" && fate.instance != f.req.instance:
-			return f.ofPrevious && fate.previous == f.req.instance
-		case try == statusReads || !f.wait(followWaits[try]):
-			return true
-		}
-	}
+// another says that a line is not this container's: the log fell short of the last line when it was read again, the pod watch has told since of two containers
+// after this one, and the line was written after the one between them had ended. A log asked for while the status lagged is then the newest container's.
+func (f *containerFollow) another(ts int64) bool {
+	fate, known := f.seen()
+	// The status tells its times to the second.
+	return known && fate.instance != "" && fate.instance != f.req.instance && fate.previous != f.req.instance &&
+		!fate.previousEnded.IsZero() && time.Unix(0, ts).After(fate.previousEnded.Add(time.Second))
 }
 
 func lineTime(line []byte) (int64, bool) {
@@ -281,11 +269,10 @@ func lineTime(line []byte) (int64, bool) {
 
 // finish ends the follow for good: partial is the last line of a log that nothing more will be read of, and it is the one a person looks for before a crash.
 func (f *containerFollow) finish(end error, partial []byte) {
-	// The line may itself end the follow otherwise (keep).
-	f.end = end
 	if len(partial) > 0 {
 		f.out = f.keep(append(partial, '\n'))
 	}
+	f.end = end
 }
 
 // say puts a line of the stream's own after what is still to be taken.
@@ -544,7 +531,6 @@ func (f *containerFollow) again(fate containerFate, previous, follow bool) bool 
 		return true
 	}
 	f.src = bufio.NewReaderSize(&goneGuard{src: body}, lineBuffer)
-	f.ofPrevious = previous
 	if previous {
 		f.final, f.finalEnd = true, errAnotherContainer
 	}
@@ -656,7 +642,7 @@ func (f *containerFollow) opened(body io.ReadCloser) (io.ReadCloser, error) {
 	if !replaced || fate.previous == f.req.instance {
 		previous, err := f.client.CoreV1().Pods(f.req.target.namespace).GetLogs(f.req.target.pod, f.options(true, false)).Stream(f.ctx)
 		if err == nil {
-			f.final, f.finalEnd, f.ofPrevious = true, errAnotherContainer, true
+			f.final, f.finalEnd = true, errAnotherContainer
 			f.src = bufio.NewReaderSize(&goneGuard{src: previous}, lineBuffer)
 			return previous, nil
 		}
