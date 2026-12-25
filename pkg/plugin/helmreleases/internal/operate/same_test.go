@@ -3,6 +3,7 @@ package operate
 import (
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
@@ -47,12 +48,11 @@ func TestAnObjectCanBecomeAHook(t *testing.T) {
 func TestAnUpgradeThatMadeAHookOfAnObjectCanGoBackAndTryAgain(t *testing.T) {
 	const pre = "helm.sh/hook: pre-upgrade"
 	fails := func(l *upgradeLab) {
-		failed := false
+		var failed atomic.Bool
 		l.on = func(w http.ResponseWriter, _ *http.Request, it call) bool {
-			if it.String() != "patch configmaps a" || it.dry || failed { // The rollback may patch it.
+			if it.String() != "patch configmaps a" || it.dry || !failed.CompareAndSwap(false, true) { // The rollback may patch it.
 				return false
 			}
-			failed = true
 			answer(w, 403, problem(403, "Forbidden", "PRIVATE"))
 			return true
 		}
@@ -189,12 +189,11 @@ func TestAnObjectCanBecomeAHookOfAnotherGroup(t *testing.T) {
 	l = made()
 	o.OnFailure = RollBack
 	plan = l.plans(o, ofRepository(""))
-	once := false
+	var once atomic.Bool
 	l.on = func(w http.ResponseWriter, _ *http.Request, it call) bool {
-		if it.String() != "patch configmaps a" || it.dry || once {
+		if it.String() != "patch configmaps a" || it.dry || !once.CompareAndSwap(false, true) {
 			return false
 		}
-		once = true
 		answer(w, 403, problem(403, "Forbidden", "PRIVATE"))
 		return true
 	}

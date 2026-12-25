@@ -687,10 +687,9 @@ func TestARecordThatCannotBeWritten(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			l := newLab(t)
 			given := input(t, l.planned(options()))
-			times := 0
+			var times atomic.Int32
 			l.on = func(w http.ResponseWriter, _ *http.Request, c call) bool {
-				if c.String() == third && times < 2 {
-					times++
+				if c.String() == third && times.Add(1) <= 2 {
 					answer(w, 503, problem(503, "ServiceUnavailable", "PRIVATE"))
 					return true
 				}
@@ -716,10 +715,15 @@ func TestARecordThatCannotBeWritten(t *testing.T) {
 			l := newLab(t, hooked(release.HookPreRollback))
 			given := input(t, l.planned(options()))
 			at := secretsAt + keyOf("web", 3)
-			l.at("watch jobs", func() {
-				l.put(at, func(o map[string]any) { metadataOf(o)["labels"].(map[string]any)["status"] = "failed" })
-				l.ends("Complete")
-			})
+			l.ends("Complete")
+			ends := l.on
+			var once atomic.Bool
+			l.on = func(w http.ResponseWriter, r *http.Request, c call) bool {
+				if c.String() == "watch jobs" && once.CompareAndSwap(false, true) {
+					l.put(at, func(o map[string]any) { metadataOf(o)["labels"].(map[string]any)["status"] = "failed" })
+				}
+				return ends(w, r, c)
+			}
 			_, _ = l.Rollback(t.Context(), l.api, shop, given)
 			version := metadataOf(l.get(at))["resourceVersion"]
 			time.Sleep(100 * time.Millisecond)

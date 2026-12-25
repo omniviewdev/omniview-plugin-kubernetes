@@ -2,6 +2,7 @@ package helmreleases
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/helmtest"
@@ -9,7 +10,9 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/kubetest"
 )
 
-func TestInstalledChartsAreThoseThatAnOpenListHolds(t *testing.T) {
+func TestInstalledChartsAreThoseThatAnOpenListHolds(t *testing.T) { synctest.Test(t, installedCharts) }
+
+func installedCharts(t *testing.T) {
 	server := kubetest.InMemory(t)
 	server.Put(helmtest.Release("a", "one", 1, "deployed", nil), helmtest.Release("a", "gone", 2, "uninstalled", nil), helmtest.Release("b", "two", 1, "failed", nil))
 	from, err := helmtest.Connect(server.Config)
@@ -19,9 +22,10 @@ func TestInstalledChartsAreThoseThatAnOpenListHolds(t *testing.T) {
 	c := NewClient(from, NewOperations())
 	held := func(all, known bool, count int) bool {
 		t.Helper()
-		before, _ := server.Requests()
+		synctest.Wait() // The requests of an open list have come.
+		server.Requests()
 		installed, isAll, isKnown := c.Installed()
-		if after, _ := server.Requests(); len(after) != 0 && len(before) == 0 {
+		if after, _ := server.Requests(); len(after) != 0 {
 			t.Fatalf("the cluster was asked: %v", after)
 		}
 		return isAll == all && isKnown == known && len(installed) == count

@@ -359,7 +359,18 @@ func TestOnlyTheLastOpenedReleasesAreFollowed(t *testing.T) {
 	}
 	// One watch of its records for each release, and those of the cluster for a few.
 	want := visited + follows*(perRelease+1)
-	until(t, func() bool { return server.Watches() == want }, func() string { return fmt.Sprintf("%d watches, want %d", server.Watches(), want) })
+	// A page closes its watches before it says that it rests.
+	resting := func() (n int) {
+		for _, page := range pages {
+			if page.stale() != "" {
+				n++
+			}
+		}
+		return n
+	}
+	until(t, func() bool { return server.Watches() == want && resting() == visited-follows }, func() string {
+		return fmt.Sprintf("%d watches, want %d, and %d releases rest", server.Watches(), want, resting())
+	})
 	for i, page := range pages {
 		if rests := i < visited-follows; (page.stale() != "") != rests || rests && !strings.Contains(page.stale(), "only the 4 releases opened last are followed") {
 			t.Errorf("release %d: %q", i, page.stale())

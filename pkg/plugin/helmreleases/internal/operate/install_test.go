@@ -474,6 +474,7 @@ func stopInstall(t *testing.T) {
 					return
 				}
 				time.Sleep(10 * time.Millisecond)
+				synctest.Wait() // The request that stopped it is over.
 				late := objectWrites(l.wrote()[len(before):])
 				if took && (len(late) > 1 || len(late) == 1 && late[0] != hit.Load()) {
 					t.Errorf("%d %s: written after the stop: %v", n, hit.Load(), late)
