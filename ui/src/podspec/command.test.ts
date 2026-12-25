@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { commandLine, tokensOf } from './command';
+import { commandLine, maskedArgs, tokensOf } from './command';
 
 // A container's command line as the kubelet reads it: the arguments in order, a `--flag=value` split into its flag and its value, and the references of the form `$(VAR)` found in them. The kubelet's own rules of the syntax: `$$` is one `$`,
 // `$(NAME)` is a reference, a `$(` that is never closed is text, and a `$` before anything else is text.
@@ -59,5 +59,19 @@ describe('a command line', () => {
       { flag: '--empty', parts: [] },
       { flag: undefined, parts: [text('-')] },
     ]);
+  });
+});
+
+describe('a credential in a command line', () => {
+  const covered = (...args: string[]) => commandLine(args, undefined)?.args.map((arg) => arg.covered);
+
+  it('is covered where a flag, an assignment or its own shape says so', () => {
+    expect(covered('--token=abc', '--password', 'hunter2', 'PGPASSWORD=hunter2', 'postgres://app:hunter2@db/x', 'curl -H "Authorization: Bearer abcdef123"'))
+      .toEqual(['abc', undefined, 'hunter2', 'PGPASSWORD=hunter2', 'postgres://app:hunter2@db/x', 'curl -H "Authorization: Bearer abcdef123"']);
+  });
+
+  it('leaves a place, a reference and a plain word open', () => {
+    expect(covered('--token-file=/var/run/token', '--password=$(DB_PASSWORD)', '--mode', 'fast', 'https://example.com/?tab=orders')).toEqual([undefined, undefined, undefined, undefined, undefined]);
+    expect(maskedArgs(['cli', '--token=abc'])).toEqual(['cli', '--token=\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022']);
   });
 });

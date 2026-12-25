@@ -145,6 +145,14 @@ describe('the command of a container', () => {
     expect(within(command).getByText('--port')).toHaveAttribute('data-flag');
   });
 
+  it('puts a credential of an argument nowhere in the document until a person asks for it', async () => {
+    renderTab(pod({ command: ['run', '--token=planted-a', '--password', 'planted-b'] }));
+    expect(document.body.innerHTML).not.toContain('planted-');
+    fireEvent.click(screen.getByRole('button', { name: 'Reveal --token' }));
+    expect(await screen.findByRole('textbox', { name: '--token' })).toHaveTextContent('planted-a');
+    expect(document.body.innerHTML).not.toContain('planted-b');
+  });
+
   it('says its working directory when it has one', () => {
     renderTab(pod({ command: ['x'], workingDir: '/app' }));
     expect(within(screen.getByRole('group', { name: 'c container' })).getByText('/app')).toBeInTheDocument();
