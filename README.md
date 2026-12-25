@@ -35,7 +35,7 @@ Secret values stay hidden until you reveal a key. The plugin changes something o
 
 - What you edit, delete or act on.
 - A **debug container** is added to the Pod you choose. Kubernetes cannot remove it again: it runs until its program ends or the Pod is deleted.
-- A **node shell** creates a Pod on the node, in `kube-system` unless you set another namespace. The Pod is privileged and shares the node's processes and network, so it has root on the node. The plugin deletes it when you close the shell or quit Omniview. If it cannot, for example because Omniview was killed or the cluster was out of reach, it deletes it the next time you connect to that cluster from the same computer. If the cluster does not allow you to delete it, Omniview tells you the Pod's name. Kubernetes ends the Pod after 4 hours in any case, although a Pod that has ended stays listed until it is deleted.
+- A **node shell** creates a Pod on the node, in `kube-system` unless you set another namespace. Omniview asks you before it creates the Pod. The Pod is privileged and shares the node's processes and network, so it has root on the node. The plugin deletes it when you close the shell or quit Omniview. If it cannot, for example because Omniview was killed or the cluster was out of reach, it deletes it the next time you connect to that cluster from the same computer. If the cluster does not allow you to delete it, Omniview tells you the Pod's name. Kubernetes ends the Pod after 4 hours in any case, although a Pod that has ended stays listed until it is deleted.
 
 A **port forward** opens a port on your computer and creates nothing in the cluster.
 

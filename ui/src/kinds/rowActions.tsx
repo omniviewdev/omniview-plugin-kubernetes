@@ -12,7 +12,7 @@ import { NO_RUNNING, NO_TERMINAL, NO_WITNESS, SHELL_FAILED, SHELL_GROUP, shellEn
 import { shellContainers } from '../pod/terminal/containers';
 
 import { rowTarget, type KindDefinition, type KindRow } from './definition';
-import { nodeShellReason, useNodeShell } from './nodes/shell';
+import { nodeShellReason, startNodeShell } from './nodes/shell';
 
 // What a row of a list opens that its object's page opens: Logs, Shell and the Node shell, made by the same commands and held to the same checks. A row's menu is made outside React, from the row alone, so the list page that is
 // mounted says here what its page was given (the panel, the connection's name) and which record each of its rows has now. The action is of the object that was clicked: it runs on that object's record as it is at the click,
@@ -30,10 +30,9 @@ export type ListPage = {
   readonly current: (key: string) => { readonly record: HostRecord | undefined } | undefined;
 };
 
-type NodeShellAsk = { readonly kind: 'node-shell'; readonly key: string; readonly name: string; readonly opened: HostRecord };
 type SaidAsk = { readonly kind: 'said'; readonly title: string; readonly text: string };
 type DebugAsk = { readonly kind: 'debug'; readonly key: string; readonly name: string; readonly opened: HostRecord };
-type Ask = NodeShellAsk | DebugAsk | SaidAsk;
+type Ask = DebugAsk | SaidAsk;
 
 /** One mounted page of one kind in one connection. `ask` shows a dialog in the page's layer; it is absent while the host draws none. The page and its layer write it through its methods, outside React's values. */
 class Holder {
@@ -221,22 +220,33 @@ export function logsRowMenu<TRow extends KindRow>(kind: KindDefinition<TRow>, li
   }];
 }
 
-/** The Node shell of a Node's row: the Node page's confirmation. A host that draws no layer on a list has nowhere to ask, and then there is no item. */
+/** The Node shell of a Node's row: the Node page's start, which the host asks about. A host that draws no layer on a list has nowhere to say what did not start, and then there is no item. */
 export function nodeRowMenu<TRow extends KindRow>(kind: KindDefinition<TRow>, listed: TRow): readonly MenuItem[] {
   const row = rowOf(kind, listed);
-  if (row?.holder.ask === undefined) {
+  const route = row && pageRoute(kind, row);
+  if (route === undefined || row?.holder.ask === undefined) {
     return [];
   }
 
   const { holder, record, name } = row;
-  const reason = nodeShellReason(holder.page.panel?.terminal, record);
+  const { panel, settings } = holder.page;
+  const reason = nodeShellReason(panel?.terminal, settings, record);
   return [{
     kind: 'action',
     id: 'node-shell',
     label: 'Node shell…',
     icon: 'square-terminal',
     ...(reason === undefined ? {} : { disabled: reason }),
-    onSelect: () => { row.act((latest) => { holder.ask?.({ kind: 'node-shell', key: listed.key, name, opened: latest }); }); },
+    onSelect: () => {
+      row.act((latest) => {
+        const { ask, page } = holder;
+        if (page.panel?.terminal === undefined || page.settings === undefined) return;
+
+        void startNodeShell({ plugin: page.plugin, terminal: page.panel.terminal, settings: page.settings, record: latest, page: route.page, name }).then((words) => {
+          if (words !== undefined) ask?.({ kind: 'said', title: 'Node shell', text: words });
+        });
+      });
+    },
   }];
 }
 
@@ -247,30 +257,6 @@ function Said({ title, text, onClose }: { readonly title: string; readonly text:
       <Text>{text}</Text>
     </Sheet>
   );
-}
-
-function RowNodeShell({ page, asked, onClose }: { readonly page: ListPage; readonly asked: NodeShellAsk; readonly onClose: () => void }) {
-  const { key, name, opened } = asked;
-  const found = page.current(key);
-  const latest = found?.record;
-  // A Node made again under its name is another: the confirmation was for the one that was clicked.
-  const record = latest !== undefined && sameObject(latest, opened) ? latest : undefined;
-  const { dialog, operation } = useNodeShell({
-    plugin: page.plugin,
-    panel: page.panel,
-    settings: page.settings,
-    record,
-    name,
-    namespace: undefined,
-    scope: page.scope,
-    route: { page: 'node', connection: page.connection, params: { name } },
-  }, opened);
-
-  if (dialog !== undefined && (found === undefined || (latest !== undefined && record === undefined))) {
-    return <Said {...gone(name)} onClose={onClose} />;
-  }
-
-  return operation === undefined ? dialog : <Said title={operation.title} text={operation.text} onClose={onClose} />;
 }
 
 function RowDebug({ page, asked, onClose }: { readonly page: ListPage; readonly asked: DebugAsk; readonly onClose: () => void }) {
@@ -302,9 +288,7 @@ function RowDialogs({ holder, page }: { readonly holder: Holder; readonly page: 
   const close = (): void => { setAsked(undefined); };
   return asked.of.kind === 'said'
     ? <Said key={asked.turn} title={asked.of.title} text={asked.of.text} onClose={close} />
-    : asked.of.kind === 'debug'
-      ? <RowDebug key={asked.turn} page={page} asked={asked.of} onClose={close} />
-      : <RowNodeShell key={asked.turn} page={page} asked={asked.of} onClose={close} />;
+    : <RowDebug key={asked.turn} page={page} asked={asked.of} onClose={close} />;
 }
 
 /**
