@@ -983,6 +983,7 @@ func TestNodeResourcer_Drain_WaitsForTermination(t *testing.T) {
 	terminal := events[len(events)-1]
 	require.Equal(t, sdkaction.EventComplete, terminal.Type)
 	require.Equal(t, "1", terminal.Data.Map["drained"].Int)
+	require.Contains(t, terminal.Data.Map["message"].String, "drained: 1 Pod removed")
 }
 
 func TestNodeResourcer_Drain_DoesNotRepeatUnchangedProgress(t *testing.T) {

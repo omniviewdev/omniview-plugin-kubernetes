@@ -480,7 +480,7 @@ func (r *Run) sentence() string {
 	case r.phase == rollingBack:
 		return "The " + r.plan.op.name + " failed. Checking whether it can be rolled back."
 	case r.waits != nil && r.waits.what == "deletion" && r.phase == atWait && r.condition != stopping:
-		return "Waiting until " + count(len(r.waits.objects), "object") + " are gone."
+		return "Waiting until " + count(len(r.waits.objects), "object") + number(len(r.waits.objects), " is gone.", " are gone.")
 	case r.phase == uninstalling:
 		return "The install failed. Uninstalling what it made."
 	case r.waits != nil && r.waits.what == "definitions" && r.condition != stopping:
@@ -488,7 +488,7 @@ func (r *Run) sentence() string {
 	case r.condition == stopping:
 		return "Stopping. No further change starts. A request that is on its way is awaited."
 	case r.waits != nil && r.waits.what == "workloads":
-		return "Waiting until " + count(len(r.waits.objects), "object") + " are ready."
+		return "Waiting until " + count(len(r.waits.objects), "object") + number(len(r.waits.objects), " is ready.", " are ready.")
 	case r.waits != nil && r.waits.what == "deletion":
 		return "Waiting until the object of an earlier hook is gone."
 	}

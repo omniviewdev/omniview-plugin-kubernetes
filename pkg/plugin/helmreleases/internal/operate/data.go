@@ -88,7 +88,7 @@ func (l loss) volumes() string {
 	case l.unsure != 0:
 		return "Nobody could read what happens to " + count(l.unsure, "volume") + " of these claims."
 	case l.kept != 0:
-		return count(l.kept, "volume") + " stays or stay without a claim, by the reclaim policy. The others are deleted."
+		return count(l.kept, "volume") + number(l.kept, " stays", " stay") + " without a claim, by the reclaim policy. The others are deleted."
 	}
 	return "The volumes are deleted with their claims, and no rollback brings data back."
 }

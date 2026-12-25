@@ -915,7 +915,7 @@ func (n *NodeResourcer) executeDrain(
 	}
 	run.done()
 	stage, operation = "complete", "emit_complete"
-	return emit(sdkaction.EventComplete, "complete", fmt.Sprintf("Node %s drained: %d pods removed", node.Name, drained))
+	return emit(sdkaction.EventComplete, "complete", fmt.Sprintf("Node %s drained: %s removed", node.Name, podsSay(drained)))
 }
 
 // Use the typed client's REST transport without replaying Pod mutations. A
