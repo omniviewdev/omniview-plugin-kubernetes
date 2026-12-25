@@ -604,7 +604,7 @@ func (w *work) leftBehind(warn func(id, text, detail string, objects ...string))
 		}
 	}
 	if len(left) != 0 {
-		warn("leftBehind", list(names(left))+" stays from a failed revision", "A revision after "+strconv.Itoa(w.baseMark.revision)+" made it. The new chart does not have it, and Helm does not delete it.", idsFrom(left)...)
+		warn("leftBehind", list(names(left))+number(len(left), " stays", " stay")+" from a failed revision", "A revision after "+strconv.Itoa(w.baseMark.revision)+" made "+number(len(left), "it. The new chart does not have it, and Helm does not delete it.", "them. The new chart does not have them, and Helm does not delete them."), idsFrom(left)...)
 	}
 	return w.ctx.Err()
 }

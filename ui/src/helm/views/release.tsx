@@ -41,22 +41,24 @@ function commandsOf(facts: ReleaseFacts, act: ReleaseAct): PageHeaderCommands {
   const disabled = busy ?? (pending ? `${rev(head.number)} has no result` : undefined), noUpgrade = cannotUpgrade(head) ?? disabled;
   const upgrade: PageHeaderCommand[] = goUp ? [{ id: 'upgrade', icon: 'arrow-up', label: 'Upgrade…', disabledReason: noUpgrade, onSelect: goUp }] : [];
   const upgradeItem = upgrade.map(({ id, icon, label, onSelect }): PageHeaderMenuItem => ({ id, icon, label: newer ? `Upgrade to ${newer.version}…` : label, disabled: noUpgrade, onSelect }));
+  // Better values are the usual way out of a failure, so that upgrade is in sight, after the way back.
+  const failed = head.status === 'Failed', [seen, listed] = failed ? [upgrade, []] : [[], upgradeItem];
   const only = head.status === 'Uninstalled', takeAway = uninstall && ({ id: 'uninstall', icon: 'trash', label: only ? 'Delete history…' : 'Uninstall…', onSelect: uninstall } as const);
   const last: PageHeaderMenuItem[] = takeAway ? [{ ...takeAway, disabled: busy, destructive: true, separatorBefore: true }] : [];
   // A first install without success has nothing to go back to.
-  const next: PageHeaderCommand | undefined = takeAway && !back && (head.status === 'Failed' || isPending(head.status)) ? { ...takeAway, disabledReason: busy } : undefined;
+  const next: PageHeaderCommand | undefined = takeAway && !back && (failed || isPending(head.status)) ? { ...takeAway, disabledReason: busy } : undefined;
   if (!deployed) return {
     primary: openRun && { id: 'rollout', icon: 'activity', label: 'View rollout', onSelect: openRun },
-    danger: next, secondary: [...rollback, ...(failedHook ? [{ id: 'job', label: `Inspect ${failedHook.ref.kind}`, icon: 'workflow', onSelect: sheet('hooks') } as const] : []),
-      ...(install && head.status === 'Failed' ? [{ id: 'install', label: 'Review new install…', icon: 'plus', onSelect: install } as const] : compare)],
-    menu: [...recovery, ...upgradeItem, ...reads, ...(next ? [] : last)], utility,
+    danger: next, secondary: [...rollback, ...seen, ...(failedHook ? [{ id: 'job', label: `Inspect ${failedHook.ref.kind}`, icon: 'workflow', onSelect: sheet('hooks') } as const] : []),
+      ...(install && failed ? [{ id: 'install', label: 'Review new install…', icon: 'plus', onSelect: install } as const] : compare)],
+    menu: [...recovery, ...listed, ...reads, ...(next ? [] : last)], utility,
   };
   const view: PageHeaderCommand | undefined = openRun && { id: 'rollout', icon: 'activity', label: 'View rollout', onSelect: openRun };
-  // A release in trouble offers the way back in sight, and no write as the strongest command.
+  // A release in trouble has no write as the strongest command.
   const word = valueOf(health)?.word;
   if (head !== deployed || (word !== undefined && word !== 'Ready')) return {
-    primary: view, secondary: [...rollback, ...compare], utility,
-    menu: [...recovery, ...upgradeItem, ...reads, ...last],
+    primary: view, secondary: [...rollback, ...seen, ...compare], utility,
+    menu: [...recovery, ...listed, ...reads, ...last],
   };
   const leads = newer !== undefined || !view;
   return { primary: leads ? upgrade[0] : view, secondary: [...(leads ? [] : upgrade), ...compare], menu: [...rollback, ...reads, ...last], utility };

@@ -120,6 +120,17 @@ describe('a release', () => {
     expect(shown({ ...way, upgrade })).toContain('Upgrade…');
   });
 
+  it('has the way back and then the upgrade of a failed release in sight, and an upgrade alone where nothing is to go back to', () => {
+    const none = () => undefined, act: ReleaseAct = { ...way, upgrade: none, rollback: none, uninstall: none, recover: none };
+    const shown = (facts: ReleaseFacts) => { show(<ReleaseFrame facts={facts} act={act} params={{}} tab="overview">{null}</ReleaseFrame>); return [...document.querySelectorAll('header button')].map(item => item.textContent).filter(label => /rollback|Upgrade|Uninstall/.test(label)); };
+    const base = factsFrom(failed), rollback = { to: 1 } as ReleaseFacts['rollback'];
+    expect(shown({ ...base, rollback })).toEqual(['Review rollback to r1…', 'Upgrade…']);
+    expect(shown({ ...base, rollback, deployed: undefined })).toEqual(['Review rollback to r1…', 'Upgrade…']);
+    expect(shown({ ...base, rollback: undefined, deployed: undefined })).toEqual(expect.arrayContaining(['Upgrade…', 'Uninstall…']));
+    // Without a result it is recovered first.
+    expect(shown({ ...factsFrom({ ...failed, status: 'pending-upgrade', history: [] }), rollback })).not.toContain('Upgrade…');
+  });
+
   it('says what a stored record tells of an attempt without an end, of an uninstall and of notes that were cut', () => {
     expect(overview(factsFrom({ ...failed, status: 'pending-upgrade', updated: '2026-12-23T18:50:00Z', history: [] }))).toContain('r2 has no result');
     const gone = factsFrom({ ...failed, status: 'uninstalled', history: [], deleted: '2026-12-23T19:05:00Z' });

@@ -184,6 +184,22 @@ func TestTheActivityOfARunThatWaits(t *testing.T) {
 	expect(t, groupsOf(run), []string{"wait | Deployment bad blocked Crashed 0+1/1 old 0", "wait | Deployment good done  1+0/1 old 0", "wait | Deployment rolling running  1+0/2 old 1"})
 }
 
+func TestAWaitCountsInTheRightNumber(t *testing.T) {
+	r := &Run{plan: &plan{op: upgrades}, condition: running, phase: atWait}
+	for what, want := range map[string][2]string{
+		"workloads": {"Waiting until 1 object is ready.", "Waiting until 2 objects are ready."},
+		"deletion":  {"Waiting until 1 object is gone.", "Waiting until 2 objects are gone."},
+	} {
+		for i, names := range [][]string{{"a"}, {"a", "b"}} {
+			r.waits = &waiting{what: what, objects: names}
+			expect(t, r.sentence(), want[i])
+		}
+	}
+	expect(t, []string{loss{kept: 1}.volumes(), loss{kept: 2}.volumes()}, []string{
+		"1 volume stays without a claim, by the reclaim policy. The others are deleted.", "2 volumes stay without a claim, by the reclaim policy. The others are deleted.",
+	})
+}
+
 // The host calls what still runs at the end unknown, and lists that first.
 func TestAPodThatGoesAwayIsNoTrouble(t *testing.T) {
 	r := &Run{plan: &plan{op: upgrades}, condition: failed, over_: time.Now(), outcome: &outcome{}, undo: &Run{plan: &plan{op: rollbacks}, condition: succeeded, over_: time.Now()}}
