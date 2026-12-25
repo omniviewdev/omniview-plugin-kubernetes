@@ -96,7 +96,7 @@ func (p *page) until(t *testing.T, want string, path ...string) {
 
 func until(t *testing.T, done func() bool, told func() string) {
 	t.Helper()
-	for range 1000 {
+	for range 6000 { // A minute. It is a limit for what never comes, not for a slow machine.
 		if done() {
 			return
 		}

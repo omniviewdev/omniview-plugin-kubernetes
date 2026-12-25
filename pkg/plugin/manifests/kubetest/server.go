@@ -20,10 +20,13 @@ import (
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/rest"
 )
 
 type Server struct {
-	URL string
+	// URL is where New serves it, and Config how to reach what InMemory serves.
+	URL    string
+	Config *rest.Config
 	// Deny refuses a request by the words that Requests counts it under. Set it before the first request.
 	Deny func(request string) bool
 
@@ -54,6 +57,15 @@ type watcher struct {
 	gone   chan struct{}
 }
 
+// InMemory needs no port of the machine, so every test that does not give the address to something else uses it.
+func InMemory(t testing.TB) *Server {
+	s := Unserved(t)
+	s.Config = Local(t, s)
+	t.Cleanup(s.CloseWatches) // Before the server, which waits for its connections.
+	return s
+}
+
+// New serves on a real port, for a test that writes the address into a kubeconfig.
 func New(t testing.TB) *Server {
 	s := Unserved(t)
 	server := httptest.NewServer(s)
