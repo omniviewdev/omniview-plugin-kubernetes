@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -38,6 +39,22 @@ const (
 	nativeMaxObjects     = 20000
 	nativeMaxPages       = 64
 	nativeTimeout        = 15 * time.Second
+	// Above this many namespaces, the Pods of a query are read in one list of all namespaces: a list each, a few at a
+	// time, takes the time of every one of them.
+	nativeClusterAbove = 3
+	// The list of all namespaces holds every Pod of the cluster, so it has a budget of its own: what is kept of it is
+	// the Pods that are asked, and it is decoded as it arrives.
+	nativeClusterBytes   = 128 << 20
+	nativeClusterObjects = 150_000
+	nativeClusterPages   = 256
+	// The list of all namespaces that has not answered by now is joined by the reads of each namespace.
+	nativeHedgeAfter = 3 * time.Second
+	// How long a list of all namespaces answers the next queries too: less than the 30 s between one reader's polls.
+	nativeWholeFresh = 25 * time.Second
+	// A list of all namespaces past this is large: up to nativeSmallNamespaces namespaces are then read each by itself,
+	// two rounds of the reads in flight.
+	nativeWholeLarge      = 2 << 20
+	nativeSmallNamespaces = 12
 	// A missing or unavailable metrics API and a refused caller stay that way
 	// until cluster configuration changes. Any other failure (a transport error,
 	// a truncated body or a server error) often clears by itself. Each failure is
@@ -51,8 +68,10 @@ const (
 	nativeDeadlineMessage = "Native metrics namespace scan did not finish before the deadline"
 )
 
-// nativeProvider has no polling or metric-result cache. Each source generation
-// owns authenticated Kubernetes clients and cancellation of its finite reads.
+// nativeProvider has no polling or metric-result cache, save that the pages of a
+// list of all namespaces answer the queries of the next nativeWholeFresh. Each
+// source generation owns authenticated Kubernetes clients and cancellation of its
+// finite reads.
 // The host owns admission, shared demand, refresh scheduling and result reuse.
 type nativeProvider struct {
 	mu       sync.Mutex
@@ -61,7 +80,12 @@ type nativeProvider struct {
 	next     uint64
 	now      func() time.Time
 	parallel int // Namespace lists one query keeps in flight.
-	flights  nativeFlights
+	// clusterAbove, clusterObjects and wholeLarge are nativeClusterAbove, nativeClusterObjects and nativeWholeLarge,
+	// which tests move.
+	clusterAbove   int
+	clusterObjects int
+	wholeLarge     int64
+	flights        nativeFlights
 }
 
 type nativeLane struct {
@@ -72,6 +96,12 @@ type nativeLane struct {
 	failures      map[nativeScanKey]nativeScanFailure // Protected by nativeProvider.mu.
 	unavailable   map[string]nativeScanFailure        // By resource; a metrics API that is not served. Protected by nativeProvider.mu.
 	confirmed     map[string]bool                     // By resource; the API has answered a list since it last failed to. Protected by nativeProvider.mu.
+	byNamespace   time.Time                           // Until then the list of all namespaces is not read: it was past its budget or its time. Protected by nativeProvider.mu.
+	overtaken     int                                 // Until overtakenEnd, a query of this many namespaces or fewer reads them one by one: that many were faster than the list. Protected by nativeProvider.mu.
+	overtakenEnd  time.Time                           // Protected by nativeProvider.mu.
+	wholeBytes    int64                               // What the last list of all namespaces held, and when it was read. Protected by nativeProvider.mu.
+	wholeAt       time.Time                           // Protected by nativeProvider.mu.
+	whole         map[string]nativeWholePage          // The pages of a list of all namespaces, by continuation. Protected by nativeProvider.mu.
 	failureOrder  uint64                              // Protected by nativeProvider.mu.
 	logged        map[nativeLogKey]time.Time          // Protected by nativeProvider.mu.
 }
@@ -256,7 +286,8 @@ func (p *nativeProvider) apiConfirmed(lane *nativeLane, resource string) bool {
 
 func newNativeProvider() *nativeProvider {
 	diag.DeclareNativeScan()
-	return &nativeProvider{cache: NewClientCache(ClientCacheOpts{}), lanes: make(map[string]*nativeLane), now: time.Now, parallel: nativeParallelism}
+	return &nativeProvider{cache: NewClientCache(ClientCacheOpts{}), lanes: make(map[string]*nativeLane), now: time.Now, parallel: nativeParallelism,
+		clusterAbove: nativeClusterAbove, clusterObjects: nativeClusterObjects, wholeLarge: nativeWholeLarge}
 }
 
 func (p *nativeProvider) retireConnection(connectionID string) {
@@ -325,10 +356,10 @@ func observeNativeAbandon(lane *nativeLane, err error) {
 	}
 }
 
-// query executes one bounded namespace scan per namespace, following continuation
-// only when the API actually returns it. Server-side limit support is not assumed.
-// Namespace inventory, not admitted target count, determines scan cost. An unseen
-// target is missing only after its entire namespace scan completes successfully.
+// query executes one bounded namespace scan per namespace, or one list of all
+// namespaces where there are many, following continuation only when the API
+// actually returns it. Server-side limit support is not assumed. An unseen
+// target is missing only after the list that would hold it completes successfully.
 func (p *nativeProvider) query(pc *types.PluginContext, query sdkmetric.ResourceMetricsQuery) (*sdkmetric.ResourceMetricsResponse, error) {
 	return p.scan(pc, query, finiteRead)
 }
@@ -475,27 +506,55 @@ func (p *nativeProvider) scan(pc *types.PluginContext, query sdkmetric.ResourceM
 	if probing {
 		start = 0
 	}
-	scans := make([]*nativeNamespaceScan, len(namespaces))
-	for offset := range scans {
-		namespace := namespaces[(start+offset)%len(namespaces)]
-		indices := groups[namespace]
-		// A singleton narrows its list to one metadata.name without adding a
-		// request. Access is judged per selector, so the effective selector is
-		// fixed here, before the failure cache is read, and is part of its key.
-		selected := ""
-		if !isNode && len(indices) == 1 {
-			for targetName := range indices {
-				selected = targetName
+	// An attempt at the answers: the scans of the query's namespaces and the results that they write. The list of all
+	// namespaces and the reads of each have one of their own, so that neither marks what the other reads.
+	initial := slices.Clone(response.Results)
+	newAttempt := func() *nativeAttempt {
+		scans := make([]*nativeNamespaceScan, len(namespaces))
+		for offset := range scans {
+			namespace := namespaces[(start+offset)%len(namespaces)]
+			indices := groups[namespace]
+			// A singleton narrows its list to one metadata.name without adding a
+			// request. Access is judged per selector, so the effective selector is
+			// fixed here, before the failure cache is read, and is part of its key.
+			selected := ""
+			if !isNode && len(indices) == 1 {
+				for targetName := range indices {
+					selected = targetName
+				}
+			}
+			scans[offset] = &nativeNamespaceScan{
+				namespace: namespace, indices: indices, key: nativeScanKey{resource: resourceKey, namespace: namespace, name: selected},
+				seen: make(map[string]bool, len(indices)), duplicates: make(map[string]bool),
 			}
 		}
-		scans[offset] = &nativeNamespaceScan{
-			namespace: namespace, indices: indices, key: nativeScanKey{resource: resourceKey, namespace: namespace, name: selected},
-			seen: make(map[string]bool, len(indices)), duplicates: make(map[string]bool),
+		return &nativeAttempt{results: slices.Clone(initial), scans: scans}
+	}
+	// joinPod writes what a Pod's sample says to the targets of its namespace.
+	joinPod := func(results []sdkmetric.ResourceMetricResult, scan *nativeNamespaceScan, item *metricsv1beta1.PodMetrics) {
+		index, wanted := scan.indices[item.Name]
+		if !wanted {
+			return
+		}
+		if scan.seen[item.Name] {
+			scan.duplicates[item.Name] = true
+		}
+		scan.seen[item.Name] = true
+		for offset := range query.MetricIDs {
+			result := &results[index*len(query.MetricIDs)+offset]
+			if result.Status == "unsupported" {
+				continue
+			}
+			if scan.duplicates[item.Name] {
+				*result = sdkmetric.ResourceMetricResult{ResourceToken: result.ResourceToken, MetricID: result.MetricID, Status: "ambiguous", Message: "Metrics source returned duplicate Pod identities"}
+				continue
+			}
+			fillNativeResult(result, item, query.Targets[index].Reference.Incarnation)
 		}
 	}
 	// read lists one namespace and joins what it finds to that namespace's
 	// targets. It writes nothing else, so namespaces can be read at the same time.
-	read := func(ctx context.Context, scan *nativeNamespaceScan, fetch nativeFetch) error {
+	read := func(results []sdkmetric.ResourceMetricResult, ctx context.Context, scan *nativeNamespaceScan, fetch nativeFetch) error {
 		namespace, indices, seen, duplicates := scan.namespace, scan.indices, scan.seen, scan.duplicates
 		if isNode {
 			return scanNativeNodes(ctx, fetch, &budget, func(item *metricsv1beta1.NodeMetrics) {
@@ -508,7 +567,7 @@ func (p *nativeProvider) scan(pc *types.PluginContext, query sdkmetric.ResourceM
 				}
 				seen[item.Name] = true
 				for offset := range query.MetricIDs {
-					result := &response.Results[index*len(query.MetricIDs)+offset]
+					result := &results[index*len(query.MetricIDs)+offset]
 					if result.Status == "unsupported" {
 						continue
 					}
@@ -524,25 +583,8 @@ func (p *nativeProvider) scan(pc *types.PluginContext, query sdkmetric.ResourceM
 			})
 		}
 		visit := func(item *metricsv1beta1.PodMetrics) {
-			index, wanted := indices[item.Name]
-			if !wanted || item.Namespace != namespace {
-				return
-			}
-			start := index * len(query.MetricIDs)
-			if seen[item.Name] {
-				duplicates[item.Name] = true
-			}
-			seen[item.Name] = true
-			for offset := range query.MetricIDs {
-				result := &response.Results[start+offset]
-				if result.Status == "unsupported" {
-					continue
-				}
-				if duplicates[item.Name] {
-					*result = sdkmetric.ResourceMetricResult{ResourceToken: result.ResourceToken, MetricID: result.MetricID, Status: "ambiguous", Message: "Metrics source returned duplicate Pod identities"}
-					continue
-				}
-				fillNativeResult(result, item, query.Targets[index].Reference.Incarnation)
+			if item.Namespace == namespace {
+				joinPod(results, scan, item)
 			}
 		}
 		// Keep filtering, pagination and all scan budgets even when an
@@ -552,11 +594,32 @@ func (p *nativeProvider) scan(pc *types.PluginContext, query sdkmetric.ResourceM
 			return wanted && item.Namespace == namespace
 		})
 	}
-	unreached := p.sweep(ctx, lane, scans, probing, p.fetcher(lane, clients.Clientset.CoreV1().RESTClient()), read, deadlineReached)
+	client := clients.Clientset.CoreV1().RESTClient()
+	// eachNamespace reads the namespaces one by one, and answers how many it did not reach.
+	eachNamespace := func(ctx context.Context) (*nativeAttempt, int) {
+		attempt := newAttempt()
+		unreached := p.sweep(ctx, lane, attempt.scans, probing, p.fetcher(lane, client),
+			func(ctx context.Context, scan *nativeNamespaceScan, fetch nativeFetch) error {
+				return read(attempt.results, ctx, scan, fetch)
+			}, deadlineReached)
+		return attempt, unreached
+	}
+	var chosen *nativeAttempt
+	var unreached int
+	if isNode || !p.wholeList(lane, len(namespaces)) {
+		chosen, unreached = eachNamespace(ctx)
+	} else {
+		whole := newAttempt()
+		chosen, unreached = p.race(ctx, lane, whole, func(ctx context.Context) bool {
+			return p.cluster(ctx, lane, whole.scans, p.wholeFetch(lane, client),
+				func(scan *nativeNamespaceScan, item *metricsv1beta1.PodMetrics) { joinPod(whole.results, scan, item) }, deadlineReached)
+		}, eachNamespace)
+	}
+	response.Results = chosen.results
 	if ctx.Err() != nil && !deadlineReached() {
 		return nil, ctx.Err()
 	}
-	for _, scan := range scans {
+	for _, scan := range chosen.scans {
 		if !scan.reached {
 			continue
 		}
