@@ -6,6 +6,7 @@ import { ageCell, countCell, statusCell } from '../display';
 import { member, text } from '../object';
 import { resourceFilters } from '../resourceFilters';
 import { logsRowMenu } from '../rowActions';
+import { LOGS_ROW_ACTIONS } from '../rowItems';
 import { workloadStateFilter, workloadStateLegacy } from '../workload';
 
 import { daemonSetOverview, daemonSetPodCounts } from './detail';
@@ -43,6 +44,7 @@ export const daemonSetDefinition: KindDefinition<DaemonSetRow> = {
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     rowMenu: (row) => logsRowMenu(daemonSetDefinition, row, daemonSetPodCounts),
+    rowActions: LOGS_ROW_ACTIONS,
     identity: { tail: () => 0 },
     filters: resourceFilters<DaemonSetRow>(daemonSetRecord, [
       {
