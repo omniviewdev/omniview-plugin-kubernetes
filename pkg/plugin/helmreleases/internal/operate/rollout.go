@@ -78,8 +78,8 @@ func (f *rolls) follow() {
 	defer rollout.Close()
 	var told map[string]any
 	var asked *sighting
-	for last, now := false, false; ; now = false {
-		if !last && !now {
+	for last := false; ; {
+		if !last {
 			select {
 			case <-f.more:
 			case it := <-f.asks:
@@ -123,7 +123,7 @@ func (f *rolls) follow() {
 		select {
 		case <-time.After(rolloutEvery):
 		case it := <-f.asks:
-			asked, now = &it, true
+			asked = &it // News that came since the last look has poked already.
 		case <-f.last:
 			last = true
 		}
