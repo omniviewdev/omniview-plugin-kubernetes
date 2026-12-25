@@ -224,10 +224,8 @@ func (l *InformerLease) Failure() error {
 
 func (l *InformerLease) Close() error {
 	l.once.Do(func() {
-		l.err = l.Informer.RemoveEventHandler(l.registration)
-		if l.err != nil {
-			informerWarn("informer handler removal failed", l.key, diag.ClassifyError(l.err, false).LogFields()...)
-		}
+		// The source retires before it loses its last handler. client-go can report a handler as synced too early
+		// when it joins an informer that filled its store without any handler.
 		cs := l.client
 		cs.informersMu.Lock()
 		l.source.leases--
@@ -238,6 +236,10 @@ func (l *InformerLease) Close() error {
 			close(l.source.stopCh)
 		}
 		cs.informersMu.Unlock()
+		l.err = l.Informer.RemoveEventHandler(l.registration)
+		if l.err != nil {
+			informerWarn("informer handler removal failed", l.key, diag.ClassifyError(l.err, false).LogFields()...)
+		}
 		informerLog().Debugw("informer lease closed", informerLogFields(l.key, "leases", remaining)...)
 		if last {
 			_, end := retireSpan(context.Background(), l.key, "last_lease", remaining)
