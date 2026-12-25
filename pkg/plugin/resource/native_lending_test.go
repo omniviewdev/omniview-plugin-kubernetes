@@ -16,8 +16,8 @@ import (
 	"k8s.io/client-go/kubernetes/scheme"
 )
 
-// plugin.yaml exports every type ("*"). The host lends none of a type that is marked sensitive or hidden from agents,
-// and every other type of this plugin to any plugin that asks for it. So each type is decided here, by name.
+// The host lends none of a type that is marked sensitive or hidden from agents, and any other type that plugin.yaml
+// exports to a plugin that asks for it. So each type is decided here, by name, before an export can reach it.
 
 // neverLentTypes are the types that no other plugin reads.
 var neverLentTypes = []string{

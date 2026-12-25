@@ -343,8 +343,8 @@ continue after a timeout. Explicit container selection currently supports regula
 Native resource types, including custom resources without specialized helpers, expose Kubernetes
 events. Catalog types without native event retrieval return `UNSUPPORTED`.
 
-Kubernetes shares every type that is not sensitive with other plugins, for reading (catalog, get,
-and enumerate), and update access for the five Flux toolkit API groups alone. A plugin gets only the
+Kubernetes shares these types with other plugins (catalog, get, enumerate, and update): Nodes,
+Karpenter NodeClaims and NodePools, and the five Flux toolkit API groups. A plugin gets only the
 types that its own manifest names, on a connection that the person's window can read. The host
 enforces the grant and the existing connection policy; credentials and native clients remain in the
 Kubernetes plugin. Flux-specific actions remain in the Flux plugin. This needs host 0.37.0 or later.

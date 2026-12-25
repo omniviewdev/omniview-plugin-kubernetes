@@ -3,6 +3,7 @@ package kubernetes_test
 import (
 	"os"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/pluginid"
@@ -38,40 +39,45 @@ func borrower(operations []string, types ...string) config.PluginMeta {
 	}}}
 }
 
-// Another plugin reads any type it names: a built-in kind, a group of a cluster's own, a Helm type. The host holds back
-// the sensitive ones on each call (pkg/plugin/resource, TestEveryTypeOfThePluginIsDecidedAsLentOrNever).
-func TestAnotherPluginReadsAnyTypeAndUpdatesFluxAlone(t *testing.T) {
-	owner := ownManifest(t)
-
-	grant, err := config.GrantConnections(borrower(readOperations, "k8s:/nodes", "k8s:karpenter.sh/*", "helm:charts"), owner, config.LendEveryType())
+// Karpenter's requirement, as its plugin.yaml states it, is granted whole.
+func TestKarpenterBorrowsNodesNodeClaimsAndNodePools(t *testing.T) {
+	karpenter := []string{"k8s:/nodes", "k8s:karpenter.sh/nodeclaims", "k8s:karpenter.sh/nodepools"}
+	grant, err := config.GrantConnections(borrower([]string{"catalog", "get"}, karpenter...), ownManifest(t), config.LendEveryType())
 	require.NoError(t, err)
-	require.True(t, grant.Allows("get", "k8s:/nodes"))
-	require.True(t, grant.Allows("enumerate", "k8s:karpenter.sh/nodepools"))
-	require.False(t, grant.Allows("get", "k8s:/pods"), "a plugin reads what it asked for")
-
-	for _, typ := range []string{"k8s:/nodes", "k8s:apps/deployments", "k8s:karpenter.sh/*", "helm:releases"} {
-		_, err := config.GrantConnections(borrower([]string{"update"}, typ), owner, config.LendEveryType())
-		require.Error(t, err, "update of %s", typ)
+	for _, typ := range karpenter {
+		require.True(t, grant.Allows("catalog", typ), typ)
+		require.True(t, grant.Allows("get", typ), typ)
+		require.False(t, grant.Allows("update", typ), "Karpenter asks to read %s", typ)
 	}
-	_, err = config.GrantConnections(borrower([]string{"update"}, fluxGroups...), owner, config.LendEveryType())
-	require.NoError(t, err)
 }
 
-// A host that does not say it holds sensitive types back gets no more than it did: the five Flux groups.
-func TestAHostThatDoesNotHoldSensitiveTypesBackLendsFluxAlone(t *testing.T) {
+func TestOnlyNamedTypesAreLent(t *testing.T) {
 	owner := ownManifest(t)
-	_, err := config.GrantConnections(borrower(readOperations, "k8s:/nodes"), owner)
-	require.Error(t, err)
-	_, err = config.GrantConnections(borrower(append([]string{"update"}, readOperations...), fluxGroups...), owner)
+	for _, typ := range []string{"k8s:/pods", "k8s:/secrets", "k8s:apps/deployments", "helm:releases"} {
+		_, err := config.GrantConnections(borrower(readOperations, typ), owner, config.LendEveryType())
+		require.Error(t, err, "read of %s", typ)
+	}
+	_, err := config.GrantConnections(borrower(append([]string{"update"}, readOperations...), fluxGroups...), owner)
 	require.NoError(t, err)
 }
 
-// A host older than 0.37.0 takes "*" for no pattern and loads nothing of the plugin, so no release is offered to one.
-func TestNoReleaseIsOfferedToAHostThatRefusesTheExport(t *testing.T) {
-	require.Contains(t, ownManifest(t).Exports.Connections.ResourceTypes, "*")
+// Borrowing from this plugin needs host 0.37.0, so no release is offered to an older one.
+func TestNoReleaseIsOfferedToAHostOlderThan0370(t *testing.T) {
 	workflow, err := os.ReadFile(".github/workflows/release.yml")
 	require.NoError(t, err)
 	lowest := regexp.MustCompile(`(?m)^\s*min-ide-version: "([^"]+)"`).FindSubmatch(workflow)
 	require.NotNil(t, lowest)
 	require.True(t, version.MustParseSemantic(string(lowest[1])).AtLeast(version.MustParseSemantic("0.37.0")), "min-ide-version %s", lowest[1])
+}
+
+// The way back to Omniview 0.36.0 goes through this manifest: 0.36.0 validates the installed plugin.yaml before it
+// loads the plugin, and drops a plugin that it refuses, so that no other version of it can be chosen. Its rule for a
+// pattern is that of plugin-sdk v0.20.0, pkg/config/connections.go (validPattern): a text without "*", or
+// "<prefix>/*" with no other "*". "*" alone is refused.
+func TestOmniview036AcceptsEveryExportedPattern(t *testing.T) {
+	for _, pattern := range ownManifest(t).Exports.Connections.ResourceTypes {
+		literal := pattern != "" && !strings.Contains(pattern, "*")
+		prefix, wildcard := strings.CutSuffix(pattern, "/*")
+		require.True(t, literal || wildcard && prefix != "" && !strings.Contains(prefix, "*"), "0.36.0 refuses %q", pattern)
+	}
 }
