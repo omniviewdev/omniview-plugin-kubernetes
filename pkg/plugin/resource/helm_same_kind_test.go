@@ -110,7 +110,7 @@ func TestKindOneObjectOfTwoGroups(t *testing.T) {
 		require.NotContains(t, rows(plan)[0], "delete")
 		require.Equal(t, true, plan["ready"], mustJSON(t, plan["checks"]))
 		run := l.follow()
-		_ = <-l.start(plan) // The last one fails, and the outcome says how.
+		t.Log(<-l.start(plan)) // The last one fails, and the outcome says how.
 		l.until("it ends", func() bool { return run()["ended"] != "" && run()["ended"] != nil })
 		outcome := run()["outcome"].(map[string]any)
 		require.Contains(t, []any{"deployed", "notReady"}, outcome["code"], mustJSON(t, outcome))

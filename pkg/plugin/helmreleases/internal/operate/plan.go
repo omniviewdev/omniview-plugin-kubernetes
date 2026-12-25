@@ -1152,12 +1152,18 @@ func (w *work) notUndone() (out []any, more int) {
 			if h.LastRun.Phase == "" || h.LastRun.StartedAt.Before(r.Info.LastDeployed) {
 				continue
 			}
+			_, entries := idsOf(h.Manifest, w.key.Namespace)
+			id := ""
+			if len(entries) == 1 {
+				id = manifests.Clip(entries[0].ID(), manifests.MaxText)
+			}
+			// It becomes an object again, and is among the changes. What a Pod or an operator did for it is not undone.
+			if slices.ContainsFunc(w.objects, func(o *object) bool {
+				return o.id == id && o.target != nil && o.Kind != "Job" && o.Kind != "Pod" && !custom(o)
+			}) {
+				continue
+			}
 			add(func() map[string]any {
-				_, entries := idsOf(h.Manifest, w.key.Namespace)
-				id := ""
-				if len(entries) == 1 {
-					id = manifests.Clip(entries[0].ID(), manifests.MaxText)
-				}
 				events := make([]string, 0, len(h.Events))
 				for _, e := range h.Events[:min(len(h.Events), 20)] {
 					events = append(events, e.String())

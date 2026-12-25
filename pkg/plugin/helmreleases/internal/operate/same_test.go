@@ -81,6 +81,7 @@ func TestAHookCanBecomeAnObject(t *testing.T) {
 	o.To = 3
 	plan := l.planned(o)
 	expect(t, []any{actionOf(plan, "thing"), stateOf(plan, "ownership"), stateOf(plan, "unmarked"), plan["ready"]}, []any{change, pass, pass, true})
+	expect(t, plan["notUndone"], []any{}) // It is among the changes already.
 	_, _ = l.Rollback(t.Context(), l.api, shop, input(t, plan))
 	expect(t, []any{l.seen()["state"], l.color("thing"), textIn(l.get(objectsAt+"thing"), "annotations", releaseName)}, []any{succeeded, "object", "web"})
 }
