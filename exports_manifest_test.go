@@ -2,12 +2,14 @@ package kubernetes_test
 
 import (
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/pluginid"
 	"github.com/omniviewdev/plugin-sdk/pkg/config"
 	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/util/version"
 )
 
 var readOperations = []string{"catalog", "get", "enumerate"}
@@ -57,6 +59,15 @@ func TestOnlyNamedTypesAreLent(t *testing.T) {
 	}
 	_, err := config.GrantConnections(borrower(append([]string{"update"}, readOperations...), fluxGroups...), owner)
 	require.NoError(t, err)
+}
+
+// Borrowing from this plugin needs host 0.37.0, so no release is offered to an older one.
+func TestNoReleaseIsOfferedToAHostOlderThan0370(t *testing.T) {
+	workflow, err := os.ReadFile(".github/workflows/release.yml")
+	require.NoError(t, err)
+	lowest := regexp.MustCompile(`(?m)^\s*min-ide-version: "([^"]+)"`).FindSubmatch(workflow)
+	require.NotNil(t, lowest)
+	require.True(t, version.MustParseSemantic(string(lowest[1])).AtLeast(version.MustParseSemantic("0.37.0")), "min-ide-version %s", lowest[1])
 }
 
 // The way back to Omniview 0.36.0 goes through this manifest: 0.36.0 validates the installed plugin.yaml before it

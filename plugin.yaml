@@ -53,7 +53,7 @@ exports:
             # Omniview 0.36.0 reads this file on the way back to it and refuses the whole plugin for a "*" that does not end
             # "<prefix>/*", so every type ("*") cannot be exported (exports_manifest_test.go). A new borrower's types are
             # named here. A named type carries every operation above. The host lends none that is marked sensitive or
-            # hidden from agents.
+            # hidden from agents. A borrower that asks for one type that is not named gets none of its types.
             # What Karpenter reads.
             - "k8s:/nodes"
             - "k8s:karpenter.sh/nodeclaims"
