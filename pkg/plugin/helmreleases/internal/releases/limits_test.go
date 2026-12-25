@@ -53,6 +53,7 @@ func TestAChangedRecordIsNotReadInALoop(t *testing.T) {
 			}
 			return false
 		})
+		synctest.Wait() // The watch is open.
 		down.Store(true)
 		server.CloseWatches()
 		time.Sleep(50 * time.Millisecond)
@@ -91,6 +92,7 @@ func TestChangedRecordsAreNotPagedInALoop(t *testing.T) {
 		})
 		reader.pause = pauseBefore
 		followed(t, reader, Scope{})
+		synctest.Wait() // The watch is open.
 		down.Store(true)
 		server.CloseWatches()
 		time.Sleep(50 * time.Millisecond)

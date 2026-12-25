@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -514,9 +515,17 @@ func (s *Server) follow(w http.ResponseWriter, r *http.Request, project func(eve
 		s.mu.Unlock()
 	}()
 	w.(http.Flusher).Flush()
+	var over <-chan time.Time
+	if seconds, _ := strconv.Atoi(r.URL.Query().Get("timeoutSeconds")); seconds > 0 {
+		timer := time.NewTimer(time.Duration(seconds) * time.Second)
+		defer timer.Stop()
+		over = timer.C
+	}
 	for {
 		select {
 		case <-r.Context().Done():
+			return
+		case <-over:
 			return
 		case <-self.gone:
 			return

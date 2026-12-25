@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"math/rand"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -134,6 +136,7 @@ func TestAWatchGoesOnAfterItEnds(t *testing.T) {
 	reader, server := serving(t, fixture("payments", 1, "deployed"), fixture("alpha", 1, "deployed"))
 	w := followed(t, reader, Scope{})
 	settled(t, w)
+	eventually(t, "the watch is not open", func() bool { return server.Watches() == 1 }) // Only then can it be ended.
 	server.CloseWatches()
 	server.Put(fixture("payments", 2, "deployed"))
 	if got := next(t, w); got != "payments/checkout 2 deployed" {
@@ -236,6 +239,8 @@ func TestAReaderKeepsItsPartWhenTheWideWatchIsWithdrawn(t *testing.T) {
 	wide, narrow := followed(t, reader, Scope{}), followed(t, reader, Scope{Namespace: "payments"})
 	settled(t, wide)
 	settled(t, narrow)
+	// Only then can the wide watch be ended. It serves both readers from here on.
+	eventually(t, "the wide watch is not open", func() bool { _, open := reader.held(Scope{}); return open })
 	withdrawn.Store(true)
 	server.CloseWatches()
 	if _, err := wide.Next(t.Context()); !errors.Is(err, ErrNotFollowed) {
@@ -245,6 +250,40 @@ func TestAReaderKeepsItsPartWhenTheWideWatchIsWithdrawn(t *testing.T) {
 	if got := next(t, narrow); got != "payments/checkout 2 deployed" {
 		t.Fatal(got)
 	}
+}
+
+// Nobody tells a reader that its right was withdrawn while its watch is open. The watch ends after a while for that.
+func TestAWatchIsOpenedAgainEveryFewMinutes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		server := filled(t, 1)
+		var withdrawn atomic.Bool
+		reader := between(t, server, func(r *http.Request) int {
+			seconds, err := strconv.Atoi(r.URL.Query().Get("timeoutSeconds"))
+			if isWatch(r) && (err != nil || seconds < 300 || seconds >= 600) || !isWatch(r) && err == nil {
+				t.Errorf("%s ends after %d seconds", r.URL, seconds)
+			}
+			if withdrawn.Load() && isWatch(r) {
+				return 403
+			}
+			return 0
+		})
+		w := followed(t, reader, Scope{})
+		settled(t, w)
+		time.Sleep(time.Hour)
+		if got := counted(server); got["watches"] < 6 || got["watches"] > 13 || got["metadata"] != 1 {
+			t.Errorf("one hour without a change: %v", got)
+		}
+		withdrawn.Store(true)
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+		defer cancel()
+		var err error
+		for err == nil {
+			_, err = w.Next(ctx)
+		}
+		if !errors.Is(err, ErrNotFollowed) {
+			t.Errorf("a withdrawn right is told as: %v", err)
+		}
+	})
 }
 
 func TestAnExpiredLoginIsTriedAgainAndThenToldAsOne(t *testing.T) {
@@ -258,6 +297,7 @@ func TestAnExpiredLoginIsTriedAgainAndThenToldAsOne(t *testing.T) {
 	})
 	w := followed(t, reader, Scope{})
 	settled(t, w)
+	eventually(t, "the watch is not open", func() bool { return server.Watches() == 1 }) // Only then can it be ended.
 	refusals.Store(1)
 	server.CloseWatches()
 	eventually(t, "one refusal was not survived", func() bool { return server.Watches() == 1 })
@@ -284,6 +324,7 @@ func TestAnOutageIsToldAndEndsByItself(t *testing.T) {
 	reader.pause = func(int) time.Duration { return 20 * time.Millisecond }
 	w := followed(t, reader, Scope{})
 	settled(t, w)
+	eventually(t, "the watch is not open", func() bool { return server.Watches() == 1 }) // Only then can it be ended.
 	down.Store(true)
 	server.CloseWatches()
 	for w.Stale().IsZero() {

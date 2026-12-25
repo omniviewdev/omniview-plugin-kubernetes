@@ -497,6 +497,7 @@ func TestAnOutageKeepsTheRowsAndSaysSo(t *testing.T) {
 		server, code, p, ctx, target := broken(t, func(*http.Request) bool { return true }, deployed("payments", "checkout", 1))
 		list := open(t, p, ctx, target)
 		arrive(t, list, "payments/checkout 1")
+		synctest.Wait() // The watch is open.
 		code.Store(503)
 		server.CloseWatches()
 		// A host tells a window of a coverage only beside a row.
