@@ -68,3 +68,31 @@ describe('what is known to be bad', () => {
     expect(conditionsSection(conditionRows([{ type: 'Ready', status: 'True' }]), 10)).not.toHaveProperty('meta');
   });
 });
+
+describe('what is not broken is not counted as not OK', () => {
+  const section = (...conditions: Parameters<typeof conditionRows>[0] & object) => conditionsSection(conditionRows(conditions), 10);
+
+  it('leaves out a budget that allows no disruption, and an autoscaler at its limit or switched off', () => {
+    const held = section(
+      { type: 'DisruptionAllowed', status: 'False', reason: 'InsufficientPods' },
+      { type: 'ScalingLimited', status: 'True', reason: 'TooManyReplicas' },
+      { type: 'ScalingActive', status: 'False', reason: 'ScalingDisabled' },
+    );
+    expect(held).not.toHaveProperty('meta');
+    expect(held?.rows.map((found) => found.lead?.kind === 'status' && found.lead.role)).toEqual(['attention', 'attention', 'attention']);
+  });
+
+  it('counts the same conditions when something is broken', () => {
+    expect(section({ type: 'DisruptionAllowed', status: 'False', reason: 'SyncFailed' }, { type: 'ScalingActive', status: 'False', reason: 'FailedGetResourceMetric' })).toMatchObject({ meta: '2 not OK' });
+  });
+});
+
+describe('names that decide nothing', () => {
+  it('never judges a Pod\'s own readiness gate by its name', () => {
+    expect(conditionRows([{ type: 'www.example.com/LoadError', status: 'True' }, { type: 'BackendPressure', status: 'False' }], ['www.example.com/LoadError', 'BackendPressure']).map((found) => found.role)).toEqual(['healthy', 'attention']);
+  });
+
+  it.each(['NoError', 'NoFailure', 'NoDiskPressure'])('does not read %s as a problem', (type) => {
+    expect(conditionRole(type, 'True')).toBe('info');
+  });
+});

@@ -1,6 +1,6 @@
 import type { DetailListSection } from '@omniviewdev/runtime/ui/pages/v1';
 
-import type { ConditionRow } from './conditions';
+import { notOk, type ConditionRow } from './conditions';
 
 // The Conditions of an object's page, as the contract's list section: one list for every kind and for the Pod's page, because a condition says the same wherever it is said.
 
@@ -13,7 +13,7 @@ export function conditionsSection(rows: readonly ConditionRow[], priority: numbe
     return undefined;
   }
 
-  const bad = rows.filter((row) => row.role === 'attention' || row.role === 'error').length;
+  const bad = rows.filter(notOk).length;
   return {
     // Said only when there is one: a bad one among many can be below the fold. A host that does not know the member leaves it out.
     ...(bad === 0 ? {} : { meta: `${bad} not OK` }),

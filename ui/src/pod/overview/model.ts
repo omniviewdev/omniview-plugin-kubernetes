@@ -204,6 +204,15 @@ function annotationModels(annotations: Readonly<Record<string, string>>): readon
 
 // --- the whole Overview -----------------------------------------------------------------------------------------------------------------------------------------------
 
+/** What a Pod that ran to its end no longer is: not ready and with no containers to start, which is what finishing means. */
+const PAST = /^(?:Ready|ContainersReady|PodReadyToStartContainers)$/;
+
+/** The conditions of a Pod. One that has finished is not said to be wrong for no longer being ready. */
+function podConditions(pod: PodDetail): readonly ConditionRow[] {
+  const rows = conditionRows(pod.status.conditions, pod.spec.readinessGates);
+  return pod.status.phase === 'Succeeded' ? rows.map((row) => (row.status === 'False' && PAST.test(row.type) ? { ...row, role: 'info' } : row)) : rows;
+}
+
 /** The Overview of a Pod. `addressKey` is the Pod's address key, once the page has read it: the containers' visuals are keyed by it. */
 export function podOverview(pod: PodDetail, addressKey?: string): PodOverview {
   const word = podStatusWord(pod);
@@ -220,7 +229,7 @@ export function podOverview(pod: PodDetail, addressKey?: string): PodOverview {
     initContainers: containerRows('init', pod, addressKey),
     debugContainers: containerRows('ephemeral', pod, addressKey),
     volumes: volumesModel(pod.spec, pod.metadata.namespace),
-    conditions: conditionRows(pod.status.conditions, pod.spec.readinessGates),
+    conditions: podConditions(pod),
     labels: labelModels(pod.metadata.labels),
     annotations: annotationModels(pod.metadata.annotations),
   };

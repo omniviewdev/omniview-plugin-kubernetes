@@ -43,12 +43,18 @@ const MEANS_TROUBLE = /^(?:Ready|Available|ContainersReady|Established|Healthy|C
  * status file's Spec errata.
  */
 export function conditionRole(type: string, status: string | undefined, gate = false): StatusRole {
+  // A Pod names its readiness gates, so `True` is good for them whatever they are called: a gate is never judged by its name.
+  if (gate) {
+    return status === 'True' ? 'healthy' : 'attention';
+  }
+
   if (REMAINING.test(type) && (status === 'True' || status === 'False')) {
     return status === 'True' ? 'progress' : 'healthy';
   }
 
-  const adverse = ADVERSE.test(type);
-  if (!adverse && !gate && !GOOD.test(type) && !REMAINING.test(type)) {
+  // `NoError` and `NoFailure` say that there is none: their name is no reason to read `True` as bad.
+  const adverse = ADVERSE.test(type) && !/^No[A-Z]/.test(type);
+  if (!adverse && !GOOD.test(type) && !REMAINING.test(type)) {
     return 'info';
   }
 
@@ -82,4 +88,17 @@ export function conditionRows(conditions: readonly ConditionInput[] | undefined,
       changedAt: Number.isFinite(changed) ? changed : undefined,
     };
   });
+}
+
+/**
+ * Whether a row is one the heading counts as not OK: something is broken. A limit or a choice that holds is worth a look and breaks nothing: a disruption budget with no disruption to spare (unless it could not be computed), an
+ * autoscaler held at its limit, and one that is switched off.
+ */
+export function notOk({ type, role, reason }: ConditionRow): boolean {
+  if (role === 'error') {
+    return true;
+  }
+
+  const held = type === 'ScalingLimited' || (type === 'DisruptionAllowed' && reason !== 'SyncFailed') || (type === 'ScalingActive' && reason === 'ScalingDisabled');
+  return role === 'attention' && !held;
 }
