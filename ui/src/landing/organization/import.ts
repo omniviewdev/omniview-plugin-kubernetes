@@ -20,6 +20,12 @@ import { SENTENCES, useAnswered, useOrganization, useStored, type Admission, typ
 /** The previous version's keys: the pins, the overrides of each connection (its display name, tags, description and avatar color are all that is taken), the recent connections, and the folders (`cluster_groups`) with the collapse and order of their cards of Home (`hub_sections`). */
 export const LEGACY_PINS = 'cluster_favorites';
 const [LEGACY_OVERRIDES, LEGACY_RECENT, LEGACY_GROUPS, LEGACY_SECTIONS] = ['cluster_overrides', 'cluster_recent', 'cluster_groups', 'hub_sections'];
+/** Read only to name what is not imported: this build has no saved lenses. */
+const LEGACY_LENSES = 'cluster_saved_lenses';
+/** The settings of a connection that are not brought over, by the override's member: only whether it is there is read. A node shell's image and namespace can be set per connection here, by hand. */
+const LOST_SETTINGS = [['metricConfig', 'Prometheus settings'], ['nodeShellConfig', 'Node shell settings · Set them again in the connection\'s settings']] as const;
+/** One thing of the previous version that does not come over, as the sheet lists it. */
+export type Lost = { readonly id: string; readonly title: string; readonly detail: string };
 /** The kinds of a plan, which are the marks of the record (a folder's, by its old id), in the order an import writes them. */
 export const MARKS = ['name', 'pin', 'tags', 'note', 'color', 'recent', 'folder'] as const;
 const KEYS = [ORGANIZATION_KEY, MIGRATION_KEY, IDENTITIES_KEY, RECENT_KEY, FOLDERS_KEY];
@@ -37,6 +43,7 @@ export type Old = {
   /** The display names (of old ids that have one): what is imported as a connection's name, and what the folders' `name` rules are checked against. */
   readonly names: ReadonlyArray<readonly [string, string]>;
   readonly folders: readonly OldFolder[];
+  readonly lost: readonly Lost[];
 };
 
 /** A folder of the previous version (a group of `cluster_groups`): its old id and name, the old ids of its members, its color (a hex) and icon, whether `hub_sections` kept its card collapsed, and its rule set as it was (`rules` none: no rule set; `undefined`: not a list of rules). Its image is never read. */
@@ -81,10 +88,10 @@ export function legacyFolders(groups: unknown, sections: unknown): readonly OldF
 }
 
 /**
- * `Old` from the previous values as the host holds them: anything, or nothing; never throws. Of an override only its display name (for the `name` rules), tags (the texts among them), description and avatar color are read, never its avatar image or its metric, node shell and debug settings, in one pass
+ * `Old` from the previous values as the host holds them: anything, or nothing; never throws. Of an override only its display name (for the `name` rules), tags (the texts among them), description and avatar color are read, never its avatar image or what its metric, node shell and debug settings hold, in one pass
  * over the entries whatever one embeds. A recent entry says `lastAccessed` when that is a time in milliseconds (from 2015 on, so not seconds taken for them, and not after `now`); `accessCount` is not read. The folders come from `groups` and `sections` (`legacyFolders`).
  */
-export function legacy(pins: unknown, overrides: unknown, recent: unknown, now: number = Date.now(), groups?: unknown, sections?: unknown): Old {
+export function legacy(pins: unknown, overrides: unknown, recent: unknown, now: number = Date.now(), groups?: unknown, sections?: unknown, lenses?: unknown): Old {
   const rows = (value: unknown) => (isObject(value) ? Object.entries(value).flatMap(([id, row]) => (id !== '' && isObject(row) ? [[id, row] as const] : [])) : []);
   const told = rows(overrides);
   return {
@@ -98,6 +105,13 @@ export function legacy(pins: unknown, overrides: unknown, recent: unknown, now: 
     recent: rows(recent).flatMap(([id, { lastAccessed: at }]) => (typeof at === 'number' && at >= Date.UTC(2015, 0, 1) && at <= now ? [[id, at] as const] : [])),
     names: told.flatMap(([id, { displayName }]) => (typeof displayName === 'string' && displayName !== '' ? [[id, displayName] as const] : [])),
     folders: legacyFolders(groups, sections),
+    lost: [
+      ...told.flatMap(([id, row]) => {
+        const title = typeof row.displayName === 'string' && row.displayName !== '' ? row.displayName : id;
+        return LOST_SETTINGS.flatMap(([member, detail]) => (member in row ? [{ id: `${member}:${id}`, title, detail }] : []));
+      }),
+      ...(Array.isArray(lenses) ? lenses : []).flatMap((lens: unknown, at) => (isObject(lens) && typeof lens.name === 'string' && lens.name !== '' ? [{ id: `lens:${String(at)}`, title: lens.name, detail: 'Saved lens' }] : [])),
+    ],
   };
 }
 
@@ -153,6 +167,8 @@ export type Plan = {
   readonly read: number;
   /** The previous keys that could not be read, by what the sheet calls them: nothing of them is imported, and the record is not dated, so that the offer can return. */
   readonly unread: readonly string[];
+  /** What this build has no place for. */
+  readonly lost: readonly Lost[];
 };
 
 /** What is here now, as the host holds it. `renaming`: the keys of the connections the person has named here; none where the host cannot rename. */
@@ -320,7 +336,7 @@ export function planOf(old: Old, listed: ReadonlyArray<Nameable & { readonly id:
   };
   const folder = listed.length === 0 ? part<Draft>() : planFolders(old.folders, byContext, now.folders, record, alike);
 
-  return { name, pin, tags, note, color, recent, folder, none: [...none], many: [...many], read: seen.size + old.folders.length, unread };
+  return { name, pin, tags, note, color, recent, folder, none: [...none], many: [...many], read: seen.size + old.folders.length, unread, lost: old.lost };
 }
 
 /** Where a run writes: the host's names, the pins, the identities, the recent log, the folders and the record. */
@@ -389,6 +405,7 @@ export function useImport(plugin: string, reviewing: boolean, host: ConnectionsH
   const { snapshot: opened } = useStored(plugin, LEGACY_RECENT, reading);
   const { snapshot: groups } = useStored(plugin, LEGACY_GROUPS, reading);
   const { snapshot: sections } = useStored(plugin, LEGACY_SECTIONS, reading);
+  const { snapshot: lenses } = useStored(plugin, LEGACY_LENSES, reading);
   const listed = connections.data;
   return useMemo(() => {
     const [tags, log, filed] = [admitIdentities(identitySnapshot.value), admitRecent(recentSnapshot.value), admitFolders(folderSnapshot.value)];
@@ -404,13 +421,13 @@ export function useImport(plugin: string, reviewing: boolean, host: ConnectionsH
       return { plan: undefined, record: record ?? NO_RECORD, blocked, ...writing };
     }
 
-    const olds = [pins, overrides, opened, groups, sections];
+    const olds = [pins, overrides, opened, groups, sections, lenses];
     // A key that could not be read says nothing (its snapshot may still hold what an earlier read gave), and the sheet says so. The folders need both of theirs: one brought without its order or collapse would be recorded as done.
-    const [a, b, c, d, e] = olds.map(({ phase, value }) => (phase === 'ready' ? value : undefined));
+    const [a, b, c, d, e, f] = olds.map(({ phase, value }) => (phase === 'ready' ? value : undefined));
     const unfiled = olds[3].phase === 'error' || olds[4].phase === 'error';
-    const unread = ['Pins', 'Tags, notes and colours', 'Recent connections'].filter((_, at) => olds[at].phase === 'error').concat(unfiled ? ['Folders'] : []);
+    const unread = ['Pins', 'Tags, notes and colours', 'Recent connections'].filter((_, at) => olds[at].phase === 'error').concat(unfiled ? ['Folders'] : [], olds[5].phase === 'error' ? ['Saved lenses'] : []);
     const renaming = host.rename === undefined || view.failed ? undefined : { named: new Set(view.connections.flatMap(({ key, sourceName }) => (sourceName === undefined ? [] : [key]))) };
-    const plan = listed === undefined || !view.loaded || olds.some(({ phase }) => phase === 'loading') ? undefined : planOf(legacy(a, b, c, undefined, unfiled ? undefined : d, unfiled ? undefined : e), listed, { pins: organization.pins, identities: tags.document, recent: log.document, folders: filed.document, renaming }, record, unread);
-    return record.dismissed || record.done || (plan?.read ?? 0) + (plan?.unread.length ?? 0) > 0 ? { plan, record, blocked, ...writing } : undefined;
-  }, [store, identityStore, recentStore, folderStore, organization, snapshot, identitySnapshot, recentSnapshot, folderSnapshot, answered, admitted, record, listed, pins, overrides, opened, groups, sections, host, view]);
+    const plan = listed === undefined || !view.loaded || olds.some(({ phase }) => phase === 'loading') ? undefined : planOf(legacy(a, b, c, undefined, unfiled ? undefined : d, unfiled ? undefined : e, f), listed, { pins: organization.pins, identities: tags.document, recent: log.document, folders: filed.document, renaming }, record, unread);
+    return record.dismissed || record.done || (plan?.read ?? 0) + (plan?.lost.length ?? 0) + (plan?.unread.length ?? 0) > 0 ? { plan, record, blocked, ...writing } : undefined;
+  }, [store, identityStore, recentStore, folderStore, organization, snapshot, identitySnapshot, recentSnapshot, folderSnapshot, answered, admitted, record, listed, pins, overrides, opened, groups, sections, lenses, host, view]);
 }

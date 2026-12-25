@@ -2,6 +2,7 @@ import { Button } from '@omniviewdev/kit';
 import type { ConnectionSettingsResultV1, PanelHostV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { Activity } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { accessorOf, held } from '../../connectionSettings.testing';
@@ -94,6 +95,22 @@ describe('Node shell: the confirmation, every time', () => {
     expect(open.mock.calls[0]?.[0].record).toBe(NODE);
     expect(open.mock.calls[0]?.[0]).toEqual({ record: NODE, route: { page: 'node', params: { name: 'kind-worker' } } });
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('opens nothing more when the page is hidden and shown again after a confirmed shell', async () => {
+    // The host keeps a page that was left in an `Activity`: its state stays, and its effects run again when it is shown.
+    const shown = (mode: 'visible' | 'hidden') => <Activity mode={mode}><Page {...input()} /></Activity>;
+    const view = render(shown('visible'));
+    press('Node shell');
+    press('Open shell');
+    await settle();
+    for (let visit = 0; visit < 2; visit += 1) {
+      view.rerender(shown('hidden'));
+      view.rerender(shown('visible'));
+      await settle();
+    }
+
+    expect(open).toHaveBeenCalledTimes(1);
   });
 
   it('asks the host for the shell only once the focus is back on the command, so that the terminal it opens can take the keyboard', async () => {

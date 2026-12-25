@@ -41,6 +41,8 @@ type kubeConnectionProvider struct {
 	credentials *credentials.Registry
 	// build builds the clients of a connection from its kubeconfig. It is LoadBoundedResourceClients when it is nil.
 	build func(context.Context, *types.Connection) (*kubeauth.KubeClientBundle, error)
+	// connected is told of every connection that starts. It may be nil.
+	connected ConnectedHook
 }
 
 // loadClients builds the clients of the connection from its kubeconfig.

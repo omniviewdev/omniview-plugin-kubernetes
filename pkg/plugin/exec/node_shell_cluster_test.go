@@ -198,7 +198,7 @@ func TestNodeShellOnACluster(t *testing.T) {
 			kubectl("run", debugPodPrefix+name, "-n", "omniview-shell", "--image="+debugPodImage, "--restart=Never", "--labels=app.kubernetes.io/managed-by=omniview,"+nodeShellLabel+"=true",
 				`--overrides={"spec":{"terminationGracePeriodSeconds":0}}`, "--", "sleep", "3600")
 		}
-		liveShells.Store(debugPodPrefix+"ours", struct{}{})
+		liveShells.Store(debugPodPrefix+"ours", make(chan struct{}))
 		defer liveShells.Delete(debugPodPrefix + "ours")
 		run("old")
 		run("ours")

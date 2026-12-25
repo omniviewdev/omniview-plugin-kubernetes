@@ -80,7 +80,7 @@ func startNeverRunning(t *testing.T, kube *fake.Clientset, client kubernetes.Int
 		return false, nil, nil
 	})
 	pc := &types.PluginContext{Context: ctx, PluginConfig: config}
-	return runNodeShell(ctx, pc, &clients.ClientSet{KubeClient: client}, "kind", "worker-1", nil, attachedTab(), func() {})
+	return runNodeShell(t.Context(), pc, &clients.ClientSet{KubeClient: client}, "kind", "worker-1", nil, attachedTab(), func() {})
 }
 
 // changes lists what a start created and deleted, by verb and namespace.
@@ -129,7 +129,7 @@ func TestSweepEndedDeletesOnlyEndedShellPodsOfItsNamespace(t *testing.T) {
 		pod.CreationTimestamp = metav1.NewTime(time.Now().Add(-age))
 		return pod
 	}
-	liveShells.Store(name("ours"), struct{}{})
+	liveShells.Store(name("ours"), make(chan struct{}))
 	t.Cleanup(func() { liveShells.Delete(name("ours")) })
 	kube := fake.NewSimpleClientset(
 		shellPod(name("succeeded"), "shells", corev1.PodSucceeded, shellLabels), shellPod(name("failed"), "shells", corev1.PodFailed, shellLabels),
@@ -224,7 +224,7 @@ func TestACreateThatEndsAfterTheServerStoredThePodDeletesItUnlessTheServerRefuse
 			var done []error
 			pc := &types.PluginContext{Context: ctx, PluginConfig: nodeShellProvider(t, nil)}
 
-			require.NoError(t, runNodeShell(ctx, pc, &clients.ClientSet{KubeClient: deleteSpy{kube, &done}}, "kind", "worker-1", nil, attachedTab(), func() {}), "a start that fails is told, and ends cleanly")
+			require.NoError(t, runNodeShell(t.Context(), pc, &clients.ClientSet{KubeClient: deleteSpy{kube, &done}}, "kind", "worker-1", nil, attachedTab(), func() {}), "a start that fails is told, and ends cleanly")
 
 			assert.Len(t, podNames(t, kube), tc.left)
 			assert.Len(t, done, 1-tc.left, "the Pod is deleted unless the server refused it")
@@ -441,6 +441,7 @@ func TestAStartThatCannotRunIsToldInOneLabel(t *testing.T) {
 			assert.Equal(t, tc.want, lines[1])
 			assert.Empty(t, podNames(t, kube), "the Pod is deleted")
 			assert.Equal(t, reads > 0, live, "a shell is the process's own while its Pod is waited for")
+			FinishNodeShells(t.Context()) // another test's shell may still be in its delete
 			liveShells.Range(func(name, _ any) bool { t.Errorf("%v is live after its shell has ended", name); return true })
 		})
 	}
@@ -553,7 +554,7 @@ func TestAFailedCleanupIsTold(t *testing.T) {
 		})
 		kube.PrependReactor("delete", "pods", func(clienttesting.Action) (bool, runtime.Object, error) { return true, nil, tc.err })
 		lines, err := told(t, &clients.ClientSet{KubeClient: kube}, nil, tc.closed)
-		const left = `^Pod left running · omniview-node-shell-[0-9a-f]{8} · kube-system$`
+		const left = `^Privileged Pod left running on worker-1 · remove it with: kubectl delete pod omniview-node-shell-[0-9a-f]{8} -n kube-system$`
 		var end *exec.ExecError
 		switch name {
 		case "open":
@@ -581,7 +582,7 @@ func shellOf(t *testing.T, config settings.Provider, connection string) (namespa
 	defer cancel()
 	kube.PrependReactor("get", "pods", func(clienttesting.Action) (bool, runtime.Object, error) { cancel(); return false, nil, nil })
 	borrow := func(_ context.Context, _ resourcev2.AccessRoute, use func(context.Context, *clients.ClientSet) error) error {
-		return use(ctx, &clients.ClientSet{KubeClient: kube})
+		return use(t.Context(), &clients.ClientSet{KubeClient: kube})
 	}
 	pc := &types.PluginContext{Context: ctx, PluginConfig: config, Connection: &types.Connection{ID: connection}}
 	opts := exec.SessionOptions{Route: &resourcev2.AccessRoute{Connection: connection}, ResourceData: execResourceData(t, map[string]interface{}{"metadata": map[string]interface{}{"name": "worker-1"}})}

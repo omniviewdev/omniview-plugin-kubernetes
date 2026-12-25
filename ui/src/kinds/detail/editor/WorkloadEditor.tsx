@@ -230,13 +230,14 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
     saveState?.kind === 'saved' ? { icon: 'status-success', label: 'Saved', detail: waiting === undefined ? `The ${kind} was saved.` : 'Waiting for the stored object.' } :
     saveState?.kind === 'kept' ? saveState : undefined;
   const lockedNotice: Notice | undefined = locked === undefined ? undefined : { icon: 'lock', label: 'Read-only', detail: locked };
-  const printed = outcome ?? lockedNotice;
+  // What a press of "Check changes" found wrong is printed too: the badge alone is a red dot.
+  const failedCheck: Notice | undefined = checked?.kind === 'invalid' ? { icon: 'status-error', label: 'Check failed', detail: checked.message } : undefined;
+  const printed = outcome ?? lockedNotice ?? failedCheck;
   const notice: Notice | undefined = printed ?? (
     displayed !== undefined && displayed.coverage.kind !== 'complete' ? { icon: 'status-info', label: 'Partial read', detail: `Only part of this ${kind} was read, so it cannot be saved.` } :
     relation === 'changed' ? { icon: 'status-warning', label: `Live ${kind} changed`, detail: 'Your draft is kept. Save applies your edits to the latest object, or compare first.' } :
     relation === 'replaced' ? { icon: 'status-warning', label: `${kind} replaced`, detail: `Your draft belongs to the previous ${kind}.` } :
     relation === 'unavailable' ? { icon: 'status-warning', label: 'Live source unavailable', detail: 'Your draft is kept.' } :
-    checked?.kind === 'invalid' ? { icon: 'status-error', label: 'Check failed', detail: checked.message } :
     checked?.kind === 'valid' ? { icon: 'status-success', label: 'Local checks passed', detail: `YAML and ${kind} identity checked locally. Nothing was sent to the cluster.` } :
     checked?.kind === 'unchanged' ? { icon: 'status-info', label: `No ${kind} fields changed`, detail: 'Only comments or formatting changed.' } :
     assist.kind === 'unavailable' ? { icon: 'status-warning', label: 'Schema assistance unavailable', detail: 'Schema validation and completions are unavailable for this source.' } : undefined);

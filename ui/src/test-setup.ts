@@ -34,6 +34,9 @@ Object.defineProperty(window, 'matchMedia', {
   }),
 });
 
+// jsdom has no canvas: it answers null and prints "Not implemented" at each call. It answers null here without the text: the kit's tables then measure text with their estimate, as they did.
+HTMLCanvasElement.prototype.getContext = () => null;
+
 // jsdom has no modal dialog: a stand-in opens the element, as the kit's own tests do. What a modal does in a real engine (the top layer, the focus, Escape) is checked on the real host.
 const dialog = HTMLDialogElement.prototype as unknown as { showModal?: () => void; close?: () => void };
 dialog.showModal ??= function showModal(this: HTMLDialogElement) {
