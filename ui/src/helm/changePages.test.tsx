@@ -1595,6 +1595,14 @@ describe('an upgrade and an install', () => {
       expect(opened.at(-1)?.page).toBe('helm-upgrade');
     });
 
+    it('says why no rollback began, though there is no run of one', async () => {
+      const options = { wait: 'workloads', timeoutSeconds: 300, onFailure: 'rollback' };
+      await follow(upgrades.run('failed', { ended: '2026-12-23T19:10:09Z', options, outcome: { code: 'timedOut', text: 'Timed out while the computer slept.', applied: 1, notApplied: 1, unknown: 0, stillRunning: [], notReady: [], rolledBack: 'refused', rollbackReason: 'The computer slept past the time of this run, so nothing more is changed without a person.' }, record: { revision: 8, status: 'failed', settled: true, previous: { revision: 6, status: 'deployed' } } }));
+      expect(status()).toContain('Timed out while the computer slept');
+      expect(status()).toContain('Rollback refused: The computer slept past the time of this run');
+      expect(buttons('Review rollback to r6…')).toHaveLength(1);
+    });
+
     it.each([
       ['succeeded', real.succeeded, [[2, 'deployed'], [1, 'superseded']], ['Upgraded to web 2.0.0', 'r2 deployed', 'r1 superseded'], ['failed', 'Rollback']],
       ['failed in a hook', real.hookFailed, [[2, 'failed'], [1, 'deployed']], ['Hook web-hook failed', 'Nothing changed', 'r1 still deployed', 'Rollback not needed'], ['Rolled back', '0/3']],

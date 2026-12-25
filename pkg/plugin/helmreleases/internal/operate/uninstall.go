@@ -634,7 +634,7 @@ func (x *execution) uninstall(config *action.Configuration) error {
 	x.begin(atRecord, atRecord)
 	x.was = x.last.Info
 	x.change(func() { x.marker = x.was.LastDeployed })
-	if why := x.stoppedBy(); why != nil {
+	if why := x.wakes(); why != nil {
 		return why
 	}
 	info := *x.was
@@ -782,7 +782,7 @@ func (c *client) areGone(limit time.Duration) error {
 		ids[i] = x.names[placeOf(made.Info)]
 	}
 	now := time.Now()
-	x.await(&waiting{"deletion", ids, now, now.Add(limit)})
+	x.await(&waiting{"deletion", ids, x.from.clock.For(limit)})
 	defer x.await(nil)
 	for {
 		for _, made := range slices.Clone(x.built) {
@@ -794,8 +794,9 @@ func (c *client) areGone(limit time.Duration) error {
 			x.end(atWait, passed, "", "")
 			return nil
 		}
-		if why := x.stoppedBy(); why != nil {
-			x.end(atWait, failed, stopped, "It was stopped.")
+		if why := x.wakes(); why != nil {
+			result, text := x.stoppedStep()
+			x.end(atWait, failed, result, text)
 			return why
 		}
 		if time.Since(now) > limit {
@@ -823,9 +824,12 @@ func (x *execution) settleAway(err error) {
 		x.nothing(err, x.stoppedBy())
 		return
 	}
+	why := x.wakes()
 	x.change(func() { x.phase = atResult }) // From here on nobody can stop it.
 	x.begin(atResult, atResult)
-	why := x.stoppedBy()
+	if why == nil {
+		why = x.stoppedBy()
+	}
 	x.recounts()
 	x.leavesClaims()
 	if x.taken {
@@ -838,10 +842,9 @@ func (x *execution) settleAway(err error) {
 	}
 	code, text := x.failure.code, x.failure.text
 	switch {
+	case why == errBySleep && text != "": // It had failed before.
 	case why != nil:
-		if code, text = stopCode(why), "Stopped in Omniview."; why == errByClosing {
-			text = "The connection was closed."
-		}
+		_, code, text = toldStop(why)
 	case text == "":
 		told := explain(err, "the objects of the release")
 		if code, text = "applyFailed", because(told, "the uninstall failed"); told.away {
@@ -860,7 +863,7 @@ func (x *execution) settleAway(err error) {
 	x.end(atResult, passed, "", "")
 	state := failed
 	if why != nil {
-		state = stopped
+		state, _, _ = toldStop(why)
 	}
 	x.conclude(state, &outcome{code: code, text: text, notReady: x.failure.notReady})
 }
@@ -964,6 +967,9 @@ func (x *execution) purge(m mark) string {
 		err := x.still()
 		if x.taken {
 			return ""
+		}
+		if x.overslept() { // Also during that question.
+			return "The computer slept past the time of this run, so the history was not deleted."
 		}
 		if err == nil {
 			ctx, cancel := context.WithTimeout(x.reads.ends, readFor)

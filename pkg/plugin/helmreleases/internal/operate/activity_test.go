@@ -13,6 +13,8 @@ import (
 
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	sdk "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/limit"
 )
 
 func (r *Run) activityNow() *sdk.ActivityRun {
@@ -167,9 +169,9 @@ func TestTheActivityOfAnUpgradeThatWasRolledBackHasBothParts(t *testing.T) {
 // While the run waits, a workload with failing Pods is held up and did not fail. The phase says when the run gives up.
 func TestTheActivityOfARunThatWaits(t *testing.T) {
 	r := &Run{plan: &plan{op: upgrades}, condition: running, phase: atWait, started: time.Now()}
-	until := time.Now().Add(5 * time.Minute)
+	wait := limit.Clock{}.For(5 * time.Minute)
 	r.steps = []step{{id: atCheck, phase: atCheck, kind: "check", state: passed}, {id: atWait, phase: atWait, kind: "wait", state: active, started: r.started}, {id: atResult, phase: atResult, kind: "result", state: queued}}
-	r.waits = &waiting{what: "workloads", since: r.started, until: until}
+	r.waits = &waiting{what: "workloads", limit: wait}
 	r.rollout = rolls_(
 		workload("bad", 1, []map[string]any{podThat("bad-1", "failing", "reason", "Crashed")}, nil),
 		workload("good", 1, []map[string]any{podThat("good-1", "ready")}, nil),
@@ -178,7 +180,7 @@ func TestTheActivityOfARunThatWaits(t *testing.T) {
 	run := r.activityNow()
 	valid(t, run)
 	expect(t, phasesOf(run), []string{"Prepare: done", "Readiness: running", "Record result: waiting"})
-	expect(t, run.Phases[1].Until, until.UTC().Format(time.RFC3339))
+	expect(t, run.Phases[1].Until, wait.Until().UTC().Format(time.RFC3339))
 	expect(t, groupsOf(run), []string{"wait | Deployment bad blocked Crashed 0+1/1 old 0", "wait | Deployment good done  1+0/1 old 0", "wait | Deployment rolling running  1+0/2 old 1"})
 }
 

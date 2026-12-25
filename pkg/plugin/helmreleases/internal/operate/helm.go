@@ -106,7 +106,13 @@ func (r *Run) work(leased context.Context, access way.Changing) {
 	x := &execution{Run: r, leased: leased, access: access, acting: acting, reads: newLane(whole, access.Looking(), r.Key.Namespace), open: make(map[int]*release.Release), until: waits, names: make(map[string]string), who: make(map[string]*identity)}
 	r.rolls = newRolls(leased, r, r.sees, access.Looking())
 	defer r.rolls.end()
-	x.acts = newActor(acting, access, r.Key.Namespace, x.still)
+	x.acts = newActor(acting, access, r.Key.Namespace, func() error {
+		if err := x.still(); err != nil {
+			return err
+		}
+		return x.wakes() // The computer can have slept during that question too.
+	})
+	go r.looksAwake(whole)
 	r.onStop(func(why error) {
 		x.acts.close(why)
 		cancel()
@@ -130,7 +136,7 @@ func (r *Run) work(leased context.Context, access way.Changing) {
 	if differs, err := fence(waits); err != nil || differs != "" {
 		switch {
 		case r.stoppedBy() != nil:
-			r.finish(stopped, stopCode(r.stoppedBy()), "Stopped before the first change.")
+			r.nothingDone(r.stoppedBy())
 		case err != nil:
 			r.finish(refused, "clusterLost", because(explain(err, "the objects of the release"), "the plan could not be checked again"))
 		default:
@@ -170,14 +176,14 @@ func (x *execution) breaks(why any) error {
 	return errBroken
 }
 
-func stopCode(why error) string {
-	switch why {
-	case errByClosing:
-		return "connectionClosed"
-	case errByOther:
-		return "takenOver"
+// nothingDone ends a run that was stopped before it changed anything.
+func (r *Run) nothingDone(why error) {
+	state, code, _ := toldStop(why)
+	if why == errBySleep {
+		r.finish(refused, code, "Timed out while the computer slept. Nothing was changed.")
+		return
 	}
-	return "stoppedByPerson"
+	r.finish(state, code, "Stopped before the first change.")
 }
 
 func (o *object) place() string {
@@ -321,7 +327,7 @@ func (x *execution) helm() error {
 	config.RESTClientGetter = x.acts.getter
 	config.KubeClient = &client{Client: x.acts.client, x: x}
 	config.HookOutputFunc = func(_, _, _ string) io.Writer { return io.Discard }
-	x.seen = &revisions{seen: make(map[string]string), patient: true, ends: x.reads.ends, lost: func(string) { x.lose() }, halted: func() bool { return x.stoppedBy() != nil }}
+	x.seen = &revisions{seen: make(map[string]string), patient: true, ends: x.reads.ends, lost: func(string) { x.lose() }, halted: func() bool { return x.wakes() != nil }}
 	x.records = x.store.driver(x.seen)
 	config.Releases = storage.Init(recorder{x.records, x})
 	config.Releases.SetLogger(silent)
@@ -436,7 +442,7 @@ func (d recorder) Create(key string, given releaser.Releaser) error {
 		x.last = r
 		return nil
 	}
-	if why := x.stoppedBy(); why != nil {
+	if why := x.wakes(); why != nil {
 		return why
 	}
 	x.last = r
@@ -508,7 +514,7 @@ func (x *execution) wrote(r *release.Release) {
 	x.change(func() {
 		switch r.Version {
 		case x.plan.result():
-			x.status, x.settled = r.Info.Status.String(), !r.Info.Status.IsPending()
+			x.status, x.settled = r.Info.Status.String(), !pending(r.Info.Status.String())
 		case x.plan.deployed.revision:
 			x.former = r.Info.Status.String()
 		}
@@ -518,7 +524,7 @@ func (x *execution) wrote(r *release.Release) {
 // settle leaves no record pending that this run made, and says how it ended.
 func (x *execution) settle(err error) {
 	defer working.Delete(x.record)
-	why := x.stoppedBy()
+	why := x.wakes()
 	if !x.made {
 		x.nothing(err, why)
 		return
@@ -541,11 +547,9 @@ func (x *execution) settle(err error) {
 		x.end(atResult, failed, "", "The release is another client's now.")
 		x.finish(stopped, "takenOver", "The release was uninstalled, or another client changed it, so Omniview stopped.")
 		return
+	case why == errBySleep && first != "": // It had failed before. Only what follows a failure is left out.
 	case why != nil:
-		code, first = stopCode(why), "Stopped in Omniview."
-		if why == errByClosing {
-			first = "The connection was closed."
-		}
+		_, code, first = toldStop(why)
 	case first == "":
 		told := explain(err, x.store.resource()+" in "+x.Key.Namespace)
 		if code, first = "applyFailed", because(told, "the "+x.plan.op.name+" failed"); told.away {
@@ -588,7 +592,8 @@ func (x *execution) settle(err error) {
 	how := &outcome{code: code, notReady: x.failure.notReady}
 	state := failed
 	if why != nil {
-		state = stopped
+		state, _, _ = toldStop(why)
+		x.leavesUndo(why, how)
 	} else if x.plan.options.OnFailure == RollBack {
 		how.rolledBack, how.reason = x.goBack(settled)
 	} else if x.plan.options.OnFailure == Uninstall && len(x.built) != 0 {
@@ -635,12 +640,27 @@ func (x *execution) write() {
 	}
 }
 
+// leavesUndo says that what was chosen for a failure is left to a person.
+func (x *execution) leavesUndo(why error, how *outcome) {
+	switch {
+	case why != errBySleep:
+	case x.plan.options.OnFailure == RollBack && x.touched():
+		how.rolledBack, how.reason = refused, notAlone
+	case x.plan.options.OnFailure == Uninstall && len(x.built) != 0:
+		how.uninstalled, how.reason = refused, notAlone
+	}
+}
+
 // nothing ends a run that did not even store its record.
 func (x *execution) nothing(err, why error) {
 	made := len(x.built) != 0 // The namespace of an install.
 	switch {
 	case made && why != nil:
-		x.finish(stopped, stopCode(why), "Stopped. Only the namespace was made.")
+		state, code, text := toldStop(why)
+		if why != errBySleep {
+			text = "Stopped."
+		}
+		x.finish(state, code, text+" Only the namespace was made.")
 	case made && !errors.Is(err, errUnsure):
 		x.finish(failed, "denied", because(explain(err, x.store.resource()+" in "+x.Key.Namespace), "only the namespace was made"))
 	case x.failure.text != "": // The namespace could not be made.
@@ -653,7 +673,7 @@ func (x *execution) nothing(err, why error) {
 		x.change(func() { x.status = unknown })
 		x.finish(unknown, "recordUnknown", "The answer of the cluster was lost, so revision "+strconv.Itoa(x.plan.result())+" can be stored as "+x.plan.op.pending.String()+".")
 	case why != nil:
-		x.finish(stopped, stopCode(why), "Stopped before the first change.")
+		x.nothingDone(why)
 	case x.plan.op == uninstalls && x.taken:
 		x.finish(refused, "recordTaken", "Another client changed the release. Nothing was deleted.")
 	case errors.Is(err, errTaken):
@@ -682,7 +702,7 @@ func (c *client) halted() error {
 	if c.x.stuck { // Helm would go on with the last hooks of an uninstall.
 		return errNotGone
 	}
-	return c.x.stoppedBy()
+	return c.x.wakes()
 }
 
 func (c *client) step(list kube.ResourceList) string {
@@ -790,7 +810,8 @@ func (c *client) phase() string {
 func (c *client) hookFailed(id, result, code, text string) {
 	x := c.x
 	if x.stoppedBy() != nil {
-		x.end(id, failed, stopped, "It was stopped.")
+		result, text := x.stoppedStep()
+		x.end(id, failed, result, text)
 		return
 	}
 	x.mu.Lock()
@@ -1106,12 +1127,11 @@ type waiter struct {
 
 func (w waiter) await(what string, list kube.ResourceList, limit time.Duration) func() {
 	x := w.c.x
-	now := time.Now()
 	objects := make([]string, len(list))
 	for i, info := range list {
 		objects[i] = x.names[placeOf(info)]
 	}
-	x.await(&waiting{what, objects, now, now.Add(limit)})
+	x.await(&waiting{what, objects, x.from.clock.For(limit)})
 	return func() { x.await(nil) }
 }
 
@@ -1168,7 +1188,8 @@ func (w waiter) WaitWithJobs(targets kube.ResourceList, limit time.Duration) (er
 		return nil
 	}
 	if x.stoppedBy() != nil {
-		x.end(atWait, failed, stopped, "It was stopped.")
+		result, text := x.stoppedStep()
+		x.end(atWait, failed, result, text)
 		return err
 	}
 	var open, named []string

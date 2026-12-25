@@ -776,7 +776,7 @@ func TestARecoveryMarksOnlyWhatWasReviewed(t *testing.T) {
 func TestAPlanExpires(t *testing.T) {
 	l := newLab(t)
 	given := input(t, l.planned(options()))
-	l.plans[0].expires = time.Now()
+	l.plans[0].expires = l.clock.For(0)
 	_, err := l.Rollback(t.Context(), l.api, shop, given)
 	expect(t, sdk.ErrorCode(err), "CONFLICT")
 	expect(t, l.wrote(), []string(nil))

@@ -342,13 +342,12 @@ func (x *execution) makeDefinitions() error {
 
 // established waits until the kinds of new definitions are served, and has the clients learn them.
 func (x *execution) established(made []*crd) error {
-	now := time.Now()
-	until := now.Add(establishFor)
+	limit := x.from.clock.For(establishFor)
 	ids := make([]string, len(made))
 	for i, c := range made {
 		ids[i] = definitionID(c.name)
 	}
-	x.await(&waiting{"definitions", ids, now, until})
+	x.await(&waiting{"definitions", ids, limit})
 	defer x.await(nil)
 	for _, c := range made {
 		group, kind := kindOf(c.stated)
@@ -369,10 +368,10 @@ func (x *execution) established(made []*crd) error {
 					break
 				}
 			}
-			if why := x.stoppedBy(); why != nil {
+			if why := x.wakes(); why != nil {
 				return why
 			}
-			if time.Now().After(until) {
+			if limit.Over() {
 				text := "The cluster does not serve " + c.name + " after " + minutes(establishFor) + "."
 				x.end(definitionStep(c.name), failed, "created", text)
 				x.failure = outcome{code: "applyFailed", text: text}
@@ -489,7 +488,7 @@ func (x *execution) takeAway(settled bool) (how, why string) {
 	defer cancel()
 	goes, err := losses(ctx, x.reads.plain, x.Key, risks)
 	if x.stoppedBy() != nil {
-		return stopped, "Stopped."
+		return x.notUndone()
 	}
 	if err != nil {
 		return refused, "Nobody could read what data goes with it."
@@ -502,6 +501,9 @@ func (x *execution) takeAway(settled bool) (how, why string) {
 	}
 	if err := x.still(); err != nil {
 		return failed, "The release was changed by another client."
+	}
+	if x.wakes() != nil { // Also during that question.
+		return x.notUndone()
 	}
 	name := keyOf(x.Key.Name, x.plan.result())
 	end, stop := context.WithTimeout(x.reads.ends, readFor)
@@ -535,7 +537,7 @@ func (x *execution) deletes(going []built) (how, why string) {
 	}()
 	for _, made := range going {
 		if x.stoppedBy() != nil {
-			return stopped, "Stopped."
+			return x.notUndone()
 		}
 		info := made.Info
 		asked++
@@ -546,7 +548,7 @@ func (x *execution) deletes(going []built) (how, why string) {
 		_, errs := x.acts.client.Delete(kube.ResourceList{info}, metav1.DeletePropagationBackground)
 		if err := errors.Join(errs...); err != nil && !attempt.missing && !attempt.lost { // Whether a lost one was done is seen below.
 			if x.stoppedBy() != nil {
-				return stopped, "Stopped."
+				return x.notUndone()
 			}
 			if attempt.other != "" {
 				return failed, objectName(info) + " " + attempt.other + ", so it was not deleted."
@@ -558,8 +560,8 @@ func (x *execution) deletes(going []built) (how, why string) {
 	for _, made := range going {
 		info := made.Info
 		for !x.isGone(info, made.uid) {
-			if x.stoppedBy() != nil {
-				return stopped, "Stopped."
+			if x.wakes() != nil {
+				return x.notUndone()
 			}
 			if time.Now().After(until) {
 				return failed, objectName(info) + " is still being deleted."
