@@ -30,6 +30,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/way"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/limit"
 )
 
 const (
@@ -96,7 +97,7 @@ type plan struct {
 	op         *operation
 	key        Key
 	storage    string
-	expires    time.Time
+	expires    limit.Limit
 	options    Options
 	// input is what a run has to bring, to the letter.
 	input map[string]any
@@ -1315,7 +1316,7 @@ func (w *work) summary(counts map[string]int) string {
 func (o *Operations) keep(w *work) (*plan, map[string]any) {
 	now := time.Now()
 	p := &plan{
-		id: rand.Text(), op: w.op, key: w.key, storage: w.store.kind, expires: now.Add(planLives), options: w.Options, head: w.headMark, target: w.targetMark, deployed: w.deployedMark, base: w.baseMark,
+		id: rand.Text(), op: w.op, key: w.key, storage: w.store.kind, expires: o.clock.For(planLives), options: w.Options, head: w.headMark, target: w.targetMark, deployed: w.deployedMark, base: w.baseMark,
 		onServer: w.onServer, objects: w.objects, hooks: w.hooks, sends: w.sends, session: w.from.Session(), other: w.other, hooked: w.hooked, agreed: w.agreesTo(), moved: w.moved, becomes: w.becomes, adopts: w.adopts, who: w.who, risks: w.risks, lost: w.lost, undone: w.undone,
 	}
 	counts := map[string]int{create: 0, change: 0, same: 0, remove: 0, keep: 0, notOurs: 0, gone: 0, unknown: 0}
@@ -1402,7 +1403,7 @@ func (o *Operations) keep(w *work) (*plan, map[string]any) {
 	p.digest = o.sum(parts)
 	basis = cmp.Or(basis, p.digest) // Without templates the same change is the same plan.
 	answer := map[string]any{
-		"operation": w.op.name, "plan": p.id, "digest": p.digest, "basis": basis, "made": stamp(now), "expires": stamp(p.expires),
+		"operation": w.op.name, "plan": p.id, "digest": p.digest, "basis": basis, "made": stamp(now), "expires": stamp(p.expires.Until()),
 		"release": map[string]any{"namespace": w.key.Namespace, "name": w.key.Name}, "storage": w.store.kind, "apply": apply,
 		"head": revisionAnswer(w.headMark, w.head), "deployed": revisionAnswer(w.deployedMark, w.deployed), "result": int64(p.result()),
 		"options": w.answer(), "ready": ready, "summary": summary, "counts": tally, "objects": objects, "hooks": hooks, "limits": w.limits(), "warnings": warnings, "checks": checks,

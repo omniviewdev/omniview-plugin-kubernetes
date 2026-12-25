@@ -157,6 +157,8 @@ func (r *Run) tellsStage(p *sdk.ActivityPhase, steps []*step) {
 		p.State = sdk.ActivityWaiting
 	}
 	switch {
+	case p.State == sdk.ActivitySkipped && r.why == errBySleep:
+		p.Reason = reasonTimeout
 	case p.State == sdk.ActivitySkipped && r.why != nil:
 		p.Reason = reasonStopped
 	case p.State == sdk.ActivityRunning && r.condition == stopping:
@@ -166,7 +168,7 @@ func (r *Run) tellsStage(p *sdk.ActivityPhase, steps []*step) {
 	if p.State != sdk.ActivityRunning {
 		p.Ended = moment(ended)
 	} else if r.waits != nil {
-		p.Until = moment(r.waits.until)
+		p.Until = moment(r.waits.limit.Until())
 	}
 }
 

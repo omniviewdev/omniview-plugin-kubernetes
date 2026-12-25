@@ -16,6 +16,7 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/way"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/limit"
 )
 
 const (
@@ -54,6 +55,8 @@ var together atomic.Int32
 // Operations are the plans and runs of one connection. They live in memory alone, and outlive a reconnect.
 type Operations struct {
 	secret []byte
+	// clock is the one on the wall. It goes on while the computer sleeps.
+	clock limit.Clock
 
 	mu       sync.Mutex
 	plans    []*plan
@@ -70,17 +73,16 @@ func New() *Operations {
 
 func (o *Operations) remember(p *plan) {
 	// A plan of an upgrade holds the values that a person typed. They go when it cannot be used any more.
-	time.AfterFunc(time.Until(p.expires), func() {
+	time.AfterFunc(p.expires.Left(), func() {
 		o.mu.Lock()
 		defer o.mu.Unlock()
 		o.plans = slices.DeleteFunc(o.plans, func(other *plan) bool { return other == p })
 	})
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	now := time.Now()
 	held := o.plans[:0]
 	for _, other := range o.plans {
-		if now.Before(other.expires) {
+		if !other.expires.Over() {
 			held = append(held, other)
 		}
 	}
@@ -116,7 +118,7 @@ func (o *Operations) approve(key Key, input map[string]any, op *operation) (*pla
 		}
 	}
 	switch {
-	case found == nil || !time.Now().Before(found.expires):
+	case found == nil || found.expires.Over():
 		return nil, refusal("CONFLICT", "plan", "This plan was used, is older than 15 minutes, or Omniview was restarted. Plan again. Nothing was changed.")
 	case found.key != key || found.op != op || !reflect.DeepEqual(found.input, input):
 		return nil, invalid("plan", "This is not what the plan says. Nothing was changed.")
@@ -138,7 +140,7 @@ func (o *Operations) giveBack(p *plan) {
 	o.release(p.key)
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if time.Now().Before(p.expires) {
+	if !p.expires.Over() {
 		o.plans = append(o.plans, p)
 	}
 }
@@ -261,7 +263,10 @@ func (o *Operations) Stop(key Key, id string) (map[string]any, error) {
 }
 
 var (
-	errByPerson  = errors.New("stopped in Omniview")
+	errByPerson = errors.New("stopped in Omniview")
+	// errBySleep ends a run whose time passed while the computer slept. Hours later the cluster is not what it was, so
+	// nothing is changed by itself any more, and no rollback starts.
+	errBySleep   = errors.New("timed out while the computer slept")
 	errByClosing = errors.New("the connection was closed in Omniview")
 	errByOther   = errors.New("another client changed the record")
 )

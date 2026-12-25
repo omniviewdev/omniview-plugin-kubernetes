@@ -460,7 +460,7 @@ export function undoneFace(run: LiveRun): Face | undefined {
     case 'unknown': return face('attention', 'Uninstall result unknown');
     default: { const why = outcome.uninstallReason ? `: ${brief(outcome.uninstallReason)}` : ''; return face(outcome.uninstalled === 'failed' ? 'error' : outcome.uninstalled === 'refused' ? 'attention' : 'stopped', `Uninstall ${outcome.uninstalled}${why}`); }
   }
-  const to = rollback?.to === undefined ? '' : ` to ${rev(rollback.to)}`, why = rollback?.outcome?.text ? `: ${brief(rollback.outcome.text)}` : '';
+  const to = rollback?.to === undefined ? '' : ` to ${rev(rollback.to)}`, because = rollback?.outcome?.text ?? outcome.rollbackReason, why = because ? `: ${brief(because)}` : '';
   switch (outcome.rolledBack) {
     case undefined: return undefined;
     case 'no': return options.onFailure !== 'rollback' || (state !== 'failed' && outcome.applied === 0) || outcome.code === 'deployed' ? undefined

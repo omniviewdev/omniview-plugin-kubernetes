@@ -715,7 +715,7 @@ func TestAPlanIsForgottenWhenItExpires(t *testing.T) {
 		l.plans(upgradeOptions(), ofRepository("password: canary-typed"))
 		p := l.Operations.plans[0]
 		l.Operations.plans = nil
-		p.expires = time.Now().Add(20 * time.Millisecond)
+		p.expires = l.clock.For(20 * time.Millisecond)
 		l.remember(p)
 		time.Sleep(200 * time.Millisecond)
 		l.Operations.mu.Lock()
