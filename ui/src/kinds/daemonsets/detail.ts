@@ -9,7 +9,7 @@ import { annotationModels, labelModels } from '../detail/metadata';
 import { conditionInputs, detailMeta, podTemplateOf, selectorOf, templateSpecOf, statusBehind, strategyOf, type DetailMeta } from '../detail/object';
 import { facts, overviewModel, refFact, tagsFact, textFact, type KindOverview } from '../detail/overview';
 import { helmReleaseFact } from '../detail/provenance';
-import { selectorItems, strategyText, UPDATE_NOT_OBSERVED, type SelectorDetail, type StrategyDetail } from '../detail/text';
+import { selectorItems, strategyText, UPDATING, type SelectorDetail, type StrategyDetail } from '../detail/text';
 import { count, isObject, type Json } from '../object';
 
 import { daemonSetRow, type DaemonSetRow } from './row';
@@ -70,7 +70,7 @@ function nodeSelectorFact(labels: Readonly<Record<string, string>> | undefined):
  * (`behind`: `statusBehind`) says no count of Pods up to date, which would be against the older template.
  */
 function nodesOf({ desired, ready, updated }: DaemonSetRow, behind: boolean): string | undefined {
-  return desired === undefined || ready === undefined || updated === undefined ? undefined : `${ready}/${desired} ready · ${behind ? UPDATE_NOT_OBSERVED : `${updated} up to date`}`;
+  return desired === undefined || ready === undefined || updated === undefined ? undefined : `${ready}/${desired} ready · ${behind ? UPDATING : `${updated} up to date`}`;
 }
 
 export const daemonSetOverview = overviewModel((host, resolve): KindOverview => {

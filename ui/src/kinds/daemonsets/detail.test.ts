@@ -156,14 +156,14 @@ describe('a status that describes an older spec: the DaemonSet was changed and i
     expect(nodes(object)).toBe('1/1 ready · 1 up to date');
   });
 
-  it('says the update is not observed yet, and not how many are up to date, while the spec is ahead of what the controller has seen', () => {
-    expect(nodes({ ...object, metadata: { ...object.metadata, generation: generation + 1 } })).toBe('1/1 ready · update not observed yet');
-    expect(nodes({ ...object, metadata: { ...object.metadata, generation: generation + 7 } })).toBe('1/1 ready · update not observed yet');
+  it('says it is updating, and not how many are up to date, while the spec is ahead of what the controller has seen', () => {
+    expect(nodes({ ...object, metadata: { ...object.metadata, generation: generation + 1 } })).toBe('1/1 ready · updating');
+    expect(nodes({ ...object, metadata: { ...object.metadata, generation: generation + 7 } })).toBe('1/1 ready · updating');
   });
 
   it('says it of a status that has no observed generation at all: the controller has seen nothing yet', () => {
     const { observedGeneration: _, ...unobserved } = object.status;
-    expect(nodes({ ...object, status: unobserved })).toBe('1/1 ready · update not observed yet');
+    expect(nodes({ ...object, status: unobserved })).toBe('1/1 ready · updating');
   });
 
   it('says the Pods that are up to date again when the controller has seen the change', () => {

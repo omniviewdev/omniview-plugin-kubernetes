@@ -8,7 +8,7 @@ import { annotationModels, labelModels } from '../detail/metadata';
 import { conditionInputs, detailMeta, podTemplateOf, selectorOf, templateSpecOf, statusBehind, strategyOf, type DetailMeta } from '../detail/object';
 import { facts, overviewModel, refFact, tagsFact, textFact, type KindOverview } from '../detail/overview';
 import { helmReleaseFact } from '../detail/provenance';
-import { counted, selectorItems, strategyText, UPDATE_NOT_OBSERVED, type SelectorDetail, type StrategyDetail } from '../detail/text';
+import { counted, selectorItems, strategyText, UPDATING, type SelectorDetail, type StrategyDetail } from '../detail/text';
 import { count, flag, isObject, type Json } from '../object';
 
 import { deploymentRow, type DeploymentRow } from './row';
@@ -73,7 +73,7 @@ function replicasOf({ ready, updated }: DeploymentRow, { metadata, spec, status 
   const unavailable = status?.unavailableReplicas ?? 0;
   const older = statusBehind(metadata.generation, status?.observedGeneration);
   const behind =
-    spec.paused === true ? 'rollout paused' : unavailable > 0 ? `${unavailable} unavailable` : older ? UPDATE_NOT_OBSERVED : (updated ?? 0) < ready.total ? `${updated ?? 0} up to date` : 'up to date';
+    spec.paused === true ? 'rollout paused' : unavailable > 0 ? `${unavailable} unavailable` : older ? UPDATING : (updated ?? 0) < ready.total ? `${updated ?? 0} up to date` : 'up to date';
   return `${ready.ready}/${ready.total} ready · ${behind}`;
 }
 

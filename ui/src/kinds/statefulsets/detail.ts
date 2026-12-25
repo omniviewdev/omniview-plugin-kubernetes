@@ -7,7 +7,7 @@ import { annotationModels, labelModels } from '../detail/metadata';
 import { conditionInputs, detailMeta, podTemplateOf, selectorOf, templateSpecOf, statusBehind, strategyOf, type DetailMeta } from '../detail/object';
 import { facts, overviewModel, refFact, tagsFact, textFact, type KindOverview } from '../detail/overview';
 import { helmReleaseFact } from '../detail/provenance';
-import { retentionText, selectorItems, strategyText, UPDATE_NOT_OBSERVED, type RetentionDetail, type SelectorDetail, type StrategyDetail } from '../detail/text';
+import { retentionText, selectorItems, strategyText, UPDATING, type RetentionDetail, type SelectorDetail, type StrategyDetail } from '../detail/text';
 import { count, isObject, text, type Json } from '../object';
 
 import { statefulSetRow, type StatefulSetRow } from './row';
@@ -74,7 +74,7 @@ function replicasOf({ ready }: StatefulSetRow, { metadata, status }: StatefulSet
   }
 
   const updated = status?.updatedReplicas ?? 0;
-  const behind = statusBehind(metadata.generation, status?.observedGeneration) ? UPDATE_NOT_OBSERVED : updated < ready.total ? `${updated} up to date` : 'up to date';
+  const behind = statusBehind(metadata.generation, status?.observedGeneration) ? UPDATING : updated < ready.total ? `${updated} up to date` : 'up to date';
   return `${ready.ready}/${ready.total} ready · ${behind}`;
 }
 
