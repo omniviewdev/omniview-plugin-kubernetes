@@ -30,6 +30,7 @@ import { usePod, type PodView } from './data/usePod';
 import { useDebugContainer } from './debug/useDebugContainer';
 import { usePodForward } from './forward/command';
 import { podLogsCommand } from './logs/command';
+import { useMakingProblem } from './overview/making';
 import { podProblems } from './overview/problems';
 import { podOverview } from './overview/model';
 import { podView } from './overview/view';
@@ -112,6 +113,7 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
   const found = useMemo(() => (pod === undefined ? undefined : podProblems(pod)), [pod]);
   const usageNow = useUsageNow(plugin, record, podReferences, podUnbounded, found?.idle !== true);
   const usageHistory = usePodHistory(plugin, record);
+  const making = useMakingProblem(plugin, record, found?.making);
   useEffect(() => {
     if (state.kind === 'disconnected') {
       void connect();
@@ -210,7 +212,12 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
           resolve: detailTarget,
           release: releaseFact(release, pod.metadata.labels),
           usage: [...usageNow, ...usageHistory],
-          problem: problemSection(found?.problems ?? [], { of: 'Container', figure: 'Last exit' }, logsOf === undefined || logsOf.disabledReason !== undefined ? undefined : { label: 'Logs', onSelect: logsOf.onSelect }),
+          problem: problemSection(
+            making === undefined ? found?.problems ?? [] : [making],
+            { of: 'Container', figure: 'Last exit' },
+            logsOf === undefined || logsOf.disabledReason !== undefined ? undefined : { label: 'Logs', onSelect: logsOf.onSelect },
+            found?.covers,
+          ),
           ...(containers === undefined ? {} : { containers }),
           ...(placement === undefined ? {} : { placement }),
           secondaryTabs: {

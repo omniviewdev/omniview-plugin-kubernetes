@@ -1,6 +1,8 @@
 import type { Cell, StatusRole } from '@omniviewdev/kit';
 import type { DetailTableSection } from '@omniviewdev/runtime/ui/pages/v1';
 
+import { coveredText } from '../../podspec/command';
+
 import { notOk, type ConditionRow } from './conditions';
 
 // What is wrong with an object, said before everything else on its page: one table for every kind. It is drawn from the object the page already holds, so that nothing moves when it is there.
@@ -56,8 +58,24 @@ function columns({ of, figure }: ProblemHeadings): DetailTableSection<Problem>['
   return made;
 }
 
+/** A container's last words and the cluster's messages may hold a password: a problem stands at the top of the page, so none is shown, hovered or copied there. */
+function covered(problem: Problem): Problem {
+  const { detail, note } = problem;
+  return detail === undefined && note === undefined
+    ? problem
+    : { ...problem, ...(detail === undefined ? {} : { detail: coveredText(detail) }), ...(note === undefined ? {} : { note: coveredText(note) }) };
+}
+
+/** The ids of the checks whose findings a section already says, so that the page does not tell them again below. A host that does not know the member shows both. */
+type Covering = { readonly covers?: readonly string[] };
+
 /** The table of problems, full width and first, with the command that mends the first of them in its heading. Nothing for none. */
-export function problemSection(problems: readonly Problem[], headings: ProblemHeadings, action?: DetailTableSection<Problem>['action']): DetailTableSection<Problem> | undefined {
+export function problemSection(
+  problems: readonly Problem[],
+  headings: ProblemHeadings,
+  action?: DetailTableSection<Problem>['action'],
+  covers?: readonly string[],
+): (DetailTableSection<Problem> & Covering) | undefined {
   if (problems.length === 0) {
     return undefined;
   }
@@ -69,8 +87,9 @@ export function problemSection(problems: readonly Problem[], headings: ProblemHe
     ...(problems.length === 1 ? {} : { count: problems.length }),
     priority: PRIORITY,
     ...(action === undefined ? {} : { action }),
+    ...(covers === undefined ? {} : { covers }),
     columns: columns(headings),
-    rows: problems,
+    rows: problems.map(covered),
     getRowKey: ({ key }) => key,
   };
 }
@@ -97,6 +116,10 @@ export function conditionProblems(rows: readonly ConditionRow[]): readonly Probl
     };
   });
 }
+
+/** What was said last. */
+export const latestOf = <T extends { readonly at: number }>(said: readonly T[]): T | undefined =>
+  said.reduce<T | undefined>((latest, one) => (latest === undefined || one.at > latest.at ? one : latest), undefined);
 
 /** The headings of problems that are conditions. */
 export const CONDITION_HEADINGS: ProblemHeadings = { of: 'Condition', figure: 'Since' };

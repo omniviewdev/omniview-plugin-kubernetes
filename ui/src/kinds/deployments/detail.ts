@@ -81,6 +81,12 @@ function replicasOf({ ready, updated }: DeploymentRow, { metadata, spec, status 
 const REVISION = 'deployment.kubernetes.io/revision';
 const CHANGE_CAUSE = 'kubernetes.io/change-cause';
 
+/** The conditions that may be faults. A pause is the person's choice, and a rollout that still goes on is not available yet as it should not be. */
+function faults(conditions: readonly ConditionInput[] | undefined): readonly ConditionInput[] | undefined {
+  const rolling = conditions?.some(({ type, status, reason }) => type === 'Progressing' && status === 'True' && reason !== 'NewReplicaSetAvailable') === true;
+  return conditions?.filter(({ type, reason }) => reason !== 'DeploymentPaused' && !(rolling && type === 'Available'));
+}
+
 export const deploymentOverview = overviewModel((host, resolve): KindOverview => {
   const row = deploymentRow(host);
   const detail = deploymentDetail(host);
@@ -103,7 +109,7 @@ export const deploymentOverview = overviewModel((host, resolve): KindOverview =>
       textFact('minReady', 'Minimum ready time', spec.minReadySeconds === undefined || spec.minReadySeconds === 0 ? undefined : formatElapsed(spec.minReadySeconds)),
       helmReleaseFact(metadata),
     ),
-    sections: presentSections(problemSection(conditionProblems(conditionRows(status?.conditions)), CONDITION_HEADINGS)),
+    sections: presentSections(problemSection(conditionProblems(conditionRows(faults(status?.conditions))), CONDITION_HEADINGS)),
     conditions: conditionRows(status?.conditions),
     labels: labelModels(metadata.labels),
     annotations: annotationModels(metadata.annotations),

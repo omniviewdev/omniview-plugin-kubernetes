@@ -71,7 +71,16 @@ const holdsCredential = (name: string): boolean => looksLikeCredential(name) && 
 /**
  * What gives a credential away wherever it stands in a text (a shell's script is one argument). A shape: a login in an address, a bearer token or a basic login, and the tokens that say what they are (GitHub, GitLab, AWS, a signed web token).
  */
-const SHAPE = /[a-z][a-z0-9+.-]*:\/\/[^\s/@]*:[^\s/@]+@|[^\s:/@]+:[^\s@]+@(?:tcp|udp|unix)\(|\bbearer\s+[A-Za-z0-9._~+/-]{6,}|\bauthorization["']?\s*[:=]\s*["']?basic\s+[A-Za-z0-9+/]|\b(?:gh[opusr]_|github_pat_|glpat-)[A-Za-z0-9_-]{16,}|\bAKIA[0-9A-Z]{16}\b|\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/i;
+const SHAPES: readonly RegExp[] = [
+  /([a-z][a-z0-9+.-]*:\/\/[^\s/@]*:)[^\s/@]+(?=@)/,
+  /([^\s:/@]+:)[^\s@]+(?=@(?:tcp|udp|unix)\()/,
+  /(\bbearer\s+)[A-Za-z0-9._~+/-]{6,}/,
+  /(\bauthorization["']?\s*[:=]\s*["']?basic\s+)[A-Za-z0-9+/]+=*/,
+  /()\b(?:gh[opusr]_|github_pat_|glpat-)[A-Za-z0-9_-]{16,}/,
+  /()\bAKIA[0-9A-Z]{16}\b/,
+  /()\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/,
+];
+const SHAPE = new RegExp(SHAPES.map(({ source }) => source).join('|'), 'i');
 /** And a name that is given something: `NAME=x`, `NAME: x`, `"name": "x"`, or `--name x`. What it is given begins with anything but `$`, which names a variable; the word after a flag is no long flag. The name is the rule of every name. */
 const NAMED = [
   /(?<![\w./-])-{0,2}([A-Za-z_][\w.-]*)["']?\s*[=:]\s*(?=["']?[^\s"'$;&|,}])/g,
@@ -79,6 +88,25 @@ const NAMED = [
 ];
 
 const saysSecret = (text: string): boolean => SHAPE.test(text) || NAMED.some((named) => Array.from(text.matchAll(named)).some(([, name = '']) => holdsCredential(name)));
+
+/** What a name is given in a sentence: up to the next space, quote or separator. */
+const GIVEN = /^(["']?)[^\s"'&;|,}]+/;
+
+/** A text of many words, a log line or a message, with the mask where it holds a credential, by the same rule as a command line. */
+export function coveredText(text: string): string {
+  let covered = SHAPES.reduce((held, shape) => held.replace(new RegExp(shape.source, 'gi'), (_match, kept: string) => `${kept}${MASK}`), text);
+  for (const named of NAMED) {
+    // From the last to the first, so that what was found earlier keeps its place.
+    for (const found of Array.from(covered.matchAll(named)).reverse()) {
+      if (holdsCredential(found[1] ?? '')) {
+        const from = found.index + found[0].length;
+        covered = covered.slice(0, from) + covered.slice(from).replace(GIVEN, `$1${MASK}`);
+      }
+    }
+  }
+
+  return covered;
+}
 /** A flag whose value is the next argument: one dash or two, and a name of one letter or more. */
 const BARE_FLAG = /^--?([A-Za-z][\w.-]*)$/;
 /** An argument that is a flag itself, and so not the value of the one before it. */

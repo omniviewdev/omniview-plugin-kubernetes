@@ -2,12 +2,13 @@ import { useSignalEvents, type SignalEventRow } from '@omniviewdev/runtime/ui/v2
 import { useMemo } from 'react';
 
 import type { KindSections, KindSectionsInput } from '../definition';
-import { problemSection } from '../detail/problemSection';
+import { latestOf, problemSection } from '../detail/problemSection';
 import { member, text } from '../object';
 
-// Why a claim is not bound. The object says only that it waits: the reason is in what the cluster last said of it.
+// Why a claim is not bound. The object says only that it waits, which it may rightly do (for its first consumer, for a provisioner at work): what is wrong is in what the cluster said of it, so there is a problem only once it said so.
 
-const NO_EVENT = 'No event yet.';
+/** A warning, or that no volume can be found for the claim, which the cluster says in a plain event. */
+const tells = ({ severity, reason }: SignalEventRow): boolean => severity === 'warning' || reason === 'FailedBinding';
 
 export function useClaimProblem({ pluginID, shown }: KindSectionsInput): KindSections {
   const phase = text(member(member(shown?.record.body, 'status'), 'phase'));
@@ -22,16 +23,18 @@ export function useClaimProblem({ pluginID, shown }: KindSectionsInput): KindSec
       return [];
     }
 
+    const said = latestOf(read.events.filter(tells));
+    if (phase === 'Pending' && said === undefined) {
+      return [];
+    }
+
     const storageClass = text(member(member(shown.record.body, 'spec'), 'storageClassName'));
-    const said = read.events.reduce<SignalEventRow | undefined>((latest, event) => (latest === undefined || event.at > latest.at ? event : latest), undefined);
     const section = problemSection([{
       key: 'claim',
       word: phase,
       role: phase === 'Lost' ? 'error' : 'attention',
       subject: storageClass === undefined || storageClass === '' ? 'None' : storageClass,
-      // A line from the first frame, so that the reason that comes changes no height.
-      detail: said?.message ?? NO_EVENT,
-      ...(said === undefined ? {} : { note: said.message, at: said.at }),
+      ...(said === undefined ? {} : { detail: said.message, note: said.message, at: said.at }),
     }], { of: 'Storage class', figure: 'Since' });
     return section === undefined ? [] : [section];
   }, [waiting, phase, shown, read.events]);

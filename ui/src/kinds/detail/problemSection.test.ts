@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { conditionProblems, problemSection } from './problemSection';
+import { CONDITION_HEADINGS, conditionProblems, problemSection } from './problemSection';
 import { conditionRows } from './conditions';
 
 const AT = '2026-12-25T11:00:00Z';
@@ -27,6 +27,26 @@ describe('the Problem section', () => {
     const found = conditionProblems(conditionRows([unknown('MemoryPressure'), unknown('DiskPressure'), unknown('Ready')]));
 
     expect(found).toEqual([{ key: 'Ready:0', word: 'NodeStatusUnknown', role: 'attention', subject: 'Ready +2', detail: 'Kubelet stopped posting node status.', note: 'Kubelet stopped posting node status.', at: Date.parse(AT) }]);
+  });
+
+  it('covers a password in every place it can be read from', () => {
+    const said = 'cannot connect to postgres://admin:hunter2@db:5432 with PASSWORD=swordfish token: abc123xyz';
+    const section = problemSection([{ key: 'app', word: 'CrashLoopBackOff', role: 'error', subject: 'app', detail: said, note: `starting\n${said}` }], CONDITION_HEADINGS);
+    const row = section!.rows[0]!;
+
+    for (const secret of ['hunter2', 'swordfish', 'abc123xyz']) {
+      expect(JSON.stringify(row)).not.toContain(secret);
+      expect(JSON.stringify(section!.columns.map((column) => column.cell(row)))).not.toContain(secret);
+    }
+
+    expect(row.detail).toBe('cannot connect to postgres://admin:••••••••@db:5432 with PASSWORD=•••••••• token: ••••••••');
+  });
+
+  it('tells the page which checks it has already said', () => {
+    const one = { key: 'app', word: 'CrashLoopBackOff', role: 'error', subject: 'app' } as const;
+
+    expect(problemSection([one], CONDITION_HEADINGS, undefined, ['kubernetes/pod.crash-loop'])).toMatchObject({ covers: ['kubernetes/pod.crash-loop'] });
+    expect(problemSection([one], CONDITION_HEADINGS)).not.toHaveProperty('covers');
   });
 
   it('takes the conditions of an object that are not as they should be, with what they say', () => {
