@@ -119,7 +119,7 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 		switch {
 		case generation.Err() == nil || ctx.Context.Err() != nil:
 		case opened:
-			_ = tell("The connection ended. The Node shell is closed.")
+			_ = tell("\r\nThe connection ended. The Node shell is closed.") // below the shell's prompt
 		default:
 			_ = tell("The connection ended. No Node shell was started.")
 		}
