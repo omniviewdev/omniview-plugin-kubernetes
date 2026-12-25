@@ -588,8 +588,6 @@ func TestNativeActionConversionErrorsPropagate(t *testing.T) {
 	_, err := actionParams(input)
 	assert.Equal(t, "INVALID_REQUEST", resource.ErrorCode(err))
 	logger := zap.NewNop().Sugar()
-	_, err = NewReleaseResourcer(logger).executeRollback(nil, input)
-	assert.Equal(t, "INVALID_REQUEST", resource.ErrorCode(err))
 	_, err = NewRepoResourcerWithActions(logger).executeAdd(context.Background(), input)
 	assert.Equal(t, "INVALID_REQUEST", resource.ErrorCode(err))
 	_, err = NewChartResourcerWithActions(logger).executeGetValues(context.Background(), "repo", "chart", input)

@@ -56,9 +56,9 @@ func real(t *testing.T, server *kubetest.Server) {
 
 func realCluster(t *testing.T) (*kubetest.Server, *provider, context.Context, resource.ReadTarget) {
 	t.Helper()
-	server := kubetest.New(t)
+	server := kubetest.InMemory(t)
 	real(t, server)
-	p := testProvider(t, server.URL)
+	p := testProviderOn(t, server.Config)
 	ctx, target := start(t, p)
 	server.Requests()
 	return server, p, ctx, target

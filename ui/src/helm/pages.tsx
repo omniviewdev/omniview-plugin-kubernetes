@@ -2,19 +2,22 @@ import { LoadingBody, type LinkTarget } from '@omniviewdev/kit';
 import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
+import { takenBy } from './change';
 import type { ObjectTarget, ObjectVisual } from './contribution';
 import { useHolding } from './held';
-import { MAX_NAMESPACE_READS, namespacesOf as namesIn, useChosenConnection, useNamespaceScope, useRecordOpen } from './host';
-import { momentsOf } from './live';
-import { comparisonOf, factsOf, storedTextOf } from './record';
-import { compareOf, listOf, liveOf, manifestOf, projection, RELEASE_PAGE, RELEASE_VISUAL, releaseOf, RELEASES_PAGE, releasesNamed, releaseTarget } from './releases';
+import { MAX_NAMESPACE_READS, namespacesOf as namesIn, useNamespaceScope, useRecordOpen } from './host';
+import { runOfRelease } from './operations';
+import { comparisonOf } from './record';
+import { compareOf, INSTALL_PAGE, listOf, projection, RECOVERY_PAGE, RELEASE_PAGE, RELEASE_VISUAL, RELEASES_PAGE, releasesNamed, releaseTarget, ROLLBACK_PAGE, RUN_PAGE, UNINSTALL_PAGE, UPGRADE_PAGE } from './releases';
 import { listReading, missingOf, namespacesOf } from './snapshot';
-import { newestOf, useAsked, useLive, useNow, useRows, type PageConnection } from './source';
+import { useAsked, useRows, useRun } from './source';
+import { copy, keepList, listTarget, useKept, usePageConnection, useRelease, useStored, written } from './useRelease';
 import { askedText, pairOf } from './views/compared';
-import { homeOf, releaseTabs, valueOf, type Member, type Params, type ReleaseAct, type ReleaseListAct, type ReleaseListFacts, type ReleaseTab, type Revision, type StoredObject } from './views/facts';
+import { homeOf, releaseTabs, valueOf, type Member, type Params, type ReleaseAct, type ReleaseListAct, type ReleaseListFacts, type ReleaseTab, type Revision } from './views/facts';
 import { History } from './views/history';
 import { ReleaseList } from './views/list';
-import { listParams } from './views/listing';
+import { listParams, markStuck } from './views/listing';
+import { isActive } from './views/operations';
 import { Overview } from './views/overview';
 import { MissingRelease, ReleaseFrame } from './views/release';
 import { Resources } from './views/resources';
@@ -22,19 +25,6 @@ import { Topology } from './views/topology';
 import { rev } from './views/words';
 
 type PageProps = { readonly context: CustomPageContextV1 };
-
-const written = (params: Params): Record<string, string> => Object.fromEntries(Object.entries(params).filter((entry): entry is [string, string] => !!entry[1]));
-const copy = (text: string) => navigator.clipboard.writeText(text);
-/** The conditions that the list of a connection was left with. They are no part of a release's address: one release is one tab, wherever it was opened from. */
-const left = new Map<string, Record<string, string>>();
-const conditionsIn = (params: Params) => written(Object.fromEntries(listParams.map(key => [key, params[key]])));
-
-/** The connection that every page of the plugin reads for this route, by the name that all of them say. */
-function usePageConnection({ plugin, route }: CustomPageContextV1): PageConnection {
-  const { chosen, named, pending } = useChosenConnection(plugin, route.connection, 'none');
-  const id = chosen?.id, label = named ?? '';
-  return useMemo(() => ({ id, label, pending }), [id, label, pending]);
-}
 
 function useLayout({ columns }: CustomPageContextV1) {
   const none = useMemo(() => ({ subscribe: () => () => undefined, snapshot: () => undefined }), []);
@@ -59,11 +49,11 @@ export function Releases({ context }: PageProps) {
   const asking = useMemo(() => ({ fields: projection, instead: many ? chosen : undefined }), [chosen, many]);
   const { snapshot: whole, binding: answered, narrow, now, reading, refresh, refreshing, connection, needs } = useRows(plugin, connected, binding, asking);
   const snapshot = useMemo(() => many ? { ...whole, rows: whole.rows.filter(row => chosen.includes(row.namespace)) } : whole, [whole, many, chosen]);
-  const { rows, complete, state } = snapshot;
+  const { complete, state } = snapshot, rows = useMemo(() => markStuck(snapshot.rows, now), [snapshot.rows, now]);
   useHolding(binding, state.kind === 'ready' ? answered : undefined);
   const { waiting, layout } = useLayout(context);
 
-  useEffect(() => { if (id) left.set(id, conditionsIn(params)); }, [id, params]);
+  useEffect(() => { if (id) keepList(id, written(Object.fromEntries(listParams.map(key => [key, params[key]])))); }, [id, params]);
   const change = (next: Params) => { setParams(written({ ...params, ...next })); };
   const facts = useMemo((): ReleaseListFacts => ({
     connection, now, storage: [...new Set(rows.map(row => row.storage ?? 'Secrets'))].sort().reverse().join(' and ') || 'Secrets', state, reading: listReading(snapshot, reading), rows, complete,
@@ -75,6 +65,9 @@ export function Releases({ context }: PageProps) {
       const { page, params: name } = releaseTarget(release);
       openPage?.({ page, params: written({ ...name, tab }) });
     },
+    upgrade: openPage && (({ namespace, name }) => { openPage({ page: UPGRADE_PAGE, params: { namespace, name } }); }),
+    uninstall: openPage && (({ namespace, name }) => { openPage({ page: UNINSTALL_PAGE, params: { namespace, name } }); }),
+    install: openPage && (() => { openPage({ page: INSTALL_PAGE }); }),
     where: conditions => ({ page: RELEASES_PAGE, params: written(conditions) }),
     setParams: change,
   };
@@ -82,36 +75,17 @@ export function Releases({ context }: PageProps) {
   return <ReleaseList facts={facts} act={act} params={params} layout={layout} refreshing={refreshing} />;
 }
 
-/** The stored text of one object of one revision. Nothing is asked until a person opens it. */
-function useStored(plugin: string, record: Parameters<typeof manifestOf>[1] | undefined, release: { readonly namespace: string; readonly name: string }, revision: number | undefined, object: StoredObject | undefined) {
-  const { namespace, name } = release;
-  const binding = useMemo(() => record && revision && object ? manifestOf(plugin, record, revision, object) : undefined, [plugin, record, revision, object]);
-  const read = useCallback((body: unknown) => revision && object ? storedTextOf(body, { namespace, name }, revision, object) : undefined, [namespace, name, revision, object]);
-  const answer = useAsked(binding, `list secrets in ${namespace}`, read);
-  return binding && answer;
-}
-
-type ReleaseProps = PageProps & { readonly objectTarget: ObjectTarget; readonly objectVisual: ObjectVisual };
+export type ReleaseProps = PageProps & { readonly objectTarget: ObjectTarget; readonly objectVisual: ObjectVisual };
 export function Release({ context, objectTarget, objectVisual }: ReleaseProps) {
   useRecordOpen(context);
   const { plugin, route: { params: given }, setParams, openPage } = context;
-  const connected = usePageConnection(context);
-  const { id } = connected;
   const { namespace = '', name = '' } = given;
-  const wide = useMemo(() => releaseOf(plugin, id, namespace, name), [plugin, id, namespace, name]);
-  const { records, binding, snapshot, now: read, reading, refresh, refreshing, connection: connectedTo, needs, reach } = useRows(plugin, connected, wide);
+  const { id, facts: read, subject, snapshot, needs, reach, reading, followed, refresh, readAgain, refreshing } = useRelease(context, objectVisual);
+  // Of this release alone: a read of all runs would take the place of the one that its other pages make.
+  const { run } = useRun(useMemo(() => runOfRelease(plugin, id, { namespace, name }), [plugin, id, namespace, name]), reach), working = isActive(run);
+  const facts = useMemo(() => read?.pending && working ? { ...read, pending: { ...read.pending, stuck: false, run: { label: 'Omniview', seen: true } } } : read, [read, working]);
   const [opened, setOpened] = useState<Readonly<Record<string, boolean>>>({});
   const [last, setLast] = useState<Pick<Revision, 'number' | 'status'>>();
-  const [row] = snapshot.rows;
-  // The objects are read as the record is, and only for a release that is there.
-  const there = row !== undefined;
-  const { answer: live, followed, refresh: readAgain, refreshing: readingAgain } = useLive(useMemo(() => there && binding ? liveOf(binding) : undefined, [there, binding]), reach);
-  const record = row && records?.[0];
-  const body = record?.record.body;
-  const connection = useMemo(() => ({ ...connectedTo, objectVisual }), [connectedTo, objectVisual]);
-  const answer = valueOf(live);
-  const now = useNow(useMemo(() => newestOf([read, ...momentsOf(answer)]), [read, answer]));
-  const facts = useMemo(() => row && factsOf(row, body, { connection, now, reading, live, followed }), [row, body, connection, now, reading, live, followed]);
   if (facts && (last?.number !== facts.head.number || last.status !== facts.head.status)) setLast({ number: facts.head.number, status: facts.head.status });
   const release = { namespace, name };
   const tab: ReleaseTab = releaseTabs.find(item => item.id === given.tab)?.id ?? 'overview';
@@ -126,9 +100,6 @@ export function Release({ context, objectTarget, objectVisual }: ReleaseProps) {
   // A question is asked by the page that shows its answer, once, and it is about records that do not change any more.
   const pair = facts && tab === 'history' ? pairOf(facts, params, true) : undefined;
   const from = pair?.from?.number, to = pair?.shown.number;
-  // Every delivery of the record is another object. The question stays the same one.
-  const [subject, setSubject] = useState(record);
-  if (record && subject?.key !== record.key) setSubject(record);
   const compared = useAsked(useMemo(() => subject && from && to ? compareOf(plugin, subject, from, to) : undefined, [plugin, subject, from, to]), `list secrets in ${namespace}`,
     useCallback((answer: unknown) => from && to ? comparisonOf(answer, { namespace, name }, from, to) : undefined, [namespace, name, from, to]));
   const moved = compared.state === 'reading' ? undefined : valueOf(compared);
@@ -143,16 +114,25 @@ export function Release({ context, objectTarget, objectVisual }: ReleaseProps) {
   // An object of the release has its own page in the plugin, in the same connection.
   const home = facts ? homeOf(facts.release) : namespace;
   const object = useCallback((member: Member) => targetOf(member, home, objectTarget), [home, objectTarget]);
-  const openReleases = () => { openPage?.({ page: RELEASES_PAGE, params: left.get(id ?? '') }); };
+  const openReleases = () => { openPage?.(listTarget(id)); };
   if (!facts) {
     if (namespace && name && snapshot.state.kind === 'loading') return <LoadingBody label="Release" columns={2} />;
     return <MissingRelease release={namespace ? release : { namespace, name: '' }} state={missingOf(snapshot, needs)} last={last} openReleases={openReleases} retry={refresh}
-      search={() => { openPage?.(releasesNamed(name)); }} />;
+      search={() => { openPage?.(releasesNamed(name)); }} uninstall={takenBy(run, () => { openPage?.({ page: RUN_PAGE, params: release }); })} />;
   }
   // Each tab has parameters of its own. Only the release goes with them all.
   const at = (tab: ReleaseTab, more: Params = {}) => written({ ...release, tab: tab === 'overview' ? undefined : tab, ...more });
   const change = (next: Params) => { setParams(written({ ...given, ...next })); };
+  // A run that ended is the last thing that happened here only while its revision is the newest.
+  const shown = run?.source === 'live' && (run.result === facts.head.number || run.state === 'unknown' || working);
   const act: ReleaseAct = {
+    ...(openPage ? {
+      rollback: to => { openPage({ page: ROLLBACK_PAGE, params: { ...release, to: rev(to) } }); },
+      upgrade: () => { openPage({ page: UPGRADE_PAGE, params: release }); },
+      uninstall: () => { openPage({ page: UNINSTALL_PAGE, params: release }); },
+      openRun: shown ? () => { openPage({ page: RUN_PAGE, params: release }); } : undefined,
+      recover: facts.pending?.stuck ? () => { openPage({ page: RECOVERY_PAGE, params: release }); } : undefined,
+    } : {}),
     copy, openReleases,
     // What is followed comes by itself. The rest is asked for again.
     refresh: reading.state === 'live' && followed ? undefined : () => { if (reading.state !== 'live') refresh?.(); if (!followed) readAgain(); },
@@ -162,7 +142,7 @@ export function Release({ context, objectTarget, objectVisual }: ReleaseProps) {
     setParams: change,
     openManifest: (object, changed) => { change({ sheet: 'manifest', object, ...(changed ? { diff: '1', from: from ? rev(from) : undefined, to: to ? rev(to) : undefined } : { diff: undefined, at: rev(facts.coverage.revision) }) }); },
   };
-  return <ReleaseFrame facts={facts} act={act} params={params} tab={tab} refreshing={refreshing || readingAgain} asked={asked} texts={{ before, after }}>
+  return <ReleaseFrame facts={facts} act={act} params={params} tab={tab} refreshing={refreshing} asked={asked} texts={{ before, after }}>
     {tab === 'overview' ? <Overview facts={facts} act={act} params={params} /> : tab === 'resources' ? <Resources facts={facts} act={act} params={params} />
       : tab === 'topology' ? <Topology facts={facts} act={act} params={params} opened={opened} onOpened={setOpened} /> : <History facts={facts} act={act} params={params} compared={compared} arrived={arrived} />}
   </ReleaseFrame>;
@@ -170,11 +150,4 @@ export function Release({ context, objectTarget, objectVisual }: ReleaseProps) {
 /** The page of an object, unless the cluster said that it is not there. A hook names no API group, so nobody can say which kind it is. */
 function targetOf({ ref, relation, live }: Member, namespace: string, objectTarget: ObjectTarget) {
   return relation === 'hook' || live.state === 'absent' ? undefined : objectTarget({ ...ref, namespace: ref.namespace ?? namespace }) satisfies LinkTarget | undefined;
-}
-/** The same object of a manifest for as long as its name is the same, however often the facts are made again. */
-function useKept(object: StoredObject | undefined): StoredObject | undefined {
-  const [kept, setKept] = useState(object);
-  if (kept?.id === object?.id) return kept;
-  setKept(object);
-  return object;
 }

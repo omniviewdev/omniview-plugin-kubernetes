@@ -1,5 +1,5 @@
-import type { ReleaseAct, ReleaseFacts, Revision } from './facts';
-import { isPending, rev, staleSince } from './words';
+import { valueOf, type ReleaseAct, type ReleaseFacts, type Revision } from './facts';
+import { helmFace, isPending, rev, runningWord, staleSince, standingFace } from './words';
 
 export const chartLine = ({ chart, version }: Revision) => [chart, version].filter(Boolean).join(' ') || undefined;
 
@@ -8,17 +8,30 @@ export const isStateOld = ({ health, reading, observedAt }: ReleaseFacts) => hea
 
 export const isStale = ({ reading, now }: ReleaseFacts) => reading.state === 'stale' ? staleSince(reading.since, now) : undefined;
 
-/** An operation without a result and an object that cannot be read both stop a rollback and an upgrade alike. `text` fits in one line. */
+/** An operation goes on now, begun by this app or by any other client. */
+export const isRunning = ({ pending }: Pick<ReleaseFacts, 'pending'>) => pending !== undefined && !pending.stuck;
+export const sinceOf = ({ pending }: Pick<ReleaseFacts, 'pending'>) => pending?.since;
+/** Pods are being replaced or started, and nothing is wrong with them. */
+export const isRolling = ({ health }: ReleaseFacts) => { const value = health.state === 'known' ? valueOf(health) : undefined; return value?.word === 'Progressing' && !value.problem; };
+/** Helm's status of the newest revision. */
+export const headFace = ({ head, pending }: Pick<ReleaseFacts, 'head' | 'pending'>) => pending ? standingFace(head.status, pending.stuck) : helmFace(head.status);
+
+/** An operation that stopped without a result and an object that cannot be read both stop a rollback and an upgrade alike. `text` fits in one line. */
 export function blockedBy({ pending, head, members }: ReleaseFacts) {
   const unread = members.find(item => item.relation === 'manifest' && item.live.state === 'denied');
   const needs = unread?.live.state === 'denied' ? unread.live.needs : undefined;
-  if (!pending && !needs) return undefined;
-  const run = pending?.run;
   // One thing at a time: what is refused matters once the operation has its result.
-  return { needs: pending ? undefined : needs, run, text: pending ? run ? `Blocked by ${run.label}` : `Blocked: ${rev(head.number)} has no result` : `Blocked: needs ${needs}` };
+  if (pending) return pending.stuck ? { needs: undefined, text: `Blocked: ${rev(head.number)} has no result` } : undefined;
+  return needs ? { needs, text: `Blocked: needs ${needs}` } : undefined;
 }
 
-export const isUnfinished = ({ head }: ReleaseFacts) => isPending(head.status);
+export const isUnfinished = ({ pending }: ReleaseFacts) => pending?.stuck === true;
+
+/** Why no upgrade of this release can be planned at all, in a few words. What an upgrade is held up by for a time stands in its plan. */
+export const cannotUpgrade = ({ status, unread }: Pick<Revision, 'status' | 'unread'>) => status === 'Uninstalled' ? 'Release is uninstalled'
+  : status === 'Unreadable' || (unread !== undefined && status !== 'Not read') ? 'Release record cannot be read' : undefined;
+/** The same, and why not now. */
+export const noUpgradeNow = (row: Pick<Revision, 'status' | 'unread'> & { readonly stuck?: boolean | undefined }) => cannotUpgrade(row) ?? (isPending(row.status) ? row.stuck ? `${row.status} has no result` : runningWord(row.status) : undefined);
 
 /** What a write needs. A view without writes has nothing to block. */
 export const canWrite = ({ rollback, upgrade }: ReleaseAct) => rollback !== undefined || upgrade !== undefined;

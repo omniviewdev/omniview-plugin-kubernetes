@@ -6,8 +6,9 @@ import { coverageLine, homeOf, isUnanswered, match, nameOf, valueOf, whyNot, typ
 import { MemberInspector, ReleaseInspector } from './inspector';
 import { glyphOf, isFailing, isIssue, isPod, isWorkload, releaseGlyph, stateOf, rolloutOf, titleOf, podStatus, podTail, stateWidth } from './objects';
 import { Age, CopyRequest, NoContents, PodName, Unknown, Word } from './parts';
+import { headFace } from './standing';
 import styles from './views.module.css';
-import { amount, accessRequest, attemptWord, helmFace, nouns, plural, rev, revRange, type Face } from './words';
+import { amount, accessRequest, attemptWord, nouns, plural, rev, revRange, type Face } from './words';
 
 type Lens = 'ownership' | 'traffic' | 'placement';
 const lenses: readonly { readonly value: Lens; readonly label: string; readonly icon: IconName }[] = [
@@ -78,7 +79,7 @@ function ownership(facts: ReleaseFacts, problems: boolean): readonly Owned[] {
   ];
   if (!tree.length) return [];
   const status = deployed === undefined || deployed === head ? rev(head.number) : `${rev(deployed.number)} deployed · ${rev(head.number)} ${attemptWord(head.status)}`;
-  const own = helmFace(head.status);
+  const own = headFace(facts);
   return [{ id: RELEASE, label: `Release ${release.name}`, face: own, spoken: own.label, detail: status, visual: releaseGlyph(connection, visual), emphasis: 'strong', children: tree }];
 }
 const templateOf = (member: Member) => member.relation === 'controller' ? member.template?.[1] ?? 0 : 0;

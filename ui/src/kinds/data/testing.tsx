@@ -21,7 +21,7 @@ export function SourceStandIn({ uri, accessibleLabel, value, onChange, readOnly,
         readOnly={readOnly}
         data-uri={uri}
         data-language={typeof language === 'string' ? language : language.id}
-        onChange={(event) => { onChange?.(event.currentTarget.value); }}
+        onChange={(event) => { onChange?.(event.currentTarget.value, { history: false }); }}
       />
       {markers === undefined ? null : <ul aria-label="Problems in the text">{markers.map((marker) => <li key={`${String(marker.startLineNumber)}:${marker.message}`}>{`${String(marker.startLineNumber)} ${marker.severity} ${marker.message}`}</li>)}</ul>}
     </>

@@ -4,9 +4,13 @@
 package host
 
 import (
+	"context"
+	"net/http"
+
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	core "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/metadata"
+	"k8s.io/client-go/rest"
 
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/cluster"
@@ -28,9 +32,48 @@ type Facts interface {
 	Derive(kept any, release resource.ResourceReference) *resource.DerivedFacts
 }
 
+// Access is the login of the connection for work that outlives one request: its transport has no limit for a body or a time.
+type Access struct {
+	Config *rest.Config
+	Client *http.Client
+	// Session names one opening of the connection. Another one can have another login.
+	Session string
+}
+
+// Operator holds the connection for a change of the cluster.
+type Operator interface {
+	// Operate calls work with the login, and keeps it until work returns. The context of work ends when the connection
+	// is being closed, which waits for work: it stops what it does and tells how that ended. The end of ctx does not end it.
+	Operate(ctx context.Context, work func(context.Context, Access)) error
+}
+
+// ChartRef names one version of a chart: of a configured repository, or of a registry (oci://host/path).
+type ChartRef struct{ Repository, Chart, Reference, Version string }
+
+// Package is a chart as its source gave it.
+type Package struct {
+	Data []byte
+	// Origin and Address say where it came from, without any login.
+	Origin, Address string
+	// Digest is the one that the source states of the package (sha256:…), or empty when it states none. ManifestDigest is
+	// what names the version in a registry.
+	Digest, ManifestDigest string
+	// Signature is "unsigned" when the source has no provenance file of Helm, "notVerified" when it has one, and
+	// "notChecked" when nobody could look.
+	Signature string
+}
+
+// Charts fetches charts with the logins that the Helm client of this machine has. No login is in an answer or an error.
+// An error that is an sdk error can be printed.
+type Charts interface {
+	Chart(ctx context.Context, ref ChartRef) (Package, error)
+}
+
 // Connection is one login to one cluster.
 type Connection interface {
+	Charts
 	cluster.Connection
 	API
 	Facts
+	Operator
 }

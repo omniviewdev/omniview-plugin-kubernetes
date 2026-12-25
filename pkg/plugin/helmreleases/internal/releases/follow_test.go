@@ -86,6 +86,7 @@ func settled(t *testing.T, w *Watch) []Row {
 		}
 		return true
 	})
+	w.Stored() // A payload that came between the two calls above was told after the first.
 	return rows
 }
 
@@ -235,7 +236,7 @@ func TestARefusedWideWatchIsNoRefusalOfANarrowOne(t *testing.T) {
 }
 
 func TestAReaderKeepsItsPartWhenTheWideWatchIsWithdrawn(t *testing.T) {
-	server := kubetest.New(t)
+	server := kubetest.InMemory(t)
 	server.Put(fixture("payments", 1, "deployed"), fixture("alpha", 1, "deployed"))
 	var withdrawn atomic.Bool
 	reader := between(t, server, func(r *http.Request) int {
@@ -258,6 +259,32 @@ func TestAReaderKeepsItsPartWhenTheWideWatchIsWithdrawn(t *testing.T) {
 	if got := next(t, narrow); got != "payments/checkout 2 deployed" {
 		t.Fatal(got)
 	}
+}
+
+// Between the moment that a changed record is due and the start of its read, the row waits as well.
+func TestAChangeIsNotToldBeforeItsPayloadIsRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		server := filled(t, 1)
+		reader := between(t, server, func(*http.Request) int { return 0 })
+		w := followed(t, reader, Scope{})
+		settled(t, w)
+		synctest.Wait()
+		reader.filling.stop() // Its work is done by hand below.
+		synctest.Wait()
+		server.Put(helmtest.Release("team", "app-0000", 2, "deployed", nil))
+		time.Sleep(settle)
+		synctest.Wait()
+		reader.mu.Lock()
+		due, _ := reader.changed(time.Now())
+		reader.mu.Unlock()
+		if keys, _, _, err := w.take(); err != nil || len(due) != 1 || len(keys) != 0 {
+			t.Fatalf("%v is due, and %v is told already, %v", due, w.Rows(keys), err)
+		}
+		reader.named(t.Context(), due, func(k Key) map[int]mark { reader.mu.Lock(); defer reader.mu.Unlock(); return reader.followed(k) })
+		if keys, _, _, _ := w.take(); len(keys) != 1 || w.Rows(keys)[0].Payload != PayloadRead {
+			t.Errorf("%+v", w.Rows(keys))
+		}
+	})
 }
 
 // Nobody tells a reader that its right was withdrawn while its watch is open. The watch ends after a while for that.
@@ -423,7 +450,7 @@ func TestTheFirstRowsWaitForNoPayload(t *testing.T) {
 }
 
 func TestPayloadReadsHaveOneBoundPerConnection(t *testing.T) {
-	server := kubetest.New(t)
+	server := kubetest.InMemory(t)
 	for i := range 6 {
 		for j := range 20 {
 			server.Put(helmtest.Release(fmt.Sprintf("n%d", i), fmt.Sprintf("a%d", j), 1, "deployed", nil))
@@ -450,7 +477,7 @@ func TestPayloadReadsHaveOneBoundPerConnection(t *testing.T) {
 
 // 1,000 releases with 10 revisions. 10 of them lost their newest record, so an older, superseded one is the newest.
 func TestAThousandReleases(t *testing.T) {
-	server := kubetest.New(t)
+	server := kubetest.InMemory(t)
 	for i := range 1000 {
 		for revision := range 10 {
 			state := "superseded"
@@ -497,7 +524,7 @@ func TestAThousandReleases(t *testing.T) {
 
 // Random writes, slow and failing payloads, watches that end: each reader ends on the stored state, and nothing stays behind.
 func TestReadersEndOnTheStoredState(t *testing.T) {
-	server := kubetest.New(t)
+	server := kubetest.InMemory(t)
 	var calm atomic.Bool
 	reader := between(t, server, func(r *http.Request) int {
 		if payload(r) && !calm.Load() {
@@ -600,7 +627,7 @@ func TestReadersEndOnTheStoredState(t *testing.T) {
 
 func TestAnOpenReleaseReadsOnlyWhatChanged(t *testing.T) {
 	var items []int
-	server := kubetest.New(t)
+	server := kubetest.InMemory(t)
 	for revision := range 10 {
 		items = append(items, revision+1)
 		server.Put(fixture("payments", revision+1, "superseded"))

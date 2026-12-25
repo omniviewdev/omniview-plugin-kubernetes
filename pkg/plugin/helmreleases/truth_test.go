@@ -124,11 +124,11 @@ func everyKind(server *kubetest.Server) {
 
 func openPage(t *testing.T, format, manifest string, prepare func(*kubetest.Server)) (*kubetest.Server, *page) {
 	t.Helper()
-	server := kubetest.New(t)
+	server := kubetest.InMemory(t)
 	everyKind(server)
 	server.Put(helmtest.Release("payments", "checkout", 1, "deployed", map[string]any{"manifest": manifest}))
 	prepare(server)
-	p := testProvider(t, server.URL)
+	p := testProviderOn(t, server.Config)
 	ctx, target := start(t, p)
 	target.Scope = resource.QueryScope{oneOf("namespace", "payments"), oneOf("name", "checkout")}
 	target.Representation = format
@@ -311,11 +311,11 @@ func TestAWorkloadWithoutTheMarksOfHelmIsCounted(t *testing.T) {
 
 // Flux keeps the records in the namespace of its own object, and installs into another one.
 func TestARecordCanBeStoredBesideAnotherNamespace(t *testing.T) {
-	server := kubetest.New(t)
+	server := kubetest.InMemory(t)
 	everyKind(server)
 	server.Put(helmtest.Release("flux-system", "checkout", 1, "deployed", map[string]any{"namespace": "payments", "manifest": oneDeployment}))
 	workload{server}.deployment("checkout", 1, 1, 1, 1, "NewReplicaSetAvailable")
-	p := testProvider(t, server.URL)
+	p := testProviderOn(t, server.Config)
 	ctx, target := start(t, p)
 	target.Scope = resource.QueryScope{oneOf("namespace", "flux-system"), oneOf("name", "checkout")}
 	for _, format := range []string{healthFormat.ID, liveFormat.ID, detailFormat.ID} {
@@ -338,13 +338,13 @@ func TestARecordCanBeStoredBesideAnotherNamespace(t *testing.T) {
 // A host keeps sources open that nobody looks at. Only the releases that were opened last cost watches.
 func TestOnlyTheLastOpenedReleasesAreFollowed(t *testing.T) {
 	const visited, follows, perRelease = 30, 4, 7 // Deployments, ReplicaSets, Pods, Services, slices, ingresses and the like, one namespace each
-	server := kubetest.New(t)
+	server := kubetest.InMemory(t)
 	everyKind(server)
 	manifest := oneDeployment + "\n---\n" + oneService
 	for i := range visited {
 		server.Put(helmtest.Release(fmt.Sprintf("team-%02d", i), "checkout", 1, "deployed", map[string]any{"manifest": manifest}))
 	}
-	p := testProvider(t, server.URL)
+	p := testProviderOn(t, server.Config)
 	ctx, target := start(t, p)
 	target.Representation = liveFormat.ID
 	pages := make([]*page, visited)

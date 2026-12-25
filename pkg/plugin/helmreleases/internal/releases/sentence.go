@@ -19,6 +19,8 @@ var (
 	helmFailure = regexp.MustCompile(`(?s)^(Release|Upgrade|Rollback) "([^"]*)" failed: (.*)$`)
 	// What a failure is about, the most telling first.
 	failures = []string{
+		// What Omniview itself stores of a rollback that it ended.
+		"stopped in Omniview", "the connection was closed in Omniview", "marked as failed in Omniview", "a hook failed",
 		"context deadline exceeded", "context canceled", "timed out waiting for the condition", "BackoffLimitExceeded", "DeadlineExceeded",
 		"another operation (install/upgrade/rollback) is in progress", "cannot re-use a name that is still in use", "has no deployed releases",
 		"invalid ownership metadata", "exceeded quota", "admission webhook", "field is immutable", "is forbidden", "already exists",
@@ -63,10 +65,24 @@ const (
 
 var templateAction = regexp.MustCompile(`(?s)\{\{.*?\}\}`)
 
+// Notes masks notes that no record has yet. template is the text of their NOTES.txt.
+func Notes(rendered string, template []byte) string {
+	type file struct {
+		Name string `json:"name"`
+		Data []byte `json:"data"`
+	}
+	body, err := json.Marshal(map[string]any{"chart": map[string]any{"templates": []file{{"templates/NOTES.txt", template}}}})
+	if err != nil {
+		return ""
+	}
+	text, _ := notes(manifests.Clip(rendered, maxNotes), body)
+	return text
+}
+
 // notes answers the release notes as far as the chart wrote them. Every told character comes from the
 // template that is stored with the release, never from its rendering: what an action put in is hidden.
 func notes(rendered string, body []byte) (text string, hidden int) {
-	if strings.TrimSpace(rendered) == "" {
+	if rendered = manifests.Plain(rendered); strings.TrimSpace(rendered) == "" {
 		return "", 0
 	}
 	var chart struct {
@@ -82,7 +98,7 @@ func notes(rendered string, body []byte) (text string, hidden int) {
 		}
 		source, err := base64.StdEncoding.DecodeString(template.Data)
 		if err == nil {
-			literal := templateAction.ReplaceAllString(strings.ReplaceAll(string(source), hole, ""), hole)
+			literal := templateAction.ReplaceAllString(manifests.Plain(string(source)), hole)
 			lines = append(lines, strings.Split(literal, "\n")...)
 		}
 		break

@@ -285,6 +285,7 @@ func (w *Watch) Close() {
 		r.filling.stop()
 		r.filling = nil
 		clear(r.fresh)
+		clear(r.due)
 	}
 }
 
@@ -390,7 +391,9 @@ func (w *Watch) take() (keys []Key, told bool, pause time.Duration, err error) {
 		wait := settle - now.Sub(since)
 		if stored := w.revisions(k); w.payloads && stored != nil {
 			// Its payload is on the way. A row without it would only flicker.
-			if _, soon := r.fresh[k]; soon || r.loading[k] != nil {
+			_, soon := r.fresh[k]
+			_, due := r.due[k]
+			if soon || due || r.loading[k] != nil {
 				wait = patience - now.Sub(since)
 			}
 		}

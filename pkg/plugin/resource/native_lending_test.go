@@ -23,6 +23,7 @@ import (
 var neverLentTypes = []string{
 	"helm:releases",
 	"helm:repositories",
+	"helm:runs",
 	"k8s:/configmaps",
 	"k8s:/secrets",
 	"k8s:acid.zalan.do/operatorconfigurations",

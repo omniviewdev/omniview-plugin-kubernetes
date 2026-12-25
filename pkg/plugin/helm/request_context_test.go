@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/kubetest"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	sdkresource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -405,7 +406,7 @@ func TestHelmTargetSchemaRejectsChangedRelease(t *testing.T) {
 			current.Store(before)
 			var metadataCalls, storageGets atomic.Int64
 			var changeOnGet atomic.Bool
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			config := kubetest.Local(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				switch {
 				case r.URL.Path == "/version":
@@ -429,8 +430,7 @@ func TestHelmTargetSchemaRejectsChangedRelease(t *testing.T) {
 					http.Error(w, "unexpected named-release endpoint: "+r.URL.Path, http.StatusNotFound)
 				}
 			}))
-			t.Cleanup(server.Close)
-			client := &clients.ClientSet{RESTConfig: &rest.Config{Host: server.URL}, HTTPClient: &http.Client{Transport: http.DefaultTransport}}
+			client := &clients.ClientSet{RESTConfig: &rest.Config{Host: config.Host}, HTTPClient: &http.Client{Transport: config.Transport}}
 			ref := sdkresource.ResourceReference{Address: sdkresource.ResourceAddress{
 				Provider: "kubernetes", Authority: "fixture-authority", Type: ReleaseType, ID: "installed",
 				Scope: []sdkresource.ScopeEntry{{Dimension: "namespace", Value: "selected"}},

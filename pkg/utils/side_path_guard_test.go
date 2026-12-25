@@ -53,6 +53,8 @@ var prefixes = []string{
 var helmConstructors = map[string]*regexp.Regexp{
 	"helm.sh/helm/v3/pkg/kube": regexp.MustCompile(`^New`),
 	"helm.sh/helm/v3/pkg/cli":  regexp.MustCompile(`^New$`),
+	"helm.sh/helm/v4/pkg/kube": regexp.MustCompile(`^New`),
+	"helm.sh/helm/v4/pkg/cli":  regexp.MustCompile(`^New$`),
 }
 
 // constructor is a name that builds something that talks to a cluster: a constructor of a client, a clientset, a configuration, a dialer, an
@@ -75,6 +77,8 @@ var credentialFields = map[string]bool{
 const (
 	streamsFile  = "utils/tied_streams.go"
 	buildersDir  = "utils/kubeauth/"
+	engine       = "plugin/helmreleases/internal/operate/"
+	engineWhy    = "plans and runs changes of releases through the transport that package way hands it: that of the connection's generation, whose end closes every client that is built here"
 	buildersWhy  = "the layer that builds the clients of a connection: the tie to the identity is installed here (WithRequestWrap), and so is the leased credential (WithBoundAuth)"
 	helmSettings = "Helm's settings, for the paths of its repositories and caches: the cluster it acts on is the generation's (Helm's own getter, restClientGetter), and the getters are listed below"
 	generationOf = "uses the clients, the configuration and the HTTP client of the connection's generation, which its lifetime and its credential tie"
@@ -99,36 +103,57 @@ var streamConstructors = map[string]bool{
 var allowed = map[string]map[string]string{
 	"streams": {streamsFile: "NewTerminalExecutor, NewFiniteExecExecutor, NewPortForwarder"},
 	"clients": {
-		streamsFile:                               "the finite Pod exec upgrade applies the TLS configuration and auth wrappers of the connection",
-		buildersDir:                               buildersWhy,
-		"utils/client.go":                         "KubeClientsFromContext: the one place that builds clients from the file for a side path, tied by tieToIdentity",
-		"plugin/resource/client_transport.go":     "the clients of a connection's generation: tied by its lifetime and by its credential",
-		"plugin/exec/native_command.go":           "the plan of a native terminal (kubectl runs in the host and the plugin cannot end it: a documented limit), refused for a connection that does not run as the file's identity",
-		"plugin/resource/connections.go":          "reads the kubeconfig to list the connections: opens none",
-		"plugin/manifests/kubetest/connection.go": "connects the tests of the modules to the API server that the same package serves: no code of the plugin imports it",
-		"connid/connidtest/connidtest.go":         "builds an in-memory kubeconfig for the tests of other packages: opens nothing",
-		"plugin/resource/editor_references.go":    generationOf,
-		"plugin/resource/resourcers/base.go":      generationOf,
-		"plugin/helm/service.go":                  "Helm " + generationOf,
-		"plugin/metric/handler.go":                "builds from the configuration of KubeClientsFromContext, which is tied",
-		"plugin/helm/release_resourcer.go":        helmSettings,
-		"plugin/helm/read.go":                     helmSettings,
-		"plugin/helm/chart_resourcer.go":          helmSettings,
-		"plugin/helm/repo_resourcer.go":           helmSettings,
-		"plugin/helm/operations.go":               helmSettings,
+		streamsFile:                                "the finite Pod exec upgrade applies the TLS configuration and auth wrappers of the connection",
+		buildersDir:                                buildersWhy,
+		"utils/client.go":                          "KubeClientsFromContext: the one place that builds clients from the file for a side path, tied by tieToIdentity",
+		"plugin/resource/client_transport.go":      "the clients of a connection's generation: tied by its lifetime and by its credential",
+		"plugin/exec/native_command.go":            "the plan of a native terminal (kubectl runs in the host and the plugin cannot end it: a documented limit), refused for a connection that does not run as the file's identity",
+		"plugin/resource/connections.go":           "reads the kubeconfig to list the connections: opens none",
+		"plugin/manifests/kubetest/connection.go":  "connects the tests of the modules to the API server that the same package serves: no code of the plugin imports it",
+		"connid/connidtest/connidtest.go":          "builds an in-memory kubeconfig for the tests of other packages: opens nothing",
+		"plugin/resource/editor_references.go":     generationOf,
+		"plugin/resource/resourcers/base.go":       generationOf,
+		"plugin/helm/service.go":                   "Helm " + generationOf,
+		"plugin/metric/handler.go":                 "builds from the configuration of KubeClientsFromContext, which is tied",
+		engine + "access.go":                       engineWhy,
+		engine + "chart.go":                        engineWhy,
+		engine + "data.go":                         engineWhy,
+		engine + "helm.go":                         engineWhy,
+		engine + "install.go":                      engineWhy,
+		engine + "installing.go":                   engineWhy,
+		engine + "plan.go":                         engineWhy,
+		engine + "reach.go":                        engineWhy,
+		engine + "recover.go":                      engineWhy,
+		engine + "rights.go":                       engineWhy,
+		engine + "store.go":                        engineWhy,
+		engine + "uninstall.go":                    engineWhy,
+		engine + "upgrade.go":                      engineWhy,
+		engine + "workshop.go":                     engineWhy,
+		"plugin/helmreleases/helmtest/helmtest.go": "connects the tests of the module to a fake API server: no code of the plugin imports it",
+		"plugin/helm/read.go":                      helmSettings,
+		"plugin/helm/chart_search.go":              helmSettings,
+		"plugin/helm/source.go":                    helmSettings,
+		"plugin/helm/repo_resourcer.go":            helmSettings,
+		"plugin/helm/operations.go":                helmSettings,
 	},
 	"credentials": {
-		buildersDir:                              buildersWhy,
-		streamsFile:                              "dials with the configuration's own dialer the connections of a tied upgrade, which the end of its session closes",
-		"plugin/exec/pod_shell_session.go":       "refuses a generation whose configuration has a custom transport or dialer that the upgrade cannot reproduce",
-		"plugin/exec/native_command.go":          "reads the kubeconfig's user to refuse an authentication that the plan of a native terminal cannot hand to kubectl",
-		"plugin/resource/editor_references.go":   generationOf,
-		"plugin/resource/resourcers/base.go":     generationOf,
-		"plugin/resource/connection_provider.go": "builds the generation's clients, and keeps their HTTP clients and transports",
-		"plugin/resource/native_server_tls.go":   "sends the one request that reads the TLS chain it verifies, with the HTTP client that the catalog start and refresh are handed: it " + generationOf,
-		"plugin/helm/service.go":                 "Helm " + generationOf,
-		"plugin/helm/release_resourcer.go":       "Helm " + generationOf,
-		"plugin/helm/storage.go":                 "Helm " + generationOf,
+		buildersDir:                               buildersWhy,
+		streamsFile:                               "dials with the configuration's own dialer the connections of a tied upgrade, which the end of its session closes",
+		"plugin/exec/pod_shell_session.go":        "refuses a generation whose configuration has a custom transport or dialer that the upgrade cannot reproduce",
+		"plugin/exec/native_command.go":           "reads the kubeconfig's user to refuse an authentication that the plan of a native terminal cannot hand to kubectl",
+		"plugin/resource/editor_references.go":    generationOf,
+		"plugin/resource/resourcers/base.go":      generationOf,
+		"plugin/resource/connection_provider.go":  "builds the generation's clients, and keeps their HTTP clients and transports",
+		"plugin/resource/native_server_tls.go":    "sends the one request that reads the TLS chain it verifies, with the HTTP client that the catalog start and refresh are handed: it " + generationOf,
+		"plugin/helm/service.go":                  "Helm " + generationOf,
+		"plugin/helm/release_resourcer.go":        "Helm " + generationOf,
+		"plugin/helm/storage.go":                  "Helm " + generationOf,
+		"plugin/helm/source.go":                   "the transport of a chart repository or a registry, with the login of that repository: it never asks a cluster",
+		"plugin/resource/helm_releases.go":        "leases the generation's streaming client to a change of a release, for as long as the generation lives",
+		"plugin/helmreleases/internal/way/way.go": "hands the leased transport to a plan or to a run, without the login in its configuration, and refuses the writes of a plan",
+		engine + "data.go":                        engineWhy,
+		engine + "access.go":                      engineWhy,
+		engine + "store.go":                       engineWhy,
 	},
 }
 

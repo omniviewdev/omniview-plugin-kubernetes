@@ -316,7 +316,7 @@ func TestAPlaceTellsNotHowAHiddenNameSorts(t *testing.T) {
 }
 
 func TestALongHistoryHidesNothingOfTheNewestRevision(t *testing.T) {
-	server := kubetest.New(t)
+	server := kubetest.InMemory(t)
 	for n := 1; n <= 20; n++ {
 		script := fmt.Sprintf("apiVersion: v1\nkind: ConfigMap\nmetadata: {name: dash}\ndata:\n  a.sh: 'echo %d && ls *%s'", n, strings.Repeat("x", 900<<10))
 		server.Put(stored(t, n, map[string]any{"manifest": manifestOf(script, configMap("other", "1"))}))
@@ -337,11 +337,13 @@ func TestALongHistoryHidesNothingOfTheNewestRevision(t *testing.T) {
 	}
 }
 
-func TestACustomKindCanEndInList(t *testing.T) {
-	own := "apiVersion: net.example.com/v1\nkind: AllowList\nmetadata: {name: a}\nitems: []"
+// The client of Kubernetes reads anything with items as a list, and sends what is in it. So such a document is no object
+// of its own, whatever its kind says, and a kind that only ends in List is one.
+func TestAnythingWithItemsIsNoObjectOfItsOwn(t *testing.T) {
+	own := "apiVersion: net.example.com/v1\nkind: AllowList\nmetadata: {name: a}\nspec: {}\n---\napiVersion: net.example.com/v1\nkind: AllowList\nmetadata: {name: c}\nitems: []"
 	list := "apiVersion: apps/v1\nkind: DeploymentList\nitems: [{apiVersion: apps/v1, kind: Deployment, metadata: {name: b}}]"
 	got, err := serve(t, stored(t, 1, map[string]any{"manifest": manifestOf(own, list)})).Describe(t.Context(), "payments", "checkout")
-	if err != nil || len(got.Objects) != 2 || got.Skipped != 0 {
+	if err != nil || len(got.Objects) != 2 || got.Skipped != 1 {
 		t.Errorf("objects %v, %d skipped, %v", got.Objects, got.Skipped, err)
 	}
 }

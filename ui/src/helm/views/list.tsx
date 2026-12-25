@@ -4,11 +4,12 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { Collection, Totals, type Facet } from './collection';
 import { conditionOf } from './conditions';
 import { healthFaceOf, healthOf, isUnanswered, managerWord, nameOf, valueOf, whyNot, type Connection, type Params, type ReleaseListAct, type ReleaseListFacts, type ReleaseRow, type Unanswered } from './facts';
-import { byAttention, chartOf, countReleases, needsLook, NEEDS_LOOK, standing } from './listing';
+import { byAttention, chartOf, countReleases, GOING, isGoing, needsLook, NEEDS_LOOK, standing } from './listing';
 import { releaseGlyph, releaseTile } from './objects';
 import { Age, Needs, Unknown, Word } from './parts';
+import { noUpgradeNow } from './standing';
 import styles from './views.module.css';
-import { accessRequest, age, amount, clock, face, concernOf, healthRank, helmFace, helmRank, helmStatuses, isPending, plural, removedFace, rev, staleSince, statusProps, when } from './words';
+import { accessRequest, age, amount, clock, face, concernOf, healthRank, helmRank, helmStatuses, isPending, plural, removedFace, rev, runningWord, staleSince, standingFace, statusProps, when } from './words';
 
 /** The health of a row in words. While the list is old, nothing in it has the look of a verdict. */
 const healthIn = (row: ReleaseRow, stale: boolean) => { const shown = healthFaceOf(row.health); return stale && row.health.state === 'known' ? face('stopped', `Was ${shown.label}`) : shown; };
@@ -18,6 +19,8 @@ type Read = { readonly health: boolean; readonly manager: boolean };
 const placeIn = ({ namespace, installedIn }: ReleaseRow) => installedIn ? `${namespace} · runs in ${installedIn}` : namespace;
 const missing = (row: ReleaseRow, name: string) => <MissingValue name={name} reason={row.unread} />;
 
+/** Helm's status in words. While the list is old, nothing in it turns. */
+const faceOf = (row: ReleaseRow, stale = false) => { const shown = standingFace(row.status, row.stuck === true); return stale && shown.role === 'progress' ? face('progress', shown.label) : shown; };
 const releaseColumns = (connection: Connection, now: string, link: (row: ReleaseRow) => LinkTarget, read: Read, stale: boolean): readonly DataTableColumn<ReleaseRow>[] => [
   {
     id: 'name', header: 'Release', fit: 'id', lead: 26, sortKey: nameOf, text: row => row.name,
@@ -26,7 +29,7 @@ const releaseColumns = (connection: Connection, now: string, link: (row: Release
   { id: 'namespace', header: 'Namespace', fit: 'flex', required: true, sortKey: row => row.namespace, text: placeIn, cell: placeIn },
   ...(read.health ? [{ id: 'health', header: 'Health', fit: 'fixed', width: stale ? 172 : 142, required: true, sortKind: 'number', sortKey: row => healthRank(healthOf(row.health)),
     cell: row => { const shown = healthIn(row, stale); return <Status {...statusProps(shown)}>{shown.label}</Status>; } } satisfies DataTableColumn<ReleaseRow>] : []),
-  { id: 'status', header: 'Helm status', fit: 'fixed', width: 148, required: true, sortKind: 'number', sortKey: row => helmRank(row.status), cell: row => <Word face={row.removed ? removedFace : helmFace(row.status)} /> },
+  { id: 'status', header: 'Helm status', fit: 'fixed', width: 148, required: true, sortKind: 'number', sortKey: row => helmRank(row.status), cell: row => <Word face={row.removed ? removedFace : faceOf(row, stale)} /> },
   { id: 'revision', header: 'Rev.', fit: 'fixed', width: 62, required: true, align: 'end', sortKind: 'number', sortKey: row => row.revision, cell: row => rev(row.revision) },
   { id: 'updated', header: 'Updated', fit: 'fixed', width: 86, sortKey: row => row.updated, cell: row => row.updated ? <Age at={row.updated} now={now} /> : missing(row, 'No update time') },
   { id: 'chart', header: 'Chart', fit: 'flex', sortKey: row => row.chart && chartOf(row), text: chartOf, keepEnd: row => Math.min(chartOf(row).length, 20), cell: row => row.chart ? chartOf(row) : missing(row, 'No chart') },
@@ -46,7 +49,7 @@ const facetsOf = ({ rows, namespaces }: ReleaseListFacts, read: Read): readonly 
   ...(read.health ? [{ id: 'health', label: 'Health', read: (row: ReleaseRow) => healthOf(row.health).word }] : []),
   { id: 'status', label: 'Helm status', aliases: ['State', 'Phase'], read: row => row.status, known: helmStatuses.filter(word => word === 'Failed' || word === 'Deployed' || rows.some(row => row.status === word)) },
   ...(read.manager ? [{ id: 'manager', label: 'Managed by', read: (row: ReleaseRow) => managerWord(row.manager), aliases: ['Flux', 'owner'] }] : []),
-  { id: 'attention', label: 'Attention', read: row => needsLook(row) ? NEEDS_LOOK : 'No known issue' },
+  { id: 'attention', label: 'Attention', read: row => needsLook(row) ? NEEDS_LOOK : isGoing(row) ? GOING : 'No known issue' },
   { id: 'chart', label: 'Chart', aliases: ['Package'], read: stored(row => row.chart) },
   { id: 'version', label: 'Chart version', read: stored(row => row.version) },
   { id: 'app', label: 'App version', aliases: ['Application version'], read: stored(row => row.app) },
@@ -94,9 +97,9 @@ function ReleasePreview({ row, facts, read, menu, open, close }: { readonly row:
   const health = valueOf(row.health);
   const concern = concernOf(standing(row));
   const notice = health?.title && health.word !== 'Ready' ? { tone: health.word === 'Degraded' ? 'error' as const : 'warning' as const, title: [health.title, health.since && age(health.since, now)].filter(Boolean).join(' · '), message: health.gaps ?? '' }
-    : (concern === 'failed' || concern === 'pending') && row.note ? { tone: concern === 'failed' ? 'error' as const : 'info' as const, message: row.note } : undefined;
+    : (concern === 'failed' || concern === 'stuck' || (concern === 'running' && isPending(row.status))) && row.note ? { tone: concern === 'failed' ? 'error' as const : 'info' as const, message: row.note } : undefined;
   const rows: InspectorPanelRow[] = [
-    { label: 'Helm status', value: `${row.status} · ${rev(row.revision)}` },
+    { label: 'Helm status', value: `${faceOf(row).label} · ${rev(row.revision)}` },
     ...(row.installedIn ? [{ label: 'Runs in', value: row.installedIn }, { label: 'Record in', value: row.namespace }] : []),
     ...(row.also ? [{ label: `Also in ${row.also.storage}`, value: `${rev(row.also.revision)} ${row.also.status}` }] : []),
     ...(row.lastDeployed ? [{ label: 'Last deployed', value: rev(row.lastDeployed) }] : []),
@@ -104,7 +107,7 @@ function ReleasePreview({ row, facts, read, menu, open, close }: { readonly row:
     ...(row.unread || (row.health.state !== 'absent' && isUnanswered(row.health)) ? [{ label: 'Unknown', value: row.unread ?? whyNot(row.health as Unanswered) }] : []),
     ...(read.manager ? [{ label: 'Managed by', value: managerWord(row.manager) }] : []),
   ];
-  return <InspectorPanel title={row.name} visual={releaseGlyph(connection, row.visual)} meta={`${connection.label} / ${row.namespace}`} status={read.health ? healthIn(row, facts.reading?.state === 'stale') : helmFace(row.status)} notice={notice} onClose={close}
+  return <InspectorPanel title={row.name} visual={releaseGlyph(connection, row.visual)} meta={`${connection.label} / ${row.namespace}`} status={read.health ? healthIn(row, facts.reading?.state === 'stale') : faceOf(row)} notice={notice} onClose={close}
     primary={{ label: 'Open release', onSelect: open }} menu={{ id: menu, key: row.key }} rows={rows} />;
 }
 
@@ -130,13 +133,15 @@ export function ReleaseList({ facts, act, params, layout, scope, refreshing }: R
     const row = releases.find(item => item.key === key);
     if (!row) return null;
     const run = act.openRun?.(row);
-    const { chart } = row;
+    const { chart } = row, { upgrade, uninstall } = act;
     return [
       { kind: 'action', id: 'open', icon: 'package', label: 'Open release', onSelect: () => { open(row); } },
       { kind: 'action', id: 'preview', icon: 'panel-right-open', label: 'Preview', onSelect: () => { setPreview(row.key); } },
       ...(row.status === 'Unreadable' ? [] : [{ kind: 'action', id: 'history', label: 'View history', icon: 'history', onSelect: () => { open(row, 'history'); } } as const]),
       ...(run ? [{ kind: 'action', id: 'rollout', label: 'View rollout', icon: 'activity', onSelect: run } as const] : []),
+      ...(upgrade ? [{ kind: 'action', id: 'upgrade', label: 'Upgrade…', icon: 'arrow-up', disabled: row.removed ? 'Helm does not store it any more.' : noUpgradeNow(row), onSelect: () => { upgrade(row); } } as const] : []),
       ...(chart ? [{ kind: 'action', id: 'chart', icon: 'list-filter', label: `Filter by chart: ${chart}`, onSelect: () => { setParams({ chart: conditionOf(chart) }); } } as const] : []),
+      ...(uninstall ? [{ kind: 'separator', id: 'end' } as const, { kind: 'action', id: 'uninstall', label: row.status === 'Uninstalled' ? 'Delete history…' : 'Uninstall…', icon: 'trash', destructive: true, disabled: row.removed ? 'Helm does not store it any more.' : isPending(row.status) && !row.stuck ? runningWord(row.status) : undefined, onSelect: () => { uninstall(row); } } as const] : []),
     ];
   });
   const columns = useMemo((): readonly DataTableColumn<ReleaseRow>[] => [...releaseColumns(connection, now, link, read, stale), {
@@ -172,7 +177,7 @@ export function ReleaseList({ facts, act, params, layout, scope, refreshing }: R
     </Stack>}>
       <Totals total={state.kind === 'loading' && !releases.length ? 'Loading…' : plural(count.total, 'release')} items={[
         ...(read.health ? [{ count: count.missing, label: 'missing', to: where({ health: 'Missing' }) }, { count: count.degraded, label: 'degraded', to: where({ health: 'Degraded' }) }] : []), { count: count.failed, label: 'failed', to: where({ status: 'Failed' }) },
-        { count: count.pending, label: 'pending', to: where({ status: pending }) }, { count: count.unreadable, label: 'unreadable', to: where({ status: 'Unreadable' }) },
+        { count: count.stuck, label: 'stuck', to: where({ status: pending, attention: conditionOf(NEEDS_LOOK) }) }, { count: count.running, label: 'running', to: where({ attention: conditionOf(GOING) }) }, { count: count.unreadable, label: 'unreadable', to: where({ status: 'Unreadable' }) },
         ...(read.health ? [{ count: count.unobserved, label: 'unknown', to: where({ health: 'Unknown' }) }] : []),
       ]} />
     </WorkspaceToolbar>

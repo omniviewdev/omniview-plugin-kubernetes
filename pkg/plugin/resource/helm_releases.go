@@ -2,6 +2,7 @@ package resource
 
 import (
 	"context"
+	"crypto/rand"
 	"sync"
 
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
@@ -33,12 +34,13 @@ func helmResourceTypes() []resourcev2.ResourceType {
 			types[i] = helmreleases.Describe(types[i])
 		}
 	}
-	return types
+	return append(types, helmreleases.RunResourceType())
 }
 
 func helmResourceDefinitions() map[string]resourcev2.ResourceDefinition {
 	definitions := helm.HelmResourceDefinitions()
 	definitions[helm.ReleaseType] = helmreleases.Definition()
+	definitions[helmreleases.RunType] = helmreleases.RunDefinition()
 	return definitions
 }
 
@@ -48,12 +50,16 @@ func (p *kubernetesProvider) helmRegistrations() []resourcev2.Registration[clien
 		if registrations[i].Type == helm.ReleaseType {
 			registrations[i] = helmreleases.Registration(registrations[i], p.helmClient)
 			registrations[i].Source = labelSource(untilInformersStop(registrations[i].Source))
-			registrations[i].Action = observedHelmRead(registrations[i].Action)
+			registrations[i].Action = observedHelmAction(helm.ReleaseType, helmreleases.IsAction, registrations[i].Action)
+			registrations[i].StreamAction = observedHelmStream(registrations[i].StreamAction)
 			registrations[i].Enumerate = observedHelmPage(registrations[i].Enumerate)
 			registrations[i].Source = observedHelmSource(registrations[i].Source)
 		}
 	}
-	return registrations
+	runs := helmreleases.RunRegistration(p.helmClient)
+	runs.Source = labelSource(untilInformersStop(runs.Source))
+	runs.Action = observedHelmAction(helmreleases.RunType, func(string) bool { return true }, runs.Action)
+	return append(registrations, runs)
 }
 
 func (p *kubernetesProvider) helmActions(token string) []sdkaction.Descriptor {
@@ -74,17 +80,27 @@ func untilInformersStop(next func(context.Context, *clients.ClientSet, resourcev
 	}
 }
 
-// observedHelmRead gives the actions of the module the span that the Helm package gives its own.
-func observedHelmRead(next func(context.Context, *clients.ClientSet, resourcev2.ActionRequest) (resourcev2.Value, error)) func(context.Context, *clients.ClientSet, resourcev2.ActionRequest) (resourcev2.Value, error) {
+// observedHelmAction gives the actions of the module the span that the Helm package gives its own.
+func observedHelmAction(typ string, observed func(action string) bool, next func(context.Context, *clients.ClientSet, resourcev2.ActionRequest) (resourcev2.Value, error)) func(context.Context, *clients.ClientSet, resourcev2.ActionRequest) (resourcev2.Value, error) {
 	return func(ctx context.Context, client *clients.ClientSet, request resourcev2.ActionRequest) (resourcev2.Value, error) {
-		if !helmreleases.IsAction(request.Action) {
+		if !observed(request.Action) {
 			return next(ctx, client, request)
 		}
 		ctx, span := diag.Tracer().Start(ctx, "kubernetes.helm.action")
-		span.SetAttributes(attribute.String("action", request.Action), attribute.String("plugin", "kubernetes"), attribute.String("resource.type", helm.ReleaseType))
+		span.SetAttributes(attribute.String("action", request.Action), attribute.String("plugin", "kubernetes"), attribute.String("resource.type", typ))
 		value, err := next(ctx, client, request)
 		diag.EndSpan(span, err, false)
 		return value, err
+	}
+}
+
+// observedHelmStream is the same for a change, whose span is as long as somebody follows it.
+func observedHelmStream(next func(context.Context, *clients.ClientSet, resourcev2.ActionRequest, chan<- helmreleases.Event) error) func(context.Context, *clients.ClientSet, resourcev2.ActionRequest, chan<- helmreleases.Event) error {
+	return func(ctx context.Context, client *clients.ClientSet, request resourcev2.ActionRequest, events chan<- helmreleases.Event) error {
+		_, err := observedHelmAction(helm.ReleaseType, func(string) bool { return true }, func(ctx context.Context, client *clients.ClientSet, request resourcev2.ActionRequest) (resourcev2.Value, error) {
+			return resourcev2.Value{}, next(ctx, client, request, events)
+		})(ctx, client, request)
+		return err
 	}
 }
 
@@ -92,6 +108,8 @@ func observedHelmRead(next func(context.Context, *clients.ClientSet, resourcev2.
 type helmClients struct {
 	mu   sync.Mutex
 	open map[*clients.ClientSet]*helmClient
+	// operations are the plans and runs of each connection. A run that ended can be read after a reconnect.
+	operations map[string]*helmreleases.Operations
 }
 
 type helmClient struct {
@@ -112,7 +130,14 @@ func (p *kubernetesProvider) helmClient(_ context.Context, client *clients.Clien
 	if p.helmClients.open == nil {
 		p.helmClients.open = make(map[*clients.ClientSet]*helmClient)
 	}
-	opened := &helmClient{client: helmreleases.NewClient(&helmConnection{newModuleCluster(p, client, route.Connection)}), stop: stop}
+	operations := p.helmClients.operations[route.Connection]
+	if operations == nil {
+		if operations = helmreleases.NewOperations(); p.helmClients.operations == nil {
+			p.helmClients.operations = make(map[string]*helmreleases.Operations)
+		}
+		p.helmClients.operations[route.Connection] = operations
+	}
+	opened := &helmClient{client: helmreleases.NewClient(&helmConnection{newModuleCluster(p, client, route.Connection), rand.Text()}, operations), stop: stop}
 	p.helmClients.open[client] = opened
 	go func() {
 		<-stop
@@ -126,7 +151,11 @@ func (p *kubernetesProvider) helmClient(_ context.Context, client *clients.Clien
 }
 
 // helmConnection is all that the module gets of the plugin.
-type helmConnection struct{ *moduleCluster }
+type helmConnection struct {
+	*moduleCluster
+	// session names this opening of the connection.
+	session string
+}
 
 var _ host.Connection = (*helmConnection)(nil)
 
@@ -137,6 +166,18 @@ func (c *helmConnection) ConfigMaps() core.ConfigMapsGetter {
 	return helmConfigMaps{c.client.Clientset.CoreV1()}
 }
 func (c *helmConnection) Metadata() metadata.Interface { return helmMetadata{c.client.MetadataClient} }
+
+// Operate holds the clients of the connection for a change of the cluster. The streaming transport has the login and no
+// limit of its own, and still answers when the connection is being closed, so that a change can store its result.
+func (c *helmConnection) Operate(ctx context.Context, work func(context.Context, host.Access)) error {
+	return c.provider.WithClient(context.WithoutCancel(ctx), resourcev2.AccessRoute{Connection: c.connection}, func(ctx context.Context, client *clients.ClientSet) error {
+		if client != c.client || client.RESTConfig == nil || client.StreamingHTTPClient == nil {
+			return resourcev2.NewError("RESET_REQUIRED", "The connection was opened again. Read the release once more.")
+		}
+		work(ctx, host.Access{Config: client.RESTConfig, Client: client.StreamingHTTPClient, Session: c.session})
+		return nil
+	})
+}
 
 // The module reads records through these, which count each request as every other read of the plugin.
 type (
@@ -197,4 +238,9 @@ func (c *helmConnection) Keep(record []byte, objects []manifests.Entry) any {
 func (c *helmConnection) Derive(kept any, release resourcev2.ResourceReference) *resourcev2.DerivedFacts {
 	facts, _ := kept.(*helm.KeptFacts)
 	return facts.Derive(release, c.provider.nativeKinds(c.connection))
+}
+
+// Chart fetches a chart as the Helm client of this machine would.
+func (c *helmConnection) Chart(ctx context.Context, ref host.ChartRef) (host.Package, error) {
+	return helm.FetchChart(ctx, ref)
 }

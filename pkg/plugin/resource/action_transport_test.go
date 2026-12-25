@@ -163,7 +163,7 @@ func TestKubernetesActionRegistrationThroughGRPC(t *testing.T) {
 		byType[typ.Type] = actions
 	}
 	for typ, actions := range map[string]map[string]sdkaction.Effect{
-		helm.ReleaseType:        {"upgrade": sdkaction.EffectWrite, "rollback": sdkaction.EffectDestructive, "uninstall": sdkaction.EffectDestructive},
+		helm.ReleaseType:        {"helm.release.upgrade": sdkaction.EffectDestructive, "helm.release.rollback": sdkaction.EffectDestructive, "helm.release.recover": sdkaction.EffectWrite, "helm.release.uninstall": sdkaction.EffectDestructive},
 		"k8s:/nodes":            {"drain": sdkaction.EffectDestructive, "add-taint": sdkaction.EffectDestructive, "remove-taint": sdkaction.EffectDestructive},
 		"k8s:/pods":             {"debug-create": sdkaction.EffectDestructive, "exec": sdkaction.EffectDestructive, "kubernetes.pod-eviction.v1": sdkaction.EffectDestructive},
 		"k8s:/secrets":          {secretValueAction: sdkaction.EffectRead},
