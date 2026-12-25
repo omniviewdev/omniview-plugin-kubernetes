@@ -188,6 +188,14 @@ func (r *workloadRig) advances(what string, done func() bool) {
 	}
 }
 
+// flushLines moves the clock until the source has delivered n lines, and returns their texts. The harness's own FlushLines gives up after a number of steps,
+// which a stream that is still opening over HTTP can outlast on a loaded or a single processor.
+func (r *workloadRig) flushLines(id string, n int) []string {
+	r.t.Helper()
+	r.advances(fmt.Sprintf("%d lines of %s", n, id), func() bool { return len(r.h.Texts(id)) >= n })
+	return r.h.Texts(id)
+}
+
 func idOf(pod, container string) string { return sourceID("ns", pod, container) }
 
 func TestASessionOverItsLimitStartsTheBestSourcesAndTheRestWaitForASlot(t *testing.T) {
@@ -210,7 +218,7 @@ func TestASessionOverItsLimitStartsTheBestSourcesAndTheRestWaitForASlot(t *testi
 	assert.Equal(t, 1, *summary.Waiting, "one source matches the default rule and has no slot: the limit is two")
 	assert.Equal(t, logsv2.WaitingLimit, r.h.Source(idOf("web-3", "app")).WaitingReason)
 	assert.Empty(t, r.reads("web-3"), "the third source is not opened while it waits")
-	assert.Len(t, r.h.FlushLines(idOf("web-1", "app"), 2), 2, "and the others stream")
+	assert.Len(t, r.flushLines(idOf("web-1", "app"), 2), 2, "and the others stream")
 
 	// A pod is deleted: its source goes, and the waiting one starts by itself.
 	pods.Delete(webPod("web-1", readySince(t0.Add(time.Minute))))
@@ -266,7 +274,7 @@ func TestAPendingContainerStartsWhenItsPodRuns(t *testing.T) {
 	pods.Modify(webPod("web-1"))
 
 	r.h.WaitState(idOf("web-1", "app"), logsv2.StateStreaming)
-	assert.Len(t, r.h.FlushLines(idOf("web-1", "app"), 2), 2)
+	assert.Len(t, r.flushLines(idOf("web-1", "app"), 2), 2)
 }
 
 // The end of the stream and the pod watch that tells of the restart arrive in either order: the watch may lag, and the stream is then opened again, by the
@@ -281,7 +289,7 @@ func TestAContainerThatRestartsIsFollowedWithAMarkerThatSaysWhy(t *testing.T) {
 
 			r.start(resourceDeployments, "web")
 			pods := r.api.watcher("pods")
-			require.Len(t, r.h.FlushLines(id, 2), 2)
+			require.Len(t, r.flushLines(id, 2), 2)
 
 			// The container dies and the kubelet starts another: a new log, a new container ID in the status,
 			// which the API server holds, and the end of the stream that was open.
@@ -299,7 +307,7 @@ func TestAContainerThatRestartsIsFollowedWithAMarkerThatSaysWhy(t *testing.T) {
 				pods.Modify(next)
 			}
 
-			texts := r.h.FlushLines(id, 5)
+			texts := r.flushLines(id, 5)
 			require.Len(t, texts, 5, "%q", texts)
 			assert.Contains(t, texts[2], "restarted: OOMKilled (exit code 137)", "the marker says why, in the words of the status")
 			assert.Contains(t, texts[3], "second 000001")
@@ -355,8 +363,8 @@ func TestAPodsPreviousContainerIsTheEndOfTheSourceWhenThereIsNone(t *testing.T) 
 	fresh := r.h.Source(idOf("web-fresh", "app"))
 	assert.Equal(t, "No previous instance", fresh.EndedMessage, "ended, not failed")
 	assert.Empty(t, fresh.FailureCode)
-	assert.Equal(t, []string{"ended: No previous instance"}, r.h.FlushLines(idOf("web-fresh", "app"), 1), "the line that says why it ended is the only one")
-	assert.Len(t, r.h.FlushLines(idOf("web-restarted", "app"), 2), 2, "the two lines of the previous container, and then its end")
+	assert.Equal(t, []string{"ended: No previous instance"}, r.flushLines(idOf("web-fresh", "app"), 1), "the line that says why it ended is the only one")
+	assert.Len(t, r.flushLines(idOf("web-restarted", "app"), 2), 2, "the two lines of the previous container, and then its end")
 	assert.Zero(t, *r.h.Summary().Failed)
 }
 
@@ -388,8 +396,8 @@ func TestASessionOnTheWorkloadThatAsksForMarkersIsToldWhereEachReplayEnds(t *tes
 
 	require.True(t, session.ReplayMarkers, "the plugin accepts the request: its kind declares the count")
 	// 200 lines for the view, shared by the two sources that stream: 100 each.
-	r.h.FlushLines(idOf("web-a", "app"), 100)
-	r.h.FlushLines(idOf("web-b", "app"), 5)
+	r.flushLines(idOf("web-a", "app"), 100)
+	r.flushLines(idOf("web-b", "app"), 5)
 	r.h.WaitEvent(logsv2.EventSourceCaughtUp, 2)
 	by := lineSources(r.h.Lines())
 	assert.Equal(t, 100, replayFlagged(by[idOf("web-a", "app")]), "the tail its stream delivers")
@@ -404,7 +412,7 @@ func TestASessionOnTheWorkloadThatAsksForMarkersIsToldWhereEachReplayEnds(t *tes
 
 	// What is written after the replay is live: it is not flagged.
 	r.kubelet.write(a, "a live")
-	r.h.FlushLines(idOf("web-a", "app"), 101)
+	r.flushLines(idOf("web-a", "app"), 101)
 	live := lineSources(r.h.Lines())[idOf("web-a", "app")]
 	assert.False(t, live[len(live)-1].Replay)
 	assert.Len(t, r.h.Events(logsv2.EventSourceCaughtUp), 2, "and no event comes for it")
@@ -417,7 +425,7 @@ func TestASessionOnTheWorkloadThatDoesNotAskGetsTheStreamAndNoCount(t *testing.T
 	session := r.start(resourceDeployments, "web", logtest.WithTail(25))
 
 	assert.False(t, session.ReplayMarkers)
-	r.h.FlushLines(idOf("web-a", "app"), 25)
+	r.flushLines(idOf("web-a", "app"), 25)
 	assert.Zero(t, replayFlagged(r.h.Lines()), "no line is flagged")
 	assert.Empty(t, r.h.Events(logsv2.EventSourceCaughtUp))
 	require.Len(t, r.reads("web-a"), 1, "the read it always cost")
@@ -443,9 +451,9 @@ func TestACountNotHadInTimeLeavesTheSourceUnmarkedAndItsStreamOpen(t *testing.T)
 	r.advancePlugin(replayCountBound)
 
 	r.h.WaitState(idOf("web-a", "app"), logsv2.StateStreaming)
-	r.h.FlushLines(idOf("web-a", "app"), 20)
+	r.flushLines(idOf("web-a", "app"), 20)
 	r.kubelet.write(a, "written after the open")
-	r.h.FlushLines(idOf("web-a", "app"), 21)
+	r.flushLines(idOf("web-a", "app"), 21)
 	assert.Empty(t, r.h.Events(logsv2.EventSourceCaughtUp), "this opening is never marked caught up")
 	assert.Zero(t, replayFlagged(r.h.Lines()), "no number is guessed and no flag is set")
 	reads := r.reads("web-a")
