@@ -440,11 +440,11 @@ it('opens YAML only inside Editor; checking and editing the normal diff stay loc
   const saved = source().value;
   expect(saved).toContain('apiVersion: v1\nkind: Pod\n');
   fireEvent.change(source(), { target: { value: saved.replace('cart-api', 'other-name') } });
-  fireEvent.click(screen.getByRole('button', { name: 'Check changes' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Check' }));
   expect(screen.getByRole('img', { name: /local draft.*check failed/i })).toHaveAccessibleDescription(/keep the pod identity/i);
   expect(screen.getByRole('status', { name: 'Pod editor feedback' })).toHaveTextContent(/check failed.*keep the pod identity/i);
   fireEvent.change(source(), { target: { value: saved.replace('busybox:1', 'busybox:2') } });
-  fireEvent.click(screen.getByRole('button', { name: 'Check changes' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Check' }));
   expect(screen.getByRole('img', { name: /local draft.*local checks passed/i })).toHaveAccessibleDescription(/nothing was sent/i);
   expect(screen.getByRole('status', { name: 'Pod editor feedback' })).toHaveTextContent(/local checks passed/i);
   expect(hostSupport.runAction).not.toHaveBeenCalled();
@@ -463,7 +463,7 @@ it('opens YAML only inside Editor; checking and editing the normal diff stay loc
   expect(source().value).toContain('busybox:3');
 });
 
-const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 /** A Pod that the person may `get` and not `list`: read by its name, with no witness, and not followed. */
 const unfollowed = (refresh: () => Promise<void> = settle) => {
   vi.mocked(runtime.extensionRootOf).mockReturnValue(undefined);
@@ -595,7 +595,7 @@ it.each<[string, (text: string) => string, RegExp]>([
 it('prints why a local check failed, until the text is edited', async () => {
   await mountEditor(<Page />);
   fireEvent.change(source(), { target: { value: `${source().value}  broken: [` } });
-  fireEvent.click(screen.getByRole('button', { name: 'Check changes' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Check' }));
   expect(printed('Check failed')).toHaveTextContent(/invalid yaml at line \d+/i);
   expect(printed('Check failed')).toBeVisible();
   editImage();
@@ -678,7 +678,7 @@ it('lets a person cancel a save the host never answers, and does not count a lat
   await mountEditor(<Page />);
   editImage();
   save();
-  expect(printed('Saving')).toBeVisible();
+  expect(command('Save')).toHaveAttribute('aria-busy', 'true');
   expect(call.signal()?.aborted).toBe(false);
   fireEvent.click(screen.getByRole('button', { name: 'Cancel save' }));
   expect(call.signal()?.aborted).toBe(true);
@@ -914,7 +914,7 @@ it('keeps the comments and layout a person typed, through a save over a newer ob
   await act(async () => { save(); });
   expect(source().value).toBe(typed);
   await act(async () => { save(); });
-  expect(printed('Saved')).toHaveTextContent('Waiting for the stored object.');
+  expect(screen.getByRole('img', { name: /saved/i })).toHaveAccessibleDescription(/waiting for the stored object/i);
   expect(source().value).toBe(typed);
 });
 
@@ -947,7 +947,7 @@ it('takes a neighbouring number for a change, however large', async () => {
   fireEvent.change(source(), { target: { value: source().value.replace('priority: 9007199254740993', 'priority: 9007199254740992.0') } });
   await act(async () => { save(); });
   expect(sent()).toHaveLength(1);
-  expect(printed('Saved')).toHaveTextContent('Waiting for the stored object.');
+  expect(screen.getByRole('img', { name: /saved/i })).toHaveAccessibleDescription(/waiting for the stored object/i);
   expect(source()).toHaveAttribute('readonly');
 });
 
@@ -967,13 +967,13 @@ it('shows what was sent, read-only, until the stored object arrives in a fresh e
   const page = await mountEditor(<Page />);
   editImage();
   await act(async () => { save(); });
-  expect(printed('Saved')).toHaveTextContent('Waiting for the stored object.');
+  expect(screen.getByRole('img', { name: /saved/i })).toHaveAccessibleDescription(/waiting for the stored object/i);
   expect(source().value).toContain('busybox:2');
   expect(source()).toHaveAttribute('readonly');
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Clean');
   present(record('busybox:2', '18'));
   page.rerender(<Page />);
-  expect(printed('Saved')).toHaveTextContent('The Pod was saved.');
+  expect(screen.getByRole('img', { name: /saved/i })).toHaveAccessibleDescription(/the pod was saved/i);
   expect(source().value).toContain('resourceVersion: "18"');
   expect(source()).not.toHaveAttribute('readonly');
   await undo();
@@ -998,9 +998,79 @@ it('does not wait for a new object after a write that changes nothing', async ()
   fireEvent.change(source(), { target: { value: source().value.replace('priority: 1', 'priority: 1.0') } });
   await act(async () => { save(); });
   expect(sent()).toHaveLength(1);
-  expect(printed('Saved')).toHaveTextContent('The Pod was saved.');
+  expect(screen.getByRole('img', { name: /saved/i })).toHaveAccessibleDescription(/the pod was saved/i);
   expect(source().value).toMatch(/priority: 1$/m);
   expect(source()).not.toHaveAttribute('readonly');
+});
+
+const command = (name: string) => screen.getByRole('button', { name });
+const off = (name: string) => command(name).getAttribute('aria-disabled') === 'true';
+
+it('has Check, Changes, Discard and Save as labelled commands of the editor before there is a draft, and saves with Control and S', async () => {
+  await mountEditor(<Page />);
+  for (const name of ['Check', 'Changes', 'Discard', 'Save']) {
+    expect(command(name)).toHaveTextContent(name);
+    expect(off(name)).toBe(true);
+  }
+  editImage();
+  expect(['Check', 'Changes', 'Discard', 'Save'].map(off)).toEqual([false, false, false, false]);
+  expect(command('Save')).toHaveAttribute('data-ov-tip-shortcut', 'Ctrl+S');
+  await act(async () => { fireEvent.keyDown(source(), { key: 's', ctrlKey: true }); });
+  expect(sent()).toHaveLength(1);
+});
+
+it('shows what changed in the review, from the command, and goes back with it', async () => {
+  await mountEditor(<Page />);
+  editImage();
+  fireEvent.click(command('Changes'));
+  expect(screen.getByRole('textbox', { name: 'Pod YAML diff · cart-api' })).toBeVisible();
+  fireEvent.click(command('Changes'));
+  expect(screen.queryByRole('textbox', { name: 'Pod YAML diff · cart-api' })).not.toBeInTheDocument();
+});
+
+it.each([
+  ['the stored object arrives after the host answered', false],
+  ['the stored object arrives before the host answers', true],
+])('stays in its one document through a save when %s, and Undo does not go back past it', async (_name, early) => {
+  const call = unansweredSave();
+  const page = await mountEditor(<Page />);
+  const opened = source().dataset.document;
+  editImage();
+  save();
+  const stored = () => { present(record('busybox:2', '18')); page.rerender(<Page />); };
+  if (early) stored();
+  await act(async () => { call.resolve({ status: 'ok', value: { kind: 'null' } }); });
+  if (!early) stored();
+  expect(source().dataset.document).toBe(opened);
+  expect(source().value).toContain('resourceVersion: "18"');
+  await undo();
+  expect(source().value).toContain('resourceVersion: "18"');
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Clean');
+});
+
+it('stays in its one document through a discard, and Undo does not bring the draft back', async () => {
+  await mountEditor(<Page />);
+  const opened = source().dataset.document;
+  editImage();
+  fireEvent.click(command('Discard'));
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'Reset editor' })).getByRole('button', { name: 'Reset' }));
+  expect(source().dataset.document).toBe(opened);
+  expect(source().value).toContain('busybox:1');
+  await undo();
+  expect(source().value).toContain('busybox:1');
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Clean');
+});
+
+it('says a save in its command and its state, with no sentence on the page', async () => {
+  const call = unansweredSave();
+  await mountEditor(<Page />);
+  editImage();
+  save();
+  expect(command('Save')).toHaveAttribute('aria-busy', 'true');
+  expect(screen.queryByText(/waiting for omniview/i, { ignore: '[hidden], [role="status"]' })).not.toBeInTheDocument();
+  await act(async () => { call.resolve({ status: 'ok', value: { kind: 'null' } }); });
+  expect(screen.getByRole('img', { name: /saved/i })).toHaveTextContent('Saved');
+  expect(screen.queryByText(/waiting for the stored object/i, { ignore: '[hidden], [role="status"]' })).not.toBeInTheDocument();
 });
 
 it('does not let Undo resurrect a previous live revision or replaced Pod', async () => {
@@ -1050,7 +1120,7 @@ it('compares same-UID watch changes without rebasing and keeps a replaced Pod dr
   present(record('remote:2', '18'));
   page.rerender(<Page />);
   expect(source().value).toContain('local:2');
-  fireEvent.click(screen.getByRole('button', { name: 'Compare with latest' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Changes' }));
   expect(screen.getByLabelText('Original YAML')).toHaveTextContent('remote:2');
   expect(screen.getByRole('textbox', { name: 'Latest Pod YAML comparison · cart-api' })).toHaveAttribute('readonly');
   const comparison = screen.getByRole('img', { name: /local draft.*read-only comparison/i });
@@ -1061,19 +1131,19 @@ it('compares same-UID watch changes without rebasing and keeps a replaced Pod dr
   fireEvent.click(screen.getByRole('button', { name: 'Review changes' }));
   expect(screen.getByLabelText('Original YAML')).toHaveTextContent('busybox:1');
   expect(screen.getByRole('textbox', { name: 'Pod YAML diff · cart-api' })).not.toHaveAttribute('readonly');
-  fireEvent.click(screen.getByRole('button', { name: 'Reset from saved resource…' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
   present(record('replaced:1', '19', 'pod-2'));
   page.rerender(<Page />);
   const expired = within(screen.getByRole('dialog', { name: 'Reset editor' }));
   fireEvent.click(expired.getByRole('button', { name: 'Reset' }));
   expect(expired.getByText('The saved Pod changed. Nothing was reset.')).toBeVisible();
   fireEvent.click(expired.getByRole('button', { name: 'Cancel' }));
-  expect(screen.queryByRole('button', { name: 'Compare with latest' })).not.toBeInTheDocument();
+  expect(command('Changes')).not.toHaveAttribute('data-ov-tip');
   expect(screen.getByLabelText('Original YAML')).toHaveTextContent('busybox:1');
   expect(screen.getByRole('img', { name: /local draft.*pod replaced/i })).toHaveAccessibleDescription(/previous pod/i);
   expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Pod YAML diff · cart-api' }).value).toContain('local:2');
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
-  fireEvent.click(screen.getByRole('button', { name: 'Reset from saved resource…' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
   fireEvent.click(within(screen.getByRole('dialog', { name: 'Reset editor' })).getByRole('button', { name: 'Reset' }));
   expect(source().value).toContain('replaced:1');
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Clean');
@@ -1182,7 +1252,7 @@ it.each([
 ] as const)('does not reset a draft when its saved witness is %s before React hears', async (_event, witness) => {
   await mountEditor(<Page />);
   fireEvent.change(source(), { target: { value: source().value.replace('busybox:1', 'local:2') } });
-  fireEvent.click(screen.getByRole('button', { name: 'Reset from saved resource…' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
   const dialog = within(screen.getByRole('dialog', { name: 'Reset editor' }));
   expect(dialog.queryByText(/nothing was reset/i)).not.toBeInTheDocument();
 
@@ -1461,7 +1531,7 @@ it('neither starts nor checks a draft from the retained rows of a following view
   following(host, { readable: false });
   page.rerender(<Page location={location} />);
   expect(yaml.value).toContain('track: local');
-  const check = screen.getByRole('button', { name: 'Check changes' });
+  const check = screen.getByRole('button', { name: 'Check' });
   expect(check).toHaveAttribute('aria-disabled', 'true');
   expect(screen.getByRole('img', { name: 'Local draft · Live source unavailable' })).toBeVisible();
 });
@@ -1510,7 +1580,7 @@ it('does not reset a batch draft against a revision newer than the confirmation'
   const mounted = await mountEditor(<Page location={location} />);
   const yaml = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'CronJob YAML · cart-api' });
   fireEvent.change(yaml, { target: { value: yaml.value.replace('track: saved', 'track: local') } });
-  fireEvent.click(screen.getByRole('button', { name: 'Reset from saved resource…' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
   following(workload('k8s:batch/cronjobs', '18', 'latest'));
   mounted.rerender(<Page location={location} />);
   const dialog = within(screen.getByRole('dialog', { name: 'Reset editor' }));
@@ -1544,7 +1614,7 @@ it('resets a draft of an object that is not followed from what was read', async 
   unfollowed();
   await mountEditor(<Page />);
   editImage();
-  fireEvent.click(screen.getByRole('button', { name: 'Reset from saved resource…' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
   fireEvent.click(within(screen.getByRole('dialog', { name: 'Reset editor' })).getByRole('button', { name: 'Reset' }));
   await settleEditorMount();
   expect(source().value).toContain('busybox:1');
@@ -1580,7 +1650,7 @@ it.each([
 });
 
 const reviewed = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Pod YAML diff · cart-api' });
-const compare = () => fireEvent.click(screen.getByRole('button', { name: 'Compare with latest' }));
+const compare = () => fireEvent.click(screen.getByRole('button', { name: 'Changes' }));
 
 it.each([
   ['saved', 'local:2', async () => { await act(async () => { save(); }); }],

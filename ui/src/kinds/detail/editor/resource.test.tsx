@@ -30,7 +30,7 @@ vi.mock('@omniviewdev/kit', async (importOriginal) => ({
     <textarea aria-label={accessibleLabel} value={value} readOnly={readOnly} onChange={(event) => onChange?.(event.currentTarget.value)} />
   ),
   DiffEditor: () => null,
-  EditorWorkspace: ({ children }: { children: ReactNode }) => <>{children}</>,
+  EditorWorkspace: ({ children, actions }: { children: ReactNode; actions: ReactNode }) => <>{actions}{children}</>,
 }));
 
 const connection = 'kind-a-54c660ecd1';
@@ -74,7 +74,7 @@ async function open(page: string, params: Record<string, string>, tab: 'editor' 
 }
 
 const allows = (update: boolean) => hostSupport.callAction.mockResolvedValue({ kind: 'map', value: { update: { kind: 'bool', value: update } } });
-const save = () => screen.getByRole('button', { name: 'Save changes' });
+const save = () => screen.getByRole('button', { name: 'Save' });
 
 beforeEach(() => {
   vi.mocked(runtime.useConnections).mockReturnValue({ connections: { data: [{ id: connection, name: 'kind-a' }] } } as never);
@@ -209,7 +209,9 @@ it('shows a Secret without its values, read-only, and sends nothing', async () =
   expect(source.value).toContain('password: "<hidden: 19 bytes>"');
   expect(source).toHaveAttribute('readonly');
   expect(screen.getByText('Values are not in this YAML. Read and change them in the Data tab.', { selector: 'p, p *' })).toBeVisible();
-  fireEvent.click(save());
+  // A document that is never saved has no commands, and no key saves it.
+  expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+  fireEvent.keyDown(source, { key: 's', ctrlKey: true });
   expect(hostSupport.runAction).not.toHaveBeenCalled();
 });
 
