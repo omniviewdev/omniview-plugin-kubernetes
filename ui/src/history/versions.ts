@@ -212,7 +212,7 @@ function titleOf({ version, previous, recreated }: Entry, sensitive: boolean): s
     return HISTORY.titles.ready(String(now.readyReplicas));
   }
 
-  if (!same(was.primaryImage, now.primaryImage) || !same(was.images, now.images)) {
+  if (!same(was.primaryImage, now.primaryImage) || !same(was.images, now.images) || !same(was.imageReferences, now.imageReferences)) {
     return HISTORY.titles.image;
   }
 
