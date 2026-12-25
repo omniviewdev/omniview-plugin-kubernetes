@@ -383,7 +383,7 @@ func TestNativeAListTooLargeForOneReadIsReadByNamespace(t *testing.T) {
 
 func TestNativeAFewNamespacesThatOvertookTheListDoNotSpeakForMany(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		provider, api := nativeClusterProvider(t, nativeSlowly(40, 6*time.Second, 2*time.Second))
+		provider, api := nativeClusterProvider(t, nativeSlowly(40, 6*time.Second, time.Second))
 		pc := nativeSelectedPC()
 		ask := func(namespaces int, took time.Duration, lists int) {
 			t.Helper()
@@ -400,11 +400,11 @@ func TestNativeAFewNamespacesThatOvertookTheListDoNotSpeakForMany(t *testing.T) 
 			}
 			time.Sleep(nativeWholeFresh)
 		}
-		// Four namespaces answer at 5 s, before the list does.
+		// Four namespaces, the first of them alone to find that the API answers, are read by 5 s, before the list is.
 		ask(4, nativeHedgeAfter+2*time.Second, 1)
 		// Forty are no faster than their list, which they still ask.
 		ask(40, 6*time.Second, 2)
 		// As many as overtook it, or fewer, no longer do.
-		ask(4, 2*time.Second, 2)
+		ask(4, time.Second, 2)
 	})
 }
