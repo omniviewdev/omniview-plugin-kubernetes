@@ -155,7 +155,7 @@ func (k *fakeKubelet) writeNumbered(c *fakeContainer, prefix string, from, n int
 func (k *fakeKubelet) rotate(c *fakeContainer) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	c.current = newFakeLog()
+	c.previous, c.current = c.current, newFakeLog()
 }
 
 // Requests returns the requests received so far.

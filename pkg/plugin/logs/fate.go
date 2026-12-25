@@ -25,6 +25,8 @@ type containerFate struct {
 	// deleted and has not ended, and its restart policy, or the rules of the container's own, say so for
 	// the way it ended.
 	restarts bool
+	// previous is the ID of the container that ran before it under the name.
+	previous string
 }
 
 // goesOn says whether the end of the stream of the container with this ID is not the end of its source:
@@ -36,6 +38,10 @@ func (f containerFate) goesOn(instance string) bool {
 // fate is the fate of the container c of pod, from its status.
 func (c podContainer) fate(pod *corev1.Pod) containerFate {
 	fate := containerFate{instance: c.status.ContainerID, running: c.status.State.Running != nil}
+	// In a back-off the last state is that of the container the status still holds, which nothing has replaced.
+	if ended := c.status.LastTerminationState.Terminated; ended != nil && ended.ContainerID != fate.instance {
+		fate.previous = ended.ContainerID
+	}
 	if fate.running || pod.DeletionTimestamp != nil || terminal(pod) {
 		return fate
 	}
