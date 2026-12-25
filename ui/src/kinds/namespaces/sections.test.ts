@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { namespaceSections, pluralOf } from './sections';
 import type { FailingWorkload, KindCount, NamespaceLimits, NamespaceSummary } from './summary';
-import type { LimitsRead, SummaryRead, SummaryStanding } from './useNamespaceSummary';
+import { namespaceReadAt, type LimitsRead, type SummaryRead, type SummaryStanding } from './useNamespaceSummary';
 
 // What the page of a Namespace says of what it holds: the contents by kind, the workloads that need a look, a table for each quota and one for the limit ranges. What the backend could not read, or the person may not, is said in words and never as a zero.
 
@@ -22,7 +22,7 @@ function summary(over: Partial<NamespaceSummary> = {}): NamespaceSummary {
 }
 
 const NO_LIMITS: NamespaceLimits = { namespace: 'shop', quotas: { state: 'ok', items: [] }, limitRanges: { state: 'ok', items: [] } };
-const readLimits = (over: Partial<NamespaceLimits> = {}): LimitsRead => ({ kind: 'ready', limits: { ...NO_LIMITS, ...over } });
+const readLimits = (over: Partial<NamespaceLimits> = {}, asOf?: number): LimitsRead => ({ kind: 'ready', limits: { ...NO_LIMITS, ...over }, asOf });
 
 const retry = vi.fn();
 const sections = (read: SummaryRead): readonly DetailSection[] => namespaceSections({ read, namespace: 'shop', retry, resolve: ({ kind, name, namespace }) => ({ page: kind.toLowerCase(), params: { namespace: namespace ?? '', name } }) });
@@ -263,4 +263,14 @@ it('draws the sections in the order of the design: the contents, what needs atte
     }),
   );
   expect(list.map((section) => [section.id, section.priority])).toEqual([['contents', 15], ['attention', 16], ['quota:q', 17], ['limitranges', 18]]);
+});
+
+it('dates the page by the oldest of what nothing keeps current', () => {
+  const summaryRead = (standing: SummaryStanding, limits: LimitsRead = readLimits()): SummaryRead => ({ kind: 'ready', summary: summary(), standing, limits });
+  const bounded = readLimits({ quotas: { state: 'ok', items: [{ name: 'compute' } as never] } }, 3_000);
+  expect(namespaceReadAt(summaryRead({ ...FOLLOWED, asOf: 5_000 }))).toBeUndefined();
+  expect(namespaceReadAt(summaryRead({ ...FOLLOWED, following: false, asOf: 5_000 }))).toBe(5_000);
+  // Nothing follows the quotas, followed counts or not; without any there is nothing of theirs to date.
+  expect(namespaceReadAt(summaryRead({ ...FOLLOWED, asOf: 5_000 }, bounded))).toBe(3_000);
+  expect(namespaceReadAt(summaryRead({ ...FOLLOWED, following: false, asOf: 5_000 }, readLimits({}, 1_000)))).toBe(5_000);
 });

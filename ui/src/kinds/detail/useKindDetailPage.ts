@@ -236,7 +236,9 @@ export function useKindDetailPage(
           },
         })
       : undefined;
-  const source: DetailSource = {
+  // `readAt` is the host's member of a source (`DetailSource.readAt`); a host that does not know it draws nothing of it.
+  const source: DetailSource & { readonly readAt?: number | undefined } = {
+    ...(added.readAt === undefined ? {} : { readAt: added.readAt }),
     state: status,
     // The object is on screen while it is read, and after a failure that came once it was: a failure does not take away what was shown.
     view: ordinary && placement ? placedView(ordinary, placement) : ordinary,

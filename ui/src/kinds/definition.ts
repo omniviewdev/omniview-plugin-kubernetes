@@ -188,6 +188,8 @@ export type KindSectionsInput = {
 export type KindSections = {
   readonly sections: readonly DetailSection[];
   readonly layer?: ReactNode;
+  /** When the oldest read of these sections that nothing keeps current was answered, in epoch milliseconds; the host says it in the page's header. Left out while all of them are followed. */
+  readonly readAt?: number | undefined;
 };
 
 export type DetailTabContribution = {

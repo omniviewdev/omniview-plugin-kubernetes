@@ -39,8 +39,9 @@ let generation = 1;
 const hold = (data: unknown, state: runtime.DataState) => binding.mockReturnValue({ data: data === undefined ? undefined : wire(data), state, generation, refresh } as never);
 const delivered = (data: unknown, over: Partial<runtime.DataState> = {}) => {
   generation += 1;
-  hold(data, dataState('ready', over));
+  hold(data, dataState('ready', { asOf: '2026-12-20T10:00:00Z', ...over }));
 };
+const CONFIRMED = Date.parse('2026-12-20T10:00:00Z');
 
 type Props = { readonly shown: runtime.HostRecord | undefined; readonly record: runtime.HostRecord | undefined; readonly onRefresh?: (listener: () => void | Promise<void>) => () => void };
 const mount = (first: Props) => renderHook((props: Props) => useAccessRead('kubernetes', props.shown, props.record, props.onRefresh), { initialProps: first });
@@ -84,33 +85,33 @@ describe('the Access card of a ServiceAccount, read through the host', () => {
     delivered(answer('reader', 'writer'));
     rerender(bound(account()));
     expect(roles(result.current.read)).toEqual(['reader', 'writer']);
-    expect(result.current.live).toBe(true);
+    expect(result.current.readAt).toBeUndefined();
   });
 
-  it('is live only when the review says it follows every kind it reads and the host says the read is followed', () => {
+  it('dates nothing only when the review says it follows every kind it reads and the host says the read is followed', () => {
     delivered(answerOf(false, 'reader'));
     const { result, rerender } = mount(bound(account()));
     expect(roles(result.current.read)).toEqual(['reader']);
-    expect(result.current.live).toBe(false);
+    expect(result.current.readAt).toBe(CONFIRMED);
 
     delivered({ ...answerOf(true, 'reader'), followsAll: undefined });
     rerender(bound(account()));
-    expect(result.current.live).toBe(false);
+    expect(result.current.readAt).toBe(CONFIRMED);
 
     delivered(answerOf(true, 'reader'));
     rerender(bound(account()));
-    expect(result.current.live).toBe(true);
+    expect(result.current.readAt).toBeUndefined();
 
     delivered(answerOf(true, 'reader'), { freshness: 'stale' });
     rerender(bound(account()));
-    expect(result.current.live).toBe(false);
+    expect(result.current.readAt).toBe(CONFIRMED);
   });
 
-  it('says it is a snapshot when the host does not keep the review current', () => {
+  it('dates a review that the host does not keep current', () => {
     delivered(answer('reader'), { freshness: 'stale' });
     const { result } = mount(bound(account()));
     expect(roles(result.current.read)).toEqual(['reader']);
-    expect(result.current.live).toBe(false);
+    expect(result.current.readAt).toBe(CONFIRMED);
   });
 
   it('draws the new answer the host tells when a Role or a binding changed, with no read of its own', () => {
