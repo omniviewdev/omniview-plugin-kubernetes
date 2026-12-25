@@ -95,7 +95,7 @@ describe('Debug container: the form', () => {
     expect([...target.querySelectorAll('option')].map((option) => option.value)).toEqual(['app', 'proxy']);
     expect(target).toHaveValue('app');
     expect(said()).toContain('shares the Pod\u2019s network and sees its processes.');
-    expect(said()).toContain('It stays in the Pod until the Pod ends.');
+    expect(said()).toContain('The debug container stays in the Pod until the Pod ends.');
     // Only the consequence that cannot be undone stands as text.
     expect(said()).not.toContain('A new container runs beside the target');
     expect(open).not.toHaveBeenCalled();
@@ -236,7 +236,7 @@ describe('Debug container: when it cannot be pressed', () => {
 
 describe('Debug container: access', () => {
   const access = () => screen.getByRole('combobox', { name: 'Access' });
-  const ROOT = 'Root in this Pod: full control of its containers\u2019 files, processes and secrets, and can capture traffic.';
+  const ROOT = 'Root in this Pod: full control of the target\u2019s files, processes and secrets, and of every container that shares its processes; can capture traffic.';
 
   it('is restricted unless the person chooses root, which says all it gives, and is then another action', async () => {
     const { press, start } = mount();

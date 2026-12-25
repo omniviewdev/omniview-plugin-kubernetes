@@ -17,7 +17,7 @@ const MODES: ReadonlyArray<{ readonly value: DebugMode; readonly label: string }
 ];
 
 /** All that root in the Pod gives, said where it is chosen; the host's question says the same (`pkg/plugin/resource/resourcers/pod_debug.go`). */
-const ROOT_GIVES = 'Root in this Pod: full control of its containers’ files, processes and secrets, and can capture traffic.';
+const ROOT_GIVES = 'Root in this Pod: full control of the target’s files, processes and secrets, and of every container that shares its processes; can capture traffic.';
 
 export type DebugSheetProps = {
   readonly pod: string;
@@ -93,7 +93,7 @@ export function DebugSheet({ pod, target, targets, access, noRoot, blocked, onSt
         </Field>
         {noRoot === undefined ? null : <Text tone="muted">{noRoot}</Text>}
         {mode === 'root' ? <Notice tone="warning">{ROOT_GIVES}</Notice> : null}
-        <Text tone="muted">It stays in the Pod until the Pod ends.</Text>
+        <Text tone="muted">The debug container stays in the Pod until the Pod ends.</Text>
         {refused === undefined ? null : <Notice tone="error" live="alert">{refused}</Notice>}
       </Stack>
     </Sheet>
