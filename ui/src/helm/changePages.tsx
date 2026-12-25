@@ -80,7 +80,7 @@ export function Rollout(props: ReleaseProps) {
   return <RunView facts={facts} run={{ run, seen, sent, now, lost: reading.state === 'lost' ? reading : undefined, denied: reading.state === 'denied', reading: reading.state === 'reading', replaced: params.plan !== undefined && run?.source === 'live' && run.plan !== params.plan }} act={{
     ...act, again,
     stop: () => { if (record && about && run?.source === 'live') send(plugin, record, about, { action: STOP, input: jsonToValue({ run: run.id }) }); },
-    evidence: (question, draw) => <Evidence key={`${question.pod.uid} ${question.once}`} question={question} draw={draw} plugin={plugin} connection={id} scope={connection.label} panel={panel} />,
+    evidence: (question, draw) => <Evidence key={question.pod.uid} question={question} draw={draw} plugin={plugin} connection={id} scope={connection.label} panel={panel} />,
     openObject: object => { const ref = refIn(object), target = ref && objectTarget({ ...ref, namespace: ref.namespace ?? home }); return target && openPage ? () => { openPage(target); } : undefined; },
   }} />;
 }

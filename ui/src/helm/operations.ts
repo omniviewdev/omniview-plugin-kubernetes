@@ -200,7 +200,7 @@ const podWords = ['ready', 'starting', 'notReady', 'failing', 'stopping', 'ended
 const rolledPodOf = (fields: Fields): RolloutPod | undefined => {
   const uid = textOf(fields.uid), name = textOf(fields.name);
   return uid && name ? { uid, name, word: oneOf(fields.word, ...podWords) ?? 'unknown', created: instant(fields.created), node: textOf(fields.node), restarts: count(fields.restarts), reason: textOf(fields.reason), ended: textOf(fields.ended),
-    container: textOf(fields.container), exitCode: typeof fields.exitCode === 'number' ? fields.exitCode : undefined, why: textOf(fields.why) } : undefined;
+    container: textOf(fields.container), exitCode: typeof fields.exitCode === 'number' ? fields.exitCode : undefined, why: textOf(fields.why), unstable: fields.unstable === true } : undefined;
 };
 function sideOf(value: unknown): RolloutSide | undefined {
   const fields = members(value);

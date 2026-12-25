@@ -212,6 +212,8 @@ export type RolloutPod = {
   /** Why, in the word of Kubernetes, and why its container ended the last time. */
   readonly reason?: string | undefined; readonly ended?: string | undefined;
   readonly container?: string | undefined; readonly exitCode?: number | undefined;
+  /** It ended badly in this run and runs again. What it says of its cause is of that end, and it counts as failing. */
+  readonly unstable?: boolean | undefined;
   /** The cause in a sentence of the plugin: `The registry has no such image`. */
   readonly why?: string | undefined;
 };

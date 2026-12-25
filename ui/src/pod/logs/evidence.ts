@@ -1,5 +1,6 @@
+import type { LogFeed } from '@omniviewdev/kit';
 import type { PanelHostV1 } from '@omniviewdev/runtime/ui/pages/v1';
-import { useSignalEvents, type HostRecord, type LogSession, type SignalEventRow } from '@omniviewdev/runtime/ui/v2';
+import { useSignalEvents, type HostRecord, type SignalEventRow } from '@omniviewdev/runtime/ui/v2';
 import { useMemo, useState, useSyncExternalStore } from 'react';
 
 import { followed } from '../../events/state';
@@ -11,6 +12,7 @@ import { containersOf } from '../overview/model';
 
 import { hasRun } from './availability';
 import { podLogsCommand } from './command';
+import { excerptOf, type ExcerptState } from './excerpt';
 import { openPodExcerpt } from './target';
 
 // What one Pod says of itself, for a page that shows why something stopped: the end of the log of one container, and its warnings. It is read through the Pod page's own parts while the caller is mounted: one Pod, one log session and
@@ -30,7 +32,9 @@ export type PodEvidenceOptions = {
 };
 export type PodEvidenceRead = {
   readonly state: 'reading' | 'there' | 'gone' | 'denied' | 'failed';
-  readonly container?: string | undefined; readonly log?: LogSession | undefined;
+  readonly container?: string | undefined; readonly log?: LogFeed | undefined;
+  /** How the reading of the log went. Absent: the container never ran, so it has none. */
+  readonly logState?: ExcerptState | undefined;
   /** The newest first. */
   readonly warnings: readonly SignalEventRow[]; readonly eventsDenied: boolean;
   /** Opens the whole log in the host's Logs tool. */
@@ -40,18 +44,6 @@ export type PodEvidenceRead = {
 const MOST_WARNINGS = 5;
 const NONE: readonly SignalEventRow[] = [];
 
-/** A session that is open while somebody listens. */
-function sessionOf(open: () => LogSession) {
-  let session: LogSession | undefined;
-  return {
-    now: () => session,
-    subscribe: (tell: () => void) => {
-      session = open();
-      tell();
-      return () => { void session?.close().catch(() => undefined); session = undefined; };
-    },
-  };
-}
 const silent = { now: () => undefined, subscribe: () => () => undefined };
 
 export function usePodEvidence({ plugin, connection, scope, panel, namespace, name, uid, container, previous, once }: PodEvidenceOptions): PodEvidenceRead {
@@ -68,12 +60,17 @@ export function usePodEvidence({ plugin, connection, scope, panel, namespace, na
   const chosen = container ?? pod?.spec.containers?.[0]?.name;
   const status = pod && (['regular', 'init', 'ephemeral'] as const).flatMap(kind => containersOf(pod, kind)).find(({ spec }) => spec.name === chosen)?.status;
   const speaks = there && chosen !== undefined && hasRun(status);
-  // A container that was started again has another log before its restart. No other change of the Pod opens the log anew.
-  const wanted = speaks ? JSON.stringify([chosen, previous && status?.restartCount]) : undefined;
+  // Each end of the container leaves another log behind. No other change of the Pod opens the log anew.
+  const wanted = speaks ? JSON.stringify([chosen, previous && (status?.lastState?.terminated?.finishedAt ?? true)]) : undefined;
   const [subject, setSubject] = useState<{ readonly wanted: string; readonly record: HostRecord; readonly container: string }>();
   if (subject?.wanted !== wanted) setSubject(wanted === undefined ? undefined : { wanted, record: record!, container: chosen! });
-  const session = useMemo(() => subject ? sessionOf(() => openPodExcerpt({ plugin, name, previous, follow: !once && !previous, record: subject.record, container: subject.container })) : silent, [subject, plugin, name, previous, once]);
-  const log = useSyncExternalStore(session.subscribe, session.now);
+  const session = useMemo(() => subject ? excerptOf(() => openPodExcerpt({ plugin, name, previous, follow: !once && !previous, record: subject.record, container: subject.container })) : silent, [subject, plugin, name, previous, once]);
+  const written = useSyncExternalStore(session.subscribe, session.now);
+  // The lines that are drawn stay until the next ones are there.
+  const [drawn, draw] = useState<{ readonly feed: LogFeed; readonly container: string }>();
+  if (written?.state === 'lines' && drawn?.feed !== written.feed && chosen) draw({ feed: written.feed, container: chosen });
+  const waits = written === undefined || written.state === 'opening', stays = drawn !== undefined && drawn.container === chosen;
+  const log = speaks ? written?.state === 'lines' ? written.feed : waits && stays ? drawn.feed : undefined : undefined;
 
   const [heard, hear] = useState<readonly SignalEventRow[]>();
   const read = useSignalEvents({
@@ -86,7 +83,7 @@ export function usePodEvidence({ plugin, connection, scope, panel, namespace, na
 
   return {
     state: gone ? 'gone' : there ? 'there' : view.state.kind === 'denied' ? 'denied' : view.state.kind === 'failed' ? 'failed' : 'reading',
-    container: chosen, log: speaks ? log : undefined, warnings: there ? warnings : NONE, eventsDenied: there && read.phase === 'error' && read.error?.code === 'FORBIDDEN',
+    container: chosen, log, logState: !speaks ? undefined : log ? 'lines' : written?.state ?? 'opening', warnings: there ? warnings : NONE, eventsDenied: there && read.phase === 'error' && read.error?.code === 'FORBIDDEN',
     openLog: there && chosen ? podLogsCommand({ plugin, panel, record: record!, pod, namespace, name, scope, route: { page: podDefinition.detail.page, connection, params: {} } }).container(chosen) : undefined,
   };
 }

@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render } from '@testing-library/react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import crashing from './answers/crashing.json';
 import * as answers from './answers/rollback';
 import * as upgrades from './answers/upgrade';
 import { runOf } from './operations';
@@ -29,13 +30,17 @@ const asked = new Set<PodQuestion>(), told = { evidence: {} as Partial<PodEviden
 function Evidence({ question, draw }: { readonly question: PodQuestion; readonly draw: (evidence: PodEvidence) => ReactNode }) {
   const [evidence] = useState((): PodEvidence => ({ state: 'there', events: [], ...told.evidence }));
   useEffect(() => { asked.add(question); return () => { asked.delete(question); }; }, [question]);
+  const { pod: { name }, previous } = question;
+  useEffect(() => { opened.push(`${name}${previous ? ', previous' : ''}`); }, [name, previous]);
   return draw(evidence);
 }
-function show(rollout: object | null, state = 'running', more: object = {}) {
+const opened: string[] = [];
+function pageOf(rollout: object | null, state = 'running', more: object = {}) {
   const run = runOf({ ...upgrades.run(state, { ...(state === 'running' ? waiting : over), ...more }), rollout }, answers.release) as LiveRun;
   const nothing = () => undefined, act: RunAct = { copy: async () => undefined, openReleases: nothing, recover: undefined, openRelease: nothing, stop: nothing, review: nothing, upgrade: nothing, again: nothing, uninstall: nothing, openNotes: nothing, readAgain: nothing, openObject: () => undefined, evidence: (question, draw) => <Evidence key={question.pod.uid} question={question} draw={draw} /> };
-  return render(<LinkProvider handler={{ hrefOf: () => '#', onOpen: nothing }}><MenuHost><RunView facts={{ release: answers.release, connection }} run={{ run, now: NOW }} act={act} /></MenuHost></LinkProvider>);
+  return <LinkProvider handler={{ hrefOf: () => '#', onOpen: nothing }}><MenuHost><RunView facts={{ release: answers.release, connection }} run={{ run, now: NOW }} act={act} /></MenuHost></LinkProvider>;
 }
+const show = (...given: Parameters<typeof pageOf>) => render(pageOf(...given));
 const said = () => document.body.textContent;
 const button = (name: string) => [...document.querySelectorAll('button')].find(item => item.textContent.trim().startsWith(name));
 const view = () => document.querySelector('[role="group"][aria-label="Rollout"]');
@@ -43,10 +48,80 @@ const podRows = (label = 'New Pods') => [...document.querySelectorAll(`[aria-lab
 const questions = () => [...asked];
 const log = () => { const feed = createPushLogFeed(); feed.push([{ seq: 1, source: '', timestamp: NOW, level: undefined, text: 'cannot start' }]); return feed; };
 
-beforeEach(() => { told.evidence = {}; });
+const parts = () => [...view()!.querySelectorAll('h3 button')].map(item => `${item.getAttribute('aria-expanded') === 'true' ? '▾' : '▸'} ${item.textContent}`);
+const other = (current: object) => ({ ...web(current), id: 'apps/Deployment//worker', name: 'worker' });
+const click = (name: string) => { fireEvent.click([...document.querySelectorAll('tbody tr')].find(row => row.textContent.includes(name))!); };
+beforeEach(() => { told.evidence = {}; opened.length = 0; });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
+describe('the open Pod', () => {
+  it('stays through two minutes of Pods that really crash in turn, and nothing above it moves', () => {
+    const page = show(seen(crashing[0]!.items)), rows = new Map<string, number>();
+    let open = false;
+    for (const { items } of crashing) {
+      page.rerender(pageOf(seen(items)));
+      if (!open && !opened.length) continue;
+      if (!open) { open = true; podRows().forEach((row, place) => { rows.set(row.slice(0, 20), place); }); }
+      expect(podRows().map(row => rows.get(row.slice(0, 20)))).toEqual(podRows().map((_, place) => place));
+      expect(parts().map(part => part.slice(0, 5))).toEqual(['▾ Dep', '▸ Dep']);
+      expect(parts()[0]).toContain('web');
+    }
+    expect(open).toBe(true);
+    // The first end leaves a log without a run before it. After the restart it is the log of the one before, and that is all that changes.
+    const [first] = opened;
+    expect(opened).toEqual([first, `${first}, previous`]);
+  });
+
+  it('stays while its container runs again, and says so', () => {
+    const page = show(seen([web(side(0, 1, [crash('web-a')])), other(side(0, 1, [pod('worker-a', 'starting')]))])), before = parts();
+    page.rerender(pageOf(seen([web(side(1, 1, [pod('web-a', 'ready', { restarts: 4, unstable: true, reason: 'CrashLoopBackOff', ended: 'Error', exitCode: 1, container: 'app' })], { failing: 1 })), other(side(0, 1, [crash('worker-a')]))])));
+    expect(opened).toEqual(['web-a, previous']);
+    expect(parts()).toEqual(before);
+    expect(podRows()).toEqual([expect.stringContaining('Crashed, running')]);
+    expect(said()).toContain('Exit 1');
+    expect(view()!.textContent).toContain('1 failing');
+  });
+
+  it('leaves its place to the next bad one only when it is gone', () => {
+    const page = show(seen([web(side(0, 2, [crash('web-b'), pod('web-a', 'starting')]))]));
+    page.rerender(pageOf(seen([web(side(0, 2, [crash('web-a'), crash('web-b')]))])));
+    expect(opened).toEqual(['web-b, previous']);
+    // Not listed is not gone, as long as others are counted that are not listed either.
+    page.rerender(pageOf(seen([web({ ...side(0, 2, [crash('web-a')]), total: 30, more: 29 })])));
+    expect(opened).toEqual(['web-b, previous']);
+    page.rerender(pageOf(seen([web(side(0, 2, [crash('web-a')]))])));
+    expect(opened).toEqual(['web-b, previous', 'web-a, previous']);
+  });
+
+  it('is the one that a person opened, also when it went, and none when a person closed it', () => {
+    const page = show(seen([web(side(1, 2, [crash('web-a'), pod('web-b', 'ready')]))]));
+    click('web-b');
+    expect(opened).toEqual(['web-a, previous', 'web-b']);
+    page.rerender(pageOf(seen([web(side(0, 1, [crash('web-a')]))])));
+    expect(questions()).toMatchObject([{ pod: { name: 'web-b' } }]);
+    expect(document.querySelector('[aria-label="Pod web-b"]')?.textContent).toContain('Gone');
+    click('web-a');
+    click('web-a');
+    expect(questions()).toEqual([]);
+    page.rerender(pageOf(seen([web(side(0, 2, [crash('web-a'), crash('web-c')]))])));
+    expect(questions()).toEqual([]);
+  });
+
+  it('stays when the run ends', () => {
+    const items = [web(side(0, 1, [crash('web-a')]))], page = show(seen(items));
+    page.rerender(pageOf(seen(items), 'failed'));
+    expect(opened).toEqual(['web-a, previous']);
+    expect(questions()).toMatchObject([{ once: true }]);
+  });
+});
+
 describe('the Pods of a run', () => {
+  it.each([['denied', 'Log: no access'], ['failed', 'Log: not available'], ['empty', 'Log: empty']] as const)('says of a log that is %s: %s', (logState, words) => {
+    told.evidence = { logState };
+    show(seen([web(side(0, 1, [crash('web-new')]))]));
+    expect(said()).toContain(words);
+    expect(document.querySelector('[data-halves]')).toBeNull();
+  });
   it('opens the first Pod that fails, and asks for the log before its restart and for no other Pod', () => {
     told.evidence = { log: log() };
     show(seen([web(side(0, 1, [crash('web-new')]), side(1, 1, [pod('web-old', 'ready')]))]));

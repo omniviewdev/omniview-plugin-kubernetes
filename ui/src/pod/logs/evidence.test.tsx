@@ -10,26 +10,34 @@ import { usePodEvidence, type PodEvidenceOptions } from './evidence';
 const host = vi.hoisted(() => ({
   view: {} as Partial<PodView>, reads: [] as string[], opened: [] as object[], closed: 0,
   events: {} as Partial<SignalEvents>, listening: false,
+  /** Each session that was opened, to have it say a line. */
+  sessions: [] as ((text: string) => void)[],
 }));
 vi.mock('../data/usePod', () => ({ usePod: ({ name }: UsePodOptions) => { host.reads.push(name); return name === '' ? { state: { kind: 'loading' }, deleted: false } : host.view; } }));
 vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
   ...await original<typeof runtime>(),
-  openLogSession: (request: object) => { host.opened.push(request); return { close: async () => { host.closed += 1; } }; },
+  openLogSession: (request: object) => {
+    let tell = () => undefined as void, lines: object[] = [];
+    host.opened.push(request);
+    host.sessions.push(text => { lines.push({ seq: 1, source: '', timestamp: '', text, origin: 'current' }); tell(); });
+    return { subscribe: (listener: () => void) => { tell = listener; return () => undefined; }, getSnapshot: () => ({ state: 'streaming', sources: [] }), read: () => { const read = lines; lines = []; return { lines: read, dropped: 0, held: 0 }; }, close: async () => { host.closed += 1; } };
+  },
   useSignalEvents: ({ enabled = true }: { readonly enabled?: boolean }) => { host.listening = enabled; return { phase: enabled ? 'ready' : 'idle', events: [], incomplete: false, error: undefined, refresh: () => undefined, ...(enabled ? host.events : {}) }; },
   exactBody: ({ body }: { readonly body: unknown }) => body,
 }));
 
+const endOf = (ends: number) => ({ terminated: { exitCode: 1, finishedAt: `2026-12-23T19:10:0${ends}Z` } });
 const record = (restartCount: number, more: object = {}) => ({
   addressKey: 'pod', route: { connection: 'work' }, record: { reference: { address: { id: 'web-a' }, incarnation: 'one' }, body: {
     metadata: { name: 'web-a', namespace: 'shop', uid: 'uid-a' }, spec: { containers: [{ name: 'app', image: 'web' }] },
-    status: { phase: 'Running', containerStatuses: [{ name: 'app', restartCount, state: { waiting: { reason: 'CrashLoopBackOff' } }, lastState: { terminated: { exitCode: 1 } }, ...more }] },
+    status: { phase: 'Running', containerStatuses: [{ name: 'app', restartCount, state: { waiting: { reason: 'CrashLoopBackOff' } }, lastState: endOf(restartCount), ...more }] },
   } },
 }) as unknown as HostRecord;
 const shown = (held: HostRecord | undefined, more: object = {}) => ({ record: held, state: { kind: held ? 'ready' : 'empty' }, deleted: false, ...more }) as unknown as PodView;
 const asked: PodEvidenceOptions = { plugin: 'kubernetes', connection: 'work', scope: 'work', panel: undefined, namespace: 'shop', name: 'web-a', uid: 'uid-a', container: 'app', previous: true, once: false };
 const read = (more: Partial<PodEvidenceOptions> = {}) => renderHook((props: PodEvidenceOptions) => usePodEvidence(props), { initialProps: { ...asked, ...more } });
 
-beforeEach(() => { Object.assign(host, { view: shown(record(3)), reads: [], opened: [], closed: 0, events: {}, listening: false }); });
+beforeEach(() => { Object.assign(host, { view: shown(record(3)), reads: [], opened: [], closed: 0, events: {}, listening: false, sessions: [] }); });
 
 describe('what one Pod says of itself', () => {
   it('opens the end of the log of one container before its restart, and closes it with the Pod', () => {
@@ -41,15 +49,23 @@ describe('what one Pod says of itself', () => {
     expect(host.closed).toBe(1);
   });
 
-  it('reads the newest end again after another restart, and not for any other change of the Pod', () => {
-    const { rerender } = read();
-    host.view = shown(record(3, { ready: false }));
+  it('reads the newest end once the container ended again, and not when it only runs again, and draws the lines before until the next are there', () => {
+    const { result, rerender } = read();
+    expect(result.current).toMatchObject({ log: undefined, logState: 'opening' });
+    act(() => { host.sessions[0]!('first end'); });
+    const first = result.current.log;
+    expect(first).toBeDefined();
+    host.view = shown(record(4, { state: { running: {} }, lastState: endOf(3) }));
     rerender(asked);
     expect(host.opened).toHaveLength(1);
     host.view = shown(record(4));
     rerender(asked);
     expect(host.opened).toHaveLength(2);
     expect(host.closed).toBe(1);
+    expect(result.current).toMatchObject({ logState: 'lines' });
+    expect(result.current.log).toBe(first);
+    act(() => { host.sessions[1]!('second end'); });
+    expect(result.current.log).not.toBe(first);
   });
 
   it('follows nothing when the run is over: the Pod, its log and its events are read once', () => {
