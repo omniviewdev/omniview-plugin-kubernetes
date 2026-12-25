@@ -40,6 +40,8 @@ func failures(t *testing.T) map[string]*rest.Config {
 	refusing.Close()
 	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "broken", http.StatusInternalServerError) }))
 	t.Cleanup(failing.Close)
+	limiting := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "slow down", http.StatusTooManyRequests) }))
+	t.Cleanup(limiting.Close)
 	untrusted := httptest.NewTLSServer(http.NotFoundHandler())
 	t.Cleanup(untrusted.Close)
 	// A server that wants a client certificate that is not offered says so with a TLS alert.
@@ -56,6 +58,7 @@ func failures(t *testing.T) map[string]*rest.Config {
 		"unknown host":  failWith(&net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "cluster.invalid", IsNotFound: true}}),
 		"silent":        failWith(timedOut),
 		"answers 500":   {Host: failing.URL},
+		"answers 429":   {Host: limiting.URL},
 		"untrusted":     {Host: untrusted.URL},
 		"TLS alert":     {Host: certified.URL, TLSClientConfig: rest.TLSClientConfig{Insecure: true}},
 		"EKS token":     failWith(fmt.Errorf("failed to generate EKS token: %w", timedOut)),
@@ -63,18 +66,18 @@ func failures(t *testing.T) map[string]*rest.Config {
 	}
 }
 
-// A check shows the first words of its answer. Only a cluster that gave none is said not to answer, by name; a fault of the login asks the person to sign in,
-// and everything else keeps the words of its own reason.
+// A check says a cluster is silent only where it gave no answer or refused the connection, by the codes TIMEOUT and UNAVAILABLE, which the host reads. A fault of the
+// login asks the person to sign in, a certificate is an error of its own code, and everything the server answered keeps its own words.
 func TestACheckSaysWhatFailed(t *testing.T) {
 	want := map[string]struct {
 		status types.ConnectionStatusCode
 		said   string
 	}{
-		"refused":       {types.ConnectionStatusError, "Connection Refused"},
+		"refused":       {types.ConnectionStatusUnavailable, "Connection Refused"},
 		"unknown host":  {types.ConnectionStatusNotFound, "Not Found"},
-		"silent":        {types.ConnectionStatusError, "dead-east does not answer."},
+		"silent":        {types.ConnectionStatusTimeout, "dead-east does not answer."},
 		"answers 500":   {types.ConnectionStatusError, "The server answered with status 500."},
-		"untrusted":     {types.ConnectionStatusError, "Unknown Authority"},
+		"answers 429":   {types.ConnectionStatusError, "The server answered with status 429."},
 		"TLS alert":     {types.ConnectionStatusUnauthorized, "The connection needs you to sign in."},
 		"EKS token":     {types.ConnectionStatusUnauthorized, "The connection needs you to sign in."},
 		"no credential": {types.ConnectionStatusUnauthorized, "The connection needs you to sign in."},
@@ -85,6 +88,13 @@ func TestACheckSaysWhatFailed(t *testing.T) {
 
 			status, err := (&kubeConnectionProvider{}).CheckConnection(context.Background(), &types.Connection{ID: "id", Name: "dead-east"}, client)
 
+			if name == "untrusted" {
+				var failed *resourcev2.ResourceOperationError
+				require.ErrorAs(t, err, &failed)
+				assert.Equal(t, "CERTIFICATE_ERROR", failed.Code)
+				assert.Equal(t, "Certificate signed by unknown authority.", failed.Message)
+				return
+			}
 			require.NoError(t, err)
 			assert.Equal(t, want[name].status, status.Status)
 			assert.Equal(t, want[name].said, status.Error)

@@ -1,0 +1,95 @@
+//go:build !windows
+
+package resource
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"syscall"
+	"testing"
+
+	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"github.com/omniviewdev/plugin-sdk/pkg/types"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/discovery"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/rest"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+)
+
+// hungHelper is the clients of a connection whose login command is running and does not end, and a patience that runs out once it runs.
+func hungHelper(t *testing.T) (*clients.ClientSet, *kubeConnectionProvider) {
+	t.Helper()
+	server := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(server.Close)
+	dir := t.TempDir()
+	started, release := filepath.Join(dir, "started"), filepath.Join(dir, "release")
+	require.NoError(t, syscall.Mkfifo(started, 0o600))
+	require.NoError(t, syscall.Mkfifo(release, 0o600))
+	config := &rest.Config{
+		Host:            server.URL,
+		TLSClientConfig: rest.TLSClientConfig{Insecure: true},
+		ExecProvider: &clientcmdapi.ExecConfig{
+			APIVersion:      "client.authentication.k8s.io/v1",
+			InteractiveMode: clientcmdapi.NeverExecInteractiveMode,
+			Command:         "/bin/sh",
+			Args:            []string{"-c", `echo > "$0"; cat "$1"`, started, release},
+		},
+	}
+	running := make(chan struct{})
+	t.Cleanup(func() { // the command ends with a login, and so does the request that waits for it
+		select {
+		case <-running:
+		default:
+			return // it never ran
+		}
+		writer, err := os.OpenFile(release, os.O_WRONLY, 0)
+		if err == nil {
+			_, _ = io.WriteString(writer, `{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"t"}}`)
+			_ = writer.Close()
+		}
+	})
+	provider := &kubeConnectionProvider{answerBy: func(ctx context.Context) (context.Context, context.CancelFunc) {
+		own, cancel := context.WithCancel(ctx)
+		go func() {
+			if command, err := os.Open(started); err == nil {
+				_, _ = io.ReadAll(command)
+				_ = command.Close()
+				close(running)
+			}
+			cancel()
+		}()
+		return own, cancel
+	}}
+	return &clients.ClientSet{RESTConfig: config, DiscoveryClient: discovery.NewDiscoveryClientForConfigOrDie(config), DynamicClient: dynamic.NewForConfigOrDie(config)}, provider
+}
+
+// A login command that does not end holds every request before it is sent, and client-go waits for it whatever becomes of the request. It is the login that is
+// missing and not the cluster: a check asks to sign in while the caller still listens, and a start says why it did not connect.
+func TestAHungLoginCommandIsNotASilentCluster(t *testing.T) {
+	t.Run("check", func(t *testing.T) {
+		client, provider := hungHelper(t)
+
+		status, err := provider.CheckConnection(t.Context(), &types.Connection{ID: "id", Name: "dev-login"}, client)
+
+		require.NoError(t, err)
+		assert.Equal(t, types.ConnectionStatusUnauthorized, status.Status)
+		assert.Equal(t, "The login command has not finished. The connection needs you to sign in.", status.Error)
+	})
+	t.Run("start", func(t *testing.T) {
+		client, provider := hungHelper(t)
+
+		err := (&kubernetesProvider{connections: provider}).startNativeConnectionObserved(t.Context(), types.Connection{ID: "id", Name: "dev-login"}, client)
+
+		var failed *resourcev2.ResourceOperationError
+		require.ErrorAs(t, err, &failed)
+		assert.Equal(t, "CONFLICT", failed.Code)
+		assert.Equal(t, "The login command has not finished. Sign in, then connect again.", failed.Message)
+	})
+}
