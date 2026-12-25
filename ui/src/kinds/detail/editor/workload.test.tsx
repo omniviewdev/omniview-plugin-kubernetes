@@ -1,8 +1,8 @@
 import * as kit from '@omniviewdev/kit';
 import type { ContextV1, PageV1, PanelHostV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
-import { act, cleanup, fireEvent, render, screen, waitFor, within, type RenderResult } from '@testing-library/react';
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { Activity, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { Parser } from 'yaml';
 
@@ -49,6 +49,7 @@ function SourceSurface({ uri, accessibleLabel, value, onChange, readOnly, schema
         aria-label={accessibleLabel}
         value={value}
         readOnly={readOnly}
+        data-document={uri}
         data-schema={schema?.$id}
         data-folded={fold && lines?.slice(fold.startLineNumber, fold.endLineNumber).join('\n')}
         onChange={(event) => {
@@ -681,16 +682,50 @@ it('lets a person cancel a save the host never answers, and does not count a lat
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
 });
 
-it.each<[string, (page: RenderResult) => void]>([
-  ['another object is opened', (page) => page.rerender(<Page location={{ plugin: 'kubernetes', route: { ...route, params: { namespace: 'checkout', name: 'orders' } } }} />)],
-  ['the page is closed', (page) => page.unmount()],
-])('stops the call when %s', async (_name, leave) => {
+it('leaves a question to the host when the tab is hidden, and says what the host answers', async () => {
   const call = unansweredSave();
-  const page = await mountEditor(<Page />);
+  // The host keeps a tab that was left in an `Activity`: its state stays, and its effects are cleaned up.
+  const shown = (mode: 'visible' | 'hidden') => <Activity mode={mode}><Page /></Activity>;
+  const page = await mountEditor(shown('visible'));
   editImage();
   save();
-  leave(page);
-  expect(call.signal()?.aborted).toBe(true);
+  page.rerender(shown('hidden'));
+  expect(call.signal()?.aborted).toBe(false);
+  await act(async () => { call.resolve({ status: 'denied', withdrawn: true } as runtime.ActionOutcome); });
+  page.rerender(shown('visible'));
+  await settleEditorMount();
+  expect(printed('Not saved')).toHaveTextContent('The page changed before the change was sent, so nothing was saved. Your draft is kept.');
+  expect(document.body).not.toHaveTextContent(/may have been saved/);
+  expect(source().value).toContain('busybox:2');
+});
+
+it('keeps one document while its object changes, so that focus, caret and scroll stay where they are', async () => {
+  const page = await mountEditor(<Page />);
+  const opened = source().dataset.document;
+  for (const revision of ['18', '19']) {
+    present(statused(revision, `Running-${revision}`));
+    page.rerender(<Page />);
+    expect(source().value).toContain(`phase: Running-${revision}`);
+    expect(source().dataset.document).toBe(opened);
+  }
+
+  present(record('replaced:1', '20', 'pod-2'));
+  page.rerender(<Page />);
+  expect(source().dataset.document).not.toBe(opened);
+});
+
+it('saves a draft of the same object after its connection was opened again', async () => {
+  const page = await mountEditor(<Page />);
+  editImage();
+  // Each start of a connection gives its objects a new authority. The UID stays: a cluster gives no other object the same.
+  const { reference } = initial.record;
+  const again = { ...initial, record: { ...initial.record, reference: { ...reference, address: { ...reference.address, authority: 'local:started-again' } } } };
+  present(again, { currentTarget: { ...target, target: { ...target.target, authority: 'local:started-again' } } });
+  page.rerender(<Page />);
+  await act(async () => { save(); });
+  expect(screen.queryByRole('img', { name: /pod replaced/i })).toBeNull();
+  expect(sent()).toHaveLength(1);
+  expect(sent()[0].reference).toEqual(again.record.reference);
 });
 
 it('keeps the call while only the section changes', async () => {
