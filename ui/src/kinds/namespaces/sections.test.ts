@@ -225,7 +225,7 @@ describe('the limit ranges', () => {
 });
 
 describe('the quotas and limit ranges, which are a read of their own', () => {
-  const limitsOf = (limits: LimitsRead) => ready({}, FOLLOWED, limits).filter((section) => section.id !== 'contents' && section.id !== 'attention' && section.id !== 'freshness');
+  const limitsOf = (limits: LimitsRead) => ready({}, FOLLOWED, limits).filter((section) => section.id !== 'contents' && section.id !== 'attention');
 
   it('draws the rest of the page while they are on its way, and nothing of them', () => {
     expect(limitsOf({ kind: 'loading' })).toEqual([]);
@@ -249,27 +249,18 @@ describe('the quotas and limit ranges, which are a read of their own', () => {
   });
 });
 
-describe('what is kept current', () => {
-  const freshness = (standing: SummaryStanding) => byId<DetailListSection>(ready({}, standing), 'freshness');
-
-  it('says nothing of an answer that follows its Namespace, nor of one the host cannot date', () => {
-    expect(freshness(FOLLOWED)).toBeUndefined();
-    expect(freshness({ ...FOLLOWED, following: false, asOf: undefined })).toBeUndefined();
-  });
-
-  it('dates an answer the host does not keep current, by the time alone', () => {
-    expect(freshness({ ...FOLLOWED, following: false })?.rows).toEqual([{ id: 'followed', title: { kind: 'text', text: 'Counts and workloads' }, meta: { kind: 'age', at: FOLLOWED.asOf } }]);
-  });
+it('says nothing of what is kept current: an answer that is not followed has no card for it', () => {
+  expect(byId(ready({}, { ...FOLLOWED, following: false }), 'freshness')).toBeUndefined();
 });
 
-it('draws the sections in the order of the design: the contents, what needs attention, the quotas, the limit ranges and what was kept current', () => {
+it('draws the sections in the order of the design: the contents, what needs attention, the quotas and the limit ranges', () => {
   const list = ready(
     { workloads: { state: 'ok', evaluated: 1, truncated: false, omitted: 0, failing: [failing('api')] } },
-    { ...FOLLOWED, following: false },
+    FOLLOWED,
     readLimits({
       quotas: { state: 'ok', items: [{ name: 'q', scopes: [], resources: [{ name: 'pods', hard: '1', used: '0', ratio: 0 }] }] },
       limitRanges: { state: 'ok', items: [{ name: 'l', limits: [{ type: 'Pod', max: { cpu: '1' } }] }] },
     }),
   );
-  expect(list.map((section) => [section.id, section.priority])).toEqual([['contents', 15], ['attention', 16], ['quota:q', 17], ['limitranges', 18], ['freshness', 19]]);
+  expect(list.map((section) => [section.id, section.priority])).toEqual([['contents', 15], ['attention', 16], ['quota:q', 17], ['limitranges', 18]]);
 });
