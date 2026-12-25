@@ -41,20 +41,23 @@ func TestAChartWithoutAnEndIsOneBlockedCheck(t *testing.T) {
 	hook := func(body string) map[string]string {
 		return map[string]string{"web/templates/x.yaml": body}
 	}
+	// The race detector takes several times the memory, and a slow machine several times the time. So a limit is near only
+	// in the cases that are about it.
+	roomy := confined.Limits{Memory: 2 << 30, Time: 2 * time.Minute, Output: chartLimits.Output}
 	for name, c := range map[string]struct {
 		limits confined.Limits
 		files  map[string]string
 		says   string
 	}{
-		"schema":     {confined.Limits{Memory: 512 << 20, Time: 2 * time.Second, Output: 8 << 20}, map[string]string{"web/values.schema.json": hardSchema(60)}, "Checking the values takes more than 2 seconds."},
-		"time":       {confined.Limits{Memory: 512 << 20, Time: 2 * time.Second, Output: 8 << 20}, hook("{{ range $i := until 40000 }}{{ range until 40000 }}{{ end }}{{ end }}"), "Rendering the templates takes more than 2 seconds."},
-		"memory":     {confined.Limits{Memory: 200 << 20, Time: 20 * time.Second, Output: 8 << 20}, hook("{{ range until 2000000000 }}x{{ end }}"), "Rendering the templates takes more than 200 MiB of memory."},
-		"doubling":   {confined.Limits{Memory: 200 << 20, Time: 20 * time.Second, Output: 8 << 20}, hook(`{{ $x := "canary" }}{{ range until 60 }}{{ $x = printf "%s%s" $x $x }}{{ end }}`), "Rendering the templates takes more than 200 MiB of memory."},
-		"output":     {confined.Limits{Memory: 512 << 20, Time: 20 * time.Second, Output: 1 << 20}, hook("a: {{ repeat 2000000 \"x\" }}"), "The chart gives more than 1 MiB."},
-		"rendered":   {confined.Limits{Memory: 512 << 20, Time: 20 * time.Second, Output: 64 << 20}, map[string]string{"web/templates/x.yaml": "a: {{ repeat 20000000 \"x\" }}"}, "The templates give more than 16 MiB."},
-		"lookups":    {chartLimits, hook(`{{ range until 600 }}{{ $x := lookup "v1" "ConfigMap" "shop" (printf "n%d" .) }}{{ end }}`), "The templates look up more than 500 things in the cluster."},
-		"an entry":   {chartLimits, map[string]string{"web/values.yaml": "color: a\npassword: b\nmany: [" + strings.Repeat("0,", maxEntries) + "0]\n"}, "The values have more than 200000 entries."},
-		"one object": {chartLimits, hook("a: &a " + strings.Repeat("x", 50_000) + "\nb: [" + strings.Repeat("*a,", 400) + "]\n"), "The templates gave objects that are too large to read."},
+		"schema":     {confined.Limits{Memory: 2 << 30, Time: 6 * time.Second, Output: 8 << 20}, map[string]string{"web/values.schema.json": hardSchema(60)}, "Checking the values takes more than 6 seconds."},
+		"time":       {confined.Limits{Memory: 2 << 30, Time: 6 * time.Second, Output: 8 << 20}, hook("{{ range $i := until 40000 }}{{ range until 40000 }}{{ end }}{{ end }}"), "Rendering the templates takes more than 6 seconds."},
+		"memory":     {confined.Limits{Memory: 200 << 20, Time: 2 * time.Minute, Output: 8 << 20}, hook("{{ range until 2000000000 }}x{{ end }}"), "Rendering the templates takes more than 200 MiB of memory."},
+		"doubling":   {confined.Limits{Memory: 200 << 20, Time: 2 * time.Minute, Output: 8 << 20}, hook(`{{ $x := "canary" }}{{ range until 60 }}{{ $x = printf "%s%s" $x $x }}{{ end }}`), "Rendering the templates takes more than 200 MiB of memory."},
+		"output":     {confined.Limits{Memory: 2 << 30, Time: 2 * time.Minute, Output: 1 << 20}, hook("a: {{ repeat 2000000 \"x\" }}"), "The chart gives more than 1 MiB."},
+		"rendered":   {confined.Limits{Memory: 2 << 30, Time: 2 * time.Minute, Output: 64 << 20}, map[string]string{"web/templates/x.yaml": "a: {{ repeat 20000000 \"x\" }}"}, "The templates give more than 16 MiB."},
+		"lookups":    {roomy, hook(`{{ range until 600 }}{{ $x := lookup "v1" "ConfigMap" "shop" (printf "n%d" .) }}{{ end }}`), "The templates look up more than 500 things in the cluster."},
+		"an entry":   {roomy, map[string]string{"web/values.yaml": "color: a\npassword: b\nmany: [" + strings.Repeat("0,", maxEntries) + "0]\n"}, "The values have more than 200000 entries."},
+		"one object": {roomy, hook("a: &a " + strings.Repeat("x", 50_000) + "\nb: [" + strings.Repeat("*a,", 400) + "]\n"), "The templates gave objects that are too large to read."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			l := newUpgradeLab(t, c.files)
@@ -72,7 +75,7 @@ func TestAChartWithoutAnEndIsOneBlockedCheck(t *testing.T) {
 			}
 			// What was known before the limit is still told.
 			expect(t, []any{stateOf(plan, "chart"), plan["chart"].(map[string]any)["version"]}, []any{pass, "2.0.0"})
-			limitedTo(t, confined.Limits{Memory: 512 << 20, Time: 20 * time.Second, Output: 8 << 20})
+			limitedTo(t, roomy)
 			l.serve(next(nil))
 			expect(t, l.plans(upgradeOptions(), ofRepository(""))["ready"], true)
 		})
