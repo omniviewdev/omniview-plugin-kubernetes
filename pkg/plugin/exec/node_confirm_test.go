@@ -67,7 +67,9 @@ type shellTerminal struct {
 // end waits for the session's end and returns what the terminal was shown after the lines already read.
 func (s *shellTerminal) end(t *testing.T) string {
 	t.Helper()
-	<-s.stop
+	if err := <-s.stop; err != nil { // a session ends with no error, or because its tab closed
+		require.ErrorIs(t, err, context.Canceled)
+	}
 	require.NoError(t, s.write.Close())
 	rest, err := io.ReadAll(s.out)
 	require.NoError(t, err)

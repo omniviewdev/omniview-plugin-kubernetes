@@ -140,7 +140,7 @@ func TestTheWaitForQuietEndsWithTheSession(t *testing.T) {
 		t.Fatal("the shell opened without waiting for the input to be quiet")
 	}
 	shell.close()
-	<-shell.stop
+	require.ErrorIs(t, <-shell.stop, context.Canceled)
 }
 
 type ptyShell struct {
