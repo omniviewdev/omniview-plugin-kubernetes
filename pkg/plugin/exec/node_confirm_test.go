@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -148,9 +149,15 @@ func TestTheHandlerDeclaresWhatTheTerminalIsOpenedWith(t *testing.T) {
 func TestOneYesMakesOnePod(t *testing.T) {
 	records(t)
 	kube, config := askedCluster(), nodeShellProvider(t, nil)
+	var stillAsked atomic.Bool
+	kube.PrependReactor("create", "pods", func(clienttesting.Action) (bool, runtime.Object, error) {
+		stillAsked.Store(nodewait.Waiting(startKey("kind", "a1")))
+		return false, nil, nil
+	})
 	shell := waiting(t, kube, config, nodeShellOpts("kind", "a1"))
 	assert.Empty(t, changes(kube), "nothing is made before the yes")
 	require.True(t, confirm(t.Context(), startKey("kind", "a1"), defaultStart))
+	assert.False(t, stillAsked.Load(), "the yes is used up while its terminal is still there")
 	assert.Contains(t, shell.end(t), "Did not start")
 	assert.Equal(t, 1, creates(kube))
 
