@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -218,10 +219,11 @@ func TestTheLastEndThatSaidSomethingIsKept(t *testing.T) {
 func TestManyHooksShareOneWait(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := reader(t, nil)
-		f.asks, f.ended = make(chan chan struct{}), make(chan struct{}) // Its look waits for the cluster.
+		f.asks, f.ended = make(chan sighting), make(chan struct{}) // Its look waits for the cluster.
+		f.of = []manifests.Rolling{{ID: "hook"}}
 		began := time.Now()
 		for range 100 {
-			f.settle()
+			f.settle("hook")
 		}
 		expect(t, time.Since(began), logFor)
 	})
@@ -287,6 +289,12 @@ func TestWhoGetsAKeptLog(t *testing.T) {
 
 // The end of a hook deletes its Job and Pod at once. What they wrote is read first, and only the question for it tells it.
 func TestTheLogOfAFailedHookIsReadBeforeItGoes(t *testing.T) {
+	for _, late := range []time.Duration{0, 700 * time.Millisecond} { // the news of the Pod, which has a watch of its own
+		t.Run(late.String(), func(t *testing.T) { failedHook(t, late) })
+	}
+}
+
+func failedHook(t *testing.T, late time.Duration) {
 	synctest.Test(t, func(t *testing.T) {
 		l := newLab(t, hooked(release.HookPreRollback), func(r *release.Release) {
 			r.Hooks[0].DeletePolicies = []release.HookDeletePolicy{release.HookFailed}
@@ -297,6 +305,7 @@ func TestTheLogOfAFailedHookIsReadBeforeItGoes(t *testing.T) {
 			t.Fatal(err)
 		}
 		l.sees = sees
+		var begun atomic.Bool
 		l.on = func(w http.ResponseWriter, r *http.Request, c call) bool {
 			switch {
 			case strings.HasSuffix(r.URL.Path, "/log"):
@@ -307,16 +316,20 @@ func TestTheLogOfAFailedHookIsReadBeforeItGoes(t *testing.T) {
 				return true
 			case c.resource == "jobs" && c.verb == "watch" && l.get(jobsAt+"hook") != nil:
 				owner := metadataOf(l.get(jobsAt + "hook"))["uid"]
-				go func() { // Both in one moment, so nobody saw the Pod before.
+				if begun.Swap(true) {
+					return false
+				}
+				go func() { // Nobody saw the Pod before the Job failed.
+					l.put(jobsAt+"hook", func(o map[string]any) {
+						o["status"] = map[string]any{"conditions": []any{map[string]any{"type": "Failed", "status": "True"}}}
+					})
+					time.Sleep(late)
 					l.put(podsAt+"hook-1", func(o map[string]any) {
 						o["apiVersion"], o["kind"] = "v1", "Pod"
 						m := metadataOf(o)
 						m["name"], m["namespace"], m["ownerReferences"] = "hook-1", "shop", []any{map[string]any{"uid": owner, "controller": true}}
 						o["spec"] = map[string]any{"containers": []any{map[string]any{"name": "app", "image": "x"}}}
 						o["status"] = map[string]any{"phase": "Failed", "containerStatuses": []any{map[string]any{"name": "app", "state": map[string]any{"terminated": map[string]any{"exitCode": 1, "reason": "Error", "finishedAt": "2026-12-25T12:00:05Z"}}}}}
-					})
-					l.put(jobsAt+"hook", func(o map[string]any) {
-						o["status"] = map[string]any{"conditions": []any{map[string]any{"type": "Failed", "status": "True"}}}
 					})
 				}()
 			}

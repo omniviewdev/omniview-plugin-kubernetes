@@ -1061,8 +1061,8 @@ func (c *client) deleteHook(list kube.ResourceList, policy metav1.DeletionPropag
 	if len(list) != 1 {
 		return nil, []error{errNoPlan}
 	}
-	if x.failure.text != "" {
-		x.rolls.settle() // Its Pods go with it, and their logs say why.
+	if x.failure.code == "hookFailed" {
+		x.rolls.settle(x.names[placeOf(list[0])]) // Its Pods go with it, and their logs say why.
 	}
 	attempt := c.touch(list[0])
 	if attempt.at != nil {

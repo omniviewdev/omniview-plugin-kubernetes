@@ -147,13 +147,23 @@ func (o *Operations) Forget(session string) {
 	}
 }
 
-// settle has the Pods looked at once more and waits for their logs, before something deletes them. However many hooks a
-// run deletes, it waits no longer than logFor for all of them.
-func (f *rolls) settle() {
+// sighting asks for the state in which a Pod of an object failed. done is closed when it was seen, and ends is over when
+// nobody waits for it any more.
+type sighting struct {
+	of   string
+	ends context.Context
+	done chan struct{}
+}
+
+// settle waits until the Pod of a hook that failed is seen and its log is read, before the hook is deleted. The news of
+// the Pod and of its Job come on two watches, in any order. However many hooks a run deletes, it waits no longer than
+// logFor for all of them.
+func (f *rolls) settle(hook string) {
 	f.mu.Lock()
 	ended, left, began := f.ended, logFor-f.waited, time.Now()
+	followed, seen := slices.ContainsFunc(f.of, func(o manifests.Rolling) bool { return o.ID == hook }), f.knows(hook)
 	f.mu.Unlock()
-	if ended == nil || left <= 0 {
+	if !followed || left <= 0 {
 		return
 	}
 	defer func() {
@@ -161,24 +171,27 @@ func (f *rolls) settle() {
 		defer f.mu.Unlock()
 		f.waited += time.Since(began)
 	}()
-	limit := time.After(left)
-	done := make(chan struct{})
-	select {
-	case f.asks <- done:
-		select {
-		case <-done:
-		case <-ended:
-		case <-limit:
-			return
-		}
-	case <-ended:
-	case <-limit:
+	ends, cancel := context.WithTimeout(f.ctx, left)
+	defer cancel()
+	asked := sighting{hook, ends, make(chan struct{})}
+	if seen {
+		f.awaitLogs(ends.Done())
 		return
 	}
-	f.awaitLogs(limit)
+	select {
+	case f.asks <- asked:
+		select {
+		case <-asked.done:
+		case <-ended:
+		case <-ends.Done():
+		}
+	case <-ended:
+	case <-ends.Done():
+	}
+	f.awaitLogs(ends.Done())
 }
 
-func (f *rolls) awaitLogs(limit <-chan time.Time) {
+func (f *rolls) awaitLogs(limit <-chan struct{}) {
 	f.mu.Lock()
 	reads := slices.Clone(f.reads)
 	f.mu.Unlock()
