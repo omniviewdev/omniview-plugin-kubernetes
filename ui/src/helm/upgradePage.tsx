@@ -6,6 +6,7 @@ import { newTextOf, optionParams, optionsIn, storageIn, textOf, useChange, useRe
 import { draftOf, dropDraft, keepDraft } from './drafts';
 import { usePlan } from './operate';
 import { PLAN_UPGRADE, upgradePlanOf } from './operations';
+import { chartIn } from './fleet/links';
 import type { ReleaseProps } from './pages';
 import { useSources } from './sources';
 import { useKept, useStored } from './useRelease';
@@ -31,7 +32,7 @@ export function Upgrade(props: ReleaseProps) {
   useEffect(() => { if (anew) dropDraft(where, release); }, [anew, where, release]);
   const [picked, pick] = useState<Partial<Choice>>(draft?.choice ?? {}), [strategy, choose] = useState<Strategy>(draft?.strategy ?? 'resetThenReuse');
   const base = facts && baseOf(facts), never = facts && cannotUpgrade(facts.head);
-  const choice: Choice = { ...nothingChosen, source: 'release', chart: base?.chart ?? '', ...picked };
+  const choice: Choice = { ...nothingChosen, source: 'release', chart: base?.chart ?? '', ...chartIn(params), ...picked };
   const sources = useSources(plugin, choice.source === 'repository' ? id : undefined, choice.repository, choice.chart);
   const lacks = never ?? lacking(choice);
   const { step, open, chosen, text, write, checked, blocked, discard, check, guard, line, question } = useWizard({ noun: 'upgrade', icon: 'arrow-up', params, setParams: props.context.setParams, choice, lacks, draft });

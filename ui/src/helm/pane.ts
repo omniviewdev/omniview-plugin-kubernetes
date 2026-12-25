@@ -3,7 +3,7 @@ import { useLayoutEffect, useMemo, useSyncExternalStore } from 'react';
 
 import { CHARTS_PAGE } from './charts/model';
 import { ALL_NAMESPACES, homeIn, isLandingPage, useChosenConnection, useNamespaceScope } from './host';
-import { INSTALL_PAGE, RELEASE_PAGE, RELEASE_VISUAL, releasePages, RELEASES_PAGE } from './releases';
+import { ALL_RELEASES_PAGE, INSTALL_PAGE, isFleetPage, RELEASE_PAGE, RELEASE_VISUAL, releasePages, RELEASES_PAGE, UPDATES_PAGE } from './releases';
 import { clusterEntries, summaryOf, useHelm, useHelmClosed, type Told } from './sidebar';
 import { SOURCES_PAGE } from './sources/facts';
 import type { ReleaseName } from './views/facts';
@@ -17,9 +17,9 @@ type Group = Omit<SidebarNodeV1, 'children'> & { /** Its pages are read in no co
 const groups: readonly Group[] = [
   { id: CLUSTER, label: 'This cluster', icon: 'server', entries: [{ id: RELEASES_PAGE, label: 'Releases', icon: 'package', page: RELEASES_PAGE }] },
   { id: 'helm-clusters', label: 'Across clusters', icon: 'layers', everywhere: true, entries: [
-    { id: 'helm-all-releases', label: 'All releases', icon: 'package', page: 'helm-all-releases' },
-    { id: 'helm-versions', label: 'Chart versions', icon: 'list-ordered', page: 'helm-versions' },
-    { id: 'helm-updates', label: 'Updates', icon: 'refresh', page: 'helm-all-releases', params: { newer: 'elsewhere' } },
+    { id: ALL_RELEASES_PAGE, label: 'All releases', icon: 'package', page: ALL_RELEASES_PAGE },
+    { id: 'helm-versions', label: 'Chart versions', icon: 'list-ordered', page: ALL_RELEASES_PAGE, params: { view: 'versions' } },
+    { id: UPDATES_PAGE, label: 'Updates', icon: 'arrow-up', page: UPDATES_PAGE },
   ] },
   // The host reads nothing for a page without a connection, so these stand in a cluster alone.
   { id: 'helm-charts-group', label: 'Charts', icon: 'archive', entries: [
@@ -28,7 +28,7 @@ const groups: readonly Group[] = [
   ] },
   { id: 'helm-running', label: 'Running', icon: 'activity', everywhere: true, entries: [{ id: 'helm-runs', label: 'Operations', icon: 'activity', page: 'helm-runs' }] },
 ];
-const pages: ReadonlySet<string> = new Set([RELEASES_PAGE, RELEASE_PAGE, CHARTS_PAGE, SOURCES_PAGE]);
+const pages: ReadonlySet<string> = new Set([RELEASES_PAGE, RELEASE_PAGE, ALL_RELEASES_PAGE, UPDATES_PAGE, CHARTS_PAGE, SOURCES_PAGE]);
 
 const treeOf = (told: Told | undefined, inCluster: boolean, open?: ReleaseName): readonly SidebarNodeV1[] => groups.flatMap(({ entries, everywhere, ...group }) => {
   const drawn = inCluster || everywhere ? entries.filter(({ page }) => pages.has(page)) : [];
@@ -54,8 +54,8 @@ export function useOpenRelease({ page, params: { namespace, name } }: SidebarCon
 }
 
 function useCluster({ plugin, route, scope }: SidebarContextV1) {
-  const { chosen, pending } = useChosenConnection(plugin, route.connection);
-  return { plugin, pending: pending && !isLandingPage(route.page), connection: isLandingPage(route.page) ? undefined : chosen?.id, scope: useNamespaceScope(scope) ?? ALL_NAMESPACES, home: homeIn(chosen) };
+  const { chosen, pending } = useChosenConnection(plugin, route.connection), nowhere = isLandingPage(route.page) || isFleetPage(route.page);
+  return { plugin, pending: pending && !nowhere, connection: nowhere ? undefined : chosen?.id, scope: useNamespaceScope(scope) ?? ALL_NAMESPACES, home: homeIn(chosen) };
 }
 
 /** The host mounts it while the tree is on screen, and draws the skeleton with its own words where there is no answer. */

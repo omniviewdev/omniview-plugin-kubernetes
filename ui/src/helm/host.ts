@@ -1,9 +1,11 @@
 // All that this module takes from the rest of the plugin: which connection a page reads, what the person chose of its namespaces, and who serves the types.
 // No other file of the module may import from outside it, and the rest of the plugin imports the module's index alone (boundary.test.ts).
 
-export { homeIn, useChosenConnection } from '../connection';
+export { connectionName, homeIn, useChosenConnection } from '../connection';
 export { PROVIDER } from '../kinds/definition';
 export { isLandingPage } from '../landing/entry';
 export { useRecordOpen } from '../landing/organization/recent';
+export { bytesOf, readRecordDocument } from '../landing/organization/schema';
+export { changeIn, useStored, type Kind } from '../landing/organization/store';
 export { ALL_NAMESPACES, MAX_NAMESPACE_READS, namespacesOf, type NamespaceScope } from '../sidebar/scope';
 export { useNamespaceScope } from '../sidebar/useNamespaceScope';

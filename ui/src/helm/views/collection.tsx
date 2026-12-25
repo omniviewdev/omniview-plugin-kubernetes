@@ -72,6 +72,8 @@ type CollectionProps<T> = {
   readonly params: Params; readonly setParams: (next: Params) => void;
   readonly rows: readonly T[]; readonly facets: readonly Facet<T>[]; readonly pinned: readonly string[]; readonly text: (row: T) => string;
   readonly table: Omit<DataTableProps<T>, 'label' | 'rows' | 'sort' | 'onSortChange'>;
+  /** Makes the lines of the table from the rows that match, such as one line for a group of them. The counts stay those of the rows. */
+  readonly arrange?: ((rows: readonly T[]) => readonly T[]) | undefined;
   /** Columns that give way while a panel is open. */
   readonly yields: readonly string[];
   readonly end?: ReactNode; readonly status: string;
@@ -86,7 +88,7 @@ type CollectionProps<T> = {
 };
 
 /** A list, its conditions and one docked panel. The rows stay in sight beside the filters and beside the thing that is inspected. It fills the box it is given. */
-export function Collection<T>({ label, noun, plural, searchLabel, params, setParams, rows: live, facets, pinned: defaults, text, table, yields, end, status, empty, complete, holding, panel }: CollectionProps<T>) {
+export function Collection<T>({ label, noun, plural, searchLabel, params, setParams, rows: live, facets, pinned: defaults, text, table, arrange, yields, end, status, empty, complete, holding, panel }: CollectionProps<T>) {
   const { rows, columns, was, word, watch } = useSteady(live, table.columns, table.getRowKey, holding);
   const [pinned, setPinned] = useState(defaults);
   const [filtering, setFiltering] = useState(false);
@@ -134,7 +136,7 @@ export function Collection<T>({ label, noun, plural, searchLabel, params, setPar
               groups={[{ id, label: 'Is any of', items: [...Array.from(counts, ([value, count]) => ({ id: value, label: value, count, checked: selected.includes(value) })), ...more] }]} />;
           }}
           summary={`${amount(counted)} of ${amount(live.length)} ${plural}`} end={end} />
-      } table={{ ...table, columns, rows: shown, sort: sortIn(params), onSortChange: sort => { setParams(sortParam(sort)); },
+      } table={{ ...table, columns, rows: arrange ? arrange(shown) : shown, sort: sortIn(params), onSortChange: sort => { setParams(sortParam(sort)); },
         ...(filterOpen || panel ? { layout: without(table.columns, yields, table.layout), onLayoutChange: undefined } : {}) }}
         state={shown.length ? undefined : rows.length === 0 && empty ? empty : { kind: 'empty', title: `No matching ${plural}`, action: { label: 'Clear filters', onSelect: clear } }}
         footer={{ shown: counted, total: complete ? { kind: 'exact', value: live.length } : { kind: 'unknown', loaded: live.length }, noun, plural, status: { text: [word, status].filter(Boolean).join(' · ') } }} />

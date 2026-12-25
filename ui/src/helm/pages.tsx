@@ -26,13 +26,14 @@ import { rev } from './views/words';
 
 type PageProps = { readonly context: CustomPageContextV1 };
 
-function useLayout({ columns }: CustomPageContextV1) {
+/** `scope`: what the columns that a person chose are kept under. */
+export function useLayout({ columns }: CustomPageContextV1, scope: string = RELEASE_VISUAL) {
   const none = useMemo(() => ({ subscribe: () => () => undefined, snapshot: () => undefined }), []);
   const store = columns ?? none;
-  const snapshot = useSyncExternalStore(store.subscribe, () => store.snapshot(RELEASE_VISUAL));
+  const snapshot = useSyncExternalStore(store.subscribe, () => store.snapshot(scope));
   const waiting = useSyncExternalStore(store.subscribe, () => columns?.waiting() ?? false);
   const unreadable = useSyncExternalStore(store.subscribe, () => columns?.unreadable() ?? false);
-  return { waiting, layout: columns && { value: snapshot?.layout, onChange: columns.writer(RELEASE_VISUAL), fixed: snapshot?.writable ? undefined : unreadable ? 'Saved columns could not be read' : 'Loading saved columns' } };
+  return { waiting, layout: columns && { value: snapshot?.layout, onChange: columns.writer(scope), fixed: snapshot?.writable ? undefined : unreadable ? 'Saved columns could not be read' : 'Loading saved columns' } };
 }
 
 export function Releases({ context }: PageProps) {

@@ -5,12 +5,15 @@ import { rowOf } from './record';
 import { apiVersionOf, type ReleaseRow, type StoredObject } from './views/facts';
 
 export const RELEASES_PAGE = 'helm-releases', RELEASE_PAGE = 'helm-release', ROLLBACK_PAGE = 'helm-rollback', UPGRADE_PAGE = 'helm-upgrade', INSTALL_PAGE = 'helm-install', UNINSTALL_PAGE = 'helm-uninstall', RUN_PAGE = 'helm-run', RECOVERY_PAGE = 'helm-recovery';
+/** The pages of all clusters. They are read in no connection. */
+export const ALL_RELEASES_PAGE = 'helm-all-releases', UPDATES_PAGE = 'helm-updates';
+export const isFleetPage = (page: string): boolean => page === ALL_RELEASES_PAGE || page === UPDATES_PAGE;
 /** The pages that are about one release. */
 export const releasePages: readonly string[] = [RELEASE_PAGE, ROLLBACK_PAGE, UPGRADE_PAGE, UNINSTALL_PAGE, RUN_PAGE, RECOVERY_PAGE];
 /** The name that the plugin's catalog gives the type. */
 export const RELEASE_TYPE = 'helm:releases';
 // The formats of a release that this module reads: what stands on the labels of its records, a row of the list with the health of its workloads, all of its record, and the objects of it.
-const NAMES = 'helm.release.index', HEALTH = 'helm.release.health', DETAIL = 'helm.release.detail', LIVE = 'helm.release.live';
+const NAMES = 'helm.release.index', PLAIN = 'helm.release', HEALTH = 'helm.release.health', DETAIL = 'helm.release.detail', LIVE = 'helm.release.live';
 export const RELEASE_VISUAL = typeVisualKey(PROVIDER, RELEASE_TYPE);
 export const projection: BindingProjection = {
   fields: ['/metadata/name', '/metadata/namespace', '/revision', '/status', '/payload', '/problem', '/description', '/chart', '/chartVersion', '/appVersion', '/updated', '/health', '/installedIn', '/stale'],
@@ -31,6 +34,11 @@ export const listOf = (plugin: string, connection: string | undefined, namespace
 export const namesOf = (plugin: string, connection: string | undefined, namespaces: readonly string[]): ReleaseBinding | undefined => {
   const list = listOf(plugin, connection, namespaces);
   return list && { ...list, representation: NAMES };
+};
+/** The same releases without the health of their workloads: nothing but Helm's own records is followed for it. */
+export const plainOf = (plugin: string, connection: string | undefined): ReleaseBinding | undefined => {
+  const list = listOf(plugin, connection, []);
+  return list && { ...list, representation: PLAIN };
 };
 /** One release with its history and its contents. */
 export const releaseOf = (plugin: string, connection: string | undefined, namespace: string | undefined, name: string | undefined): ReleaseBinding | undefined =>

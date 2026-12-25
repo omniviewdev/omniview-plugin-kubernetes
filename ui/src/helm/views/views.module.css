@@ -143,6 +143,22 @@
     gap: var(--ov-spacing-4);
   }
 
+  /* The box of a row alone: its words name it, and the row shows them already. */
+  .box {
+    display: block;
+    inline-size: 24px;
+    block-size: 24px;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  /* A row under the one that it belongs to. */
+  .unfolded {
+    display: block;
+    min-inline-size: 0;
+    padding-inline-start: var(--ov-spacing-24);
+  }
+
   .moved {
     display: flex;
     flex-wrap: wrap;
