@@ -29,6 +29,16 @@ func (leaseStub) WithConnection(ctx context.Context, route resourcev2.AccessRout
 	return use(ctx, types.Connection{ID: route.Connection})
 }
 
+// A session on a resource reference is admitted against the connection's catalog.
+type catalogLease struct {
+	resourcev2.Provider
+	leaseStub
+}
+
+func (catalogLease) Catalog(_ context.Context, request resourcev2.CatalogRequest) (resourcev2.Catalog, error) {
+	return resourcev2.Catalog{Provider: "kubernetes", Revision: "1", Types: []resourcev2.ResourceType{}}, nil
+}
+
 // It runs only where OMNIVIEW_PROOF_KUBECONFIG names a kind cluster (never one that matters) and OMNIVIEW_PROOF_NODE one of its nodes.
 // The shells open through the SDK's exec manager on the clients a lease would hold, and the Pods are read back with kubectl.
 func TestNodeShellOnACluster(t *testing.T) {
@@ -55,11 +65,11 @@ func TestNodeShellOnACluster(t *testing.T) {
 		return use(ctx, &clients.ClientSet{Clientset: lent, KubeClient: lent, StreamingClientset: lent, RESTConfig: lentConfig})
 	})
 	manager := exec.NewManager(exec.ManagerConfig{Handlers: map[string]exec.Handler{handler.ID(): handler}, Settings: provider, Sink: output})
-	manager.BindConnectionContextProvider(leaseStub{})
+	manager.BindConnectionContextProvider(catalogLease{})
 	t.Cleanup(manager.Close)
 	_, err = manager.Stream(t.Context(), input)
 	require.NoError(t, err)
-	pc := &types.PluginContext{Context: t.Context(), Connection: &types.Connection{ID: "kind"}}
+	pc := &types.PluginContext{Context: resourcev2.WithCatalogRevision(t.Context(), "1"), Connection: &types.Connection{ID: "kind"}}
 	object, err := kube.CoreV1().Nodes().Get(t.Context(), node, metav1.GetOptions{})
 	require.NoError(t, err)
 	open := func(id string) (session *exec.Session, err error) {
@@ -161,7 +171,7 @@ func TestNodeShellOnACluster(t *testing.T) {
 		require.Eventually(t, func() bool { return strings.Contains(shown(), "ok-42\r\n") }, 60*time.Second, 100*time.Millisecond, shown())
 		pod := strings.TrimPrefix(kubectl("get", "pods", "-n", "omniview-shell", "-o", "name"), "pod/")
 		input <- exec.StreamInput{SessionID: session.ID, Data: []byte("exit\n")}
-		left := "\r\nPod left running · " + pod + " · omniview-shell\r\n"
+		left := "\r\nPrivileged Pod left running on " + node + " · remove it with: " + removalCommand("omniview-shell", pod) + "\r\n"
 		require.Eventually(t, func() bool { return strings.Contains(shown(), left) }, 30*time.Second, 100*time.Millisecond, shown())
 		assert.Contains(t, pods("omniview-shell"), "Running", "the Pod is left")
 		kubectl("delete", "pod", pod, "-n", "omniview-shell", "--grace-period=0", "--force")
