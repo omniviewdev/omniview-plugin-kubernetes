@@ -1,4 +1,4 @@
-import { ErrorBody, LoadingBody, type PageHeaderFact, type PageHeaderState, type TagItem } from '@omniviewdev/kit';
+import { ErrorBody, LoadingBody, type PageHeaderFact, type PageHeaderState, type PageOperation, type TagItem } from '@omniviewdev/kit';
 import type { DetailSection, DetailView } from '@omniviewdev/runtime/ui/pages/v1';
 import type { ReactNode } from 'react';
 
@@ -73,6 +73,23 @@ function sectionsOf(overview: KindOverview, resolve: Resolve): readonly DetailSe
       : { id: 'annotations', kind: 'tags', title: 'Annotations', count: overview.annotations.length, priority: 92, visible: 6, items: tagsOf(overview.annotations) },
   ];
   return sections.filter((section): section is DetailSection => section !== undefined);
+}
+
+/**
+ * The header's word, the same on every tab, for an object read by its name alone, which does not change on the page by itself (`KindObjectView.unfollowed`). The header draws the text alone, so it starts with the fact; the
+ * reason is the slot's name. A read that failed has the slot to itself.
+ */
+export function unfollowedOperation({ unfollowed, refreshing, unread, failure }: KindObjectView, plural: string, namespace: string | undefined): PageOperation | undefined {
+  if (!unfollowed || failure !== undefined) {
+    return undefined;
+  }
+
+  const title = `Not followed: you may not list ${plural}${namespace === undefined ? '' : ` in namespace ${namespace}`}`;
+  if (refreshing) {
+    return { title, state: 'running', text: 'Refreshing…', progress: 'indeterminate' };
+  }
+
+  return { title, state: 'paused', text: unread ? 'Not read yet. Try again in a few seconds.' : 'Not followed. Refresh to read again.' };
 }
 
 /** Construct the selected tab's element, not its data. The host mounts it only when the tab is shown. */

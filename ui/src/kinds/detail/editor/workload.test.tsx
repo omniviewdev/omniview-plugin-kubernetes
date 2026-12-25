@@ -144,7 +144,7 @@ function setConnections(...listed: readonly { id: string; name: string }[]) {
 function present(host: runtime.HostRecord, overrides: Partial<data.PodView> = {}) {
   vi.mocked(data.usePod).mockReturnValue({
     state: { kind: 'loaded' }, failure: undefined, pod: podDetail(host), record: host, readableRecord: host, currentRecord: host, currentTarget: target,
-    deleted: false, live: true, refreshing: false, connect: settle, retry: settle, refresh: settle,
+    deleted: false, unfollowed: false, live: true, refreshing: false, connect: settle, retry: settle, refresh: settle,
     ...overrides,
   });
 }
@@ -464,6 +464,11 @@ it('opens YAML only inside Editor; checking and editing the normal diff stay loc
 });
 
 const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+/** A Pod that the person may `get` and not `list`: read by its name, with no witness, and not followed. */
+const unfollowed = (refresh: () => Promise<void> = settle) => {
+  vi.mocked(runtime.extensionRootOf).mockReturnValue(undefined);
+  present(initial, { unfollowed: true, live: false, refresh });
+};
 const editImage = (image = 'busybox:2') => fireEvent.change(source(), { target: { value: source().value.replace('busybox:1', image) } });
 const feedback = () => screen.getByRole('status', { name: 'Pod editor feedback' });
 const sent = () => hostSupport.runAction.mock.calls.map(([options]: [runtime.RunActionOptions]) => options.request);
@@ -1511,4 +1516,43 @@ it('does not reset a batch draft against a revision newer than the confirmation'
   expect(dialog.getByText('The saved CronJob changed. Nothing was reset.')).toBeVisible();
   expect(yaml.value).toContain('track: local');
   expect(yaml.value).toContain('resourceVersion: "17"');
+});
+
+it('reads the object again after a Save where the page does not follow it: nothing else brings the stored object', async () => {
+  const reread = vi.fn(async () => undefined);
+  unfollowed(reread);
+  await mountEditor(<Page />);
+  editImage();
+  await act(async () => { save(); });
+  expect(sent()).toHaveLength(1);
+  expect(reread).toHaveBeenCalledOnce();
+});
+
+it('does not read again after a Save that was refused', async () => {
+  const reread = vi.fn(async () => undefined);
+  unfollowed(reread);
+  hostSupport.runAction.mockResolvedValue({ status: 'denied' });
+  await mountEditor(<Page />);
+  editImage();
+  await act(async () => { save(); });
+  expect(reread).not.toHaveBeenCalled();
+});
+
+it('resets a draft of an object that is not followed from what was read', async () => {
+  unfollowed();
+  await mountEditor(<Page />);
+  editImage();
+  fireEvent.click(screen.getByRole('button', { name: 'Reset from saved resource…' }));
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'Reset editor' })).getByRole('button', { name: 'Reset' }));
+  await settleEditorMount();
+  expect(source().value).toContain('busybox:1');
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Clean');
+});
+
+it('does not call the source live where the page follows nothing', async () => {
+  unfollowed();
+  await mountEditor(<Page />);
+  expect(screen.queryByText(/live/i)).not.toBeInTheDocument();
+  expect(screen.queryByRole('img', { name: /live/i })).not.toBeInTheDocument();
+  expect(screen.getByRole('img', { name: 'Last read source' })).toBeInTheDocument();
 });

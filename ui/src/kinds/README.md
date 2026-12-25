@@ -215,6 +215,8 @@ The surface the card's heading control opens (a sheet or a dialog) is the page's
 
 A kind's definition has an optional `detail` part, `KindDetail` (`definition.ts`): the page ID (for example, `deployment`), the route parameters that name an object (`['namespace', 'name']` or `['name']`), and its `overview(record)`. The generic page (`detail/page.ts`, `detailPage(definition, resolve)`) reads any kind with an overview through `detail/useKindObject.ts`. Add a page in its kind's `detail.ts` and definition, never with a branch in the generic page. The overview shape follows `k8s-resource-definitions.js`: `{ state, summary, facts, sections }`.
 
+A role may allow `get` on an object and no `list` of its kind, which the followed read needs. The page then asks for the same one object without following it, the plugin reads it with a GET, and the header says on every tab that the object is not followed and that Refresh reads it again, or that it is not read yet when the host, which reads at most once in a few seconds, did not read. Refresh also tries the followed read again. The page says there is no permission only when the GET is refused too. A Save reads the object again itself.
+
 The host projects provider actions from the Go catalog into detail headers, row menus, and the action palette. Do not declare a second action list or add approval dialogs for those actions in TypeScript. Use `KindDetail.useSessions` for typed panel controls such as Node shell. Keep the separate approval for a privileged shell session. See the [Invocation SDK contract](../../../README.md#invocation-sdk-contract) for adding a provider action.
 
 | File | What |

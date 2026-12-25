@@ -110,6 +110,18 @@ func NativeQuery(ctx context.Context, derive *facts.Native, client dynamic.Inter
 	}, representation, selector.String(), resourcev2.MaxValueNodes)
 }
 
+// nativeGetAsList is what a List narrowed to name would have answered, read by GET: that object, or nothing when there is none.
+func nativeGetAsList(ctx context.Context, native dynamic.ResourceInterface, gvr schema.GroupVersionResource, name string) (*unstructured.UnstructuredList, error) {
+	object, err := native.Get(diag.ResourceRead(ctx, gvr, "get"), name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return &unstructured.UnstructuredList{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*object}}, nil
+}
+
 // nativeEnumerate fills one source page from native Lists.
 //
 // Each List is sized to the room the page has left, so every item it returns
@@ -194,9 +206,14 @@ acquire:
 		// each List to the room left in the page lets every returned item join
 		// the page, so the token is always an exact cursor.
 		limit := min(remaining, ceiling)
-		list, err := nativeResourceClient(client, gvr, namespaced, namespace).List(diag.ResourceRead(ctx, gvr, "list"), metav1.ListOptions{
+		native := nativeResourceClient(client, gvr, namespaced, namespace)
+		list, err := native.List(diag.ResourceRead(ctx, gvr, "list"), metav1.ListOptions{
 			Limit: int64(limit), Continue: cursor.Continue, LabelSelector: selector, FieldSelector: slot.fieldSelector(),
 		})
+		// A role may allow get on an object and no list of its kind: a slot that names one object is then read by GET.
+		if apierrors.IsForbidden(err) && selector == "" && slot.name != "" && (namespace != "" || !namespaced) {
+			list, err = nativeGetAsList(ctx, native, gvr, slot.name)
+		}
 		if err != nil {
 			if apierrors.IsResourceExpired(err) || apierrors.IsGone(err) {
 				return resourcev2.SourcePage{}, resourcev2.NewError("RESET_REQUIRED", "The native source continuation has expired")

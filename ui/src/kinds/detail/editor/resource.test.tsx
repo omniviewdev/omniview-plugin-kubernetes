@@ -49,7 +49,7 @@ function present(host: runtime.HostRecord) {
   vi.mocked(useKindObject).mockReturnValue({
     state: { kind: 'loaded' }, failure: undefined, record: host, readableRecord: host, currentRecord: host,
     currentTarget: target, readableTarget: target,
-    deleted: false, withdrawn: false, live: true, refreshing: false, connect: settle, retry: settle, refresh: settle,
+    deleted: false, unfollowed: false, withdrawn: false, live: true, refreshing: false, connect: settle, retry: settle, refresh: settle,
   } as KindObjectView);
 }
 
