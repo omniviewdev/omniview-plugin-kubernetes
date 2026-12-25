@@ -47,8 +47,25 @@
 }
 
 .feedback {
-  flex: 1 1 auto;
+  display: inline-flex;
   min-inline-size: 0;
+}
+
+/* Check and Changes: a save checks the text itself, and the view menu has the comparison, so a narrow editor keeps Discard and Save. */
+.aside {
+  display: contents;
+}
+
+@container workload-editor (max-width: 720px) {
+  .aside {
+    display: none;
+  }
+}
+
+@container workload-editor (max-width: 560px) {
+  .cue {
+    display: none;
+  }
 }
 
 .indicator {

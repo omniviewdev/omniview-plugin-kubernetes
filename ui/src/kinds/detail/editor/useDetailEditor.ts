@@ -117,7 +117,6 @@ export function useDetailEditor(
     if (save?.kind === 'pending') save.cancel();
     draft.writeSave(undefined);
     draft.write(undefined);
-    draft.renew();
   };
   const failureMessage = state.kind === 'failed' ? state.message : undefined;
   const unavailable = access === 'denied' ? { title: `Access to the ${kind.kind} is denied`, message: failureMessage } :

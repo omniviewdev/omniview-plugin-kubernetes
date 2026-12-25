@@ -21,16 +21,12 @@ export type DraftStore = {
   /** What the last Save of this visit came to. It is kept here, not in the editor, so that a section switch cannot send a second apply. */
   readonly readSave: () => SaveState | undefined;
   readonly writeSave: (next: SaveState | undefined) => void;
-  /** Counts the times the editor's text was replaced from outside: each gets a fresh model, so that Undo cannot bring back what was there. */
-  readonly readEpoch: () => number;
-  readonly renew: () => void;
 };
 
 export function createDraftStore(): DraftStore {
   const listeners = new Set<() => void>();
   let draft: ResourceDraft | undefined;
   let save: SaveState | undefined;
-  let epoch = 0;
   const publish = () => {
     for (const listener of listeners) listener();
   };
@@ -50,11 +46,6 @@ export function createDraftStore(): DraftStore {
     writeSave: (next) => {
       if (save === next) return;
       save = next;
-      publish();
-    },
-    readEpoch: () => epoch,
-    renew: () => {
-      epoch += 1;
       publish();
     },
   };

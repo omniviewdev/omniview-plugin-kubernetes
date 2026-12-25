@@ -93,7 +93,7 @@ export function keepMine(store: DraftStore, conflict: Conflict): void {
   if (draft === undefined || save?.kind !== 'kept' || save.conflicts === undefined) return;
   store.write({ ...draft, accepted: new Map(draft.accepted).set(conflict.pointer, conflict.seen) });
   const conflicts = save.conflicts.filter((other) => other !== conflict);
-  store.writeSave(conflicts.length > 0 ? { ...save, conflicts } : kept(save.uid, 'Keeping your value', 'Press Save changes to send it.', 'status-info'));
+  store.writeSave(conflicts.length > 0 ? { ...save, conflicts } : kept(save.uid, 'Keeping your value', 'Press Save to send it.', 'status-info'));
 }
 
 /** Drops a draft whose changes `record`, the record on screen, already holds. It is read again here: a record that moved on since keeps the draft. */
@@ -107,7 +107,6 @@ export function showStored(store: DraftStore, record: HostRecord, identity: Sour
   }
   store.writeSave(undefined);
   store.write(undefined);
-  store.renew();
 }
 
 /**
@@ -162,5 +161,4 @@ export async function saveDraft(pluginID: string, store: DraftStore, record: Hos
   }
   store.writeSave({ kind: 'saved', uid, revision: plan.noop ? undefined : plan.revision, text: draft.text });
   store.write(undefined);
-  store.renew();
 }
