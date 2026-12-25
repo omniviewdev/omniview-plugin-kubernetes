@@ -274,7 +274,8 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 	}
 
 	response, sent := p.ask(ctx, client.RESTConfig, func(ctx context.Context) rest.Result {
-		return client.DiscoveryClient.RESTClient().Get().AbsPath("/apis").Do(ctx)
+		// One request: client-go would ask a server that limits requests again until the check's time was over, and the check would read as unanswered.
+		return client.DiscoveryClient.RESTClient().Get().AbsPath("/apis").MaxRetries(0).Do(ctx)
 	})
 	if !sent {
 		result.Status, result.Error, result.Details = types.ConnectionStatusUnauthorized, loginPending+signInAgain, loginPending

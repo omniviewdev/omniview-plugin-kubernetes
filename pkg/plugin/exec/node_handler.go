@@ -58,12 +58,13 @@ func nodeSessionHandler(borrow clients.Borrower) exec.TTYHandlerFunc {
 			return resourcev2.NewError("CONFLICT", "A terminal already waits for this Node shell")
 		}
 		go func() {
-			defer pending.Release()
 			started := false
 			// The lease ends only with the connection: runNodeShell ends the shell with the session, and tells the two apart.
 			err := borrow(context.WithoutCancel(ctx.Context), route, func(generation context.Context, native *clients.ClientSet) error {
 				return runNodeShell(generation, ctx, native, route.Connection, nodeName, uid, pending, tty, resize, func() { started = true; ready <- nil })
 			})
+			// The terminal is free before its end is told: who hears it can open it again at once.
+			pending.Release()
 			if !started {
 				ready <- err
 			} else if resourcev2.ErrorCode(err) == "CANCELLED" {

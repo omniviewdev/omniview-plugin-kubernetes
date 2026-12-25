@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sync/atomic"
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
@@ -100,6 +101,26 @@ func TestACheckSaysWhatFailed(t *testing.T) {
 			assert.Equal(t, want[name].said, status.Error)
 		})
 	}
+}
+
+// An API server that limits requests says when to ask again, and client-go would ask until the check's time is over: the check asks once, and says the status.
+func TestARateLimitedCheckSaysSoAtOnce(t *testing.T) {
+	var asked atomic.Int32
+	limiting := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked.Add(1)
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, "slow down", http.StatusTooManyRequests)
+	}))
+	t.Cleanup(limiting.Close)
+	config := &rest.Config{Host: limiting.URL}
+	client := &clients.ClientSet{DiscoveryClient: discovery.NewDiscoveryClientForConfigOrDie(config), DynamicClient: dynamic.NewForConfigOrDie(config)}
+
+	status, err := (&kubeConnectionProvider{}).CheckConnection(context.Background(), &types.Connection{ID: "id", Name: "dead-east"}, client)
+
+	require.NoError(t, err)
+	assert.Equal(t, types.ConnectionStatusError, status.Status)
+	assert.Equal(t, "The server answered with status 429.", status.Error)
+	assert.EqualValues(t, 1, asked.Load())
 }
 
 // A start that fails says no words of its own but those of its error: the host shows them for a network failure, and reads the class by the code.

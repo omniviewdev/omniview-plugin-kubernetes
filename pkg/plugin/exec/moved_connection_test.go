@@ -123,6 +123,33 @@ func TestNoTerminalCommandIsHandedOutForAFileRepointedWhileItWasMade(t *testing.
 	assert.Nil(t, command)
 }
 
+// A start that is told to have failed holds nothing: the same terminal opened again, as at once as a press of Retry, is judged again and not told that one waits.
+func TestANodeShellThatFailedToStartHoldsNothingWhenItSaysSo(t *testing.T) {
+	records(t)
+	borrow := func(_ context.Context, _ resourcev2.AccessRoute, use func(context.Context, *clients.ClientSet) error) error {
+		return leaseOf(t.Context(), &clients.ClientSet{KubeClient: askedCluster(), WriteRefusal: func() error {
+			return resourcev2.NewError("CONFLICT", "This connection now points at another cluster. Reconnect.")
+		}}, use)
+	}
+	read, write, err := os.Pipe()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = write.Close(); _ = read.Close() })
+	opts := nodeShellOpts("kind", "a1")
+	pc := &types.PluginContext{Context: t.Context(), PluginConfig: nodeShellProvider(t, nil), Connection: &types.Connection{ID: opts.Route.Connection}}
+	ended := make(chan error) // nobody hears the end of the first session before the second is opened
+	defer func() {
+		go func() {
+			for range ended {
+			}
+		}()
+	}()
+
+	for range 2 {
+		err = nodeSessionHandler(borrow)(pc, opts, write, ended, attachedTab())
+		assert.ErrorContains(t, err, "This connection now points at another cluster. Reconnect.")
+	}
+}
+
 // A Node shell makes a privileged Pod. Clients that may not write are refused before the person is asked, and again before the Pod is made: a refusal of the
 // create itself is read as an answer that was lost, which names a Pod that never was.
 func TestANodeShellDoesNotAskOrCreateOnClientsThatMayNotWrite(t *testing.T) {
