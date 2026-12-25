@@ -25,6 +25,8 @@ type Mode = Feedback & { readonly cue: string; readonly detail?: string };
 type Notice = Feedback & { readonly detail: string };
 
 const LIVE: Mode = { icon: 'activity', label: 'Live source', cue: 'Live' };
+/** The source of a page that does not follow its object (`reread`). */
+const LAST_READ: Mode = { icon: 'eye', label: 'Last read source', cue: 'Last read' };
 const DRAFT: Mode = { icon: 'pencil', label: 'Local draft', cue: 'Draft', detail: 'Closing this tab or reloading the plugin discards the draft.' };
 const READ_ONLY: Mode = { icon: 'eye', label: 'Read-only source', cue: 'Read-only' };
 const SAVING: Notice = { icon: 'loader-circle', label: 'Saving', detail: 'Waiting for Omniview to confirm and save.' };
@@ -245,7 +247,7 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
     setResetting(undefined);
   };
 
-  const mode = locked !== undefined ? READ_ONLY : draft !== undefined ? DRAFT : editable && waiting === undefined ? LIVE : READ_ONLY;
+  const mode = locked !== undefined ? READ_ONLY : draft !== undefined ? DRAFT : editable && waiting === undefined ? reread === undefined ? LIVE : LAST_READ : READ_ONLY;
   const readOnlyDraftReview = draft !== undefined && view === 'review' && !editableReview;
   const stateLabel = readOnlyDraftReview ? `${mode.label} · Read-only comparison` : mode.label;
   // What a Save came to is printed in the footer, not only told to a screen reader.
@@ -259,9 +261,9 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const printed = outcome ?? lockedNotice ?? failedCheck;
   const notice: Notice | undefined = printed ?? (
     displayed !== undefined && displayed.coverage.kind !== 'complete' ? { icon: 'status-info', label: 'Partial read', detail: `Only part of this ${kind} was read, so it cannot be saved.` } :
-    relation === 'changed' ? { icon: 'status-warning', label: `Live ${kind} changed`, detail: 'Your draft is kept. Save applies your edits to the latest object, or compare first.' } :
+    relation === 'changed' ? { icon: 'status-warning', label: reread === undefined ? `Live ${kind} changed` : `${kind} changed`, detail: 'Your draft is kept. Save applies your edits to the latest object, or compare first.' } :
     relation === 'replaced' ? { icon: 'status-warning', label: `${kind} replaced`, detail: `Your draft belongs to the previous ${kind}.` } :
-    relation === 'unavailable' ? { icon: 'status-warning', label: 'Live source unavailable', detail: 'Your draft is kept.' } :
+    relation === 'unavailable' ? { icon: 'status-warning', label: reread === undefined ? 'Live source unavailable' : 'Source unavailable', detail: 'Your draft is kept.' } :
     checked?.kind === 'valid' ? { icon: 'status-success', label: 'Local checks passed', detail: `YAML and ${kind} identity checked locally. Nothing was sent to the cluster.` } :
     checked?.kind === 'unchanged' ? { icon: 'status-info', label: `No ${kind} fields changed`, detail: 'Only comments or formatting changed.' } :
     assist.kind === 'unavailable' ? { icon: 'status-warning', label: 'Schema assistance unavailable', detail: 'Schema validation and completions are unavailable for this source.' } : undefined);

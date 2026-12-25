@@ -1,4 +1,4 @@
-import { ErrorBody, LoadingBody, type PageHeaderFact, type PageHeaderState, type TagItem } from '@omniviewdev/kit';
+import { ErrorBody, LoadingBody, type PageHeaderFact, type PageHeaderState, type PageOperation, type TagItem } from '@omniviewdev/kit';
 import type { DetailSection, DetailView } from '@omniviewdev/runtime/ui/pages/v1';
 import type { ReactNode } from 'react';
 
@@ -75,23 +75,22 @@ function sectionsOf(overview: KindOverview, resolve: Resolve): readonly DetailSe
   return sections.filter((section): section is DetailSection => section !== undefined);
 }
 
-/** Say first on the Overview that an object read by its name alone does not change on the page by itself (`KindObjectView.unfollowed`). */
-export function unfollowedView(view: DetailView, kind: string, plural: string, namespace: string | undefined): DetailView {
-  const { overview } = view.tabs;
-  if (overview?.kind !== 'overview') {
-    return view;
+/**
+ * The header's word, the same on every tab, for an object read by its name alone, which does not change on the page by itself (`KindObjectView.unfollowed`). A read that failed has the slot to itself.
+ */
+export function unfollowedOperation({ unfollowed, refreshing, unread, failure }: KindObjectView, kind: string, plural: string, namespace: string | undefined): PageOperation | undefined {
+  if (!unfollowed || failure !== undefined) {
+    return undefined;
+  }
+
+  const title = 'Not followed';
+  if (refreshing) {
+    return { title, state: 'running', text: 'Refreshing…', progress: 'indeterminate' };
   }
 
   const where = namespace === undefined ? '' : ` in namespace ${namespace}`;
-  const notice: DetailSection = {
-    id: 'unfollowed', kind: 'list', title: 'Updates', priority: 1,
-    rows: [{
-      id: 'unfollowed',
-      title: { kind: 'text', text: 'This page does not follow changes' },
-      detail: `You may not list ${plural}${where}, so what changes this ${kind} does not appear by itself. Use Refresh to read it again.`,
-    }],
-  };
-  return { ...view, tabs: { ...view.tabs, overview: { ...overview, sections: [notice, ...overview.sections] } } };
+  const text = unread ? 'Nothing new was read yet. Press Refresh again in a few seconds.' : `You may not list ${plural}${where}. Refresh reads this ${kind} again.`;
+  return { title, state: 'paused', text };
 }
 
 /** Construct the selected tab's element, not its data. The host mounts it only when the tab is shown. */

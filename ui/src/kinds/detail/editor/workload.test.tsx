@@ -1548,3 +1548,11 @@ it('resets a draft of an object that is not followed from what was read', async 
   expect(source().value).toContain('busybox:1');
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Clean');
 });
+
+it('does not call the source live where the page follows nothing', async () => {
+  unfollowed();
+  await mountEditor(<Page />);
+  expect(screen.queryByText(/live/i)).not.toBeInTheDocument();
+  expect(screen.queryByRole('img', { name: /live/i })).not.toBeInTheDocument();
+  expect(screen.getByRole('img', { name: 'Last read source' })).toBeInTheDocument();
+});

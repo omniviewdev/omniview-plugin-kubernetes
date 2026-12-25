@@ -59,6 +59,8 @@ const node = (name: string) => {
 const connect = vi.fn(async () => undefined);
 const retryConnection = vi.fn(async () => undefined);
 const refreshObject = vi.fn(async () => undefined);
+/** The Refresh of the followed binding while another one is read beside it. */
+const refreshFollowed = vi.fn(async () => undefined);
 const refetchCatalog = vi.fn(async () => undefined);
 const refetchTarget = vi.fn(async () => undefined);
 
@@ -128,7 +130,7 @@ function answer({
       data: asked === undefined ? undefined : held === undefined ? [] : [held],
       state: asked === undefined ? dataState('idle') : dataState(said, { freshness: live && !unfollowed ? 'live' : 'stale', ...(failed === undefined ? {} : { error: failed }) }),
       generation: generation ?? deliveries,
-      refresh: refreshObject,
+      refresh: !unfollowed && once !== undefined ? refreshFollowed : refreshObject,
     };
   }) as never);
 }
@@ -1227,6 +1229,52 @@ describe('when the person may not list the kind: the one object is read, and not
 
     expect(asked().at(-1)).toEqual(resourcesBinding(DEPLOYMENTS.type, namespaced('checkout', 'payments')));
     expect(result.current.unfollowed).toBe(false);
+  });
+});
+
+// The host reads one source at most once in a few seconds, and answers a Refresh in between as if it had read. A page that follows nothing has only Refresh.
+describe('a Refresh of an object that is not followed', () => {
+  const refused = { read: 'denied', error: FORBIDDEN } as const;
+  const shown = () => {
+    const record = deployment('cart-api');
+    answer({ ...refused, once: { object: record }, generation: 1 });
+    return { record, ...render() };
+  };
+
+  it('says nothing was read when the host answers and delivers nothing, until a delivery comes', async () => {
+    const { record, result, rerender } = shown();
+    expect(result.current.unread).toBe(false);
+
+    await act(() => result.current.refresh());
+    expect(result.current.unread).toBe(true);
+
+    answer({ ...refused, once: { object: record }, generation: 2 });
+    rerender({});
+    expect(result.current.unread).toBe(false);
+  });
+
+  it('does not say it while the host reads', async () => {
+    const { record, result, rerender } = shown();
+    await act(() => result.current.refresh());
+
+    answer({ ...refused, once: { object: record, read: 'loading' }, generation: 1 });
+    rerender({});
+
+    expect(result.current.unread).toBe(false);
+    expect(result.current.refreshing).toBe(true);
+  });
+
+  it('tries the followed read again, and follows the object once that one is let', async () => {
+    const { record, result, rerender } = shown();
+
+    await act(() => result.current.refresh());
+
+    expect(refreshFollowed).toHaveBeenCalledTimes(1);
+    expect(refreshObject).toHaveBeenCalledTimes(1);
+    answer({ object: record, live: true, generation: 3 });
+    rerender({});
+    expect(result.current.unfollowed).toBe(false);
+    expect(result.current.live).toBe(true);
   });
 });
 

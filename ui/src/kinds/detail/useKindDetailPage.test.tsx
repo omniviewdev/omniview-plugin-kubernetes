@@ -564,21 +564,35 @@ describe('useKindDetailPage: sections a kind adds from its backend', () => {
 });
 
 describe('useKindDetailPage: an object that is read and not followed', () => {
-  const sections = () => {
-    const overview = mount().result.current.source.view?.tabs.overview;
-    return overview?.kind === 'overview' ? overview.sections : [];
+  // The header's operation slot: it stands in the same place on every tab.
+  const said = (over: Partial<read.KindObjectView>) => {
+    useKindObject.mockReturnValue(view({ unfollowed: true, live: false, ...over }));
+    return mount().result.current.source.view?.operation;
   };
 
-  it('says first that the page does not follow changes, why, and what to do', () => {
-    useKindObject.mockReturnValue(view({ unfollowed: true, live: false }));
+  it('says in the header that the object is not followed, why, and what reads it again', () => {
+    expect(said({})).toEqual({ title: 'Not followed', state: 'paused', text: 'You may not list Deployments in namespace checkout. Refresh reads this Deployment again.' });
+  });
 
-    expect(sections()[0]).toMatchObject({
-      id: 'unfollowed',
-      rows: [{ title: { kind: 'text', text: 'This page does not follow changes' }, detail: 'You may not list Deployments in namespace checkout, so what changes this Deployment does not appear by itself. Use Refresh to read it again.' }],
-    });
+  it('says it once, and on no tab of its own', () => {
+    said({});
+    const overview = mount().result.current.source.view?.tabs.overview;
+    expect(overview?.kind === 'overview' && overview.sections.map(({ id }) => id)).not.toContain('unfollowed');
+  });
+
+  it('says that it is reading, while it does', () => {
+    expect(said({ refreshing: true })).toMatchObject({ state: 'running', text: 'Refreshing…' });
+  });
+
+  it('says that nothing was read by a Refresh the host did not read for', () => {
+    expect(said({ unread: true })).toMatchObject({ text: 'Nothing new was read yet. Press Refresh again in a few seconds.' });
+  });
+
+  it('leaves the slot to a read that failed', () => {
+    expect(said({ failure: { kind: 'unreachable' } })).toBeUndefined();
   });
 
   it('says nothing of it for an object that is followed', () => {
-    expect(sections().map(({ id }) => id)).not.toContain('unfollowed');
+    expect(said({ unfollowed: false, live: true })).toBeUndefined();
   });
 });

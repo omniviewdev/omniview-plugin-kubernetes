@@ -79,7 +79,7 @@ export type PodViewInputs = {
   readonly shell: PodShellCommand;
   /** The host's confirmed Delete control, if available. */
   readonly remove?: PageHeaderCommand | undefined;
-  readonly deleteOperation?: DetailView['operation'];
+  readonly objectOperation?: DetailView['operation'];
   readonly visual?: DetailView['visual'];
   /** Where a reference to another object goes (the Secret a volume reads, say), or undefined when the plugin has no page for its kind: the plugin's one answer, which the generic page of every kind asks too (`../../kinds`). */
   readonly resolve: Resolve;
@@ -97,9 +97,9 @@ export type PodViewInputs = {
 /** The page's view of the Pod: what the host draws while the object is there. A function of the Pod's overview, of the age the clock gives it and of the Logs and Forward port commands the page gives the header. */
 export function podView(
   overview: PodOverview,
-  { age, logs, forward, shell, debug, remove, deleteOperation, placement, visual, resolve, release, containers, secondaryTabs, usage }: PodViewInputs,
+  { age, logs, forward, shell, debug, remove, objectOperation, placement, visual, resolve, release, containers, secondaryTabs, usage }: PodViewInputs,
 ): DetailView {
-  const operation = forward.operation ?? debug?.operation ?? shell.operation ?? deleteOperation;
+  const operation = forward.operation ?? debug?.operation ?? shell.operation ?? objectOperation;
   // The sheets and dialogs of the page: the host mounts them once, in the top layer, whichever tab is shown.
   const layer = forward.dialog === undefined && debug?.dialog === undefined ? undefined : createElement(Fragment, null, forward.dialog, debug?.dialog);
   return {
