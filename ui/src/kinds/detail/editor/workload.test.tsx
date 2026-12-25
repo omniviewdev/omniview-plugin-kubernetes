@@ -639,12 +639,12 @@ it.each<[string, () => void, string, string]>([
 });
 
 it.each<[string, runtime.ActionOutcome, () => void, string, string]>([
-  // A host that does not mark a withdrawal answers it as a decline; the record on screen says that the object is another.
-  ['the object changed under the question', { status: 'denied' }, () => { vi.mocked(runtime.extensionRootOf).mockReturnValue(undefined); },
-    'Pod changed', 'The Pod changed while you were asked. Nothing was saved. Your draft is kept. Review again.'],
-  ['the host took the question back', { status: 'denied', withdrawn: true } as runtime.ActionOutcome, () => undefined,
-    'Question withdrawn', 'The question was taken back before you answered it, so nothing was saved. Your draft is kept. Review again.'],
-])('does not speak of a decline when %s', async (_name, outcome, meanwhile, label, detail) => {
+  // The host keeps its question while the object changes, so a `denied` that it does not mark is a no: the wait it starts is said.
+  ['a decline after the object changed under the question', { status: 'denied' }, () => { vi.mocked(runtime.extensionRootOf).mockReturnValue(undefined); },
+    'Not approved', 'Nothing was saved. The change was declined, or Omniview or the cluster did not allow it. After a decline, wait 30 seconds before saving again.'],
+  ['a question the host took back', { status: 'denied', withdrawn: true } as runtime.ActionOutcome, () => undefined,
+    'Not saved', 'The page changed before the change was sent, so nothing was saved. Your draft is kept.'],
+])('says what came of %s', async (_name, outcome, meanwhile, label, detail) => {
   const call = unansweredSave();
   await mountEditor(<Page />);
   editImage();
@@ -652,7 +652,6 @@ it.each<[string, runtime.ActionOutcome, () => void, string, string]>([
   meanwhile();
   await act(async () => { call.resolve(outcome); });
   expect(printed(label)).toHaveTextContent(detail);
-  expect(document.body).not.toHaveTextContent(/declined|30 seconds/);
   expect(source().value).toContain('busybox:2');
 });
 
