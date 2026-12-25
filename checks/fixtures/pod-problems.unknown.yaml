@@ -7,19 +7,74 @@ types:
   capabilities: []
   acquireOnConnect: false
   environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
-  facts: [{name: restarts, kind: number, track: latest}, {name: ownerKind, kind: string, track: none}, {name: ownerName, kind: string, track: none}]
+  facts: [{name: restarts, kind: number, track: latest}, {name: imagePull, kind: stringMap, track: none}, {name: containerConfig, kind: stringMap, track: none}, {name: crashLoop, kind: stringMap, track: none}, {name: oomKilled, kind: stringMap, track: none}, {name: unschedulable, kind: stringMap, track: none}, {name: ownerKind, kind: string, track: none}, {name: ownerName, kind: string, track: none}]
 now: 2026-12-01T00:00:00Z
 subjects:
-# No body was read: none of the checks can say.
-- id: unread
+# A time that is none: the check cannot say for how long.
+- id: restarts
   type: "k8s:/pods"
   provider: kubernetes
-  address: {id: unread, scope: {namespace: shop}}
-  facts: {restarts: 9, ownerKind: Deployment, ownerName: web}
+  address: {id: restarts, scope: {namespace: shop}}
+  facts: {"restarts": 9, "crashLoop": {"since": "soon"}}
+- id: image-pull
+  type: "k8s:/pods"
+  provider: kubernetes
+  address: {id: image-pull, scope: {namespace: shop}}
+  facts: {"imagePull": {"since": "soon"}}
+- id: container-config
+  type: "k8s:/pods"
+  provider: kubernetes
+  address: {id: container-config, scope: {namespace: shop}}
+  facts: {"containerConfig": {"since": "soon"}}
+- id: crash-loop
+  type: "k8s:/pods"
+  provider: kubernetes
+  address: {id: crash-loop, scope: {namespace: shop}}
+  facts: {"crashLoop": {"since": "soon"}}
+- id: oom-killed
+  type: "k8s:/pods"
+  provider: kubernetes
+  address: {id: oom-killed, scope: {namespace: shop}}
+  facts: {"oomKilled": {"since": "soon"}}
+- id: unschedulable
+  type: "k8s:/pods"
+  provider: kubernetes
+  address: {id: unschedulable, scope: {namespace: shop}}
+  facts: {"unschedulable": {"since": "soon"}}
 expect:
-- {subject: unread, check: kubernetes/pod.restarts, outcome: unknown}
-- {subject: unread, check: kubernetes/pod.image-pull, outcome: unknown}
-- {subject: unread, check: kubernetes/pod.container-config, outcome: unknown}
-- {subject: unread, check: kubernetes/pod.crash-loop, outcome: unknown}
-- {subject: unread, check: kubernetes/pod.oom-killed, outcome: unknown}
-- {subject: unread, check: kubernetes/pod.unschedulable, outcome: unknown}
+- {subject: restarts, check: kubernetes/pod.restarts, outcome: unknown}
+- {subject: restarts, check: kubernetes/pod.image-pull, outcome: clear}
+- {subject: restarts, check: kubernetes/pod.container-config, outcome: clear}
+- {subject: restarts, check: kubernetes/pod.crash-loop, outcome: unknown}
+- {subject: restarts, check: kubernetes/pod.oom-killed, outcome: clear}
+- {subject: restarts, check: kubernetes/pod.unschedulable, outcome: clear}
+- {subject: image-pull, check: kubernetes/pod.restarts, outcome: clear}
+- {subject: image-pull, check: kubernetes/pod.image-pull, outcome: unknown}
+- {subject: image-pull, check: kubernetes/pod.container-config, outcome: clear}
+- {subject: image-pull, check: kubernetes/pod.crash-loop, outcome: clear}
+- {subject: image-pull, check: kubernetes/pod.oom-killed, outcome: clear}
+- {subject: image-pull, check: kubernetes/pod.unschedulable, outcome: clear}
+- {subject: container-config, check: kubernetes/pod.restarts, outcome: clear}
+- {subject: container-config, check: kubernetes/pod.image-pull, outcome: clear}
+- {subject: container-config, check: kubernetes/pod.container-config, outcome: unknown}
+- {subject: container-config, check: kubernetes/pod.crash-loop, outcome: clear}
+- {subject: container-config, check: kubernetes/pod.oom-killed, outcome: clear}
+- {subject: container-config, check: kubernetes/pod.unschedulable, outcome: clear}
+- {subject: crash-loop, check: kubernetes/pod.restarts, outcome: clear}
+- {subject: crash-loop, check: kubernetes/pod.image-pull, outcome: clear}
+- {subject: crash-loop, check: kubernetes/pod.container-config, outcome: clear}
+- {subject: crash-loop, check: kubernetes/pod.crash-loop, outcome: unknown}
+- {subject: crash-loop, check: kubernetes/pod.oom-killed, outcome: clear}
+- {subject: crash-loop, check: kubernetes/pod.unschedulable, outcome: clear}
+- {subject: oom-killed, check: kubernetes/pod.restarts, outcome: clear}
+- {subject: oom-killed, check: kubernetes/pod.image-pull, outcome: clear}
+- {subject: oom-killed, check: kubernetes/pod.container-config, outcome: clear}
+- {subject: oom-killed, check: kubernetes/pod.crash-loop, outcome: clear}
+- {subject: oom-killed, check: kubernetes/pod.oom-killed, outcome: unknown}
+- {subject: oom-killed, check: kubernetes/pod.unschedulable, outcome: clear}
+- {subject: unschedulable, check: kubernetes/pod.restarts, outcome: clear}
+- {subject: unschedulable, check: kubernetes/pod.image-pull, outcome: clear}
+- {subject: unschedulable, check: kubernetes/pod.container-config, outcome: clear}
+- {subject: unschedulable, check: kubernetes/pod.crash-loop, outcome: clear}
+- {subject: unschedulable, check: kubernetes/pod.oom-killed, outcome: clear}
+- {subject: unschedulable, check: kubernetes/pod.unschedulable, outcome: unknown}

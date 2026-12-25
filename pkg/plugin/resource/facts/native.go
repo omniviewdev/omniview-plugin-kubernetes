@@ -103,8 +103,6 @@ var (
 	// The images of the regular containers are tracked on the Pod itself, and a
 	// part has no timeline of its own.
 	podFields = []resource.FactField{
-		{Name: OwnerKind, Kind: resource.FactKindString, Track: resource.FactTrackNone, Description: "Kind of what a Pod is of: its controller, or the Deployment or Rollout above its ReplicaSet."},
-		{Name: OwnerName, Kind: resource.FactKindString, Track: resource.FactTrackNone, Description: "Name of what a Pod is of."},
 		{Name: Image, Kind: resource.FactKindString, Track: resource.FactTrackLatest, Description: "Repository of a container part's image, normalized and without tag or digest."},
 	}
 	// The containers of a workload's template are parts of the workload, as a
@@ -144,7 +142,7 @@ func Fields(group, resourceName string) []resource.FactField {
 	}
 	switch {
 	case key == pods:
-		fields = append(fields, podFields...)
+		fields = append(append(fields, podFields...), problemFields...)
 	case workload:
 		fields = append(fields, templatePartFields...)
 	case key == secrets:
@@ -251,6 +249,8 @@ func (x *Extractor) Extract(object *unstructured.Unstructured, derived *resource
 	if n.workload {
 		size-- // Image belongs to each part, not the object.
 		if n.template == nil {
+			// The facts of a problem are of the few Pods that have one.
+			size -= len(problemFields)
 			// Before the kubelet reports a Pod's start time, don't reserve
 			// a larger map for that time, readiness and restarts.
 			if status, _ := object.Object["status"].(map[string]any); status["startTime"] == nil {
@@ -278,7 +278,7 @@ func (x *Extractor) Extract(object *unstructured.Unstructured, derived *resource
 		}
 	case n.workload:
 		if n.template == nil {
-			podOwner(metadata, facts)
+			podProblems(object.Object, metadata, facts)
 		}
 		template := object.Object
 		for _, step := range n.template {

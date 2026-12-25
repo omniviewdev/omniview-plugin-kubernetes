@@ -10,14 +10,11 @@ checks:
     target:
       provider: kubernetes
       type: "k8s:/pods"
-    needs: [body]
     clock: 1m
     when: >-
-      self.facts.restarts > 5.0 && !(!has(self.body.metadata.deletionTimestamp)
-      && !(has(self.body.status.phase) && self.body.status.phase in ['Succeeded', 'Failed'])
-      && ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).exists(c, (c.restartCount >= 3 && has(c.lastState) && has(c.lastState.terminated) && has(c.lastState.terminated.finishedAt) && !(has(c.lastState.terminated.reason) && c.lastState.terminated.reason == 'OOMKilled')
-        && now - timestamp(c.lastState.terminated.finishedAt) < duration('10m')) || (c.restartCount >= 2 && has(c.lastState) && has(c.lastState.terminated) && has(c.lastState.terminated.finishedAt) && has(c.lastState.terminated.reason) && c.lastState.terminated.reason == 'OOMKilled'
-        && now - timestamp(c.lastState.terminated.finishedAt) < duration('1h'))))
+      has(self.facts.restarts) && self.facts.restarts > 5.0
+      && !(has(self.facts.crashLoop) && now - timestamp(self.facts.crashLoop.since) < duration('10m'))
+      && !(has(self.facts.oomKilled) && now - timestamp(self.facts.oomKilled.since) < duration('1h'))
     tests:
       fires: [fixtures/pod-problems.fires.yaml]
       clears: [fixtures/pod-problems.clears.yaml]
@@ -32,24 +29,15 @@ checks:
     target:
       provider: kubernetes
       type: "k8s:/pods"
-    needs: [body]
     clock: 1m
     when: >-
-      !has(self.body.metadata.deletionTimestamp)
-      && !(has(self.body.status.phase) && self.body.status.phase in ['Succeeded', 'Failed'])
-      && now - timestamp(self.body.metadata.creationTimestamp) > duration('1m')
-      && ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).exists(c, has(c.state) && has(c.state.waiting) && has(c.state.waiting.reason) && c.state.waiting.reason in ['ImagePullBackOff', 'ErrImagePull', 'InvalidImageName', 'ErrImageNeverPull'])
+      has(self.facts.imagePull) && now - timestamp(self.facts.imagePull.since) > duration('1m')
     evidence:
-      container: >-
-        ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).filter(c, has(c.state) && has(c.state.waiting) && has(c.state.waiting.reason) && c.state.waiting.reason in ['ImagePullBackOff', 'ErrImagePull', 'InvalidImageName', 'ErrImageNeverPull'])[0].name
-      image: >-
-        ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).filter(c, has(c.state) && has(c.state.waiting) && has(c.state.waiting.reason) && c.state.waiting.reason in ['ImagePullBackOff', 'ErrImagePull', 'InvalidImageName', 'ErrImageNeverPull'])[0].image
-      reason: >-
-        ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).filter(c, has(c.state) && has(c.state.waiting) && has(c.state.waiting.reason) && c.state.waiting.reason in ['ImagePullBackOff', 'ErrImagePull', 'InvalidImageName', 'ErrImageNeverPull'])[0].state.waiting.reason
-      ownerKind: >-
-        has(self.facts.ownerKind) ? self.facts.ownerKind : ''
-      ownerName: >-
-        has(self.facts.ownerName) ? self.facts.ownerName : ''
+      container: self.facts.imagePull.container
+      image: self.facts.imagePull.image
+      reason: self.facts.imagePull.reason
+      ownerKind: "has(self.facts.ownerKind) ? self.facts.ownerKind : ''"
+      ownerName: "has(self.facts.ownerName) ? self.facts.ownerName : ''"
     message: 'The image {evidence.image} of container {evidence.container} cannot be pulled ({evidence.reason}).'
     tests:
       fires: [fixtures/pod-problems.fires.yaml]
@@ -65,24 +53,15 @@ checks:
     target:
       provider: kubernetes
       type: "k8s:/pods"
-    needs: [body]
     clock: 1m
     when: >-
-      !has(self.body.metadata.deletionTimestamp)
-      && !(has(self.body.status.phase) && self.body.status.phase in ['Succeeded', 'Failed'])
-      && now - timestamp(self.body.metadata.creationTimestamp) > duration('1m')
-      && ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).exists(c, has(c.state) && has(c.state.waiting) && has(c.state.waiting.reason) && c.state.waiting.reason in ['CreateContainerConfigError', 'CreateContainerError', 'RunContainerError'])
+      has(self.facts.containerConfig) && now - timestamp(self.facts.containerConfig.since) > duration('1m')
     evidence:
-      container: >-
-        ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).filter(c, has(c.state) && has(c.state.waiting) && has(c.state.waiting.reason) && c.state.waiting.reason in ['CreateContainerConfigError', 'CreateContainerError', 'RunContainerError'])[0].name
-      reason: >-
-        ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).filter(c, has(c.state) && has(c.state.waiting) && has(c.state.waiting.reason) && c.state.waiting.reason in ['CreateContainerConfigError', 'CreateContainerError', 'RunContainerError'])[0].state.waiting.reason
-      detail: >-
-        ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).filter(c, has(c.state) && has(c.state.waiting) && has(c.state.waiting.reason) && c.state.waiting.reason in ['CreateContainerConfigError', 'CreateContainerError', 'RunContainerError']).map(c, has(c.state.waiting.message) ? c.state.waiting.message : c.state.waiting.reason)[0]
-      ownerKind: >-
-        has(self.facts.ownerKind) ? self.facts.ownerKind : ''
-      ownerName: >-
-        has(self.facts.ownerName) ? self.facts.ownerName : ''
+      container: self.facts.containerConfig.container
+      reason: self.facts.containerConfig.reason
+      detail: self.facts.containerConfig.detail
+      ownerKind: "has(self.facts.ownerKind) ? self.facts.ownerKind : ''"
+      ownerName: "has(self.facts.ownerName) ? self.facts.ownerName : ''"
     message: 'Container {evidence.container} cannot be started: {evidence.detail}'
     tests:
       fires: [fixtures/pod-problems.fires.yaml]
@@ -98,27 +77,15 @@ checks:
     target:
       provider: kubernetes
       type: "k8s:/pods"
-    needs: [body]
     clock: 1m
     when: >-
-      !has(self.body.metadata.deletionTimestamp)
-      && !(has(self.body.status.phase) && self.body.status.phase in ['Succeeded', 'Failed'])
-      && ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).exists(c, c.restartCount >= 3 && has(c.lastState) && has(c.lastState.terminated) && has(c.lastState.terminated.finishedAt) && !(has(c.lastState.terminated.reason) && c.lastState.terminated.reason == 'OOMKilled')
-        && now - timestamp(c.lastState.terminated.finishedAt) < duration('10m'))
+      has(self.facts.crashLoop) && now - timestamp(self.facts.crashLoop.since) < duration('10m')
     evidence:
-      container: >-
-        ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).filter(c, c.restartCount >= 3 && has(c.lastState) && has(c.lastState.terminated) && has(c.lastState.terminated.finishedAt) && !(has(c.lastState.terminated.reason) && c.lastState.terminated.reason == 'OOMKilled')
-        && now - timestamp(c.lastState.terminated.finishedAt) < duration('10m'))[0].name
-      restarts: >-
-        ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).filter(c, c.restartCount >= 3 && has(c.lastState) && has(c.lastState.terminated) && has(c.lastState.terminated.finishedAt) && !(has(c.lastState.terminated.reason) && c.lastState.terminated.reason == 'OOMKilled')
-        && now - timestamp(c.lastState.terminated.finishedAt) < duration('10m'))[0].restartCount
-      exitCode: >-
-        ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).filter(c, c.restartCount >= 3 && has(c.lastState) && has(c.lastState.terminated) && has(c.lastState.terminated.finishedAt) && !(has(c.lastState.terminated.reason) && c.lastState.terminated.reason == 'OOMKilled')
-        && now - timestamp(c.lastState.terminated.finishedAt) < duration('10m'))[0].lastState.terminated.exitCode
-      ownerKind: >-
-        has(self.facts.ownerKind) ? self.facts.ownerKind : ''
-      ownerName: >-
-        has(self.facts.ownerName) ? self.facts.ownerName : ''
+      container: self.facts.crashLoop.container
+      restarts: self.facts.crashLoop.restarts
+      exitCode: self.facts.crashLoop.exitCode
+      ownerKind: "has(self.facts.ownerKind) ? self.facts.ownerKind : ''"
+      ownerName: "has(self.facts.ownerName) ? self.facts.ownerName : ''"
     message: 'Container {evidence.container} keeps stopping: {evidence.restarts} restarts, the last with exit code {evidence.exitCode}.'
     tests:
       fires: [fixtures/pod-problems.fires.yaml]
@@ -134,24 +101,14 @@ checks:
     target:
       provider: kubernetes
       type: "k8s:/pods"
-    needs: [body]
     clock: 1m
     when: >-
-      !has(self.body.metadata.deletionTimestamp)
-      && !(has(self.body.status.phase) && self.body.status.phase in ['Succeeded', 'Failed'])
-      && ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).exists(c, c.restartCount >= 2 && has(c.lastState) && has(c.lastState.terminated) && has(c.lastState.terminated.finishedAt) && has(c.lastState.terminated.reason) && c.lastState.terminated.reason == 'OOMKilled'
-        && now - timestamp(c.lastState.terminated.finishedAt) < duration('1h'))
+      has(self.facts.oomKilled) && now - timestamp(self.facts.oomKilled.since) < duration('1h')
     evidence:
-      container: >-
-        ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).filter(c, c.restartCount >= 2 && has(c.lastState) && has(c.lastState.terminated) && has(c.lastState.terminated.finishedAt) && has(c.lastState.terminated.reason) && c.lastState.terminated.reason == 'OOMKilled'
-        && now - timestamp(c.lastState.terminated.finishedAt) < duration('1h'))[0].name
-      restarts: >-
-        ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).filter(c, c.restartCount >= 2 && has(c.lastState) && has(c.lastState.terminated) && has(c.lastState.terminated.finishedAt) && has(c.lastState.terminated.reason) && c.lastState.terminated.reason == 'OOMKilled'
-        && now - timestamp(c.lastState.terminated.finishedAt) < duration('1h'))[0].restartCount
-      ownerKind: >-
-        has(self.facts.ownerKind) ? self.facts.ownerKind : ''
-      ownerName: >-
-        has(self.facts.ownerName) ? self.facts.ownerName : ''
+      container: self.facts.oomKilled.container
+      restarts: self.facts.oomKilled.restarts
+      ownerKind: "has(self.facts.ownerKind) ? self.facts.ownerKind : ''"
+      ownerName: "has(self.facts.ownerName) ? self.facts.ownerName : ''"
     message: 'Container {evidence.container} was killed because memory ran out; {evidence.restarts} restarts.'
     tests:
       fires: [fixtures/pod-problems.fires.yaml]
@@ -167,22 +124,13 @@ checks:
     target:
       provider: kubernetes
       type: "k8s:/pods"
-    needs: [body]
     clock: 1m
     when: >-
-      !has(self.body.metadata.deletionTimestamp)
-      && !(has(self.body.status.phase) && self.body.status.phase in ['Succeeded', 'Failed'])
-      && has(self.body.status.conditions)
-      && self.body.status.conditions.exists(c, c.type == 'PodScheduled' && c.status == 'False' && has(c.reason) && c.reason == 'Unschedulable' && has(c.lastTransitionTime)
-        && now - timestamp(c.lastTransitionTime) > duration('5m'))
+      has(self.facts.unschedulable) && now - timestamp(self.facts.unschedulable.since) > duration('5m')
     evidence:
-      detail: >-
-        self.body.status.conditions.filter(c, c.type == 'PodScheduled' && c.status == 'False' && has(c.reason) && c.reason == 'Unschedulable' && has(c.lastTransitionTime)
-        && now - timestamp(c.lastTransitionTime) > duration('5m')).map(c, has(c.message) ? c.message : c.reason)[0]
-      ownerKind: >-
-        has(self.facts.ownerKind) ? self.facts.ownerKind : ''
-      ownerName: >-
-        has(self.facts.ownerName) ? self.facts.ownerName : ''
+      detail: self.facts.unschedulable.detail
+      ownerKind: "has(self.facts.ownerKind) ? self.facts.ownerKind : ''"
+      ownerName: "has(self.facts.ownerName) ? self.facts.ownerName : ''"
     message: 'No node can take the Pod: {evidence.detail}'
     tests:
       fires: [fixtures/pod-problems.fires.yaml]

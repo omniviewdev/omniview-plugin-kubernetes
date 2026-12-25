@@ -8,8 +8,8 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-// A Pod names what it is of at the top that its own data tells, so that the Pods of one Deployment can be put together: not the ReplicaSet between them.
-func TestAPodNamesItsTopOwner(t *testing.T) {
+// A Pod with a problem names what it is of at the top that its own data tells, so that the Pods of one Deployment can be put together: not the ReplicaSet between them.
+func TestAPodWithAProblemNamesItsTopOwner(t *testing.T) {
 	extractor := NewNative("", "pods", "Pod", NewKinds(0)).For("kubernetes", "cluster")
 	for _, tc := range []struct {
 		name, kind, owner  string
@@ -28,7 +28,8 @@ func TestAPodNamesItsTopOwner(t *testing.T) {
 			if tc.kind != "" {
 				metadata["ownerReferences"] = []any{map[string]any{"apiVersion": "apps/v1", "kind": tc.kind, "name": tc.owner, "uid": "u", "controller": true}}
 			}
-			derived := resource.Derive[*unstructured.Unstructured](extractor, &unstructured.Unstructured{Object: map[string]any{"metadata": metadata}})
+			stopped := map[string]any{"containerStatuses": []any{map[string]any{"name": "app", "state": map[string]any{"waiting": map[string]any{"reason": "ImagePullBackOff"}}}}}
+			derived := resource.Derive[*unstructured.Unstructured](extractor, &unstructured.Unstructured{Object: map[string]any{"metadata": metadata, "status": stopped}})
 			kind, named := derived.Facts["ownerKind"]
 			assert.Equal(t, tc.wantKind != "", named)
 			if named {
