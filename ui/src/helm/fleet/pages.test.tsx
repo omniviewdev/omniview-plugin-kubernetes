@@ -352,6 +352,19 @@ it('is not live while it shows rows of a cluster that was lost', () => {
   expect(said()).toContain('1 of 2 live');
   expect(screen.getByRole('button', { name: '1 lost contact' })).toBeTruthy();
 });
+it.each([
+  ['left the list', []],
+  ['came to name another cluster', [{ ...connection('us', 'disconnected'), labels: { 'kubeconfig.cluster': 'another' } }]],
+  ['came to sign in as someone else', [{ ...connection('us', 'disconnected'), labels: { 'kubeconfig.user': 'another' } }]],
+] as const)('keeps no rows of a connection that %s', (_, between) => {
+  const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected'));
+  open('helm-all-releases', connections.handle);
+  connections.tell(connection('eu', 'connected'), connection('us', 'disconnected'));
+  expect(lines()).toHaveLength(2);
+  connections.tell(connection('eu', 'connected'), ...between);
+  connections.tell(connection('eu', 'connected'), connection('us', 'disconnected'));
+  expect(lines()).toHaveLength(1);
+});
 it('keeps nothing of a login that was lost while no page was open', () => {
   const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected'));
   const page = open('helm-all-releases', connections.handle);

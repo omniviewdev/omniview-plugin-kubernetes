@@ -173,7 +173,7 @@ describe('usePodPage: the scope lane is there from the first render', () => {
   });
 
   it('has the connection the page reads when the route names none, and a word for it while the connections are on their way, and when there are none', () => {
-    know('kind-a', 'kind-b');
+    know('kind-a');
     expect(lane(mount().result.current.scope)).toEqual(['Connection: kind-a', 'Namespaces: checkout']);
     cleanup();
     connections.mockReturnValue({ connections: { data: undefined, isPending: true } } as never);
@@ -345,9 +345,9 @@ describe('usePodPage: the state of the page', () => {
     const command = () => result.current.source.view?.commands?.danger;
     know('kind-a', 'kind-b');
     rerender(active);
-    expect(command()?.disabledReason).toBeDefined();
+    expect(result.current.source.state).toMatchObject({ kind: 'not-found', title: 'Choose a connection.' });
+    expect(command()).toBeUndefined();
     expect(result.current.deleteTarget?.()).toBeUndefined();
-    act(() => command()?.onSelect());
     expect(deleteResources).not.toHaveBeenCalled();
 
     know('kind-a');
@@ -470,7 +470,7 @@ describe('usePodPage: the Logs command of the header (P1b-3b)', () => {
   });
 
   it('names the connection as the scope lane does: the one the page reads, when the route names none', () => {
-    know('kind-a', 'kind-b');
+    know('kind-a');
     const { open, command } = pressed();
     command?.onSelect();
     expect(open.mock.calls[0]?.[0].scope).toBe('kind-a');
@@ -916,5 +916,15 @@ describe('usePodPage: a route that names a connection which is not in the kubeco
     const { result } = mount({ connection: 'prod-0123456789' });
     expect(usePod).toHaveBeenLastCalledWith(expect.objectContaining({ connectionID: undefined }));
     expect(result.current.source.state).toEqual({ kind: 'not-found', title: 'prod is not in the kubeconfig any more. Choose another connection.', message: 'Nothing was read.' });
+  });
+});
+
+describe('usePodPage: a route that names no connection, where there are several', () => {
+  it('reads none and asks for one', () => {
+    know('dev', 'kind-a');
+    const { result } = mount();
+    expect(usePod).toHaveBeenLastCalledWith(expect.objectContaining({ connectionID: undefined }));
+    expect(result.current.source.state).toEqual({ kind: 'not-found', title: 'Choose a connection.', message: 'Nothing was read.' });
+    expect(connect).not.toHaveBeenCalled();
   });
 });

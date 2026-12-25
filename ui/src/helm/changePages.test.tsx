@@ -3,7 +3,7 @@ import { LinkProvider, MenuHost } from '@omniviewdev/kit';
 import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { tellBody } from '@omniviewdev/runtime/ui/testing';
 import { callAction, jsonToValue, runAction, valueToJSON, type ActionOutcome, type DataState, type HostRecord, type Value } from '@omniviewdev/runtime/ui/v2';
-import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as installs from './answers/install';
@@ -16,6 +16,7 @@ import real from './answers/upgrades.json';
 import { helmPages } from './contribution';
 import { installPlanOf, recoveryPlanOf, rollbackPlanOf, runOf, uninstallPlanOf, upgradePlanOf } from './operations';
 import type { ReleaseBinding } from './releases';
+import { useRelease } from './useRelease';
 import { lossIn, movedBetween, titleIn } from './views/operations';
 import { clock } from './views/words';
 
@@ -50,7 +51,7 @@ vi.mock('@omniviewdev/kit', async original => ({
   ...await original<typeof kit>(),
   CodeEditor: ({ value, onChange, accessibleLabel, readOnly }: kit.CodeEditorProps) => <textarea aria-label={accessibleLabel} readOnly={readOnly} value={value} onChange={({ target }) => { onChange?.(target.value); }} />,
 }));
-vi.mock('./host', async original => ({ ...await original<typeof import('./host')>(), useChosenConnection: () => fake.gone ? { chosen: undefined, named: undefined, gone: fake.gone, pending: false, unambiguous: false } : { chosen: { id: 'work' }, named: 'work', pending: false, unambiguous: true }, useRecordOpen: () => undefined }));
+vi.mock('./host', async original => ({ ...await original<typeof import('./host')>(), useChosenConnection: () => fake.gone ? { chosen: undefined, named: undefined, unchosen: fake.gone, pending: false } : { chosen: { id: 'work' }, named: 'work', pending: false }, useRecordOpen: () => undefined }));
 
 const call = vi.mocked(callAction), start = vi.mocked(runAction);
 const pages = helmPages(({ kind, name }) => kind === 'Job' || kind === 'Deployment' ? { page: kind.toLowerCase(), params: { name } } : undefined, () => undefined, ({ draw }) => fake.pod ? draw({ state: fake.pod, warnings: [], eventsDenied: false }) : null);
@@ -2325,5 +2326,17 @@ it('says which connection is gone on the list of releases, and reads none', asyn
   await show('helm-releases');
   expect(said()).toContain(fake.gone);
   expect(said()).not.toContain('Connection removed');
+  fake.gone = undefined;
+});
+
+it('keeps no subject for a change once the page has no connection to read', async () => {
+  const context = { plugin: 'kubernetes', route: { page: 'helm-release', params: answers.release } } as unknown as CustomPageContextV1;
+  const { result, rerender } = renderHook(() => useRelease(context, () => undefined));
+  await settle();
+  expect(result.current.subject?.route.connection).toBe('work');
+  fake.gone = 'Choose a connection.';
+  rerender();
+  await settle();
+  expect(result.current.subject).toBeUndefined();
   fake.gone = undefined;
 });

@@ -23,9 +23,9 @@ export const listTarget = (connection: string | undefined) => ({ page: RELEASES_
 
 /** The connection that every page of the plugin reads for this route, by the name that all of them say. */
 export function usePageConnection({ plugin, route }: CustomPageContextV1): PageConnection {
-  const { chosen, named, pending, gone } = useChosenConnection(plugin, route.connection);
+  const { chosen, named, pending, unchosen } = useChosenConnection(plugin, route.connection);
   const id = chosen?.id, label = named ?? '', home = homeIn(chosen);
-  return useMemo(() => ({ id, label, home, pending, gone }), [id, label, home, pending, gone]);
+  return useMemo(() => ({ id, label, home, pending, unchosen }), [id, label, home, pending, unchosen]);
 }
 
 /** `counting`: the clock moves each second. `looks`: the page shows the objects in the cluster, so they are followed. */
@@ -48,7 +48,8 @@ export function useRelease(context: CustomPageContextV1, objectVisual: ObjectVis
   const answer = valueOf(live);
   const now = useNow(useMemo(() => newestOf([read, ...momentsOf(answer)]), [read, answer]), counting);
   const facts = useMemo(() => row && factsOf(row, body, { connection, now, reading, live, followed }), [row, body, connection, now, reading, live, followed]);
-  return { id, connection, facts, subject, snapshot, needs, reach, now, reading, followed, refresh, readAgain, refreshing: refreshing || readingAgain };
+  // A change is asked of the cluster the page reads, and of none while it reads none.
+  return { id, connection, facts, subject: subject && subject.route.connection === id ? subject : undefined, snapshot, needs, reach, now, reading, followed, refresh, readAgain, refreshing: refreshing || readingAgain };
 }
 
 /** The stored text of one object of one revision. Nothing is asked until a person opens it. */

@@ -55,11 +55,22 @@ describe('useChosenConnection: the name the frame gives the connection', () => {
     expect(mount('kind-a-54c660ecd1').result.current.named).toBe('kind-a');
   });
 
-  it('reads the first connection when the route names none', () => {
-    know(conn('kind-a'), conn('kind-b'));
+  it('reads the only connection when the route names none', () => {
+    know(conn('kind-a'));
     const { result } = mount();
     expect(result.current.chosen?.id).toBe('kind-a-54c660ecd1');
-    expect(result.current.named).toBe('kind-a');
+    expect(result.current.unchosen).toBeUndefined();
+  });
+
+  it('chooses none of several when the route names none, whichever the list puts first', () => {
+    know(conn('kind-a'), conn('kind-b'));
+    const { result, rerender } = mount();
+    expect([result.current.chosen, result.current.named]).toEqual([undefined, undefined]);
+    expect(result.current.unchosen).toBe('Choose a connection.');
+    expect(connectionFace(result.current).text).toBe('Choose connection');
+    know(conn('aaa'), conn('kind-a'), conn('kind-b'));
+    rerender({ route: undefined });
+    expect(result.current.chosen).toBeUndefined();
   });
 
   it('reads nothing for a route that names a connection the list does not hold, and says which one is gone', () => {
@@ -67,8 +78,7 @@ describe('useChosenConnection: the name the frame gives the connection', () => {
     const { result } = mount('prod-0123456789');
     expect(result.current.chosen).toBeUndefined();
     expect(result.current.named).toBeUndefined();
-    expect(result.current.unambiguous).toBe(false);
-    expect(result.current.gone).toBe('prod is not in the kubeconfig any more. Choose another connection.');
+    expect(result.current.unchosen).toBe('prod is not in the kubeconfig any more. Choose another connection.');
     expect(connectionFace(result.current).text).toBe('Choose connection');
   });
 
@@ -80,36 +90,36 @@ describe('useChosenConnection: the name the frame gives the connection', () => {
     know(conn('dev'));
     rerender({ route: id });
     expect(result.current.chosen).toBeUndefined();
-    expect(result.current.gone).toBe('hm2 is not in the kubeconfig any more. Choose another connection.');
+    expect(result.current.unchosen).toBe('hm2 is not in the kubeconfig any more. Choose another connection.');
   });
 
   it('prints no id for a gone connection whose id has no readable part', () => {
     know(conn('dev'));
     for (const route of ['kind-b', 'arn:aws:eks:eu-west-1:1:cluster/prod']) {
-      expect(mount(route).result.current.gone).toBe('This connection is not in the kubeconfig any more. Choose another connection.');
+      expect(mount(route).result.current.unchosen).toBe('This connection is not in the kubeconfig any more. Choose another connection.');
       cleanup();
     }
   });
 
   it('offers no other connection where the list has none to offer', () => {
     know();
-    expect(mount('prod-0123456789').result.current.gone).toBe('prod is not in the kubeconfig any more.');
+    expect(mount('prod-0123456789').result.current.unchosen).toBe('prod is not in the kubeconfig any more.');
   });
 
   it('claims nothing is gone before the list is read, and reads no other connection meanwhile', () => {
     pending();
     const waiting = mount('prod-0123456789').result.current;
-    expect([waiting.chosen, waiting.gone, waiting.pending]).toEqual([undefined, undefined, true]);
+    expect([waiting.chosen, waiting.unchosen, waiting.pending]).toEqual([undefined, undefined, true]);
     cleanup();
     connections.mockReturnValue({ connections: { data: undefined, isPending: false } } as never);
     const failed = mount('prod-0123456789').result.current;
-    expect([failed.chosen, failed.gone]).toEqual([undefined, undefined]);
+    expect([failed.chosen, failed.unchosen]).toEqual([undefined, undefined]);
   });
 
   it('has no connection and no name when the plugin has none', () => {
     know();
     const { result } = mount();
-    expect(result.current).toEqual({ chosen: undefined, pending: false, named: undefined, gone: undefined, unambiguous: false });
+    expect(result.current).toEqual({ chosen: undefined, pending: false, named: undefined, unchosen: undefined });
     expect(connectionFace(result.current)).toEqual({ label: 'Connection', icon: 'server', text: 'None', role: 'connection' });
   });
 
