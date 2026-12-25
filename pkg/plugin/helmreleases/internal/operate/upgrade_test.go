@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -742,14 +743,20 @@ func hard(t *testing.T, fails bool) (*upgradeLab, map[string]any) {
 
 // onceConfined starts one process for all plans with the same input. Starting one takes a second with the race detector.
 func onceConfined(t *testing.T) {
+	var mu sync.Mutex
 	answers := make(map[string][]byte)
 	runConfined = func(ctx context.Context, limits confined.Limits, input []byte, ask func(context.Context, []byte) ([]byte, error)) ([]byte, error) {
-		if known, ok := answers[string(input)]; ok {
+		mu.Lock()
+		known, ok := answers[string(input)]
+		mu.Unlock()
+		if ok {
 			return known, nil
 		}
 		out, err := confined.Run(ctx, limits, input, ask)
 		if err == nil {
+			mu.Lock()
 			answers[string(input)] = out
+			mu.Unlock()
 		}
 		return out, err
 	}
@@ -760,7 +767,7 @@ func TestAStopAtEveryRequestOfAnUpgrade(t *testing.T) {
 	onceConfined(t)
 	patiently(t, 200*time.Millisecond)
 	for _, fails := range []bool{false, true} {
-		for n := 1; ; n++ {
+		atOnce(func(n int) bool {
 			l, given := hard(t, fails)
 			var before []string
 			took := false
@@ -771,7 +778,7 @@ func TestAStopAtEveryRequestOfAnUpgrade(t *testing.T) {
 				if n < 40 {
 					t.Error("only", n, "requests")
 				}
-				break
+				return false
 			}
 			time.Sleep(10 * time.Millisecond)
 			late := objectWrites(l.wrote()[len(before):])
@@ -779,7 +786,8 @@ func TestAStopAtEveryRequestOfAnUpgrade(t *testing.T) {
 				t.Errorf("%d %s: written after the stop: %v", n, hit.Load(), late)
 			}
 			l.agrees(fmt.Sprint("fails=", fails, " ", n, " ", hit.Load()))
-		}
+			return true
+		})
 	}
 }
 
@@ -787,7 +795,7 @@ func TestEveryAnswerOfAnUpgradeIsLostInTurn(t *testing.T) {
 	onceConfined(t)
 	patiently(t, 300*time.Millisecond)
 	for _, fails := range []bool{false, true} {
-		for n := 1; ; n++ {
+		atOnce(func(n int) bool {
 			l, given := hard(t, fails)
 			var target atomic.Bool
 			hit := l.nth(n, func(_ http.ResponseWriter, it call) { target.Store(it.verb != "watch") })
@@ -795,10 +803,11 @@ func TestEveryAnswerOfAnUpgradeIsLostInTurn(t *testing.T) {
 			_, _ = l.Upgrade(t.Context(), l.api, shop, given)
 			<-l.Run(shop).done
 			if hit.Load() == nil {
-				break
+				return false
 			}
 			l.agrees(fmt.Sprint("fails=", fails, " ", n, " ", hit.Load()))
-		}
+			return true
+		})
 	}
 }
 

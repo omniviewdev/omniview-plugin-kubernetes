@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/fields"
@@ -434,7 +435,7 @@ func (a *api) serve(w http.ResponseWriter, r *http.Request, it call, path string
 		a.asked = append(a.asked, it.String())
 		metadata := metadataOf(next)
 		if held == nil {
-			metadata["uid"], metadata["creationTimestamp"] = "uid-"+strconv.Itoa(a.version+1), "2026-01-01T00:00:00Z"
+			metadata["uid"], metadata["creationTimestamp"] = a.uid(), "2026-01-01T00:00:00Z"
 			if _, rest, ok := strings.Cut(collection, "/namespaces/"); ok {
 				metadata["namespace"], _, _ = strings.Cut(rest, "/")
 			}
@@ -656,7 +657,7 @@ func (a *api) put(path string, change func(map[string]any)) {
 	}
 	change(next)
 	if metadataOf(next)["uid"] == nil {
-		metadataOf(next)["uid"] = "uid-" + strconv.Itoa(a.version+1)
+		metadataOf(next)["uid"] = a.uid()
 	}
 	a.store(path[:strings.LastIndex(path, "/")], path, next, known)
 }
@@ -672,3 +673,8 @@ func (a *api) wrote() []string {
 	defer a.mu.Unlock()
 	return slices.Clone(a.writes)
 }
+
+var uids atomic.Int64
+
+// uid is one that no other server of this process gives: runs know the records of each other by them.
+func (a *api) uid() string { return "uid-" + strconv.FormatInt(uids.Add(1), 10) }

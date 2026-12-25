@@ -444,7 +444,7 @@ func hardAway(t *testing.T, fails bool) (lab, map[string]any) {
 func TestAStopAtEveryRequestOfAnUninstall(t *testing.T) {
 	patiently(t, 200*time.Millisecond)
 	for _, fails := range []bool{false, true} {
-		for n := 1; ; n++ {
+		atOnce(func(n int) bool {
 			l, given := hardAway(t, fails)
 			var before []string
 			took := false
@@ -455,7 +455,7 @@ func TestAStopAtEveryRequestOfAnUninstall(t *testing.T) {
 				if n < 30 {
 					t.Error("only", n, "requests")
 				}
-				break
+				return false
 			}
 			time.Sleep(10 * time.Millisecond)
 			late := objectWrites(l.wrote()[len(before):])
@@ -463,14 +463,15 @@ func TestAStopAtEveryRequestOfAnUninstall(t *testing.T) {
 				t.Errorf("%d %s: written after the stop: %v", n, hit.Load(), late)
 			}
 			l.told(fmt.Sprint("fails=", fails, " ", n, " ", hit.Load()))
-		}
+			return true
+		})
 	}
 }
 
 func TestEveryAnswerOfAnUninstallIsLostInTurn(t *testing.T) {
 	patiently(t, 300*time.Millisecond)
 	for _, fails := range []bool{false, true} {
-		for n := 1; ; n++ {
+		atOnce(func(n int) bool {
 			l, given := hardAway(t, fails)
 			var target atomic.Bool
 			hit := l.nth(n, func(_ http.ResponseWriter, it call) { target.Store(it.verb != "watch") })
@@ -478,10 +479,11 @@ func TestEveryAnswerOfAnUninstallIsLostInTurn(t *testing.T) {
 			_, _ = l.Uninstall(t.Context(), l.api, shop, given)
 			<-l.Run(shop).done
 			if hit.Load() == nil {
-				break
+				return false
 			}
 			l.told(fmt.Sprint("fails=", fails, " ", n, " ", hit.Load()))
-		}
+			return true
+		})
 	}
 }
 

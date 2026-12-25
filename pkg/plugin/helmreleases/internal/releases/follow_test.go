@@ -86,6 +86,7 @@ func settled(t *testing.T, w *Watch) []Row {
 		}
 		return true
 	})
+	w.Stored() // A payload that came between the two calls above was told after the first.
 	return rows
 }
 

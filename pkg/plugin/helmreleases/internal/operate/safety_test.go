@@ -42,6 +42,24 @@ func patiently(t *testing.T, d time.Duration) {
 	t.Cleanup(func() { settleFor, lookFor, readFor = settled, looked, read })
 }
 
+// atOnce does one case for each request of a run, some of them side by side: they mostly wait. Each has a cluster of its
+// own. A case answers false when the run has no request of its number.
+func atOnce(each func(n int) bool) {
+	var last atomic.Int64
+	var over atomic.Bool
+	var workers sync.WaitGroup
+	for range 6 { // Fewer than the changes that the program does together.
+		workers.Go(func() {
+			for !over.Load() {
+				if !each(int(last.Add(1))) {
+					over.Store(true)
+				}
+			}
+		})
+	}
+	workers.Wait()
+}
+
 func (l lab) loseOnce(what string) {
 	var once atomic.Bool
 	l.lose = func(c call) bool { return c.String() == what && !c.dry && once.CompareAndSwap(false, true) }
@@ -408,7 +426,7 @@ func (l lab) nth(n int, do func(http.ResponseWriter, call)) *atomic.Value {
 
 func TestAStopAtEveryRequest(t *testing.T) {
 	patiently(t, 200*time.Millisecond)
-	for n := 1; ; n++ {
+	atOnce(func(n int) bool {
 		l := newLab(t, hooked(release.HookPreRollback, release.HookPostRollback))
 		l.ends("Complete")
 		given := input(t, l.planned(options()))
@@ -421,7 +439,7 @@ func TestAStopAtEveryRequest(t *testing.T) {
 			if n < 30 {
 				t.Error("only", n, "requests")
 			}
-			return
+			return false
 		}
 		time.Sleep(20 * time.Millisecond)
 		late := objectWrites(l.wrote()[len(before):])
@@ -429,7 +447,8 @@ func TestAStopAtEveryRequest(t *testing.T) {
 			t.Errorf("%d %s: written after the stop: %v", n, hit.Load(), late)
 		}
 		l.agrees(fmt.Sprint(n, " ", hit.Load()))
-	}
+		return true
+	})
 }
 
 // The gate alone has to hold, whatever the code before it does.
@@ -458,7 +477,7 @@ func TestNothingPassesAShutGate(t *testing.T) {
 func TestEveryAnswerIsLostInTurn(t *testing.T) {
 	patiently(t, 300*time.Millisecond)
 	for _, reached := range []bool{true, false} {
-		for n := 1; ; n++ {
+		atOnce(func(n int) bool {
 			l := newLab(t, hooked(release.HookPreRollback, release.HookPostRollback))
 			l.ends("Complete")
 			given := input(t, l.planned(options()))
@@ -475,10 +494,11 @@ func TestEveryAnswerIsLostInTurn(t *testing.T) {
 			l.lose = func(c call) bool { return c.String() == hit.Load() && target.CompareAndSwap(true, false) }
 			_, _ = l.Rollback(t.Context(), l.api, shop, given)
 			if hit.Load() == nil {
-				break
+				return false
 			}
 			l.agrees(fmt.Sprint("reached=", reached, " ", n, " ", hit.Load()))
-		}
+			return true
+		})
 	}
 }
 

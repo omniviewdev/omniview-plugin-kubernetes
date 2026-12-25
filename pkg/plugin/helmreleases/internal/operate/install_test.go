@@ -452,7 +452,7 @@ func TestAStopAtEveryRequestOfAnInstall(t *testing.T) {
 	onceConfined(t)
 	patiently(t, 200*time.Millisecond)
 	for _, fails := range []bool{false, true} {
-		for n := 1; ; n++ {
+		atOnce(func(n int) bool {
 			l, given := hardInstall(t, fails)
 			var before []string
 			took := false
@@ -463,7 +463,7 @@ func TestAStopAtEveryRequestOfAnInstall(t *testing.T) {
 				if n < 40 {
 					t.Error("only", n, "requests")
 				}
-				break
+				return false
 			}
 			time.Sleep(10 * time.Millisecond)
 			late := objectWrites(l.wrote()[len(before):])
@@ -471,7 +471,8 @@ func TestAStopAtEveryRequestOfAnInstall(t *testing.T) {
 				t.Errorf("%d %s: written after the stop: %v", n, hit.Load(), late)
 			}
 			l.whole(fmt.Sprint("fails=", fails, " ", n, " ", hit.Load()))
-		}
+			return true
+		})
 	}
 }
 
@@ -479,7 +480,7 @@ func TestEveryAnswerOfAnInstallIsLostInTurn(t *testing.T) {
 	onceConfined(t)
 	patiently(t, 300*time.Millisecond)
 	for _, fails := range []bool{false, true} {
-		for n := 1; ; n++ {
+		atOnce(func(n int) bool {
 			l, given := hardInstall(t, fails)
 			var target atomic.Bool
 			hit := l.nth(n, func(_ http.ResponseWriter, it call) { target.Store(it.verb != "watch") })
@@ -487,9 +488,10 @@ func TestEveryAnswerOfAnInstallIsLostInTurn(t *testing.T) {
 			_, _ = l.Install(t.Context(), l.api, shop, given)
 			<-l.Run(shop).done
 			if hit.Load() == nil {
-				break
+				return false
 			}
 			l.whole(fmt.Sprint("fails=", fails, " ", n, " ", hit.Load()))
-		}
+			return true
+		})
 	}
 }

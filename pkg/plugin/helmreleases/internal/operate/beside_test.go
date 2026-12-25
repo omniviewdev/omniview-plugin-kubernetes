@@ -393,6 +393,7 @@ func TestTheOtherRightsThatWereSilent(t *testing.T) {
 		"a chosen node":         {podOf("nodeName: master, containers: [{name: x, image: x}]"), "Pod/x false [chosenNode][]"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			l := newInstallLab(t, map[string]string{"web/templates/x.yaml": c.text})
 			expect(t, told_(l.plans(installOptions(), "")), c.want)
 		})

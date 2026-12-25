@@ -43,25 +43,28 @@ func (l lab) refusesShape(name string, plan map[string]any) {
 func TestADocumentHidesNoObject(t *testing.T) {
 	onceConfined(t)
 	for name, text := range oddShapes {
-		l := newInstallLab(t, map[string]string{"web/templates/x.yaml": text})
-		l.refusesShape("install, "+name, l.plans(installOptions(), ""))
-		up := newUpgradeLab(t, map[string]string{"web/templates/x.yaml": text})
-		up.refusesShape("upgrade, "+name, up.plans(upgradeOptions(), ofRepository("")))
-		back := lab{newAPI(t), New()}
-		back.record(1, common.StatusSuperseded, first+"---\n"+text)
-		back.record(2, common.StatusDeployed, second)
-		back.install(second)
-		back.refusesShape("rollback, "+name, back.planned(options()))
-		// What is deleted is named as well.
-		from := lab{newAPI(t), New()}
-		from.record(1, common.StatusSuperseded, first)
-		from.record(2, common.StatusDeployed, second+"---\n"+text)
-		from.refusesShape("rollback from it, "+name, from.planned(options()))
-		hook := newInstallLab(t, map[string]string{"web/templates/x.yaml": strings.Replace(text, "kind: ", "metadata: {name: h, annotations: {helm.sh/hook: pre-install}}\nkind: ", 1)})
-		if strings.Contains(text, "ConfigMap\nmetadata: {name: harmless}") {
-			hook = newInstallLab(t, map[string]string{"web/templates/x.yaml": strings.Replace(text, "name: harmless", "name: harmless, annotations: {helm.sh/hook: pre-install}", 1)})
-		}
-		hook.refusesShape("hook, "+name, hook.plans(installOptions(), ""))
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := newInstallLab(t, map[string]string{"web/templates/x.yaml": text})
+			l.refusesShape("install, "+name, l.plans(installOptions(), ""))
+			up := newUpgradeLab(t, map[string]string{"web/templates/x.yaml": text})
+			up.refusesShape("upgrade, "+name, up.plans(upgradeOptions(), ofRepository("")))
+			back := lab{newAPI(t), New()}
+			back.record(1, common.StatusSuperseded, first+"---\n"+text)
+			back.record(2, common.StatusDeployed, second)
+			back.install(second)
+			back.refusesShape("rollback, "+name, back.planned(options()))
+			// What is deleted is named as well.
+			from := lab{newAPI(t), New()}
+			from.record(1, common.StatusSuperseded, first)
+			from.record(2, common.StatusDeployed, second+"---\n"+text)
+			from.refusesShape("rollback from it, "+name, from.planned(options()))
+			hook := newInstallLab(t, map[string]string{"web/templates/x.yaml": strings.Replace(text, "kind: ", "metadata: {name: h, annotations: {helm.sh/hook: pre-install}}\nkind: ", 1)})
+			if strings.Contains(text, "ConfigMap\nmetadata: {name: harmless}") {
+				hook = newInstallLab(t, map[string]string{"web/templates/x.yaml": strings.Replace(text, "name: harmless", "name: harmless, annotations: {helm.sh/hook: pre-install}", 1)})
+			}
+			hook.refusesShape("hook, "+name, hook.plans(installOptions(), ""))
+		})
 	}
 }
 

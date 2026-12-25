@@ -8,9 +8,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// reserve is the room for memory that the runtime of Go maps and does not use.
-const reserve = 256 << 20
-
 func start(cmd *exec.Cmd, _ Limits) (release func(), err error) { return func() {}, cmd.Start() }
 
 // confine has the system limit this process. It writes no file, also none with its memory in it.
