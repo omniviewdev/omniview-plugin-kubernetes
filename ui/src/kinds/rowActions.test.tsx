@@ -125,7 +125,7 @@ describe('the menu of a Pod row', () => {
     await act(async () => undefined);
     expect(screen.getByText('The host could not open a shell for this Pod and container. A shell needs the right to create pods/exec in namespace shop.')).toBeTruthy();
     const done = identified(hostRecord({ metadata: { name: 'job', namespace: 'shop', uid: 'x' }, spec: { containers: [{ name: 'app' }] }, status: { phase: 'Succeeded' } }, 'pod:job'), 'x');
-    expect(rowMenu(podDefinition, done)[1]).toMatchObject({ label: 'Shell', disabled: 'This Pod has no verified running container.' });
+    expect(rowMenu(podDefinition, done)[1]).toMatchObject({ label: 'Shell', disabled: 'No running container.' });
   });
 });
 

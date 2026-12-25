@@ -1,12 +1,14 @@
 import { type LineChartSeries, type MeterReference, type MeterStripItem, type SignalStatus } from '@omniviewdev/kit';
 import type { DetailSection } from '@omniviewdev/runtime/ui/pages/v1';
 import { useSignalQuery, type HostRecord, type SignalQuery, type SignalSubjectRequest } from '@omniviewdev/runtime/ui/v2';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import type { KindSections, KindSectionsInput } from '../kinds/definition';
 
+import { member, objects } from '../kinds/object';
+
 import { nodeReferences, podAmount } from './bounds';
-import { amount, currentRead, lastRead, OFF, RESOURCES, SIGNALS, UNREAD, type Resource } from './words';
+import { amount, CURRENT_WORDS, currentRead, lastRead, OFF, RESOURCES, SIGNALS, UNREAD, type Resource } from './words';
 
 // The CPU and memory of ONE object's page: what it uses now and, for a Pod, the last hour of it. A value that is absent says why, and is never 0.
 
@@ -14,6 +16,14 @@ const NOW_INTERVAL_MS = 15_000;
 const HOUR = { durationMs: 3_600_000, stepMs: 60_000 } as const;
 /** Where the usage cards stand: under the object's facts and conditions. */
 const PRIORITY = 12;
+/** The history stands under the object's containers and volumes: it can take another height when it comes, and nothing above it moves. */
+const HISTORY_PRIORITY = 80;
+
+/** The connections this window has found no metrics server in: their pages say so from the first frame, not only once a read has answered. */
+const withoutMetrics = new Set<string>();
+export const forgetMissingMetrics = (): void => {
+  withoutMetrics.clear();
+};
 
 const HISTORY_NONE = 'No points in the last hour.';
 /** The statuses of a history that are the source's: none reads it, or the one that does refused or did not answer. They are not said in words: the chart says that it needs a source, and the host says what it knows of one. */
@@ -48,13 +58,36 @@ export function useUsageNow(
   record: HostRecord | undefined,
   references: (record: HostRecord, resource: Resource) => readonly MeterReference[],
   unbounded: (record: HostRecord, resource: Resource) => string,
+  measured = true,
 ): readonly DetailSection[] {
-  const subjects = useSubjects(pluginID, record);
+  const subjects = useSubjects(pluginID, measured ? record : undefined);
   const query = useSignalQuery({ subjects, signals: SIGNALS, intervalMs: NOW_INTERVAL_MS, enabled: subjects.length > 0 });
+  const where = record === undefined ? '' : `${pluginID}\n${record.route.connection}`;
+  const [first] = subjects;
+  const statuses = first === undefined ? [] : SIGNALS.map((signal) => query.resultOf(first, signal)?.status);
+  const absent = statuses.length > 0 && statuses.every((status) => status === 'unsupported');
+  const present = statuses.includes('ok');
+  useEffect(() => {
+    if (absent) {
+      withoutMetrics.add(where);
+    } else if (present) {
+      withoutMetrics.delete(where);
+    }
+  }, [where, absent, present]);
   return useMemo(() => {
     const [subject] = subjects;
     if (record === undefined || subject === undefined) {
       return [];
+    }
+
+    // Where nothing will be read, one line says why and no empty bar is drawn.
+    const answers = RESOURCES.map(({ signal }) => query.resultOf(subject, signal)?.status);
+    const lasting = answers.every((status) => status === 'unsupported') ? CURRENT_WORDS.unsupported
+      : answers.every((status) => status === 'denied') ? CURRENT_WORDS.denied
+      : answers.every((status) => status === undefined) && withoutMetrics.has(where) ? CURRENT_WORDS.unsupported
+      : undefined;
+    if (lasting !== undefined) {
+      return [{ id: 'usage', kind: 'kv', title: 'Usage now', priority: PRIORITY, rows: [{ id: 'usage', label: 'CPU and memory', cell: { kind: 'text', text: lasting } }] }];
     }
 
     const items = RESOURCES.map(({ id, label, signal, unit }): MeterStripItem => {
@@ -70,7 +103,7 @@ export function useUsageNow(
       return { ...item, ...alone, ...(read.kind === 'none' ? { note: read.reason } : { value: read.kind === 'value' ? read.value : undefined }) };
     });
     return [{ id: 'usage', kind: 'meters', title: 'Usage now', priority: PRIORITY, items }];
-  }, [record, subjects, query, references, unbounded]);
+  }, [record, subjects, query, references, unbounded, where]);
 }
 
 /** The last hour of a Pod's CPU and memory with its request and limit across them, and in place of a chart that cannot be drawn, why. */
@@ -103,7 +136,7 @@ export function usePodHistory(pluginID: string, record: HostRecord | undefined):
         id: `history-${id}`,
         kind: 'chart' as const,
         title: `${label}, last hour${mark}`,
-        priority: PRIORITY + 1,
+        priority: HISTORY_PRIORITY,
         series: [{ id, label, tone: 'info' as const, area: true, points }],
         thresholds: [
           ...(request === undefined ? [] : [{ value: request, label: `Request ${amount(request, unit)}`, tone: 'muted' as const }]),
@@ -157,7 +190,7 @@ export function usePodHistory(pluginID: string, record: HostRecord | undefined):
         id: 'history',
         kind: 'kv',
         title: 'Last hour',
-        priority: PRIORITY + 1,
+        priority: HISTORY_PRIORITY,
         rows: rows.map(({ label, words }) => ({ id: label, label, cell: { kind: 'text', text: words } })),
       },
     ];
@@ -168,5 +201,7 @@ const nodeUnbounded = () => 'Allocatable amount not reported.';
 
 /** A Node's page says what it uses now against its capacity, and no history: no data source has a recipe of a Node. */
 export function useNodeUsage({ pluginID, shown }: KindSectionsInput): KindSections {
-  return { sections: useUsageNow(pluginID, shown, nodeReferences, nodeUnbounded) };
+  // A Node that is not ready reports nothing to measure.
+  const ready = objects(member(member(shown?.record.body, 'status'), 'conditions'))?.find((condition) => condition.type === 'Ready');
+  return { sections: useUsageNow(pluginID, shown, nodeReferences, nodeUnbounded, ready === undefined || ready.status === 'True') };
 }

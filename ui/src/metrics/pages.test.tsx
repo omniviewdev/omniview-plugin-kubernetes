@@ -10,7 +10,7 @@ import { podDetail } from '../pod/data/object';
 import * as read from '../pod/data/usePod';
 import { usePodPage } from '../pod/usePodPage';
 
-import { usePodHistory } from './usage';
+import { forgetMissingMetrics, usePodHistory } from './usage';
 
 // The CPU and memory of the Pod's page and of a Node's, as the pages' own hooks draw them from what the host's signals answer.
 
@@ -86,8 +86,8 @@ function podSections(): readonly DetailSection[] {
 
 const BARE = hostRecord({ metadata: { name: 'web', namespace: 'shop' }, spec: { containers: [{ name: 'app', image: 'nginx' }] }, status: { phase: 'Running' } });
 
-function overviewSections(): readonly DetailSection[] {
-  const context: ContextV1 = { plugin: 'kubernetes', route: { page: 'pod', connection: 'kind-test', params: { namespace: 'shop', name: 'web' } } };
+function overviewSections(panel?: ContextV1['panel']): readonly DetailSection[] {
+  const context: ContextV1 = { plugin: 'kubernetes', ...(panel === undefined ? {} : { panel }), route: { page: 'pod', connection: 'kind-test', params: { namespace: 'shop', name: 'web' } } };
   const { result } = renderHook(() => usePodPage(context));
   const overview = result.current.source.view?.tabs.overview;
   return overview?.kind === 'overview' ? overview.sections : [];
@@ -112,6 +112,7 @@ beforeEach(() => {
   host.phase = 'ready';
   host.last = {};
   host.off = false;
+  forgetMissingMetrics();
   host.current = { 'cpu.usage': series([0.12]), 'memory.working_set': series([96 * 1024 ** 2]) };
   host.history = both(series([0.1, 0.2]));
 });
@@ -221,11 +222,11 @@ describe('CPU and memory on the Pod page', () => {
   it('says no metrics server, a refusal and still reading apart, with no value of 0', () => {
     host.history = both(refused('unsupported'));
 
-    host.current = both(refused('unsupported'));
-    expect(usage()).toMatchObject([{ note: 'No metrics server in this cluster.' }, { note: 'No metrics server in this cluster.' }]);
+    host.current = { 'cpu.usage': refused('unsupported'), 'memory.working_set': series([1024]) };
+    expect(usage()).toMatchObject([{ note: 'No metrics server in this cluster.' }, { value: '1 KiB' }]);
     cleanup();
     host.current = both(refused('denied'));
-    expect(usage()).toMatchObject([{ note: 'The cluster refused this metrics read.' }, {}]);
+    expect(section(podSections(), 'usage')).toMatchObject({ kind: 'kv', rows: [{ cell: { text: 'The cluster refused this metrics read.' } }] });
     cleanup();
     host.current = {};
     host.phase = 'loading';
@@ -270,7 +271,60 @@ describe('CPU and memory on the Pod page', () => {
   });
 });
 
+describe('the page of a Pod that does not run', () => {
+  const crashing = () => {
+    const of = hostRecord({ metadata: { name: 'web', namespace: 'shop' }, spec: { containers: [{ name: 'app', image: 'nginx' }] }, status: { phase: 'Running', containerStatuses: [{ name: 'app', ready: false, restartCount: 5, state: { waiting: { reason: 'CrashLoopBackOff' } }, lastState: { terminated: { exitCode: 1, reason: 'Error', message: 'FATAL: no database' } } }] } });
+    vi.mocked(read.usePod).mockReturnValue({ state: { kind: 'loaded' }, failure: undefined, pod: podDetail(of), record: of, currentRecord: of, deleted: false, live: true, refreshing: false, connect: async () => undefined, retry: async () => undefined, refresh: async () => undefined } as never);
+    return overviewSections({ logs: { open } } as unknown as ContextV1['panel']);
+  };
+  const open = vi.fn();
+
+  it('says what is wrong first, with the way to its log, and draws no usage', () => {
+    const sections = [...crashing()].sort((a, b) => (a.priority ?? 50) - (b.priority ?? 50));
+    const problem = sections[0];
+    if (problem?.kind === 'table') {
+      problem.action?.onSelect();
+    }
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(sections[0]).toMatchObject({ id: 'problem', title: 'Problem', action: { label: 'Logs' }, rows: [{ word: 'CrashLoopBackOff', subject: 'app', detail: 'FATAL: no database' }] });
+    expect(section(sections, 'usage')).toBeUndefined();
+  });
+
+  it('says in one line that there is no metrics server, at once on the next page of that connection', () => {
+    host.current = both(refused('unsupported'));
+    const line = { id: 'usage', kind: 'kv', rows: [{ label: 'CPU and memory', cell: { text: 'No metrics server in this cluster.' } }] };
+    expect(section(podSections(), 'usage')).toMatchObject(line);
+    cleanup();
+
+    host.current = {};
+    host.phase = 'loading';
+    expect(section(podSections(), 'usage')).toMatchObject(line);
+    cleanup();
+
+    host.current = { 'cpu.usage': series([0.1]), 'memory.working_set': series([1024]) };
+    host.phase = 'ready';
+    expect(section(podSections(), 'usage')).toMatchObject({ kind: 'meters' });
+  });
+
+  it('keeps the history under the containers, so that nothing above them moves when it comes', () => {
+    const sections = podSections();
+    const containers = sections.find((given) => given.id === 'containers')!;
+    for (const chart of charts(sections)) {
+      expect(chart.priority).toBeGreaterThan(containers.priority!);
+    }
+    expect(charts(sections).length).toBeGreaterThan(0);
+  });
+});
+
 describe('CPU and memory on a Node page', () => {
+  it('draws no usage of a Node that is not ready', () => {
+    const useSections = nodeDefinition.detail!.useSections!;
+    const down = hostRecord({ metadata: { name: 'worker' }, status: { conditions: [{ type: 'Ready', status: 'Unknown' }], allocatable: { cpu: '4', memory: '8Gi' } } }, undefined, 'k8s:/nodes');
+    const { result } = renderHook(() => useSections({ graph: undefined, pluginID: 'kubernetes', shown: down, record: down, target: undefined }));
+
+    expect(result.current.sections).toEqual([]);
+  });
+
   it('says that what a Node can allocate is not reported, and nothing of requests', () => {
     const useSections = nodeDefinition.detail!.useSections!;
     const bare = hostRecord({ metadata: { name: 'worker' }, status: {} }, undefined, 'k8s:/nodes');

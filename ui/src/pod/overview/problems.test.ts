@@ -1,0 +1,105 @@
+import { describe, expect, it } from 'vitest';
+
+import { hostRecord } from '../../kinds/testing';
+import { podDetail } from '../data/object';
+
+import { podProblems } from './problems';
+
+// What is wrong with a Pod, from its own status: said first on its page.
+
+const NOW = Date.parse('2026-12-25T12:00:00Z');
+const pod = (status: object) => podDetail(hostRecord({ metadata: { name: 'web', namespace: 'shop' }, spec: { containers: [{ name: 'app', image: 'nginx' }] }, status }));
+const container = (more: object) => ({ name: 'app', ready: false, restartCount: 5, ...more });
+const LOG = 'starting\nFATAL: cannot reach db:5432\n';
+const crashed = { terminated: { exitCode: 1, reason: 'Error', message: LOG, finishedAt: '2026-12-25T11:58:00Z' } };
+
+describe('what is wrong with a Pod', () => {
+  it('says a container that keeps stopping with the last line it wrote, and the same between two crashes', () => {
+    const waiting = podProblems(pod({ phase: 'Running', containerStatuses: [container({ state: { waiting: { reason: 'CrashLoopBackOff', message: 'back-off' } }, lastState: crashed })] }), NOW);
+    const running = podProblems(pod({ phase: 'Running', containerStatuses: [container({ ready: true, state: { running: {} }, lastState: crashed })] }), NOW);
+
+    for (const found of [waiting, running]) {
+      expect(found.problems).toEqual([{ key: 'app', word: 'CrashLoopBackOff', role: 'error', subject: 'app', detail: 'FATAL: cannot reach db:5432', meta: 'Exit 1 · 5 restarts', note: LOG }]);
+      expect(found).toMatchObject({ crashed: 'app', idle: true });
+    }
+  });
+
+  it('says nothing of a container that runs, however often it was started again long ago', () => {
+    const old = { terminated: { ...crashed.terminated, finishedAt: '2026-12-20T00:00:00Z' } };
+    const found = podProblems(pod({ phase: 'Running', containerStatuses: [container({ ready: true, state: { running: {} }, lastState: old })] }), NOW);
+
+    expect(found).toEqual({ problems: [], idle: false });
+  });
+
+  it('says an image that cannot be pulled, and nothing of a container that is only being made', () => {
+    const message = 'Back-off pulling image "nginx:nope"';
+    const found = podProblems(pod({ phase: 'Pending', containerStatuses: [container({ restartCount: 0, state: { waiting: { reason: 'ImagePullBackOff', message } } })] }), NOW);
+    expect(found.problems).toEqual([{ key: 'app', word: 'ImagePullBackOff', role: 'error', subject: 'app', detail: message, note: message }]);
+    expect(found.crashed).toBeUndefined();
+
+    expect(podProblems(pod({ phase: 'Pending', containerStatuses: [container({ restartCount: 0, state: { waiting: { reason: 'ContainerCreating' } } })] }), NOW)).toEqual({ problems: [], idle: true });
+  });
+
+  it('says why a Pod is not on a node, and why one was put off it', () => {
+    const message = '0/2 nodes are available: 2 Insufficient cpu.';
+    expect(podProblems(pod({ phase: 'Pending', conditions: [{ type: 'PodScheduled', status: 'False', reason: 'Unschedulable', message }] }), NOW).problems)
+      .toEqual([{ key: 'scheduled', word: 'Not scheduled', role: 'attention', subject: 'Pod', detail: message, note: message }]);
+    expect(podProblems(pod({ phase: 'Failed', reason: 'Evicted', message: 'The node was low on resource: memory.' }), NOW).problems)
+      .toEqual([{ key: 'pod', word: 'Evicted', role: 'error', subject: 'Pod', detail: 'The node was low on resource: memory.', note: 'The node was low on resource: memory.' }]);
+  });
+
+  const running = (startedAt: string) => ({ running: { startedAt } });
+  const longRunning = running('2026-12-22T00:00:00Z');
+  const longAgo = { terminated: { ...crashed.terminated, finishedAt: '2026-12-22T00:00:00Z' } };
+
+  it('says nothing of a finished Job that failed once before it completed', () => {
+    const done = container({ restartCount: 1, state: { terminated: { exitCode: 0, reason: 'Completed' } }, lastState: crashed });
+
+    expect(podProblems(pod({ phase: 'Succeeded', containerStatuses: [done] }), NOW)).toEqual({ problems: [], idle: true });
+  });
+
+  it('says a container that runs for days and is not ready is not ready, and keeps its usage', () => {
+    for (const more of [{ lastState: longAgo }, { restartCount: 0 }]) {
+      const found = podProblems(pod({ phase: 'Running', containerStatuses: [container({ state: longRunning, ...more })] }), NOW);
+
+      expect(found.problems).toMatchObject([{ word: 'Not ready', role: 'attention', subject: 'app' }]);
+      expect(found.problems[0]?.detail).toBeUndefined();
+      expect(found.covers).toBeUndefined();
+      expect(found).toMatchObject({ idle: false });
+      expect(found.crashed).toBeUndefined();
+    }
+  });
+
+  it('says nothing is wrong of a container that has only started, of an init container at work, or of a Pod being deleted', () => {
+    const fresh = container({ restartCount: 0, state: running('2026-12-25T11:59:30Z') });
+    expect(podProblems(pod({ phase: 'Running', containerStatuses: [fresh] }), NOW).problems).toEqual([]);
+    expect(podProblems(pod({ phase: 'Pending', initContainerStatuses: [container({ name: 'setup', restartCount: 0, state: longRunning })] }), NOW).problems).toEqual([]);
+
+    const deleting = podDetail(hostRecord({ metadata: { name: 'web', namespace: 'shop', deletionTimestamp: '2026-12-25T11:00:00Z' }, spec: { containers: [] }, status: { phase: 'Running', containerStatuses: [container({ restartCount: 0, state: longRunning })] } }));
+    expect(podProblems(deleting, NOW).problems).toEqual([]);
+  });
+
+  it('says a container that was killed for its memory was killed for it, not only that it keeps stopping', () => {
+    const killed = { terminated: { exitCode: 137, reason: 'OOMKilled', finishedAt: '2026-12-25T11:58:00Z' } };
+    const found = podProblems(pod({ phase: 'Running', containerStatuses: [container({ state: { waiting: { reason: 'CrashLoopBackOff', message: 'back-off 5m0s restarting failed container' } }, lastState: killed })] }), NOW);
+
+    expect(found.problems).toMatchObject([{ word: 'OOMKilled', meta: 'Exit 137 · 5 restarts' }]);
+    expect(found.problems[0]?.detail).toBeUndefined();
+    expect(found.covers).toEqual(['kubernetes/pod.oom-killed', 'kubernetes/pod.crash-loop']);
+  });
+
+  it('names the checks that say the same as what it shows', () => {
+    const waiting = (reason: string) => podProblems(pod({ phase: 'Pending', containerStatuses: [container({ restartCount: 0, state: { waiting: { reason } } })] }), NOW).covers;
+
+    expect(waiting('ImagePullBackOff')).toEqual(['kubernetes/pod.image-pull']);
+    expect(waiting('CreateContainerConfigError')).toEqual(['kubernetes/pod.container-config']);
+    expect(podProblems(pod({ phase: 'Pending', conditions: [{ type: 'PodScheduled', status: 'False', reason: 'Unschedulable' }] }), NOW).covers).toEqual(['kubernetes/pod.unschedulable']);
+  });
+
+  it('names a container that is still being made after more than a minute, to ask why', () => {
+    const made = (created: string) => podProblems(podDetail(hostRecord({ metadata: { name: 'web', namespace: 'shop', creationTimestamp: created }, spec: { containers: [] }, status: { phase: 'Pending', containerStatuses: [container({ restartCount: 0, state: { waiting: { reason: 'ContainerCreating' } } })] } })), NOW);
+
+    expect(made('2026-12-25T11:50:00Z').making).toEqual({ word: 'ContainerCreating', subject: 'app' });
+    expect(made('2026-12-25T11:59:30Z').making).toBeUndefined();
+  });
+});
