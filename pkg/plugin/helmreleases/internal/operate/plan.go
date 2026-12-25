@@ -817,7 +817,7 @@ func (w *work) sayManagers(managers map[string][]string, detail string) {
 		var parts []string
 		for _, name := range manifests.SortedNames(anyMap(managers)) {
 			of := which(w.objects, func(o *object) bool { return slices.Contains(managers[name], o.id) })
-			parts = append(parts, name+" manages "+list(names(of)))
+			parts = append(parts, name+" manages "+strings.Join(names(of), ", ")) // A yes names them all.
 		}
 		w.needsYes(&tool, strings.Join(parts, ", "))
 	}

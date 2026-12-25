@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"helm.sh/helm/v4/pkg/release/common"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -44,6 +45,8 @@ func TestWhatIsNotOursIsNeverDeleted(t *testing.T) {
 	for want, change := range map[string]func(map[string]any){
 		"notOurs It has no mark of this release.":                 unmark,
 		"notOurs It has no label that says that Helm manages it.": unlabel,
+		"notOurs It belongs to release web (no namespace).":       func(o map[string]any) { delete(metadataOf(o)["annotations"].(map[string]any), releaseNamespace) },
+		"notOurs It belongs to release shop/(no name).":           func(o map[string]any) { delete(metadataOf(o)["annotations"].(map[string]any), releaseName) },
 		"notOurs It belongs to release shop/other.":               func(o map[string]any) { metadataOf(o)["annotations"].(map[string]any)[releaseName] = "other" },
 	} {
 		for op, make := range goesOn(t, func(l lab) { l.put(objectsAt+"new", change) }) {
@@ -191,8 +194,13 @@ func TestWhatTemplatesReadElsewhereIsNamed(t *testing.T) {
 		`{{ $x := lookup "v1" "Secret" "shop" "db" }}`:                                                  {"Reads Secrets while rendering", "Secret/shop/db"},
 		`{{ $x := lookup "v1" "Secret" "" "" }}`:                                                        {"Reads Secrets while rendering", "Secret in every namespace"},
 		`{{ $x := lookup "v1" "ConfigMap" "kube-system" "" }}`:                                          {"Reads other namespaces while rendering", "ConfigMap in kube-system"},
-		`{{ $x := lookup "v1" "ConfigMap" "kube-system" "x" }}{{ $y := lookup "v1" "Secret" "a" "b" }}`: {"Reads Secrets while rendering", "ConfigMap/kube-system/x and Secret/a/b"},
-		`{{ $x := lookup "v1" "ConfigMap" "shop" "b" }}`:                                                {},
+		`{{ $x := lookup "v1" "ConfigMap" "kube-system" "x" }}{{ $y := lookup "v1" "Secret" "a" "b" }}`: {"Reads Secrets while rendering", "Secret/a/b, ConfigMap/kube-system/x"},
+		`{{ range list "a" "b" "c" "d" "e" "f" }}{{ $x := lookup "v1" "ConfigMap" "kube-system" . }}{{ $y := lookup "v1" "Secret" "shop" . }}{{ end }}`: {
+			"Reads Secrets while rendering",
+			"Secret/shop/a, Secret/shop/b, Secret/shop/c, Secret/shop/d, Secret/shop/e, Secret/shop/f, " +
+				"ConfigMap/kube-system/a, ConfigMap/kube-system/b, ConfigMap/kube-system/c, ConfigMap/kube-system/d, ConfigMap/kube-system/e, ConfigMap/kube-system/f",
+		},
+		`{{ $x := lookup "v1" "ConfigMap" "shop" "b" }}`: {},
 	} {
 		l := newUpgradeLab(t, map[string]string{"web/templates/looks.yaml": template})
 		plan := l.plans(upgradeOptions(), ofRepository(""))
@@ -203,5 +211,36 @@ func TestWhatTemplatesReadElsewhereIsNamed(t *testing.T) {
 			}
 		}
 		expect(t, got, want)
+	}
+}
+
+// What the person says yes to is named to the last one, however many there are.
+func TestAYesNamesEveryObject(t *testing.T) {
+	var manifest, all []string
+	for _, name := range []string{"c", "d", "e", "f", "g", "h"} {
+		manifest, all = append(manifest, configMap(name, "red")), append(all, "ConfigMap/"+name)
+	}
+	for id, change := range map[string]func(map[string]any){
+		"unmarked": unmark,
+		"manager": func(o map[string]any) {
+			metadataOf(o)["labels"].(map[string]any)["helm.toolkit.fluxcd.io/name"] = "web"
+		},
+	} {
+		l := newLab(t)
+		first := strings.Join(manifest, "")
+		l.record(3, common.StatusSuperseded, first)
+		l.record(4, common.StatusDeployed, strings.ReplaceAll(first, "red", "blue"))
+		l.install(strings.ReplaceAll(first, "red", "blue"))
+		for _, name := range []string{"c", "d", "e", "f", "g", "h"} {
+			l.put(objectsAt+name, change)
+		}
+		o := accepting(options(), id)
+		o.To = 3
+		plan := l.planned(o)
+		said, _ := input(t, plan)["accepted"].(string)
+		if !strings.HasSuffix(said, strings.Join(all, ", ")) {
+			t.Error(id, said)
+		}
+		expect(t, len(checkIn(plan, id)["objects"].([]any)), 6)
 	}
 }

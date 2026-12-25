@@ -360,6 +360,12 @@ func owner(live map[string]any, name, namespace string) (other string, unowned b
 	case of == "" && in == "":
 		return "", true
 	case of != name || in != namespace:
+		if in == "" {
+			return of + " (no namespace)", false
+		}
+		if of == "" {
+			of = "(no name)"
+		}
 		return in + "/" + of, false
 	}
 	return "", false

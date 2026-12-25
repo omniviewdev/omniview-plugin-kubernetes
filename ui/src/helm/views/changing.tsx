@@ -57,11 +57,13 @@ function Mark({ object: { action, reason }, count }: { readonly object: Pick<Pla
     case 'delete': return <Badge icon="minus" tone="error" label="Deleted" count={count} focusable={false} />;
     case 'exists': return <Badge status="error" label={actionWord(action)} detail={reason} focusable={false} />;
     case 'unknown': return <Badge icon="circle-help" label="Unknown" focusable={false} />;
-    default: return <Badge icon="lock" label={actionWord(action)} count={count} focusable={false} />;
+    default: return <Badge icon="lock" label={actionWord(action)} count={count} detail={reason} focusable={false} />;
   }
 }
 
 const textOf = (value: Shown | undefined) => value ? shownText(value) || 'Empty' : 'Not set';
+/** The mark of these tells their reason, and nothing of them has to be tried. */
+const settled = new Set<PlannedAction>(['exists', 'keep', 'notOurs', 'gone']);
 /** What the cluster has where that is not what Helm stored. Of a value that is not told only a plan that says so knows it. */
 const differs = ({ change, stored, live }: PlannedField) => change === 'drift' || (change === 'changes' && live !== undefined && !live.masked && !stored?.masked && textOf(live) !== textOf(stored));
 function stepText({ change, stored, after }: PlannedField): string {
@@ -113,7 +115,7 @@ export function Changes({ plan, noun, connection, loss, openText }: ChangesProps
         {loss?.objects.includes(object.id) && <Badge status="error" label={loss.sure ? 'Deletes data' : 'May delete data'} />}
         {loss?.later.includes(object.id) && <Badge status="error" label={`Data deleted on ${undoOf(operation)}`} />}
         {object.unsteady && <Badge status="attention" label="Renders differently each time" />}
-        {object.action !== 'exists' && (object.reason ?? (!object.tried && (object.action === 'create' || object.action === 'change'))) && <Badge icon="circle-help" label="Not tried" detail={object.reason} />}
+        {!settled.has(object.action) && (object.reason ?? (!object.tried && (object.action === 'create' || object.action === 'change'))) && <Badge icon="circle-help" label="Not tried" detail={object.reason} />}
       </span> },
     ...(from ? [{ id: 'change', header: revStep(from.revision, result), fit: 'flex', text: ({ field }) => field ? stepText(field) : '', cell: ({ field }) => field && <Step field={field} /> } satisfies DataTableColumn<Row>] : []),
     ...(operation === 'install' && reach.some ? [{ id: 'reach', header: 'Reach', fit: 'fixed', width: 248, cell: ({ object }) => { const own = object && reach.of(object.id); return own && <Reach reach={own} />; } } satisfies DataTableColumn<Row>] : []),

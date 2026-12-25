@@ -402,6 +402,26 @@ describe('the review', () => {
     expect(opened).toHaveLength(1);
   });
 
+  it('calls an object that stays kept, with the reason, and not untried', async () => {
+    const [object] = answers.plan().objects, staying = (action: string, name: string) => ({ ...object!, id: `/ConfigMap//${name}`, kind: 'ConfigMap', name, action, after: 'manifest', reason: `Why ${name}.`, fields: [] });
+    answerPlans(fresh(answers.plan({ objects: [staying('keep', 'held'), staying('change', 'refused')] })));
+    await show('helm-rollback', { to: 'r3' });
+    const row = (name: string) => [...document.querySelectorAll('tbody tr')].find(item => item.textContent.includes(name))!.innerHTML;
+    expect(row('held')).toContain('aria-label="Kept"');
+    expect(row('held')).toContain('Why held');
+    expect(row('held')).not.toContain('Not tried');
+    expect(row('refused')).toContain('Not tried');
+  });
+
+  it('lists every object without the marks of the release before the yes to them', async () => {
+    const objects = Array.from({ length: 40 }, (_, index) => `/ConfigMap//part-${index}`);
+    answerPlans(fresh(answers.blocked({ ...answers.check('unmarked', 'fail', { blocks: true, title: 'Unmarked objects', objects }), accept: 'unmarked' })));
+    await show('helm-rollback', { to: 'r3' });
+    await press('Accept risk…');
+    expect(said()).toContain('Change objects that are not marked as part of this release');
+    expect(rowsIn('Unmarked objects')).toEqual(objects.map(id => id.replace('/ConfigMap//', 'ConfigMap ')));
+  });
+
   it('says that nothing was sent when the question was declined, and offers it again after 30 seconds', async () => {
     answerPlans(fresh(answers.plan()));
     const answer = question();
@@ -1999,7 +2019,7 @@ describe('an uninstall', () => {
     await review(plan([], false) as unknown as typeof gone.plan, {}, plan(['manager'], false), plan(['manager'], true), plan([], true));
     // The loss of data is asked for last.
     await press('Accept risk…');
-    expect(said()).toContain('Flux or Argo CD can make the objects again');
+    expect(said()).toContain('Flux or Argo CD can undo this change');
     await press('Accept');
     await press('Accept data loss…');
     await press('Accept');

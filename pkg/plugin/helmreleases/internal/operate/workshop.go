@@ -331,8 +331,8 @@ type finder struct {
 	home  string
 	asked int
 	size  int
-	// secrets says that a Secret was asked for, and elsewhere names those and what is in other namespaces.
-	secrets   bool
+	// elsewhere names every Secret that was asked for, so many as secrets, and then what is in other namespaces.
+	secrets   int
 	elsewhere []string
 }
 
@@ -342,7 +342,6 @@ func (f *finder) notes(what lookup, namespaced bool) {
 	if !secret && (!namespaced || what.Namespace == f.home) {
 		return
 	}
-	f.secrets = f.secrets || secret
 	name := what.Kind + "/" + what.Namespace + "/" + what.Name
 	switch {
 	case what.Namespace == "":
@@ -350,7 +349,12 @@ func (f *finder) notes(what lookup, namespaced bool) {
 	case what.Name == "":
 		name = what.Kind + " in " + what.Namespace
 	}
-	if name = manifests.Clip(name, 200); !slices.Contains(f.elsewhere, name) {
+	switch name = manifests.Clip(name, 200); {
+	case slices.Contains(f.elsewhere, name):
+	case secret:
+		f.elsewhere = slices.Insert(f.elsewhere, f.secrets, name)
+		f.secrets++
+	default:
 		f.elsewhere = append(f.elsewhere, name)
 	}
 }

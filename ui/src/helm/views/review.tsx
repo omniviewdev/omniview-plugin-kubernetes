@@ -88,7 +88,8 @@ type FrameProps = ReviewProps<ChangePlan> & {
 };
 /** What follows from a yes to a check. */
 const consequences: Readonly<Record<string, string>> = {
-  hookObjects: 'Helm deletes them before the hook runs', otherStore: 'The other store can hold a release of this name', manager: 'Flux or Argo CD can make the objects again',
+  hookObjects: 'Helm deletes them before the hook runs', otherStore: 'The other store can hold a release of this name', manager: 'Flux or Argo CD can undo this change',
+  unmarked: 'Change objects that are not marked as part of this release',
 };
 /** Warnings that the page draws elsewhere: in the changes, at the chart, among the hooks and definitions, in the options, or as the loss that a person accepts. */
 const drawn = new Set(['crds', 'definitions', 'definitionsSkipped', 'definitionsDiffer', 'clusterWide', 'wideRights', 'otherNamespaces', 'notJudged', 'notOurs', 'stays', 'hooksSkipped', 'hookObjects', 'hooks', 'noWait', LOSS, 'rollbackDeletesData', 'uninstallDeletesData', 'renders', 'deprecated', 'downgrade', 'otherChart']);
