@@ -112,6 +112,18 @@ describe('Debug container: the form', () => {
     expect(screen.getByRole('combobox', { name: 'Target container' })).toHaveValue('proxy');
   });
 
+  it('starts nothing on Enter in the image: what it adds cannot be removed, so only the button does', async () => {
+    const { press } = mount();
+    await press();
+    await act(async () => {
+      for (const chord of [{}, { ctrlKey: true }, { metaKey: true }]) {
+        fireEvent.keyDown(image(), { key: 'Enter', ...chord });
+      }
+    });
+    expect(open).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: 'Debug cart-api' })).toBeInTheDocument();
+  });
+
   it('opens the terminal in the press, on the object on screen, and then adds the container it named', async () => {
     const order: string[] = [];
     open.mockImplementation(async () => {
