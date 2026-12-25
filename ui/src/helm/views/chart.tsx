@@ -7,7 +7,7 @@ import type { Revision } from './facts';
 import { brief, type Source } from './operations';
 import { Age } from './parts';
 import styles from './views.module.css';
-import { local, rev } from './words';
+import { rev, utc } from './words';
 
 export type Repositories = { readonly state: 'reading' | 'failed' } | { readonly state: 'ready'; readonly items: readonly { readonly name: string; readonly address: string; /** Tells the whole address from another one. */ readonly mark: string; /** A registry has no index to list. */ readonly registry: boolean }[] };
 export type ChartVersion = { readonly version: string; readonly app?: string | undefined; readonly at?: string | undefined; readonly deprecated: boolean; readonly kube?: string | undefined; /** The cluster is not among those that the chart allows. */ readonly excluded: boolean; readonly digest?: string | undefined };
@@ -45,7 +45,7 @@ function VersionList({ now, base, choice, change, versions }: Pick<ChartProps, '
       {versions.state === 'failed' && <Stack pad={12}><Notice tone="warning" title="Versions not read">{brief(versions.reason)}</Notice></Stack>}
       {versions.state === 'ready' && (listed.length ? <ListRows label={`Versions of ${choice.chart}`} rows={listed.map(({ version, app, at, deprecated, kube, excluded }) => ({
         id: version, selected: version === choice.version, icon: <Icon name={version === choice.version ? 'circle-dot' : 'circle'} />, title: version,
-        detail: [app && `App ${app}`, kube && `Kubernetes ${kube}`].filter(Boolean).join(' · ') || undefined, tip: at && local(at), onActivate: () => { change({ version }); },
+        detail: [app && `App ${app}`, kube && `Kubernetes ${kube}`].filter(Boolean).join(' · ') || undefined, tip: at && utc(at), onActivate: () => { change({ version }); },
         meta: <span className={styles.facts}>{base && version === base.version && choice.chart === base.chart && <Chip>{rev(base.number)}</Chip>}{excluded && <Chip tone="warning">Does not fit</Chip>}{deprecated && <Chip tone="warning">Deprecated</Chip>}{at && <Age at={at} now={now} />}</span>,
       }))} /> : <EmptyState compact icon="search-x" title={term ? 'No matching version' : 'No versions'} />)}
       {found.length > SHOWN && !all && <div className={styles.inset}><Button size="row" variant="ghost" onClick={() => { showAll(true); }}>{`Show all ${found.length}`}</Button></div>}

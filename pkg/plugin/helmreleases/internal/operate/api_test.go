@@ -53,6 +53,9 @@ type api struct {
 	// deny refuses a permission.
 	deny func(verb, resource, name string) bool
 
+	// reviewed is told what is asked about a permission. It answers true when it answered itself.
+	reviewed func(w http.ResponseWriter, body string) bool
+
 	// login is who the API server takes the person for.
 	login string
 	// tape is every request that came, as the API server judges it.
@@ -331,6 +334,9 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasSuffix(path, "selfsubjectaccessreviews") {
+		if a.reviewed != nil && a.reviewed(w, string(sent)) {
+			return
+		}
 		var review struct {
 			Spec struct {
 				ResourceAttributes struct{ Verb, Resource, Name string }

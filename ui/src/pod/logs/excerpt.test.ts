@@ -35,7 +35,7 @@ describe('the log that an excerpt draws', () => {
   it.each([
     ['denied', { sources: [source('failed', { code: 'FORBIDDEN' })] }], ['denied', { stalled: { failureClass: 'UNAUTHORIZED', failed: 1, message: 'Refused' } }], ['denied', { state: 'failed', cause: { stage: 'create', message: 'Refused', failureClass: 'FORBIDDEN' } }],
     ['failed', { sources: [source('failed', { code: 'UNAVAILABLE' })] }], ['failed', { state: 'failed', cause: { stage: 'session', message: 'Lost' } }], ['failed', { state: 'ended', sources: [source('ended', { message: 'No previous instance' })] }],
-    ['empty', { state: 'ended', sources: [source('ended')] }],
+    ['empty', { state: 'ended', sources: [source('ended')] }], ['empty', { state: 'streaming', sources: [source('streaming', { replay: 'live' })] }], ['opening', { state: 'streaming', sources: [source('streaming', { replay: 'replaying' })] }],
   ] as const)('is %s, and no line says so', (state, snapshot) => {
     const { says, excerpt, texts } = open();
     says(snapshot, ['failed: FORBIDDEN: Access to the logs of the source was denied.', 'system']);

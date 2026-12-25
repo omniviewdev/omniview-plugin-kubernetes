@@ -21,7 +21,7 @@ const FRAME = /^\s|^$|^goroutine \d|^\[signal |^created by |^exit status |^Cause
 /** Which lines are left out, so that the last ones say what went wrong: a trace longer than the excerpt is cut at its foot. */
 function footOfTrace() {
   let kept = 0;
-  return ({ text }: LogLine) => {
+  return ({ text }: Pick<LogLine, 'text'>) => {
     if (FRAME.test(text)) return kept > 0 && (kept += 1) > EXCERPT;
     kept = Number(FAULT.test(text));
     return false;
@@ -33,7 +33,16 @@ function stateOf({ state, cause, stalled, sources }: LogSessionSnapshot, wrote: 
   if (broken && [cause?.failureClass, stalled?.failureClass, failed?.code].some(code => code !== undefined && REFUSED.includes(code))) return 'denied';
   if (wrote) return 'lines';
   if (broken || sources.some(({ message }) => message === NO_PREVIOUS)) return 'failed';
-  return state === 'ended' || (sources.length > 0 && sources.every(source => source.state === 'ended' || source.state === 'removed')) ? 'empty' : 'opening';
+  // A container that runs and wrote nothing yet has nothing to wait for: its lines come when it writes them.
+  return state === 'ended' || (sources.length > 0 && sources.every(source => source.state === 'ended' || source.state === 'removed' || (source.state === 'streaming' && source.replay !== 'replaying'))) ? 'empty' : 'opening';
+}
+
+/** The end of a log that was read before, as an excerpt draws it. */
+export function feedOf(lines: readonly { readonly at: string; readonly text: string }[]): LogFeed {
+  const feed = createPushLogFeed(), isLeftOut = footOfTrace();
+  feed.push(lines.filter(line => !isLeftOut(line)).map(({ at, text }, index) => ({ seq: index + 1, source: '', timestamp: at, level: undefined, text })));
+  feed.setState('ended');
+  return feed;
 }
 
 /** Opens a session while somebody listens. What was read stays readable after it is closed. `ended`: the container writes no more, and its last trace is shown from its head. */

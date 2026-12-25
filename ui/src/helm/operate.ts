@@ -1,7 +1,7 @@
 import { callAction, jsonToValue, parseAppError, runAction, type ActionOutcome, type HostRecord, type TypeActionTarget, type Value } from '@omniviewdev/runtime/ui/v2';
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
-import type { Execute, Startable } from './operations';
+import { keptLogsOf, READ_LOGS, type Execute, type KeptLog, type Startable } from './operations';
 import { DECLINED_FOR, type Refusal, type Sent, type Unsent } from './views/operations';
 
 // How a page asks for a plan and how it starts what a plan says. A plan is a quiet read. What changes the cluster goes to the host, which asks the person in its own window.
@@ -48,6 +48,19 @@ export function usePlan<T>(plugin: string, record: Subject | undefined, action: 
   const accept = useCallback((more: Input) => { if (record && input) setTurn(({ count }) => ({ count: count + 1, accepted: { record, input, more } })); }, [record, input]);
   const current = held?.asked === asked;
   return { plan: held?.value?.plan, execute: held?.value?.execute, making: !current, refused: current ? held?.refused : undefined, before: current ? held?.before : undefined, again, accept };
+}
+
+/** What the plugin kept of the logs of a run. A page asks when a Pod is gone, holds the answer while it shows it, and hands it to nobody. */
+export function useKeptLogs(plugin: string, record: Subject | undefined, run: string): readonly KeptLog[] | undefined {
+  const [kept, keep] = useState<readonly KeptLog[]>(), asked = useRef(record);
+  useEffect(() => {
+    if (!asked.current) return;
+    const controller = new AbortController(), { signal } = controller;
+    // Without an answer the Pod is only gone, as it is where nothing was kept.
+    callAction({ ...requestFor(plugin, asked.current, READ_LOGS, jsonToValue({ run })), signal }).then(answer => { if (!signal.aborted) keep(keptLogsOf(answer)); }, () => { if (!signal.aborted) keep([]); });
+    return () => { controller.abort(); };
+  }, [plugin, run]);
+  return kept;
 }
 
 // What was sent, by what it is about. It outlives the page: a person can leave while the question is open, and the call goes on.

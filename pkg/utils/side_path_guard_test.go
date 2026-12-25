@@ -121,6 +121,7 @@ var allowed = map[string]map[string]string{
 		engine + "helm.go":                         engineWhy,
 		engine + "install.go":                      engineWhy,
 		engine + "installing.go":                   engineWhy,
+		engine + "logs.go":                         engineWhy,
 		engine + "plan.go":                         engineWhy,
 		engine + "reach.go":                        engineWhy,
 		engine + "recover.go":                      engineWhy,

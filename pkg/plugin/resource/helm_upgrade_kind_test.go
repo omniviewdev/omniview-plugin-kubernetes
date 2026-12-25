@@ -163,6 +163,49 @@ func TestKindUpgradeThatNeverGetsReady(t *testing.T) {
 	require.NotEmpty(t, l.in("get", "configmap", "web-old", "-o", "name"))
 }
 
+// The rollback deletes the Pod that crashed. What it wrote last is there all the same, for the question of the page alone.
+func TestKindUpgradeKeepsTheLogOfWhatItRollsBack(t *testing.T) {
+	l := newUpgradeLab(t, "crash")
+	template := filepath.Join(l.dir, "chart", "templates", "all.yaml")
+	body, err := os.ReadFile(template)
+	require.NoError(t, err)
+	quiet := `{name: web, image: "{{ .Values.image }}",`
+	require.Contains(t, string(body), quiet)
+	crash := `{name: web, image: "docker.io/kindest/local-path-helper:v20241212-8ac705d0", command: [bash, -c, "echo starting; echo panic: no database; exit 3"],`
+	require.NoError(t, os.WriteFile(template, []byte(strings.Replace(string(body), quiet, crash, 1)), 0o600))
+	l.pack("2.1.0")
+	l.repo("update")
+	run := l.follow()
+	require.Error(t, <-l.start(l.plan("color: blue\n", map[string]any{"version": "2.1.0", "onFailure": "rollback"})))
+	last := l.ends(run, "failed", "notReady")
+	require.Equal(t, "succeeded", last["outcome"].(map[string]any)["rolledBack"])
+	require.NotContains(t, mustJSON(t, last), "no database")
+	require.Contains(t, mustJSON(t, last["rollout"]), `"exitCode":3`)
+	answer, err := l.call(helmreleases.RunType, "helm.run.logs", map[string]any{"run": last["run"]})
+	require.NoError(t, err)
+	l.keep("run-logs", answer)
+	logs := answer["logs"].([]any)
+	require.Len(t, logs, 1, "one cause")
+	kept := logs[0].(map[string]any)
+	require.Equal(t, "Crashed", kept["reason"])
+	l.until("the Pod is gone", func() bool { return l.in("get", "pod", kept["pod"].(string), "--ignore-not-found") == "" })
+	lines := kept["lines"].([]any)
+	require.Len(t, lines, 2)
+	require.Equal(t, "panic: no database", lines[1].(map[string]any)["text"])
+
+	// Another opening of the connection can have another login. The run is still told, and its lines are gone.
+	_, err = l.provider.StopConnection(t.Context(), "lab")
+	require.NoError(t, err)
+	_, err = l.provider.StartConnection(t.Context(), "lab")
+	require.NoError(t, err)
+	l.ctx = l.current()
+	state, _ := l.waits(last["run"])
+	require.Equal(t, "failed", state)
+	answer, err = l.call(helmreleases.RunType, "helm.run.logs", map[string]any{"run": last["run"]})
+	require.NoError(t, err)
+	require.Empty(t, answer["logs"])
+}
+
 func TestKindUpgradeStops(t *testing.T) {
 	t.Run("before the first change", func(t *testing.T) {
 		l := newUpgradeLab(t, "stop-before", "many=150")

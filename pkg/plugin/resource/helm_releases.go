@@ -140,10 +140,12 @@ func (p *kubernetesProvider) helmClient(_ context.Context, client *clients.Clien
 		}
 		p.helmClients.operations[route.Connection] = operations
 	}
-	opened := &helmClient{client: helmreleases.NewClient(&helmConnection{newModuleCluster(p, client, route.Connection), rand.Text()}, operations), stop: stop}
+	session := rand.Text()
+	opened := &helmClient{client: helmreleases.NewClient(&helmConnection{newModuleCluster(p, client, route.Connection), session}, operations), stop: stop}
 	p.helmClients.open[client] = opened
 	go func() {
 		<-stop
+		operations.Forget(session) // The next opening can have another login.
 		p.helmClients.mu.Lock()
 		defer p.helmClients.mu.Unlock()
 		if p.helmClients.open[client] == opened {

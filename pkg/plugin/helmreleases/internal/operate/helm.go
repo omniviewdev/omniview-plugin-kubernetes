@@ -104,7 +104,7 @@ func (r *Run) work(leased context.Context, access way.Changing) {
 	waits, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	x := &execution{Run: r, leased: leased, access: access, acting: acting, reads: newLane(whole, access.Looking(), r.Key.Namespace), open: make(map[int]*release.Release), until: waits, names: make(map[string]string), who: make(map[string]*identity)}
-	r.rolls = newRolls(leased, r, r.sees)
+	r.rolls = newRolls(leased, r, r.sees, access.Looking())
 	defer r.rolls.end()
 	x.acts = newActor(acting, access, r.Key.Namespace, x.still)
 	r.onStop(func(why error) {
@@ -1060,6 +1060,9 @@ func (c *client) deleteHook(list kube.ResourceList, policy metav1.DeletionPropag
 	x := c.x
 	if len(list) != 1 {
 		return nil, []error{errNoPlan}
+	}
+	if x.failure.code == "hookFailed" {
+		x.rolls.settle(x.names[placeOf(list[0])]) // Its Pods go with it, and their logs say why.
 	}
 	attempt := c.touch(list[0])
 	if attempt.at != nil {

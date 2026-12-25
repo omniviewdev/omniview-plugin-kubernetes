@@ -74,6 +74,8 @@ func TestAnActionNeedsWhatItAsksFor(t *testing.T) {
 		{web, "helm.release.rollback", map[string]any{"plan": "x", "digest": "x", "release": "shop/web", "from": 4, "to": 1, "result": 5, "summary": "x"}, "CONFLICT"},
 		{web, planRecovery, map[string]any{}, "CONFLICT"},
 		{run, stopRun, map[string]any{"run": "x"}, "CONFLICT"},
+		{run, readLogs, map[string]any{"run": "x"}, "CONFLICT"},
+		{run, readLogs, map[string]any{}, "INVALID_REQUEST"},
 	} {
 		input, err := resource.ValueFromNative(c.input)
 		if err != nil {
@@ -88,6 +90,18 @@ func TestAnActionNeedsWhatItAsksFor(t *testing.T) {
 		if resource.ErrorCode(err) != c.code {
 			t.Errorf("%s %v: %v, want %s", c.action, c.input, err, c.code)
 		}
+	}
+}
+
+// A log can hold a secret. An agent gets neither the question for it nor the run that it belongs to.
+func TestNoAgentReadsTheLogsOfARun(t *testing.T) {
+	for _, action := range runActions() {
+		if shown := action.Presentation; shown == nil || shown.Agent == nil || *shown.Agent || shown.Palette == nil || *shown.Palette {
+			t.Errorf("%s is offered: %+v", action.ID, shown)
+		}
+	}
+	if hidden := RunResourceType().AgentValues; hidden != resource.AgentValuesHidden {
+		t.Errorf("an agent reads the values of a run: %q", hidden)
 	}
 }
 

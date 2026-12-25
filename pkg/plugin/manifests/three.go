@@ -97,12 +97,17 @@ func (w threeWalk) compare(path string, r *rule, v [sides]any, depth int) {
 				}
 			}
 			slices.Sort(names)
+			goes := v[stored] != any(missing{}) && v[after] == any(missing{})
 			for _, name := range hiddenLast(names, r.names) {
 				label := name
 				if !r.names(name) {
 					label = hiddenName
 				}
-				w.compare(join(path, label), r.field(name), [sides]any{member(groups[stored], name), member(groups[live], name), member(groups[after], name)}, depth+1)
+				next := [sides]any{member(groups[stored], name), member(groups[live], name), member(groups[after], name)}
+				if goes && next[stored] == any(missing{}) {
+					continue // A default of the cluster goes with the part that it was made for.
+				}
+				w.compare(join(path, label), r.field(name), next, depth+1)
 			}
 			return
 		}

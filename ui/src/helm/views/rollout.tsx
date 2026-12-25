@@ -4,14 +4,20 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { homeOf, idOf, type Connection, type ReleaseName } from './facts';
 import { glyphOf, titleOf } from './objects';
 import { brief, type LiveRun, type Rollout, type RolloutItem, type RolloutPod, type RolloutSide } from './operations';
+import { Clock } from './parts';
 import styles from './views.module.css';
-import { age, clock, face, statusProps, type Face } from './words';
+import { age, clock, face, statusProps, utc, type Face } from './words';
 
 // The Pods of each workload that a run rolls out, the new ones beside the old ones, and what one of them says of itself.
 // Which side a Pod is on comes with it, from the UID of what owns it or the revision that its owner gave it. Nothing here reads it out of a name.
 
 /** What is asked of the open Pod. It is read while the Pod is open, and kept nowhere. */
 export type PodQuestion = {
+  readonly run: string;
+  /** The workload that it is of. */
+  readonly object: string;
+  /** The list of the Pods is whole, and it is not in there any more. */
+  readonly went?: boolean | undefined;
   readonly namespace: string; readonly pod: RolloutPod;
   /** The log of the container before its restart. */
   readonly previous: boolean;
@@ -25,6 +31,8 @@ export type PodEvidence = {
   readonly container?: string | undefined; readonly log?: LogFeed | undefined; readonly events: readonly EventListEntry[];
   /** How the reading of the log went. Absent: the container never ran. */
   readonly logState?: 'opening' | 'lines' | 'empty' | 'denied' | 'failed' | undefined;
+  /** Of a Pod that is gone: its last lines, read at that time. Without a feed it wrote none. `pod`: the one that wrote them, which failed as this one did. */
+  readonly kept?: { readonly feed?: LogFeed | undefined; readonly at: string; readonly pod: string; readonly container: string } | undefined;
   /** Since when the container runs. */
   readonly runs?: string | undefined;
   /** The events may not be read. */
@@ -129,25 +137,26 @@ function Side({ label, side: given, now, sided, nodes, beside, onOpen, openAll }
   </section>;
 }
 
-const logWords: Partial<Record<NonNullable<PodEvidence['logState']>, string>> = { denied: 'Log: no access', failed: 'Log: not available', empty: 'Log: empty' };
-function Said({ question: { pod, namespace, previous }, went, evidence, openObject }: { readonly question: PodQuestion; /** The list of the Pods is whole, and it is not in there any more. */ readonly went: boolean; readonly evidence: PodEvidence; readonly openObject: RolloutAct['openObject'] }) {
-  const { state, log, logState, events, denied, openLog, container = pod.container } = evidence, gone = went || state === 'gone';
-  const silence = state === 'denied' ? logWords.denied : state === 'failed' ? logWords.failed : logState && logWords[logState];
+const logWords: Partial<Record<NonNullable<PodEvidence['logState']>, string>> = { denied: 'Log: no access', failed: 'Log: not available', empty: 'No output' };
+function Said({ question: { pod, namespace, previous, went }, evidence, openObject }: { readonly question: PodQuestion; readonly evidence: PodEvidence; readonly openObject: RolloutAct['openObject'] }) {
+  const { state, logState, events, denied, openLog } = evidence, gone = went || state === 'gone', kept = gone ? evidence.kept : undefined;
+  const log = kept ? kept.feed : evidence.log, container = kept?.container ?? evidence.container ?? pod.container;
+  const silence = kept ? kept.feed ? undefined : logWords.empty : gone ? undefined : state === 'denied' ? logWords.denied : state === 'failed' ? logWords.failed : logState && logWords[logState];
   const openPod = openObject(idOf({ group: '', kind: 'Pod', namespace, name: pod.name })), warned = events.length > 0 || denied === 'events';
-  const shown = gone ? face('stopped', 'Gone') : pod.word === 'notReady' && events.some(({ reason }) => reason === 'Unhealthy') ? face('error', 'Probe failed') : podFace(pod);
+  const shown = kept ? face('stopped', `Log at ${clock(kept.at, true)}`) : gone ? face('stopped', 'Gone') : pod.word === 'notReady' && events.some(({ reason }) => reason === 'Unhealthy') ? face('error', 'Probe failed') : podFace(pod);
   return <section className={styles.cause} aria-label={`Pod ${pod.name}`}>
     <div className={styles.row}>
-      <div className={styles.facts}><Status {...statusProps(shown)}>{shown.label}</Status><Text>{pod.name}</Text>{container && <Text tone="muted">{`${container}${log && previous ? ', previous' : ''}`}</Text>}
-        {pod.exitCode !== undefined && <Text tone="muted">{`Exit ${pod.exitCode}`}</Text>}{pod.why && <Text>{brief(pod.why)}</Text>}{pod.node && <Text tone="muted">{pod.node}</Text>}{!gone && (state === 'reading' || (logState === 'opening' && !log)) && <Status role="progress">Reading</Status>}{!gone && silence !== undefined && <Text tone="muted">{silence}</Text>}</div>
+      <div className={styles.facts}><span {...tip(kept && utc(kept.at))}><Status {...statusProps(shown)}>{shown.label}</Status></span><Text>{pod.name}</Text>{container && <Text tone="muted">{`${container}${log && !kept && previous ? ', previous' : ''}`}</Text>}{kept && kept.pod !== pod.name && <Text tone="muted">{`Log of ${kept.pod}`}</Text>}
+        {pod.exitCode !== undefined && <Text tone="muted">{`Exit ${pod.exitCode}`}</Text>}{pod.why && <Text>{brief(pod.why)}</Text>}{pod.node && <Text tone="muted">{pod.node}</Text>}{!gone && (state === 'reading' || (logState === 'opening' && !log)) && <Status role="progress">Reading</Status>}{silence !== undefined && <Text tone="muted">{silence}</Text>}</div>
       <div className={styles.actions}>
         <Button size="compact" icon="scroll-text" disabledReason={gone ? 'Gone' : openLog ? openLog.disabledReason : 'Not read'} onClick={() => { openLog?.onSelect(); }}>Open log</Button>
         <Button size="compact" disabledReason={gone ? 'Gone' : openPod ? undefined : 'No page'} onClick={() => { openPod?.(); }}>Open Pod</Button>
       </div>
     </div>
     {(log || warned) && <div className={styles.said} data-halves={Number(!!log) + Number(warned)}>
-      {log && <div className={styles.lines}><LogView label={`${pod.name} · ${container ?? ''}`} feed={log} excerpt={12} timestamps="utc" wrap /></div>}
+      {log && <div className={styles.lines}><LogView label={`${pod.name} · ${container ?? ''}`} feed={log} excerpt={12} timestamps="local" wrap /></div>}
       {warned && <ul className={styles.warned} aria-label={`Warnings of ${pod.name}`}>{denied === 'events' && <li><Text tone="muted">Events: no access</Text></li>}
-        {events.map(({ id, at, reason, message, count = 1 }) => <li key={id}><div className={styles.facts}><Status role="attention">{reason}</Status><Text tone="muted">{clock(new Date(at).toISOString(), true)}</Text>{count > 1 && <Text tone="muted">{`×${count}`}</Text>}</div><div className={styles.told} {...tip(message)}>{message}</div></li>)}</ul>}
+        {events.map(({ id, at, reason, message, count = 1 }) => <li key={id}><div className={styles.facts}><Status role="attention">{reason}</Status><Text tone="muted"><Clock at={new Date(at).toISOString()} /></Text>{count > 1 && <Text tone="muted">{`×${count}`}</Text>}</div><div className={styles.told} {...tip(message)}>{message}</div></li>)}</ul>}
     </div>}
   </section>;
 }
@@ -190,21 +199,21 @@ export function RolloutView({ run, rollout: { items, needs, partial, more }, rel
   const bad = [...items].sort((a, b) => Number(failingIn(b) > 0) - Number(failingIn(a) > 0)), free = Object.keys(pods).length === 0;
   const worst = free ? bad.find(item => podsOf(item).some(isBad)) ?? bad.find(item => worstIn(item, run, stuck)) : undefined;
   if (worst) pods[worst.id] = openOf(worstIn(worst, run, stuck)!, false);
-  const unready = !free || worst || over ? [] : items.flatMap(({ ref, current }) => { const pod = current.items.find(({ word }) => word === 'notReady'); return pod ? [{ namespace: ref.namespace ?? homeOf(release), pod, previous: false, once: false, quiet: true }] : []; }).slice(0, WATCHED);
+  const unready = !free || worst || over ? [] : items.flatMap(({ id, ref, current }) => { const pod = current.items.find(({ word }) => word === 'notReady'); return pod ? [{ run: run.id, object: id, namespace: ref.namespace ?? homeOf(release), pod, previous: false, once: false, quiet: true }] : []; }).slice(0, WATCHED);
   if (Object.keys(pods).length !== Object.keys(held).length || Object.entries(pods).some(([id, open]) => open !== held[id])) hold(pods);
   if (worst && !unfolded.includes(worst.id)) unfold([...unfolded, worst.id]);
   const ordered = useKept(bad.map(({ id }) => id), Object.values(pods).some(Boolean)).map(id => items.find(item => item.id === id)!);
   return <div className={styles.rollout} role="group" aria-label="Rollout">
-    {(over || partial) && <div className={styles.side}><span className={styles.facts}>{over && <Status role="stopped">{`As of ${clock(now, true)}`}</Status>}{needs ? <Status role="attention">{`Needs ${needs}`}</Status> : partial && <Status role="attention">Not all read</Status>}</span></div>}
+    {(over || partial) && <div className={styles.side}><span className={styles.facts}>{over && <span {...tip(utc(now))}><Status role="stopped">{`Ended ${clock(now, true)}`}</Status></span>}{needs ? <Status role="attention">{`Needs ${needs}`}</Status> : partial && <Status role="attention">Not all read</Status>}</span></div>}
     {ordered.map(item => {
       const { id, ref, hook, sided, current, previous } = item, open = chosen[id] ?? unfolded.includes(id), all = [...current.items, ...previous?.items ?? []], nodes = new Set(all.flatMap(({ node }) => node ?? [])).size > 1;
       const own = pods[id] ?? undefined, shown = itemFace(item, run, over);
       const side = { now, sided, nodes, beside: own !== undefined, openAll: act.openObject(id), onOpen: (uid: string) => { const pod = all.find(one => one.uid === uid); hold({ ...pods, [id]: pod && own?.pod.uid !== uid ? openOf(pod, true) : null }); } };
-      const question = own && { namespace: ref.namespace ?? homeOf(release), pod: own.pod, previous: own.previous, once: over };
+      const question = own && { run: run.id, object: id, went: own.went, namespace: ref.namespace ?? homeOf(release), pod: own.pod, previous: own.previous, once: over };
       return <Disclosure key={id} title={titleOf(ref)} meta={hook} open={open} onOpenChange={next => { choose(last => ({ ...last, [id]: next })); }} lead={<ResourceGlyph {...glyphOf(connection, ref)} decorative />}
         aside={<span className={styles.facts}>{!hook && <span className={styles.bar}><StackBar label={`Pods of ${ref.name}`} size="micro" max={current.desired} parts={[{ label: 'Ready', value: current.ready, tone: 'success' }, { label: 'Failing', value: Math.min(current.failing, Math.max(0, current.desired - current.ready)), tone: 'error' }]} /></span>}<Status {...statusProps(shown)}>{shown.label}</Status></span>}>
         <div className={previous ? styles.sides : undefined}><Side label="New" side={current} {...side} />{previous && <Side label="Old" side={previous} {...side} />}</div>
-        {question && act.evidence(question, evidence => <Said question={question} went={own.went} evidence={evidence} openObject={act.openObject} />)}
+        {question && act.evidence(question, evidence => <Said question={question} evidence={evidence} openObject={act.openObject} />)}
       </Disclosure>;
     })}
     {unready.map(question => act.evidence(question, evidence => <Unready evidence={evidence} now={now} onStuck={() => { setStuck(last => [...last, question.pod.uid]); }} />))}
