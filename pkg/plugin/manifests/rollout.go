@@ -39,16 +39,49 @@ type Rollout struct {
 	of      []Rolling
 	// left is the last state of each hook: Helm can delete its object as soon as it ended.
 	left map[string]*rolled
+	// since is when the change began, and crashed the last cause of each Pod that failed since then, by its uid.
+	since   time.Time
+	crashed map[string]string
+	// timer pokes when a container that crashed has stayed up for long enough.
+	timer *time.Timer
+	poke  func()
+}
+
+// staysUp is how long a container that crashed has to run before nobody calls it failing any more, where its workload
+// says nothing of that.
+const staysUp = 30 * time.Second
+
+// look is one reading of the Pods.
+type look struct {
+	since, now time.Time
+	before     map[string]string // Rollout.crashed as it was
+	crashed    map[string]string
+	due        time.Time
+	staysUp    time.Duration // of the workload that is looked at
 }
 
 // OpenRollout calls poke when Read can answer something new.
-func OpenRollout(ctx context.Context, from cluster.Connection, pause func(int) time.Duration, poke func()) *Rollout {
+func OpenRollout(ctx context.Context, from cluster.Connection, since time.Time, pause func(int) time.Duration, poke func()) *Rollout {
 	s := OpenSession(ctx, from, pause, poke)
 	s.rollout = true
-	return &Rollout{session: s, left: make(map[string]*rolled)}
+	return &Rollout{session: s, left: make(map[string]*rolled), since: since, poke: poke}
 }
 
-func (r *Rollout) Close() { r.session.Close() }
+func (r *Rollout) Close() {
+	r.sleep(time.Time{})
+	r.session.Close()
+}
+
+// sleep sets the timer for the time when the same Pods say something else.
+func (r *Rollout) sleep(due time.Time) {
+	if r.timer != nil {
+		r.timer.Stop()
+		r.timer = nil
+	}
+	if !due.IsZero() {
+		r.timer = time.AfterFunc(time.Until(due), r.poke)
+	}
+}
 
 // Read answers the state of the Pods now. Nothing in it is a text that a program, an event or a manifest wrote.
 func (r *Rollout) Read(ctx context.Context, of []Rolling) (map[string]any, error) {
@@ -62,12 +95,14 @@ func (r *Rollout) Read(ctx context.Context, of []Rolling) (map[string]any, error
 	if err != nil {
 		return nil, err
 	}
+	at := &look{since: r.since, now: time.Now(), before: r.crashed, crashed: make(map[string]string)}
+	defer func() { r.crashed = at.crashed; r.sleep(at.due) }()
 	var why gap
 	var items []*rolled
 	for i := range state.Objects {
 		o := &state.Objects[i]
 		id := of[i].Hook + " " + o.ID
-		item, g := r.item(o, of[i])
+		item, g := r.item(o, of[i], at)
 		switch {
 		case item != nil:
 			if of[i].Hook != "" {
@@ -113,7 +148,7 @@ type rolled struct {
 }
 
 // item answers nothing for what is not there, and why when nobody can know.
-func (r *Rollout) item(o *LiveObject, of Rolling) (*rolled, gap) {
+func (r *Rollout) item(o *LiveObject, of Rolling, at *look) (*rolled, gap) {
 	switch {
 	case o.State == Absent, o.State == NotServed, o.State == Observed && of.UID != "" && o.UID != of.UID:
 		return nil, gap{}
@@ -130,7 +165,10 @@ func (r *Rollout) item(o *LiveObject, of Rolling) (*rolled, gap) {
 		return nil, g
 	}
 	object := found.object.Object
-	sides, sided, g := b.sidesOf(o, object)
+	if at.staysUp = time.Duration(numberAt(object, "spec", "minReadySeconds")) * time.Second; at.staysUp <= 0 {
+		at.staysUp = staysUp
+	}
+	sides, sided, g := b.sidesOf(o, object, at)
 	if !g.none() {
 		return nil, g
 	}
@@ -169,7 +207,7 @@ type rollingPod struct {
 
 // sidesOf finds the Pods of a workload by the UID of their owner, and says which are new when somebody can tell: by the
 // ReplicaSet that a Deployment rolls out, by the revision that a StatefulSet names, and by the newest one of a DaemonSet.
-func (b *board) sidesOf(o *LiveObject, object map[string]any) (sides []*side, sided bool, _ gap) {
+func (b *board) sidesOf(o *LiveObject, object map[string]any, at *look) (sides []*side, sided bool, _ gap) {
 	fresh, old := &side{desired: 1}, &side{}
 	sides = []*side{fresh, old}
 	// Until the controller saw the change, what it says is new is not.
@@ -181,7 +219,7 @@ func (b *board) sidesOf(o *LiveObject, object map[string]any) (sides []*side, si
 			if hash != "" && textAt(pod.object.Object, "metadata", "labels", revisionHash) != hash {
 				of = old
 			}
-			of.add(pod, o.served.Kind)
+			of.add(pod, o.served.Kind, at)
 		}
 		return g
 	}
@@ -189,7 +227,7 @@ func (b *board) sidesOf(o *LiveObject, object map[string]any) (sides []*side, si
 	case podKind:
 		pod, _, g := b.find(podKind, Key{o.Namespace, o.Name})
 		if g.none() {
-			fresh.add(pod, podKind)
+			fresh.add(pod, podKind, at)
 		}
 		return sides, false, g
 	case jobKind:
@@ -219,7 +257,7 @@ func (b *board) sidesOf(o *LiveObject, object map[string]any) (sides []*side, si
 				return nil, false, g
 			}
 			for _, pod := range found {
-				into.add(pod, deploymentKind)
+				into.add(pod, deploymentKind, at)
 			}
 		}
 		return sides, seen, gap{}
@@ -270,14 +308,15 @@ func newestOf(all []seen, number func(*unstructured.Unstructured) int64) string 
 	return string(last.object.GetUID())
 }
 
-func (s *side) add(found seen, of cluster.Kind) {
+func (s *side) add(found seen, of cluster.Kind, at *look) {
 	object := found.object.Object
 	phase := textAt(object, "status", "phase")
 	if of != jobKind && of != podKind && (phase == "Failed" || phase == "Succeeded") {
 		return // Its controller replaced it, and Kubernetes leaves it behind.
 	}
+	uid := string(found.object.GetUID())
 	pod := rollingPod{name: found.object.GetName(), rank: 2, fields: map[string]any{
-		"name": found.object.GetName(), "uid": string(found.object.GetUID()), "created": created(found), "restarts": health.Restarts(found.object), "word": "ready",
+		"name": found.object.GetName(), "uid": uid, "created": created(found), "restarts": health.Restarts(found.object), "word": "ready",
 	}}
 	if node := textAt(object, "spec", "nodeName"); node != "" {
 		pod.fields["node"] = node
@@ -292,6 +331,29 @@ func (s *side) add(found seen, of cluster.Kind) {
 	default:
 		pod.rank = 1
 		pod.fields["word"] = wordOf(cause)
+	}
+	if last := at.before[uid]; last != "" {
+		at.crashed[uid] = last
+	}
+	if down && cause.Problem && cause.Exited && cause.Reason != "ContainersNotReady" && at.crashed[uid] != "CrashLoopBackOff" {
+		at.crashed[uid] = cause.Reason
+	}
+	// A container that runs again hides how it ended. It is as bad as before until it stayed up for a while.
+	if !down || cause.Reason == "ContainersNotReady" {
+		if last, up, ok := health.Crashed(found.object, at.since); ok && at.now.Before(up.Add(at.staysUp)) {
+			if due := up.Add(at.staysUp); at.due.IsZero() || due.Before(at.due) {
+				at.due = due
+			}
+			word := "ready"
+			if down {
+				word = "notReady"
+			}
+			last.Reason, last.Problem = cmp.Or(at.crashed[uid], last.LastEnd, "Error"), true
+			cause, down = last, true
+			pod.fields["word"], pod.fields["unstable"] = word, true
+		}
+	}
+	if down {
 		if cause.Problem {
 			pod.rank = 0
 			s.failing++

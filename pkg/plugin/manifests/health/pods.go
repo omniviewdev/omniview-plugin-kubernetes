@@ -251,3 +251,20 @@ func Restarts(pod *unstructured.Unstructured) (total int64) {
 	}
 	return total
 }
+
+// Crashed answers the container that ended after since and runs again, with how it ended, and since when it runs. Its
+// state alone says nothing of that: without a probe it is ready for the seconds until it ends once more.
+func Crashed(pod *unstructured.Unstructured, since time.Time) (last Cause, up time.Time, ok bool) {
+	for _, statuses := range []string{"initContainerStatuses", "containerStatuses"} {
+		for _, item := range listAt(pod.Object, "status", statuses) {
+			status, _ := item.(map[string]any)
+			started, err := time.Parse(time.RFC3339, text(mapAt(status, "state", "running"), "startedAt"))
+			ended, missing := time.Parse(time.RFC3339, text(mapAt(status, "lastState", "terminated"), "finishedAt"))
+			if err != nil || missing != nil || ended.Before(since.Truncate(time.Second)) || ok && started.Before(up) {
+				continue
+			}
+			last, up, ok = Cause{Pod: pod.GetName()}.container(status, statuses == "initContainerStatuses"), started, true
+		}
+	}
+	return last, up, ok
+}

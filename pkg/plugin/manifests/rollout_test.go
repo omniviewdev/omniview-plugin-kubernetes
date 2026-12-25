@@ -2,8 +2,10 @@ package manifests_test
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -35,7 +37,7 @@ func openRollout(t *testing.T, deny string) *rolling {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.at = manifests.OpenRollout(t.Context(), from, func(int) time.Duration { return time.Millisecond }, func() {
+	r.at = manifests.OpenRollout(t.Context(), from, time.Now().Add(-time.Hour), func(int) time.Duration { return time.Millisecond }, func() {
 		select {
 		case r.news <- struct{}{}:
 		default:
@@ -246,4 +248,93 @@ func TestARolloutIsBounded(t *testing.T) {
 	if requests, _ := r.server.Requests(); requests["list pods in shop"] != 1 {
 		t.Errorf("%v", requests)
 	}
+}
+
+// recorded is the status of one Pod, state after state: without a probe, it runs for four seconds and ends with exit code 1.
+//
+//go:embed testdata/crash.json
+var recorded []byte
+
+var instants = regexp.MustCompile(`20\d\d-\d\d-\d\dT\d\d:\d\d:\d\dZ`)
+
+// aged moves the times of a status, so that the last of them was this long ago.
+func aged(status json.RawMessage, ago time.Duration) (out fields) {
+	last := time.Time{}
+	for _, text := range instants.FindAllString(string(status), -1) {
+		if at, _ := time.Parse(time.RFC3339, text); at.After(last) {
+			last = at
+		}
+	}
+	by := time.Now().Add(-ago).Sub(last)
+	_ = json.Unmarshal(instants.ReplaceAllFunc(status, func(text []byte) []byte {
+		at, _ := time.Parse(time.RFC3339, string(text))
+		return []byte(at.Add(by).UTC().Format(time.RFC3339))
+	}), &out)
+	return out
+}
+
+func states(t *testing.T) (out []json.RawMessage) {
+	if err := json.Unmarshal(recorded, &out); err != nil || len(out) != 10 {
+		t.Fatal(len(out), err)
+	}
+	return out
+}
+
+func (r *rolling) crashing(status fields, spec fields) manifests.Rolling {
+	r.put("apps/v1", "statefulsets", "web", "", fields{"spec": spec})
+	r.put("v1", "pods", "web-0", "web", fields{"status": status})
+	return of("apps/v1", "StatefulSet", "web")
+}
+
+// Between two crashes the Pod is ready, and a run that ended then would look like one that went well.
+func TestACrashIsNotForgottenWhileItRunsAgain(t *testing.T) {
+	r := openRollout(t, "")
+	for i, status := range states(t) {
+		web := r.crashing(aged(status, 0), fields{"replicas": 1})
+		if i > 0 {
+			r.until(fmt.Sprintf(`"restarts":%v`, aged(status, 0)["containerStatuses"].([]any)[0].(fields)["restartCount"]), web)
+		}
+		if strings.Contains(string(status), `"reason":"CrashLoopBackOff"`) {
+			r.until(`"reason":"CrashLoopBackOff","restarts"`, web)
+		}
+		runs := strings.Contains(string(status), `"state":{"running"`)
+		switch got := r.until(map[bool]string{true: `"ready":1`, false: `"ready":0`}[runs], web); {
+		case i < 2: // It did not crash yet.
+			r.says(got, `"failing":0`)
+		case runs:
+			r.says(got, `"failing":1`, `"word":"ready"`, `"unstable":true`, `"container":"app"`, `"exitCode":1`, `"ended":"Error"`,
+				`"reason":"`+map[bool]string{true: "Error", false: "CrashLoopBackOff"}[i == 3]+`"`)
+		default:
+			r.says(got, `"failing":1`, `"word":"failing"`, `"exitCode":1`)
+		}
+	}
+}
+
+func TestACrashIsOverWhenTheContainerStaysUp(t *testing.T) {
+	last := states(t)[9]
+	for name, c := range map[string]struct {
+		ago      time.Duration
+		least    int
+		unstable bool
+	}{
+		"27 s": {27 * time.Second, 0, true}, "32 s": {32 * time.Second, 0, false},
+		"31 s of 60": {31 * time.Second, 60, true}, "12 s of 10": {12 * time.Second, 10, false},
+	} {
+		r := openRollout(t, "")
+		web := r.crashing(aged(last, c.ago), fields{"replicas": 1, "minReadySeconds": c.least})
+		if got := r.read(web); strings.Contains(got, `"unstable":true`) != c.unstable || strings.Contains(got, `"failing":1`) != c.unstable {
+			t.Error(name, got)
+		}
+		if name == "27 s" { // Nothing of the Pod changes, and it is told all the same.
+			r.until(`"failing":0`, web)
+		}
+	}
+	// What crashed before the change began is not its failure.
+	r := openRollout(t, "")
+	r.says(r.read(r.crashing(aged(last, 0), fields{"replicas": 1})), `"failing":1`)
+	old := strings.ReplaceAll(string(last), "2026-", "2025-")
+	status := aged(json.RawMessage(old), 0)
+	status["containerStatuses"].([]any)[0].(fields)["lastState"] = fields{"terminated": fields{"exitCode": 1, "reason": "Error", "finishedAt": time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)}}
+	r = openRollout(t, "")
+	r.says(r.read(r.crashing(status, fields{"replicas": 1})), `"failing":0`, `"word":"ready"`)
 }

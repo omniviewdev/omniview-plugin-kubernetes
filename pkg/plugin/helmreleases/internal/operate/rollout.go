@@ -67,7 +67,7 @@ func (f *rolls) add(of ...manifests.Rolling) {
 func (f *rolls) follow() {
 	defer close(f.ended)
 	defer func() { _ = recover() }() // The change itself is somewhere else, and has to end well.
-	rollout := manifests.OpenRollout(f.ctx, f.from, func(tries int) time.Duration { return min(time.Second<<min(tries, 5), 30*time.Second) }, f.poke)
+	rollout := manifests.OpenRollout(f.ctx, f.from, f.run.started, func(tries int) time.Duration { return min(time.Second<<min(tries, 5), 30*time.Second) }, f.poke)
 	defer rollout.Close()
 	var told map[string]any
 	for last := false; ; {
@@ -126,11 +126,11 @@ func (f *rolls) end() {
 	f.leave()
 }
 
-// rolling is what the run waits for.
+// rolling is what the run waits for: the objects that it applied, and no other ones of these names.
 func (p *plan) rolling() (out []manifests.Rolling) {
 	for _, o := range p.objects {
 		if !slices.Contains([]string{remove, keep, notOurs, gone, existing}, o.action) {
-			out = append(out, manifests.Rolling{Object: o.Object, ID: o.id})
+			out = append(out, manifests.Rolling{Object: o.Object, ID: o.id, UID: o.who.uid})
 		}
 	}
 	return out

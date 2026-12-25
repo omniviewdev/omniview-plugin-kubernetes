@@ -84,3 +84,44 @@ func TestKindARunShowsThePodOfAHook(t *testing.T) {
 	require.Equal(t, []any{"failing", int64(3), "hook"}, []any{pod["word"], pod["exitCode"], pod["container"]}, mustJSON(t, pod))
 	require.NotContains(t, mustJSON(t, last), "canary-log")
 }
+
+// Without a probe a container is ready until it crashes once more, and a run can end in any second of that.
+func TestKindARunRemembersACrash(t *testing.T) {
+	l := newInstallLab(t, "crash")
+	l.adds(map[string]string{atThing: `apiVersion: apps/v1
+kind: Deployment
+metadata: {name: web-crash}
+spec:
+  minReadySeconds: 20
+  replicas: 1
+  selector: {matchLabels: {app: crash}}
+  template:
+    metadata: {labels: {app: crash}}
+    spec:
+      terminationGracePeriodSeconds: 0
+      containers: [{name: app, image: "docker.io/kindest/local-path-helper:v20241212-8ac705d0", command: [bash, -c, "read -rt {{ .Values.stays }} <> <(:) || :; exit 1"]}]
+`})
+	run := l.follow()
+	done := l.start(l.plan("stays: 4\n", nil))
+	states := make(map[string]bool)
+	l.until("it runs again after a crash", func() bool {
+		rollout, _ := run()["rollout"].(map[string]any)
+		if rollout == nil {
+			return false
+		}
+		for _, item := range rollout["items"].([]any) {
+			if item := item.(map[string]any); item["name"] == "web-crash" && len(pods(item, "new")) == 1 {
+				pod, side := pods(item, "new")[0].(map[string]any), item["new"].(map[string]any)
+				if pod["restarts"].(int64) > 0 {
+					require.Equal(t, []any{int64(1), int64(1), "app"}, []any{side["failing"], pod["exitCode"], pod["container"]}, mustJSON(t, item))
+					states[pod["word"].(string)] = true
+				}
+			}
+		}
+		return states["ready"] && states["failing"]
+	})
+	l.stop(run)
+	require.Error(t, <-done)
+	last := l.ends(run, "stopped", "stoppedByPerson")
+	require.Equal(t, int64(1), rolled(t, last, "web-crash")["new"].(map[string]any)["failing"], mustJSON(t, last["rollout"]))
+}
