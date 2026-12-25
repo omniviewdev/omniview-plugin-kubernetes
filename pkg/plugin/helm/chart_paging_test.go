@@ -4,12 +4,12 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
 
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/kubetest"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/assert"
@@ -114,12 +114,11 @@ func TestHelmEmptySelectionSkipsNativeAndFilesystemAcquisition(t *testing.T) {
 	t.Setenv("HELM_REPOSITORY_CONFIG", filepath.Join(blocked, "repositories.yaml"))
 	t.Setenv("HELM_REPOSITORY_CACHE", filepath.Join(blocked, "indexes"))
 	var requests atomic.Int64
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	config := kubetest.Local(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		http.Error(w, "must not acquire", http.StatusInternalServerError)
 	}))
-	t.Cleanup(server.Close)
-	client := &clients.ClientSet{RESTConfig: &rest.Config{Host: server.URL}, HTTPClient: server.Client()}
+	client := &clients.ClientSet{RESTConfig: &rest.Config{Host: config.Host}, HTTPClient: &http.Client{Transport: config.Transport}}
 	empty, domain, repository := []string{}, []string{helmLocalDomain}, []string{"not-configured"}
 	for _, tc := range []struct {
 		name  string

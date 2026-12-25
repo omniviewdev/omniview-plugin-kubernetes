@@ -366,7 +366,9 @@ func (f *following) changes(ctx context.Context, keys []releases.Key, record boo
 		var answer resource.Record
 		if ok {
 			var err error
-			answer, err = f.answer(ctx, k, row, record)
+			// A record settles before Next names it, and Next answers at once for what runs of it. The row can be a new one
+			// by then, and this reader is told of it only once.
+			answer, err = f.answer(ctx, k, row, record || row.Release != before)
 			if apierrors.IsNotFound(err) {
 				ok, err = false, nil
 			}

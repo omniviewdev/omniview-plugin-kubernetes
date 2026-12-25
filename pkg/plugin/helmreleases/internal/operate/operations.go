@@ -1,0 +1,266 @@
+package operate
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"reflect"
+	"slices"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"helm.sh/helm/v4/pkg/release/common"
+	release "helm.sh/helm/v4/pkg/release/v1"
+
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/way"
+)
+
+const (
+	RollbackAction = "helm.release.rollback"
+	UpgradeAction  = "helm.release.upgrade"
+	InstallAction  = "helm.release.install"
+	RecoverAction  = "helm.release.recover"
+
+	UninstallAction = "helm.release.uninstall"
+
+	// Runs that ended and can still be read, for one connection.
+	maxRuns = 64
+
+	// Changes of this process at once, over all connections. Each holds requests and memory of its own.
+	maxTogether = 8
+)
+
+// operation is what tells one kind of change from another. Everything else of a run is the same.
+type operation struct {
+	name, a, title, action string
+	pre, post              release.HookEvent
+	pending                common.Status
+}
+
+var (
+	rollbacks  = &operation{"rollback", "a rollback", "Rollback", RollbackAction, release.HookPreRollback, release.HookPostRollback, common.StatusPendingRollback}
+	upgrades   = &operation{"upgrade", "an upgrade", "Upgrade", UpgradeAction, release.HookPreUpgrade, release.HookPostUpgrade, common.StatusPendingUpgrade}
+	installs   = &operation{"install", "an install", "Release", InstallAction, release.HookPreInstall, release.HookPostInstall, common.StatusPendingInstall}
+	uninstalls = &operation{"uninstall", "an uninstall", "Uninstall", UninstallAction, release.HookPreDelete, release.HookPostDelete, common.StatusUninstalling}
+	recoveries = &operation{name: "recover", action: RecoverAction}
+)
+
+// together counts the changes of this process.
+var together atomic.Int32
+
+// Operations are the plans and runs of one connection. They live in memory alone, and outlive a reconnect.
+type Operations struct {
+	secret []byte
+
+	mu       sync.Mutex
+	plans    []*plan
+	runs     []*Run // the newest last, one for each release
+	busy     map[Key]bool
+	watching map[chan struct{}]bool
+}
+
+func New() *Operations {
+	secret := make([]byte, 32)
+	_, _ = rand.Read(secret) // It never fails: see its documentation.
+	return &Operations{secret: secret, busy: make(map[Key]bool), watching: make(map[chan struct{}]bool)}
+}
+
+func (o *Operations) remember(p *plan) {
+	// A plan of an upgrade holds the values that a person typed. They go when it cannot be used any more.
+	time.AfterFunc(time.Until(p.expires), func() {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		o.plans = slices.DeleteFunc(o.plans, func(other *plan) bool { return other == p })
+	})
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	now := time.Now()
+	held := o.plans[:0]
+	for _, other := range o.plans {
+		if now.Before(other.expires) {
+			held = append(held, other)
+		}
+	}
+	size := p.size
+	for _, other := range held {
+		size += other.size
+	}
+	for len(held) == maxPlans || len(held) != 0 && size > maxHeld {
+		size -= held[0].size
+		held = append(held[:0], held[1:]...)
+	}
+	clear(o.plans[len(held):])
+	o.plans = append(held, p)
+}
+
+func (o *Operations) running(key Key) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.busy[key]
+}
+
+// approve takes the plan that an input names, once, and holds its release for one change. An input that says
+// anything else than the plan is refused, because a person was asked about the input.
+func (o *Operations) approve(key Key, input map[string]any, op *operation) (*plan, error) {
+	id, _ := input["plan"].(string)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	var found *plan
+	at := 0
+	for i, p := range o.plans {
+		if p.id == id {
+			found, at = p, i
+		}
+	}
+	switch {
+	case found == nil || !time.Now().Before(found.expires):
+		return nil, refusal("CONFLICT", "plan", "This plan was used, is older than 15 minutes, or Omniview was restarted. Plan again. Nothing was changed.")
+	case found.key != key || found.op != op || !reflect.DeepEqual(found.input, input):
+		return nil, invalid("plan", "This is not what the plan says. Nothing was changed.")
+	case o.busy[key]:
+		return nil, refusal("CONFLICT", "plan", "Omniview changes this release already. Nothing was changed.")
+	}
+	if op != recoveries && together.Add(1) > maxTogether {
+		together.Add(-1)
+		return nil, refusal("CONFLICT", "busy", "Omniview changes "+strconv.Itoa(maxTogether)+" releases already. Wait until one ends. Nothing was changed, and this plan can still be used.")
+	}
+	o.plans = slices.Delete(o.plans, at, at+1)
+	o.busy[key] = true
+	return found, nil
+}
+
+// giveBack undoes approve for a plan that nothing began of.
+func (o *Operations) giveBack(p *plan) {
+	together.Add(-1)
+	o.release(p.key)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if time.Now().Before(p.expires) {
+		o.plans = append(o.plans, p)
+	}
+}
+
+func (o *Operations) release(key Key) {
+	o.mu.Lock()
+	delete(o.busy, key)
+	o.mu.Unlock()
+}
+
+// Watch answers a channel that is told of every change of a run.
+func (o *Operations) Watch() (changed <-chan struct{}, leave func()) {
+	c := make(chan struct{}, 1)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.watching[c] = true
+	return c, func() {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		delete(o.watching, c)
+	}
+}
+
+func (o *Operations) tell() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for c := range o.watching {
+		select {
+		case c <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// Run answers the last run of a release, or nil.
+func (o *Operations) Run(key Key) *Run {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, r := range o.runs {
+		if r.Key == key {
+			return r
+		}
+	}
+	return nil
+}
+
+func (o *Operations) Runs() []*Run {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return append([]*Run(nil), o.runs...)
+}
+
+func (o *Operations) add(r *Run) {
+	o.mu.Lock()
+	held := o.runs[:0]
+	for _, other := range o.runs {
+		if other.Key != r.Key {
+			held = append(held, other)
+		}
+	}
+	for len(held) >= maxRuns {
+		at := 0
+		for at < len(held) && o.busy[held[at].Key] {
+			at++
+		}
+		if at == len(held) {
+			break
+		}
+		held = append(held[:at], held[at+1:]...)
+	}
+	clear(o.runs[len(held):])
+	o.runs = append(held, r)
+	o.mu.Unlock()
+	o.tell()
+}
+
+// start does a plan that approve took. The run goes on for as long as the connection is open. A caller that goes away
+// changes nothing.
+func (o *Operations) start(ctx context.Context, from host.Connection, p *plan) *Run {
+	r := newRun(o, p)
+	o.add(r)
+	go func() {
+		defer close(r.done)
+		defer func() { p.next = nil }() // It holds values. What a page reads of a run never comes from it.
+		defer o.release(p.key)
+		defer together.Add(-1)
+		// Closing the connection ends leased, and waits until this returns. So the run has its result stored.
+		err := way.Change(context.WithoutCancel(ctx), from, func(leased context.Context, access way.Changing) error {
+			defer r.recovers()
+			r.work(leased, access)
+			return nil
+		})
+		if err != nil && !r.ended() {
+			r.finish(refused, "clusterLost", "The connection is not available.")
+		}
+	}()
+	return r
+}
+
+// recovers ends a run that panicked, so that the plugin and the other runs go on.
+func (r *Run) recovers() {
+	if recover() == nil {
+		return
+	}
+	r.stop(errors.New("a failure of Omniview")) // So that nothing of it writes any more. No person asked for it.
+	r.change(func() { r.why, r.asked = nil, time.Time{} })
+	working.Delete(r.record)
+	text := "Omniview failed while it worked on this."
+	r.finish(failed, "internal", text)
+}
+
+// Stop has a run start nothing more. It does not wait for the end: that would keep the place of a stop of another run.
+func (o *Operations) Stop(key Key, id string) (map[string]any, error) {
+	r := o.Run(key)
+	if r == nil || r.id != id || !r.stop(errByPerson) {
+		return nil, refusal("CONFLICT", "run", "This run ended already, or it writes its result now.")
+	}
+	return map[string]any{"state": r.state()}, nil
+}
+
+var (
+	errByPerson  = errors.New("stopped in Omniview")
+	errByClosing = errors.New("the connection was closed in Omniview")
+	errByOther   = errors.New("another client changed the record")
+)

@@ -235,36 +235,6 @@
       ]
     },
     {
-      "name": "kubernetes.helm.release.dry_run_install",
-      "files": [
-        "pkg/plugin/helm/release_resourcer.go"
-      ],
-      "attributes": [
-        "action",
-        "error.class",
-        "error.reason",
-        "error.type",
-        "k8s.reason",
-        "k8s.status_code",
-        "outcome"
-      ]
-    },
-    {
-      "name": "kubernetes.helm.release.dry_run_upgrade",
-      "files": [
-        "pkg/plugin/helm/release_resourcer.go"
-      ],
-      "attributes": [
-        "action",
-        "error.class",
-        "error.reason",
-        "error.type",
-        "k8s.reason",
-        "k8s.status_code",
-        "outcome"
-      ]
-    },
-    {
       "name": "kubernetes.helm.release.get_history",
       "files": [
         "pkg/plugin/helm/release_resourcer.go"
@@ -340,21 +310,6 @@
       ]
     },
     {
-      "name": "kubernetes.helm.release.install",
-      "files": [
-        "pkg/plugin/helm/release_resourcer.go"
-      ],
-      "attributes": [
-        "action",
-        "error.class",
-        "error.reason",
-        "error.type",
-        "k8s.reason",
-        "k8s.status_code",
-        "outcome"
-      ]
-    },
-    {
       "name": "kubernetes.helm.release.list",
       "files": [
         "pkg/plugin/helm/storage.go",
@@ -378,66 +333,6 @@
     },
     {
       "name": "kubernetes.helm.release.other",
-      "files": [
-        "pkg/plugin/helm/release_resourcer.go"
-      ],
-      "attributes": [
-        "action",
-        "error.class",
-        "error.reason",
-        "error.type",
-        "k8s.reason",
-        "k8s.status_code",
-        "outcome"
-      ]
-    },
-    {
-      "name": "kubernetes.helm.release.rollback",
-      "files": [
-        "pkg/plugin/helm/release_resourcer.go"
-      ],
-      "attributes": [
-        "action",
-        "error.class",
-        "error.reason",
-        "error.type",
-        "k8s.reason",
-        "k8s.status_code",
-        "outcome"
-      ]
-    },
-    {
-      "name": "kubernetes.helm.release.test",
-      "files": [
-        "pkg/plugin/helm/release_resourcer.go"
-      ],
-      "attributes": [
-        "action",
-        "error.class",
-        "error.reason",
-        "error.type",
-        "k8s.reason",
-        "k8s.status_code",
-        "outcome"
-      ]
-    },
-    {
-      "name": "kubernetes.helm.release.uninstall",
-      "files": [
-        "pkg/plugin/helm/release_resourcer.go"
-      ],
-      "attributes": [
-        "action",
-        "error.class",
-        "error.reason",
-        "error.type",
-        "k8s.reason",
-        "k8s.status_code",
-        "outcome"
-      ]
-    },
-    {
-      "name": "kubernetes.helm.release.upgrade",
       "files": [
         "pkg/plugin/helm/release_resourcer.go"
       ],

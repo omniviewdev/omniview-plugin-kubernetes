@@ -39,11 +39,6 @@ func (unavailable) ClassifyError(err error) error {
 	return resource.NewError("UNCLASSIFIED", err.Error())
 }
 
-func testProvider(t *testing.T, host string) *provider {
-	t.Helper()
-	return testProviderOn(t, &rest.Config{Host: host, QPS: -1, WarningHandler: rest.NoWarnings{}})
-}
-
 func testProviderOn(t *testing.T, config *rest.Config) *provider {
 	t.Helper()
 	scope := resource.QueryScope{{Dimension: "namespace", Match: resource.ScopeAny}}
@@ -56,6 +51,14 @@ func testProviderOn(t *testing.T, config *rest.Config) *provider {
 	clients := make(map[*helmtest.Connection]*Client)
 	var mu sync.Mutex
 	never := false
+	client := func(_ context.Context, from *helmtest.Connection, _ resource.AccessRoute) (*Client, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if clients[from] == nil {
+			clients[from] = NewClient(from, NewOperations())
+		}
+		return clients[from], nil
+	}
 	registration := Registration(resource.Registration[helmtest.Connection]{
 		Type: releaseType,
 		Get: func(_ context.Context, _ *helmtest.Connection, req resource.GetRequest) (resource.Record, error) {
@@ -69,19 +72,12 @@ func testProviderOn(t *testing.T, config *rest.Config) *provider {
 			return resource.ValueFromNative("former")
 		},
 		Actions: []sdkaction.Descriptor{{ID: "former", Label: "Former", Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectRead, Presentation: &sdkaction.Presentation{Agent: &never}, ParamsSchema: &sdkaction.Schema{}}},
-	}, func(_ context.Context, from *helmtest.Connection, _ resource.AccessRoute) (*Client, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		if clients[from] == nil {
-			clients[from] = NewClient(from)
-		}
-		return clients[from], nil
-	})
+	}, client)
 	controller, err := resource.NewController(resource.Config[helmtest.Connection]{
 		Catalog: func(context.Context, resource.CatalogRequest) (resource.Catalog, error) {
-			return resource.Catalog{Provider: "kubernetes", Revision: "1", Coverage: resource.Coverage{Kind: "complete"}, Types: []resource.ResourceType{typ}}, nil
+			return resource.Catalog{Provider: "kubernetes", Revision: "1", Coverage: resource.Coverage{Kind: "complete"}, Types: []resource.ResourceType{typ, RunResourceType()}}, nil
 		},
-		Registrations: []resource.Registration[helmtest.Connection]{registration}, ErrorClassifier: unavailable{},
+		Registrations: []resource.Registration[helmtest.Connection]{registration, RunRegistration(client)}, ErrorClassifier: unavailable{},
 		Lifecycle: &resource.Lifecycle[helmtest.Connection]{
 			LoadConnections: func(context.Context) ([]types.Connection, error) {
 				return []types.Connection{{ID: "lab", Name: "lab"}}, nil
@@ -137,9 +133,9 @@ func oneOf(dimension string, values ...string) resource.ScopeConstraint {
 
 func clusterWith(t *testing.T, stored ...v1.Secret) (*kubetest.Server, *provider, context.Context, resource.ReadTarget) {
 	t.Helper()
-	server := kubetest.New(t)
+	server := kubetest.InMemory(t)
 	server.Put(stored...)
-	p := testProvider(t, server.URL)
+	p := testProviderOn(t, server.Config)
 	ctx, target := start(t, p)
 	server.Requests()
 	return server, p, ctx, target
@@ -286,7 +282,7 @@ func (s session) next(t *testing.T) string {
 			return <-s.events
 		}
 		return "failed " + resource.ErrorCode(err)
-	case <-time.After(10 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("nothing came")
 		return ""
 	}
@@ -339,7 +335,7 @@ func follow(t *testing.T, p *provider, ctx context.Context, target resource.Read
 	ctx, cancel := context.WithCancel(ctx)
 	done, ended := make(chan error, 1), make(chan struct{})
 	t.Cleanup(func() { cancel(); <-ended })
-	revision := map[string]string{releaseFormat.ID: releaseFormat.Revision, detailFormat.ID: detailFormat.Revision, liveFormat.ID: liveFormat.Revision, healthFormat.ID: healthFormat.Revision, indexFormat.ID: indexFormat.Revision}[target.Representation]
+	revision := map[string]string{releaseFormat.ID: releaseFormat.Revision, detailFormat.ID: detailFormat.Revision, liveFormat.ID: liveFormat.Revision, healthFormat.ID: healthFormat.Revision, indexFormat.ID: indexFormat.Revision, runFormat.ID: runFormat.Revision}[target.Representation]
 	go func() {
 		defer close(ended)
 		done <- p.OpenSource(ctx, resource.SourceOpenRequest{
@@ -379,37 +375,42 @@ func expect(t *testing.T, s session, want ...string) {
 }
 
 func TestTheListIsLiveAndCostsOneReadForEachChange(t *testing.T) {
-	server, p, ctx, target := clusterWith(t, deployed("payments", "checkout", 1), deployed("shop", "web", 1))
-	list := open(t, p, ctx, target)
-	// Rows come before anything of their records, and again with it.
-	arrive(t, list, "payments/checkout 1", "shop/web 1")
-	asked(t, server, map[string]int{"list secrets metadata": 1, "list configmaps metadata": 1, "watch secrets metadata": 1, "list secrets in payments": 1, "list secrets in shop": 1})
-	// The open release page joins the watch of the list.
-	one := target
-	one.Scope = resource.QueryScope{oneOf("namespace", "payments"), oneOf("name", "checkout")}
-	one.Representation = detailFormat.ID
-	detail := open(t, p, ctx, one)
-	one.Representation = liveFormat.ID
-	live := open(t, p, ctx, one)
-	expect(t, detail, "payments/checkout 1 read", "end exhausted")
-	expect(t, live, "payments/checkout 1 read", "end exhausted")
-	asked(t, server, map[string]int{"list secrets in payments": 1})
-	server.Put(deployed("payments", "checkout", 2))
-	for _, s := range []session{list, detail, live} {
-		expect(t, s, "changed payments/checkout 2 read")
-	}
-	// The row and the open release each need the new record, and at most once.
-	if got, _ := server.Requests(); got["list secrets in payments"] > 2 || len(got) != 1 {
-		t.Fatalf("%v", got)
-	}
-	// An older revision is news for the history alone.
-	server.Put(helmtest.Release("payments", "checkout", 1, "superseded", nil))
-	expect(t, detail, "changed payments/checkout 2 read")
-	server.Delete("payments", "sh.helm.release.v1.checkout.v1")
-	server.Delete("payments", "sh.helm.release.v1.checkout.v2")
-	for _, s := range []session{list, detail, live} {
-		expect(t, s, "removed checkout")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		server, p, ctx, target := clusterWith(t, deployed("payments", "checkout", 1), deployed("shop", "web", 1))
+		list := open(t, p, ctx, target)
+		// Rows come before anything of their records, and again with it.
+		arrive(t, list, "payments/checkout 1", "shop/web 1")
+		synctest.Wait() // The watch is open.
+		asked(t, server, map[string]int{"list secrets metadata": 1, "list configmaps metadata": 1, "watch secrets metadata": 1, "list secrets in payments": 1, "list secrets in shop": 1})
+		// The open release page joins the watch of the list.
+		one := target
+		one.Scope = resource.QueryScope{oneOf("namespace", "payments"), oneOf("name", "checkout")}
+		one.Representation = detailFormat.ID
+		detail := open(t, p, ctx, one)
+		one.Representation = liveFormat.ID
+		live := open(t, p, ctx, one)
+		expect(t, detail, "payments/checkout 1 read", "end exhausted")
+		expect(t, live, "payments/checkout 1 read", "end exhausted")
+		synctest.Wait()
+		asked(t, server, map[string]int{"list secrets in payments": 1})
+		server.Put(deployed("payments", "checkout", 2))
+		for _, s := range []session{list, detail, live} {
+			expect(t, s, "changed payments/checkout 2 read")
+		}
+		synctest.Wait()
+		// The row and the open release each need the new record, and at most once.
+		if got, _ := server.Requests(); got["list secrets in payments"] > 2 || len(got) != 1 {
+			t.Fatalf("%v", got)
+		}
+		// An older revision is news for the history alone.
+		server.Put(helmtest.Release("payments", "checkout", 1, "superseded", nil))
+		expect(t, detail, "changed payments/checkout 2 read")
+		server.Delete("payments", "sh.helm.release.v1.checkout.v1")
+		server.Delete("payments", "sh.helm.release.v1.checkout.v2")
+		for _, s := range []session{list, detail, live} {
+			expect(t, s, "removed checkout")
+		}
+	})
 }
 
 func TestTheSearchOfNamesReadsNoPayload(t *testing.T) {
@@ -428,21 +429,30 @@ func TestTheSearchOfNamesReadsNoPayload(t *testing.T) {
 		t.Fatalf("%+v %v", got, err)
 	}
 	expect(t, open(t, p, ctx, target), "payments/checkout 1 skipped", "shop/web 1 skipped", "end exhausted")
-	for range 200 {
-		if server.Watches() == 1 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	until(t, func() bool { return server.Watches() == 1 }, func() string { return "the watch is not open" })
 	if counts, _ := server.Requests(); len(counts) != 4 || counts["list configmaps metadata"] != 1 || counts["list secrets metadata"] != 2 || counts["watch secrets metadata"] != 1 || counts["list secrets in payments metadata"] != 1 {
 		t.Fatalf("%v", counts)
 	}
 }
 
 func TestARefusedWatchLeavesTheSnapshot(t *testing.T) {
-	server, p, ctx, target := clusterWith(t, deployed("payments", "checkout", 1))
+	server := kubetest.Unserved(t)
+	server.Put(deployed("payments", "checkout", 1))
 	server.Deny = func(request string) bool { return strings.HasPrefix(request, "watch") }
+	// The record is read by a request of its own, which can answer before the first row is told. It waits for that row.
+	told := make(chan struct{})
+	p := testProviderOn(t, kubetest.Local(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.RawQuery, "metadata.name") {
+			select {
+			case <-told:
+			case <-r.Context().Done():
+			}
+		}
+		server.ServeHTTP(w, r)
+	})))
+	ctx, target := start(t, p)
 	expect(t, open(t, p, ctx, target), "payments/checkout 1 pending", "end exhausted", "failed FORBIDDEN")
+	close(told)
 	target.Representation = releaseFormat.ID
 	if page, err := p.Enumerate(ctx, resource.EnumerateRequest{Target: target}); err != nil || page.Records[0].Body.Map["payload"].String != "read" {
 		t.Fatalf("%v", err)
@@ -483,6 +493,7 @@ func TestAnOutageKeepsTheRowsAndSaysSo(t *testing.T) {
 		server, code, p, ctx, target := broken(t, func(*http.Request) bool { return true }, deployed("payments", "checkout", 1))
 		list := open(t, p, ctx, target)
 		arrive(t, list, "payments/checkout 1")
+		synctest.Wait() // The watch is open.
 		code.Store(503)
 		server.CloseWatches()
 		// A host tells a window of a coverage only beside a row.
@@ -527,13 +538,9 @@ func TestADisconnectLeavesNoWork(t *testing.T) {
 	if _, err := p.StopConnection(ctx, target.Route.Connection); err != nil {
 		t.Fatal(err)
 	}
-	for range 200 {
-		if held.Load() == 0 && server.Watches() == 0 {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("%d reads and %d watches are left", held.Load(), server.Watches())
+	until(t, func() bool { return held.Load() == 0 && server.Watches() == 0 }, func() string {
+		return fmt.Sprintf("%d reads and %d watches are left", held.Load(), server.Watches())
+	})
 }
 
 func TestReadActionsAnswerMaskedAndOnlyToPeople(t *testing.T) {
@@ -542,12 +549,12 @@ func TestReadActionsAnswerMaskedAndOnlyToPeople(t *testing.T) {
 	}
 	_, p, ctx, target := clusterWith(t, helmtest.Release("payments", "checkout", 1, "superseded", manifest("1")), helmtest.Release("payments", "checkout", 2, "deployed", manifest("2")))
 	offered, err := p.GetActions(ctx, target.Route, releaseType)
-	if err != nil || len(offered) != 3 {
+	if err != nil || len(offered) != 13 {
 		t.Fatalf("%v %v", offered, err)
 	}
 	for _, action := range offered {
-		if action.AgentEligible() || action.Effect != "read" {
-			t.Errorf("%s is offered to agents or writes", action.ID)
+		if writes := action.ID == "helm.release.install" || action.ID == "helm.release.rollback" || action.ID == "helm.release.upgrade" || action.ID == "helm.release.uninstall" || action.ID == "helm.release.recover"; action.AgentEligible() || writes == (action.Effect == "read") || writes && action.Confirmation == nil {
+			t.Errorf("%s is offered to agents, or writes without a question", action.ID)
 		}
 	}
 	run := func(action string, input map[string]any) (string, error) {

@@ -1,25 +1,25 @@
 import { Button, DataTable, IconButton, KeyValue, Link, Notice, SectionCard, SectionGrid, Stack, Status, Text, type DataTableColumn } from '@omniviewdev/kit';
 import { useMemo } from 'react';
 
+import { Activity, drawsPods } from './activity';
 import { bySeverity, hasState, resourceColumn, stateColumn } from './contents';
 import { changeRows } from './differences';
 import { coverageLine, isUnanswered, nameOf, valueOf, whyNot, type HookMember, type Member, type ReleaseAct, type ReleaseFacts, type ReleaseViewProps } from './facts';
 import { isPod, isWorkload, titleOf, podStatus, podTail, stateWidth } from './objects';
 import { Age, CopyRequest, FactsCard, HookDetails, Needs, NoContents, PodName, Unknown, Unread, When, Word } from './parts';
-import { OpenRun } from './release';
-import { blockedBy, canWrite, chartLine, isUnfinished } from './standing';
+import { blockedBy, canWrite, chartLine, isRolling, isRunning, isUnfinished } from './standing';
 import { accessRequest, age, amount, clock, hookFace, rev, revRange, statusProps, when, writeRequest } from './words';
 
-/** Why a rollback and an upgrade cannot start now. Nothing where this place offers neither. */
-export function BlockedNotice({ facts, act }: { readonly facts: ReleaseFacts; readonly act: ReleaseAct }) {
+/** Why a rollback and an upgrade cannot start now. Nothing where this place offers neither. `note`: what Helm itself says of the operation. */
+export function BlockedNotice({ facts, act, note }: { readonly facts: ReleaseFacts; readonly act: ReleaseAct; readonly note?: string | undefined }) {
   const blocked = canWrite(act) ? blockedBy(facts) : undefined;
   if (!blocked) return null;
-  const { needs, run, text } = blocked;
-  return <Notice tone="warning" title={text} actions={<>{run && <OpenRun act={act} />}{needs && <CopyRequest copy={act.copy} text={writeRequest(facts.connection.label, nameOf(facts.release), needs)} />}</>} />;
+  const { needs, text } = blocked;
+  return <Notice tone="warning" title={text} description={note} actions={<>{!needs && act.recover && <Button size="compact" onClick={act.recover}>Review recovery…</Button>}{needs && <CopyRequest copy={act.copy} text={writeRequest(facts.connection.label, nameOf(facts.release), needs)} />}</>} />;
 }
 
 /** What is in the way, from the health that was read last. */
-const troubleOf = ({ health }: ReleaseFacts) => { const value = valueOf(health); return value && (['Degraded', 'Missing', 'Not created'].includes(value.word) || (value.word === 'Progressing' && (value.problem || value.failing.length > 0))) ? value : undefined; };
+const troubleOf = ({ health }: ReleaseFacts) => { const value = valueOf(health); return value && (['Degraded', 'Missing', 'Not created'].includes(value.word) || (value.word === 'Progressing' && value.problem)) ? value : undefined; };
 /** Helm's own sentence stands in the notice about the latest revision. Then no other place repeats it. */
 const tellsNote = (facts: ReleaseFacts) => !troubleOf(facts) && (['Failed', 'Unknown state', 'Superseded'].includes(facts.head.status) || (isUnfinished(facts) && valueOf(facts.health)?.word !== 'Ready'));
 
@@ -39,7 +39,8 @@ function Notices({ facts, act }: { readonly facts: ReleaseFacts; readonly act: R
     {value?.gaps && <Notice icon="circle-help" title={value.gaps} />}
     {lost.length > 0 && <Notice tone="error" title={`Missing: ${lost.slice(0, LISTED).map(item => titleOf(item.ref)).join(', ')}${lost.length > LISTED ? ` +${amount(lost.length - LISTED)}` : ''}`} />}
     {!trouble && head.status === 'Failed' && <Notice tone="error" live="status" title={`${number} failed`} actions={failedHook && <Button size="compact" icon="workflow" onClick={() => { act.setParams({ sheet: 'hooks' }); }}>Hooks</Button>}>{head.note}</Notice>}
-    {!trouble && isUnfinished(facts) && <Notice icon="circle-help" title={`${number} has no result`} description={head.note} />}
+    <BlockedNotice facts={facts} act={act} note={!trouble && isUnfinished(facts) ? head.note : undefined} />
+    {!trouble && isUnfinished(facts) && !(canWrite(act) && blockedBy(facts)) && <Notice icon="circle-help" title={`${number} has no result`} description={head.note} />}
     {(head.status === 'Unknown state' || head.status === 'Superseded') && <Notice tone="warning" icon="circle-help" title={head.status === 'Superseded' ? `${number} is superseded, no newer revision` : `${number}: unknown state`}>{head.note}</Notice>}
     {head.status === 'Uninstalled' && <Notice icon="trash" title={['Uninstalled', record.deleted && when(record.deleted, now)].filter(Boolean).join(' · ')} />}
     {health.state === 'denied' && <Needs needs={health.needs} copy={act.copy} text={accessRequest(connection.label, health.needs, 'It shows whether the release is healthy.')} />}
@@ -124,16 +125,6 @@ function ChangeCard({ facts, act }: { readonly facts: ReleaseFacts; readonly act
     {change && !rows.length && <Text tone="muted">No changes</Text>}
   </FactsCard>;
 }
-function RollbackCard({ facts, act }: { readonly facts: ReleaseFacts; readonly act: ReleaseAct }) {
-  const { rollback, revisions, head, now } = facts;
-  if (!act.rollback || !rollback) return null;
-  const target = revisions.items.find(item => item.number === rollback.to);
-  const ran = (head.hooks ?? []).filter(hook => hook.status === 'Succeeded').map(hook => hook.name);
-  return <FactsCard title={`Rollback to ${rev(rollback.to)}`} meta={target?.at && `Deployed ${when(target.at, now)}`}><Stack gap={8}>
-    <KeyValue rows={[...changeRows(rollback.change).filter(row => row.id !== 'app'), ...(ran.length ? [{ label: 'Hooks not undone', value: ran.join(', ') }] : [])]} />
-    <BlockedNotice facts={facts} act={act} />
-  </Stack></FactsCard>;
-}
 const RecordCard = ({ facts }: { readonly facts: ReleaseFacts }) => {
   const { record, revisions: { missing, omitted }, head, now } = facts;
   const rows = [
@@ -152,22 +143,24 @@ export function Overview({ facts, act }: ReleaseViewProps) {
   // An install that stopped before it created anything has no Pods and no resources to look at, only the hook that stopped it.
   const stopped = valueOf(health)?.word === 'Not created';
   const failedHook = deployed ? undefined : members.find((item): item is HookMember => item.relation === 'hook' && item.hook.status === 'Failed');
+  const moves = isRunning(facts) || isRolling(facts);
   const logs = failedHook?.live.state === 'known' && failedHook.hook.logs.state === 'denied' ? failedHook.hook.logs.needs : undefined;
   return <Stack gap={16}>
     <Notices facts={facts} act={act} />
+    {moves && <Activity facts={facts} act={act} />}
     <SectionGrid sections={[
       { id: 'objects', content: <Stack gap={16}>
         {failedHook && <FactsCard title={titleOf(failedHook.ref)}><Stack gap={8}>
           <HookDetails member={failedHook} now={now} />
           {logs && <Stack direction="row"><CopyRequest copy={act.copy} text={accessRequest(connection.label, logs, `The log says why ${titleOf(failedHook.ref)} of ${nameOf(release)} failed.`)} /></Stack>}
         </Stack></FactsCard>}
-        {!stopped && <><Workloads facts={facts} act={act} /><Contents facts={facts} act={act} /></>}
+        {!stopped && <>{!(moves && drawsPods(members)) && <Workloads facts={facts} act={act} />}<Contents facts={facts} act={act} /></>}
       </Stack> },
       { id: 'change', content: <Stack gap={16}>
         {steps && <FactsCard title={`What ${rev(head.number)} did`} meta={head.at && when(head.at, now)}><Stack gap={8}>
           {steps.map(({ at, face }) => <Status key={at} {...statusProps(face)}>{`${clock(at, true)} · ${face.label}`}</Status>)}
         </Stack></FactsCard>}
-        {!stopped && <><ChangeCard facts={facts} act={act} /><RollbackCard facts={facts} act={act} /></>}
+        {!stopped && <ChangeCard facts={facts} act={act} />}
         <RecordCard facts={facts} />
       </Stack> },
     ]} />

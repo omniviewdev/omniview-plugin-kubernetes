@@ -9,8 +9,8 @@ import { isUnanswered, valueOf, whyNot, type Asked, type ChangedObject, type Cha
 import { shownText } from './objects';
 import { BlockedNotice } from './overview';
 import { FactsCard, Masked, Unknown, When, Word } from './parts';
-import { chartLine } from './standing';
-import { amount, differences, helmFace, helmRank, hookFace, rev, statusProps, when } from './words';
+import { chartLine, headFace, isRunning } from './standing';
+import { amount, differences, helmFace, helmRank, hookFace, rev, runningWord, statusProps, when } from './words';
 
 const failure = (row: Revision) => row.status === 'Failed' ? row.note : undefined;
 const line = (row: Revision) => [failure(row), changeText(row.change)].filter(Boolean).join(' · ');
@@ -22,16 +22,17 @@ const changedColumns: readonly DataTableColumn<ChangedObject>[] = [
   { id: 'name', header: 'Name', fit: 'id', text: row => row.ref.name, cell: row => row.ref.name },
 ];
 
-function revisionColumns({ deployed, head, now }: ReleaseFacts, { link, rollback }: ReleaseAct, shown: Revision): readonly DataTableColumn<Revision>[] {
+function revisionColumns(facts: ReleaseFacts, { link, rollback }: ReleaseAct, shown: Revision): readonly DataTableColumn<Revision>[] {
+  const { deployed, head, now } = facts, busy = isRunning(facts) ? runningWord(head.status) : undefined;
   return [
     { id: 'revision', header: 'Rev.', fit: 'fixed', width: 72, text: row => rev(row.number), sortKind: 'number', sortKey: row => row.number,
       cell: row => <IdentityCell name={rev(row.number)} to={link.tab('history', { to: rev(row.number) })} marks={row === shown ? [{ icon: 'eye', label: 'Shown below' }] : undefined} /> },
     { id: 'status', header: 'Helm status', fit: 'fixed', width: 146, sortKind: 'number', sortKey: row => helmRank(row.status),
-      cell: row => row === deployed ? row === head ? 'Deployed' : 'Last deployed' : <Word face={helmFace(row.status)} /> },
+      cell: row => row === deployed ? row === head ? 'Deployed' : 'Last deployed' : <Word face={row === head ? headFace(facts) : helmFace(row.status)} /> },
     { id: 'changed', header: 'Changed', fit: 'id', text: line, cell: row => <Line row={row} /> },
     { id: 'updated', header: 'Updated', fit: 'fixed', width: 258, sortKey: row => row.at, cell: row => row.at ? <When at={row.at} now={now} /> : <MissingValue name="No time" reason={row.unread} /> },
     ...(rollback ? [{ id: 'rollback', header: 'Rollback', fit: 'fixed', width: 126, align: 'end', cell: row => row === deployed && row === head ? <Text tone="muted">Current</Text>
-      : row.unusable === undefined ? <Button size="row" variant="ghost" icon="undo" description={`Review a rollback to ${rev(row.number)}`} onClick={() => { rollback(row.number); }}>{`Review ${rev(row.number)}…`}</Button>
+      : row.unusable === undefined ? <Button size="row" variant="ghost" icon="undo" disabledReason={busy} description={`Review a rollback to ${rev(row.number)}`} onClick={() => { rollback(row.number); }}>{`Review ${rev(row.number)}…`}</Button>
       : <MissingValue name="No rollback" reason={row.unusable} /> } satisfies DataTableColumn<Revision>] : []),
   ];
 }
@@ -44,8 +45,8 @@ type HistoryProps = ReleaseViewProps & {
 };
 /** Every stored revision, and under them what the chosen one changed. */
 export function History({ facts, act, params, compared, arrived }: HistoryProps) {
-  const { revisions: { items, missing, omitted }, deployed, now, release } = facts;
-  const { link, setParams, compareLive } = act;
+  const { revisions: { items, missing, omitted }, head, deployed, now, release } = facts;
+  const { link, rollback, setParams, compareLive } = act;
   const { shown, from } = pairOf(facts, params, compared !== undefined);
   const own = valueOf(shown.change);
   const answer = !from || !compared || compared.state === 'reading' ? undefined : compared;
@@ -61,6 +62,8 @@ export function History({ facts, act, params, compared, arrived }: HistoryProps)
   const gap = own && own.against < shown.number - 1 && from?.number === own.against ? items.some(item => item.number === own.against + 1) ? undefined
     : `${shown.number - 1 - own.against} not stored between` : undefined;
   const lost = [missing.length > 0 && `Not stored: ${missing.join(', ')}`, omitted > 0 && `${amount(omitted)} older not read`].filter(Boolean).join(' · ');
+  // The older of the two is the one to go back to. The newest revision is what runs, or what failed last.
+  const back = [from, shown].filter(row => row !== undefined).filter(row => row !== head && row.unusable === undefined).sort((a, b) => a.number - b.number)[0];
   const nothing = shown.change.state === 'absent' && !several && !from;
   // Places need the width of the page: an image that is cut says nothing.
   const parts = ({ changes, record }: { readonly changes: ReactNode; readonly record: ReactNode }) => nothing ? record : deep || several ? <>{changes}{record}</>
@@ -77,7 +80,8 @@ export function History({ facts, act, params, compared, arrived }: HistoryProps)
     </SectionCard>
     {parts({
       changes: <SectionCard title={from ? `${rev(from.number)} vs ${rev(shown.number)}` : `Changed in ${rev(shown.number)}`}
-        meta={change ? gap : shown.change.state === 'absent' ? 'First revision' : undefined} actions={change?.withheld && <Masked label="Values withheld" />}>
+        meta={change ? gap : shown.change.state === 'absent' ? 'First revision' : undefined}
+        actions={<>{change?.withheld && <Masked label="Values withheld" />}{rollback && back && from && <Button size="row" variant="ghost" icon="undo" disabledReason={isRunning(facts) ? runningWord(head.status) : undefined} onClick={() => { rollback(back.number); }}>{`Review rollback to ${rev(back.number)}…`}</Button>}</>}>
         {told && <Stack gap={8} pad={12}>
           {(several || rows.length > 0) && <KeyValue rows={[
             ...(several ? [{ label: 'Compare with', value: <Select width="normal" label={`Compare ${rev(shown.number)} with`} value={from ? rev(from.number) : ''} placeholder="Choose a revision"

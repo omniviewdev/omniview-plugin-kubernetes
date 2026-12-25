@@ -24,7 +24,7 @@ function Places({ object }: { readonly object: ChangedObject }) {
     {left > 0 && <Text variant="caption" tone="muted">{`+${left}`}</Text>}</div>;
 }
 
-type ManifestProps = { readonly asked: AskedText | undefined; readonly texts: Texts; readonly act: ReleaseAct };
+type ManifestProps = { readonly asked: AskedText | undefined; readonly texts: Texts; readonly act: Pick<ReleaseAct, 'setParams'> };
 export function ManifestSheet({ asked, texts, act }: ManifestProps) {
   const { objects: list = [], chosen: current, changed: stepping } = asked?.chosen ? asked : {};
   const { setParams } = act;
@@ -49,8 +49,8 @@ export function ManifestSheet({ asked, texts, act }: ManifestProps) {
   const old = texts.before && texts.before.state !== 'reading' ? valueOf(texts.before) : undefined, now = texts.after && texts.after.state !== 'reading' ? valueOf(texts.after) : undefined;
   const waiting = !refused && sides.some(side => side.state === 'reading');
   const from = [before, after].filter(side => side !== undefined).map(rev).join(' → ');
-  const label = `Stored manifest of ${titleOf(chosen.ref)}, ${from}`;
-  const uri = `helm-manifest:/${from.replace(' → ', '-')}/${chosen.id}`;
+  const label = `${asked.planned ? 'Planned' : 'Stored'} manifest of ${titleOf(chosen.ref)}, ${from}`;
+  const uri = `helm-manifest:/${asked.planned ? 'planned-' : ''}${from.replace(' → ', '-')}/${chosen.id}`;
   const only = now ?? old, both = old && now;
   const told = [old, now].filter(side => side !== undefined);
   const hidden = Math.max(0, ...told.map(side => side.hidden)), withheld = told.find(side => side.withheld)?.withheld;

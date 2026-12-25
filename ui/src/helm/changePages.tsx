@@ -1,0 +1,86 @@
+import { jsonToValue, type Value } from '@omniviewdev/runtime/ui/v2';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+
+import { awayFor, optionParams, optionsIn, storageIn, textOf, useChange, useMoved, useReview } from './change';
+import { dropDraft } from './drafts';
+import { send, usePlan, useSent } from './operate';
+import { PLAN_RECOVERY, PLAN_ROLLBACK, PLAN_UNINSTALL, recoveryPlanOf, rollbackPlanOf, STOP, uninstallPlanOf } from './operations';
+import type { ReleaseProps } from './pages';
+import { INSTALL_PAGE, RELEASE_PAGE, UPGRADE_PAGE } from './releases';
+import { useNow } from './source';
+import { useKept, useStored, written } from './useRelease';
+import { homeOf } from './views/facts';
+import { refIn, type LiveRun } from './views/operations';
+import { Recovery } from './views/recovery';
+import { NoTarget, Review } from './views/review';
+import { notReadyIn, RunView } from './views/run';
+import { UninstallReview } from './views/uninstall';
+
+// The pages of a change of a release. Each of them follows the release and its run, so that a page never says more than those two do.
+
+export function RollbackReview(props: ReleaseProps) {
+  const { plugin, params, release, act, missing, facts, subject, reach, now: clock, run } = useChange(props);
+  const to = Number(/^r(\d+)$/.exec(params.to ?? '')?.[1] ?? 0);
+  const options = optionsIn(params, 'rollback'), { wait, timeout, onFailure } = options, storage = facts && storageIn(facts);
+  const input = useMemo(() => storage && to ? { to, wait, timeoutSeconds: timeout, onFailure, storage } : undefined, [to, wait, timeout, onFailure, storage]);
+  const planning = usePlan(plugin, subject, PLAN_ROLLBACK, input, useCallback((answer: Value) => rollbackPlanOf(answer, release, to), [release, to]));
+  const { standing, ...own } = useReview({ plugin, planning, subject, facts, run, reach, clock, openRun: act.openRun });
+  const asked = textOf(planning.plan, params), chosen = useKept(asked?.chosen);
+  const texts = { before: useStored(plugin, subject, release, asked?.before, chosen), after: useStored(plugin, subject, release, asked?.after, chosen) };
+  if (!facts) return missing;
+  if (!to) return <NoTarget openHistory={() => { props.context.openPage?.({ page: RELEASE_PAGE, params: { ...release, tab: 'history' } }); }} />;
+  return <Review facts={facts} to={to} options={options} standing={standing} asked={asked} texts={texts} act={{
+    ...act, ...own, change: next => { act.setParams(optionParams({ ...options, ...next })); },
+    openText: (object, hook) => { act.setParams({ sheet: 'manifest', object, hook: hook ? '1' : undefined }); },
+  }} />;
+}
+
+export function Uninstall(props: ReleaseProps) {
+  const { plugin, params, release, act, missing, facts, subject, reach, now: clock, run } = useChange(props);
+  const options = optionsIn(params, 'uninstall'), { timeout, skipHooks } = options, storage = facts && storageIn(facts);
+  // Of an uninstalled release the history is all there is, so it cannot be what stays.
+  const keepHistory = options.keepHistory === true && facts?.head.status !== 'Uninstalled';
+  const input = useMemo(() => storage ? { keepHistory, skipHooks: skipHooks === true, timeoutSeconds: timeout, storage } : undefined, [keepHistory, skipHooks, timeout, storage]);
+  const planning = usePlan(plugin, subject, PLAN_UNINSTALL, input, useCallback((answer: Value) => uninstallPlanOf(answer, release), [release]));
+  const { standing, ...own } = useReview({ plugin, planning, subject, facts, run, reach, clock, openRun: act.openRun });
+  const asked = textOf(planning.plan, params), chosen = useKept(asked?.chosen), before = useStored(plugin, subject, release, asked?.before, chosen);
+  if (!facts) return missing;
+  return <UninstallReview facts={facts} options={options} standing={standing} asked={asked} texts={{ before }} act={{
+    ...act, ...own, change: next => { act.setParams(optionParams({ ...options, ...next })); },
+    openText: (object, hook) => { act.setParams({ sheet: 'manifest', object, hook: hook ? '1' : undefined }); },
+  }} />;
+}
+
+export function Rollout(props: ReleaseProps) {
+  const { objectTarget, context: { openPage, route: { connection: where } } } = props;
+  const { plugin, params, release, act, missing, facts: read, connection, run, record, reading, now } = useChange(props, true);
+  // What this page saw step by step stays when a later answer knows less.
+  const [seen, setSeen] = useState<LiveRun>();
+  if (run?.source === 'live' && run !== seen) setSeen(run);
+  const about = run?.source === 'live' ? `stop ${run.id}` : undefined, sent = useSent(about, record, STOP);
+  const done = run?.source === 'live' && run.state === 'succeeded';
+  useEffect(() => { if (done) dropDraft(where, release); }, [done, where, release]);
+  // An uninstall takes the release away in the middle of a run. What the run did stays to be read.
+  const facts = read ?? (run?.source === 'live' || seen ? { release, connection } : undefined);
+  if (!facts) return missing;
+  const home = homeOf(facts.release);
+  const again = ({ operation, options }: LiveRun) => {
+    const with_ = { ...optionParams(options), step: 'values' };
+    openPage?.(operation === 'install' ? { page: INSTALL_PAGE, params: written({ ...with_, namespace: release.namespace, again: release.name }) } : { page: UPGRADE_PAGE, params: written({ ...with_, ...release, again: '1' }) });
+  };
+  return <RunView facts={facts} run={{ run, seen, sent, now, notReady: read ? notReadyIn(read) : [], lost: reading.state === 'lost' ? reading : undefined, denied: reading.state === 'denied', reading: reading.state === 'reading', replaced: params.plan !== undefined && run?.source === 'live' && run.plan !== params.plan }} act={{
+    ...act, again,
+    stop: () => { if (record && about && run?.source === 'live') send(plugin, record, about, { action: STOP, input: jsonToValue({ run: run.id }) }); },
+    openObject: object => { const ref = refIn(object), target = ref && objectTarget({ ...ref, namespace: ref.namespace ?? home }); return target && openPage ? () => { openPage(target); } : undefined; },
+  }} />;
+}
+
+export function RecoveryReview(props: ReleaseProps) {
+  const { plugin, release, act, missing, facts, subject, reach, now: clock, run } = useChange(props);
+  const storage = facts && storageIn(facts);
+  const planning = usePlan(plugin, subject, PLAN_RECOVERY, useMemo(() => storage && { storage }, [storage]), useCallback((answer: Value) => recoveryPlanOf(answer, release), [release]));
+  const { plan, execute } = planning, sent = useSent(plan?.id, subject, execute?.action);
+  const now = useNow(clock, sent?.state === 'over' && sent.outcome.status === 'denied'), moved = useMoved(facts, plan, plan?.record);
+  if (!facts) return missing;
+  return <Recovery facts={facts} standing={{ ...planning, sent, run, moved, away: awayFor(reach, facts), now }} act={{ ...act, openRun: () => { act.openRun(); }, start: () => { if (subject && plan && execute) send(plugin, subject, plan.id, execute); } }} />;
+}

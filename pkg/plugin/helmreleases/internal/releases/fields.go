@@ -200,7 +200,7 @@ func (r *Reader) Compare(ctx context.Context, namespace, name string, from, to i
 		out.ValuesProblem = newer.valuesProblem
 	}
 	if out.ValuesProblem == "" {
-		manifests.CompareNames(&out.Values, valueTold, older.values, newer.values)
+		manifests.CompareNames(&out.Values, ValueTold, older.values, newer.values)
 	}
 	if out.ManifestProblem == "" {
 		out.compareManifests(ctx, m, &older, &newer, &left)

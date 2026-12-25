@@ -1,6 +1,6 @@
 import { tellBody } from '@omniviewdev/runtime/ui/testing';
 import { jsonToValue, type DataState } from '@omniviewdev/runtime/ui/v2';
-import { cleanup, renderHook } from '@testing-library/react';
+import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { useHolding } from './held';
@@ -56,7 +56,7 @@ it('counts the releases, and says that a count is not whole', () => {
   answers(() => ({ state: { phase: 'loading' } }));
   expect(read().count).toBeNull();
   answers(() => ({ state: { phase: 'denied' } }));
-  expect(read()).toEqual({ count: null, wanting: [], unread: 0, why: 'no-access' });
+  expect(read()).toEqual({ count: null, wanting: [], going: [], unread: 0, why: 'no-access' });
 });
 
 it('counts the names that the host has already until the health is there', () => {
@@ -67,12 +67,26 @@ it('counts the names that the host has already until the health is there', () =>
 it('has the releases that Helm calls deployed and whose workloads do not run, first and by the word of their health', () => {
   holds(['calm', 'deployed', judged('ready', 1, 1)], ['bad', 'failed', judged('ready', 1, 1)], ['broken', 'deployed', judged('degraded', 0, 1)], ['moving', 'deployed', judged('progressing', 1, 2)]);
   const group = attention()!;
-  expect(group.count).toBe(3);
-  expect(group.children?.map(({ label, status }) => [label, status?.role, status?.label])).toEqual([['broken', 'error', 'Degraded 0/1'], ['bad', 'error', 'Failed'], ['moving', 'progress', 'Progressing 1/2']]);
+  expect(group.count).toBe(2);
+  expect(group.children?.map(({ label, status }) => [label, status?.role, status?.label])).toEqual([['broken', 'error', 'Degraded 0/1'], ['bad', 'error', 'Failed']]);
+});
+
+it('keeps what runs apart from what needs a look, until nothing was heard of it for ten minutes', async () => {
+  vi.useFakeTimers({ now: new Date('2026-12-23T19:10:00Z') });
+  host.kept.clear();
+  const began = (name: string, updated: string) => { const row = release(name, 'pending-upgrade'); return { ...row, record: { ...row.record, ...tellBody(jsonToValue({ metadata: { namespace: 'shop', name }, revision: 9, status: 'pending-upgrade', updated })) } }; };
+  host.answer = () => ({ data: [began('now', '2026-12-23T19:08:00Z'), began('old', '2026-12-23T18:55:00Z'), release('moving', 'deployed', judged('progressing', 1, 2))], state: complete });
+  const { result } = renderHook(() => useHelm({ ...question, home: 'shop', open: true }));
+  const groups = () => helmGroup(result.current).children?.slice(1).map(({ label, children }) => [label, ...children!.map(({ label: name, status }) => `${name} ${status?.role} ${status?.label}`.replaceAll('\u00a0', ' '))]);
+  expect(groups()).toEqual([['Needs attention', 'old attention Pending upgrade'], ['Running', 'now progress Upgrading', 'moving progress Progressing 1/2']]);
+  expect(summaryOf(result.current)).toEqual({ role: 'attention', label: '1+ stuck' });
+  await act(async () => { await vi.advanceTimersByTimeAsync(8 * 60_000); });
+  expect(groups()?.map(([label, ...rows]) => [label, rows.length])).toEqual([['Needs attention', 2], ['Running', 1]]);
+  vi.useRealTimers();
 });
 
 it('lists at most five, always the one whose page is open, and leads to the list that holds them all', () => {
-  holds(['calm', 'deployed', judged('ready', 1, 1)], ['waits', 'pending-upgrade', judged('ready', 1, 1)], ...Array.from({ length: 6 }, (_, index): Release => [`bad-${index}`, 'failed', judged('ready', 1, 1)]));
+  holds(['calm', 'deployed', judged('ready', 1, 1)], ['waits', 'superseded', judged('ready', 1, 1)], ...Array.from({ length: 6 }, (_, index): Release => [`bad-${index}`, 'failed', judged('ready', 1, 1)]));
   const labels = (open?: { readonly namespace: string; readonly name: string }) => attention(open)?.children?.map(({ label }) => label);
   expect(labels()).toEqual(['bad-0', 'bad-1', 'bad-2', 'bad-3', 'bad-4', 'Show all 7']);
   expect(labels({ namespace: 'shop', name: 'waits' })).toEqual(['bad-0', 'bad-1', 'bad-2', 'bad-3', 'waits', 'Show all 7']);
@@ -125,6 +139,6 @@ it('has room in the narrowest sidebar, whatever needs a look', () => {
   renderHook(() => { useHolding(list, list); });
   const many = (status: string, health?: unknown) => Array.from({ length: 12 }, (_, index): Release => [`${status}-${index}`, status, health]);
   const labels = [many('deployed', judged('degraded', 0, 1)), many('failed'), many('superseded'), many('pending-upgrade'), many('deployed'), [...many('deployed'), ['calm', 'x-new', judged('ready', 1, 1)] as Release]].map((rows) => { holds(...rows); return closed()?.label ?? ''; });
-  expect(labels).toEqual(['12 degraded', '12+ failed', '12+ to check', '12+ pending', 'Unknown', '1+ to check']);
+  expect(labels).toEqual(['12 degraded', '12+ failed', '12+ to check', '12+ running', 'Unknown', '1+ to check']);
   expect(Math.max(...labels.map(({ length }) => length))).toBeLessThanOrEqual(12);
 });

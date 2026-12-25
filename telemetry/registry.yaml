@@ -537,18 +537,6 @@ spans:
     sampling: always_keep_errors
     sources: [plugin]
     attributes: [action, error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome]
-  kubernetes.helm.release.dry_run_install:
-    owner: kubernetes
-    expires: never
-    sampling: always_keep_errors
-    sources: [plugin]
-    attributes: [action, error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome]
-  kubernetes.helm.release.dry_run_upgrade:
-    owner: kubernetes
-    expires: never
-    sampling: always_keep_errors
-    sources: [plugin]
-    attributes: [action, error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome]
   kubernetes.helm.release.get_history:
     owner: kubernetes
     expires: never
@@ -579,12 +567,6 @@ spans:
     sampling: always_keep_errors
     sources: [plugin]
     attributes: [action, error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome]
-  kubernetes.helm.release.install:
-    owner: kubernetes
-    expires: never
-    sampling: always_keep_errors
-    sources: [plugin]
-    attributes: [action, error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome]
   kubernetes.helm.release.list:
     owner: kubernetes
     expires: never
@@ -592,30 +574,6 @@ spans:
     sources: [plugin]
     attributes: [bytes, continued, error.class, error.reason, error.type, items, k8s.reason, k8s.status_code, latest, named, outcome, page_size, pages]
   kubernetes.helm.release.other:
-    owner: kubernetes
-    expires: never
-    sampling: always_keep_errors
-    sources: [plugin]
-    attributes: [action, error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome]
-  kubernetes.helm.release.rollback:
-    owner: kubernetes
-    expires: never
-    sampling: always_keep_errors
-    sources: [plugin]
-    attributes: [action, error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome]
-  kubernetes.helm.release.test:
-    owner: kubernetes
-    expires: never
-    sampling: always_keep_errors
-    sources: [plugin]
-    attributes: [action, error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome]
-  kubernetes.helm.release.uninstall:
-    owner: kubernetes
-    expires: never
-    sampling: always_keep_errors
-    sources: [plugin]
-    attributes: [action, error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome]
-  kubernetes.helm.release.upgrade:
     owner: kubernetes
     expires: never
     sampling: always_keep_errors

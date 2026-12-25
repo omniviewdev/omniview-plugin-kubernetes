@@ -9,7 +9,7 @@ Work with your Kubernetes clusters in [Omniview](https://omniview.dev): browse w
 - **Changes.** Edit YAML with a dry run first. Delete, scale, restart, pause and resume.
 - **Logs and terminals.** Follow logs, open a shell in a container, add a debug container to a Pod, or open a shell on a node.
 - **Port forwarding** from your computer to a Pod or a Service.
-- **Helm.** See the releases in a cluster and what each one installed. The Helm pages change nothing.
+- **Helm.** See the releases in a cluster and what each one installed. Install, upgrade, roll back and uninstall a release. Each change is reviewed first, and can be followed and stopped.
 - **Metrics.** CPU and memory now, from metrics-server. History needs Prometheus or Grafana.
 - **For other plugins.** Another plugin that asks for them can read and change Nodes, Karpenter node pools and claims, and Flux objects.
 
@@ -34,6 +34,7 @@ Work with your Kubernetes clusters in [Omniview](https://omniview.dev): browse w
 Secret values stay hidden until you reveal a key. The plugin changes something only when you ask for it:
 
 - What you edit, delete or act on.
+- A **Helm** change does what its review showed, after you approve it. An upgrade or a rollback can delete objects, and data with them; the review names what holds data. What a hook of a chart does, and what an operator does with an object, the review cannot know. Leaving the page does not stop a change. Closing the connection or quitting Omniview does, and can leave the release unfinished; its page then says how to go on.
 - A **debug container** is added to the Pod you choose. Kubernetes cannot remove it again: it runs until its program ends or the Pod is deleted.
 - A **node shell** creates a Pod on the node, in `kube-system` unless you set another namespace. Omniview asks you before it creates the Pod. The Pod is privileged and shares the node's processes and network, so it has root on the node. The plugin deletes it when you close the shell or quit Omniview. If it cannot, for example because Omniview was killed or the cluster was out of reach, it deletes it the next time you connect to that cluster from the same computer. If the cluster does not allow you to delete it, Omniview tells you the Pod's name. Kubernetes ends the Pod after 4 hours in any case, although a Pod that has ended stays listed until it is deleted.
 

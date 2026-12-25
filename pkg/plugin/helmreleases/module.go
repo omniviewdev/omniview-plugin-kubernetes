@@ -7,8 +7,9 @@
 // connection, its login and its watches through it. What is not about Helm, such as masking, comparing and the
 // live state of objects, is in package manifests. A test keeps every other import of the plugin out.
 //
-// It answers every read of a release that the plugin offers as a format, and two actions. The package that it
-// replaces, pkg/plugin/helm, still has the writes and the other actions.
+// It answers every read of a release that the plugin offers as a format, two actions that compare, and every change of a
+// release. The package that it replaces, pkg/plugin/helm, still has the other actions, the repositories and the charts,
+// which it fetches for the module too. Only package operate runs Helm here.
 package helmreleases
 
 import (
@@ -22,6 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/operate"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/releases"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 )
@@ -53,16 +55,27 @@ var (
 	formats = []resource.Representation{releaseFormat, healthFormat, detailFormat, liveFormat, indexFormat}
 )
 
+// Event is what the host is told of a change while it runs.
+type Event = operate.Event
+
 // Client is the module on one connection. It holds what was read of the releases, never a login.
 type Client struct {
 	from   host.Connection
 	reader *releases.Stores
 	pages  continuations
+	// operations change releases. The other clients of the connection share them.
+	operations *Operations
+	// storage is where Helm is set to keep new releases.
+	storage string
 }
 
-func NewClient(from host.Connection) *Client {
+func NewClient(from host.Connection, operations *Operations) *Client {
 	driver := os.Getenv("HELM_DRIVER")
-	return &Client{from: from, reader: releases.Open(from, driver == "configmap" || driver == "configmaps")}
+	inConfigMaps, storage := driver == "configmap" || driver == "configmaps", "secret"
+	if inConfigMaps {
+		storage = "configmap"
+	}
+	return &Client{from: from, reader: releases.Open(from, inConfigMaps), operations: operations, storage: storage}
 }
 
 // Registration puts the module before the registration of the code that it replaces: every read and its own
@@ -70,7 +83,7 @@ func NewClient(from host.Connection) *Client {
 // connection, and client finds the module's.
 func Registration[T any](former resource.Registration[T], client func(context.Context, *T, resource.AccessRoute) (*Client, error)) resource.Registration[T] {
 	out := former
-	out.Actions = append(slices.Clone(former.Actions), readActions()...)
+	out.Actions = slices.Concat(former.Actions, readActions(), changeActions())
 	open := func(ctx context.Context, native *T, route resource.AccessRoute) (*Client, error) {
 		if err := CheckStorage(); err != nil {
 			return nil, err
@@ -110,6 +123,13 @@ func Registration[T any](former resource.Registration[T], client func(context.Co
 		}
 		value, err := runAction(ctx, c, req)
 		return value, classify(err)
+	}
+	out.StreamAction = func(ctx context.Context, native *T, req resource.ActionRequest, events chan<- Event) error {
+		c, err := open(ctx, native, req.Route)
+		if err != nil {
+			return err
+		}
+		return classify(streamAction(ctx, c, req, events))
 	}
 	return out
 }

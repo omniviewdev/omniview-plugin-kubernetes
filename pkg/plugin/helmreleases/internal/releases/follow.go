@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"math/rand/v2"
 	"slices"
 	"strconv"
 	"strings"
@@ -284,6 +285,7 @@ func (w *Watch) Close() {
 		r.filling.stop()
 		r.filling = nil
 		clear(r.fresh)
+		clear(r.due)
 	}
 }
 
@@ -389,7 +391,9 @@ func (w *Watch) take() (keys []Key, told bool, pause time.Duration, err error) {
 		wait := settle - now.Sub(since)
 		if stored := w.revisions(k); w.payloads && stored != nil {
 			// Its payload is on the way. A row without it would only flicker.
-			if _, soon := r.fresh[k]; soon || r.loading[k] != nil {
+			_, soon := r.fresh[k]
+			_, due := r.due[k]
+			if soon || due || r.loading[k] != nil {
 				wait = patience - now.Sub(since)
 			}
 		}
@@ -637,6 +641,9 @@ func (r *Reader) tellPayload(k Key) {
 func (r *Reader) stream(ctx context.Context, f *follow, version string) (last string, heard bool, err error) {
 	options := r.store.options(f.scope)
 	options.ResourceVersion, options.AllowWatchBookmarks = version, true
+	// The API server asks for the right when a watch opens and never again, and can keep it for an hour. The next one goes
+	// on from the version, so it needs no list. The spread keeps the readers of one cluster apart.
+	options.TimeoutSeconds = new(int64(300 + rand.IntN(300)))
 	opening, cancel := context.WithCancel(ctx)
 	defer cancel()
 	late := time.AfterFunc(maxOpening, cancel)
