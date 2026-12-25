@@ -68,7 +68,7 @@ describe('the previous version\'s keys', () => {
       names: [['prod-use1', 'Prod US'], ['only-a-name', 'Only a name']],
       folders: [],
       // What the settings hold is not read; that a connection has them is what the sheet lists as not imported.
-      lost: ['prod-use1', 'kind-dev', 'only-a-name'].map((id) => ({ id: `settings:${id}`, title: id === 'prod-use1' ? 'Prod US' : id === 'only-a-name' ? 'Only a name' : id, detail: 'Prometheus settings, node shell settings' })),
+      lost: [['prod-use1', 'Prod US'], ['kind-dev', 'kind-dev'], ['only-a-name', 'Only a name']].flatMap(([id, title]) => [{ id: `metricConfig:${id}`, title, detail: 'Prometheus settings' }, { id: `nodeShellConfig:${id}`, title, detail: 'Node shell settings · Set them again in the connection\'s settings' }]),
     });
   });
 

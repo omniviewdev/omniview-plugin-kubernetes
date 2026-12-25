@@ -22,8 +22,8 @@ export const LEGACY_PINS = 'cluster_favorites';
 const [LEGACY_OVERRIDES, LEGACY_RECENT, LEGACY_GROUPS, LEGACY_SECTIONS] = ['cluster_overrides', 'cluster_recent', 'cluster_groups', 'hub_sections'];
 /** Read only to name what is not imported: this build has no saved lenses. */
 const LEGACY_LENSES = 'cluster_saved_lenses';
-/** The settings of a connection that this build has no place for, by the override's member: only whether it is there is read. */
-const LOST_SETTINGS = [['metricConfig', 'Prometheus settings'], ['nodeShellConfig', 'node shell settings']] as const;
+/** The settings of a connection that are not brought over, by the override's member: only whether it is there is read. A node shell's image and namespace can be set per connection here, by hand. */
+const LOST_SETTINGS = [['metricConfig', 'Prometheus settings'], ['nodeShellConfig', 'Node shell settings · Set them again in the connection\'s settings']] as const;
 /** One thing of the previous version that does not come over, as the sheet lists it. */
 export type Lost = { readonly id: string; readonly title: string; readonly detail: string };
 /** The kinds of a plan, which are the marks of the record (a folder's, by its old id), in the order an import writes them. */
@@ -107,9 +107,8 @@ export function legacy(pins: unknown, overrides: unknown, recent: unknown, now: 
     folders: legacyFolders(groups, sections),
     lost: [
       ...told.flatMap(([id, row]) => {
-        const words = LOST_SETTINGS.flatMap(([member, what]) => (member in row ? [what] : [])).join(', ');
         const title = typeof row.displayName === 'string' && row.displayName !== '' ? row.displayName : id;
-        return words === '' ? [] : [{ id: `settings:${id}`, title, detail: words.charAt(0).toUpperCase() + words.slice(1) }];
+        return LOST_SETTINGS.flatMap(([member, detail]) => (member in row ? [{ id: `${member}:${id}`, title, detail }] : []));
       }),
       ...(Array.isArray(lenses) ? lenses : []).flatMap((lens: unknown, at) => (isObject(lens) && typeof lens.name === 'string' && lens.name !== '' ? [{ id: `lens:${String(at)}`, title: lens.name, detail: 'Saved lens' }] : [])),
     ],

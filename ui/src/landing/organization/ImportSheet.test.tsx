@@ -158,7 +158,7 @@ describe('what the previous version kept and this one has no place for', () => {
       lenses: [{ id: 'l1', name: 'Broken Pods' }, { id: 'l2' }],
     });
     await press('Review…');
-    expect(list('Not imported')).toEqual(['Prod USPrometheus settings, node shell settings', 'kind-devNode shell settings', 'Broken PodsSaved lens']);
+    expect(list('Not imported')).toEqual(['Prod USPrometheus settings', 'Prod USNode shell settings · Set them again in the connection\'s settings', 'kind-devNode shell settings · Set them again in the connection\'s settings', 'Broken PodsSaved lens']);
   });
 });
 
