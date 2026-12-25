@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"context"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -132,6 +134,12 @@ func TestASessionWithoutAConfirmedStartMakesNoPod(t *testing.T) {
 			assert.Empty(t, changes(kube))
 		})
 	}
+}
+
+// The host opens a resource shell only with exactly the parameters its handler declares as selectors.
+func TestTheHandlerDeclaresWhatTheTerminalIsOpenedWith(t *testing.T) {
+	declared := slices.Collect(maps.Keys(nodeExecHandler(nil).TargetBuilder.Selectors))
+	assert.ElementsMatch(t, slices.Collect(maps.Keys(nodeShellOpts("kind", "a1").Params)), declared)
 }
 
 func TestOneYesMakesOnePod(t *testing.T) {
