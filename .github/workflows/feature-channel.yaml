@@ -17,14 +17,13 @@ jobs:
   # only moves a build forward, so a late report changes nothing.
   # A report job that fails (action download, lost runner, time limit) does not fail the run.
   # The step stops before the job does: a step over its limit fails, while a job over its limit counts as cancelled.
-  # Every report-build pin below is a placeholder of 40 zeros until the action is merged.
   report-start:
     continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions: {}
     steps:
-      - uses: omniviewdev/publish-plugin-action/report-build@0000000000000000000000000000000000000000 # PLACEHOLDER
+      - uses: omniviewdev/publish-plugin-action/report-build@2f9d1eea567c06cff8c274136b487dcc35909207 # after v1.5.1
         timeout-minutes: 1
         with:
           api-key: ${{ secrets.OMNIVIEW_API_KEY }}
@@ -40,7 +39,7 @@ jobs:
     timeout-minutes: 2
     permissions: {}
     steps:
-      - uses: omniviewdev/publish-plugin-action/report-build@0000000000000000000000000000000000000000 # PLACEHOLDER
+      - uses: omniviewdev/publish-plugin-action/report-build@2f9d1eea567c06cff8c274136b487dcc35909207 # after v1.5.1
         timeout-minutes: 1
         with:
           api-key: ${{ secrets.OMNIVIEW_API_KEY }}
@@ -56,7 +55,7 @@ jobs:
     timeout-minutes: 2
     permissions: {}
     steps:
-      - uses: omniviewdev/publish-plugin-action/report-build@0000000000000000000000000000000000000000 # PLACEHOLDER
+      - uses: omniviewdev/publish-plugin-action/report-build@2f9d1eea567c06cff8c274136b487dcc35909207 # after v1.5.1
         timeout-minutes: 1
         with:
           api-key: ${{ secrets.OMNIVIEW_API_KEY }}
@@ -212,7 +211,7 @@ jobs:
     timeout-minutes: 2
     permissions: {}
     steps:
-      - uses: omniviewdev/publish-plugin-action/report-build@0000000000000000000000000000000000000000 # PLACEHOLDER
+      - uses: omniviewdev/publish-plugin-action/report-build@2f9d1eea567c06cff8c274136b487dcc35909207 # after v1.5.1
         timeout-minutes: 1
         if: always()
         with:
