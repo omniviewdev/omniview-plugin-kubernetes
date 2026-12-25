@@ -103,7 +103,7 @@ func (p *nativeProvider) page(ctx context.Context, lane *nativeLane, direct nati
 		if err != nil {
 			return nil, err
 		}
-		defer body.Close()
+		defer func() { _ = body.Close() }()
 		return io.ReadAll(io.LimitReader(body, limit+1))
 	})
 }
