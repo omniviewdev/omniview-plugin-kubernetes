@@ -10,6 +10,8 @@ import { podDetail } from '../pod/data/object';
 import * as read from '../pod/data/usePod';
 import { usePodPage } from '../pod/usePodPage';
 
+import { usePodHistory } from './usage';
+
 // The CPU and memory of the Pod's page and of a Node's, as the pages' own hooks draw them from what the host's signals answer.
 
 const host = vi.hoisted(() => ({
@@ -148,6 +150,20 @@ describe('CPU and memory on the Pod page', () => {
   it('does not say a Pod has no request or limit when one of its containers has', () => {
     const limited = { name: 'app', image: 'nginx', resources: { limits: { cpu: '1' } } };
     expect(notes([limited, { name: 'proxy', image: 'envoy' }])).toEqual(['Not every container has a request or limit.', 'No request or limit.']);
+  });
+
+  it('keeps the history charts the page has shown when live metrics are switched off, so that nothing under them moves', () => {
+    const page = renderHook(() => usePodHistory('kubernetes', RECORD));
+    const drawn = () => page.result.current.map((given) => ({ id: given.id, kind: given.kind, title: given.title, points: given.kind === 'chart' ? given.series[0]?.points.length : undefined }));
+    const before = drawn();
+    expect(before.map(({ kind }) => kind)).toEqual(['chart', 'chart']);
+
+    host.off = true;
+    host.phase = 'idle';
+    host.history = {};
+    page.rerender();
+
+    expect(drawn()).toEqual(before.map((chart) => ({ ...chart, title: `${chart.title} · live metrics off` })));
   });
 
   it('a Pod with a shared data source draws both lines', () => {
