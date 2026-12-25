@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -59,6 +60,53 @@ type podReads struct {
 	mu      sync.Mutex
 	seq     uint64
 	flights map[string]*podRead
+	// holds are the openings that are not made again for a while (hold).
+	holds map[string]heldOpening
+}
+
+// heldOpening is an opening that is not made again before until; the next time it is held, for twice wait.
+type heldOpening struct {
+	until time.Time
+	wait  time.Duration
+}
+
+// A stream of an exited container that is opened again reads the Pod, to know who has the name, and the log. One that brought nothing has the same point, and
+// is not made again for a while, which doubles as the kubelet's back-off of a container that crashes does, up to the longest of it. Nothing is lost by the
+// wait: the pod watch opens the next container when it tells of it.
+const (
+	firstHold   = 10 * time.Second
+	longestHold = 5 * time.Minute
+)
+
+// holdKey is one opening of one container: the same again only where the last one delivered nothing.
+func holdKey(req openRequest) string {
+	t := req.target
+	return t.origin.connection + "/" + t.namespace + "/" + t.pod + "/" + t.container + "/" + req.instance + "/" +
+		strconv.FormatInt(req.resume.After.UnixNano(), 10) + "/" + strconv.Itoa(req.resume.SkipAt)
+}
+
+// held says that the opening was made a short while ago, and is not to be made again yet.
+func (r *podReads) held(key string, now time.Time) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return now.Before(r.holds[key].until)
+}
+
+// hold keeps the opening from being made again for a while.
+func (r *podReads) hold(key string, now time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	wait := min(max(2*r.holds[key].wait, firstHold), longestHold)
+	// What has not been asked for since its wait and the longest one have passed is asked for no more.
+	for other, held := range r.holds {
+		if now.Sub(held.until) > longestHold {
+			delete(r.holds, other)
+		}
+	}
+	if r.holds == nil {
+		r.holds = map[string]heldOpening{}
+	}
+	r.holds[key] = heldOpening{until: now.Add(wait), wait: wait}
 }
 
 type podRead struct {
@@ -457,10 +505,11 @@ func (f *containerFollow) look() (containerFate, bool, error) {
 }
 
 // replacedByLog says that the log under the name is of another container than this one, although the fate still names this one: a status may lag what the
-// kubelet serves. The previous log then holds lines that were written after the container before this one ended.
-func (f *containerFollow) replacedByLog(fate containerFate) bool {
+// kubelet serves. The previous log then holds lines that were written after the container before this one ended. It is an error where the previous log did not
+// answer: that says neither.
+func (f *containerFollow) replacedByLog(fate containerFate) (bool, error) {
 	if fate.instance != f.req.instance {
-		return false
+		return false, nil
 	}
 	// Under a name that no container ran under before this one, any previous log is its own.
 	var after time.Time
@@ -472,20 +521,27 @@ func (f *containerFollow) replacedByLog(fate containerFate) bool {
 		after = fate.started
 	}
 	if fate.restarted && after.IsZero() {
-		return false
+		return false, nil
 	}
 	tail := int64(1)
 	body, err := f.client.CoreV1().Pods(f.req.target.namespace).GetLogs(f.req.target.pod, &corev1.PodLogOptions{
 		Container: f.req.target.container, Previous: true, Timestamps: true, TailLines: &tail,
 	}).Stream(f.ctx)
 	if err != nil {
-		return false
+		// No previous log is an answer, and so is a refusal that asking again would not change.
+		if _, none := badRequest(err); none || apierrors.IsNotFound(err) || apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) {
+			return false, nil
+		}
+		return false, err
 	}
 	defer func() { _ = body.Close() }()
-	line, _ := bufio.NewReader(body).ReadSlice('\n')
+	line, err := bufio.NewReader(body).ReadSlice('\n')
 	ts, timed := lineTime(line)
+	if !timed && err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, bufio.ErrBufferFull) {
+		return false, err
+	}
 	// The status tells its times to the second.
-	return timed && (!fate.restarted || time.Unix(0, ts).After(after.Add(time.Second)))
+	return timed && (!fate.restarted || time.Unix(0, ts).After(after.Add(time.Second))), nil
 }
 
 // lose says that the rest of the container's log is lost, after whatever is still to be taken, and ends the stream of that container for good: cleanly, so that
@@ -524,9 +580,12 @@ func (f *containerFollow) again(fate containerFate, previous, follow bool) bool 
 		return f.refused(err, previous)
 	}
 	// The log was read by name: a container that is followed must still be the one when its stream is open.
-	if !previous && f.replacedByLog(fate) {
-		_ = body.Close()
-		return f.again(fate, true, false)
+	// A previous log that does not answer leaves it to the fate, which is of a read of the Pod where one can be read.
+	if !previous {
+		if replaced, _ := f.replacedByLog(fate); replaced {
+			_ = body.Close()
+			return f.again(fate, true, false)
+		}
 	}
 	if !f.attach(body) {
 		f.end = context.Canceled
@@ -624,27 +683,47 @@ func (f *containerFollow) wait(d time.Duration) bool {
 // opened is the stream of a followed container as it was opened: body where the name still stands for that container. Where another stands there, it is the
 // previous log, where that is the container's, or the line that says of the gap for a stream that resumes; a first open with neither is one to try again. pod
 // is the Pod as it was read after body was opened, where the source is of one Pod. Without it, one is read only where the pod watch does not know the
-// container, or still names it as running for a stream that is opened again: the watch does not explain why the earlier one ended.
+// container, or still names it for a stream that is opened again: the watch may be late, also in saying that it exited.
 func (f *containerFollow) opened(body io.ReadCloser, pod *corev1.Pod) (io.ReadCloser, error) {
 	f.uid = f.req.pod
 	fate, known := f.seen()
+	read := false
 	switch {
 	case pod != nil:
-		if read, ok := fateInPod(pod, f.req.target.container); ok {
-			fate, known = read, true
+		if told, ok := fateInPod(pod, f.req.target.container); ok {
+			fate, known, read = told, true, true
 		}
-	case !known || f.req.resume != nil && fate.instance == f.req.instance && fate.running:
+	case !known || f.req.resume != nil && fate.instance == f.req.instance:
 		// A Pod that cannot be read says nothing of its containers: what the watch has told, or the log by name, is what there is.
 		f.ended = f.k.gets.mark()
-		if read, ok, _ := f.look(); ok {
-			fate, known = read, true
+		if told, ok, _ := f.look(); ok {
+			fate, known, read = told, true, true
 		}
 	}
 	if f.uid == "" && known {
 		f.uid = fate.pod
 	}
 	replaced := known && fate.instance != "" && fate.instance != f.req.instance
-	if !replaced && (!known || !f.replacedByLog(fate)) {
+	byLog := false
+	if !replaced && known {
+		var doubt error
+		if byLog, doubt = f.replacedByLog(fate); doubt != nil && !read {
+			// The previous log did not answer. That is no "no": the Pod is asked, and where it cannot be read for now, the opening is tried again.
+			f.ended = f.k.gets.mark()
+			told, ok, err := f.look()
+			switch {
+			case ok:
+				fate, replaced = told, told.instance != "" && told.instance != f.req.instance
+			case err != nil && !apierrors.IsForbidden(err) && !apierrors.IsUnauthorized(err):
+				_ = body.Close()
+				return nil, doubt
+			}
+		}
+	}
+	if f.req.resume != nil && read && fate.instance == f.req.instance && !fate.running && !byLog {
+		f.k.gets.hold(holdKey(f.req), f.k.clock.Now())
+	}
+	if !replaced && !byLog {
 		f.src = bufio.NewReaderSize(&goneGuard{src: body}, lineBuffer)
 		return body, nil
 	}

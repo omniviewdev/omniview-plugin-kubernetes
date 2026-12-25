@@ -141,6 +141,9 @@ func (k *logKind) stream(base context.Context, log logging.Logger, req openReque
 		defer close(done)
 		sent := false
 		err := k.lend(base, req.route, func(nativeCtx context.Context, client kubernetes.Interface) error {
+			if req.follows() && req.resume != nil && k.gets.held(holdKey(req), k.clock.Now()) {
+				return errAnotherContainer // tried again later, or replaced by the next container once the pod watch tells of it
+			}
 			body, err := client.CoreV1().Pods(target.namespace).GetLogs(target.pod, logOptions(req)).Stream(nativeCtx)
 			if err != nil {
 				return err

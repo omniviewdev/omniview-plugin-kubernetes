@@ -1,11 +1,16 @@
 package logs
 
 import (
+	"net/http"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
 )
 
@@ -37,8 +42,9 @@ func (r *workloadRig) replacedTwice(c *fakeContainer) {
 func (r *workloadRig) saysOnlyTheGap(id string, lines int) {
 	r.t.Helper()
 	r.advances("the old container to be done with", func() bool {
-		n := len(r.h.Texts(id))
-		return n > lines || n == lines && r.h.State(id) == logsv2.StateEnded
+		got := r.h.Texts(id)
+		later := slices.ContainsFunc(got, func(line string) bool { return strings.Contains(line, "third") })
+		return later || len(got) > lines || len(got) == lines && r.h.State(id) == logsv2.StateEnded
 	})
 	got := r.h.Texts(id)
 	require.Len(r.t, got, lines, "%q", got)
@@ -113,4 +119,84 @@ func TestAStreamThatIsCutAfterItsContainerExitedAsksWhichContainerHasTheName(t *
 	r.saysOnlyTheGap(id, 3)
 	pods.Modify(next)
 	r.restartsWithTheThird(id, 3)
+}
+
+// The watch is late and still says that the old container exited, and the log of the one before the new one is gone, as it is once a newer container has
+// ended: only the Pod can say whose lines the name stands for.
+func TestAStreamOfAnExitedContainerAsksThePodWhoHasTheName(t *testing.T) {
+	r, c, pods, id := followedWeb(t)
+	pods.Modify(webPod("web-1", crashLooping("app", "Error", 1), scheduled("node-b")))
+	r.shows(id, "node-b")
+	c.current.exit()
+	r.h.WaitState(id, logsv2.StateReconnecting)
+	r.replacedTwice(c)
+	r.kubelet.mu.Lock()
+	c.previous = nil
+	r.kubelet.mu.Unlock()
+	next := webPod("web-1", restarted("app", 3, "Error", 1))
+	pods.api.holds(next, false)
+
+	// The stream that is opened again says the gap after the SDK's own two lines of a stream that resumes.
+	r.saysOnlyTheGap(id, 5)
+	pods.Modify(next)
+	r.restartsWithTheThird(id, 5)
+}
+
+// A previous log that cannot be read does not say that the name is still this container's.
+func TestAPreviousLogThatFailsIsNotTakenForNoReplacement(t *testing.T) {
+	r := newWorkloadRig(t, webPod("web-1"))
+	c := r.kubelet.container("ns", "web-1", "app")
+	r.kubelet.writeNumbered(c, "first", 1, 2)
+	r.kubelet.rotate(c)
+	r.kubelet.writeNumbered(c, "second", 1, 2)
+	r.kubelet.mu.Lock()
+	c.previousStatus = http.StatusInternalServerError
+	r.kubelet.mu.Unlock()
+	next := webPod("web-1", restarted("app", 2, "Error", 1))
+	// The list of the pods has the old container; a GET has the new one.
+	r.api.mu.Lock()
+	r.api.stale, r.api.staleGets = next, 100
+	r.api.mu.Unlock()
+	id := idOf("web-1", "app")
+
+	r.start(resourceDeployments, "web")
+	pods := r.api.watcher("pods")
+	r.advances("the first opening to be refused", func() bool {
+		return len(r.h.Texts(id)) > 0 || r.h.State(id) == logsv2.StateReconnecting
+	})
+	require.Empty(t, r.h.Texts(id), "nothing of the new container is the old one's")
+	pods.Modify(next)
+
+	r.advances("the new container to be read", func() bool { return len(r.h.Texts(id)) >= 2 })
+	got := r.h.Texts(id)
+	assert.Contains(t, got[len(got)-2], "second 000001", "%q", got)
+}
+
+// An exited container whose stream is opened again and brings nothing is not opened again for a while, which doubles, so that a crash loop does not have
+// its Pod read at every try.
+func TestAnOpeningOfAnExitedContainerThatBroughtNothingWaits(t *testing.T) {
+	r := newKindRig(t)
+	c := r.kubelet.container("ns", "web-1", "app")
+	r.kubelet.writeNumbered(c, "line", 1, 1)
+	r.kubelet.setPod(testPod("web-1", crashLooping("app", "Error", 1)))
+	c.current.exit()
+	request := r.request("web-1", "app", func(open *logsv2.OpenRequest) {
+		open.Resume = &logsv2.Resume{After: time.Date(2026, 11, 22, 10, 0, 1, 0, time.UTC), SkipAt: 1}
+	})
+	// reads is how often the Pod was read after the clock moved by wait and the stream was opened.
+	reads := func(wait time.Duration) int {
+		r.clock.Advance(wait)
+		if stream, err := r.open(request); err == nil {
+			require.NoError(t, stream.Close())
+		} else {
+			require.Equal(t, "UNAVAILABLE", resourcev2.ErrorCode(err), "tried again, as any stream that brought nothing")
+		}
+		return len(r.kubelet.Gets())
+	}
+	assert.Equal(t, 1, reads(0))
+	assert.Equal(t, 1, reads(0), "at once again")
+	assert.Equal(t, 1, reads(9*time.Second))
+	assert.Equal(t, 2, reads(time.Second), "after ten seconds")
+	assert.Equal(t, 2, reads(19*time.Second), "and then after twice that")
+	assert.Equal(t, 3, reads(time.Second))
 }
