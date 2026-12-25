@@ -570,8 +570,9 @@ describe('useKindDetailPage: an object that is read and not followed', () => {
     return mount().result.current.source.view?.operation;
   };
 
-  it('says in the header that the object is not followed, why, and what reads it again', () => {
-    expect(said({})).toEqual({ title: 'Not followed', state: 'paused', text: 'You may not list Deployments in namespace checkout. Refresh reads this Deployment again.' });
+  // The header draws the text alone, cut to its room: it starts with the fact. The reason is the slot's name.
+  it('says in the header that the object is not followed and what reads it again, and why in the name of the slot', () => {
+    expect(said({})).toEqual({ title: 'Not followed: you may not list Deployments in namespace checkout', state: 'paused', text: 'Not followed. Refresh to read again.' });
   });
 
   it('says it once, and on no tab of its own', () => {
@@ -585,7 +586,7 @@ describe('useKindDetailPage: an object that is read and not followed', () => {
   });
 
   it('says that nothing was read by a Refresh the host did not read for', () => {
-    expect(said({ unread: true })).toMatchObject({ text: 'Nothing new was read yet. Press Refresh again in a few seconds.' });
+    expect(said({ unread: true })).toMatchObject({ text: 'Not read yet. Try again in a few seconds.' });
   });
 
   it('leaves the slot to a read that failed', () => {

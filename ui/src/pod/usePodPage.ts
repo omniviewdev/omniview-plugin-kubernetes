@@ -198,7 +198,7 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
           shell,
           debug,
           remove,
-          objectOperation: terminating ? DELETION_IN_PROGRESS : unfollowedOperation(view, podDefinition.kind, podDefinition.nouns.other, namespace),
+          objectOperation: terminating ? DELETION_IN_PROGRESS : unfollowedOperation(view, podDefinition.nouns.other, namespace),
           visual,
           resolve: detailTarget,
           release: releaseFact(release, pod.metadata.labels),

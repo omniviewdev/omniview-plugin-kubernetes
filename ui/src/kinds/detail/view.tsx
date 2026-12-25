@@ -76,21 +76,20 @@ function sectionsOf(overview: KindOverview, resolve: Resolve): readonly DetailSe
 }
 
 /**
- * The header's word, the same on every tab, for an object read by its name alone, which does not change on the page by itself (`KindObjectView.unfollowed`). A read that failed has the slot to itself.
+ * The header's word, the same on every tab, for an object read by its name alone, which does not change on the page by itself (`KindObjectView.unfollowed`). The header draws the text alone, so it starts with the fact; the
+ * reason is the slot's name. A read that failed has the slot to itself.
  */
-export function unfollowedOperation({ unfollowed, refreshing, unread, failure }: KindObjectView, kind: string, plural: string, namespace: string | undefined): PageOperation | undefined {
+export function unfollowedOperation({ unfollowed, refreshing, unread, failure }: KindObjectView, plural: string, namespace: string | undefined): PageOperation | undefined {
   if (!unfollowed || failure !== undefined) {
     return undefined;
   }
 
-  const title = 'Not followed';
+  const title = `Not followed: you may not list ${plural}${namespace === undefined ? '' : ` in namespace ${namespace}`}`;
   if (refreshing) {
     return { title, state: 'running', text: 'Refreshing…', progress: 'indeterminate' };
   }
 
-  const where = namespace === undefined ? '' : ` in namespace ${namespace}`;
-  const text = unread ? 'Nothing new was read yet. Press Refresh again in a few seconds.' : `You may not list ${plural}${where}. Refresh reads this ${kind} again.`;
-  return { title, state: 'paused', text };
+  return { title, state: 'paused', text: unread ? 'Not read yet. Try again in a few seconds.' : 'Not followed. Refresh to read again.' };
 }
 
 /** Construct the selected tab's element, not its data. The host mounts it only when the tab is shown. */

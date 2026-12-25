@@ -226,7 +226,7 @@ export function useKindDetailPage(
           kind: kind.kind, namespace, age, resolve, visual, containers,
           commands: danger === undefined ? sessions.commands : { ...sessions.commands, danger },
           layer,
-          operation: sessions.operation ?? (terminating ? DELETION_IN_PROGRESS : unfollowedOperation(view, kind.kind, kind.nouns.other, namespace)),
+          operation: sessions.operation ?? (terminating ? DELETION_IN_PROGRESS : unfollowedOperation(view, kind.nouns.other, namespace)),
           ownerTabs: primaryTab && objectTabContent(primaryTab, plugin, view, readableRoute, connection.unambiguous),
           secondaryTabs: {
             ...(secondaryTab && objectTabContent(secondaryTab, plugin, view, readableRoute, connection.unambiguous)),

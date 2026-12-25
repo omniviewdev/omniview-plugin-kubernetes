@@ -136,6 +136,9 @@ export function useKindObjectSource(kind: { readonly type: string; readonly deta
 
 const NO_RECORDS: readonly HostRecord[] = [];
 
+/** How long after the host answers a Refresh a read may still begin to be told, before the page says that nothing was read. The host tells no time for this. */
+const UNREAD_AFTER_MS = 500;
+
 /**
  * What a refusal of the catalog or of the target took back (a denial of the chain that admitted the read, whatever the binding still says: the runtime keeps the last catalog and target beside the error of a read again, and the binding
  * stays `ready` on the delivery it had). It ends on a delivery of the binding (`generation` past the one the refusal saw, on a `ready` binding) and on nothing else: an answer to a request to read again says only that the host took the request,
@@ -294,6 +297,14 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
   if (answered !== undefined && (answered.binding !== bindingKey || answered.generation !== object.generation || bound.phase !== 'ready')) {
     setAnswered(undefined);
   }
+
+  // The host's events may come a moment after its answer: nothing is said of the answer before that moment is over.
+  const [quietlyAnswered, setQuietlyAnswered] = useState<typeof answered>(undefined);
+  useEffect(() => {
+    if (answered === undefined) return undefined;
+    const moment = setTimeout(() => setQuietlyAnswered(answered), UNREAD_AFTER_MS);
+    return () => clearTimeout(moment);
+  }, [answered]);
   const refresh = useCallback(async () => settled(async () => {
     setRereading(phase === 'ready' ? { binding: bindingKey, generation, loading: false } : undefined);
     try {
@@ -372,7 +383,7 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
     deleteGeneration: deleteTarget === undefined ? undefined : delivery,
     deleted: state.kind === 'empty' && shown?.identity === identity && shown.authority === target.data?.target.authority,
     unfollowed,
-    unread: unfollowed && answered !== undefined,
+    unread: unfollowed && answered !== undefined && quietlyAnswered === answered,
     withdrawn,
     live: followed,
     refreshing,

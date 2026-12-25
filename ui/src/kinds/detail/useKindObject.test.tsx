@@ -1241,11 +1241,18 @@ describe('a Refresh of an object that is not followed', () => {
     return { record, ...render() };
   };
 
+  // The host's events may come a moment after its answer: nothing is said before that moment is over.
+  const aMoment = () => act(() => vi.advanceTimersByTimeAsync(1_000));
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
   it('says nothing was read when the host answers and delivers nothing, until a delivery comes', async () => {
     const { record, result, rerender } = shown();
     expect(result.current.unread).toBe(false);
 
     await act(() => result.current.refresh());
+    expect(result.current.unread).toBe(false);
+    await aMoment();
     expect(result.current.unread).toBe(true);
 
     answer({ ...refused, once: { object: record }, generation: 2 });
@@ -1253,15 +1260,19 @@ describe('a Refresh of an object that is not followed', () => {
     expect(result.current.unread).toBe(false);
   });
 
-  it('does not say it while the host reads', async () => {
+  it('does not say it, not even for a moment, of a read that begins just after the answer', async () => {
     const { record, result, rerender } = shown();
     await act(() => result.current.refresh());
+    const said = [result.current.unread];
 
     answer({ ...refused, once: { object: record, read: 'loading' }, generation: 1 });
     rerender({});
-
-    expect(result.current.unread).toBe(false);
+    said.push(result.current.unread);
     expect(result.current.refreshing).toBe(true);
+    await aMoment();
+    said.push(result.current.unread);
+
+    expect(said).toEqual([false, false, false]);
   });
 
   it('tries the followed read again, and follows the object once that one is let', async () => {
