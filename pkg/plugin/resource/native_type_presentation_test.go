@@ -599,6 +599,17 @@ func TestNativeConditionsWithNoStatusAreSaidSo(t *testing.T) {
 	require.Empty(t, hint.Status)
 	require.Nil(t, read(map[string]any{"type": word, "message": word, "status": map[string]any{"type": "object"}}), "a status that cannot be drawn is not none")
 	require.Nil(t, read(map[string]any{"type": word}), "a name alone says nothing")
+	require.Nil(t, read(map[string]any{"type": word, "message": word, "status": map[string]any{"type": "string", "format": "byte"}}), "a status that is withheld is not none")
+
+	free := func(keyword string, value any) *resourcev2.ConditionsHint {
+		item := map[string]any{"type": "object", "properties": map[string]any{"type": word, "message": word}, keyword: value}
+		_, hint := newNativeSchema(map[string]any{"type": "object", "properties": map[string]any{"status": map[string]any{"type": "object", "properties": map[string]any{
+			"conditions": map[string]any{"type": "array", "items": item},
+		}}}}).status()
+		return hint
+	}
+	require.Nil(t, free("x-kubernetes-preserve-unknown-fields", true), "an item that keeps unknown fields may hold a status")
+	require.Nil(t, free("allOf", []any{map[string]any{"properties": map[string]any{"status": map[string]any{"type": "string"}}}}), "a branch declares it")
 
 	custom := nativeType{GVR: schema.GroupVersionResource{Group: "example.com", Version: "v1", Resource: "widgets"}, Definition: &nativeDefinitionHints{Conditions: hint}}
 	require.Empty(t, nativeTypePresentation(custom).StatusConditions)

@@ -108,6 +108,22 @@ func (s *nativeSchema) scalar(path resourcev2.FieldPath) bool {
 	return ok && nativeScalar(at)
 }
 
+// lacks says that no schema of the place declares a member of this name, whatever it says of it, and none leaves one
+// free to be there. Where the visits are spent it is not known, and so not said.
+func (s *nativeSchema) lacks(at nativePlace, name string) bool {
+	if s.visits == 0 || len(at) == 0 {
+		return false
+	}
+	for _, schema := range at {
+		properties, _ := schema["properties"].(map[string]any)
+		additional := schema["additionalProperties"]
+		if _, declared := properties[name]; declared || schema["x-kubernetes-preserve-unknown-fields"] == true || additional != nil && additional != false {
+			return false
+		}
+	}
+	return true
+}
+
 // status reads what the schema declares under status: a phase word, and conditions with at least a type and a status, or a
 // type and something to say of it where they declare no status at all (each is then listed while it holds).
 func (s *nativeSchema) status() (phase bool, conditions *resourcev2.ConditionsHint) {
@@ -133,7 +149,7 @@ func (s *nativeSchema) status() (phase bool, conditions *resourcev2.ConditionsHi
 	}
 	if hint.Status == "" {
 		// A status that the schema declares and that cannot be drawn is not the same as none.
-		if _, declared := s.member(item, "status"); declared || hint.Reason == "" && hint.Message == "" {
+		if !s.lacks(item, "status") || hint.Reason == "" && hint.Message == "" {
 			return phase, nil
 		}
 		hint.WithoutStatus = true
