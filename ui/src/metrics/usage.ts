@@ -16,18 +16,18 @@ const HOUR = { durationMs: 3_600_000, stepMs: 60_000 } as const;
 const PRIORITY = 12;
 
 const HISTORY_NONE = 'No points in the last hour.';
-/** Why a signal has no history. One that no source reads (`unsupported`) is not said in words: its chart says that it needs a source. */
-const HISTORY_WORDS: Readonly<Record<Exclude<SignalStatus, 'unsupported'>, string>> = {
+/** The statuses of a history that are the source's: none reads it, or the one that does refused or did not answer. They are not said in words: the chart says that it needs a source, and the host says what it knows of one. */
+const OF_THE_SOURCE: ReadonlySet<SignalStatus | undefined> = new Set(['unsupported', 'denied', 'failed']);
+/** Why a signal has no history, otherwise. */
+const HISTORY_WORDS: Readonly<Record<Exclude<SignalStatus, 'unsupported' | 'denied' | 'failed'>, string>> = {
   ok: HISTORY_NONE,
   missing: HISTORY_NONE,
-  denied: 'The data source refused.',
-  failed: UNREAD,
   invalid_context: UNREAD,
   invalid_mapping: UNREAD,
   ambiguous: UNREAD,
 };
 
-/** A chart that says the connection has no source to read its history from. A host that offers one draws its way in over it; one that does not draws it empty. */
+/** A chart that says it has no history from a source: the connection has none, or the one it has refused or did not answer. A host draws over it the way to add one, or the source's state; one that does not know the member draws it empty. */
 type ChartNeedingSource = Extract<DetailSection, { readonly kind: 'chart' }> & { readonly needsSource: 'metrics' };
 
 /** The one subject of a page: the host's own record of the object, never one rebuilt from its body. None without it, so nothing is asked. */
@@ -100,12 +100,12 @@ export function usePodHistory(pluginID: string, record: HostRecord | undefined):
         format: (value: number) => amount(value, unit),
       };
     };
-    // With no source for any of them the page asks for one in one place.
-    const sourceless = RESOURCES.every(({ signal }) => query.resultOf(subject, signal)?.status === 'unsupported');
+    // With nothing from a source for any of them the page says so in one place.
+    const sourceless = RESOURCES.every(({ signal }) => OF_THE_SOURCE.has(query.resultOf(subject, signal)?.status));
     for (const resource of RESOURCES) {
       const { label, signal } = resource;
       const result = query.resultOf(subject, signal);
-      if (result?.status === 'unsupported') {
+      if (result !== undefined && OF_THE_SOURCE.has(result.status)) {
         if (!sourceless || resource === RESOURCES[0]) {
           const chart: ChartNeedingSource = { ...chartOf(resource, []), ...(sourceless ? { id: 'history', title: 'Last hour' } : {}), needsSource: 'metrics' };
           charts.push(chart);
@@ -118,7 +118,7 @@ export function usePodHistory(pluginID: string, record: HostRecord | undefined):
       // A `null` is a gap and stays one. A value whose source said no time has no place on a chart.
       const points: LineChartSeries['points'] = series?.times.flatMap((time, at) => (time === null ? [] : [{ timeMs: time / 1000, value: series.values[at] ?? null }])) ?? [];
       if (!points.some(({ value }) => value !== null)) {
-        without.push({ label, words: result === undefined ? (query.phase === 'ready' || query.phase === 'error' ? UNREAD : 'Still reading history.') : HISTORY_WORDS[result.status] });
+        without.push({ label, words: result === undefined ? (query.phase === 'ready' || query.phase === 'error' ? UNREAD : 'Still reading history.') : HISTORY_WORDS[result.status as keyof typeof HISTORY_WORDS] });
         continue;
       }
 

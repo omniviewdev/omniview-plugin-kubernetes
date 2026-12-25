@@ -131,29 +131,24 @@ describe('CPU and memory on the Pod page', () => {
     expect(section(sections, 'usage')).toMatchObject({ items: [{ value: '120 mCPU' }, { value: '96 MiB' }] });
   });
 
-  it('asks for a source for the one that has none, and nothing while it is still reading or was refused', () => {
+  it('leaves to the source what it has none of, or cannot answer, and says of the rest in words', () => {
     host.history = { 'cpu.usage': series([1, 2]), 'memory.working_set': refused('unsupported') };
     expect(charts(podSections())).toEqual([expect.objectContaining({ id: 'history-cpu' }), expect.objectContaining({ id: 'history-memory', title: 'Memory, last hour', needsSource: 'metrics' })]);
     cleanup();
 
-    host.history = both(refused('denied'));
+    // A source that refused or did not answer is the host's to say: its state, and the way to it.
+    host.history = { 'cpu.usage': refused('denied'), 'memory.working_set': refused('failed') };
+    expect(charts(podSections())).toEqual([expect.objectContaining({ id: 'history', needsSource: 'metrics' })]);
+    cleanup();
+
+    host.history = { 'cpu.usage': series([null, null]), 'memory.working_set': refused('ambiguous') };
     expect(charts(podSections())).toEqual([]);
+    expect(section(podSections(), 'history')).toMatchObject({ rows: [{ label: 'CPU', cell: { text: 'No points in the last hour.' } }, { label: 'Memory', cell: { text: 'Could not be read.' } }] });
     cleanup();
 
     host.history = {};
     host.phase = 'loading';
     expect(charts(podSections())).toEqual([]);
-  });
-
-  it('says a data source that refused, and one with no point, apart', () => {
-    host.history = { 'cpu.usage': refused('denied'), 'memory.working_set': series([null, null]) };
-
-    expect(section(podSections(), 'history')).toMatchObject({
-      rows: [
-        { label: 'CPU', cell: { text: 'The data source refused.' } },
-        { label: 'Memory', cell: { text: 'No points in the last hour.' } },
-      ],
-    });
   });
 
   it('a null point is a gap', () => {
