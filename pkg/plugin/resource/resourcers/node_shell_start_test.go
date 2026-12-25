@@ -71,7 +71,9 @@ func TestTheNodeShellStartReachesItsTerminalOnce(t *testing.T) {
 	told := terminalTakes(wait, true)
 	_, err := newTestNodeResourcer().ExecuteAction(t.Context(), nil, nodeShellStart(t, params))
 	require.NoError(t, err)
-	assert.Equal(t, nodewait.Answer{Approved: true, Start: nodewait.Start{Image: "busybox:1.37.0", Namespace: "kube-system"}}, <-told)
+	answered := <-told
+	assert.True(t, answered.Approved)
+	assert.Equal(t, nodewait.Start{Image: "busybox:1.37.0", Namespace: "kube-system"}, answered.Start)
 
 	_, err = newTestNodeResourcer().ExecuteAction(t.Context(), nil, nodeShellStart(t, params))
 	assert.Equal(t, "CONFLICT", resource.ErrorCode(err), "no terminal waits for a second yes")
