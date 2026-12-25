@@ -23,7 +23,7 @@ const missing = (row: ReleaseRow, name: string) => <MissingValue name={name} rea
 const faceOf = (row: ReleaseRow, stale = false) => { const shown = standingFace(row.status, row.stuck === true); return stale && shown.role === 'progress' ? face('progress', shown.label) : shown; };
 const releaseColumns = (connection: Connection, now: string, link: (row: ReleaseRow) => LinkTarget, read: Read, stale: boolean): readonly DataTableColumn<ReleaseRow>[] => [
   {
-    id: 'name', header: 'Release', fit: 'id', lead: 26, sortKey: nameOf, text: row => row.name,
+    id: 'name', header: 'Release', fit: 'id', lead: 28, sortKey: nameOf, text: row => row.name,
     cell: row => <IdentityCell name={row.name} to={link(row)} lead={<ResourceGlyph {...releaseGlyph(connection, row.visual)} size={20} tone="blue" />} />,
   },
   { id: 'namespace', header: 'Namespace', fit: 'flex', required: true, sortKey: row => row.namespace, text: placeIn, cell: placeIn },

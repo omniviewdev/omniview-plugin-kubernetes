@@ -131,7 +131,7 @@ func actions() []sdkaction.Descriptor {
 		{
 			ID: removeAction, Group: "helm", Order: 40, Label: "Remove source", Description: "Remove the source from this machine.",
 			Scope: sdkaction.ScopePlugin, Effect: sdkaction.EffectWrite, Hidden: true, DeadlineSeconds: 60, Presentation: page, ParamsSchema: about(nil, "name"),
-			Confirmation: &sdkaction.Confirmation{Title: "Remove {params.name}?", Message: "Helm loses it too.", Label: "Remove"},
+			Confirmation: &sdkaction.Confirmation{Title: "Remove chart source {params.name}?", Message: "On this computer. Helm loses it too.", Label: "Remove"},
 		},
 		{
 			ID: checkAction, Group: "inspection", Order: 50, Label: "Check a login", Description: "Try a login against the source, without storing it.",

@@ -42,7 +42,33 @@
   }
 
   .pick {
-    inline-size: clamp(152px, 14vw, 208px);
+    inline-size: clamp(140px, 11vw, 208px);
+  }
+
+  /* For a screen reader alone. */
+  .unseen {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .stand {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ov-spacing-8);
+    min-inline-size: 0;
+  }
+
+  /* What a press on the row of a cluster does. */
+  .next {
+    display: inline-flex;
+    align-items: center;
+    white-space: nowrap;
+    gap: var(--ov-spacing-4);
+    color: var(--ov-link);
   }
 
   /* The line under the title, from where its words begin. */
