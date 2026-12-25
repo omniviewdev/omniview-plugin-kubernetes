@@ -116,7 +116,7 @@ function ChangeCard({ facts, act }: { readonly facts: ReleaseFacts; readonly act
   const change = valueOf(head.change);
   const settled = head === deployed && valueOf(health)?.word === 'Ready';
   const chart = act.link.chart;
-  const rows = [...(change ? changeRows(change, chart) : head.change.state === 'absent' && chartLine(head) ? [{ label: 'Chart', value: chartLine(head) }] : []),
+  const rows = [...(change ? changeRows(change, chart) : head.change.state === 'absent' && chartLine(head) ? [{ label: 'Chart', value: chart && head.version ? <Link to={chart(head.version)}>{chartLine(head)}</Link> : chartLine(head) }] : []),
     ...(head.hooks ?? []).map(({ name, events, status }) => ({ id: `${name}:${events}`, label: `${events} hook`, value: <Status {...statusProps(hookFace(status))}>{`${name} · ${status}`}</Status> })),
     ...(settled && newer && chart ? [{ label: 'Newer chart', value: <Link to={chart(newer.version)} label={`Chart ${newer.version}`}>{newer.version}</Link> }] : [])];
   return <FactsCard title={change || head.change.state !== 'absent' ? `Changed in ${rev(head.number)}` : `Installed as ${rev(head.number)}`} meta={head.at && when(head.at, now)}>

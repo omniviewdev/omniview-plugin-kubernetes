@@ -12,9 +12,9 @@ export function refusalOf(error: unknown): Refusal {
   const [field, message] = Object.entries(fields ?? {})[0] ?? [];
   return { code: code ?? type, message: message ?? detail, field };
 }
-/** What an action is about: a release that is there, or for an install the type in one namespace. */
+/** What an action is about: a release that is there, or a type: for an install that in one namespace, for charts that of all sources. */
 export type Subject = HostRecord | { readonly route: HostRecord['route']; readonly typeTarget: TypeActionTarget };
-const requestFor = (plugin: string, subject: Subject, action: string, input: Value) =>
+export const requestFor = (plugin: string, subject: Subject, action: string, input: Value) =>
   ({ pluginID: plugin, request: { route: subject.route, action, input, ...('typeTarget' in subject ? { typeTarget: subject.typeTarget } : { reference: subject.record.reference }) } });
 
 type Input = Readonly<Record<string, number | string | boolean | readonly string[]>>;

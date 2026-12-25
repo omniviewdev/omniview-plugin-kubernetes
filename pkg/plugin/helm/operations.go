@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
@@ -13,7 +11,6 @@ import (
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
-	"helm.sh/helm/v3/pkg/cli"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -99,15 +96,10 @@ func (h *HelmAncillary) Action(ctx context.Context, c *clients.ClientSet, r reso
 	case ReleaseType, RepositoryType, ChartType:
 		resourceType = t
 	}
-	if r.TypeTarget != nil {
-		if r.Reference.Address.Type != "" || r.Reference.Address.ID != "" || r.Reference.Address.Provider != "" || r.Reference.Address.Authority != "" || len(r.Reference.Address.Scope) != 0 || r.Reference.Incarnation != nil {
-			return resource.Value{}, resource.NewError("INVALID_REQUEST", "Helm action requires exactly one target")
-		}
-		t = r.TypeTarget.Type
-		if _, e := actionNamespace(r); e != nil {
-			return resource.Value{}, e
-		}
-	} else if e := validateReference(r.Reference); e != nil {
+	if r.TypeTarget != nil { // The types here have only actions on one object.
+		return resource.Value{}, resource.NewError("INVALID_REQUEST", "Helm action requires exactly one target")
+	}
+	if e := validateReference(r.Reference); e != nil {
 		return resource.Value{}, e
 	}
 	descriptors, e := h.GetActions(ctx, c, t)
@@ -142,58 +134,4 @@ func (h *HelmAncillary) Action(ctx context.Context, c *clients.ClientSet, r reso
 		return h.chart.Action(ctx, c, r)
 	}
 	return resource.Value{}, fmt.Errorf("unknown Helm type")
-}
-func (h *HelmAncillary) Mutate(ctx context.Context, c *clients.ClientSet, r resource.MutationRequest) (resource.Record, error) {
-	if e := validateReference(r.Reference); e != nil {
-		return resource.Record{}, e
-	}
-	if r.Operation == "delete" && r.Reference.Address.Type != RepositoryType {
-		return resource.Record{}, resource.NewError("UNSUPPORTED", "Helm resource deletion is only available for repositories")
-	}
-	if r.ExpectedRevision != nil {
-		return resource.Record{}, fmt.Errorf("Helm conditional mutations unsupported")
-	}
-	if r.Operation == "delete" {
-		f, e := loadRepoFile()
-		if e != nil {
-			return resource.Record{}, e
-		}
-		if !f.Remove(r.Reference.Address.ID) {
-			return resource.Record{}, fmt.Errorf("repository not found")
-		}
-		if e = f.WriteFile(repoFile(), 0600); e != nil {
-			return resource.Record{}, e
-		}
-		if rmErr := os.Remove(filepath.Join(cli.New().RepositoryCache, r.Reference.Address.ID+"-index.yaml")); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-			h.release.log.Debugw("Helm repository index cache removal failed", "repo", r.Reference.Address.ID)
-			h.release.log.Warnw("Helm repository index cache removal failed",
-				"error_class", diag.ClassifyError(rmErr, false).Class)
-		}
-		return helmRecord(r.Reference, map[string]interface{}{"name": r.Reference.Address.ID})
-	}
-	if r.Operation != "create" || r.Reference.Address.Type != RepositoryType {
-		return resource.Record{}, fmt.Errorf("unsupported Helm mutation")
-	}
-	params, e := nativeObject(r.Input)
-	if e != nil {
-		return resource.Record{}, e
-	}
-	if params == nil {
-		params = make(map[string]interface{})
-	}
-	params["name"] = r.Reference.Address.ID
-	input, e := resource.ValueFromNative(params)
-	if e != nil {
-		return resource.Record{}, e
-	}
-	values := []string{r.Reference.Address.Scope[0].Value}
-	target := &resource.TypeActionTarget{
-		Provider: r.Reference.Address.Provider, Authority: r.Reference.Address.Authority, Type: r.Reference.Address.Type,
-		Scope: resource.QueryScope{{Dimension: r.Reference.Address.Scope[0].Dimension, Match: resource.ScopeOneOf, Values: &values}},
-	}
-	v, e := h.Action(ctx, c, resource.ActionRequest{Route: r.Route, TypeTarget: target, Action: "add", Input: input})
-	if e != nil {
-		return resource.Record{}, e
-	}
-	return resource.Record{Reference: r.Reference, Body: v.Map["data"], Representation: helmRepresentationDescriptor(), Coverage: resource.Coverage{Kind: "complete"}}, nil
 }

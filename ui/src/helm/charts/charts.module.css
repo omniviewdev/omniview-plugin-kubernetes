@@ -1,0 +1,188 @@
+@layer ov.plugin {
+  /* The catalog: its header and search, then the charts, which take what is left of the pane. */
+  .page {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: var(--ov-spacing-12);
+    min-inline-size: 0;
+    min-block-size: 0;
+  }
+
+  .results {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    min-inline-size: 0;
+    min-block-size: 0;
+  }
+
+  .cards {
+    flex: 1 1 0;
+    padding: var(--ov-spacing-4);
+    overflow: auto;
+    min-block-size: 0;
+  }
+
+  .table {
+    display: grid;
+    flex: 1 1 0;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    min-block-size: 0;
+  }
+
+  .message {
+    display: grid;
+    flex: 1;
+    place-content: center;
+  }
+
+  .search {
+    inline-size: clamp(200px, 22vw, 320px);
+  }
+
+  .pick {
+    inline-size: clamp(152px, 14vw, 208px);
+  }
+
+  /* The line under the title, from where its words begin. */
+  .summary {
+    overflow: hidden;
+    padding-inline-start: 44px;
+    color: var(--ov-fg-muted);
+    font-size: var(--ov-fs-12);
+    line-height: var(--ov-lh-16);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .more {
+    padding: var(--ov-spacing-4) var(--ov-spacing-8);
+  }
+
+  .version {
+    inline-size: 240px;
+  }
+
+  .chips {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ov-spacing-4);
+    min-inline-size: 0;
+  }
+
+  /* What a chart is stands before what it does, and only the second gives way. */
+  .about {
+    display: flex;
+    align-items: center;
+    min-inline-size: 0;
+  }
+
+  .about > .chips {
+    flex: none;
+  }
+
+  .about > .chips:not(:empty) {
+    margin-inline-end: var(--ov-spacing-8);
+  }
+
+  .faults {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--ov-spacing-8) var(--ov-spacing-16);
+  }
+
+  .foot {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--ov-spacing-8);
+    min-inline-size: 0;
+  }
+
+  .foot > .chips {
+    flex: none;
+  }
+
+  .clip {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .copied {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ov-spacing-4);
+    max-inline-size: 100%;
+    min-inline-size: 0;
+  }
+
+  .mono {
+    font-family: var(--ov-font-code);
+    font-size: var(--ov-fs-12);
+    line-height: var(--ov-lh-16);
+  }
+
+  /* A text beside the facts about it. */
+  .detail {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 320px;
+    align-items: start;
+    gap: var(--ov-spacing-24);
+  }
+
+  .prose {
+    max-inline-size: 860px;
+  }
+
+  .column {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--ov-spacing-20);
+    min-inline-size: 0;
+  }
+
+  /* Two panes that fill the tab: the values and their fields, or the files and one of them. */
+  .panes {
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr);
+    gap: var(--ov-spacing-16);
+    block-size: 100%;
+    min-block-size: 0;
+  }
+
+  .panes[data-files] {
+    grid-template-columns: 260px minmax(0, 1fr);
+  }
+
+  .pane {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ov-spacing-8);
+    min-inline-size: 0;
+    min-block-size: 0;
+  }
+
+  .whole {
+    composes: pane;
+    block-size: 100%;
+  }
+
+  .body {
+    display: grid;
+    flex: 1 1 0;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    min-block-size: 0;
+    overflow: hidden;
+    border: 1px solid var(--ov-border-subtle);
+    border-radius: var(--ov-radius-control);
+  }
+
+  .document {
+    display: grid;
+    block-size: 60vh;
+  }
+}

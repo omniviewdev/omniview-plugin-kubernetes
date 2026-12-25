@@ -1124,7 +1124,7 @@ describe('an upgrade and an install', () => {
       fireEvent.click([...document.querySelectorAll('button')].find(item => item.textContent.startsWith('2.10.0'))!);
       await settle();
       await press('Values');
-      expect(planned().at(-1)).toEqual({ source: 'repository', repository: 'northstar', chart: 'checkout', version: '2.10.0', ...rest });
+      expect(planned().at(-1)).toEqual({ source: 'repository', repository: 'northstar', mark: 'mark-of-northstar', chart: 'checkout', version: '2.10.0', ...rest });
       await goTo('Chart');
       await pick('Registry');
       await field('Reference', 'oci://registry.example.com/charts/checkout');
@@ -1138,6 +1138,20 @@ describe('an upgrade and an install', () => {
       await press('Values');
       expect(planned().at(-1)).toEqual({ source: 'oci', reference: 'oci://registry.example.com/charts/checkout', version: '2.10.0', ...rest });
       expect(planned()).toHaveLength(3);
+    });
+
+    it('plans no upgrade with a source whose name another address took, until a person chooses again', async () => {
+      serve(fresh(upgrades.plan()));
+      const link = { source: 'repo:northstar', chart: 'checkout', version: '2.10.0' }, mark = upgrades.repository('northstar').mark;
+      await show('helm-upgrade', { ...link, mark: 'mark-of-another' });
+      expect([isOff('Values'), said().includes('Source changed')]).toEqual([true, true]);
+      expect(planned()).toEqual([]);
+      await choose('Repository', 'northstar');
+      expect(said()).not.toContain('Source changed');
+      cleanup();
+      await show('helm-upgrade', { ...link, mark });
+      await press('Values');
+      expect(planned()).toMatchObject([{ repository: 'northstar', chart: 'checkout', version: '2.10.0', mark }]);
     });
 
     it('asks for the version where a repository is a registry, and refuses a range there', async () => {
@@ -1676,7 +1690,7 @@ describe('an upgrade and an install', () => {
       serve(fresh(installs.plan()));
       await show('helm-install');
       await choose('Repository', 'northstar');
-      expect(listed()).toEqual(['checkoutTakes the orders of a shop2.10.0', 'otherDeprecated0.3.0']);
+      expect(listed()).toEqual(['CHcheckoutTakes the orders of a shop2.10.0', 'OTotherDeprecated0.3.0']);
       expect(said()).toContain('Index 2 days old');
       expect(document.body.innerHTML).not.toContain('pictures.example.com');
       fireEvent.change(document.querySelector('input[aria-label="Find a chart"]')!, { target: { value: 'ord' } });
@@ -1714,12 +1728,12 @@ describe('an upgrade and an install', () => {
       expect(call.mock.calls.some(([{ request }]) => request.action === 'get-readme')).toBe(false);
       await press('Readme of checkout');
       vi.useRealTimers();
-      const link = await vi.waitFor(() => { const found = [...document.querySelectorAll('section[aria-label="Readme of checkout"] [role="link"]')].find(item => item.textContent.includes('Site')); expect(found).toBeDefined(); return found!; }, 4000);
+      const link = await vi.waitFor(() => { const found = [...document.querySelectorAll('section[aria-label="Readme of checkout"] a')].find(item => item.textContent.includes('Site')); expect(found).toBeDefined(); return found!; }, 4000);
       expect(call.mock.calls.map(([{ request }]) => request).filter(({ action }) => action === 'get-readme').map(({ input }) => valueToJSON(input!))).toEqual([{ version: '2.10.0' }]);
       expect(document.querySelector('section[aria-label="Readme of checkout"] img, section[aria-label="Readme of checkout"] script')).toBeNull();
       await act(async () => { fireEvent.click(link); });
       expect(write).toHaveBeenCalledWith('https://example.com/docs');
-      expect(said()).toContain('Address copied');
+      expect(said()).toContain('Copied https://example.com/docs');
       vi.unstubAllGlobals();
       stubWindow();
     });
@@ -1729,7 +1743,7 @@ describe('an upgrade and an install', () => {
       expect(asked()).toHaveLength(1);
       expect(asked()[0]).toMatchObject({ typeTarget: { provider: 'kubernetes', type: 'helm:releases', scope: [{ dimension: 'namespace', match: 'oneOf', values: ['shop'] }] } });
       expect('reference' in asked()[0]!).toBe(false);
-      expect(inputs()[0]).toEqual({ name: 'checkout', source: 'repository', repository: 'northstar', chart: 'checkout', version: '2.10.0', values: '', createNamespace: false, skipCrds: false, wait: 'workloads', timeoutSeconds: 300, onFailure: 'leave' });
+      expect(inputs()[0]).toEqual({ name: 'checkout', source: 'repository', repository: 'northstar', mark: 'mark-of-northstar', chart: 'checkout', version: '2.10.0', values: '', createNamespace: false, skipCrds: false, wait: 'workloads', timeoutSeconds: 300, onFailure: 'leave' });
       expect(start).not.toHaveBeenCalled();
     });
 
@@ -1897,9 +1911,18 @@ describe('an upgrade and an install', () => {
       expect(JSON.stringify(params())).not.toContain('s3cret');
     });
 
+    it('plans no install with a source whose name another address took, also in a tab that comes back', async () => {
+      serve(fresh(installs.plan()));
+      const link = { repository: 'northstar', chart: 'checkout', version: '2.10.0', step: 'review' };
+      await show('helm-install', { ...link, mark: 'mark-of-another' });
+      expect([isOff('Values'), said().includes('Source changed')]).toEqual([true, true]);
+      await press('Values');
+      expect(call.mock.calls.filter(([{ request }]) => request.action === 'helm.release.install.plan')).toEqual([]);
+    });
+
     it('takes a chart from the address, so that a list of charts can lead here', async () => {
       serve(fresh(installs.plan()));
-      await show('helm-install', { repository: 'northstar', chart: 'checkout', version: '2.10.0' });
+      await show('helm-install', { repository: 'northstar', mark: 'mark-of-northstar', chart: 'checkout', version: '2.10.0' });
       expect(isOff('Values')).toBe(false);
       await press('Values');
       await rest();

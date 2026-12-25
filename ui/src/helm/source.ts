@@ -95,8 +95,11 @@ export function useNow(newest?: string, counting = false): string {
   const [now, setNow] = useState(() => new Date().toISOString());
   const young = counting || (newest !== undefined && Date.parse(now) - Date.parse(newest) < 60_000);
   useEffect(() => {
-    const timer = window.setInterval(() => { setNow(new Date().toISOString()); }, young ? 1000 : 30_000);
-    return () => { window.clearInterval(timer); };
+    const tick = () => { setNow(new Date().toISOString()); }, timer = window.setInterval(tick, young ? 1000 : 30_000);
+    // A tab that is hidden has no clock, and begins this again when it is shown.
+    const shown = window.setTimeout(tick, 0);
+    window.addEventListener('focus', tick);
+    return () => { window.clearInterval(timer); window.clearTimeout(shown); window.removeEventListener('focus', tick); };
   }, [young]);
   return newest && Date.parse(newest) > Date.parse(now) ? newest : now;
 }

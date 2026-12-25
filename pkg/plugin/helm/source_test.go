@@ -29,6 +29,7 @@ import (
 	"helm.sh/helm/v3/pkg/repo"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
+	"github.com/omniview/kubernetes/pkg/plugin/helmsources"
 )
 
 func digestOf(data []byte) string {
@@ -90,6 +91,24 @@ func TestAPackageComesWithWhatItsSourceSays(t *testing.T) {
 		_, err := FetchChart(t.Context(), ref)
 		require.Equal(t, "NOT_FOUND", resource.ErrorCode(err), name)
 	}
+}
+
+// Without encryption and without a digest anybody on the way can give another package.
+func TestAnIndexCannotNameAPackageThatNobodyCanCheck(t *testing.T) {
+	asked := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { asked++; _, _ = w.Write([]byte("package")) }))
+	defer server.Close()
+	fetch := func(repository, digest string) error {
+		configured(t, &repo.Entry{Name: "lab", URL: repository}, &repo.ChartVersion{URLs: []string{server.URL + "/web.tgz"}, Digest: digest})
+		_, err := FetchChart(t.Context(), web)
+		return err
+	}
+	err := fetch("https://127.0.0.1/charts", "")
+	require.Equal(t, "UNSUPPORTED", resource.ErrorCode(err))
+	require.ErrorContains(t, err, "without a digest")
+	require.Zero(t, asked)
+	require.NoError(t, fetch("https://127.0.0.1/charts", digestOf([]byte("package"))))
+	require.NoError(t, fetch(server.URL, ""), "the repository itself has no encryption")
 }
 
 func TestALoginStaysWithItsRepository(t *testing.T) {
@@ -208,7 +227,7 @@ func TestVersionsOfAChartWithALongHistory(t *testing.T) {
 	}
 	require.NoError(t, os.Remove(path))
 	require.NoError(t, index.WriteFile(path, 0o600))
-	value, err := NewChartResourcerWithActions(zap.NewNop().Sugar()).executeGetVersions(t.Context(), "lab", "web")
+	value, err := NewChartResourcerWithActions(zap.NewNop().Sugar()).executeGetVersions(t.Context(), "lab", "web", "")
 	require.NoError(t, err)
 	data := value.Map["data"].Map
 	require.Equal(t, "300", data["total"].Int)
@@ -258,9 +277,14 @@ func TestARepositoryCannotSendTheClientAnywhere(t *testing.T) {
 	own.StartTLS()
 	entry := &repo.Entry{URL: own.URL, InsecureSkipTLSverify: true}
 	entry.CertFile, entry.KeyFile = certificateOf(t)
+	authority := filepath.Join(t.TempDir(), "ca")
+	require.NoError(t, os.WriteFile(authority, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: other.Certificate().Raw}), 0o600))
 	fetch := func() error { _, err := fetchPackage(t.Context(), entry, own.URL+"/web.tgz"); return err }
 
 	to = other.URL
+	require.Error(t, fetch(), "only the server of the repository goes without verification")
+	require.Contains(t, certificates, "own")
+	entry.CAFile = authority
 	require.NoError(t, fetch())
 	require.NotContains(t, certificates, "other", "the certificate of a repository goes to it alone")
 	require.Contains(t, certificates, "own")
@@ -304,5 +328,29 @@ func TestAPublicRepositoryLeadsToNoPrivateAddress(t *testing.T) {
 	}
 	for name, public := range map[string]bool{"8.8.8.8": true, "2606:4700::1111": true, "10.0.0.1": false, "192.168.1.1": false, "100.64.0.1": false, "::1": false, "fd00::1": false, "0.0.0.0": false, "::ffff:10.0.0.1": false, "169.254.169.254": false} {
 		require.Equal(t, public, isPublic(netip.MustParseAddr(name)), name)
+	}
+}
+
+// A page can stay open while its source is removed and another one takes the name.
+func TestAChartIsNotFetchedFromAnAddressThatTookTheName(t *testing.T) {
+	asked := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { asked++; _, _ = w.Write([]byte("package")) }))
+	defer server.Close()
+	configured(t, &repo.Entry{Name: "lab", URL: server.URL + "/charts"}, &repo.ChartVersion{URLs: []string{"web-1.0.0.tgz"}})
+	other, same := web, web
+	other.Mark, same.Mark = helmsources.AddressMark("https://gone.test/charts"), helmsources.AddressMark(server.URL+"/charts")
+	for name, fetch := range map[string]func(host.ChartRef) error{
+		"plan": func(ref host.ChartRef) error { _, err := FetchChart(t.Context(), ref); return err },
+		"page": func(ref host.ChartRef) error {
+			_, err := FetchIndexed(t.Context(), ref, "web-1.0.0.tgz", "")
+			return err
+		},
+	} {
+		asked = 0
+		err := fetch(other)
+		require.Equal(t, "CONFLICT", resource.ErrorCode(err), name)
+		require.ErrorContains(t, err, "Source changed", name)
+		require.Zero(t, asked, name)
+		require.NoError(t, fetch(same), name)
 	}
 }

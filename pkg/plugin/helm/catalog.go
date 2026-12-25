@@ -2,19 +2,20 @@ package helm
 
 import (
 	"context"
+	"github.com/omniview/kubernetes/pkg/plugin/helmsources"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 )
 
 func HelmResourceGroup() resource.ResourceGroup {
-	return resource.ResourceGroup{ID: "helm", Name: "Helm", Icon: "SiHelm", Resources: []string{ReleaseType, RepositoryType, ChartType}}
+	return resource.ResourceGroup{ID: "helm", Name: "Helm", Icon: "SiHelm", Resources: []string{ReleaseType, RepositoryType, ChartType, helmsources.Type}}
 }
 func helmRepresentationDescriptor() resource.Representation {
 	return resource.Representation{ID: helmRepresentation, Revision: "1"}
 }
 func HelmResourceTypes() []resource.ResourceType {
-	out := make([]resource.ResourceType, 0, 3)
+	out := make([]resource.ResourceType, 0, 4)
 	for _, token := range []string{ReleaseType, RepositoryType, ChartType} {
 		dimensions := []resource.Dimension{{Name: "domain"}}
 		if token == ReleaseType {
@@ -29,9 +30,6 @@ func HelmResourceTypes() []resource.ResourceType {
 			scope = append(scope, resource.ScopeConstraint{Dimension: dimension.Name, Match: resource.ScopeAny})
 		}
 		capabilities := []resource.Capability{{Operation: resource.OperationGet, Scope: scope}, {Operation: resource.OperationAction, Scope: scope}, {Operation: resource.OperationEnumerate, Scope: scope}}
-		if token == RepositoryType {
-			capabilities = append(capabilities, resource.Capability{Operation: resource.OperationCreate, Scope: scope}, resource.Capability{Operation: resource.OperationDelete, Scope: scope})
-		}
 		descriptor := resource.ResourceType{
 			Type:                  token,
 			DisplayName:           map[string]string{ReleaseType: "Release", RepositoryType: "Repository", ChartType: "Chart"}[token],
@@ -51,7 +49,7 @@ func HelmResourceTypes() []resource.ResourceType {
 		}
 		out = append(out, descriptor)
 	}
-	return out
+	return append(out, helmsources.ResourceType())
 }
 
 func (h *HelmAncillary) ResolveSchema(ctx context.Context, c *clients.ClientSet, request resource.SchemaRequest) (resource.SchemaBinding, error) {
@@ -72,6 +70,7 @@ func (h *HelmAncillary) ResolveSchema(ctx context.Context, c *clients.ClientSet,
 
 func HelmResourceDefinitions() map[string]resource.ResourceDefinition {
 	return map[string]resource.ResourceDefinition{
+		helmsources.Type: helmsources.Definition(),
 		ReleaseType: {
 			ColumnDefs: []resource.ColumnDefinition{
 				{

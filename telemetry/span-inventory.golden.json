@@ -204,6 +204,7 @@
       "name": "kubernetes.helm.action",
       "files": [
         "pkg/plugin/helm/operations.go",
+        "pkg/plugin/helmsources/type.go",
         "pkg/plugin/resource/helm_releases.go"
       ],
       "attributes": [

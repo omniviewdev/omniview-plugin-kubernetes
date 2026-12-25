@@ -195,7 +195,7 @@ function around(body: Fields, objects: readonly Placed[], release: ReleaseName):
     add(id, { state: face('info', seen ? `${type} · ${seen.ready + seen.notReady ? `${seen.ready}/${seen.ready + seen.notReady} ready` : 'no endpoints'}` : type), facts: portsOf(item.ports), ...(seen ? { endpoints: { ready: seen.ready, notReady: seen.notReady } } : {}) });
     for (const name of seen?.pods ?? []) {
       const pod = made.find(({ ref }) => ref.kind === 'Pod' && ref.name === name && (ref.namespace ?? homeOf(release)) === item.namespace);
-      if (pod) edges.push({ from: id, to: pod.id, kind: 'selects', proof: 'An endpoint of the Service names this Pod. Only a ready Pod is offered traffic.' });
+      if (pod) edges.push({ from: id, to: pod.id, kind: 'selects', proof: 'An endpoint of the Service names this Pod.' });
     }
   }
   for (const item of valueOf(ingresses) ?? []) {

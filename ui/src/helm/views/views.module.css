@@ -29,6 +29,7 @@
     gap: var(--ov-spacing-16);
     min-inline-size: 0;
     min-block-size: 0;
+    container: docked / inline-size;
   }
 
   .list {
@@ -47,8 +48,25 @@
     overflow: hidden;
   }
 
+  /* The bar of a refresh beside its count. */
+  .progress {
+    inline-size: 160px;
+  }
+
   .panel[hidden] {
     display: none;
+  }
+
+  /* Without room for both, the panel stands in the place of the list until it is closed. */
+  @container docked (max-width: 640px) {
+    .panel {
+      flex: 1 1 0;
+      min-inline-size: 0;
+    }
+
+    .list:has(~ .panel:not([hidden])) {
+      display: none;
+    }
   }
 
   /* Focus lands on the panel when it opens. It is a place, not a control. */
@@ -136,6 +154,31 @@
     display: inline-flex;
     align-items: center;
     gap: var(--ov-spacing-4);
+  }
+
+  /* A group with its chevron: the button's own inset stands before the text of the column. */
+  .folded {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ov-spacing-4);
+    max-inline-size: calc(100% + var(--ov-spacing-8));
+    margin-inline-start: calc(-1 * var(--ov-spacing-8));
+  }
+
+  /* The box of a row alone: its words name it, and the row shows them already. */
+  .box {
+    display: block;
+    inline-size: 24px;
+    block-size: 24px;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  /* A row under the one that it belongs to. */
+  .unfolded {
+    display: block;
+    min-inline-size: 0;
+    padding-inline-start: var(--ov-spacing-24);
   }
 
   .moved {
@@ -409,6 +452,25 @@
     padding: var(--ov-spacing-8) var(--ov-spacing-12);
   }
 
+  /* All stages of an install stand side by side in a window of 1280 px. More of them scroll, with a bar in the colours of the page. */
+  .stages {
+    min-inline-size: 0;
+  }
+
+  .stages > * {
+    overflow-y: hidden;
+    scrollbar-color: var(--ov-border-control) var(--ov-bg-editor);
+  }
+
+  .stages > * > * {
+    flex-basis: 140px;
+  }
+
+  /* A cell is as wide as its longest word, and the table scrolls where that is too much. */
+  .readmeText :is(th, td) {
+    overflow-wrap: break-word;
+  }
+
   .evidence {
     display: grid;
     grid-template-rows: minmax(0, 1fr);
@@ -467,5 +529,29 @@
       border-block-start: 1px solid var(--ov-border-popup);
       border-inline-start: 0;
     }
+  }
+
+  .written {
+    margin-block: var(--ov-spacing-8);
+    font-family: var(--ov-font-code);
+    font-size: var(--ov-fs-12);
+    line-height: var(--ov-lh-16);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  /* What was copied stays in sight, however far down the link is. */
+  .said {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    padding-block: var(--ov-spacing-4);
+    overflow-wrap: anywhere;
+    background: var(--ov-bg);
+  }
+
+  .wholeText {
+    display: grid;
+    block-size: 60vh;
   }
 }

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/omniview/kubernetes/pkg/plugin/helmsources"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/kubetest"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
@@ -53,13 +54,16 @@ func TestReleaseContentActionsAreNotOfferedToAgents(t *testing.T) {
 func TestHelmRegisteredActionsMatchCatalog(t *testing.T) {
 	h := NewHelmAncillary(zap.NewNop().Sugar())
 	wantOpenWorld := map[string][]string{
-		RepositoryType: {"refresh-repository", "add"},
+		RepositoryType: {"refresh-repository"},
 		ChartType:      {"get-values", "get-readme", "get-chart-detail"},
 	}
 	wantPrimary := map[string][]string{
-		RepositoryType: {"refresh-repository", "add"},
+		RepositoryType: {"refresh-repository"},
 	}
 	for _, registration := range h.Registrations() {
+		if registration.Type == helmsources.Type {
+			continue // It has a test of its own.
+		}
 		descriptors, err := h.GetActions(context.Background(), nil, registration.Type)
 		require.NoError(t, err)
 		require.NotEmpty(t, registration.Actions)
@@ -89,9 +93,6 @@ func TestHelmRegisteredActionsMatchCatalog(t *testing.T) {
 			}
 			if descriptor.OpenWorld {
 				openWorld = append(openWorld, descriptor.ID)
-			}
-			if registration.Type == RepositoryType && descriptor.ID == "add" {
-				require.False(t, descriptor.AgentEligible(), "add accepts repository credentials")
 			}
 			if registration.Type != ReleaseType {
 				continue
@@ -148,65 +149,6 @@ func TestHelmRefreshRepositoryUsesOnlyCatalogID(t *testing.T) {
 	index, err := repo.LoadIndexFile(indexPath)
 	require.NoError(t, err)
 	require.Contains(t, index.Entries, "fixture")
-
-	_, err = h.Mutate(context.Background(), nil, resource.MutationRequest{
-		Reference: request.Reference, Operation: "delete", Input: resource.Value{Kind: "null"},
-	})
-	require.NoError(t, err, "removing release deletion must not remove repository deletion")
-	remaining, err := loadRepoFile()
-	require.NoError(t, err)
-	require.False(t, remaining.Has("fixture"))
-	require.NoFileExists(t, indexPath)
-}
-
-func TestHelmTypeActionScopeAndInputAdmission(t *testing.T) {
-	h := NewHelmAncillary(zap.NewNop().Sugar())
-	const typ = RepositoryType
-	dimension, value, id := "domain", helmLocalDomain, "add"
-	values := []string{value}
-	target := &resource.TypeActionTarget{Type: typ, Scope: resource.QueryScope{{Dimension: dimension, Match: resource.ScopeOneOf, Values: &values}}}
-	request := resource.ActionRequest{TypeTarget: target, Action: id, Input: resource.Value{Kind: "map"}}
-	_, err := actionNamespace(request)
-	require.NoError(t, err)
-	_, err = h.Action(context.Background(), nil, request)
-	require.Equal(t, "INVALID_REQUEST", resource.ErrorCode(err), "missing explicit name must fail before native work")
-	request.Reference.Address = resource.ResourceAddress{Type: typ, ID: "fabricated", Scope: []resource.ScopeEntry{{Dimension: dimension, Value: value}}}
-	_, err = h.Action(context.Background(), nil, request)
-	require.Equal(t, "INVALID_REQUEST", resource.ErrorCode(err))
-	request.TypeTarget = nil
-	_, err = h.Action(context.Background(), nil, request)
-	require.Equal(t, "INVALID_REQUEST", resource.ErrorCode(err), "type action cannot use instance reference")
-	request.Reference = resource.ResourceReference{}
-	request.TypeTarget = target
-	values = append(values, "other")
-	_, err = actionNamespace(request)
-	require.Equal(t, "INVALID_REQUEST", resource.ErrorCode(err))
-	target.Scope[0] = resource.ScopeConstraint{Dimension: dimension, Match: resource.ScopeAny}
-	_, err = actionNamespace(request)
-	require.Equal(t, "INVALID_REQUEST", resource.ErrorCode(err))
-}
-
-func TestHelmTypeActionInputCannotWidenNativeScope(t *testing.T) {
-	h := NewHelmAncillary(zap.NewNop().Sugar())
-	const typ = RepositoryType
-	dimension, selected, action := "domain", helmLocalDomain, "add"
-	values := []string{selected}
-	request := resource.ActionRequest{
-		TypeTarget: &resource.TypeActionTarget{Type: typ, Scope: resource.QueryScope{{Dimension: dimension, Match: resource.ScopeOneOf, Values: &values}}},
-		Action:     action,
-		Input: resource.Value{Kind: "map", Map: map[string]resource.Value{
-			"name":    {Kind: "string", String: "native-name"},
-			"chart":   {Kind: "string", String: "unused"},
-			"url":     {Kind: "string", String: "https://unused.example"},
-			dimension: {Kind: "string", String: "other"},
-		}},
-	}
-	_, err := h.Action(context.Background(), nil, request)
-	require.Equal(t, "INVALID_REQUEST", resource.ErrorCode(err), "scope mismatch must fail before native client access")
-	request.Input.Map[dimension] = resource.Value{Kind: "string", String: selected}
-	actualNamespace, err := actionNamespace(request)
-	require.NoError(t, err)
-	require.Empty(t, actualNamespace)
 }
 
 func TestHelmActionDiagnostics(t *testing.T) {
