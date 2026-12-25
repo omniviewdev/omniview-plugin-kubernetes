@@ -160,7 +160,11 @@ func (p *kubernetesProvider) acquireNativeCatalog(ctx context.Context, connectio
 			hint = &resourcev2.NativeAuthorityHint{Scheme: nativeClusterIdentityScheme, ID: *identity, Continuity: resourcev2.ContinuityConnectionLocal}
 		}
 	}
-	if previous != nil && previous.identityHint != nil && (hint == nil || hint.ID != previous.identityHint.ID) {
+	// An identity that may no longer be read is unknown, not another one: what was read before is what a later UID is compared with.
+	if hint == nil && previous != nil {
+		hint = previous.identityHint
+	}
+	if previous != nil && previous.identityHint != nil && hint.ID != previous.identityHint.ID {
 		return nil, false, resourcev2.NewError("RESET_REQUIRED", "Native Kubernetes backing identity changed; reconnect before acquiring resources")
 	}
 	// What the definition watch has read is part of what was read: the digest below covers it.
