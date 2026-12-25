@@ -482,6 +482,13 @@ func broken(l *upgradeLab) {
 	}
 }
 
+// says is the last message of a run for the host, which is also the text of the run.
+func (l *upgradeLab) says(want string) {
+	l.t.Helper()
+	r := l.Run(shop)
+	expect(l.t, []any{r.shown(releaseAt).Message, r.Object()["text"]}, []any{want, want})
+}
+
 func TestAFailedUpgradeIsRolledBack(t *testing.T) {
 	l := newUpgradeLab(t, nil)
 	o := upgradeOptions()
@@ -495,6 +502,7 @@ func TestAFailedUpgradeIsRolledBack(t *testing.T) {
 	expect(t, []string{l.status(2), l.status(3), l.status(4)}, []string{"superseded", "failed", "deployed"})
 	expect(t, run["rollback"].(map[string]any)["state"], succeeded)
 	expect(t, run["recovery"], map[string]any{"possible": false})
+	l.says(outcomeOf(run)["text"].(string) + " Rolled back to r2 (r4).")
 	t.Log(outcomeOf(run)["text"])
 }
 
@@ -504,6 +512,7 @@ func TestAFailedUpgradeIsLeft(t *testing.T) {
 	broken(l)
 	run := l.does(plan)
 	expect(t, []any{run["state"], outcomeOf(run)["rolledBack"], run["rollback"]}, []any{failed, "no", nil})
+	l.says(outcomeOf(run)["text"].(string))
 	expect(t, []string{l.color("a"), l.status(2), l.status(3)}, []string{"green", "deployed", "failed"})
 }
 
@@ -523,6 +532,7 @@ func TestARollbackAfterAFailureKeepsItsPromises(t *testing.T) {
 			}
 			run := l.does(plan)
 			expect(t, []any{run["state"], outcomeOf(run)["code"], outcomeOf(run)["rolledBack"]}, []any{failed, "hookFailed", "no"})
+			l.says(outcomeOf(run)["text"].(string) + " Rollback not needed. r3 failed, r2 deployed.")
 			expect(t, []string{l.color("a"), l.status(2), l.status(3), l.status(4)}, []string{"blue", "deployed", "failed", "none"})
 		})
 	})
@@ -539,6 +549,7 @@ func TestARollbackAfterAFailureKeepsItsPromises(t *testing.T) {
 			run := l.does(plan)
 			expect(t, []any{run["state"], outcomeOf(run)["rolledBack"], run["rollback"]}, []any{stopped, "no", nil})
 			expect(t, []string{l.status(2), l.status(3), l.status(4)}, []string{"deployed", "failed", "none"})
+			l.says("Stopped in Omniview. No rollback. r3 failed, r2 deployed.")
 		})
 	})
 	t.Run("a stop during the rollback", func(t *testing.T) {
@@ -559,6 +570,7 @@ func TestARollbackAfterAFailureKeepsItsPromises(t *testing.T) {
 			run := l.does(plan)
 			expect(t, []any{run["state"], outcomeOf(run)["code"], outcomeOf(run)["rolledBack"]}, []any{failed, "applyFailed", stopped})
 			expect(t, []string{l.status(3), l.status(4), l.color("extra")}, []string{"failed", "failed", "extra"})
+			l.says(outcomeOf(run)["text"].(string) + " Rollback stopped. r4 failed, r2 deployed.")
 		})
 	})
 	t.Run("an object without an answer", func(t *testing.T) {
@@ -575,6 +587,7 @@ func TestARollbackAfterAFailureKeepsItsPromises(t *testing.T) {
 			}
 			run := l.does(plan)
 			expect(t, []any{outcomeOf(run)["unknown"], outcomeOf(run)["rolledBack"], l.status(4)}, []any{int64(1), refused, "none"})
+			l.says(outcomeOf(run)["text"].(string) + " Rollback refused. A request without an answer can still change 1 object. r3 failed, r2 deployed.")
 		})
 	})
 	t.Run("another client in between", func(t *testing.T) {
@@ -594,6 +607,20 @@ func TestARollbackAfterAFailureKeepsItsPromises(t *testing.T) {
 			if state := run["state"]; state != stopped || l.color("a") != "green" || run["rollback"] != nil {
 				t.Errorf("%s", printed(run))
 			}
+			l.says(outcomeOf(run)["text"].(string))
+		})
+	})
+	t.Run("another client during the rollback", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			l := newUpgradeLab(t, nil)
+			plan := l.plans(o, ofRepository("extra: true"))
+			broken(l)
+			l.once("patch configmaps a", func() { // The upgrade's own patch comes first.
+				l.once("patch configmaps a", func() { l.record(5, common.StatusDeployed, second) })
+			})
+			run := l.does(plan)
+			expect(t, outcomeOf(run["rollback"].(map[string]any))["code"], "takenOver")
+			l.says(outcomeOf(run)["text"].(string) + " Rollback stopped.")
 		})
 	})
 }

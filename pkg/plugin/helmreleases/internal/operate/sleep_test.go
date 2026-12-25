@@ -173,6 +173,7 @@ func TestATimerThatIsFirstAfterASleepStartsNoRollback(t *testing.T) {
 			<-l.Run(shop).done
 			out := outcomeOf(l.seen())
 			expect(t, []any{out["code"], out["rolledBack"], l.status(3), l.status(4)}, []any{"timedOut", refused, "failed", "none"})
+			l.says("Timed out while the computer slept. Rollback refused. " + notAlone + " r3 failed, r2 deployed.")
 		})
 	}
 }
@@ -242,6 +243,7 @@ func TestARollbackAfterAFailureDoesNotGoOnAfterALongSleep(t *testing.T) {
 		back := run["rollback"].(map[string]any)
 		expect(t, []any{run["state"], outcomeOf(run)["code"], outcomeOf(run)["rolledBack"]}, []any{failed, "applyFailed", failed})
 		expect(t, []any{outcomeOf(back)["code"], l.status(4), l.color("a")}, []any{"timedOut", "failed", "green"})
+		l.says(outcomeOf(run)["text"].(string) + " Rollback failed. " + outcomeOf(back)["text"].(string) + " r4 failed, r2 deployed.")
 	})
 }
 

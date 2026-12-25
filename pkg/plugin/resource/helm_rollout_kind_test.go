@@ -96,6 +96,7 @@ func TestKindARunShowsItsPods(t *testing.T) {
 			if failure == "rollback" {
 				require.Equal(t, "succeeded", last["outcome"].(map[string]any)["rolledBack"], mustJSON(t, last["outcome"]))
 				require.NotNil(t, rolled(t, last["rollback"], "web-set"))
+				require.Equal(t, "Not ready: DaemonSet/web-set and Deployment/web within 1 minute. Rolled back to r1 (r3).", last["text"])
 			}
 			require.NotContains(t, mustJSON(t, last), "Back-off pulling")
 			l.tells(last, "", "web", "web-set")
