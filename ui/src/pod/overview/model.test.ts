@@ -10,7 +10,8 @@ import { imageTail, type ContainerRow } from '../../podspec/containers';
 import type { VolumeRow } from '../../podspec/volumes';
 import { podDetail, toPodDetail } from '../data/object';
 
-import { containerStateOf, containersOf, podOverview, utcStamp, type ConditionRow, type PodOverview, type TagModel } from './model';
+import type { ConditionRow } from '../../kinds/detail/conditions';
+import { containerStateOf, containersOf, podOverview, utcStamp, type PodOverview, type TagModel } from './model';
 
 // The oracle is the cluster: each Pod below is an object a real API server (kube-apiserver v1.35.0 on kind v0.30.0) served, from the Pods list's fixtures
 // (`../../kinds/pods/fixtures/pods-table.json`: the slice fixture and the extra states, with the cells kubectl printed for each) and from `fixtures/rich.json` (one Pod made to hold every section:
@@ -46,7 +47,7 @@ const containerLine = (row: ContainerRow): string =>
   [
     row.name,
     dash(row.image),
-    dash(row.ports),
+    dash(row.ports?.join(', ')),
     dash(row.resources),
     row.state === undefined ? '—' : `${row.state.word} (${row.state.role ?? 'plain'})`,
     row.ready === undefined ? '—' : row.ready ? 'Yes' : 'No',
@@ -514,5 +515,15 @@ describe('the containers of a Pod by kind, as the commands that act on one conta
     const rows = overviewOf(rich).containers;
     const pods = podDetail(hostRecord(rich));
     expect(containersOf(pods, 'regular').map(({ status, spec }) => [spec.name, containerStateOf(status?.state, pods.status.phase)?.word])).toEqual(rows.map((row) => [row.name, row.state?.word]));
+  });
+});
+
+describe('the conditions of a Pod that has finished', () => {
+  const conditions = ['PodReadyToStartContainers', 'Initialized', 'Ready', 'ContainersReady', 'PodScheduled'].map((type) => ({ type, status: type === 'Initialized' || type === 'PodScheduled' ? 'True' : 'False', reason: 'PodCompleted' }));
+  const roles = (phase: string) => podOverview(toPodDetail({ metadata: { name: 'p', namespace: 'n' }, status: { phase, conditions } })).conditions.map((found) => found.role);
+
+  it('say nothing is wrong with what a finished Pod no longer is', () => {
+    expect(roles('Succeeded')).toEqual(['info', 'healthy', 'info', 'info', 'healthy']);
+    expect(roles('Running')).toEqual(['attention', 'healthy', 'error', 'error', 'healthy']);
   });
 });

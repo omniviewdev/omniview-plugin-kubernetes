@@ -3,17 +3,19 @@ name: PR Validation
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+  # bump-host-packages.yml (on `main`) starts the checks of its pull request: what a job's own token pushes starts no `pull_request` run.
+  workflow_dispatch:
 
 concurrency:
-  group: pr-${{ github.event.pull_request.number }}
+  group: pr-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 # On feature/ui-next the plugin's ui/ is the new UI (decision A16 of omniviewdev/omniview). The host's `--kubernetes-checks` runner of `main` drives the
-# old UI, which this branch no longer builds, so the checks here are the plugin's own. They need nothing from the host but the packages vendored in
-# ui/vendor (hack/vendor-host.sh), so no npm dist-tag is a prerequisite of this job.
+# old UI, which this branch no longer builds, so the checks here are the plugin's own. They need nothing from the host but the published packages that
+# ui/pnpm-lock.yaml pins.
 jobs:
   ui:
     name: UI / ${{ matrix.task }}
@@ -42,7 +44,6 @@ jobs:
           cache: pnpm
           cache-dependency-path: ui/pnpm-lock.yaml
 
-      # The lockfile pins the integrity of the two vendored tarballs as well.
       - name: Install
         run: pnpm install --frozen-lockfile
 
@@ -93,6 +94,17 @@ jobs:
     needs: ui
     if: always()
     runs-on: ubuntu-latest
+    permissions:
+      statuses: write
     steps:
+      # GitHub does not show a dispatched run on the pull request of its commit; a commit status it does.
+      - name: Show a dispatched result on the pull request
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE: ${{ needs.ui.result == 'success' && 'success' || 'failure' }}
+        run: >-
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f context='UI checks (bump job)' -f state="$STATE"
+          -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
       - name: Require every UI job to succeed
         run: test "${{ needs.ui.result }}" = success

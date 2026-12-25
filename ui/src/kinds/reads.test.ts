@@ -4,6 +4,8 @@ import path from 'node:path';
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 import { describe, expect, it } from 'vitest';
 
+import { RESOURCES } from '../metrics/words';
+
 import { listReads, type KindDefinition, type KindRow } from './definition';
 import { deletionInProgress } from './delete';
 import { hostRecord, type Capture } from './testing';
@@ -52,13 +54,17 @@ function recorded(value: unknown, at: string, asked: Asked): unknown {
   });
 }
 
-/** Reads a record as its list does: the row, what each column shows and sorts by, the search, the filters and whether the object is going away. */
+/** Reads a record as its list does: the row, what each column shows and sorts by, what its usage is measured against, the search, the filters and whether the object is going away. */
 function readAsTheList<TRow extends KindRow>(kind: KindDefinition<TRow>, record: HostRecord): TRow {
   const row = kind.model.row(record);
   kind.model.searchText(row);
   for (const field of kind.fields) {
     field.sortValue(row);
     field.display(row);
+  }
+
+  for (const { id } of RESOURCES) {
+    kind.metrics?.bound(row, id);
   }
 
   kind.list.identity.tail(row);

@@ -199,9 +199,9 @@ func TestNativeCatalogAuthorityHintIsObservedAndConnectionLocal(t *testing.T) {
 			}
 			provider := &kubernetesProvider{
 				catalogs: map[string]*nativeCatalogSnapshot{}, logger: zap.NewNop().Sugar(),
-				connections: &kubeConnectionProvider{}, helmTypes: helm.HelmResourceTypes(),
+				connections: &kubeConnectionProvider{}, helmTypes: helmResourceTypes(),
 			}
-			provider.helmAncillary = helm.NewHelmAncillary(provider.logger, provider.nativeKinds)
+			provider.helmAncillary = helm.NewHelmAncillary(provider.logger)
 			connection := sdktypes.Connection{ID: "route"}
 			ctx := resourcev2.WithSession(context.Background(), resourcev2.Session{Connection: &connection})
 			err = provider.startNativeConnection(ctx, connection, &clients.ClientSet{

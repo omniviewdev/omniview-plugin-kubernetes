@@ -118,7 +118,7 @@ const refresh = vi.fn(async () => undefined);
 
 /** What the page's read answers for the workload: loaded and current, unless a test says otherwise. */
 function view(record: read.KindObjectView['record'], over: Partial<read.KindObjectView> = {}): read.KindObjectView {
-  return { state: { kind: 'loaded' }, failure: undefined, record, currentRecord: record, deleted: false, live: true, refreshing: false, connect, retry, refresh, ...over };
+  return { state: { kind: 'loaded' }, failure: undefined, record, currentRecord: record, deleted: false, unfollowed: false, live: true, refreshing: false, connect, retry, refresh, ...over };
 }
 
 /** The page of the workload as the host mounts it: the panel handle records what it is asked, and the header's Logs command is the one of its commands that has the id `logs`. */
@@ -221,8 +221,10 @@ describe.each(CASES)('the Logs command of a $kind\'s page', (kind) => {
   });
 });
 
-it.each([false, true])('leaves CronJob actions to the catalog when suspended is %s, without offering Logs', (suspend) => {
+it.each([false, true])('offers Logs beside the catalog actions of a CronJob that has run, suspended or not (%s)', (suspend) => {
   const cronjob = { kind: 'CronJob', page: 'cronjob', key: 'k8s:batch/cronjobs' };
-  const body = { spec: { schedule: '*/5 * * * *', suspend }, status: { active: [{ name: 'cart-api-1' }] } };
-  expect(mount(cronjob, body).commands).toBeUndefined();
+  const body = { spec: { schedule: '*/5 * * * *', suspend }, status: { lastScheduleTime: '2026-12-01T00:00:00Z' } };
+  const { commands, logs } = mount(cronjob, body);
+  expect(commands?.primary).toBeUndefined();
+  expect(logs?.disabledReason).toBeUndefined();
 });

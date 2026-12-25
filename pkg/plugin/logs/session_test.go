@@ -2,6 +2,7 @@ package logs
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"runtime"
@@ -174,6 +175,19 @@ func (r *workloadRig) deliver(id string, n int) []string {
 	return r.h.Texts(id)
 }
 
+// advances moves the clock of the SDK, a batch at a time, until done, in the real time that the cluster is given.
+func (r *workloadRig) advances(what string, done func() bool) {
+	r.t.Helper()
+	deadline := time.Now().Add(mustHappen)
+	for !done() {
+		if time.Now().After(deadline) {
+			r.t.Fatalf("waited in vain for %s", what)
+		}
+		r.h.Advance(logsv2.BatchDelay)
+		runtime.Gosched()
+	}
+}
+
 func idOf(pod, container string) string { return sourceID("ns", pod, container) }
 
 func TestASessionOverItsLimitStartsTheBestSourcesAndTheRestWaitForASlot(t *testing.T) {
@@ -255,32 +269,46 @@ func TestAPendingContainerStartsWhenItsPodRuns(t *testing.T) {
 	assert.Len(t, r.h.FlushLines(idOf("web-1", "app"), 2), 2)
 }
 
+// The end of the stream and the pod watch that tells of the restart arrive in either order: the watch may lag, and the stream is then opened again, by the
+// name of the container, before the plugin knows that another one stands there.
 func TestAContainerThatRestartsIsFollowedWithAMarkerThatSaysWhy(t *testing.T) {
-	r := newWorkloadRig(t, webPod("web-1"))
-	c := r.kubelet.container("ns", "web-1", "app")
-	r.kubelet.writeNumbered(c, "first", 1, 2)
-	id := idOf("web-1", "app")
+	for _, watchLags := range []bool{false, true} {
+		t.Run(fmt.Sprintf("the watch lags: %t", watchLags), func(t *testing.T) {
+			r := newWorkloadRig(t, webPod("web-1"))
+			c := r.kubelet.container("ns", "web-1", "app")
+			r.kubelet.writeNumbered(c, "first", 1, 2)
+			id := idOf("web-1", "app")
 
-	r.start(resourceDeployments, "web")
-	pods := r.api.watcher("pods")
-	require.Len(t, r.h.FlushLines(id, 2), 2)
+			r.start(resourceDeployments, "web")
+			pods := r.api.watcher("pods")
+			require.Len(t, r.h.FlushLines(id, 2), 2)
 
-	// The container dies and the kubelet starts another: a new log, a new container ID in the status,
-	// and the end of the stream that was open.
-	first := c.current
-	r.kubelet.rotate(c)
-	r.kubelet.writeNumbered(c, "second", 1, 2)
-	pods.Modify(webPod("web-1", restarted("app", 2, "OOMKilled", 137)))
-	first.end()
+			// The container dies and the kubelet starts another: a new log, a new container ID in the status,
+			// which the API server holds, and the end of the stream that was open.
+			first := c.current
+			r.kubelet.rotate(c)
+			r.kubelet.writeNumbered(c, "second", 1, 2)
+			next := webPod("web-1", restarted("app", 2, "OOMKilled", 137))
+			r.api.setPods(next)
+			if !watchLags {
+				pods.Modify(next)
+			}
+			first.end()
+			if watchLags {
+				r.advances("the stream to be opened again", func() bool { return len(r.reads("web-1")) > 1 })
+				pods.Modify(next)
+			}
 
-	texts := r.h.FlushLines(id, 5)
-	require.Len(t, texts, 5)
-	assert.Contains(t, texts[2], "restarted: OOMKilled (exit code 137)", "the marker says why, in the words of the status")
-	assert.Contains(t, texts[3], "second 000001")
-	assert.Contains(t, texts[4], "second 000002")
-	opens := r.reads("web-1")
-	require.Len(t, opens, 2)
-	assert.False(t, opens[1].Query.Has("tailLines") || opens[1].Query.Has("sinceTime"), "the new container is read from its start")
+			texts := r.h.FlushLines(id, 5)
+			require.Len(t, texts, 5, "%q", texts)
+			assert.Contains(t, texts[2], "restarted: OOMKilled (exit code 137)", "the marker says why, in the words of the status")
+			assert.Contains(t, texts[3], "second 000001")
+			assert.Contains(t, texts[4], "second 000002")
+			opens := r.reads("web-1")
+			last := opens[len(opens)-1].Query
+			assert.False(t, last.Has("tailLines") || last.Has("sinceTime"), "the new container is read from its start")
+		})
+	}
 }
 
 func TestAFailureOfAContainerIsPermanentOrTransientByItsClass(t *testing.T) {

@@ -64,17 +64,19 @@ export function usePodTerminalMenu(origin: TerminalMenuOriginV1): TerminalMenuOu
     podDefinition.type,
     podDefinition.kind,
   );
-  if (
-    !object ||
-    object.uid !== extensionScopeKey ||
-    !runningContainers(podDetail(currentRecord)).some(
+  if (!object || object.uid !== extensionScopeKey) return;
+  const pod = podDetail(currentRecord);
+  const debugging = runningContainers(pod, 'ephemeral');
+  // A debug session opened before its container ran names no instance (`pod/debug`): the running debug container of its name is the one it is in, which never restarts.
+  const known = containerID === 'pending'
+    ? debugging.some((target) => target.container === container)
+    : [...runningContainers(pod), ...debugging].some(
       (target) =>
         target.container === container &&
         target.containerID === containerID &&
         target.containerRestart === containerRestart,
-    )
-  )
-    return;
+    );
+  if (!known) return;
   if (surface === 'session-tab') {
     const outlet = podMenu(object, capabilities);
     return outlet === undefined ? undefined : { extensionScopeKey: object.uid, extensionRoot, outlet };

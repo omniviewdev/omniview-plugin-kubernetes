@@ -81,6 +81,8 @@ export const priorityClassDefinition: KindDefinition<PriorityClassRow> = {
     identity: ['name'],
     overview: priorityClassOverview,
     hostDelete: true,
+    // The API server reserves the `system-` prefix for the classes of the cluster's own parts.
+    readOnly: (name) => (name.startsWith('system-') ? 'Kubernetes made this PriorityClass for its own parts, so it is read-only.' : undefined),
     usedBy: true,
   },
 };

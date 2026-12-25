@@ -1,8 +1,8 @@
-import type { Cell } from '@omniviewdev/kit';
+import type { Cell, SignalStatus } from '@omniviewdev/kit';
 import type { ContextV1, DetailKvSection, DetailListSection, DetailPageViewV1, DetailTableSection } from '@omniviewdev/runtime/ui/pages/v1';
-import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
+import type { HostRecord, SignalQuery, SignalQueryOptions } from '@omniviewdev/runtime/ui/v2';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
-import { act, cleanup, render, renderHook } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react';
 import { Activity } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -29,10 +29,30 @@ import { useOverviewPage } from './useOverviewPage';
 // a fake that keeps count of the reads it is asked for (`sidebar/testing.ts`): a read starts when a request key appears, is in flight until the test answers it, and is dropped, cancelled if it is in flight, when
 // its last observer goes, as the real binding does when its last reader leaves. What is under test is what the page opens and hands the host; what each section says of what it is given is `model.test.ts`, and how it
 // draws is `view.test.tsx`. The factory loads the fakes itself: `vi.mock` is hoisted above the imports of this file, which a static import of the fakes could not be seen from.
+// What the host's signals answer of a Node, by its name. Nothing by default: the metrics API has no sample of it.
+const signals = vi.hoisted(() => ({ asked: [] as unknown[], events: [] as unknown[], warnings: [] as unknown[], of: (_node: string, _signal: string): { status: string; value?: number } => ({ status: 'missing' }) }));
 vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   const { hooks: fakes } = await import('../sidebar/testing');
-  return { ...actual, ...fakes };
+  const useSignalQuery = (options: SignalQueryOptions): SignalQuery => {
+    signals.asked.push(options);
+    return {
+      phase: 'ready',
+      error: undefined,
+      stale: false,
+      refresh: () => undefined,
+      resultOf: (subject, signal) => {
+        const { status, value } = signals.of(subject.reference.address.id, signal);
+        const series = value === undefined ? [] : [{ labels: [], unit: undefined, display: undefined, times: [1], values: [value] }];
+        return { status: status as SignalStatus, message: undefined, series, truncated: false };
+      },
+    };
+  };
+  const useSignalEvents = (options: unknown) => {
+    signals.events.push(options);
+    return { phase: 'ready', error: undefined, events: signals.warnings, incomplete: false, refresh: () => undefined };
+  };
+  return { ...actual, ...fakes, useSignalQuery, useSignalEvents };
 });
 
 /** The page as the host mounts it: a component that runs the page's hook. */
@@ -55,6 +75,7 @@ const mount = (context: ContextV1 = CONTEXT) => renderHook((props: ContextV1) =>
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
   fake.reset(KINDS);
+  signals.warnings = [];
 });
 
 afterEach(() => {
@@ -812,5 +833,167 @@ describe('the namespaces the host says are chosen', () => {
       expect(titles(result.current)?.[0]).toBe('1 Pod in CrashLoopBackOff');
       expect(clusterRow(result.current, 'namespaces')).toBe('12');
     });
+  });
+});
+
+// The CPU and memory of the cluster: the sum of what its Nodes use over the sum of their capacity, and no total that leaves a Node out.
+describe('the CPU and memory of the cluster', () => {
+  const sized = (name: string, cpu = '4') => ({ metadata: { name }, status: { conditions: [{ type: 'Ready', status: 'True' }], capacity: { cpu, memory: '8Gi' } } });
+  const USED: Readonly<Record<string, readonly [number, number]>> = { a: [1.2, 2 * 1024 ** 3], b: [1.5, 3 * 1024 ** 3], c: [0.5, 2 * 1024 ** 3] };
+  const measured = (node: string, signal: string) => ({ status: 'ok', value: USED[node]?.[signal === 'cpu.usage' ? 0 : 1] });
+  const THREE = [sized('a'), sized('b'), sized('c', '8')];
+  const shown = (objects: readonly unknown[]) => {
+    const { result } = mount();
+    facts();
+    answer({ [nodeDefinition.type]: records(nodeDefinition.type, objects) });
+    return result;
+  };
+  const usage = (page: DetailPageViewV1) => [clusterRow(page, 'cpu'), clusterRow(page, 'memory')];
+  const asked = () => signals.asked as SignalQueryOptions[];
+
+  beforeEach(() => {
+    signals.asked.length = 0;
+    signals.of = measured;
+  });
+
+  it('the total is the sum of every node', () => {
+    const result = shown(THREE);
+
+    expect(cluster(result.current).rows.filter((row) => row.id === 'cpu' || row.id === 'memory')).toMatchObject([
+      { label: 'CPU', cell: { kind: 'ratio', value: 0.2, text: '3.2 of 16 cores' } },
+      { label: 'Memory', cell: { kind: 'ratio', value: 7 / 24, text: '7 of 24 GiB' } },
+    ]);
+  });
+
+  it('says millicores as the other pages do', () => {
+    signals.of = (_node, signal) => ({ status: 'ok', value: signal === 'cpu.usage' ? 0.1 : 1024 ** 3 });
+
+    expect(cluster(shown(THREE).current).rows.find((row) => row.id === 'cpu')?.cell).toMatchObject({ text: '300 mCPU of 16 cores' });
+  });
+
+  it('asks the current values every 30 seconds, of the Nodes it holds, 256 to a call', () => {
+    shown(Array.from({ length: 300 }, (_, index) => sized(`n${index}`)));
+
+    const calls = asked().slice(-4);
+    expect(calls.map(({ subjects, enabled }) => [subjects.length, enabled])).toEqual([[256, true], [44, true], [0, false], [0, false]]);
+    for (const call of calls) {
+      expect(call).toMatchObject({ signals: ['cpu.usage', 'memory.working_set'], intervalMs: 30_000 });
+      expect(call.window).toBeUndefined();
+    }
+  });
+
+  it('one node without a sample gives no total', () => {
+    signals.of = (node, signal) => (node === 'b' ? { status: 'missing' } : measured(node, signal));
+
+    expect(usage(shown(THREE).current)).toEqual(['1 of 3 nodes has no sample', '1 of 3 nodes has no sample']);
+  });
+
+  it('1,025 nodes are not totalled', () => {
+    const result = shown(Array.from({ length: 1025 }, (_, index) => sized(`n${index}`)));
+
+    expect(usage(result.current)).toEqual(['Not totalled: more than 1,024 nodes.', 'Not totalled: more than 1,024 nodes.']);
+    expect(asked().every(({ subjects }) => subjects.length === 0)).toBe(true);
+  });
+
+  it('gives no total of a list that is not complete', () => {
+    const { result } = mount();
+    facts();
+    act(() => {
+      for (const read of fake.pending()) {
+        fake.page(read, read.type === nodeDefinition.type ? records(nodeDefinition.type, THREE) : []);
+      }
+    });
+
+    expect(usage(result.current)).toEqual(['Not totalled: the list of nodes is not complete.', 'Not totalled: the list of nodes is not complete.']);
+  });
+
+  it('a refused read says so', () => {
+    signals.of = () => ({ status: 'denied' });
+
+    expect(usage(shown(THREE).current)).toEqual(['The cluster refused this metrics read.', 'The cluster refused this metrics read.']);
+  });
+
+  it('says there is no metrics server in a cluster without one', () => {
+    signals.of = () => ({ status: 'unsupported' });
+
+    expect(usage(shown(THREE).current)).toEqual(['No metrics server in this cluster.', 'No metrics server in this cluster.']);
+  });
+});
+
+// --- the Pods by state and the recent warnings --------------------------------------------------------------------------------------------------------------------
+
+describe('the Pods by state and the recent warnings', () => {
+  const byState = (page: DetailPageViewV1) => overview(page).sections.find((section) => section.id === 'pod-states') as DetailKvSection;
+  const warnings = (page: DetailPageViewV1) => overview(page).sections.find((section) => section.id === 'warnings') as DetailListSection;
+
+  it('counts the Pods by the state each shows in the list, the most first', () => {
+    const view = mount();
+    answer(TROUBLE);
+    expect(byState(view.result.current).rows.map((row) => [row.label, say(row.cell)])).toEqual([['Running', '3'], ['CrashLoopBackOff', '1']]);
+  });
+
+  it('says why the Pods are not counted, and never that there are none', () => {
+    const view = mount();
+    const rows = () => byState(view.result.current).rows.map((row) => [row.label, say(row.cell)]);
+    fail(podDefinition.type, FORBIDDEN);
+    expect(rows()).toEqual([['Pods', 'Access denied']]);
+  });
+
+  it('reads the warnings of the connection alone, and shows them with a link to the object', () => {
+    signals.warnings = [{ id: 'uid\nv1\nPod\nshop\napi-1', at: NOW - MINUTE, severity: 'warning', reason: 'BackOff', message: 'Back-off restarting', count: 2, subject: 'api-1' }];
+    const view = mount();
+    answer(TROUBLE);
+    expect(signals.events.at(-1)).toEqual({ subject: { pluginId: 'kubernetes', route: { connection: 'kind-a' } }, signal: 'warnings', enabled: true });
+    expect(warnings(view.result.current).rows.map((row) => [say(row.title), row.to])).toEqual([['BackOff \u00b7 Pod api-1 \u00b7 2 times', { page: 'pod', params: { namespace: 'shop', name: 'api-1' } }]]);
+  });
+
+  const warned = (name: string, ago: number) => ({ id: `uid-${name}\nv1\nPod\nshop\n${name}`, at: NOW - ago, severity: 'warning', reason: 'BackOff', message: 'Back-off restarting', count: 1, subject: name });
+
+  it('asks the one namespace chosen for its warnings, which a person whose rights are in it may read', () => {
+    mount({ ...CONTEXT, scope: [{ dimension: 'namespace', match: 'oneOf', values: ['shop'] }] });
+    answer(TROUBLE);
+    expect(signals.events.at(-1)).toEqual({
+      subject: {
+        pluginId: 'kubernetes',
+        route: { connection: 'kind-a' },
+        reference: { address: { provider: 'kubernetes', authority: 'local:test', type: 'k8s:/namespaces', scope: [], id: 'shop' } },
+      },
+      signal: 'warnings',
+      enabled: true,
+    });
+  });
+
+  it('asks the whole connection where several namespaces are chosen', () => {
+    mount({ ...CONTEXT, scope: [{ dimension: 'namespace', match: 'oneOf', values: ['shop', 'other'] }] });
+    answer(TROUBLE);
+    expect(signals.events.at(-1)).toEqual({ subject: { pluginId: 'kubernetes', route: { connection: 'kind-a' } }, signal: 'warnings', enabled: true });
+  });
+
+  it('moves no warning while the pointer or the focus is in their card', () => {
+    signals.warnings = [warned('a', 2 * MINUTE)];
+    const view = mount();
+    answer(TROUBLE);
+    const titlesOf = () => warnings(view.result.current).rows.map((row) => say(row.title));
+    const card = document.body.appendChild(document.createElement('div'));
+    card.setAttribute('data-detail-section', 'warnings');
+    const row = card.appendChild(document.createElement('button'));
+    const outside = document.body.appendChild(document.createElement('button'));
+    render(<>{view.result.current.source.view?.layer}</>);
+    const later = () => {
+      signals.warnings = [warned('new', 0), warned('a', 2 * MINUTE)];
+      view.rerender({ ...CONTEXT });
+    };
+
+    fireEvent.pointerOver(row);
+    later();
+    expect(titlesOf()).toEqual(['BackOff \u00b7 Pod a']);
+    act(() => row.focus());
+    fireEvent.pointerOver(outside);
+    // The focus is still on it.
+    expect(titlesOf()).toEqual(['BackOff \u00b7 Pod a']);
+    act(() => outside.focus());
+    expect(titlesOf()).toEqual(['BackOff \u00b7 Pod new', 'BackOff \u00b7 Pod a']);
+    card.remove();
+    outside.remove();
   });
 });

@@ -2,10 +2,13 @@ import type { Cell } from '@omniviewdev/kit';
 import { nodeTabs } from '@omniviewdev/kubernetes-extension-points';
 
 import { nodePlacement } from '../../extensions/details';
+import { nodeBound } from '../../metrics/bounds';
+import { useNodeUsage } from '../../metrics/usage';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, none, statusCell, textCell } from '../display';
 import { versionText } from '../fields';
 import { resourceFilters } from '../resourceFilters';
+import { nodeRowMenu } from '../rowActions';
 
 import { nodeOverview } from './detail';
 import { nodeRecord, nodeRow, nodeRows, nodeSearchText, type NodeRow } from './row';
@@ -89,21 +92,26 @@ export const nodeDefinition: KindDefinition<NodeRow> = {
     '/status/conditions/*/type',
     '/status/conditions/*/status',
     '/status/addresses',
+    '/status/capacity/cpu',
+    '/status/capacity/memory',
     '/status/nodeInfo/kubeletVersion',
     '/status/nodeInfo/osImage',
   ],
+  metrics: { before: 'version', bound: (row, resource) => nodeBound(nodeRecord(row), resource) },
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     // 179 px holds the longest state word of a Node, `Scheduling disabled`, with its glyph (the mock's worksheet: 7.2 px a character plus 42).
     column('status', 'Status', 'fixed', 179, 'left', 'text'),
     column('version', 'Version', 'fixed', 80, 'left', 'text'),
-    column('address', 'Internal IP', 'fixed', 144, 'left', 'text'),
-    column('osImage', 'OS Image', 'flex', 152, 'left', 'text'),
+    // Internal IP and OS Image are shown by the Columns chooser: CPU and Memory take their room, so that Conditions and Age stay on screen in a 1280 px window.
+    column('address', 'Internal IP', 'fixed', 144, 'left', 'text', { defaultHidden: true }),
+    column('osImage', 'OS Image', 'flex', 152, 'left', 'text', { defaultHidden: true }),
     column('conditions', 'Conditions', 'flex', 136, 'left', 'text'),
     column('age', 'Age', 'fixed', 59, 'left', 'time'),
   ],
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
+    rowMenu: (row) => nodeRowMenu(nodeDefinition, row),
     identity: { tail: () => 0 },
     filters,
   },
@@ -149,7 +157,9 @@ export const nodeDefinition: KindDefinition<NodeRow> = {
     identity: ['name'],
     overview: nodeOverview,
     hostDelete: true,
+    readOnly: () => 'The kubelet and the control plane write a Node, so its YAML is read-only.',
     useSessions: useNodeShell,
+    useSections: useNodeUsage,
     placeExtensions: nodePlacement,
     tabPoints: [nodeTabs.id],
   },

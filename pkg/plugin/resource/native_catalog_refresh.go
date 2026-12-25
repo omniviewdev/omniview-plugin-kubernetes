@@ -116,6 +116,7 @@ func (p *kubernetesProvider) updateNativeCatalog(ctx context.Context, connection
 	close(refresh.done)
 	p.mu.Unlock()
 	if installed {
+		p.catalogChanges.tell(connectionID)
 		p.CatalogChanged()
 	}
 	if installed && (previous.rbacTargets.revision != snapshot.rbacTargets.revision ||
@@ -231,7 +232,7 @@ func (p *kubernetesProvider) acquireNativeCatalog(ctx context.Context, connectio
 	if discoveryOnly && unchangedDiscovery {
 		return previous, false, nil
 	}
-	declared := &nativeIdentity{hint: hint, environment: nativeClusterEnvironment(hint, facts), release: release, serving: serving}
+	declared := &nativeIdentity{hint: hint, environment: nativeClusterEnvironment(hint, facts), release: release, serving: serving, unread: nativeUnread(support.unavailable)}
 	snapshot, err := p.assembleNativeCatalog(ctx, connectionID, support.bindings, declared, watchScope)
 	if err != nil {
 		return nil, false, err

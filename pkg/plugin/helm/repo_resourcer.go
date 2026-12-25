@@ -3,6 +3,7 @@ package helm
 import (
 	"context"
 	"fmt"
+	neturl "net/url"
 	"os"
 	"strings"
 	"time"
@@ -55,6 +56,17 @@ func loadRepoFile() (*repo.File, error) {
 	return f, nil
 }
 
+// publicURL is the address of a repository without the login that a person can have put into it.
+func publicURL(address string) string {
+	parsed, err := neturl.Parse(address)
+	if err != nil {
+		return "" // Nobody knows which part of it is a password.
+	}
+	parsed.User = nil
+	parsed.RawQuery, parsed.Fragment = "", ""
+	return parsed.String()
+}
+
 func repoEntryToMap(entry *repo.Entry) map[string]interface{} {
 	repoType := "default"
 	if registry.IsOCI(entry.URL) {
@@ -62,7 +74,7 @@ func repoEntryToMap(entry *repo.Entry) map[string]interface{} {
 	}
 	return map[string]interface{}{
 		"name":                     entry.Name,
-		"url":                      entry.URL,
+		"url":                      publicURL(entry.URL),
 		"type":                     repoType,
 		"username":                 entry.Username,
 		"certFile":                 entry.CertFile,
@@ -103,15 +115,21 @@ func (r *RepoResourcerWithActions) GetActions(
 			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 		},
 		{
-			ID:           "list-charts",
-			Label:        "List Charts",
-			Description:  "List all charts in this repository",
-			Icon:         "layout-list",
-			Scope:        sdkaction.ScopeInstance,
-			Effect:       sdkaction.EffectRead,
-			Group:        "inspection",
-			Order:        10,
-			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
+			ID:          "list-charts",
+			Label:       "List Charts",
+			Description: "List the charts of this repository that match a search, from the index on this machine",
+			Icon:        "layout-list",
+			Scope:       sdkaction.ScopeInstance,
+			Effect:      sdkaction.EffectRead,
+			Group:       "inspection",
+			Order:       10,
+			ParamsSchema: &sdkaction.Schema{
+				Properties: map[string]sdkaction.SchemaProperty{
+					"search": {Type: sdkaction.SchemaString, Description: "Words that the name, the description or the keywords have"},
+					"limit":  {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("1"), Maximum: sdkaction.Number("256"), Description: "Maximum number of charts to return (default 100)"},
+				},
+				AdditionalProperties: new(false),
+			},
 		},
 		{
 			ID:           "add",
@@ -151,7 +169,7 @@ func (r *RepoResourcerWithActions) Action(
 	case "refresh-repository":
 		return r.executeRefresh(ctx, input)
 	case "list-charts":
-		return r.executeListCharts(input)
+		return r.executeListCharts(ctx, input)
 	case "add":
 		return r.executeAdd(ctx, input)
 	default:
@@ -216,37 +234,6 @@ func (r *RepoResourcerWithActions) executeRefresh(ctx context.Context, input res
 	})
 }
 
-func (r *RepoResourcerWithActions) executeListCharts(input resource.ActionRequest) (resource.Value, error) {
-	repoName := input.Reference.Address.ID
-
-	idx, ok, err := loadConfiguredIndex(repoName)
-	if err != nil {
-		return resource.Value{}, err
-	}
-	if !ok {
-		return resource.Value{}, fmt.Errorf("repository %s index not found in local cache", repoName)
-	}
-
-	if len(idx.Entries) > 256 {
-		return resource.Value{}, fmt.Errorf("repository chart action exceeds 256 entries; use chart enumeration")
-	}
-	charts := make([]interface{}, 0, len(idx.Entries))
-	for _, versions := range idx.Entries {
-		if len(versions) == 0 {
-			continue
-		}
-		charts = append(charts, chartVersionToMap(repoName, versions[0]))
-	}
-
-	return resource.ValueFromNative(map[string]interface{}{
-		"success": true,
-		"data": map[string]interface{}{
-			"charts": charts,
-		},
-		"message": fmt.Sprintf("Found %d charts in %s", len(charts), repoName),
-	})
-}
-
 func (r *RepoResourcerWithActions) executeAdd(ctx context.Context, input resource.ActionRequest) (resource.Value, error) {
 	params, err := actionParams(input)
 	if err != nil {
@@ -301,13 +288,17 @@ func (r *RepoResourcerWithActions) executeAdd(ctx context.Context, input resourc
 			_, derr := downloadRepoIndex(ctx, entry, cli.New())
 			return derr
 		}); err != nil {
-			return resource.Value{}, fmt.Errorf("failed to download index for %s: %w", url, err)
+			return resource.Value{}, fmt.Errorf("failed to download index for %s: %w", publicURL(url), err)
 		}
 	}
 
 	f.Update(entry)
-	if err := f.WriteFile(repoFile(), 0644); err != nil {
+	if err := f.WriteFile(repoFile(), 0600); err != nil {
 		return resource.Value{}, fmt.Errorf("failed to write repo file: %w", err)
+	}
+	// A file that was there keeps its mode, and it holds passwords.
+	if err := os.Chmod(repoFile(), 0600); err != nil {
+		return resource.Value{}, fmt.Errorf("failed to protect repo file: %w", err)
 	}
 
 	return resource.ValueFromNative(map[string]interface{}{

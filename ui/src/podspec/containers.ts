@@ -40,7 +40,8 @@ export type ContainerRow = {
   readonly image: string | undefined;
   /** Trailing characters of the image kept whole when it is cut: its name and tag, or the end of its digest. */
   readonly imageTail: number;
-  readonly ports: string | undefined;
+  /** Each port in words (`dns 53/UDP`), in the order of the spec; undefined for none. */
+  readonly ports: readonly string[] | undefined;
   readonly resources: string | undefined;
   /** Undefined for a template: it runs nothing. */
   readonly state: ContainerState | undefined;
@@ -61,7 +62,7 @@ const portText = (port: ContainerSpec['ports'][number]): string[] =>
 
 /** The row a container's spec makes: what it runs, what it exposes and what it asks for, and nothing of how it is doing. `addressKey` is that of the object that holds the container, once the page has read it. */
 export function containerRowOf(spec: ContainerSpec, kind: ContainerKind, addressKey?: string): ContainerRow {
-  const ports = spec.ports.flatMap(portText).join(', ');
+  const ports = spec.ports.flatMap(portText);
   const visual = containerVisualKey(addressKey, kind, spec.name);
   return {
     key: `${kind}:${spec.name}`,
@@ -70,7 +71,7 @@ export function containerRowOf(spec: ContainerSpec, kind: ContainerKind, address
     name: spec.name,
     image: spec.image === undefined || spec.image === '' ? undefined : spec.image,
     imageTail: imageTail(spec.image),
-    ports: ports === '' ? undefined : ports,
+    ports: ports.length === 0 ? undefined : ports,
     resources: resourcesText(spec.requests, spec.limits),
     state: undefined,
     ready: undefined,

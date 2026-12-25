@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/kubetest"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	sdkresource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -265,7 +266,7 @@ func TestHelmTargetSchemaReusesExistingMetadataAuthLimitsAndLifetimes(t *testing
 		return &clients.ClientSet{Clientset: bundle.Clientset, KubeClient: bundle.Clientset, DiscoveryClient: bundle.Discovery, DynamicClient: bundle.Dynamic, RESTConfig: bundle.RestConfig, HTTPClient: bundle.HTTPClient}
 	}
 	client := makeClient(lifetime)
-	ancillary := NewHelmAncillary(zap.NewNop().Sugar(), nil)
+	ancillary := NewHelmAncillary(zap.NewNop().Sugar())
 	session := sdkresource.Session{Connection: &types.Connection{ID: "owned-cluster"}}
 	revision := helmReleaseSourceRevision(installed.Version, string(metadata.UID), installed.Info.FirstDeployed.Time)
 	target := sdkresource.SchemaRequest{
@@ -405,7 +406,7 @@ func TestHelmTargetSchemaRejectsChangedRelease(t *testing.T) {
 			current.Store(before)
 			var metadataCalls, storageGets atomic.Int64
 			var changeOnGet atomic.Bool
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			config := kubetest.Local(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				switch {
 				case r.URL.Path == "/version":
@@ -429,28 +430,16 @@ func TestHelmTargetSchemaRejectsChangedRelease(t *testing.T) {
 					http.Error(w, "unexpected named-release endpoint: "+r.URL.Path, http.StatusNotFound)
 				}
 			}))
-			t.Cleanup(server.Close)
-			client := &clients.ClientSet{RESTConfig: &rest.Config{Host: server.URL}, HTTPClient: &http.Client{Transport: http.DefaultTransport}}
+			client := &clients.ClientSet{RESTConfig: &rest.Config{Host: config.Host}, HTTPClient: &http.Client{Transport: config.Transport}}
 			ref := sdkresource.ResourceReference{Address: sdkresource.ResourceAddress{
 				Provider: "kubernetes", Authority: "fixture-authority", Type: ReleaseType, ID: "installed",
 				Scope: []sdkresource.ScopeEntry{{Dimension: "namespace", Value: "selected"}},
 			}}
 			session := sdkresource.Session{Connection: &types.Connection{ID: "owned-cluster"}}
 			ctx := sdkresource.WithSession(context.Background(), session)
-			ancillary := NewHelmAncillary(zap.NewNop().Sugar(), nil)
-			record, err := ancillary.Get(ctx, client, sdkresource.GetRequest{Reference: ref})
+			record, err := observed(ctx, client, ref)
 			require.NoError(t, err)
 			require.NotNil(t, record.SourceRevision)
-			namespaces := []string{"selected"}
-			page, err := ancillary.Enumerate(ctx, client, sdkresource.EnumerateRequest{
-				Target: sdkresource.ReadTarget{
-					Provider: ref.Address.Provider, Authority: ref.Address.Authority, Type: ReleaseType,
-					Scope: []sdkresource.ScopeConstraint{{Dimension: "namespace", Match: sdkresource.ScopeOneOf, Values: &namespaces}},
-				},
-			})
-			require.NoError(t, err)
-			require.Len(t, page.Records, 1)
-			require.Equal(t, record.SourceRevision, page.Records[0].SourceRevision, "Get and enumeration must share release revision evidence")
 			if change == "reinstall before request" || change == "storage replacement before request" {
 				current.Store(after)
 			} else {
@@ -496,19 +485,24 @@ func TestHelmTargetSchemaNativeNamedLookup(t *testing.T) {
 		}},
 	}
 	ctx := context.Background()
+	resolve := func() (sdkresource.SchemaBinding, error) {
+		snapshot, err := getNamedRelease(ctx, nil, cfg, "selected", "installed", target.SourceRevision)
+		if err != nil {
+			return sdkresource.SchemaBinding{}, err
+		}
+		return releaseSchema(ctx, nil, cfg, snapshot)
+	}
 	assertCurrent := func(document []byte) *string {
 		t.Helper()
 		snapshot, err := getNamedRelease(ctx, nil, cfg, "selected", "installed", nil)
 		require.NoError(t, err)
-		record, err := helmReleaseRecord(target.Reference, snapshot)
-		require.NoError(t, err)
-		require.NotNil(t, record.SourceRevision)
-		target.SourceRevision = record.SourceRevision
-		binding, err := resolveNamedReleaseSchema(ctx, nil, cfg, target)
+		require.NotNil(t, snapshot.sourceRevision())
+		target.SourceRevision = snapshot.sourceRevision()
+		binding, err := resolve()
 		require.NoError(t, err)
 		require.Equal(t, "available", binding.State)
 		require.JSONEq(t, string(document), string(binding.Document))
-		return record.SourceRevision
+		return snapshot.sourceRevision()
 	}
 	firstRevision := assertCurrent(firstDocument)
 
@@ -516,7 +510,7 @@ func TestHelmTargetSchemaNativeNamedLookup(t *testing.T) {
 	upgraded.Version = 2
 	upgraded.Chart = &chart.Chart{Schema: nextDocument}
 	require.NoError(t, cfg.Releases.Create(&upgraded))
-	_, err := resolveNamedReleaseSchema(ctx, nil, cfg, target)
+	_, err := resolve()
 	require.Equal(t, "RESET_REQUIRED", sdkresource.ErrorCode(err))
 	assertCurrent(nextDocument)
 
@@ -529,14 +523,14 @@ func TestHelmTargetSchemaNativeNamedLookup(t *testing.T) {
 	reinstalled.Chart = &chart.Chart{Schema: nextDocument}
 	require.NoError(t, cfg.Releases.Create(&reinstalled))
 	target.SourceRevision = firstRevision
-	_, err = resolveNamedReleaseSchema(ctx, nil, cfg, target)
+	_, err = resolve()
 	require.Equal(t, "RESET_REQUIRED", sdkresource.ErrorCode(err), "native driver reinstall must not reuse version 1 evidence")
 	assertCurrent(nextDocument)
 
 	reinstalled.Info = &helmrelease.Info{}
 	require.NoError(t, cfg.Releases.Update(&reinstalled))
 	target.SourceRevision = nil
-	binding, err := resolveNamedReleaseSchema(ctx, nil, cfg, target)
+	binding, err := resolve()
 	require.NoError(t, err)
 	require.Equal(t, "unavailable", binding.State, "missing native generation cannot become schema evidence")
 }

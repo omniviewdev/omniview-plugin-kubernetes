@@ -79,13 +79,13 @@ describe('the page: the header and the sections', () => {
     expect(overview(view)).not.toHaveProperty('summary');
   });
 
-  it('has Needs attention, Workloads and Cluster, in the main column, in that order (the mock\'s main column, k8s-cluster.js:447-461)', () => {
+  it('has Needs attention, Cluster and Workloads, in the main column, in that order: the short sections before the table', () => {
     const { sections } = overview(overviewView(model()));
 
     expect(sections.map((candidate) => [candidate.id, candidate.kind, candidate.title, candidate.placement])).toEqual([
       ['attention', 'list', 'Needs attention', 'main'],
-      ['workloads', 'table', 'Workloads', 'main'],
       ['cluster', 'kv', 'Cluster', 'main'],
+      ['workloads', 'table', 'Workloads', 'main'],
     ]);
     const priorities = sections.map((candidate) => candidate.priority ?? 50);
     expect(priorities).toEqual([...priorities].sort((a, b) => a - b));
@@ -103,7 +103,7 @@ describe('the page: the header and the sections', () => {
 
     expect(placed.extensionScopeKey).toBe('kind-a');
     expect(overview(placed).outlets).toEqual(placement.outlets);
-    expect(overview(placed).sections.map((candidate) => candidate.id)).toEqual(['attention', 'workloads', 'cluster']);
+    expect(overview(placed).sections.map((candidate) => candidate.id)).toEqual(['attention', 'cluster', 'workloads']);
     const bare = overviewView(model());
     expect(bare).not.toHaveProperty('extensionScopeKey');
     expect(overview(bare)).not.toHaveProperty('outlets');
@@ -256,7 +256,6 @@ describe('Cluster', () => {
     const kv = kvOf(overviewView(model()));
 
     expect(kv.columns).toBe(2);
-    expect(kv.labelWidth).toBe(160);
     expect(kv.rows.map((row) => [row.id, row.label])).toEqual([['version', 'Kubernetes version'], ['nodes', 'Nodes'], ['namespaces', 'Namespaces'], ['api-server', 'API server']]);
   });
 

@@ -10,6 +10,7 @@ import { templateReader } from '../detail/template';
 import { ageCell, countCell, statusCell, watchedRatioCell } from '../display';
 import { member, text } from '../object';
 import { resourceFilters } from '../resourceFilters';
+import { logsRowMenu } from '../rowActions';
 import { pausedStateOption, workloadStateFilter, workloadStateLegacy } from '../workload';
 
 import { deploymentOverview, deploymentPodCounts } from './detail';
@@ -63,6 +64,7 @@ export const deploymentDefinition: KindDefinition<DeploymentRow> = {
   ],
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
+    rowMenu: (row) => logsRowMenu(deploymentDefinition, row, deploymentPodCounts),
     identity: { tail: () => 0 },
     filters: resourceFilters<DeploymentRow>(deploymentRecord, [
       {

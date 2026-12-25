@@ -2,6 +2,7 @@ import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, countCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 
+import { podDisruptionBudgetOverview } from './detail';
 import {
   podDisruptionBudgetRecord,
   podDisruptionBudgetRow,
@@ -79,4 +80,10 @@ export const podDisruptionBudgetDefinition: KindDefinition<PodDisruptionBudgetRo
         ageCell(createdAt, 'The PodDisruptionBudget has no creation time.'),
     },
   ],
+  detail: {
+    page: 'poddisruptionbudget',
+    identity: ['namespace', 'name'],
+    overview: podDisruptionBudgetOverview,
+    hostDelete: true,
+  },
 };

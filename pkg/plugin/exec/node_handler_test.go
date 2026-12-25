@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -28,6 +29,7 @@ import (
 	"k8s.io/client-go/rest"
 	clienttesting "k8s.io/client-go/testing"
 
+	"github.com/omniview/kubernetes/pkg/plugin/nodewait"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
@@ -52,7 +54,29 @@ func shellPod(name, namespace string, phase corev1.PodPhase, labels map[string]s
 }
 
 func workerNode(ready corev1.ConditionStatus) *corev1.Node {
-	return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker-1"}, Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: ready}}}}
+	return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker-1", UID: nodeUID}, Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: ready}}}}
+}
+
+const nodeUID = "node-uid"
+
+var presses atomic.Int32
+
+// approved is the wait of a terminal whose person said yes to the image and namespace that config sets for the connection "kind".
+func approved(t *testing.T, config settings.Provider) *nodewait.Wait {
+	t.Helper()
+	key := nodewait.Key{Connection: "kind", Terminal: "approved-" + strconv.Itoa(int(presses.Add(1)))}
+	wait, ok := nodewait.Expect(key)
+	require.True(t, ok)
+	t.Cleanup(wait.Release)
+	image, namespace := nodeShellConfig(&types.PluginContext{PluginConfig: config}, "kind")
+	go confirm(context.Background(), key, nodewait.Start{Image: image, Namespace: namespace}) // it returns when the shell says what came of it
+	return wait
+}
+
+// confirm is the yes as `node-shell-start` gives it: true when a Pod was made for a terminal that still waited.
+func confirm(ctx context.Context, key nodewait.Key, start nodewait.Start) bool {
+	started, err := nodewait.Confirm(ctx, key, start)
+	return started && err == nil
 }
 
 // attachedTab is the resize channel of a tab that has attached and sent its first size.
@@ -80,7 +104,7 @@ func startNeverRunning(t *testing.T, kube *fake.Clientset, client kubernetes.Int
 		return false, nil, nil
 	})
 	pc := &types.PluginContext{Context: ctx, PluginConfig: config}
-	return runNodeShell(ctx, pc, &clients.ClientSet{KubeClient: client}, "kind", "worker-1", nil, attachedTab(), func() {})
+	return runNodeShell(t.Context(), pc, &clients.ClientSet{KubeClient: client}, "kind", "worker-1", nodeUID, approved(t, config), nil, attachedTab(), func() {})
 }
 
 // changes lists what a start created and deleted, by verb and namespace.
@@ -129,7 +153,7 @@ func TestSweepEndedDeletesOnlyEndedShellPodsOfItsNamespace(t *testing.T) {
 		pod.CreationTimestamp = metav1.NewTime(time.Now().Add(-age))
 		return pod
 	}
-	liveShells.Store(name("ours"), struct{}{})
+	liveShells.Store(name("ours"), make(chan struct{}))
 	t.Cleanup(func() { liveShells.Delete(name("ours")) })
 	kube := fake.NewSimpleClientset(
 		shellPod(name("succeeded"), "shells", corev1.PodSucceeded, shellLabels), shellPod(name("failed"), "shells", corev1.PodFailed, shellLabels),
@@ -159,7 +183,7 @@ func TestASweepThatFailsDoesNotBlockTheStart(t *testing.T) {
 	kube.PrependReactor("list", "pods", func(clienttesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewForbidden(corev1.Resource("pods"), "", errors.New("no"))
 	})
-	require.Error(t, startNeverRunning(t, kube, kube, nodeShellProvider(t, nil)))
+	require.NoError(t, startNeverRunning(t, kube, kube, nodeShellProvider(t, nil)))
 	assert.Equal(t, []string{"create kube-system", "delete kube-system"}, changes(kube))
 }
 
@@ -178,7 +202,7 @@ func TestRunNodeShellCreatesTheHardenedPodAndDeletesItWhenTheStartFails(t *testi
 	var done []error
 	provider := nodeShellProvider(t, map[string]any{nodeShellImageID: "alpine:3.22", nodeShellNamespaceID: "omniview-shell"})
 
-	require.Error(t, startNeverRunning(t, kube, deleteSpy{kube, &done}, provider))
+	require.NoError(t, startNeverRunning(t, kube, deleteSpy{kube, &done}, provider))
 
 	require.Regexp(t, "^omniview-node-shell-[0-9a-f]{8}$", sent.Name)
 	body, err := json.Marshal(sent)
@@ -197,7 +221,7 @@ func TestRunNodeShellCreatesTheHardenedPodAndDeletesItWhenTheStartFails(t *testi
 	assert.ElementsMatch(t, []string{running, elsewhere}, podNames(t, kube))
 	assert.Equal(t, []error{nil, nil}, done, "a delete ran on a context that was already done")
 	first := sent.Name
-	require.Error(t, startNeverRunning(t, kube, kube, provider)) // the next start, here or in another window
+	require.NoError(t, startNeverRunning(t, kube, kube, provider)) // the next start, here or in another window
 	assert.NotEqual(t, first, sent.Name, "a name that repeats would collide with the Pod of another shell")
 }
 
@@ -224,11 +248,70 @@ func TestACreateThatEndsAfterTheServerStoredThePodDeletesItUnlessTheServerRefuse
 			var done []error
 			pc := &types.PluginContext{Context: ctx, PluginConfig: nodeShellProvider(t, nil)}
 
-			require.NoError(t, runNodeShell(ctx, pc, &clients.ClientSet{KubeClient: deleteSpy{kube, &done}}, "kind", "worker-1", nil, attachedTab(), func() {}), "a start that fails is told, and ends cleanly")
+			require.NoError(t, runNodeShell(t.Context(), pc, &clients.ClientSet{KubeClient: deleteSpy{kube, &done}}, "kind", "worker-1", nodeUID, approved(t, pc.PluginConfig), nil, attachedTab(), func() {}), "a start that fails is told, and ends cleanly")
 
 			assert.Len(t, podNames(t, kube), tc.left)
 			assert.Len(t, done, 1-tc.left, "the Pod is deleted unless the server refused it")
 			assert.NotContains(t, done, context.Canceled, "the delete ran on a context that was already done")
+		})
+	}
+}
+
+// slowCreate stores the Pod and answers only once the create's context has ended, as a create that the end of the session or of
+// the connection catches on its way does.
+type slowCreate struct {
+	kubernetes.Interface
+	end func()
+}
+
+func (s slowCreate) CoreV1() typedcorev1.CoreV1Interface {
+	return slowCore{s.Interface.CoreV1(), s.end}
+}
+
+type slowCore struct {
+	typedcorev1.CoreV1Interface
+	end func()
+}
+
+func (s slowCore) Pods(namespace string) typedcorev1.PodInterface {
+	return slowPods{s.CoreV1Interface.Pods(namespace), s.end}
+}
+
+type slowPods struct {
+	typedcorev1.PodInterface
+	end func()
+}
+
+func (s slowPods) Create(ctx context.Context, pod *corev1.Pod, options metav1.CreateOptions) (*corev1.Pod, error) {
+	if _, err := s.PodInterface.Create(ctx, pod, options); err != nil {
+		return nil, err
+	}
+	s.end()
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// The order is forced: the create has ended with the lease when it answers. That is a clean end all the same, and the Pod that
+// the server stored is deleted.
+func TestAnEndWhileThePodIsCreatedIsACleanEndAndDeletesThePod(t *testing.T) {
+	for name, tabCloses := range map[string]bool{"the terminal closes": true, "the connection goes": false} {
+		t.Run(name, func(t *testing.T) {
+			records(t)
+			generation, retire := context.WithCancel(t.Context())
+			defer retire()
+			tab, closeTab := context.WithCancel(t.Context())
+			defer closeTab()
+			end := retire
+			if tabCloses {
+				end = closeTab
+			}
+			kube := fake.NewSimpleClientset(workerNode(corev1.ConditionTrue))
+			pc := &types.PluginContext{Context: tab, PluginConfig: nodeShellProvider(t, nil)}
+
+			require.NoError(t, runNodeShell(generation, pc, &clients.ClientSet{KubeClient: slowCreate{kube, end}}, "kind", "worker-1", nodeUID, approved(t, pc.PluginConfig), nil, attachedTab(), func() {}))
+
+			FinishNodeShells(t.Context()) // the end of a connection does not wait for the delete
+			assert.Empty(t, podNames(t, kube))
 		})
 	}
 }
@@ -239,7 +322,7 @@ func TestWhatTheValidatorsRefuseNeverReachesTheAPI(t *testing.T) {
 		kube := fake.NewSimpleClientset()
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second) // a start that is not refused would wait for a Pod that never runs
 		defer cancel()
-		err := runNodeShell(ctx, &types.PluginContext{Context: ctx, PluginConfig: config}, &clients.ClientSet{KubeClient: kube}, "kind", node, nil, nil, nil)
+		err := runNodeShell(ctx, &types.PluginContext{Context: ctx, PluginConfig: config}, &clients.ClientSet{KubeClient: kube}, "kind", node, nodeUID, nil, nil, nil, nil)
 		return len(kube.Actions()), err
 	}
 	for _, tc := range []struct{ node, image, namespace, want string }{
@@ -337,7 +420,6 @@ func TestNodeShellIsFedTheResize(t *testing.T) {
 
 func TestNodeSessionHandlerRefusals(t *testing.T) {
 	named := map[string]interface{}{"metadata": map[string]interface{}{"name": "worker-1"}}
-	route := &resourcev2.AccessRoute{Connection: "test"}
 	borrow := func(context.Context, resourcev2.AccessRoute, func(context.Context, *clients.ClientSet) error) error {
 		return errors.New("lease refused")
 	}
@@ -348,7 +430,7 @@ func TestNodeSessionHandlerRefusals(t *testing.T) {
 		"no metadata":   {exec.SessionOptions{ResourceData: execResourceData(t, map[string]interface{}{})}, "metadata is required"},
 		"no node name":  {exec.SessionOptions{ResourceData: execResourceData(t, map[string]interface{}{"metadata": map[string]interface{}{}})}, "node name is required"},
 		"no route":      {exec.SessionOptions{ResourceData: execResourceData(t, named)}, "The admitted Node connection is unavailable"},
-		"lease refused": {exec.SessionOptions{ResourceData: execResourceData(t, named), Route: route}, "lease refused"},
+		"lease refused": {nodeShellOpts("test", "a1"), "lease refused"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second) // an error nobody delivers is a failed assertion, not a hang
@@ -369,12 +451,15 @@ func told(t *testing.T, native *clients.ClientSet, set map[string]any, closed bo
 	if closed {
 		require.NoError(t, w.Close())
 	}
-	result = runNodeShell(t.Context(), &types.PluginContext{Context: t.Context(), PluginConfig: nodeShellProvider(t, set)}, native, "kind", "worker-1", w, attachedTab(), func() {})
+	config := nodeShellProvider(t, set)
+	result = runNodeShell(t.Context(), &types.PluginContext{Context: t.Context(), PluginConfig: config}, native, "kind", "worker-1", nodeUID, approved(t, config), w, attachedTab(), func() {})
 	_ = w.Close()
 	shown, err := io.ReadAll(r)
 	require.NoError(t, err)
 	if len(shown) > 0 {
 		lines = strings.Split(strings.TrimSuffix(string(shown), "\r\n"), "\r\n")
+		require.Equal(t, []string{"Waiting for your answer to Omniview's question · worker-1", "This terminal takes no input until the shell is open."}, lines[:2])
+		lines = lines[2:]
 	}
 	return lines, result
 }
@@ -398,22 +483,23 @@ func TestAStartThatCannotRunIsToldInOneLabel(t *testing.T) {
 		pod     corev1.PodStatus
 		want    string
 	}{
-		"no such node":        {nodes: []runtime.Object{}, want: "No such node · worker-1"},
-		"node not ready":      {nodes: []runtime.Object{workerNode(corev1.ConditionUnknown)}, want: "Node not ready · worker-1"},
-		"node never reported": {nodes: []runtime.Object{&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker-1"}}}, want: "Node not ready · worker-1"},
-		"node cannot be read": {nodeErr: apierrors.NewForbidden(corev1.Resource("nodes"), "worker-1", errors.New("no")), pod: waiting("ErrImagePull"), want: "Image not pulled · alpine:3.22"},
-		"rbac":                {create: apierrors.NewForbidden(corev1.Resource("pods"), "p", errors.New(`User "u" cannot create resource "pods" in API group "" in the namespace "omniview-shell"`)), want: "Not allowed · pods in omniview-shell"},
-		"policy":              {create: apierrors.NewForbidden(corev1.Resource("pods"), "p", errors.New(`violates PodSecurity "baseline:latest": host namespaces (hostNetwork=true, hostPID=true)`)), want: "Blocked by policy · omniview-shell"},
-		"no namespace":        {create: apierrors.NewNotFound(corev1.Resource("namespaces"), "omniview-shell"), want: "No namespace · omniview-shell"},
-		"create fails":        {create: apierrors.NewInternalError(errors.New("boom")), want: "Did not start · alpine:3.22"},
-		"image":               {pod: waiting("ErrImagePull"), want: "Image not pulled · alpine:3.22"},
-		"image backs off":     {pod: waiting("ImagePullBackOff"), want: "Image not pulled · alpine:3.22"},
-		"invalid image":       {pod: waiting("InvalidImageName"), want: "Image not pulled · alpine:3.22"},
-		"no bash":             {pod: ended(corev1.PodFailed, 127, "nsenter: can't execute '/bin/bash': No such file or directory\n"), want: "No /bin/bash on node"},
-		"127 another way":     {pod: ended(corev1.PodFailed, 127, `exec: "nsenter": executable file not found in $PATH`), want: "Did not start · alpine:3.22"},
-		"ended before phase":  {pod: ended(corev1.PodRunning, 1, ""), want: "Did not start · alpine:3.22"},
-		"evicted":             {pod: corev1.PodStatus{Phase: corev1.PodFailed}, want: "Did not start · alpine:3.22"},
-		"never runs":          {pod: waiting("ContainerCreating"), want: "Timed out"},
+		"no such node":         {nodes: []runtime.Object{}, want: "No such node · worker-1"},
+		"node not ready":       {nodes: []runtime.Object{workerNode(corev1.ConditionUnknown)}, want: "Node not ready · worker-1"},
+		"node never reported":  {nodes: []runtime.Object{&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker-1"}}}, want: "Node not ready · worker-1"},
+		"node may not be read": {nodeErr: apierrors.NewForbidden(corev1.Resource("nodes"), "worker-1", errors.New("no")), want: "Could not check the Node · worker-1"},
+		"node read fails":      {nodeErr: apierrors.NewInternalError(errors.New("boom")), want: "Could not check the Node · worker-1"},
+		"rbac":                 {create: apierrors.NewForbidden(corev1.Resource("pods"), "p", errors.New(`User "u" cannot create resource "pods" in API group "" in the namespace "omniview-shell"`)), want: "Not allowed · pods in omniview-shell"},
+		"policy":               {create: apierrors.NewForbidden(corev1.Resource("pods"), "p", errors.New(`violates PodSecurity "baseline:latest": host namespaces (hostNetwork=true, hostPID=true)`)), want: "Blocked by policy · omniview-shell"},
+		"no namespace":         {create: apierrors.NewNotFound(corev1.Resource("namespaces"), "omniview-shell"), want: "No namespace · omniview-shell"},
+		"create fails":         {create: apierrors.NewInternalError(errors.New("boom")), want: "Did not start · alpine:3.22"},
+		"image":                {pod: waiting("ErrImagePull"), want: "Image not pulled · alpine:3.22"},
+		"image backs off":      {pod: waiting("ImagePullBackOff"), want: "Image not pulled · alpine:3.22"},
+		"invalid image":        {pod: waiting("InvalidImageName"), want: "Image not pulled · alpine:3.22"},
+		"no bash":              {pod: ended(corev1.PodFailed, 127, "nsenter: can't execute '/bin/bash': No such file or directory\n"), want: "No /bin/bash on node"},
+		"127 another way":      {pod: ended(corev1.PodFailed, 127, `exec: "nsenter": executable file not found in $PATH`), want: "Did not start · alpine:3.22"},
+		"ended before phase":   {pod: ended(corev1.PodRunning, 1, ""), want: "Did not start · alpine:3.22"},
+		"evicted":              {pod: corev1.PodStatus{Phase: corev1.PodFailed}, want: "Did not start · alpine:3.22"},
+		"never runs":           {pod: waiting("ContainerCreating"), want: "Timed out"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if tc.nodes == nil {
@@ -437,25 +523,41 @@ func TestAStartThatCannotRunIsToldInOneLabel(t *testing.T) {
 			})
 			lines, err := told(t, &clients.ClientSet{KubeClient: kube}, customShell, false)
 			require.NoError(t, err)
-			require.Len(t, lines, 2)
-			assert.Equal(t, tc.want, lines[1])
+			named := tc.pod.Phase != "" || len(tc.pod.ContainerStatuses) > 0 || tc.create != nil && !refused(tc.create)
+			if tc.nodeErr != nil || name == "no such node" || name == "node not ready" || name == "node never reported" {
+				named = false
+			}
+			require.Len(t, lines, map[bool]int{false: 1, true: 2}[named], lines)
+			assert.Equal(t, tc.want, lines[len(lines)-1])
 			assert.Empty(t, podNames(t, kube), "the Pod is deleted")
 			assert.Equal(t, reads > 0, live, "a shell is the process's own while its Pod is waited for")
+			FinishNodeShells(t.Context()) // another test's shell may still be in its delete
 			liveShells.Range(func(name, _ any) bool { t.Errorf("%v is live after its shell has ended", name); return true })
 		})
 	}
 }
 
-// The first line names the Pod that is created, with the namespace and the image that are set.
-func TestTheFirstLineNamesThePodNamespaceAndImage(t *testing.T) {
+// The Pod's name is told once the Pod is there, with the namespace and the image that are set.
+func TestThePodIsNamedOnceItExists(t *testing.T) {
+	refused := fake.NewSimpleClientset(workerNode(corev1.ConditionTrue))
+	refused.PrependReactor("create", "pods", func(clienttesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewNotFound(corev1.Resource("namespaces"), "omniview-shell")
+	})
+	lines, err := told(t, &clients.ClientSet{KubeClient: refused}, customShell, false)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"No namespace · omniview-shell"}, lines)
+
 	kube, created := fake.NewSimpleClientset(workerNode(corev1.ConditionTrue)), ""
 	kube.PrependReactor("create", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
 		created = action.(clienttesting.CreateAction).GetObject().(*corev1.Pod).Name
-		return true, nil, apierrors.NewNotFound(corev1.Resource("namespaces"), "omniview-shell") // the start ends here
+		return false, nil, nil
 	})
-	lines, err := told(t, &clients.ClientSet{KubeClient: kube}, customShell, false)
+	kube.PrependReactor("get", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) { // it failed, so that the start ends
+		return true, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: created}, Status: corev1.PodStatus{Phase: corev1.PodFailed}}, nil
+	})
+	lines, err = told(t, &clients.ClientSet{KubeClient: kube}, customShell, false)
 	require.NoError(t, err)
-	assert.Equal(t, created+" · omniview-shell · alpine:3.22", lines[0])
+	assert.Equal(t, []string{created + " · omniview-shell · alpine:3.22", "Did not start · alpine:3.22"}, lines)
 }
 
 // The host attaches before the tab's first resize: nothing is done before it, though the handler has returned; a caller that sends none is not waited for long, and a closed tab ends the start.
@@ -468,8 +570,9 @@ func TestAStartWaitsForTheHostToAttach(t *testing.T) {
 		if mode == "sends none" {
 			attachGrace = 100 * time.Millisecond
 		}
+		pending := approved(t, nodeShellProvider(t, nil))
 		go func() {
-			_ = runNodeShell(ctx, &types.PluginContext{Context: ctx, PluginConfig: nodeShellProvider(t, nil)}, &clients.ClientSet{KubeClient: kube}, "kind", "worker-1", nil, tab, func() { started <- len(kube.Actions()) })
+			_ = runNodeShell(ctx, &types.PluginContext{Context: ctx, PluginConfig: nodeShellProvider(t, nil)}, &clients.ClientSet{KubeClient: kube}, "kind", "worker-1", nodeUID, pending, nil, tab, func() { started <- len(kube.Actions()) })
 			done <- struct{}{}
 		}()
 		require.Eventually(t, func() bool { return len(started) == 1 }, 2*time.Second, 5*time.Millisecond, "the handler did not return")
@@ -553,7 +656,7 @@ func TestAFailedCleanupIsTold(t *testing.T) {
 		})
 		kube.PrependReactor("delete", "pods", func(clienttesting.Action) (bool, runtime.Object, error) { return true, nil, tc.err })
 		lines, err := told(t, &clients.ClientSet{KubeClient: kube}, nil, tc.closed)
-		const left = `^Pod left running · omniview-node-shell-[0-9a-f]{8} · kube-system$`
+		const left = `^Privileged Pod left running on worker-1 · remove it with: kubectl delete pod omniview-node-shell-[0-9a-f]{8} -n kube-system$`
 		var end *exec.ExecError
 		switch name {
 		case "open":
@@ -581,13 +684,14 @@ func shellOf(t *testing.T, config settings.Provider, connection string) (namespa
 	defer cancel()
 	kube.PrependReactor("get", "pods", func(clienttesting.Action) (bool, runtime.Object, error) { cancel(); return false, nil, nil })
 	borrow := func(_ context.Context, _ resourcev2.AccessRoute, use func(context.Context, *clients.ClientSet) error) error {
-		return use(ctx, &clients.ClientSet{KubeClient: kube})
+		return use(t.Context(), &clients.ClientSet{KubeClient: kube})
 	}
 	pc := &types.PluginContext{Context: ctx, PluginConfig: config, Connection: &types.Connection{ID: connection}}
-	opts := exec.SessionOptions{Route: &resourcev2.AccessRoute{Connection: connection}, ResourceData: execResourceData(t, map[string]interface{}{"metadata": map[string]interface{}{"name": "worker-1"}})}
 	stop := make(chan error, 1)
-	if err = nodeSessionHandler(borrow)(pc, opts, nil, stop, attachedTab()); err == nil {
-		assert.ErrorIs(t, <-stop, context.Canceled, "the Pod never runs: the lease ends the wait")
+	if err = nodeSessionHandler(borrow)(pc, nodeShellOpts(connection, "a1"), nil, stop, attachedTab()); err == nil {
+		image, namespace := nodeShellConfig(pc, connection)
+		require.True(t, confirm(t.Context(), startKey(connection, "a1"), nodewait.Start{Image: image, Namespace: namespace}))
+		assert.NoError(t, <-stop, "the Pod never runs: the lease ends the wait, which is a clean end")
 	}
 	for _, action := range kube.Actions() {
 		if create, ok := action.(clienttesting.CreateAction); ok {

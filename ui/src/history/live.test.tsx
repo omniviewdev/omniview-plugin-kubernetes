@@ -1,6 +1,6 @@
 import type { DetailSource } from '@omniviewdev/runtime/ui/pages/v1';
 import { expectNoProse } from '@omniviewdev/runtime/ui/testing';
-import { ErrorTypes, type GraphActionRun, type GraphActionRunsResult, type GraphPageInfo, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
+import { ErrorTypes, type GraphActionRun, type GraphPageActionRunsResult, type GraphPageInfo, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -206,13 +206,35 @@ describe('Actions in a resource’s History tab', () => {
     outcome: 'succeeded', role: 'target', disposition: '', incomplete: false,
   };
 
-  async function answer(history: PageGraphDouble, index: number, page: Pick<GraphActionRunsResult, 'runs' | 'next'> & { readonly skipped?: GraphActionRunsResult['skipped'] }) {
+  async function answer(history: PageGraphDouble, index: number, page: Pick<GraphPageActionRunsResult, 'runs' | 'next'> & { readonly skipped?: GraphPageActionRunsResult['skipped'] }) {
     await act(async () => {
       history.readsOf('actionRuns')[index]?.answer({ skipped: [], ...page });
     });
   }
 
   const actions = () => within(screen.getByRole('region', { name: 'Actions' }));
+
+  it('draws the title of a run, the id of one it has none for, and says where an action is no longer offered', async () => {
+    const history = createPageGraph();
+    render(<Page history={history.page} shown="history" reference={reference} />);
+    await know(history, 0, RECORDING);
+    await answer(history, 0, {
+      runs: [
+        { ...first, title: 'Restart' },
+        { ...first, runID: 'run-2', actionID: 'drain', removed: true },
+        { ...first, runID: 'run-3', actionID: 'cordon' },
+        { ...first, runID: 'run-4', title: '<img src="x">' },
+      ],
+      next: '',
+    });
+
+    expect(actions().getByText('Restart')).toBeInTheDocument();
+    expect(actions().queryByText('restart')).not.toBeInTheDocument();
+    expect(actions().getByText('drain (no longer offered)')).toBeInTheDocument();
+    expect(actions().getByText('cordon')).toBeInTheDocument();
+    expect(actions().getByText('<img src="x">')).toBeInTheDocument();
+    expect(actions().queryByRole('img')).not.toBeInTheDocument();
+  });
 
   it('uses the replacement Pod UID and discards an old page at the same address', async () => {
     const history = createPageGraph();

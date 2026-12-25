@@ -2,11 +2,15 @@ package resource
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
+	"github.com/omniviewdev/plugin-sdk/pkg/contract"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	resourcepb "github.com/omniviewdev/plugin-sdk/proto/resource/v2"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/metadata"
 )
 
 // What a refresh does to the catalog it replaces, when a group did not or does not answer (native_catalog_merge.go):
@@ -87,10 +91,17 @@ func TestNativeHealAddsNewKindsWhileAGroupStaysDown(t *testing.T) {
 func TestNativeHealKeepsWhatIsListedButDoesNotAnswerAndAddsWhatAnswers(t *testing.T) {
 	c := newHealCase(t)
 	// other.example answered at the start and is listed still: it flaps down while b.example, which did not answer at the start, answers.
+	// What did not answer when the connection started is not known to a host, which is not the same as not there.
+	require.NotContains(t, c.tokens(), "k8s:b.example/bees")
+	unread, started := c.unread()
+	require.Equal(t, []string{"k8s:b.example/*", "k8s:refresh.example/*"}, unread)
 	c.f.setDown("/apis/other.example/v1", true)
 	c.f.setDown("/apis/b.example/v1", false)
 	c.attempt()
 	tokens := c.tokens()
+	unread, flapped := c.unread()
+	require.Equal(t, []string{"k8s:other.example/*", "k8s:refresh.example/*"}, unread, "a group whose kinds are kept is unread all the same")
+	require.NotEqual(t, started, flapped)
 	require.Contains(t, tokens, "k8s:other.example/things", "a group that is listed and does not answer keeps its kinds")
 	require.Contains(t, tokens, "k8s:b.example/bees", "and does not block the kinds of a group that answers")
 	require.Equal(t, []string{"other.example/v1", "refresh.example/v2"}, c.unavailable(), "the fact follows the latest discovery: b.example is out of it, other.example is in")
@@ -101,11 +112,70 @@ func TestNativeHealKeepsWhatIsListedButDoesNotAnswerAndAddsWhatAnswers(t *testin
 	c.attempt()
 	require.Equal(t, 2, servedVersions(c.p, c.route, "k8s:refresh.example/widgets"))
 	require.Equal(t, []string{"other.example/v1"}, c.unavailable())
+	unread, one := c.unread()
+	require.Equal(t, []string{"k8s:other.example/*"}, unread)
+	require.NotEqual(t, flapped, one)
 	c.f.setDown("/apis/other.example/v1", false)
 	c.attempt()
 	require.Empty(t, c.unavailable())
 	require.Zero(t, c.heals.armed())
 	require.Contains(t, c.tokens(), "k8s:other.example/things")
+	unread, healed := c.unread()
+	require.Empty(t, unread)
+	require.NotEqual(t, one, healed, "a host reads the catalog again only when its revision is new")
+}
+
+// unread is what the catalog a host is given says it could not read, and its revision.
+func (c *healCase) unread() ([]string, string) {
+	c.t.Helper()
+	catalog, err := c.p.Catalog(context.Background(), resourcev2.CatalogRequest{Route: c.route})
+	require.NoError(c.t, err)
+	return catalog.Unread, catalog.Revision
+}
+
+func TestNativeUnreadNamesAGroupOnceHoweverManyOfItsVersionsDoNotAnswer(t *testing.T) {
+	c := newHealCase(t)
+	c.f.setDown("/apis/refresh.example/v1", true)
+	c.attempt()
+	require.Equal(t, []string{"b.example/v1", "refresh.example/v1", "refresh.example/v2"}, c.unavailable())
+	unread, _ := c.unread()
+	require.Equal(t, []string{"k8s:b.example/*", "k8s:refresh.example/*"}, unread)
+}
+
+// A catalog holds MaxCatalogUnread selectors. With more groups down than that, what is not listed is not known, whatever its group.
+func TestNativeUnreadIsEveryTypeWhenMoreGroupsDoNotAnswerThanACatalogNames(t *testing.T) {
+	recordHeals(t)
+	f, p, route := newHealProvider(t)
+	for i := range 70 {
+		group := fmt.Sprintf("g%02d.example", i)
+		f.serveGroup(t, group, "things")
+		f.setDown("/apis/"+group+"/v1", true)
+	}
+	_, err := p.StartConnection(context.Background(), route.Connection)
+	require.NoError(t, err)
+	c := &healCase{t: t, f: f, p: p, route: route}
+	unread, _ := c.unread()
+	require.Equal(t, []string{"*"}, unread)
+}
+
+// A host that did not announce the member is sent the catalog without it, and reads it as it did before.
+func TestNativeUnreadIsSentOnlyToAHostThatReadsIt(t *testing.T) {
+	c := newHealCase(t)
+	conn := nativeBoundaryGRPCConn(t, c.p)
+	sent := func(ctx context.Context) []string {
+		t.Helper()
+		out, err := resourcepb.NewResourceProviderClient(conn).Call(ctx, &resourcepb.Request{
+			Version:   contract.ResourceWire,
+			Operation: &resourcepb.Request_CatalogRequest{CatalogRequest: &resourcepb.CatalogRequest{Route: &resourcepb.AccessRoute{Connection: c.route.Connection}}},
+		})
+		require.NoError(t, err)
+		require.NotNil(t, out.GetCatalog())
+		return out.GetCatalog().GetUnread()
+	}
+	require.Empty(t, sent(t.Context()))
+	// The request metadata of every call that announces traits (plugin-sdk pkg/resource/v2/plugin/features.go: featureExtensionsMetadata).
+	announced := metadata.NewOutgoingContext(t.Context(), metadata.MD{"omniview-resource-feature-extensions": []string{string(resourcev2.FeatureCatalogUnread)}})
+	require.Equal(t, []string{"k8s:b.example/*", "k8s:refresh.example/*"}, sent(announced))
 }
 
 func TestNativeHealServesOnlyTheVersionsThatAnswered(t *testing.T) {

@@ -1,5 +1,5 @@
 import { Badge, Button, Notice } from '@omniviewdev/kit';
-import { ErrorTypes, parseAppError, type GraphActionRun, type GraphActionRunsResult, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
+import { ErrorTypes, parseAppError, type GraphPageActionRun, type GraphPageActionRunsResult, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useRef, useState } from 'react';
 
 import { momentText } from './format';
@@ -10,7 +10,7 @@ import { ACTIONS, HISTORY, MARKS } from './words';
 type Phase = 'idle' | 'loading' | 'failed';
 type Ready = {
   readonly kind: 'ready';
-  readonly page: GraphActionRunsResult;
+  readonly page: GraphPageActionRunsResult;
   readonly generation: number;
   readonly browsing: boolean;
   readonly more: Phase;
@@ -40,18 +40,18 @@ function invalidatesAccess(error: unknown): boolean {
   return status === 401 || status === 403 || REFUSED.has(type);
 }
 
-function appendPage(previous: GraphActionRunsResult, answer: GraphActionRunsResult): GraphActionRunsResult {
+function appendPage(previous: GraphPageActionRunsResult, answer: GraphPageActionRunsResult): GraphPageActionRunsResult {
   if (previous.runs.length === 0) {
     return answer;
   }
   return { runs: answer.runs.length === 0 ? previous.runs : [...previous.runs, ...answer.runs], next: answer.next, skipped: previous.skipped.length > 0 ? previous.skipped : answer.skipped };
 }
 
-function Run({ run }: { readonly run: GraphActionRun }) {
+function Run({ run }: { readonly run: GraphPageActionRun }) {
   const effect = run.role !== 'affected' ? undefined : run.disposition === 'uncertain' ? ACTIONS.uncertain : ACTIONS.affected;
   return (
     <li className={styles.run}>
-      <strong className={styles.runName}>{run.actionID}</strong>
+      <strong className={styles.runName}>{run.title ?? (run.removed ? ACTIONS.notOffered(run.actionID) : run.actionID)}</strong>
       <div className={`${styles.when} ${styles.runFacts}`}>
         <span>{run.actorKind === 'agent' ? ACTIONS.agent(run.sessionLabel) : ACTIONS.person}</span>
         <span>{momentText(run.finished)}</span>

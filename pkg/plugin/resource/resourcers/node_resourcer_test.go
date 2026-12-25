@@ -121,12 +121,13 @@ func TestNodeResourcer_GetActions(t *testing.T) {
 		effect  sdkaction.Effect
 		warning string
 	}{
-		"cordon":         {"scheduling", 10, sdkaction.EffectWrite, ""},
-		"uncordon":       {"scheduling", 20, sdkaction.EffectWrite, ""},
-		"drain":          {"maintenance", 10, sdkaction.EffectDestructive, "Force can bypass disruption budgets"},
-		"add-taint":      {"scheduling", 30, sdkaction.EffectDestructive, "evict pods"},
-		"remove-taint":   {"scheduling", 40, sdkaction.EffectDestructive, "all taints with the selected key"},
-		"get-conditions": {"inspection", 10, sdkaction.EffectRead, ""},
+		"cordon":           {"scheduling", 10, sdkaction.EffectWrite, ""},
+		"uncordon":         {"scheduling", 20, sdkaction.EffectWrite, ""},
+		"drain":            {"maintenance", 10, sdkaction.EffectDestructive, "Force can bypass disruption budgets"},
+		"add-taint":        {"scheduling", 30, sdkaction.EffectDestructive, "evict pods"},
+		"remove-taint":     {"scheduling", 40, sdkaction.EffectDestructive, "all taints with the selected key"},
+		"get-conditions":   {"inspection", 10, sdkaction.EffectRead, ""},
+		"node-shell-start": {"maintenance", 20, sdkaction.EffectWrite, "root on the node"},
 	}
 	require.Len(t, actions, len(want))
 	require.NoError(t, sdkaction.ValidateCatalog(actions))
@@ -393,10 +394,10 @@ func TestNodeResourcer_Drain_MutationReceipts(t *testing.T) {
 	conflict := apierrors.NewConflict(schema.GroupResource{Resource: "pods"}, "app", errors.New("UID changed"))
 	timeout := apierrors.NewTimeoutError("eviction outcome unknown", 0)
 	for _, tc := range []struct {
-		name                                  string
+		name                                   string
 		evictErr, checkErr, deleteErr, wantErr error
-		force, wantDelete                     bool
-		disposition                           string
+		force, wantDelete                      bool
+		disposition                            string
 	}{
 		{name: "eviction of replaced pod", force: true, evictErr: gone},
 		{name: "definitive rejection", evictErr: rejected, wantErr: rejected},

@@ -97,6 +97,8 @@ type kubernetesProvider struct {
 	helmTypes        []resourcev2.ResourceType
 	helmDefinitions  map[string]resourcev2.ResourceDefinition
 	helmAncillary    *helm.HelmAncillary
+	helmClients      helmClients
+	catalogChanges   catalogChanges
 	logger           *zap.SugaredLogger
 }
 
@@ -111,6 +113,14 @@ func withCredentials(registry *credentials.Registry) providerOption {
 			connections.credentials = registry
 		}
 	}
+}
+
+// ConnectedHook is told of a connection that has started. It returns at once.
+type ConnectedHook func(context.Context, types.Connection, *clients.ClientSet)
+
+// withConnected tells hook of every connection that starts.
+func withConnected(hook ConnectedHook) providerOption {
+	return func(connections *kubeConnectionProvider) { connections.connected = hook }
 }
 
 func newKubernetesProvider(logger *zap.SugaredLogger, retireMetrics func(string), options ...providerOption) (*kubernetesProvider, error) {
@@ -128,11 +138,11 @@ func newKubernetesProvider(logger *zap.SugaredLogger, retireMetrics func(string)
 		helpers:         nativeSpecializedHelpers(logger),
 		relationships:   relationships,
 		keys:            resourcers.KeyTable(),
-		helmTypes:       helm.HelmResourceTypes(),
-		helmDefinitions: helm.HelmResourceDefinitions(),
+		helmTypes:       helmResourceTypes(),
+		helmDefinitions: helmResourceDefinitions(),
 		logger:          logger,
 	}
-	provider.helmAncillary = helm.NewHelmAncillary(logger, provider.nativeKinds)
+	provider.helmAncillary = helm.NewHelmAncillary(logger)
 	controller, err := resourcev2.NewController(resourcev2.Config[clients.ClientSet]{
 		DynamicSources:          true,
 		DynamicStreamingActions: true,
@@ -140,7 +150,7 @@ func newKubernetesProvider(logger *zap.SugaredLogger, retireMetrics func(string)
 		// Every listed connection carries its context's name, the ID it had before (formerIDs).
 		ConnectionFormerIDs: true,
 		Catalog:             provider.catalog,
-		Registrations:       append(provider.helmAncillary.Registrations(), auditRegistration()),
+		Registrations:       append(provider.helmRegistrations(), auditRegistration()),
 		ResolveRegistration: provider.registration,
 		ConnectionActions:   &editorConnectionActions,
 		ErrorClassifier:     &kubeErrorClassifier{},
@@ -152,7 +162,7 @@ func newKubernetesProvider(logger *zap.SugaredLogger, retireMetrics func(string)
 			},
 			DestroyClient:   provider.connections.DestroyClient,
 			CheckConnection: provider.checkConnection,
-			OnStart:         labelConnectStart(provider.startNativeConnectionCatalogWatch),
+			OnStart:         labelConnectStart(provider.startConnection),
 			OnStop: func(_ context.Context, connection types.Connection, client *clients.ClientSet) error {
 				diag.ConnectionRetired(connection.ID)
 				if provider.retireNativeCatalog(connection.ID, client) {
@@ -167,6 +177,16 @@ func newKubernetesProvider(logger *zap.SugaredLogger, retireMetrics func(string)
 	}
 	provider.Controller = controller
 	return provider, nil
+}
+
+func (p *kubernetesProvider) startConnection(ctx context.Context, connection types.Connection, client *clients.ClientSet) error {
+	if err := p.startNativeConnectionCatalogWatch(ctx, connection, client); err != nil {
+		return err
+	}
+	if p.connections.connected != nil {
+		p.connections.connected(ctx, connection, client)
+	}
+	return nil
 }
 
 func nativeSpecializedHelpers(logger *zap.SugaredLogger) map[string]any {

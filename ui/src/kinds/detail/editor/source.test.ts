@@ -115,6 +115,16 @@ it('requires the route, native address, metadata, UID and revision to name the s
   }, podIdentity)).toBe(false);
 });
 
+it('lets an object of a kind that lives in no namespace be edited, and only one that names none', () => {
+  const role = hostRecord({ metadata: { name: 'reader', uid: 'role-1', resourceVersion: '4' }, rules: [] }, 'role', 'k8s:rbac.authorization.k8s.io/clusterroles');
+  const record = { ...role.record, reference: { ...role.record.reference, incarnation: 'role-1', address: { ...role.record.reference.address, scope: [] } }, sourceRevision: '4' };
+  const identity = { kind: 'ClusterRole', type: record.reference.address.type, name: 'reader', namespace: undefined };
+  expect(canDraftSource(record, identity)).toBe(true);
+  expect(canDraftSource(record, { ...identity, namespace: 'checkout' })).toBe(false);
+  expect(canDraftSource(pod, { ...podIdentity, namespace: undefined })).toBe(false);
+  expect(checkResourceSource(printSource(resourceSourceBody(record, identity)).replace('rules: []', 'rules:\n  - verbs: [get]'), record, identity)).toEqual({ kind: 'valid' });
+});
+
 describe('checking an edited Pod source', () => {
   const text = printSource(exactBody(pod));
 

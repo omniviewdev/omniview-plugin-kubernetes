@@ -1,0 +1,7 @@
+{
+  "source": "kube-apiserver v1.34.0: every object of the cluster as `kubectl get volumeattachments -A -o json` prints it. managedFields removed. Made by hack/kinds-capture/capture-detail.mjs.",
+  "serverDate": "Thu, 24 Dec 2026 07:58:55 GMT",
+  "objects": [
+    {"object":{"apiVersion":"storage.k8s.io/v1","kind":"VolumeAttachment","metadata":{"annotations":{"kubectl.kubernetes.io/last-applied-configuration":"{\"apiVersion\":\"storage.k8s.io/v1\",\"kind\":\"VolumeAttachment\",\"metadata\":{\"annotations\":{},\"name\":\"csi-fixture-attachment\"},\"spec\":{\"attacher\":\"blocks.csi.example.test\",\"nodeName\":\"k8slists-control-plane\",\"source\":{\"persistentVolumeName\":\"pv-fixture\"}}}\n"},"creationTimestamp":"2026-12-24T07:56:59Z","name":"csi-fixture-attachment","resourceVersion":"1180","uid":"06ae7622-1e46-43af-8022-166daa7afd83"},"spec":{"attacher":"blocks.csi.example.test","nodeName":"k8slists-control-plane","source":{"persistentVolumeName":"pv-fixture"}},"status":{"attached":false}}}
+  ]
+}

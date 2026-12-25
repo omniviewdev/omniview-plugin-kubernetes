@@ -143,7 +143,8 @@ function string(value: Value | undefined): string | undefined {
 }
 
 export type SourceKind = { readonly type: string; readonly kind: string };
-export type SourceIdentity = SourceKind & { readonly name: string; readonly namespace: string };
+/** `namespace` is undefined for an object of a kind that lives in none. */
+export type SourceIdentity = SourceKind & { readonly name: string; readonly namespace: string | undefined };
 
 const RAW = 'kubernetes.object.v1/';
 const API_VERSION = /^v[0-9]+(?:(?:alpha|beta)[0-9]+)?$/;
@@ -179,15 +180,17 @@ export function resourceSourceBody(record: ResourceRecord, source: SourceKind): 
 /** A retained or projected resource can be read, but it cannot start an editable draft. */
 export function canDraftSource(record: ResourceRecord, identity: SourceIdentity): boolean {
   const { address, incarnation } = record.reference;
-  const [namespace] = address.scope;
+  const { namespace } = identity;
+  const [scope] = address.scope;
+  const placed = namespace === undefined ? address.scope.length === 0
+    : namespace !== '' && address.scope.length === 1 && scope?.dimension === 'namespace' && scope.value === namespace;
   const body = fields(exactBody(record));
   const metadata = fields(body?.metadata);
   const apiVersion = rawAPIVersion(record, identity);
   return body !== undefined && apiVersion !== undefined && agreesWithType(body, identity.kind, apiVersion) &&
-    !!address.authority && !!identity.name && address.id === identity.name &&
-    !!identity.namespace && address.scope.length === 1 && namespace?.dimension === 'namespace' && namespace.value === identity.namespace &&
+    !!address.authority && !!identity.name && address.id === identity.name && placed &&
     !!incarnation && !!record.sourceRevision &&
-    string(metadata?.name) === address.id && string(metadata?.namespace) === namespace.value &&
+    string(metadata?.name) === address.id && string(metadata?.namespace) === namespace &&
     string(metadata?.uid) === incarnation && string(metadata?.resourceVersion) === record.sourceRevision;
 }
 

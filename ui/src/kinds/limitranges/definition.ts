@@ -2,6 +2,7 @@ import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, countCell, namesCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 
+import { limitRangeOverview } from './detail';
 import { limitRangeRecord, limitRangeRow, limitRangeRows, limitRangeSearchText, type LimitRangeRow } from './row';
 
 // The LimitRange definition, as the mock's `PRINTER.LimitRange` has it (MOCK k8s-resource-definitions.js:807; ch17 K60.1 and K60.3): after the name, Items (the mock's `limitsCount`: the entries of
@@ -72,4 +73,10 @@ export const limitRangeDefinition: KindDefinition<LimitRangeRow> = {
         ageCell(createdAt, 'The LimitRange has no creation time.'),
     },
   ],
+  detail: {
+    page: 'limitrange',
+    identity: ['namespace', 'name'],
+    overview: limitRangeOverview,
+    hostDelete: true,
+  },
 };

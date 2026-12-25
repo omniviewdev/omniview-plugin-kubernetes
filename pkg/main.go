@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"time"
 
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/credentials"
 	"github.com/omniview/kubernetes/pkg/plugin/exec"
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
 	"github.com/omniview/kubernetes/pkg/plugin/klogconfig"
 	"github.com/omniview/kubernetes/pkg/plugin/logbridge"
 	pluginlogs "github.com/omniview/kubernetes/pkg/plugin/logs"
@@ -31,6 +33,9 @@ import (
 
 	"k8s.io/klog/v2"
 )
+
+// nodeShellDeleteWait is under the 2 s that go-plugin gives a plugin to exit.
+const nodeShellDeleteWait = 1500 * time.Millisecond
 
 // klogFS is a dedicated FlagSet for klog flags, keeping them isolated from the
 // global flag.CommandLine so flag.Parse() is never called on the global set
@@ -59,6 +64,10 @@ func init() {
 }
 
 func main() {
+	// In a process that opens charts this does that, without anything else of the plugin. It comes first.
+	if helmreleases.Worker() {
+		return
+	}
 	defer klog.Flush()
 
 	// Block and mutex profiles stay empty unless the host opted into profiling;
@@ -95,7 +104,7 @@ func main() {
 
 	// Register the capabilities
 	retireMetrics, metricReader := pluginmetric.Register(plugin)
-	borrowLogClient, borrowConnection := resource.Register(plugin, retireMetrics, broker)
+	borrowLogClient, borrowConnection := resource.Register(plugin, retireMetrics, broker, exec.SweepLeftNodeShells)
 	exec.Register(plugin, borrowConnection)
 	if err := pluginsignals.Register(plugin, metricReader, borrowConnection, borrowLogClient); err != nil {
 		log.Fatalf("failed to register signals: %v", err)
@@ -121,4 +130,10 @@ func main() {
 
 	// Serve the plugin
 	plugin.Serve()
+
+	// The host has told the plugin to stop and ends the process 2 s later. The deletes of the Node shells' Pods, which that
+	// stop began, are on their way: the process waits for them.
+	ctx, cancel := context.WithTimeout(context.Background(), nodeShellDeleteWait)
+	defer cancel()
+	exec.FinishNodeShells(ctx)
 }

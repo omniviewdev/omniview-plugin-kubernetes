@@ -61,14 +61,15 @@ function commandOf(reason: string | undefined, entries: readonly PageHeaderMenuI
   return { onSelect: entry.onSelect, ...(typeof entry.disabled === 'string' ? { disabledReason: entry.disabled } : {}) };
 }
 
-function useServiceSessions(kind: () => ServiceKind, { panel, record, name }: KindSessionInput): KindSessions {
+function useServiceSessions(kind: () => ServiceKind, { plugin, panel, record, name }: KindSessionInput): KindSessions {
   const found = kind();
   const ports = record === undefined ? NO_PORTS : servicePorts(record);
   const reason = whyNot(found.kind, panel, record, ports);
-  const forward = useForward({ panel, record, name, resourceKey: found.type, declared: reason === undefined ? ports : NO_PORTS, resourceData: forwardBody });
+  const forward = useForward({ plugin, panel, record, name, resourceKey: found.type, declared: reason === undefined ? ports : NO_PORTS, resourceData: forwardBody });
   return {
     commands: { primary: { id: 'forward-port', label: 'Forward port…', ...commandOf(reason, forward.entries) } },
     operation: forward.operation,
+    dialog: forward.dialog,
   };
 }
 

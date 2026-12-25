@@ -17,7 +17,8 @@ var (
 	debugPodPoll    = 500 * time.Millisecond
 )
 
-// liveShells holds the Pods of the shells this process runs, of any window: the sweep leaves them to their deadline.
+// liveShells holds the Pods of the shells this process runs, of any window: the sweep leaves them to their deadline. Each has a
+// channel that is closed when its Pod has been deleted or the delete has failed.
 var liveShells sync.Map
 
 // A start that fails shows one label, never a sentence. The label is read here from the server's own words and from the Pod's status:

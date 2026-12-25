@@ -171,15 +171,7 @@ func (h *HelmAncillary) Mutate(ctx context.Context, c *clients.ClientSet, r reso
 		}
 		return helmRecord(r.Reference, map[string]interface{}{"name": r.Reference.Address.ID})
 	}
-	actionID := ""
-	if r.Operation == "create" {
-		if r.Reference.Address.Type == ReleaseType {
-			actionID = "install"
-		} else if r.Reference.Address.Type == RepositoryType {
-			actionID = "add"
-		}
-	}
-	if actionID == "" {
+	if r.Operation != "create" || r.Reference.Address.Type != RepositoryType {
 		return resource.Record{}, fmt.Errorf("unsupported Helm mutation")
 	}
 	params, e := nativeObject(r.Input)
@@ -199,7 +191,7 @@ func (h *HelmAncillary) Mutate(ctx context.Context, c *clients.ClientSet, r reso
 		Provider: r.Reference.Address.Provider, Authority: r.Reference.Address.Authority, Type: r.Reference.Address.Type,
 		Scope: resource.QueryScope{{Dimension: r.Reference.Address.Scope[0].Dimension, Match: resource.ScopeOneOf, Values: &values}},
 	}
-	v, e := h.Action(ctx, c, resource.ActionRequest{Route: r.Route, TypeTarget: target, Action: actionID, Input: input})
+	v, e := h.Action(ctx, c, resource.ActionRequest{Route: r.Route, TypeTarget: target, Action: "add", Input: input})
 	if e != nil {
 		return resource.Record{}, e
 	}

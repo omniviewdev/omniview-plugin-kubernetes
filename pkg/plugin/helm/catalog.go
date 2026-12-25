@@ -15,7 +15,6 @@ func helmRepresentationDescriptor() resource.Representation {
 }
 func HelmResourceTypes() []resource.ResourceType {
 	out := make([]resource.ResourceType, 0, 3)
-	boundedReleases := supportsBoundedReleaseEnumeration()
 	for _, token := range []string{ReleaseType, RepositoryType, ChartType} {
 		dimensions := []resource.Dimension{{Name: "domain"}}
 		if token == ReleaseType {
@@ -29,15 +28,9 @@ func HelmResourceTypes() []resource.ResourceType {
 		for _, dimension := range queryDimensions {
 			scope = append(scope, resource.ScopeConstraint{Dimension: dimension.Name, Match: resource.ScopeAny})
 		}
-		capabilities := []resource.Capability{{Operation: resource.OperationGet, Scope: scope}, {Operation: resource.OperationAction, Scope: scope}}
-		if token != ReleaseType || boundedReleases {
-			capabilities = append(capabilities, resource.Capability{Operation: resource.OperationEnumerate, Scope: scope})
-		}
-		if token != ChartType {
-			capabilities = append(capabilities, resource.Capability{Operation: resource.OperationCreate, Scope: scope})
-		}
+		capabilities := []resource.Capability{{Operation: resource.OperationGet, Scope: scope}, {Operation: resource.OperationAction, Scope: scope}, {Operation: resource.OperationEnumerate, Scope: scope}}
 		if token == RepositoryType {
-			capabilities = append(capabilities, resource.Capability{Operation: resource.OperationDelete, Scope: scope})
+			capabilities = append(capabilities, resource.Capability{Operation: resource.OperationCreate, Scope: scope}, resource.Capability{Operation: resource.OperationDelete, Scope: scope})
 		}
 		descriptor := resource.ResourceType{
 			Type:                  token,

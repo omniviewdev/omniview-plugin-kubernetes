@@ -23,8 +23,8 @@ export function NetworkSection({ facts, ports, forward }: { readonly facts: read
 
   return (
     <SectionCard title="Network" pad>
-      <div className={styles.stack}>
-        <Facts facts={own} resolve={NOWHERE} />
+      <div className={styles.network}>
+        {own.length === 0 ? null : <Facts facts={own} resolve={NOWHERE} />}
         {ports.length === 0 ? null : <PortList ports={ports.map(({ container, port }) => ({ port, container, forward: port.forwardable ? forward?.(container, port.number) : undefined }))} />}
       </div>
     </SectionCard>

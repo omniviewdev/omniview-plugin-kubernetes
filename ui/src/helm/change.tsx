@@ -1,0 +1,137 @@
+import { LoadingBody } from '@omniviewdev/kit';
+import { useEffect, useMemo, useRef, useState } from 'react';
+
+import { useRecordOpen } from './host';
+import { send, useSent, type Planning, type Subject } from './operate';
+import { runOfRelease } from './operations';
+import type { ReleaseProps } from './pages';
+import { RECOVERY_PAGE, RELEASE_PAGE, releasesNamed, ROLLBACK_PAGE, RUN_PAGE, UNINSTALL_PAGE, UPGRADE_PAGE } from './releases';
+import { missingOf } from './snapshot';
+import { useNow, useRun, type Reach } from './source';
+import { copy, listTarget, useRelease, written } from './useRelease';
+import type { AskedText } from './views/compared';
+import { known, type Asked, type Params, type ReleaseFacts, type StoredObject, type StoredText } from './views/facts';
+import { acceptedIn, beyondIn, isActive, isOver, lossIn, usual, type ChangePlan, type Check, type LiveRun, type Loss, type Mark, type Operation, type Options, type PlannedHook, type PlannedObject, type Run, type Sent, type Standing } from './views/operations';
+import { MissingRelease } from './views/release';
+import { rev } from './views/words';
+
+// What the pages of a change of a release share: what they read, the ways out of them, and how a plan stands on its page.
+
+/** What all of these pages read, and the ways out that they share. */
+export function useChange({ context, objectVisual }: ReleaseProps, counting = false) {
+  useRecordOpen(context);
+  const { plugin, route: { params }, openPage, setParams } = context;
+  const { namespace = '', name = '' } = params;
+  const read = useRelease(context, objectVisual, counting), { id, facts, snapshot, needs, refresh, readAgain, reach } = read;
+  const followed = useRun(useMemo(() => runOfRelease(plugin, id, { namespace, name }), [plugin, id, namespace, name]), reach);
+  const release = useMemo(() => ({ namespace, name }), [namespace, name]);
+  const act = {
+    copy, openReleases: () => { openPage?.(listTarget(id)); }, openRelease: () => { openPage?.({ page: RELEASE_PAGE, params: release }); },
+    openRun: (plan?: string) => { openPage?.({ page: RUN_PAGE, params: written({ ...release, plan }) }); }, review: (to: number) => { openPage?.({ page: ROLLBACK_PAGE, params: { ...release, to: rev(to) } }); },
+    upgrade: () => { openPage?.({ page: UPGRADE_PAGE, params: release }); }, openNotes: () => { openPage?.({ page: RELEASE_PAGE, params: { ...release, sheet: 'notes' } }); },
+    uninstall: () => { openPage?.({ page: UNINSTALL_PAGE, params: release }); },
+    // What storage says of an operation of another client is no reason yet: it can be at work.
+    recover: (facts?.pending?.stuck || (followed.run?.source === 'live' && followed.run.recoverable)) && !isActive(followed.run) ? () => { openPage?.({ page: RECOVERY_PAGE, params: release }); } : undefined,
+    setParams: (next: Params) => { setParams(written({ ...params, ...next })); },
+    readAgain: () => { refresh?.(); readAgain(); followed.refresh(); },
+  };
+  const missing = !namespace || !name || snapshot.state.kind !== 'loading' ? <MissingRelease release={namespace ? release : { namespace, name: '' }} state={missingOf(snapshot, needs)} openReleases={act.openReleases} retry={refresh} search={() => { openPage?.(releasesNamed(name)); }} uninstall={takenBy(followed.run, act.openRun)} />
+    : <LoadingBody label="Release" columns={2} />;
+  return { ...read, ...followed, plugin, params, release, act, missing };
+}
+
+/** The uninstall that explains why there is no release. */
+export const takenBy = (run: Run | undefined, open: () => void) => run?.source === 'live' && run.operation === 'uninstall' && (!isOver(run) || run.state === 'succeeded') ? { over: isOver(run), open: () => { open(); } } : undefined;
+/** Whether the release is another one than the plan was made for. The plan can be younger than the last delivery of the record, so only a change after the plan came counts, or a newer revision. */
+export function useMoved(facts: ReleaseFacts | undefined, plan: { readonly id: string } | undefined, planned: Mark | undefined): string | undefined {
+  const at = facts && `${facts.head.number} ${facts.head.status}`;
+  const [seen, setSeen] = useState({ plan: plan?.id, at });
+  if (seen.plan !== plan?.id) setSeen({ plan: plan?.id, at });
+  if (!facts || !planned || seen.plan !== plan?.id) return undefined;
+  const { number, status } = facts.head;
+  if (number > planned.revision) return `${rev(number)} is newer`;
+  return (number !== planned.revision || status !== planned.status) && at !== seen.at ? `${rev(number)} is now ${status.toLowerCase()}` : undefined;
+}
+/** While nobody follows the release, nobody can say whether a plan is still about it. */
+export const awayFor = (reach: Reach, facts: ReleaseFacts | undefined) => reach !== 'there' ? 'Not connected' : facts?.reading.state === 'stale' ? 'Cluster not responding' : undefined;
+export const storageIn = ({ record }: ReleaseFacts) => record.storage === 'ConfigMaps' ? 'configmap' : 'secret';
+
+/** The choices of a person for a failure and for waiting, which stand in the address. Each operation has its own word for what follows a failure. */
+export function optionsIn({ wait, minutes, fail, create, crds, history, hooks }: Params, operation: Operation): Options {
+  const limit = Math.round(Number(minutes) * 60), own = ({ rollback: 'removeCreated', upgrade: 'rollback', install: 'uninstall', uninstall: 'leave' } as const)[operation];
+  return { wait: wait === 'hooks' ? wait : usual.wait, timeout: limit >= 60 && limit <= 3600 ? limit : usual.timeout, onFailure: fail === own ? own : usual.onFailure,
+    ...(operation === 'install' ? { createNamespace: create === '1', skipCrds: crds === 'skip' } : {}), ...(operation === 'uninstall' ? { keepHistory: history === 'keep', skipHooks: hooks === 'skip' } : {}) };
+}
+export const optionParams = ({ wait, timeout, onFailure, createNamespace, skipCrds, keepHistory, skipHooks }: Options): Params => ({ wait: wait === usual.wait ? undefined : wait, minutes: timeout === usual.timeout ? undefined : String(timeout / 60), fail: onFailure === usual.onFailure ? undefined : onFailure,
+  create: createNamespace ? '1' : undefined, crds: skipCrds ? 'skip' : undefined, history: keepHistory ? 'keep' : undefined, hooks: skipHooks ? 'skip' : undefined });
+
+/** What of a check a yes was for. */
+const riskOf = ({ state, objects, text }: Check) => JSON.stringify([state, objects, text]);
+type Reviewing<T> = {
+  readonly plugin: string; readonly planning: Planning<T>; readonly subject: Subject | undefined; readonly facts: ReleaseFacts | undefined; readonly run: Run | undefined; readonly reach: Reach; readonly clock: string;
+  readonly openRun: (plan?: string) => void;
+  /** Whether the page goes to its run in this state. Without it, as soon as the run is there. */
+  readonly follows?: ((run: LiveRun) => boolean) | undefined;
+};
+/** A plan as it stands on its page: what was sent, what changed since, and what of its loss a person accepted. The person who approved it goes with it to its run, once. */
+export function useReview<T extends ChangePlan>({ plugin, planning, subject, facts, run, reach, clock, openRun, follows }: Reviewing<T>) {
+  const { plan, execute } = planning, sent = useSent(plan?.id, subject, execute?.action);
+  const asking = sent?.state === 'over' && sent.outcome.status === 'denied', now = useNow(clock, asking);
+  // A yes is for what stood on the page. A plan that loses more, or that risks something else, has none for it.
+  const [accepted, setAccepted] = useState<Loss>(), [risks, setRisks] = useState<Readonly<Record<string, string>>>({});
+  const loss = plan?.options.deletesData ? lossIn(plan) : undefined, other = plan && acceptedIn(plan).find(check => risks[check.id] !== riskOf(check));
+  const later = useMoved(facts, plan, plan?.head), moved = (loss && plan && beyondIn(loss, accepted, plan.operation)) ?? (other && `${other.title} changed`) ?? later;
+  /** Plans again with these yeses alone. */
+  const agree = (deletesData: boolean, accept: readonly string[]) => { if (deletesData || accept.length) planning.accept({ ...(deletesData ? { deletesData } : {}), ...(accept.length ? { accept } : {}) }); else planning.again(); };
+  const given = plan?.options.accept ?? [], loses = plan?.options.deletesData === true;
+  const own = run?.source === 'live' && run.plan === plan?.id ? run : undefined, mine = own !== undefined && sent !== undefined && (follows?.(own) ?? true), went = useRef(false);
+  const open = useRef(openRun);
+  useEffect(() => { open.current = openRun; });
+  useEffect(() => { if (mine && !went.current) { went.current = true; open.current(plan?.id); } }, [mine, plan?.id]);
+  // The host takes a plan before the check at its start. When that check refuses it, only the run says so, and a page that stays says it in the place of the start.
+  const refused = own?.state === 'refused' && follows?.(own) === false ? own : undefined;
+  const told: Sent | undefined = refused && sent && !(sent.state === 'over' && sent.outcome.status === 'error')
+    ? { state: 'over', at: refused.ended ?? now, outcome: { status: 'error', code: 'CONFLICT', message: refused.outcome?.text ?? 'The plan does not hold' } } : sent;
+  const standing: Standing<T> = { ...planning, sent: told, run: refused ? undefined : run, moved, away: awayFor(reach, facts), now };
+  return {
+    standing,
+    openRun: () => { openRun(own && plan?.id); },
+    start: () => { if (subject && plan && execute) send(plugin, subject, plan.id, execute); },
+    accept: (agreed: Loss) => { setAccepted(agreed); agree(true, given); },
+    lift: (check: Check) => { if (check.accept) { setRisks(last => ({ ...last, [check.id]: riskOf(check) })); agree(loses, [...new Set([...given, check.accept])]); } },
+    withdraw: (check?: Check) => { agree(loses && check !== undefined, check ? given.filter(id => id !== check.accept) : given); },
+  };
+}
+const asStored = (hook: boolean) => ({ id, ref }: PlannedObject | PlannedHook): StoredObject => ({ id, ref, hook });
+const hidden = /<hidden(?: name)?>/g, LONGEST_TEXT = 16 * 1024;
+/** The text of a new object or hook, out of the plan itself. */
+export function newTextOf(plan: ChangePlan | undefined, { sheet, object, hook }: Params): { readonly asked: AskedText; readonly after: Asked<StoredText> } | undefined {
+  if (!plan || sheet !== 'manifest') return undefined;
+  const items: readonly (PlannedObject | PlannedHook)[] = (hook ? plan.hooks : plan.objects).filter(({ text }) => text !== undefined), found = items.find(({ id }) => id === object), stored = asStored(!!hook);
+  if (!found?.text) return undefined;
+  const { text } = found;
+  return { asked: { objects: items.map(stored), chosen: stored(found), planned: true, after: plan.result }, after: known({ text, hidden: text.match(hidden)?.length ?? 0, cut: new Blob([text]).size >= LONGEST_TEXT }) };
+}
+/** The stored texts of an object or a hook that the parameters ask for: of a rollback both revisions, and of an upgrade the one that it starts from. */
+export function textOf(plan: ChangePlan | undefined, { sheet, object, hook }: Params): AskedText | undefined {
+  if (!plan || sheet !== 'manifest') return undefined;
+  if (plan.operation === 'install') return { missing: 'Not in this plan' };
+  if (plan.operation === 'upgrade') {
+    const objects = hook ? plan.hooks.filter(({ ref, versus }) => ref.version && (versus === 'changed' || versus === 'same')).map(asStored(true)) : plan.objects.filter(({ action }) => action !== 'create').map(asStored(false)), chosen = objects.find(({ id }) => id === object);
+    return chosen ? { objects, chosen, before: plan.from.revision } : { missing: `Not in ${rev(plan.from.revision)}` };
+  }
+  if (plan.operation === 'uninstall') {
+    // After a failed upgrade an object can be of an older revision than the newest.
+    const items: readonly (PlannedObject | PlannedHook)[] = hook ? plan.hooks : plan.objects, found = items.find(({ id }) => id === object), stored = asStored(!!hook);
+    return found ? { objects: items.map(stored), chosen: stored(found), before: ('revision' in found ? found.revision : undefined) ?? plan.head.revision } : { missing: 'Not in this plan' };
+  }
+  const { head, target } = plan;
+  if (hook) {
+    const objects = plan.hooks.filter(({ ref }) => ref.version).map(asStored(true)), chosen = objects.find(({ id }) => id === object);
+    return chosen ? { objects, chosen, after: target.revision } : { missing: 'Not in this plan' };
+  }
+  const objects = plan.objects.map(asStored(false)), found = plan.objects.find(({ id }) => id === object), chosen = objects.find(({ id }) => id === object);
+  if (!found || !chosen) return { missing: 'Not in this plan' };
+  const onlyOld = ['delete', 'keep', 'gone'].includes(found.action), before = found.action === 'create' ? undefined : head.revision;
+  return { objects, chosen, before, after: onlyOld ? undefined : target.revision };
+}

@@ -4,6 +4,7 @@ import { resourceVisualKey } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useMemo } from 'react';
 
 import { connectionFace, namespacesFace, useChosenConnection } from '../connection';
+import { eventsTab } from '../events/tab';
 import { useCapabilities } from '../extensions/capabilities';
 import { locateObject } from '../extensions/object';
 import { podPlacement } from '../extensions/pod';
@@ -13,14 +14,19 @@ import { detailTarget } from '../kinds';
 import { DELETION_IN_PROGRESS, deletionInProgress, detailDeleteCommand } from '../kinds/delete';
 import { useDetailEditor } from '../kinds/detail/editor/useDetailEditor';
 import { deletedTitle } from '../kinds/detail/text';
-import { objectTabContent } from '../kinds/detail/view';
+import { objectTabContent, unfollowedOperation } from '../kinds/detail/view';
 import { podDefinition } from '../kinds/pods/definition';
 import type { KindFailureKind } from '../kinds/state';
+import { podBound } from '../metrics/bounds';
+import { usePodHistory, useUsageNow } from '../metrics/usage';
 import type { PodSubject } from '../podspec/subject';
 import { containersTab } from '../podspec/tab/view';
 import { podPermissionsTab } from '../rbac/workloadTab';
+import { releaseFact } from '../related/release';
+import { usePodRelease } from '../related/usePodRelease';
 
 import { usePod, type PodView } from './data/usePod';
+import { useDebugContainer } from './debug/useDebugContainer';
 import { usePodForward } from './forward/command';
 import { podLogsCommand } from './logs/command';
 import { podOverview } from './overview/model';
@@ -100,7 +106,9 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
   const connection = useChosenConnection(plugin, route.connection, 'none');
   const view = usePod({ pluginID: plugin, connectionID: connection.chosen?.id, namespace, name });
   const { pod, record, state, connect } = view;
-  const forward = usePodForward({ panel, record, pod, name });
+  const forward = usePodForward({ plugin, panel, record, pod, name });
+  const usageNow = useUsageNow(plugin, record, podBound);
+  const usageHistory = usePodHistory(plugin, record);
   useEffect(() => {
     if (state.kind === 'disconnected') {
       void connect();
@@ -142,6 +150,7 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
     [current, plugin, route.connection, currentRecord, namespace, name],
   );
   const shell = usePodShell(panel?.terminal, shellObject);
+  const debug = useDebugContainer({ plugin, terminal: panel?.terminal, record: shellObject?.record });
   // What the Pod's connection serves is read only for a Pod that is on screen and read; not known (or not yet) is no fact, so a contributor's condition on it never matches.
   const capabilities = useCapabilities(plugin, selected, status.kind === 'ready');
   // The three Pod points are placed for the located, current Pod and for no other state of the page: not while it loads, refreshes, has failed, shows a retained Pod or another route's. The page's scope key is the Pod's uid.
@@ -171,8 +180,10 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
           subject,
           resolve: detailTarget,
           page: { plugin, connection: selected, kind: podDefinition.kind, namespace, name },
-          actions: { logs: logs.container, shell: shell.container, forward: forward.port },
+          actions: { logs: logs.container, shell: shell.container, debug: debug.container, forward: forward.port },
         });
+  const graph = usePageGraph(context, record?.route.connection ?? context.route.connection);
+  const release = usePodRelease(graph, record?.record.reference);
   // The Pod is on screen while it is read, and after a failure that came once it was: a failure does not take away what was shown.
   const presented =
     overview !== undefined &&
@@ -185,13 +196,19 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
           logs,
           forward,
           shell,
+          debug,
           remove,
-          deleteOperation: terminating ? DELETION_IN_PROGRESS : undefined,
+          objectOperation: terminating ? DELETION_IN_PROGRESS : unfollowedOperation(view, podDefinition.nouns.other, namespace),
           visual,
           resolve: detailTarget,
+          release: releaseFact(release, pod.metadata.labels),
+          usage: [...usageNow, ...usageHistory],
           ...(containers === undefined ? {} : { containers }),
           ...(placement === undefined ? {} : { placement }),
-          secondaryTabs: objectTabContent(podPermissionsTab, plugin, view, readableRoute, connection.unambiguous),
+          secondaryTabs: {
+            ...objectTabContent(podPermissionsTab, plugin, view, readableRoute, connection.unambiguous),
+            ...objectTabContent(eventsTab, plugin, view, readableRoute, connection.unambiguous),
+          },
         })
       : undefined;
   const source: DetailSource = {
@@ -202,7 +219,6 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
   };
   const edited = useDetailEditor(source, view, podDefinition, context, selected, current && connection.unambiguous);
   // The history's tabs, where the window has a history of this connection and the host records Pods: the view's `extraTabs`.
-  const graph = usePageGraph(context, record?.route.connection ?? context.route.connection);
   const withHistory = useHistoryTabs(edited.source, { graph, reference: record?.record.reference, name, kind: podDefinition.kind });
   const displayedDeleteTarget = presented === undefined ? undefined : deleteTarget;
 

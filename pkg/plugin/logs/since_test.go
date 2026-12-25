@@ -82,9 +82,9 @@ func TestAResumeOfASinceSessionAsksForItsOwnBoundsAndNotTheSessionsSinceTime(t *
 
 	// A proxy cuts the stream while the container runs on.
 	c.current.end()
-	r.settles(id, logsv2.StateReconnecting)
+	r.advances("the log to be read again", func() bool { return len(r.reads("web-1")) == 2 })
 	r.kubelet.writeNumbered(c, "line", 4, 2)
-	want := []string{"line 000001", "line 000002", "line 000003", "resumed", "line 000004", "line 000005"}
+	want := []string{"line 000001", "line 000002", "line 000003", "line 000004", "line 000005"}
 	assert.Equal(t, want, r.deliver(id, len(want)))
 
 	reads := r.reads("web-1")

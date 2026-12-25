@@ -19,6 +19,7 @@ const (
 	resourceDaemonSets   = "k8s:apps/daemonsets"
 	resourceReplicaSets  = "k8s:apps/replicasets"
 	resourceJobs         = "k8s:batch/jobs"
+	resourceCronJobs     = "k8s:batch/cronjobs"
 )
 
 // kindContainer is the one kind of log source of the plugin: a container of a Pod.
@@ -146,7 +147,7 @@ func opensAfresh(resource string, pod *corev1.Pod) bool {
 // selection is the default one. A Pod's logs show every container, as they always did. A
 // workload's show the regular containers: the init and the ephemeral ones are in the picker, off.
 // A pod of a workload that has completed or failed is listed and left out of the rule, unless the
-// workload is a Job: a Job's pods complete, and the lines they wrote are what the Job is read for. A pod
+// workload is a Job or a CronJob: a Job's pods complete, and the lines they wrote are what the Job is read for. A pod
 // that is being deleted has not completed, whatever its phase says: since about 1.27 the kubelet moves
 // every pod that is deleted to a terminal phase before it removes it, and a source that the rule left out
 // is stopped, with the lines it had not delivered, which are the ones that say why the pod went.
@@ -156,7 +157,7 @@ func inDefaultRule(resource string, class containerClass, completed bool) bool {
 		return true
 	case class != regularContainer:
 		return false
-	case resource == resourceJobs:
+	case resource == resourceJobs, resource == resourceCronJobs:
 		return true
 	}
 	return !completed

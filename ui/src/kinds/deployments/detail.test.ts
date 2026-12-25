@@ -83,7 +83,7 @@ describe('a Deployment that states every optional row of the Details card (detai
 
   it('spans the whole width for the change cause and the selector, as the mock does', () => {
     const wide = deploymentOverview(record(object)).details.filter((fact) => fact.wide === true).map((fact) => fact.label);
-    expect(wide).toEqual(['Change cause', 'Selector']);
+    expect(wide).toEqual(['Strategy', 'Change cause', 'Selector']);
   });
 
   it('says what the Service account is as plain text: the plugin has no page of that kind, so there is no link to nowhere', () => {
@@ -164,14 +164,22 @@ describe('a status that describes an older spec: the Deployment was changed and 
     expect(replicas(object)).toBe('3/3 ready · up to date');
   });
 
-  it('says the update is not observed yet, and not up to date, while the spec is ahead of what the controller has seen', () => {
-    expect(replicas(changed(object, { generation: generation + 1 }))).toBe('3/3 ready · update not observed yet');
-    expect(replicas(changed(object, { generation: generation + 7 }))).toBe('3/3 ready · update not observed yet');
+  // The controller has not seen a change for a moment after each one, so these words come and go. A longer row than the settled one would wrap the card and move what is under it.
+  it('says nothing longer while the controller has not seen the change than once it has', () => {
+    const settled = replicas(object) ?? '';
+    const behind = replicas(changed(object, { generation: generation + 1 })) ?? '';
+    expect(behind).not.toBe(settled);
+    expect(behind.length).toBeLessThanOrEqual(settled.length);
+  });
+
+  it('says it is updating, and not up to date, while the spec is ahead of what the controller has seen', () => {
+    expect(replicas(changed(object, { generation: generation + 1 }))).toBe('3/3 ready · updating');
+    expect(replicas(changed(object, { generation: generation + 7 }))).toBe('3/3 ready · updating');
   });
 
   it('says it of a status that has no observed generation at all: the controller has seen nothing yet', () => {
     const { observedGeneration: _, ...unobserved } = object.status;
-    expect(replicas({ ...object, status: unobserved })).toBe('3/3 ready · update not observed yet');
+    expect(replicas({ ...object, status: unobserved })).toBe('3/3 ready · updating');
   });
 
   it('is up to date again when the controller has seen the change', () => {

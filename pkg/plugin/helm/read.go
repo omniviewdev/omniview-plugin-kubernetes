@@ -2,17 +2,19 @@ package helm
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
-	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
-	"helm.sh/helm/v3/pkg/cli"
-	"helm.sh/helm/v3/pkg/repo"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"helm.sh/helm/v3/pkg/cli"
+	"helm.sh/helm/v3/pkg/repo"
 )
 
 func (h *HelmAncillary) Get(ctx context.Context, client *clients.ClientSet, request resource.GetRequest) (resource.Record, error) {
@@ -23,16 +25,6 @@ func (h *HelmAncillary) Get(ctx context.Context, client *clients.ClientSet, requ
 		return resource.Record{}, resource.NewError("UNSUPPORTED", "unknown Helm representation")
 	}
 	switch request.Reference.Address.Type {
-	case ReleaseType:
-		cfg, err := h.release.getReadConfig(ctx, client, namespaceOf(request.Reference))
-		if err != nil {
-			return resource.Record{}, err
-		}
-		snapshot, err := getNamedRelease(ctx, client, cfg, namespaceOf(request.Reference), request.Reference.Address.ID, nil)
-		if err != nil {
-			return resource.Record{}, err
-		}
-		return releaseRecord(h.connectionKinds(request.Route.Connection), request.Reference, snapshot)
 	case RepositoryType:
 		file, err := loadRepoFile()
 		if err != nil {
@@ -48,7 +40,7 @@ func (h *HelmAncillary) Get(ctx context.Context, client *clients.ClientSet, requ
 		if len(parts) != 2 {
 			return resource.Record{}, resource.NewError("INVALID_REQUEST", "chart ID must be repo/chart")
 		}
-		index, err := loadIndex(parts[0])
+		index, err := loadIndex(ctx, parts[0])
 		if err != nil {
 			return resource.Record{}, err
 		}
@@ -64,7 +56,7 @@ func (h *HelmAncillary) Get(ctx context.Context, client *clients.ClientSet, requ
 // index is expensive and paged chart reads repeat it, so parsed indexes are kept
 // and reused while the file's modification time and size are unchanged. The
 // returned index is shared and must not be modified.
-func loadIndex(name string) (*repo.IndexFile, error) {
+func loadIndex(ctx context.Context, name string) (*repo.IndexFile, error) {
 	path := filepath.Join(cli.New().RepositoryCache, name+"-index.yaml")
 	info, e := os.Stat(path)
 	if e != nil {
@@ -72,12 +64,22 @@ func loadIndex(name string) (*repo.IndexFile, error) {
 		return nil, e
 	}
 	if info.Size() > maxIndexBytes {
-		return nil, fmt.Errorf("Helm index exceeds 16 MiB")
+		return nil, errors.New("the Helm index exceeds 32 MiB")
 	}
 	if index := parsedIndexes.get(path, info); index != nil {
 		return index, nil
 	}
-	index, err := repo.LoadIndexFile(path)
+	// Parsing takes many times the size of the file for a moment, so one reader does it for all that came with it.
+	select {
+	case parsing <- struct{}{}:
+		defer func() { <-parsing }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if index := parsedIndexes.get(path, info); index != nil {
+		return index, nil
+	}
+	index, err := parseIndex(path)
 	if err != nil {
 		return nil, err
 	}
@@ -109,6 +111,12 @@ type parsedIndexCache struct {
 }
 
 var parsedIndexes parsedIndexCache
+
+// parsing is held by the one reader that parses. A channel, so that a reader who leaves need not wait.
+var parsing = make(chan struct{}, 1)
+
+// parseIndex reads an index file. A test counts how often.
+var parseIndex = repo.LoadIndexFile
 
 func (c *parsedIndexCache) get(path string, info os.FileInfo) *repo.IndexFile {
 	c.mu.Lock()
@@ -164,7 +172,7 @@ func (h *HelmAncillary) Enumerate(ctx context.Context, c *clients.ClientSet, r r
 	if r.Target.Representation != "" && r.Target.Representation != helmRepresentation {
 		return resource.SourcePage{}, fmt.Errorf("unknown Helm representation")
 	}
-	if r.Target.Type != ReleaseType && r.Target.Type != RepositoryType && r.Target.Type != ChartType {
+	if r.Target.Type != RepositoryType && r.Target.Type != ChartType {
 		return resource.SourcePage{}, fmt.Errorf("unknown Helm type")
 	}
 	if r.PageSize > 256 {
@@ -173,12 +181,6 @@ func (h *HelmAncillary) Enumerate(ctx context.Context, c *clients.ClientSet, r r
 	scope, err := queryScope(r.Target)
 	if err != nil {
 		return resource.SourcePage{}, err
-	}
-	if r.Target.Type == ReleaseType {
-		if len(scope) == 0 {
-			return finishPage([]resource.Record{}, 0, 0, false), nil
-		}
-		return h.enumerateReleases(ctx, c, r)
 	}
 	size, offset, err := pageBounds(r)
 	if err != nil {
@@ -250,7 +252,7 @@ func (h *HelmAncillary) Enumerate(ctx context.Context, c *clients.ClientSet, r r
 			if len(selected) > 0 && !selected[entry.Name] {
 				continue
 			}
-			index, err := loadIndex(entry.Name)
+			index, err := loadIndex(ctx, entry.Name)
 			if os.IsNotExist(err) {
 				continue
 			}

@@ -19,7 +19,7 @@ export function StartupSection({ pod }: { readonly pod: PodDetail }) {
 
   return (
     <SectionCard title="Startup" pad>
-      <Timeline label="Startup" domain={model.domain} format={figure} unit={model.unit} rows={model.rows} labelWidth={130} {...(model.now === undefined ? {} : { now: model.now })} />
+      <Timeline label="Startup" domain={model.domain} format={figure} unit={model.unit} rows={model.rows} labelWidth={160} {...(model.now === undefined ? {} : { now: model.now })} />
     </SectionCard>
   );
 }

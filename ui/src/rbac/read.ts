@@ -1,4 +1,4 @@
-import { callAction, jsonToValue, valueToJSON, type AccessRoute, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
+import { callAction, jsonToValue, parseAppError, valueToJSON, type AccessRoute, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
 
 export type PermissionMode = 'declared' | 'all';
 export const permissionFilterLabels = {
@@ -87,7 +87,14 @@ export function permissionInput(query: PermissionQuery, cursor: string, collapse
 
 export async function callPermissionAction(pluginID: string, route: AccessRoute, reference: ResourceReference, action: string, query: PermissionQuery, cursor: string, collapsedGroups: readonly string[], signal: AbortSignal, extra?: ExtraInput): Promise<unknown> {
   const input = permissionInput(query, cursor, collapsedGroups, extra);
-  return valueToJSON(await callAction({ pluginID, signal, request: { route, reference, action, input: jsonToValue(input) } }));
+  // The catalog moved since the host last read it: the plugin refuses the old revision, and the host the call that finds the new one. A first page depends on nothing read before, so it is asked again; a later page cannot be.
+  for (let again = cursor === '' ? 2 : 0; ; again--) {
+    try {
+      return valueToJSON(await callAction({ pluginID, signal, request: { route, reference, action, input: jsonToValue(input) } }));
+    } catch (error) {
+      if (again === 0 || signal.aborted || parseAppError(error).code !== 'RESET_REQUIRED') throw error;
+    }
+  }
 }
 
 export function decodePermissionGrid<TRow extends PermissionRow>(result: unknown, { resourceVersion, domain }: PermissionQuery, readRows: (values: readonly unknown[]) => readonly TRow[] | undefined): PermissionGrid<TRow> {

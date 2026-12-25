@@ -16,9 +16,6 @@ import { containerVisualKey } from '../../podspec/visual';
 // draws from what the session says of them), and a record that names the Pod is all the plugin needs to hand over. A container is chosen only by the Logs command's own menu (`./command.ts`), and then the session is the Pod's, opened
 // with a selection of that container alone, and its descriptor's id and title say which. The session costs the Pod a list and a watch at open (so that a container that restarts is followed): the backend's, not this file's.
 
-/** The plugin's key for the kind of resource a Pod is. */
-const POD_KEY = podDefinition.type;
-
 /**
  * What names a Pod's session: the connection, the namespace and the Pod, so it is the same each time that Pod is read and differs for any other; and, for a session of one container of it, that container as one part more, so the
  * host (which shows a session that is starting or running and does not open it again) tells it from the Pod's own and from the other containers'. Each part is encoded, because the connection of a cloud cluster holds slashes
@@ -76,10 +73,10 @@ export function podLogTarget({ plugin, record, namespace, name, scope, route, co
       kind: podDefinition.kind,
       icon: podDefinition.tile.icon,
       addressKey: record.addressKey,
-      type: { provider: PROVIDER, type: POD_KEY },
+      type: { provider: PROVIDER, type: podDefinition.type },
       // The Pod's page as it was opened: its connection when the route named one and none when it did not, so a link finds the tab that is open and does not open a twin of it.
       route: { page: route.page, connection: route.connection, params: { namespace, name } },
     },
-    open: (options) => openLogs({ plugin, key: POD_KEY, name, record, sourceVisual: podSourceVisual(record.addressKey, kinds), ...(container === undefined ? {} : { selection: pinned(container) }) }, options),
+    open: (options) => openLogs({ plugin, key: podDefinition.type, name, record, sourceVisual: podSourceVisual(record.addressKey, kinds), ...(container === undefined ? {} : { selection: pinned(container) }) }, options),
   };
 }

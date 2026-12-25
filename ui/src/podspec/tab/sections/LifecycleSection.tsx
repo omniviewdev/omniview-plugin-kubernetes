@@ -38,7 +38,7 @@ export function LifecycleSection({ model, waitingSince }: LifecycleSectionProps)
             unit="s"
             rows={timeline.rows}
             labelWidth={96}
-            metaWidth={240}
+            metaWidth={256}
             {...(timeline.id === 'start' && counting !== undefined ? { now: nowMark(Math.max(0, (now - counting) / 1_000)) } : {})}
           />
         ))}

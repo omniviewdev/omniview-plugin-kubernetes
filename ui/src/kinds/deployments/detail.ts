@@ -7,7 +7,8 @@ import { conditionRows, type ConditionInput } from '../detail/conditions';
 import { annotationModels, labelModels } from '../detail/metadata';
 import { conditionInputs, detailMeta, podTemplateOf, selectorOf, templateSpecOf, statusBehind, strategyOf, type DetailMeta } from '../detail/object';
 import { facts, overviewModel, refFact, tagsFact, textFact, type KindOverview } from '../detail/overview';
-import { counted, selectorItems, strategyText, UPDATE_NOT_OBSERVED, type SelectorDetail, type StrategyDetail } from '../detail/text';
+import { helmReleaseFact } from '../detail/provenance';
+import { counted, selectorItems, strategyText, UPDATING, type SelectorDetail, type StrategyDetail } from '../detail/text';
 import { count, flag, isObject, type Json } from '../object';
 
 import { deploymentRow, type DeploymentRow } from './row';
@@ -72,7 +73,7 @@ function replicasOf({ ready, updated }: DeploymentRow, { metadata, spec, status 
   const unavailable = status?.unavailableReplicas ?? 0;
   const older = statusBehind(metadata.generation, status?.observedGeneration);
   const behind =
-    spec.paused === true ? 'rollout paused' : unavailable > 0 ? `${unavailable} unavailable` : older ? UPDATE_NOT_OBSERVED : (updated ?? 0) < ready.total ? `${updated ?? 0} up to date` : 'up to date';
+    spec.paused === true ? 'rollout paused' : unavailable > 0 ? `${unavailable} unavailable` : older ? UPDATING : (updated ?? 0) < ready.total ? `${updated ?? 0} up to date` : 'up to date';
   return `${ready.ready}/${ready.total} ready · ${behind}`;
 }
 
@@ -91,7 +92,7 @@ export const deploymentOverview = overviewModel((host, resolve): KindOverview =>
     template: podSpecModel(spec.template, metadata.namespace, host.addressKey),
     details: facts(
       textFact('replicas', 'Replicas', replicasOf(row, detail)),
-      textFact('strategy', 'Strategy', strategyText(spec.strategy)),
+      textFact('strategy', 'Strategy', strategyText(spec.strategy), { wide: true }),
       textFact('revision', 'Revision', metadata.annotations[REVISION]),
       textFact('cause', 'Change cause', cause, { tip: cause, wide: true }),
       tagsFact('selector', 'Selector', selectorItems(spec.selector), { wide: true }),
@@ -99,6 +100,7 @@ export const deploymentOverview = overviewModel((host, resolve): KindOverview =>
       textFact('history', 'Revision history', spec.revisionHistoryLimit === undefined ? undefined : counted(spec.revisionHistoryLimit, 'revision')),
       textFact('deadline', 'Progress deadline', spec.progressDeadlineSeconds === undefined ? undefined : formatElapsed(spec.progressDeadlineSeconds)),
       textFact('minReady', 'Minimum ready time', spec.minReadySeconds === undefined || spec.minReadySeconds === 0 ? undefined : formatElapsed(spec.minReadySeconds)),
+      helmReleaseFact(metadata),
     ),
     conditions: conditionRows(status?.conditions),
     labels: labelModels(metadata.labels),

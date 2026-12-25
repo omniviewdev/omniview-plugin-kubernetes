@@ -1,0 +1,155 @@
+import { DataView, FilterList, Link, ListFilterInspector, SearchField, Text, type DataTableColumn, type DataTableLayout, type DataTableProps, type DataViewState, type FilterListItem, type LinkTarget } from '@omniviewdev/kit';
+import { Fragment, useEffect, useMemo, useRef, useState, type FocusEvent, type PointerEvent, type ReactNode } from 'react';
+
+import { chosenIn, conditionOf, sortIn, sortParam } from './conditions';
+import type { Params } from './facts';
+import styles from './views.module.css';
+import { amount } from './words';
+
+/** One field that a list can be narrowed by. Its values stand in the parameters of the page under `id`, so a condition is a link like any other. */
+export type Facet<T> = {
+  readonly id: string; readonly label: string; readonly read: (row: T) => string | undefined; readonly aliases?: readonly string[];
+  /** Values to offer although no row has them now, and values that cannot be chosen. */
+  readonly known?: readonly string[] | undefined; readonly more?: readonly FilterListItem[] | undefined;
+};
+
+type Holding<T> = {
+  /** What the rows are of. Rows of another scope never hold their place in this one. */
+  readonly scope: string;
+  /** The row of something that went away, so that nothing moves up under the pointer. Absent where that cannot be known. */
+  readonly gone?: ((row: T) => T) | undefined;
+};
+const menuIsOpen = () => document.querySelector('[role="menu"]') !== null;
+/** Whether a person is at the rows: with the pointer, with the keyboard, or in a menu that one of them opened. */
+function useAtRows() {
+  const [over, setOver] = useState(false), [focused, setFocused] = useState(false), [menu, setMenu] = useState(false);
+  useEffect(() => {
+    if (!menu) return;
+    // A menu stands outside the table, so its end is not an event of the rows.
+    const observer = new MutationObserver(() => { if (!menuIsOpen()) setMenu(false); });
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => { observer.disconnect(); };
+  }, [menu]);
+  const inRows = (target: EventTarget | null) => target instanceof Element && target.closest('tbody') !== null;
+  const left = () => { if (menuIsOpen()) setMenu(true); };
+  return {
+    held: over || focused || menu,
+    watch: {
+      onPointerOver: ({ target }: PointerEvent) => { setOver(inRows(target)); },
+      onPointerLeave: () => { left(); setOver(false); },
+      onFocus: ({ target }: FocusEvent) => { setFocused(inRows(target)); },
+      onBlur: ({ relatedTarget }: FocusEvent) => { if (!inRows(relatedTarget)) { left(); setFocused(false); } },
+    },
+  };
+}
+/**
+ * Live rows, still while a person is at them: a row that changes stays where it is, a new one waits at the end, and one that went away
+ * keeps its place. The order of the moment comes back when the person leaves the rows.
+ */
+function useSteady<T>(rows: readonly T[], columns: readonly DataTableColumn<T>[], keyOf: (row: T) => string, holding: Holding<T> | undefined) {
+  const { held: at, watch } = useAtRows();
+  const [held, setHeld] = useState<{ readonly rows: readonly T[]; readonly scope: string }>();
+  const wanted = at && holding !== undefined && rows.length > 0;
+  if (wanted ? held?.scope !== holding.scope : held) setHeld(wanted ? { rows, scope: holding.scope } : undefined);
+  const gone = holding?.gone;
+  const before = wanted && held?.scope === holding.scope && held.rows !== rows ? held.rows : undefined;
+  const steady = useMemo(() => {
+    if (!before) return undefined;
+    const was = new Map(before.map(row => [keyOf(row), row] as const)), now = new Map(rows.map(row => [keyOf(row), row] as const));
+    const kept = before.flatMap(row => { const same = now.get(keyOf(row)) ?? gone?.(row); return same === undefined ? [] : [same]; });
+    const added = rows.filter(row => !was.has(keyOf(row)));
+    return {
+      rows: [...kept, ...added], added: added.length, was: (row: T) => was.get(keyOf(row)) ?? row,
+      // The table puts a row without a key last, in either direction.
+      columns: columns.map((column): DataTableColumn<T> => { const { sortKey } = column; return sortKey ? { ...column, sortKey: row => { const same = was.get(keyOf(row)); return same === undefined ? undefined : sortKey(same); } } : column; }),
+    };
+  }, [before, rows, columns, keyOf, gone]);
+  return { rows: steady?.rows ?? rows, columns: steady?.columns ?? columns, was: steady?.was, word: steady && (steady.added > 0 ? `${amount(steady.added)} new` : ''), watch };
+}
+
+type CollectionProps<T> = {
+  readonly label: string; readonly noun: string; readonly plural: string; readonly searchLabel: string;
+  readonly params: Params; readonly setParams: (next: Params) => void;
+  readonly rows: readonly T[]; readonly facets: readonly Facet<T>[]; readonly pinned: readonly string[]; readonly text: (row: T) => string;
+  readonly table: Omit<DataTableProps<T>, 'label' | 'rows' | 'sort' | 'onSortChange'>;
+  /** Columns that give way while a panel is open. */
+  readonly yields: readonly string[];
+  readonly end?: ReactNode; readonly status: string;
+  /** What the body says while there are no rows at all. */
+  readonly empty?: DataViewState | undefined;
+  /** False while more rows may exist than were read: the footer then says how many are loaded, not how many there are. */
+  readonly complete: boolean;
+  /** The rows are live. */
+  readonly holding?: Holding<T> | undefined;
+  /** What the panel beside the rows shows. The filters take the same place, one at a time. */
+  readonly panel?: { readonly label: string; readonly content: ReactNode; readonly close: () => void } | undefined;
+};
+
+/** A list, its conditions and one docked panel. The rows stay in sight beside the filters and beside the thing that is inspected. It fills the box it is given. */
+export function Collection<T>({ label, noun, plural, searchLabel, params, setParams, rows: live, facets, pinned: defaults, text, table, yields, end, status, empty, complete, holding, panel }: CollectionProps<T>) {
+  const { rows, columns, was, word, watch } = useSteady(live, table.columns, table.getRowKey, holding);
+  const [pinned, setPinned] = useState(defaults);
+  const [filtering, setFiltering] = useState(false);
+  const [dock, setDock] = useState<HTMLElement | null>(null);
+  const region = useRef<HTMLElement>(null);
+  const search = params.q ?? '';
+  const needle = search.trim().toLowerCase();
+  const matches = (row: T, except?: string) => text(row).toLowerCase().includes(needle)
+    && facets.every(({ id, read }) => id === except || !params[id] || chosenIn(params, id).includes(read(row) ?? 'None'));
+  // While the rows are held a condition asks them as they were, so that no row leaves from under a person. The numbers are of now.
+  const shown = rows.filter(row => matches(was?.(row) ?? row));
+  const counted = was ? live.filter(row => matches(row)).length : shown.length;
+  const clear = () => { setParams({ q: undefined, ...Object.fromEntries(facets.map(({ id }) => [id, undefined])) }); };
+  const inspecting = panel !== undefined;
+  useEffect(() => {
+    if (!inspecting) return;
+    const opener = document.activeElement;
+    const place = region.current;
+    place?.focus({ preventScroll: true });
+    return () => { if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true }); };
+  }, [inspecting]);
+  const close = panel?.close;
+  useEffect(() => {
+    const place = region.current;
+    if (!close || !place) return;
+    const leave = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.stopPropagation(); close(); } };
+    place.addEventListener('keydown', leave);
+    return () => { place.removeEventListener('keydown', leave); };
+  }, [close]);
+  const filterOpen = filtering && !panel;
+  return <div className={styles.docked}>
+    <div className={styles.list} {...watch}>
+      <DataView label={label} toolbarLayout="compact" toolbar={
+        <ListFilterInspector label={`Filter ${plural}`} container={dock} open={filterOpen} onOpen={() => { panel?.close(); setFiltering(true); }} onClose={() => { setFiltering(false); }}
+          search={<SearchField label={searchLabel} placeholder={`Search ${plural}`} value={search} onValueChange={q => { setParams({ q: q || undefined }); }} />}
+          fields={facets.map(({ id, label, aliases }) => ({ id, label, ...(aliases ? { aliases } : {}),
+            ...(params[id] ? { readSelection: () => ({ rules: [{ op: 'anyOf' as const, values: chosenIn(params, id).map(label => ({ label })) }] }) } : {}) }))}
+          pinned={pinned} onPinnedChange={setPinned} onRemoveField={id => { setParams({ [id]: undefined }); }} onClear={clear}
+          renderEditor={key => {
+            const { id, label, read, known = [], more = [] } = facets.find(facet => facet.id === key)!;
+            const selected = chosenIn(params, id);
+            const counts = new Map<string, number>([...known, ...selected].map(value => [value, 0]));
+            for (const row of live) { const value = read(row) ?? 'None'; counts.set(value, (counts.get(value) ?? 0) + Number(matches(row, id))); }
+            return <FilterList label={label} onChange={(_, value, checked) => { setParams({ [id]: conditionOf(...(checked ? [...selected, value] : selected.filter(item => item !== value))) }); }}
+              groups={[{ id, label: 'Is any of', items: [...Array.from(counts, ([value, count]) => ({ id: value, label: value, count, checked: selected.includes(value) })), ...more] }]} />;
+          }}
+          summary={`${amount(counted)} of ${amount(live.length)} ${plural}`} end={end} />
+      } table={{ ...table, columns, rows: shown, sort: sortIn(params), onSortChange: sort => { setParams(sortParam(sort)); },
+        ...(filterOpen || panel ? { layout: without(table.columns, yields, table.layout), onLayoutChange: undefined } : {}) }}
+        state={shown.length ? undefined : rows.length === 0 && empty ? empty : { kind: 'empty', title: `No matching ${plural}`, action: { label: 'Clear filters', onSelect: clear } }}
+        footer={{ shown: counted, total: complete ? { kind: 'exact', value: live.length } : { kind: 'unknown', loaded: live.length }, noun, plural, status: { text: [word, status].filter(Boolean).join(' · ') } }} />
+    </div>
+    {panel && <aside ref={region} tabIndex={-1} aria-label={panel.label} className={styles.panel}>{panel.content}</aside>}
+    <aside ref={setDock} aria-label="Filters" className={styles.panel} hidden={!filterOpen} />
+  </div>;
+}
+
+/** The totals of a list as plain text. A count that needs a look is a link that sets the condition it counts. */
+export const Totals = ({ total, items }: { readonly total: string; readonly items: readonly { readonly count: number; readonly label: string; readonly to: LinkTarget }[] }) =>
+  <Text>{total}{items.filter(item => item.count > 0).map(({ count, label, to }) => <Fragment key={label}> · <Link to={to}>{`${amount(count)} ${label}`}</Link></Fragment>)}</Text>;
+
+/** The columns that a panel already shows give their room to the rest while it is open. What the person chose for the table stays as it was. */
+const without = <T,>(columns: readonly DataTableColumn<T>[], ids: readonly string[], layout: DataTableLayout = {}): DataTableLayout => ({
+  ...layout, order: [...new Set([...layout.order ?? [], ...columns.map(column => column.id)])],
+  hidden: [...layout.hidden ?? [], ...ids, ...columns.filter(column => column.defaultHidden && !layout.order?.includes(column.id)).map(column => column.id)],
+});

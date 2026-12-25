@@ -178,22 +178,23 @@ describe('the Overview', () => {
         .filter((candidate) => kinds.includes(candidate.kind))
         .sort((a, b) => (a.priority ?? 50) - (b.priority ?? 50))
         .map((candidate) => candidate.id);
-    expect(inOrder(['kv', 'table', 'tags'])).toEqual(['details', 'containers', 'init-containers', 'volumes', 'conditions', 'labels', 'annotations']);
+    expect(inOrder(['kv', 'list'])).toEqual(['details', 'conditions']);
+    expect(inOrder(['kv', 'table', 'tags'])).toEqual(['details', 'containers', 'init-containers', 'volumes', 'labels', 'annotations']);
   });
 
   it('keeps the full width for operational tables by placing metadata in the main column', () => {
     expect(tagsOf(view, 'labels').placement).toBeUndefined();
     expect(tagsOf(view, 'annotations').placement).toBeUndefined();
     expect(detailsOf(view).placement).toBeUndefined();
-    for (const id of ['containers', 'init-containers', 'volumes', 'conditions']) {
+    for (const id of ['containers', 'init-containers', 'volumes']) {
       expect(tableOf(view, id).placement, id).toBeUndefined();
     }
   });
 
-  it('draws the Details card in two columns, with a stable key for each row', () => {
+  it('draws the Details card in two columns, with a stable key for each row, and the names of other objects last, each on a line of its own', () => {
     const details = detailsOf(view);
     expect(details).toMatchObject({ kind: 'kv', title: 'Details', columns: 2 });
-    expect(details.rows.map((row) => row.id)).toEqual(['node', 'podIP', 'hostIP', 'qos', 'serviceAccount', 'created', 'restarts']);
+    expect(details.rows.map((row) => row.id)).toEqual(['podIP', 'hostIP', 'qos', 'serviceAccount', 'created', 'restarts', 'node']);
     expect(details.rows.find((row) => row.id === 'podIP')).toMatchObject({ label: 'Pod IP', cell: { kind: 'text', text: '10.244.0.20', mono: true } });
   });
 
@@ -211,7 +212,7 @@ describe('the Overview', () => {
   });
 
   it('has no section for what a Pod does not have: a Pod with nothing but its token volume and no labels has no Volumes and no Labels', () => {
-    expect(sectionsOf(viewOf(fixture('crashloop'))).map((candidate) => candidate.id)).toEqual(['details', 'containers', 'conditions', 'annotations']);
+    expect(sectionsOf(viewOf(fixture('crashloop'))).map((candidate) => candidate.id)).toEqual(['details', 'conditions', 'containers', 'annotations']);
   });
 
   it('draws a Pod with nothing to say as no section at all', () => {
@@ -223,6 +224,16 @@ describe('the Overview', () => {
 describe('the tables', () => {
   const view = viewOf(rich);
   const columnIds = (of: DetailView, id: string) => tableOf(of, id).columns.map((column: { readonly id: string }) => column.id);
+
+  it('makes the state, the quantities and the restarts of the containers as wide as their longest words, so that a long state is not cut', () => {
+    const widthIn = (of: DetailView, id: string) => tableOf(of, 'containers').columns.find((column: { readonly id: string }) => column.id === id)?.width ?? 0;
+    const crashing = viewOf(fixture('crashloop'));
+    const state = cellsOf(crashing, 'containers', 0).state;
+    const word = state?.kind === 'status' ? state.label : '';
+    expect(word.length).toBeGreaterThan('Running'.length);
+    expect(widthIn(crashing, 'state')).toBeGreaterThan(widthIn(view, 'state'));
+    expect(widthIn(crashing, 'state')).toBeGreaterThanOrEqual(word.length * 6.5 + 22 + 20);
+  });
 
   it('has, for the containers, the Ports and Resources columns only when some container has something in them', () => {
     expect(columnIds(view, 'containers')).toEqual(['name', 'image', 'ports', 'resources', 'state', 'ready', 'restarts']);
@@ -285,10 +296,10 @@ describe('the cells of the containers table', () => {
     expect(state.querySelector('[data-ov-role="progress"]')).not.toBeNull();
   });
 
-  it('says the image and the ports in the code face, and the quantities as words', () => {
+  it('says the image in the code face, each port as a chip of its own, and the quantities as words', () => {
     const cells = cellsOf(viewOf(rich), 'containers', 0);
     expect(cells.image).toEqual({ kind: 'text', text: 'busybox:1.37.0', mono: true });
-    expect(cells.ports).toEqual({ kind: 'text', text: 'http 8080/TCP, 9090/UDP', mono: true });
+    expect(cells.ports).toEqual({ kind: 'tags', items: [{ text: 'http 8080/TCP' }, { text: '9090/UDP' }] });
     expect(draw(cells.resources)).toHaveTextContent('100–500 mCPU · 64–128 MiB');
   });
 
@@ -328,7 +339,7 @@ describe('the cells of the containers table', () => {
   });
 });
 
-describe('the cells of the volumes and conditions tables', () => {
+describe('the cells of the volumes table and the conditions list', () => {
   const volumeCells = (view: DetailView, row: number) => cellsOf(view, 'volumes', row);
 
   it('has one line for each mount: the container column only when the Pod has several containers, and the access in a column of its own', () => {
@@ -376,8 +387,8 @@ describe('the cells of the volumes and conditions tables', () => {
     const first = volumeCells(view, 0);
     expect(first.container).toMatchObject({ kind: 'text', text: 'app' });
     expect(first.path).toEqual({ kind: 'text', text: '/etc/app', mono: true });
-    expect(first.access).toEqual({ kind: 'tags', items: [{ text: 'Read only', icon: 'lock' }] });
-    expect(volumeCells(view, 1).access).toEqual({ kind: 'tags', items: [{ text: 'Read and write' }] });
+    expect(first.access).toEqual({ kind: 'tags', items: [{ text: 'RO', icon: 'lock' }] });
+    expect(volumeCells(view, 1).access).toEqual({ kind: 'tags', items: [{ text: 'RW' }] });
     // an init container says so in the tip of its name
     expect(volumeCells(view, 2).container).toMatchObject({ tip: 'Init container' });
   });
@@ -402,14 +413,15 @@ describe('the cells of the volumes and conditions tables', () => {
     expect(cells.access).toEqual(blank);
   });
 
-  it('draws a condition with the glyph of its role, its message in the tip, and when it changed', () => {
-    const cells = cellsOf(viewOf(fixture('unschedulable')), 'conditions', 0);
-    const type = draw(cells.type);
-    expect(type).toHaveTextContent('PodScheduled');
-    expect(type.querySelector('[data-ov-role="attention"]')).not.toBeNull();
-    expect(draw(cells.status)).toHaveTextContent('False');
-    expect(draw(cells.reason)).toHaveTextContent('Unschedulable');
-    expect(cells.changed).toMatchObject({ kind: 'age' });
+  it('says a condition that is not as it should be with its role, its status and reason, when it changed, and its message in reach', () => {
+    const conditions = sectionsOf(viewOf(fixture('unschedulable'))).find((section) => section.id === 'conditions');
+    const row = conditions?.kind === 'list' ? conditions.rows[0] : undefined;
+    expect(row).toMatchObject({
+      lead: { kind: 'status', label: 'PodScheduled', role: 'attention' },
+      title: { kind: 'text', text: 'False \u00b7 Unschedulable' },
+      meta: { kind: 'age' },
+    });
+    expect(row?.tip).toEqual(expect.stringContaining('nodes are available'));
   });
 });
 

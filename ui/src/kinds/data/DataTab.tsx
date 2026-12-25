@@ -4,6 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } fro
 
 import { InspectedSheet } from '../../certs/InspectedSheet';
 import { secretReader } from '../../podspec/reveal';
+import { writeRule } from '../detail/editor/readOnly';
 import { bytesText } from '../fields';
 
 import { bytesOfBase64, readsAsText, textOf } from './bytes';
@@ -119,6 +120,7 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
   const actions = dataActions(pluginID, route, reference);
   const identity = JSON.stringify([pluginID, route.connection, reference.address.type, reference.address.scope, reference.address.id, incarnation]);
   const access = useAccess(actions, identity);
+  const rule = useMemo(() => writeRule(record.record.body), [record]);
   const [editing, setEditing] = useState<ReadonlySet<string>>(() => new Set());
   const [reading, setReading] = useState<ReadonlySet<string>>(() => new Set());
   const [refused, setRefused] = useState<ReadonlySet<string>>(() => new Set());
@@ -151,11 +153,11 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
   const problems = useMemo(() => (draft === undefined || data === undefined ? [] : problemsOf(draft, data)), [draft, data]);
   const replaced = draft !== undefined && incarnation !== undefined && draft.incarnation !== incarnation;
   // What stops a save: the draft's own problems, and an object that was replaced under its name. A review sheet that was open when it happened would otherwise send the old edits to the new object.
-  const stops = useMemo<readonly Problem[]>(
-    () => (replaced ? [{ id: undefined, kind: 'replaced', message: 'Another object took this name. Your edits belong to the one before.' }, ...problems] : problems),
-    [replaced, problems],
-  );
-  const locked = data?.immutable === true ? 'Immutable' : access === 'denied' ? 'No update access' : replaced ? 'Object replaced' : saving ? 'Saving' : undefined;
+  const stops = useMemo<readonly Problem[]>(() => {
+    if (replaced) return [{ id: undefined, kind: 'replaced', message: 'Another object took this name. Your edits belong to the one before.' }, ...problems];
+    return rule.locked === undefined ? problems : [{ id: undefined, kind: 'locked', message: rule.locked }, ...problems];
+  }, [replaced, rule, problems]);
+  const locked = data?.immutable === true ? 'Immutable' : rule.locked ?? (access === 'denied' ? 'No update access' : replaced ? 'Object replaced' : saving ? 'Saving' : undefined);
   const reasons = savingFiles();
   const dirty = isDirty(draft);
   const covered = spec.covered;
@@ -367,7 +369,8 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
 
   const total = entries.reduce((sum, entry) => sum + entry.size, 0);
   const changed = itemsOf(draft).length;
-  const shown = filter === '' ? rows : rows.filter((row) => (row.item?.key ?? row.entry?.key ?? '').toLowerCase().includes(filter.toLowerCase()));
+  // A key that is open for editing stays, whatever it is named while the name is typed.
+  const shown = filter === '' ? rows : rows.filter((row) => editing.has(row.id) || (row.item?.key ?? row.entry?.key ?? '').toLowerCase().includes(filter.toLowerCase()));
   /** The control that opens a key in the viewer: for a key that reads as PEM and that the cluster holds as the person sees it (the sheet says what the cluster holds, never an unsaved edit). */
   const inspectOf = (row: Row): Inspect | undefined => {
     const key = row.entry?.key;
@@ -399,7 +402,9 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
       </div>
       <div className={styles.notices}>
         {data.immutable ? <Notice tone="info" icon="lock" title="Immutable" description="This object cannot be changed after it is made. Make another to change its data.">Read-only</Notice> : null}
-        {!data.immutable && access === 'denied' ? <Notice tone="warning" icon="shield-off" title="Read-only" description="The cluster does not let you update this object.">No update access</Notice> : null}
+        {!data.immutable && rule.locked !== undefined ? <Notice tone="warning" icon="lock" title="Read-only">{rule.locked}</Notice> : null}
+        {rule.warning === undefined ? null : <Notice tone="warning">{rule.warning}</Notice>}
+        {!data.immutable && rule.locked === undefined && access === 'denied' ? <Notice tone="warning" icon="shield-off" title="Read-only" description="The cluster does not let you update this object.">No update access</Notice> : null}
         {replaced ? (
           <Notice tone="warning" title="Object replaced" description="Another object took this name. Your edits belong to the one before." actions={<Button size="compact" variant="secondary" onClick={discard}>Discard edits</Button>}>
             Edits are for the old one
@@ -451,6 +456,7 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
           items={reviewOf(draft, data)}
           problems={stops}
           covered={covered}
+          warning={rule.warning}
           saving={saving}
           error={outcome?.kind === 'failed' ? outcome.failure.message : undefined}
           onSave={save}

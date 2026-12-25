@@ -5,6 +5,7 @@ import { templateReader } from '../detail/template';
 import { ageCell, none, statusCell, watchedRatioCell } from '../display';
 import { member, text } from '../object';
 import { resourceFilters } from '../resourceFilters';
+import { logsRowMenu } from '../rowActions';
 import { workloadStateFilter, workloadStateLegacy } from '../workload';
 
 import { statefulSetOverview, statefulSetPodCounts } from './detail';
@@ -39,6 +40,7 @@ export const statefulSetDefinition: KindDefinition<StatefulSetRow> = {
   ],
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
+    rowMenu: (row) => logsRowMenu(statefulSetDefinition, row, statefulSetPodCounts),
     identity: { tail: () => 0 },
     filters: resourceFilters<StatefulSetRow>(statefulSetRecord, [
       {

@@ -1,5 +1,5 @@
 import type { LinkTarget } from '@omniviewdev/kit';
-import type { DetailKvSection, DetailTableSection, DetailTagsSection, DetailView } from '@omniviewdev/runtime/ui/pages/v1';
+import type { DetailKvSection, DetailListSection, DetailTagsSection, DetailView } from '@omniviewdev/runtime/ui/pages/v1';
 import { admitCell } from '@omniviewdev/runtime/ui/testing';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -20,7 +20,7 @@ const OVERVIEW: KindOverview = {
   state: { word: 'Available', role: 'healthy' },
   createdAt: NOW - 6 * 86_400_000,
   details: facts(
-    textFact('strategy', 'Strategy', 'Rolling update · max surge 25%, max unavailable 25%'),
+    textFact('strategy', 'Strategy', 'Rolling update · max surge 25%, max unavailable 25%', { wide: true }),
     textFact('revision', 'Revision', '1'),
     tagsFact('selector', 'Selector', [{ key: 'app', value: 'cart-api' }], { wide: true }),
     refFact('owner', 'Owner', { kind: 'CronJob', name: 'nightly', namespace: 'batch' }, { resolve }),
@@ -104,13 +104,13 @@ describe('the Overview', () => {
     expect(overviewTab(detailView(OVERVIEW, inputs()))).not.toHaveProperty('summary');
   });
 
-  it('has the Details, the Conditions, the Labels and the Annotations: the Details first in the main column, the Conditions after the kind\'s own sections, the labels and annotations in the aside', () => {
+  it('has the Details, the Conditions, the Labels and the Annotations: the Details and the Conditions first, the labels and annotations last, all in the main column', () => {
     const { sections } = overviewTab(detailView(OVERVIEW, inputs()));
     expect(sections.map(({ id, kind, priority, placement }) => [id, kind, priority, placement])).toEqual([
       ['details', 'kv', 10, undefined],
-      ['conditions', 'table', 90, undefined],
-      ['labels', 'tags', 30, 'aside'],
-      ['annotations', 'tags', 40, 'aside'],
+      ['conditions', 'list', 11, undefined],
+      ['labels', 'tags', 91, undefined],
+      ['annotations', 'tags', 92, undefined],
     ]);
   });
 
@@ -119,31 +119,32 @@ describe('the Overview', () => {
     expect(overviewTab(detailView(empty, inputs())).sections).toEqual([]);
   });
 
-  it('has the Details in two columns, with a name and a cell for each row of the kind', () => {
+  it('has the Details in two columns, with a name and a cell for each row of the kind, the ones that need a whole line last', () => {
     const details = detailsOf(detailView(OVERVIEW, inputs()));
     expect(details.columns).toBe(2);
     expect(details.rows.map((row) => [row.id, row.label, row.wide === true, row.cell.kind])).toEqual([
-      ['strategy', 'Strategy', false, 'text'],
       ['revision', 'Revision', false, 'text'],
-      ['selector', 'Selector', true, 'tags'],
-      ['owner', 'Owner', false, 'ref'],
-      ['account', 'Service account', false, 'ref'],
       ['last', 'Last schedule', false, 'age'],
       ['duration', 'Duration', false, 'elapsed'],
       ['ip', 'Cluster IP', false, 'text'],
+      ['strategy', 'Strategy', true, 'text'],
+      ['selector', 'Selector', true, 'tags'],
+      ['owner', 'Owner', true, 'ref'],
+      ['account', 'Service account', true, 'ref'],
     ]);
   });
 
-  it('has the Conditions as the Pod page has them: the condition with its role, the status, the reason and the time of the last change, each a cell', () => {
-    const conditions = overviewTab(detailView(OVERVIEW, inputs())).sections.find((section): section is DetailTableSection<(typeof OVERVIEW.conditions)[number]> => section.id === 'conditions');
-    expect(conditions?.columns.map((column) => column.header)).toEqual(['Condition', 'Status', 'Reason', 'Last change']);
-    expect(conditions?.rows.map((row) => conditions.getRowKey(row))).toEqual(['Available:0']);
-    const [row] = conditions?.rows ?? [];
-    expect(conditions?.columns.map((column) => (row === undefined ? undefined : column.cell(row)))).toEqual([
-      { kind: 'status', label: 'Available', role: 'healthy', tip: 'Deployment has minimum availability.' },
-      { kind: 'text', text: 'True' },
-      { kind: 'text', text: 'MinimumReplicasAvailable', tip: 'Deployment has minimum availability.' },
-      { kind: 'age', at: Date.parse('2026-11-19T20:10:00Z') },
+  it('has the Conditions as the Pod page has them: the condition with its role, its status and reason, the time of the last change, and the message in reach', () => {
+    const conditions = overviewTab(detailView(OVERVIEW, inputs())).sections.find((section): section is DetailListSection => section.id === 'conditions');
+    expect(conditions?.rows).toEqual([
+      {
+        id: 'Available:0',
+        lead: { kind: 'status', label: 'Available', role: 'healthy' },
+        title: { kind: 'text', text: 'True \u00b7 MinimumReplicasAvailable' },
+        meta: { kind: 'age', at: Date.parse('2026-11-19T20:10:00Z') },
+        tip: 'Deployment has minimum availability.',
+        note: 'Deployment has minimum availability.',
+      },
     ]);
   });
 
@@ -171,7 +172,7 @@ describe('the Overview', () => {
     const view = detailView(OVERVIEW, inputs());
     const cells = [
       ...detailsOf(view).rows.map((row) => row.cell),
-      ...overviewTab(view).sections.flatMap((section) => (section.kind === 'table' ? section.rows.flatMap((row: never) => section.columns.map((column: { readonly cell: (row: never) => unknown }) => column.cell(row))) : [])),
+      ...overviewTab(view).sections.flatMap((section) => (section.kind === 'list' ? section.rows.flatMap((row) => [row.lead, row.title, row.meta]) : [])),
     ];
     expect(cells.length).toBeGreaterThan(8);
     for (const cell of cells) {
@@ -223,7 +224,7 @@ describe('the sections a kind adds beside the Details', () => {
     const rows = [{ id: 'a', title: { kind: 'text' as const, text: 'a' } }];
     const list = listOf('plain', 'Plain', rows);
     const view = withSections(...presentSections(list, card('card', 'Card', [textFact('r', 'State', 'x')], { action: { label: 'Retry', onSelect } })));
-    expect(overviewTab(view).sections.map((section) => section.id)).toEqual(['details', 'plain', 'card', 'conditions', 'labels', 'annotations']);
+    expect(overviewTab(view).sections.map((section) => section.id)).toEqual(['details', 'conditions', 'plain', 'card', 'labels', 'annotations']);
     expect(added(view, 'plain')).toBe(list);
     expect(added(view, 'card')?.action?.label).toBe('Retry');
     added(view, 'card')?.action?.onSelect();

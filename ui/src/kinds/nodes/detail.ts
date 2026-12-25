@@ -1,10 +1,13 @@
+import type { DetailListRow } from '@omniviewdev/runtime/ui/pages/v1';
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 import { conditionRows, type ConditionInput } from '../detail/conditions';
 import { annotationModels, labelModels } from '../detail/metadata';
 import { conditionInputs, detailMeta, type DetailMeta } from '../detail/object';
-import { facts, overviewModel, textFact, type KindOverview } from '../detail/overview';
-import { flag, isObject, objects, text, type Json } from '../object';
+import { card, facts, listOf, overviewModel, presentSections, textFact, type KindOverview } from '../detail/overview';
+import { bytesText } from '../fields';
+import { count, flag, isObject, member, objects, text, type Json } from '../object';
+import { quantityOf } from '../quantity';
 
 import { nodeRow } from './row';
 
@@ -60,15 +63,41 @@ function rolesOf(labels: Readonly<Record<string, string>>): string | undefined {
   return roles.length === 0 ? undefined : roles.join(', ');
 }
 
+/** Each image the Node holds, by a tagged name where it has one (the other names are digests), with its size. */
+function imageRows(images: readonly Json[]): readonly DetailListRow[] {
+  return images.map((image, index) => {
+    const names = Array.isArray(image.names) ? image.names.filter((name): name is string => typeof name === 'string') : [];
+    const size = count(image.sizeBytes);
+    return {
+      id: `image-${index}`,
+      title: { kind: 'text', text: names.filter((name) => !name.includes('@')).at(-1) ?? names[0] ?? 'Unnamed image', mono: true },
+      ...(size === undefined ? {} : { meta: { kind: 'text', text: bytesText(size) } }),
+    };
+  });
+}
+
 export const nodeOverview = overviewModel((host): KindOverview => {
   const row = nodeRow(host);
   const { metadata, info, internalIP, conditions } = nodeDetail(host);
+  const body = host.record.body;
+  const status = member(body, 'status');
+  const allocatable = member(status, 'allocatable');
+  const cpu = quantityOf(text(member(allocatable, 'cpu')));
+  const memory = quantityOf(text(member(allocatable, 'memory')));
   return {
     state: row.status,
     createdAt: row.createdAt,
+    sections: presentSections(
+      card('allocatable', 'Allocatable', [
+        textFact('cpu', 'CPU', cpu === undefined ? undefined : String(Number(cpu.toFixed(3)))),
+        textFact('memory', 'Memory', memory === undefined ? undefined : bytesText(memory)),
+        textFact('pods', 'Pods', text(member(allocatable, 'pods'))),
+      ], { priority: 20 }),
+      listOf('images', 'Images', imageRows(objects(member(status, 'images')) ?? []), { priority: 60 }),
+    ),
     details: facts(
       textFact('kubelet', 'Kubelet version', info.kubeletVersion),
-      textFact('os', 'OS image', info.osImage),
+      textFact('os', 'OS image', info.osImage, { wide: true }),
       textFact('runtime', 'Container runtime', info.containerRuntimeVersion),
       textFact('ip', 'Internal IP', internalIP, { mono: true }),
       textFact('roles', 'Roles', rolesOf(metadata.labels)),

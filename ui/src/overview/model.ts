@@ -5,12 +5,13 @@ import { versionText } from '../kinds/fields';
 
 import type { Failing, Observation, Severity } from './assess';
 import { distributionWords, groupsOf, platformWords, type Fact, type Facts } from './facts';
+import type { Warnings } from './warnings';
 
 // The overview as plain data (the mock's `k8s-cluster.js`): what each section says, from what each kind's read says (`assess.ts`) and what the connection's facts say (`facts.ts`). A pure function of its inputs: it
 // reads nothing and draws nothing, so every state the page can be in is a value to look at. `view.tsx` draws it; `useOverviewPage.ts` reads it.
 //
-// The mock's page asks five questions (:1-13). Three are answered here: what needs attention, what runs in it (the Workloads table) and what the cluster is (the Cluster section). The other two are not: how loaded it
-// is needs usage, which no hook of the runtime serves the UI, and what changed needs Events, which the plugin has no kind for. The page says nothing of them, and no zero or dash stands for either.
+// The mock's page asks five questions (:1-13). Four are answered here: what needs attention, what runs in it (the Workloads table and the Pods by state), what the cluster is (the Cluster section, with the CPU and memory in use
+// now) and what changed (the recent warnings, `warnings.ts`). How loaded it was over time needs history, which no data source answers for a cluster: the page says nothing of it, and no zero or dash stands for it.
 
 const grouped = (value: number): string => value.toLocaleString('en-US');
 
@@ -62,7 +63,9 @@ export type Value =
   | { readonly kind: 'link'; readonly text: string; readonly to: LinkTarget; readonly note?: string }
   | { readonly kind: 'stale'; readonly text: string; readonly tip?: string; readonly at: number | undefined }
   | { readonly kind: 'loading' }
-  | { readonly kind: 'words'; readonly text: string };
+  | { readonly kind: 'words'; readonly text: string }
+  /** A share of a whole on a bar (`3.2 of 16 cores`): `value` is 0 to 1, `label` names what is measured. */
+  | { readonly kind: 'ratio'; readonly value: number; readonly label: string; readonly text: string; readonly tone?: 'warning' | 'error' };
 
 export type ClusterRow = {
   readonly id: string;
@@ -80,6 +83,8 @@ export type OverviewModel = {
   readonly attention: Attention | undefined;
   readonly workloads: Workloads | undefined;
   readonly cluster: readonly ClusterRow[];
+  readonly podStates?: readonly ClusterRow[] | undefined;
+  readonly warnings?: Warnings | undefined;
 };
 
 /** What the overview is made from: what each kind's read says, in the order the mock's table has them, the Nodes that are ready, and the connection's facts. */
@@ -95,6 +100,12 @@ export type Inputs = {
   readonly namespaces: Observation;
   /** How many of the Nodes that are here are ready. */
   readonly nodesReady: number;
+  /** The CPU and memory of the Nodes (`../metrics/cluster.ts`), which stand after the Nodes' row. */
+  readonly usage?: readonly ClusterRow[];
+  /** How many Pods are in each state (`podStates.ts`). */
+  readonly podStates?: readonly ClusterRow[];
+  /** The recent warnings (`warnings.ts`). */
+  readonly warnings?: Warnings;
   readonly facts: Facts;
 };
 
@@ -354,13 +365,14 @@ function namespacesRow(observation: Observation): ClusterRow | undefined {
 }
 
 /**
- * The Cluster section (the mock's :255-282): the Kubernetes version, the Nodes, the Namespaces and the API server. The mock's CPU and Memory capacity and Runtime are not here: they are sums over the Nodes' capacity
- * and their container runtime, which no Node row carries (`kinds/nodes/row.ts` holds the status, the version and the address), and a row without its number would say a zero or a dash for what is not known.
+ * The Cluster section (the mock's :255-282): the Kubernetes version, the Nodes, the CPU and memory they use, the Namespaces and the API server. The mock's Runtime is not here: it is a sum over the Nodes' container
+ * runtime, which no Node row carries (`kinds/nodes/row.ts`), and a row without its number would say a zero or a dash for what is not known.
  */
-function clusterOf({ nodes, nodesReady, namespaces, facts }: Inputs): readonly ClusterRow[] {
+function clusterOf({ nodes, nodesReady, usage = [], namespaces, facts }: Inputs): readonly ClusterRow[] {
   const rows: ReadonlyArray<ClusterRow | undefined> = [
     { id: 'version', label: 'Kubernetes version', value: valueOf(facts.version, versionText) },
     nodesRow(nodes, nodesReady),
+    ...(nodes.served ? usage : []),
     namespacesRow(namespaces),
     { id: 'api-server', label: 'API server', value: valueOf(facts.url, asGiven), mono: true, wide: true },
   ];
@@ -391,7 +403,7 @@ function factsOf(facts: Facts): readonly PageHeaderFact[] {
  * state (`state.ts`), which replaces the body.
  */
 export function overviewModel(inputs: Inputs): OverviewModel {
-  const { pods, deployments, statefulSets, daemonSets, jobs, cronJobs, claims, nodes, facts } = inputs;
+  const { pods, deployments, statefulSets, daemonSets, jobs, cronJobs, claims, nodes, facts, podStates, warnings } = inputs;
   // The mock's order of kinds (`RANK`): the six of the Workloads table, then the claims and the Nodes.
   const table = [pods, deployments, statefulSets, daemonSets, jobs, cronJobs];
   const ranked = [...table, claims, nodes];
@@ -402,5 +414,7 @@ export function overviewModel(inputs: Inputs): OverviewModel {
     attention,
     workloads: workloadsOf(table),
     cluster: clusterOf(inputs),
+    podStates,
+    warnings,
   };
 }

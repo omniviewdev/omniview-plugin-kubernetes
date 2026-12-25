@@ -20,15 +20,16 @@ const leaves = (nodes: readonly SidebarNodeV1[]): readonly SidebarNodeV1[] => no
 /** The list pages, in the order of the mock's sidebar (K61.2): the top level, then each group's kinds. */
 const LISTS = [
   'nodes', 'namespaces',
-  'pods', 'deployments', 'statefulsets', 'daemonsets', 'replicasets', 'jobs', 'cronjobs',
-  'configmaps', 'secrets', 'resourcequotas', 'limitranges', 'horizontalpodautoscalers', 'poddisruptionbudgets', 'priorityclasses', 'runtimeclasses',
+  'pods', 'deployments', 'statefulsets', 'daemonsets', 'replicasets', 'replicationcontrollers', 'jobs', 'cronjobs',
+  'configmaps', 'secrets', 'resourcequotas', 'limitranges', 'horizontalpodautoscalers', 'poddisruptionbudgets', 'priorityclasses', 'runtimeclasses', 'leases', 'flowschemas', 'prioritylevelconfigurations', 'componentstatuses',
   'services', 'endpoints', 'endpointslices', 'ingresses', 'ingressclasses', 'networkpolicies',
-  'persistentvolumes', 'persistentvolumeclaims', 'storageclasses',
+  'persistentvolumes', 'persistentvolumeclaims', 'storageclasses', 'volumeattachments', 'csidrivers', 'csinodes', 'csistoragecapacities',
   'serviceaccounts', 'roles', 'clusterroles', 'rolebindings', 'clusterrolebindings',
+  'mutatingwebhookconfigurations', 'validatingwebhookconfigurations', 'validatingadmissionpolicies', 'validatingadmissionpolicybindings',
 ];
 
 /** Well-known detail routes and their public page IDs. */
-const DETAILS = ['node', 'namespace', 'deployment', 'statefulset', 'daemonset', 'replicaset', 'job', 'cronjob', 'configmap', 'secret', 'service', 'persistentvolume', 'persistentvolumeclaim', 'storageclass', 'priorityclass', 'runtimeclass', 'serviceaccount', 'role', 'clusterrole'];
+const DETAILS = ['node', 'namespace', 'deployment', 'statefulset', 'daemonset', 'replicaset', 'job', 'cronjob', 'configmap', 'secret', 'service', 'persistentvolume', 'persistentvolumeclaim', 'storageclass', 'priorityclass', 'runtimeclass', 'serviceaccount', 'role', 'clusterrole', 'replicationcontroller', 'lease', 'flowschema', 'prioritylevelconfiguration', 'componentstatus', 'volumeattachment', 'csidriver', 'csinode', 'csistoragecapacity', 'mutatingwebhookconfiguration', 'validatingwebhookconfiguration', 'validatingadmissionpolicy', 'validatingadmissionpolicybinding'];
 
 describe('the contribution', () => {
   const { contributionV1 } = entry;
@@ -87,7 +88,7 @@ describe('the contribution', () => {
     }
   });
 
-  it('has the mock\'s top level (Overview, Nodes and Namespaces), then the groups Workloads, Config, Network, Storage and Access control, in the mock\'s order (K61.2)', () => {
+  it('has the mock\'s top level (Overview, Nodes and Namespaces), then the groups Workloads, Config, Network, Storage, Access control and Admission, in the mock\'s order (K61.2)', () => {
     expect(contributionV1.sidebar.nodes.map((node) => [node.id, node.label, node.children === undefined ? 'entry' : 'group'])).toEqual([
       ['overview', 'Overview', 'entry'],
       ['nodes', 'Nodes', 'entry'],
@@ -97,11 +98,12 @@ describe('the contribution', () => {
       ['network', 'Network', 'group'],
       ['storage', 'Storage', 'group'],
       ['access', 'Access control', 'group'],
+      ['admission', 'Admission', 'group'],
     ]);
   });
 
-  it('has, in each group, its entries in the mock\'s order, each with the glyph of its kind (the mock\'s, or the generic tile for the five the kit has none for) and its count slot held (`count: null`: the counts arrive from the sidebar\'s hook)', () => {
-    const [overview, nodes, namespaces, workloads, config, network, storage, access] = contributionV1.sidebar.nodes;
+  it('has, in each group, its entries in the mock\'s order, each with the glyph of its kind (the mock\'s, or the generic tile where the kit has none) and its count slot held (`count: null`: the counts arrive from the sidebar\'s hook)', () => {
+    const [overview, nodes, namespaces, workloads, config, network, storage, access, admission] = contributionV1.sidebar.nodes;
     expect([overview, nodes, namespaces].map((node) => [node?.id, node?.icon])).toEqual([['overview', 'layout-template'], ['nodes', 'server'], ['namespaces', 'folder-tree']]);
     expect(workloads?.icon).toBe('layers');
     expect(workloads?.children?.map((leaf) => [leaf.id, leaf.label, leaf.icon])).toEqual([
@@ -110,6 +112,7 @@ describe('the contribution', () => {
       ['statefulsets', 'StatefulSets', 'list-ordered'],
       ['daemonsets', 'DaemonSets', 'server-cog'],
       ['replicasets', 'ReplicaSets', 'copy'],
+      ['replicationcontrollers', 'ReplicationControllers', 'repeat'],
       ['jobs', 'Jobs', 'clipboard-check'],
       ['cronjobs', 'CronJobs', 'calendar-clock'],
     ]);
@@ -124,6 +127,10 @@ describe('the contribution', () => {
       ['poddisruptionbudgets', 'PodDisruptionBudgets', 'umbrella'],
       ['priorityclasses', 'PriorityClasses', 'arrow-up-wide-narrow'],
       ['runtimeclasses', 'RuntimeClasses', 'cpu'],
+      ['leases', 'Leases', 'hourglass'],
+      ['flowschemas', 'FlowSchemas', 'workflow'],
+      ['prioritylevelconfigurations', 'PriorityLevelConfigurations', 'list-filter'],
+      ['componentstatuses', 'ComponentStatuses', 'heart-pulse'],
     ]);
     expect(network?.children?.map((leaf) => [leaf.id, leaf.label, leaf.icon])).toEqual([
       ['services', 'Services', 'waypoints'],
@@ -137,6 +144,10 @@ describe('the contribution', () => {
       ['persistentvolumes', 'PersistentVolumes', 'hard-drive'],
       ['persistentvolumeclaims', 'PersistentVolumeClaims', 'hard-drive-download'],
       ['storageclasses', 'StorageClasses', 'archive'],
+      ['volumeattachments', 'VolumeAttachments', 'link'],
+      ['csidrivers', 'CSIDrivers', 'box'],
+      ['csinodes', 'CSINodes', 'memory-stick'],
+      ['csistoragecapacities', 'CSIStorageCapacities', 'box'],
     ]);
     expect(access?.children?.map((leaf) => [leaf.id, leaf.label, leaf.icon])).toEqual([
       ['serviceaccounts', 'ServiceAccounts', 'box'],
@@ -145,6 +156,12 @@ describe('the contribution', () => {
       ['rolebindings', 'RoleBindings', 'box'],
       ['clusterrolebindings', 'ClusterRoleBindings', 'box'],
     ]);
+    expect([admission?.icon, admission?.children?.map((leaf) => [leaf.id, leaf.label, leaf.icon])]).toEqual(['shield-check', [
+      ['mutatingwebhookconfigurations', 'MutatingWebhookConfigurations', 'webhook'],
+      ['validatingwebhookconfigurations', 'ValidatingWebhookConfigurations', 'list-checks'],
+      ['validatingadmissionpolicies', 'ValidatingAdmissionPolicies', 'scale'],
+      ['validatingadmissionpolicybindings', 'ValidatingAdmissionPolicyBindings', 'git-compare'],
+    ]]);
     // The slot is declared on every entry of a kind from the first frame, so that a count that arrives moves no label; a host that predates the slot refuses a `null` count by name, so the bundle is never drawn wrong there. A group has no count.
     // The Overview is a page of the connection and not a kind: it has no count to arrive, so it declares no slot.
     for (const leaf of leaves(contributionV1.sidebar.nodes)) {
@@ -223,9 +240,22 @@ describe('the contribution', () => {
   it('gives each page that has an entry the words of its entry: the heading of a list is the plural the sidebar entry says, and the Overview\'s title is its entry\'s label', () => {
     const words = leaves(contributionV1.sidebar.nodes).map((leaf) => {
       const page = contributionV1.pages[leaf.id as keyof typeof contributionV1.pages];
-      return [leaf.label, page.kind === 'detail' ? undefined : page.definition.title];
+      return [leaf.label, page.kind === 'filter-list' || page.kind === 'overview' ? page.definition.title : undefined];
     });
     expect(words.every(([label, title]) => label === title)).toBe(true);
+  });
+
+  // The host refuses an id that a tree has twice, and an entry without a page.
+  it('has a tree of Helm under the tree of the resources, whose entries open pages of the contribution and have ids of their own', () => {
+    const [pane, ...others] = contributionV1.sidebar.panes;
+    expect(others).toEqual([]);
+    expect(pane).toMatchObject({ id: 'helm', title: 'Helm' });
+    expect(pane.nodes.map(({ label }) => label)).toEqual(['This cluster']);
+    expect(leaves(pane.nodes).map(({ label }) => label)).toEqual(['Releases']);
+    const ids = (nodes: readonly SidebarNodeV1[]): readonly string[] => nodes.flatMap((node) => [node.id, ...ids(node.children ?? [])]);
+    const all = ids(pane.nodes);
+    expect(new Set(all).size).toBe(all.length);
+    for (const leaf of leaves(pane.nodes)) expect(contributionV1.pages).toHaveProperty(leaf.id);
   });
 
   // The host admits a detail page only when it names the type it shows, and keeps the page ids that begin `omniview.` for the pages it serves itself. The types are the catalog's: one per resource of the
@@ -269,7 +299,7 @@ describe('the contribution', () => {
     expect(withTab.sort()).toEqual(['cronjob', 'daemonset', 'deployment', 'job', 'pod', 'replicaset', 'statefulset']);
     for (const id of withTab) {
       const page = contributionV1.pages[id as keyof typeof contributionV1.pages];
-      expect(page.kind === 'detail' ? page.definition.tabs.map((tab) => tab.id) : [], id).toEqual(['overview', 'containers', 'permissions', 'editor']);
+      expect(page.kind === 'detail' ? page.definition.tabs.map((tab) => tab.id) : [], id).toEqual(['overview', 'containers', 'permissions', 'events', 'editor']);
     }
   });
 
@@ -337,6 +367,19 @@ describe('the contribution', () => {
       ['serviceaccount', 'ServiceAccount', 'serviceaccounts', ['namespace']],
       ['role', 'Role', 'roles', ['namespace']],
       ['clusterrole', 'ClusterRole', 'clusterroles', undefined],
+      ['replicationcontroller', 'ReplicationController', 'replicationcontrollers', ['namespace']],
+      ['lease', 'Lease', 'leases', ['namespace']],
+      ['flowschema', 'FlowSchema', 'flowschemas', undefined],
+      ['prioritylevelconfiguration', 'PriorityLevelConfiguration', 'prioritylevelconfigurations', undefined],
+      ['componentstatus', 'ComponentStatus', 'componentstatuses', undefined],
+      ['volumeattachment', 'VolumeAttachment', 'volumeattachments', undefined],
+      ['csidriver', 'CSIDriver', 'csidrivers', undefined],
+      ['csinode', 'CSINode', 'csinodes', undefined],
+      ['csistoragecapacity', 'CSIStorageCapacity', 'csistoragecapacities', ['namespace']],
+      ['mutatingwebhookconfiguration', 'MutatingWebhookConfiguration', 'mutatingwebhookconfigurations', undefined],
+      ['validatingwebhookconfiguration', 'ValidatingWebhookConfiguration', 'validatingwebhookconfigurations', undefined],
+      ['validatingadmissionpolicy', 'ValidatingAdmissionPolicy', 'validatingadmissionpolicies', undefined],
+      ['validatingadmissionpolicybinding', 'ValidatingAdmissionPolicyBinding', 'validatingadmissionpolicybindings', undefined],
     ]);
   });
 

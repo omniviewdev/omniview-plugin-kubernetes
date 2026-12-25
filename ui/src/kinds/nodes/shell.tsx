@@ -1,102 +1,171 @@
-import { Chip, FormActions, KeyValue, MissingValue, Sheet, Stack, Text, type KeyValueRow } from '@omniviewdev/kit';
-import { extensionRootOf } from '@omniviewdev/runtime/ui/v2';
+import type { ConnectionSettingsV1, PanelHostV1 } from '@omniviewdev/runtime/ui/pages/v1';
+import * as host from '@omniviewdev/runtime/ui/v2';
+import { callAction, extensionRootOf, jsonToValue, parseAppError, valueToJSON, type ActionOutcome, type HostRecord } from '@omniviewdev/runtime/ui/v2';
 import { useState } from 'react';
 
-import { notInEffect, useConnectionSettings } from '../../connectionSettings';
 import type { KindSessionInput, KindSessions } from '../definition';
+import { isObject } from '../object';
 
-import { nodeDetail, nodeOverview } from './detail';
+import { nodeDetail } from './detail';
 
-type ConfirmationTarget = {
+// A Node shell starts a privileged Pod, so the host asks the person: it is an action with a confirmation (`node-shell-start`), and the page draws no question of its own. The terminal opens first, in the person's press
+// (the host opens one only from a user action), and the plugin's backend holds it until the yes (`pkg/plugin/exec/node_handler.go`). What did not start is told to the terminal and to the page.
+
+export const NODE_SHELL_START_ACTION = 'node-shell-start';
+export const NODE_SHELL_CANCEL_ACTION = 'kubernetes.node-shell-cancel.v1';
+export const NODE_SHELL_WAITING_ACTION = 'kubernetes.node-shell-waiting.v1';
+
+const NO_TERMINAL = 'Could not open shell';
+const NO_RIGHT = 'Could not open shell: a Node shell needs the right to get nodes, and you do not have it.';
+const NOT_READ = 'No Node shell was started: the image and namespace of this connection could not be read.';
+const UNKNOWN = 'The Node shell may not have started. If the terminal names no Pod, none was created.';
+/** Why the host ran nothing, or cannot say that it did. `denied` is a No, a question that expired, and a rule of the host's alike. */
+const NOT_STARTED: Readonly<Record<Exclude<ActionOutcome['status'], 'ok' | 'error'>, string>> = {
+  denied: 'No Node shell was started: the request was not approved. After a No, wait 30 seconds before you ask again.',
+  cancelled: 'The request was stopped. If the terminal names no Pod, none was created.',
+};
+const GONE = 'No Node shell was started: its terminal was closed, or the terminal says why.';
+const ALREADY = 'Omniview is already asking about this Node’s shell. Answer that question first.';
+/** The person could not be asked (a server-mode window has nothing to ask with). The terminal says the same sentence (`nodewait.NotAsked`). An older host says only `UNAVAILABLE`, which is also a source that is away: it is told as a start that may not have been. */
+const UNASKED = 'Not started: Omniview could not ask for a confirmation.';
+
+/** Why no shell opens on the Node the record holds, or nothing when one can. */
+export function nodeShellReason(terminal: unknown, settings: ConnectionSettingsV1 | undefined, record: HostRecord | undefined): string | undefined {
+  // The question names the image the Pod runs, which only the host's settings accessor says.
+  if (terminal === undefined || settings === undefined || typeof host.runAction !== 'function') {
+    return 'Not in this version';
+  }
+
+  if (record === undefined || extensionRootOf(record) === undefined) {
+    return 'Not connected';
+  }
+
+  const os = nodeDetail(record).metadata.labels['kubernetes.io/os'];
+  return os === undefined || os === 'linux' ? undefined : 'Linux nodes only';
+}
+
+/** The image and namespace this connection's Pod will have (`pkg/plugin/exec/node_settings.go`), read for each question. */
+async function podOf(settings: ConnectionSettingsV1, connection: string): Promise<{ readonly image: string; readonly namespace: string } | undefined> {
+  const answer = await settings.read(connection).catch(() => undefined);
+  const valueOf = (id: string): string | undefined => {
+    const setting = answer?.ok ? answer.settings.find((candidate) => candidate.id === id) : undefined;
+    return setting === undefined ? undefined : String(setting.value ?? setting.inherited);
+  };
+  const image = valueOf('node_shell_image');
+  const namespace = valueOf('node_shell_namespace');
+  return image === undefined || namespace === undefined ? undefined : { image, namespace };
+}
+
+/** The question this window has up for a Node: the terminal it was asked for, and the way to take it back. */
+type Asking = { readonly terminal: string; readonly question: AbortController; opened: boolean };
+const asking = new Map<string, Asking>();
+
+/** Whether the terminal of a question is still there. One that cannot be asked is taken to be: not known is not no. */
+async function stillWaits(plugin: string, { route, record }: HostRecord, terminal: string): Promise<boolean> {
+  try {
+    const answer = valueToJSON(await callAction({ pluginID: plugin, request: { route, reference: record.reference, action: NODE_SHELL_WAITING_ACTION, input: jsonToValue({ terminal }) } }));
+    return !(isObject(answer) && answer.waiting === false);
+  } catch {
+    return true;
+  }
+}
+
+export type NodeShellStart = {
+  readonly plugin: string;
+  readonly terminal: NonNullable<PanelHostV1['terminal']>;
+  readonly settings: ConnectionSettingsV1;
+  /** The verified, current record of the Node. */
+  readonly record: HostRecord;
   readonly page: string;
   readonly name: string;
-  readonly connection: string | undefined;
-  readonly addressKey: string;
-  readonly incarnation: string | undefined;
 };
 
-/** A Node shell starts a privileged Pod. Confirm that exact Node before starting the host session. */
-export function useNodeShell({ name, panel, settings, route: { page, connection }, record }: KindSessionInput): KindSessions {
-  'use no memo'; // The host can renew a record's witness without the record changing: read it on every render.
-  const terminal = panel?.terminal;
-  const witness = terminal && record ? extensionRootOf(record) : undefined;
-  const os = record === undefined ? undefined : nodeDetail(record).metadata.labels['kubernetes.io/os'];
-  // A Node with no Details rows says too little to be asked about: the command is not offered.
-  const placed = record !== undefined && nodeOverview(record).details.length > 0;
-  const reason = terminal === undefined ? 'Not in this version' : witness === undefined ? 'Not connected' : os !== undefined && os !== 'linux' ? 'Linux nodes only' : placed ? undefined : 'No node info';
-  const [asking, setAsking] = useState<ConfirmationTarget>();
-  const [failed, setFailed] = useState(false);
-  const changed = asking !== undefined && (asking.page !== page || asking.name !== name || asking.connection !== connection ||
-    (record !== undefined && (asking.addressKey !== record.addressKey || asking.incarnation !== record.record.reference.incarnation)));
-  const confirmReason = changed ? 'The Node changed. Cancel and confirm again.' : reason;
-  const ask = () => {
-    if (reason !== undefined || record === undefined) return;
+/** Why the host opened no terminal, as far as the cluster says: it does not say it, and it reads the Node before it opens one. Not known is not "you may not". */
+async function noTerminal(plugin: string, { route, record }: HostRecord): Promise<string> {
+  try {
+    await callAction({ pluginID: plugin, request: { route, reference: record.reference, action: 'get-conditions', input: jsonToValue({}) } });
+    return NO_TERMINAL;
+  } catch (error) {
+    return parseAppError(error).code === 'FORBIDDEN' ? NO_RIGHT : NO_TERMINAL;
+  }
+}
 
-    // Safari does not focus clicked buttons. Give Sheet the actual opener to restore if focus is lost.
-    const target = window.event?.target;
-    if (target instanceof Element) target.closest('button')?.focus({ preventScroll: true });
-    setAsking({ page, name, connection, addressKey: record.addressKey, incarnation: record.record.reference.incarnation });
-  };
-  const cancel = () => { setAsking(undefined); };
-  const open = () => {
-    setAsking(undefined);
-    // A replaced Node or retired witness must not inherit consent.
-    if (asking === undefined || confirmReason !== undefined || !terminal || !record || extensionRootOf(record) !== witness) {
-      return;
+/** One press on "Node shell". Answers what the person is told when no shell was started, and nothing when one was. */
+export async function startNodeShell({ plugin, terminal, settings, record, page, name }: NodeShellStart): Promise<string | undefined> {
+  const { route } = record;
+  const { reference } = record.record;
+  const at = `${route.connection}\n${record.addressKey}`;
+  const before = asking.get(at);
+  if (before !== undefined) {
+    // A second press: the question stands while its terminal does. That of a closed terminal is taken back, and asked anew.
+    if (!before.opened || await stillWaits(plugin, record, before.terminal) || asking.get(at) !== before) {
+      return ALREADY;
     }
 
-    setFailed(false);
-    void terminal.open({ record, route: { page: asking.page, params: { name: asking.name } } }).catch(() => {
-      setFailed(true);
+    before.question.abort();
+  }
+
+  const mine: Asking = { terminal: crypto.randomUUID().slice(0, 8), question: new AbortController(), opened: false };
+  const { signal } = mine.question;
+  asking.set(at, mine);
+  try {
+    const params = { terminal: mine.terminal };
+    try {
+      // Nothing is awaited before it on a first press: the press is what lets the host open a terminal.
+      await terminal.open({ record, route: { page, params: { name, ...params } }, params });
+    } catch {
+      return await noTerminal(plugin, record);
+    }
+
+    mine.opened = true;
+    const pod = await podOf(settings, route.connection);
+    let words = NOT_READ;
+    let reason: { readonly reason?: 'unasked' } = {};
+    if (pod !== undefined) {
+      const outcome = await host.runAction({ pluginID: plugin, signal, request: { route, reference, action: NODE_SHELL_START_ACTION, input: jsonToValue({ ...params, ...pod }) } });
+      // A question that a later press took back: that press says what comes.
+      if (outcome.status === 'ok' || signal.aborted) {
+        return undefined;
+      }
+
+      if (outcome.status !== 'error') {
+        words = NOT_STARTED[outcome.status];
+      } else if (outcome.code === 'CONFIRMATION_UNAVAILABLE') {
+        words = UNASKED;
+        reason = { reason: 'unasked' };
+      } else {
+        words = outcome.code === 'CONFLICT' ? GONE : UNKNOWN;
+      }
+    }
+
+    // The terminal waits for a start that is not coming: the backend that holds it is told. It may know already, and a call that fails leaves the terminal to end by itself.
+    void callAction({ pluginID: plugin, request: { route, reference, action: NODE_SHELL_CANCEL_ACTION, input: jsonToValue({ ...params, ...reason }) } }).catch(() => undefined);
+    return words;
+  } finally {
+    if (asking.get(at) === mine) asking.delete(at);
+  }
+}
+
+export function useNodeShell({ plugin, name, panel, settings, route: { page }, record }: KindSessionInput): KindSessions {
+  'use no memo'; // The host can renew a record's witness without the record changing: read it on every render.
+  const terminal = panel?.terminal;
+  const reason = nodeShellReason(terminal, settings, record);
+  const [said, setSaid] = useState<{ readonly incarnation: string | undefined; readonly words: string }>();
+  // The start is made in the press and never in an effect: the effects of a page run again when the page is shown again.
+  const open = () => {
+    if (reason !== undefined || terminal === undefined || settings === undefined || record === undefined) return;
+
+    const { incarnation } = record.record.reference;
+    setSaid(undefined);
+    void startNodeShell({ plugin, terminal, settings, record, page, name }).then((words) => {
+      // A start that came of the question takes back the word that it was open.
+      setSaid((shown) => (words !== undefined ? { incarnation, words } : shown?.words === ALREADY ? undefined : shown));
     });
   };
   return {
-    commands: { secondary: [{ id: 'node-shell', label: 'Node shell', disabledReason: reason, onSelect: ask }] },
-    dialog: asking === undefined ? undefined : <NodeShellConfirm node={asking.name} reason={confirmReason} settings={settings} connection={asking.connection} onOpen={open} onCancel={cancel} />,
-    operation: failed ? { state: 'failed', title: 'Open shell', text: 'Could not open shell', onDismiss: () => { setFailed(false); } } : undefined,
+    commands: { secondary: [{ id: 'node-shell', label: 'Node shell', disabledReason: reason, onSelect: open }] },
+    operation: said === undefined || (record !== undefined && record.record.reference.incarnation !== said.incarnation)
+      ? undefined
+      : { state: 'failed', title: 'Node shell', text: said.words, onDismiss: () => { setSaid(undefined); } },
   };
-}
-
-type ConfirmProps = {
-  readonly node: string;
-  readonly reason: string | undefined;
-  readonly settings: KindSessionInput['settings'];
-  readonly connection: string | undefined;
-  readonly onOpen: () => void;
-  readonly onCancel: () => void;
-};
-
-/** Effective connection settings for the privileged Pod (`pkg/plugin/exec/node_settings.go`). */
-const ROWS = [['Image', 'node_shell_image'], ['Namespace', 'node_shell_namespace']] as const;
-
-// Read these settings for each confirmation, never from an earlier launch.
-function NodeShellConfirm({ node, reason, settings, connection, onOpen, onCancel }: ConfirmProps) {
-  const [answer] = useConnectionSettings(settings, connection);
-  const reading = settings !== undefined && connection !== undefined && answer === undefined;
-  const rows = ROWS.flatMap(([label, id]): KeyValueRow[] => {
-    const setting = answer?.ok ? answer.settings.find((candidate) => candidate.id === id) : undefined;
-    // `wide`: the page holds this dialog in a row of its two-column Details list.
-    return setting === undefined ? (reading ? [{ label, wide: true, value: <MissingValue name="Reading" /> }] : []) : [{ label, wide: true, mono: true, value: String(setting.value ?? setting.inherited) }];
-  });
-  const word = answer?.ok ? notInEffect(answer) : undefined;
-  const actions = (
-    <FormActions
-      // eslint-disable-next-line jsx-a11y-x/no-autofocus -- the safe answer of a dialog takes the focus, as the kit says of `autoFocus`
-      autoFocus="cancel"
-      cancel={{ label: 'Cancel', onSelect: onCancel }}
-      primary={{ label: 'Open shell', onSelect: onOpen, disabledReason: reason }}
-    />
-  );
-  return (
-    <Sheet size="narrow" icon="square-terminal" title={`Open a shell on ${node}?`} onClose={onCancel} footer={actions}>
-      <Stack gap={12}>
-        <Stack direction="row" gap={8} align="center">
-          <Chip tone="warning">Privileged</Chip>
-          <Text tone="muted">Host PID · Host network</Text>
-        </Stack>
-        {rows.length === 0 ? null : <KeyValue rows={rows} labelWidth={96} />}
-        {word === undefined ? null : <Text tone="muted">{word}</Text>}
-      </Stack>
-    </Sheet>
-  );
 }

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
@@ -20,7 +21,7 @@ import (
 )
 
 // assembleNativeCatalog builds the catalog and pins its action declarations
-// from local metadata. API groups that did not answer do not declare support.
+// from local metadata. API groups that did not answer do not declare support; the catalog names them as unread.
 func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connectionID string, bindings map[string]nativeType, identity *nativeIdentity, watchScope resourcev2.QueryScope) (*nativeCatalogSnapshot, error) {
 	identityHint, environment := identity.parts()
 	release, serving := identity.releaseOf(), identity.servingOf()
@@ -98,22 +99,22 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 		registrations[token] = p.nativeRegistration(route, binding)
 	}
 
-	catalog := resourcev2.Catalog{Provider: "kubernetes", Types: sortedNativeTypes(bindings), Coverage: nativeCompleteCoverage(), ConnectionKeys: nativeConnectionKeys(identityHint)}
+	catalog := resourcev2.Catalog{Provider: "kubernetes", Types: sortedNativeTypes(bindings), Coverage: nativeCompleteCoverage(), Unread: identity.unreadOf(), ConnectionKeys: nativeConnectionKeys(identityHint)}
 	var helmActions map[string][]sdkaction.Descriptor
 	if len(p.helmTypes) != 0 {
 		helmActions = make(map[string][]sdkaction.Descriptor, len(p.helmTypes))
 		for _, typ := range p.helmTypes {
-			actions, err := p.helmAncillary.GetActions(ctx, nil, typ.Type)
-			if err != nil {
-				return nil, err
-			}
-			helmActions[typ.Type] = actions
-			if typ.Type == helm.ReleaseType {
+			helmActions[typ.Type] = p.helmActions(typ.Type)
+			if typ.Type == helm.ReleaseType || typ.Type == helmreleases.RunType {
 				typ.NativeAuthorityHint = identityHint
 				typ.Environment = cloneNativeEnvironment(environment)
+				served := watchScope
+				if slices.ContainsFunc(typ.QueryDimensions, func(d resourcev2.Dimension) bool { return d.Name == nativeNameDimension.Name }) {
+					served = nativeServedScope(true, watchScope)
+				}
 				typ.Capabilities = slices.Clone(typ.Capabilities)
 				for i := range typ.Capabilities {
-					typ.Capabilities[i].Scope = watchScope
+					typ.Capabilities[i].Scope = served
 				}
 			}
 			catalog.Types = append(catalog.Types, typ)

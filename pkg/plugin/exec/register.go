@@ -30,6 +30,7 @@ import (
 )
 
 func Register(plugin *sdk.Plugin, borrow clients.Borrower) {
+	openRecords, alerts = openShellRecords, plugin.Activities()
 	// Register the capabilities
 	if err := exec.RegisterPlugin(plugin, exec.PluginOpts{
 		Handlers: []exec.Handler{
@@ -62,7 +63,10 @@ func podExecHandler(borrow clients.Borrower) exec.Handler {
 }
 
 func nodeExecHandler(borrow clients.Borrower) exec.Handler {
-	return exec.Handler{Plugin: pluginid.ResourceProvider, Resource: "k8s:/nodes", TTYHandler: nodeSessionHandler(borrow), HandlesResize: true, DefaultCommand: []string{"/bin/bash"}}
+	// The host opens a resource shell only with exactly the parameters declared here: `terminal` is the value of one press,
+	// which `node-shell-start` answers. A Node has no targets of its own, so there is no path to build them from.
+	return exec.Handler{Plugin: pluginid.ResourceProvider, Resource: "k8s:/nodes", TTYHandler: nodeSessionHandler(borrow), HandlesResize: true, DefaultCommand: []string{"/bin/bash"},
+		TargetBuilder: sdkaction.TargetBuilder{Selectors: map[string]string{"terminal": ""}}}
 }
 
 func PodHandler(

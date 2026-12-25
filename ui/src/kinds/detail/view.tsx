@@ -1,4 +1,4 @@
-import { ErrorBody, LoadingBody, type PageHeaderFact, type PageHeaderState, type TagItem } from '@omniviewdev/kit';
+import { ErrorBody, LoadingBody, type PageHeaderFact, type PageHeaderState, type PageOperation, type TagItem } from '@omniviewdev/kit';
 import type { DetailSection, DetailView } from '@omniviewdev/runtime/ui/pages/v1';
 import type { ReactNode } from 'react';
 
@@ -9,7 +9,7 @@ import type { KindStatus } from '../status';
 
 import { conditionsSection } from './conditionsSection';
 import { MASK, type TagModel } from './metadata';
-import type { KindOverview } from './overview';
+import { paired, type KindOverview } from './overview';
 import type { KindObjectView } from './useKindObject';
 
 // The page of an object as the host draws it (the contribution contract's `DetailView`), from a kind's overview: the header's state, facts and commands, and the Overview tab's sections.
@@ -58,21 +58,38 @@ export type DetailViewInputs = Pick<KindSessions, 'operation'> & {
   readonly layer?: ReactNode;
 };
 
-/** The sections of the Overview that have something to say, in the order the design gives them (K59: the Details card first, the kind's tables, the Conditions; the aside after). */
+/** The sections of the Overview that have something to say, in the order the design gives them (the Details and the Conditions share the first row, the kind's own sections and tables follow, and the labels and annotations share the last). */
 function sectionsOf(overview: KindOverview, resolve: Resolve): readonly DetailSection[] {
   const sections: ReadonlyArray<DetailSection | undefined> = [
-    overview.details.length === 0 ? undefined : { id: 'details', kind: 'kv', title: 'Details', priority: 10, columns: 2, rows: overview.details },
+    overview.details.length === 0 ? undefined : { id: 'details', kind: 'kv', title: 'Details', priority: 10, columns: 2, rows: paired(overview.details) },
+    conditionsSection(overview.conditions, 11),
     ...(overview.sections ?? []),
     ...(overview.template === undefined ? [] : podSpecSections(overview.template, { resolve, status: false })),
-    conditionsSection(overview.conditions, 90),
     overview.labels.length === 0
       ? undefined
-      : { id: 'labels', kind: 'tags', title: 'Labels', count: overview.labels.length, placement: 'aside', priority: 30, visible: 10, items: tagsOf(overview.labels) },
+      : { id: 'labels', kind: 'tags', title: 'Labels', count: overview.labels.length, priority: 91, visible: 10, items: tagsOf(overview.labels) },
     overview.annotations.length === 0
       ? undefined
-      : { id: 'annotations', kind: 'tags', title: 'Annotations', count: overview.annotations.length, placement: 'aside', priority: 40, visible: 6, items: tagsOf(overview.annotations) },
+      : { id: 'annotations', kind: 'tags', title: 'Annotations', count: overview.annotations.length, priority: 92, visible: 6, items: tagsOf(overview.annotations) },
   ];
   return sections.filter((section): section is DetailSection => section !== undefined);
+}
+
+/**
+ * The header's word, the same on every tab, for an object read by its name alone, which does not change on the page by itself (`KindObjectView.unfollowed`). The header draws the text alone, so it starts with the fact; the
+ * reason is the slot's name. A read that failed has the slot to itself.
+ */
+export function unfollowedOperation({ unfollowed, refreshing, unread, failure }: KindObjectView, plural: string, namespace: string | undefined): PageOperation | undefined {
+  if (!unfollowed || failure !== undefined) {
+    return undefined;
+  }
+
+  const title = `Not followed: you may not list ${plural}${namespace === undefined ? '' : ` in namespace ${namespace}`}`;
+  if (refreshing) {
+    return { title, state: 'running', text: 'Refreshing…', progress: 'indeterminate' };
+  }
+
+  return { title, state: 'paused', text: unread ? 'Not read yet. Try again in a few seconds.' : 'Not followed. Refresh to read again.' };
 }
 
 /** Construct the selected tab's element, not its data. The host mounts it only when the tab is shown. */

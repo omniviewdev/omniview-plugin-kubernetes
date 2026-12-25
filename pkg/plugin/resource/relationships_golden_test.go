@@ -65,7 +65,12 @@ var relationshipKinds = []struct {
 }{
 	{"v1", "pods", "Pod", true}, {"v1", "nodes", "Node", false}, {"v1", "serviceaccounts", "ServiceAccount", true}, {"v1", "secrets", "Secret", true},
 	{"v1", "configmaps", "ConfigMap", true}, {"v1", "persistentvolumeclaims", "PersistentVolumeClaim", true}, {"v1", "persistentvolumes", "PersistentVolume", false},
-	{"v1", "services", "Service", true},
+	{"v1", "services", "Service", true}, {"v1", "replicationcontrollers", "ReplicationController", true},
+	{"storage.k8s.io/v1", "volumeattachments", "VolumeAttachment", false}, {"storage.k8s.io/v1", "csinodes", "CSINode", false}, {"storage.k8s.io/v1", "csidrivers", "CSIDriver", false},
+	{"storage.k8s.io/v1", "csistoragecapacities", "CSIStorageCapacity", true},
+	{"flowcontrol.apiserver.k8s.io/v1", "flowschemas", "FlowSchema", false}, {"flowcontrol.apiserver.k8s.io/v1", "prioritylevelconfigurations", "PriorityLevelConfiguration", false},
+	{"admissionregistration.k8s.io/v1", "validatingadmissionpolicies", "ValidatingAdmissionPolicy", false},
+	{"admissionregistration.k8s.io/v1", "validatingadmissionpolicybindings", "ValidatingAdmissionPolicyBinding", false},
 	{"apps/v1", "replicasets", "ReplicaSet", true}, {"apps/v1", "deployments", "Deployment", true}, {"apps/v1", "daemonsets", "DaemonSet", true},
 	{"apps/v1", "statefulsets", "StatefulSet", true},
 	{"batch/v1", "jobs", "Job", true}, {"batch/v1", "cronjobs", "CronJob", true},
@@ -107,8 +112,8 @@ func snapshotOf(t testing.TB, served func(groupVersion string) bool, extra ...*m
 	bindings, _, err := discoverNativeTypes(context.Background(), &fake.FakeDiscovery{Fake: &clienttesting.Fake{Resources: append(lists, extra...)}})
 	require.NoError(t, err)
 	logger := zap.NewNop().Sugar()
-	provider := &kubernetesProvider{logger: logger, helpers: nativeSpecializedHelpers(logger), relationships: resourcers.RelationshipTable(), helmTypes: helm.HelmResourceTypes()}
-	provider.helmAncillary = helm.NewHelmAncillary(logger, provider.nativeKinds)
+	provider := &kubernetesProvider{logger: logger, helpers: nativeSpecializedHelpers(logger), relationships: resourcers.RelationshipTable(), helmTypes: helmResourceTypes()}
+	provider.helmAncillary = helm.NewHelmAncillary(logger)
 	snapshot, err := provider.assembleNativeCatalog(context.Background(), "route", bindings, nil, nativeTestAny())
 	require.NoError(t, err)
 	return provider, snapshot
@@ -236,7 +241,9 @@ func TestACatalogWithoutKarpenterIsAsItWas(t *testing.T) {
 	_, with := relationshipSnapshot(t)
 	_, without := snapshotOf(t, func(groupVersion string) bool { return !strings.HasPrefix(groupVersion, "karpenter.") })
 
-	karpenter := func(descriptor resourcev2.ResourceType) bool { return strings.HasPrefix(descriptor.Type, "k8s:karpenter.") }
+	karpenter := func(descriptor resourcev2.ResourceType) bool {
+		return strings.HasPrefix(descriptor.Type, "k8s:karpenter.")
+	}
 	rest := slices.DeleteFunc(slices.Clone(with.catalog.Types), karpenter)
 	assert.Len(t, with.catalog.Types, len(rest)+3)
 	assert.ElementsMatch(t, rest, without.catalog.Types)

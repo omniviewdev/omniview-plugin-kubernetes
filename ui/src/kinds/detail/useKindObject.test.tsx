@@ -44,9 +44,14 @@ const target = (type: string, scope: unknown) => {
   return { route: { connection: 'kind-a' }, provider: 'kubernetes', authority: 'local:a', type, scope, representation: `kubernetes.object.v1/${group ? `${group}/v1` : 'v1'}` };
 };
 
-const deployment = (name: string, namespace = 'checkout') => hostRecord({ metadata: { name, namespace }, spec: { replicas: 3 } }, `row:${namespace}/${name}`, DEPLOYMENTS.type);
+// A record's address is under the authority of the target that reads it.
+const underTarget = (record: HostRecord) => {
+  record.record.reference.address.authority = 'local:a';
+  return record;
+};
+const deployment = (name: string, namespace = 'checkout') => underTarget(hostRecord({ metadata: { name, namespace }, spec: { replicas: 3 } }, `row:${namespace}/${name}`, DEPLOYMENTS.type));
 const node = (name: string) => {
-  const record = hostRecord({ metadata: { name } }, `row:${name}`, NODES.type);
+  const record = underTarget(hostRecord({ metadata: { name } }, `row:${name}`, NODES.type));
   // A record of a kind that lives in no namespace has no namespace in its address.
   return { ...record, record: { ...record.record, reference: { ...record.record.reference, address: { ...record.record.reference.address, scope: [] } } } } as HostRecord;
 };
@@ -54,6 +59,8 @@ const node = (name: string) => {
 const connect = vi.fn(async () => undefined);
 const retryConnection = vi.fn(async () => undefined);
 const refreshObject = vi.fn(async () => undefined);
+/** The Refresh of the followed binding while another one is read beside it. */
+const refreshFollowed = vi.fn(async () => undefined);
 const refetchCatalog = vi.fn(async () => undefined);
 const refetchTarget = vi.fn(async () => undefined);
 
@@ -62,7 +69,7 @@ type Answer = {
   readonly message?: string;
   readonly types?: ReadonlyArray<{ readonly type: string; readonly operations?: readonly string[] }>;
   readonly catalogError?: unknown;
-  readonly target?: { readonly type: string; readonly scope: unknown } | false;
+  readonly target?: { readonly type: string; readonly scope: unknown; readonly authority?: string } | false;
   readonly targetError?: unknown;
   /** The record the binding holds. */
   readonly object?: HostRecord;
@@ -75,6 +82,8 @@ type Answer = {
   readonly catalogKept?: boolean;
   /** The delivery the data came from. Each answer is a new delivery unless a test says which one. */
   readonly generation?: number;
+  /** What the binding that does not follow (`updates: none`) answers, when the answer above is of the binding that does. */
+  readonly once?: { readonly object?: HostRecord; readonly read?: DataPhase; readonly error?: { readonly code: string; readonly message: string } };
 };
 
 const BOTH = [
@@ -97,6 +106,7 @@ function answer({
   error,
   live = false,
   generation,
+  once,
 }: Answer = {}) {
   deliveries += 1;
   readiness.mockReturnValue({ phase, message, connect, retry: retryConnection } as never);
@@ -108,13 +118,21 @@ function answer({
     },
   } as never);
   // The id the resolution issued is not the label of the view the host opened (the records' `targetId`, which `hostRecord` gives 'target-1'): the host issues a fresh one for each resolution.
-  resolvedTarget.mockReturnValue({ data: ready === false ? undefined : { targetId: 'resolved-uuid', target: target(ready?.type ?? DEPLOYMENTS.type, ready?.scope ?? namespaced('checkout', 'cart-api')) }, error: targetError, refetch: refetchTarget } as never);
-  binding.mockImplementation(((asked: unknown) => ({
-    data: asked === undefined ? undefined : object === undefined ? [] : [object],
-    state: asked === undefined ? dataState('idle') : dataState(read, { freshness: live ? 'live' : 'stale', ...(error === undefined ? {} : { error }) }),
-    generation: generation ?? deliveries,
-    refresh: refreshObject,
-  })) as never);
+  resolvedTarget.mockReturnValue({ data: ready === false ? undefined : { targetId: 'resolved-uuid', target: { ...target(ready?.type ?? DEPLOYMENTS.type, ready?.scope ?? namespaced('checkout', 'cart-api')), ...(ready?.authority === undefined ? {} : { authority: ready.authority }) } }, error: targetError, refetch: refetchTarget } as never);
+  binding.mockImplementation(((asked: ResourcesBinding | undefined) => {
+    const unfollowed = asked?.updates === 'none';
+    // Unless a test says otherwise, the read that follows nothing answers what the followed one does.
+    const other = unfollowed ? once : undefined;
+    const held = other === undefined ? object : other.object;
+    const said = other === undefined ? read : other.read ?? (other.object === undefined ? 'loading' : 'ready');
+    const failed = other === undefined ? error : other.error;
+    return {
+      data: asked === undefined ? undefined : held === undefined ? [] : [held],
+      state: asked === undefined ? dataState('idle') : dataState(said, { freshness: live && !unfollowed ? 'live' : 'stale', ...(failed === undefined ? {} : { error: failed }) }),
+      generation: generation ?? deliveries,
+      refresh: !unfollowed && once !== undefined ? refreshFollowed : refreshObject,
+    };
+  }) as never);
 }
 
 beforeEach(() => {
@@ -183,8 +201,9 @@ describe('the read chain: the catalog, the resolved target of the object, then t
 
     render();
 
-    expect(binding).toHaveBeenCalledTimes(1);
-    const [asked, ...rest] = binding.mock.calls[0] as [ResourcesBinding, ...unknown[]];
+    const calls = binding.mock.calls.filter(([one]) => one !== undefined);
+    expect(calls).toHaveLength(1);
+    const [asked, ...rest] = calls[0] as [ResourcesBinding, ...unknown[]];
     expect(asked.scope).toEqual(namespaced('checkout', 'cart-api'));
     expect(asked).not.toHaveProperty('first');
     expect(rest).toEqual([]);
@@ -1120,5 +1139,166 @@ describe('useKindObjectSource: the read chain on its own', () => {
     expect([readiness.mock.calls, resourceTypes.mock.calls, resolvedTarget.mock.calls, binding.mock.calls]).toEqual(pageCalls);
     expect(result.current.admission?.targetId).toBe('resolved-uuid');
     expect(connect).not.toHaveBeenCalled();
+  });
+});
+
+// A role may allow `get` on an object and no `list` of its kind: the followed binding is then refused, and `kubectl get` still reads the object.
+describe('when the person may not list the kind: the one object is read, and not followed', () => {
+  const refused = { read: 'denied', error: FORBIDDEN } as const;
+  const unfollowed = { ...resourcesBinding(DEPLOYMENTS.type, namespaced('checkout', 'cart-api')), updates: 'none' };
+  const asked = () => binding.mock.calls.map(([one]) => one).filter((one) => one !== undefined);
+  const withActions = [{ type: DEPLOYMENTS.type, operations: ['enumerate', 'sourceUpdates', 'action'] }];
+
+  it('asks for the object without following it, and shows what that read answers', () => {
+    const record = deployment('cart-api');
+    record.route.connection = 'kind-a';
+    record.record.reference.incarnation = 'deployment:current';
+    answer({ ...refused, types: withActions, once: { object: record } });
+
+    const { result } = render();
+
+    expect(asked()).toContainEqual(unfollowed);
+    expect(result.current.state).toEqual({ kind: 'loaded' });
+    expect(result.current.record).toBe(record);
+    expect(result.current.unfollowed).toBe(true);
+    expect(result.current.live).toBe(false);
+    expect(result.current.withdrawn).toBe(false);
+    // It can be edited and acted on: the host reads the stored object again before it writes. No witness is published for a read that follows nothing.
+    expect(result.current.currentRecord).toBe(record);
+    expect(result.current.displayedRecord?.()).toBe(record);
+  });
+
+  it('refreshes that read when the person asks', async () => {
+    answer({ ...refused, once: { object: deployment('cart-api') } });
+    const { result } = render();
+
+    await act(() => result.current.refresh());
+
+    expect(refreshObject).toHaveBeenCalledTimes(1);
+  });
+
+  it('says there is no permission only when that read is refused too', () => {
+    answer({ ...refused, once: refused });
+
+    const { result } = render();
+
+    expect(asked()).toContainEqual(unfollowed);
+    expect(result.current.state).toMatchObject({ kind: 'denied' });
+    expect(result.current.record).toBeUndefined();
+  });
+
+  it('says it is loading while that read is on its way, and not that it was refused', () => {
+    answer({ ...refused, once: { read: 'loading' } });
+
+    const { result } = render();
+
+    expect(result.current.state).toEqual({ kind: 'loading' });
+  });
+
+  it('asks a person who must sign in to sign in, and reads nothing another way', () => {
+    answer({ read: 'denied', error: { code: 'UNAUTHORIZED', message: 'expired' }, once: { object: deployment('cart-api') } });
+
+    const { result } = render();
+
+    expect(asked().every((one) => !('updates' in one!))).toBe(true);
+    expect(result.current.state).toMatchObject({ kind: 'needs-sign-in' });
+  });
+
+  it('keeps the object that read gave while the followed binding is asked again, and follows it again once that one answers', () => {
+    const record = deployment('cart-api');
+    answer({ ...refused, once: { object: record } });
+    const { result, rerender } = render();
+
+    answer({ read: 'loading', once: { object: record } });
+    rerender({});
+    expect(result.current.record).toBe(record);
+    expect(result.current.unfollowed).toBe(true);
+
+    answer({ object: record, live: true });
+    rerender({});
+    expect(result.current.unfollowed).toBe(false);
+    expect(result.current.live).toBe(true);
+  });
+
+  it('asks the followed binding first for another object', () => {
+    answer({ ...refused, once: { object: deployment('cart-api') } });
+    const { result, rerender } = render();
+
+    answer({ object: deployment('payments'), target: { type: DEPLOYMENTS.type, scope: namespaced('checkout', 'payments') }, live: true });
+    rerender({ name: 'payments' });
+
+    expect(asked().at(-1)).toEqual(resourcesBinding(DEPLOYMENTS.type, namespaced('checkout', 'payments')));
+    expect(result.current.unfollowed).toBe(false);
+  });
+});
+
+// The host reads one source at most once in a few seconds, and answers a Refresh in between as if it had read. A page that follows nothing has only Refresh.
+describe('a Refresh of an object that is not followed', () => {
+  const refused = { read: 'denied', error: FORBIDDEN } as const;
+  const shown = () => {
+    const record = deployment('cart-api');
+    answer({ ...refused, once: { object: record }, generation: 1 });
+    return { record, ...render() };
+  };
+
+  // The host's events may come a moment after its answer: nothing is said before that moment is over.
+  const aMoment = () => act(() => vi.advanceTimersByTimeAsync(1_000));
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('says nothing was read when the host answers and delivers nothing, until a delivery comes', async () => {
+    const { record, result, rerender } = shown();
+    expect(result.current.unread).toBe(false);
+
+    await act(() => result.current.refresh());
+    expect(result.current.unread).toBe(false);
+    await aMoment();
+    expect(result.current.unread).toBe(true);
+
+    answer({ ...refused, once: { object: record }, generation: 2 });
+    rerender({});
+    expect(result.current.unread).toBe(false);
+  });
+
+  it('does not say it, not even for a moment, of a read that begins just after the answer', async () => {
+    const { record, result, rerender } = shown();
+    await act(() => result.current.refresh());
+    const said = [result.current.unread];
+
+    answer({ ...refused, once: { object: record, read: 'loading' }, generation: 1 });
+    rerender({});
+    said.push(result.current.unread);
+    expect(result.current.refreshing).toBe(true);
+    await aMoment();
+    said.push(result.current.unread);
+
+    expect(said).toEqual([false, false, false]);
+  });
+
+  it('tries the followed read again, and follows the object once that one is let', async () => {
+    const { record, result, rerender } = shown();
+
+    await act(() => result.current.refresh());
+
+    expect(refreshFollowed).toHaveBeenCalledTimes(1);
+    expect(refreshObject).toHaveBeenCalledTimes(1);
+    answer({ object: record, live: true, generation: 3 });
+    rerender({});
+    expect(result.current.unfollowed).toBe(false);
+    expect(result.current.live).toBe(true);
+  });
+});
+
+// Another cluster may stand behind a connection once it is started again. The host then issues another authority, and what the page showed of the one before says nothing of this one.
+describe('an object shown under another authority was not deleted here', () => {
+  it('says it was not found, and not that it was deleted', () => {
+    answer({ object: deployment('cart-api') });
+    const { result, rerender } = render();
+
+    answer({ read: 'ready', target: { type: DEPLOYMENTS.type, scope: namespaced('checkout', 'cart-api'), authority: 'local:b' } });
+    rerender({});
+
+    expect(result.current.state).toEqual({ kind: 'empty' });
+    expect(result.current.deleted).toBe(false);
   });
 });

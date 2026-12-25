@@ -10,8 +10,10 @@ export type PaneAction = {
 export type PodPaneActions = {
   /** The logs of one container: any container that ran has them. */
   readonly logs: (container: string) => PaneAction;
-  /** A shell in one container; none for a container that no shell opens in (an init or a debug container). */
+  /** A shell in one container; none for a container that no shell opens in (an init container, or a debug container that does not run). */
   readonly shell: (container: string) => PaneAction | undefined;
+  /** Debug one running regular container; none for any other. */
+  readonly debug: (container: string) => PaneAction | undefined;
   /** The forward of one TCP port of a container of a Pod that runs; none for a port that cannot be forwarded. */
   readonly forward: (container: string, port: number) => PaneAction | undefined;
 };

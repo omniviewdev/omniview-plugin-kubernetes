@@ -1,7 +1,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { actionsOf, panelOf } from '../../forward/forward.testing';
+import { actionsOf, panelOf, startForward } from '../../forward/forward.testing';
 import { hostRecord } from '../../kinds/testing';
 import { podDetail } from '../data/object';
 
@@ -37,12 +37,13 @@ const SEVERAL = {
 function mount(object: unknown = WEB, over: Partial<PodForwardInputs> = {}) {
   const record = hostRecord(object);
   const { forward, panel } = panelOf();
-  const props: PodForwardInputs = { panel, record, pod: podDetail(record), name: 'cart-api', ...over };
+  const props: PodForwardInputs = { plugin: 'kubernetes', panel, record, pod: podDetail(record), name: 'cart-api', ...over };
   const hook = renderHook((current: PodForwardInputs) => usePodForward(current), { initialProps: props });
   const press = (index: number) => {
     act(() => {
       actionsOf(hook.result.current.entries)[index]?.onSelect();
     });
+    startForward(hook.result.current.dialog);
   };
   return { forward, record, hook, press, props };
 }
@@ -59,15 +60,15 @@ describe('usePodForward: the entries of the overflow menu', () => {
             kind: 'group',
             id: 'forward-port:container:app',
             label: 'app',
-            items: [{ kind: 'action', id: 'forward-port:0', label: 'Forward port 8080 (http)', disabled: false, onSelect: expect.any(Function) }],
+            items: [{ kind: 'action', id: 'forward-port:0', label: 'Forward port 8080 (http)…', disabled: false, onSelect: expect.any(Function) }],
           },
           {
             kind: 'group',
             id: 'forward-port:container:proxy',
             label: 'proxy',
             items: [
-              { kind: 'action', id: 'forward-port:1', label: 'Forward port 8080 (http)', disabled: false, onSelect: expect.any(Function) },
-              { kind: 'action', id: 'forward-port:2', label: 'Forward port 9901 (admin)', disabled: false, onSelect: expect.any(Function) },
+              { kind: 'action', id: 'forward-port:1', label: 'Forward port 8080 (http)…', disabled: false, onSelect: expect.any(Function) },
+              { kind: 'action', id: 'forward-port:2', label: 'Forward port 9901 (admin)…', disabled: false, onSelect: expect.any(Function) },
             ],
           },
         ],
@@ -77,7 +78,7 @@ describe('usePodForward: the entries of the overflow menu', () => {
 
   it('keeps the one entry of a Pod of several containers flat, and names its container as it did', () => {
     const { hook } = mount({ ...SEVERAL, spec: { containers: [{ name: 'app' }, { name: 'proxy', ports: [{ name: 'admin', containerPort: 9901 }] }] } });
-    expect(hook.result.current.entries).toEqual([{ id: 'forward-port:0', label: 'Forward port 9901 (admin) in proxy', disabled: false, onSelect: expect.any(Function) }]);
+    expect(hook.result.current.entries).toEqual([{ id: 'forward-port:0', label: 'Forward port 9901 (admin) in proxy…', disabled: false, onSelect: expect.any(Function) }]);
   });
 
   it('has no entry for a Pod that is not running: there is nothing to forward to (the mock\'s "<name> isn\'t running.")', () => {
@@ -105,7 +106,7 @@ describe('usePodForward: pressing an entry', () => {
     forward.mockReturnValue(new Promise(() => undefined));
     press(1);
     expect(forward).toHaveBeenCalledTimes(1);
-    // Exactly these members: no body (a Pod's can be larger than the host takes, and the forwarder reads the name and the namespace of the reference), and no local port (the host takes a free one).
+    // Exactly these members: no body (a Pod's can be larger than the host takes, and the forwarder reads the name and the namespace of the reference), and no local port while the field is empty (the host takes a free one).
     expect(forward).toHaveBeenCalledWith({ resourceId: 'cart-api', resourceKey: 'k8s:/pods', reference: record.record.reference, remotePort: 9090, protocol: 'TCP' });
     expect(Object.keys(forward.mock.calls[0]?.[0] ?? {}).sort()).toEqual(['protocol', 'reference', 'remotePort', 'resourceId', 'resourceKey']);
   });

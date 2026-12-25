@@ -1,26 +1,22 @@
 package helm
 
 import (
-	"bufio"
-	"bytes"
-	"io"
 	"net/url"
 	"strings"
 
+	"github.com/omniview/kubernetes/pkg/plugin/manifests"
+
 	"github.com/Masterminds/semver/v3"
-	"go.yaml.in/yaml/v3"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/release"
-	kyaml "k8s.io/apimachinery/pkg/util/yaml"
 )
 
 const (
-	membershipManifestBytes = 8 << 20
-	// membershipManifestDocuments bounds the documents of a manifest whose
+	// membershipManifestObjects bounds the objects of a manifest whose
 	// members are read; a release with more proves no membership.
-	membershipManifestDocuments = 4096
-	membershipChartLimit        = 256
-	membershipChartSources      = 8
+	membershipManifestObjects = 4096
+	membershipChartLimit      = 256
+	membershipChartSources    = 8
 )
 
 type manifestMember struct {
@@ -50,23 +46,14 @@ type releaseMembership struct {
 	members []releaseMember
 }
 
-type manifestIdentity struct {
-	APIVersion string `yaml:"apiVersion"`
-	Kind       string `yaml:"kind"`
-	Metadata   struct {
-		Name      string `yaml:"name"`
-		Namespace string `yaml:"namespace"`
-	} `yaml:"metadata"`
-}
-
-// membershipOf reads the members of a deployed release from its manifest and
+// membershipOf reads the members of a deployed release from the objects of its manifest and
 // the supplying chart of each from the template path Helm records in the
 // "# Source:" header. It never reads resource bodies. A member rendered twice,
 // or by a chart storage does not prove, has no supplying chart and is left
 // out. It returns nil for a release that is not deployed or proves nothing.
-func membershipOf(rel *release.Release) *releaseMembership {
+func membershipOf(rel *release.Release, objects []manifests.Entry) *releaseMembership {
 	if rel.Info == nil || rel.Info.Status != release.StatusDeployed || rel.Chart == nil || rel.Chart.Metadata == nil ||
-		len(rel.Manifest) == 0 || len(rel.Manifest) > membershipManifestBytes {
+		len(objects) == 0 || len(objects) > membershipManifestObjects {
 		return nil
 	}
 	root := rel.Chart.Name()
@@ -79,39 +66,27 @@ func membershipOf(rel *release.Release) *releaseMembership {
 		return nil
 	}
 
-	reader := kyaml.NewYAMLReader(bufio.NewReader(strings.NewReader(rel.Manifest)))
 	indices := make(map[manifestMember]int)
 	var members []releaseMember
-	for documents := 0; ; documents++ {
-		document, err := reader.Read()
-		if err == io.EOF {
-			break
-		}
-		if err != nil || documents >= membershipManifestDocuments {
-			return nil
-		}
-		var ident manifestIdentity
-		if yaml.Unmarshal(document, &ident) != nil || ident.Metadata.Name == "" || ident.Kind == "" || ident.APIVersion == "" {
+	for _, object := range objects {
+		if len(object.Name) > 253 || len(object.Namespace) > 63 || len(object.Kind) > 128 || len(object.APIVersion) > 320 {
 			continue
 		}
-		if len(ident.Metadata.Name) > 253 || len(ident.Metadata.Namespace) > 63 || len(ident.Kind) > 128 || len(ident.APIVersion) > 320 {
-			continue
-		}
-		group, version, hasGroup := strings.Cut(ident.APIVersion, "/")
+		group, version, hasGroup := strings.Cut(object.APIVersion, "/")
 		if !hasGroup {
 			group, version = "", group
 		}
 		if version == "" || strings.Contains(version, "/") {
 			continue
 		}
-		member := manifestMember{ident.Metadata.Namespace, ident.Metadata.Name, group, ident.Kind}
+		member := manifestMember{object.Namespace, object.Name, group, object.Kind}
 		if prior, exists := indices[member]; exists {
 			if prior >= 0 {
 				members[prior].chart = ""
 			}
 			continue
 		}
-		supplying := templateChart(document, root)
+		supplying := templateChart(object.Header, root)
 		if supplying == "" || charts[supplying] == nil {
 			indices[member] = -1
 			continue
@@ -137,23 +112,14 @@ func chartSegment(name string) bool {
 
 // templateChart returns the template path of the chart that rendered a
 // manifest document, from its single "# Source:" header.
-func templateChart(document []byte, root string) string {
+func templateChart(header, root string) string {
 	var source string
-	for len(document) > 0 {
-		line, rest, _ := bytes.Cut(document, []byte{'\n'})
-		document = rest
-		line = bytes.TrimSpace(line)
-		if len(line) == 0 || bytes.Equal(line, []byte("---")) {
-			continue
-		}
-		if line[0] != '#' {
-			break
-		}
-		if path, ok := bytes.CutPrefix(line, []byte("# Source: ")); ok {
+	for line := range strings.Lines(header) {
+		if path, ok := strings.CutPrefix(strings.TrimSpace(line), "# Source: "); ok {
 			if source != "" || len(path) == 0 || len(path) > 1024 {
 				return ""
 			}
-			source = string(path)
+			source = path
 		}
 	}
 	chartPath, template, ok := strings.Cut(source, "/templates/")

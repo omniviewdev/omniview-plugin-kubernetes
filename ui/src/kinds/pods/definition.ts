@@ -3,14 +3,16 @@ import { podTabs } from '@omniviewdev/kubernetes-extension-points';
 import { useRowCapabilities } from '../../extensions/capabilities';
 import { podMenu } from '../../extensions/pod';
 import { rowMenu } from '../../extensions/row';
+import { podBound } from '../../metrics/bounds';
 import { column, typeOf, type KindDefinition, type KindDetail } from '../definition';
 import { ageCell, countCell, none, ratioCell, refCell, statusCell, textCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
+import { podRowMenu } from '../rowActions';
 
 import { podRecord, podRow, podRows, podSearchText, type PodRow } from './row';
 
 // The Pod definition: the shape of the mock's definition record (docs/ui-next/slices/1a-pods-list.md 2.4; MOCK k8s-resource-definitions.js:1053-1086) with the Pods columns of PRINTER.Pod
-// (:737-742). The generic list page and the data hook read it; they know no Pod rule of their own. CPU and Memory are not here (tier B, plan 1.2).
+// (:737-742). The generic list page and the data hook read it; they know no Pod rule of their own.
 
 const identity = { group: '', version: 'v1', resource: 'pods' } as const;
 
@@ -142,6 +144,9 @@ export const podDefinition: KindDefinition<PodRow> & { readonly detail: KindDeta
     '/spec/nodeName',
     '/spec/serviceAccountName',
     '/spec/containers/*/name',
+    '/spec/resources',
+    '/spec/containers/*/resources',
+    '/spec/initContainers/*/resources',
     '/status/qosClass',
     '/status/podIP',
     '/status/podIPs/*/ip',
@@ -152,13 +157,15 @@ export const podDefinition: KindDefinition<PodRow> & { readonly detail: KindDeta
     '/status/containerStatuses/*/started',
     '/status/containerStatuses/*/restartCount',
   ],
+  metrics: { before: 'age', bound: (row, resource) => podBound(podRecord(row), resource) },
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('ready', 'Ready', 'fixed', 59, 'right', 'ratio'),
     column('status', 'Status', 'fixed', 157, 'left', 'text'),
     column('restarts', 'Restarts', 'fixed', 72, 'right', 'number'),
     column('age', 'Age', 'fixed', 59, 'left', 'time'),
-    column('node', 'Node', 'fixed', 180, 'left', 'text'),
+    // Shown by the Columns chooser: CPU and Memory take its room, so that they are whole in a 1280 px window and Age stays on screen.
+    column('node', 'Node', 'fixed', 180, 'left', 'text', { defaultHidden: true }),
     column('ip', 'IP', 'fixed', 144, 'left', 'text', { defaultHidden: true }),
     column('containers', 'Containers', 'flex', 128, 'left', 'text', { defaultHidden: true }),
     column('controlledBy', 'Controlled By', 'flex', 136, 'left', 'text', { defaultHidden: true }),
@@ -166,6 +173,8 @@ export const podDefinition: KindDefinition<PodRow> & { readonly detail: KindDeta
   ],
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
+    // Logs and Shell of the Pod, as its page opens them (`../rowActions.tsx`).
+    rowMenu: (row) => podRowMenu(podDefinition, row),
     identity: { tail: (row) => row.nameTail },
     filters,
     // The menu of a Pod's row: the `pod-actions` point and the facts of the row's own Pod, made when the row's menu opens from the record the row came from (`rowMenu`: the Pod is located the way its page locates it, so a row and the page say the same of the same Pod).

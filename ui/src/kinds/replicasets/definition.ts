@@ -5,6 +5,7 @@ import { templateReader } from '../detail/template';
 import { ageCell, countCell, statusCell } from '../display';
 import { member, objects, text } from '../object';
 import { resourceFilters } from '../resourceFilters';
+import { logsRowMenu } from '../rowActions';
 import { replicaSetStateOptions, workloadStateFilter } from '../workload';
 
 import { replicaSetOverview, replicaSetPodCounts } from './detail';
@@ -51,6 +52,7 @@ export const replicaSetDefinition: KindDefinition<ReplicaSetRow> = {
   ],
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
+    rowMenu: (row) => logsRowMenu(replicaSetDefinition, row, replicaSetPodCounts),
     identity: { tail: (row) => row.nameTail },
     filters: resourceFilters<ReplicaSetRow>(replicaSetRecord, [
       {

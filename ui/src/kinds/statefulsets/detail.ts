@@ -6,7 +6,8 @@ import { conditionRows, type ConditionInput } from '../detail/conditions';
 import { annotationModels, labelModels } from '../detail/metadata';
 import { conditionInputs, detailMeta, podTemplateOf, selectorOf, templateSpecOf, statusBehind, strategyOf, type DetailMeta } from '../detail/object';
 import { facts, overviewModel, refFact, tagsFact, textFact, type KindOverview } from '../detail/overview';
-import { retentionText, selectorItems, strategyText, UPDATE_NOT_OBSERVED, type RetentionDetail, type SelectorDetail, type StrategyDetail } from '../detail/text';
+import { helmReleaseFact } from '../detail/provenance';
+import { retentionText, selectorItems, strategyText, UPDATING, type RetentionDetail, type SelectorDetail, type StrategyDetail } from '../detail/text';
 import { count, isObject, text, type Json } from '../object';
 
 import { statefulSetRow, type StatefulSetRow } from './row';
@@ -73,7 +74,7 @@ function replicasOf({ ready }: StatefulSetRow, { metadata, status }: StatefulSet
   }
 
   const updated = status?.updatedReplicas ?? 0;
-  const behind = statusBehind(metadata.generation, status?.observedGeneration) ? UPDATE_NOT_OBSERVED : updated < ready.total ? `${updated} up to date` : 'up to date';
+  const behind = statusBehind(metadata.generation, status?.observedGeneration) ? UPDATING : updated < ready.total ? `${updated} up to date` : 'up to date';
   return `${ready.ready}/${ready.total} ready · ${behind}`;
 }
 
@@ -90,11 +91,12 @@ export const statefulSetOverview = overviewModel((host, resolve): KindOverview =
     details: facts(
       textFact('replicas', 'Replicas', replicasOf(row, detail)),
       refFact('service', 'Service', service === undefined ? undefined : { kind: 'Service', name: service, namespace: metadata.namespace }, { text: service, resolve }),
-      textFact('strategy', 'Update strategy', strategyText(spec.strategy)),
+      textFact('strategy', 'Update strategy', strategyText(spec.strategy), { wide: true }),
       textFact('management', 'Pod management', spec.podManagementPolicy),
       textFact('retention', 'Claim retention', retentionText(spec.retention)),
       textFact('revision', 'Revision', status?.updateRevision, { mono: true }),
       refFact('serviceAccount', 'Service account', account === undefined ? undefined : { kind: 'ServiceAccount', name: account, namespace: metadata.namespace }, { text: account, resolve }),
+      helmReleaseFact(metadata),
       tagsFact('selector', 'Selector', selectorItems(spec.selector), { wide: true }),
     ),
     conditions: conditionRows(status?.conditions),

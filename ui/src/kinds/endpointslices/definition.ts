@@ -2,6 +2,7 @@ import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, namesCell, textCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 
+import { endpointSliceOverview } from './detail';
 import {
   endpointSliceRecord,
   endpointSliceRow,
@@ -83,4 +84,10 @@ export const endpointSliceDefinition: KindDefinition<EndpointSliceRow> = {
       display: ({ createdAt }) => ageCell(createdAt, 'The slice has no creation time.'),
     },
   ],
+  detail: {
+    page: 'endpointslice',
+    identity: ['namespace', 'name'],
+    overview: endpointSliceOverview,
+    hostDelete: true,
+  },
 };

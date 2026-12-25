@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
@@ -31,8 +32,8 @@ func nameCatalog(t *testing.T, watchScope resourcev2.QueryScope) (*kubernetesPro
 	}}}
 	bindings, _, err := discoverNativeTypes(context.Background(), discovery)
 	require.NoError(t, err)
-	provider := &kubernetesProvider{logger: zap.NewNop().Sugar(), helmTypes: helm.HelmResourceTypes()}
-	provider.helmAncillary = helm.NewHelmAncillary(provider.logger, provider.nativeKinds)
+	provider := &kubernetesProvider{logger: zap.NewNop().Sugar(), helmTypes: helmResourceTypes()}
+	provider.helmAncillary = helm.NewHelmAncillary(provider.logger)
 	snapshot, err := provider.assembleNativeCatalog(context.Background(), "route", bindings, nil, watchScope)
 	require.NoError(t, err)
 	require.NoError(t, resourcev2.ValidateCatalog(snapshot.catalog))
@@ -162,8 +163,8 @@ func TestNativeCatalogNameStaysWithinTheConnectionsNamespaces(t *testing.T) {
 	require.Equal(t, "UNSUPPORTED", resourcev2.ErrorCode(err), "a name does not widen the namespaces the connection reads")
 }
 
-// The types the plugin registers beside the native kinds are not built from discovery and keep their own dimensions.
-func TestNativeCatalogNameIsOnlyForNativeKinds(t *testing.T) {
+// Of the types that the plugin registers beside the native kinds only the releases of Helm are objects of the cluster with a name.
+func TestNativeCatalogNameIsForWhatIsStoredInTheCluster(t *testing.T) {
 	_, snapshot := nameCatalog(t, nativeTestAny())
 	seen := map[string]bool{}
 	for _, descriptor := range snapshot.catalog.Types {
@@ -173,15 +174,16 @@ func TestNativeCatalogNameIsOnlyForNativeKinds(t *testing.T) {
 			}
 		}
 	}
-	require.Len(t, seen, 4, "the four native kinds of the fixture, and none of Helm, the audit or the editor's queries")
-	for _, token := range []string{"k8s:/pods", "k8s:/nodes", "k8s:sample.example/widgets", "k8s:sample.example/clusterwidgets"} {
+	require.Len(t, seen, 6, "the four native kinds of the fixture, the releases of Helm and their runs, and none of its local types, the audit or the editor's queries")
+	for _, token := range []string{helm.ReleaseType, helmreleases.RunType, "k8s:/pods", "k8s:/nodes", "k8s:sample.example/widgets", "k8s:sample.example/clusterwidgets"} {
 		require.True(t, seen[token], token)
 	}
 	for _, descriptor := range snapshot.catalog.Types {
 		if descriptor.Type == "helm:releases" {
-			require.Equal(t, []resourcev2.Dimension{{Name: "namespace"}}, descriptor.QueryDimensions)
+			require.Equal(t, []resourcev2.Dimension{{Name: "namespace"}}, descriptor.IdentityDimensions)
+			require.Equal(t, []resourcev2.Dimension{{Name: "namespace"}, {Name: "name", SelectsID: true}}, descriptor.QueryDimensions)
 			for _, capability := range descriptor.Capabilities {
-				require.Equal(t, nativeTestAny(), capability.Scope)
+				require.Equal(t, nativeServedScope(true, nativeTestAny()), capability.Scope)
 			}
 		}
 	}

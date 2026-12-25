@@ -1,0 +1,471 @@
+@layer ov.plugin {
+  /* A list page: its header and totals, then the list, which takes what is left of the place it is given. */
+  .page {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: var(--ov-spacing-12);
+    min-inline-size: 0;
+    min-block-size: 0;
+  }
+
+  /* A tab that fills the frame. Shorter than this it scrolls inside the frame. */
+  .fill {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    gap: var(--ov-spacing-12);
+    min-inline-size: 0;
+    min-block-size: 320px;
+  }
+
+  .fill[data-tall] {
+    min-block-size: 440px;
+  }
+
+  .docked {
+    display: flex;
+    flex: 1 1 0;
+    gap: var(--ov-spacing-16);
+    min-inline-size: 0;
+    min-block-size: 0;
+  }
+
+  .list {
+    display: grid;
+    flex: 1;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    min-inline-size: 0;
+    min-block-size: 0;
+  }
+
+  .panel {
+    flex: 0 0 340px;
+    margin-block-end: var(--ov-spacing-12);
+    border: 1px solid var(--ov-border-subtle);
+    border-radius: var(--ov-radius-popup);
+    overflow: hidden;
+  }
+
+  .panel[hidden] {
+    display: none;
+  }
+
+  /* Focus lands on the panel when it opens. It is a place, not a control. */
+  .panel:focus {
+    outline: none;
+  }
+
+  .document {
+    block-size: 360px;
+  }
+
+  .message {
+    display: grid;
+    flex: 1;
+    place-content: center;
+  }
+
+  .lane,
+  .group,
+  .push {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--ov-spacing-8) var(--ov-spacing-16);
+  }
+
+  .group,
+  .push {
+    gap: var(--ov-spacing-8);
+  }
+
+  .push {
+    margin-inline-start: auto;
+  }
+
+  /* What is asked about, beside what is selected in it. */
+  .split {
+    display: grid;
+    flex: 1 1 0;
+    grid-template-columns: minmax(0, 1fr) clamp(304px, 27vw, 352px);
+    grid-template-rows: minmax(0, 1fr);
+    min-block-size: 0;
+    overflow: hidden;
+    border: 1px solid var(--ov-border-subtle);
+    border-radius: var(--ov-radius-control);
+  }
+
+  .view,
+  .inspector {
+    min-inline-size: 0;
+    min-block-size: 0;
+  }
+
+  .inspector {
+    border-inline-start: 1px solid var(--ov-border-subtle);
+  }
+
+  /* Every state starts on one line, so the column can be scanned down. */
+  .state {
+    display: block;
+    inline-size: 184px;
+  }
+
+  /* A name, a path or a value as it is stored. */
+  .code {
+    font-family: var(--ov-font-code);
+    font-size: var(--ov-fs-12);
+    line-height: var(--ov-lh-16);
+  }
+
+  .code[data-strong] {
+    font-weight: 600;
+  }
+
+  .path {
+    composes: code;
+    overflow: hidden;
+    color: var(--ov-fg-muted);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Glyphs with a count, and the word beside them. */
+  .mark {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ov-spacing-4);
+  }
+
+  .moved {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--ov-spacing-12);
+  }
+
+  /* A change of a release: what to weigh and what changes, beside what happens if it fails and what was checked. */
+  .change {
+    container-type: inline-size;
+  }
+
+  .review {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 336px;
+    align-items: start;
+    gap: var(--ov-spacing-24);
+  }
+
+  .column {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--ov-spacing-20);
+    min-inline-size: 0;
+  }
+
+  .policy {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 112px;
+    gap: var(--ov-spacing-12);
+  }
+
+  .column[data-narrow] {
+    max-inline-size: 760px;
+  }
+
+  /* The choice of a chart, and what its author says of it. */
+  .beside {
+    display: grid;
+    grid-template-columns: minmax(0, 760px) minmax(320px, 1fr);
+    align-items: start;
+    gap: var(--ov-spacing-24);
+  }
+
+  .readme {
+    display: grid;
+    block-size: 640px;
+    overflow: hidden;
+    border: 1px solid var(--ov-border-popup);
+    border-radius: var(--ov-radius-popup);
+  }
+
+  /* A list that is longer than its place, such as the charts of a repository. */
+  .listed {
+    max-block-size: 480px;
+    overflow: auto;
+  }
+
+  /* The name and the namespace of a release, and what is in the way of them. */
+  .names {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 320px));
+    align-items: start;
+    gap: var(--ov-spacing-12) var(--ov-spacing-24);
+  }
+
+  /* An object that changes: its mark, its kind and name, and what to know of it. Its fields stand under its name. */
+  .object {
+    display: flex;
+    align-items: center;
+    gap: var(--ov-spacing-6);
+    min-inline-size: 0;
+  }
+
+  .object[data-inside] {
+    padding-inline-start: var(--ov-spacing-24);
+  }
+
+  .field {
+    composes: code;
+    display: flex;
+    align-items: center;
+    min-block-size: var(--ov-spacing-24);
+    padding-inline-start: 44px;
+    color: var(--ov-fg-muted);
+  }
+
+  .field[data-inside] {
+    padding-inline-start: 68px;
+  }
+
+  /* A command of a row that shows when the row is looked at. It stays in the order of the keyboard. */
+  .reveal {
+    opacity: 0;
+  }
+
+  tr:hover .reveal,
+  .reveal:focus-within {
+    opacity: 1;
+  }
+
+  @media (hover: none) {
+    .reveal {
+      opacity: 1;
+    }
+  }
+
+  /* Short facts and marks in one line. */
+  .facts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--ov-spacing-4) var(--ov-spacing-8);
+    min-inline-size: 0;
+  }
+
+  /* What a row says of an object in short words. It never makes the row taller. */
+  .reach {
+    display: flex;
+    align-items: center;
+    gap: var(--ov-spacing-6);
+    min-inline-size: 0;
+    white-space: nowrap;
+  }
+
+  .facts:empty {
+    display: none;
+  }
+
+  /* The kit spreads its steps over the whole row. Here they stay together at the start, as the content under them does. */
+  .line {
+    max-inline-size: 420px;
+  }
+
+  /* The values of an upgrade: what a person types, beside what the templates get for it. */
+  .stage {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    align-items: start;
+    gap: var(--ov-spacing-24);
+  }
+
+  .typed {
+    overflow: hidden;
+    border: 1px solid var(--ov-border-popup);
+    border-radius: var(--ov-radius-popup);
+  }
+
+  .editor {
+    block-size: 340px;
+  }
+
+  .under {
+    display: grid;
+    gap: var(--ov-spacing-8);
+    padding-block-start: var(--ov-spacing-8);
+  }
+
+  /* The old and the new Pods of a workload while one takes the place of the other. */
+  .sides {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: var(--ov-spacing-24);
+    padding-block-end: var(--ov-spacing-8);
+    border-block-start: 1px solid var(--ov-border-subtle);
+  }
+
+  .side {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--ov-spacing-8);
+    padding: var(--ov-spacing-8) var(--ov-spacing-12) var(--ov-spacing-4);
+  }
+
+  /* Text and fields under a table or a list that sits flush. */
+  .inset {
+    padding: 0 var(--ov-spacing-12) var(--ov-spacing-12);
+  }
+
+  .fields {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--ov-spacing-12);
+  }
+
+  .fields[data-action] {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+    align-items: end;
+  }
+
+  /* A run: its state and the next action, then the steps. */
+  .run {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    gap: var(--ov-spacing-16);
+    min-block-size: 0;
+    container-type: inline-size;
+  }
+
+  .status {
+    display: grid;
+    padding: var(--ov-spacing-6) var(--ov-spacing-12);
+    border: 1px solid var(--ov-border-popup);
+    border-radius: var(--ov-radius-popup);
+  }
+
+  .row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: var(--ov-spacing-12);
+    min-block-size: 30px;
+  }
+
+  .row .facts {
+    column-gap: var(--ov-spacing-12);
+  }
+
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: var(--ov-spacing-8);
+  }
+
+  .time {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .bar {
+    inline-size: 80px;
+  }
+
+  .left {
+    max-block-size: 132px;
+    overflow: auto;
+  }
+
+  .explorer {
+    display: grid;
+    flex: 1 0 320px;
+    grid-template-rows: auto auto minmax(0, 1fr);
+    block-size: 0;
+    overflow: hidden;
+    border: 1px solid var(--ov-border-popup);
+    border-radius: var(--ov-radius-popup);
+  }
+
+  /* An upgrade and the rollback after it: the choice between the two stands first. */
+  .explorer[data-parts] {
+    grid-template-rows: auto auto auto minmax(0, 1fr);
+  }
+
+  .tools {
+    padding: var(--ov-spacing-4) var(--ov-spacing-12);
+    border-block-end: 1px solid var(--ov-border-popup);
+  }
+
+  .steps {
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(320px, 41%) minmax(0, 1fr);
+    min-block-size: 0;
+  }
+
+  .timing {
+    overflow: auto;
+    min-block-size: 0;
+    padding: var(--ov-spacing-8) var(--ov-spacing-12);
+  }
+
+  .evidence {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr);
+    min-inline-size: 0;
+    min-block-size: 0;
+    border-inline-start: 1px solid var(--ov-border-popup);
+  }
+
+  .evidence[data-step] {
+    grid-template-rows: minmax(0, auto) minmax(60px, 1fr);
+  }
+
+  .events {
+    overflow: auto;
+    min-block-size: 0;
+  }
+
+  .moment {
+    margin-inline-end: var(--ov-spacing-8);
+    color: var(--ov-fg-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .detail {
+    min-block-size: 0;
+    overflow: hidden;
+    border-block-end: 1px solid var(--ov-border-popup);
+  }
+
+  @container (max-width: 860px) {
+    .beside,
+    .stage,
+    .review {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  @container (max-width: 700px) {
+    .row {
+      grid-template-columns: minmax(0, 1fr);
+      row-gap: var(--ov-spacing-4);
+      padding-block: var(--ov-spacing-4);
+    }
+
+    .actions {
+      flex-wrap: wrap;
+    }
+
+    .steps {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto 320px;
+      overflow: auto;
+    }
+
+    .evidence {
+      border-block-start: 1px solid var(--ov-border-popup);
+      border-inline-start: 0;
+    }
+  }
+}

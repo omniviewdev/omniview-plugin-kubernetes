@@ -142,7 +142,7 @@ describe('who made a ConfigMap and who keeps it', () => {
   it('says the tool that manages it, the Helm release it belongs to (the chart and the release\'s namespace in the tip) and the owner that controls it, as a link to it', () => {
     const overview = configMapOverview(record(made));
     expect(rowsOf(overview)).toEqual([['Keys', '1'], ['Size', '1 B'], ['Managed by', 'Helm'], ['Helm release', 'shop'], ['Owner', 'Certificate api-cert']]);
-    expect(overview.details.find((fact) => fact.id === 'helmRelease')?.cell).toMatchObject({ tip: 'Chart api-1.2.3 · Release namespace ops' });
+    expect(overview.details.find((fact) => fact.id === 'helmRelease')?.cell).toMatchObject({ kind: 'ref', to: { page: 'helm-release' }, tip: 'Chart api-1.2.3 · Release namespace ops' });
     expect(overview.details.find((fact) => fact.id === 'owner')?.cell).toEqual({ kind: 'ref', text: 'Certificate api-cert' });
   });
 

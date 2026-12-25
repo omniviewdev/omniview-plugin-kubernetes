@@ -85,7 +85,7 @@ func TestADeploymentReadsThePodsOfTheReplicaSetsItControls(t *testing.T) {
 func TestARolloutMovesTheCatalogToTheNewReplicaSet(t *testing.T) {
 	c := workloadCatalog(resourceDeployments, "Deployment")
 	old := controlledBy("Deployment", "w")
-	assert.Empty(t, c.replicaSetsListed([]appsv1.ReplicaSet{*testReplicaSet("w-old", old)}))
+	assert.Empty(t, c.replicaSetsListed(objectsOf([]appsv1.ReplicaSet{*testReplicaSet("w-old", old)})))
 	assert.Equal(t, []string{"added ns/old-1/app", "added ns/old-2/app"},
 		said(c.podsListed([]corev1.Pod{*testPod("old-1", ownedBy("ReplicaSet", "w-old")), *testPod("old-2", ownedBy("ReplicaSet", "w-old"))})))
 
@@ -117,9 +117,9 @@ func TestAPodSeenBeforeItsReplicaSetJoinsWhenTheReplicaSetDoes(t *testing.T) {
 func TestAReplicaSetThatIsDeletedKeepsItsPodsUntilTheyAreGone(t *testing.T) {
 	setup := func() *catalog {
 		c := workloadCatalog(resourceDeployments, "Deployment")
-		c.replicaSetsListed([]appsv1.ReplicaSet{
+		c.replicaSetsListed(objectsOf([]appsv1.ReplicaSet{
 			*testReplicaSet("w-a", controlledBy("Deployment", "w")), *testReplicaSet("w-b", controlledBy("Deployment", "w")),
-		})
+		}))
 		c.podsListed([]corev1.Pod{*testPod("a-1", ownedBy("ReplicaSet", "w-a")), *testPod("b-1", ownedBy("ReplicaSet", "w-b"))})
 		return c
 	}
@@ -142,13 +142,13 @@ func TestAReplicaSetThatIsDeletedKeepsItsPodsUntilTheyAreGone(t *testing.T) {
 
 	// A list that does not have a ReplicaSet says it was deleted. One that has it, with no owner, says it was released.
 	listed := setup()
-	assert.Empty(t, listed.replicaSetsListed([]appsv1.ReplicaSet{*testReplicaSet("w-a", controlledBy("Deployment", "w"))}), "w-b was deleted: its pods stay")
+	assert.Empty(t, listed.replicaSetsListed(objectsOf([]appsv1.ReplicaSet{*testReplicaSet("w-a", controlledBy("Deployment", "w"))})), "w-b was deleted: its pods stay")
 	assert.Equal(t, []string{"ns/a-1/app", "ns/b-1/app"}, idsOf(listed.sources()))
 	assert.Equal(t, []string{"removed ns/b-1/app"}, said(listed.podsListed([]corev1.Pod{*testPod("a-1", ownedBy("ReplicaSet", "w-a"))})), "a list without the pod says it is gone")
 	assert.Empty(t, listed.podChanged(watch.Added, testPod("b-2", ownedBy("ReplicaSet", "w-b"))), "the ReplicaSet is forgotten with its last pod")
 	relisted := setup()
 	assert.Equal(t, []string{"removed ns/b-1/app"},
-		said(relisted.replicaSetsListed([]appsv1.ReplicaSet{*testReplicaSet("w-a", controlledBy("Deployment", "w")), *testReplicaSet("w-b")})))
+		said(relisted.replicaSetsListed(objectsOf([]appsv1.ReplicaSet{*testReplicaSet("w-a", controlledBy("Deployment", "w")), *testReplicaSet("w-b")}))))
 }
 
 func TestAnAdoptedPodJoinsAndAReleasedPodLeaves(t *testing.T) {
@@ -179,7 +179,7 @@ func TestTwoWorkloadsWithOverlappingLabelsEachReadTheirOwnPods(t *testing.T) {
 		*testPod("stray"),
 	}
 	for _, c := range []*catalog{web, canary} {
-		c.replicaSetsListed(sets)
+		c.replicaSetsListed(objectsOf(sets))
 		c.podsListed(pods)
 	}
 	assert.Equal(t, []string{"ns/web-a-1/app"}, idsOf(web.sources()))
@@ -365,17 +365,17 @@ func TestTheFateOfAContainerIsThatOfThePodAsTheCatalogLastSawIt(t *testing.T) {
 	c.podChanged(watch.Added, testPod("p", own))
 	fate, known := c.fate("p", "app")
 	require.True(t, known)
-	assert.Equal(t, containerFate{instance: containerID("p", "app", 1), running: true}, fate)
+	assert.Equal(t, containerFate{instance: containerID("p", "app", 1), running: true, started: t0, pod: "uid-p"}, fate)
 	_, known = c.fate("p", "side")
 	assert.False(t, known, "a container the pod does not have")
 
 	c.podChanged(watch.Modified, testPod("p", own, crashLooping("app", "Error", 1)))
 	fate, _ = c.fate("p", "app")
-	assert.Equal(t, containerFate{instance: containerID("p", "app", 1), restarts: true}, fate, "it waits to be started again")
+	assert.Equal(t, containerFate{instance: containerID("p", "app", 1), restarts: true, restarted: true, pod: "uid-p"}, fate, "it waits to be started again")
 
 	c.podChanged(watch.Modified, testPod("p", own, withRestartPolicy(corev1.RestartPolicyNever), exited("app", 1)))
 	fate, _ = c.fate("p", "app")
-	assert.Equal(t, containerFate{instance: containerID("p", "app", 1)}, fate, "it is over")
+	assert.Equal(t, containerFate{instance: containerID("p", "app", 1), pod: "uid-p"}, fate, "it is over")
 
 	c.podChanged(watch.Deleted, testPod("p", own))
 	_, known = c.fate("p", "app")

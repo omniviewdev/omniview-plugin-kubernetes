@@ -1,0 +1,153 @@
+import { LoadingBody, type LinkTarget } from '@omniviewdev/kit';
+import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+
+import { takenBy } from './change';
+import type { ObjectTarget, ObjectVisual } from './contribution';
+import { useHolding } from './held';
+import { MAX_NAMESPACE_READS, namespacesOf as namesIn, useNamespaceScope, useRecordOpen } from './host';
+import { runOfRelease } from './operations';
+import { comparisonOf } from './record';
+import { compareOf, INSTALL_PAGE, listOf, projection, RECOVERY_PAGE, RELEASE_PAGE, RELEASE_VISUAL, RELEASES_PAGE, releasesNamed, releaseTarget, ROLLBACK_PAGE, RUN_PAGE, UNINSTALL_PAGE, UPGRADE_PAGE } from './releases';
+import { listReading, missingOf, namespacesOf } from './snapshot';
+import { useAsked, useRows, useRun } from './source';
+import { copy, keepList, listTarget, useKept, usePageConnection, useRelease, useStored, written } from './useRelease';
+import { askedText, pairOf } from './views/compared';
+import { homeOf, releaseTabs, valueOf, type Member, type Params, type ReleaseAct, type ReleaseListAct, type ReleaseListFacts, type ReleaseTab, type Revision } from './views/facts';
+import { History } from './views/history';
+import { ReleaseList } from './views/list';
+import { listParams, markStuck } from './views/listing';
+import { isActive } from './views/operations';
+import { Overview } from './views/overview';
+import { MissingRelease, ReleaseFrame } from './views/release';
+import { Resources } from './views/resources';
+import { Topology } from './views/topology';
+import { rev } from './views/words';
+
+type PageProps = { readonly context: CustomPageContextV1 };
+
+function useLayout({ columns }: CustomPageContextV1) {
+  const none = useMemo(() => ({ subscribe: () => () => undefined, snapshot: () => undefined }), []);
+  const store = columns ?? none;
+  const snapshot = useSyncExternalStore(store.subscribe, () => store.snapshot(RELEASE_VISUAL));
+  const waiting = useSyncExternalStore(store.subscribe, () => columns?.waiting() ?? false);
+  const unreadable = useSyncExternalStore(store.subscribe, () => columns?.unreadable() ?? false);
+  return { waiting, layout: columns && { value: snapshot?.layout, onChange: columns.writer(RELEASE_VISUAL), fixed: snapshot?.writable ? undefined : unreadable ? 'Saved columns could not be read' : 'Loading saved columns' } };
+}
+
+export function Releases({ context }: PageProps) {
+  useRecordOpen(context);
+  const { plugin, route: { params }, setParams, openPage, scope: selection } = context;
+  const connected = usePageConnection(context);
+  const { id } = connected;
+  // The namespaces are the ones that the person chose for the connection: the same in every list of it.
+  const scope = useNamespaceScope(selection);
+  const chosen = useMemo(() => scope ? namesIn(scope) : [], [scope]);
+  // More than the plugin reads one by one are read as all of them, and the rows of the others are left out. Who may not do that gets each of them read after all.
+  const many = chosen.length > MAX_NAMESPACE_READS;
+  const binding = useMemo(() => listOf(plugin, id, many ? [] : chosen), [plugin, id, chosen, many]);
+  const asking = useMemo(() => ({ fields: projection, instead: many ? chosen : undefined }), [chosen, many]);
+  const { snapshot: whole, binding: answered, narrow, now, reading, refresh, refreshing, connection, needs } = useRows(plugin, connected, binding, asking);
+  const snapshot = useMemo(() => many ? { ...whole, rows: whole.rows.filter(row => chosen.includes(row.namespace)) } : whole, [whole, many, chosen]);
+  const { complete, state } = snapshot, rows = useMemo(() => markStuck(snapshot.rows, now), [snapshot.rows, now]);
+  useHolding(binding, state.kind === 'ready' ? answered : undefined);
+  const { waiting, layout } = useLayout(context);
+
+  useEffect(() => { if (id) keepList(id, written(Object.fromEntries(listParams.map(key => [key, params[key]])))); }, [id, params]);
+  const change = (next: Params) => { setParams(written({ ...params, ...next })); };
+  const facts = useMemo((): ReleaseListFacts => ({
+    connection, now, storage: [...new Set(rows.map(row => row.storage ?? 'Secrets'))].sort().reverse().join(' and ') || 'Secrets', state, reading: listReading(snapshot, reading), rows, complete,
+    namespaces: namespacesOf(snapshot, { chosen, narrow: chosen.length ? undefined : narrow?.[0], needs }),
+  }), [connection, now, state, reading, rows, complete, snapshot, narrow, chosen, needs]);
+  const act: ReleaseListAct = {
+    link: releaseTarget, copy, refresh: reading.state === 'live' ? undefined : refresh,
+    open(release, tab) {
+      const { page, params: name } = releaseTarget(release);
+      openPage?.({ page, params: written({ ...name, tab }) });
+    },
+    upgrade: openPage && (({ namespace, name }) => { openPage({ page: UPGRADE_PAGE, params: { namespace, name } }); }),
+    uninstall: openPage && (({ namespace, name }) => { openPage({ page: UNINSTALL_PAGE, params: { namespace, name } }); }),
+    install: openPage && (() => { openPage({ page: INSTALL_PAGE }); }),
+    where: conditions => ({ page: RELEASES_PAGE, params: written(conditions) }),
+    setParams: change,
+  };
+  if (waiting) return null;
+  return <ReleaseList facts={facts} act={act} params={params} layout={layout} refreshing={refreshing} />;
+}
+
+export type ReleaseProps = PageProps & { readonly objectTarget: ObjectTarget; readonly objectVisual: ObjectVisual };
+export function Release({ context, objectTarget, objectVisual }: ReleaseProps) {
+  useRecordOpen(context);
+  const { plugin, route: { params: given }, setParams, openPage } = context;
+  const { namespace = '', name = '' } = given;
+  const { id, facts: read, subject, snapshot, needs, reach, reading, followed, refresh, readAgain, refreshing } = useRelease(context, objectVisual);
+  // Of this release alone: a read of all runs would take the place of the one that its other pages make.
+  const { run } = useRun(useMemo(() => runOfRelease(plugin, id, { namespace, name }), [plugin, id, namespace, name]), reach), working = isActive(run);
+  const facts = useMemo(() => read?.pending && working ? { ...read, pending: { ...read.pending, stuck: false, run: { label: 'Omniview', seen: true } } } : read, [read, working]);
+  const [opened, setOpened] = useState<Readonly<Record<string, boolean>>>({});
+  const [last, setLast] = useState<Pick<Revision, 'number' | 'status'>>();
+  if (facts && (last?.number !== facts.head.number || last.status !== facts.head.status)) setLast({ number: facts.head.number, status: facts.head.status });
+  const release = { namespace, name };
+  const tab: ReleaseTab = releaseTabs.find(item => item.id === given.tab)?.id ?? 'overview';
+
+  // The history stays at the revision that was the newest when a person opened it. A newer one is offered, and never takes the place of what is read.
+  const newest = facts?.head.number, looking = tab === 'history' ? newest : undefined;
+  const [first, setFirst] = useState(looking);
+  if (looking === undefined ? tab !== 'history' && first !== undefined : first === undefined) setFirst(looking);
+  const params = useMemo(() => tab === 'history' && first && !given.to ? { ...given, to: rev(first) } : given, [tab, first, given]);
+  const arrived = tab === 'history' && first && newest !== undefined && newest > first ? { number: newest, show() { setFirst(newest); setParams(written({ ...given, to: undefined, from: undefined })); } } : undefined;
+
+  // A question is asked by the page that shows its answer, once, and it is about records that do not change any more.
+  const pair = facts && tab === 'history' ? pairOf(facts, params, true) : undefined;
+  const from = pair?.from?.number, to = pair?.shown.number;
+  const compared = useAsked(useMemo(() => subject && from && to ? compareOf(plugin, subject, from, to) : undefined, [plugin, subject, from, to]), `list secrets in ${namespace}`,
+    useCallback((answer: unknown) => from && to ? comparisonOf(answer, { namespace, name }, from, to) : undefined, [namespace, name, from, to]));
+  const moved = compared.state === 'reading' ? undefined : valueOf(compared);
+  const found = useMemo(() => facts && askedText(facts, params, to ? { to, change: moved } : undefined), [facts, params, to, moved]);
+  // An upgrade can take the object out of the manifest while its text is open.
+  const [open, setOpen] = useState(found);
+  if (found?.chosen && (found.chosen.id !== open?.chosen?.id || found.before !== open.before || found.after !== open.after)) setOpen(found);
+  const asked = found?.missing && open?.chosen && open.chosen.id === params.object && !params.diff ? open : found;
+  const chosen = useKept(asked?.chosen);
+  const before = useStored(plugin, subject, release, asked?.before, chosen), after = useStored(plugin, subject, release, asked?.after, chosen);
+
+  // An object of the release has its own page in the plugin, in the same connection.
+  const home = facts ? homeOf(facts.release) : namespace;
+  const object = useCallback((member: Member) => targetOf(member, home, objectTarget), [home, objectTarget]);
+  const openReleases = () => { openPage?.(listTarget(id)); };
+  if (!facts) {
+    if (namespace && name && snapshot.state.kind === 'loading') return <LoadingBody label="Release" columns={2} />;
+    return <MissingRelease release={namespace ? release : { namespace, name: '' }} state={missingOf(snapshot, needs)} last={last} openReleases={openReleases} retry={refresh}
+      search={() => { openPage?.(releasesNamed(name)); }} uninstall={takenBy(run, () => { openPage?.({ page: RUN_PAGE, params: release }); })} />;
+  }
+  // Each tab has parameters of its own. Only the release goes with them all.
+  const at = (tab: ReleaseTab, more: Params = {}) => written({ ...release, tab: tab === 'overview' ? undefined : tab, ...more });
+  const change = (next: Params) => { setParams(written({ ...given, ...next })); };
+  // A run that ended is the last thing that happened here only while its revision is the newest.
+  const shown = run?.source === 'live' && (run.result === facts.head.number || run.state === 'unknown' || working);
+  const act: ReleaseAct = {
+    ...(openPage ? {
+      rollback: to => { openPage({ page: ROLLBACK_PAGE, params: { ...release, to: rev(to) } }); },
+      upgrade: () => { openPage({ page: UPGRADE_PAGE, params: release }); },
+      uninstall: () => { openPage({ page: UNINSTALL_PAGE, params: release }); },
+      openRun: shown ? () => { openPage({ page: RUN_PAGE, params: release }); } : undefined,
+      recover: facts.pending?.stuck ? () => { openPage({ page: RECOVERY_PAGE, params: release }); } : undefined,
+    } : {}),
+    copy, openReleases,
+    // What is followed comes by itself. The rest is asked for again.
+    refresh: reading.state === 'live' && followed ? undefined : () => { if (reading.state !== 'live') refresh?.(); if (!followed) readAgain(); },
+    link: { tab: (tab, more) => ({ page: RELEASE_PAGE, params: at(tab, more) }), object },
+    openObject(member) { const target = object(member); if (target) openPage?.(target); },
+    openTab: (tab, more) => { setParams(at(tab, more), { history: 'push' }); },
+    setParams: change,
+    openManifest: (object, changed) => { change({ sheet: 'manifest', object, ...(changed ? { diff: '1', from: from ? rev(from) : undefined, to: to ? rev(to) : undefined } : { diff: undefined, at: rev(facts.coverage.revision) }) }); },
+  };
+  return <ReleaseFrame facts={facts} act={act} params={params} tab={tab} refreshing={refreshing} asked={asked} texts={{ before, after }}>
+    {tab === 'overview' ? <Overview facts={facts} act={act} params={params} /> : tab === 'resources' ? <Resources facts={facts} act={act} params={params} />
+      : tab === 'topology' ? <Topology facts={facts} act={act} params={params} opened={opened} onOpened={setOpened} /> : <History facts={facts} act={act} params={params} compared={compared} arrived={arrived} />}
+  </ReleaseFrame>;
+}
+/** The page of an object, unless the cluster said that it is not there. A hook names no API group, so nobody can say which kind it is. */
+function targetOf({ ref, relation, live }: Member, namespace: string, objectTarget: ObjectTarget) {
+  return relation === 'hook' || live.state === 'absent' ? undefined : objectTarget({ ...ref, namespace: ref.namespace ?? namespace }) satisfies LinkTarget | undefined;
+}

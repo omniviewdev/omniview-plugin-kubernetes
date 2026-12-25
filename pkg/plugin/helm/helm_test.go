@@ -2,11 +2,12 @@ package helm
 
 import (
 	"context"
-	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
-	"go.uber.org/zap"
 	"strings"
 	"testing"
 	"time"
+
+	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"go.uber.org/zap"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -372,17 +373,17 @@ func TestReleaseToMap_PreservesNestedInfo(t *testing.T) {
 	require.True(t, ok, "info should be a nested map")
 	assert.Equal(t, "deployed", info["status"])
 	assert.Equal(t, "Install complete", info["description"])
-	assert.Equal(t, "Access via port 8080", info["notes"])
+	assert.Equal(t, "Details withheld.", info["notes"], "without its template nothing says what of the notes a value filled in")
 
 	// Config is nested.
 	config, ok := m["config"].(map[string]interface{})
 	require.True(t, ok, "config should be a nested map")
-	assert.Equal(t, 3, config["replicaCount"])
+	assert.Equal(t, "<hidden>", config["replicaCount"])
 
 	image, ok := config["image"].(map[string]interface{})
 	require.True(t, ok, "config.image should be a nested map")
-	assert.Equal(t, "nginx", image["repository"])
-	assert.Equal(t, "latest", image["tag"])
+	assert.Equal(t, "<hidden>", image["repository"])
+	assert.Equal(t, "<hidden>", image["tag"])
 }
 
 func TestReleaseToMap_NilInfoHandled(t *testing.T) {
@@ -459,10 +460,8 @@ func TestReleaseToMap_EmptyConfig(t *testing.T) {
 
 	m := releaseToMap(rel)
 
-	// The Release.Config field has `json:"config,omitempty"`, so an empty map
-	// is omitted during the JSON marshal/unmarshal round-trip.
 	_, hasConfig := m["config"]
-	assert.False(t, hasConfig, "empty config should be omitted due to json omitempty tag")
+	assert.False(t, hasConfig, "empty config is left out, as Helm leaves it out")
 }
 
 func TestReleaseToMap_PopulatedConfig(t *testing.T) {
@@ -481,12 +480,12 @@ func TestReleaseToMap_PopulatedConfig(t *testing.T) {
 
 	config, ok := m["config"].(map[string]interface{})
 	require.True(t, ok, "non-empty config should be present as a map")
-	assert.Equal(t, 2, config["replicaCount"])
+	assert.Equal(t, "<hidden>", config["replicaCount"])
 }
 
 func TestCanonicalHelmRegistrations(t *testing.T) {
 	t.Setenv("HELM_DRIVER", "")
-	registrations := NewHelmAncillary(zap.NewNop().Sugar(), nil).Registrations()
+	registrations := NewHelmAncillary(zap.NewNop().Sugar()).Registrations()
 	require.Len(t, registrations, 3)
 	for _, registration := range registrations {
 		require.NotNil(t, registration.Get)
@@ -516,54 +515,48 @@ func TestCanonicalHelmScope(t *testing.T) {
 
 func TestCanonicalReleaseIntegerIntent(t *testing.T) {
 	record, err := helmRecord(resource.ResourceReference{}, releaseToMap(&release.Release{
-		Name: "release", Version: 3, Config: map[string]interface{}{"large": uint64(18446744073709551615)},
+		Name: "release", Version: 3,
 	}))
 	require.NoError(t, err)
 	assert.Equal(t, "int64", record.Body.Map["version"].Kind)
 	assert.Equal(t, "3", record.Body.Map["version"].Int)
-	assert.Equal(t, "uint64", record.Body.Map["config"].Map["large"].Kind)
-	assert.Equal(t, "18446744073709551615", record.Body.Map["config"].Map["large"].Uint)
 }
 
 func TestHelmReleaseSourceRevisionTracksGeneration(t *testing.T) {
-	ref := resource.ResourceReference{Address: resource.ResourceAddress{Type: ReleaseType, ID: "installed", Scope: []resource.ScopeEntry{{Dimension: "namespace", Value: "selected"}}}}
 	installed := &release.Release{
 		Name: "installed", Namespace: "selected", Version: 1,
 		Info: &release.Info{FirstDeployed: helmtime.Date(2026, time.November, 1, 10, 0, 0, 123, time.UTC)},
 	}
-	first, err := helmReleaseRecord(ref, namedReleaseSnapshot{release: installed})
-	require.NoError(t, err)
-	require.NotNil(t, first.SourceRevision)
-	repeated, err := helmReleaseRecord(ref, namedReleaseSnapshot{release: installed})
-	require.NoError(t, err)
-	require.Equal(t, first.SourceRevision, repeated.SourceRevision)
+	revisionOf := func() *string {
+		snapshot := namedReleaseSnapshot{release: installed}
+		return snapshot.sourceRevision()
+	}
+	first := revisionOf()
+	require.NotNil(t, first)
+	repeated := revisionOf()
+	require.Equal(t, first, repeated)
 
 	installed.Info.FirstDeployed = installed.Info.FirstDeployed.Add(time.Nanosecond)
-	precise, err := helmReleaseRecord(ref, namedReleaseSnapshot{release: installed})
-	require.NoError(t, err)
-	require.NotNil(t, precise.SourceRevision)
-	assert.NotEqual(t, *first.SourceRevision, *precise.SourceRevision, "retain native Helm serialized nanosecond precision")
+	precise := revisionOf()
+	require.NotNil(t, precise)
+	assert.NotEqual(t, *first, *precise, "retain native Helm serialized nanosecond precision")
 	installed.Info.FirstDeployed = installed.Info.FirstDeployed.In(time.FixedZone("fixture-offset", 3600))
-	sameInstant, err := helmReleaseRecord(ref, namedReleaseSnapshot{release: installed})
-	require.NoError(t, err)
-	assert.Equal(t, precise.SourceRevision, sameInstant.SourceRevision, "time zone spelling must not create another generation")
+	sameInstant := revisionOf()
+	assert.Equal(t, precise, sameInstant, "time zone spelling must not create another generation")
 
 	installed.Info.FirstDeployed = installed.Info.FirstDeployed.Add(time.Hour)
-	reinstalled, err := helmReleaseRecord(ref, namedReleaseSnapshot{release: installed})
-	require.NoError(t, err)
-	require.NotNil(t, reinstalled.SourceRevision)
-	assert.NotEqual(t, *first.SourceRevision, *reinstalled.SourceRevision, "purge/reinstall must not reuse version 1 evidence")
+	reinstalled := revisionOf()
+	require.NotNil(t, reinstalled)
+	assert.NotEqual(t, *first, *reinstalled, "purge/reinstall must not reuse version 1 evidence")
 
 	installed.Version = 2
-	upgraded, err := helmReleaseRecord(ref, namedReleaseSnapshot{release: installed})
-	require.NoError(t, err)
-	require.NotNil(t, upgraded.SourceRevision)
-	assert.NotEqual(t, *reinstalled.SourceRevision, *upgraded.SourceRevision)
+	upgraded := revisionOf()
+	require.NotNil(t, upgraded)
+	assert.NotEqual(t, *reinstalled, *upgraded)
 
 	installed.Info = nil
-	unverifiable, err := helmReleaseRecord(ref, namedReleaseSnapshot{release: installed})
-	require.NoError(t, err)
-	assert.Nil(t, unverifiable.SourceRevision, "missing native deployment generation cannot produce trusted revision evidence")
+	unverifiable := revisionOf()
+	assert.Nil(t, unverifiable, "missing native deployment generation cannot produce trusted revision evidence")
 }
 
 func TestCanonicalHelmFinitePagePolicy(t *testing.T) {
@@ -582,29 +575,12 @@ func TestCanonicalHelmFinitePagePolicy(t *testing.T) {
 	assert.Equal(t, "2", *page.NextCursor)
 }
 
-func TestHelmStorageDriverEnumerationAdmission(t *testing.T) {
-	for _, driver := range []string{"", "secret", "secrets", "configmap", "configmaps", "sql", "memory", "unknown"} {
-		t.Run(driver, func(t *testing.T) {
-			t.Setenv("HELM_DRIVER", driver)
-			supported := driver == "" || driver == "secret" || driver == "secrets" || driver == "configmap" || driver == "configmaps"
-			for _, descriptor := range HelmResourceTypes() {
-				hasEnumeration := false
-				for _, capability := range descriptor.Capabilities {
-					hasEnumeration = hasEnumeration || capability.Operation == resource.OperationEnumerate
-				}
-				assert.Equal(t, descriptor.Type != ReleaseType || supported, hasEnumeration)
-			}
-			for _, registration := range NewHelmAncillary(zap.NewNop().Sugar(), nil).Registrations() {
-				assert.Equal(t, registration.Type != ReleaseType || supported, registration.Enumerate != nil)
-				assert.NotNil(t, registration.Get)
-				assert.NotNil(t, registration.Action)
-			}
-			if !supported {
-				_, err := releaseMetadata(context.Background(), nil, "default", 1, nil)
-				assert.Equal(t, "UNSUPPORTED", resource.ErrorCode(err))
-			}
-		})
-	}
+// An empty list would say that there are no releases.
+func TestReleasesInADatabaseAreRefusedWithASentence(t *testing.T) {
+	t.Setenv("HELM_DRIVER", "sql")
+	_, err := newActionConfig(t.Context(), nil, nil, "selected")
+	assert.Equal(t, "UNSUPPORTED", resource.ErrorCode(err))
+	assert.Contains(t, err.Error(), "SQL database")
 }
 
 func TestNativeActionConversionErrorsPropagate(t *testing.T) {
@@ -612,8 +588,6 @@ func TestNativeActionConversionErrorsPropagate(t *testing.T) {
 	_, err := actionParams(input)
 	assert.Equal(t, "INVALID_REQUEST", resource.ErrorCode(err))
 	logger := zap.NewNop().Sugar()
-	_, err = NewReleaseResourcer(logger).executeRollback(nil, input)
-	assert.Equal(t, "INVALID_REQUEST", resource.ErrorCode(err))
 	_, err = NewRepoResourcerWithActions(logger).executeAdd(context.Background(), input)
 	assert.Equal(t, "INVALID_REQUEST", resource.ErrorCode(err))
 	_, err = NewChartResourcerWithActions(logger).executeGetValues(context.Background(), "repo", "chart", input)

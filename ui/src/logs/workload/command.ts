@@ -34,6 +34,18 @@ export type WorkloadLogsInputs = {
   readonly route: RouteV1;
 };
 
+/**
+ * The Logs command of one CronJob, which reads the Pods of the Jobs it controls. Its status counts no Pods: one that has not run has made none, and one that has may have kept the Jobs of earlier runs, which only reading them says.
+ */
+export function cronJobLogsCommand({ panel, record, ...target }: Omit<WorkloadLogsInputs, 'podCounts'>): PageHeaderCommand {
+  const open = record === undefined
+    ? `Logs need the current ${target.kind.kind} in this connection.`
+    : member(member(record.record.body, 'status'), 'lastScheduleTime') === undefined
+      ? `This ${target.kind.kind} has not run yet, so it has no logs to read.`
+      : () => workloadLogTarget({ ...target, record });
+  return { id: 'logs', label: 'Logs', ...logsCommand(panel, open) };
+}
+
 /** Whether the status of the record counts any pod: a count above zero among the ones the kind names. A count is the whole number the API writes it as; a string that reads like a number is not one. Forward port reads its own counts the same way (`../../forward/workload.ts`). */
 export function hasPods({ record }: HostRecord, podCounts: readonly string[]): boolean {
   const status = member(record.body, 'status');

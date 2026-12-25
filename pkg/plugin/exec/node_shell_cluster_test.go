@@ -10,10 +10,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
+	"github.com/omniview/kubernetes/pkg/plugin/nodewait"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
@@ -25,6 +27,16 @@ type leaseStub struct{}
 
 func (leaseStub) WithConnection(ctx context.Context, route resourcev2.AccessRoute, use func(context.Context, types.Connection) error) error {
 	return use(ctx, types.Connection{ID: route.Connection})
+}
+
+// A session on a resource reference is admitted against the connection's catalog.
+type catalogLease struct {
+	resourcev2.Provider
+	leaseStub
+}
+
+func (catalogLease) Catalog(_ context.Context, request resourcev2.CatalogRequest) (resourcev2.Catalog, error) {
+	return resourcev2.Catalog{Provider: "kubernetes", Revision: "1", Types: []resourcev2.ResourceType{}}, nil
 }
 
 // It runs only where OMNIVIEW_PROOF_KUBECONFIG names a kind cluster (never one that matters) and OMNIVIEW_PROOF_NODE one of its nodes.
@@ -53,18 +65,27 @@ func TestNodeShellOnACluster(t *testing.T) {
 		return use(ctx, &clients.ClientSet{Clientset: lent, KubeClient: lent, StreamingClientset: lent, RESTConfig: lentConfig})
 	})
 	manager := exec.NewManager(exec.ManagerConfig{Handlers: map[string]exec.Handler{handler.ID(): handler}, Settings: provider, Sink: output})
-	manager.BindConnectionContextProvider(leaseStub{})
+	manager.BindConnectionContextProvider(catalogLease{})
 	t.Cleanup(manager.Close)
 	_, err = manager.Stream(t.Context(), input)
 	require.NoError(t, err)
-	pc := &types.PluginContext{Context: t.Context(), Connection: &types.Connection{ID: "kind"}}
+	pc := &types.PluginContext{Context: resourcev2.WithCatalogRevision(t.Context(), "1"), Connection: &types.Connection{ID: "kind"}}
+	object, err := kube.CoreV1().Nodes().Get(t.Context(), node, metav1.GetOptions{})
+	require.NoError(t, err)
 	open := func(id string) (session *exec.Session, err error) {
-		if session, err = manager.CreateResourceSession(pc, exec.SessionOptions{ID: id, ResourcePlugin: handler.Plugin, ResourceKey: handler.Resource, Command: handler.DefaultCommand,
-			Route: &resourcev2.AccessRoute{Connection: "kind"}, ResourceData: execResourceData(t, map[string]interface{}{"metadata": map[string]interface{}{"name": node}})}); err != nil {
+		opts := nodeShellOpts("kind", id)
+		uid := string(object.UID)
+		opts.ID, opts.Command, opts.Reference.Address.ID, opts.Reference.Incarnation = id, handler.DefaultCommand, node, &uid
+		if session, err = manager.CreateResourceSession(pc, opts); err != nil {
 			return nil, err
 		}
 		if _, _, err = manager.AttachSession(pc, id); err == nil { // what the host does for a tab: attach in the same call, then send the first size of the tab's fit
 			err = manager.ResizeSession(nil, id, 24, 80)
+		}
+		if err == nil { // the person's yes, for what the settings say now
+			image, namespace := nodeShellConfig(&types.PluginContext{PluginConfig: provider}, "kind")
+			_, err := nodewait.Confirm(t.Context(), nodewait.Key{Connection: "kind", Node: node, UID: uid, Terminal: id}, nodewait.Start{Image: image, Namespace: namespace}) // a create that is refused starts nothing
+			require.NoError(t, err)
 		}
 		return session, err
 	}
@@ -76,6 +97,12 @@ func TestNodeShellOnACluster(t *testing.T) {
 			defer func() { t = parent }()
 			run()
 		})
+	}
+	ready := func(id, mark string) { // what is typed before the shell is open is dropped: type until it answers
+		require.Eventually(t, func() bool {
+			input <- exec.StreamInput{SessionID: id, Data: []byte("echo " + mark + "-$((6*7))\n")}
+			return strings.Contains(shown(), mark+"-42\r\n")
+		}, 60*time.Second, 2*time.Second, shown()) // further apart than the quiet the shell opens after
 	}
 	if namespace := os.Getenv("OMNIVIEW_NODE_SHELL_ORPHAN"); namespace != "" { // the plugin that the last step kills
 		require.NoError(t, provider.SetSettings(map[string]any{nodeShellNamespaceID: namespace}))
@@ -89,8 +116,9 @@ func TestNodeShellOnACluster(t *testing.T) {
 	session, err := open("defaults") // kube-system and busybox:1.37.0, which nobody set
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return pods("kube-system") == "kube-system busybox:1.37.0 "+node+" 14400 false Running" }, 60*time.Second, 500*time.Millisecond)
-	assert.Regexp(t, `^omniview-node-shell-[0-9a-f]{8} · kube-system · busybox:1.37.0\r\n`, shown(), "the first line names the Pod, namespace and image")
+	assert.Regexp(t, `\nomniview-node-shell-[0-9a-f]{8} · kube-system · busybox:1.37.0\r\n`, shown(), "the first line names the Pod, namespace and image")
 	t.Log("spec as stored:", kubectl("get", "pods", "-n", "kube-system", "-l", nodeShellLabel+"=true", "-o", "jsonpath={.items[0].spec}"))
+	ready(session.ID, "up")
 	require.NoError(t, manager.ResizeSession(nil, session.ID, 31, 97))
 	input <- exec.StreamInput{SessionID: session.ID, Data: []byte("stty size\n")}
 	require.Eventually(t, func() bool { return strings.Contains(string(output.AllData()), "31 97\r\n") }, 20*time.Second, 100*time.Millisecond, "the remote tty did not take the size")
@@ -104,6 +132,7 @@ func TestNodeShellOnACluster(t *testing.T) {
 		return pods("omniview-shell") == "omniview-shell alpine:3.22 "+node+" 14400 false Running"
 	}, 60*time.Second, 500*time.Millisecond)
 	assert.Empty(t, pods("kube-system"))
+	ready(session.ID, "again")
 	input <- exec.StreamInput{SessionID: session.ID, Data: []byte("exit\n")} // the shell ends by itself
 	require.Eventually(t, func() bool {
 		_, err := manager.GetSession(pc, session.ID)
@@ -140,6 +169,9 @@ func TestNodeShellOnACluster(t *testing.T) {
 	sub("rbac without delete", func() { // the shell works and its Pod cannot be deleted: the terminal says it is left, and it is the person's to delete
 		kubectl("create", "role", "nodelete", "-n", "omniview-shell", "--verb=create,get,list", "--resource=pods", "--resource=pods/exec")
 		kubectl("create", "rolebinding", "nodelete", "-n", "omniview-shell", "--role=nodelete", "--user=nodelete")
+		kubectl("create", "clusterrole", "nodelete", "--verb=get", "--resource=nodes") // a start reads the Node it was asked about
+		kubectl("create", "clusterrolebinding", "nodelete", "--clusterrole=nodelete", "--user=nodelete")
+		t.Cleanup(func() { kubectl("delete", "clusterrole,clusterrolebinding", "nodelete") })
 		as := rest.CopyConfig(config)
 		as.Impersonate = rest.ImpersonationConfig{UserName: "nodelete"}
 		lent, lentConfig = kubernetes.NewForConfigOrDie(as), as
@@ -147,11 +179,10 @@ func TestNodeShellOnACluster(t *testing.T) {
 		require.NoError(t, provider.SetSettings(map[string]any{nodeShellImageID: debugPodImage, nodeShellNamespaceID: "omniview-shell"}))
 		session, err := open("no-delete")
 		require.NoError(t, err)
-		input <- exec.StreamInput{SessionID: session.ID, Data: []byte("echo ok-$((6*7))\n")}
-		require.Eventually(t, func() bool { return strings.Contains(shown(), "ok-42\r\n") }, 60*time.Second, 100*time.Millisecond, shown())
+		ready(session.ID, "ok")
 		pod := strings.TrimPrefix(kubectl("get", "pods", "-n", "omniview-shell", "-o", "name"), "pod/")
 		input <- exec.StreamInput{SessionID: session.ID, Data: []byte("exit\n")}
-		left := "\r\nPod left running · " + pod + " · omniview-shell\r\n"
+		left := "\r\nPrivileged Pod left running on " + node + " · remove it with: " + removalCommand("omniview-shell", pod) + "\r\n"
 		require.Eventually(t, func() bool { return strings.Contains(shown(), left) }, 30*time.Second, 100*time.Millisecond, shown())
 		assert.Contains(t, pods("omniview-shell"), "Running", "the Pod is left")
 		kubectl("delete", "pod", pod, "-n", "omniview-shell", "--grace-period=0", "--force")
@@ -159,8 +190,7 @@ func TestNodeShellOnACluster(t *testing.T) {
 	sub("killed mid-shell", func() { // a shell that works and loses its Pod is no start that failed: the stream's error ends it, and no label is told
 		session, err := open("killed")
 		require.NoError(t, err)
-		input <- exec.StreamInput{SessionID: session.ID, Data: []byte("echo ko-$((6*7))\n")}
-		require.Eventually(t, func() bool { return strings.Contains(shown(), "ko-42\r\n") }, 60*time.Second, 100*time.Millisecond, shown())
+		ready(session.ID, "ko")
 		kubectl("delete", kubectl("get", "pods", "-n", "omniview-shell", "-o", "name"), "-n", "omniview-shell", "--grace-period=0", "--force")
 		require.Eventually(t, func() bool { _, err := manager.GetSession(pc, session.ID); return err != nil }, 30*time.Second, 200*time.Millisecond)
 		assert.NotNil(t, output.WaitForSignal(exec.StreamSignalError, time.Second), "the stream's error ends the shell as an error")
@@ -198,7 +228,7 @@ func TestNodeShellOnACluster(t *testing.T) {
 			kubectl("run", debugPodPrefix+name, "-n", "omniview-shell", "--image="+debugPodImage, "--restart=Never", "--labels=app.kubernetes.io/managed-by=omniview,"+nodeShellLabel+"=true",
 				`--overrides={"spec":{"terminationGracePeriodSeconds":0}}`, "--", "sleep", "3600")
 		}
-		liveShells.Store(debugPodPrefix+"ours", struct{}{})
+		liveShells.Store(debugPodPrefix+"ours", make(chan struct{}))
 		defer liveShells.Delete(debugPodPrefix + "ours")
 		run("old")
 		run("ours")

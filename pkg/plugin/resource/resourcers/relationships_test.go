@@ -47,9 +47,9 @@ func TestRelationshipTable_PodRelationships(t *testing.T) {
 	table := RelationshipTable()
 	rels := table["k8s:/pods"]
 
-	// A Pod has: 4 ownership (RS, DS, SS, Job), the Node it runs on, and the 16 references its spec makes (podSpecReferences).
-	if len(rels) != 21 {
-		t.Fatalf("expected 21 Pod relationships, got %d", len(rels))
+	// A Pod has: 5 ownership (RS, DS, SS, Job, ReplicationController), the Node it runs on, and the 16 references its spec makes (podSpecReferences).
+	if len(rels) != 22 {
+		t.Fatalf("expected 22 Pod relationships, got %d", len(rels))
 	}
 
 	ownershipCount, uses, runsOn := 0, 0, 0
@@ -63,8 +63,8 @@ func TestRelationshipTable_PodRelationships(t *testing.T) {
 			runsOn++
 		}
 	}
-	if ownershipCount != 4 || uses != 16 || runsOn != 1 {
-		t.Errorf("expected 4 ownership (EdgeIncoming), 16 uses and 1 runs-on declarations, got %d, %d and %d", ownershipCount, uses, runsOn)
+	if ownershipCount != 5 || uses != 16 || runsOn != 1 {
+		t.Errorf("expected 5 ownership (EdgeIncoming), 16 uses and 1 runs-on declarations, got %d, %d and %d", ownershipCount, uses, runsOn)
 	}
 
 	for _, r := range rels {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
@@ -196,8 +197,8 @@ func TestNativeCatalogNameSelectsNoIDOfAKindWithoutGet(t *testing.T) {
 	}}}
 	bindings, _, err := discoverNativeTypes(context.Background(), discovery)
 	require.NoError(t, err)
-	provider := &kubernetesProvider{logger: zap.NewNop().Sugar(), helmTypes: helm.HelmResourceTypes()}
-	provider.helmAncillary = helm.NewHelmAncillary(provider.logger, provider.nativeKinds)
+	provider := &kubernetesProvider{logger: zap.NewNop().Sugar(), helmTypes: helmResourceTypes()}
+	provider.helmAncillary = helm.NewHelmAncillary(provider.logger)
 	snapshot, err := provider.assembleNativeCatalog(context.Background(), "route", bindings, nil, nativeTestAny())
 	require.NoError(t, err)
 	require.NoError(t, resourcev2.ValidateCatalog(snapshot.catalog))
@@ -209,7 +210,7 @@ func TestNativeCatalogNameSelectsNoIDOfAKindWithoutGet(t *testing.T) {
 			}
 		}
 	}
-	require.Equal(t, map[string]bool{"k8s:/pods": true, "k8s:sample.example/listonlies": false, "k8s:sample.example/reviews": false}, selects)
+	require.Equal(t, map[string]bool{helm.ReleaseType: true, helmreleases.RunType: true, "k8s:/pods": true, "k8s:sample.example/listonlies": false, "k8s:sample.example/reviews": false}, selects)
 }
 
 func TestPointSnapshotReadsTheObjectByGetAndNeverLists(t *testing.T) {

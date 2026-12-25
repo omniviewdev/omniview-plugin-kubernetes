@@ -2,13 +2,17 @@ package exec
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/omniview/kubernetes/pkg/plugin/debugwait"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/pluginid"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -126,13 +130,33 @@ func podSessionHandler(borrow clients.Borrower) sdkexec.TTYHandlerFunc {
 			command: podShellArgv(candidates, true)}
 		ready := make(chan error, 1)
 		route := *opts.Route
+		// A shell in a debug container that is about to be added is established now, and says in the terminal what it waits for.
+		var refused <-chan string
+		release := func() {}
+		if target.id == debugPending {
+			refused, release = debugwait.Expect(debugwait.Key{Connection: route.Connection, Namespace: namespace, Pod: pod, Container: target.container})
+		}
 		go func() {
+			defer release()
 			accepted := false
+			accept := func() {
+				accepted = true
+				ready <- nil
+			}
 			err := borrow(pc.Context, route, func(ctx context.Context, native *clients.ClientSet) error {
-				return target.stream(ctx, native, tty, resize, func() {
-					accepted = true
-					ready <- nil
-				})
+				var err error
+				if refused == nil {
+					err = target.stream(ctx, native, tty, resize, accept)
+				} else {
+					accept()
+					err = target.streamWhenRunning(ctx, native, tty, resize, refused)
+				}
+				// The end of the connection, under the shell or the wait for it, is no failure of the shell: the terminal says it in words.
+				if accepted && ctx.Err() != nil && pc.Context.Err() == nil {
+					_, _ = tty.WriteString("\r\nThe connection ended.\r\n")
+					return nil
+				}
+				return err
 			})
 			if !accepted {
 				if err == nil {
@@ -140,6 +164,10 @@ func podSessionHandler(borrow clients.Borrower) sdkexec.TTYHandlerFunc {
 				}
 				ready <- err
 				return
+			}
+			// A lease that ended under the shell answers that it was cancelled, which the terminal was told: the host has no error to print.
+			if pc.Context.Err() == nil && (errors.Is(err, context.Canceled) || resourcev2.ErrorCode(err) == "CANCELLED") {
+				err = nil
 			}
 			select {
 			case stop <- err:
@@ -222,6 +250,34 @@ func (t podShellTarget) stream(ctx context.Context, native *clients.ClientSet, t
 	close(gate.admitted)
 	<-finished
 	return streamErr
+}
+
+// streamWhenRunning waits for the debug container of an established session and starts its shell. What stops it is what the
+// session ends with, in words, which the terminal prints. The
+// script reports no shell (`podShellReportName`): the host reads that report only at the start of a session's output.
+func (t podShellTarget) streamWhenRunning(ctx context.Context, native *clients.ClientSet, tty *os.File, resize <-chan sdkexec.SessionResizeInput, refused <-chan string) error {
+	if native == nil || native.Clientset == nil {
+		return resourcev2.NewError("UNAVAILABLE", "The admitted Pod connection is unavailable")
+	}
+	_, _ = fmt.Fprintf(tty, "Waiting for the debug container %s to run...\r\n", t.container)
+	status, err := waitForDebugShell(ctx, native.Clientset, t.namespace, t.name, t.uid, t.container, refused, func(image string) {
+		_, _ = fmt.Fprintf(tty, "Its image is %q, which may need downloading first.\r\n", image)
+	})
+	var refusal debugRefusal
+	if errors.As(err, &refusal) {
+		// No container was added, so there is no shell: nothing failed.
+		_, _ = fmt.Fprintf(tty, "%s\r\n", refusal)
+		return nil
+	}
+	if err != nil {
+		// The words the session ends with: the terminal prints them.
+		return err
+	}
+	t.id, t.restart = status.ContainerID, strconv.Itoa(int(status.RestartCount))
+	t.command = append([]string{}, t.command...)
+	t.command[len(podShellCommand())] = "sh"
+	_, _ = fmt.Fprintf(tty, "It is running. It stays in the Pod until the Pod ends.\r\n")
+	return t.stream(ctx, native, tty, resize, func() {})
 }
 
 func podShellNotStarted(err error) error {

@@ -1,0 +1,382 @@
+{
+  "compare": [
+    {
+      "from": {
+        "appVersion": "3.10",
+        "chart": "web",
+        "chartVersion": "1.0.0",
+        "description": "Install complete",
+        "payload": "read",
+        "problem": "",
+        "revision": 1,
+        "status": "deployed",
+        "updated": "2026-12-23T19:01:08Z"
+      },
+      "manifest": {
+        "state": "known",
+        "value": {
+          "added": 0,
+          "differs": 1,
+          "moreObjects": 0,
+          "objects": [
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "from": "registry.k8s.io/pause:3.10",
+                  "hidden": false,
+                  "path": "spec.template.spec.containers[web].image",
+                  "to": "registry.invalid/missing:1"
+                }
+              ],
+              "hook": false,
+              "kind": "Deployment",
+              "moreFields": 0,
+              "name": "checkout",
+              "namespace": ""
+            }
+          ],
+          "removed": 0,
+          "unidentified": false
+        }
+      },
+      "metadata": {
+        "name": "checkout",
+        "namespace": "shop"
+      },
+      "notesDiffer": true,
+      "to": {
+        "appVersion": "3.10",
+        "chart": "web",
+        "chartVersion": "1.0.0",
+        "description": "Upgrade \"checkout\" failed: context deadline exceeded",
+        "payload": "read",
+        "problem": "",
+        "revision": 2,
+        "status": "failed",
+        "updated": "2026-12-23T19:01:10Z"
+      },
+      "values": {
+        "state": "known",
+        "value": {
+          "fields": [
+            {
+              "change": "added",
+              "hidden": true,
+              "path": "image"
+            }
+          ],
+          "moreFields": 0
+        }
+      },
+      "withheld": ""
+    }
+  ],
+  "detail": {
+    "appVersion": "3.10",
+    "chart": "web",
+    "chartDescription": "Small pause-based web stand-in",
+    "chartVersion": "1.0.0",
+    "deleted": "",
+    "deprecated": false,
+    "description": "Upgrade \"checkout\" failed: context deadline exceeded",
+    "firstDeployed": "2026-12-23T19:01:08Z",
+    "history": [
+      {
+        "appVersion": "3.10",
+        "change": {
+          "added": 0,
+          "against": 1,
+          "differs": 1,
+          "objects": [
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "Deployment",
+              "name": "checkout",
+              "namespace": ""
+            }
+          ],
+          "objectsKnown": true,
+          "removed": 0,
+          "settings": 1,
+          "unidentified": false,
+          "values": [
+            {
+              "name": "image",
+              "settings": 1
+            }
+          ],
+          "valuesKnown": true
+        },
+        "chart": "web",
+        "chartVersion": "1.0.0",
+        "description": "Upgrade \"checkout\" failed: context deadline exceeded",
+        "payload": "read",
+        "problem": "",
+        "revision": 2,
+        "status": "failed",
+        "updated": "2026-12-23T19:01:10Z"
+      },
+      {
+        "appVersion": "3.10",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "web",
+        "chartVersion": "1.0.0",
+        "description": "Install complete",
+        "payload": "read",
+        "problem": "",
+        "revision": 1,
+        "status": "deployed",
+        "updated": "2026-12-23T19:01:08Z"
+      }
+    ],
+    "hooks": [],
+    "manifestCut": false,
+    "metadata": {
+      "name": "checkout",
+      "namespace": "shop"
+    },
+    "moreHooks": 0,
+    "moreObjects": 0,
+    "notes": "NOTES: release \u003chidden\u003e revision \u003chidden\u003e in \u003chidden\u003e",
+    "notesHidden": 3,
+    "notesTruncated": false,
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "name": "checkout-cfg",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "checkout",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "v1",
+        "kind": "Service",
+        "name": "checkout",
+        "namespace": ""
+      }
+    ],
+    "omitted": 0,
+    "payload": "read",
+    "problem": "",
+    "revision": 2,
+    "skipped": 0,
+    "status": "failed",
+    "storage": "secret",
+    "updated": "2026-12-23T19:01:10Z"
+  },
+  "live": {
+    "appVersion": "3.10",
+    "at": "2026-12-23T23:56:06.453401Z",
+    "chart": "web",
+    "chartVersion": "1.0.0",
+    "description": "Upgrade \"checkout\" failed: context deadline exceeded",
+    "health": {
+      "state": "known",
+      "unobserved": [],
+      "value": {
+        "desired": 1,
+        "failing": [
+          "apps/Deployment//checkout"
+        ],
+        "message": "ReplicaSet \"checkout-cf999fb6b\" has timed out progressing.",
+        "problem": true,
+        "ready": 1,
+        "reason": "ProgressDeadlineExceeded",
+        "since": "2026-12-23T19:11:12Z",
+        "unavailable": 1,
+        "updated": 1,
+        "word": "progressing"
+      }
+    },
+    "manifestCut": false,
+    "metadata": {
+      "name": "checkout",
+      "namespace": "shop"
+    },
+    "moreObjects": 0,
+    "needsSharedReads": [
+      "pods",
+      "replicasets.apps",
+      "events"
+    ],
+    "notJudged": [],
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "at": "2026-12-23T23:56:06.45325Z",
+        "created": "2026-12-23T19:01:08Z",
+        "deleting": false,
+        "id": "/ConfigMap//checkout-cfg",
+        "kind": "ConfigMap",
+        "name": "checkout-cfg",
+        "namespace": "shop",
+        "owner": "release",
+        "state": "observed",
+        "uid": "23113011-c4b3-4472-adc5-4c1e398198e6"
+      },
+      {
+        "apiVersion": "apps/v1",
+        "at": "2026-12-23T23:56:06.453379Z",
+        "created": "2026-12-23T19:01:08Z",
+        "deleting": false,
+        "health": {
+          "desired": 1,
+          "message": "ReplicaSet \"checkout-cf999fb6b\" has timed out progressing.",
+          "problem": true,
+          "ready": 1,
+          "reason": "ProgressDeadlineExceeded",
+          "since": "2026-12-23T19:11:12Z",
+          "unavailable": 1,
+          "updated": 1,
+          "word": "progressing"
+        },
+        "id": "apps/Deployment//checkout",
+        "kind": "Deployment",
+        "name": "checkout",
+        "namespace": "shop",
+        "owner": "release",
+        "state": "observed",
+        "uid": "20901799-8dd9-4b7f-9101-d065340a0723"
+      },
+      {
+        "apiVersion": "v1",
+        "at": "2026-12-23T23:56:06.453255Z",
+        "created": "2026-12-23T19:01:08Z",
+        "deleting": false,
+        "id": "/Service//checkout",
+        "kind": "Service",
+        "name": "checkout",
+        "namespace": "shop",
+        "owner": "release",
+        "state": "observed",
+        "uid": "9c766aa3-0560-4e2d-8d31-1a5735b17687"
+      }
+    ],
+    "payload": "read",
+    "problem": "",
+    "revision": 2,
+    "skipped": 0,
+    "status": "failed",
+    "storage": "secret",
+    "updated": "2026-12-23T19:01:10Z"
+  },
+  "manifests": [
+    {
+      "apiVersion": "v1",
+      "cut": false,
+      "hidden": 1,
+      "hook": false,
+      "kind": "ConfigMap",
+      "metadata": {
+        "name": "checkout",
+        "namespace": "shop"
+      },
+      "name": "checkout-cfg",
+      "namespace": "",
+      "revision": 2,
+      "withheld": "",
+      "yaml": "apiVersion: v1\ndata:\n  message: \u003chidden\u003e\nkind: ConfigMap\nmetadata:\n  name: checkout-cfg\n"
+    },
+    {
+      "apiVersion": "apps/v1",
+      "cut": false,
+      "hidden": 0,
+      "hook": false,
+      "kind": "Deployment",
+      "metadata": {
+        "name": "checkout",
+        "namespace": "shop"
+      },
+      "name": "checkout",
+      "namespace": "",
+      "revision": 2,
+      "withheld": "",
+      "yaml": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  labels:\n    app.kubernetes.io/instance: checkout\n    app.kubernetes.io/managed-by: Helm\n    app.kubernetes.io/name: web\n    helm.sh/chart: web-1.0.0\n  name: checkout\nspec:\n  replicas: 1\n  selector:\n    matchLabels:\n      app.kubernetes.io/instance: checkout\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/instance: checkout\n        app.kubernetes.io/managed-by: Helm\n        app.kubernetes.io/name: web\n        helm.sh/chart: web-1.0.0\n    spec:\n      containers:\n      - image: registry.invalid/missing:1\n        imagePullPolicy: IfNotPresent\n        name: web\n      terminationGracePeriodSeconds: 1\n"
+    },
+    {
+      "apiVersion": "v1",
+      "cut": false,
+      "hidden": 0,
+      "hook": false,
+      "kind": "Service",
+      "metadata": {
+        "name": "checkout",
+        "namespace": "shop"
+      },
+      "name": "checkout",
+      "namespace": "",
+      "revision": 2,
+      "withheld": "",
+      "yaml": "apiVersion: v1\nkind: Service\nmetadata:\n  name: checkout\nspec:\n  ports:\n  - port: 80\n  selector:\n    app.kubernetes.io/instance: checkout\n"
+    },
+    {
+      "apiVersion": "v1",
+      "cut": false,
+      "hidden": 1,
+      "hook": false,
+      "kind": "ConfigMap",
+      "metadata": {
+        "name": "checkout",
+        "namespace": "shop"
+      },
+      "name": "checkout-cfg",
+      "namespace": "",
+      "revision": 1,
+      "withheld": "",
+      "yaml": "apiVersion: v1\ndata:\n  message: \u003chidden\u003e\nkind: ConfigMap\nmetadata:\n  name: checkout-cfg\n"
+    },
+    {
+      "apiVersion": "apps/v1",
+      "cut": false,
+      "hidden": 0,
+      "hook": false,
+      "kind": "Deployment",
+      "metadata": {
+        "name": "checkout",
+        "namespace": "shop"
+      },
+      "name": "checkout",
+      "namespace": "",
+      "revision": 1,
+      "withheld": "",
+      "yaml": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  labels:\n    app.kubernetes.io/instance: checkout\n    app.kubernetes.io/managed-by: Helm\n    app.kubernetes.io/name: web\n    helm.sh/chart: web-1.0.0\n  name: checkout\nspec:\n  replicas: 1\n  selector:\n    matchLabels:\n      app.kubernetes.io/instance: checkout\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/instance: checkout\n        app.kubernetes.io/managed-by: Helm\n        app.kubernetes.io/name: web\n        helm.sh/chart: web-1.0.0\n    spec:\n      containers:\n      - image: registry.k8s.io/pause:3.10\n        imagePullPolicy: IfNotPresent\n        name: web\n      terminationGracePeriodSeconds: 1\n"
+    },
+    {
+      "apiVersion": "v1",
+      "cut": false,
+      "hidden": 0,
+      "hook": false,
+      "kind": "Service",
+      "metadata": {
+        "name": "checkout",
+        "namespace": "shop"
+      },
+      "name": "checkout",
+      "namespace": "",
+      "revision": 1,
+      "withheld": "",
+      "yaml": "apiVersion: v1\nkind: Service\nmetadata:\n  name: checkout\nspec:\n  ports:\n  - port: 80\n  selector:\n    app.kubernetes.io/instance: checkout\n"
+    }
+  ]
+}

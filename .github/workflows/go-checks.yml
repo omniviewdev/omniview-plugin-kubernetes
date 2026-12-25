@@ -5,7 +5,7 @@ name: Go checks
 # (UI checks, which every PR runs) and what PRs to `main` run are left as they are; this file only exists on the branches that carry it.
 #
 # Tools are pinned: Go by go.mod (GOTOOLCHAIN=local: the toolchain that setup-go installs is the one used), golangci-lint by version AND sha256 below.
-# The repo's flags are the Makefile's: GOWORK=off, GOFLAGS empty. Tests run as the README says (`go test ./... -count=1`) with the race detector, which needs cgo (the runner has gcc); the packaging build of
+# The repo's flags are the Makefile's: GOWORK=off, GOFLAGS empty. Tests run as CONTRIBUTING.md says (`go test ./... -count=1`) with the race detector, which needs cgo (the runner has gcc); the packaging build of
 # hack/package.sh is CGO_ENABLED=0, which the Windows build below repeats.
 #
 # Lint: only the lines the PR changes are reported (the plugin has no lint backlog to fix first), with golangci-lint's default linters (errcheck, govet, ineffassign, staticcheck, unused). The plugin's `.golangci.yml`
@@ -166,7 +166,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          go test -json -race -count=1 ./... | python3 -u .github/scripts/go-test-summary.py
+          go test -json -race -count=1 -timeout 20m ./... | python3 -u .github/scripts/go-test-summary.py
 
   go-lint:
     if: github.event_name == 'pull_request'

@@ -65,6 +65,7 @@ func NativeMutate(ctx context.Context, derive *facts.Native, client dynamic.Inte
 	withheld := len(unread) != 0 && (request.DryRun || request.Patch != nil)
 	record := func(object *unstructured.Unstructured, err error) (resourcev2.Record, error) {
 		if err != nil {
+			err = nativeRefusal(err, gvr, request.Patch)
 			if request.DryRun {
 				err = nativeDryRunError(err)
 			} else {
@@ -120,6 +121,11 @@ func NativeMutate(ctx context.Context, derive *facts.Native, client dynamic.Inte
 			return resourcev2.Record{}, resourcev2.NewError("UNAVAILABLE", "Kubernetes delete requires an observed UID and resource version")
 		}
 		preconditions := &metav1.Preconditions{UID: &uid, ResourceVersion: &revision}
+		// A request that names the incarnation and no version means this object at whatever version it is by now: a
+		// busy object is written between the read above and the delete.
+		if request.Reference.Incarnation != nil && request.ExpectedRevision == nil {
+			preconditions.ResourceVersion = nil
+		}
 		if err := resource.Delete(ctx, request.Reference.Address.ID, metav1.DeleteOptions{Preconditions: preconditions, GracePeriodSeconds: grace}); err != nil {
 			if !request.DryRun {
 				err = resourcers.CutWriteError(err)

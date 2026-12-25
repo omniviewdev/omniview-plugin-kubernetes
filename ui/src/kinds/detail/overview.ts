@@ -91,6 +91,15 @@ export function facts(...rows: ReadonlyArray<DetailKvRow | undefined>): readonly
   return rows.filter((row): row is DetailKvRow => row !== undefined);
 }
 
+/**
+ * The rows of a card of two columns: those that need the whole width last, each on a line of its own, so that no row leaves an empty place beside it. Which rows those are follows from what a fact is (one the kind declares `wide`, or a
+ * name of another object) and never from the value it has now: a value that grows while the object changes moves no row.
+ */
+export function paired(rows: readonly DetailKvRow[]): readonly DetailKvRow[] {
+  const whole = (row: DetailKvRow): boolean => row.wide === true || row.cell.kind === 'ref';
+  return [...rows.filter((row) => !whole(row)), ...rows.filter(whole).map((row) => (row.wide === true ? row : { ...row, wide: true }))];
+}
+
 /** What a section the kind adds says besides its rows: where it sits, in what order, how many columns it has and the command in its heading. */
 type SectionOptions = Pick<DetailKvSection, 'columns' | 'labelWidth' | 'placement' | 'priority' | 'action'>;
 

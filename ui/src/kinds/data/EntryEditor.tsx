@@ -47,7 +47,8 @@ function Source({ text, type, item, target, onChange, onLanguage }: { readonly t
   const schema = service?.schema?.(context);
   const completion = service?.complete?.(context);
   const props: CodeEditorProps = {
-    uri: `file:///omniview/data/${encodeURIComponent(target.instance)}/${encodeURIComponent(item.id)}/${language.id}`,
+    // The document is the object's and the key's. The language is read from the text and the name, so it changes while the person types: the editor changes it in place.
+    uri: `file:///omniview/data/${encodeURIComponent(target.instance)}/${encodeURIComponent(item.id)}`,
     language: language.editor,
     value: text,
     onChange: (next) => { onChange(textContent(next)); },

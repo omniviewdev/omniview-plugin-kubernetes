@@ -12,6 +12,56 @@ env:
   PLATFORMS: darwin_arm64 darwin_amd64 linux_amd64 linux_arm64 windows_amd64
 
 jobs:
+  # The report jobs tell the marketplace where this run stands, so a build shows as soon as it starts. No job needs them,
+  # they run on hosted runners that start in seconds, and only they are given the API key besides publish. They use the marketplace's public
+  # address, as OMNIVIEW_API_URL is one that only the self-hosted runner reaches. The marketplace
+  # only moves a build forward, so a late report changes nothing.
+  # A report job that fails (action download, lost runner, time limit) does not fail the run.
+  # The step stops before the job does: a step over its limit fails, while a job over its limit counts as cancelled.
+  report-start:
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - uses: omniviewdev/publish-plugin-action/report-build@2f9d1eea567c06cff8c274136b487dcc35909207 # after v1.5.1
+        timeout-minutes: 1
+        with:
+          api-key: ${{ secrets.OMNIVIEW_API_KEY }}
+          publisher-slug: omniview
+          plugin-id: kubernetes
+          state: building
+
+  report-testing:
+    continue-on-error: true
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - uses: omniviewdev/publish-plugin-action/report-build@2f9d1eea567c06cff8c274136b487dcc35909207 # after v1.5.1
+        timeout-minutes: 1
+        with:
+          api-key: ${{ secrets.OMNIVIEW_API_KEY }}
+          publisher-slug: omniview
+          plugin-id: kubernetes
+          state: testing
+
+  report-publishing:
+    continue-on-error: true
+    needs: archive-smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - uses: omniviewdev/publish-plugin-action/report-build@2f9d1eea567c06cff8c274136b487dcc35909207 # after v1.5.1
+        timeout-minutes: 1
+        with:
+          api-key: ${{ secrets.OMNIVIEW_API_KEY }}
+          publisher-slug: omniview
+          plugin-id: kubernetes
+          state: publishing
+
   resolve:
     runs-on: [omniview]
     outputs:
@@ -87,6 +137,17 @@ jobs:
       host-ref: main
       archive-artifact: plugin-archives
 
+  # The contracts other plugins compile against; no marketplace channel decides them. The package's trusted publisher names
+  # this file.
+  extension-points:
+    if: github.ref == 'refs/heads/feature/ui-next'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/npm-extension-points.yml
+    with:
+      dist-tag: feature-ui-next
+
   publish:
     needs: [resolve, build, archive-smoke]
     runs-on: [omniview]
@@ -137,3 +198,25 @@ jobs:
           artifact-path: dist/
           architectures: ${{ needs.build.outputs.platforms }}
           channel: ${{ needs.resolve.outputs.channel }}
+
+  report-end:
+    continue-on-error: true
+    needs: [resolve, build, archive-smoke, publish]
+    # Runs after a failed or cancelled run too. Jobs that were skipped count as neither, so a branch without an active
+    # channel ends as finished.
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - uses: omniviewdev/publish-plugin-action/report-build@2f9d1eea567c06cff8c274136b487dcc35909207 # after v1.5.1
+        timeout-minutes: 1
+        if: always()
+        with:
+          api-key: ${{ secrets.OMNIVIEW_API_KEY }}
+          publisher-slug: omniview
+          plugin-id: kubernetes
+          state: ${{ contains(needs.*.result, 'failure') && 'failed' || contains(needs.*.result, 'cancelled') && 'cancelled' || 'finished' }}
+          failed-job: >-
+            ${{ needs.resolve.result == 'failure' && 'resolve' || needs.build.result == 'failure' && 'build' ||
+            needs.archive-smoke.result == 'failure' && 'archive-smoke' || needs.publish.result == 'failure' && 'publish' || '' }}

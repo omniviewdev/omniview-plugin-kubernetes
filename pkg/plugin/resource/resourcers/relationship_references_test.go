@@ -1,6 +1,7 @@
 package resourcers
 
 import (
+	"maps"
 	"slices"
 	"testing"
 
@@ -77,6 +78,17 @@ func TestKarpentersObjectsNameWhatTheyAreOwnedByAndTheNodeClassTheyUse(t *testin
 			map[string][]string{claims: {"owned by: default-abc"}},
 		},
 		{"a Node with no owner", "k8s:/nodes", `{"metadata":{"name":"n"}}`, map[string][]string{}},
+		{
+			"a Node of a NodePool", "k8s:/nodes",
+			`{"metadata":{"name":"n","labels":{"karpenter.sh/nodepool":"default"},"ownerReferences":[{"kind":"NodeClaim","name":"default-abc"}]}}`,
+			map[string][]string{claims: {"owned by: default-abc"}, pools: {"member of: default"}},
+		},
+		{
+			"a Node whose NodeClaim is gone", "k8s:/nodes",
+			`{"metadata":{"name":"n","labels":{"karpenter.sh/nodepool":"default"}}}`,
+			map[string][]string{pools: {"member of: default"}},
+		},
+		{"a Node whose pool label is empty", "k8s:/nodes", `{"metadata":{"name":"n","labels":{"karpenter.sh/nodepool":""}}}`, map[string][]string{}},
 		{"a Node of another owner", "k8s:/nodes", `{"metadata":{"name":"n","ownerReferences":[{"kind":"Machine","name":"m","controller":true}]}}`, map[string][]string{}},
 		{
 			"a NodeClaim", claims,
@@ -96,6 +108,15 @@ func TestKarpentersObjectsNameWhatTheyAreOwnedByAndTheNodeClassTheyUse(t *testin
 	} {
 		got := found(t, RelationshipTable()[tc.source], tc.object)
 		assert.Equal(t, tc.want, got, tc.name)
+	}
+	// A Node is a member of its pool. What a pool owns stays its NodeClaims, so a Node is not counted a second time.
+	if rows := rowsTo(t, "k8s:/nodes", pools, resource.RelMemberOf); len(rows) != 1 {
+		t.Errorf("a pool's page lists a Node once for each row: got %d rows", len(rows))
+	}
+	for _, descriptor := range RelationshipTable()["k8s:/nodes"] {
+		if descriptor.TargetType == pools && descriptor.Type != resource.RelMemberOf {
+			t.Errorf("a Node %s its NodePool", descriptor.Type)
+		}
 	}
 }
 
@@ -159,5 +180,44 @@ func TestARoleBindingUsesTheRoleOrTheClusterRoleItsRoleRefNamesAndNotBoth(t *tes
 	got := found(t, clusterBinding, `{"roleRef":{"apiGroup":"rbac.authorization.k8s.io","kind":"ClusterRole","name":"admin"}}`)["k8s:rbac.authorization.k8s.io/clusterroles"]
 	if !slices.Equal(got, []string{"uses: admin"}) {
 		t.Fatalf("a ClusterRoleBinding uses the ClusterRole it names: got %v", got)
+	}
+}
+
+// Each of these names another object by one member of its body, and names nothing when the member is absent.
+func TestTheStorageFlowControlAndAdmissionKindsUseWhatTheyName(t *testing.T) {
+	table := RelationshipTable()
+	for key, want := range map[string]map[string]string{
+		"k8s:storage.k8s.io/volumeattachments": {
+			"k8s:/persistentvolumes": "spec.source.persistentVolumeName",
+			"k8s:/nodes":             "spec.nodeName",
+		},
+		"k8s:storage.k8s.io/csinodes":             {"k8s:storage.k8s.io/csidrivers": "spec.drivers.#.name"},
+		"k8s:storage.k8s.io/csistoragecapacities": {"k8s:storage.k8s.io/storageclasses": "storageClassName"},
+		"k8s:flowcontrol.apiserver.k8s.io/flowschemas": {
+			"k8s:flowcontrol.apiserver.k8s.io/prioritylevelconfigurations": "spec.priorityLevelConfiguration.name",
+		},
+		"k8s:admissionregistration.k8s.io/validatingadmissionpolicybindings": {
+			"k8s:admissionregistration.k8s.io/validatingadmissionpolicies": "spec.policyName",
+		},
+	} {
+		got := map[string]string{}
+		for _, row := range table[key] {
+			if row.Type != resource.RelUses || row.TargetScope == nil || len(row.TargetScope) != 0 || row.Extractor == nil {
+				t.Errorf("%s: want a use of a cluster-scoped object, got %+v", key, row)
+				continue
+			}
+			got[row.TargetType] = row.Extractor.FieldPath
+		}
+		if !maps.Equal(got, want) {
+			t.Errorf("%s: want %v, got %v", key, want, got)
+		}
+	}
+}
+
+func TestAReplicationControllerReadsWhatItsTemplateSays(t *testing.T) {
+	table := RelationshipTable()
+	want := len(podSpecReferences("spec.template.spec"))
+	if got := len(table["k8s:/replicationcontrollers"]); got != want {
+		t.Errorf("want %d references of the Pod template, got %d", want, got)
 	}
 }
