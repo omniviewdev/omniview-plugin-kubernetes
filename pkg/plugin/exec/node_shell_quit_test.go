@@ -96,7 +96,7 @@ func (c *quitCluster) open(t *testing.T, generation context.Context) <-chan erro
 // A quit stops the connection while the shell is open: the Pod is deleted all the same, by a client that the stop does not cancel.
 func TestStoppingTheConnectionStillDeletesTheNodeShellPod(t *testing.T) {
 	cluster, generation := newQuitCluster(t, nil)
-	<-cluster.open(t, generation)
+	require.ErrorIs(t, <-cluster.open(t, generation), context.Canceled)
 	FinishNodeShells(t.Context())
 	assert.EqualValues(t, 1, cluster.deleted.Load())
 }
@@ -108,7 +108,7 @@ func TestAStopOfTheConnectionDoesNotWaitForTheDelete(t *testing.T) {
 	release := sync.OnceFunc(func() { close(held) })
 	cluster, generation := newQuitCluster(t, held)
 	t.Cleanup(release) // runs before the server's Close
-	<-cluster.open(t, generation)
+	require.ErrorIs(t, <-cluster.open(t, generation), context.Canceled)
 	<-cluster.asked
 	assert.Zero(t, cluster.deleted.Load(), "the lease is back before the server has answered")
 
@@ -158,7 +158,7 @@ func TestANodeShellPodNamesItsInstallationAndIsHeldBeforeItExists(t *testing.T) 
 // however young and whatever its phase. Another installation's Pods, and one without an owner, are not touched.
 func TestAConnectRemovesThisInstallationsLeftNodeShells(t *testing.T) {
 	ownedBy(t, "mine")
-	liveShells.Store(debugPodPrefix+"held", struct{}{})
+	liveShells.Store(debugPodPrefix+"held", make(chan struct{}))
 	t.Cleanup(func() { liveShells.Delete(debugPodPrefix + "held") })
 	kube := fake.NewSimpleClientset(
 		ownedPod("left", "mine", corev1.PodRunning), ownedPod("ended", "mine", corev1.PodFailed), ownedPod("held", "mine", corev1.PodRunning),

@@ -177,11 +177,15 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 
 	// Delete the pod when the shell ends, on a context of its own, so the delete succeeds even when the session's is done. A
 	// connection that stops is given 200 ms by the host at a quit, so it is not held for the delete: FinishNodeShells waits.
+	var tried chan struct{}
+	release := func() {
+		liveShells.Delete(debugPodName)
+		close(tried)
+	}
 	cleanup := func() {
 		deleted := make(chan error, 1)
 		go func() {
-			defer owedShells.Done()
-			defer liveShells.Delete(debugPodName)
+			defer release()
 			cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(leased), 30*time.Second)
 			defer cleanupCancel()
 			delErr := detached.Delete(cleanupCtx, debugPodName, metav1.DeleteOptions{GracePeriodSeconds: &zero})
@@ -214,14 +218,13 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 	}
 
 	createStarted := time.Now()
-	owedShells.Add(1)
-	liveShells.Store(debugPodName, struct{}{}) // held from before it exists, so that no sweep takes it
+	tried = make(chan struct{})
+	liveShells.Store(debugPodName, tried) // held from before it exists, so that no sweep takes it
 	created, err := pods.Create(leased, pod, metav1.CreateOptions{})
 	if err == nil || !refused(err) { // a refused Create stored nothing, and its name may be another's; any other end may have stored the Pod
 		defer cleanup()
 	} else {
-		liveShells.Delete(debugPodName)
-		owedShells.Done()
+		release()
 	}
 	if err != nil {
 		class := diag.ClassifyError(err, false)

@@ -129,7 +129,7 @@ func TestSweepEndedDeletesOnlyEndedShellPodsOfItsNamespace(t *testing.T) {
 		pod.CreationTimestamp = metav1.NewTime(time.Now().Add(-age))
 		return pod
 	}
-	liveShells.Store(name("ours"), struct{}{})
+	liveShells.Store(name("ours"), make(chan struct{}))
 	t.Cleanup(func() { liveShells.Delete(name("ours")) })
 	kube := fake.NewSimpleClientset(
 		shellPod(name("succeeded"), "shells", corev1.PodSucceeded, shellLabels), shellPod(name("failed"), "shells", corev1.PodFailed, shellLabels),

@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"io"
 	"os"
-	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -56,21 +55,17 @@ func installationID(file *os.File) string {
 	return string(text)
 }
 
-// owedShells counts the Node shell Pods that this process has asked for and has not yet tried to delete.
-var owedShells sync.WaitGroup
-
 // FinishNodeShells waits, until ctx ends, for the deletes of the Node shells' Pods. The process ends with it: main calls it
 // when the plugin has been told to stop.
 func FinishNodeShells(ctx context.Context) {
-	done := make(chan struct{})
-	go func() {
-		owedShells.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-ctx.Done():
-	}
+	liveShells.Range(func(_, tried any) bool {
+		select {
+		case <-tried.(chan struct{}):
+			return true
+		case <-ctx.Done():
+			return false
+		}
+	})
 }
 
 // SweepLeftNodeShells removes, in the background, the Node shell Pods of a connection that this installation made and that no
