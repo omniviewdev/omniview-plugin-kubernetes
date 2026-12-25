@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +13,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 
 	logging "github.com/omniviewdev/plugin-sdk/log"
@@ -27,9 +27,9 @@ import (
 // its last line; once another container stands under the name, what was not read of it is read from the previous container's log, and only then does the source
 // end. Where the rest cannot be read, the stream says so. The source's new instance then says why, and reads the new container from its first line.
 
-// followWaits are the waits between two reads of a Pod that still names a container as running after its stream ended: the kubelet ends the stream of a container
-// that exits before the status says it has. There are as many retries as waits, and no more.
-var followWaits = []time.Duration{250 * time.Millisecond, time.Second, 2 * time.Second, 4 * time.Second}
+// followWaits are the waits between two tries of a follow whose stream ended: the kubelet ends the stream of a container that exits before the status says it
+// has, and a log or a Pod may be out of reach for a while. The last one is waited again for as long as it takes.
+var followWaits = []time.Duration{250 * time.Millisecond, time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 15 * time.Second}
 
 const (
 	// statusReads is how many of the retries a stream that ended cleanly spends on the Pod before it takes a container that is still named as running for one
@@ -37,91 +37,59 @@ const (
 	statusReads = 4
 	// lineBuffer is the longest line that is held until it is whole; a longer one is passed on in parts.
 	lineBuffer = 64 << 10
-	// maxEnded bounds the containers remembered as read to their end.
-	maxEnded = 4096
 	// lostText is what the stream says, as a line of its own, where the rest of a container's log cannot be read. A plugin has no way to write a marker of
 	// the SDK's: its stream is bytes, so the line is drawn to read as one.
 	lostText = "--- some lines may be missing: the end of this container's log could not be read ---"
-	// previousText ends the lines of a container that was given up on and are read ahead of its successor's.
-	previousText = "--- above: the end of the previous container's log ---"
 )
 
 // errAnotherContainer refuses, or ends, the log of a container that has been replaced under its name. It is one to try again: the pod watch gives the source
 // its new instance, which the SDK then opens in its place.
 var errAnotherContainer = resourcev2.NewError("UNAVAILABLE", "")
 
-// endedLogs remembers the containers whose logs were read to their end after they were replaced, each with the time of its last line.
-type endedLogs struct {
-	mu    sync.Mutex
-	last  map[string]int64
-	order []string
+// podReads shares one read of a Pod among the streams that ask about it at one moment. An answer is given only to a stream whose own end came before the read
+// began: an older one could tell of the Pod before the thing that is asked about, or of another Pod that had the name.
+type podReads struct {
+	mu      sync.Mutex
+	seq     uint64
+	flights map[string]*podRead
 }
 
-func (e *endedLogs) add(instance string, last int64) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.last == nil {
-		e.last = map[string]int64{}
+type podRead struct {
+	seq  uint64
+	done chan struct{}
+	pod  *corev1.Pod
+	err  error
+}
+
+// mark is a point in the order of the reads: a read that begins after it has a higher number.
+func (r *podReads) mark() uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.seq
+}
+
+func (r *podReads) get(key string, after uint64, read func() (*corev1.Pod, error)) (*corev1.Pod, error) {
+	r.mu.Lock()
+	if running := r.flights[key]; running != nil && running.seq > after {
+		r.mu.Unlock()
+		<-running.done
+		return running.pod, running.err
 	}
-	if _, known := e.last[instance]; !known {
-		if len(e.order) == maxEnded {
-			delete(e.last, e.order[0])
-			e.order = slices.Delete(e.order, 0, 1)
-		}
-		e.order = append(e.order, instance)
+	if r.flights == nil {
+		r.flights = map[string]*podRead{}
 	}
-	e.last[instance] = max(last, e.last[instance])
-}
-
-// reaches says that a stream that would resume after that time has nothing left to read of the container.
-func (e *endedLogs) reaches(instance string, after time.Time) bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	last, known := e.last[instance]
-	return known && after.UnixMicro() >= time.Unix(0, last).UnixMicro()
-}
-
-// givenUp are the containers whose follow ended before their logs were read to the end, by what they ran in: the next container under the name reads or says
-// what is left of one, ahead of its own lines.
-type givenUp struct {
-	mu   sync.Mutex
-	left map[logTarget]leftOff
-}
-
-// leftOff is how far a container was read.
-type leftOff struct {
-	instance string
-	last     int64
-}
-
-func (g *givenUp) put(target logTarget, at leftOff) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.left == nil || len(g.left) == maxEnded {
-		g.left = map[logTarget]leftOff{}
+	r.seq++
+	own := &podRead{seq: r.seq, done: make(chan struct{})}
+	r.flights[key] = own
+	r.mu.Unlock()
+	own.pod, own.err = read()
+	close(own.done)
+	r.mu.Lock()
+	if r.flights[key] == own {
+		delete(r.flights, key)
 	}
-	g.left[target] = at
-}
-
-// resumed forgets a container that a stream reads again: nothing of it is left to a successor.
-func (g *givenUp) resumed(target logTarget, instance string) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.left[target].instance == instance {
-		delete(g.left, target)
-	}
-}
-
-// inherit takes what was left of a container that ran before instance.
-func (g *givenUp) inherit(target logTarget, instance string) (leftOff, bool) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	at, known := g.left[target]
-	if !known || at.instance == instance {
-		return leftOff{}, false
-	}
-	delete(g.left, target)
-	return at, true
+	r.mu.Unlock()
+	return own.pod, own.err
 }
 
 // containerFollow is the follow of one container: an io.Reader of whole lines over the streams that are read of its log one after the other.
@@ -153,6 +121,10 @@ type containerFollow struct {
 	skipAt, skipped int
 
 	tries int
+	// uid is the Pod of the container, where it is known: another one under the name is not asked for this one's log.
+	uid types.UID
+	// ended marks, in the order of the reads of Pods, when src last ended.
+	ended uint64
 	// final says that src is the last stream of this container, and finalEnd how the source's stream ends after it.
 	final    bool
 	finalEnd error
@@ -280,13 +252,16 @@ func (f *containerFollow) finish(end error, partial []byte) {
 	f.end = end
 }
 
-// giveUp ends the follow of a container whose log may hold more: the SDK opens the source again, or its successor reads what is left.
-func (f *containerFollow) giveUp(end error) {
-	f.k.gaveUp.put(f.req.target, leftOff{instance: f.req.instance, last: f.last})
-	f.end = end
+// gone ends the follow of a container whose Pod is no more. A stream that ended cleanly had all of the log; one that failed may not have.
+func (f *containerFollow) gone(clean bool, partial []byte) {
+	f.finish(io.EOF, partial)
+	if !clean {
+		f.out = append(f.out, lostLine(f.last)...)
+	}
 }
 
-// over decides what follows the end of src: another stream of the same container, or the end.
+// over decides what follows the end of src: another stream of the same container, or the end. It does not end while the log may hold lines that could not be
+// asked for: nothing but this stream knows how far the container was read, so it is this one that reads the rest, however late.
 func (f *containerFollow) over(cause error, partial []byte) {
 	select {
 	case <-f.stop:
@@ -304,13 +279,17 @@ func (f *containerFollow) over(cause error, partial []byte) {
 		return
 	case f.final:
 		f.finish(f.finalEnd, partial)
-		f.k.ended.add(f.req.instance, f.last)
+		return
+	case f.tries > len(followWaits):
+		// The log was read to its end every time, and brought nothing new: the SDK opens the source again.
+		f.end = errAnotherContainer
 		return
 	}
 	clean := cause == io.EOF
-	for ; f.tries <= len(followWaits); f.tries++ {
-		if f.tries > 0 && !f.wait(followWaits[f.tries-1]) {
-			f.giveUp(cause)
+	f.ended = f.k.gets.mark()
+	for ; ; f.tries++ {
+		if f.tries > 0 && !f.wait(followWaits[min(f.tries, len(followWaits))-1]) {
+			f.end = cause
 			return
 		}
 		// A container that the pod watch has told to be replaced, or to have ended, stays so: only one it still names as running is asked about.
@@ -320,27 +299,30 @@ func (f *containerFollow) over(cause error, partial []byte) {
 			if clean && f.tries == 0 {
 				continue
 			}
-			var err error
-			fate, known, err = f.look()
+			read, found, err := f.look()
 			switch {
 			case apierrors.IsNotFound(err):
-				f.finish(cause, partial)
+				f.gone(clean, partial)
 				return
 			case apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err):
-				if end := f.asSeen(cause); end == io.EOF {
-					f.finish(end, partial)
-				} else {
-					f.giveUp(end)
+				// What the watch has told is all there is: the log itself says whose it is (replacedByLog).
+				if !known {
+					f.gone(clean, partial)
+					return
 				}
-				return
 			case err != nil:
 				continue
-			case !known:
-				f.finish(cause, partial)
+			case !found:
+				f.gone(clean, partial)
 				return
+			default:
+				fate = read
 			}
 		}
 		switch {
+		case f.uid != "" && fate.pod != "" && fate.pod != f.uid:
+			f.gone(clean, partial)
+			return
 		case fate.instance != "" && fate.instance != f.req.instance:
 			if fate.previous != f.req.instance {
 				f.finish(errAnotherContainer, partial)
@@ -367,10 +349,6 @@ func (f *containerFollow) over(cause error, partial []byte) {
 			// The kubelet ends the follow of a container that exited once it has sent all of it; a stream that failed has not.
 			if clean {
 				f.finish(result, partial)
-				// A container that exited writes no more: a stream that would resume after its last line has nothing to read.
-				if result != io.EOF {
-					f.k.ended.add(f.req.instance, f.last)
-				}
 				return
 			}
 			if f.again(fate, false, false) {
@@ -380,9 +358,10 @@ func (f *containerFollow) over(cause error, partial []byte) {
 				return
 			}
 		}
+		if f.end != nil {
+			return
+		}
 	}
-	// The Pod or the log could not be read for as long as it is tried: the SDK opens the source again.
-	f.giveUp(errAnotherContainer)
 }
 
 // seen is the fate of the container as the pod watch last told it.
@@ -390,20 +369,16 @@ func (f *containerFollow) seen() (containerFate, bool) {
 	return f.k.catalogs.fate(f.req.target.origin, f.req.target.pod, f.req.target.container)
 }
 
-// look reads the Pod, of a read that no cache answers, for the fate of the container in it. It is not known of a Pod of another UID: that one is the
-// source's no longer. Streams that ask for one Pod at one moment share the read.
+// look reads the Pod, of a read that no cache answers, for the fate of the container in it. It is not found in a Pod of another UID than the source's: that one
+// is the source's no longer.
 func (f *containerFollow) look() (containerFate, bool, error) {
 	target := f.req.target
 	key := target.origin.connection + "/" + target.namespace + "/" + target.pod
-	read, err, _ := f.k.gets.Do(key, func() (any, error) {
+	pod, err := f.k.gets.get(key, f.ended, func() (*corev1.Pod, error) {
 		return f.client.CoreV1().Pods(target.namespace).Get(f.ctx, target.pod, metav1.GetOptions{})
 	})
-	if err != nil {
+	if err != nil || f.req.pod != "" && pod.UID != f.req.pod {
 		return containerFate{}, false, err
-	}
-	pod := read.(*corev1.Pod)
-	if f.req.pod != "" && pod.UID != f.req.pod {
-		return containerFate{}, false, nil
 	}
 	fate, known := fateInPod(pod, target.container)
 	return fate, known, nil
@@ -441,14 +416,6 @@ func (f *containerFollow) replacedByLog(fate containerFate) bool {
 	return timed && (!fate.restarted || time.Unix(0, ts).After(after.Add(time.Second)))
 }
 
-// asSeen is how a stream ends where the Pod may not be read: as the pod watch has it.
-func (f *containerFollow) asSeen(cause error) error {
-	if cause == io.EOF && f.k.goesOn(f.ctx, f.log, f.client, f.req.target, f.req.instance) {
-		return errAnotherContainer
-	}
-	return cause
-}
-
 // lose says that the rest of the container's log is lost, after whatever is still to be taken.
 func (f *containerFollow) lose() {
 	after := f.last
@@ -460,7 +427,6 @@ func (f *containerFollow) lose() {
 		after = f.k.clock.Now().UnixNano()
 	}
 	f.out, f.end = append(f.out, lostLine(after)...), errAnotherContainer
-	f.k.ended.add(f.req.instance, after)
 }
 
 // options are those of a read of the log from the point on: the current log, or the previous.
@@ -481,8 +447,14 @@ func (f *containerFollow) options(previous, follow bool) *corev1.PodLogOptions {
 func (f *containerFollow) again(fate containerFate, previous, follow bool) bool {
 	body, err := f.client.CoreV1().Pods(f.req.target.namespace).GetLogs(f.req.target.pod, f.options(previous, follow)).Stream(f.ctx)
 	if err != nil {
-		if _, refused := badRequest(err); previous && refused {
+		switch _, refused := badRequest(err); {
+		case previous && refused:
 			f.lose()
+			return true
+		case apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) || apierrors.IsNotFound(err):
+			// Trying again would not read it: the rest is out of reach, and the source ends with the reason.
+			f.lose()
+			f.end = safeLogError(f.ctx, f.log, "read", err)
 			return true
 		}
 		return false
@@ -532,15 +504,19 @@ func (f *containerFollow) wait(d time.Duration) bool {
 // previous log, where that is the container's, or the line that says of the gap for a stream that resumes; a first open with neither is one to try again. No
 // Pod is read for it where the pod watch knows the container: the previous log tells what the watch has not.
 func (f *containerFollow) opened(body io.ReadCloser) (io.ReadCloser, error) {
+	f.uid = f.req.pod
 	fate, known := f.seen()
 	if !known {
 		// A Pod that cannot be read says nothing of its containers: the log is read by name.
+		f.ended = f.k.gets.mark()
 		fate, known, _ = f.look()
+	}
+	if f.uid == "" && known {
+		f.uid = fate.pod
 	}
 	replaced := known && fate.instance != "" && fate.instance != f.req.instance
 	if !replaced && (!known || !f.replacedByLog(fate)) {
 		f.src = bufio.NewReaderSize(&goneGuard{src: body}, lineBuffer)
-		f.k.gaveUp.resumed(f.req.target, f.req.instance)
 		return body, nil
 	}
 	_ = body.Close()
@@ -549,7 +525,6 @@ func (f *containerFollow) opened(body io.ReadCloser) (io.ReadCloser, error) {
 		if err == nil {
 			f.final, f.finalEnd = true, errAnotherContainer
 			f.src = bufio.NewReaderSize(&goneGuard{src: previous}, lineBuffer)
-			f.k.gaveUp.resumed(f.req.target, f.req.instance)
 			return previous, nil
 		}
 		if _, refused := badRequest(err); !refused {
@@ -562,45 +537,7 @@ func (f *containerFollow) opened(body io.ReadCloser) (io.ReadCloser, error) {
 	empty := io.NopCloser(strings.NewReader(""))
 	f.src = bufio.NewReader(empty)
 	f.lose()
-	f.k.gaveUp.resumed(f.req.target, f.req.instance)
 	return empty, nil
-}
-
-// inherit puts what is left of a container that was given up on ahead of the first lines of its successor.
-func (f *containerFollow) inherit() {
-	if f.req.resume != nil {
-		return
-	}
-	left, known := f.k.gaveUp.inherit(f.req.target, f.req.instance)
-	if !known {
-		return
-	}
-	rest := &containerFollow{k: f.k, req: f.req, last: left.last, atLast: 1}
-	rest.req.resume, rest.req.since, rest.req.tail = nil, nil, int64(siglogs.ResumeMaxLines)
-	rest.ctx, rest.stop = f.ctx, f.stop
-	fate, seen := f.seen()
-	if seen && fate.previous == left.instance {
-		body, err := f.client.CoreV1().Pods(f.req.target.namespace).GetLogs(f.req.target.pod, rest.options(true, false)).Stream(f.ctx)
-		if err == nil {
-			defer func() { _ = body.Close() }()
-			if left.last != 0 {
-				rest.skipping, rest.skip, rest.skipAt = true, left.last, 1
-			}
-			rest.src, rest.final, rest.finalEnd = bufio.NewReaderSize(&goneGuard{src: body}, lineBuffer), true, io.EOF
-			lines, err := io.ReadAll(rest)
-			if err == nil {
-				if len(lines) > 0 {
-					f.out = append(lines, saidLine(rest.last, previousText)...)
-				}
-				return
-			}
-		}
-	}
-	after := left.last
-	if after == 0 {
-		after = f.k.clock.Now().UnixNano()
-	}
-	f.out = lostLine(after)
 }
 
 // follows says that a request is a follow of one container by its ID.

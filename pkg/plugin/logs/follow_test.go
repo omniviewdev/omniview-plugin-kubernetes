@@ -2,6 +2,7 @@ package logs
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -256,10 +257,10 @@ func TestAStreamCutInsideALongLineReadsThatLineAgain(t *testing.T) {
 	assert.Equal(t, "first 000003", got[2])
 }
 
-// The logs are away for longer than they are tried, the watch is not, and the container restarts meanwhile.
-func TestTheRestOfAContainerThatWasGivenUpOnIsReadAheadOfItsSuccessor(t *testing.T) {
+// The logs are away for a long while, the watch is not, and the container restarts meanwhile: the stream that followed it still reads what is left of it.
+func TestTheRestOfAContainerIsReadHoweverLongItsLogsAreAway(t *testing.T) {
 	for _, gone := range []bool{false, true} {
-		t.Run(fmt.Sprintf("the previous log is another's: %t", gone), func(t *testing.T) {
+		t.Run(fmt.Sprintf("restarted twice: %t", gone), func(t *testing.T) {
 			r := newWorkloadRig(t, webPod("web-1"))
 			c := r.kubelet.container("ns", "web-1", "app")
 			r.kubelet.writeNumbered(c, "first", 1, 2)
@@ -272,26 +273,20 @@ func TestTheRestOfAContainerThatWasGivenUpOnIsReadAheadOfItsSuccessor(t *testing
 			c.status = http.StatusInternalServerError
 			r.kubelet.mu.Unlock()
 			c.current.end()
-			r.h.WaitState(id, logsv2.StateReconnecting)
+			r.advances("the log to be tried often", func() bool { return len(r.reads("web-1")) > 20 })
 			r.kubelet.writeNumbered(c, "first", 3, 2)
 			r.kubelet.rotate(c)
+			restarts, want := 2, []string{"first 000001", "first 000002", "first 000003", "first 000004", "restarted: OOMKilled", "second 000001", "second 000002"}
 			if gone {
 				r.kubelet.rotate(c)
+				restarts, want = 3, []string{"first 000001", "first 000002", "some lines may be missing", "restarted: OOMKilled", "second 000001", "second 000002"}
 			}
 			r.kubelet.writeNumbered(c, "second", 1, 2)
+			pods.Modify(webPod("web-1", restarted("app", restarts, "OOMKilled", 137)))
 			r.kubelet.mu.Lock()
 			c.status = 0
 			r.kubelet.mu.Unlock()
-			restarts := 2
-			if gone {
-				restarts = 3
-			}
-			pods.Modify(webPod("web-1", restarted("app", restarts, "OOMKilled", 137)))
 
-			want := []string{"first 000001", "first 000002", "restarted: OOMKilled", "first 000003", "first 000004", "above: the end of the previous container's log", "second 000001", "second 000002"}
-			if gone {
-				want = []string{"first 000001", "first 000002", "restarted: OOMKilled", "some lines may be missing", "second 000001", "second 000002"}
-			}
 			r.advances("the new container to be read", func() bool { return len(r.h.Texts(id)) >= len(want) })
 			r.h.Advance(time.Minute)
 			got := r.h.Texts(id)
@@ -301,6 +296,132 @@ func TestTheRestOfAContainerThatWasGivenUpOnIsReadAheadOfItsSuccessor(t *testing
 			}
 		})
 	}
+}
+
+// logsAway has every request for the container's log refused until the returned func is called.
+func (r *kindRig) logsAway(c *fakeContainer) func() {
+	set := func(status int) {
+		r.kubelet.mu.Lock()
+		defer r.kubelet.mu.Unlock()
+		c.status = status
+	}
+	set(http.StatusInternalServerError)
+	return func() { set(0) }
+}
+
+// readsAll reads a stream to its end, in the background.
+func readsAll(stream io.ReadCloser) <-chan string {
+	read := make(chan string, 1)
+	go func() {
+		body, _ := io.ReadAll(stream)
+		read <- string(body)
+		_ = stream.Close()
+	}()
+	return read
+}
+
+// What one stream has not read is nothing to another: two follows of one container each read its rest.
+func TestTwoFollowsOfOneContainerEachReadItsRest(t *testing.T) {
+	r := newKindRig(t)
+	c := r.kubelet.container("ns", "web-1", "app")
+	r.kubelet.writeNumbered(c, "first", 1, 2)
+	r.kubelet.setPod(testPod("web-1"))
+	one, err := r.open(r.request("web-1", "app"))
+	require.NoError(t, err)
+	two, err := r.open(r.request("web-1", "app"))
+	require.NoError(t, err)
+
+	back := r.logsAway(c)
+	c.current.end()
+	first, second := readsAll(one), readsAll(two)
+	require.Eventually(t, func() bool { return len(r.kubelet.Requests()) > 3 }, mustHappen, time.Millisecond)
+	r.kubelet.writeNumbered(c, "first", 3, 2)
+	r.kubelet.rotate(c)
+	r.kubelet.setPod(testPod("web-1", restarted("app", 2, "OOMKilled", 137)))
+	back()
+
+	for _, got := range []string{<-first, <-second} {
+		assert.Contains(t, got, "first 000004")
+		assert.NotContains(t, got, "may be missing")
+	}
+}
+
+// A stream that is closed takes what it had not read with it: the next one of the name begins with its own container.
+func TestAFollowThatWasClosedLeavesNothingToTheNext(t *testing.T) {
+	r := newKindRig(t)
+	c := r.kubelet.container("ns", "web-1", "app")
+	r.kubelet.writeNumbered(c, "first", 1, 2)
+	r.kubelet.setPod(testPod("web-1"))
+	stream, err := r.open(r.request("web-1", "app"))
+	require.NoError(t, err)
+	back := r.logsAway(c)
+	c.current.end()
+	read := readsAll(stream)
+	require.Eventually(t, func() bool { return len(r.kubelet.Requests()) > 1 }, mustHappen, time.Millisecond)
+	require.NoError(t, stream.Close())
+	<-read
+	r.kubelet.writeNumbered(c, "first", 3, 2)
+	r.kubelet.rotate(c)
+	r.kubelet.writeNumbered(c, "second", 1, 2)
+	r.kubelet.setPod(testPod("web-1", restarted("app", 2, "OOMKilled", 137)))
+	back()
+
+	next, err := r.open(r.request("web-1", "app", func(req *logsv2.OpenRequest) { req.Source.Instance = containerID("web-1", "app", 2) }))
+	require.NoError(t, err)
+	c.current.exit()
+	body, _ := io.ReadAll(next)
+	require.NoError(t, next.Close())
+
+	assert.NotContains(t, string(body), "first ")
+	assert.NotContains(t, string(body), "may be missing")
+	assert.Contains(t, string(body), "second 000002")
+}
+
+// A Pod that is deleted, and another made under its name, is no restart: the log of the first was read to its end, and has no gap.
+func TestAPodThatIsDeletedAndMadeAgainLeavesNoGap(t *testing.T) {
+	r := newKindRig(t)
+	c := r.kubelet.container("ns", "web-1", "app")
+	r.kubelet.writeNumbered(c, "first", 1, 2)
+	r.kubelet.setPod(testPod("web-1"))
+	stream, err := r.open(r.request("web-1", "app"))
+	require.NoError(t, err)
+
+	again := testPod("web-1", restarted("app", 2, "Error", 1))
+	again.UID = "uid-web-1-again"
+	again.Status.ContainerStatuses[0].LastTerminationState = corev1.ContainerState{}
+	r.kubelet.setPod(again)
+	c.current.exit()
+	body, err := io.ReadAll(stream)
+	require.NoError(t, stream.Close())
+
+	require.NoError(t, err, "the end of the log is the end of the source")
+	assert.Contains(t, string(body), "first 000002")
+	assert.NotContains(t, string(body), "may be missing")
+}
+
+// A read of a Pod that began before a stream ended says nothing of that end, and is not shared with it.
+func TestAReadOfAPodIsSharedOnlyWithThoseWhoAskedBeforeItBegan(t *testing.T) {
+	var reads podReads
+	older, newer := testPod("web-1"), testPod("web-1")
+	early := reads.mark()
+	begun, finish := make(chan struct{}), make(chan struct{})
+	first := make(chan *corev1.Pod, 1)
+	go func() {
+		pod, _ := reads.get("p", early, func() (*corev1.Pod, error) {
+			close(begun)
+			<-finish
+			return older, nil
+		})
+		first <- pod
+	}()
+	<-begun
+	late := reads.mark()
+
+	own, err := reads.get("p", late, func() (*corev1.Pod, error) { return newer, nil })
+	require.NoError(t, err)
+	assert.Same(t, newer, own, "asked after the other read began: it is read for itself")
+	close(finish)
+	assert.Same(t, older, <-first)
 }
 
 // The last words before a crash have no line feed, and they are the ones a person looks for.

@@ -11,7 +11,6 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
-	"golang.org/x/sync/singleflight"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -35,11 +34,8 @@ type logKind struct {
 	// catalogs is where the sessions that follow keep their pods, which tell what the end of the stream of
 	// a container means. The kind reads the pod itself when no session has it.
 	catalogs *liveCatalogs
-	// ended are the containers whose logs were read to their end after they were replaced.
-	ended endedLogs
-	// gaveUp are the containers whose logs could not be read to their end, and gets shares the reads of one Pod that are made at once.
-	gaveUp givenUp
-	gets   singleflight.Group
+	// gets shares the reads of one Pod that the follows of its containers make at once.
+	gets podReads
 }
 
 // openRequest is what a session asks of the log of a container, whichever contract it is of.
@@ -135,9 +131,6 @@ func (k *logKind) stream(base context.Context, log logging.Logger, req openReque
 		defer close(done)
 		sent := false
 		err := k.lend(base, req.route, func(nativeCtx context.Context, client kubernetes.Interface) error {
-			if req.follows() && req.resume != nil && k.ended.reaches(req.instance, req.resume.After) {
-				return errAnotherContainer
-			}
 			body, err := client.CoreV1().Pods(target.namespace).GetLogs(target.pod, logOptions(req)).Stream(nativeCtx)
 			if err != nil {
 				return err
@@ -153,7 +146,6 @@ func (k *logKind) stream(base context.Context, log logging.Logger, req openReque
 				if r.body, err = follow.opened(body); err != nil {
 					return err
 				}
-				follow.inherit()
 				r.reader = follow
 			case req.follow && !req.previous:
 				// The end of the stream of the current container is not always the end of its source.

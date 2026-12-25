@@ -365,17 +365,17 @@ func TestTheFateOfAContainerIsThatOfThePodAsTheCatalogLastSawIt(t *testing.T) {
 	c.podChanged(watch.Added, testPod("p", own))
 	fate, known := c.fate("p", "app")
 	require.True(t, known)
-	assert.Equal(t, containerFate{instance: containerID("p", "app", 1), running: true, started: t0}, fate)
+	assert.Equal(t, containerFate{instance: containerID("p", "app", 1), running: true, started: t0, pod: "uid-p"}, fate)
 	_, known = c.fate("p", "side")
 	assert.False(t, known, "a container the pod does not have")
 
 	c.podChanged(watch.Modified, testPod("p", own, crashLooping("app", "Error", 1)))
 	fate, _ = c.fate("p", "app")
-	assert.Equal(t, containerFate{instance: containerID("p", "app", 1), restarts: true, restarted: true}, fate, "it waits to be started again")
+	assert.Equal(t, containerFate{instance: containerID("p", "app", 1), restarts: true, restarted: true, pod: "uid-p"}, fate, "it waits to be started again")
 
 	c.podChanged(watch.Modified, testPod("p", own, withRestartPolicy(corev1.RestartPolicyNever), exited("app", 1)))
 	fate, _ = c.fate("p", "app")
-	assert.Equal(t, containerFate{instance: containerID("p", "app", 1)}, fate, "it is over")
+	assert.Equal(t, containerFate{instance: containerID("p", "app", 1), pod: "uid-p"}, fate, "it is over")
 
 	c.podChanged(watch.Deleted, testPod("p", own))
 	_, known = c.fate("p", "app")

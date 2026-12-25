@@ -45,14 +45,13 @@ func TestAContainerThatRestartsAtTheLimitKeepsItsSlotAndTheWaitingPodIsNotPromot
 	require.Equal(t, "reconnecting", logtest.StateName(state), "the source keeps its slot: it is not the end of the source")
 	assert.Equal(t, logsv2.StateWaiting, r.h.State(waiting), "and the waiting pod is not promoted into it")
 
-	// The back-off goes on: the source keeps trying and keeps its slot, and a container that exited, whose log was read, is not asked about again.
-	calls, reads := len(r.api.calls()), len(r.reads("web-1"))
+	// The back-off goes on: the source keeps trying and keeps its slot, and the Pod of a container that the watch says has exited is not asked about.
+	calls := len(r.api.calls())
 	for range 8 {
 		r.h.Advance(30 * time.Second)
 		r.h.WaitState(id, logsv2.StateReconnecting)
 	}
 	assert.Len(t, r.api.calls(), calls)
-	assert.Len(t, r.reads("web-1"), reads)
 	assert.Equal(t, logsv2.StateWaiting, r.h.State(waiting))
 
 	// The kubelet starts the new container: a new log and a new ID, and the status says why the old one ended.

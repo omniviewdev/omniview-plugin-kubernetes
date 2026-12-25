@@ -5,6 +5,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 // containerFate is what the end of the follow stream of a container means, from the pod as the plugin
@@ -32,6 +33,8 @@ type containerFate struct {
 	// restarted says that the status holds an earlier end under the name, and started when this container started.
 	restarted bool
 	started   time.Time
+	// pod is the UID of the Pod that the status is of.
+	pod types.UID
 }
 
 // goesOn says whether the end of the stream of the container with this ID is not the end of its source:
@@ -42,7 +45,7 @@ func (f containerFate) goesOn(instance string) bool {
 
 // fate is the fate of the container c of pod, from its status.
 func (c podContainer) fate(pod *corev1.Pod) containerFate {
-	fate := containerFate{instance: c.status.ContainerID, running: c.status.State.Running != nil}
+	fate := containerFate{instance: c.status.ContainerID, running: c.status.State.Running != nil, pod: pod.UID}
 	switch state := c.status.State; {
 	case state.Running != nil:
 		fate.started = state.Running.StartedAt.Time
