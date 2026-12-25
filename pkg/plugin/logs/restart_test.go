@@ -2,6 +2,7 @@ package logs
 
 import (
 	"io"
+	"slices"
 	"testing"
 	"time"
 
@@ -65,7 +66,8 @@ func TestAContainerThatRestartsAtTheLimitKeepsItsSlotAndTheWaitingPodIsNotPromot
 	assert.Equal(t, logsv2.StateStreaming, r.h.State(id))
 	assert.Equal(t, logsv2.StateWaiting, r.h.State(waiting), "the waiting pod never took the slot")
 	assert.Empty(t, r.reads("web-2"), "and was never opened")
-	assert.NotContains(t, r.api.calls(), "get pods", "the catalog knew the pod: it was not read")
+	// The catalog knew the pod, so the end of the stream read nothing. The stream that was opened again did: the catalog may lag what stands under the name.
+	assert.Len(t, slices.DeleteFunc(r.api.calls(), func(call string) bool { return call != "get pods" }), 1)
 }
 
 func TestAContainerOfACompletedJobPodEndsAndFreesItsSlot(t *testing.T) {

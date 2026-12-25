@@ -23,6 +23,9 @@ import (
 // errAnotherIncarnation refuses a resource that is another object by now than the one that was named.
 var errAnotherIncarnation = resourcev2.NewError("NOT_FOUND", "The resource is another object by now.")
 
+// errAnotherContainer refuses, for now, the log of a container that has been replaced under its name (see stillNamed).
+var errAnotherContainer = resourcev2.NewError("UNAVAILABLE", "")
+
 // subject is what a session reads the logs of: a resource of the cluster.
 type subject struct {
 	resource  string

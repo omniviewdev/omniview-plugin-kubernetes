@@ -171,19 +171,31 @@ func (k *logKind) stream(base context.Context, log logging.Logger, req openReque
 	return nil, failure
 }
 
-// stillNamed refuses a log of another Pod than the one of the source. A log is read by the name of its Pod, so nothing
-// of one is released before this has said, of a read that no cache answers, that the name is still of that Pod: a UID
-// never comes back, so it was of it when the log was opened too.
+// stillNamed refuses a log of another Pod than the one of the source, and, of a follow, of another container than the one of the source. A log is read by the
+// name of its Pod and of its container, so nothing of one is released before this has said, of a read that no cache answers, what the names stand for now.
+// A UID never comes back, so the name was of the Pod when the log was opened too.
+//
+// A container does change under its name: it is restarted. The end of a follow may come before the pod watch has told of the restart, and the stream opened
+// again is then of the new container, which the SDK would take for the old one resumed, with lines missing. Such an open fails as one to try again: the watch
+// gives the source its new instance, which is read from its start and says why. The Pod is read where the source holds a UID to read it against, and where a
+// stream is resumed; another open reads no Pod.
 func stillNamed(ctx context.Context, client kubernetes.Interface, req openRequest) error {
-	if req.pod == "" {
+	follows := req.follow && !req.previous && req.instance != ""
+	if req.pod == "" && (!follows || req.resume == nil) {
 		return nil
 	}
 	pod, err := client.CoreV1().Pods(req.target.namespace).Get(ctx, req.target.pod, metav1.GetOptions{})
-	if err != nil {
+	switch {
+	case err != nil && req.pod == "":
+		// No UID to hold the log to: a Pod that cannot be read says nothing of its containers.
+		return nil
+	case err != nil:
 		return err
-	}
-	if pod.UID != req.pod {
+	case req.pod != "" && pod.UID != req.pod:
 		return errAnotherIncarnation
+	}
+	if fate, known := fateInPod(pod, req.target.container); follows && known && fate.instance != "" && fate.instance != req.instance {
+		return errAnotherContainer
 	}
 	return nil
 }

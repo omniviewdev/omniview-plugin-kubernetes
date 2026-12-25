@@ -107,6 +107,17 @@ func newFakeAPI(t *testing.T, objects ...runtime.Object) *fakeAPI {
 			return true, w, nil
 		})
 	}
+	// A GET of a pod answers what the API server holds (setPods), whatever its watch has told so far.
+	api.kube.PrependReactor("get", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
+		api.mu.Lock()
+		defer api.mu.Unlock()
+		name := action.(clienttesting.GetAction).GetName()
+		i := slices.IndexFunc(api.pods, func(pod corev1.Pod) bool { return pod.Name == name })
+		if i < 0 {
+			return false, nil, nil
+		}
+		return true, api.pods[i].DeepCopy(), nil
+	})
 	for _, resource := range []string{"deployments", "statefulsets", "daemonsets", "replicasets", "jobs"} {
 		api.kube.PrependReactor("get", resource, func(clienttesting.Action) (bool, runtime.Object, error) {
 			api.mu.Lock()
