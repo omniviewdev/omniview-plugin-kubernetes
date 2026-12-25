@@ -1,0 +1,81 @@
+types:
+- type: "k8s:/pods"
+  displayName: Pod
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: restarts, kind: number, track: latest}, {name: imagePull, kind: stringMap, track: none}, {name: containerConfig, kind: stringMap, track: none}, {name: crashLoop, kind: stringMap, track: none}, {name: oomKilled, kind: stringMap, track: none}, {name: unschedulable, kind: stringMap, track: none}, {name: ownerKind, kind: string, track: none}, {name: ownerName, kind: string, track: none}]
+now: 2026-12-01T00:00:00Z
+subjects:
+- id: no-image
+  type: "k8s:/pods"
+  provider: kubernetes
+  address: {id: no-image, scope: {namespace: shop}}
+  facts: {"restarts": 0, "imagePull": {"container": "app", "image": "shop/app:nope", "reason": "ImagePullBackOff", "since": "2026-11-30T23:30:00Z"}, "ownerKind": "Deployment", "ownerName": "web"}
+- id: no-secret
+  type: "k8s:/pods"
+  provider: kubernetes
+  address: {id: no-secret, scope: {namespace: shop}}
+  facts: {"restarts": 0, "containerConfig": {"container": "app", "detail": "secret \"db\" not found", "since": "2026-11-30T23:30:00Z"}, "ownerKind": "Deployment", "ownerName": "web"}
+# Listed by its cause, not by the number of its restarts too.
+- id: looping
+  type: "k8s:/pods"
+  provider: kubernetes
+  address: {id: looping, scope: {namespace: shop}}
+  facts: {"restarts": 9, "crashLoop": {"container": "app", "exitCode": "1", "since": "2026-11-30T23:58:00Z"}, "ownerKind": "Deployment", "ownerName": "web"}
+- id: out-of-memory
+  type: "k8s:/pods"
+  provider: kubernetes
+  address: {id: out-of-memory, scope: {namespace: shop}}
+  facts: {"restarts": 3, "oomKilled": {"container": "app", "since": "2026-11-30T23:40:00Z"}, "ownerKind": "Deployment", "ownerName": "web"}
+- id: no-node
+  type: "k8s:/pods"
+  provider: kubernetes
+  address: {id: no-node, scope: {namespace: shop}}
+  facts: {"restarts": 0, "unschedulable": {"detail": "0/3 nodes are available: 3 Insufficient cpu.", "since": "2026-11-30T23:50:00Z"}, "ownerKind": "Deployment", "ownerName": "web"}
+# A loop that is long over says nothing but how often the Pod restarted.
+- id: restarted-once-upon
+  type: "k8s:/pods"
+  provider: kubernetes
+  address: {id: restarted-once-upon, scope: {namespace: shop}}
+  facts: {"restarts": 9, "crashLoop": {"container": "app", "exitCode": "1", "since": "2026-11-29T00:00:00Z"}, "ownerKind": "Deployment", "ownerName": "web"}
+expect:
+- {subject: no-image, check: kubernetes/pod.restarts, outcome: clear}
+- {subject: no-image, check: kubernetes/pod.image-pull, outcome: fire, message: "The image shop/app:nope of container app cannot be pulled (ImagePullBackOff).", evidence: {"ownerKind": "Deployment", "ownerName": "web", "container": "app", "image": "shop/app:nope", "reason": "ImagePullBackOff"}}
+- {subject: no-image, check: kubernetes/pod.container-config, outcome: clear}
+- {subject: no-image, check: kubernetes/pod.crash-loop, outcome: clear}
+- {subject: no-image, check: kubernetes/pod.oom-killed, outcome: clear}
+- {subject: no-image, check: kubernetes/pod.unschedulable, outcome: clear}
+- {subject: no-secret, check: kubernetes/pod.restarts, outcome: clear}
+- {subject: no-secret, check: kubernetes/pod.image-pull, outcome: clear}
+- {subject: no-secret, check: kubernetes/pod.container-config, outcome: fire, message: "Container app cannot be started: secret \"db\" not found"}
+- {subject: no-secret, check: kubernetes/pod.crash-loop, outcome: clear}
+- {subject: no-secret, check: kubernetes/pod.oom-killed, outcome: clear}
+- {subject: no-secret, check: kubernetes/pod.unschedulable, outcome: clear}
+- {subject: looping, check: kubernetes/pod.restarts, outcome: clear}
+- {subject: looping, check: kubernetes/pod.image-pull, outcome: clear}
+- {subject: looping, check: kubernetes/pod.container-config, outcome: clear}
+- {subject: looping, check: kubernetes/pod.crash-loop, outcome: fire, message: "Container app keeps stopping, the last time with exit code 1."}
+- {subject: looping, check: kubernetes/pod.oom-killed, outcome: clear}
+- {subject: looping, check: kubernetes/pod.unschedulable, outcome: clear}
+- {subject: out-of-memory, check: kubernetes/pod.restarts, outcome: clear}
+- {subject: out-of-memory, check: kubernetes/pod.image-pull, outcome: clear}
+- {subject: out-of-memory, check: kubernetes/pod.container-config, outcome: clear}
+- {subject: out-of-memory, check: kubernetes/pod.crash-loop, outcome: clear}
+- {subject: out-of-memory, check: kubernetes/pod.oom-killed, outcome: fire, message: "Container app is killed again and again because memory ran out."}
+- {subject: out-of-memory, check: kubernetes/pod.unschedulable, outcome: clear}
+- {subject: no-node, check: kubernetes/pod.restarts, outcome: clear}
+- {subject: no-node, check: kubernetes/pod.image-pull, outcome: clear}
+- {subject: no-node, check: kubernetes/pod.container-config, outcome: clear}
+- {subject: no-node, check: kubernetes/pod.crash-loop, outcome: clear}
+- {subject: no-node, check: kubernetes/pod.oom-killed, outcome: clear}
+- {subject: no-node, check: kubernetes/pod.unschedulable, outcome: fire, message: "No node can take the Pod: 0/3 nodes are available: 3 Insufficient cpu."}
+- {subject: restarted-once-upon, check: kubernetes/pod.restarts, outcome: fire}
+- {subject: restarted-once-upon, check: kubernetes/pod.image-pull, outcome: clear}
+- {subject: restarted-once-upon, check: kubernetes/pod.container-config, outcome: clear}
+- {subject: restarted-once-upon, check: kubernetes/pod.crash-loop, outcome: clear}
+- {subject: restarted-once-upon, check: kubernetes/pod.oom-killed, outcome: clear}
+- {subject: restarted-once-upon, check: kubernetes/pod.unschedulable, outcome: clear}

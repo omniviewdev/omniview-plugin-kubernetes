@@ -1,0 +1,148 @@
+package facts
+
+import (
+	"strconv"
+	"unicode/utf8"
+
+	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+)
+
+// The facts of what stops a Pod, one for each cause, which the checks of the plugin read in place of the Pod. A Pod that nothing stops has none, and no name
+// of what it is of either: a healthy Pod costs a check nothing and its facts nothing. Each holds the time that says for how long, which the check judges, so
+// that a fact changes only when the Pod does. What a finding says of one holds nothing that changes while the problem stays, such as the count of restarts: a
+// host ends a snooze by that.
+const (
+	ImagePull       = "imagePull"
+	ContainerConfig = "containerConfig"
+	CrashLoop       = "crashLoop"
+	OOMKilled       = "oomKilled"
+	Unschedulable   = "unschedulable"
+)
+
+var problemFields = func() []resource.FactField {
+	fields := []resource.FactField{
+		{Name: ImagePull, Description: "A container whose image cannot be pulled: container, image, reason and, as since, when the Pod was made."},
+		{Name: ContainerConfig, Description: "A container that cannot be created or run: container, detail and, as since, when the Pod was made."},
+		{Name: CrashLoop, Description: "A container that was started three times or more and stopped for another reason than memory: container, exitCode and, as since, its last end."},
+		{Name: OOMKilled, Description: "A container that was started twice or more and last stopped for want of memory: container and, as since, its last end."},
+		{Name: Unschedulable, Description: "A Pod that no node can take: detail and, as since, since when."},
+		{Name: OwnerKind, Description: "Kind of what a Pod with a problem is of: its controller, or the Deployment or Rollout above its ReplicaSet."},
+		{Name: OwnerName, Description: "Name of what a Pod with a problem is of."},
+	}
+	for i := range fields {
+		fields[i].Kind, fields[i].Track = resource.FactKindStringMap, resource.FactTrackNone
+		if fields[i].Name == OwnerKind || fields[i].Name == OwnerName {
+			fields[i].Kind = resource.FactKindString
+		}
+	}
+	return fields
+}()
+
+// podProblems puts the facts of what stops a Pod. A Pod that is being deleted or has run to its end is stopped by nothing.
+func podProblems(object, metadata map[string]any, facts map[string]resource.FactValue) {
+	status, _ := object["status"].(map[string]any)
+	if phase, _ := status["phase"].(string); metadata["deletionTimestamp"] != nil || phase == "Succeeded" || phase == "Failed" {
+		return
+	}
+	found := false
+	put := func(name string, values map[string]string) {
+		for key, value := range values {
+			values[key] = factText(value)
+		}
+		facts[name], found = resource.StringMapFact(values), true
+	}
+	missing := func(name string) bool { _, ok := facts[name]; return !ok }
+	// Init containers first: what stops a Pod early stops it there.
+	for _, field := range [...]string{"initContainerStatuses", "containerStatuses"} {
+		statuses, _ := status[field].([]any)
+		if len(statuses) > maxContainers {
+			continue
+		}
+		for _, value := range statuses {
+			container, _ := value.(map[string]any)
+			state, _ := container["state"].(map[string]any)
+			waiting, _ := state["waiting"].(map[string]any)
+			last, _ := container["lastState"].(map[string]any)
+			ended, _ := last["terminated"].(map[string]any)
+			stopped, _ := state["terminated"].(map[string]any)
+			reason := text(waiting, "reason")
+			// A command that cannot be run is one problem, whether the kubelet is trying it or waiting to: it is not a loop besides.
+			if state["running"] == nil && (reason == "RunContainerError" || text(ended, "reason") == "StartError" || text(stopped, "reason") == "StartError") {
+				if missing(ContainerConfig) {
+					put(ContainerConfig, map[string]string{"container": text(container, "name"), "detail": "the runtime cannot run its command.", "since": text(metadata, "creationTimestamp")})
+				}
+				continue
+			}
+			switch reason {
+			case "ImagePullBackOff", "ErrImagePull", "InvalidImageName", "ErrImageNeverPull":
+				// The kubelet says these two by turns of one image that it cannot get.
+				if reason == "ErrImagePull" {
+					reason = "ImagePullBackOff"
+				}
+				if missing(ImagePull) {
+					put(ImagePull, map[string]string{"container": text(container, "name"), "image": text(container, "image"), "reason": reason, "since": text(metadata, "creationTimestamp")})
+				}
+			case "CreateContainerConfigError", "CreateContainerError":
+				if missing(ContainerConfig) {
+					// The words of a missing Secret or ConfigMap are the same each time; the runtime's may name the attempt.
+					detail := text(waiting, "message")
+					if reason != "CreateContainerConfigError" || detail == "" {
+						detail = "the runtime cannot create it."
+					}
+					put(ContainerConfig, map[string]string{"container": text(container, "name"), "detail": detail, "since": text(metadata, "creationTimestamp")})
+				}
+			}
+			restarts, _ := count(container, "restartCount")
+			if restarts < 2 {
+				continue
+			}
+			since := text(ended, "finishedAt")
+			switch {
+			case since == "":
+			case text(ended, "reason") == "OOMKilled":
+				if missing(OOMKilled) {
+					put(OOMKilled, map[string]string{"container": text(container, "name"), "since": since})
+				}
+			case restarts >= 3 && missing(CrashLoop):
+				exit, _ := integer(ended["exitCode"])
+				put(CrashLoop, map[string]string{"container": text(container, "name"), "exitCode": strconv.FormatInt(exit, 10), "since": since})
+			}
+		}
+	}
+	conditions, _ := status["conditions"].([]any)
+	for _, value := range conditions {
+		condition, _ := value.(map[string]any)
+		if condition["type"] != "PodScheduled" || condition["status"] != "False" || condition["reason"] != "Unschedulable" {
+			continue
+		}
+		if since := text(condition, "lastTransitionTime"); since != "" {
+			detail := text(condition, "message")
+			if detail == "" {
+				detail = "Unschedulable"
+			}
+			put(Unschedulable, map[string]string{"detail": detail, "since": since})
+		}
+		break
+	}
+	if found {
+		podOwner(metadata, facts)
+	}
+}
+
+func text(object map[string]any, key string) string {
+	value, _ := object[key].(string)
+	return value
+}
+
+// factText is value cut to what a fact holds, between two characters.
+func factText(value string) string {
+	if len(value) <= resource.MaxFactTextBytes {
+		return value
+	}
+	const cut = "…"
+	end := resource.MaxFactTextBytes - len(cut)
+	for !utf8.RuneStart(value[end]) {
+		end--
+	}
+	return value[:end] + cut
+}

@@ -1,0 +1,81 @@
+types:
+- type: "k8s:/pods"
+  displayName: Pod
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: restarts, kind: number, track: latest}, {name: imagePull, kind: stringMap, track: none}, {name: containerConfig, kind: stringMap, track: none}, {name: crashLoop, kind: stringMap, track: none}, {name: oomKilled, kind: stringMap, track: none}, {name: unschedulable, kind: stringMap, track: none}, {name: ownerKind, kind: string, track: none}, {name: ownerName, kind: string, track: none}]
+now: 2026-12-01T00:00:00Z
+subjects:
+# A Pod that nothing stops has no fact of a problem.
+- id: healthy
+  type: "k8s:/pods"
+  provider: kubernetes
+  address: {id: healthy, scope: {namespace: shop}}
+  facts: {"restarts": 0}
+# The first moments of a start are no problem, whatever they look like.
+- id: first-pull
+  type: "k8s:/pods"
+  provider: kubernetes
+  address: {id: first-pull, scope: {namespace: shop}}
+  facts: {"restarts": 0, "imagePull": {"container": "app", "image": "shop/app:1", "reason": "ErrImagePull", "since": "2026-12-01T00:00:00Z"}, "ownerKind": "Deployment", "ownerName": "web"}
+- id: first-secret
+  type: "k8s:/pods"
+  provider: kubernetes
+  address: {id: first-secret, scope: {namespace: shop}}
+  facts: {"restarts": 0, "containerConfig": {"container": "app", "detail": "CreateContainerConfigError", "since": "2026-12-01T00:00:00Z"}, "ownerKind": "Deployment", "ownerName": "web"}
+- id: recovered
+  type: "k8s:/pods"
+  provider: kubernetes
+  address: {id: recovered, scope: {namespace: shop}}
+  facts: {"restarts": 4, "crashLoop": {"container": "app", "exitCode": "1", "since": "2026-11-30T23:30:00Z"}, "ownerKind": "Deployment", "ownerName": "web"}
+- id: fed-again
+  type: "k8s:/pods"
+  provider: kubernetes
+  address: {id: fed-again, scope: {namespace: shop}}
+  facts: {"restarts": 2, "oomKilled": {"container": "app", "since": "2026-11-30T22:30:00Z"}, "ownerKind": "Deployment", "ownerName": "web"}
+- id: waiting-for-a-node
+  type: "k8s:/pods"
+  provider: kubernetes
+  address: {id: waiting-for-a-node, scope: {namespace: shop}}
+  facts: {"restarts": 0, "unschedulable": {"detail": "Unschedulable", "since": "2026-11-30T23:58:00Z"}, "ownerKind": "Deployment", "ownerName": "web"}
+expect:
+- {subject: healthy, check: kubernetes/pod.restarts, outcome: clear}
+- {subject: healthy, check: kubernetes/pod.image-pull, outcome: clear}
+- {subject: healthy, check: kubernetes/pod.container-config, outcome: clear}
+- {subject: healthy, check: kubernetes/pod.crash-loop, outcome: clear}
+- {subject: healthy, check: kubernetes/pod.oom-killed, outcome: clear}
+- {subject: healthy, check: kubernetes/pod.unschedulable, outcome: clear}
+- {subject: first-pull, check: kubernetes/pod.restarts, outcome: clear}
+- {subject: first-pull, check: kubernetes/pod.image-pull, outcome: clear}
+- {subject: first-pull, check: kubernetes/pod.container-config, outcome: clear}
+- {subject: first-pull, check: kubernetes/pod.crash-loop, outcome: clear}
+- {subject: first-pull, check: kubernetes/pod.oom-killed, outcome: clear}
+- {subject: first-pull, check: kubernetes/pod.unschedulable, outcome: clear}
+- {subject: first-secret, check: kubernetes/pod.restarts, outcome: clear}
+- {subject: first-secret, check: kubernetes/pod.image-pull, outcome: clear}
+- {subject: first-secret, check: kubernetes/pod.container-config, outcome: clear}
+- {subject: first-secret, check: kubernetes/pod.crash-loop, outcome: clear}
+- {subject: first-secret, check: kubernetes/pod.oom-killed, outcome: clear}
+- {subject: first-secret, check: kubernetes/pod.unschedulable, outcome: clear}
+- {subject: recovered, check: kubernetes/pod.restarts, outcome: clear}
+- {subject: recovered, check: kubernetes/pod.image-pull, outcome: clear}
+- {subject: recovered, check: kubernetes/pod.container-config, outcome: clear}
+- {subject: recovered, check: kubernetes/pod.crash-loop, outcome: clear}
+- {subject: recovered, check: kubernetes/pod.oom-killed, outcome: clear}
+- {subject: recovered, check: kubernetes/pod.unschedulable, outcome: clear}
+- {subject: fed-again, check: kubernetes/pod.restarts, outcome: clear}
+- {subject: fed-again, check: kubernetes/pod.image-pull, outcome: clear}
+- {subject: fed-again, check: kubernetes/pod.container-config, outcome: clear}
+- {subject: fed-again, check: kubernetes/pod.crash-loop, outcome: clear}
+- {subject: fed-again, check: kubernetes/pod.oom-killed, outcome: clear}
+- {subject: fed-again, check: kubernetes/pod.unschedulable, outcome: clear}
+- {subject: waiting-for-a-node, check: kubernetes/pod.restarts, outcome: clear}
+- {subject: waiting-for-a-node, check: kubernetes/pod.image-pull, outcome: clear}
+- {subject: waiting-for-a-node, check: kubernetes/pod.container-config, outcome: clear}
+- {subject: waiting-for-a-node, check: kubernetes/pod.crash-loop, outcome: clear}
+- {subject: waiting-for-a-node, check: kubernetes/pod.oom-killed, outcome: clear}
+- {subject: waiting-for-a-node, check: kubernetes/pod.unschedulable, outcome: clear}
