@@ -260,6 +260,32 @@ func TestAReaderKeepsItsPartWhenTheWideWatchIsWithdrawn(t *testing.T) {
 	}
 }
 
+// Between the moment that a changed record is due and the start of its read, the row waits as well.
+func TestAChangeIsNotToldBeforeItsPayloadIsRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		server := filled(t, 1)
+		reader := between(t, server, func(*http.Request) int { return 0 })
+		w := followed(t, reader, Scope{})
+		settled(t, w)
+		synctest.Wait()
+		reader.filling.stop() // Its work is done by hand below.
+		synctest.Wait()
+		server.Put(helmtest.Release("team", "app-0000", 2, "deployed", nil))
+		time.Sleep(settle)
+		synctest.Wait()
+		reader.mu.Lock()
+		due, _ := reader.changed(time.Now())
+		reader.mu.Unlock()
+		if keys, _, _, err := w.take(); err != nil || len(due) != 1 || len(keys) != 0 {
+			t.Fatalf("%v is due, and %v is told already, %v", due, w.Rows(keys), err)
+		}
+		reader.named(t.Context(), due, func(k Key) map[int]mark { reader.mu.Lock(); defer reader.mu.Unlock(); return reader.followed(k) })
+		if keys, _, _, _ := w.take(); len(keys) != 1 || w.Rows(keys)[0].Payload != PayloadRead {
+			t.Errorf("%+v", w.Rows(keys))
+		}
+	})
+}
+
 // Nobody tells a reader that its right was withdrawn while its watch is open. The watch ends after a while for that.
 func TestAWatchIsOpenedAgainEveryFewMinutes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

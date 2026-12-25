@@ -377,6 +377,7 @@ func (r *Reader) named(ctx context.Context, keys []Key, stored func(Key) map[int
 func (r *Reader) row(ctx context.Context, k Key, revision int, at mark) (bool, error) {
 	for {
 		r.mu.Lock()
+		delete(r.due, k)
 		if held, ok := r.rows[k]; at.mislabeled || ok && held.revision == revision && held.mark == at {
 			r.mu.Unlock()
 			return true, nil
@@ -491,6 +492,7 @@ func (r *Reader) changed(now time.Time) (keys []Key, pause time.Duration) {
 		if stored := r.followed(k); stored != nil {
 			if missing, _ := r.missing(k, stored); missing {
 				keys = append(keys, k)
+				r.due[k] = struct{}{} // A row that is told before the read is claimed would only flicker.
 				continue
 			}
 		}
