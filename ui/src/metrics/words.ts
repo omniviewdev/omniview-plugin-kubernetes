@@ -1,4 +1,4 @@
-import { formatUnit, type MeterReference, type SignalStatus, type UnitId } from '@omniviewdev/kit';
+import { formatTime, formatUnit, type MeterReference, type SignalStatus, type UnitId } from '@omniviewdev/kit';
 import type { SignalResult } from '@omniviewdev/runtime/ui/v2';
 
 // What the pages say of CPU and memory: the signals they read, and why a value is not there. A value that is absent is a dash with its reason, never 0.
@@ -42,6 +42,13 @@ export type MetricRead =
 export function currentRead({ status, series }: SignalResult): MetricRead {
   const value = status === 'ok' ? series[0]?.values[0] : undefined;
   return value === undefined || value === null ? { kind: 'none', reason: CURRENT_WORDS[status] } : { kind: 'value', value };
+}
+
+/** When an old value was read, after "Read": the clock, with the day where that is not today. A time, not an age, which would have to be drawn again to stay true. */
+export function readWhen(readAt: number): string {
+  const day = formatTime(readAt, 'date');
+  const clock = formatTime(readAt, 'time').slice(0, 5);
+  return day === formatTime(Date.now(), 'date') ? `at ${clock}` : `at ${day} ${clock}`;
 }
 
 /**
