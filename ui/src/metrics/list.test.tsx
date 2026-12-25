@@ -44,6 +44,8 @@ function answer(results: Readonly<Record<string, Readonly<Record<string, SignalR
     isFetching: false,
     error: undefined,
     refresh: async () => undefined,
+    off: false,
+    lastOf: () => undefined,
     ...over,
   } satisfies TableSignalDemand;
 }
@@ -187,6 +189,24 @@ describe('the CPU and Memory columns', () => {
     show(podDefinition, [pod('web', [{}])]);
 
     expect(said('web')).toEqual(['CPU, reading', 'Memory, reading']);
+  });
+
+  /** The last value the window holds of the CPU of `web`, and none of its memory. */
+  const lastCpu = (old: boolean): TableSignalDemand['lastOf'] => (body, signal) =>
+    (body as KindRow).name === 'web' && signal === 'cpu.usage' ? { result: sample(0.12), readAt: Date.now() - 120_000, old } : undefined;
+
+  it('says live metrics are off where nothing was read, and shows what was with its age', () => {
+    answer({}, { off: true, lastOf: lastCpu(true) });
+    show(podDefinition, [pod('web', [{ limits: { cpu: '500m' } }])]);
+
+    expect(said('web')).toEqual(['CPU, 120 mCPU, read 2m ago: 24% of limit (500 mCPU); Limit 500 mCPU', 'No value: Live metrics are off.']);
+  });
+
+  it('shows the last value while a read has no answer yet', () => {
+    answer({}, { isLoadingFor: () => true, lastOf: lastCpu(false) });
+    show(podDefinition, [pod('web', [{}])]);
+
+    expect(said('web')).toEqual(['CPU, 120 mCPU', 'Memory, reading']);
   });
 
   it('the demand names the two signals, no window, and only mounted rows', () => {

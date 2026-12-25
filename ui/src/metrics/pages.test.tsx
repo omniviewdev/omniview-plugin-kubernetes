@@ -17,6 +17,7 @@ const host = vi.hoisted(() => ({
   current: {} as Record<string, unknown>,
   history: {} as Record<string, unknown>,
   last: {} as Record<string, unknown>,
+  off: false,
   phase: 'ready' as string,
 }));
 
@@ -37,6 +38,7 @@ vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
         stale: false,
         resultOf: (_subject, signal) => results[signal] as SignalResult | undefined,
         refresh: () => undefined,
+        off: host.off,
         lastOf: (_subject, signal) => host.last[signal] as ReturnType<SignalQuery['lastOf']>,
       };
     },
@@ -107,6 +109,7 @@ beforeEach(() => {
   host.asked.length = 0;
   host.phase = 'ready';
   host.last = {};
+  host.off = false;
   host.current = { 'cpu.usage': series([0.12]), 'memory.working_set': series([96 * 1024 ** 2]) };
   host.history = both(series([0.1, 0.2]));
 });
@@ -180,9 +183,17 @@ describe('CPU and memory on the Pod page', () => {
     host.current = {};
     host.phase = 'loading';
     expect(usage()).toMatchObject([{ pending: true, value: undefined }, { pending: true, value: undefined }]);
-    cleanup();
+  });
+
+  it('says live metrics are off, of the value and of the history, where the person switched them off', () => {
+    host.current = {};
+    host.history = {};
     host.phase = 'idle';
+    host.off = true;
+
     expect(usage()).toMatchObject([{ note: 'Live metrics are off.', value: undefined }, { note: 'Live metrics are off.', value: undefined }]);
+    cleanup();
+    expect(section(podSections(), 'history')).toMatchObject({ rows: [{ label: 'History', cell: { text: 'Live metrics are off.' } }] });
   });
 
   it('shows what this window last read of the Pod while there is no answer, with its age once it is old', () => {
