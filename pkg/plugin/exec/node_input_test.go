@@ -8,8 +8,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -79,54 +82,132 @@ func shellServer(t *testing.T) (*clients.ClientSet, <-chan string) {
 	return &clients.ClientSet{Clientset: kube, KubeClient: kube, StreamingClientset: kube, RESTConfig: config}, sent
 }
 
-// What is typed into a terminal that waits for the answer is thrown away: none of it reaches the root shell after the yes.
-func TestKeysTypedWhileTheTerminalWaitsNeverReachTheShell(t *testing.T) {
+// testClock is the clock the drop of typed input goes by, moved by the test alone; read says that it was looked at.
+func testClock(t *testing.T) (advance func(time.Duration), read <-chan struct{}) {
+	t.Helper()
+	var passed atomic.Int64
+	looked := make(chan struct{}, 1)
+	start, old := time.Unix(0, 0), inputNow
+	inputNow = func() time.Time {
+		select {
+		case looked <- struct{}{}:
+		default:
+		}
+		return start.Add(time.Duration(passed.Load()))
+	}
+	t.Cleanup(func() { inputNow = old })
+	return func(d time.Duration) { passed.Add(int64(d)) }, looked
+}
+
+// What is typed into a terminal that waits, and what is still being typed as the shell opens, is thrown away: none of it
+// reaches the root shell, not even the end of a line.
+func TestKeysTypedBeforeTheShellIsOpenNeverReachIt(t *testing.T) {
 	records(t)
+	advance, looked := testClock(t)
+	shell := openOnAPTY(t)
+	shell.until(t, "takes no input until the shell is open")
+	shell.types(t, "rm -rf /tmp/x\n")
+	shell.types(t, "echo ")
+	require.True(t, confirm(t.Context(), startKey("kind", "a1"), defaultStart))
+	ready := shell.ready()
+	select {
+	case <-looked: // the switch: the input has to be quiet now
+	case <-ready:
+		t.Fatal("the shell opened without waiting for the input to be quiet")
+	}
+	for _, piece := range []string{"rm -rf", " /tmp/y", "\n"} {
+		advance(50 * time.Millisecond)
+		shell.types(t, piece)
+	}
+	advance(time.Second)
+	<-ready
+	shell.types(t, "go\n")
+	assert.Equal(t, "go\n", <-shell.sent)
+}
+
+// A person who goes on typing keeps the shell from opening, and closing the tab ends the wait.
+func TestTheWaitForQuietEndsWithTheSession(t *testing.T) {
+	records(t)
+	_, looked := testClock(t) // the clock never moves: the input is never quiet long enough
+	shell := openOnAPTY(t)
+	shell.until(t, "takes no input until the shell is open")
+	require.True(t, confirm(t.Context(), startKey("kind", "a1"), defaultStart))
+	select {
+	case <-looked:
+	case <-shell.ready():
+		t.Fatal("the shell opened without waiting for the input to be quiet")
+	}
+	shell.close()
+	<-shell.stop
+}
+
+type ptyShell struct {
+	keys  *os.File // the terminal's end that the person types into and reads
+	sent  <-chan string
+	stop  chan error
+	close context.CancelFunc
+	lines chan string
+	seen  strings.Builder
+}
+
+func (s *ptyShell) types(t *testing.T, words string) {
+	t.Helper()
+	_, err := io.WriteString(s.keys, words)
+	require.NoError(t, err)
+}
+
+func (s *ptyShell) until(t *testing.T, words string) {
+	t.Helper()
+	for !strings.Contains(s.seen.String(), words) {
+		piece, ok := <-s.lines
+		require.True(t, ok, s.seen.String())
+		s.seen.WriteString(piece)
+	}
+}
+
+// ready is closed when the shell's first words are on the terminal. It is asked once: nothing else reads the terminal from here on.
+func (s *ptyShell) ready() <-chan struct{} {
+	shown := make(chan struct{})
+	go func() {
+		for !strings.Contains(s.seen.String(), "ready") {
+			piece, ok := <-s.lines
+			if !ok {
+				return
+			}
+			s.seen.WriteString(piece)
+		}
+		close(shown)
+	}()
+	return shown
+}
+
+// openOnAPTY opens a Node shell's terminal on a PTY as the SDK makes one for a session.
+func openOnAPTY(t *testing.T) *ptyShell {
+	t.Helper()
 	native, sent := shellServer(t)
-	terminal, err := exec.NewRealTerminalFactory()() // a PTY as the SDK makes one for a session
+	terminal, err := exec.NewRealTerminalFactory()()
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = terminal.Close() })
-	keys := terminal.MasterFd()
-	shown := make(chan string, 64)
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	shell := &ptyShell{keys: terminal.MasterFd(), sent: sent, stop: make(chan error, 1), close: cancel, lines: make(chan string, 64)}
 	go func() {
 		piece := make([]byte, 512)
 		for {
-			n, err := keys.Read(piece)
+			n, err := shell.keys.Read(piece)
 			if n > 0 {
-				shown <- string(piece[:n])
+				shell.lines <- string(piece[:n])
 			}
 			if err != nil {
-				close(shown)
+				close(shell.lines)
 				return
 			}
 		}
 	}()
-	var screen strings.Builder
-	until := func(words string) {
-		t.Helper()
-		for !strings.Contains(screen.String(), words) {
-			piece, ok := <-shown
-			require.True(t, ok, screen.String())
-			screen.WriteString(piece)
-		}
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
 	borrow := func(_ context.Context, _ resourcev2.AccessRoute, use func(context.Context, *clients.ClientSet) error) error {
 		return use(t.Context(), native)
 	}
 	pc := &types.PluginContext{Context: ctx, PluginConfig: nodeShellProvider(t, nil), Connection: &types.Connection{ID: "kind"}}
-	stop := make(chan error, 1)
-	require.NoError(t, nodeSessionHandler(borrow)(pc, nodeShellOpts("kind", "a1"), terminal.SlaveFd(), stop, attachedTab()))
-
-	until("takes no input until the shell is open")
-	_, err = io.WriteString(keys, "rm -rf /tmp/x\n")
-	require.NoError(t, err)
-	require.True(t, confirm(t.Context(), startKey("kind", "a1"), defaultStart))
-	until("ready")
-	_, err = io.WriteString(keys, "go\n")
-	require.NoError(t, err)
-	assert.Equal(t, "go\n", <-sent)
-	cancel()
-	<-stop
+	require.NoError(t, nodeSessionHandler(borrow)(pc, nodeShellOpts("kind", "a1"), terminal.SlaveFd(), shell.stop, attachedTab()))
+	return shell
 }

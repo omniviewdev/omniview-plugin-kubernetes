@@ -3,6 +3,7 @@ package exec
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"maps"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
@@ -293,4 +295,30 @@ func TestAYesAsTheTerminalClosesSaysNothingWasStarted(t *testing.T) {
 			assert.Zero(t, creates(kube))
 		})
 	}
+}
+
+// The Node is read to see that it is the one the person was asked about: a read that fails says nothing of that.
+func TestANodeThatCannotBeReadGetsNoPod(t *testing.T) {
+	records(t)
+	kube := askedCluster()
+	kube.PrependReactor("get", "nodes", func(clienttesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewInternalError(errors.New("boom"))
+	})
+	shell := waiting(t, kube, nodeShellProvider(t, nil), nodeShellOpts("kind", "a1"))
+	assert.False(t, confirm(t.Context(), startKey("kind", "a1"), defaultStart))
+	assert.Contains(t, shell.end(t), "Could not check the Node · worker-1")
+	assert.Zero(t, creates(kube))
+}
+
+// The action that carries the yes has a deadline: once it has ended, the start it was for is over too.
+func TestAnActionThatEndedStopsItsStart(t *testing.T) {
+	records(t)
+	kube := askedCluster()
+	asked, timeOut := context.WithCancel(t.Context())
+	defer timeOut()
+	kube.PrependReactor("get", "nodes", func(clienttesting.Action) (bool, runtime.Object, error) { timeOut(); return false, nil, nil })
+	shell := waiting(t, kube, nodeShellProvider(t, nil), nodeShellOpts("kind", "a1"))
+	assert.False(t, confirm(asked, startKey("kind", "a1"), defaultStart))
+	assert.Contains(t, shell.end(t), "Not started · the request ran out of time")
+	assert.Zero(t, creates(kube))
 }

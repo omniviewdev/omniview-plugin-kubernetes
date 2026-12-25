@@ -25,6 +25,8 @@ type Answer struct {
 	Start    Start
 	Approved bool
 	Words    string
+	// Asked is the action's context, of an approved start: once it has ended there is no start any more.
+	Asked context.Context
 }
 
 // Wait is one terminal that waits.
@@ -72,7 +74,7 @@ func Confirm(ctx context.Context, key Key, start Start) (started bool, err error
 		return false, nil
 	}
 	w := found.(*Wait)
-	w.answer <- Answer{Start: start, Approved: true}
+	w.answer <- Answer{Start: start, Approved: true, Asked: ctx}
 	select {
 	case <-w.done:
 		return w.started, nil

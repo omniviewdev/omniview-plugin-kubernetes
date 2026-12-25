@@ -102,7 +102,7 @@ func TestNodeShellOnACluster(t *testing.T) {
 		require.Eventually(t, func() bool {
 			input <- exec.StreamInput{SessionID: id, Data: []byte("echo " + mark + "-$((6*7))\n")}
 			return strings.Contains(shown(), mark+"-42\r\n")
-		}, 60*time.Second, 500*time.Millisecond, shown())
+		}, 60*time.Second, 2*time.Second, shown()) // further apart than the quiet the shell opens after
 	}
 	if namespace := os.Getenv("OMNIVIEW_NODE_SHELL_ORPHAN"); namespace != "" { // the plugin that the last step kills
 		require.NoError(t, provider.SetSettings(map[string]any{nodeShellNamespaceID: namespace}))

@@ -111,8 +111,8 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 		detached = native.StreamingClientset.CoreV1().Pods(namespace)
 	}
 	sizes, attached := latestSize(leased, resize)
-	takeInput := dropTyped(tty) // nothing typed until the shell is open reaches it
-	defer takeInput()
+	quietInput, stopInput := dropTyped(tty) // nothing typed until the shell is open reaches it
+	defer stopInput()
 	started()
 	select { // the host attaches before the tab's first resize: nothing is told to a terminal that is not there yet
 	case <-attached:
@@ -123,7 +123,7 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 
 	tell := func(line string) error { _, err := tty.WriteString(line + "\r\n"); return err }
 	_ = tell("Waiting for your answer to Omniview's question · " + nodeName + "\r\nThis terminal takes no input until the shell is open.")
-	answered := nodewait.Answer{Words: nodewait.NotStarted}
+	answered := nodewait.Answer{Words: nodewait.NotStarted, Asked: context.Background()}
 	select {
 	case answered = <-pending.Answer():
 	case <-time.After(debugAddLimit): // the host's question has ended by now
@@ -141,6 +141,12 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 	if nowImage, nowNamespace := nodeShellConfig(ctx, connection); answered.Start != (nodewait.Start{Image: image, Namespace: namespace}) || answered.Start != (nodewait.Start{Image: nowImage, Namespace: nowNamespace}) {
 		return tell("Not started · the image or namespace is not the one you approved")
 	}
+
+	// What makes the Pod ends with the action that carried the yes, too: a run that timed out starts nothing afterwards.
+	making, stopMaking := context.WithCancel(leased)
+	defer stopMaking()
+	defer context.AfterFunc(answered.Asked, stopMaking)()
+	const outOfTime = "Not started · the request ran out of time"
 
 	// Define the privileged debug pod.
 	var id [4]byte
@@ -201,12 +207,19 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 	if err := sweepEnded(leased, pods, debugPodStale); err != nil {
 		log.Warnw(baseCtx, "node debug pod sweep failed", diag.ClassifyError(err, false).LogFields()...)
 	}
-	switch node, err := native.KubeClient.CoreV1().Nodes().Get(leased, nodeName, metav1.GetOptions{}); { // a Pod bound to a Node that is gone or down never runs
+	switch node, err := native.KubeClient.CoreV1().Nodes().Get(making, nodeName, metav1.GetOptions{}); { // a Pod bound to a Node that is gone or down never runs
+	case over() != nil:
+		return over()
+	case answered.Asked.Err() != nil:
+		return tell(outOfTime)
 	case apierrors.IsNotFound(err):
 		return fail("No such node · " + nodeName)
-	case err == nil && !nodeReady(node):
+	case err != nil: // the Node of that name may be another than the one the person was asked about
+		log.Warnw(baseCtx, "node shell could not read its node", diag.ClassifyError(err, false).LogFields()...)
+		return fail("Could not check the Node · " + nodeName)
+	case !nodeReady(node):
 		return fail("Node not ready · " + nodeName)
-	case err == nil && string(node.UID) != nodeUID:
+	case string(node.UID) != nodeUID:
 		return fail("Node was replaced · " + nodeName)
 	}
 
@@ -266,14 +279,11 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 		}
 	}
 
-	if over() != nil {
-		return over()
-	}
 	createStarted := time.Now()
 	tried = make(chan struct{})
 	liveShells.Store(debugPodName, tried) // held from before it exists, so that no sweep takes it
 	record()                              // and recorded before it exists, so that a process that dies leaves its name
-	created, err := pods.Create(leased, pod, metav1.CreateOptions{})
+	created, err := pods.Create(making, pod, metav1.CreateOptions{})
 	if err == nil || !refused(err) { // a refused Create stored nothing, and its name may be another's; any other end may have stored the Pod
 		defer cleanup()
 	} else {
@@ -285,10 +295,13 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 		span.AddEvent("debug_pod_create_failed", trace.WithAttributes(class.SpanAttrs()...))
 		log.Debugw(baseCtx, "node debug pod create failed", "node", nodeName)
 		log.Warnw(baseCtx, "node debug pod create failed", class.LogFields()...)
+		if answered.Asked.Err() != nil {
+			return fail(outOfTime)
+		}
 		return fail(createLabel(err, namespace, image))
 	}
 	uid = string(created.UID)
-	pending.Report(over() == nil) // the yes is told what came of it
+	pending.Report(over() == nil && answered.Asked.Err() == nil) // the yes is told what came of it
 	left.UID = uid
 	record()
 	span.AddEvent("debug_pod_created", trace.WithAttributes(
@@ -323,7 +336,7 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 	target := podShellTarget{namespace: namespace, name: debugPodName, uid: string(created.UID), container: "debug", id: up.ContainerID, restart: strconv.Itoa(int(up.RestartCount)),
 		command: podShellArgv(nil, true)}
 	admitted := false
-	if err = target.stream(leased, native, tty, sizes, func() { takeInput(); admitted = true }); err != nil && !admitted {
+	if err = target.stream(leased, native, tty, sizes, func() { quietInput(leased); admitted = true }); err != nil && !admitted {
 		log.Warnw(baseCtx, "node debug exec setup failed", diag.ClassifyError(err, false).LogFields()...)
 		return fail("Did not start · " + image)
 	}

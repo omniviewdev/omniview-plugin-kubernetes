@@ -13,7 +13,6 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
-	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	"github.com/omniviewdev/plugin-sdk/pkg/link"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -53,9 +52,6 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 			// A server that is not known to honour a dry run is offered no preview: it may store what it was asked only to try.
 			if !release.servesDryRun() {
 				descriptors = withoutPreviews(descriptors)
-			}
-			if session, ok := resourcev2.SessionFromContext(ctx); ok && session.Connection != nil && session.Connection.ID == connectionID {
-				resourcers.NameNodeShellCluster(descriptors, session.Connection.Name)
 			}
 			binding.Actions = descriptors
 		}

@@ -3,52 +3,69 @@
 package exec
 
 import (
+	"context"
 	"errors"
 	"os"
-	"sync"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
 
-// inputQuiet is how long, in milliseconds, one look for typed input waits for it.
-const inputQuiet = 10
+const (
+	inputPoll  = 10                     // how long, in milliseconds, one look for typed input waits for it
+	inputQuiet = 500 * time.Millisecond // how long nothing must be typed, as the shell opens, before it takes what comes
+)
 
-// dropTyped reads and throws away what is typed into tty, from now until the returned function, which returns once what was
-// typed by then is gone and nothing more is read. It reads all the while, and not only at the end: what the kernel has no
-// room for waits in the session's writer, and would arrive after a single flush.
-func dropTyped(tty *os.File) (stop func()) {
-	quit, done := make(chan struct{}), make(chan struct{})
+// inputNow is the clock of the quiet; a test has its own.
+var inputNow = time.Now
+
+// dropTyped reads and throws away what is typed into tty. quiet goes on until nothing has been typed for inputQuiet, so that
+// the rest of a line that is being typed goes too, or until ctx ends; stop ends the drop at once. Both return once nothing
+// more is read. It reads all the while, and not only at the end: what the kernel has no room for waits in the session's
+// writer, and would arrive after a single flush.
+func dropTyped(tty *os.File) (quiet func(context.Context), stop func()) {
+	until, done := make(chan context.Context, 1), make(chan struct{})
 	go func() {
 		defer close(done)
-		for drop(tty) {
-			select {
-			case <-quit:
-				for dropped := true; dropped; {
-					dropped = dropOne(tty)
-				}
+		var ctx context.Context // set once the input has to fall quiet
+		var last time.Time
+		for {
+			var at time.Time // before the look: an empty one says that nothing had come by then
+			if ctx != nil {
+				at = inputNow()
+			}
+			n, ok := readTyped(tty)
+			switch {
+			case !ok:
 				return
-			default:
+			case ctx == nil:
+				select {
+				case ctx = <-until:
+					last = inputNow()
+				default:
+				}
+			case ctx.Err() != nil:
+				return
+			case n > 0:
+				last = at
+			case at.Sub(last) >= inputQuiet:
+				return
 			}
 		}
 	}()
-	return sync.OnceFunc(func() {
-		close(quit)
+	quiet = func(ctx context.Context) {
+		select {
+		case until <- ctx:
+		default:
+		}
 		<-done
-	})
+	}
+	ended, end := context.WithCancel(context.Background())
+	end()
+	return quiet, func() { quiet(ended) }
 }
 
-// drop looks once for typed input and discards it; false when tty is nothing that can be read.
-func drop(tty *os.File) bool {
-	_, ok := readTyped(tty)
-	return ok
-}
-
-// dropOne discards what is there within one look, and says whether there was anything.
-func dropOne(tty *os.File) bool {
-	n, _ := readTyped(tty)
-	return n > 0
-}
-
+// readTyped looks once for typed input and discards it: how much there was, and false when tty is nothing that can be read.
 func readTyped(tty *os.File) (n int, ok bool) {
 	raw, err := tty.SyscallConn()
 	if err != nil {
@@ -57,7 +74,7 @@ func readTyped(tty *os.File) (n int, ok bool) {
 	var buf [512]byte
 	controlled := raw.Control(func(fd uintptr) {
 		polled := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
-		ready, pollErr := unix.Poll(polled, inputQuiet)
+		ready, pollErr := unix.Poll(polled, inputPoll)
 		switch {
 		case errors.Is(pollErr, unix.EINTR) || pollErr == nil && ready == 0:
 			ok = true

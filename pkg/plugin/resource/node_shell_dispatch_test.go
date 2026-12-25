@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/plugin/nodewait"
@@ -103,14 +104,15 @@ func TestTheNodeShellActionsReachTheWaitingTerminal(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// The host's question shows its title first: it says that the shell is privileged, and names the node and the cluster.
-func TestTheNodeShellQuestionNamesTheClusterInItsFirstLine(t *testing.T) {
-	ctx := resourcev2.WithSession(t.Context(), resourcev2.Session{Connection: &types.Connection{ID: actionBaselineConnection, Name: "prod-eu"}})
+// A kubeconfig context name is as long as its owner made it, and a question's title is bounded: none of it goes into one.
+func TestAConnectionWithALongContextNameStillGetsItsCatalog(t *testing.T) {
+	name := "gke_" + strings.Repeat("p", 196)
+	ctx := resourcev2.WithSession(t.Context(), resourcev2.Session{Connection: &types.Connection{ID: actionBaselineConnection, Name: name}})
 	snapshot, err := assembleActionBaselineCatalog(ctx, newActionBaselineProvider(t), actionBaselineDiscovery(), nil)
 	require.NoError(t, err)
 	actions, ok := snapshot.actions("k8s:/nodes")
 	require.True(t, ok)
 	index := slices.IndexFunc(actions, func(d sdkaction.Descriptor) bool { return d.ID == "node-shell-start" })
 	require.GreaterOrEqual(t, index, 0)
-	assert.Equal(t, "Open a privileged root shell on node {name} in cluster prod-eu?", actions[index].Confirmation.Title)
+	assert.Equal(t, "Open a privileged root shell on node {name}?", actions[index].Confirmation.Title)
 }

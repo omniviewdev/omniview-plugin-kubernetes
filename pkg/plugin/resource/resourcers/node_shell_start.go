@@ -8,18 +8,6 @@ import (
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 )
 
-// nodeShellTitle is the question's first line; the host puts the node's name in `{name}`.
-const nodeShellTitle = "Open a privileged root shell on node {name}"
-
-// NameNodeShellCluster says in the question's first line which cluster the node is of: the host's own title can only name the node.
-func NameNodeShellCluster(actions []sdkaction.Descriptor, cluster string) {
-	for i := range actions {
-		if actions[i].ID == nodeShellStartAction && cluster != "" {
-			actions[i].Confirmation.Title = nodeShellTitle + " in cluster " + cluster + "?"
-		}
-	}
-}
-
 // The yes of a Node shell. The terminal that waits for it (`nodewait`) is open by then, from the press on the page, and creates its
 // privileged Pod only when this runs, which the host lets happen only after its question to the person.
 const nodeShellStartAction = "node-shell-start"
@@ -33,8 +21,8 @@ func nodeShellStartDescriptor() sdkaction.Descriptor {
 		Icon: "square-terminal", Group: "maintenance", Order: 20, Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectWrite, Hidden: true,
 		// A write with a question is a yes or a no: the Pod is deleted with the shell, so nobody types the node's name.
 		Confirmation: &sdkaction.Confirmation{
-			Title:   nodeShellTitle + "?",
-			Message: "This starts a privileged Pod on this node. The shell is root on the node: it can read and change everything there, including the Secrets of its Pods. The image and the namespace are listed with this question. The Pod is deleted when the shell ends, and stops after 4 hours at the latest.",
+			Title:   "Open a privileged root shell on node {name}?",
+			Message: "This starts a privileged Pod on this node. The shell is root on the node: it can read and change everything there, including the Secrets of its Pods. The image and the namespace are listed under Details. The Pod is deleted when the shell ends, and stops after 4 hours at the latest.",
 			Label:   "Open Shell",
 		},
 		Presentation:    &sdkaction.Presentation{Agent: new(false)},
