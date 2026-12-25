@@ -101,9 +101,18 @@ func removeLeft(ctx context.Context, pods typedcorev1.PodInterface, shell shellR
 		return gone(ctx, shell.Name)
 	case apierrors.IsNotFound(err), apierrors.IsConflict(err): // the Pod is gone, or another has its name
 		return gone(ctx, shell.Name)
+	case apierrors.IsForbidden(err) && goneAlready(ctx, pods, shell.Name, uid):
+		return gone(ctx, shell.Name)
 	default:
 		return stays(ctx, shell, err)
 	}
+}
+
+// goneAlready reports that the Pod of this UID is not there, for a delete that was forbidden: the API server refuses one
+// before it looks for the Pod.
+func goneAlready(ctx context.Context, pods typedcorev1.PodInterface, name, uid string) bool {
+	pod, err := pods.Get(ctx, name, metav1.GetOptions{})
+	return apierrors.IsNotFound(err) || err == nil && string(pod.UID) != uid
 }
 
 // deletePinned deletes at once, and only the Pod of this UID when it is known.

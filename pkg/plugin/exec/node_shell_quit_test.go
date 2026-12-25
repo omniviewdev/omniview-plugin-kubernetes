@@ -332,3 +332,23 @@ func TestAnOldRecordGoesAndAVanishedOneIsPassedOver(t *testing.T) {
 	require.NoError(t, sweepLeft(t.Context(), "kind", fake.NewSimpleClientset().CoreV1()))
 	assert.Equal(t, []string{"young"}, recordedNames(t))
 }
+
+// Who may not delete Pods is answered "forbidden" also for one that is gone, so the Pod is read: one that the person removed
+// by hand, or another of its name, is no Pod of ours any more.
+func TestAForbiddenDeleteOfAPodThatIsGoneDropsItsRecord(t *testing.T) {
+	records(t)
+	told := &raised{}
+	before := alerts
+	alerts = told
+	t.Cleanup(func() { alerts = before })
+	keep(t, leftRecord(t, "removed", "u1"), leftRecord(t, "replaced", "u2"))
+	kube := fake.NewSimpleClientset(runningPod("replaced", "another"))
+	kube.PrependReactor("delete", "pods", func(clienttesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(corev1.Resource("pods"), "p", errors.New("no"))
+	})
+
+	require.NoError(t, sweepLeft(t.Context(), "kind", kube.CoreV1()))
+
+	assert.Empty(t, recordedNames(t))
+	assert.Empty(t, told.alerts)
+}
