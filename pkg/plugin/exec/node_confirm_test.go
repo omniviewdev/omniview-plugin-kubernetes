@@ -214,10 +214,11 @@ func TestAStopBetweenTheYesAndTheCreateMakesNoPod(t *testing.T) {
 	records(t)
 	kube, config := askedCluster(), nodeShellProvider(t, nil)
 	generation, retire := context.WithCancel(t.Context())
-	retire()
+	defer retire()
+	kube.PrependReactor("get", "nodes", func(clienttesting.Action) (bool, runtime.Object, error) { retire(); return false, nil, nil })
 	err := runNodeShell(generation, &types.PluginContext{Context: t.Context(), PluginConfig: config}, &clients.ClientSet{KubeClient: kube}, "kind", "worker-1", nodeUID, approved(t, config), nil, attachedTab(), func() {})
 	assert.ErrorIs(t, err, context.Canceled)
-	assert.Empty(t, kube.Actions())
+	assert.Zero(t, creates(kube))
 }
 
 // Two windows each ask about the same Node: each answer is its own terminal's.
