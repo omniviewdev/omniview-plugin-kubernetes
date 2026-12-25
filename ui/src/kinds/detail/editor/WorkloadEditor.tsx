@@ -132,7 +132,6 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const relation = draft === undefined ? 'clean' : !editable ? 'unavailable' :
     !sameResource(draft.baseline, current) ? 'replaced' : sameResourceRevision(draft.baseline, current) ? 'current' : 'changed';
   const compareLatest = view === 'review' && againstLatest && relation === 'changed';
-  const editableReview = editable && (relation === 'clean' || relation === 'current');
   const baseline = draft?.baseline ?? displayed;
   const baselineBody = useMemo(() => {
     if (baseline === undefined) return undefined;
@@ -162,7 +161,8 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const held = saving || waiting !== undefined;
   const editableSource = locked === undefined && !held && (editable || draft !== undefined);
   const format = current?.representation;
-  const schemaTarget = format !== undefined && (view === 'source' || editableReview) && (draft === undefined ||
+  // Review is the same document of the draft as YAML, typed in the same way whatever becomes of the object underneath: another one would open at its top and lose what is being typed. Only a comparison with the latest is another, and is only read.
+  const schemaTarget = format !== undefined && !compareLatest && (draft === undefined ||
     (relation !== 'replaced' && draft.baseline.representation.id === format.id &&
       draft.baseline.representation.revision === format.revision)) ? target : undefined;
   const assist = useResourceSchema(pluginID, schemaTarget);
@@ -172,8 +172,7 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const { resource: documentKey, snapshot: baselineKey } = useMemo(() => documentKeys(baseline), [baseline]);
   const comparisonKey = useMemo(() => documentKeys(compared).snapshot, [compared]);
   const sourceUri = `${uri}/${documentKey}/source.yaml`;
-  const reviewUri = editableReview ? sourceUri :
-    `${uri}/${baselineKey}/${compareLatest ? `latest/${comparisonKey}` : 'original'}/review.yaml`;
+  const reviewUri = compareLatest ? `${uri}/${baselineKey}/latest/${comparisonKey}/review.yaml` : sourceUri;
   const presentationSupported = CodeEditor.supportsPresentation === true;
   const ownershipBaseline = useMemo(() => presentationSupported && baseline !== undefined && (baseline === current || canDraftSource(baseline, identity))
     ? baselineBody : undefined, [baseline, baselineBody, current, identity, presentationSupported]);
@@ -248,7 +247,7 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   };
 
   const mode = locked !== undefined ? READ_ONLY : draft !== undefined ? DRAFT : editable && waiting === undefined ? reread === undefined ? LIVE : LAST_READ : READ_ONLY;
-  const readOnlyDraftReview = draft !== undefined && view === 'review' && !editableReview;
+  const readOnlyDraftReview = compareLatest;
   const stateLabel = readOnlyDraftReview ? `${mode.label} · Read-only comparison` : mode.label;
   // What a Save came to is printed in the footer, not only told to a screen reader.
   const outcome: Notice | undefined =
@@ -321,8 +320,8 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
               original={original}
               modified={text}
               language="yaml"
-              onChange={editableReview && editableSource ? edit : undefined}
-              schema={editableReview ? schema : undefined}
+              onChange={!compareLatest && editableSource ? edit : undefined}
+              schema={compareLatest ? undefined : schema}
               accessibleLabel={`${compareLatest ? `Latest ${kind} YAML comparison` : `${kind} YAML diff`} · ${name}`}
             />
           </div>

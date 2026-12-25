@@ -92,12 +92,12 @@ vi.mock('@omniviewdev/kit', async (importOriginal) => ({
   get CodeEditor() {
     return kitSupport.editors ? kitSupport.presentation ? PresentingSourceSurface : SourceSurface : undefined;
   },
-  DiffEditor: ({ accessibleLabel, original, modified, onChange }: {
-    accessibleLabel: string; original: string; modified: string; onChange?: (value: string) => void;
+  DiffEditor: ({ uri, accessibleLabel, original, modified, onChange }: {
+    uri: string; accessibleLabel: string; original: string; modified: string; onChange?: (value: string) => void;
   }) => (
     <>
       <pre aria-label="Original YAML">{original}</pre>
-      <textarea aria-label={accessibleLabel} value={modified} readOnly={onChange === undefined} onChange={(event) => onChange?.(event.currentTarget.value)} />
+      <textarea aria-label={accessibleLabel} data-document={uri} value={modified} readOnly={onChange === undefined} onChange={(event) => onChange?.(event.currentTarget.value)} />
     </>
   ),
   EditorWorkspace: ({ views, onViewChange, children, actions }: {
@@ -1555,4 +1555,24 @@ it('does not call the source live where the page follows nothing', async () => {
   expect(screen.queryByText(/live/i)).not.toBeInTheDocument();
   expect(screen.queryByRole('img', { name: /live/i })).not.toBeInTheDocument();
   expect(screen.getByRole('img', { name: 'Last read source' })).toBeInTheDocument();
+});
+
+it.each([
+  ['the object changes', () => { present(record('remote:2', '18')); }],
+  ['the read is on its way again', () => { present(initial, { currentRecord: undefined, currentTarget: undefined, live: false }); }],
+])('keeps a draft typed in Review where it is when %s underneath', async (_name, happens) => {
+  const page = await mountEditor(<Page />);
+  editImage('local:2');
+  fireEvent.click(screen.getByRole('button', { name: 'Review changes' }));
+  const review = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Pod YAML diff · cart-api' });
+  const opened = review().getAttribute('data-document')!;
+
+  happens();
+  page.rerender(<Page />);
+
+  // The same document, and still typed in: a new one would open at its top and take no letter.
+  expect(review()).toHaveAttribute('data-document', opened);
+  expect(review()).not.toHaveAttribute('readonly');
+  fireEvent.change(review(), { target: { value: review().value.replace('local:2', 'local:23') } });
+  expect(review().value).toContain('local:23');
 });
