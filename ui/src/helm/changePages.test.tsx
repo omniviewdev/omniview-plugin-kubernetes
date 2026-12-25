@@ -73,8 +73,11 @@ async function show(page: keyof typeof pages, more: Record<string, string> = {})
   const opened: { readonly page: string; readonly params?: Readonly<Record<string, string>> | undefined }[] = [];
   let params: Readonly<Record<string, string>> = { ...answers.release, ...more };
   const { Body } = pages[page];
-  const view = () => <LinkProvider handler={{ hrefOf: () => '#', onOpen: () => undefined }}><MenuHost><Body context={{ plugin: 'kubernetes', route: { page, connection: 'work', params }, openPage: (target: (typeof opened)[number]) => { opened.push(target); }, setParams: (next: typeof params) => { params = next; drawn.rerender(view()); } } as unknown as CustomPageContextV1} /></MenuHost></LinkProvider>;
-  const drawn = render(view());
+  const view = () => <LinkProvider handler={{ hrefOf: () => '#', onOpen: () => undefined }}><MenuHost><Body context={{ plugin: 'kubernetes', route: { page, connection: 'work', params }, openPage: (target: (typeof opened)[number]) => { opened.push(target); }, setParams: (next: typeof params) => { params = next; drawn?.rerender(view()); } } as unknown as CustomPageContextV1} /></MenuHost></LinkProvider>;
+  let drawn: ReturnType<typeof render> | undefined;
+  drawn = render(view());
+  // A page can change its address as soon as it is drawn.
+  drawn.rerender(view());
   await settle();
   /** What Back and Forward do: the same page with other parameters. */
   const rerun = async (next: Record<string, string>) => { params = { ...params, ...next }; drawn.rerender(view()); await settle(); };
@@ -989,9 +992,101 @@ describe('the run', () => {
     expect(buttons('Review recovery…')).toHaveLength(1);
     cleanup();
     await open(runs.storedRecorded, [[2, 'deployed'], [1, 'superseded']]);
-    expect(said()).toContain('Steps unknown');
+    expect(said()).toContain('Run unknown');
+    expect(status()).toContain('Steps are not kept after a restart');
     expect(buttons('Review recovery…')).toHaveLength(0);
     expect(document.querySelector('[aria-label="Run steps"]')).toBeNull();
+  });
+
+  describe('after a restart', () => {
+    const at = '2026-12-23T19:00:02Z', name = answers.release;
+    type Row = readonly [number, string, { readonly updated?: string; readonly description?: string; readonly chartVersion?: string }?];
+    const told = (...rows: readonly Row[]) => { const body = answers.detail(...rows.map(([number, status]) => [number, status] as const)), history = body.history.map((row, index) => ({ ...row, ...rows[index]![2] })); return { ...body, ...history[0], history }; };
+    const upgrade = (state: string, more: object = {}) => answers.run(state, { operation: 'upgrade', to: null, base: 6, from: 7, result: 8, chart: { name: 'checkout', from: '2.7.0', to: '2.8.1' }, started: '2026-12-23T19:00:01Z', steps: [], ...more });
+    const before: Row = [7, 'failed'], base: Row = [6, 'deployed', { chartVersion: '2.7.0' }];
+    const past = (rows: readonly Row[], params: Record<string, string> = {}, more: object = {}) => {
+      const [[revision, status]] = rows as readonly [Row];
+      fake.rows[DETAIL] = [record('helm:releases', told(...rows))];
+      fake.rows[RUN] = [record('helm:runs', answers.stored(status, { record: { revision, status }, ...more }))];
+      return show('helm-run', params);
+    };
+    const own = { did: 'upgrade', rev: 'r8', at: new Date(at).toISOString(), from: 'r6' };
+    const header = () => drawnIn(document.querySelector('header'));
+
+    it('keeps in its address which record is of the run, and how it ended', async () => {
+      fake.rows[DETAIL] = [record('helm:releases', told([8, 'pending-upgrade', { updated: at, chartVersion: '2.8.1' }], before, base))];
+      fake.rows[RUN] = [record('helm:runs', upgrade('running', { record: { revision: 8, status: 'pending-upgrade', settled: false } }))];
+      const page = await show('helm-run', { plan: 'PLAN-ONE' });
+      expect(page.params()).toEqual({ ...name, plan: 'PLAN-ONE', ...own });
+      await tell(RUN, { ...runs.stoppedInWait, ...upgrade('stopped', { ended: '2026-12-23T19:00:09Z', outcome: runs.stoppedInWait.outcome, record: { revision: 8, status: 'failed', settled: true } }) });
+      expect(page.params()).toEqual({ ...name, plan: 'PLAN-ONE', ...own, end: 'stopped' });
+    });
+
+    it.each([
+      ['a record from before the run', { updated: '2026-12-23T18:00:00Z' }], ['a record from after its end', { updated: '2026-12-23T19:30:00Z' }],
+    ])('takes %s for none of it', async (_, more) => {
+      fake.rows[DETAIL] = [record('helm:releases', told([8, 'failed', more], before, base))];
+      fake.rows[RUN] = [record('helm:runs', upgrade('failed', { ended: '2026-12-23T19:00:09Z', outcome: runs.hookFailed.outcome, record: { revision: 8, status: 'failed', settled: true } }))];
+      expect((await show('helm-run')).params()).toEqual(name);
+    });
+
+    it('forgets the run before when a newer one begins, also before that has a record', async () => {
+      fake.rows[DETAIL] = [record('helm:releases', told([8, 'deployed', { updated: at }], before, base))];
+      fake.rows[RUN] = [record('helm:runs', upgrade('checking', { base: 8, from: 8, result: 9, record: null }))];
+      expect((await show('helm-run', { ...own, end: 'succeeded' })).params()).toEqual(name);
+    });
+
+    it.each([
+      ['deployed', { updated: at }, {}, 'Deployed'], ['superseded', { updated: at }, {}, 'Deployed'],
+      ['failed', { updated: at, description: 'Upgrade "checkout" failed: context deadline exceeded' }, {}, 'Failed'],
+      ['failed', { updated: at, description: 'Upgrade "checkout" failed: stopped in Omniview' }, {}, 'Stopped'],
+      ['failed', { updated: at, description: 'Upgrade "checkout" failed: the connection was closed in Omniview' }, { end: 'stopped' }, 'Interrupted'],
+      ['failed', { updated: at, description: 'Upgrade "checkout" failed: marked as failed in Omniview' }, {}, 'Interrupted'],
+      ['pending-upgrade', { updated: at }, {}, 'Interrupted'], ['pending-upgrade', { updated: at }, { end: 'failed' }, 'Failed'],
+      ['uninstalled', { updated: at }, {}, 'Result unknown'],
+      // The number is that of another release of this name.
+      ['deployed', { updated: '2026-12-23T19:05:00Z' }, {}, 'Result unknown'],
+    ])('says how a run ended whose record is %s %j %j: %s', async (state, more, end, word) => {
+      await past([[8, state, { chartVersion: '2.8.1', ...more }], before, base], { ...own, ...end });
+      expect(header()).toContain(word);
+      expect(status()).toContain('Steps are not kept after a restart');
+      expect(header()).toContain(`Upgrade checkout${word === 'Result unknown' && state === 'deployed' ? '' : ' to 2.8.1'}`);
+      expect(header()).toContain('r6 → r8');
+    });
+
+    it('leads to the release, to what changed and to the recovery', async () => {
+      const { opened } = await past([[8, 'pending-upgrade', { updated: at }], before, base], own);
+      await press('Review recovery…');
+      expect(opened.at(-1)?.page).toBe('helm-recovery');
+      await press('Compare with r6');
+      expect(opened.at(-1)).toEqual({ page: 'helm-release', params: { ...name, tab: 'history', to: 'r8', from: 'r6' } });
+      await press('Open release');
+      expect(opened.at(-1)).toEqual({ page: 'helm-release', params: name });
+      cleanup();
+      // The operation without a result is a later one, so its recovery is not that of this run.
+      await past([[9, 'pending-upgrade'], [8, 'superseded', { updated: at }], base], own);
+      expect(status()).toContain('r9 is newer');
+      expect(buttons('Review recovery…')).toHaveLength(0);
+    });
+
+    it('names a rollback by its target, and judges an uninstall by nothing but its own status', async () => {
+      await past([[8, 'deployed', { updated: at }], before, base], { ...own, did: 'rollback', back: 'r3' });
+      expect(header()).toContain('Roll back checkout to r3');
+      cleanup();
+      for (const [state, word] of [['uninstalled', 'Uninstalled'], ['uninstalling', 'Interrupted'], ['failed', 'Result unknown'], ['deployed', 'Result unknown']] as const) {
+        await past([[8, state, { updated: at, description: 'Upgrade "checkout" failed: stopped in Omniview' }], before, base], { did: 'uninstall', rev: 'r8', at: own.at });
+        expect(header()).toContain('Uninstall checkout');
+        expect(header()).toContain(word);
+        cleanup();
+      }
+    });
+
+    it.each([{ did: 'explode' }, { rev: 'r0' }, { at: 'soon' }, { rev: '' }])('says only what is sure of an address that it does not understand: %j', async wrong => {
+      await past([[8, 'failed', { updated: at }], before, base], { ...own, ...wrong });
+      expect(header()).toContain('Run of checkout');
+      expect(header()).toContain('Run unknown');
+      expect(status()).toContain('r8 failed');
+    });
   });
 
   it('says when another run took the place of the one that the page was opened for', async () => {
