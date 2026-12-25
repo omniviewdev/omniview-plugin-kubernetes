@@ -29,11 +29,8 @@ func HelmResourceTypes() []resource.ResourceType {
 			scope = append(scope, resource.ScopeConstraint{Dimension: dimension.Name, Match: resource.ScopeAny})
 		}
 		capabilities := []resource.Capability{{Operation: resource.OperationGet, Scope: scope}, {Operation: resource.OperationAction, Scope: scope}, {Operation: resource.OperationEnumerate, Scope: scope}}
-		if token != ChartType {
-			capabilities = append(capabilities, resource.Capability{Operation: resource.OperationCreate, Scope: scope})
-		}
 		if token == RepositoryType {
-			capabilities = append(capabilities, resource.Capability{Operation: resource.OperationDelete, Scope: scope})
+			capabilities = append(capabilities, resource.Capability{Operation: resource.OperationCreate, Scope: scope}, resource.Capability{Operation: resource.OperationDelete, Scope: scope})
 		}
 		descriptor := resource.ResourceType{
 			Type:                  token,

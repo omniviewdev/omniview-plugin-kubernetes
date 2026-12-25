@@ -4,7 +4,9 @@ import { PROVIDER } from './host';
 import { rowOf } from './record';
 import { apiVersionOf, type ReleaseRow, type StoredObject } from './views/facts';
 
-export const RELEASES_PAGE = 'helm-releases', RELEASE_PAGE = 'helm-release';
+export const RELEASES_PAGE = 'helm-releases', RELEASE_PAGE = 'helm-release', ROLLBACK_PAGE = 'helm-rollback', UPGRADE_PAGE = 'helm-upgrade', INSTALL_PAGE = 'helm-install', UNINSTALL_PAGE = 'helm-uninstall', RUN_PAGE = 'helm-run', RECOVERY_PAGE = 'helm-recovery';
+/** The pages that are about one release. */
+export const releasePages: readonly string[] = [RELEASE_PAGE, ROLLBACK_PAGE, UPGRADE_PAGE, UNINSTALL_PAGE, RUN_PAGE, RECOVERY_PAGE];
 /** The name that the plugin's catalog gives the type. */
 export const RELEASE_TYPE = 'helm:releases';
 // The formats of a release that this module reads: what stands on the labels of its records, a row of the list with the health of its workloads, all of its record, and the objects of it.

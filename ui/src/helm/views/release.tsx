@@ -6,13 +6,14 @@ import { healthFaceOf, managerWord, match, releaseSheets, releaseTabs, valueOf, 
 import { ManifestSheet, type Texts } from './manifest';
 import { releaseTile } from './objects';
 import { FactsCard, HookDetails, Masked, When } from './parts';
-import { chartLine, isStale, isStateOld } from './standing';
+import { cannotUpgrade, chartLine, headFace, isRunning, isStale, isStateOld } from './standing';
 import styles from './views.module.css';
-import { absolute, amount, clock, face, helmFace, rev, when, type Face } from './words';
+import { absolute, amount, clock, face, isPending, rev, runningWord, when, type Face } from './words';
 
-/** Health leads, as in the list. Where nobody read it, Helm's own state does, if it asks for attention at all. */
-function chipOf({ health, head }: ReleaseFacts): Face | undefined {
-  const read = healthFaceOf(health), stored = helmFace(head.status);
+/** An operation that runs leads. Otherwise health does, as in the list. Where nobody read it, Helm's own state does, if it asks for attention at all. */
+function chipOf(facts: ReleaseFacts): Face | undefined {
+  const { health } = facts, read = healthFaceOf(health), stored = headFace(facts);
+  if (isRunning(facts)) return stored;
   const own = stored.role !== 'stopped' ? stored : undefined;
   return match(health, { known: () => read, stale: () => read, denied: () => own ?? read, absent: () => own, unknown: (_, word) => own ?? (word ? undefined : face('stopped', 'Unknown')) });
 }
@@ -26,8 +27,10 @@ function commandsOf(facts: ReleaseFacts, act: ReleaseAct): PageHeaderCommands {
   const utility: PageHeaderCommand | undefined = act.refresh && { id: 'refresh', label: 'Refresh release', onSelect: act.refresh };
   const compare: PageHeaderCommand[] = against === undefined ? [] : [{
     id: 'compare', label: `Compare ${rev(against)} vs ${rev(head.number)}`, icon: 'git-compare', onSelect: () => { act.openTab('history', { from: rev(against), to: rev(head.number) }); } }];
-  const { rollback: goBack, upgrade: goUp, compareLive, openRun, install, test, uninstall } = act;
-  const rollback: PageHeaderCommand[] = back && goBack ? [{ id: 'rollback', label: `Review rollback to ${rev(back.to)}…`, icon: 'undo', onSelect: () => { goBack(back.to); } }] : [];
+  const { rollback: goBack, recover, upgrade: goUp, compareLive, openRun, install, uninstall } = act;
+  const recovery: PageHeaderMenuItem[] = recover ? [{ id: 'recover', icon: 'undo', label: 'Review recovery…', onSelect: recover }] : [];
+  const busy = isRunning(facts) ? runningWord(head.status) : undefined;
+  const rollback: PageHeaderCommand[] = back && goBack ? [{ id: 'rollback', label: `Review rollback to ${rev(back.to)}…`, icon: 'undo', disabledReason: busy, onSelect: () => { goBack(back.to); } }] : [];
   const reads: PageHeaderMenuItem[] = [
     ...(valueOf(record.notes) ? [{ id: 'notes', icon: 'file-text', label: 'Release notes', onSelect: sheet('notes') } as const] : []),
     ...(hooks ? [{ id: 'hooks', icon: 'workflow', label: 'Hooks', onSelect: sheet('hooks') } as const] : []),
@@ -35,25 +38,28 @@ function commandsOf(facts: ReleaseFacts, act: ReleaseAct): PageHeaderCommands {
     ...(deployed && compareLive ? [{ id: 'live', icon: 'file-diff', label: 'Compare with live', onSelect: compareLive } as const] : []),
     { id: 'record', icon: 'database', label: 'Release record', onSelect: sheet('record') },
   ];
+  const disabled = busy ?? (pending ? `${rev(head.number)} has no result` : undefined), noUpgrade = cannotUpgrade(head) ?? disabled;
+  const upgrade: PageHeaderCommand[] = goUp ? [{ id: 'upgrade', icon: 'arrow-up', label: 'Upgrade…', disabledReason: noUpgrade, onSelect: goUp }] : [];
+  const upgradeItem = upgrade.map(({ id, icon, label, onSelect }): PageHeaderMenuItem => ({ id, icon, label: newer ? `Upgrade to ${newer.version}…` : label, disabled: noUpgrade, onSelect }));
+  const only = head.status === 'Uninstalled', takeAway = uninstall && ({ id: 'uninstall', icon: 'trash', label: only ? 'Delete history…' : 'Uninstall…', onSelect: uninstall } as const);
+  const last: PageHeaderMenuItem[] = takeAway ? [{ ...takeAway, disabled: busy, destructive: true, separatorBefore: true }] : [];
+  // A first install without success has nothing to go back to.
+  const next: PageHeaderCommand | undefined = takeAway && !back && (head.status === 'Failed' || isPending(head.status)) ? { ...takeAway, disabledReason: busy } : undefined;
   if (!deployed) return {
-    secondary: [...(failedHook ? [{ id: 'job', label: `Inspect ${failedHook.ref.kind}`, icon: 'workflow', onSelect: sheet('hooks') } as const] : []),
+    primary: openRun && { id: 'rollout', icon: 'activity', label: 'View rollout', onSelect: openRun },
+    danger: next, secondary: [...rollback, ...(failedHook ? [{ id: 'job', label: `Inspect ${failedHook.ref.kind}`, icon: 'workflow', onSelect: sheet('hooks') } as const] : []),
       ...(install && head.status === 'Failed' ? [{ id: 'install', label: 'Review new install…', icon: 'plus', onSelect: install } as const] : compare)],
-    menu: reads, utility,
+    menu: [...recovery, ...upgradeItem, ...reads, ...(next ? [] : last)], utility,
   };
-  const disabled = pending && `${rev(head.number)} has no result`;
-  const upgrade: PageHeaderCommand[] = goUp ? [{ id: 'upgrade', icon: 'arrow-up', label: 'Review upgrade…', onSelect: goUp }] : [];
-  const writes: PageHeaderMenuItem[] = [
-    ...(test ? [{ id: 'test', icon: 'beaker', label: 'Run tests…', separatorBefore: true, disabled, onSelect: test } as const] : []),
-    ...(uninstall ? [{ id: 'uninstall', icon: 'trash', label: 'Review uninstall…', destructive: true, disabled, onSelect: uninstall } as const] : []),
-  ];
   const view: PageHeaderCommand | undefined = openRun && { id: 'rollout', icon: 'activity', label: 'View rollout', onSelect: openRun };
   // A release in trouble offers the way back in sight, and no write as the strongest command.
   const word = valueOf(health)?.word;
   if (head !== deployed || (word !== undefined && word !== 'Ready')) return {
     primary: view, secondary: [...rollback, ...compare], utility,
-    menu: [...upgrade.map(item => ({ ...item, label: newer ? `Review upgrade to ${newer.version}…` : item.label, disabled })), ...reads, ...writes],
+    menu: [...recovery, ...upgradeItem, ...reads, ...last],
   };
-  return { primary: newer || !view ? upgrade[0] : view, secondary: compare, menu: [...rollback, ...reads, ...writes], utility };
+  const leads = newer !== undefined || !view;
+  return { primary: leads ? upgrade[0] : view, secondary: compare, menu: [...rollback, ...(leads ? [] : upgradeItem), ...reads, ...last], utility };
 }
 
 type FrameProps = { readonly facts: ReleaseFacts; readonly act: ReleaseAct; readonly params: Params; readonly tab: ReleaseTab; readonly refreshing?: boolean | undefined; readonly children: ReactNode;
@@ -63,7 +69,7 @@ type FrameProps = { readonly facts: ReleaseFacts; readonly act: ReleaseAct; read
 /** The same header, tabs and sheets for every page of a release, so no page can move them. It fills the box it is given. */
 export function ReleaseFrame({ facts, act, params, tab, refreshing, asked, texts = {}, children }: FrameProps) {
   const { connection, release, visual, head, deployed, reading, observedAt, now } = facts;
-  const stale = isStale(facts), chip = chipOf(facts), stored = helmFace(head.status), chart = chartLine(head);
+  const stale = isStale(facts), chip = chipOf(facts), stored = headFace(facts), chart = chartLine(head);
   const commands = commandsOf(facts, act);
   const last = useRef(tab);
   useLayoutEffect(() => {
@@ -72,9 +78,9 @@ export function ReleaseFrame({ facts, act, params, tab, refreshing, asked, texts
     last.current = tab;
   }, [tab]);
   // The chip can be Helm's own state. Then the fact after it does not say it again.
-  const said = chip?.label === head.status;
+  const said = chip?.label === stored.label;
   const lines: PageHeaderFact[] = [
-    { text: `${rev(head.number)}${said ? '' : ` ${head.status}`}${deployed && deployed !== head ? ` · ${rev(deployed.number)} last deployed` : ''}`, icon: stored.role === 'error' && !said ? 'status-error' : undefined },
+    { text: `${rev(head.number)}${said ? '' : ` ${stored.label}`}${deployed && deployed !== head ? ` · ${rev(deployed.number)} last deployed` : ''}`, icon: stored.role === 'error' && !said ? 'status-error' : undefined },
     ...(chart ? [{ text: chart }] : []),
     ...(release.installedIn ? [{ text: `Runs in ${release.installedIn}` }] : []),
     // Where the objects are not followed, the moment that they are from stands for both.
@@ -94,7 +100,9 @@ export function ReleaseFrame({ facts, act, params, tab, refreshing, asked, texts
 }
 
 /** No release under this name, or no way to say. */
-export const MissingRelease = ({ release, state, openReleases, search, retry, last }: {
+export const MissingRelease = ({ release, state, openReleases, search, retry, last, uninstall }: {
+  /** The run that took the release away, or that does so now. */
+  readonly uninstall?: { readonly over: boolean; readonly open: () => void } | undefined;
   /** The newest revision that this page showed, when the release went away under it. */
   readonly last?: Pick<Revision, 'number' | 'status'> | undefined;
   /** Looks for the name in every namespace that the list reads. */
@@ -102,6 +110,7 @@ export const MissingRelease = ({ release, state, openReleases, search, retry, la
   readonly release: ReleaseName; readonly openReleases: () => void; readonly retry?: (() => void) | undefined; readonly state: Unanswered;
 }) => <div className={styles.message}>
   {!release.name ? <EmptyState icon="package" title="Choose a release" action={{ label: 'Helm releases', onSelect: openReleases }} />
+    : state.state === 'absent' && uninstall ? <EmptyState icon="trash" title={`${release.name} ${uninstall.over ? 'uninstalled' : 'is being uninstalled'}`} hint={`In ${release.namespace}`} action={{ label: 'Open run', onSelect: uninstall.open }} />
     : state.state === 'absent' && last ? <EmptyState icon="search-x" title={`Release ${release.name} not found`} hint={`Last seen ${rev(last.number)} ${last.status}`} action={{ label: 'Helm releases', onSelect: openReleases }} />
     : state.state === 'absent' ? <EmptyState icon="search-x" title={`Release ${release.name} not found`} hint={`In ${release.namespace}`} action={search ? { label: 'Search all releases', onSelect: search } : { label: 'Helm releases', onSelect: openReleases }} />
     : state.state === 'denied' ? <EmptyState icon="lock" title={`No access to ${release.name}`} hint={`Needs ${state.needs}`} action={{ label: 'Helm releases', onSelect: openReleases }} />

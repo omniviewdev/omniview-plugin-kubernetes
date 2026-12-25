@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
@@ -163,7 +164,7 @@ func TestActionBaselineKubernetesCatalogFixture(t *testing.T) {
 		"k8s:rbac.authorization.k8s.io/roles": 2, "k8s:rbac.authorization.k8s.io/clusterroles": 2,
 		"k8s:authentication.k8s.io/tokenreviews": 1, "k8s:certificates.k8s.io/certificatesigningrequests": 2,
 		"k8s:cert-manager.io/certificates": 2, "k8s:pkg.crossplane.io/providerrevisions": 3, "k8s:metrics.k8s.io/pods": 2,
-		helm.ReleaseType: 15, helm.RepositoryType: 3, helm.ChartType: 4, auditType: 0,
+		helm.ReleaseType: 18, helmreleases.RunType: 1, helm.RepositoryType: 3, helm.ChartType: 4, auditType: 0,
 	}
 	gotCounts := make(map[string]int, len(fixture.Catalog.Types))
 	ids := map[string]struct{}{}
@@ -200,13 +201,13 @@ func TestActionBaselineKubernetesCatalogFixture(t *testing.T) {
 	walk(resourcev2.AccessRoute{}, "", fixture.PluginActions)
 	require.Len(t, fixture.Catalog.Types, len(wantCounts))
 	require.Equal(t, wantCounts, gotCounts)
-	require.Len(t, fixture.Actions, 19)
+	require.Len(t, fixture.Actions, 20)
 	require.Len(t, fixture.ConnectionActions, 4)
 	require.Empty(t, fixture.PluginActions)
-	require.Len(t, ids, 63)
-	require.Equal(t, map[sdkaction.Scope]int{sdkaction.ScopeInstance: 74, sdkaction.ScopeType: 19, sdkaction.ScopeConnection: 4}, scopes)
-	require.Equal(t, map[sdkaction.Effect]int{sdkaction.EffectRead: 60, sdkaction.EffectWrite: 27, sdkaction.EffectDestructive: 10}, effects)
-	require.Equal(t, 4, streaming)
+	require.Len(t, ids, 67)
+	require.Equal(t, map[sdkaction.Scope]int{sdkaction.ScopeInstance: 78, sdkaction.ScopeType: 19, sdkaction.ScopeConnection: 4}, scopes)
+	require.Equal(t, map[sdkaction.Effect]int{sdkaction.EffectRead: 63, sdkaction.EffectWrite: 27, sdkaction.EffectDestructive: 11}, effects)
+	require.Equal(t, 8, streaming)
 
 	for id, types := range map[string][]string{
 		"kubernetes.rbac-permissions.v1": {

@@ -1,7 +1,11 @@
 import type { CustomPageContextV1, CustomPageV1 } from '@omniviewdev/runtime/ui/pages/v1';
+import type { ReactNode } from 'react';
 
-import { Release, Releases } from './pages';
-import { RELEASE_PAGE, RELEASE_VISUAL, RELEASES_PAGE } from './releases';
+import { RecoveryReview, RollbackReview, Rollout, Uninstall } from './changePages';
+import { Install } from './installPage';
+import { Release, Releases, type ReleaseProps } from './pages';
+import { INSTALL_PAGE, RECOVERY_PAGE, RELEASE_PAGE, RELEASE_VISUAL, RELEASES_PAGE, ROLLBACK_PAGE, RUN_PAGE, UNINSTALL_PAGE, UPGRADE_PAGE } from './releases';
+import { Upgrade } from './upgradePage';
 import type { ObjectRef } from './views/facts';
 
 // Both pages are custom pages: the plugin draws them whole. The host's list page has no place for the totals that are links, for the preview and for what of the namespaces was not read, and its detail page has no way to open one of its own tabs.
@@ -20,5 +24,13 @@ export function helmPages(objectTarget: ObjectTarget, objectVisual: ObjectVisual
     definition: { kind: 'Release', tile: { icon: 'package', tone: 'blue', type: RELEASE_VISUAL }, identity: { name: 'name', facets: ['namespace'] }, list: { page: RELEASES_PAGE, label: 'Helm releases' } },
     Body: ({ context }: { readonly context: CustomPageContextV1 }) => <Release key={`${context.route.params.namespace}/${context.route.params.name}`} context={context} objectTarget={objectTarget} objectVisual={objectVisual} />,
   };
-  return { [RELEASES_PAGE]: releases, [RELEASE_PAGE]: release } as const;
+  // A change of a release: its review, its run, and the recovery of one that nobody ended. Another target is another review.
+  const about = (kind: string, title: string, icon: 'undo' | 'arrow-up' | 'activity' | 'trash', Page: (props: ReleaseProps) => ReactNode): CustomPageV1 => ({
+    kind: 'custom', scope: 'connection', title, icon, layout: 'frame',
+    definition: { kind, tile: { icon, tone: 'blue' }, identity: { name: 'name', facets: ['namespace'] }, list: { page: RELEASES_PAGE, label: 'Helm releases' } },
+    Body: ({ context }: { readonly context: CustomPageContextV1 }) => <Page key={`${context.route.params.namespace}/${context.route.params.name}/${context.route.params.to}`} context={context} objectTarget={objectTarget} objectVisual={objectVisual} />,
+  });
+  // An install is about no release yet. What a person chose for it stays while the parameters change.
+  const install: CustomPageV1 = { kind: 'custom', scope: 'connection', title: 'Install chart', icon: 'plus', layout: 'frame', Body: ({ context }: { readonly context: CustomPageContextV1 }) => <Install context={context} objectTarget={objectTarget} objectVisual={objectVisual} /> };
+  return { [INSTALL_PAGE]: install, [RELEASES_PAGE]: releases, [RELEASE_PAGE]: release, [ROLLBACK_PAGE]: about('Rollback', 'Helm rollback', 'undo', RollbackReview), [UPGRADE_PAGE]: about('Upgrade', 'Helm upgrade', 'arrow-up', Upgrade), [UNINSTALL_PAGE]: about('Uninstall', 'Helm uninstall', 'trash', Uninstall), [RUN_PAGE]: about('Rollout', 'Helm rollout', 'activity', Rollout), [RECOVERY_PAGE]: about('Recovery', 'Helm recovery', 'undo', RecoveryReview) } as const;
 }

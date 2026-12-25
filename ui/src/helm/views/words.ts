@@ -1,12 +1,14 @@
 import type { StatusRole } from '@omniviewdev/kit';
 
+import type { Known } from './facts';
+
 // The one list of words, faces and ranks for releases. Helm status, workload health and
 // container state are three vocabularies: a word from one never stands for another.
 
-export type Face = { readonly role: Exclude<StatusRole, 'progress'>; readonly label: string } | { readonly role: 'progress'; readonly label: string; readonly motion: 'still' };
+export type Face = { readonly role: Exclude<StatusRole, 'progress'>; readonly label: string } | { readonly role: 'progress'; readonly label: string; readonly motion: 'still' | 'auto' };
 export const face = (role: StatusRole, label: string): Face => role === 'progress' ? { role, label, motion: 'still' } : { role, label };
-/** Props for `Status` from a face or from a bare role. A snapshot never animates: only a run does. */
-export const statusProps = ({ role }: { readonly role: StatusRole }) => role === 'progress' ? { role, motion: 'still' as const } : { role };
+/** Props for `Status` from a face or from a bare role. A snapshot never animates: only what runs now does. */
+export const statusProps = ({ role, motion = 'still' }: { readonly role: StatusRole; readonly motion?: 'still' | 'auto' | undefined }) => role === 'progress' ? { role, motion } : { role };
 
 // ---- What Helm stored ----
 
@@ -35,6 +37,27 @@ export const helmFace = (status: HelmStatus) => face(helm[status].role, status);
 export const helmRank = (status: HelmStatus): number => helm[status].rank;
 /** Helm began it and did not record its end: it may be running, or it may have been interrupted. */
 export const isPending = (status: HelmStatus) => helm[status].role === 'progress';
+const works: Partial<Record<HelmStatus, { readonly doing: string; readonly to: string; readonly noun: string }>> = {
+  'Pending install': { doing: 'Installing', to: '', noun: 'Install' }, 'Pending upgrade': { doing: 'Upgrading', to: 'to', noun: 'Upgrade' }, 'Pending rollback': { doing: 'Rolling back', to: 'as', noun: 'Rollback' }, Uninstalling: { doing: 'Uninstalling', to: '', noun: 'Uninstall' },
+};
+/** The operation behind a status without a result. */
+export const workOf = (status: HelmStatus) => works[status];
+/** Why nothing else can start beside it: `Upgrade running`. */
+export const runningWord = (status: HelmStatus) => `${workOf(status)?.noun ?? 'Operation'} running`;
+/** The same rule as the recovery of the backend has: before that long without a trace, a client can still be at work. */
+export const QUIET_MS = 10 * 60_000;
+/** When an operation has been quiet for that long. `traces` are the moments at which something was still done for it. */
+export function quietAt(traces: readonly (string | undefined)[]): string | undefined {
+  const last = Math.max(...traces.flatMap(at => at ? [Date.parse(at)] : []));
+  return Number.isFinite(last) ? new Date(last + QUIET_MS).toISOString() : undefined;
+}
+/** Whether an operation without a result has stopped. Without any trace nobody can say so, and then it is not called stuck. While Pods are seen to move without a problem it goes on. */
+export function isStuck({ status, health, traces }: { readonly status: HelmStatus; readonly health: Known<HealthFact>; readonly traces: readonly (string | undefined)[] }, now: string): boolean {
+  const quiet = quietAt(traces);
+  return isPending(status) && quiet !== undefined && now !== '' && Date.parse(now) >= Date.parse(quiet) && !(health.state === 'known' && health.value.word === 'Progressing' && !health.value.problem);
+}
+/** Helm's status for the eye. One without a result says what is being done, or asks for a look once nothing is done any more. */
+export const standingFace = (status: HelmStatus, stuck: boolean): Face => { const work = workOf(status); return !work ? helmFace(status) : stuck ? face('attention', status) : { role: 'progress', label: work.doing, motion: 'auto' }; };
 /** An attempt that did not deploy, in half a line beside the revision that did: `r43 pending`. */
 export const attemptWord = (status: HelmStatus) => status.startsWith('Pending') ? 'pending' : status.toLowerCase();
 /** `r42`, everywhere. */
@@ -64,22 +87,22 @@ export const healthRank = ({ word, problem }: HealthFact) =>
   word === 'Degraded' || word === 'Missing' ? 0 : word === 'Progressing' ? (problem ? 1 : 2) : word === 'Unknown' ? 3 : 4;
 
 /** The worst thing known about a release, over both facts. */
-type Concern = 'degraded' | 'failed' | 'doubt' | 'pending' | 'unobserved' | 'none';
-type ReleaseState = { readonly status: HelmStatus; readonly health: HealthFact };
-export function concernOf({ status, health }: ReleaseState): Concern {
+type Concern = 'degraded' | 'held' | 'failed' | 'doubt' | 'stuck' | 'running' | 'unobserved' | 'none';
+type ReleaseState = { readonly status: HelmStatus; readonly health: HealthFact; /** Its operation has stopped without a result. */ readonly stuck?: boolean | undefined };
+/** `held`: its Pods wait on a named problem. `running`: an operation or a rollout goes on as it should. */
+export function concernOf({ status, health, stuck }: ReleaseState): Concern {
   if (health.word === 'Degraded' || health.word === 'Missing') return 'degraded';
   if (status === 'Failed') return 'failed';
   // A latest revision that is superseded means that no newer one was recorded: an operation was interrupted.
   if (helm[status].role === 'attention' || status === 'Superseded') return 'doubt';
-  if (isPending(status) || health.word === 'Progressing') return 'pending';
+  if (health.word === 'Progressing' && health.problem) return 'held';
+  if (stuck) return 'stuck';
+  if (isPending(status) || health.word === 'Progressing') return 'running';
   return health.word === 'Unknown' && status === 'Deployed' ? 'unobserved' : 'none';
 }
-const concernRanks: Record<Concern, number> = { degraded: 0, failed: 2, doubt: 3, pending: 4, unobserved: 5, none: 6 };
 /** Attention first. A change that waits on a named problem comes before one that only failed in the past. */
-export const attentionRank = (release: ReleaseState) => {
-  const concern = concernOf(release);
-  return concern === 'pending' && release.health.problem ? 1 : concernRanks[concern];
-};
+const concernRanks: Record<Concern, number> = { degraded: 0, held: 1, failed: 2, doubt: 3, stuck: 4, running: 5, unobserved: 6, none: 7 };
+export const attentionRank = (release: ReleaseState) => concernRanks[concernOf(release)];
 
 /** The container or Pod word, spelled as Kubernetes spells it. */
 export const podFace = ({ ready, status, failing }: { readonly ready: boolean; readonly status: string; readonly failing: boolean }) =>
@@ -93,6 +116,9 @@ export const hookFace = (status: HookStatus) => face(hookRoles[status], status);
 /** Helm's phase of a hook. The record of one that has not run has none. */
 export const hookStatusOf = (phase: string | undefined): HookStatus =>
   phase === undefined ? 'No record' : phase === 'Succeeded' || phase === 'Failed' || phase === 'Running' ? phase : 'Unknown';
+
+/** Whether Helm's message says that a hook itself failed, or could not be made. Helm stores the phase `Failed` also where only its wait ended: at a limit, after a stop, or with its client. The Job can still run then. */
+export const sawFail = (message: string | undefined) => message !== undefined && /status: Failed\b|\b(?:job|pod) \S+ failed\b|\bjob is failed\b|\bwarning: Hook \S+ \S+ failed: /i.test(message);
 
 /** What is said of a live object that has no state to show. */
 export const unseen = { denied: face('attention', 'No access'), absent: face('stopped', 'Not found'), missing: face('error', 'Missing'), unknown: face('stopped', 'Unknown') } as const;

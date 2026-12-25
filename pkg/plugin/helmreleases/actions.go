@@ -3,11 +3,14 @@ package helmreleases
 import (
 	"context"
 	"strconv"
+	"strings"
 
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"k8s.io/apimachinery/pkg/util/validation"
 
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/operate"
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/releases"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 )
 
@@ -17,7 +20,7 @@ const (
 )
 
 // IsAction says that the module answers an action, and not the code that it replaces.
-func IsAction(id string) bool { return id == compareAction || id == manifestAction }
+func IsAction(id string) bool { return id == compareAction || id == manifestAction || isChange(id) }
 
 // readActions answer questions that need more than an address: which revisions, and which object.
 // A stored revision does not change what it holds, so neither declares anything to follow.
@@ -55,14 +58,77 @@ func readActions() []sdkaction.Descriptor {
 	}}
 }
 
-func runAction(ctx context.Context, c *Client, req resource.ActionRequest) (resource.Value, error) {
-	address := req.Reference.Address
-	if req.Reference.Incarnation != nil {
-		return resource.Value{}, resource.NewError("RESET_REQUIRED", "Helm cannot verify a release incarnation.")
+// namespaceOf answers the one namespace that a type action names.
+func namespaceOf(target *resource.TypeActionTarget) (string, error) {
+	if err := resource.ValidateScope(target.Scope); err != nil {
+		return "", err
 	}
-	namespace := address.Scope[0].Value
-	if len(validation.IsDNS1123Label(namespace)) != 0 || len(validation.IsDNS1123Subdomain(address.ID)) != 0 {
-		return resource.Value{}, resource.NewError("INVALID_REQUEST", "Choose a valid namespace and release name.")
+	namespace := ""
+	for _, c := range target.Scope {
+		switch {
+		case c.Dimension == "name" && c.Match == resource.ScopeAny: // The input names the new release.
+		case c.Dimension == "namespace" && c.Match == resource.ScopeOneOf && c.Values != nil && len(*c.Values) == 1:
+			namespace = (*c.Values)[0]
+		default:
+			return "", errOneNamespace
+		}
+	}
+	if len(validation.IsDNS1123Label(namespace)) != 0 {
+		return "", errOneNamespace
+	}
+	return namespace, nil
+}
+
+var errOneNamespace = resource.NewError("INVALID_REQUEST", "Choose one namespace for the release.")
+
+// targetOf answers the release of an action, or for an install its namespace alone.
+func targetOf(req resource.ActionRequest) (releases.Key, error) {
+	if (req.TypeTarget != nil) != isInstall(req.Action) {
+		return releases.Key{}, resource.NewError("INVALID_REQUEST", "This action has another target.")
+	}
+	if req.TypeTarget != nil {
+		namespace, err := namespaceOf(req.TypeTarget)
+		return releases.Key{Namespace: namespace}, err
+	}
+	return releaseOf(req.Reference)
+}
+
+// streamAction does what a plan says, and tells how it goes until it ended.
+func streamAction(ctx context.Context, c *Client, req resource.ActionRequest, out chan<- operate.Event) error {
+	k, err := targetOf(req)
+	if err != nil {
+		return err
+	}
+	given, err := inputOf(req.Input)
+	if err != nil {
+		return err
+	}
+	if req.Action == operate.InstallAction {
+		of, _ := given["release"].(string)
+		k.Name, _ = strings.CutPrefix(of, k.Namespace+"/")
+	}
+	return c.operations.Stream(ctx, c.from, k, given, req.Action, out)
+}
+
+func runAction(ctx context.Context, c *Client, req resource.ActionRequest) (resource.Value, error) {
+	k, err := targetOf(req)
+	if err != nil {
+		return resource.Value{}, err
+	}
+	namespace, address := k.Namespace, req.Reference.Address
+	if req.TypeTarget != nil {
+		answer, err := planOfInstall(ctx, c, namespace, req.Input)
+		if err != nil {
+			return resource.Value{}, err
+		}
+		return resource.ValueFromNative(answer)
+	}
+	if isChange(req.Action) {
+		answer, err := changeRelease(ctx, c, k, req.Action, req.Input)
+		if err != nil {
+			return resource.Value{}, err
+		}
+		return resource.ValueFromNative(answer)
 	}
 	c.reader.Touch(namespace, address.ID)
 	// The controller checked the input against the schema of the action.

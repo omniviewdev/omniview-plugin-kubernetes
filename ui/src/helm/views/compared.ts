@@ -21,10 +21,10 @@ export function pairOf({ revisions: { items }, head }: ReleaseFacts, params: Par
 
 /** Which stored text the parameters of the page ask for: one object of one revision, or the same object in two. */
 export type AskedText = {
-  readonly objects: readonly StoredObject[]; readonly chosen: StoredObject; readonly missing?: undefined; readonly changed?: ChangedObject | undefined; readonly before?: number | undefined; readonly after?: number | undefined;
+  readonly objects: readonly StoredObject[]; readonly chosen: StoredObject; readonly missing?: undefined; /** No revision has the text yet: a plan has it. */ readonly planned?: true | undefined; readonly changed?: ChangedObject | undefined; readonly before?: number | undefined; readonly after?: number | undefined;
 } | {
   /** Why the object that was asked for is not in them, in a few words. No other object stands in for it. */
-  readonly missing: string; readonly chosen?: undefined; readonly before?: undefined; readonly after?: undefined;
+  readonly missing: string; readonly planned?: undefined; readonly chosen?: undefined; readonly before?: undefined; readonly after?: undefined;
 };
 
 /** `diff` in the parameters: the object as both compared revisions hold it. */

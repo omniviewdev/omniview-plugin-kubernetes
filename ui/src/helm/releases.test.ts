@@ -139,6 +139,19 @@ describe('a stored release', () => {
     expect(coverageLine(read)).toBe('');
   });
 
+  it.each([
+    ['resource Job/shop/load not ready. status: Failed, message: Job Failed. failed: 1/1', 'Failed'],
+    ['1 error occurred: * job load failed: BackoffLimitExceeded', 'Failed'],
+    ['warning: Hook pre-upgrade shop/templates/load.yaml failed: jobs.batch is forbidden', 'Failed'],
+    ['resource Job/shop/load not ready. status: InProgress, message: Job in progress\ncontext canceled', 'Unknown'],
+    ['resource Job/shop/load not ready. status: InProgress, message: Job in progress\ncontext deadline exceeded', 'Unknown'],
+    ['timed out waiting for the condition', 'Unknown'],
+    ['Details withheld.', 'Unknown'],
+  ])('calls a hook failed only where Helm saw it fail, and not where Helm only gave up on it: %s', (why, status) => {
+    const read = facts({ status: 'failed', description: `Upgrade "web" failed: pre-upgrade hooks failed: ${why}`, hooks: [{ kind: 'Job', name: 'load', phase: 'Failed', events: ['pre-upgrade'], started: '2026-12-23T19:00:00Z', completed: '2026-12-23T19:00:05Z' }] });
+    expect(read.members[0]).toMatchObject({ hook: { status, to: status === 'Failed' ? '2026-12-23T19:00:05.000Z' : undefined } });
+  });
+
   it('names the revision whose manifest it lists, not the one that Helm deployed last', () => {
     const read = facts({ status: 'failed', objects: [{ kind: 'Service', name: 'web' }], history: [{ revision: 12, status: 'failed' }, { revision: 11, status: 'deployed' }] });
     expect(read.deployed?.number).toBe(11);

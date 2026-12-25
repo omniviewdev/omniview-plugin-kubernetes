@@ -2,25 +2,23 @@ package helm
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
-	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/cli"
-	"helm.sh/helm/v3/pkg/downloader"
 	"helm.sh/helm/v3/pkg/getter"
 	"helm.sh/helm/v3/pkg/helmpath"
-	"helm.sh/helm/v3/pkg/registry"
 	"helm.sh/helm/v3/pkg/repo"
 )
 
 // maxIndexBytes bounds a repository index file. Refresh refuses to store a
-// larger index, so every index that was refreshed successfully can be read.
-const maxIndexBytes = 16 << 20
+// larger index, so every index that was refreshed successfully can be read. The
+// largest public one, of Bitnami, has 27 MiB. maxParsedIndexBytes keeps one of
+// this size.
+const maxIndexBytes = 32 << 20
 
 // transferTimeout is the HTTP timeout for one Helm transfer: Helm's own default,
 // shortened to the caller's remaining deadline. An already finished context is
@@ -97,7 +95,7 @@ func downloadRepoIndex(ctx context.Context, entry *repo.Entry, settings *cli.Env
 		return "", err
 	}
 	if info.Size() > maxIndexBytes {
-		return "", fmt.Errorf("Helm index exceeds 16 MiB")
+		return "", errors.New("the Helm index exceeds 32 MiB")
 	}
 	finalIndex := filepath.Join(settings.RepositoryCache, helmpath.CacheIndexFile(entry.Name))
 	// The chart name list is an optional completion aid; keep it with its index.
@@ -111,50 +109,4 @@ func downloadRepoIndex(ctx context.Context, entry *repo.Entry, settings *cli.Env
 		return "", err
 	}
 	return finalIndex, nil
-}
-
-// locateChartArchive resolves a chart reference to a local path. Repository
-// charts are downloaded into a private directory, within the caller's deadline,
-// and the returned cleanup removes it; archives never accumulate in the cache.
-// Local paths, registry references and non-default options use Helm's own lookup.
-func locateChartArchive(ctx context.Context, opts *action.ChartPathOptions, chartRef string, settings *cli.EnvSettings) (string, func(), error) {
-	noCleanup := func() {}
-	name := strings.TrimSpace(chartRef)
-	if opts.RepoURL != "" || opts.Verify || registry.IsOCI(name) || filepath.IsAbs(name) || strings.HasPrefix(name, ".") {
-		path, err := opts.LocateChart(chartRef, settings)
-		return path, noCleanup, err
-	}
-	if _, err := os.Stat(name); err == nil {
-		path, err := opts.LocateChart(chartRef, settings)
-		return path, noCleanup, err
-	}
-	timeout, err := transferTimeout(ctx)
-	if err != nil {
-		return "", noCleanup, err
-	}
-	dest, err := os.MkdirTemp("", "omniview-helm-chart-")
-	if err != nil {
-		return "", noCleanup, err
-	}
-	dl := downloader.ChartDownloader{
-		Out:     io.Discard,
-		Getters: getter.All(settings, getter.WithTimeout(timeout)),
-		Options: []getter.Option{
-			getter.WithPassCredentialsAll(opts.PassCredentialsAll),
-			getter.WithTLSClientConfig(opts.CertFile, opts.KeyFile, opts.CaFile),
-			getter.WithInsecureSkipVerifyTLS(opts.InsecureSkipTLSverify),
-			getter.WithPlainHTTP(opts.PlainHTTP),
-			getter.WithBasicAuth(opts.Username, opts.Password),
-		},
-		RepositoryConfig: settings.RepositoryConfig,
-		RepositoryCache:  settings.RepositoryCache,
-	}
-	path, err := awaitTransfer(ctx, func() (string, error) {
-		path, _, err := dl.DownloadTo(name, strings.TrimSpace(opts.Version), dest)
-		return path, err
-	}, func(string) { os.RemoveAll(dest) })
-	if err != nil {
-		return "", noCleanup, err
-	}
-	return path, func() { os.RemoveAll(dest) }, nil
 }

@@ -1,0 +1,68 @@
+import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
+import { useCallback, useMemo, useState } from 'react';
+
+import type { ObjectVisual } from './contribution';
+import { homeIn, useChosenConnection } from './host';
+import { momentsOf } from './live';
+import { factsOf, storedTextOf } from './record';
+import { liveOf, manifestOf, releaseOf, RELEASES_PAGE } from './releases';
+import { newestOf, useAsked, useLive, useNow, useRows, type PageConnection } from './source';
+import { valueOf, type Params, type StoredObject } from './views/facts';
+
+// What every page about one release reads: its record, and its objects as the cluster has them.
+
+/** The parameters of a page: text only, and none that is empty. */
+export const written = (params: Params): Record<string, string> => Object.fromEntries(Object.entries(params).filter((entry): entry is [string, string] => !!entry[1]));
+export const copy = (text: string) => navigator.clipboard.writeText(text);
+
+/** The conditions that the list of a connection was left with. They are no part of a release's address: one release is one tab, wherever it was opened from. */
+const left = new Map<string, Record<string, string>>();
+export const keepList = (connection: string, conditions: Record<string, string>) => { left.set(connection, conditions); };
+/** The list as a person left it. */
+export const listTarget = (connection: string | undefined) => ({ page: RELEASES_PAGE, params: left.get(connection ?? '') });
+
+/** The connection that every page of the plugin reads for this route, by the name that all of them say. */
+export function usePageConnection({ plugin, route }: CustomPageContextV1): PageConnection {
+  const { chosen, named, pending } = useChosenConnection(plugin, route.connection, 'none');
+  const id = chosen?.id, label = named ?? '', home = homeIn(chosen);
+  return useMemo(() => ({ id, label, home, pending }), [id, label, home, pending]);
+}
+
+/** `counting`: the clock moves each second. */
+export function useRelease(context: CustomPageContextV1, objectVisual: ObjectVisual, counting = false) {
+  const { plugin, route: { params: { namespace = '', name = '' } } } = context;
+  const connected = usePageConnection(context);
+  const { id } = connected;
+  const wide = useMemo(() => releaseOf(plugin, id, namespace, name), [plugin, id, namespace, name]);
+  const { records, binding, snapshot, now: read, reading, refresh, refreshing, connection: connectedTo, needs, reach } = useRows(plugin, connected, wide);
+  const [row] = snapshot.rows;
+  // The objects are read as the record is, and only for a release that is there.
+  const there = row !== undefined;
+  const { answer: live, followed, refresh: readAgain, refreshing: readingAgain } = useLive(useMemo(() => there && binding ? liveOf(binding) : undefined, [there, binding]), reach);
+  const record = row && records?.[0];
+  const body = record?.record.body;
+  // Every delivery of the record is another object. The questions about it stay the same ones.
+  const [subject, setSubject] = useState(record);
+  if (record && subject?.key !== record.key) setSubject(record);
+  const connection = useMemo(() => ({ ...connectedTo, objectVisual }), [connectedTo, objectVisual]);
+  const answer = valueOf(live);
+  const now = useNow(useMemo(() => newestOf([read, ...momentsOf(answer)]), [read, answer]), counting);
+  const facts = useMemo(() => row && factsOf(row, body, { connection, now, reading, live, followed }), [row, body, connection, now, reading, live, followed]);
+  return { id, connection, facts, subject, snapshot, needs, reach, now, reading, followed, refresh, readAgain, refreshing: refreshing || readingAgain };
+}
+
+/** The stored text of one object of one revision. Nothing is asked until a person opens it. */
+export function useStored(plugin: string, record: Parameters<typeof manifestOf>[1] | undefined, release: { readonly namespace: string; readonly name: string }, revision: number | undefined, object: StoredObject | undefined) {
+  const { namespace, name } = release;
+  const binding = useMemo(() => record && revision && object ? manifestOf(plugin, record, revision, object) : undefined, [plugin, record, revision, object]);
+  const read = useCallback((body: unknown) => revision && object ? storedTextOf(body, { namespace, name }, revision, object) : undefined, [namespace, name, revision, object]);
+  const answer = useAsked(binding, `list secrets in ${namespace}`, read);
+  return binding && answer;
+}
+/** The same object of a manifest for as long as its name is the same, however often the facts are made again. */
+export function useKept(object: StoredObject | undefined): StoredObject | undefined {
+  const [kept, setKept] = useState(object);
+  if (kept?.id === object?.id) return kept;
+  setKept(object);
+  return object;
+}

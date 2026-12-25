@@ -39,6 +39,9 @@ func validateActionInput(request resource.ActionRequest) error {
 
 // helmSchemaBinding preserves native bytes; the host owns dialect normalization.
 func helmSchemaBinding(document []byte) (resource.SchemaBinding, error) {
+	if len(document) > resource.MaxDocumentBytes { // Before anything reads it.
+		return resource.SchemaBinding{}, resource.NewError("RESOURCE_LIMIT", "Helm editor schema exceeds presentation budget")
+	}
 	if err := resource.ValidateJSON(document); err != nil {
 		return resource.SchemaBinding{}, err
 	}
