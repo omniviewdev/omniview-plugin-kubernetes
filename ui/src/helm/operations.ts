@@ -58,7 +58,7 @@ function objectOf(fields: Fields): PlannedObject | undefined {
 }
 function hookOf(fields: Fields): PlannedHook | undefined {
   const named = refOf(fields), event = textOf(fields.event);
-  return named && event ? { ...named, event, weight: typeof fields.weight === 'number' ? fields.weight : 0, policies: texts(fields.deletePolicies), versus: oneOf(fields.versus, 'new', 'changed', 'same'), exists: fields.exists === true, text: textOf(fields.text) } : undefined;
+  return named && event ? { ...named, event, weight: typeof fields.weight === 'number' ? fields.weight : 0, policies: texts(fields.deletePolicies), versus: oneOf(fields.versus, 'new', 'changed', 'same'), exists: fields.exists === true, unsteady: fields.renders === 'once', text: textOf(fields.text) } : undefined;
 }
 /** The answer names the definitions of the charts too. Helm makes them with an install and changes none afterwards, so a rollback leaves nothing of them undone. */
 function leftOf(fields: Fields): Left | undefined {
@@ -82,7 +82,7 @@ function planned(answer: Value, operation: string, action: string, { namespace, 
   const id = textOf(fields?.plan), digest = textOf(fields?.digest), expires = instant(fields?.expires);
   if (!fields || fields.operation !== operation || release?.name !== name || release.namespace !== namespace || !id || !digest || !expires) return undefined;
   const execute = executeOf(answer, action);
-  return { fields, execute, common: { id, digest, expires, made: instant(fields.made), deployed: markOf(fields.deployed), ready: fields.ready === true && execute !== undefined, checks: each(fields.checks, checkOf), warnings: each(fields.warnings, warningOf) } };
+  return { fields, execute, common: { id, digest, basis: textOf(fields.basis) ?? digest, expires, made: instant(fields.made), deployed: markOf(fields.deployed), ready: fields.ready === true && execute !== undefined, checks: each(fields.checks, checkOf), warnings: each(fields.warnings, warningOf) } };
 }
 const contentsOf = (fields: Fields) => ({ options: optionsOf(fields.options), objects: each(fields.objects, objectOf), hooks: each(fields.hooks, hookOf) });
 /** What a plan of a rollback and one of an upgrade say alike. */

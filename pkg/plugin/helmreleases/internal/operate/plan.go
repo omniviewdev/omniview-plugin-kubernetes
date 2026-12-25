@@ -1349,7 +1349,11 @@ func (o *Operations) keep(w *work) (*plan, map[string]any) {
 	}
 	hooks := make([]any, len(w.hooks))
 	for i, h := range w.hooks {
-		hooks[i] = h.answer()
+		answer := h.answer()
+		if w.upgrade != nil && w.upgrade.unsteady[h.id] {
+			answer["renders"] = "once"
+		}
+		hooks[i] = answer
 	}
 	checks, ready := make([]any, len(w.checks)), true
 	for i, c := range w.checks {
@@ -1379,6 +1383,10 @@ func (o *Operations) keep(w *work) (*plan, map[string]any) {
 	if w.upgrade != nil {
 		parts = append(parts, w.upgrade.asked, w.upgrade.chart.digest)
 	}
+	basis := ""
+	if w.upgrade != nil {
+		basis = o.sum(w.basis(objects, hooks))
+	}
 	var left []any
 	var more int
 	if w.op == rollbacks {
@@ -1392,8 +1400,9 @@ func (o *Operations) keep(w *work) (*plan, map[string]any) {
 		h.target, h.is, h.manifest = nil, nil, ""
 	}
 	p.digest = o.sum(parts)
+	basis = cmp.Or(basis, p.digest) // Without templates the same change is the same plan.
 	answer := map[string]any{
-		"operation": w.op.name, "plan": p.id, "digest": p.digest, "made": stamp(now), "expires": stamp(p.expires),
+		"operation": w.op.name, "plan": p.id, "digest": p.digest, "basis": basis, "made": stamp(now), "expires": stamp(p.expires),
 		"release": map[string]any{"namespace": w.key.Namespace, "name": w.key.Name}, "storage": w.store.kind, "apply": apply,
 		"head": revisionAnswer(w.headMark, w.head), "deployed": revisionAnswer(w.deployedMark, w.deployed), "result": int64(p.result()),
 		"options": w.answer(), "ready": ready, "summary": summary, "counts": tally, "objects": objects, "hooks": hooks, "limits": w.limits(), "warnings": warnings, "checks": checks,

@@ -50,7 +50,9 @@ export type Check = {
 export type Warning = { readonly id: string; readonly title: string; readonly text: string; readonly objects: readonly ObjectId[] };
 /** What a plan and a recovery have in common. `execute` is what the backend takes back: no view reads or changes it. */
 type Planned = {
-  readonly id: string; readonly digest: string; readonly made?: string | undefined; readonly expires: string;
+  readonly id: string; readonly digest: string;
+  /** What the plan was made of. Two plans with the same one are the same change, whatever the templates of its chart drew anew. */
+  readonly basis: string; readonly made?: string | undefined; readonly expires: string;
   readonly deployed?: Mark | undefined;
   /** Whether it can start. */
   readonly ready: boolean;
@@ -78,6 +80,8 @@ export type PlannedHook = {
   /** Compared with the newest revision. */
   readonly versus?: 'new' | 'changed' | 'same' | undefined;
   readonly exists: boolean;
+  /** Its text is another one in each render. */
+  readonly unsteady?: boolean | undefined;
   readonly text?: string | undefined;
 };
 /** Something that the rollback leaves as it is, although a person could expect otherwise. */
@@ -411,17 +415,18 @@ const first = ['record', 'target', 'name', 'namespace', 'crds', 'served', 'base'
 export const isCompared = ({ checks }: Pick<Planned, 'checks'>) => !checks.some(({ id, state }) => state === 'fail' && first.includes(id));
 
 const key = (object: { readonly ref: ObjectRef }) => idOf(object.ref);
-/** What differs between two plans of one change, in a few words each. Values that are hidden have no text, so a digest can differ where nothing else does. Undefined: only the yes to the loss of data differs, which the page says elsewhere. */
+/** What differs between two plans of one change, in a few words each. Values that are hidden have no text, so a basis can differ where nothing else does. What a chart renders differently each time is no change by itself. Undefined: only the yes to the loss of data differs, which the page says elsewhere. */
 export function movedBetween(old: ChangePlan, now: ChangePlan): readonly string[] | undefined {
-  if (old.digest === now.digest) return [];
+  if (old.basis === now.basis) return [];
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const steady = <T extends { readonly unsteady?: boolean | undefined }>(items: readonly T[]) => items.filter(({ unsteady }) => !unsteady);
   const before = new Map(old.objects.map(item => [key(item), item])), after = new Set(now.objects.map(key));
-  const objects = [...now.objects.filter(item => !same(item, before.get(key(item)))), ...old.objects.filter(item => !after.has(key(item)))];
+  const objects = [...steady(now.objects).filter(item => !same(item, before.get(key(item)))), ...steady(old.objects).filter(item => !after.has(key(item)))];
   const states = new Map(old.checks.map(({ id, state }) => [id, state]));
   const said = [
     old.head && now.head && (now.head.revision !== old.head.revision ? `${rev(old.head.revision)} → ${rev(now.head.revision)}` : now.head.status !== old.head.status && `${rev(now.head.revision)} ${now.head.status.toLowerCase()}`),
     objects.length > 0 && some(objects.map(({ ref }) => titleOf(ref)), 1),
-    !same(old.hooks, now.hooks) && 'hooks',
+    !same(steady(old.hooks), steady(now.hooks)) && 'hooks',
     ...('crds' in old && 'crds' in now ? [
       old.chart?.digest !== now.chart?.digest && 'chart package',
       !same(old.values, now.values) && 'values',

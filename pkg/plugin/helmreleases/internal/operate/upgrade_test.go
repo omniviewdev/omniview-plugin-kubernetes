@@ -211,6 +211,63 @@ data: {color: {{ randAlphaNum 12 | quote }}, at: {{ now | date "2006" | quote }}
 	}
 }
 
+// A chart can render something else each time, with a password or a name that it draws. Two plans of the same change are
+// the same change then. What somebody did in between is not.
+func TestARenderThatIsRandomByItselfIsNoChange(t *testing.T) {
+	files := map[string]string{
+		"web/templates/password.yaml": "apiVersion: v1\nkind: Secret\nmetadata: {name: drawn}\nstringData: {password: {{ randAlphaNum 12 | quote }}}\n",
+		"web/templates/named.yaml":    "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: \"drawn-{{ randAlphaNum 6 | lower }}\"}\ndata: {color: red}\n",
+		"web/templates/test.yaml":     "apiVersion: v1\nkind: Pod\nmetadata: {name: \"test-{{ randAlphaNum 6 | lower }}\", annotations: {helm.sh/hook: test}}\nspec: {containers: [{name: x, image: x}]}\n",
+		"web/templates/pre.yaml":      "apiVersion: batch/v1\nkind: Job\nmetadata: {name: \"pre-{{ randAlphaNum 6 | lower }}\", annotations: {helm.sh/hook: pre-upgrade}}\nspec: {template: {spec: {containers: [{name: x, image: x}]}}}\n",
+		"web/templates/clock.yaml":    "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: clock}\ndata: {day: {{ now | date \"2006-01-02\" | quote }}}\n",
+		"web/templates/found.yaml":    "{{ $b := lookup \"v1\" \"ConfigMap\" \"shop\" \"b\" }}\napiVersion: v1\nkind: Secret\nmetadata: {name: found}\nstringData: {color: {{ $b.data.color | quote }}}\n",
+	}
+	synctest.Test(t, func(t *testing.T) {
+		l := newUpgradeLab(t, files)
+		first := l.plans(upgradeOptions(), ofRepository(""))
+		time.Sleep(30 * time.Hour)
+		second := l.plans(upgradeOptions(), ofRepository(""))
+		if first["digest"] == second["digest"] {
+			t.Error("the two renders are the same, so this shows nothing")
+		}
+		if first["basis"] == nil {
+			t.Fatal("the plan has no basis")
+		}
+		expect(t, second["basis"], first["basis"])
+		for _, o := range second["objects"].([]any) {
+			o := o.(map[string]any)
+			drawn := o["name"] == "clock" || strings.HasPrefix(o["name"].(string), "drawn")
+			if (o["renders"] == "once") != drawn {
+				t.Errorf("%v renders %v", o["name"], o["renders"])
+			}
+		}
+		if hook := second["hooks"].([]any)[0].(map[string]any); hook["renders"] != "once" {
+			t.Error(hook)
+		}
+		for name, change := range map[string]func() map[string]any{
+			"another value": func() map[string]any { return l.plans(upgradeOptions(), ofRepository("password: canary-other")) },
+			"another option": func() map[string]any {
+				o := upgradeOptions()
+				o.Timeout = time.Minute
+				return l.plans(o, ofRepository(""))
+			},
+			"a live object": func() map[string]any {
+				l.put(objectsAt+"a", func(o map[string]any) { o["data"] = map[string]any{"color": "theirs"} })
+				return l.plans(upgradeOptions(), ofRepository(""))
+			},
+		} {
+			if change()["basis"] == first["basis"] {
+				t.Error(name, "is no change")
+			}
+		}
+		before := l.plans(upgradeOptions(), ofRepository(""))
+		l.put(objectsAt+"b", func(o map[string]any) { o["data"] = map[string]any{"color": "canary-found"} })
+		if l.plans(upgradeOptions(), ofRepository(""))["basis"] == before["basis"] {
+			t.Error("what a template found in the cluster is no change")
+		}
+	})
+}
+
 func TestStrategiesOfValues(t *testing.T) {
 	l := newUpgradeLab(t, nil)
 	for strategy, want := range map[string]struct {

@@ -113,9 +113,9 @@ const hookRoles: Record<HookStatus, StatusRole> = {
   Succeeded: 'healthy', Failed: 'error', Running: 'progress', 'Not run': 'stopped', 'No record': 'stopped', Unknown: 'attention',
 };
 export const hookFace = (status: HookStatus) => face(hookRoles[status], status);
-/** Helm's phase of a hook. The record of one that has not run has none. */
-export const hookStatusOf = (phase: string | undefined): HookStatus =>
-  phase === undefined ? 'No record' : phase === 'Succeeded' || phase === 'Failed' || phase === 'Running' ? phase : 'Unknown';
+/** Helm's phase of a hook. The record of one that has not run has none, and a test runs only when somebody asks for it. */
+export const hookStatusOf = (phase: string | undefined, events: string): HookStatus =>
+  phase === undefined ? events === 'test' ? 'Not run' : 'No record' : phase === 'Succeeded' || phase === 'Failed' || phase === 'Running' ? phase : 'Unknown';
 
 /** Whether Helm's message says that a hook itself failed, or could not be made. Helm stores the phase `Failed` also where only its wait ended: at a limit, after a stop, or with its client. The Job can still run then. */
 export const sawFail = (message: string | undefined) => message !== undefined && /status: Failed\b|\b(?:job|pod) \S+ failed\b|\bjob is failed\b|\bwarning: Hook \S+ \S+ failed: /i.test(message);

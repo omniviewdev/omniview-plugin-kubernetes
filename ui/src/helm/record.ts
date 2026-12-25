@@ -13,7 +13,7 @@ const notRead = {
   live: unknown('Its state is not read yet'), logs: unknown('Its logs are not read here'), change: unknown('What it changed is not read yet'),
 } as const;
 
-type Stored = Pick<Revision, 'number' | 'status' | 'at' | 'chart' | 'version' | 'app' | 'note' | 'timedOut' | 'unread'>;
+type Stored = Pick<Revision, 'number' | 'status' | 'at' | 'chart' | 'version' | 'app' | 'note' | 'unread'>;
 /** Why the record behind a label was not read. An answer from before there was such a word holds read records only. */
 function unreadOf({ payload, problem }: Fields): string | undefined {
   if (payload === undefined || payload === 'read' || payload === 'unreadable') return undefined;
@@ -30,7 +30,7 @@ function storedOf(fields: Fields): Stored | undefined {
   const unread = status === 'Not read' ? 'The record is not read yet' : unreadOf(fields);
   if (unread) return { number: revision, status, unread };
   const said = textOf(fields.description), note = said === 'Details withheld.' ? 'Withheld' : said;
-  return { number: revision, status, at: instant(fields.updated), chart: textOf(fields.chart), version: textOf(fields.chartVersion), app: textOf(fields.appVersion), note, timedOut: note !== undefined && /context deadline exceeded|timed out/i.test(note) };
+  return { number: revision, status, at: instant(fields.updated), chart: textOf(fields.chart), version: textOf(fields.chartVersion), app: textOf(fields.appVersion), note };
 }
 const storageOf = (word: unknown) => word === 'configmap' ? 'ConfigMaps' : 'Secrets';
 function alsoOf(value: unknown): Twin | undefined {
@@ -190,7 +190,7 @@ export function factsOf(row: ReleaseRow, body: unknown, { connection, now, readi
   const applied = Math.max(...(live && !old ? live.made : []).flatMap(({ live: set }) => { const value = valueOf(set); return value?.rollout === 'current' && value.created ? [Date.parse(value.created)] : []; }));
   const hooks = each(fields.hooks, (item): HookMember | undefined => {
     const ref = refOf({ kind: 'Hook', ...item });
-    const events = Array.isArray(item.events) ? item.events.filter(event => typeof event === 'string').join(', ') : '', from = instant(item.started), word = hookStatusOf(textOf(item.phase));
+    const events = Array.isArray(item.events) ? item.events.filter(event => typeof event === 'string').join(', ') : '', from = instant(item.started), word = hookStatusOf(textOf(item.phase), events);
     const passed = word === 'Running' && /^pre-(install|upgrade|rollback)$/.test(events) && from !== undefined && applied > Date.parse(from);
     const gaveUp = word === 'Failed' && !sawFail(textOf(fields.description));
     return ref && { id: `${idOf(ref)}#${events}`, ref, relation: 'hook', live: notRead.live, revision: row.revision,

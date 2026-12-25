@@ -4,7 +4,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { hasState } from './contents';
 import { coverageLine, homeOf, isUnanswered, match, nameOf, valueOf, whyNot, type Edge, type Member, type ReleaseAct, type ReleaseFacts, type ReleaseViewProps, type Unanswered } from './facts';
 import { MemberInspector, ReleaseInspector } from './inspector';
-import { glyphOf, isFailing, isIssue, isPod, isWorkload, releaseGlyph, stateOf, rolloutOf, titleOf, podStatus, podTail, stateWidth } from './objects';
+import { glyphOf, isFailing, isIssue, isPod, isWorkload, releaseGlyph, stateOf, rolloutOf, titleOf, podStatus, podTail, stateWidth, runsPod } from './objects';
 import { Age, CopyRequest, NoContents, PodName, Unknown, Word } from './parts';
 import { headFace } from './standing';
 import styles from './views.module.css';
@@ -126,7 +126,7 @@ function nodeWords(nodes: readonly string[]) {
 }
 function Placement({ facts, act, problems, selected, select }: Lensed) {
   const { members, now, pods: looked } = facts;
-  const pods = useMemo(() => members.filter(item => isPod(item.ref)), [members]);
+  const pods = useMemo(() => members.filter(runsPod), [members]);
   const zoned = pods.some(zoneOf);
   // The node with a failing Pod comes first, and its failing Pod before the others.
   const rows = useMemo(() => {
@@ -148,7 +148,7 @@ function Placement({ facts, act, problems, selected, select }: Lensed) {
     onRowActivate={pod => { select(pod.id); }} onRowFocus={pod => { if (pod && pod.id !== selected) select(pod.id); }} />;
 }
 function placementLine({ members, pods: looked }: ReleaseFacts) {
-  const pods = members.filter(item => isPod(item.ref)), placed = pods.filter(nodeOf), read = valueOf(looked);
+  const pods = members.filter(runsPod), placed = pods.filter(nodeOf), read = valueOf(looked);
   const count = (of: readonly string[], one: string) => plural(new Set(of.filter(Boolean)).size, one);
   const budgets = members.flatMap(item => valueOf(item.live)?.keeps ?? []), total = read?.total || pods.length;
   return [total > pods.length && `${plural(total, 'Pod')} · ${amount(pods.length)} listed`, placed.length > 0 && count(placed.map(nodeOf), 'node'), placed.some(zoneOf) && count(placed.map(zoneOf), 'zone'),
@@ -190,7 +190,7 @@ function trafficLine({ members }: ReleaseFacts, edges: readonly Edge[]) {
 /** A Service with Pods behind it is an answer, also where none of them can be named. */
 const isBacked = ({ live }: Member) => valueOf(live)?.endpoints !== undefined;
 /** Somebody looked, and no route and no Service leads anywhere. */
-const NoTraffic = ({ facts: { members, pods } }: { readonly facts: ReleaseFacts }) => pods.state === 'known' && !members.some(item => isPod(item.ref))
+const NoTraffic = ({ facts: { members, pods } }: { readonly facts: ReleaseFacts }) => pods.state === 'known' && !members.some(runsPod)
   ? <EmptyState icon="route" title="No Pods" /> : <EmptyState icon="route" title="No traffic" />;
 function EdgeInspector({ edge, members }: { readonly edge: Edge; readonly members: readonly Member[] }) {
   const end = (id: string) => { const member = members.find(item => item.id === id); return member ? titleOf(member.ref) : id; };
@@ -212,7 +212,7 @@ export function Topology({ facts, act, params, time, extra, opened, onOpened }: 
   const [edge, setEdge] = useState<string>();
   const { members, coverage, health, head } = facts;
   const edges = valueOf(facts.traffic);
-  const pods = members.filter(item => isPod(item.ref));
+  const pods = members.filter(runsPod);
   const wanted = lenses.find(item => item.value === params.lens)?.value;
   const onExtra = extra && (params.lens === extra.value || (extra.first && !params.lens)) ? extra : undefined;
   const lens: Lens = wanted ?? 'ownership';

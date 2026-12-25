@@ -98,7 +98,26 @@ describe('a release', () => {
   it('says that the upgrade failed and what Helm reported, once', () => {
     const page = overview(factsFrom(failed));
     expect(page).toContain('r2 failed');
-    expect(times(page, 'context deadline exceeded')).toBe(1);
+    expect(times(page, 'timed out')).toBe(1);
+  });
+
+  it('counts the Pod of a hook to no Pods of the release, and says that a test did not run', () => {
+    const facts = factsFrom({ ...storefront, hooks: [{ kind: 'Pod', name: 'web-test-x1', events: ['test'] }, { kind: 'Job', name: 'load', events: ['post-upgrade'] }] });
+    const page = overview({ ...facts, pods: known(noPods), members: [...facts.members, pod] });
+    const listed = [...document.querySelectorAll('[aria-label="Pods"] tbody tr')].map(row => row.textContent);
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toContain('checkout-1');
+    expect(page).toContain('web-test-x1 · Not run');
+    expect(page).toContain('load · No record');
+    expect(topology(facts, 'traffic')).not.toContain('web-test-x1');
+  });
+
+  it('has the upgrade of a healthy release in sight, also beside its last run', () => {
+    const base = factsFrom(storefront), facts = { ...base, deployed: base.head, health: known({ word: 'Ready' as const, failing: [] }) } as ReleaseFacts;
+    const shown = (act: ReleaseAct) => { show(<ReleaseFrame facts={facts} act={act} params={{}} tab="overview">{null}</ReleaseFrame>); return [...document.querySelectorAll('header button')].map(item => item.textContent); };
+    const upgrade = () => undefined;
+    expect(shown({ ...way, upgrade, openRun: upgrade })).toEqual(expect.arrayContaining(['View rollout', 'Upgrade…']));
+    expect(shown({ ...way, upgrade })).toContain('Upgrade…');
   });
 
   it('says what a stored record tells of an attempt without an end, of an uninstall and of notes that were cut', () => {
