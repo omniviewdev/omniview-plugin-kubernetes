@@ -7,7 +7,7 @@ import { appliedIn, brief, focusOf, hasChanged, isActive, isOver, nameOfStep, no
 import { Needs, Unknown } from './parts';
 import { ChangeHeader, type ChangeAct } from './planned';
 import { notReadyIn, triesIn, type RolloutAct } from './rollout';
-import { headFace, isRunning } from './standing';
+import { headFace, isRunning, recoveryAt } from './standing';
 import { Explorer } from './steps';
 import styles from './views.module.css';
 import { accessRequest, age, clock, helmFace, rev, statusProps, when, type Face } from './words';
@@ -162,18 +162,18 @@ function Finished({ run, facts, act }: { readonly run: LiveRun; readonly facts: 
 }
 
 /** Only storage answers: the plugin was started again, or Omniview never ran anything here. */
-const OnlyStored = ({ run, facts, act }: { readonly run: StoredRun; readonly facts: ChangeFacts; readonly act: RunAct }) =>
-  <Line live actions={run.recoverable && act.recover && <Button size="compact" onClick={act.recover}>Review recovery…</Button>}>{facts.head && isRunning(facts) && facts.head.number === run.record.revision ? <State face={headFace({ ...facts, head: facts.head })}>{`${rev(run.record.revision)} ${headFace({ ...facts, head: facts.head }).label.toLowerCase()}`}</State> : <Stored {...run.record} />}</Line>;
+const OnlyStored = ({ run, facts, now, act }: { readonly run: StoredRun; readonly facts: ChangeFacts; readonly now: string; readonly act: RunAct }) =>
+  <Line live actions={run.recoverable && (act.recover ? <Button size="compact" onClick={act.recover}>Review recovery…</Button> : <Text tone="muted">{recoveryAt(facts, now)}</Text>)}>{facts.head && isRunning(facts) && facts.head.number === run.record.revision ? <State face={headFace({ ...facts, head: facts.head })}>{`${rev(run.record.revision)} ${headFace({ ...facts, head: facts.head }).label.toLowerCase()}`}</State> : <Stored {...run.record} />}</Line>;
 
 /** The run of this page, of which only its own record is left. */
-function Kept({ run, past, facts, seen, act }: { readonly run: StoredRun; readonly past: PastRun; readonly facts: ChangeFacts; readonly seen: boolean; readonly act: RunAct }) {
+function Kept({ run, past, facts, seen, now, act }: { readonly now: string; readonly run: StoredRun; readonly past: PastRun; readonly facts: ChangeFacts; readonly seen: boolean; readonly act: RunAct }) {
   const items = facts.revisions?.items ?? [], stored = storedOf(past, items), before = items.find(({ number }) => number === past.from), { head } = facts, why = pastCause(past, stored);
   // The record that can be recovered is the newest one.
-  const recover = run.recoverable && run.record.revision === past.revision && stored ? act.recover : undefined;
+  const mine = run.recoverable && run.record.revision === past.revision && stored !== undefined, recover = mine ? act.recover : undefined, wait = mine ? recoveryAt(facts, now, true) : undefined;
   return <>
     <Line live actions={<>
       {stored && before && <Button size="compact" icon="file-diff" onClick={() => { act.compare(before.number, stored.number); }}>{`Compare with ${rev(before.number)}`}</Button>}
-      {recover && <Button size="compact" onClick={recover}>Review recovery…</Button>}
+      {recover ? <Button size="compact" onClick={recover}>Review recovery…</Button> : wait && <Text tone="muted">{wait}</Text>}
     </>}>
       {why && <State face={pastFace(past, stored)}>{why}</State>}
       {stored ? <Stored revision={stored.number} status={stored.status} /> : <Text tone="muted">{`Record of ${rev(past.revision)} not found`}</Text>}
@@ -214,7 +214,7 @@ export function RunView({ facts, run: read, act }: { readonly facts: ChangeFacts
         : lost ? <Notice tone="warning" title={lost.reason} /> : reading ? <LoadingBody label="Run" columns={2} /> : <EmptyState icon="activity" title="No run" action={{ label: 'Open release', onSelect: act.openRelease }} />
         : <section className={styles.status} aria-label="Run status">
           {lost && shown && !isOver(shown) ? <Line live><Status role="attention">{`Was ${step ? `at ${nameOfStep(step, part)}` : runFace(shown).label.toLowerCase()}`}</Status>{lost.since && <span {...tip(clock(lost.since, true))} className={styles.time}>{`${age(lost.since, now)} ago`}</span>}</Line>
-            : run?.source === 'storage' ? past ? <Kept run={run} past={past} facts={facts} seen={seen !== undefined} act={act} /> : <><OnlyStored run={run} facts={facts} act={act} />{!seen && <Line><Text tone="muted">{NOT_KEPT}</Text></Line>}</>
+            : run?.source === 'storage' ? past ? <Kept run={run} past={past} facts={facts} seen={seen !== undefined} now={now} act={act} /> : <><OnlyStored run={run} facts={facts} now={now} act={act} />{!seen && <Line><Text tone="muted">{NOT_KEPT}</Text></Line>}</>
             : isActive(shown) ? <Working run={shown} facts={read} act={act} /> : shown && <Finished run={shown} facts={facts} act={act} />}
         </section>}
       {shown && !blind && <LeftOver run={shown} act={act} />}

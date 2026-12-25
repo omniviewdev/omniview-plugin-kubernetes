@@ -6,7 +6,7 @@ import { healthFaceOf, managerWord, match, releaseSheets, releaseTabs, valueOf, 
 import { ManifestSheet, type Texts } from './manifest';
 import { releaseTile } from './objects';
 import { Clock, FactsCard, HookDetails, Masked, When } from './parts';
-import { cannotUpgrade, chartLine, headFace, isRunning, isStale, isStateOld } from './standing';
+import { cannotUpgrade, chartLine, headFace, isRunning, isStale, isStateOld, recoveryAt } from './standing';
 import styles from './views.module.css';
 import { absolute, amount, clock, face, isPending, rev, runningWord, when, type Face } from './words';
 
@@ -81,8 +81,10 @@ export function ReleaseFrame({ facts, act, params, tab, refreshing, asked, texts
   }, [tab]);
   // The chip can be Helm's own state. Then the fact after it does not say it again.
   const said = chip?.label === stored.label;
+  const recovery = recoveryAt(facts, now);
   const lines: PageHeaderFact[] = [
     { text: `${rev(head.number)}${said ? '' : ` ${stored.label}`}${deployed && deployed !== head ? ` · ${rev(deployed.number)} last deployed` : ''}`, icon: stored.role === 'error' && !said ? 'status-error' : undefined },
+    ...(recovery ? [{ text: recovery, icon: 'undo' as const }] : []),
     ...(chart ? [{ text: chart }] : []),
     ...(release.installedIn ? [{ text: `Runs in ${release.installedIn}` }] : []),
     // Where the objects are not followed, the moment that they are from stands for both.

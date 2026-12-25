@@ -237,7 +237,9 @@ describe('an operation of another client', () => {
 
   it.each([['2026-12-23T19:05:00Z', `Recovery from ${clock('2026-12-23T19:15:00Z')}`], ['2026-12-23T19:09:50Z', undefined]])('says from when a recovery is possible once nothing was done for a while, last at %s', async (last, word) => {
     await open(upgrading(last));
-    if (word) expect(said()).toContain(word); else expect(said()).not.toContain('Recovery from');
+    const header = drawnIn(document.querySelector('header'));
+    expect(header).toContain('Upgrading');
+    if (word) expect(header).toContain(word); else expect(said()).not.toContain('Recovery from');
   });
 
   it.each([['2026-12-23T19:08:30Z', 'Succeeded'], ['2026-12-23T19:09:30Z', 'Running']])('takes a hook before the objects as passed once it made a newer ReplicaSet, begun at %s: %s', async (started, word) => {
@@ -1040,6 +1042,7 @@ describe('the run', () => {
       ['deployed', { updated: at }, {}, 'Deployed'], ['superseded', { updated: at }, {}, 'Deployed'],
       ['failed', { updated: at, description: 'Upgrade "checkout" failed: context deadline exceeded' }, {}, 'Failed'],
       ['failed', { updated: at, description: 'Upgrade "checkout" failed: stopped in Omniview' }, {}, 'Stopped'],
+      ['failed', { updated: at, description: 'Upgrade "checkout" failed: stopped before it was ready: Deployment web' }, {}, 'Stopped'],
       ['failed', { updated: at, description: 'Upgrade "checkout" failed: the connection was closed in Omniview' }, { end: 'stopped' }, 'Interrupted'],
       ['failed', { updated: at, description: 'Upgrade "checkout" failed: marked as failed in Omniview' }, {}, 'Interrupted'],
       ['pending-upgrade', { updated: at }, {}, 'Interrupted'], ['pending-upgrade', { updated: at }, { end: 'failed' }, 'Failed'],
@@ -1067,6 +1070,25 @@ describe('the run', () => {
       await past([[9, 'pending-upgrade'], [8, 'superseded', { updated: at }], base], own);
       expect(status()).toContain('r9 is newer');
       expect(buttons('Review recovery…')).toHaveLength(0);
+    });
+
+    it('says from when an interrupted run can be recovered, and offers it then by itself', async () => {
+      const last = '2026-12-23T19:10:02Z', young = { ...own, at: new Date(last).toISOString() };
+      await past([[8, 'pending-upgrade', { updated: last }], before, base], young);
+      expect(header()).toContain('Interrupted');
+      expect(status()).toContain(`Recovery from ${clock('2026-12-23T19:20:02Z')}`);
+      expect(buttons('Review recovery…')).toHaveLength(0);
+      await act(async () => { vi.advanceTimersByTime(10 * 60_000 + 30_000); });
+      expect(status()).not.toContain('Recovery from');
+      expect(buttons('Review recovery…')).toHaveLength(1);
+    });
+
+    it('offers the recovery of an interrupted run also while its Pods still move', async () => {
+      const health = { state: 'known', value: { word: 'progressing', ready: 1, desired: 2, failing: [] } }, none = { state: 'known', value: { items: [], more: 0 } };
+      fake.rows['helm.release.live'] = [record('helm:releases', { metadata: name, revision: 8, status: 'pending-upgrade', at, health, services: none, ingresses: none, budgets: none, autoscalers: none, objects: [] })];
+      await past([[8, 'pending-upgrade', { updated: at }], before, base], own);
+      expect(buttons('Review recovery…')).toHaveLength(1);
+      delete fake.rows['helm.release.live'];
     });
 
     it('names a rollback by its target, and judges an uninstall by nothing but its own status', async () => {

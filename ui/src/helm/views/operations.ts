@@ -380,7 +380,7 @@ export function pastFace({ operation, end }: PastRun, stored: Stored | undefined
   if (stored && isPending(stored.status)) return cut;
   if (stored && operation === 'uninstall') { if (stored.status === 'Uninstalled') return face('healthy', 'Uninstalled'); }
   else if (stored?.status === 'Deployed' || stored?.status === 'Superseded') return runFaces.succeeded;
-  else if (stored?.status === 'Failed') return why?.endsWith('marked as failed in Omniview') ? cut : runFaces[why?.endsWith('stopped in Omniview') ? 'stopped' : 'failed'];
+  else if (stored?.status === 'Failed') return why?.endsWith('marked as failed in Omniview') ? cut : runFaces[why && / failed: stopped (?:in Omniview$|before it was ready)/.test(why) ? 'stopped' : 'failed'];
   return face('attention', 'Result unknown');
 }
 
