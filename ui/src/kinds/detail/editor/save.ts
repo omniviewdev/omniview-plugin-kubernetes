@@ -35,10 +35,18 @@ const kept = (uid: string | undefined, label: string, detail: string, icon: Icon
 /** For every end of a sent call that does not say what the cluster holds. */
 const unconfirmed = (uid: string | undefined) => kept(uid, 'Save not confirmed', 'The change may have been saved. Check the live object before saving again.');
 
-/** `outcome` is whatever the host answered, `undefined` for a call that was rejected. Only what says that nothing was written is read as such. */
-function keptBy(outcome: Exclude<ActionOutcome, { readonly status: 'ok' }> | null | undefined, uid: string | undefined, kind: string): SaveState {
+/**
+ * `outcome` is whatever the host answered, `undefined` for a call that was rejected. Only what says that nothing was written is read as such.
+ * `moved` says that the record on screen is no longer the one the question was asked of: a host that takes its question back for that answers `denied`.
+ */
+function keptBy(outcome: Exclude<ActionOutcome, { readonly status: 'ok' }> | null | undefined, uid: string | undefined, kind: string, moved: boolean): SaveState {
   switch (outcome?.status) {
     case 'denied':
+      if (moved) return kept(uid, `${kind} changed`, `The ${kind} changed while you were asked. Nothing was saved. Your draft is kept. Review again.`);
+      // A newer host marks a question it took back itself; nobody declined it, so no wait follows.
+      if ('withdrawn' in outcome && outcome.withdrawn === true) {
+        return kept(uid, 'Question withdrawn', 'The question was taken back before you answered it, so nothing was saved. Your draft is kept. Review again.');
+      }
       return kept(uid, 'Not approved', 'Nothing was saved. The change was declined, or Omniview or the cluster did not allow it. After a decline, wait 30 seconds before saving again.');
     case 'cancelled':
       return kept(uid, 'Save cancelled', 'The change may have been saved. Check the live object before saving again.');
@@ -153,7 +161,7 @@ export async function saveDraft(pluginID: string, store: DraftStore, record: Hos
   }
   if (controller.signal.aborted) return;
   if (outcome?.status !== 'ok') {
-    store.writeSave(keptBy(outcome, uid, identity.kind));
+    store.writeSave(keptBy(outcome, uid, identity.kind, drawn !== undefined && host.extensionRootOf(record) === undefined));
     return;
   }
   store.writeSave({ kind: 'saved', uid, revision: plan.noop ? undefined : plan.revision, text: draft.text });

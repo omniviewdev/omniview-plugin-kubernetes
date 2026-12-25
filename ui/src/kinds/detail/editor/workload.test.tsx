@@ -638,6 +638,24 @@ it.each<[string, () => void, string, string]>([
   expect(sent()).toHaveLength(2);
 });
 
+it.each<[string, runtime.ActionOutcome, () => void, string, string]>([
+  // A host that does not mark a withdrawal answers it as a decline; the record on screen says that the object is another.
+  ['the object changed under the question', { status: 'denied' }, () => { vi.mocked(runtime.extensionRootOf).mockReturnValue(undefined); },
+    'Pod changed', 'The Pod changed while you were asked. Nothing was saved. Your draft is kept. Review again.'],
+  ['the host took the question back', { status: 'denied', withdrawn: true } as runtime.ActionOutcome, () => undefined,
+    'Question withdrawn', 'The question was taken back before you answered it, so nothing was saved. Your draft is kept. Review again.'],
+])('does not speak of a decline when %s', async (_name, outcome, meanwhile, label, detail) => {
+  const call = unansweredSave();
+  await mountEditor(<Page />);
+  editImage();
+  save();
+  meanwhile();
+  await act(async () => { call.resolve(outcome); });
+  expect(printed(label)).toHaveTextContent(detail);
+  expect(document.body).not.toHaveTextContent(/declined|30 seconds/);
+  expect(source().value).toContain('busybox:2');
+});
+
 it('lets a person cancel a save the host never answers, and does not count a later answer', async () => {
   const call = unansweredSave();
   await mountEditor(<Page />);
