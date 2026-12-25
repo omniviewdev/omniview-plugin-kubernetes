@@ -134,20 +134,17 @@ func TestNativeAbsentMetricsAPIIsProbedOncePerBackoffWindow(t *testing.T) {
 	}
 
 	// One open table polls every minute for ten minutes. Only the first
-	// namespace is probed, when the window of the previous failure (30 s, 1, 2, 4
-	// and 8 minutes) has ended; no other namespace is read at all.
-	for minute, want := range []int{1, 2, 3, 3, 4, 4, 4, 4, 5, 5} {
-		absent(poll(time.Duration(minute)*time.Minute, want))
+	// namespace is probed, once a minute; no other namespace is read at all.
+	for minute := 0; minute < 10; minute++ {
+		absent(poll(time.Duration(minute)*time.Minute, minute+1))
 	}
 
-	// The API starts answering. The window opened at minute 8 lasts 8 minutes,
-	// so polls are still answered from memory until minute 16.
+	// A metrics server is installed. The next poll after the window finds it,
+	// however long it was missing.
 	api.setServe(nativeAnswers)
-	for minute := 10; minute < 16; minute++ {
-		absent(poll(time.Duration(minute)*time.Minute, 5))
-	}
-	for _, minute := range []int{16, 17} {
-		response := poll(time.Duration(minute)*time.Minute, 5+20*(minute-15))
+	absent(poll(9*time.Minute+nativeMaxUnavailableTTL-time.Second, 10))
+	for _, minute := range []int{10, 11} {
+		response := poll(time.Duration(minute)*time.Minute, 10+20*(minute-9))
 		if !response.Complete || len(response.Warnings) != 0 {
 			t.Fatalf("minute %d: scanning did not resume: %+v", minute, response)
 		}
@@ -179,14 +176,14 @@ func TestNativeAbsentMetricsAPIIsProbedOncePerBackoffWindow(t *testing.T) {
 	absent(poll(18*time.Minute+30*time.Second, total+1))
 }
 
-func TestNativeAbsentMetricsAPIBackoffDoublesToTheCeiling(t *testing.T) {
-	api := newNativeFakeAPI(nativeRefuses(http.StatusNotFound, "NotFound"))
+func TestNativeRefusedReadBackoffDoublesToTheCeiling(t *testing.T) {
+	api := newNativeFakeAPI(nativeRefuses(http.StatusForbidden, "Forbidden"))
 	provider := nativeTestProvider(t, api.RoundTrip)
 	start := time.Now()
 	now := start
 	provider.now = func() time.Time { return now }
 	pc := nativeSelectedPC()
-	query := nativeNamespaceQuery(pc, 3)
+	query := nativeNamespaceQuery(pc, 1)
 	poll := func(at time.Duration, wantRequests int) {
 		t.Helper()
 		now = start.Add(at)
