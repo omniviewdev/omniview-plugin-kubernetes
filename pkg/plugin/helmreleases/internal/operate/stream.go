@@ -175,7 +175,12 @@ func (r *Run) loses(at sdk.ResourceAddress, out chan<- Event) error {
 			}
 		case <-limit:
 		}
-		return r.tellsLast(out, Event{Type: sdkaction.EventUnknown, Error: &sdk.ResourceOperationError{
+		// Nobody can take the lines of a log back later, when the connection ends.
+		left := r.shown(at)
+		if left.Run != nil {
+			left.Run.Log = nil
+		}
+		return r.tellsLast(out, Event{Type: sdkaction.EventUnknown, Activity: left, Error: &sdk.ResourceOperationError{
 			Code: "UNAVAILABLE", Message: "Omniview lost sight of the " + r.plan.op.name + ", which goes on. Open the release to see how it ends.",
 		}})
 	}

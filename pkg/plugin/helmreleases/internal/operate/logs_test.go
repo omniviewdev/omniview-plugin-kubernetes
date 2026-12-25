@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	release "helm.sh/helm/v4/pkg/release/v1"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/way"
@@ -120,6 +121,104 @@ func TestTheEndOfALogIsBounded(t *testing.T) {
 	if one := texts(line(ended, strings.Repeat("z", 1<<20))); len(one) != 1 || len(one[0]) > logBytes {
 		t.Error(len(one))
 	}
+}
+
+func TestTheTailBeginsWithWhatWentWrong(t *testing.T) {
+	numbered := func(prefix string, n int) (out []string) {
+		for i := range n {
+			out = append(out, fmt.Sprint(prefix, i))
+		}
+		return out
+	}
+	for name, c := range map[string]struct{ log, want []string }{
+		"a panic":                 {append(numbered("ok ", 5), "panic: no database", "", "goroutine 1 [running]:"), []string{"panic: no database", "goroutine 1 [running]:"}},
+		"an error before the end": {[]string{"start", "ERROR no host", "try again", "FATAL: no database"}, []string{"ERROR no host", "try again", "FATAL: no database"}},
+		"a long way to the end":   {append(append([]string{"error: 1"}, numbered("retry ", 20)...), "FATAL: no database", "bye"), []string{"FATAL: no database", "bye"}},
+		"a long trace":            {append([]string{"start", "java.lang.IllegalStateException: x"}, numbered("  at ", 30)...), append([]string{"java.lang.IllegalStateException: x"}, numbered("  at ", 10)...)},
+		"klog":                    {[]string{"I1225 12:00:00 ok", "E1225 12:00:01 refused"}, []string{"E1225 12:00:01 refused"}},
+		"no such line":            {numbered("0 errors ", 20), numbered("0 errors ", 20)[9:]},
+		"only blanks":             {[]string{"", " "}, []string{}},
+	} {
+		lines := make([]logLine, len(c.log))
+		for i, text := range c.log {
+			lines[i].text = text
+		}
+		t.Run(name, func(t *testing.T) { expect(t, tailOf(lines), c.want) })
+	}
+}
+
+// The activity has the lines of the container that failed first, and of none that is only not ready.
+func TestTheActivityHasTheLinesOfTheFirstFailure(t *testing.T) {
+	now := time.Now()
+	words := func(pod, text string, at time.Duration, failed bool) lastWords {
+		of := crash(pod, "Crashed", pod)
+		of.Container, of.Failed, of.Ended = "app", failed, now.Add(at)
+		return lastWords{of: of, lines: []logLine{{text: text}}}
+	}
+	r := &Run{plan: &plan{op: upgrades, session: "one"}, from: New(), condition: running, undo: &Run{plan: &plan{op: rollbacks}, condition: running}}
+	r.undo.logs = []lastWords{words("undo", "of the rollback", 0, true)}
+	log := func() []string { return r.activityNow().Log }
+	r.keeps(words("slow", "only slow", -time.Hour, false))
+	expect(t, log(), []string{"undo / app", "of the rollback"})
+	r.keeps(words("second", "second", 2*time.Second, true))
+	r.keeps(words("first", "first", time.Second, true))
+	r.keeps(lastWords{of: crash("silent", "Crashed", "silent")})
+	expect(t, log(), []string{"first / app", "first"})
+	changed, leave := r.from.Watch()
+	defer leave()
+	r.keeps(words("third", "third", time.Minute, true))
+	select {
+	case <-changed:
+	default:
+		t.Error("nobody is told of new lines")
+	}
+
+	r.undo.logs, r.condition = nil, succeeded
+	expect(t, log(), []string(nil))
+	r.condition = failed
+	expect(t, len(log()), 2)
+	r.forget()
+	expect(t, log(), []string(nil))
+}
+
+// After its last event nobody can take a line back, also when the connection ends.
+func TestARunThatIsLostSightOfLeavesNoLine(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := &Run{plan: &plan{op: upgrades}, from: New(), condition: running, done: make(chan struct{})}
+		r.steps = []step{{id: atWait, phase: atWait, kind: "wait", state: active}}
+		of := crash("web", "Crashed", "web-1")
+		of.Container = "app"
+		r.keeps(lastWords{of: of, lines: []logLine{{text: "FATAL: no database"}}})
+		expect(t, r.shown(releaseAt).Run.Log, []string{"web-1 / app", "FATAL: no database"})
+		out := make(chan Event, 1)
+		_ = r.loses(releaseAt, out)
+		last := <-out
+		expect(t, []any{last.Type, len(last.Activity.Run.Phases), last.Activity.Run.Log}, []any{sdkaction.EventUnknown, 1, []string(nil)})
+	})
+}
+
+// Somebody stops the run, and then the connection is closed. The last event has no line.
+func TestAClosedConnectionTakesTheLinesOfAStoppedRun(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := newLab(t)
+		given := input(t, l.planned(options()))
+		l.at("patch configmaps a", func() {
+			r := l.Run(shop)
+			r.keeps(lastWords{of: crash("web", "Crashed", "web-1"), lines: []logLine{{text: "FATAL: no database"}}})
+			expect(t, len(r.activityNow().Log), 2)
+			r.stop(errByPerson)
+			l.close()
+			synctest.Wait()
+		})
+		out := make(chan Event, 1000)
+		_ = l.Stream(t.Context(), l.api, shop, given, RollbackAction, placeAt, out)
+		close(out)
+		var last Event
+		for e := range out {
+			last = e
+		}
+		expect(t, []any{last.Type, last.Activity.Run.Log}, []any{sdkaction.EventCancelled, []string(nil)})
+	})
 }
 
 // Right after its end the log of a container is the current one. When it starts again under the question it is the one before.
@@ -290,11 +389,12 @@ func TestWhoGetsAKeptLog(t *testing.T) {
 // The end of a hook deletes its Job and Pod at once. What they wrote is read first, and only the question for it tells it.
 func TestTheLogOfAFailedHookIsReadBeforeItGoes(t *testing.T) {
 	for _, late := range []time.Duration{0, 700 * time.Millisecond} { // the news of the Pod, which has a watch of its own
-		t.Run(late.String(), func(t *testing.T) { failedHook(t, late) })
+		t.Run(late.String(), func(t *testing.T) { failedHook(t, late, true) })
 	}
+	t.Run("without the right to it", func(t *testing.T) { failedHook(t, 0, false) })
 }
 
-func failedHook(t *testing.T, late time.Duration) {
+func failedHook(t *testing.T, late time.Duration, may bool) {
 	synctest.Test(t, func(t *testing.T) {
 		l := newLab(t, hooked(release.HookPreRollback), func(r *release.Release) {
 			r.Hooks[0].DeletePolicies = []release.HookDeletePolicy{release.HookFailed}
@@ -311,6 +411,10 @@ func failedHook(t *testing.T, late time.Duration) {
 			case strings.HasSuffix(r.URL.Path, "/log"):
 				if l.get(jobsAt+"hook") == nil {
 					t.Error("the log was read after the hook was deleted")
+				}
+				if !may {
+					answer(w, 403, problem(403, "Forbidden", "PRIVATE"))
+					return true
 				}
 				_, _ = io.WriteString(w, "2026-12-25T12:00:05Z canary-log\n")
 				return true
@@ -335,11 +439,17 @@ func failedHook(t *testing.T, late time.Duration) {
 			}
 			return false
 		}
+		// The stream looks for canaries in all of an event but the lines of the log.
 		_, err = l.Rollback(t.Context(), l.api, shop, given)
-		if err == nil || l.get(jobsAt+"hook") != nil {
-			t.Fatal("the hook did not fail, or is still there: ", err)
+		if err == nil || strings.Contains(err.Error(), "canary") || l.get(jobsAt+"hook") != nil {
+			t.Fatal("the hook did not fail, is still there, or its log is in the error: ", err)
 		}
 		run := l.seen() // It looks for canaries.
+		if !may {
+			expect(t, l.Run(shop).activityNow().Log, []string(nil))
+			return
+		}
+		expect(t, l.Run(shop).activityNow().Log, []string{"hook-1 / app", "canary-log"})
 		logs, err := l.Logs(t.Context(), l.api, shop, run["run"].(string))
 		if err != nil || !strings.Contains(printed(logs), `"lines":[{"at":"2026-12-25T12:00:05Z","text":"canary-log"}]`) || !strings.Contains(printed(logs), `"pod":"hook-1"`) {
 			t.Error(printed(logs), err)

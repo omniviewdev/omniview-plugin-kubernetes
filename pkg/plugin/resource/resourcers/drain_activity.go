@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -54,6 +55,21 @@ type drainGroup struct {
 	namespace string
 }
 
+// ownerOf is what a person knows the Pod by: the Deployment, whose ReplicaSets have its name and the hash that is a
+// label of their Pods.
+func ownerOf(pod *corev1.Pod) *metav1.OwnerReference {
+	owner := metav1.GetControllerOf(pod)
+	if owner == nil || owner.Kind != "ReplicaSet" || owner.APIVersion != appsv1.SchemeGroupVersion.String() {
+		return owner
+	}
+	hash := pod.Labels[appsv1.DefaultDeploymentUniqueLabelKey]
+	name, ok := strings.CutSuffix(owner.Name, "-"+hash)
+	if hash == "" || !ok || name == "" {
+		return owner
+	}
+	return &metav1.OwnerReference{APIVersion: owner.APIVersion, Kind: "Deployment", Name: name}
+}
+
 func newDrainRun(node resource.ResourceAddress, deadline time.Time) *drainRun {
 	return &drainRun{node: node, until: deadline.UTC().Format(time.RFC3339), byUID: make(map[string]*drainPod), phases: []resource.ActivityPhase{
 		{ID: drainCordon, Title: "Cordon node", State: resource.ActivityWaiting},
@@ -84,7 +100,7 @@ func (d *drainRun) selects(pods []*corev1.Pod) {
 	seen := make(map[string]bool)
 	for _, pod := range pods {
 		it := &drainPod{pod: pod, state: resource.ActivityWaiting}
-		if owner := metav1.GetControllerOf(pod); owner != nil {
+		if owner := ownerOf(pod); owner != nil {
 			it.group = cmp.Or(string(owner.UID), owner.Kind+"/"+pod.Namespace+"/"+owner.Name)
 			if !seen[it.group] {
 				seen[it.group] = true
@@ -185,7 +201,8 @@ func budgetSays(err error) (name, says string) {
 	if errors.As(err, &status) && status.Status().Details != nil {
 		for _, cause := range status.Status().Details.Causes {
 			if found := budgetText.FindStringSubmatch(cause.Message); found != nil && cause.Type == policyv1.DisruptionBudgetCause {
-				return found[1], strings.TrimSuffix(cause.Message, ".") + "."
+				says := strings.Replace(cause.Message, " needs 1 healthy pods ", " needs 1 healthy pod ", 1)
+				return found[1], strings.TrimSuffix(says, ".") + "."
 			}
 		}
 	}
@@ -339,7 +356,7 @@ var drainRank = map[resource.ActivityState]int{
 
 // ownerType are the owners that have a page.
 var ownerType = map[string]string{
-	"apps/v1 ReplicaSet": "k8s:apps/replicasets", "apps/v1 StatefulSet": "k8s:apps/statefulsets", "apps/v1 DaemonSet": "k8s:apps/daemonsets",
+	"apps/v1 Deployment": "k8s:apps/deployments", "apps/v1 ReplicaSet": "k8s:apps/replicasets", "apps/v1 StatefulSet": "k8s:apps/statefulsets", "apps/v1 DaemonSet": "k8s:apps/daemonsets",
 	"batch/v1 Job": "k8s:batch/jobs",
 }
 

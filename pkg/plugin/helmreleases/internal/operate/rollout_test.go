@@ -64,7 +64,7 @@ func TestARunTellsItsPodsAndNoWordOfThem(t *testing.T) {
 	for l.Run(shop) == nil || !strings.Contains(printed(l.seen()["rollout"]), "hook-1") {
 		select {
 		case e := <-events:
-			told = append(told, printed(e))
+			told = append(told, printed(withoutLog(e)))
 		case <-until:
 			t.Fatal(printed(l.seen()))
 		case <-time.After(5 * time.Millisecond):
@@ -83,7 +83,7 @@ func TestARunTellsItsPodsAndNoWordOfThem(t *testing.T) {
 	var last *sdk.ActivityRun
 	for {
 		e := <-events
-		told = append(told, printed(e))
+		told = append(told, printed(withoutLog(e)))
 		if e.Activity != nil && e.Activity.Run != nil {
 			last = e.Activity.Run
 		}
@@ -108,6 +108,7 @@ func TestARunTellsItsPodsAndNoWordOfThem(t *testing.T) {
 		g := last.Groups[i]
 		expect(t, []any{g.Phase, g.State, g.Reason, g.Failed, g.Total}, []any{before, sdk.ActivityFailed, "OOMKilled", uint32(1), uint32(1)})
 	}
+	expect(t, last.Log, []string{"hook-1 / app", "canary-log"})
 	if all := printed(run) + strings.Join(told, ""); strings.Contains(all, "canary-") {
 		t.Error("a foreign text is told: ", all)
 	}
