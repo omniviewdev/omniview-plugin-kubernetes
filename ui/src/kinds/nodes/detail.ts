@@ -97,7 +97,7 @@ export const nodeOverview = overviewModel((host): KindOverview => {
     ),
     details: facts(
       textFact('kubelet', 'Kubelet version', info.kubeletVersion),
-      textFact('os', 'OS image', info.osImage),
+      textFact('os', 'OS image', info.osImage, { wide: true }),
       textFact('runtime', 'Container runtime', info.containerRuntimeVersion),
       textFact('ip', 'Internal IP', internalIP, { mono: true }),
       textFact('roles', 'Roles', rolesOf(metadata.labels)),

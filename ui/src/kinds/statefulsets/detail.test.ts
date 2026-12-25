@@ -86,7 +86,7 @@ describe('a StatefulSet that states every optional row of the Details card (deta
 
   it('spans the whole width for the selector only, and says the revision as an identifier', () => {
     const { details } = statefulSetOverview(record(object));
-    expect(details.filter((fact) => fact.wide === true).map((fact) => fact.label)).toEqual(['Selector']);
+    expect(details.filter((fact) => fact.wide === true).map((fact) => fact.label)).toEqual(['Update strategy', 'Selector']);
     expect(details.find((fact) => fact.label === 'Revision')?.cell).toMatchObject({ kind: 'text', mono: true });
   });
 

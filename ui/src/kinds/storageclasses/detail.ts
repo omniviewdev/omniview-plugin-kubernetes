@@ -23,7 +23,7 @@ export const storageClassOverview = overviewModel((host): KindOverview => {
     state: undefined,
     createdAt: row.createdAt,
     details: facts(
-      textFact('provisioner', 'Provisioner', row.provisioner, { mono: true }),
+      textFact('provisioner', 'Provisioner', row.provisioner, { mono: true, wide: true }),
       textFact('reclaimPolicy', 'Reclaim policy', row.reclaimPolicy),
       textFact('binding', 'Binding mode', row.binding),
       textFact('expansion', 'Volume expansion', row.expansion === undefined ? undefined : row.expansion ? 'Allowed' : 'Not allowed'),

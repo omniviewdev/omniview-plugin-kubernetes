@@ -20,7 +20,7 @@ const OVERVIEW: KindOverview = {
   state: { word: 'Available', role: 'healthy' },
   createdAt: NOW - 6 * 86_400_000,
   details: facts(
-    textFact('strategy', 'Strategy', 'Rolling update · max surge 25%, max unavailable 25%'),
+    textFact('strategy', 'Strategy', 'Rolling update · max surge 25%, max unavailable 25%', { wide: true }),
     textFact('revision', 'Revision', '1'),
     tagsFact('selector', 'Selector', [{ key: 'app', value: 'cart-api' }], { wide: true }),
     refFact('owner', 'Owner', { kind: 'CronJob', name: 'nightly', namespace: 'batch' }, { resolve }),
@@ -124,17 +124,17 @@ describe('the Overview', () => {
     expect(details.columns).toBe(2);
     expect(details.rows.map((row) => [row.id, row.label, row.wide === true, row.cell.kind])).toEqual([
       ['revision', 'Revision', false, 'text'],
-      ['owner', 'Owner', false, 'ref'],
-      ['account', 'Service account', false, 'ref'],
       ['last', 'Last schedule', false, 'age'],
       ['duration', 'Duration', false, 'elapsed'],
       ['ip', 'Cluster IP', false, 'text'],
       ['strategy', 'Strategy', true, 'text'],
       ['selector', 'Selector', true, 'tags'],
+      ['owner', 'Owner', true, 'ref'],
+      ['account', 'Service account', true, 'ref'],
     ]);
   });
 
-  it('has the Conditions as the Pod page has them: the condition with its role, its status and reason, the time of the last change, and the message of a healthy one in the tip', () => {
+  it('has the Conditions as the Pod page has them: the condition with its role, its status and reason, the time of the last change, and the message in reach', () => {
     const conditions = overviewTab(detailView(OVERVIEW, inputs())).sections.find((section): section is DetailListSection => section.id === 'conditions');
     expect(conditions?.rows).toEqual([
       {
@@ -143,6 +143,7 @@ describe('the Overview', () => {
         title: { kind: 'text', text: 'True \u00b7 MinimumReplicasAvailable' },
         meta: { kind: 'age', at: Date.parse('2026-11-19T20:10:00Z') },
         tip: 'Deployment has minimum availability.',
+        note: 'Deployment has minimum availability.',
       },
     ]);
   });

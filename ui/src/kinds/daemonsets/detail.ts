@@ -85,7 +85,7 @@ export const daemonSetOverview = overviewModel((host, resolve): KindOverview => 
     details: facts(
       textFact('nodes', 'Nodes', nodesOf(row, statusBehind(metadata.generation, status?.observedGeneration))),
       nodeSelectorFact(spec.nodeSelector),
-      textFact('strategy', 'Update strategy', strategyText(spec.strategy)),
+      textFact('strategy', 'Update strategy', strategyText(spec.strategy), { wide: true }),
       textFact('misscheduled', 'Misscheduled', misscheduled === undefined || misscheduled <= 0 ? undefined : String(misscheduled)),
       refFact('serviceAccount', 'Service account', account === undefined ? undefined : { kind: 'ServiceAccount', name: account, namespace: metadata.namespace }, { text: account, resolve }),
       helmReleaseFact(metadata),

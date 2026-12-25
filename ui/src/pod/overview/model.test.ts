@@ -10,7 +10,8 @@ import { imageTail, type ContainerRow } from '../../podspec/containers';
 import type { VolumeRow } from '../../podspec/volumes';
 import { podDetail, toPodDetail } from '../data/object';
 
-import { containerStateOf, containersOf, podOverview, utcStamp, type ConditionRow, type PodOverview, type TagModel } from './model';
+import type { ConditionRow } from '../../kinds/detail/conditions';
+import { containerStateOf, containersOf, podOverview, utcStamp, type PodOverview, type TagModel } from './model';
 
 // The oracle is the cluster: each Pod below is an object a real API server (kube-apiserver v1.35.0 on kind v0.30.0) served, from the Pods list's fixtures
 // (`../../kinds/pods/fixtures/pods-table.json`: the slice fixture and the extra states, with the cells kubectl printed for each) and from `fixtures/rich.json` (one Pod made to hold every section:
