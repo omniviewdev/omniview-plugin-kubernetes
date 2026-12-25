@@ -47,9 +47,9 @@ checks:
       reason: >-
         ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).filter(c, has(c.state) && has(c.state.waiting) && has(c.state.waiting.reason) && c.state.waiting.reason in ['ImagePullBackOff', 'ErrImagePull', 'InvalidImageName', 'ErrImageNeverPull'])[0].state.waiting.reason
       ownerKind: >-
-        has(self.body.metadata.ownerReferences) && self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller).size() > 0 ? self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller)[0].kind : ''
+        has(self.facts.ownerKind) ? self.facts.ownerKind : ''
       ownerName: >-
-        has(self.body.metadata.ownerReferences) && self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller).size() > 0 ? self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller)[0].name : ''
+        has(self.facts.ownerName) ? self.facts.ownerName : ''
     message: 'The image {evidence.image} of container {evidence.container} cannot be pulled ({evidence.reason}).'
     tests:
       fires: [fixtures/pod-problems.fires.yaml]
@@ -80,9 +80,9 @@ checks:
       detail: >-
         ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).filter(c, has(c.state) && has(c.state.waiting) && has(c.state.waiting.reason) && c.state.waiting.reason in ['CreateContainerConfigError', 'CreateContainerError', 'RunContainerError']).map(c, has(c.state.waiting.message) ? c.state.waiting.message : c.state.waiting.reason)[0]
       ownerKind: >-
-        has(self.body.metadata.ownerReferences) && self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller).size() > 0 ? self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller)[0].kind : ''
+        has(self.facts.ownerKind) ? self.facts.ownerKind : ''
       ownerName: >-
-        has(self.body.metadata.ownerReferences) && self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller).size() > 0 ? self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller)[0].name : ''
+        has(self.facts.ownerName) ? self.facts.ownerName : ''
     message: 'Container {evidence.container} cannot be started: {evidence.detail}'
     tests:
       fires: [fixtures/pod-problems.fires.yaml]
@@ -116,9 +116,9 @@ checks:
         ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).filter(c, c.restartCount >= 3 && has(c.lastState) && has(c.lastState.terminated) && has(c.lastState.terminated.finishedAt) && !(has(c.lastState.terminated.reason) && c.lastState.terminated.reason == 'OOMKilled')
         && now - timestamp(c.lastState.terminated.finishedAt) < duration('10m'))[0].lastState.terminated.exitCode
       ownerKind: >-
-        has(self.body.metadata.ownerReferences) && self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller).size() > 0 ? self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller)[0].kind : ''
+        has(self.facts.ownerKind) ? self.facts.ownerKind : ''
       ownerName: >-
-        has(self.body.metadata.ownerReferences) && self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller).size() > 0 ? self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller)[0].name : ''
+        has(self.facts.ownerName) ? self.facts.ownerName : ''
     message: 'Container {evidence.container} keeps stopping: {evidence.restarts} restarts, the last with exit code {evidence.exitCode}.'
     tests:
       fires: [fixtures/pod-problems.fires.yaml]
@@ -149,9 +149,9 @@ checks:
         ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).filter(c, c.restartCount >= 2 && has(c.lastState) && has(c.lastState.terminated) && has(c.lastState.terminated.finishedAt) && has(c.lastState.terminated.reason) && c.lastState.terminated.reason == 'OOMKilled'
         && now - timestamp(c.lastState.terminated.finishedAt) < duration('1h'))[0].restartCount
       ownerKind: >-
-        has(self.body.metadata.ownerReferences) && self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller).size() > 0 ? self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller)[0].kind : ''
+        has(self.facts.ownerKind) ? self.facts.ownerKind : ''
       ownerName: >-
-        has(self.body.metadata.ownerReferences) && self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller).size() > 0 ? self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller)[0].name : ''
+        has(self.facts.ownerName) ? self.facts.ownerName : ''
     message: 'Container {evidence.container} was killed because memory ran out; {evidence.restarts} restarts.'
     tests:
       fires: [fixtures/pod-problems.fires.yaml]
@@ -180,9 +180,9 @@ checks:
         self.body.status.conditions.filter(c, c.type == 'PodScheduled' && c.status == 'False' && has(c.reason) && c.reason == 'Unschedulable' && has(c.lastTransitionTime)
         && now - timestamp(c.lastTransitionTime) > duration('5m')).map(c, has(c.message) ? c.message : c.reason)[0]
       ownerKind: >-
-        has(self.body.metadata.ownerReferences) && self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller).size() > 0 ? self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller)[0].kind : ''
+        has(self.facts.ownerKind) ? self.facts.ownerKind : ''
       ownerName: >-
-        has(self.body.metadata.ownerReferences) && self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller).size() > 0 ? self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller)[0].name : ''
+        has(self.facts.ownerName) ? self.facts.ownerName : ''
     message: 'No node can take the Pod: {evidence.detail}'
     tests:
       fires: [fixtures/pod-problems.fires.yaml]

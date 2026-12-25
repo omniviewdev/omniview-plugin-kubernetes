@@ -7,57 +7,57 @@ types:
   capabilities: []
   acquireOnConnect: false
   environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
-  facts: [{name: restarts, kind: number, track: latest}]
+  facts: [{name: restarts, kind: number, track: latest}, {name: ownerKind, kind: string, track: none}, {name: ownerName, kind: string, track: none}]
 now: 2026-12-01T00:00:00Z
 subjects:
 - id: no-image
   type: "k8s:/pods"
   provider: kubernetes
   address: {id: no-image, scope: {namespace: shop}}
-  facts: {restarts: 0}
+  facts: {restarts: 0, ownerKind: Deployment, ownerName: web}
   body: {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "web-1", "namespace": "shop", "creationTimestamp": "2026-11-30T23:30:00Z", "ownerReferences": [{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "web-5d8f", "uid": "u", "controller": true}]}, "status": {"phase": "Running", "containerStatuses": [{"name": "app", "image": "shop/app:nope", "ready": false, "restartCount": 0, "state": {"waiting": {"reason": "ImagePullBackOff"}}, "lastState": {}}]}}
 # An init container stops the Pod before its containers.
 - id: init-image
   type: "k8s:/pods"
   provider: kubernetes
   address: {id: init-image, scope: {namespace: shop}}
-  facts: {restarts: 0}
+  facts: {restarts: 0, ownerKind: Deployment, ownerName: web}
   body: {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "web-1", "namespace": "shop", "creationTimestamp": "2026-11-30T23:30:00Z", "ownerReferences": [{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "web-5d8f", "uid": "u", "controller": true}]}, "status": {"phase": "Running", "containerStatuses": [{"name": "app", "image": "shop/app:1", "ready": false, "restartCount": 0, "state": {"waiting": {"reason": "PodInitializing"}}, "lastState": {}}], "initContainerStatuses": [{"name": "migrate", "image": "shop/migrate:nope", "ready": false, "restartCount": 0, "state": {"waiting": {"reason": "ErrImagePull"}}, "lastState": {}}]}}
 - id: no-secret
   type: "k8s:/pods"
   provider: kubernetes
   address: {id: no-secret, scope: {namespace: shop}}
-  facts: {restarts: 0}
+  facts: {restarts: 0, ownerKind: Deployment, ownerName: web}
   body: {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "web-1", "namespace": "shop", "creationTimestamp": "2026-11-30T23:30:00Z", "ownerReferences": [{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "web-5d8f", "uid": "u", "controller": true}]}, "status": {"phase": "Running", "containerStatuses": [{"name": "app", "image": "shop/app:1", "ready": false, "restartCount": 0, "state": {"waiting": {"reason": "CreateContainerConfigError", "message": "secret \"db\" not found"}}, "lastState": {}}]}}
 # Listed by its cause, not by the number of its restarts too.
 - id: looping
   type: "k8s:/pods"
   provider: kubernetes
   address: {id: looping, scope: {namespace: shop}}
-  facts: {restarts: 9}
+  facts: {restarts: 9, ownerKind: Deployment, ownerName: web}
   body: {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "web-1", "namespace": "shop", "creationTimestamp": "2026-11-30T23:30:00Z", "ownerReferences": [{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "web-5d8f", "uid": "u", "controller": true}]}, "status": {"phase": "Running", "containerStatuses": [{"name": "app", "image": "shop/app:1", "ready": false, "restartCount": 9, "state": {"waiting": {"reason": "CrashLoopBackOff"}}, "lastState": {"terminated": {"reason": "Error", "exitCode": 1, "finishedAt": "2026-11-30T23:58:00Z"}}}]}}
 # Running for the moment between two kills.
 - id: out-of-memory
   type: "k8s:/pods"
   provider: kubernetes
   address: {id: out-of-memory, scope: {namespace: shop}}
-  facts: {restarts: 3}
+  facts: {restarts: 3, ownerKind: Deployment, ownerName: web}
   body: {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "web-1", "namespace": "shop", "creationTimestamp": "2026-11-30T23:30:00Z", "ownerReferences": [{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "web-5d8f", "uid": "u", "controller": true}]}, "status": {"phase": "Running", "containerStatuses": [{"name": "app", "image": "shop/app:1", "ready": true, "restartCount": 3, "state": {"running": {"startedAt": "2026-11-30T23:40:00Z"}}, "lastState": {"terminated": {"reason": "OOMKilled", "exitCode": 137, "finishedAt": "2026-11-30T23:40:00Z"}}}]}}
 - id: no-node
   type: "k8s:/pods"
   provider: kubernetes
   address: {id: no-node, scope: {namespace: shop}}
-  facts: {restarts: 0}
+  facts: {restarts: 0, ownerKind: Deployment, ownerName: web}
   body: {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "web-1", "namespace": "shop", "creationTimestamp": "2026-11-30T23:30:00Z", "ownerReferences": [{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "web-5d8f", "uid": "u", "controller": true}]}, "status": {"phase": "Pending", "conditions": [{"type": "PodScheduled", "status": "False", "reason": "Unschedulable", "message": "0/3 nodes are available: 3 Insufficient cpu.", "lastTransitionTime": "2026-11-30T23:50:00Z"}]}}
 - id: restarted-once-upon
   type: "k8s:/pods"
   provider: kubernetes
   address: {id: restarted-once-upon, scope: {namespace: shop}}
-  facts: {restarts: 9}
+  facts: {restarts: 9, ownerKind: Deployment, ownerName: web}
   body: {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "web-1", "namespace": "shop", "creationTimestamp": "2026-11-30T23:30:00Z", "ownerReferences": [{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "web-5d8f", "uid": "u", "controller": true}]}, "status": {"phase": "Running", "containerStatuses": [{"name": "app", "image": "shop/app:1", "ready": true, "restartCount": 9, "state": {"running": {"startedAt": "2026-11-30T23:40:00Z"}}, "lastState": {"terminated": {"reason": "Error", "exitCode": 1, "finishedAt": "2026-11-29T00:00:00Z"}}}]}}
 expect:
 - {subject: no-image, check: kubernetes/pod.restarts, outcome: clear}
-- {subject: no-image, check: kubernetes/pod.image-pull, outcome: fire, message: "The image shop/app:nope of container app cannot be pulled (ImagePullBackOff).", evidence: {"ownerKind": "ReplicaSet", "ownerName": "web-5d8f", "container": "app", "image": "shop/app:nope", "reason": "ImagePullBackOff"}}
+- {subject: no-image, check: kubernetes/pod.image-pull, outcome: fire, message: "The image shop/app:nope of container app cannot be pulled (ImagePullBackOff).", evidence: {"ownerKind": "Deployment", "ownerName": "web", "container": "app", "image": "shop/app:nope", "reason": "ImagePullBackOff"}}
 - {subject: no-image, check: kubernetes/pod.container-config, outcome: clear}
 - {subject: no-image, check: kubernetes/pod.crash-loop, outcome: clear}
 - {subject: no-image, check: kubernetes/pod.oom-killed, outcome: clear}

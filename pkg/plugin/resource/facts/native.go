@@ -45,6 +45,8 @@ const (
 	DataChangedAt   = "dataChangedAt"
 	Status          = "status"
 	StatusRole      = "statusRole"
+	OwnerKind       = "ownerKind"
+	OwnerName       = "ownerName"
 )
 
 // Part categories of a Pod's containers.
@@ -101,6 +103,8 @@ var (
 	// The images of the regular containers are tracked on the Pod itself, and a
 	// part has no timeline of its own.
 	podFields = []resource.FactField{
+		{Name: OwnerKind, Kind: resource.FactKindString, Track: resource.FactTrackNone, Description: "Kind of what a Pod is of: its controller, or the Deployment or Rollout above its ReplicaSet."},
+		{Name: OwnerName, Kind: resource.FactKindString, Track: resource.FactTrackNone, Description: "Name of what a Pod is of."},
 		{Name: Image, Kind: resource.FactKindString, Track: resource.FactTrackLatest, Description: "Repository of a container part's image, normalized and without tag or digest."},
 	}
 	// The containers of a workload's template are parts of the workload, as a
@@ -273,6 +277,9 @@ func (x *Extractor) Extract(object *unstructured.Unstructured, derived *resource
 			}
 		}
 	case n.workload:
+		if n.template == nil {
+			podOwner(metadata, facts)
+		}
 		template := object.Object
 		for _, step := range n.template {
 			template, _ = template[step].(map[string]any)

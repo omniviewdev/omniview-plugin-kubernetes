@@ -7,7 +7,7 @@ types:
   capabilities: []
   acquireOnConnect: false
   environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
-  facts: [{name: restarts, kind: number, track: latest}]
+  facts: [{name: restarts, kind: number, track: latest}, {name: ownerKind, kind: string, track: none}, {name: ownerName, kind: string, track: none}]
 now: 2026-12-01T00:00:00Z
 subjects:
 # No body was read: none of the checks can say.
@@ -15,7 +15,7 @@ subjects:
   type: "k8s:/pods"
   provider: kubernetes
   address: {id: unread, scope: {namespace: shop}}
-  facts: {restarts: 9}
+  facts: {restarts: 9, ownerKind: Deployment, ownerName: web}
 expect:
 - {subject: unread, check: kubernetes/pod.restarts, outcome: unknown}
 - {subject: unread, check: kubernetes/pod.image-pull, outcome: unknown}
