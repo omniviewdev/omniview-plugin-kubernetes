@@ -108,7 +108,9 @@ func TestKeysTypedBeforeTheShellIsOpenNeverReachIt(t *testing.T) {
 	shell.until(t, "takes no input until the shell is open")
 	shell.types(t, "rm -rf /tmp/x\n")
 	shell.types(t, "echo ")
-	require.True(t, confirm(t.Context(), startKey("kind", "a1"), defaultStart))
+	asked, answered := context.WithCancel(t.Context())
+	require.True(t, confirm(asked, startKey("kind", "a1"), defaultStart))
+	answered() // the action returns, and its context ends: the shell it started stays
 	ready := shell.ready()
 	select {
 	case <-looked: // the switch: the input has to be quiet now

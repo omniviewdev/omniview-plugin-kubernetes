@@ -168,12 +168,13 @@ describe('Node shell: the host asks, after the terminal is open', () => {
     expect(cancels()).toEqual([['kubernetes.node-shell-waiting.v1', { terminal: terminalOf() }]]);
   });
 
-  it('says in one sentence, in the header and to the terminal, that this window cannot ask', async () => {
-    vi.mocked(runtime.runAction).mockResolvedValue({ status: 'error', code: 'UNAVAILABLE', message: 'The confirmation window is unavailable.' });
+  it('says in one sentence, in the header and to the terminal, that the person could not be asked', async () => {
+    // The host's own code for it: its words are not read, and may change.
+    vi.mocked(runtime.runAction).mockResolvedValue({ status: 'error', code: 'CONFIRMATION_UNAVAILABLE', message: 'any words' });
     mount();
     press();
     await settle();
-    expect(said()).toBe('Not started: this window cannot ask for a confirmation.');
+    expect(said()).toBe('Not started: Omniview could not ask for a confirmation.');
     expect(cancels()).toEqual([['kubernetes.node-shell-cancel.v1', { terminal: terminalOf(), reason: 'unasked' }]]);
   });
 
@@ -197,7 +198,7 @@ describe('Node shell: the host asks, after the terminal is open', () => {
     ['No, or a question nobody answered', { status: 'denied' }, 'No Node shell was started: the request was not approved. After a No, wait 30 seconds before you ask again.'],
     ['a question the host withdrew', { status: 'cancelled' }, 'The request was stopped. If the terminal names no Pod, none was created.'],
     ['a terminal that is gone', { status: 'error', code: 'CONFLICT', message: 'private words' }, 'No Node shell was started: its terminal was closed, or the terminal says why.'],
-    ['another source that is unavailable', { status: 'error', code: 'UNAVAILABLE', message: 'private words' }, 'The Node shell may not have started. If the terminal names no Pod, none was created.'],
+    ['a source that is away, as an older host says of a question too', { status: 'error', code: 'UNAVAILABLE', message: 'The confirmation window is unavailable.' }, 'The Node shell may not have started. If the terminal names no Pod, none was created.'],
     ['a failure that says nothing of the Pod', { status: 'error', code: 'TIMEOUT', message: 'private words' }, 'The Node shell may not have started. If the terminal names no Pod, none was created.'],
   ] as const)('after %s: says it in the header and tells the waiting terminal', async (_, outcome, words) => {
     vi.mocked(runtime.runAction).mockResolvedValue(outcome);

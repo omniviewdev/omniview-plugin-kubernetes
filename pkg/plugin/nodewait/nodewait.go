@@ -14,7 +14,7 @@ type Key struct{ Connection, Node, UID, Terminal string }
 // The lines a terminal says when there will be no start.
 const (
 	NotStarted = "No Node shell was started."
-	NotAsked   = "Not started: this window cannot ask for a confirmation."
+	NotAsked   = "Not started: Omniview could not ask for a confirmation."
 )
 
 // Start is what the person approved.

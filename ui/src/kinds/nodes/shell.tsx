@@ -25,10 +25,8 @@ const NOT_STARTED: Readonly<Record<Exclude<ActionOutcome['status'], 'ok' | 'erro
 };
 const GONE = 'No Node shell was started: its terminal was closed, or the terminal says why.';
 const ALREADY = 'Omniview is already asking about this Node’s shell. Answer that question first.';
-/** A window that has no way to ask (a server-mode one). The terminal says the same sentence (`nodewait.NotAsked`). */
-const UNASKED = 'Not started: this window cannot ask for a confirmation.';
-/** The host's sentence for that: its refusal has no class of its own, and `UNAVAILABLE` alone is also a source that is not there. */
-const CANNOT_ASK = 'The confirmation window is unavailable.';
+/** The person could not be asked (a server-mode window has nothing to ask with). The terminal says the same sentence (`nodewait.NotAsked`). An older host says only `UNAVAILABLE`, which is also a source that is away: it is told as a start that may not have been. */
+const UNASKED = 'Not started: Omniview could not ask for a confirmation.';
 
 /** Why no shell opens on the Node the record holds, or nothing when one can. */
 export function nodeShellReason(terminal: unknown, settings: ConnectionSettingsV1 | undefined, record: HostRecord | undefined): string | undefined {
@@ -121,7 +119,7 @@ export async function startNodeShell({ plugin, terminal, settings, record, page,
 
       if (outcome.status !== 'error') {
         words = NOT_STARTED[outcome.status];
-      } else if (outcome.code === 'UNAVAILABLE' && outcome.message === CANNOT_ASK) {
+      } else if (outcome.code === 'CONFIRMATION_UNAVAILABLE') {
         words = UNASKED;
         reason = { reason: 'unasked' };
       } else {

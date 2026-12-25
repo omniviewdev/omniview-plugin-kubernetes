@@ -82,7 +82,7 @@ func TestTheNodeShellActionsReachTheWaitingTerminal(t *testing.T) {
 		words  string
 	}{
 		"b2": {nil, "No Node shell was started."},
-		"c3": {map[string]any{"reason": "unasked"}, "Not started: this window cannot ask for a confirmation."},
+		"c3": {map[string]any{"reason": "unasked"}, "Not started: Omniview could not ask for a confirmation."},
 	} {
 		waiting := expect(terminal)
 		assert.Equal(t, map[string]any{"waiting": true}, waits(terminal))
