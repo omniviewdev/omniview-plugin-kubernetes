@@ -24,8 +24,11 @@ export type ConditionRow = {
   readonly changedAt: number | undefined;
 };
 
-/** A condition whose `True` is a problem: pressure, a failure (a Namespace's deletion has three: discovery, group versions, content), an unavailable network, an autoscaler held at its limit. */
-const ADVERSE = /^(?:.*Pressure|.*Failure|NetworkUnavailable|Failed|Degraded|Dangling|Stalled|Throttled|ScalingLimited)$/;
+/** A condition whose `True` is good news. With `ADVERSE` and `REMAINING` it is every type a role is said for: a node agent, a readiness gate and another author's controller name their own, and a name does not say which way is good. */
+const GOOD = /^(?:Ready|Available|ContainersReady|Initialized|PodScheduled|PodReadyToStartContainers|Progressing|Established|NamesAccepted|Healthy|Complete|SuccessCriteriaMet|DisruptionAllowed|AbleToScale|ScalingActive|Approved|Accepted|Programmed|ResolvedRefs)$/;
+
+/** A condition whose `True` is a problem: pressure, a failure (a Namespace's deletion has three: discovery, group versions, content; a Job about to fail has one), an unavailable network, an autoscaler held at its limit. */
+const ADVERSE = /^(?:.*Pressure|.*Failure|.*Failed|FailureTarget|NetworkUnavailable|Degraded|Dangling|Stalled|Throttled|ScalingLimited|Denied|Terminating|NonStructuralSchema|DisruptionTarget)$/;
 
 /** A condition that says what remains of work still going: `True` while it is in progress, `False` once nothing is left (what remains of a Namespace that is being deleted: its content, its finalizers). */
 const REMAINING = /^.*Remaining$/;
@@ -34,21 +37,26 @@ const REMAINING = /^.*Remaining$/;
 const MEANS_TROUBLE = /^(?:Ready|Available|ContainersReady|Established|Healthy|Complete|Failed|ReplicaFailure|Degraded)$/;
 
 /**
- * The role a condition is drawn with: `True` is healthy unless the type is an adverse one; a bad one of a type that names readiness is an error, any other bad one needs attention. A condition of what remains
- * is the work in progress while it is `True`, and healthy while it is `False`. The deletion conditions of a Namespace follow what they say, not the mock's table (which has no pattern for them and reads a
- * `False` failure as attention and a `True` remainder as healthy: the inverse): the lead's ruling for K2c-1, recorded in the status file's Spec errata.
+ * The role a condition is drawn with: for a type that is good or bad news, `healthy` when the status is the good one; a bad one of a type that names readiness is an error, any other bad one needs attention, and so does a status
+ * that is not known. A condition of what remains is the work in progress while it is `True`, and healthy while it is `False`. Every other type is `info`, whatever its status: it is never guessed. The deletion conditions of a
+ * Namespace follow what they say, not the mock's table (which has no pattern for them and reads a `False` failure as attention and a `True` remainder as healthy: the inverse): the lead's ruling for K2c-1, recorded in the
+ * status file's Spec errata.
  */
 export function conditionRole(type: string, status: string | undefined): StatusRole {
   if (REMAINING.test(type) && (status === 'True' || status === 'False')) {
     return status === 'True' ? 'progress' : 'healthy';
   }
 
-  const good = status === 'True' ? !ADVERSE.test(type) : status === 'False' ? ADVERSE.test(type) : undefined;
-  if (good === undefined) {
+  const adverse = ADVERSE.test(type);
+  if (!adverse && !GOOD.test(type) && !REMAINING.test(type)) {
+    return 'info';
+  }
+
+  if (status !== 'True' && status !== 'False') {
     return 'attention';
   }
 
-  return good ? 'healthy' : MEANS_TROUBLE.test(type) ? 'error' : 'attention';
+  return (status === 'True') !== adverse ? 'healthy' : MEANS_TROUBLE.test(type) ? 'error' : 'attention';
 }
 
 const present = (value: string | undefined): string | undefined => (value === undefined || value === '' ? undefined : value);

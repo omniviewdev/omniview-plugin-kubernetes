@@ -1,5 +1,5 @@
-import type { StatusRole } from '@omniviewdev/kit';
 
+import { conditionRows, type ConditionRow } from '../../kinds/detail/conditions';
 import { createdAt } from '../../kinds/fields';
 import { podIP, podNode, podRestarts } from '../../kinds/pods/fields';
 import { podStatusWord } from '../../kinds/pods/status';
@@ -7,7 +7,7 @@ import { stateRole, type KindStatus } from '../../kinds/status';
 import { containerRowOf, type ContainerKind, type ContainerRow, type ContainerState } from '../../podspec/containers';
 import type { ContainerSpec } from '../../podspec/object';
 import { volumesModel, type VolumesModel } from '../../podspec/volumes';
-import type { ContainerStateDetail, ContainerStatusDetail, PodCondition, PodDetail } from '../data/object';
+import type { ContainerStateDetail, ContainerStatusDetail, PodDetail } from '../data/object';
 
 // What the Overview of a Pod says, as plain data (K59 of the design, as the mock's `OVERVIEW.Pod` builds it: MOCK k8s-resource-definitions.js:1380-1500, 1596-1850): the
 // header's words, the Details rows, and the rows of each table and set of tags. Pure and time-free (an age is the view's: it keeps itself current),
@@ -27,18 +27,6 @@ export type DetailRow = {
   readonly text: string;
   /** An address or an identifier: the code face. */
   readonly mono: boolean;
-};
-
-export type ConditionRow = {
-  readonly key: string;
-  readonly type: string;
-  readonly role: StatusRole;
-  readonly status: string;
-  readonly reason: string | undefined;
-  /** What the condition says in words: the tip of its type and its reason. */
-  readonly message: string | undefined;
-  /** Epoch milliseconds. */
-  readonly changedAt: number | undefined;
 };
 
 export type TagModel = {
@@ -165,37 +153,6 @@ function containerRows(kind: ContainerKind, pod: PodDetail, addressKey: string |
     ready: kind === 'regular' && status?.ready !== undefined ? status.ready : undefined,
     restarts: restartsOf(status),
   }));
-}
-
-// --- the conditions ---------------------------------------------------------------------------------------------------------------------------------------------------
-
-/** A condition whose `True` is a problem: pressure, a failure, an unavailable network. */
-const ADVERSE = /^(?:.*Pressure|NetworkUnavailable|ReplicaFailure|Failed|Failure|Degraded|Dangling|Stalled|Throttled)$/;
-
-/** The role a condition is drawn with (the mock's `conditionRole`): `True` is healthy unless the type is an adverse one; a bad one of a type that names readiness is an error, any other bad one needs attention. */
-function conditionRole(type: string, status: string | undefined): StatusRole {
-  const good = status === 'True' ? !ADVERSE.test(type) : status === 'False' ? ADVERSE.test(type) : undefined;
-  if (good === undefined) {
-    return 'attention';
-  }
-
-  return good ? 'healthy' : /^(?:Ready|Available|ContainersReady|Established|Healthy|Complete|Failed|ReplicaFailure|Degraded)$/.test(type) ? 'error' : 'attention';
-}
-
-function conditionRows(conditions: readonly PodCondition[] | undefined): readonly ConditionRow[] {
-  return (conditions ?? []).map((condition, index) => {
-    const type = condition.type ?? '';
-    const changed = Date.parse(condition.lastTransitionTime ?? '');
-    return {
-      key: `${type}:${index}`,
-      type,
-      role: conditionRole(type, condition.status),
-      status: condition.status ?? 'Unknown',
-      reason: condition.reason === undefined || condition.reason === '' ? undefined : condition.reason,
-      message: condition.message === undefined || condition.message === '' ? undefined : condition.message,
-      changedAt: Number.isFinite(changed) ? changed : undefined,
-    };
-  });
 }
 
 // --- labels and annotations -------------------------------------------------------------------------------------------------------------------------------------------

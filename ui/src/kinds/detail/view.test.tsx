@@ -134,7 +134,7 @@ describe('the Overview', () => {
     ]);
   });
 
-  it('has the Conditions as the Pod page has them: the condition with its role, its status and reason, the time of the last change, and the message of a healthy one in the tip', () => {
+  it('has the Conditions as the Pod page has them: the condition with its role, its status and reason, the time of the last change, and the message in reach', () => {
     const conditions = overviewTab(detailView(OVERVIEW, inputs())).sections.find((section): section is DetailListSection => section.id === 'conditions');
     expect(conditions?.rows).toEqual([
       {
@@ -143,6 +143,7 @@ describe('the Overview', () => {
         title: { kind: 'text', text: 'True \u00b7 MinimumReplicasAvailable' },
         meta: { kind: 'age', at: Date.parse('2026-11-19T20:10:00Z') },
         tip: 'Deployment has minimum availability.',
+        note: 'Deployment has minimum availability.',
       },
     ]);
   });
