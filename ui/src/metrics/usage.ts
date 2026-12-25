@@ -1,7 +1,7 @@
 import { type LineChartSeries, type MeterReference, type MeterStripItem, type SignalStatus } from '@omniviewdev/kit';
 import type { DetailSection } from '@omniviewdev/runtime/ui/pages/v1';
 import { useSignalQuery, type HostRecord, type SignalQuery, type SignalSubjectRequest } from '@omniviewdev/runtime/ui/v2';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 
 import type { KindSections, KindSectionsInput } from '../kinds/definition';
 
@@ -77,6 +77,15 @@ export function useUsageNow(
 export function usePodHistory(pluginID: string, record: HostRecord | undefined): readonly DetailSection[] {
   const subjects = useSubjects(pluginID, record);
   const query = useSignalQuery({ subjects, signals: SIGNALS, window: { range: HOUR }, intervalMs: HOUR.stepMs, enabled: subjects.length > 0 });
+  // What the charts were last drawn from, of this very object: switched off, the page keeps drawing them, so that nothing under them moves.
+  const [first] = subjects;
+  const of = record === undefined ? '' : `${record.addressKey}/${record.record.reference.incarnation ?? ''}`;
+  const now = first === undefined || query.off ? [] : SIGNALS.map((signal) => query.resultOf(first, signal));
+  const [drawn, setDrawn] = useState<{ readonly of: string; readonly results: typeof now }>();
+  if (now.some((result) => result !== undefined) && (drawn?.of !== of || now.some((result, at) => result !== drawn.results[at]))) {
+    setDrawn({ of, results: now });
+  }
+  const kept = query.off && drawn?.of === of ? drawn.results : undefined;
   return useMemo(() => {
     const [subject] = subjects;
     if (record === undefined || subject === undefined) {
@@ -85,13 +94,15 @@ export function usePodHistory(pluginID: string, record: HostRecord | undefined):
 
     const charts: DetailSection[] = [];
     const without: Array<{ readonly label: string; readonly words: string }> = [];
+    const mark = kept === undefined ? '' : ' · live metrics off';
+    const resultOf = (signal: string) => (kept === undefined ? query.resultOf(subject, signal) : kept[SIGNALS.indexOf(signal)]);
     const chartOf = ({ id, label, unit }: (typeof RESOURCES)[number], points: LineChartSeries['points']) => {
       const request = podAmount(record, 'requests', id);
       const limit = podAmount(record, 'limits', id);
       return {
         id: `history-${id}`,
         kind: 'chart' as const,
-        title: `${label}, last hour`,
+        title: `${label}, last hour${mark}`,
         priority: PRIORITY + 1,
         series: [{ id, label, tone: 'info' as const, area: true, points }],
         thresholds: [
@@ -102,7 +113,7 @@ export function usePodHistory(pluginID: string, record: HostRecord | undefined):
       };
     };
     // With nothing from a source for any of them the page says so in one place.
-    const sourceless = RESOURCES.every(({ signal }) => OF_THE_SOURCE.has(query.resultOf(subject, signal)?.status));
+    const sourceless = RESOURCES.every(({ signal }) => OF_THE_SOURCE.has(resultOf(signal)?.status));
     // While neither is answered yet, as when a source was just shared, the card stands at its height and says nothing of either. Off, nothing is being read.
     if (!query.off && query.phase !== 'ready' && query.phase !== 'error' && RESOURCES.every(({ signal }) => query.resultOf(subject, signal) === undefined)) {
       const reading: ChartBeingRead = { ...chartOf(RESOURCES[0], []), id: 'history', title: 'Last hour', loading: true };
@@ -111,10 +122,10 @@ export function usePodHistory(pluginID: string, record: HostRecord | undefined):
 
     for (const resource of RESOURCES) {
       const { label, signal } = resource;
-      const result = query.resultOf(subject, signal);
+      const result = resultOf(signal);
       if (result !== undefined && OF_THE_SOURCE.has(result.status)) {
         if (!sourceless || resource === RESOURCES[0]) {
-          const chart: ChartNeedingSource = { ...chartOf(resource, []), ...(sourceless ? { id: 'history', title: 'Last hour' } : {}), needsSource: 'metrics' };
+          const chart: ChartNeedingSource = { ...chartOf(resource, []), ...(sourceless ? { id: 'history', title: `Last hour${mark}` } : {}), needsSource: 'metrics' };
           charts.push(chart);
         }
 
@@ -150,7 +161,7 @@ export function usePodHistory(pluginID: string, record: HostRecord | undefined):
         rows: rows.map(({ label, words }) => ({ id: label, label, cell: { kind: 'text', text: words } })),
       },
     ];
-  }, [record, subjects, query]);
+  }, [record, subjects, query, kept]);
 }
 
 const nodeUnbounded = () => 'Allocatable amount not reported.';
