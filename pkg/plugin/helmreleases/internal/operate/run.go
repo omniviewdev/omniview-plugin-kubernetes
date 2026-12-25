@@ -122,6 +122,8 @@ type Run struct {
 	sees    cluster.Connection
 	rolls   *rolls
 	rollout map[string]any
+	// logs are the last lines of what failed. Only Logs tells them.
+	logs []lastWords
 }
 
 // last is the part of the run that wrote the newest record.

@@ -6,7 +6,7 @@ import { conditionOf } from './conditions';
 import { healthFaceOf, healthOf, isUnanswered, managerWord, nameOf, valueOf, whyNot, type Connection, type Params, type ReleaseListAct, type ReleaseListFacts, type ReleaseRow, type Unanswered } from './facts';
 import { byAttention, chartOf, countReleases, GOING, isGoing, needsLook, NEEDS_LOOK, standing } from './listing';
 import { releaseGlyph, releaseTile } from './objects';
-import { Age, Needs, Unknown, Word } from './parts';
+import { Age, Clock, Needs, Unknown, Word } from './parts';
 import { noUpgradeNow } from './standing';
 import styles from './views.module.css';
 import { accessRequest, age, amount, clock, face, concernOf, healthRank, helmRank, helmStatuses, isPending, plural, removedFace, rev, runningWord, staleSince, standingFace, statusProps, when } from './words';
@@ -68,7 +68,7 @@ function NamedLookup({ namespace, lookup, at }: { readonly namespace: string; re
       <Button onClick={ask} disabledReason={name.trim() ? undefined : 'Enter a name'}>Find release</Button>
     </Stack>
     {record &&
-      <KeyValue rows={[{ label: 'Release', value: asked }, { label: 'Record', value: `${rev(record.revision)} · ${record.status}` }, { label: 'Chart', value: record.chart }, { label: 'Health', value: <Unknown word why="Only the record was read" /> }, { label: 'Read', value: clock(at, true) }]} />}
+      <KeyValue rows={[{ label: 'Release', value: asked }, { label: 'Record', value: `${rev(record.revision)} · ${record.status}` }, { label: 'Chart', value: record.chart }, { label: 'Health', value: <Unknown word why="Only the record was read" /> }, { label: 'Read', value: <Clock at={at} /> }]} />}
     {found && !record && <Notice tone="warning" title="Not found" />}
   </Stack>;
 }

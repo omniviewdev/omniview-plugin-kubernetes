@@ -4,6 +4,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import type { Connection, ReleaseName } from './facts';
 import { glyphOf } from './objects';
 import { appliedIn, brief, focusOf, nameOfStep, nounOf, plannedWord, refIn, runFace, spent, stepFace, type LiveRun, type Phase, type RunStep, type StepState } from './operations';
+import { Clock } from './parts';
 import { explains, RolloutView, type RolloutAct } from './rollout';
 import styles from './views.module.css';
 import { clock, face, statusProps, type Face } from './words';
@@ -63,7 +64,7 @@ function eventsOf(run: LiveRun, scope: ReadonlySet<string> | undefined, query: s
   return [...told, ...asked].map((event, index) => ({ event, index })).sort((a, b) => Date.parse(b.event.at) - Date.parse(a.event.at) || b.index - a.index).map(({ event }) => event).filter(({ name, result, why }) => !wanted || `${name} ${result} ${why ?? ''}`.toLowerCase().includes(wanted));
 }
 const Events = ({ events, empty }: { readonly events: readonly Event[]; readonly empty: string }) => <div className={styles.events}>{events.length ? <ListRows label="Events" rows={events.map(({ id, at, face: { role, label }, name, result, why }) => ({
-  id, icon: <Badge status={role} label={label} focusable={false} />, title: <><span className={styles.moment}>{clock(at, true).slice(0, 8)}</span>{name}</>, detail: why, meta: result }))} /> : <EmptyState compact icon="activity" title={empty} />}</div>;
+  id, icon: <Badge status={role} label={label} focusable={false} />, title: <><span className={styles.moment}><Clock at={at} /></span>{name}</>, detail: why, meta: result }))} /> : <EmptyState compact icon="activity" title={empty} />}</div>;
 
 const axes = [1, 2, 3, 4, 5, 10, 15, 30, 60];
 function Timing({ run, rows, now, selected, onSelect }: { readonly run: LiveRun; readonly rows: readonly PipelineTreeRow[]; readonly now: string; readonly selected: string; readonly onSelect: (id: string) => void }) {

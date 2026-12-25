@@ -86,6 +86,7 @@ const (
 	planInstall  = "helm.release.install.plan"
 	planRecovery = "helm.release.recovery.plan"
 	stopRun      = "helm.run.stop"
+	readLogs     = "helm.run.logs"
 
 	planUninstall = "helm.release.uninstall.plan"
 
@@ -312,6 +313,13 @@ func runActions() []sdkaction.Descriptor {
 		ParamsSchema: sdkaction.Schema{
 			Properties: map[string]sdkaction.SchemaProperty{"run": {Type: sdkaction.SchemaString, Description: "The run to stop."}}, Required: []string{"run"}, AdditionalProperties: &never,
 		}.Ptr(),
+	}, {
+		// A program can write a secret into its log, so no agent has this.
+		ID: readLogs, Group: "inspection", Order: 20, Label: "Read the last lines", Description: "Read the last log lines of the Pods that failed in this run.",
+		Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectRead, DeadlineSeconds: 10, Presentation: &sdkaction.Presentation{Agent: &never, Palette: &never},
+		ParamsSchema: sdkaction.Schema{
+			Properties: map[string]sdkaction.SchemaProperty{"run": {Type: sdkaction.SchemaString, Description: "The run."}}, Required: []string{"run"}, AdditionalProperties: &never,
+		}.Ptr(),
 	}}
 }
 
@@ -454,10 +462,15 @@ func RunRegistration[T any](client func(context.Context, *T, resource.AccessRout
 			if err != nil {
 				return resource.Value{}, err
 			}
-			if req.Action != stopRun {
+			ask := c.operations.Stop
+			switch req.Action {
+			case stopRun:
+			case readLogs:
+				ask = c.operations.Logs
+			default:
 				return resource.Value{}, resource.NewError("UNSUPPORTED", "A run has no such action.")
 			}
-			answer, err := c.operations.Stop(k, req.Input.Map["run"].String)
+			answer, err := ask(k, req.Input.Map["run"].String)
 			if err != nil {
 				return resource.Value{}, classify(err)
 			}

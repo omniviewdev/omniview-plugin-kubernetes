@@ -252,6 +252,31 @@ func Restarts(pod *unstructured.Unstructured) (total int64) {
 	return total
 }
 
+// LogOf says which log of a container is about its last end: the current one until it starts again, and then the previous
+// one. ended is zero for a container that only runs. It answers false for one that never ran.
+func LogOf(pod *unstructured.Unstructured, container string) (previous bool, ended time.Time, ok bool) {
+	for _, statuses := range []string{"initContainerStatuses", "containerStatuses"} {
+		for _, item := range listAt(pod.Object, "status", statuses) {
+			status, _ := item.(map[string]any)
+			if text(status, "name") != container {
+				continue
+			}
+			now, last := mapAt(status, "state", "terminated"), mapAt(status, "lastState", "terminated")
+			switch {
+			case now != nil:
+				last = now
+			case last != nil:
+				previous = true
+			default:
+				return false, time.Time{}, mapAt(status, "state", "running") != nil
+			}
+			ended, _ = time.Parse(time.RFC3339, text(last, "finishedAt"))
+			return previous, ended, true
+		}
+	}
+	return false, time.Time{}, false
+}
+
 // Crashed answers the container that ended after since and runs again, with how it ended, and since when it runs. Its
 // state alone says nothing of that: without a probe it is ready for the seconds until it ends once more.
 func Crashed(pod *unstructured.Unstructured, since time.Time) (last Cause, up time.Time, ok bool) {

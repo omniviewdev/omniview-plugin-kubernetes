@@ -5,7 +5,7 @@ import type { AskedText } from './compared';
 import { healthFaceOf, managerWord, match, releaseSheets, releaseTabs, valueOf, type HookMember, type Params, type ReleaseAct, type ReleaseFacts, type ReleaseName, type ReleaseSheet, type ReleaseTab, type Revision, type Unanswered } from './facts';
 import { ManifestSheet, type Texts } from './manifest';
 import { releaseTile } from './objects';
-import { FactsCard, HookDetails, Masked, When } from './parts';
+import { Clock, FactsCard, HookDetails, Masked, When } from './parts';
 import { cannotUpgrade, chartLine, headFace, isRunning, isStale, isStateOld } from './standing';
 import styles from './views.module.css';
 import { absolute, amount, clock, face, isPending, rev, runningWord, when, type Face } from './words';
@@ -146,7 +146,7 @@ function RecordSheet({ facts }: { readonly facts: ReleaseFacts }) {
     { label: 'Revisions', value: [`${amount(items.filter(item => !item.unread).length)} read`, omitted > 0 && `${amount(omitted)} older not read`, missing.length > 0 && `not stored: ${missing.join(', ')}`].filter(Boolean).join(' · ') },
     ...(valueOf(manager) ? [{ label: 'Managed by', value: managerWord(manager) }] : []), ...(head.actor ? [{ label: 'Actor', value: head.actor }] : []),
     ...(record.more ?? []), { label: 'Record', value: reading.state === 'stale' ? isStale(facts) : reading.state === 'live' ? 'Live' : [clock(reading.at, true), reading.needs && `live needs ${reading.needs}`].filter(Boolean).join(' · ') },
-    ...(facts.observedAt ? [{ label: 'Live state', value: clock(facts.observedAt, true) }] : []),
+    ...(facts.observedAt ? [{ label: 'Live state', value: <Clock at={facts.observedAt} /> }] : []),
   ]} />;
 }
 function NotesSheet({ facts: { record: { notes }, release, head } }: { readonly facts: ReleaseFacts }) {

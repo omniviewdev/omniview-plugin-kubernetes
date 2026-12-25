@@ -12,6 +12,7 @@ import type { Connection } from './views/facts';
 import type { LiveRun } from './views/operations';
 import type { PodEvidence, PodQuestion } from './views/rollout';
 import { RunView, type RunAct } from './views/run';
+import { clock } from './views/words';
 
 // The Pods of a run as its record tells them, and what is asked for the one that is open. The log and the events come from a double that keeps what it was asked.
 
@@ -187,7 +188,7 @@ describe('the open Pod', () => {
 });
 
 describe('the Pods of a run', () => {
-  it.each([['denied', 'Log: no access'], ['failed', 'Log: not available'], ['empty', 'Log: empty']] as const)('says of a log that is %s: %s', (logState, words) => {
+  it.each([['denied', 'Log: no access'], ['failed', 'Log: not available'], ['empty', 'No output']] as const)('says of a log that is %s: %s', (logState, words) => {
     told.evidence = { logState };
     show(seen([web(side(0, 1, [crash('web-new')]))]));
     expect(said()).toContain(words);
@@ -233,11 +234,33 @@ describe('the Pods of a run', () => {
   it('keeps the last state after the end, reads the open Pod once, and says when it is gone', () => {
     told.evidence = { state: 'gone' };
     show(seen([web(side(0, 1, [crash('web-new')]))]), 'failed', { ended: '2026-12-23T19:12:00Z' });
-    // The last change was before the end.
-    expect(said()).toContain('As of 19:12:00 UTC');
+    // The last change was before the end, and a warning can come after it.
+    expect(said()).toContain(`Ended ${clock('2026-12-23T19:12:00Z', true)}`);
+    expect(said()).not.toContain('As of');
     expect(questions()).toMatchObject([{ once: true }]);
     expect(said()).toContain('Gone');
     expect(button('Open Pod')?.getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('shows what was kept of the log of a Pod that is gone, and since when, in the place of its live log', () => {
+    told.evidence = { state: 'gone', kept: { feed: log(), at: '2026-12-23T19:10:10Z', pod: 'web-new', container: 'app' } };
+    show(seen([web(side(0, 1, [crash('web-new')]))]), 'failed');
+    expect(said()).toContain(`Log at ${clock('2026-12-23T19:10:10Z', true)}`);
+    expect(document.querySelector('[aria-label="Pod web-new"]')?.textContent).toMatch(/^Log at \S+web-newapp/);
+    expect(document.querySelector('[data-halves="1"]')).not.toBeNull();
+    cleanup();
+    // One Pod of a cause was read. Its log says why the others failed too, under its own name.
+    told.evidence = { state: 'gone', kept: { at: '2026-12-23T19:10:10Z', pod: 'web-other', container: 'app' } };
+    show(seen([web(side(0, 1, [crash('web-new')]))]), 'failed');
+    expect(said()).toContain('web-other');
+    expect(said()).toContain('No output');
+  });
+
+  it('asks for the Pod with its run and its workload, also of an upgrade that was rolled back', () => {
+    const rollout = seen([web(side(0, 1, [crash('web-new')]))]);
+    render(pageOf(rollout, 'failed', { rollback: upgrades.rolledBack('succeeded').rollback }));
+    fireEvent.click([...document.querySelectorAll('[role="radio"]')].find(item => item.textContent.startsWith('Upgrade'))!);
+    expect(questions()).toMatchObject([{ run: 'RUN-ONE', object: 'apps/Deployment//web', pod: { name: 'web-new' }, once: true }]);
   });
 
   it('says that a probe failed only when an event says so', () => {

@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/way"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/cluster"
 )
@@ -25,17 +26,23 @@ type rolls struct {
 	run  *Run
 	from cluster.Connection
 	ctx  context.Context
+	read func(context.Context, manifests.Fallen) ([]logLine, error)
+	asks chan chan struct{} // to look now, and to say when that is done
 
 	mu   sync.Mutex
 	of   []manifests.Rolling
 	over bool
+	// caught are the causes whose log was read or is being read, reads those reads, and tries counts them.
+	caught []string
+	tries  map[string]int
+	reads  []chan struct{}
 	// more is told of another object to follow, and of news, and last that the end came. ended is closed when nothing is read any more.
 	more, last, ended chan struct{}
 	leave             context.CancelFunc
 }
 
-func newRolls(ctx context.Context, r *Run, from cluster.Connection) *rolls {
-	out := &rolls{run: r, from: from, more: make(chan struct{}, 1), last: make(chan struct{})}
+func newRolls(ctx context.Context, r *Run, from cluster.Connection, access way.Looking) *rolls {
+	out := &rolls{run: r, from: from, read: logsThrough(access), asks: make(chan chan struct{}), tries: make(map[string]int), more: make(chan struct{}, 1), last: make(chan struct{})}
 	out.ctx, out.leave = context.WithCancel(ctx)
 	return out
 }
@@ -70,10 +77,12 @@ func (f *rolls) follow() {
 	rollout := manifests.OpenRollout(f.ctx, f.from, f.run.started, func(tries int) time.Duration { return min(time.Second<<min(tries, 5), 30*time.Second) }, f.poke)
 	defer rollout.Close()
 	var told map[string]any
+	var asked chan struct{}
 	for last := false; ; {
-		if !last {
+		if !last && asked == nil {
 			select {
 			case <-f.more:
+			case asked = <-f.asks:
 			case <-f.last:
 				last = true
 			}
@@ -84,6 +93,11 @@ func (f *rolls) follow() {
 		state, err := rollout.Read(f.ctx, of)
 		if err != nil {
 			return
+		}
+		f.catch(rollout.Fallen(), last)
+		if asked != nil {
+			close(asked)
+			asked = nil
 		}
 		if len(state["items"].([]any)) == 0 && state["state"] == "known" {
 			state = nil // Nothing has Pods yet.
@@ -102,14 +116,16 @@ func (f *rolls) follow() {
 		}
 		select {
 		case <-time.After(rolloutEvery):
+		case asked = <-f.asks:
 		case <-f.last:
 			last = true
 		}
 	}
 }
 
-// end takes the last state and closes the watches. It is called more than once.
+// end takes the last state and the last logs, and closes the watches. It is called more than once.
 func (f *rolls) end() {
+	limit := time.After(logFor)
 	f.mu.Lock()
 	ended, first := f.ended, !f.over
 	f.over = true
@@ -123,6 +139,7 @@ func (f *rolls) end() {
 		case <-time.After(lastLook): // A cluster that does not answer holds nobody up.
 		}
 	}
+	f.awaitLogs(limit)
 	f.leave()
 }
 

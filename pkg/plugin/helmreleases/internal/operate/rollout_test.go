@@ -1,6 +1,12 @@
 package operate
 
 import (
+	"bytes"
+	"encoding/base64"
+	"io"
+	"log"
+	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -13,8 +19,9 @@ import (
 
 const podsAt = "/api/v1/namespaces/shop/pods/"
 
-// What a program wrote, or an event says, is read by the page for the open Pod alone. It is in no answer of the run, and
-// in nothing that the host keeps or hands to an agent.
+// What a program wrote, or an event says, is read by the page for the open Pod alone, or is asked for with a question of its
+// own. It is in no answer of the run, and in nothing that the host keeps or hands to an agent, that Helm stores or that this
+// process logs.
 func TestARunTellsItsPodsAndNoWordOfThem(t *testing.T) {
 	l := newLab(t, hooked(release.HookPreRollback))
 	given := input(t, l.planned(options()))
@@ -23,6 +30,16 @@ func TestARunTellsItsPodsAndNoWordOfThem(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.sees = sees
+	var logged bytes.Buffer
+	log.SetOutput(&logged) // slog and klog end there too.
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	l.on = func(w http.ResponseWriter, r *http.Request, _ call) bool {
+		if !strings.HasSuffix(r.URL.Path, "/log") {
+			return false
+		}
+		_, _ = io.WriteString(w, "2026-12-25T12:00:05Z canary-log\n")
+		return true
+	}
 	w := l.wire(RollbackAction, 600)
 	events, _ := w.starts(t.Context(), RollbackAction, given)
 	for l.get(jobsAt+"hook") == nil {
@@ -74,12 +91,35 @@ func TestARunTellsItsPodsAndNoWordOfThem(t *testing.T) {
 	if all := printed(run) + strings.Join(told, ""); strings.Contains(all, "canary-") {
 		t.Error("a foreign text is told: ", all)
 	}
+	if logs, err := l.Logs(shop, run["run"].(string)); err != nil || !strings.Contains(printed(logs), "canary-log") {
+		t.Error("nothing was kept: ", printed(logs), err)
+	}
 	l.api.mu.Lock()
 	defer l.api.mu.Unlock()
+	asked := 0
 	for _, r := range l.tape {
-		if strings.Contains(r.what, "/events") || strings.Contains(r.what, "/log") {
+		if strings.Contains(r.what, "/events") {
 			t.Error("the run asked for ", r.what)
 		}
+		if strings.Contains(r.what, "/log?") {
+			asked++
+		}
+	}
+	if asked != 1 {
+		t.Error("one cause was asked for ", asked, " times")
+	}
+	for path, object := range l.objects {
+		if !strings.Contains(path, "/secrets/") {
+			continue
+		}
+		data, _ := object["data"].(map[string]any)["release"].(string)
+		packed, _ := base64.StdEncoding.DecodeString(data)
+		if body, err := opened(packed); err != nil || strings.Contains(printed(body), "canary-log") {
+			t.Error("the record holds the log: ", path)
+		}
+	}
+	if strings.Contains(logged.String(), "canary") {
+		t.Error("the process logs it: ", logged.String())
 	}
 }
 

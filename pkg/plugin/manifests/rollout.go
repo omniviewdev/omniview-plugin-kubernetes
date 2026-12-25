@@ -30,6 +30,17 @@ type Rolling struct {
 	Hook, UID string
 }
 
+// Fallen is a new Pod of a change that fails, or that runs and is not ready, and the log that says why.
+type Fallen struct {
+	// Of is the ID of the Rolling, and Reason the word that its cause is counted under.
+	Of, Reason, Namespace, Pod, UID, Container string
+	// Failed is false for a Pod that is only not ready.
+	Failed bool
+	// Previous says that the log is the one before the last start. Ended is when that container ended, or zero.
+	Previous bool
+	Ended    time.Time
+}
+
 // RunsPods says that a kind has Pods which somebody here can find.
 func (o Object) RunsPods() bool { return health.Judged(o.group(), o.Kind) }
 
@@ -37,6 +48,7 @@ func (o Object) RunsPods() bool { return health.Judged(o.group(), o.Kind) }
 type Rollout struct {
 	session *Session
 	of      []Rolling
+	fallen  []Fallen
 	// left is the last state of each hook: Helm can delete its object as soon as it ended.
 	left  map[string]*rolled
 	since time.Time // when the change began
@@ -119,6 +131,7 @@ func (r *Rollout) Read(ctx context.Context, of []Rolling) (map[string]any, error
 		out = why.object()
 		out["more"] = int64(max(0, len(items)-maxRolling))
 	}
+	r.fallen = nil
 	room := maxRollingPods
 	listed := make([]any, min(len(items), maxRolling))
 	for i := range listed {
@@ -127,12 +140,21 @@ func (r *Rollout) Read(ctx context.Context, of []Rolling) (map[string]any, error
 			if old := items[i].sides[1]; old.total != 0 || old.desired != 0 {
 				items[i].fields["old"] = old.object(&room)
 			}
+			for _, pod := range items[i].sides[0].pods {
+				if pod.fallen != nil {
+					pod.fallen.Of, _ = items[i].fields["id"].(string)
+					r.fallen = append(r.fallen, *pod.fallen)
+				}
+			}
 		}
 		listed[i] = items[i].fields
 	}
 	out["items"] = listed
 	return out, nil
 }
+
+// Fallen answers what fails in the last state that Read gave, in its order.
+func (r *Rollout) Fallen() []Fallen { return r.fallen }
 
 // SameRollout says that nothing of two states differs.
 func SameRollout(a, b map[string]any) bool { return reflect.DeepEqual(a, b) }
@@ -199,6 +221,7 @@ type rollingPod struct {
 	name   string
 	rank   int
 	fields map[string]any
+	fallen *Fallen
 }
 
 // sidesOf finds the Pods of a workload by the UID of their owner, and says which are new when somebody can tell: by the
@@ -360,6 +383,9 @@ func (s *side) add(found seen, of cluster.Kind, at *look) {
 		}
 		if cause.Init {
 			pod.fields["init"] = true
+		}
+		if previous, ended, ok := health.LogOf(found.object, cause.Container); ok {
+			pod.fallen = &Fallen{Reason: cause.Reason, Namespace: found.object.GetNamespace(), Pod: pod.name, UID: uid, Container: cause.Container, Failed: cause.Problem, Previous: previous, Ended: ended}
 		}
 		if cause.Exited {
 			pod.fields["exitCode"] = cause.ExitCode

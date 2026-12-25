@@ -146,15 +146,16 @@ export const accessRequest = (connection: string, needs: string, reason: string)
 export const writeRequest = (connection: string, release: string, needs: string, what = 'A rollback or an upgrade') =>
   accessRequest(connection, needs, `${what} of ${release} is blocked without it, because Helm reads each object before it changes it.`);
 
-// ---- Times: every one names its zone and can state its age ----
+// ---- Times: each is one of this computer, as the log dock of the window has them, and has the same in UTC in its tip ----
 
-const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
-const here = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'long' });
-/** The same moment on the clock of this computer, for a tip. */
-export const local = (iso: string) => here.format(Date.parse(iso));
+const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+const dayInUtc = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+const time = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+/** The same moment in UTC, for a tip: `13 Dec 2026, 09:14:05 UTC`. */
+export const utc = (iso: string) => `${dayInUtc.format(Date.parse(iso))}, ${new Date(iso).toISOString().slice(11, 19)} UTC`;
 export const plus = (iso: string, seconds: number) => new Date(Date.parse(iso) + seconds * 1000).toISOString();
-/** `14:08 UTC`, or `14:08:00 UTC` with seconds. */
-export const clock = (iso: string, seconds = false) => `${new Date(iso).toISOString().slice(11, seconds ? 19 : 16)} UTC`;
+/** `14:08`, or `14:08:00` with seconds. */
+export const clock = (iso: string, seconds = false) => time.format(Date.parse(iso)).slice(0, seconds ? 8 : 5);
 /** `22 min`, `3 days`. The largest whole unit; never rounded up. */
 export function age(iso: string, now: string) {
   const seconds = Math.max(0, Math.floor((Date.parse(now) - Date.parse(iso)) / 1000));
@@ -166,17 +167,17 @@ export function age(iso: string, now: string) {
   if (hours < 48) return `${hours}\u00a0${hours === 1 ? 'hour' : 'hours'}`;
   return `${Math.floor(hours / 24)}\u00a0days`;
 }
-/** `14:08 UTC`, or `13 Dec 2026, 09:14 UTC` on another day. */
-export const absolute = (iso: string, now: string) =>
-  new Date(iso).toISOString().slice(0, 10) === new Date(now).toISOString().slice(0, 10) ? clock(iso) : `${day.format(Date.parse(iso))}, ${clock(iso)}`;
-/** The default for a time: `14:08 UTC · 30 min ago`. */
+const isSameDay = (one: string, other: string) => day.format(Date.parse(one)) === day.format(Date.parse(other));
+/** `14:08`, or `13 Dec 2026, 09:14` on another day. */
+export const absolute = (iso: string, now: string) => isSameDay(iso, now) ? clock(iso) : `${day.format(Date.parse(iso))}, ${clock(iso)}`;
+/** The default for a time: `14:08 · 30 min ago`. */
 export const when = (iso: string, now: string) => `${absolute(iso, now)} · ${age(iso, now)} ago`;
 /** For data that is no longer live: since when. */
 export const staleSince = (since: string, now: string) => `Stale · ${absolute(since, now)}`;
-/** An interval: `14:08:03 – 14:08:20 UTC`, with the day before it when that is not today. */
+/** An interval: `14:08:03 – 14:08:20`, with the day before it when that is not today. */
 export function interval(from: string, to: string, now = from) {
-  const times = `${clock(from, true).slice(0, 8)} – ${clock(to, true)}`;
-  return from.slice(0, 10) === now.slice(0, 10) ? times : `${day.format(Date.parse(from))}, ${times}`;
+  const times = `${clock(from, true)} – ${clock(to, true)}`;
+  return isSameDay(from, now) ? times : `${day.format(Date.parse(from))}, ${times}`;
 }
 
 export const nouns = { node: { noun: 'resource', plural: 'resources' }, edge: { noun: 'connection', plural: 'connections' } };

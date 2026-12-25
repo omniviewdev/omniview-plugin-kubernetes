@@ -9,7 +9,7 @@ import { helmStatusOf } from './views/words';
 // The one way from an answer about a change of a release to what the views may know of it. An answer that is not what was asked for, or that has a word nobody knows, is no answer.
 
 export const RUN_TYPE = 'helm:runs';
-export const PLAN_ROLLBACK = 'helm.release.rollback.plan', ROLL_BACK = 'helm.release.rollback', PLAN_UPGRADE = 'helm.release.upgrade.plan', UPGRADE = 'helm.release.upgrade', PLAN_INSTALL = 'helm.release.install.plan', INSTALL = 'helm.release.install', PLAN_UNINSTALL = 'helm.release.uninstall.plan', UNINSTALL = 'helm.release.uninstall', PLAN_RECOVERY = 'helm.release.recovery.plan', RECOVER = 'helm.release.recover', STOP = 'helm.run.stop';
+export const PLAN_ROLLBACK = 'helm.release.rollback.plan', ROLL_BACK = 'helm.release.rollback', PLAN_UPGRADE = 'helm.release.upgrade.plan', UPGRADE = 'helm.release.upgrade', PLAN_INSTALL = 'helm.release.install.plan', INSTALL = 'helm.release.install', PLAN_UNINSTALL = 'helm.release.uninstall.plan', UNINSTALL = 'helm.release.uninstall', PLAN_RECOVERY = 'helm.release.recovery.plan', RECOVER = 'helm.release.recover', STOP = 'helm.run.stop', READ_LOGS = 'helm.run.logs';
 
 /** The run of one release, or what its newest record says where no run is known. */
 export function runOfRelease(plugin: string, connection: string | undefined, { namespace, name }: ReleaseName): ReleaseBinding | undefined {
@@ -182,6 +182,13 @@ function stepOf(fields: Fields): RunStep | undefined {
   return id && phase && kind ? { id, phase, kind, object: textOf(fields.object), name: textOf(fields.name), planned: textOf(fields.planned), state: oneOf<StepState>(fields.state, 'queued', 'active', 'passed', 'failed', 'skipped') ?? 'unknown',
     result: textOf(fields.result), started: instant(fields.started), ended: instant(fields.ended), text: textOf(fields.text) } : undefined;
 }
+/** The last lines of one Pod that failed in a run, which the plugin read before the Pod went. `object`: its workload. */
+export type KeptLog = { readonly object: string; readonly reason: string; readonly pod: string; readonly uid: string; readonly container: string; readonly at: string; readonly lines: readonly { readonly at: string; readonly text: string }[] };
+export const keptLogsOf = (answer: Value): readonly KeptLog[] => each(members(valueToJSON(answer))?.logs, fields => {
+  const object = textOf(fields.object), reason = textOf(fields.reason), pod = textOf(fields.pod), uid = textOf(fields.uid), container = textOf(fields.container), at = instant(fields.at);
+  // An empty line is a line.
+  return object && reason && pod && uid && container && at ? { object, reason, pod, uid, container, at, lines: each(fields.lines, line => typeof line.text === 'string' ? { at: textOf(line.at) ?? '', text: line.text } : undefined) } : undefined;
+});
 const undoneOf = (field: unknown) => field === undefined ? undefined : oneOf(field, 'no', 'succeeded', 'failed', 'stopped', 'refused') ?? 'unknown';
 const storedOf = (value: unknown) => { const mark = markOf(value); return mark && { revision: mark.revision, status: mark.status }; };
 /** The run in a record of the type `helm:runs`. Undefined: it is not about this release, or it says something that this page does not understand. */

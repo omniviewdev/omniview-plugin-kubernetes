@@ -17,10 +17,11 @@ import { helmPages } from './contribution';
 import { installPlanOf, recoveryPlanOf, rollbackPlanOf, runOf, uninstallPlanOf, upgradePlanOf } from './operations';
 import type { ReleaseBinding } from './releases';
 import { lossIn } from './views/operations';
+import { clock } from './views/words';
 
 // What a person reads and can do in each state of a rollback, an upgrade, an install, an uninstall, a run and a recovery. The host is a double: what it was asked is kept, and it answers what a test tells it to.
 
-const fake = vi.hoisted(() => ({ rows: {} as Record<string, unknown>, state: {} as Record<string, unknown>, connection: 'connected', cluster: 0, version: 1, unreached: undefined as Error | undefined, listeners: new Set<() => void>() }));
+const fake = vi.hoisted(() => ({ rows: {} as Record<string, unknown>, state: {} as Record<string, unknown>, connection: 'connected', cluster: 0, version: 1, unreached: undefined as Error | undefined, /** What the open Pod of a run says of itself. */ pod: undefined as 'there' | 'gone' | undefined, listeners: new Set<() => void>() }));
 vi.mock('@omniviewdev/runtime/ui/v2', async original => {
   const { useMemo, useSyncExternalStore } = await import('react');
   const follow = (listener: () => void) => { fake.listeners.add(listener); return () => { fake.listeners.delete(listener); }; };
@@ -52,7 +53,7 @@ vi.mock('@omniviewdev/kit', async original => ({
 vi.mock('./host', async original => ({ ...await original<typeof import('./host')>(), useChosenConnection: () => ({ chosen: { id: 'work' }, named: 'work', pending: false, unambiguous: true }), useRecordOpen: () => undefined }));
 
 const call = vi.mocked(callAction), start = vi.mocked(runAction);
-const pages = helmPages(({ kind, name }) => kind === 'Job' || kind === 'Deployment' ? { page: kind.toLowerCase(), params: { name } } : undefined, () => undefined, () => null);
+const pages = helmPages(({ kind, name }) => kind === 'Job' || kind === 'Deployment' ? { page: kind.toLowerCase(), params: { name } } : undefined, () => undefined, ({ draw }) => fake.pod ? draw({ state: fake.pod, warnings: [], eventsDenied: false }) : null);
 const DETAIL = 'helm.release.detail', RUN = 'helm.run';
 
 const record = (type: string, body: { readonly metadata: typeof answers.release }): HostRecord => ({
@@ -127,6 +128,7 @@ beforeEach(() => {
   call.mockReset(); start.mockReset();
   // The page keeps for a while what a person declined in a cluster, so each test has one of its own.
   fake.cluster += 1;
+  fake.pod = undefined;
   Object.assign(fake, { rows: { [DETAIL]: [record('helm:releases', answers.detail([7, 'failed'], [6, 'deployed'], [3, 'superseded']))], [RUN]: [record('helm:runs', { ...answers.stored('failed'), record: { revision: 7, status: 'failed' } })] }, state: {}, connection: 'connected', unreached: undefined });
 });
 /** The texts that stand on the page and are longer than a line, or are whole sentences. What a tip or a hidden description says is not on the page. */
@@ -226,7 +228,7 @@ describe('an operation of another client', () => {
     expect(said().includes('r9 has no result')).toBe(!runs);
   });
 
-  it.each([['2026-12-23T19:05:00Z', 'Recovery from 19:15'], ['2026-12-23T19:09:50Z', undefined]])('says from when a recovery is possible once nothing was done for a while, last at %s', async (last, word) => {
+  it.each([['2026-12-23T19:05:00Z', `Recovery from ${clock('2026-12-23T19:15:00Z')}`], ['2026-12-23T19:09:50Z', undefined]])('says from when a recovery is possible once nothing was done for a while, last at %s', async (last, word) => {
     await open(upgrading(last));
     if (word) expect(said()).toContain(word); else expect(said()).not.toContain('Recovery from');
   });
@@ -1536,6 +1538,22 @@ describe('an upgrade and an install', () => {
       expect(sentTo(start)).toEqual([{ action: 'helm.run.stop', type: 'helm:runs', input: { run: 'RUN-ONE' } }]);
     });
 
+    it('asks for the log that was kept of a Pod once that is gone, as a question of its own', async () => {
+      const side = { ready: 0, desired: 1, total: 1, failing: 1, causes: [{ reason: 'Crashed', count: 1 }], items: [{ name: 'checkout-a', uid: 'uid-a', word: 'failing', reason: 'Crashed', restarts: 2, container: 'app', exitCode: 1 }], more: 0 };
+      const rollout = { at: '2026-12-23T19:10:10Z', state: 'known', more: 0, items: [{ id: 'apps/Deployment//checkout', kind: 'Deployment', name: 'checkout', namespace: 'shop', sided: true, new: side, old: null }] };
+      const asked = () => sentTo(call).filter(({ action }) => action === 'helm.run.logs');
+      fake.pod = 'there';
+      await follow(upgrades.rolledBack('succeeded', { run: 'RUN-LOG', rollout }) as unknown as { readonly metadata: typeof answers.release });
+      fireEvent.click([...document.querySelectorAll('[role="radio"]')].find(item => item.textContent.startsWith('Upgrade'))!);
+      expect(asked()).toEqual([]);
+      call.mockResolvedValue(jsonToValue({ logs: [{ object: 'apps/Deployment//checkout', reason: 'Crashed', pod: 'checkout-a', uid: 'uid-a', container: 'app', at: '2026-12-23T19:10:09Z', lines: [{ at: '2026-12-23T19:10:08.5Z', text: 'fatal: no database' }, { at: '', text: '' }] }] }));
+      fake.pod = 'gone';
+      await tell(RUN, upgrades.rolledBack('succeeded', { run: 'RUN-LOG', rollout: { ...rollout, more: 1 } }) as unknown as { readonly metadata: typeof answers.release });
+      expect(asked()).toEqual([{ action: 'helm.run.logs', type: 'helm:runs', input: { run: 'RUN-LOG' } }]);
+      expect(document.querySelector('[aria-label="Pod checkout-a"]')?.textContent).toContain(`Log at ${clock('2026-12-23T19:10:09Z', true)}checkout-aappExit 1`);
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    });
+
     it('names what an upgrade left because it is not of the release', async () => {
       const failed = upgrades.rolledBack('succeeded', { run: 'RUN-LEFT' }) as unknown as { readonly metadata: typeof answers.release; readonly steps: readonly object[] };
       await follow({ ...failed, steps: [...failed.steps, { id: 'apply:/ConfigMap//old', phase: 'apply', kind: 'object', name: 'ConfigMap/old', object: '/ConfigMap//old', state: 'passed', result: 'notOurs', text: '' }] } as typeof failed);
@@ -2155,7 +2173,7 @@ describe('an uninstall', () => {
 
   it('says until when a release that was written lately has to wait, and offers no recovery of what may still run', async () => {
     await review(gone.planHalf as unknown as typeof gone.plan);
-    expect(said()).toMatch(/Recent writes · until \d\d:\d\d UTC/);
+    expect(said()).toMatch(/Recent writes · until \d\d:\d\d/);
     expect(isOff('Uninstall…')).toBe(true);
     expect(buttons('Check again')).toHaveLength(1);
     expect(buttons('Review recovery…')).toHaveLength(0);
