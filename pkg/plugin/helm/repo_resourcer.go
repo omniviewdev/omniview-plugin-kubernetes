@@ -2,6 +2,7 @@ package helm
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"time"
@@ -116,7 +117,7 @@ func (r *RepoResourcerWithActions) GetActions(
 				Properties: map[string]sdkaction.SchemaProperty{
 					"search":      {Type: sdkaction.SchemaString, Description: "Words that the name, the description or the keywords have"},
 					"kubeVersion": {Type: sdkaction.SchemaString, Description: "The Kubernetes of the cluster, to propose a version that it allows"},
-					"limit":       {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("1"), Maximum: sdkaction.Number("256"), Description: "Maximum number of charts to return (default 100)"},
+					"limit":       {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("1"), Maximum: sdkaction.Number("256"), Default: json.RawMessage(`100`), Description: "Maximum number of charts to return"},
 				},
 				AdditionalProperties: new(false),
 			},

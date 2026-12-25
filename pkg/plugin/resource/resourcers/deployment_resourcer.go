@@ -85,6 +85,7 @@ func (d *DeploymentResourcer) GetActions(
 			Group:       "scheduling",
 			Order:       10,
 			Preview:     sdkaction.PreviewDryRun,
+			FormState:   scaleStateAction,
 			ParamsSchema: &sdkaction.Schema{
 				Properties: map[string]sdkaction.SchemaProperty{
 					"replicas": {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("0"), Maximum: sdkaction.Number("2147483647")},
@@ -119,6 +120,7 @@ func (d *DeploymentResourcer) GetActions(
 			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 			Preview:      sdkaction.PreviewDryRun,
 		},
+		scaleStateDescriptor(),
 	}, nil
 }
 
@@ -132,6 +134,8 @@ func (d *DeploymentResourcer) ExecuteAction(
 		return d.executeRestart(ctx, client, input)
 	case "scale":
 		return d.executeScale(ctx, client, input)
+	case scaleStateAction:
+		return scaleState(ctx, client, input, "Deployment")
 	case "pause":
 		return d.executePauseResume(ctx, client, input, true)
 	case "resume":
