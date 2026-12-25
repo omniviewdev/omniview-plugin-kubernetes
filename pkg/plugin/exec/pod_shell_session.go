@@ -113,7 +113,7 @@ func podSessionHandler(borrow clients.Borrower) sdkexec.TTYHandlerFunc {
 					return err
 				}
 			}
-			return PodHandler(pc, opts, tty, stop, resize)
+			return podHandlerWithProvider(askedAgain(borrow), pc, opts, tty, stop, resize)
 		}
 		if pc == nil || pc.Context == nil || tty == nil || opts.Reference == nil || opts.Reference.Incarnation == nil || opts.Route == nil || opts.ResourceData != nil ||
 			opts.ResourcePlugin != pluginid.ResourceProvider || opts.ResourceKey != "k8s:/pods" ||

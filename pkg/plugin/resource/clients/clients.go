@@ -2,6 +2,7 @@ package clients
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -40,8 +41,22 @@ func (borrow Borrower) RefuseMoved(ctx context.Context, connection string) error
 		return resourcev2.NewError("UNAVAILABLE", "The connection is not available.")
 	}
 	return borrow(ctx, resourcev2.AccessRoute{Connection: connection}, func(_ context.Context, client *ClientSet) error {
-		return client.RefuseWrite()
+		if err := client.RefuseWrite(); err != nil {
+			return refusal{err}
+		}
+		return nil
 	})
+}
+
+// refusal is the connection's own answer that nothing may be started with it.
+type refusal struct{ error }
+
+func (r refusal) Unwrap() error { return r.error }
+
+// Refused says that err is what RefuseMoved answered. Its words are the plugin's own and carry nothing of a server: it goes to the person as it is.
+func Refused(err error) bool {
+	var refused refusal
+	return errors.As(err, &refused)
 }
 
 // CredentialHold is what a ClientSet keeps of the credential broker: the generation's hold on its credential, which

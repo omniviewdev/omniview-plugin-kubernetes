@@ -1,6 +1,8 @@
 package resource
 
 import (
+	"k8s.io/client-go/rest"
+	"net"
 	"context"
 	"errors"
 	"fmt"
@@ -43,6 +45,8 @@ type kubeConnectionProvider struct {
 	build func(context.Context, *types.Connection) (*kubeauth.KubeClientBundle, error)
 	// connected is told of every connection that starts. It may be nil.
 	connected ConnectedHook
+	// answerBy brings the end of a request forward, so that there is time to say why it has no answer. It is beforeTheCallerStops when it is nil.
+	answerBy func(context.Context) (context.Context, context.CancelFunc)
 	// stale holds a signal for the watch to read the kubeconfigs again (listStale).
 	stale     chan struct{}
 	staleOnce sync.Once
@@ -208,14 +212,14 @@ func (p *kubeConnectionProvider) CheckConnection(ctx context.Context, conn *type
 		connectionID = conn.ID
 	}
 	result, cause, err := p.checkConnection(checktrace.WithOperation(ctx), conn, client)
-	if err == nil {
+	if ctx.Err() == nil {
 		diag.ConnectionChecked(connectionID, result.Status)
 	}
 	span.SetAttributes(attribute.String("status", string(result.Status)), attribute.String("cause", cause))
 	c := diag.EndSpan(span, err, false)
 	fields := append([]any{"status", string(result.Status), "cause", cause,
 		"duration_ms", time.Since(started).Milliseconds()}, c.LogFields()...)
-	if result.Status != types.ConnectionStatusConnected && err == nil {
+	if result.Status != types.ConnectionStatusConnected && ctx.Err() == nil {
 		connectionLogger().Debugw(ctx, "connection check did not succeed", "connection", connectionID)
 		connectionLogger().Warnw(ctx, "connection check did not succeed", fields...)
 	} else {
@@ -269,7 +273,14 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 		Status:     types.ConnectionStatusUnknown,
 	}
 
-	response := client.DiscoveryClient.RESTClient().Get().AbsPath("/apis").Do(ctx)
+	response, sent := p.ask(ctx, client.RESTConfig, func(ctx context.Context) rest.Result {
+		// One request: client-go would ask a server that limits requests again until the check's time was over, and the check would read as unanswered.
+		return client.DiscoveryClient.RESTClient().Get().AbsPath("/apis").MaxRetries(0).Do(ctx)
+	})
+	if !sent {
+		result.Status, result.Error, result.Details = types.ConnectionStatusUnauthorized, loginPending+signInAgain, loginPending
+		return result, "login_pending", nil
+	}
 	var decode trace.Span
 	if body, _ := response.Raw(); len(body) != 0 && trace.SpanFromContext(ctx).IsRecording() {
 		decode = checktrace.StartDecode(ctx)
@@ -328,6 +339,33 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 			result.Status = types.ConnectionStatusError
 			result.Error = "Error"
 			result.Details = fmt.Sprintf("Error checking connection: %v", err)
+		}
+		// The host words a cluster as silent by TIMEOUT and UNAVAILABLE alone: no answer, or a refused or broken connection. Whatever else failed keeps its own words.
+		var answered k8serrors.APIStatus
+		var lookup *net.DNSError
+		failure, transport := diag.ClassifyTransport(err)
+		switch {
+		case result.Status == types.ConnectionStatusForbidden || result.Status == types.ConnectionStatusNotFound:
+		case loginFault(err):
+			result.Status, result.Error = types.ConnectionStatusUnauthorized, signInAgain
+		case transport && failure.Class == diag.ClassCertificate: // a status has no word for it, and it may be another server than the one that was trusted
+			result.Status = types.ConnectionStatusError
+			return result, cause, &resource.ResourceOperationError{Code: failure.Code, Message: sentenceOf(failure), Err: err}
+		case result.Status == types.ConnectionStatusUnauthorized:
+		case errors.As(err, &answered):
+			result.Error = fmt.Sprintf("The server answered with status %d.", answered.Status().Code)
+		default:
+			if _, network := networkFailure(err); !network || errors.As(err, &lookup) {
+				break
+			}
+			if failure.Code == "TIMEOUT" { // a window that learns of it by this check shows these words
+				result.Status, result.Error = types.ConnectionStatusTimeout, conn.Name+" does not answer."
+				break
+			}
+			result.Status = types.ConnectionStatusUnavailable
+			if result.Error == "Error" {
+				result.Error = sentenceOf(failure)
+			}
 		}
 		return result, cause, nil
 	}

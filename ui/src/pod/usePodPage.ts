@@ -38,9 +38,8 @@ import { usePodShell } from './terminal/command';
 // the lane's faces, and the object's source. The page never reads a data layer itself: the providers the hooks read are the host's (the QueryClient, the theme above the page).
 
 /**
- * What the page says of each failure. The runtime's own words are used only for a failure the data layer could not classify (`failed`): for a classified one they are the host's fixed
- * sentence (a denial and a sign-in always get the same generic text) or the raw detail of a connection that failed, so the page says the cause itself (the interim of B-02 and B-07 in
- * the host's docs/ui-next/status/D1b.md).
+ * What the page says of each failure. The runtime's own words are used for a server that does not answer (they name it and say since when, as the list does) and for a failure the data
+ * layer could not classify (`failed`): for the others they are the host's fixed sentence (a denial and a sign-in always get the same generic text), so the page says the cause itself.
  */
 const SENTENCE: Readonly<Record<KindFailureKind | 'not-found', string>> = {
   'needs-sign-in': 'The connection needs you to sign in.',
@@ -52,7 +51,7 @@ const SENTENCE: Readonly<Record<KindFailureKind | 'not-found', string>> = {
 };
 
 function failed(kind: KindFailureKind | 'not-found', message: string | undefined, view: PodView): DetailState {
-  const said = kind === 'failed' && message !== undefined && message !== '' ? message : SENTENCE[kind];
+  const said = (kind === 'failed' || kind === 'unreachable') && message !== undefined && message !== '' ? message : SENTENCE[kind];
   // Where asking again cannot help (a cluster that serves no Pods, a connection that is gone) a Retry would be a button that does nothing.
   if (kind === 'unsupported' || kind === 'not-found') {
     return { kind: 'failed', message: said };

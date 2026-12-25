@@ -45,9 +45,20 @@ func forwarders(borrow resourceclients.Borrower) map[string]networker.ResourceFo
 			return next.ForwardResource(ctx, pctx, opts)
 		})
 	}
-	wf := guarded(&WorkloadResourceForwarder{})
+	// The file is read again to build the clients of a forward, so the connection is asked once more when they are built.
+	built := func(ctx context.Context, pctx *types.PluginContext) (*kubeauth.KubeClientBundle, error) {
+		bundle, err := utils.KubeClientsFromContext(pctx)
+		if err != nil || pctx.Connection == nil {
+			return bundle, err
+		}
+		if err := borrow.RefuseMoved(ctx, pctx.Connection.ID); err != nil {
+			return nil, err
+		}
+		return bundle, nil
+	}
+	wf := guarded(&WorkloadResourceForwarder{built})
 	return map[string]networker.ResourceForwarder{
-		"k8s:/pods":                   guarded(&PodResourceForwarder{}),
+		"k8s:/pods":                   guarded(&PodResourceForwarder{built}),
 		"k8s:/services":               wf,
 		"k8s:/replicationcontrollers": wf,
 		"k8s:apps/deployments":        wf,
@@ -69,7 +80,17 @@ func Register(plugin *sdk.Plugin, borrow resourceclients.Borrower) {
 }
 
 // PodResourceForwarder implements networker.ResourceForwarder for Kubernetes pods.
-type PodResourceForwarder struct{}
+type PodResourceForwarder struct{ build bundles }
+
+// bundles builds the clients of a forward from the kubeconfig. The zero value only builds them.
+type bundles func(context.Context, *types.PluginContext) (*kubeauth.KubeClientBundle, error)
+
+func (b bundles) of(ctx context.Context, pctx *types.PluginContext) (*kubeauth.KubeClientBundle, error) {
+	if b == nil {
+		return utils.KubeClientsFromContext(pctx)
+	}
+	return b(ctx, pctx)
+}
 
 func (f *PodResourceForwarder) ForwardResource(
 	ctx context.Context,
@@ -83,7 +104,9 @@ func (f *PodResourceForwarder) ForwardResource(
 		if resultErr != nil {
 			log.Warnw(ctx, "pod port-forward: setup failed", class.LogFields()...)
 		}
-		resultErr = remoteerr.Sanitize("pod port-forward setup", resultErr)
+		if !resourceclients.Refused(resultErr) {
+			resultErr = remoteerr.Sanitize("pod port-forward setup", resultErr)
+		}
 	}()
 
 	log.Info(ctx, "pod port-forward: starting",
@@ -93,7 +116,7 @@ func (f *PodResourceForwarder) ForwardResource(
 		logging.Int("remote_port", int(opts.Options.RemotePort)),
 	)
 
-	clients, err := utils.KubeClientsFromContext(pctx)
+	clients, err := f.build.of(ctx, pctx)
 	if err != nil {
 		log.Errorw(ctx, "pod port-forward: failed to get kube clients", diag.ClassifyError(err, false).LogFields()...)
 		return nil, err
@@ -197,7 +220,7 @@ func (f *PodResourceForwarder) ForwardResource(
 // non-Pod workload types (Service, Deployment, StatefulSet, etc.).
 // It resolves the workload to a backing pod via label selectors and
 // auto-reconnects when the connection to the pod is lost.
-type WorkloadResourceForwarder struct{}
+type WorkloadResourceForwarder struct{ build bundles }
 
 func (f *WorkloadResourceForwarder) ForwardResource(
 	ctx context.Context,
@@ -211,7 +234,9 @@ func (f *WorkloadResourceForwarder) ForwardResource(
 		if resultErr != nil {
 			log.Warnw(ctx, "workload port-forward: setup failed", class.LogFields()...)
 		}
-		resultErr = remoteerr.Sanitize("workload port-forward setup", resultErr)
+		if !resourceclients.Refused(resultErr) {
+			resultErr = remoteerr.Sanitize("workload port-forward setup", resultErr)
+		}
 	}()
 
 	log.Info(ctx, "workload port-forward: starting",
@@ -221,7 +246,7 @@ func (f *WorkloadResourceForwarder) ForwardResource(
 		logging.Int("remote_port", int(opts.Options.RemotePort)),
 	)
 
-	clients, err := utils.KubeClientsFromContext(pctx)
+	clients, err := f.build.of(ctx, pctx)
 	if err != nil {
 		log.Errorw(ctx, "workload port-forward: failed to get kube clients", diag.ClassifyError(err, false).LogFields()...)
 		return nil, err

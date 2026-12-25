@@ -29,7 +29,7 @@ const PLACE = { main: { placement: 'main', priority: 24 }, pods: { placement: 'm
 const refusal = (state: 'forbidden' | 'failed', cannotTell: string, listed: string, { namespace }: NetworkWords, again: string): { readonly title: string; readonly detail: string } =>
   state === 'forbidden'
     ? { title: `Can't tell ${cannotTell}`, detail: `This connection may not list ${listed} in ${namespace}.` }
-    : { title: `Couldn't read ${cannotTell}`, detail: `The cluster did not answer. ${again}` };
+    : { title: `Couldn't read ${cannotTell}`, detail: again }; // why is the page's to say: it is the one that knows the connection
 
 const podWord = ({ phase, ready }: { readonly phase: string; readonly ready: boolean | undefined }): string => (phase === 'Terminating' ? 'Terminating' : ready === true ? 'Ready' : ready === false && phase === 'Running' ? 'Not ready' : phase === '' ? 'Unknown' : phase);
 

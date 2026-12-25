@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	sdk "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"helm.sh/helm/v4/pkg/release/common"
 	release "helm.sh/helm/v4/pkg/release/v1"
 
@@ -235,7 +236,12 @@ func (o *Operations) start(ctx context.Context, from host.Connection, p *plan) *
 			return nil
 		})
 		if err != nil && !r.ended() {
-			r.finish(refused, "clusterLost", "The connection is not available.")
+			said := "The connection is not available."
+			// A connection that hands out no clients for a change says why, such as that its file leads to another cluster now.
+			if why := new(sdk.ResourceOperationError); errors.As(err, &why) && why.Code == "CONFLICT" {
+				said = why.Message
+			}
+			r.finish(refused, "clusterLost", said)
 		}
 	}()
 	return r
