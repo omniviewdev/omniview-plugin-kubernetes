@@ -7,11 +7,13 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
+	sdk "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	release "helm.sh/helm/v4/pkg/release/v1"
 
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/kubetest"
@@ -41,6 +43,7 @@ func TestARunTellsItsPodsAndNoWordOfThem(t *testing.T) {
 		return true
 	}
 	w := l.wire(RollbackAction, 600)
+	w.Announce(sdk.FeatureActivityRun)
 	events, _ := w.starts(t.Context(), RollbackAction, given)
 	for l.get(jobsAt+"hook") == nil {
 		time.Sleep(time.Millisecond)
@@ -77,9 +80,13 @@ func TestARunTellsItsPodsAndNoWordOfThem(t *testing.T) {
 	l.put(jobsAt+"hook", func(o map[string]any) {
 		o["status"] = map[string]any{"conditions": []any{map[string]any{"type": "Failed", "status": "True", "message": "canary-job"}}}
 	})
+	var last *sdk.ActivityRun
 	for {
 		e := <-events
 		told = append(told, printed(e))
+		if e.Activity != nil && e.Activity.Run != nil {
+			last = e.Activity.Run
+		}
 		if e.Type != sdkaction.EventProgress && e.Type != sdkaction.EventReady {
 			break
 		}
@@ -87,6 +94,19 @@ func TestARunTellsItsPodsAndNoWordOfThem(t *testing.T) {
 	run := l.seen()
 	if !strings.Contains(printed(run["rollout"]), `"ended":"OOMKilled"`) {
 		t.Error(printed(run["rollout"]))
+	}
+	if i := slices.IndexFunc(last.Items, func(it sdk.ActivityItem) bool { return it.Title == "hook-1" }); i < 0 {
+		t.Error("the activity has no Pod: ", printed(last))
+	} else {
+		it := last.Items[i]
+		expect(t, []any{it.State, it.Reason, it.Message, it.Group}, []any{sdk.ActivityFailed, "OOMKilled", "Exit 137.", "pre-rollback batch/Job//hook"})
+		expect(t, []any{it.Resource.Address.Type, it.Resource.Address.ID, it.Resource.Address.Authority}, []any{"k8s:/pods", "hook-1", "host"})
+	}
+	if i := slices.IndexFunc(last.Groups, func(g sdk.ActivityGroup) bool { return g.Kind == "Job" }); i < 0 {
+		t.Error("the activity has no hook: ", printed(last))
+	} else {
+		g := last.Groups[i]
+		expect(t, []any{g.Phase, g.State, g.Reason, g.Failed, g.Total}, []any{before, sdk.ActivityFailed, "OOMKilled", uint32(1), uint32(1)})
 	}
 	if all := printed(run) + strings.Join(told, ""); strings.Contains(all, "canary-") {
 		t.Error("a foreign text is told: ", all)

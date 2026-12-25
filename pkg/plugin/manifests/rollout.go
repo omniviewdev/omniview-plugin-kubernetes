@@ -213,6 +213,7 @@ func (r *Rollout) item(o *LiveObject, of Rolling, at *look) (*rolled, gap) {
 // side is the new Pods of a workload, or the old ones.
 type side struct {
 	ready, desired, total, failing int64
+	done                           int64 // of ready and ended ones, those that do not fail
 	causes                         map[string]int64
 	pods                           []rollingPod
 }
@@ -366,7 +367,9 @@ func (s *side) add(found seen, of cluster.Kind, at *look) {
 			pod.fields["word"], pod.fields["unstable"] = word, true
 		}
 	}
-	if down {
+	if !down {
+		s.done++
+	} else {
 		if cause.Problem {
 			cause.Reason = failure(cause)
 			pod.rank = 0
@@ -438,6 +441,6 @@ func (s *side) object(room *int) map[string]any {
 		causes[i] = map[string]any{"reason": reasons[i], "count": s.causes[reasons[i]]}
 	}
 	return map[string]any{
-		"ready": s.ready, "desired": s.desired, "total": s.total, "failing": s.failing, "causes": causes, "items": listed, "more": s.total - int64(len(listed)),
+		"ready": s.ready, "done": s.done, "desired": s.desired, "total": s.total, "failing": s.failing, "causes": causes, "items": listed, "more": s.total - int64(len(listed)),
 	}
 }

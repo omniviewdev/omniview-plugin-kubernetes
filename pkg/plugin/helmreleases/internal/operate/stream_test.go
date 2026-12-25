@@ -48,7 +48,7 @@ func (l lab) through(ctx context.Context, from host.Connection, key Key, input m
 	l.t.Helper()
 	out := make(chan Event, 1)
 	told := make(chan error, 1)
-	go func() { told <- l.Stream(ctx, from, key, input, action, out); close(out) }()
+	go func() { told <- l.Stream(ctx, from, key, input, action, releaseAt, out); close(out) }()
 	var events []Event
 	for e := range out {
 		events = append(events, e)
@@ -75,6 +75,9 @@ func (l lab) through(ctx context.Context, from host.Connection, key Key, input m
 	}
 	return nil, last.Error
 }
+
+// releaseAt is where the host has the release.
+var releaseAt = sdk.ResourceAddress{Provider: "kubernetes", Authority: "host", Type: wiredType, ID: "web", Scope: []sdk.ScopeEntry{{Dimension: "namespace", Value: "shop"}}}
 
 func (l lab) states(run *Run, want string) {
 	l.t.Helper()
@@ -143,7 +146,7 @@ func (l lab) wire(action string, deadline uint32) *wire {
 						given[name] = int64(n)
 					}
 				}
-				return l.Stream(ctx, from, shop, given, action, out)
+				return l.Stream(ctx, from, shop, given, action, releaseAt, out)
 			},
 		}},
 		ErrorClassifier: plainErrors{},
@@ -404,7 +407,7 @@ func TestAClosedConnectionIsToldAsStopped(t *testing.T) {
 		defer leave()
 		defer context.AfterFunc(l.closed, leave)()
 		out := make(chan Event, 1000)
-		_ = l.Stream(ctx, l.api, shop, given, RollbackAction, out)
+		_ = l.Stream(ctx, l.api, shop, given, RollbackAction, releaseAt, out)
 		close(out)
 		var last Event
 		for e := range out {
@@ -423,7 +426,7 @@ func TestAPlanThatNobodyWaitsForIsGivenBack(t *testing.T) {
 		ctx, leave := context.WithCancel(t.Context())
 		out := make(chan Event, 1) // The queue of the server. It takes ready, and the server refuses it.
 		time.AfterFunc(50*time.Millisecond, leave)
-		if err := l.Stream(ctx, l.api, shop, given, RollbackAction, out); !errors.Is(err, context.Canceled) {
+		if err := l.Stream(ctx, l.api, shop, given, RollbackAction, releaseAt, out); !errors.Is(err, context.Canceled) {
 			t.Error(err)
 		}
 		expect(t, []any{l.Run(shop) == nil, l.wrote(), l.running(shop), together.Load()}, []any{true, []string(nil), false, int32(0)})
@@ -452,7 +455,7 @@ func TestProgressIsBounded(t *testing.T) {
 		given := input(t, l.plansAway(awayOptions()))
 		out := make(chan Event, 10_000)
 		began := time.Now()
-		if err := l.Stream(t.Context(), l.api, shop, given, UninstallAction, out); err != nil {
+		if err := l.Stream(t.Context(), l.api, shop, given, UninstallAction, releaseAt, out); err != nil {
 			t.Fatal(err)
 		}
 		took := time.Since(began)
@@ -483,7 +486,7 @@ func TestAnUpgradeThatRolledBackIsNoSuccess(t *testing.T) {
 	given := input(t, l.plans(o, ofRepository("extra: true")))
 	l.on = refuse("create configmaps extra", 403, problem(403, "Forbidden", "PRIVATE"))
 	out := make(chan Event, 1000)
-	err := l.Stream(t.Context(), l.api, shop, given, UpgradeAction, out)
+	err := l.Stream(t.Context(), l.api, shop, given, UpgradeAction, releaseAt, out)
 	close(out)
 	var last Event
 	for e := range out {

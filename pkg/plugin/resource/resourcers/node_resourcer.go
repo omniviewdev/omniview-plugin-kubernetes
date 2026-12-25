@@ -426,20 +426,17 @@ func (n *NodeResourcer) executeDrain(
 	}
 	receipts := drainReceipts{stream: stream}
 	defer receipts.finish()
+	run := newDrainRun(input.Reference.Address)
 	progressLost := false
 	stage, operation = "cordoning", "emit_progress"
-	emit := func(eventType sdkaction.EventType, stage, message string) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if eventType == sdkaction.EventProgress && (progressLost || receipts.incomplete) {
-			return nil
-		}
+	saidStage, said := "", ""
+	eventOf := func(eventType sdkaction.EventType, stage, message string, last bool) (nodeDrainEvent, error) {
+		saidStage, said = stage, message
 		data, err := nativeActionEventValue(map[string]interface{}{
 			"stage": stage, "message": message, "drained": drained, "selected": total, "skipped": skipped,
 		})
 		if err != nil {
-			return err
+			return nodeDrainEvent{}, err
 		}
 		progress := &resource.ActivityProgress{Kind: "indeterminate"}
 		if total > 0 {
@@ -453,9 +450,21 @@ func (n *NodeResourcer) executeDrain(
 				{ID: "skipped", Label: "Skipped", Value: fmt.Sprint(skipped), Unit: "pods"},
 			}
 		}
-		event := nodeDrainEvent{Type: eventType, Data: data, Activity: &resource.ActivityPresentation{
-			Title: "Drain Node " + input.Reference.Address.ID, Message: message, Progress: progress, Metrics: metrics,
-		}}
+		return nodeDrainEvent{Type: eventType, Data: data, Activity: &resource.ActivityPresentation{
+			Title: "Drain Node " + input.Reference.Address.ID, Message: message, Progress: progress, Metrics: metrics, Run: run.due(last),
+		}}, nil
+	}
+	emit := func(eventType sdkaction.EventType, stage, message string) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if eventType == sdkaction.EventProgress && (progressLost || receipts.incomplete) {
+			return nil
+		}
+		event, err := eventOf(eventType, stage, message, eventType != sdkaction.EventProgress)
+		if err != nil {
+			return err
+		}
 		if eventType == sdkaction.EventProgress {
 			// Even an enqueued receipt can stall the next progress send. Drop
 			// progress on timeout without blocking mutations or losing coverage.
@@ -469,6 +478,28 @@ func (n *NodeResourcer) executeDrain(
 			return ctx.Err()
 		}
 	}
+	// The error that ends a drain says nothing of its Pods, so the last state of them goes before it.
+	endsRun := func(state resource.ActivityState, reason string) {
+		run.ends(state, reason)
+		if progressLost || receipts.incomplete {
+			return
+		}
+		if event, err := eventOf(sdkaction.EventProgress, saidStage, said, true); err == nil {
+			progressLost = !offerDrainEvent(context.Background(), stream, event)
+		}
+	}
+	defer func() {
+		switch {
+		case resultErr == nil:
+		case resource.ActionStopRequested(ctx):
+			endsRun(resource.ActivitySkipped, "Stopped")
+		case errors.Is(ctx.Err(), context.DeadlineExceeded):
+			endsRun(resource.ActivityFailed, "Timeout")
+		case ctx.Err() == nil: // Else nobody is there any more.
+			endsRun(resource.ActivityFailed, drainEndWord(resultErr))
+		}
+	}()
+	run.begin(drainCordon)
 	if err := emit(sdkaction.EventProgress, "cordoning", "Cordoning node"); err != nil {
 		return err
 	}
@@ -495,6 +526,7 @@ func (n *NodeResourcer) executeDrain(
 		return false, nil
 	}
 	stage, operation = "selecting", "emit_progress"
+	run.begin(drainEvict)
 	if err := emit(sdkaction.EventProgress, "selecting", "Selecting pods on cordoned node"); err != nil {
 		return err
 	}
@@ -531,6 +563,7 @@ func (n *NodeResourcer) executeDrain(
 	}
 	total = len(selected)
 	selectionKnown = true
+	run.selects(selected)
 	dispatch := func(pod *corev1.Pod) (string, error) {
 		if err := ctx.Err(); err != nil {
 			return "", err
@@ -575,6 +608,7 @@ func (n *NodeResourcer) executeDrain(
 		if _, err := checkNode(); err != nil {
 			return err
 		}
+		run.set(pod, resource.ActivityRunning, "", "")
 		operation = "emit_progress"
 		if err := emit(sdkaction.EventProgress, "evicting", "Evicting selected pods"); err != nil {
 			return err
@@ -583,10 +617,17 @@ func (n *NodeResourcer) executeDrain(
 		receipts.report(pod, disposition)
 		if err != nil {
 			failedPodName, failedPodNamespace = pod.Name, pod.Namespace
+			if ctx.Err() != nil && disposition == "" {
+				run.set(pod, resource.ActivitySkipped, "", "")
+			} else {
+				run.refused(pod, err, disposition == sdkaction.DispositionUncertain)
+			}
 			return err
 		}
+		run.set(pod, resource.ActivityRunning, "Terminating", "")
 	}
 	receipts.finish()
+	run.begin(drainWait)
 	stage, operation = "observing", "emit_progress"
 	if err := emit(sdkaction.EventProgress, "waiting", "Waiting for selected pods to terminate"); err != nil {
 		return err
@@ -605,17 +646,19 @@ func (n *NodeResourcer) executeDrain(
 			current, err := client.KubeClient.CoreV1().Pods(pod.Namespace).Get(ctx, pod.Name, metav1.GetOptions{})
 			if apierrors.IsNotFound(err) || (err == nil && current.UID != pod.UID) {
 				drained++
+				run.set(pod, resource.ActivityDone, "", "")
 				continue
 			}
 			if err != nil {
 				lostObservation = true
+				run.set(pod, resource.ActivityUnknown, "", "")
 				failedPodName, failedPodNamespace = pod.Name, pod.Namespace
 				return false, fmt.Errorf("failed to observe pod %s/%s termination: %w", pod.Namespace, pod.Name, err)
 			}
 			remaining = append(remaining, pod)
 		}
 		pending = remaining
-		if drained != previousDrained {
+		if drained != previousDrained || run.waits() {
 			operation = "emit_progress"
 			if err := emit(sdkaction.EventProgress, "waiting", "Waiting for selected pods to terminate"); err != nil {
 				return false, err
@@ -625,6 +668,7 @@ func (n *NodeResourcer) executeDrain(
 	})
 	if err != nil {
 		if lostObservation {
+			endsRun(resource.ActivityUnknown, "")
 			if sendErr := sendUnknownActionOutcome(ctx, stream, "The node was cordoned, but pod removal could not be confirmed."); sendErr != nil {
 				return sendErr
 			}
@@ -633,6 +677,7 @@ func (n *NodeResourcer) executeDrain(
 		}
 		return err
 	}
+	run.done()
 	stage, operation = "complete", "emit_complete"
 	return emit(sdkaction.EventComplete, "complete", fmt.Sprintf("Node %s drained: %d pods removed", node.Name, drained))
 }

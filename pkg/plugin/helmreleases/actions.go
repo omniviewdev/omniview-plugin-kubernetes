@@ -107,7 +107,11 @@ func streamAction(ctx context.Context, c *Client, req resource.ActionRequest, ou
 		of, _ := given["release"].(string)
 		k.Name, _ = strings.CutPrefix(of, k.Namespace+"/")
 	}
-	return c.operations.Stream(ctx, c.from, k, given, req.Action, out)
+	at := req.Reference.Address
+	if req.TypeTarget != nil {
+		at.Provider, at.Authority = req.TypeTarget.Provider, req.TypeTarget.Authority
+	}
+	return c.operations.Stream(ctx, c.from, k, given, req.Action, at, out)
 }
 
 func runAction(ctx context.Context, c *Client, req resource.ActionRequest) (resource.Value, error) {
