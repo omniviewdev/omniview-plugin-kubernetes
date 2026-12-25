@@ -30,6 +30,8 @@ type Session struct {
 	opened map[cluster.Query]bool
 	kinds  <-chan struct{}
 	poke   func()
+	// rollout follows only what runs Pods, and what tells new Pods from old ones.
+	rollout bool
 	// timer pokes at due, when what was not there is asked for again. pause is how long it waits then.
 	timer *time.Timer
 	due   time.Time
@@ -130,7 +132,10 @@ func (s *Session) Read(ctx context.Context, set Set, fresh bool) (State, error) 
 }
 
 func (s *Session) follow() {
-	want := aroundQueries(s.live.Objects)
+	var want, last []cluster.Query
+	if !s.rollout {
+		want = aroundQueries(s.live.Objects)
+	}
 	for i := range s.live.Objects {
 		o := &s.live.Objects[i]
 		if o.State != "" || !health.Judged(o.group(), o.Kind) {
@@ -145,7 +150,11 @@ func (s *Session) follow() {
 				want = append(want, q)
 			}
 		}
+		if q := (cluster.Query{Kind: revisionKind, Namespace: o.Namespace}); s.rollout && o.served.Kind == daemonSetKind && !slices.Contains(last, q) {
+			last = append(last, q)
+		}
 	}
+	want = append(want, last...) // Without these there is still an answer.
 	for q := range s.opened {
 		if !slices.Contains(want, q) {
 			s.board.drop(q)

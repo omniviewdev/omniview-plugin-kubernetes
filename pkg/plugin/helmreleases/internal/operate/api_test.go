@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -28,6 +29,7 @@ import (
 	jsonpatch "gopkg.in/evanphx/json-patch.v4"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/cluster"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/kubetest"
 )
 
@@ -64,6 +66,8 @@ type api struct {
 	// homes has it refuse an object whose namespace does not exist.
 	homes bool
 
+	// sees is the shared watches, for a test about Pods.
+	sees cluster.Connection
 	// charts is the source of charts.
 	charts func(host.ChartRef) (host.Package, error)
 
@@ -134,6 +138,32 @@ func newAPI(t *testing.T) *api {
 	}
 	a.access = host.Access{Config: config, Client: client}
 	return a
+}
+
+// The shared watches of the connection. Most tests have none, so the run finds no Pods.
+func (a *api) Resolve(ctx context.Context, apiVersion, kind string) (cluster.Served, error) {
+	if a.sees == nil {
+		return cluster.Served{}, cluster.ErrNotServed
+	}
+	return a.sees.Resolve(ctx, apiVersion, kind)
+}
+
+func (a *api) Changed() <-chan struct{} {
+	if a.sees == nil {
+		return nil
+	}
+	return a.sees.Changed()
+}
+
+func (a *api) Follow(ctx context.Context, query cluster.Query, emit func(cluster.Event) error) error {
+	if a.sees == nil {
+		return cluster.ErrNotServed
+	}
+	return a.sees.Follow(ctx, query, emit)
+}
+
+func (a *api) Get(ctx context.Context, ref cluster.Ref) (*unstructured.Unstructured, error) {
+	return a.sees.Get(ctx, ref)
 }
 
 func (a *api) Chart(ctx context.Context, ref host.ChartRef) (host.Package, error) {

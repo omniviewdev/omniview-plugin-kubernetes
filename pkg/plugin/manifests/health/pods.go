@@ -19,7 +19,9 @@ type Cause struct {
 	Init      bool
 	// Reason is the word of Kubernetes, and Message a sentence without anything that a program wrote.
 	Reason, Message, Image string
-	Restarts               int64
+	// Why is one of the fixed sentences of this package, or nothing. LastEnd is the reason of the last run that ended.
+	Why, LastEnd string
+	Restarts     int64
 	// ExitCode is of the last run that ended, when Exited says that there was one.
 	ExitCode int64
 	Exited   bool
@@ -69,7 +71,7 @@ func CauseOf(pod *unstructured.Unstructured) (Cause, bool) {
 				continue
 			}
 			found.Image = imageOf(pod, kind.specs, found.Container)
-			found.Message = found.explain(status)
+			found.Message, found.Why = found.explain(status)
 			best = found
 		}
 	}
@@ -121,6 +123,7 @@ func (c Cause) container(status map[string]any, init bool) Cause {
 		ended = mapAt(status, "lastState", "terminated")
 	}
 	c.ExitCode, c.Exited = whole(ended, "exitCode")
+	c.LastEnd = word(text(ended, "reason"))
 	switch {
 	case waiting != nil:
 		reason := text(waiting, "reason")
@@ -163,7 +166,7 @@ var (
 )
 
 // explain never quotes a program: what a container wrote when it ended can hold anything.
-func (c Cause) explain(status map[string]any) string {
+func (c Cause) explain(status map[string]any) (says, why string) {
 	told := text(mapAt(status, "state", "waiting"), "message")
 	switch c.Reason {
 	case "ImagePullBackOff", "ErrImagePull", "ErrImageNeverPull", "InvalidImageName", "ImageInspectError", "RegistryUnavailable":
@@ -173,28 +176,24 @@ func (c Cause) explain(status map[string]any) string {
 		}
 		for _, pull := range pulls {
 			if strings.Contains(told, pull.holds) {
-				return out + " " + pull.told
+				return out + " " + pull.told, pull.told
 			}
 		}
-		return out
+		return out, ""
 	case "ContainersNotReady":
-		return "The container runs and does not report that it is ready."
+		return "The container runs and does not report that it is ready.", ""
 	}
 	if c.Exited && c.ExitCode != 0 {
 		out := "The container ended with exit code " + strconv.FormatInt(c.ExitCode, 10)
-		ended := mapAt(status, "state", "terminated")
-		if ended == nil {
-			ended = mapAt(status, "lastState", "terminated")
+		if c.LastEnd != "" && c.LastEnd != "Error" {
+			out += " (" + c.LastEnd + ")"
 		}
-		if reason := word(text(ended, "reason")); reason != "" && reason != "Error" {
-			out += " (" + reason + ")"
-		}
-		return out + "."
+		return out + ".", ""
 	}
 	if absent.MatchString(told) {
-		return told
+		return told, ""
 	}
-	return message(told)
+	return message(told), ""
 }
 
 var (

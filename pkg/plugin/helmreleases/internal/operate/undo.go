@@ -39,6 +39,7 @@ func (x *execution) goBack(settled bool) (how, why string) {
 		return refused, text
 	}
 	back := newRun(x.from, p)
+	back.sees = x.sees
 	x.change(func() { x.undo = back })
 	x.onStop(func(why error) { back.stop(why) })
 	func() {
