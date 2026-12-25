@@ -58,6 +58,11 @@ func TestScaleStateSaysTheReplicasAndTheBoundsThatAnAutoscalerKeeps(t *testing.T
 		field := read(t, fake.NewClientset(deployment.DeepCopy(), scaler("other", "StatefulSet", "web", nil, 4), scaler("web-hpa", "Deployment", "web", new(int32(2)), 8)))
 		assert.Equal(t, resource.FieldState{Current: whole("3"), Minimum: whole("2"), Maximum: whole("8"), Unit: "replicas", SetBy: "web-hpa"}, field)
 	})
+	t.Run("one replica is said as one", func(t *testing.T) {
+		one := deployment.DeepCopy()
+		one.Spec.Replicas = new(int32(1))
+		assert.Equal(t, resource.FieldState{Current: whole("1"), Unit: "replica"}, read(t, fake.NewClientset(one)))
+	})
 	t.Run("a minimum that is not set is one", func(t *testing.T) {
 		field := read(t, fake.NewClientset(deployment.DeepCopy(), scaler("web-hpa", "Deployment", "web", nil, 8)))
 		assert.Equal(t, whole("1"), field.Minimum)

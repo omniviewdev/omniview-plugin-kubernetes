@@ -33,7 +33,7 @@ const (
 	// drainLastLook is how long the end of a drain waits for a last look at the Pods.
 	drainLastLook = 2 * time.Second
 
-	evictUnownedTitle = "Evict Pods without an owner"
+	evictUnownedTitle = "Evict unowned Pods"
 )
 
 // drainTogether is how many evictions are on their way at once.
