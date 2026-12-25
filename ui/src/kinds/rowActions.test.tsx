@@ -1,6 +1,7 @@
 import type { MenuItem } from '@omniviewdev/kit';
 import type { PanelHostV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
+import { cloneElement, type ReactElement } from 'react';
 import { act, cleanup, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -42,7 +43,9 @@ function mount(type: string, listed: { records: runtime.HostRecord[] }) {
     },
   };
   const hook = renderHook(() => useRowActions(type, page));
-  render(<>{hook.result.current.layer}</>);
+  const view = render(<>{hook.result.current.layer}</>);
+  // Draws the dialogs again with a new page, as the host does when the list changes.
+  return () => { view.rerender(<>{cloneElement(hook.result.current.layer as ReactElement<{ page: ListPage }>, { page: { ...page } })}</>); };
 }
 
 const itemsOf = (menu: MenuItem): readonly MenuItem[] => (menu.kind === 'submenu' || menu.kind === 'group' ? menu.items : []);
@@ -131,6 +134,17 @@ describe('the menus of the other rows', () => {
     press(rowMenu(cronJobDefinition, listed.records[0]!), 'Logs');
     expect(openLogs.mock.calls[0]![0]).toMatchObject({ title: 'nightly', resource: { kind: 'CronJob' } });
     expect(rowMenu(cronJobDefinition, cronJob({}))[0]).toMatchObject({ disabled: 'This CronJob has not run yet, so it has no logs to read.' });
+  });
+
+  it('says nothing by itself when a Node leaves the list after its shell was opened', async () => {
+    const node = identified(hostRecord({ metadata: { name: 'worker', uid: 'n' }, status: { nodeInfo: { kubeletVersion: 'v1.34.0', operatingSystem: 'linux' } } }, 'node:worker', nodeDefinition.type), 'n');
+    const listed = { records: [node] };
+    const redraw = mount(nodeDefinition.type, listed);
+    press(rowMenu(nodeDefinition, node), 'Node shell…');
+    await act(async () => { screen.getByRole('button', { name: 'Open shell' }).click(); });
+    listed.records = [];
+    redraw();
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('asks before a Node shell, and opens it on the Node that was clicked', async () => {

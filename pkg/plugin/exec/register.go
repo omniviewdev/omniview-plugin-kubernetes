@@ -30,6 +30,7 @@ import (
 )
 
 func Register(plugin *sdk.Plugin, borrow clients.Borrower) {
+	openRecords, alerts = openShellRecords, plugin.Activities()
 	// Register the capabilities
 	if err := exec.RegisterPlugin(plugin, exec.PluginOpts{
 		Handlers: []exec.Handler{

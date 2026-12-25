@@ -39,6 +39,10 @@ const unconfirmed = (uid: string | undefined) => kept(uid, 'Save not confirmed',
 function keptBy(outcome: Exclude<ActionOutcome, { readonly status: 'ok' }> | null | undefined, uid: string | undefined, kind: string): SaveState {
   switch (outcome?.status) {
     case 'denied':
+      // The host marks a question it took back itself: nobody declined it, so no wait follows.
+      if ('withdrawn' in outcome && outcome.withdrawn === true) {
+        return kept(uid, 'Not saved', 'The page changed before the change was sent, so nothing was saved. Your draft is kept.');
+      }
       return kept(uid, 'Not approved', 'Nothing was saved. The change was declined, or Omniview or the cluster did not allow it. After a decline, wait 30 seconds before saving again.');
     case 'cancelled':
       return kept(uid, 'Save cancelled', 'The change may have been saved. Check the live object before saving again.');
