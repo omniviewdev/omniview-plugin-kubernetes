@@ -58,9 +58,17 @@ type match struct {
 
 type searched struct {
 	source
-	state           string
-	index           *index
-	charts, matched int
+	state   string
+	index   *index
+	matched int
+}
+
+func (s searched) answer() map[string]any {
+	out := map[string]any{"id": s.id, "kind": s.kind(), "label": s.label, "state": s.state, "charts": int64(0)}
+	if s.index != nil {
+		out["charts"], out["fetched"] = int64(len(s.index.charts)), s.index.at.Format(time.RFC3339)
+	}
+	return out
 }
 
 // patience is how long a search waits for the indexes that are being read.
@@ -81,8 +89,8 @@ func waitFor(ctx context.Context, limit time.Duration, all []<-chan struct{}) er
 	return nil
 }
 
-// search looks into every index that is on this machine. It fetches nothing.
-func (m *Module) search(ctx context.Context, q query, installs Installs) (map[string]any, error) {
+// read answers every source with its index, as far as that is read already.
+func (m *Module) read(ctx context.Context) ([]searched, error) {
 	all, err := m.configured()
 	if err != nil {
 		return nil, err
@@ -106,6 +114,15 @@ func (m *Module) search(ctx context.Context, q query, installs Installs) (map[st
 			sources[i].index, sources[i].state, _ = m.indexes.now(s.path)
 		}
 	}
+	return sources, nil
+}
+
+// search looks into every index that is on this machine. It fetches nothing.
+func (m *Module) search(ctx context.Context, q query, installs Installs) (map[string]any, error) {
+	sources, err := m.read(ctx)
+	if err != nil {
+		return nil, err
+	}
 	releases := make(map[string][]string, len(installs.Releases))
 	for _, r := range installs.Releases {
 		releases[r.Chart] = append(releases[r.Chart], r.Version)
@@ -120,8 +137,7 @@ func (m *Module) search(ctx context.Context, q query, installs Installs) (map[st
 			continue
 		}
 		snapshot += " " + s.index.mark + "\n"
-		s.charts = len(s.index.charts)
-		total += s.charts
+		total += len(s.index.charts)
 		wanted := len(q.sources) == 0 || slices.Contains(q.sources, s.id)
 		for j := range s.index.charts {
 			c := &s.index.charts[j]
@@ -149,10 +165,8 @@ func (m *Module) search(ctx context.Context, q query, installs Installs) (map[st
 	}
 	told := make([]any, len(sources))
 	for i, s := range sources {
-		one := map[string]any{"id": s.id, "kind": s.kind(), "label": s.label, "state": s.state, "charts": int64(s.charts), "matched": int64(s.matched)}
-		if s.index != nil {
-			one["fetched"] = s.index.at.Format(time.RFC3339)
-		}
+		one := s.answer()
+		one["matched"] = int64(s.matched)
 		told[i] = one
 	}
 	out := map[string]any{"charts": charts, "matched": int64(len(found)), "total": int64(total), "snapshot": digestOf([]byte(snapshot)), "installs": installs.state(), "sources": told}
@@ -300,8 +314,8 @@ func (m *Module) versions(ctx context.Context, id, name, cluster string, install
 		if r.Chart != name {
 			continue
 		}
-		// A tag says nothing of the chart in it, so a registry proves only the name.
-		listed := known && slices.ContainsFunc(list, func(v version) bool { return v.text == r.Version })
+		// This is about the chart that a person looks at. That a release came from here is nowhere stored.
+		listed := slices.ContainsFunc(list, func(v version) bool { return v.text == r.Version })
 		if listed {
 			counts[r.Version]++
 		}
@@ -317,7 +331,7 @@ func (m *Module) versions(ctx context.Context, id, name, cluster string, install
 		}
 		told = append(told, one)
 	}
-	return map[string]any{"state": state, "versions": told, "total": int64(len(list)), "partial": partial, "cluster": cluster, "installs": installs.state(), "releases": releases}, nil
+	return map[string]any{"address": s.address, "state": state, "versions": told, "total": int64(len(list)), "partial": partial, "cluster": cluster, "installs": installs.state(), "releases": releases}, nil
 }
 
 // stateOf says what a registry that listed no tags is, or nothing for an error that is about something else.

@@ -1,10 +1,12 @@
 import type { ConnectionV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { expect, it } from 'vitest';
 
+import { withPicked } from '../charts/model';
 import { unknown, type ReleaseRow } from '../views/facts';
+import { nothingChosen } from '../wizard';
 
-import { chartIn, reviewIn, reviewTarget } from './links';
-import { choiceId, groupLines, homesOf, offersIn, updateOf, updateRows, type Offer, type Source } from './newer';
+import { chartIn, chartPageIn, reviewIn, reviewTarget } from './links';
+import { choiceId, groupLines, homesOf, sourcesIn, updateOf, updateRows, type Offer, type Source } from './newer';
 import { behindIn, chartLines, clustersOf, fleetRows, grouped, type Cluster, type Reading } from './rows';
 import { compareVersions } from './semver';
 
@@ -76,8 +78,8 @@ it('calls a version behind only within one chart, and only one that can be order
   expect(versions(everywhere, '2.0.0-rc.1', '2.0.0')).toEqual(['2.0.0', undefined]);
 });
 
-const offer = (source: string, more: Partial<Offer> = {}): Offer => ({ source, newest: '1.1.0', step: 'Minor', deprecated: false, listed: true, ...more });
-const source = (name: string, found?: Offer, more: Partial<Source> = {}): Source => ({ name, address: '', state: 'ready', offers: new Map([['web 1.0.0 ', found]]), ...more });
+const offer = (source: string, more: Partial<Offer> = {}): Offer => ({ source, newest: '1.1.0', step: 'Minor', deprecated: false, listed: true, has: true, ...more });
+const source = (id: string, found?: Offer, more: Partial<Source> = {}): Source => ({ id, address: '', state: 'ready', offers: new Map([['web 1.0.0 ', found]]), ...more });
 it('takes a source for the one of a release only when it has the installed version, or when the person said so', () => {
   const verdict = (...sources: readonly Source[]) => updateOf(row('web'), sources).verdict, current = { step: 'Up to date' as const, newest: '1.0.0' }, foreign = { step: 'Major' as const, newest: '9.0.0', listed: false };
   expect(verdict(source('a', offer('a')))).toBe('Minor');
@@ -88,13 +90,13 @@ it('takes a source for the one of a release only when it has the installed versi
   expect(verdict(source('a', offer('a', current)), source('b', offer('b', current)))).toBe('Up to date');
   // Nothing newer and no proof: nothing to choose, and nothing to say but that it is not there.
   expect(verdict(source('a', offer('a', { ...current, listed: false })))).toBe('Not found');
-  expect(updateOf(row('web'), [source('a', offer('a')), source('b', offer('b', foreign))], choiceId({ name: 'b', address: '' }))).toMatchObject({ verdict: 'Major', from: { source: 'b' }, chosen: true });
+  expect(updateOf(row('web'), [source('a', offer('a')), source('b', offer('b', foreign))], choiceId({ id: 'b', address: '' }))).toMatchObject({ verdict: 'Major', from: { source: 'b' }, chosen: true });
   // The chosen source has the chart no more: the choice says nothing.
-  expect(updateOf(row('web'), [source('a', offer('a', foreign)), source('b')], choiceId({ name: 'b', address: '' }))).toMatchObject({ verdict: 'Source?', from: undefined });
+  expect(updateOf(row('web'), [source('a', offer('a', foreign)), source('b')], choiceId({ id: 'b', address: '' }))).toMatchObject({ verdict: 'Source?', from: undefined });
   // What another chart of the name became says nothing of this one.
   expect(updateOf(row('web'), [source('a', offer('a', { ...foreign, deprecated: true }))]).deprecated).toBe(false);
   expect(homesOf(row('web'), [source('a', offer('a')), source('b', offer('b', foreign))])).toEqual(['a']);
-  expect(homesOf(row('web'), [source('a', offer('a')), source('b', offer('b', foreign))], choiceId({ name: 'b', address: '' }))).toEqual(['b']);
+  expect(homesOf(row('web'), [source('a', offer('a')), source('b', offer('b', foreign))], choiceId({ id: 'b', address: '' }))).toEqual(['b']);
 });
 it('says that a chart is nowhere only when every index answered', () => {
   const verdict = (...sources: readonly Source[]) => updateOf(row('web'), sources).verdict;
@@ -127,12 +129,23 @@ it('leaves out what is up to date, but not a chart that its author gave up', () 
 });
 
 it('takes no answer that it cannot verify', () => {
-  const asked = [{ name: 'web', version: '1.0.0', app: '7' }], charts = [{ at: 0, name: 'web', version: '1.0.0', newest: '1.1.0', step: 'minor', deprecated: false, listed: true }];
-  expect(offersIn('a', { data: { refreshed: now, charts } }, asked)?.offers.get('web 1.0.0 7')).toMatchObject({ step: 'Minor', newest: '1.1.0' });
-  expect(offersIn('a', { data: { charts } }, asked)).toBeUndefined();
-  expect(offersIn('a', { data: { refreshed: now, charts: [{ ...charts[0], step: 'sideways' }] } }, asked)).toBeUndefined();
-  expect(offersIn('a', { data: { refreshed: now, charts: [{ ...charts[0], at: 1 }] } }, asked)).toBeUndefined();
-  expect(offersIn('a', { data: { refreshed: now, charts: [{ ...charts[0], version: '2.0.0' }] } }, asked)).toBeUndefined();
+  const asked = [{ name: 'web', version: '1.0.0', app: '7' }], one = { at: 0, name: 'web', version: '1.0.0', newest: '1.1.0', step: 'minor', deprecated: false, listed: true };
+  const answer = (installed: unknown, more: object = {}) => sourcesIn({ sources: [{ id: 'repo:a', state: 'ready', address: 'https://a.test', fetched: now, installed, ...more }] }, asked);
+  expect(answer([one])?.[0].offers.get('web 1.0.0 7')).toMatchObject({ source: 'repo:a', step: 'Minor', newest: '1.1.0' });
+  expect(answer([])?.[0].offers.has('web 1.0.0 7')).toBe(true);
+  // Of a registry nobody knows what it does not have.
+  expect(answer([], { state: 'notListed' })?.[0]).toMatchObject({ state: 'registry', offers: new Map() });
+  for (const wrong of [undefined, [{ ...one, step: 'sideways' }], [{ ...one, at: 1 }], [{ ...one, version: '2.0.0' }]]) expect(answer(wrong)).toBeUndefined();
+  expect(answer([one], { state: 'new' })).toBeUndefined();
+});
+
+it('offers what a registry has whose versions somebody looked at, and calls no chart missing for one that nobody did', () => {
+  const registry = (found?: Offer) => source('oci:r', found, { state: 'registry', offers: new Map(found ? [['web 1.0.0 ', found]] : []) });
+  // A tag of the installed version proves nothing, so the person says whether the release is from there.
+  const tagged = registry(offer('oci:r', { listed: false }));
+  expect(updateOf(row('web'), [source('a'), tagged])).toMatchObject({ verdict: 'Source?', from: undefined });
+  expect(updateOf(row('web'), [source('a'), tagged], choiceId(tagged))).toMatchObject({ verdict: 'Minor', from: { source: 'oci:r' }, chosen: true });
+  expect(updateOf(row('web'), [source('a', offer('a')), registry()]).verdict).toBe('Minor');
 });
 
 it('names the cluster, the release and the chart of a review in its link', () => {
@@ -141,9 +154,18 @@ it('names the cluster, the release and the chart of a review in its link', () =>
   expect(target.resource.connection).toBe('eu');
   const page = reviewTarget(target.resource.reference.address);
   expect(page).toEqual({ page: 'helm-upgrade', params: { namespace: 'shop', name: 'web', source: 'repo:lab', chart: 'web', version: '1.1.0' } });
-  expect(chartIn(page!.params!)).toEqual({ source: 'repository', repository: 'lab', chart: 'web', version: '1.1.0' });
-  expect(chartIn({ source: 'oci:registry.example.com/charts', chart: 'web', version: '1.1.0' })).toEqual({ source: 'oci', reference: 'oci://registry.example.com/charts/web', tag: '1.1.0' });
+  expect(chartIn(page!.params!)).toEqual({ source: 'repository', repository: 'lab', chart: 'web', version: '1.1.0', digest: '' });
+  expect(chartIn({ source: 'oci:registry.example.com/charts', chart: 'web', version: '1.1.0' })).toEqual({ source: 'oci', reference: 'oci://registry.example.com/charts/web', tag: '1.1.0', digest: '' });
+  const digest = `sha256:${'a'.repeat(64)}`, given = chartIn({ source: 'repo:lab', chart: 'web', version: '1.1.0', digest });
+  expect(given.digest).toBe(digest);
+  // The digest is of that package alone.
+  expect(withPicked({ ...nothingChosen, source: 'release', ...given }, { version: '1.2.0' })).toMatchObject({ version: '1.2.0', digest: '' });
+  expect(withPicked({ ...nothingChosen, source: 'release', ...given }, {})).toMatchObject({ version: '1.1.0', digest });
   for (const params of [{}, { source: 'repo:lab', chart: 'web' }, { source: 'file:/etc', chart: 'web', version: '1.1.0' }]) expect(chartIn(params)).toEqual({});
+  const chart = chartPageIn('kubernetes', 'eu', { page: 'helm-chart', params: { source: 'repo:lab', name: 'web', tab: 'versions', from: '1.0.0' } });
+  expect('resource' in chart && reviewTarget(chart.resource.reference.address)).toEqual({ page: 'helm-chart', params: { source: 'repo:lab', name: 'web', tab: 'versions', from: '1.0.0' } });
+  // An address opens no page but those.
+  expect(reviewTarget({ type: 'helm:chart-page', id: 'web', scope: [{ dimension: 'page', value: 'helm-uninstall' }] })).toBeUndefined();
   expect(reviewTarget({ type: 'helm:releases', id: 'web', scope: [{ dimension: 'namespace', value: 'shop' }] })).toBeUndefined();
 });
 

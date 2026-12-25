@@ -1,16 +1,18 @@
-import { Badge, Button, Checkbox, Chip, ColumnChooser, IdentityCell, InspectorPanel, Link, ListRows, MissingValue, Notice, PageHeader, ResourceGlyph, Sheet, Stack, Status, Text, useMenu, WorkspaceToolbar, type DataTableColumn, type DataViewState, type ListRow } from '@omniviewdev/kit';
+import { Badge, Button, Checkbox, Chip, ColumnChooser, IdentityCell, InspectorPanel, Link, ListRows, MissingValue, Notice, PageHeader, ResourceGlyph, Stack, Status, Text, useMenu, WorkspaceToolbar, type DataTableColumn, type DataViewState, type ListRow } from '@omniviewdev/kit';
 import { useCallback, useMemo, useRef, useState } from 'react';
 
+import { CHARTS_PAGE, chartTarget, sourceLabel } from '../charts/model';
 import { UPDATES_PAGE } from '../releases';
+import { SOURCES_PAGE } from '../sources/facts';
 import { Collection, Totals, type Facet } from '../views/collection';
 import type { Params } from '../views/facts';
 import { noUpgradeNow } from '../views/standing';
 import styles from '../views/views.module.css';
-import { age, amount, plural, when } from '../views/words';
+import { age, amount, plural } from '../views/words';
 
 import type { Choices } from './choices';
 import type { Fleet } from './clusters';
-import { releaseIn, reviewIn } from './links';
+import { chartPageIn, releaseIn, reviewIn } from './links';
 import { countOf, groupLines, isNewer, refOf, updateRows, type Offer, type Source, type UpdateGroup, type UpdateLine, type UpdateRow, type Verdict } from './newer';
 import { emptyOf, factsOf, isWhole, useClusters } from './parts';
 import { clusterCell, clusterText, pressLink, releaseVisual, tile, type Columns } from './releases';
@@ -27,7 +29,18 @@ function reviewOf(plugin: string, row: UpdateRow) {
 const unclear = ({ verdict }: UpdateRow) => verdict === 'Several sources' || verdict === 'Source?';
 const roles: Partial<Record<Verdict, 'attention' | 'info'>> = { Major: 'attention', Minor: 'info', Patch: 'info', 'Several sources': 'attention', 'Source?': 'attention' };
 const Step = ({ word }: { readonly word: Verdict }) => { const role = roles[word]; return role ? <Status role={role}>{word}</Status> : <Text tone="muted">{word}</Text>; };
-const sourcesIn = ({ from, offers }: UpdateRow) => from ? from.source : offers.map(({ source }) => source).join(', ');
+const sourcesOf = ({ from, offers }: UpdateRow) => (from ? [from] : offers).map(({ source }) => sourceLabel(source)).join(', ');
+/** A cluster that is connected, to read the pages about charts in. */
+const hereIn = (line: UpdateLine) => (line.group?.rows ?? [line]).find(({ since }) => !since)?.cluster;
+/** The chart in the source that a release is from, else a search for its name in all of them. */
+const chartPageOf = (plugin: string, line: UpdateLine, more: Params = {}) => { const { chart, from } = line, cluster = hereIn(line); return cluster && chart ? chartPageIn(plugin, cluster, from ? chartTarget({ source: from.source, name: chart, version: from.newest }, more) : { page: CHARTS_PAGE, params: { q: chart } }) : undefined; };
+/** What changes from the installed version to the newest one. */
+const Versions = ({ plugin, line }: { readonly plugin: string; readonly line: UpdateLine }) => {
+  const { version, from, chart } = line;
+  if (!version || !from || !isNewer(from)) return version;
+  const text = `${version} → ${from.newest ?? ''}`, to = from.has ? chartPageOf(plugin, line, { tab: 'versions', from: version }) : undefined;
+  return to ? <Link to={to} label={`Compare ${chart ?? 'chart'} ${version} with ${from.newest ?? ''}`}>{text}</Link> : text;
+};
 const sizeOf = ({ rows, clusters }: UpdateGroup) => `${plural(rows.length, 'release')} · ${plural(clusters, 'cluster')}`;
 
 type Acts = { readonly choose: (rows: readonly UpdateRow[]) => void; readonly toggle: (key: string) => void; readonly tick: (rows: readonly UpdateRow[], on: boolean) => void };
@@ -39,14 +52,14 @@ function columnsOf(plugin: string, now: string, fetched: ReadonlyMap<string, str
   // Nothing is sorted by a press: the charts have an order of their own.
   return [
     { id: 'pick', header: 'Select', fit: 'fixed', width: 34, hideHeader: true, required: true, cell: pick },
-    { id: 'name', header: 'Chart', fit: 'id', lead: 54, text: line => line.group ? line.chart ?? 'Unknown' : `   ${line.name}`, cell: line => line.group
+    { id: 'name', header: 'Chart', fit: 'id', lead: 72, text: line => line.group ? line.chart ?? 'Unknown' : `   ${line.name}`, cell: line => line.group
       ? <span className={styles.mark}><Button variant="ghost" size="row" icon={line.group.open ? 'chevron-down' : 'chevron-right'} aria-expanded={line.group.open} onClick={() => { toggle(line.key); }}>{line.chart ?? 'Unknown'}</Button>{line.deprecated && <Badge icon="triangle-alert" tone="warning" label="Deprecated" />}</span>
       : <span className={styles.unfolded}><IdentityCell name={line.name} to={releaseIn(plugin, line.cluster, line)} lead={<ResourceGlyph {...releaseVisual} visual={line.visual} size={20} tone="blue" />} /></span> },
-    { id: 'change', header: 'Version', fit: 'fixed', width: 128, cell: line => !line.version ? <MissingValue name="No version" reason={line.unread} /> : !line.group ? line.version : line.from && isNewer(line.from) ? `${line.version} → ${line.from.newest ?? ''}` : line.version },
-    { id: 'cluster', header: 'Releases', fit: 'flex', required: true, text: line => line.group ? sizeOf(line.group) : clusterText(line, now), cell: line => line.group ? sizeOf(line.group) : clusterCell(line, now) },
-    { id: 'step', header: 'Step', fit: 'fixed', width: 142, required: true, cell: line => line.group && <Step word={line.verdict} /> },
+    { id: 'change', header: 'Version', fit: 'fixed', width: 112, cell: line => !line.version ? <MissingValue name="No version" reason={line.unread} /> : line.group ? <Versions plugin={plugin} line={line} /> : line.version },
+    { id: 'cluster', header: 'Releases', fit: 'fixed', width: 144, required: true, text: line => line.group ? sizeOf(line.group) : clusterText(line, now), cell: line => line.group ? sizeOf(line.group) : clusterCell(line, now) },
+    { id: 'step', header: 'Step', fit: 'fixed', width: 124, required: true, cell: line => line.group && <Step word={line.verdict} /> },
+    { id: 'source', header: 'Source', fit: 'flex', text: sourcesOf, cell: line => !line.group ? null : line.offers.length ? sourcesOf(line) : <MissingValue name="No source" /> },
     { id: 'namespace', header: 'Namespace', fit: 'flex', text: line => line.group ? '' : line.namespace, cell: line => line.group ? null : line.namespace },
-    { id: 'source', header: 'Source', fit: 'flex', text: sourcesIn, cell: line => !line.group ? null : line.offers.length ? sourcesIn(line) : <MissingValue name="No source" /> },
     { id: 'age', header: 'Index age', fit: 'fixed', width: 96, cell: line => { const at = line.from && fetched.get(line.from.source); return !line.group ? null : at ? age(at, now) : <MissingValue name={line.offers.length ? 'Source not known' : 'No index'} />; } },
     { id: 'review', header: 'Review', fit: 'fixed', width: 132, hideHeader: true, required: true, cell: line => {
       if (unclear(line)) return <Button size="row" onClick={() => { choose(line.group?.rows ?? [line]); }}>Choose source</Button>;
@@ -60,34 +73,23 @@ const facets: readonly Facet<UpdateRow>[] = [
   { id: 'step', label: 'Step', read: row => row.verdict },
   { id: 'cluster', label: 'Cluster', read: row => row.clusterLabel },
   { id: 'chart', label: 'Chart', read: row => row.unread ? 'Unknown' : row.chart },
-  { id: 'source', label: 'Source', read: row => row.from?.source ?? (row.offers.length ? 'Not known' : undefined) },
+  { id: 'source', label: 'Source', read: row => row.from ? sourceLabel(row.from.source) : (row.offers.length ? 'Not known' : undefined) },
   { id: 'deprecated', label: 'Deprecated', read: row => row.deprecated ? 'Yes' : 'No' },
   { id: 'namespace', label: 'Namespace', read: row => row.namespace },
 ];
 const pinned = ['step', 'cluster', 'chart', 'source'];
 const keyOf = (row: UpdateLine) => row.key, searched = (row: UpdateRow) => row.search;
 
-const words: Record<Source['state'], string> = { reading: 'Reading', ready: '', registry: 'Registry, no index', none: 'Never fetched', failed: 'Not read' };
-function SourcesSheet({ comparison: { sources, faults, fetchAll, fetching }, now, close }: { readonly comparison: Comparison; readonly now: string; readonly close: () => void }) {
-  return <Sheet title="Sources" icon="archive" onClose={close}>
-    <Stack gap={16}>
-      {faults.size > 0 && <Notice tone="warning" live="status" title={`${plural(faults.size, 'index', 'indexes')} not refreshed`} />}
-      <ListRows label="Sources" rows={sources.map(({ name, address, state, fetched }): ListRow => ({ id: name, title: name, detail: faults.get(name) ?? address, tip: fetched && when(fetched, now), meta: fetched ? `${age(fetched, now)} ago` : words[state] }))} />
-      {fetchAll && <Stack direction="row"><Button icon="refresh" disabledReason={fetching ? 'Refreshing' : undefined} onClick={fetchAll}>{fetching ? 'Refreshing…' : 'Refresh indexes'}</Button></Stack>}
-    </Stack>
-  </Sheet>;
-}
-
 /** What each source has under the name of a chart. The person says which one these releases are from, and that is kept for each of them. */
 function OffersPanel({ plugin, rows, now, sources, fetched, choices, close }: { readonly plugin: string; readonly rows: readonly [UpdateRow, ...UpdateRow[]]; readonly now: string; readonly sources: readonly Source[]; readonly fetched: ReadonlyMap<string, string | undefined>; readonly choices: Choices; readonly close: () => void }) {
-  const [first] = rows, [fault, setFault] = useState<string>(), one = rows.length === 1, review = one ? reviewOf(plugin, first) : undefined;
+  const [first] = rows, [fault, setFault] = useState<string>(), one = rows.length === 1, review = one ? reviewOf(plugin, first) : undefined, chart = chartPageOf(plugin, first);
   const use = (source: Source | undefined) => { setFault(undefined); void choices.choose(rows, source).then(setFault); };
   const line = (offer: Offer): ListRow => {
     const at = fetched.get(offer.source), taken = rows.every(row => row.from === offer || (row.chosen && row.from?.source === offer.source));
     return {
-      id: offer.source, title: [offer.source, offer.newest].filter(Boolean).join(' · '), meta: taken ? <Chip tone="info">{first.chosen ? 'Chosen' : 'Source'}</Chip> : undefined,
-      detail: [offer.step, offer.deprecated && 'Deprecated', `${offer.listed ? 'Has' : 'Does not have'} ${first.version ?? ''}`, at && `${age(at, now)} ago`].filter(Boolean).join(' · '),
-      aside: taken ? undefined : <Button size="row" onClick={() => { use(sources.find(({ name }) => name === offer.source)); }}>{`Use ${offer.source}`}</Button>,
+      id: offer.source, title: [sourceLabel(offer.source), offer.newest].filter(Boolean).join(' · '), meta: taken ? <Chip tone="info">{first.chosen ? 'Chosen' : 'Source'}</Chip> : undefined,
+      detail: [offer.step, offer.deprecated && 'Deprecated', `${offer.has ? 'Has' : 'Does not have'} ${first.version ?? ''}`, at && `${age(at, now)} ago`].filter(Boolean).join(' · '),
+      aside: taken ? undefined : <Button size="row" onClick={() => { use(sources.find(({ id }) => id === offer.source)); }}>{`Use ${sourceLabel(offer.source)}`}</Button>,
     };
   };
   return <InspectorPanel title={one ? first.name : first.chart ?? 'Unknown'} icon="package" meta={one ? `${first.clusterLabel} / ${first.namespace}` : plural(rows.length, 'release')} onClose={close}
@@ -98,6 +100,7 @@ function OffersPanel({ plugin, rows, now, sources, fetched, choices, close }: { 
       <Stack direction="row" align="center" gap={8}>
         {rows.some(row => choices.chosenFor(row) !== undefined) && <Button size="compact" icon="undo" onClick={() => { use(undefined); }}>Forget choice</Button>}
         {review && <Link to={review.to}>Review upgrade…</Link>}
+        {chart && <Link to={chart}>Open chart</Link>}
       </Stack>
     </Stack>
   </InspectorPanel>;
@@ -118,10 +121,10 @@ function ReviewsPanel({ plugin, rows, close }: { readonly plugin: string; readon
 
 /** The releases with a newer chart in the sources of this machine, as their indexes on this machine say. */
 export function Updates({ plugin, fleet, rows: all, comparison, choices, params, setParams, layout }: UpdatesProps) {
-  const { now } = fleet, { sources, state, fetchAll, fetching } = comparison, control = useClusters(fleet), { chosenFor } = choices;
-  const [asked, ask] = useState(false), [panel, setPanel] = useState<{ readonly offers: ReadonlySet<string> } | 'reviews'>(), [ticked, setTicked] = useState<ReadonlySet<string>>(() => new Set()), [turned, turn] = useState<ReadonlySet<string>>(() => new Set());
+  const { now } = fleet, { sources, state, fetchAll, fetching, through, fault } = comparison, control = useClusters(fleet), { chosenFor } = choices;
+  const [panel, setPanel] = useState<{ readonly offers: ReadonlySet<string> } | 'reviews'>(), [ticked, setTicked] = useState<ReadonlySet<string>>(() => new Set()), [turned, turn] = useState<ReadonlySet<string>>(() => new Set());
   const { rows, checking, current } = useMemo(() => updateRows(all, sources, chosenFor), [all, sources, chosenFor]);
-  const fetched = useMemo(() => new Map(sources.map(source => [source.name, source.fetched])), [sources]);
+  const fetched = useMemo(() => new Map(sources.map(source => [source.id, source.fetched])), [sources]);
   // Who searches wants the releases that were found, so a group is open until it is folded: apart from what was unfolded in the whole list.
   const unfolded = (params.q ?? '').trim() !== '', list = unfolded ? 'found' : 'all';
   const toggle = useCallback((key: string) => { const own = `${list} ${key}`; turn(last => { const next = new Set(last); if (!next.delete(own)) next.add(own); return next; }); }, [list]);
@@ -135,7 +138,7 @@ export function Updates({ plugin, fleet, rows: all, comparison, choices, params,
   const [first, ...others] = panel && panel !== 'reviews' ? rows.filter(row => panel.offers.has(row.key)) : [], close = () => { setPanel(undefined); };
   const menu = useMenu(key => {
     const row = rows.find(item => item.key === key), own = row ? [row] : arrange(rows).find(item => item.key === key)?.group?.rows;
-    return own?.[0].offers.length ? [{ kind: 'action', id: 'source', icon: 'archive', label: 'Choose source…', onSelect: () => { setPanel({ offers: new Set(own.map(keyOf)) }); } }] : null;
+    return own?.[0].offers.length ? [{ kind: 'action', id: 'source', icon: 'database', label: 'Choose source…', onSelect: () => { setPanel({ offers: new Set(own.map(keyOf)) }); } }] : null;
   });
   const base = emptyOf(fleet, control, 'No Helm releases');
   const usable = sources.filter(source => source.state === 'ready'), silent = sources.filter(source => source.state === 'none' || source.state === 'failed').length;
@@ -148,9 +151,10 @@ export function Updates({ plugin, fleet, rows: all, comparison, choices, params,
   return <div className={styles.page}>
     <PageHeader title="Chart updates" tile={{ ...tile, icon: 'arrow-up' }} facts={[...factsOf(fleet), ...(oldest ? [{ text: `Index ${age(oldest, now)} old`, icon: 'clock' as const }] : [])]}
       commands={{ utility: fetchAll && { id: 'refresh', label: 'Refresh indexes', onSelect: fetchAll, busy: fetching } }} />
+    {fault !== undefined && <Notice tone="warning" live="status" title={fault} />}
     <WorkspaceToolbar label="Totals" end={<Stack direction="row" align="center" gap={8}>
       {control.button}
-      {sources.length > 0 && <Button variant="ghost" size="compact" icon={silent || comparison.faults.size ? 'triangle-alert' : 'archive'} onClick={() => { ask(true); }}>{silent ? `${silent} of ${plural(sources.length, 'source')} without index` : plural(sources.length, 'source')}</Button>}
+      {sources.length > 0 && through && <span className={styles.mark}>{silent > 0 && <Badge icon="triangle-alert" tone="warning" label="Index missing" />}<Link to={chartPageIn(plugin, through, { page: SOURCES_PAGE })}>{silent ? `${silent} of ${plural(sources.length, 'source')} without index` : plural(sources.length, 'source')}</Link></span>}
       {chosen.length > 0 && <Button size="compact" icon="arrow-up" onClick={() => { setPanel('reviews'); }}>{`Open ${plural(chosen.length, 'review')}…`}</Button>}
     </Stack>}>
       <Totals total={!looked ? '' : plural(updates, 'update')} items={looked ? [
@@ -165,7 +169,6 @@ export function Updates({ plugin, fleet, rows: all, comparison, choices, params,
         : panel === 'reviews' && chosen.length ? { label: 'Reviews', close, content: <ReviewsPanel plugin={plugin} rows={chosen} close={close} /> } : undefined}
       table={{ columns, getRowKey: keyOf, rowGlyph: 20, layout: layout?.value, onLayoutChange: layout && !layout.fixed ? layout.onChange : undefined, onRowActivate: (line, event) => { if (line.group) toggle(line.key); else pressLink(line, event); }, rowMenu: menu, rowsAreImmutable: true }}
       end={layout && <ColumnChooser label="Columns" columns={columns} layout={layout.value} onLayoutChange={layout.onChange} disabledReason={layout.fixed} />} />
-    {asked && <SourcesSheet comparison={comparison} now={now} close={() => { ask(false); }} />}
     {control.sheet}
   </div>;
 }

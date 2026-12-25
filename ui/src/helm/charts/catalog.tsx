@@ -2,13 +2,14 @@ import { Button, CardGrid, Chip, CollectionFooter, createMatcher, DataTable, Emp
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Params } from '../views/facts';
+import { ChartMark } from '../views/charts';
 import { Age } from '../views/parts';
 import { age, amount, plural } from '../views/words';
 
 import type { Catalog } from './ask';
 import styles from './charts.module.css';
 import { chartTarget, isFault, isRegistry, sourceLabel, stateWords, type CatalogChart, type CatalogSource, type ChartRef, type SourceState } from './model';
-import { ChartChips, ChartMark, InstalledMark } from './parts';
+import { ChartChips, InstalledMark } from './parts';
 import { shows, sorts, type Show, type Sort } from './shows';
 
 type ViewProps = {

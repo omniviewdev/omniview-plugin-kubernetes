@@ -37,6 +37,9 @@ const (
 // sourceList holds the sources of this machine, whatever connection asks.
 var sourceList = helmsources.New(helmsources.Options{Client: repositoryClient, Refusal: refusedAddress, MaxIndex: maxIndexBytes})
 
+// Registries are those of the list of chart sources, with an address to show.
+func Registries() []helmsources.Registry { return sourceList.Registries() }
+
 type HelmAncillary struct {
 	release    *ReleaseResourcer
 	repository *RepoResourcerWithActions

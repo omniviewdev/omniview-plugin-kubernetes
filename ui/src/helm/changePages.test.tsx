@@ -1676,7 +1676,7 @@ describe('an upgrade and an install', () => {
       serve(fresh(installs.plan()));
       await show('helm-install');
       await choose('Repository', 'northstar');
-      expect(listed()).toEqual(['checkoutTakes the orders of a shop2.10.0', 'otherDeprecated0.3.0']);
+      expect(listed()).toEqual(['CHcheckoutTakes the orders of a shop2.10.0', 'OTotherDeprecated0.3.0']);
       expect(said()).toContain('Index 2 days old');
       expect(document.body.innerHTML).not.toContain('pictures.example.com');
       fireEvent.change(document.querySelector('input[aria-label="Find a chart"]')!, { target: { value: 'ord' } });
@@ -1714,12 +1714,12 @@ describe('an upgrade and an install', () => {
       expect(call.mock.calls.some(([{ request }]) => request.action === 'get-readme')).toBe(false);
       await press('Readme of checkout');
       vi.useRealTimers();
-      const link = await vi.waitFor(() => { const found = [...document.querySelectorAll('section[aria-label="Readme of checkout"] [role="link"]')].find(item => item.textContent.includes('Site')); expect(found).toBeDefined(); return found!; }, 4000);
+      const link = await vi.waitFor(() => { const found = [...document.querySelectorAll('section[aria-label="Readme of checkout"] a')].find(item => item.textContent.includes('Site')); expect(found).toBeDefined(); return found!; }, 4000);
       expect(call.mock.calls.map(([{ request }]) => request).filter(({ action }) => action === 'get-readme').map(({ input }) => valueToJSON(input!))).toEqual([{ version: '2.10.0' }]);
       expect(document.querySelector('section[aria-label="Readme of checkout"] img, section[aria-label="Readme of checkout"] script')).toBeNull();
       await act(async () => { fireEvent.click(link); });
       expect(write).toHaveBeenCalledWith('https://example.com/docs');
-      expect(said()).toContain('Address copied');
+      expect(said()).toContain('Copied https://example.com/docs');
       vi.unstubAllGlobals();
       stubWindow();
     });

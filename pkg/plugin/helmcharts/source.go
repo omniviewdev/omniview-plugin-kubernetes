@@ -105,10 +105,8 @@ func refused(code, field, text string) error {
 
 // sourceOf answers the source of an id. A chart can be opened from a registry that nobody configured.
 func (m *Module) sourceOf(id string) (source, error) {
-	if registryID.MatchString(id) {
-		return source{id: id, label: registryLabel(id)}, nil
-	}
-	if !strings.HasPrefix(id, repositoryPrefix) && !maskedID.MatchString(id) {
+	open := registryID.MatchString(id)
+	if !open && !strings.HasPrefix(id, repositoryPrefix) && !maskedID.MatchString(id) {
 		return source{}, refused("INVALID_INPUT", "source", "This is no source of charts.")
 	}
 	all, err := m.configured()
@@ -117,6 +115,9 @@ func (m *Module) sourceOf(id string) (source, error) {
 	}
 	if at := slices.IndexFunc(all, func(s source) bool { return s.id == id }); at >= 0 {
 		return all[at], nil
+	}
+	if open {
+		return source{id: id, label: registryLabel(id), address: "oci://" + registryLabel(id)}, nil
 	}
 	return source{}, refused("NOT_FOUND", "source", "This source is not configured.")
 }
@@ -193,6 +194,7 @@ type listed struct {
 
 const (
 	tagsFor  = time.Minute
+	tagsKept = 6 * time.Hour // For what does not ask the registry.
 	maxKnown = 64
 )
 

@@ -3,7 +3,7 @@ import { useState, type ReactNode } from 'react';
 
 import { ChartList, ChosenChart, type Found } from './charts';
 import { digestFault, referenceFault, versionFault, type Choice } from './choice';
-import type { Connection, Revision } from './facts';
+import type { Revision } from './facts';
 import { brief, type Source } from './operations';
 import { Age } from './parts';
 import styles from './views.module.css';
@@ -23,7 +23,7 @@ export type Sources = {
 };
 
 type ChartProps = Sources & {
-  readonly now: string; readonly connection: Connection; readonly choice: Choice; readonly change: (next: Partial<Choice>) => void;
+  readonly now: string; readonly choice: Choice; readonly change: (next: Partial<Choice>) => void;
   /** The revision that the release has. An install has none. */
   readonly base?: Revision | undefined;
   /** What there is to read of the chosen chart. */
@@ -57,7 +57,7 @@ function VersionList({ now, base, choice, change, versions }: Pick<ChartProps, '
 
 /** The first step of an upgrade and of an install: which chart, in which exact version. */
 export function ChartStep(props: ChartProps) {
-  const { now, connection, base, choice, change, about, repositories, charts, found, search, searchFor, versions, fetchAgain, fetching, fault } = props;
+  const { now, base, choice, change, about, repositories, charts, found, search, searchFor, versions, fetchAgain, fetching, fault } = props;
   const [touched, touch] = useState<Partial<Record<'chart' | 'reference' | 'tag' | 'digest', boolean>>>({});
   const said = (field: keyof typeof touched, fault: string | undefined, value: string) => (touched[field] || value) && fault ? { kind: 'error', text: fault } as const : undefined;
   const items = repositories.state === 'ready' ? repositories.items : [], repository = items.find(({ name }) => name === choice.repository);
@@ -82,8 +82,8 @@ export function ChartStep(props: ChartProps) {
         </div>
       </Stack>
       {charts && absent && <Notice tone="warning" title={`No ${choice.chart} here`} />}
-      {found && <ChartList found={found} search={search} searchFor={searchFor} connection={connection} now={now} fetchAgain={fetchAgain} choose={(chart, version) => { change({ chart, version }); }} />}
-      {charts && !found && choice.chart && <ChosenChart name={choice.chart} connection={connection} change={() => { change({ chart: '', version: '' }); }}>{about}</ChosenChart>}
+      {found && <ChartList found={found} search={search} searchFor={searchFor} now={now} fetchAgain={fetchAgain} choose={(chart, version) => { change({ chart, version }); }} />}
+      {charts && !found && choice.chart && <ChosenChart name={choice.chart} change={() => { change({ chart: '', version: '' }); }}>{about}</ChosenChart>}
       {charts && !found && <VersionList key={`${choice.repository}/${choice.chart}`} now={now} base={base} choice={choice} change={change} versions={versions} />}
     </>)}
     {choice.source === 'oci' && <Stack gap={12}>

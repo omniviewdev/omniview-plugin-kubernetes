@@ -13,7 +13,6 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
-	"github.com/omniview/kubernetes/pkg/plugin/helmfleet"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
@@ -50,10 +49,6 @@ func (p *kubernetesProvider) helmRegistrations() []resourcev2.Registration[clien
 	for i := range registrations {
 		if registrations[i].Type == helm.ChartType {
 			registrations[i] = p.chartCatalog(registrations[i])
-		}
-		if registrations[i].Type == helm.RepositoryType {
-			registrations[i] = helmfleet.Registration(registrations[i], helm.LocalIndex)
-			registrations[i].Action = observedHelmAction(helm.RepositoryType, func(action string) bool { return action == helmfleet.CompareAction }, registrations[i].Action)
 		}
 		if registrations[i].Type == helm.ReleaseType {
 			registrations[i] = helmreleases.Registration(registrations[i], p.helmClient)

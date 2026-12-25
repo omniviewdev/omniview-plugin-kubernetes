@@ -93,7 +93,7 @@ export function Install({ context, objectVisual }: ReleaseProps) {
       secondary={step === 'values' && text ? [{ id: 'discard', label: 'Discard', icon: 'rotate-ccw', onSelect: discard }] : undefined} />{line}</>}>
       <div className={styles.change}>{step === 'chart'
         ? <div className={readable && reading ? styles.beside : undefined}>
-          <ChartStep now={clock} connection={connection} choice={choice} change={next => { pick(last => ({ ...last, ...next })); }} {...sources} about={readable && <ReadmeButton chart={choice.chart} open={() => { read(true); }} />} />
+          <ChartStep now={clock} choice={choice} change={next => { pick(last => ({ ...last, ...next })); }} {...sources} about={readable && <ReadmeButton chart={choice.chart} open={() => { read(true); }} />} />
           {readable && reading && <Readme title={choice.chart} file={readme ?? { state: 'reading' }} copy={copy} close={() => { read(false); }} />}
         </div>
         : <Stack gap={16}>

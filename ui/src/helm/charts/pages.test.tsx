@@ -12,7 +12,17 @@ import { chartPages } from '.';
 vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
   ...await original<typeof import('@omniviewdev/runtime/ui/v2')>(), callAction: vi.fn(),
   useResolvedResourceTarget: () => resolved,
+  // The plugin's own saved data, as one window holds it.
+  pluginData: () => saved.store,
 }));
+const saved = vi.hoisted(() => {
+  const listeners = new Set<() => void>(), held = {
+    snapshot: { phase: 'ready', value: undefined as unknown, revision: '0' },
+    set(value: unknown) { held.snapshot = { phase: 'ready', value, revision: String(Number(held.snapshot.revision) + 1) }; for (const listener of listeners) listener(); },
+    store: { subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, getSnapshot: () => held.snapshot, refresh: async () => undefined, swap: async (_: string, value: unknown) => { held.set(value); return { kind: 'swapped' }; } },
+  };
+  return held;
+});
 const resolved = vi.hoisted(() => ({ data: { targetId: 'one', target: { route: { connection: 'work' }, provider: 'kubernetes', authority: 'a', type: 'helm:charts', scope: [], representation: '' } }, error: null }));
 vi.mock('@omniviewdev/kit', async original => ({
   ...await original<typeof kit>(),
@@ -235,6 +245,48 @@ it('compares a version with the one on screen, down to the text of a template', 
   await press('templates/a.yaml');
   expect(asked.slice(-2).map(({ input }) => input.version).sort()).toEqual(['1.0.0', '1.1.0']);
   expect(said()).toContain('kind: {{ .Values.kind }} => kind: {{ .Values.kind }}');
+});
+
+it('leads from a chart to its source, to its releases in all clusters, and from a comparison to the review of an upgrade', async () => {
+  const none = { items: [], more: 0 }, front = { namespace: 'shop', name: 'front', version: '1.0.0', listed: true };
+  answer({ ...chartAnswers, 'helm.charts.versions': versions({ releases: [front, { namespace: 'b', name: 'stranger', version: '1.0.0', listed: false }] }), 'helm.charts.compare': { values: none, schema: none, images: none, dependencies: none, templates: none } });
+  const page = await show('helm-chart', web), follow = (name: string) => { fireEvent.click([...document.querySelectorAll('a')].find(link => link.textContent === name)!); };
+  follow('lab');
+  follow('All clusters');
+  expect(page.opened).toEqual([{ page: 'helm-sources', params: { source: 'repo:lab' } }, { page: 'helm-all-releases', params: { chart: 'web' } }]);
+  cleanup();
+  const compared = await show('helm-chart', { ...web, tab: 'versions', from: '1.0.0' });
+  // Another chart of the name is offered nothing.
+  expect(button('Upgrade stranger…')).toBeUndefined();
+  await press('Upgrade front…');
+  expect(compared.opened).toEqual([{ page: 'helm-upgrade', params: { namespace: 'shop', name: 'front', source: 'repo:lab', chart: 'web', version: '1.1.0', digest: `sha256:${'a'.repeat(64)}` } }]);
+});
+
+it('offers an upgrade to a release that a registry can be the source of, and the choice for one that it cannot', async () => {
+  saved.set(undefined);
+  const source = 'oci:ghcr.test/org', address = 'oci://ghcr.test/org';
+  const releases = [{ namespace: 'shop', name: 'front', version: '1.0.0', listed: true }, { namespace: 'shop', name: 'other', version: '0.9.0', listed: false }, { namespace: 'shop', name: 'newer', version: '2.0.0', listed: false }];
+  answer({ ...chartAnswers, 'helm.charts.versions': versions({ address, releases }) });
+  const page = await show('helm-chart', { source, name: 'web' }), row = (name: string) => [...document.querySelectorAll('ul[aria-label="Installed in"] > li')].find(item => item.textContent.includes(name))!;
+  const buttons = (name: string) => [...row(name).querySelectorAll('button')].map(item => item.textContent);
+  expect(buttons('front')).toEqual(['Upgrade…']);
+  expect(buttons('other')).toEqual(['Use source']);
+  expect(buttons('newer')).toEqual([]);
+  fireEvent.click(row('other').querySelector('button')!);
+  await settle();
+  // The same choice as in the updates of all clusters.
+  expect(saved.snapshot.value).toEqual({ version: 1, entries: { work: { 'shop/other': { chart: 'web', source, address: expect.stringMatching(/^[0-9a-f]{16}$/) } } } });
+  expect(row('other').textContent).toContain('Chosen');
+  fireEvent.click([...row('other').querySelectorAll('button')].find(item => item.textContent === 'Upgrade…')!);
+  expect(page.opened).toEqual([{ page: 'helm-upgrade', params: { namespace: 'shop', name: 'other', source, chart: 'web', version: '1.1.0', digest: `sha256:${'a'.repeat(64)}` } }]);
+  await press('Forget choice');
+  expect(buttons('other')).toEqual(['Use source']);
+  cleanup();
+  // Who chose another source for a release is not offered this one's version.
+  saved.set({ version: 1, entries: { work: { 'shop/front': { chart: 'web', source: 'repo:lab', address: '0123456789abcdef' } } } });
+  await show('helm-chart', { source, name: 'web' });
+  expect(buttons('front')).toEqual(['Use source']);
+  saved.set(undefined);
 });
 
 it('refuses a package with another digest in words of its own, and offers no install', async () => {

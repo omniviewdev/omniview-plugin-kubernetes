@@ -34,6 +34,7 @@ const (
 	readAction     = "helm.charts.read"
 	fileAction     = "helm.charts.file"
 	compareAction  = "helm.charts.compare"
+	newerAction    = "helm.charts.newer"
 )
 
 // IsAction says that this package answers an action of the type of charts.
@@ -109,6 +110,12 @@ func (m *Module) run(ctx context.Context, req resource.ActionRequest, installs f
 		return found.file(text("path"))
 	case compareAction:
 		return m.compare(ctx, asked, text("from"), text("to"))
+	case newerAction:
+		charts, err := installedIn(in["charts"])
+		if err != nil {
+			return nil, err
+		}
+		return m.newer(ctx, charts)
 	}
 	return nil, resource.NewError("UNSUPPORTED", "Charts have no such action.")
 }
@@ -176,5 +183,11 @@ func descriptors() []sdkaction.Descriptor {
 		read(compareAction, "Compare versions", "Say what changed between two versions of a chart", 140, true, []string{"source", "name", "from", "to"}, named(map[string]sdkaction.SchemaProperty{
 			"from": text("The version to compare with."), "to": text("The version that is looked at."),
 		})),
+		read(newerAction, "Find newer charts", "Say what each source has of installed charts, as far as it is on this machine", 150, false, []string{"charts"}, map[string]sdkaction.SchemaProperty{
+			"charts": {Type: sdkaction.SchemaArray, Description: "The installed charts, at most 500.", Items: &sdkaction.SchemaProperty{
+				Type: sdkaction.SchemaObject, AdditionalProperties: &never, Required: []string{"name", "version"},
+				Properties: map[string]sdkaction.SchemaProperty{"name": text("The name of the chart."), "version": text("The version that is installed."), "appVersion": text("The version of the app that the installed chart states.")},
+			}},
+		}),
 	}
 }

@@ -1,5 +1,6 @@
 import { count, each, instant, members, textOf, texts } from '../fields';
 import { INSTALL_PAGE } from '../releases';
+import { compareVersions } from '../fleet/semver';
 import type { Choice } from '../views/choice';
 import type { Params } from '../views/facts';
 
@@ -84,16 +85,17 @@ const fitsOf = (field: unknown): Fits => oneOf(field, 'yes', 'no', 'unstated') ?
 export type ChartVersion = { readonly version: string; readonly app?: string | undefined; readonly kube?: string | undefined; readonly fits: Fits; readonly created?: string | undefined; readonly deprecated: boolean; readonly installed: number };
 /** `listed`: this source has the version of the release. Otherwise only the name of the chart is the same. */
 export type InstalledRelease = { readonly namespace: string; readonly name: string; readonly version: string; readonly listed: boolean };
-export type ChartVersions = { readonly state: SourceState; readonly items: readonly ChartVersion[]; readonly total: number; /** The registry stopped before the end of its list. */ readonly partial: boolean; readonly installs: Installs; readonly releases: readonly InstalledRelease[] };
+export type ChartVersions = { readonly state: SourceState; readonly items: readonly ChartVersion[]; readonly total: number; /** The registry stopped before the end of its list. */ readonly partial: boolean; readonly installs: Installs; readonly releases: readonly InstalledRelease[]; /** That of the source, to show. */ readonly address: string };
 export function versionsOf(body: unknown): ChartVersions | undefined {
   const fields = members(body), state = oneOf(fields?.state, ...states), installs = oneOf(fields?.installs, 'known', 'partial', 'unknown');
   if (!fields || !state || !installs) return undefined;
   return {
-    state, installs, total: count(fields.total), partial: yes(fields.partial),
+    state, installs, address: textOf(fields.address) ?? '', total: count(fields.total), partial: yes(fields.partial),
     items: each(fields.versions, item => { const version = textOf(item.version); return version ? { version, app: textOf(item.appVersion), kube: textOf(item.kubeVersion), fits: fitsOf(item.fits), created: instant(item.created), deprecated: yes(item.deprecated), installed: count(item.installed) } : undefined; }),
     releases: each(fields.releases, item => { const namespace = textOf(item.namespace), name = textOf(item.name), version = textOf(item.version); return namespace && name && version ? { namespace, name, version, listed: yes(item.listed) } : undefined; }),
   };
 }
+export const isOlder = ({ version }: InstalledRelease, next: string) => compareVersions(version, next) < 0;
 /** The version that a page shows when its address names none: the newest that is no pre-release. */
 export const newestIn = (items: readonly ChartVersion[]) => (items.find(({ version }) => !version.split('+')[0].includes('-')) ?? items[0])?.version;
 

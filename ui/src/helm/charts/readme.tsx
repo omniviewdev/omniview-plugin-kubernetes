@@ -1,14 +1,17 @@
-import { Badge, Button, CodeEditor, KeyValue, Link, ListRows, Markdown, EmptyState, LoadingBody, SectionCard, Stack, Status, Text, type KeyValueRow } from '@omniviewdev/kit';
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { Badge, Button, Chip, EmptyState, IconButton, KeyValue, Link, ListRows, LoadingBody, Notice, SectionCard, Status, Text, type KeyValueRow, type ListRow } from '@omniviewdev/kit';
+import { useState } from 'react';
 
-import { RELEASES_PAGE, releaseTarget } from '../releases';
+import { ALL_RELEASES_PAGE, RELEASES_PAGE, releaseTarget } from '../releases';
+import { SOURCES_PAGE } from '../sources/facts';
 import { copy } from '../useRelease';
+import { conditionOf } from '../views/conditions';
 import { FactsCard, Unread, When } from '../views/parts';
+import { ReadmeText } from '../views/readme';
 
 import { useFile, type Asking } from './ask';
+import type { ChartAct, Origin } from './chart';
 import styles from './charts.module.css';
-import { partsOf, type ReadmePart } from './markdown';
-import { chartTarget, type ChartVersions, type Contents } from './model';
+import { chartTarget, isOlder, sourceLabel, type ChartVersions, type Contents, type InstalledRelease } from './model';
 import { Copied, Fault } from './parts';
 
 const bare = (address: string) => address.replace(/^https?:\/\//, '').replace(/\/$/, '');
@@ -25,75 +28,47 @@ function About({ asking: { chart, version }, contents, published, now }: { reado
   ]} /></FactsCard>;
 }
 /** What is known of the package itself. Nobody verified a signature, so nothing here is a verdict about who made it. */
-const Package = ({ contents: { digest, stated, manifestDigest, provenance: signed } }: { readonly contents: Contents }) => <FactsCard title="Package"><KeyValue labelWidth={96} rows={[
+const Package = ({ contents: { digest, stated, manifestDigest, provenance: signed }, source }: { readonly contents: Contents; readonly source: string }) => <FactsCard title="Package"><KeyValue labelWidth={96} rows={[
+  { label: 'From', value: <Link to={{ page: SOURCES_PAGE, params: { source } }}>{sourceLabel(source)}</Link> },
   { label: 'Digest', value: stated ? <Status role="healthy">Matches source</Status> : <Status role="stopped">Not stated</Status> },
   { label: 'SHA-256', value: <Copied text={digest} label="digest"><code className={styles.mono}>{digest.replace('sha256:', '').slice(0, 16)}…</code></Copied> },
   ...(manifestDigest ? [{ label: 'Manifest', value: <Copied text={manifestDigest} label="manifest digest"><code className={styles.mono}>{manifestDigest.replace('sha256:', '').slice(0, 16)}…</code></Copied> }] : []),
   { label: 'Provenance', value: <Status role="stopped">{provenance[signed]}</Status> },
 ]} /></FactsCard>;
 
-export function InstalledIn({ versions, version }: { readonly versions: ChartVersions | undefined; readonly version: string }) {
+type InstalledProps = { readonly versions: ChartVersions | undefined; readonly version: string; readonly name: string; readonly origin: Origin; readonly upgrade?: ChartAct['upgrade'] };
+/** The releases that have the chart. One with an older version can take the one on screen, once it is known to be of this source. */
+export function InstalledIn({ versions, version, name, origin: { isOurs, isChosen, choose }, upgrade }: InstalledProps) {
+  const [fault, setFault] = useState<string>();
   if (!versions) return null;
   const { installs, releases } = versions, all = <Link to={{ page: RELEASES_PAGE }}>Open releases</Link>;
   if (installs === 'unknown') return <Unread title="Installed in" why="Releases not read">{all}</Unread>;
-  return <SectionCard title="Installed in" count={releases.length} meta={installs === 'partial' ? 'Partial' : undefined}>{releases.length ? <ListRows label="Installed in" rows={[...releases].sort((a, b) => Number(b.listed) - Number(a.listed)).map(release => ({
-    id: `${release.namespace}/${release.name}`, title: release.name, detail: release.namespace, to: releaseTarget(release), tip: release.listed ? undefined : 'Only the chart name is the same',
-    meta: <span className={styles.chips}>{!release.listed && <Badge icon="circle-help" label="Same name only" focusable={false} />}{release.version === version ? <Text>{release.version}</Text> : release.version}</span> }))} />
-    : <ListRows label="Installed in" rows={[{ id: 'none', title: <Text tone="muted">{installs === 'partial' ? 'None found' : 'Not installed'}</Text> }]} />}</SectionCard>;
-}
-
-/** The parts of a readme, each drawn in a task of its own, so that the window answers in between. */
-function Drawn({ label, parts }: { readonly label: string; readonly parts: readonly ReadmePart[] }) {
-  const [shown, show] = useState(1);
-  useEffect(() => {
-    if (shown >= parts.length) return;
-    const next = setTimeout(() => { show(shown + 1); });
-    return () => { clearTimeout(next); };
-  }, [shown, parts]);
-  return parts.slice(0, shown).map(({ kind, text }, at) => kind === 'text' ? <pre key={at} className={styles.written}>{text}</pre> : <Markdown key={at} label={at ? undefined : label} source={text} />);
-}
-
-/** The author of a chart writes the words of a link and its tip. A person sees the address instead, and gets that one. The host has no way for a plugin to open it. */
-function useAddresses(root: RefObject<HTMLElement | null>, copied: (address: string) => void) {
-  useEffect(() => {
-    const place = root.current;
-    if (!place) return;
-    const links = () => { for (const link of place.querySelectorAll<HTMLAnchorElement>('a[href]')) if (link.dataset.ovTip !== link.href) link.dataset.ovTip = link.href; };
-    const take = (event: Event) => {
-      const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href]') : null;
-      if (!link) return;
-      event.preventDefault();
-      if (event.type === 'click') copied(link.href);
+  const keep = (release: InstalledRelease, on: boolean) => { setFault(undefined); void choose(release, on).then(setFault); };
+  const rowOf = (release: InstalledRelease): ListRow => {
+    const ours = isOurs(release), chosen = isChosen(release), older = upgrade !== undefined && isOlder(release, version);
+    return {
+      id: `${release.namespace}/${release.name}`, title: release.name, detail: release.namespace, to: releaseTarget(release), tip: ours ? undefined : 'Only the chart name is the same',
+      aside: older || chosen ? <span className={styles.chips}>
+        {chosen && <IconButton icon="undo" size="row" label="Forget choice" onClick={() => { keep(release, false); }} />}
+        {older && (ours ? <Button size="row" onClick={() => { upgrade(release); }}>Upgrade…</Button> : <Button size="row" onClick={() => { keep(release, true); }}>Use source</Button>)}
+      </span> : undefined,
+      meta: <span className={styles.chips}>{chosen ? <Chip size="small" tone="info">Chosen</Chip> : !ours && <Badge icon="circle-help" label="Same name only" focusable={false} />}{release.version === version ? <Text>{release.version}</Text> : release.version}</span>,
     };
-    const drawn = new MutationObserver(links), ways = ['click', 'auxclick', 'contextmenu', 'dragstart'] as const;
-    links();
-    drawn.observe(place, { childList: true, subtree: true });
-    for (const way of ways) place.addEventListener(way, take);
-    return () => { drawn.disconnect(); for (const way of ways) place.removeEventListener(way, take); };
-  }, [root, copied]);
+  };
+  return <SectionCard title="Installed in" count={releases.length} meta={installs === 'partial' ? 'Partial' : undefined} actions={<Link to={{ page: ALL_RELEASES_PAGE, params: { chart: conditionOf(name) ?? '' } }}>All clusters</Link>}>
+    {fault !== undefined && <Notice tone="error" live="status" title={fault} />}
+    <ListRows label="Installed in" rows={releases.length ? [...releases].sort((a, b) => Number(isOurs(b)) - Number(isOurs(a))).map(rowOf) : [{ id: 'none', title: <Text tone="muted">{installs === 'partial' ? 'None found' : 'Not installed'}</Text> }]} />
+  </SectionCard>;
 }
 
-/** The text of a stranger: the kit draws no HTML and loads no picture of it. */
-function ReadmeText({ asking: { chart, version }, path, text }: { readonly asking: Asking; readonly path: string; readonly text: string }) {
-  const { parts, rest } = useMemo(() => partsOf(text), [text]), root = useRef<HTMLDivElement>(null), [said, say] = useState<string>(), [whole, setWhole] = useState(false);
-  useAddresses(root, useCallback((address: string) => { void copy(address).then(() => { say(`Copied ${address}`); }, () => { say('Copy failed'); }); }, []));
-  const more = <Button size="compact" onClick={() => { setWhole(!whole); }}>{whole ? 'Show formatted' : 'Show all as text'}</Button>;
-  // One element stays around both views, so that the links of the second are watched as those of the first.
-  return <div ref={root}>
-    {said && <div role="status" className={styles.said}><Status role="info">{said}</Status></div>}
-    {whole ? <Stack gap={8}><Stack direction="row">{more}</Stack><div className={styles.document}><CodeEditor uri={`helm-chart:/${chart.source}/${chart.name}/${version}/${path}`} language="text" readOnly value={text} accessibleLabel={`Readme of ${chart.name}`} /></div></Stack>
-      : <><Drawn key={text} label={`Readme of ${chart.name}`} parts={parts} />{rest && <Stack direction="row" align="center" gap={8}><Text tone="muted">Cut here</Text>{more}</Stack>}</>}
-  </div>;
-}
-
-export function Readme({ asking, contents, versions, published, now }: { readonly asking: Asking; readonly contents: Contents; readonly versions: ChartVersions | undefined; readonly published?: string | undefined; readonly now: string }) {
+export function Readme({ asking, contents, versions, published, now, origin, upgrade }: { readonly origin: Origin; readonly upgrade: ChartAct['upgrade']; readonly asking: Asking; readonly contents: Contents; readonly versions: ChartVersions | undefined; readonly published?: string | undefined; readonly now: string }) {
   const readme = contents.files.find(({ kind }) => kind === 'readme'), { answer, again } = useFile(asking, readme?.state === 'text' ? readme.path : undefined);
   return <div className={styles.detail}>
     <div className={styles.prose}>
       {!readme ? <EmptyState compact icon="file-text" title="No readme" /> : readme.state !== 'text' ? <EmptyState compact icon="file-text" title={readme.state === 'large' ? 'Readme too large' : 'Readme not readable'} />
-        : answer?.state === 'ready' ? <ReadmeText asking={asking} path={readme.path} text={answer.value} />
+        : answer?.state === 'ready' ? <ReadmeText name={asking.chart.name} uri={`helm-chart:/${asking.chart.source}/${asking.chart.name}/${asking.version}/${readme.path}`} text={answer.value} copy={copy} />
         : answer?.state === 'failed' ? <Fault refused={answer.refused} source={asking.chart.source} retry={again} /> : <LoadingBody label="Readme" columns={1} />}
     </div>
-    <div className={styles.column}><InstalledIn versions={versions} version={asking.version} /><About asking={asking} contents={contents} published={published} now={now} /><Package contents={contents} /></div>
+    <div className={styles.column}><InstalledIn versions={versions} version={asking.version} name={asking.chart.name} origin={origin} upgrade={upgrade} /><About asking={asking} contents={contents} published={published} now={now} /><Package contents={contents} source={asking.chart.source} /></div>
   </div>;
 }

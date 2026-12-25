@@ -1,15 +1,13 @@
-import { Avatar, Badge, Button, Chip, IconButton, Notice, Stack, Status, type StatusRole } from '@omniviewdev/kit';
+import { Badge, Button, Chip, IconButton, Link, Notice, Stack, Status, type StatusRole } from '@omniviewdev/kit';
 import { useState, type ReactNode } from 'react';
 
 import { loginRefused } from '../sources';
+import { SOURCES_PAGE } from '../sources/facts';
 import { copy } from '../useRelease';
 
 import type { Refused } from './ask';
 import styles from './charts.module.css';
 import { isRegistry, type Change, type Fits } from './model';
-
-/** An index can name a picture on any server, which would learn who looks. So a chart has the letters of its name, in a colour that is always the same. */
-export const ChartMark = ({ name }: { readonly name: string }) => <Avatar name={name.replaceAll(/[-_.]+/g, ' ')} size={20} shape="square" />;
 
 /** What a chart is beside its name. */
 export const ChartChips = ({ library, deprecated, children }: { readonly library: boolean; readonly deprecated: boolean; readonly children?: ReactNode }) =>
@@ -51,5 +49,5 @@ function faultWords({ code, field, message }: Refused, source: string): { readon
 /** Why there is nothing to read, and what to do next. */
 export function Fault({ refused, source, retry, children }: { readonly refused: Refused; readonly source: string; readonly retry: () => void; readonly children?: ReactNode }) {
   const { title, tone } = faultWords(refused, source);
-  return <Notice tone={tone} live="status" title={title} actions={<Stack direction="row" gap={8}>{children}<Button size="compact" icon="refresh" onClick={retry}>Retry</Button></Stack>} />;
+  return <Notice tone={tone} live="status" title={title} actions={<Stack direction="row" align="center" gap={8}>{children}{refused.code !== 'CONFLICT' && <Link to={{ page: SOURCES_PAGE, params: { source } }}>Open source</Link>}<Button size="compact" icon="refresh" onClick={retry}>Retry</Button></Stack>} />;
 }

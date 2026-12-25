@@ -3,7 +3,7 @@ import { useCallback, useMemo } from 'react';
 import { members, textOf } from '../fields';
 import { changeIn, readRecordDocument, bytesOf, useStored, type Kind } from '../host';
 
-import { addressMark, sourceId, type ChosenFor, type Source } from './newer';
+import { addressMark, type ChosenFor, type Source } from './newer';
 import type { FleetRow } from './rows';
 
 // Which source a person said a release is from. Helm does not store it. It is kept in the plugin's own saved data on this machine: the key of the connection, the namespace and the name of the release, its chart, the name of the source and a hash of its address, because another source can take the name. No address and no login is in it.
@@ -23,12 +23,12 @@ const kind: Kind<Document> = {
   unreadable: { newer: 'Saved by a newer version', malformed: 'Saved sources not readable' }, tooLarge: 'Too many saved sources',
 };
 
-type Chosen = Pick<Source, 'name' | 'address'>;
+type Chosen = Pick<Source, 'id' | 'address'>;
 type Release = Pick<FleetRow, 'cluster' | 'namespace' | 'name' | 'chart'>;
 const nameOf = ({ namespace, name }: Release) => `${namespace}/${name}`;
 /** The entries with this source for each of the releases, or with none. */
 function withSource(entries: Entries, releases: readonly Release[], source: Chosen | undefined): Entries {
-  const next: Record<string, Record<string, unknown>> = {}, saved = source && { source: sourceId(source.name), address: addressMark(source.address) };
+  const next: Record<string, Record<string, unknown>> = {}, saved = source && { source: source.id, address: addressMark(source.address) };
   for (const release of releases) {
     const { cluster, chart } = release, own = next[cluster] ??= { ...members(entries[cluster]) };
     if (saved && chart) own[nameOf(release)] = { chart, ...saved }; else delete own[nameOf(release)];

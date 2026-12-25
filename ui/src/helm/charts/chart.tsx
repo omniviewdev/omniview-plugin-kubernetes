@@ -9,21 +9,28 @@ import type { Answer, Asking } from './ask';
 import styles from './charts.module.css';
 import { Files } from './files';
 import { Crds, Dependencies, Images } from './lists';
-import { isMasked, sourceLabel, stateWords, type ChartVersions, type Contents } from './model';
+import { isMasked, sourceLabel, stateWords, type ChartVersions, type Contents, type InstalledRelease } from './model';
 import { Fault, KubeFit } from './parts';
 import { Readme } from './readme';
 import type { ChartTab } from './shows';
 import { Values } from './values';
 import { Versions } from './versions';
 
+/** Which releases of a chart's name are of this source. Helm does not store it: the source has the installed version, or the person said so. */
+export type Origin = {
+  readonly isOurs: (release: InstalledRelease) => boolean; readonly isChosen: (release: InstalledRelease) => boolean;
+  /** Keeps this source for a release, or forgets the choice. Answers why not. */
+  readonly choose: (release: InstalledRelease, on: boolean) => Promise<string | undefined>;
+};
 export type ChartAct = {
+  readonly origin: Origin;
   readonly listAgain: () => void; readonly readAgain: () => void;
   readonly choose: (version: string) => void;
   /** The same tab with other parameters. */
   readonly change: (next: Params) => void;
   /** Another tab, with parameters of its own alone. */
   readonly at: (next: Params) => void;
-  readonly openCatalog: (params?: Params) => void; readonly install?: (() => void) | undefined; readonly copyReference: () => Promise<void>;
+  readonly openCatalog: (params?: Params) => void; readonly install?: (() => void) | undefined; /** Begins the review of an upgrade of a release to the version on screen. */ readonly upgrade?: ((release: InstalledRelease) => void) | undefined; readonly copyReference: () => Promise<void>;
 };
 type ViewProps = Pick<Asking, 'plugin' | 'charts' | 'chart' | 'version'> & {
   readonly listing: Answer<ChartVersions> | undefined; readonly reading: Answer<Contents> | undefined; readonly now: string; readonly tab: ChartTab; readonly params: Params; readonly act: ChartAct;
@@ -72,7 +79,7 @@ export function ChartView({ chart, version, listing, reading, now, tab, params, 
       case 'crds': return body(value => <Crds contents={value} chart={chart} version={version} />);
       case 'images': return body(value => <Images contents={value} chart={chart} version={version} />);
       case 'versions': return <Versions asking={asking} listing={listing} from={params.from} now={now} act={act} />;
-      default: return body(value => <Readme asking={asking} contents={value} versions={versions} published={own?.created} now={now} />);
+      default: return body(value => <Readme asking={asking} contents={value} versions={versions} published={own?.created} now={now} origin={act.origin} upgrade={value.library ? undefined : act.upgrade} />);
     }
   };
   if (!source || !name) return <EmptyState icon="archive" title="No chart chosen" action={{ label: 'Open catalog', onSelect: () => { act.openCatalog(); } }} />;

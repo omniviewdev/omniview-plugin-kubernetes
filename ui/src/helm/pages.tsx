@@ -3,6 +3,7 @@ import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
 import { takenBy } from './change';
+import { CHARTS_PAGE } from './charts/model';
 import type { ObjectTarget, ObjectVisual } from './contribution';
 import { useHolding } from './held';
 import { MAX_NAMESPACE_READS, namespacesOf as namesIn, useNamespaceScope, useRecordOpen } from './host';
@@ -137,7 +138,8 @@ export function Release({ context, objectTarget, objectVisual }: ReleaseProps) {
     copy, openReleases,
     // What is followed comes by itself. The rest is asked for again.
     refresh: reading.state === 'live' && followed ? undefined : () => { if (reading.state !== 'live') refresh?.(); if (!followed) readAgain(); },
-    link: { tab: (tab, more) => ({ page: RELEASE_PAGE, params: at(tab, more) }), object },
+    // Helm does not say which source a chart is from, so its name leads to a search in all of them.
+    link: { tab: (tab, more) => ({ page: RELEASE_PAGE, params: at(tab, more) }), object, chart: facts.head.chart ? () => ({ page: CHARTS_PAGE, params: { q: facts.head.chart! } }) : undefined },
     openObject(member) { const target = object(member); if (target) openPage?.(target); },
     openTab: (tab, more) => { setParams(at(tab, more), { history: 'push' }); },
     setParams: change,

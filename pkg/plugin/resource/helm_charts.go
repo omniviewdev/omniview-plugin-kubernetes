@@ -14,6 +14,14 @@ import (
 // pkg/plugin/helm.
 func (p *kubernetesProvider) chartCatalog(former resourcev2.Registration[clients.ClientSet]) resourcev2.Registration[clients.ClientSet] {
 	out := helmcharts.Registration(former, helmcharts.Options[clients.ClientSet]{
+		Registries: func() []helmcharts.Registry {
+			known := helm.Registries()
+			out := make([]helmcharts.Registry, len(known))
+			for i, one := range known {
+				out[i] = helmcharts.Registry(one)
+			}
+			return out
+		},
 		Installs: func(ctx context.Context, client *clients.ClientSet, route resourcev2.AccessRoute) helmcharts.Installs {
 			releases, err := p.helmClient(ctx, client, route)
 			if err != nil {
