@@ -3,6 +3,7 @@ import { ageCell, quantityCell, statusCell, textCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 
 import { persistentVolumeClaimOverview } from './detail';
+import { useClaimProblem } from './problem';
 import {
   persistentVolumeClaimRecord,
   persistentVolumeClaimRow,
@@ -133,6 +134,7 @@ export const persistentVolumeClaimDefinition: KindDefinition<PersistentVolumeCla
     page: 'persistentvolumeclaim',
     identity: ['namespace', 'name'],
     overview: persistentVolumeClaimOverview,
+    useSections: useClaimProblem,
     hostDelete: true,
     usedBy: true,
   },

@@ -4,9 +4,10 @@ import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 import { podSpecModel } from '../../podspec/model';
 import type { PodSpecDetail } from '../../podspec/object';
 import { conditionRows, type ConditionInput } from '../detail/conditions';
+import { conditionProblems, problemSection } from '../detail/problemSection';
 import { annotationModels, labelModels } from '../detail/metadata';
 import { conditionInputs, detailMeta, podTemplateOf, selectorOf, templateSpecOf, statusBehind, strategyOf, type DetailMeta } from '../detail/object';
-import { facts, overviewModel, refFact, tagsFact, textFact, type KindOverview } from '../detail/overview';
+import { facts, overviewModel, presentSections, refFact, tagsFact, textFact, type KindOverview } from '../detail/overview';
 import { helmReleaseFact } from '../detail/provenance';
 import { counted, selectorItems, strategyText, UPDATING, type SelectorDetail, type StrategyDetail } from '../detail/text';
 import { count, flag, isObject, type Json } from '../object';
@@ -102,6 +103,7 @@ export const deploymentOverview = overviewModel((host, resolve): KindOverview =>
       textFact('minReady', 'Minimum ready time', spec.minReadySeconds === undefined || spec.minReadySeconds === 0 ? undefined : formatElapsed(spec.minReadySeconds)),
       helmReleaseFact(metadata),
     ),
+    sections: presentSections(problemSection(conditionProblems(conditionRows(status?.conditions)))),
     conditions: conditionRows(status?.conditions),
     labels: labelModels(metadata.labels),
     annotations: annotationModels(metadata.annotations),

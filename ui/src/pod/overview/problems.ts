@@ -43,7 +43,7 @@ function containerProblem(status: ContainerStatusDetail, now: number): { readonl
   };
 }
 
-export function podProblems(pod: PodDetail, now: number): PodProblems {
+export function podProblems(pod: PodDetail, now = Date.now()): PodProblems {
   const { phase, reason, message, conditions, containerStatuses = [], initContainerStatuses = [] } = pod.status;
   const whole: Problem[] = [];
   const unscheduled = conditions?.find((condition) => condition.type === 'PodScheduled' && condition.status === 'False' && condition.reason === 'Unschedulable');

@@ -109,7 +109,7 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
   const { pod, record, state, connect } = view;
   const forward = usePodForward({ plugin, panel, record, pod, name });
   // What is wrong, from the Pod's own status. A Pod of which no container runs has nothing to measure.
-  const found = useMemo(() => (pod === undefined ? undefined : podProblems(pod, Date.now())), [pod]);
+  const found = useMemo(() => (pod === undefined ? undefined : podProblems(pod)), [pod]);
   const usageNow = useUsageNow(plugin, record, podReferences, podUnbounded, found?.idle !== true);
   const usageHistory = usePodHistory(plugin, record);
   useEffect(() => {
