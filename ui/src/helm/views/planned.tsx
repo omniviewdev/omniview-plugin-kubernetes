@@ -1,0 +1,72 @@
+import { Badge, Button, Disclosure, ListRows, Notice, PageHeader, SectionCard, Stack, type PageHeaderCommand, type PageHeaderFact, type PageHeaderState } from '@omniviewdev/kit';
+import type { ReactNode } from 'react';
+
+import { nameOf, type ChangeFacts, type ReleaseAct } from './facts';
+import { aboutOf, blockers, blockLine, brief, byWeight, capital, checkFace, isRefusal, isUsed, LOSS, some, titleIn, unsentWhy, type Check, type Standing, type Warning } from './operations';
+import { CopyRequest } from './parts';
+import { isRunning } from './standing';
+import { accessRequest, runningWord } from './words';
+
+// What the reviews of a rollback, an upgrade and a recovery have in common: a plan with checks, one way to start it, and the reasons why it cannot start now.
+
+export type ChangeAct = Pick<ReleaseAct, 'copy' | 'openReleases' | 'setParams'> & {
+  /** Absent before an install: there is no release yet. */
+  readonly openRelease?: (() => void) | undefined;
+  /** Opens the run of this release. */
+  readonly openRun: () => void;
+  /** Hands the plan to the host, which asks the person. */
+  readonly start: () => void;
+  readonly recover?: (() => void) | undefined;
+};
+
+type HeaderProps = { readonly title: string; readonly crumb: string; readonly icon: 'undo' | 'arrow-up' | 'plus' | 'trash' | 'activity'; readonly facts: ChangeFacts; readonly act: Pick<ChangeAct, 'openReleases' | 'openRelease'>; readonly state: PageHeaderState; readonly lines: readonly PageHeaderFact[];
+  readonly primary?: PageHeaderCommand | undefined; readonly danger?: PageHeaderCommand | undefined; readonly secondary?: readonly PageHeaderCommand[] | undefined };
+export const ChangeHeader = ({ title, crumb, icon, facts: { release, connection }, act, state, lines, primary, danger, secondary }: HeaderProps) =>
+  <PageHeader title={title} tile={{ icon, tone: 'blue' }} state={state} facts={[{ text: `${connection.label} / ${release.namespace}` }, ...lines]} commands={{ primary, danger, secondary }}
+    path={[{ label: 'Helm releases', onSelect: act.openReleases }, ...(act.openRelease ? [{ label: release.name, onSelect: act.openRelease }] : []), { label: crumb }]} />;
+/** What stands in the way, what came of the last try, and what another plan says differently, each in one line. `noun`: `rollback`. */
+export function PlanNotices({ noun, facts, act, standing, moved, instead, told = [], loss, about, children }: { readonly noun: string; readonly facts: ChangeFacts; readonly act: ChangeAct; readonly standing: Standing<{ readonly digest: string; readonly expires: string; readonly checks: readonly Check[] }>;
+  /** What the new plan says that the one before it did not. */
+  readonly moved?: readonly string[] | undefined;
+  /** The way out where there is no plan. Without it the same is asked again. */
+  readonly instead?: ReactNode;
+  /** The checks that the page itself shows, with their places. */
+  readonly told?: readonly string[] | undefined;
+  /** What a check is about, where the page knows more than its objects. */
+  readonly about?: ((id: string) => string | undefined) | undefined;
+  /** What data goes, in one line. */
+  readonly loss?: string | undefined;
+  /** The way out of the check that blocks. Without it the plan is made again. */
+  readonly children?: ReactNode }) {
+  const { plan, before, making, refused, sent, moved: change, now, again, away } = standing;
+  const over = sent?.state === 'over' ? sent.outcome : undefined;
+  const retry = (label: string) => <Button size="compact" icon="refresh" disabledReason={making ? 'Planning' : away} onClick={again}>{label}</Button>, openRun = <Button size="compact" onClick={act.openRun}>Open run</Button>;
+  const [first, ...others] = plan ? blockers(plan.checks) : [], needs = [...new Set([first, ...others].flatMap(check => check?.needs ?? []))];
+  const expired = plan && Date.parse(now) >= Date.parse(plan.expires);
+  const used = isUsed(sent);
+  return <>
+    {over?.status === 'unsent' && <Notice tone="warning" live="alert" title={`Not started: ${unsentWhy(over.reason)}`} />}
+    {over?.status === 'ok' && <Notice tone="info" live="status" title={`${capital(noun)} started`} actions={openRun} />}
+    {over?.status === 'cancelled' && <Notice tone="warning" live="alert" title="Result unknown" actions={<>{openRun}{retry('Plan again')}</>} />}
+    {over?.status === 'error' && (isRefusal(over.code) ? <Notice tone="error" live="alert" title={`Refused: ${brief(over.message)}`} actions={retry('Plan again')} />
+      : <Notice tone="warning" live="alert" title={`Result unknown: ${brief(over.message)}`} actions={<>{openRun}{retry('Plan again')}</>} />)}
+    {away && <Notice tone="warning" live="status" title={away} />}
+    {refused && <Notice tone="error" live="alert" title={`No plan: ${brief(refused.message)}`} actions={instead ?? retry('Try again')} />}
+    {!used && change && <Notice tone="warning" live="alert" title={`Plan out of date: ${change}`} actions={retry('Plan again')} />}
+    {!used && !change && expired && <Notice tone="warning" live="status" title="Plan expired" actions={retry('Plan again')} />}
+    {!used && !change && first && !told.includes(first.id) && <Notice tone="error" title={first.id === LOSS && loss ? loss : first.id === 'pending' && facts.head && isRunning(facts) ? runningWord(facts.head.status) : `${blockLine(first, about?.(first.id))}${needs.length > 1 ? ` and ${needs.length - 1} more` : ''}`} description={first.text}
+      actions={children || <>{needs.length > 0 && <CopyRequest copy={act.copy} text={accessRequest(facts.connection.label, needs.join(', '), `${/^[aeiou]/.test(noun) ? 'An' : 'A'} ${noun} of ${nameOf(facts.release)} is blocked without it.`)} />}{retry('Check again')}</>} />}
+    {plan && before && moved && <Notice tone={moved.length ? 'warning' : 'info'} live="status" title={moved.length ? `Plan changed: ${some(moved, 2)}` : 'Plan unchanged'} />}
+  </>;
+}
+
+/** What needs a look, one line each. What passed is a number until a person opens it. */
+export function ChecksCard({ checks, warnings = [], about }: { readonly checks: readonly Check[]; readonly warnings?: readonly Warning[]; /** What a warning is about, where the page knows more than its objects. */ readonly about?: ((id: string) => string | undefined) | undefined }) {
+  const rows = byWeight(checks), open = rows.filter(({ state }) => state !== 'pass'), passed = rows.filter(({ state }) => state === 'pass');
+  const row = (check: Check) => { const { role, label } = checkFace(check); return { id: check.id, title: check.title, detail: check.needs.length ? some(check.needs, 2) : check.state === 'pass' ? undefined : aboutOf(check), meta: check.state === 'unknown' ? 'Unknown' : undefined, icon: <Badge status={role} label={label} focusable={false} />, tip: check.text }; };
+  const notes = warnings.map(({ id, title, text, objects }) => ({ id: `warning:${id}`, title, detail: about?.(id) ?? (some(objects.map(titleIn), 2) || undefined), icon: <Badge status="attention" label="Warning" focusable={false} />, tip: text }));
+  return <SectionCard title="Checks"><Stack>
+    <ListRows label="Checks to look at" rows={[...open.map(row), ...notes]} />
+    {passed.length > 0 && <Disclosure title={`${passed.length} passed`}><ListRows label="Checks that passed" rows={passed.map(row)} /></Disclosure>}
+  </Stack></SectionCard>;
+}

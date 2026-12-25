@@ -102,7 +102,7 @@ describe('a release', () => {
   });
 
   it('says what a stored record tells of an attempt without an end, of an uninstall and of notes that were cut', () => {
-    expect(overview(factsFrom({ ...failed, status: 'pending-upgrade', history: [] }))).toContain('r2 has no result');
+    expect(overview(factsFrom({ ...failed, status: 'pending-upgrade', updated: '2026-12-23T18:50:00Z', history: [] }))).toContain('r2 has no result');
     const gone = factsFrom({ ...failed, status: 'uninstalled', history: [], deleted: '2026-12-23T19:05:00Z' });
     expect(overview(gone)).toMatch(/Uninstalled · 19:05 UTC/);
     const notes = factsFrom({ ...failed, notesTruncated: true });
@@ -513,7 +513,8 @@ describe('the page of a release', () => {
     host.asked = [];
     answers(() => ({ state: { phase: 'ready' }, data: [] }));
     pageOf(release, { namespace: 'shop', name: 'nothing' });
-    expect(host.asked.every(item => (item as ReleaseBinding).representation === 'helm.release.detail')).toBe(true);
+    // The runs are what the plugin holds in memory, for every release at once.
+    expect(new Set(host.asked.map(item => (item as ReleaseBinding).representation))).toEqual(new Set(['helm.release.detail', 'helm.run']));
   });
 
   it('keeps a release on screen while its connection is away, with its state as last seen', () => {

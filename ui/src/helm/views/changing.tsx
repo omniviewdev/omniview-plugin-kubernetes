@@ -1,0 +1,134 @@
+import { Badge, Button, DataTable, EmptyState, IconButton, menuTrigger, MiddleEllipsis, ResourceRef, SectionCard, Stack, Text, useMenu, type DataTableColumn } from '@omniviewdev/kit';
+import { useCallback, useMemo, useState } from 'react';
+
+import { SideCell } from './contents';
+import type { Connection, Shown } from './facts';
+import { glyphOf, shownText, titleOf } from './objects';
+import { actionWord, blockers, isCompared, revStep, undoOf, type ChangePlan, type Loss, type Operation, type PlannedAction, type PlannedField, type PlannedObject } from './operations';
+import { Marks, Masked, Moved, Unknown } from './parts';
+import { hasRisk, isWeighty, Reach, reachIndex, risksIn, type Risk } from './reach';
+import styles from './views.module.css';
+import { plural } from './words';
+
+// What a plan changes, as a list of source control shows it: each object with its fields under it. Of many objects those to weigh stand first, and the others are grouped by kind.
+
+/** Objects of one kind that the plan does the same with. */
+type Group = { readonly id: string; readonly kind: string; readonly action: PlannedAction; readonly objects: readonly PlannedObject[]; readonly open: boolean };
+type Row = { readonly id: string; readonly group: Group; readonly object?: undefined; readonly inside?: undefined; readonly field?: undefined; readonly more?: undefined; readonly rights?: undefined }
+  | { readonly id: string; readonly group?: undefined; readonly object: PlannedObject; /** The row of its group says the kind. */ readonly inside?: boolean; /** Undefined: the row of the object itself. */ readonly field?: PlannedField | undefined; /** How many more fields there are that the plan does not name. */ readonly more?: number; /** The row of what its rights open besides. */ readonly rights?: boolean };
+
+const order: readonly PlannedAction[] = ['exists', 'unknown', 'delete', 'change', 'create', 'keep', 'notOurs', 'gone', 'same'];
+/** Of an uninstall the page lists apart what stays. */
+const apart: ReadonlySet<PlannedAction> = new Set(['keep', 'notOurs']);
+/** These stand on their own in a plan of any size. */
+const weighty: ReadonlySet<PlannedAction> = new Set(['exists', 'unknown', 'delete']);
+/** From here on the objects are grouped, and a group that is longer than the second starts folded. */
+const MANY = 12, LONG = 10;
+/** `grown`: whether an object gets a row of its own for what its rights open. */
+type Grown = (id: string) => boolean;
+const rowsOf = (objects: readonly PlannedObject[], grown: Grown, inside = false): readonly Row[] => objects.flatMap((object): Row[] => [
+  { id: object.id, object, inside },
+  ...(grown(object.id) ? [{ id: `${object.id}:rights`, object, inside, rights: true }] : []),
+  // What is changed stands before what is left.
+  ...[...object.fields.filter(({ change }) => change !== 'drift'), ...object.fields.filter(({ change }) => change === 'drift')].map((field, index) => ({ id: `${object.id}:${index}`, object, inside, field })),
+  ...(object.more > 0 ? [{ id: `${object.id}:more`, object, inside, more: object.more }] : []),
+]);
+
+function groupsOf(objects: readonly PlannedObject[], grown: Grown, folded: ReadonlyMap<string, boolean>): readonly Row[] {
+  const groups = new Map<string, { readonly kind: string; readonly action: PlannedAction; readonly objects: PlannedObject[] }>();
+  for (const object of objects) {
+    const id = `${object.action}:${object.ref.kind}`, group = groups.get(id);
+    if (group) group.objects.push(object); else groups.set(id, { kind: object.ref.kind, action: object.action, objects: [object] });
+  }
+  // One object is no group. It stands before the groups that the plan does the same with.
+  const late = (group: { readonly action: PlannedAction; readonly objects: readonly PlannedObject[] }) => order.indexOf(group.action) * 2 + Number(group.objects.length > 1);
+  return [...groups].sort(([, a], [, b]) => late(a) - late(b)).flatMap(([id, group]): readonly Row[] => {
+    if (group.objects.length === 1) return rowsOf(group.objects, grown);
+    const open = !(folded.get(id) ?? group.objects.length > LONG);
+    return [{ id: `group:${id}`, group: { ...group, id, open } }, ...(open ? rowsOf(group.objects, grown, true) : [])];
+  });
+}
+
+/** The mark that leads an object. What stays has none. With a count it stands for a group. */
+function Mark({ object: { action, reason }, count }: { readonly object: Pick<PlannedObject, 'action' | 'reason'>; readonly count?: number }) {
+  switch (action) {
+    case 'create': return <Badge icon="plus" tone="success" label="Created" count={count} focusable={false} />;
+    case 'change': return <Badge icon="pencil" tone="info" label="Changed" count={count} focusable={false} />;
+    case 'delete': return <Badge icon="minus" tone="error" label="Deleted" count={count} focusable={false} />;
+    case 'exists': return <Badge status="error" label={actionWord(action)} detail={reason} focusable={false} />;
+    case 'unknown': return <Badge icon="circle-help" label="Unknown" focusable={false} />;
+    default: return <Badge icon="lock" label={actionWord(action)} count={count} focusable={false} />;
+  }
+}
+
+const textOf = (value: Shown | undefined) => value ? shownText(value) || 'Empty' : 'Not set';
+/** What the cluster has where that is not what Helm stored. Of a value that is not told only a plan that says so knows it. */
+const differs = ({ change, stored, live }: PlannedField) => change === 'drift' || (change === 'changes' && live !== undefined && !live.masked && !stored?.masked && textOf(live) !== textOf(stored));
+function stepText({ change, stored, after }: PlannedField): string {
+  return change === 'order' ? 'Reordered' : change === 'drift' ? 'Kept' : stored?.masked || after?.masked ? '••' : `${textOf(stored)} → ${textOf(after)}`;
+}
+const Step = ({ field }: { readonly field: PlannedField }) => field.change !== 'changes' ? <Text tone="muted">{stepText(field)}</Text>
+  : field.stored?.masked || field.after?.masked ? <Masked label="Changed, value withheld" /> : <span className={styles.code}><Moved from={field.stored} to={field.after} /></span>;
+
+type RiskItem = ReturnType<typeof risksIn>[number];
+/** Each risk as a filter of the list. The lane has room for two, and the others are in a menu. */
+function Risks({ risks, picked, pick }: { readonly risks: readonly RiskItem[]; readonly picked: Risk | undefined; readonly pick: (risk: Risk | undefined) => void }) {
+  const lead = risks.slice(0, 2), chosen = risks.find(({ risk }) => risk === picked), shown = chosen && !lead.includes(chosen) ? [...lead.slice(0, 1), chosen] : lead, rest = risks.filter(item => !shown.includes(item));
+  const menu = useMenu(() => rest.map(({ risk, label }) => ({ kind: 'action', id: risk, label, onSelect: () => { pick(risk); } })));
+  return <>
+    {shown.map(({ risk, label }) => <Button key={risk} size="row" pressed={picked === risk} onClick={() => { pick(picked === risk ? undefined : risk); }}>{label}</Button>)}
+    {rest.length > 0 && <Button size="row" chevron {...menuTrigger(menu, 'risks')}>{`${rest.length} more`}</Button>}
+  </>;
+}
+
+type ChangesProps = { readonly plan: ChangePlan; readonly noun: Operation; readonly connection: Connection; readonly loss: Loss | undefined; readonly openText: (id: string) => void };
+export function Changes({ plan, noun, connection, loss, openText }: ChangesProps) {
+  const { objects, from, result, operation } = plan;
+  const [folded, setFolded] = useState<ReadonlyMap<string, boolean>>(new Map()), [only, setOnly] = useState<Risk>();
+  const reach = useMemo(() => reachIndex(plan.operation === 'uninstall' ? undefined : plan.reach), [plan]);
+  const risks = useMemo(() => risksIn(reach, objects.map(({ id }) => id)), [objects, reach]);
+  // Another plan may not have the risk that was looked at.
+  const picked = risks.some(({ risk }) => risk === only) ? only : undefined;
+  const rows = useMemo(() => {
+    // A binding can stay as it is while its role gets more rights.
+    const shown = objects.filter(({ id, action }) => (action !== 'same' || reach.of(id)) && !(operation === 'uninstall' && apart.has(action)) && (!picked || hasRisk(reach.of(id), picked)));
+    // The columns of a comparison leave no room for the rights, so they stand under the object.
+    const grown = (id: string) => operation !== 'install' && reach.of(id) !== undefined;
+    // An uninstall deletes nearly everything, so that alone singles out nothing.
+    const leads = ({ id, action }: PlannedObject) => (weighty.has(action) && !(operation === 'uninstall' && action === 'delete')) || isWeighty(reach.of(id)) || loss?.objects.includes(id) === true || loss?.later.includes(id) === true;
+    const sorted = shown.sort((a, b) => Number(leads(b)) - Number(leads(a)) || order.indexOf(a.action) - order.indexOf(b.action));
+    if (picked || sorted.length <= MANY) return rowsOf(sorted, grown);
+    const at = sorted.findIndex(object => !leads(object));
+    return at < 0 ? rowsOf(sorted, grown) : [...rowsOf(sorted.slice(0, at), grown), ...groupsOf(sorted.slice(at), grown, folded)];
+  }, [objects, operation, reach, loss, picked, folded]);
+  const fold = useCallback(({ id, open }: Group) => { setFolded(before => new Map(before).set(id, open)); }, []);
+  // The text of a new object is in the plan alone, and a large plan leaves some out.
+  const readable = useMemo(() => new Set(objects.filter(({ action, text }) => operation === 'rollback' || operation === 'uninstall' || text !== undefined || (operation === 'upgrade' && action !== 'create')).map(({ id }) => id)), [objects, operation]);
+  const columns = useMemo((): readonly DataTableColumn<Row>[] => [
+    { id: 'object', header: 'Object', fit: 'id', lead: 48, text: ({ group, object, field, more, rights }) => group ? group.kind : rights ? '' : field?.path ?? (more ? `+${more} more` : titleOf(object.ref)),
+      cell: ({ group, object, inside, field, more, rights }) => group ? <span className={styles.object}>
+        <Button size="row" variant="ghost" icon={group.open ? 'chevron-down' : 'chevron-right'} aria-expanded={group.open} onClick={() => { fold(group); }}>{group.kind}</Button><Mark object={group} count={group.objects.length} />
+      </span> : rights ? <span className={styles.field} data-inside={inside || undefined}><Reach reach={reach.of(object.id)!} grown={object.action !== 'create'} /></span> : field || more ? <span className={styles.field} data-inside={inside || undefined}>{field ? field.path.replace('spec.template.spec.', '') : `+${more} more`}</span> : <span className={styles.object} data-inside={inside || undefined}>
+        <Mark object={object} />{inside ? <MiddleEllipsis>{object.ref.name}</MiddleEllipsis> : <ResourceRef kind={object.ref.kind} name={object.ref.name} {...glyphOf(connection, object.ref)} />}
+        {loss?.objects.includes(object.id) && <Badge status="error" label={loss.sure ? 'Deletes data' : 'May delete data'} />}
+        {loss?.later.includes(object.id) && <Badge status="error" label={`Data deleted on ${undoOf(operation)}`} />}
+        {object.unsteady && <Badge status="attention" label="Renders differently each time" />}
+        {object.action !== 'exists' && (object.reason ?? (!object.tried && (object.action === 'create' || object.action === 'change'))) && <Badge icon="circle-help" label="Not tried" detail={object.reason} />}
+      </span> },
+    ...(from ? [{ id: 'change', header: revStep(from.revision, result), fit: 'flex', text: ({ field }) => field ? stepText(field) : '', cell: ({ field }) => field && <Step field={field} /> } satisfies DataTableColumn<Row>] : []),
+    ...(operation === 'install' && reach.some ? [{ id: 'reach', header: 'Reach', fit: 'fixed', width: 248, cell: ({ object }) => { const own = object && reach.of(object.id); return own && <Reach reach={own} />; } } satisfies DataTableColumn<Row>] : []),
+    ...(rows.some(({ field }) => field && differs(field)) ? [{ id: 'live', header: 'Live', fit: 'flex', text: ({ field }) => field && differs(field) ? field.live?.masked ? '••' : textOf(field.live) : '',
+      cell: ({ field }) => field && differs(field) && (field.live?.masked ? <Masked label="Live value differs, withheld" /> : <SideCell side={field.live} />) } satisfies DataTableColumn<Row>] : []),
+    { id: 'open', header: 'Text', hideHeader: true, fit: 'fixed', width: 40, cell: ({ object, field, more, rights }) => object && !field && !more && !rights && readable.has(object.id)
+      && <span className={styles.reveal}><IconButton icon="file-diff" size="row" label={`${object.text === undefined ? 'Stored' : 'Planned'} text of ${titleOf(object.ref)}`} onClick={() => { openText(object.id); }} /></span> },
+  ], [rows, from, result, operation, reach, connection, loss, readable, openText, fold]);
+  if (operation === 'uninstall' ? !objects.length && blockers(plan.checks).length > 0 : !isCompared(plan)) return <SectionCard title="Changes" actions={<Unknown word why="A check failed before the comparison" />} />;
+  const count = (action: PlannedAction) => objects.filter(item => item.action === action).length;
+  const history = plan.operation === 'uninstall' ? `${plan.options.keepHistory ? 'Keeps' : 'Deletes'} ${plural(plan.revisions, 'revision')}` : undefined;
+  return <SectionCard title="Changes" meta={history} actions={<>
+    <Risks risks={risks} picked={picked} pick={setOnly} />
+    <Marks added={count('create')} changed={count('change')} removed={count('delete')} /></>}>
+    {rows.length > 0 ? <DataTable label={`Changes of the ${noun}`} rows={rows} columns={columns} getRowKey={row => row.id} groupStart={({ field, more, rights }) => !field && !more && !rights} maxHeight={420} onRowActivate={({ group, object }) => { if (group) fold(group); else if (readable.has(object.id)) openText(object.id); }} />
+      : <Stack pad={12}><EmptyState compact icon="circle-check" title="No object changes" /></Stack>}
+  </SectionCard>;
+}

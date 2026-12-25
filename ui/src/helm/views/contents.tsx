@@ -1,8 +1,9 @@
-import { ResourceRef, type DataTableColumn } from '@omniviewdev/kit';
+import { MissingValue, ResourceRef, type DataTableColumn } from '@omniviewdev/kit';
 
-import type { Connection, Member, ReleaseAct } from './facts';
-import { glyphOf, stateOf, stepOf, stateWidth, titleOf } from './objects';
-import { Word } from './parts';
+import type { Connection, Member, ReleaseAct, Shown } from './facts';
+import { glyphOf, shownText, stateOf, stepOf, stateWidth, titleOf } from './objects';
+import { Masked, Word } from './parts';
+import styles from './views.module.css';
 import { type Face } from './words';
 
 const severity: Partial<Record<Face['role'], number>> = { error: 0, attention: 1, progress: 2 };
@@ -24,6 +25,24 @@ export const stateColumn = (members: readonly Member[]): DataTableColumn<Member>
   // Present, Minimum 2 or an address are facts without a verdict. A glyph on them would say nothing.
   cell: member => { const face = stateOf(member); return face.role === 'info' ? face.label : <Word face={face} />; },
 });
+
+/** The object of a row of differences, and the place in it. */
+export const fieldColumn = <T extends { readonly label: string; readonly path: string }>(): DataTableColumn<T> => ({
+  id: 'field', header: 'Object and field', fit: 'id', text: ({ label, path }) => label.length > path.length ? label : path,
+  cell: ({ label, path }) => <><div>{label}</div>{path && <div className={styles.path}>{path.replace('spec.template.spec.', '')}</div>}</>,
+});
+/** One side of such a row: a value, one that is withheld, none, or a word about the place. */
+export type Side = Shown | { readonly word: string } | undefined;
+export const word = (text: string): Side => ({ word: text });
+/** The mark of a withheld value takes the room of a short text. */
+export const sideText = (side: Side) => side === undefined ? '' : 'word' in side ? side.word : shownText(side, '••••');
+export function SideCell({ side, strong }: { readonly side: Side; readonly strong?: boolean }) {
+  if (side === undefined) return <MissingValue name="Not set" />;
+  if ('word' in side) return side.word;
+  return side.masked ? <Masked /> : side.text ? <span className={styles.code} data-strong={strong || undefined}>{side.text}</span> : <MissingValue name="Empty" />;
+}
+export const sideColumn = <T,>(id: string, header: string, read: (row: T) => Side, strong = false): DataTableColumn<T> =>
+  ({ id, header, fit: 'flex', text: row => sideText(read(row)), cell: row => <SideCell side={read(row)} strong={strong} /> });
 
 /** Nothing is known of the present state of any member, so a column for it would hold one repeated word. */
 export const hasState = (members: readonly Member[]) => members.some(item => item.relation === 'hook' || item.live.state !== 'unknown' || item.live.word !== undefined);

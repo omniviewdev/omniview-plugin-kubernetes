@@ -4,8 +4,8 @@ import type { ReactNode } from 'react';
 import { apiVersionOf, coverageLine, healthFaceOf, homeOf, managerWord, match, nameOf, valueOf, type Member, type ReleaseAct, type ReleaseFacts } from './facts';
 import { evidenceOf, glyphOf, isPod, releaseGlyph, titleOf, stateOf } from './objects';
 import { CopyRequest, HookDetails } from './parts';
-import { chartLine } from './standing';
-import { age, amount, clock, helmFace, rev, revRange, when, writeRequest } from './words';
+import { chartLine, headFace } from './standing';
+import { age, amount, clock, rev, revRange, when, writeRequest } from './words';
 
 const told = (events: readonly { readonly at: string; readonly reason: string; readonly message?: string | undefined }[]) =>
   events.map(({ at, reason, message }) => `${clock(at)} ${reason}${message ? `: ${message}` : ''}`).join(' · ') || 'None';
@@ -59,8 +59,8 @@ export function MemberInspector({ member, facts, act, onClose, children }: Inspe
 
 export function ReleaseInspector({ facts, act }: Inspecting) {
   const { connection, release, visual, head, deployed, health, manager } = facts;
-  return <InspectorPanel title={release.name} visual={releaseGlyph(connection, visual)} meta="Release" status={helmFace(head.status)} rows={[
-    { label: 'Latest', value: `${rev(head.number)} · ${head.status}` }, { label: 'Last deployed', value: deployed ? [rev(deployed.number), chartLine(deployed)].filter(Boolean).join(' · ') : 'None' },
+  return <InspectorPanel title={release.name} visual={releaseGlyph(connection, visual)} meta="Release" status={headFace(facts)} rows={[
+    { label: 'Latest', value: `${rev(head.number)} · ${headFace(facts).label}` }, { label: 'Last deployed', value: deployed ? [rev(deployed.number), chartLine(deployed)].filter(Boolean).join(' · ') : 'None' },
     { label: 'Workloads', value: healthFaceOf(health).label }, { label: 'Resources', value: [amount(facts.coverage.manifest), coverageLine(facts)].filter(Boolean).join(' · ') },
     ...(valueOf(manager) ? [{ label: 'Managed by', value: managerWord(manager) }] : []),
   ]}><Stack direction="row"><Button size="compact" icon="database" onClick={() => { act.setParams({ sheet: 'record' }); }}>Release record</Button></Stack></InspectorPanel>;

@@ -2,7 +2,7 @@ import type { PaneContextV1, SidebarContextV1, SidebarNodeV1, SidebarPaneHeaderV
 import { useLayoutEffect, useMemo, useSyncExternalStore } from 'react';
 
 import { ALL_NAMESPACES, homeIn, isLandingPage, useChosenConnection, useNamespaceScope } from './host';
-import { RELEASE_PAGE, RELEASE_VISUAL, RELEASES_PAGE } from './releases';
+import { INSTALL_PAGE, RELEASE_PAGE, RELEASE_VISUAL, releasePages, RELEASES_PAGE } from './releases';
 import { clusterEntries, summaryOf, useHelm, useHelmClosed, type Told } from './sidebar';
 import type { ReleaseName } from './views/facts';
 
@@ -46,9 +46,9 @@ function tellDrawn() {
 /** Whether this host draws the pane. It is known before the first paint: a layout effect says it. */
 export const useHasPane = () => useSyncExternalStore(subscribe, isDrawn);
 
-/** The release whose page is on screen. */
+/** The release that the page on screen is about. */
 export function useOpenRelease({ page, params: { namespace, name } }: SidebarContextV1['route']): ReleaseName | undefined {
-  return useMemo(() => page === RELEASE_PAGE && namespace && name ? { namespace, name } : undefined, [page, namespace, name]);
+  return useMemo(() => releasePages.includes(page) && namespace && name ? { namespace, name } : undefined, [page, namespace, name]);
 }
 
 function useCluster({ plugin, route, scope }: SidebarContextV1) {
@@ -70,10 +70,11 @@ function useHeader(context: PaneContextV1): SidebarPaneHeaderV1 | undefined {
   useLayoutEffect(tellDrawn, []);
   const asked = useCluster(context);
   const told = useHelmClosed({ ...asked, closed: context.open.length === 0 });
+  const { connection } = asked;
   return useMemo(() => {
     const status = summaryOf(told);
-    return status && { status };
-  }, [told]);
+    return status || connection ? { ...(status ? { status } : {}), ...(connection ? { actions: [{ id: 'install', label: 'Install chart…', icon: 'plus' as const, page: INSTALL_PAGE, connection }] } : {}) } : undefined;
+  }, [told, connection]);
 }
 
 export const helmPane: SidebarPaneV1 = { id: 'helm', title: 'Helm', icon: 'package', visual: RELEASE_VISUAL, nodes: treeOf(undefined, true), useTree, useHeader };

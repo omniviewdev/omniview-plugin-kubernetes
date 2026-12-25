@@ -227,9 +227,13 @@ export type ReleaseFacts = {
   readonly drift: readonly { readonly object: ObjectId; readonly path: string; readonly stored: Shown; readonly live: Shown }[];
   readonly manager: Known<Manager>;
   /** The newest revision has no result yet. Helm accepts no other write until it has one. */
-  readonly pending?: { readonly run?: { readonly label: string; readonly seen: boolean } | undefined } | undefined;
-  /** The revision to offer first in a rollback review, and what going back to it changes. */
-  readonly rollback?: { readonly to: number; readonly change: ChangeSet } | undefined;
+  readonly pending?: {
+    readonly run?: { readonly label: string; readonly seen: boolean } | undefined;
+    /** Nothing was heard of it for so long that its client may be gone. Only then is a recovery offered. */
+    readonly stuck: boolean; readonly since?: string | undefined;
+  } | undefined;
+  /** The revision to offer first in a rollback review. */
+  readonly rollback?: { readonly to: number } | undefined;
   /** A newer version of the same chart, from a source that is proven to be the chart's own. */
   readonly newer?: { readonly version: string } | undefined;
   /** Of a first install that failed: what was observed, oldest first. */
@@ -269,8 +273,9 @@ export type ReleaseAct = {
   readonly compareLive?: (() => void) | undefined;
   readonly upgrade?: (() => void) | undefined;
   readonly rollback?: ((to: number) => void) | undefined;
+  /** Opens the review of the recovery of an operation that has no result. */
+  readonly recover?: (() => void) | undefined;
   readonly install?: (() => void) | undefined;
-  readonly test?: (() => void) | undefined;
   readonly uninstall?: (() => void) | undefined;
   /** Shows the stored text of one object of the newest manifest. With `changed`, of both revisions that the history compares. */
   readonly openManifest?: ((id: ObjectId, changed?: boolean) => void) | undefined;
@@ -292,6 +297,8 @@ export type ReleaseRow = ReleaseName & {
   readonly unread?: string | undefined; readonly awaited?: boolean | undefined;
   /** Since when its source follows nothing. One row says it for the whole answer. */
   readonly quiet?: string | undefined;
+  /** Its operation has no result, and nothing was heard of it for long. */
+  readonly stuck?: boolean | undefined;
   /** It was here a moment ago, and storage no longer has it. */
   readonly removed?: boolean | undefined;
   readonly health: Known<HealthFact & { readonly title?: string | undefined; readonly detail?: string | undefined; readonly gaps?: string | undefined; readonly since?: string | undefined }>;
@@ -315,6 +322,8 @@ export type ReleaseListFacts = {
     readonly limited: readonly { readonly name: string; readonly access: 'by-name' | 'denied'; readonly needs: string }[];
   };
 };
+/** What a change of a release is about. Before an install and after an uninstall only the name is there. */
+export type ChangeFacts = Pick<ReleaseFacts, 'release' | 'connection'> & Partial<Pick<ReleaseFacts, 'head' | 'record' | 'pending'>>;
 export type ReleaseListAct = {
   readonly link: (release: ReleaseRow) => LinkTarget;
   readonly open: (release: ReleaseRow, tab?: ReleaseTab) => void;
@@ -325,6 +334,8 @@ export type ReleaseListAct = {
   readonly refresh?: (() => void) | undefined;
   readonly install?: (() => void) | undefined;
   readonly openRun?: ((release: ReleaseRow) => (() => void) | undefined) | undefined;
+  readonly upgrade?: ((release: ReleaseRow) => void) | undefined;
+  readonly uninstall?: ((release: ReleaseRow) => void) | undefined;
   /** Reads one release by its exact name where listing is not allowed. */
   readonly lookup?: ((namespace: string, name: string) => Known<{ readonly revision: number; readonly status: HelmStatus; readonly chart: string }>) | undefined;
 };
