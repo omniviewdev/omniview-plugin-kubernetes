@@ -273,6 +273,27 @@ func (q *drainQueue) whyEnded(err error) string {
 	return "The drain could not go on."
 }
 
+// drainEarlySays is why a drain ended before its Pods were chosen, and how it leaves the node.
+func drainEarlySays(err error, word, node string, cordoning, cordoned bool) string {
+	why := "."
+	if word != "" {
+		why = ": " + word + "."
+	}
+	left := " Nothing was changed."
+	switch {
+	case cordoned:
+		left = " Node " + node + " stays cordoned."
+	case cordoning && drainMutationDisposition(err) != "":
+		return "The answer of the API server was lost, so node " + node + " can be cordoned."
+	case cordoning && word != "Stopped":
+		return "Node " + node + " could not be cordoned" + why
+	}
+	if word == "Stopped" {
+		return "Stopped." + left
+	}
+	return "The Pods of node " + node + " could not be read" + why + left
+}
+
 // namesSay names a few and counts the others.
 func namesSay(names []string) string {
 	more := len(names) - drainNamed

@@ -480,7 +480,7 @@ func TestDrainTimeoutHasLimits(t *testing.T) {
 		if action.ID == "drain" {
 			require.JSONEq(t, "600", string(action.ParamsSchema.Properties["timeoutSeconds"].Default))
 			require.Greater(t, action.DeadlineSeconds, uint32(21000), "the drain says itself that its time is over")
-			require.Equal(t, "Cordons the node and evicts its pods: workloads can stop and emptyDir data can be lost. Force ignores disruption budgets.", action.Confirmation.Message)
+			require.Equal(t, "Cordons the node and evicts its pods: workloads can stop and emptyDir data can be lost. Force ignores disruption budgets. An evicted pod without an owner does not come back.", action.Confirmation.Message)
 			require.Equal(t, []any{sdkaction.EffectDestructive, sdkaction.CancellationStop}, []any{action.Effect, action.Cancellation})
 		}
 	}
@@ -645,6 +645,8 @@ func TestDrainThatCannotReadAnyMoreEndsAsUnknown(t *testing.T) {
 				s.run()
 				require.NoError(t, s.err)
 				require.Equal(t, sdkaction.EventUnknown, s.last().Type)
+				told := s.events[len(s.events)-2].Activity.Message
+				require.Equal(t, "Nobody can see any more what became of 1 Pod. Node worker stays cordoned.", told)
 				require.InDelta(t, c.after.Seconds(), time.Since(s.start).Seconds(), 1)
 				final := slices.IndexFunc(s.events, func(e nodeDrainEvent) bool { return e.Affected != nil && e.Affected.Final })
 				require.GreaterOrEqual(t, final, 0)
@@ -890,4 +892,62 @@ func TestDrainEvictsSomePodsSideBySide(t *testing.T) {
 		require.Equal(t, 10, most)
 		require.Contains(t, s.last().Error.Message, "27 of 28 Pods were evicted. Left: shop/db-")
 	})
+}
+
+// A host shows the last message of a run that failed. It says why, also when no Pod was chosen yet.
+func TestDrainThatEndsEarlySaysWhy(t *testing.T) {
+	forbidden := func(resource string) error {
+		return apierrors.NewForbidden(schema.GroupResource{Resource: resource}, "worker", errors.New("canary"))
+	}
+	const owner = `1 Pod has no owner that starts it again elsewhere: shop/debug. "Evict Pods without an owner" evicts such Pods. `
+	for name, c := range map[string]struct {
+		pods       []*corev1.Pod
+		verb, what string
+		nth        int
+		err        error
+		says       string
+		reason     string
+	}{
+		"a Pod without an owner":        {pods: []*corev1.Pod{testPodOnNode("debug", "shop", "worker", alone)}, says: owner + "Nothing was changed.", reason: "Refused"},
+		"one that came with the cordon": {verb: "patch", what: "nodes", nth: 1, says: owner + "No Pod was evicted. Node worker stays cordoned.", reason: "Refused"},
+		"no right to read":              {verb: "list", what: "pods", nth: 1, err: forbidden("pods"), says: "The Pods of node worker could not be read: Forbidden. Nothing was changed.", reason: "Forbidden"},
+		"no right to cordon":            {verb: "patch", what: "nodes", nth: 1, err: forbidden("nodes"), says: "Node worker could not be cordoned: Forbidden.", reason: "Forbidden"},
+		"no answer to the cordon":       {verb: "patch", what: "nodes", nth: 1, err: io.ErrUnexpectedEOF, says: "The answer of the API server was lost, so node worker can be cordoned."},
+		"unread after the cordon":       {verb: "list", what: "pods", nth: 2, err: unread(), says: "The Pods of node worker could not be read: ServiceUnavailable. Node worker stays cordoned.", reason: "ServiceUnavailable"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			siegeOf(t, func(t *testing.T) {
+				s := newSiege(t, nil, c.pods...)
+				n := 0
+				if c.verb != "" {
+					s.client.PrependReactor(c.verb, c.what, func(k8stesting.Action) (bool, runtime.Object, error) {
+						if n++; n != c.nth {
+							return false, nil, nil
+						}
+						if c.err == nil {
+							require.NoError(t, s.client.Tracker().Add(testPodOnNode("debug", "shop", "worker", alone)))
+						}
+						return c.err != nil, nil, c.err
+					})
+				}
+				s.run()
+				require.Error(t, s.err)
+				require.Empty(t, s.tries)
+				var last *resource.ActivityPresentation
+				for _, e := range s.events {
+					if e.Activity != nil {
+						last = e.Activity
+					}
+				}
+				require.Equal(t, c.says, last.Message)
+				require.True(t, slices.ContainsFunc(last.Run.Phases, func(p resource.ActivityPhase) bool {
+					return p.State == resource.ActivityFailed && p.Reason == c.reason
+				}), standsOf(last.Run))
+				if c.reason == "Refused" {
+					require.Equal(t, sdkaction.EventError, s.last().Type)
+					require.Equal(t, []string{"CONFLICT", c.says}, []string{s.last().Error.Code, s.last().Error.Message})
+				}
+			})
+		})
+	}
 }
