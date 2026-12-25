@@ -108,8 +108,8 @@ describe('CPU and memory on the Pod page', () => {
     expect(section(podSections(), 'usage')).toMatchObject({
       kind: 'stats',
       items: [
-        { label: 'CPU', value: '120 mCPU', note: '24% of the limit (500 mCPU)' },
-        { label: 'Memory', value: '96 MiB', note: '75% of the limit (128 MiB)', tone: 'warning' },
+        { label: 'CPU', value: '120 mCPU', note: '24% of limit (500 mCPU)' },
+        { label: 'Memory', value: '96 MiB', note: '75% of limit (128 MiB)', tone: 'warning' },
       ],
     });
   });

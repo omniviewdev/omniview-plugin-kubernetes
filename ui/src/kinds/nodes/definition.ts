@@ -2,7 +2,7 @@ import type { Cell } from '@omniviewdev/kit';
 import { nodeTabs } from '@omniviewdev/kubernetes-extension-points';
 
 import { nodePlacement } from '../../extensions/details';
-import { nodeBound } from '../../metrics/bounds';
+import { nodeReferences } from '../../metrics/bounds';
 import { useNodeUsage } from '../../metrics/usage';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, none, statusCell, textCell } from '../display';
@@ -87,7 +87,7 @@ export const nodeDefinition: KindDefinition<NodeRow> = {
   page: 'nodes',
   tile: { icon: 'server', tone: 'blue' },
   model: { row: nodeRow, rows: nodeRows, searchText: nodeSearchText, record: nodeRecord },
-  metrics: { before: 'version', bound: (row, resource) => nodeBound(nodeRecord(row), resource) },
+  metrics: { before: 'version', references: (row, resource) => nodeReferences(nodeRecord(row), resource) },
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     // 179 px holds the longest state word of a Node, `Scheduling disabled`, with its glyph (the mock's worksheet: 7.2 px a character plus 42).

@@ -1,4 +1,4 @@
-import type { Cell, IconName, KindTileTone, LinkTarget, MenuItem, PageOperation } from '@omniviewdev/kit';
+import type { Cell, IconName, KindTileTone, LinkTarget, MenuItem, PageOperation, MeterReference } from '@omniviewdev/kit';
 import type { ListFilterCatalog, MenuOutlet, ConnectionSettingsV1, DetailSection, DetailTab, DetailView, PanelHostV1, RouteV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { typeVisualKey, type HostRecord, type ResolvedResourceTarget, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import type { ComponentType, ReactNode } from 'react';
@@ -6,7 +6,6 @@ import type { ComponentType, ReactNode } from 'react';
 import type { ObjectPlacement } from '../extensions/details';
 import type { LocatedObject } from '../extensions/object';
 import type { PageGraph } from '../history/pageGraph';
-import type { Bound } from '../metrics/bounds';
 import type { Resource } from '../metrics/words';
 import type { TemplateSubject } from '../podspec/subject';
 import type { KindUsedBy } from '../related/plan';
@@ -120,7 +119,7 @@ export type KindDefinition<TRow extends KindRow> = {
   /** CPU and Memory columns (`../metrics/`): the column they stand before, and what a row's usage is measured against. */
   readonly metrics?: {
     readonly before: string;
-    readonly bound: (row: TRow, resource: Resource) => Bound | undefined;
+    readonly references: (row: TRow, resource: Resource) => readonly MeterReference[];
   };
   readonly list: {
     /** The plugin's own items of a row's context menu (the contract's `rowMenu`), made when the menu opens. */
