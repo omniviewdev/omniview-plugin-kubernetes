@@ -50,7 +50,7 @@ const (
 )
 
 // errAnotherContainer refuses, or ends, the log of a container that has been replaced under its name. It is one to try again: the pod watch gives the source
-// its new instance, which the SDK then opens in its place.
+// its new instance, which the SDK then opens in its place. A stream that has said the gap does not end with it (lose).
 var errAnotherContainer = resourcev2.NewError("UNAVAILABLE", "")
 
 // podReads shares one read of a Pod among the streams that ask about it at one moment. An answer is given only to a stream whose own end came before the read
@@ -231,7 +231,7 @@ func (f *containerFollow) keep(line []byte) []byte {
 	}
 	// What was shown stays; the source says that it restarted, and reads the container that has the name from its start.
 	if f.short && f.another(ts) {
-		f.end = errAnotherContainer
+		f.end = io.EOF
 		return f.said(lostText)
 	}
 	switch {
@@ -348,9 +348,10 @@ func (f *containerFollow) pursue(cause error, partial []byte) {
 			f.end = cause
 			return
 		}
-		// A container that the pod watch has told to be replaced, or to have ended, stays so: only one it still names as running is asked about.
+		// A container that the pod watch has told to be replaced stays so, and one it has told to have ended explains a stream that ended cleanly. One it
+		// still names as running, or a stream that was cut, is asked about before the log is read again by name.
 		fate, known := f.seen()
-		if !known || fate.instance == f.req.instance && fate.running || fate.instance == "" {
+		if !known || fate.instance == f.req.instance && (fate.running || !clean) || fate.instance == "" {
 			// The watch may be about to tell of the end of a stream that ended cleanly.
 			if clean && f.tries == 0 {
 				continue
@@ -487,10 +488,11 @@ func (f *containerFollow) replacedByLog(fate containerFate) bool {
 	return timed && (!fate.restarted || time.Unix(0, ts).After(after.Add(time.Second)))
 }
 
-// lose says that the rest of the container's log is lost, after whatever is still to be taken.
+// lose says that the rest of the container's log is lost, after whatever is still to be taken, and ends the stream of that container for good: cleanly, so that
+// the session does not open the same container again, which would say the gap a second time. It waits for the new instance that the pod watch gives it.
 func (f *containerFollow) lose() {
 	f.say(lostText)
-	f.end = errAnotherContainer
+	f.end = io.EOF
 }
 
 // options are those of a read of the log from the point on: the current log, or the previous.
@@ -620,15 +622,23 @@ func (f *containerFollow) wait(d time.Duration) bool {
 }
 
 // opened is the stream of a followed container as it was opened: body where the name still stands for that container. Where another stands there, it is the
-// previous log, where that is the container's, or the line that says of the gap for a stream that resumes; a first open with neither is one to try again. No
-// Pod is read for it where the pod watch knows the container: the previous log tells what the watch has not.
-func (f *containerFollow) opened(body io.ReadCloser) (io.ReadCloser, error) {
+// previous log, where that is the container's, or the line that says of the gap for a stream that resumes; a first open with neither is one to try again. pod
+// is the Pod as it was read after body was opened, where the source is of one Pod. Without it, one is read only where the pod watch does not know the
+// container, or still names it as running for a stream that is opened again: the watch does not explain why the earlier one ended.
+func (f *containerFollow) opened(body io.ReadCloser, pod *corev1.Pod) (io.ReadCloser, error) {
 	f.uid = f.req.pod
 	fate, known := f.seen()
-	if !known {
-		// A Pod that cannot be read says nothing of its containers: the log is read by name.
+	switch {
+	case pod != nil:
+		if read, ok := fateInPod(pod, f.req.target.container); ok {
+			fate, known = read, true
+		}
+	case !known || f.req.resume != nil && fate.instance == f.req.instance && fate.running:
+		// A Pod that cannot be read says nothing of its containers: what the watch has told, or the log by name, is what there is.
 		f.ended = f.k.gets.mark()
-		fate, known, _ = f.look()
+		if read, ok, _ := f.look(); ok {
+			fate, known = read, true
+		}
 	}
 	if f.uid == "" && known {
 		f.uid = fate.pod

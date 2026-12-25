@@ -145,7 +145,8 @@ func (k *logKind) stream(base context.Context, log logging.Logger, req openReque
 			if err != nil {
 				return err
 			}
-			if _, err := stillNamed(nativeCtx, client, req); err != nil {
+			pod, err := stillNamed(nativeCtx, client, req)
+			if err != nil {
 				_ = body.Close()
 				return err
 			}
@@ -153,7 +154,7 @@ func (k *logKind) stream(base context.Context, log logging.Logger, req openReque
 			switch {
 			case req.follows():
 				follow := &containerFollow{k: k, log: log, ctx: nativeCtx, stop: r.stop, client: client, req: req, attach: r.attach}
-				if r.body, err = follow.opened(body); err != nil {
+				if r.body, err = follow.opened(body, pod); err != nil {
 					return err
 				}
 				r.reader = follow

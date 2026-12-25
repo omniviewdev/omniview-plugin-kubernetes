@@ -7,9 +7,11 @@ import (
 	"net/url"
 	"runtime"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -70,6 +72,8 @@ type workloadRig struct {
 	kubelet *fakeKubelet
 	clock   *timeutil.FakeClock // the plugin's: the bound of a replay count, and the backoff of a watch
 	h       *logtest.Harness
+	// changes is held while the session is not given what the catalog tells of.
+	changes sync.Mutex
 }
 
 // newWorkloadRig makes a cluster of the Deployment "web" with its one ReplicaSet "web-a", these pods, and a log
@@ -105,10 +109,40 @@ func newRig(t *testing.T, api *fakeAPI, pods ...*corev1.Pod) *workloadRig {
 	registered := registration(lease.lend, r.clock, replayCountBound)
 	opts := []logtest.Option{logtest.WithKind(kindContainer, registered.Kinds[kindContainer])}
 	for key, resource := range registered.Resources {
+		resource.Resolve = r.heldBack(resource.Resolve)
 		opts = append(opts, logtest.WithResource(key, resource))
 	}
 	r.h = logtest.New(t, opts...)
 	return r
+}
+
+// holdChanges keeps the session from being given any change of its catalog until the returned func is called. The plugin knows of them all the same.
+func (r *workloadRig) holdChanges() func() {
+	r.changes.Lock()
+	return sync.OnceFunc(r.changes.Unlock)
+}
+
+func (r *workloadRig) heldBack(resolve logsv2.SourceResolver) logsv2.SourceResolver {
+	return func(ctx *types.PluginContext, req logsv2.ResolveRequest) (*logsv2.ResolveResult, error) {
+		result, err := resolve(ctx, req)
+		if err != nil || result.Events == nil {
+			return result, err
+		}
+		in, out := result.Events, make(chan logsv2.SourceEvent)
+		go func() {
+			defer close(out)
+			for event := range in {
+				r.changes.Lock()
+				r.changes.Unlock() //nolint:staticcheck // It only waits until the changes are let.
+				select {
+				case out <- event:
+				case <-ctx.Context.Done():
+				}
+			}
+		}()
+		result.Events = out
+		return result, nil
+	}
 }
 
 // logs gives every container of the pods a log, with no line in it.

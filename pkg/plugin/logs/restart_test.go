@@ -3,6 +3,7 @@ package logs
 import (
 	"io"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -141,6 +142,7 @@ func TestTheEndOfAFollowStreamIsTheEndOfTheSourceOnlyWhenItsContainerWillNotRun(
 		{"it exited with 0 and the pod restarts its containers whatever they exit with", testPod("web-1", exited("app", 0)), "app", true},
 		{"it waits to be started again in a back-off", testPod("web-1", crashLooping("app", "Error", 1)), "app", true},
 		{"a new container has replaced it", testPod("web-1", restarted("app", 2, "Error", 1)), "app", true},
+		{"a new container has replaced it and the log of the one before is gone: the gap is said", testPod("web-1", restarted("app", 2, "Error", 1)), "app", false},
 		{"it failed and the pod restarts the containers that fail", testPod("web-1", onFailure, exited("app", 1)), "app", true},
 		{"it succeeded and the pod restarts the containers that fail", testPod("web-1", onFailure, exited("app", 0)), "app", false},
 		{"it failed and the pod never restarts its containers", testPod("web-1", never, exited("app", 1)), "app", false},
@@ -167,7 +169,12 @@ func TestTheEndOfAFollowStreamIsTheEndOfTheSourceOnlyWhenItsContainerWillNotRun(
 			if tc.pod != nil {
 				r.kubelet.setPod(tc.pod)
 			}
-			c.current.exit()
+			followed := c.current
+			// A container that has another under its name has a previous log, unless the case says it is gone.
+			if tc.name == "a new container has replaced it" {
+				r.kubelet.rotate(c)
+			}
+			followed.exit()
 
 			body, err := io.ReadAll(stream)
 
@@ -180,6 +187,9 @@ func TestTheEndOfAFollowStreamIsTheEndOfTheSourceOnlyWhenItsContainerWillNotRun(
 				assert.Empty(t, coded.Message, "it carries its class and no text")
 			} else {
 				require.NoError(t, err, "the end of the stream is the end of the source")
+				if strings.HasSuffix(tc.name, "the gap is said") {
+					assert.Contains(t, string(body), lostText)
+				}
 			}
 			assert.LessOrEqual(t, len(r.kubelet.Gets()), 8, "the pod is read a bounded number of times")
 			require.NoError(t, stream.Close())
