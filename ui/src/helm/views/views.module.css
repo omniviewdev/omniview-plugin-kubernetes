@@ -143,6 +143,15 @@
     gap: var(--ov-spacing-4);
   }
 
+  /* A group with its chevron: the button's own inset stands before the text of the column. */
+  .folded {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ov-spacing-4);
+    max-inline-size: calc(100% + var(--ov-spacing-8));
+    margin-inline-start: calc(-1 * var(--ov-spacing-8));
+  }
+
   /* The box of a row alone: its words name it, and the row shows them already. */
   .box {
     display: block;

@@ -52,15 +52,15 @@ function columnsOf(plugin: string, now: string, fetched: ReadonlyMap<string, str
   // Nothing is sorted by a press: the charts have an order of their own.
   return [
     { id: 'pick', header: 'Select', fit: 'fixed', width: 34, hideHeader: true, required: true, cell: pick },
-    { id: 'name', header: 'Chart', fit: 'id', lead: 72, text: line => line.group ? line.chart ?? 'Unknown' : `   ${line.name}`, cell: line => line.group
-      ? <span className={styles.mark}><Button variant="ghost" size="row" icon={line.group.open ? 'chevron-down' : 'chevron-right'} aria-expanded={line.group.open} onClick={() => { toggle(line.key); }}>{line.chart ?? 'Unknown'}</Button>{line.deprecated && <Badge icon="triangle-alert" tone="warning" label="Deprecated" />}</span>
+    { id: 'name', header: 'Chart', fit: 'id', lead: 40, text: line => line.group ? line.chart ?? 'Unknown' : `${' '.repeat(5)}${line.name}`, cell: line => line.group
+      ? <span className={styles.folded}><Button variant="ghost" size="row" icon={line.group.open ? 'chevron-down' : 'chevron-right'} aria-expanded={line.group.open} onClick={() => { toggle(line.key); }}>{line.chart ?? 'Unknown'}</Button>{line.deprecated && <Badge icon="triangle-alert" tone="warning" label="Deprecated" />}</span>
       : <span className={styles.unfolded}><IdentityCell name={line.name} to={releaseIn(plugin, line.cluster, line)} lead={<ResourceGlyph {...releaseVisual} visual={line.visual} size={20} tone="blue" />} /></span> },
     { id: 'change', header: 'Version', fit: 'fixed', width: 112, cell: line => !line.version ? <MissingValue name="No version" reason={line.unread} /> : line.group ? <Versions plugin={plugin} line={line} /> : line.version },
     { id: 'cluster', header: 'Releases', fit: 'fixed', width: 144, required: true, text: line => line.group ? sizeOf(line.group) : clusterText(line, now), cell: line => line.group ? sizeOf(line.group) : clusterCell(line, now) },
     { id: 'step', header: 'Step', fit: 'fixed', width: 124, required: true, cell: line => line.group && <Step word={line.verdict} /> },
     { id: 'source', header: 'Source', fit: 'flex', text: sourcesOf, cell: line => !line.group ? null : line.offers.length ? sourcesOf(line) : <MissingValue name="No source" /> },
     { id: 'namespace', header: 'Namespace', fit: 'flex', text: line => line.group ? '' : line.namespace, cell: line => line.group ? null : line.namespace },
-    { id: 'age', header: 'Index age', fit: 'fixed', width: 96, cell: line => { const at = line.from && fetched.get(line.from.source); return !line.group ? null : at ? age(at, now) : <MissingValue name={line.offers.length ? 'Source not known' : 'No index'} />; } },
+    { id: 'age', header: 'Index age', fit: 'fixed', width: 96, defaultHidden: true, cell: line => { const at = line.from && fetched.get(line.from.source); return !line.group ? null : at ? age(at, now) : <MissingValue name={line.offers.length ? 'Source not known' : 'No index'} />; } },
     { id: 'review', header: 'Review', fit: 'fixed', width: 132, hideHeader: true, required: true, cell: line => {
       if (unclear(line)) return <Button size="row" onClick={() => { choose(line.group?.rows ?? [line]); }}>Choose source</Button>;
       const review = line.group ? undefined : reviewOf(plugin, line);
