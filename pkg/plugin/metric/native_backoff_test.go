@@ -159,7 +159,7 @@ func TestNativeAbsentMetricsAPIIsProbedOncePerBackoffWindow(t *testing.T) {
 	}
 
 	// The API goes away again. It had answered, so namespaces are read in
-	// parallel and up to 4 of them find out before the first failure stops the
+	// parallel and up to 8 of them find out before the first failure stops the
 	// rest.
 	api.setServe(nativeRefuses(http.StatusNotFound, "NotFound"))
 	answered := api.total()
