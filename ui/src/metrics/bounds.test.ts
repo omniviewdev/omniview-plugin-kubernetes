@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { hostRecord } from '../kinds/testing';
 
-import { podReferences } from './bounds';
+import { podReferences, podUnbounded } from './bounds';
 
 // What a Pod's usage is a share of, from its object.
 
@@ -10,6 +10,10 @@ const pod = (spec: object) => hostRecord({ metadata: { name: 'web', namespace: '
 const limited = (cpu: string, extra: object = {}) => ({ resources: { limits: { cpu } }, ...extra });
 
 describe("what a Pod's usage is read against", () => {
+  it('says that requests and limits are not known where the containers are not there to say', () => {
+    expect(podUnbounded(hostRecord({ metadata: { name: 'web' }, spec: {} }), 'cpu')).toBe('Requests and limits are not known.');
+  });
+
   it('counts the app containers and the sidecars, and no init container that ends before they run', () => {
     const record = pod({ containers: [limited('200m')], initContainers: [limited('2'), limited('100m', { restartPolicy: 'Always' })] });
 

@@ -10,12 +10,16 @@ import { podDetail } from '../pod/data/object';
 import * as read from '../pod/data/usePod';
 import { usePodPage } from '../pod/usePodPage';
 
+import { usePodHistory } from './usage';
+
 // The CPU and memory of the Pod's page and of a Node's, as the pages' own hooks draw them from what the host's signals answer.
 
 const host = vi.hoisted(() => ({
   asked: [] as unknown[],
   current: {} as Record<string, unknown>,
   history: {} as Record<string, unknown>,
+  last: {} as Record<string, unknown>,
+  off: false,
   phase: 'ready' as string,
 }));
 
@@ -36,6 +40,8 @@ vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
         stale: false,
         resultOf: (_subject, signal) => results[signal] as SignalResult | undefined,
         refresh: () => undefined,
+        off: host.off,
+        lastOf: (_subject, signal) => host.last[signal] as ReturnType<SignalQuery['lastOf']>,
       };
     },
   };
@@ -75,6 +81,12 @@ function podSections(): readonly DetailSection[] {
     retry: async () => undefined,
     refresh: async () => undefined,
   } as never);
+  return overviewSections();
+}
+
+const BARE = hostRecord({ metadata: { name: 'web', namespace: 'shop' }, spec: { containers: [{ name: 'app', image: 'nginx' }] }, status: { phase: 'Running' } });
+
+function overviewSections(): readonly DetailSection[] {
   const context: ContextV1 = { plugin: 'kubernetes', route: { page: 'pod', connection: 'kind-test', params: { namespace: 'shop', name: 'web' } } };
   const { result } = renderHook(() => usePodPage(context));
   const overview = result.current.source.view?.tabs.overview;
@@ -98,20 +110,60 @@ const charts = (sections: readonly DetailSection[]) => sections.filter((candidat
 beforeEach(() => {
   host.asked.length = 0;
   host.phase = 'ready';
+  host.last = {};
+  host.off = false;
   host.current = { 'cpu.usage': series([0.12]), 'memory.working_set': series([96 * 1024 ** 2]) };
   host.history = both(series([0.1, 0.2]));
 });
 afterEach(cleanup);
 
 describe('CPU and memory on the Pod page', () => {
+  /** The items of the usage section, each with its amounts in the words the meter says. */
+  const usage = (sections: readonly DetailSection[] = podSections()) => {
+    const found = section(sections, 'usage');
+    return found?.kind === 'meters'
+      ? found.items.map(({ label, value, references, format, note, pending, age }) => ({ label, value: value === undefined ? undefined : format(value), against: references?.map(({ name, value }) => `${name} ${format(value)}`), note, pending, age }))
+      : undefined;
+  };
+
   it('says what is used now against what bounds it', () => {
-    expect(section(podSections(), 'usage')).toMatchObject({
-      kind: 'stats',
-      items: [
-        { label: 'CPU', value: '120 mCPU', note: '24% of limit (500 mCPU)' },
-        { label: 'Memory', value: '96 MiB', note: '75% of limit (128 MiB)', tone: 'warning' },
-      ],
-    });
+    expect(usage()).toEqual([
+      { label: 'CPU', value: '120 mCPU', against: ['Request 100 mCPU', 'Limit 500 mCPU'] },
+      { label: 'Memory', value: '96 MiB', against: ['Request 64 MiB', 'Limit 128 MiB'] },
+    ]);
+  });
+
+  it('says that a Pod has neither, in place of a share', () => {
+    host.current = { 'cpu.usage': series([0.001]), 'memory.working_set': series([2 * 1024 ** 2]) };
+    vi.mocked(read.usePod).mockReturnValue({ state: { kind: 'loaded' }, failure: undefined, pod: podDetail(BARE), record: BARE, currentRecord: BARE, deleted: false, live: true, refreshing: false, connect: async () => undefined, retry: async () => undefined, refresh: async () => undefined } as never);
+
+    expect(usage(overviewSections())).toMatchObject([{ value: '1 mCPU', note: 'No request or limit.' }, { value: '2 MiB', note: 'No request or limit.' }]);
+  });
+
+  /** The notes of the usage of a Pod of these containers. */
+  const notes = (containers: ReadonlyArray<object> | undefined) => {
+    const of = hostRecord({ metadata: { name: 'web', namespace: 'shop' }, spec: containers === undefined ? {} : { containers }, status: { phase: 'Running' } });
+    vi.mocked(read.usePod).mockReturnValue({ state: { kind: 'loaded' }, failure: undefined, pod: podDetail(of), record: of, currentRecord: of, deleted: false, live: true, refreshing: false, connect: async () => undefined, retry: async () => undefined, refresh: async () => undefined } as never);
+    return usage(overviewSections())?.map(({ note }) => note);
+  };
+
+  it('does not say a Pod has no request or limit when one of its containers has', () => {
+    const limited = { name: 'app', image: 'nginx', resources: { limits: { cpu: '1' } } };
+    expect(notes([limited, { name: 'proxy', image: 'envoy' }])).toEqual(['Not every container has a request or limit.', 'No request or limit.']);
+  });
+
+  it('keeps the history charts the page has shown when live metrics are switched off, so that nothing under them moves', () => {
+    const page = renderHook(() => usePodHistory('kubernetes', RECORD));
+    const drawn = () => page.result.current.map((given) => ({ id: given.id, kind: given.kind, title: given.title, points: given.kind === 'chart' ? given.series[0]?.points.length : undefined }));
+    const before = drawn();
+    expect(before.map(({ kind }) => kind)).toEqual(['chart', 'chart']);
+
+    host.off = true;
+    host.phase = 'idle';
+    host.history = {};
+    page.rerender();
+
+    expect(drawn()).toEqual(before.map((chart) => ({ ...chart, title: `${chart.title} · live metrics off` })));
   });
 
   it('a Pod with a shared data source draws both lines', () => {
@@ -128,7 +180,7 @@ describe('CPU and memory on the Pod page', () => {
     expect(charts(sections)).toEqual([expect.objectContaining({ id: 'history', title: 'Last hour', needsSource: 'metrics' })]);
     // The chart as it would be drawn, with no reading: the host draws its way in at that height.
     expect(charts(sections)[0]).toMatchObject({ series: [{ id: 'cpu', points: [] }], thresholds: [{ value: 0.1, label: 'Request 100 mCPU' }, { value: 0.5, label: 'Limit 500 mCPU' }] });
-    expect(section(sections, 'usage')).toMatchObject({ items: [{ value: '120 mCPU' }, { value: '96 MiB' }] });
+    expect(section(sections, 'usage')).toMatchObject({ items: [{ value: 0.12 }, { value: 96 * 1024 ** 2 }] });
   });
 
   it('leaves to the source what it has none of, or cannot answer, and says of the rest in words', () => {
@@ -168,19 +220,42 @@ describe('CPU and memory on the Pod page', () => {
 
   it('says no metrics server, a refusal and still reading apart, with no value of 0', () => {
     host.history = both(refused('unsupported'));
-    const notes = () => section(podSections(), 'usage');
 
     host.current = both(refused('unsupported'));
-    expect(notes()).toMatchObject({ items: [{ note: 'No metrics server in this cluster.' }, { note: 'No metrics server in this cluster.' }] });
+    expect(usage()).toMatchObject([{ note: 'No metrics server in this cluster.' }, { note: 'No metrics server in this cluster.' }]);
     cleanup();
     host.current = both(refused('denied'));
-    expect(notes()).toMatchObject({ items: [{ note: 'The cluster refused this metrics read.' }, {}] });
+    expect(usage()).toMatchObject([{ note: 'The cluster refused this metrics read.' }, {}]);
     cleanup();
     host.current = {};
     host.phase = 'loading';
-    expect(notes()).toMatchObject({ items: [{ note: 'Still reading.' }, { note: 'Still reading.' }] });
-    expect(notes()).not.toHaveProperty('items.0.value');
-    expect(notes()).not.toHaveProperty('items.1.value');
+    expect(usage()).toMatchObject([{ pending: true, value: undefined }, { pending: true, value: undefined }]);
+  });
+
+  it('says live metrics are off, of the value and of the history, where the person switched them off', () => {
+    host.current = {};
+    host.history = {};
+    host.phase = 'idle';
+    host.off = true;
+
+    expect(usage()).toMatchObject([{ note: 'Live metrics are off.', value: undefined }, { note: 'Live metrics are off.', value: undefined }]);
+    cleanup();
+    expect(section(podSections(), 'history')).toMatchObject({ rows: [{ label: 'History', cell: { text: 'Live metrics are off.' } }] });
+  });
+
+  it('shows what this window last read of the Pod while there is no answer, and when it was read once it is old', () => {
+    vi.useFakeTimers({ now: new Date(2026, 11, 25, 13, 31, 0) });
+    host.current = {};
+    host.phase = 'loading';
+    const readAt = new Date(2026, 11, 25, 13, 29, 5).getTime();
+    host.last = { 'cpu.usage': { result: series([0.25]), readAt, old: true }, 'memory.working_set': { result: series([32 * 1024 ** 2]), readAt: Date.now(), old: false } };
+
+    // A time, not an age: nothing draws it again, and it stays true.
+    expect(usage()).toMatchObject([{ value: '250 mCPU', age: 'at 13:29', pending: undefined }, { value: '32 MiB', age: undefined, pending: undefined }]);
+    cleanup();
+    host.last = { 'cpu.usage': { result: series([0.25]), readAt: new Date(2026, 11, 24, 23, 58, 0).getTime(), old: true } };
+    expect(usage()).toMatchObject([{ value: '250 mCPU', age: 'at 2026-12-24 23:58' }, { pending: true }]);
+    vi.useRealTimers();
   });
 
   it('reads the current values every 15 seconds and an hour of history every minute, of its own Pod', () => {
@@ -196,10 +271,18 @@ describe('CPU and memory on the Pod page', () => {
 });
 
 describe('CPU and memory on a Node page', () => {
+  it('says that what a Node can allocate is not reported, and nothing of requests', () => {
+    const useSections = nodeDefinition.detail!.useSections!;
+    const bare = hostRecord({ metadata: { name: 'worker' }, status: {} }, undefined, 'k8s:/nodes');
+    const { result } = renderHook(() => useSections({ graph: undefined, pluginID: 'kubernetes', shown: bare, record: bare, target: undefined }));
+
+    expect(result.current.sections).toMatchObject([{ items: [{ note: 'Allocatable amount not reported.' }, { note: 'Allocatable amount not reported.' }] }]);
+  });
+
   it('says what is used now against what can be allocated', () => {
     host.current = { 'cpu.usage': series([3.8]), 'memory.working_set': series([2 * 1024 ** 3]) };
 
-    expect(nodeSections()).toMatchObject([{ id: 'usage', items: [{ value: '3.8 cores', note: '95% of allocatable (4 cores)', tone: 'error' }, { value: '2 GiB', note: '25% of allocatable (8 GiB)' }] }]);
+    expect(nodeSections()).toMatchObject([{ id: 'usage', kind: 'meters', items: [{ value: 3.8, references: [{ role: 'ceiling', name: 'Allocatable', value: 4 }] }, { value: 2 * 1024 ** 3, references: [{ name: 'Allocatable', value: 8 * 1024 ** 3 }] }] }]);
   });
 
   it('a Node page asks for no range', () => {

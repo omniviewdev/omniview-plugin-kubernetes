@@ -26,6 +26,7 @@ export function MetricCell<TRow>({ resource, metrics, row }: MetricCellProps<TRo
       label={resource.label}
       size="micro"
       valuePlace="above"
+      age={read.kind === 'value' ? read.age : undefined}
       valueText={value === undefined ? undefined : format(value)}
       max={max}
       parts={parts}

@@ -17,7 +17,7 @@ import { deletedTitle } from '../kinds/detail/text';
 import { objectTabContent, unfollowedOperation } from '../kinds/detail/view';
 import { podDefinition } from '../kinds/pods/definition';
 import type { KindFailureKind } from '../kinds/state';
-import { podReferences } from '../metrics/bounds';
+import { podReferences, podUnbounded } from '../metrics/bounds';
 import { usePodHistory, useUsageNow } from '../metrics/usage';
 import type { PodSubject } from '../podspec/subject';
 import { containersTab } from '../podspec/tab/view';
@@ -107,7 +107,7 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
   const view = usePod({ pluginID: plugin, connectionID: connection.chosen?.id, namespace, name });
   const { pod, record, state, connect } = view;
   const forward = usePodForward({ plugin, panel, record, pod, name });
-  const usageNow = useUsageNow(plugin, record, podReferences);
+  const usageNow = useUsageNow(plugin, record, podReferences, podUnbounded);
   const usageHistory = usePodHistory(plugin, record);
   useEffect(() => {
     if (state.kind === 'disconnected') {

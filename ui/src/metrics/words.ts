@@ -1,5 +1,5 @@
-import { formatUnit, type MeterReference, type SignalStatus, type UnitId } from '@omniviewdev/kit';
-import type { SignalResult } from '@omniviewdev/runtime/ui/v2';
+import { formatTime, formatUnit, type MeterReference, type SignalStatus, type UnitId } from '@omniviewdev/kit';
+import type { SignalQuery, SignalResult } from '@omniviewdev/runtime/ui/v2';
 
 // What the pages say of CPU and memory: the signals they read, and why a value is not there. A value that is absent is a dash with its reason, never 0.
 
@@ -14,6 +14,8 @@ export const SIGNALS: readonly string[] = RESOURCES.map(({ signal }) => signal);
 
 const NO_SAMPLE = 'No sample (not running, or older than 2 minutes).';
 export const UNREAD = 'Could not be read.';
+/** The person switched live values off, and nothing is held to show in place of one. */
+export const OFF = 'Live metrics are off.';
 
 /** Why a current value is not there. `ok` is here for an answer with no number in it. */
 export const CURRENT_WORDS: Readonly<Record<SignalStatus, string>> = {
@@ -35,13 +37,30 @@ export function amount(value: number, unit: UnitId): string {
 /** What is known of one current value: still being read, the value, or why there is none. */
 export type MetricRead =
   | { readonly kind: 'pending' }
-  | { readonly kind: 'value'; readonly value: number }
+  | { readonly kind: 'value'; readonly value: number; readonly age?: string }
   | { readonly kind: 'none'; readonly reason: string };
 
 /** A current value as the host answered it. */
 export function currentRead({ status, series }: SignalResult): MetricRead {
   const value = status === 'ok' ? series[0]?.values[0] : undefined;
   return value === undefined || value === null ? { kind: 'none', reason: CURRENT_WORDS[status] } : { kind: 'value', value };
+}
+
+/** When an old value was read, after "Read": the clock, with the day where that is not today. A time, not an age, which would have to be drawn again to stay true. */
+export function readWhen(readAt: number): string {
+  const day = formatTime(readAt, 'date');
+  const clock = formatTime(readAt, 'time').slice(0, 5);
+  return day === formatTime(Date.now(), 'date') ? `at ${clock}` : `at ${day} ${clock}`;
+}
+
+/** The value this window last read of a current value, for where no read answers: with when it was read once it is old. */
+export function lastRead(last: ReturnType<SignalQuery['lastOf']>): { readonly value: number; readonly age?: string } | undefined {
+  const read = last === undefined ? undefined : currentRead(last.result);
+  if (last === undefined || read?.kind !== 'value') {
+    return undefined;
+  }
+
+  return last.old ? { value: read.value, age: readWhen(last.readAt) } : { value: read.value };
 }
 
 /**

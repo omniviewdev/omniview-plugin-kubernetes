@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useSyncExternalStore, type RefObject } from
 
 import type { KindDefinition, KindRow } from '../kinds/definition';
 
-import { currentRead, SIGNALS, UNREAD, type MetricRead } from './words';
+import { currentRead, lastRead, OFF, SIGNALS, UNREAD, type MetricRead } from './words';
 
 // The CPU and memory of a list's rows. The host draws the table, so the list's page asks the host for the rows on screen (the runtime's table signal demand) and makes the
 // answers known to the cells by row, not by React context.
@@ -78,6 +78,15 @@ function readOf(demand: TableSignalDemand | undefined, row: object, signal: stri
   const token = demand.tokenFor(row);
   const result = token === undefined ? undefined : demand.metrics.get(token)?.get(signal);
   if (result === undefined) {
+    const last = lastRead(demand.lastOf(row, signal));
+    if (last !== undefined) {
+      return { kind: 'value', ...last };
+    }
+
+    if (demand.off) {
+      return { kind: 'none', reason: OFF };
+    }
+
     return demand.isLoadingFor(row, signal) ? PENDING : { kind: 'none', reason: UNREAD };
   }
 

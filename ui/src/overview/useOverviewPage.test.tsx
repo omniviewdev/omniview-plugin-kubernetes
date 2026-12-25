@@ -30,18 +30,25 @@ import { useOverviewPage } from './useOverviewPage';
 // its last observer goes, as the real binding does when its last reader leaves. What is under test is what the page opens and hands the host; what each section says of what it is given is `model.test.ts`, and how it
 // draws is `view.test.tsx`. The factory loads the fakes itself: `vi.mock` is hoisted above the imports of this file, which a static import of the fakes could not be seen from.
 // What the host's signals answer of a Node, by its name. Nothing by default: the metrics API has no sample of it.
-const signals = vi.hoisted(() => ({ asked: [] as unknown[], events: [] as unknown[], warnings: [] as unknown[], of: (_node: string, _signal: string): { status: string; value?: number } => ({ status: 'missing' }) }));
+const signals = vi.hoisted(() => ({ off: false, last: false, asked: [] as unknown[], events: [] as unknown[], warnings: [] as unknown[], of: (_node: string, _signal: string): { status: string; value?: number } => ({ status: 'missing' }) }));
 vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   const { hooks: fakes } = await import('../sidebar/testing');
   const useSignalQuery = (options: SignalQueryOptions): SignalQuery => {
     signals.asked.push(options);
     return {
-      phase: 'ready',
+      phase: signals.off ? 'idle' : 'ready',
       error: undefined,
       stale: false,
+      off: signals.off,
       refresh: () => undefined,
+      // With `last`, what was read of a Node a moment ago is current.
+      lastOf: () => (signals.last ? { result: { status: 'ok', message: undefined, truncated: false, series: [{ labels: [], unit: undefined, display: undefined, times: [1], values: [1] }] }, readAt: Date.now(), old: false } : undefined),
       resultOf: (subject, signal) => {
+        if (signals.off) {
+          return undefined;
+        }
+
         const { status, value } = signals.of(subject.reference.address.id, signal);
         const series = value === undefined ? [] : [{ labels: [], unit: undefined, display: undefined, times: [1], values: [value] }];
         return { status: status as SignalStatus, message: undefined, series, truncated: false };
@@ -855,6 +862,17 @@ describe('the CPU and memory of the cluster', () => {
   beforeEach(() => {
     signals.asked.length = 0;
     signals.of = measured;
+    signals.off = false;
+    signals.last = false;
+  });
+
+  it('says live metrics are off, and totals what a person just asked for', () => {
+    signals.off = true;
+    expect(usage(shown(THREE).current)).toEqual(['Live metrics are off.', 'Live metrics are off.']);
+    cleanup();
+
+    signals.last = true;
+    expect(cluster(shown(THREE).current).rows.find((row) => row.id === 'cpu')?.cell).toMatchObject({ kind: 'ratio', text: '3 of 16 cores' });
   });
 
   it('the total is the sum of every node', () => {

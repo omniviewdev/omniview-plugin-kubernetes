@@ -5,7 +5,7 @@ import { nodeRecord, type NodeRow } from '../kinds/nodes/row';
 import type { ClusterRow, Value } from '../overview/model';
 
 import { nodeReferences } from './bounds';
-import { amount, CURRENT_WORDS, currentRead, RESOURCES, shareOf, SIGNALS, UNREAD } from './words';
+import { amount, CURRENT_WORDS, currentRead, lastRead, OFF, RESOURCES, shareOf, SIGNALS, UNREAD, type MetricRead } from './words';
 
 // The CPU and memory of the cluster: what its Nodes use over what they can allocate. A total is said only when every Node answered: one that leaves a Node out is not the cluster's.
 
@@ -30,14 +30,24 @@ function totalOf(queries: ReadonlyArray<{ readonly query: SignalQuery; readonly 
   for (const { query, subjects } of queries) {
     for (const subject of subjects) {
       const result = query.resultOf(subject, signal);
-      if (result === undefined) {
+      let read: MetricRead;
+      if (result !== undefined) {
+        read = currentRead(result);
+      } else if (query.off) {
+        // Off, a total is said of what a person has just asked for, never of old values.
+        const last = lastRead(query.lastOf(subject, signal));
+        if (last === undefined || last.age !== undefined) {
+          return { kind: 'words', text: OFF };
+        }
+
+        read = { kind: 'value', value: last.value };
+      } else {
         return query.phase === 'ready' || query.phase === 'error' ? { kind: 'words', text: UNREAD } : { kind: 'loading' };
       }
 
-      const read = currentRead(result);
       if (read.kind === 'value') {
         used += read.value;
-      } else if (result.status === 'ok' || result.status === 'missing') {
+      } else if (result === undefined || result.status === 'ok' || result.status === 'missing') {
         without += 1;
       } else {
         return { kind: 'words', text: CURRENT_WORDS[result.status] };

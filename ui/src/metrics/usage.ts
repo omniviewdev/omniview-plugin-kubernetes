@@ -1,12 +1,12 @@
-import { type LineChartSeries, type MeterReference, type SignalStatus, type StatItem } from '@omniviewdev/kit';
+import { type LineChartSeries, type MeterReference, type MeterStripItem, type SignalStatus } from '@omniviewdev/kit';
 import type { DetailSection } from '@omniviewdev/runtime/ui/pages/v1';
 import { useSignalQuery, type HostRecord, type SignalQuery, type SignalSubjectRequest } from '@omniviewdev/runtime/ui/v2';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 
 import type { KindSections, KindSectionsInput } from '../kinds/definition';
 
 import { nodeReferences, podAmount } from './bounds';
-import { amount, currentRead, RESOURCES, shareOf, SIGNALS, UNREAD, type MetricRead, type Resource } from './words';
+import { amount, currentRead, lastRead, OFF, RESOURCES, SIGNALS, UNREAD, type Resource } from './words';
 
 // The CPU and memory of ONE object's page: what it uses now and, for a Pod, the last hour of it. A value that is absent says why, and is never 0.
 
@@ -37,17 +37,18 @@ function useSubjects(pluginID: string, record: HostRecord | undefined): readonly
   return useMemo(() => (record === undefined ? [] : [{ pluginId: pluginID, route: record.route, reference: record.record.reference }]), [pluginID, record]);
 }
 
-function nowRead(query: SignalQuery, subject: SignalSubjectRequest, signal: string): MetricRead {
-  const result = query.resultOf(subject, signal);
-  if (result !== undefined) {
-    return currentRead(result);
-  }
-
-  return query.phase === 'ready' || query.phase === 'error' ? { kind: 'none', reason: UNREAD } : { kind: 'pending' };
+/** What a current value is while no read answers it: what this window last read of it, else still being read, or none because the person switched reading off. */
+function unanswered(query: SignalQuery, subject: SignalSubjectRequest, signal: string): Pick<MeterStripItem, 'value' | 'age' | 'pending' | 'note'> {
+  return lastRead(query.lastOf(subject, signal)) ?? (query.off ? { note: OFF } : { pending: true });
 }
 
 /** What the object uses now, each value against what bounds it. */
-export function useUsageNow(pluginID: string, record: HostRecord | undefined, references: (record: HostRecord, resource: Resource) => readonly MeterReference[]): readonly DetailSection[] {
+export function useUsageNow(
+  pluginID: string,
+  record: HostRecord | undefined,
+  references: (record: HostRecord, resource: Resource) => readonly MeterReference[],
+  unbounded: (record: HostRecord, resource: Resource) => string,
+): readonly DetailSection[] {
   const subjects = useSubjects(pluginID, record);
   const query = useSignalQuery({ subjects, signals: SIGNALS, intervalMs: NOW_INTERVAL_MS, enabled: subjects.length > 0 });
   return useMemo(() => {
@@ -56,30 +57,35 @@ export function useUsageNow(pluginID: string, record: HostRecord | undefined, re
       return [];
     }
 
-    const items = RESOURCES.map(({ id, label, signal, unit }): StatItem => {
-      const read = nowRead(query, subject, signal);
-      if (read.kind !== 'value') {
-        return { label, note: read.kind === 'pending' ? 'Still reading.' : read.reason };
+    const items = RESOURCES.map(({ id, label, signal, unit }): MeterStripItem => {
+      const item = { id, label, references: references(record, id), format: (value: number) => amount(value, unit) };
+      // With nothing to read it against the line under the bar says so, under a value; why there is no value takes its place.
+      const alone = item.references.length === 0 ? { note: unbounded(record, id) } : {};
+      const result = query.resultOf(subject, signal);
+      if (result === undefined) {
+        return { ...item, ...alone, ...(query.phase === 'ready' || query.phase === 'error' ? { note: UNREAD } : unanswered(query, subject, signal)) };
       }
 
-      // The limit where there is one, else the request.
-      const bounds = references(record, id);
-      const of = bounds.find(({ role }) => role === 'ceiling') ?? bounds[0];
-      if (of === undefined) {
-        return { label, value: amount(read.value, unit) };
-      }
-
-      const { words, tone } = shareOf(read.value, of, unit);
-      return { label, value: amount(read.value, unit), note: words, ...(tone === undefined ? {} : { tone }) };
+      const read = currentRead(result);
+      return { ...item, ...alone, ...(read.kind === 'none' ? { note: read.reason } : { value: read.kind === 'value' ? read.value : undefined }) };
     });
-    return [{ id: 'usage', kind: 'stats', title: 'Usage now', priority: PRIORITY, columns: 2, items }];
-  }, [record, subjects, query, references]);
+    return [{ id: 'usage', kind: 'meters', title: 'Usage now', priority: PRIORITY, items }];
+  }, [record, subjects, query, references, unbounded]);
 }
 
 /** The last hour of a Pod's CPU and memory with its request and limit across them, and in place of a chart that cannot be drawn, why. */
 export function usePodHistory(pluginID: string, record: HostRecord | undefined): readonly DetailSection[] {
   const subjects = useSubjects(pluginID, record);
   const query = useSignalQuery({ subjects, signals: SIGNALS, window: { range: HOUR }, intervalMs: HOUR.stepMs, enabled: subjects.length > 0 });
+  // What the charts were last drawn from, of this very object: switched off, the page keeps drawing them, so that nothing under them moves.
+  const [first] = subjects;
+  const of = record === undefined ? '' : `${record.addressKey}/${record.record.reference.incarnation ?? ''}`;
+  const now = first === undefined || query.off ? [] : SIGNALS.map((signal) => query.resultOf(first, signal));
+  const [drawn, setDrawn] = useState<{ readonly of: string; readonly results: typeof now }>();
+  if (now.some((result) => result !== undefined) && (drawn?.of !== of || now.some((result, at) => result !== drawn.results[at]))) {
+    setDrawn({ of, results: now });
+  }
+  const kept = query.off && drawn?.of === of ? drawn.results : undefined;
   return useMemo(() => {
     const [subject] = subjects;
     if (record === undefined || subject === undefined) {
@@ -88,13 +94,15 @@ export function usePodHistory(pluginID: string, record: HostRecord | undefined):
 
     const charts: DetailSection[] = [];
     const without: Array<{ readonly label: string; readonly words: string }> = [];
+    const mark = kept === undefined ? '' : ' · live metrics off';
+    const resultOf = (signal: string) => (kept === undefined ? query.resultOf(subject, signal) : kept[SIGNALS.indexOf(signal)]);
     const chartOf = ({ id, label, unit }: (typeof RESOURCES)[number], points: LineChartSeries['points']) => {
       const request = podAmount(record, 'requests', id);
       const limit = podAmount(record, 'limits', id);
       return {
         id: `history-${id}`,
         kind: 'chart' as const,
-        title: `${label}, last hour`,
+        title: `${label}, last hour${mark}`,
         priority: PRIORITY + 1,
         series: [{ id, label, tone: 'info' as const, area: true, points }],
         thresholds: [
@@ -105,19 +113,19 @@ export function usePodHistory(pluginID: string, record: HostRecord | undefined):
       };
     };
     // With nothing from a source for any of them the page says so in one place.
-    const sourceless = RESOURCES.every(({ signal }) => OF_THE_SOURCE.has(query.resultOf(subject, signal)?.status));
-    // While neither is answered yet, as when a source was just shared, the card stands at its height and says nothing of either.
-    if (query.phase !== 'ready' && query.phase !== 'error' && RESOURCES.every(({ signal }) => query.resultOf(subject, signal) === undefined)) {
+    const sourceless = RESOURCES.every(({ signal }) => OF_THE_SOURCE.has(resultOf(signal)?.status));
+    // While neither is answered yet, as when a source was just shared, the card stands at its height and says nothing of either. Off, nothing is being read.
+    if (!query.off && query.phase !== 'ready' && query.phase !== 'error' && RESOURCES.every(({ signal }) => query.resultOf(subject, signal) === undefined)) {
       const reading: ChartBeingRead = { ...chartOf(RESOURCES[0], []), id: 'history', title: 'Last hour', loading: true };
       return [reading];
     }
 
     for (const resource of RESOURCES) {
       const { label, signal } = resource;
-      const result = query.resultOf(subject, signal);
+      const result = resultOf(signal);
       if (result !== undefined && OF_THE_SOURCE.has(result.status)) {
         if (!sourceless || resource === RESOURCES[0]) {
-          const chart: ChartNeedingSource = { ...chartOf(resource, []), ...(sourceless ? { id: 'history', title: 'Last hour' } : {}), needsSource: 'metrics' };
+          const chart: ChartNeedingSource = { ...chartOf(resource, []), ...(sourceless ? { id: 'history', title: `Last hour${mark}` } : {}), needsSource: 'metrics' };
           charts.push(chart);
         }
 
@@ -128,7 +136,8 @@ export function usePodHistory(pluginID: string, record: HostRecord | undefined):
       // A `null` is a gap and stays one. A value whose source said no time has no place on a chart.
       const points: LineChartSeries['points'] = series?.times.flatMap((time, at) => (time === null ? [] : [{ timeMs: time / 1000, value: series.values[at] ?? null }])) ?? [];
       if (!points.some(({ value }) => value !== null)) {
-        without.push({ label, words: result === undefined ? (query.phase === 'ready' || query.phase === 'error' ? UNREAD : 'Still reading history.') : HISTORY_WORDS[result.status as keyof typeof HISTORY_WORDS] });
+        const unread = query.off ? OFF : query.phase === 'ready' || query.phase === 'error' ? UNREAD : 'Still reading history.';
+        without.push({ label, words: result === undefined ? unread : HISTORY_WORDS[result.status as keyof typeof HISTORY_WORDS] });
         continue;
       }
 
@@ -152,10 +161,12 @@ export function usePodHistory(pluginID: string, record: HostRecord | undefined):
         rows: rows.map(({ label, words }) => ({ id: label, label, cell: { kind: 'text', text: words } })),
       },
     ];
-  }, [record, subjects, query]);
+  }, [record, subjects, query, kept]);
 }
+
+const nodeUnbounded = () => 'Allocatable amount not reported.';
 
 /** A Node's page says what it uses now against its capacity, and no history: no data source has a recipe of a Node. */
 export function useNodeUsage({ pluginID, shown }: KindSectionsInput): KindSections {
-  return { sections: useUsageNow(pluginID, shown, nodeReferences) };
+  return { sections: useUsageNow(pluginID, shown, nodeReferences, nodeUnbounded) };
 }
