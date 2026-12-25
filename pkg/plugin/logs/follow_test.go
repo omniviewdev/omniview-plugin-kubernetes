@@ -78,7 +78,7 @@ func TestARestartedContainerIsReadToItsEndAndThenTheNewOneFromItsStart(t *testin
 			id := idOf("web-1", "app")
 			r.start(resourceDeployments, "web")
 			pods := r.api.watcher("pods")
-			require.Len(t, r.h.FlushLines(id, 2), 2)
+			require.Len(t, r.flushLines(id, 2), 2)
 
 			// Counted before the GETs are held: a held one holds the fake that records them.
 			gets := r.podGets()
@@ -139,7 +139,7 @@ func TestAContainerThatIsReplacedBeforeItsFirstOpeningIsReadFromThePreviousLog(t
 
 	r.start(resourceDeployments, "web")
 	pods := r.api.watcher("pods")
-	require.Len(t, r.h.FlushLines(id, 2), 2)
+	require.Len(t, r.flushLines(id, 2), 2)
 	pods.Modify(next)
 
 	r.advances("the new container to be read", func() bool { return len(r.h.Texts(id)) >= 5 })
@@ -159,7 +159,7 @@ func TestTheRestOfAContainerThatCannotBeReadIsSaidToBeLost(t *testing.T) {
 	id := idOf("web-1", "app")
 	r.start(resourceDeployments, "web")
 	pods := r.api.watcher("pods")
-	require.Len(t, r.h.FlushLines(id, 2), 2)
+	require.Len(t, r.flushLines(id, 2), 2)
 
 	release := r.api.holdPodGets()
 	first := c.current
@@ -190,7 +190,7 @@ func TestWithoutGetPodsTheRestOfARestartedContainerIsStillRead(t *testing.T) {
 	r.api.mu.Unlock()
 	r.start(resourceDeployments, "web")
 	pods := r.api.watcher("pods")
-	require.Len(t, r.h.FlushLines(id, 2), 2)
+	require.Len(t, r.flushLines(id, 2), 2)
 
 	first := c.current
 	r.kubelet.rotate(c)
@@ -272,7 +272,7 @@ func TestTheRestOfAContainerIsReadHoweverLongItsLogsAreAway(t *testing.T) {
 			id := idOf("web-1", "app")
 			r.start(resourceDeployments, "web")
 			pods := r.api.watcher("pods")
-			require.Len(t, r.h.FlushLines(id, 2), 2)
+			require.Len(t, r.flushLines(id, 2), 2)
 
 			r.kubelet.mu.Lock()
 			c.status = http.StatusInternalServerError
@@ -599,6 +599,52 @@ func TestALineOfTheStreamsOwnHasNoTimeThatIsNotInTheLog(t *testing.T) {
 	}
 }
 
+// Restarted twice while the status lags, with a middle container that wrote nothing, the log under the name passes every look at it. It does not reach back to
+// the last line, though, and the status that arrives after it tells whose it is: none of it is shown as the old container's. A log that was cut short while the
+// container still runs is its own, and is shown with the gap said.
+func TestALogThatDoesNotReachBackIsShownOnlyWhereItIsStillThisContainers(t *testing.T) {
+	for _, replaced := range []bool{false, true} {
+		t.Run(fmt.Sprintf("another container has the name: %t", replaced), func(t *testing.T) {
+			r := newKindRig(t)
+			c := r.kubelet.container("ns", "web-1", "app")
+			r.kubelet.writeNumbered(c, "first", 1, 2)
+			r.kubelet.setPod(testPod("web-1"))
+			stream, err := r.open(r.request("web-1", "app"))
+			require.NoError(t, err)
+			defer func() { _ = stream.Close() }()
+			lines := linesOf(stream)
+			assert.Equal(t, "first 000001", nextLine(t, lines))
+			assert.Equal(t, "first 000002", nextLine(t, lines))
+			if replaced {
+				// The status tells of it only once the log has been asked for again.
+				r.kubelet.setOnRequest(func(int, url.Values) {
+					r.kubelet.setPod(testPod("web-1", restarted("app", 3, "OOMKilled", 137)))
+				})
+			}
+
+			first := c.current
+			r.kubelet.rotate(c)
+			if replaced {
+				r.kubelet.rotate(c)
+			} else {
+				r.kubelet.mu.Lock()
+				c.previous = nil
+				r.kubelet.mu.Unlock()
+			}
+			r.kubelet.writeNumbered(c, "second", 1, 2)
+			first.end()
+
+			assert.Equal(t, lostText, nextLine(t, lines))
+			if !replaced {
+				assert.Equal(t, "second 000001", nextLine(t, lines))
+				assert.Equal(t, "second 000002", nextLine(t, lines))
+				return
+			}
+			assert.Empty(t, nextLine(t, lines), "the stream ends, with nothing of the other container")
+		})
+	}
+}
+
 // A read of a Pod that began before a stream ended says nothing of that end, and is not shared with it.
 func TestAReadOfAPodIsSharedOnlyWithThoseWhoAskedBeforeItBegan(t *testing.T) {
 	var reads podReads
@@ -634,7 +680,7 @@ func TestTheLastLineOfAContainerWithNoLineFeedIsShown(t *testing.T) {
 			id := idOf("web-1", "app")
 			r.start(resourceDeployments, "web")
 			pods := r.api.watcher("pods")
-			require.Len(t, r.h.FlushLines(id, 1), 1)
+			require.Len(t, r.flushLines(id, 1), 1)
 
 			first := c.current
 			first.writePartial("panic: the last words")
@@ -671,7 +717,7 @@ func TestAContainerReplacedBeforeTheStatusSaysSoIsReadFromThePreviousLog(t *test
 
 	r.start(resourceDeployments, "web")
 	pods := r.api.watcher("pods")
-	require.Len(t, r.h.FlushLines(id, 2), 2)
+	require.Len(t, r.flushLines(id, 2), 2)
 	pods.Modify(webPod("web-1", restarted("app", 2, "OOMKilled", 137)))
 
 	r.advances("the new container to be read", func() bool { return len(r.h.Texts(id)) >= 5 })

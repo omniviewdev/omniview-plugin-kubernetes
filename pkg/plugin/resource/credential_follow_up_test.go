@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -236,17 +237,17 @@ func TestAStartThatFailsAfterItsCredentialWasHadLeavesNoHolderRunning(t *testing
 		return nil, errors.New("the kubeconfig cannot be built")
 	}
 	before := holdersRunning()
-	var running atomic.Int32
-	running.Store(-1)
+	var ended atomic.Bool
 
 	err := h.Start(t.Context(), func(hook context.Context) (func(), error) {
 		_, createErr := provider.connections.CreateClient(resourcev2.WithSession(hook, resourcev2.Session{Connection: connection}))
-		running.Store(int32(holdersRunning()))
+		// Close returns once the watch has said it is done, which is a moment before its goroutine is gone.
+		ended.Store(assert.Eventually(t, func() bool { return holdersRunning() <= before }, 10*time.Second, time.Millisecond))
 		return nil, createErr
 	})
 
 	require.Error(t, err)
-	assert.EqualValues(t, before, running.Load(), "the holder of the credential that was had ended with the start that failed, while the context of the start was live")
+	assert.True(t, ended.Load(), "the holder of the credential that was had ended with the start that failed, while the context of the start was live")
 }
 
 // streamServer is an API server whose answers are streams that it holds open until the client ends them, and that says so when it sees
