@@ -28,6 +28,23 @@ func ReadChart(ctx context.Context, data []byte) (ChartContents, error) {
 	return operate.ReadChart(ctx, data)
 }
 
+// What can be wrong with an index.
+var ErrNoIndex, ErrIndexLimit = operate.ErrNoIndex, operate.ErrIndexLimit
+
+// ReadIndex answers the short form of the index in a file, as JSON with the names that Helm has and the newest version
+// first. Like a chart it is read in a process of its own, and the answer is bounded. What describes a chart (the
+// description, the keywords, the icon, the home page and the maintainers) stands only at its first version and at its
+// newest one that is no pre-release.
+func ReadIndex(ctx context.Context, path string) ([]byte, error) { return operate.ReadIndex(ctx, path) }
+
+// Stable says that a version is no pre-release.
+func Stable(version string) bool { return operate.Stable(version) }
+
+// ReadIndexNames answers only the names of its charts.
+func ReadIndexNames(ctx context.Context, path string) ([]string, error) {
+	return operate.ReadIndexNames(ctx, path)
+}
+
 const (
 	// RunType is a change of a release as it runs. Its address is that of the release: each has one run at most.
 	RunType = "helm:runs"

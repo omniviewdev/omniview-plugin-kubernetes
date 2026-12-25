@@ -26,12 +26,13 @@ const header = (open: readonly string[]) => renderHook(() => helmPane.useHeader!
 beforeEach(() => { host.asked = []; host.pending = false; host.state = { phase: 'ready', coverage: 'complete' }; host.data = [release('a', 'failed'), release('b', 'failed'), release('c', 'pending-upgrade'), release('d', 'deployed')]; });
 afterEach(cleanup);
 
-it('has the releases of the open cluster, and nothing where no cluster is open, because no other page of it exists yet', () => {
+const charts = { id: 'helm-charts-group', label: 'Charts', children: [{ label: 'Sources', page: 'helm-sources' }] };
+it('has the releases of the open cluster, and where no cluster is open only what belongs to none', () => {
   const [cluster, ...others] = nodes('pods', ['helm-cluster']);
-  expect(others).toEqual([]);
+  expect(others).toMatchObject([charts]);
   expect(cluster).toMatchObject({ label: 'This cluster', expanded: true });
   expect(cluster?.children?.map(({ label, count }) => [label, count])).toEqual([['Releases', 4], ['Needs attention', 2], ['Running', 1]]);
-  expect(tree('landing', [])).toEqual({ state: 'ready', nodes: [] });
+  expect(tree('landing', [])).toMatchObject({ state: 'ready', nodes: [charts] });
 });
 
 it('says why there is no tree, and never that there is nothing', () => {
@@ -42,10 +43,10 @@ it('says why there is no tree, and never that there is nothing', () => {
   host.state = { phase: 'failed' };
   expect(opened()).toEqual({ state: 'unavailable', reason: 'failed' });
   host.state = { phase: 'loading' };
-  expect(opened()).toMatchObject({ state: 'ready', nodes: [{ children: [{ label: 'Releases', count: null }] }] });
+  expect(opened()).toMatchObject({ state: 'ready', nodes: [{ children: [{ label: 'Releases', count: null }] }, charts] });
   host.pending = true;
   expect(opened()).toEqual({ state: 'loading' });
-  expect(tree('landing', [])).toEqual({ state: 'ready', nodes: [] });
+  expect(tree('landing', [])).toMatchObject({ state: 'ready', nodes: [charts] });
 });
 
 it('keeps the releases of a read that failed after it answered', () => {

@@ -53,6 +53,8 @@ func Worker() bool {
 		switch m.Do {
 		case toRead:
 			m.read()
+		case toIndex, toNames:
+			m.index()
 		default:
 			m.compose()
 			m.made.Values = m.values.valuesTold
@@ -71,6 +73,8 @@ func Worker() bool {
 type task struct {
 	// Do is empty for a new revision.
 	Do string
+	// File is the index to read, on this machine.
+	File string
 	// Package is the fetched chart. Without one, the chart of Base is taken.
 	Package   []byte
 	Source    Source
@@ -110,6 +114,10 @@ type made struct {
 	NotesTold string
 	// Contents is the answer when a chart is only read.
 	Contents Contents
+	// Index and Names are the answers for an index, and Refused is why there is none.
+	Index   json.RawMessage
+	Names   []string
+	Refused string
 }
 
 type madeCheck struct {
@@ -449,11 +457,15 @@ var runConfined = confined.Run
 
 // confineTask has a process of its own do a task. It answers what that made with its size, or the limit that it reached.
 func confineTask(ctx context.Context, t *task, answers func(context.Context, []byte) ([]byte, error)) (*made, int, *end, error) {
+	return confineWithin(ctx, chartLimits, t, answers)
+}
+
+func confineWithin(ctx context.Context, limits confined.Limits, t *task, answers func(context.Context, []byte) ([]byte, error)) (*made, int, *end, error) {
 	input, err := json.Marshal(t)
 	if err != nil {
 		return nil, 0, nil, err
 	}
-	body, err := runConfined(ctx, chartLimits, input, answers)
+	body, err := runConfined(ctx, limits, input, answers)
 	var ended *confined.Ended
 	var over beyond
 	switch {

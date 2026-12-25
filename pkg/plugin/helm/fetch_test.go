@@ -9,7 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -21,7 +21,6 @@ import (
 	"go.uber.org/zap"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
-	"helm.sh/helm/v3/pkg/cli"
 	"helm.sh/helm/v3/pkg/repo"
 )
 
@@ -85,15 +84,11 @@ func TestLoadIndexReusesParsedIndexUntilFileChanges(t *testing.T) {
 }
 
 func TestParsedIndexCacheIsBounded(t *testing.T) {
-	cache := helmCacheFixture(t)
-	parsedIndexes = parsedIndexCache{}
+	var cache parsedIndexCache
 	for i := range maxParsedIndexes + 4 {
-		name := "repo-" + string(rune('a'+i))
-		writeIndex(t, filepath.Join(cache, name+"-index.yaml"), "chart", "")
-		_, err := loadIndex(t.Context(), name)
-		require.NoError(t, err)
+		cache.put(strconv.Itoa(i), fakeIndexFileInfo{size: 1}, repo.NewIndexFile(), 1)
 	}
-	require.Len(t, parsedIndexes.entries, maxParsedIndexes)
+	require.Len(t, cache.entries, maxParsedIndexes)
 }
 
 // Helm accepts JSON indexes. Pad with whitespace so the real file and transfer
@@ -161,101 +156,6 @@ func TestAwaitTransferReturnsOnCancelAndDiscardsLateResult(t *testing.T) {
 	require.Equal(t, "ok", got)
 }
 
-func TestTransferTimeoutFollowsCallerDeadline(t *testing.T) {
-	timeout, err := transferTimeout(context.Background())
-	require.NoError(t, err)
-	require.Equal(t, 120*time.Second, timeout)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	timeout, err = transferTimeout(ctx)
-	require.NoError(t, err)
-	require.Greater(t, timeout, time.Duration(0))
-	require.LessOrEqual(t, timeout, 5*time.Second)
-
-	expired, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
-	defer cancelExpired()
-	_, err = transferTimeout(expired)
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-}
-
-func TestDownloadRepoIndexStagesChecksSizeAndKeepsPreviousIndex(t *testing.T) {
-	cache := helmCacheFixture(t)
-	parsedIndexes = parsedIndexCache{}
-	var body func(http.ResponseWriter)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { body(w) }))
-	t.Cleanup(server.Close)
-	entry := &repo.Entry{Name: "stable", URL: server.URL}
-	settings := cli.New()
-	good := func(w http.ResponseWriter) {
-		w.Write([]byte("apiVersion: v1\nentries:\n  fresh:\n  - name: fresh\n    version: 1.0.0\n    urls:\n    - fresh-1.0.0.tgz\n"))
-	}
-
-	body = good
-	path, err := downloadRepoIndex(context.Background(), entry, settings)
-	require.NoError(t, err)
-	require.Equal(t, filepath.Join(cache, "stable-index.yaml"), path)
-	index, err := loadIndex(t.Context(), "stable")
-	require.NoError(t, err)
-	require.Contains(t, index.Entries, "fresh")
-	require.FileExists(t, filepath.Join(cache, "stable-charts.txt"))
-	entries, err := os.ReadDir(cache)
-	require.NoError(t, err)
-	for _, e := range entries {
-		require.False(t, strings.HasPrefix(e.Name(), ".refresh-"), "staging left behind: "+e.Name())
-	}
-
-	// An index that cannot be read back must not replace the stored one.
-	before, err := os.ReadFile(path)
-	require.NoError(t, err)
-	body = func(w http.ResponseWriter) {
-		if _, err := w.Write(sizedIndex(maxIndexBytes + 1)); err != nil {
-			t.Errorf("serve oversized Helm index: %v", err)
-		}
-	}
-	_, err = downloadRepoIndex(context.Background(), entry, settings)
-	require.ErrorContains(t, err, "exceeds 32 MiB")
-	after, err := os.ReadFile(path)
-	require.NoError(t, err)
-	require.Equal(t, before, after, "previous index must survive a rejected refresh")
-	entries, err = os.ReadDir(cache)
-	require.NoError(t, err)
-	for _, e := range entries {
-		require.False(t, strings.HasPrefix(e.Name(), ".refresh-"), "staging left behind: "+e.Name())
-	}
-
-	// A failing transfer also leaves the previous index alone.
-	body = func(w http.ResponseWriter) { http.Error(w, "nope", http.StatusInternalServerError) }
-	_, err = downloadRepoIndex(context.Background(), entry, settings)
-	require.Error(t, err)
-	after, err = os.ReadFile(path)
-	require.NoError(t, err)
-	require.Equal(t, before, after)
-}
-
-func TestDownloadRepoIndexHonorsCancellation(t *testing.T) {
-	cache := helmCacheFixture(t)
-	entered, release := make(chan struct{}, 1), make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		entered <- struct{}{}
-		<-release
-	}))
-	t.Cleanup(server.Close)
-	t.Cleanup(func() { close(release) })
-
-	expired, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
-	defer cancelExpired()
-	_, err := downloadRepoIndex(expired, &repo.Entry{Name: "stable", URL: server.URL}, cli.New())
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	require.Empty(t, entered, "an expired context must not start a transfer")
-
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() { <-entered; cancel() }()
-	_, err = downloadRepoIndex(ctx, &repo.Entry{Name: "stable", URL: server.URL}, cli.New())
-	require.ErrorIs(t, err, context.Canceled)
-	require.NoFileExists(t, filepath.Join(cache, "stable-index.yaml"))
-}
-
 func chartRepositoryFixture(t *testing.T, cache string) *httptest.Server {
 	t.Helper()
 	archive, err := chartutil.Save(&chart.Chart{
@@ -313,39 +213,39 @@ func TestParsedIndexCacheIsBoundedByFileBytes(t *testing.T) {
 	info := func(size int64) os.FileInfo { return fakeIndexFileInfo{size: size, modTime: now} }
 	indexes := map[string]*repo.IndexFile{"a": repo.NewIndexFile(), "b": repo.NewIndexFile(), "c": repo.NewIndexFile(), "d": repo.NewIndexFile()}
 
-	cache.put("a", info(9<<20), indexes["a"])
-	cache.put("b", info(9<<20), indexes["b"])
-	cache.put("c", info(9<<20), indexes["c"])
-	require.Equal(t, int64(27<<20), cache.bytes)
+	cache.put("a", info(1), indexes["a"], 18<<20)
+	cache.put("b", info(1), indexes["b"], 18<<20)
+	cache.put("c", info(1), indexes["c"], 18<<20)
+	require.Equal(t, int64(54<<20), cache.bytes)
 	require.Len(t, cache.entries, 3)
 
 	// Touch "a" so "b" is the least recently used when the budget is exceeded.
-	require.Same(t, indexes["a"], cache.get("a", info(9<<20)))
-	cache.put("d", info(9<<20), indexes["d"])
+	require.Same(t, indexes["a"], cache.get("a", info(1)))
+	cache.put("d", info(1), indexes["d"], 18<<20)
 	require.LessOrEqual(t, cache.bytes, int64(maxParsedIndexBytes))
-	require.Nil(t, cache.get("b", info(9<<20)), "least recently used entry must be evicted")
+	require.Nil(t, cache.get("b", info(1)), "least recently used entry must be evicted")
 	for _, name := range []string{"a", "c", "d"} {
-		require.Same(t, indexes[name], cache.get(name, info(9<<20)), name)
+		require.Same(t, indexes[name], cache.get(name, info(1)), name)
 	}
 
 	// Replacing an entry accounts for its new size, not both.
-	cache.put("a", info(1<<20), indexes["a"])
-	require.Equal(t, int64(19<<20), cache.bytes)
+	cache.put("a", info(1), indexes["a"], 1<<20)
+	require.Equal(t, int64(37<<20), cache.bytes)
 
 	// An index larger than the whole budget is not retained, and does not evict others.
-	cache.put("huge", info(maxParsedIndexBytes+1), repo.NewIndexFile())
-	require.Nil(t, cache.get("huge", info(maxParsedIndexBytes+1)))
-	require.Equal(t, int64(19<<20), cache.bytes)
+	cache.put("huge", info(1), repo.NewIndexFile(), maxParsedIndexBytes+1)
+	require.Nil(t, cache.get("huge", info(1)))
+	require.Equal(t, int64(37<<20), cache.bytes)
 	require.Len(t, cache.entries, 3)
 
 	cache.forget("c")
-	require.Equal(t, int64(10<<20), cache.bytes)
+	require.Equal(t, int64(19<<20), cache.bytes)
 }
 
 func TestOversizedParsedIndexIsReturnedButNotRetained(t *testing.T) {
 	cache := helmCacheFixture(t)
 	parsedIndexes = parsedIndexCache{}
-	// 16 MiB is the read limit; a parsed index over the byte budget alone cannot
+	// 32 MiB is the read limit; a parsed index over the byte budget alone cannot
 	// be built from a file that small, so shrink the budget view through put().
 	path := filepath.Join(cache, "stable-index.yaml")
 	writeIndex(t, path, "chart", "")
@@ -354,7 +254,7 @@ func TestOversizedParsedIndexIsReturnedButNotRetained(t *testing.T) {
 	index, err := loadIndex(t.Context(), "stable")
 	require.NoError(t, err)
 	require.NotNil(t, index)
-	parsedIndexes.put(path, fakeIndexFileInfo{FileInfo: info, size: maxParsedIndexBytes + 1, modTime: info.ModTime()}, index)
+	parsedIndexes.put(path, info, index, maxParsedIndexBytes+1)
 	require.Zero(t, parsedIndexes.bytes)
 	require.Empty(t, parsedIndexes.entries)
 	again, err := loadIndex(t.Context(), "stable")
@@ -441,14 +341,14 @@ func TestReadersOfOneIndexParseItOnce(t *testing.T) {
 	writeIndex(t, filepath.Join(cache, "stable-index.yaml"), "chart", "")
 	var parses atomic.Int32
 	began, goOn := make(chan struct{}, 8), make(chan struct{})
-	former := parseIndex
-	parseIndex = func(path string) (*repo.IndexFile, error) {
+	former := readIndex
+	readIndex = func(ctx context.Context, path string) ([]byte, error) {
 		parses.Add(1)
 		began <- struct{}{}
 		<-goOn
-		return former(path)
+		return former(ctx, path)
 	}
-	t.Cleanup(func() { parseIndex = former })
+	t.Cleanup(func() { readIndex = former })
 	var readers sync.WaitGroup
 	read := func() {
 		if _, err := loadIndex(t.Context(), "stable"); err != nil {

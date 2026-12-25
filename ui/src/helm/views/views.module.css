@@ -47,6 +47,11 @@
     overflow: hidden;
   }
 
+  /* The bar of a refresh beside its count. */
+  .progress {
+    inline-size: 160px;
+  }
+
   .panel[hidden] {
     display: none;
   }

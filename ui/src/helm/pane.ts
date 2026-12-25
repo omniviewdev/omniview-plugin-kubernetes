@@ -4,6 +4,7 @@ import { useLayoutEffect, useMemo, useSyncExternalStore } from 'react';
 import { ALL_NAMESPACES, homeIn, isLandingPage, useChosenConnection, useNamespaceScope } from './host';
 import { INSTALL_PAGE, RELEASE_PAGE, RELEASE_VISUAL, releasePages, RELEASES_PAGE } from './releases';
 import { clusterEntries, summaryOf, useHelm, useHelmClosed, type Told } from './sidebar';
+import { SOURCES_PAGE } from './sources/facts';
 import type { ReleaseName } from './views/facts';
 
 // The tree of Helm under the tree of the cluster. A host from before the panes ignores it: there the releases stand in one group of the main tree (`helmGroup`).
@@ -26,7 +27,9 @@ const groups: readonly Group[] = [
   ] },
   { id: 'helm-running', label: 'Running', icon: 'activity', everywhere: true, entries: [{ id: 'helm-runs', label: 'Operations', icon: 'activity', page: 'helm-runs' }] },
 ];
-const pages: ReadonlySet<string> = new Set([RELEASES_PAGE, RELEASE_PAGE]);
+const pages: ReadonlySet<string> = new Set([RELEASES_PAGE, RELEASE_PAGE, SOURCES_PAGE]);
+/** Whether the module has a page of this name yet. */
+export const hasPage = (page: string) => pages.has(page);
 
 const treeOf = (told: Told | undefined, inCluster: boolean, open?: ReleaseName): readonly SidebarNodeV1[] => groups.flatMap(({ entries, everywhere, ...group }) => {
   const drawn = inCluster || everywhere ? entries.filter(({ page }) => pages.has(page)) : [];

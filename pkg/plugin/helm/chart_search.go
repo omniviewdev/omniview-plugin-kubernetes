@@ -16,6 +16,7 @@ import (
 	"helm.sh/helm/v3/pkg/registry"
 	"helm.sh/helm/v3/pkg/repo"
 
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 )
 
@@ -94,7 +95,7 @@ func matching(index *repo.IndexFile, search string) (found []*repo.ChartVersion,
 			continue
 		}
 		newest := versions[0] // Helm sorts them when it reads the index.
-		if at := slices.IndexFunc(versions, func(v *repo.ChartVersion) bool { return !strings.Contains(v.Version, "-") }); at >= 0 {
+		if at := slices.IndexFunc(versions, func(v *repo.ChartVersion) bool { return helmreleases.Stable(v.Version) }); at >= 0 {
 			newest = versions[at]
 		}
 		if newest.Type == "library" {

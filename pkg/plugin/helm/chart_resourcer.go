@@ -289,20 +289,11 @@ func (r *ChartResourcerWithActions) executeGetVersions(ctx context.Context, repo
 			"created":    v.Created.Format(time.RFC3339),
 			"deprecated": v.Deprecated,
 		}
-		if v.Description != "" {
-			entry["description"] = v.Description
-		}
 		if v.KubeVersion != "" {
 			entry["kubeVersion"] = v.KubeVersion
 		}
 		if v.Digest != "" {
 			entry["digest"] = v.Digest
-		}
-		if v.Home != "" {
-			entry["home"] = v.Home
-		}
-		if v.Icon != "" {
-			entry["icon"] = v.Icon
 		}
 		if v.Type != "" {
 			entry["type"] = v.Type
