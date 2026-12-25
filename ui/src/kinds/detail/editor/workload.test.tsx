@@ -612,8 +612,14 @@ it('says a host without the run lane is too old, and keeps the draft', async () 
   expect(hostSupport.runAction).not.toHaveBeenCalled();
 });
 
-/** The outcome as a person reads it: the footer's own text, not the live region and not a tip. */
-const printed = (label: string) => screen.getByText(label, { selector: 'strong' }).parentElement;
+/** The outcome as a person reads it: the notice's own text, not the live region and not a tip. */
+const printed = (label: string) => {
+  const line = screen.getByText(label, { selector: 'strong' }).parentElement!;
+  // The whole text of a long one is behind More.
+  const more = within(line.closest<HTMLElement>('[data-ov-part="notice"]')!).queryByRole('button', { name: 'More' });
+  if (more?.getAttribute('aria-expanded') === 'false') fireEvent.click(more);
+  return line;
+};
 
 /** `record`, with members the person did not edit changed as a cluster changes them. */
 function statused(resourceVersion: string, phase: string, image = 'busybox:1'): runtime.HostRecord {
@@ -1059,6 +1065,18 @@ it('stays in its one document through a discard, and Undo does not bring the dra
   await undo();
   expect(source().value).toContain('busybox:1');
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Clean');
+});
+
+it('says a refused save in one short line, with the whole text behind More', async () => {
+  hostSupport.runAction.mockResolvedValue({ status: 'denied' });
+  await mountEditor(<Page />);
+  editImage();
+  await act(async () => { save(); });
+  const line = screen.getByText('Not approved', { selector: 'strong' }).parentElement;
+  expect(line).toHaveTextContent('Declined or not allowed. Nothing was saved.');
+  expect(line).not.toHaveTextContent('wait 30 seconds');
+  fireEvent.click(screen.getByRole('button', { name: 'More' }));
+  expect(line).toHaveTextContent('After a decline, wait 30 seconds before saving again.');
 });
 
 it('says a save in its command and its state, with no sentence on the page', async () => {

@@ -1,6 +1,6 @@
 import { Button, CodeEditor, ConfirmDialog, DiffEditor, EditorWorkspace, ErrorBody, Icon, IconButton, Notice as Warning, runChord, tip, type EditorView, type IconName } from '@omniviewdev/kit';
 import { exactBody, extensionRootOf, type ExtensionRootV1, type HostRecord, type ResolvedResourceTarget, type ResourceRecord, type Value } from '@omniviewdev/runtime/ui/v2';
-import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 
 import { VALUES_ELSEWHERE } from '../../data/manifest';
 import { dataActions } from '../../data/save';
@@ -15,14 +15,26 @@ import { sameResource, sameResourceRevision } from './sourceIdentity';
 import { useResourceSchema } from './useResourceSchema';
 import styles from './WorkloadEditor.module.css';
 
+/** The longest line a notice draws of a reason: a longer one, or one of more lines, is behind More. */
+const LINE = 100;
+
+/** `text` in one short line. */
+function line(text: string): string {
+  const first = text.split('\n', 1)[0];
+  return first.length > LINE ? `${first.slice(0, LINE - 1)}…` : first;
+}
+
 /** How many clean texts an Undo is recognised against. One that is put back stands on the Undo stack again, so Undo does not go further than the last one. */
 const SHOWN_TEXTS = 8;
+
+/** Under this width of the editor, in pixels, Check and Changes are icons. */
+const NARROW = 720;
 
 const VIEWS = [{ value: 'source', label: 'YAML' }, { value: 'review', label: 'Review changes' }] as const;
 
 type Feedback = { readonly icon: IconName; readonly label: string };
 type Mode = Feedback & { readonly cue: string; readonly detail?: string };
-type Notice = Feedback & { readonly detail: string };
+type Notice = Feedback & { readonly detail: string; readonly brief?: string | undefined };
 
 const LIVE: Mode = { icon: 'activity', label: 'Live source', cue: 'Live' };
 /** The source of a page that does not follow its object (`reread`). */
@@ -49,6 +61,25 @@ function resetProblem(intent: ResetIntent, draft: ResourceDraft | undefined, cur
     return `The saved ${kind} changed. Nothing was reset.`;
   }
   return undefined;
+}
+
+/** What a person must read to go on, under the editor: why it is only read, a save that did not happen, a check that failed. */
+function Reason({ notice: { icon, label, detail, brief }, actions }: { readonly notice: Notice; readonly actions: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const short = icon === 'lock' ? detail : line(brief ?? detail);
+  return (
+    <div className={styles.footer}>
+      <Warning
+        tone={icon === 'status-error' ? 'error' : icon === 'status-warning' ? 'warning' : 'info'}
+        icon={icon}
+        title={label}
+        actions={actions}
+        details={short === detail ? undefined : { label: 'More', text: detail, open, onOpenChange: setOpen }}
+      >
+        {short}
+      </Warning>
+    </div>
+  );
 }
 
 type Props = {
@@ -279,7 +310,23 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   // A draft of an older revision is compared with the latest first, from wherever the person is.
   const comparing = view === 'review' && (relation !== 'changed' || againstLatest);
   const descriptionId = `${instance}-editor-feedback`;
+  const changesReason = view === 'source' && draft === undefined ? NO_CHANGES : undefined;
+  const showChanges = () => {
+    setView(comparing ? 'source' : 'review');
+    setAgainstLatest(!comparing && relation === 'changed');
+  };
   const root = useRef<HTMLDivElement>(null);
+  // A narrow editor has no room for every label.
+  const [narrow, setNarrow] = useState(false);
+  useLayoutEffect(() => {
+    const node = root.current!;
+    const measure = () => { if (node.clientWidth > 0) setNarrow(node.clientWidth < NARROW); };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => { observer.disconnect(); };
+  }, []);
   // A dialog is drawn outside the editor's own element, so a key pressed in one does not arrive here.
   const saveByKey = useEffectEvent((event: KeyboardEvent) => {
     if (event.key.toLowerCase() !== 's' || !(mac ? event.metaKey : event.ctrlKey) || event.altKey || event.shiftKey || manifest !== undefined) return;
@@ -317,21 +364,17 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
       )}
       {saveState?.kind === 'pending' ? <IconButton variant="ghost" icon="close" label="Cancel save" {...tip('Cancel save')} onClick={saveState.cancel} /> : null}
       {ownership.picker}
-      <span className={styles.aside}>
-        <Button icon="circle-check" disabledReason={checkReason} {...(checked?.kind === 'invalid' ? tip('Retry check') : {})} onClick={check}>Check</Button>
-        <Button
-          icon="git-compare"
-          pressed={comparing}
-          disabledReason={view === 'source' && draft === undefined ? NO_CHANGES : undefined}
-          {...(relation === 'changed' ? tip('Compare with latest') : {})}
-          onClick={() => {
-            setView(comparing ? 'source' : 'review');
-            setAgainstLatest(!comparing && relation === 'changed');
-          }}
-        >
-          Changes
-        </Button>
-      </span>
+      {narrow ? (
+        <>
+          <IconButton icon="circle-check" label="Check" {...tip('Check')} disabledReason={checkReason} onClick={check} />
+          <IconButton icon="git-compare" label="Changes" {...tip('Changes')} pressed={comparing} disabledReason={changesReason} onClick={showChanges} />
+        </>
+      ) : (
+        <>
+          <Button icon="circle-check" disabledReason={checkReason} {...(checked?.kind === 'invalid' ? tip('Retry check') : {})} onClick={check}>Check</Button>
+          <Button icon="git-compare" pressed={comparing} disabledReason={changesReason} {...(relation === 'changed' ? tip('Compare with latest') : {})} onClick={showChanges}>Changes</Button>
+        </>
+      )}
       <Button
         icon="rotate-ccw"
         disabledReason={saving ? 'The draft is being saved.' : draft === undefined ? NO_CHANGES : undefined}
@@ -402,24 +445,18 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
           </div>
         ) : null}
       </EditorWorkspace>
-      {printed === undefined && (saveState?.kind !== 'kept') ? null : (
-        <div className={styles.footer}>
-          {printed === undefined ? null : (
-            // The live region in the lane says the same to a screen reader.
-            <p className={styles.outcome} aria-hidden="true"><strong>{printed.label}</strong> {printed.detail}</p>
-          )}
-          {saveState?.kind !== 'kept' ? null : saveState.conflicts?.map((conflict) => (
-            <Button key={conflict.pointer} size="compact" onClick={() => { keepMine(store, conflict); }}>{`Keep my value: ${conflict.pointer}`}</Button>
-          ))}
-          {saveState?.kind !== 'kept' || saveState.offersStored !== true || live === undefined ? null : (
-            <Button size="compact" onClick={() => {
-              const dropped = store.read()?.text;
-              showStored(store, live, identity);
-              if (dropped !== undefined && !store.dirty()) shown.add(dropped);
-            }}>Show stored object</Button>
-          )}
-        </div>
-      )}
+      {printed === undefined ? null : <Reason notice={printed} actions={saveState?.kind !== 'kept' ? undefined : <>
+        {saveState.conflicts?.map((conflict) => (
+          <Button key={conflict.pointer} size="compact" onClick={() => { keepMine(store, conflict); }}>{`Keep my value: ${conflict.pointer}`}</Button>
+        ))}
+        {saveState.offersStored !== true || live === undefined ? null : (
+          <Button size="compact" onClick={() => {
+            const dropped = store.read()?.text;
+            showStored(store, live, identity);
+            if (dropped !== undefined && !store.dirty()) shown.add(dropped);
+          }}>Show stored object</Button>
+        )}
+      </>} />}
       {!confirming || warning === undefined ? null : (
         <ConfirmDialog
           title="Save changes"

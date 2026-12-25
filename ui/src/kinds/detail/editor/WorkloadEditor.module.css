@@ -27,39 +27,13 @@
 }
 
 .footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  min-block-size: 40px;
-  gap: var(--ov-spacing-8);
   padding: var(--ov-spacing-4) var(--ov-spacing-8);
-  box-sizing: border-box;
   border-block-start: 1px solid var(--ov-border-subtle);
-}
-
-.outcome {
-  flex: 1 1 100%;
-  min-inline-size: 0;
-  margin: 0;
-  color: var(--ov-fg);
-  font-size: var(--ov-fs-12);
-  overflow-wrap: anywhere;
 }
 
 .feedback {
   display: inline-flex;
   min-inline-size: 0;
-}
-
-/* Check and Changes: a save checks the text itself, and the view menu has the comparison, so a narrow editor keeps Discard and Save. */
-.aside {
-  display: contents;
-}
-
-@container workload-editor (max-width: 720px) {
-  .aside {
-    display: none;
-  }
 }
 
 @container workload-editor (max-width: 560px) {

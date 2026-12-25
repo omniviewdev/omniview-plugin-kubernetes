@@ -23,6 +23,8 @@ export type SaveState = { readonly uid: string | undefined } & (
     readonly icon: IconName;
     readonly label: string;
     readonly detail: string;
+    /** The reason in one short line, where `detail` says more than that. */
+    readonly brief?: string;
     /** The fields named as changed underneath, each of which the person may keep their value of. */
     readonly conflicts?: readonly Conflict[];
     /** The live object holds the draft's changes: the person may drop the draft and read it. */
@@ -30,10 +32,11 @@ export type SaveState = { readonly uid: string | undefined } & (
   }
 );
 
-const kept = (uid: string | undefined, label: string, detail: string, icon: IconName = 'status-warning') => ({ kind: 'kept' as const, uid, icon, label, detail });
+const kept = (uid: string | undefined, label: string, detail: string, icon: IconName = 'status-warning', brief?: string) => ({ kind: 'kept' as const, uid, icon, label, detail, brief });
 
 /** For every end of a sent call that does not say what the cluster holds. */
-const unconfirmed = (uid: string | undefined) => kept(uid, 'Save not confirmed', 'The change may have been saved. Check the live object before saving again.');
+const MAYBE_SAVED = 'It may have been saved. Check the object.';
+const unconfirmed = (uid: string | undefined) => kept(uid, 'Save not confirmed', 'The change may have been saved. Check the live object before saving again.', 'status-warning', MAYBE_SAVED);
 
 /** `outcome` is whatever the host answered, `undefined` for a call that was rejected. Only what says that nothing was written is read as such. */
 function keptBy(outcome: Exclude<ActionOutcome, { readonly status: 'ok' }> | null | undefined, uid: string | undefined, kind: string): SaveState {
@@ -41,20 +44,20 @@ function keptBy(outcome: Exclude<ActionOutcome, { readonly status: 'ok' }> | nul
     case 'denied':
       // The host marks a question it took back itself: nobody declined it, so no wait follows.
       if ('withdrawn' in outcome && outcome.withdrawn === true) {
-        return kept(uid, 'Not saved', 'The page changed before the change was sent, so nothing was saved. Your draft is kept.');
+        return kept(uid, 'Not saved', 'The page changed before the change was sent, so nothing was saved. Your draft is kept.', 'status-warning', 'The page changed first. Nothing was saved.');
       }
-      return kept(uid, 'Not approved', 'Nothing was saved. The change was declined, or Omniview or the cluster did not allow it. After a decline, wait 30 seconds before saving again.');
+      return kept(uid, 'Not approved', 'Nothing was saved. The change was declined, or Omniview or the cluster did not allow it. After a decline, wait 30 seconds before saving again.', 'status-warning', 'Declined or not allowed. Nothing was saved.');
     case 'cancelled':
-      return kept(uid, 'Save cancelled', 'The change may have been saved. Check the live object before saving again.');
+      return kept(uid, 'Save cancelled', 'The change may have been saved. Check the live object before saving again.', 'status-warning', MAYBE_SAVED);
     case 'error':
       // `message` is the host's public sentence: it names what it refused, such as a field the server owns.
       switch (outcome.code) {
         case 'CONFLICT':
-          return kept(uid, `${kind} changed`, `The ${kind} changed since it was read. Your draft is kept.`);
+          return kept(uid, `${kind} changed`, `The ${kind} changed since it was read. Your draft is kept.`, 'status-warning', 'It changed since it was read. Nothing was saved.');
         case 'UNSUPPORTED':
-          return kept(uid, 'Saving is not available here', `${outcome.message || 'The host gave no reason.'} Your draft is kept.`, 'status-info');
+          return kept(uid, 'Saving is not available here', `${outcome.message || 'The host gave no reason.'} Your draft is kept.`, 'status-info', outcome.message || 'The host gave no reason.');
         case 'INVALID_REQUEST': case 'FORBIDDEN': case 'UNAUTHORIZED': case 'NOT_FOUND': case 'RESOURCE_LIMIT':
-          return kept(uid, 'Save failed', `${outcome.message || 'Not saved.'} Your draft is kept.`, 'status-error');
+          return kept(uid, 'Save failed', `${outcome.message || 'Not saved.'} Your draft is kept.`, 'status-error', outcome.message || 'Not saved.');
         default:
           return unconfirmed(uid);
       }
@@ -79,7 +82,7 @@ function blockedBy(plan: Exclude<DraftPlan, { readonly kind: 'ready' }>, uid: st
       const more = plan.conflicts.length - conflicts.length;
       const named = `${conflicts.map(({ pointer }) => pointer).join(', ')}${more > 0 ? ` and ${String(more)} more` : ''}`;
       return {
-        ...kept(uid, 'Changed underneath', `The live ${kind} changed fields you edited: ${named}. Nothing was sent. Compare with latest, then Keep my value for a field, or undo your edit of it.`),
+        ...kept(uid, 'Changed underneath', `The live ${kind} changed fields you edited: ${named}. Nothing was sent. Compare with latest, then Keep my value for a field, or undo your edit of it.`, 'status-warning', named),
         conflicts,
       };
     }
