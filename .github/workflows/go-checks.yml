@@ -166,7 +166,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          go test -json -race -count=1 -timeout 20m ./... | python3 -u .github/scripts/go-test-summary.py
+          go test -json -race -count=1 ./... | python3 -u .github/scripts/go-test-summary.py
 
   go-lint:
     if: github.event_name == 'pull_request'

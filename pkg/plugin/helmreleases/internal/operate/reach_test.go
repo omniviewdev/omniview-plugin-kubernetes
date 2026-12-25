@@ -110,7 +110,6 @@ func TestEveryRightIsTold(t *testing.T) {
 		"a hook":                  {"---\napiVersion: v1\nkind: Pod\nmetadata: {name: x, annotations: {helm.sh/hook: post-install}}\nspec: {hostPID: true, containers: [{name: x, image: x}]}\n", "Pod/x false [hostNamespaces][]"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			l := newInstallLab(t, map[string]string{"web/templates/x.yaml": c.text})
 			l.role("admin", ruleOf("", "secrets", "get"), ruleOf("apps", "deployments", "create"))
 			l.role("edit", ruleOf("apps", "deployments", "create"))

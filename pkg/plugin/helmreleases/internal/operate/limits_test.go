@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	sdk "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -21,6 +22,7 @@ import (
 )
 
 func limitedTo(t *testing.T, limits confined.Limits) {
+	inProcesses(t)
 	former := chartLimits
 	chartLimits = limits
 	t.Cleanup(func() { chartLimits = former })
@@ -49,19 +51,21 @@ func TestAChartWithoutAnEndIsOneBlockedCheck(t *testing.T) {
 		files  map[string]string
 		says   string
 	}{
-		"schema":     {confined.Limits{Memory: 2 << 30, Time: 6 * time.Second, Output: 8 << 20}, map[string]string{"web/values.schema.json": hardSchema(60)}, "Checking the values takes more than 6 seconds."},
-		"time":       {confined.Limits{Memory: 2 << 30, Time: 6 * time.Second, Output: 8 << 20}, hook("{{ range $i := until 40000 }}{{ range until 40000 }}{{ end }}{{ end }}"), "Rendering the templates takes more than 6 seconds."},
+		"schema":     {confined.Limits{Memory: 2 << 30, Time: 2 * time.Second, Output: 8 << 20}, map[string]string{"web/values.schema.json": hardSchema(60)}, "Checking the values takes more than 2 seconds."},
+		"time":       {confined.Limits{Memory: 2 << 30, Time: 2 * time.Second, Output: 8 << 20}, hook("{{ range $i := until 40000 }}{{ range until 40000 }}{{ end }}{{ end }}"), "Rendering the templates takes more than 2 seconds."},
 		"memory":     {confined.Limits{Memory: 200 << 20, Time: 2 * time.Minute, Output: 8 << 20}, hook("{{ range until 2000000000 }}x{{ end }}"), "Rendering the templates takes more than 200 MiB of memory."},
 		"doubling":   {confined.Limits{Memory: 200 << 20, Time: 2 * time.Minute, Output: 8 << 20}, hook(`{{ $x := "canary" }}{{ range until 60 }}{{ $x = printf "%s%s" $x $x }}{{ end }}`), "Rendering the templates takes more than 200 MiB of memory."},
 		"output":     {confined.Limits{Memory: 2 << 30, Time: 2 * time.Minute, Output: 1 << 20}, hook("a: {{ repeat 2000000 \"x\" }}"), "The chart gives more than 1 MiB."},
-		"rendered":   {confined.Limits{Memory: 2 << 30, Time: 2 * time.Minute, Output: 64 << 20}, map[string]string{"web/templates/x.yaml": "a: {{ repeat 20000000 \"x\" }}"}, "The templates give more than 16 MiB."},
+		"rendered":   {roomy, map[string]string{"web/templates/x.yaml": "a: {{ repeat 20000000 \"x\" }}"}, "The templates give more than 16 MiB."},
 		"lookups":    {roomy, hook(`{{ range until 600 }}{{ $x := lookup "v1" "ConfigMap" "shop" (printf "n%d" .) }}{{ end }}`), "The templates look up more than 500 things in the cluster."},
 		"an entry":   {roomy, map[string]string{"web/values.yaml": "color: a\npassword: b\nmany: [" + strings.Repeat("0,", maxEntries) + "0]\n"}, "The values have more than 200000 entries."},
 		"one object": {roomy, hook("a: &a " + strings.Repeat("x", 50_000) + "\nb: [" + strings.Repeat("*a,", 400) + "]\n"), "The templates gave objects that are too large to read."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			l := newUpgradeLab(t, c.files)
-			limitedTo(t, c.limits)
+			if limitedTo(t, c.limits); c.limits == roomy {
+				runConfined = withoutProcess // The program ends it.
+			}
 			start := time.Now()
 			plan := l.plans(upgradeOptions(), ofRepository(""))
 			t.Log(time.Since(start).Round(time.Millisecond))
@@ -75,14 +79,15 @@ func TestAChartWithoutAnEndIsOneBlockedCheck(t *testing.T) {
 			}
 			// What was known before the limit is still told.
 			expect(t, []any{stateOf(plan, "chart"), plan["chart"].(map[string]any)["version"]}, []any{pass, "2.0.0"})
-			limitedTo(t, roomy)
-			l.serve(next(nil))
-			expect(t, l.plans(upgradeOptions(), ofRepository(""))["ready"], true)
 		})
 	}
+	// None of that is left for the next chart.
+	limitedTo(t, roomy)
+	expect(t, newUpgradeLab(t, nil).plans(upgradeOptions(), ofRepository(""))["ready"], true)
 }
 
 func TestAClosedConnectionEndsThePlanOfAnEndlessChart(t *testing.T) {
+	inProcesses(t)
 	l := newUpgradeLab(t, map[string]string{"web/values.schema.json": hardSchema(60)})
 	done := make(chan error, 1)
 	go func() {
@@ -120,36 +125,38 @@ func TestARollbackNeedsNoProcess(t *testing.T) {
 }
 
 func TestWhatATemplateLooksUp(t *testing.T) {
-	const template = `{{ $one := lookup "v1" "ConfigMap" "shop" "b" }}{{ $all := lookup "v1" "ConfigMap" "shop" "" }}{{ $none := lookup "v1" "ConfigMap" "shop" "none" }}{{ $odd := lookup "v1" "ConfigMap" "shop" "../../secrets" }}
+	synctest.Test(t, func(t *testing.T) {
+		const template = `{{ $one := lookup "v1" "ConfigMap" "shop" "b" }}{{ $all := lookup "v1" "ConfigMap" "shop" "" }}{{ $none := lookup "v1" "ConfigMap" "shop" "none" }}{{ $odd := lookup "v1" "ConfigMap" "shop" "../../secrets" }}
 apiVersion: v1
 kind: ConfigMap
 metadata: {name: looked}
 data: {one: {{ $one.metadata.name | quote }}, kind: {{ (index $all.items 0).kind | quote }}, none: {{ empty $none | quote }}, odd: {{ empty $odd | quote }}}
 `
-	l := newUpgradeLab(t, map[string]string{"web/templates/looks.yaml": template})
-	l.plans(upgradeOptions(), ofRepository(""))
-	if text := l.Operations.plans[0].next.release.Manifest; !strings.Contains(text, `data: {one: "b", kind: "ConfigMap", none: "true", odd: "true"}`) {
-		t.Error(text)
-	}
-
-	l = newUpgradeLab(t, map[string]string{"web/templates/looks.yaml": template})
-	l.deny = func(verb, resource, name string) bool { return resource == "configmaps" && verb == "list" }
-	plan := l.plans(upgradeOptions(), ofRepository(""))
-	expect(t, []any{plan["ready"], textOf(plan, "render")}, []any{false, "A template looked something up in the cluster. This login may not list configmaps."})
-
-	l = newUpgradeLab(t, map[string]string{"web/templates/looks.yaml": template})
-	l.on = func(w http.ResponseWriter, _ *http.Request, it call) bool {
-		if it.resource == "configmaps" && it.verb == "list" {
-			panic(http.ErrAbortHandler)
+		l := newUpgradeLab(t, map[string]string{"web/templates/looks.yaml": template})
+		l.plans(upgradeOptions(), ofRepository(""))
+		if text := l.Operations.plans[0].next.release.Manifest; !strings.Contains(text, `data: {one: "b", kind: "ConfigMap", none: "true", odd: "true"}`) {
+			t.Error(text)
 		}
-		return false
-	}
-	if _, err := l.PlanUpgrade(t.Context(), l.api, shop, upgradeOptions(), ofRepository("")); err == nil {
-		t.Error("a lost cluster is told as a fault of the chart")
-	}
 
-	l = newUpgradeLab(t, map[string]string{"web/templates/looks.yaml": `{{ lookup "canary.test/v1" "Thing" "shop" "x" }}`})
-	expect(t, textOf(l.plans(upgradeOptions(), ofRepository("")), "render"), "A template looked something up in the cluster. The cluster does not serve that kind.")
+		l = newUpgradeLab(t, map[string]string{"web/templates/looks.yaml": template})
+		l.deny = func(verb, resource, name string) bool { return resource == "configmaps" && verb == "list" }
+		plan := l.plans(upgradeOptions(), ofRepository(""))
+		expect(t, []any{plan["ready"], textOf(plan, "render")}, []any{false, "A template looked something up in the cluster. This login may not list configmaps."})
+
+		l = newUpgradeLab(t, map[string]string{"web/templates/looks.yaml": template})
+		l.on = func(w http.ResponseWriter, _ *http.Request, it call) bool {
+			if it.resource == "configmaps" && it.verb == "list" {
+				panic(http.ErrAbortHandler)
+			}
+			return false
+		}
+		if _, err := l.PlanUpgrade(t.Context(), l.api, shop, upgradeOptions(), ofRepository("")); err == nil {
+			t.Error("a lost cluster is told as a fault of the chart")
+		}
+
+		l = newUpgradeLab(t, map[string]string{"web/templates/looks.yaml": `{{ lookup "canary.test/v1" "Thing" "shop" "x" }}`})
+		expect(t, textOf(l.plans(upgradeOptions(), ofRepository("")), "render"), "A template looked something up in the cluster. The cluster does not serve that kind.")
+	})
 }
 
 // A subchart that no file of the chart names shows in what it rendered, also when that is only a hook.
@@ -201,18 +208,20 @@ func TestNothingIsRolledBackOverAnotherRecord(t *testing.T) {
 		}, "The result of the upgrade could not be stored."},
 	} {
 		t.Run(name, func(t *testing.T) {
-			l := newUpgradeLab(t, nil)
-			o := upgradeOptions()
-			o.OnFailure = RollBack
-			plan := l.plans(o, ofRepository("extra: true"))
-			broken(l)
-			breaks := l.on
-			l.on = func(w http.ResponseWriter, r *http.Request, it call) bool { return c.on(l, w, it) || breaks(w, r, it) }
-			run := l.does(plan)
-			expect(t, []any{run["state"], outcomeOf(run)["rolledBack"], run["rollback"], l.status(4), l.color("extra")}, []any{failed, refused, nil, "none", "extra"})
-			if text := outcomeOf(run)["rollbackReason"].(string); !strings.Contains(text, c.says) {
-				t.Error(text)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				l := newUpgradeLab(t, nil)
+				o := upgradeOptions()
+				o.OnFailure = RollBack
+				plan := l.plans(o, ofRepository("extra: true"))
+				broken(l)
+				breaks := l.on
+				l.on = func(w http.ResponseWriter, r *http.Request, it call) bool { return c.on(l, w, it) || breaks(w, r, it) }
+				run := l.does(plan)
+				expect(t, []any{run["state"], outcomeOf(run)["rolledBack"], run["rollback"], l.status(4), l.color("extra")}, []any{failed, refused, nil, "none", "extra"})
+				if text := outcomeOf(run)["rollbackReason"].(string); !strings.Contains(text, c.says) {
+					t.Error(text)
+				}
+			})
 		})
 	}
 }
@@ -271,6 +280,7 @@ func TestALargeNumberIsStoredAsTheClientStoresIt(t *testing.T) {
 
 // The limits that a chart reaches after its templates ended, or while they look something up.
 func TestWhatTheProgramHoldsHasABound(t *testing.T) {
+	t.Parallel()
 	large := strings.Repeat("x", 2<<20)
 	for name, c := range map[string]struct{ template, says string }{
 		"looked up": {`{{ range until 40 }}{{ $x := lookup "v1" "ConfigMap" "shop" (printf "large%d" .) }}{{ end }}`, "The templates look up more than 32 MiB in the cluster."},
