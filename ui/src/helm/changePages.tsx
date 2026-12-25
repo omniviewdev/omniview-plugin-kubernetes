@@ -1,8 +1,9 @@
 import { jsonToValue, type Value } from '@omniviewdev/runtime/ui/v2';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { awayFor, optionParams, optionsIn, storageIn, textOf, useChange, useMoved, useReview } from './change';
 import { dropDraft } from './drafts';
+import { usePodEvidence } from './host';
 import { send, usePlan, useSent } from './operate';
 import { PLAN_RECOVERY, PLAN_ROLLBACK, PLAN_UNINSTALL, recoveryPlanOf, rollbackPlanOf, STOP, uninstallPlanOf } from './operations';
 import type { ReleaseProps } from './pages';
@@ -13,7 +14,8 @@ import { homeOf } from './views/facts';
 import { refIn, type LiveRun } from './views/operations';
 import { Recovery } from './views/recovery';
 import { NoTarget, Review } from './views/review';
-import { notReadyIn, RunView } from './views/run';
+import type { PodEvidence, PodQuestion } from './views/rollout';
+import { RunView } from './views/run';
 import { UninstallReview } from './views/uninstall';
 
 // The pages of a change of a release. Each of them follows the release and its run, so that a page never says more than those two do.
@@ -51,9 +53,16 @@ export function Uninstall(props: ReleaseProps) {
   }} />;
 }
 
+type EvidenceProps = Omit<Parameters<typeof usePodEvidence>[0], 'namespace' | 'name' | 'uid' | 'container' | 'previous' | 'once'> & { readonly question: PodQuestion; readonly draw: (evidence: PodEvidence) => ReactNode };
+/** Reads the open Pod for as long as it is drawn. */
+function Evidence({ question: { namespace, pod, previous, once }, draw, ...from }: EvidenceProps) {
+  const { warnings, eventsDenied, ...read } = usePodEvidence({ ...from, namespace, name: pod.name, uid: pod.uid, container: pod.container, previous, once });
+  return draw({ ...read, events: warnings, denied: eventsDenied ? 'events' : undefined });
+}
+
 export function Rollout(props: ReleaseProps) {
-  const { objectTarget, context: { openPage, route: { connection: where } } } = props;
-  const { plugin, params, release, act, missing, facts: read, connection, run, record, reading, now } = useChange(props, true);
+  const { objectTarget, context: { openPage, panel, route: { connection: where } } } = props;
+  const { plugin, params, release, act, missing, facts: read, connection, run, record, reading, now, id } = useChange(props, true, false);
   // What this page saw step by step stays when a later answer knows less.
   const [seen, setSeen] = useState<LiveRun>();
   if (run?.source === 'live' && run !== seen) setSeen(run);
@@ -68,9 +77,10 @@ export function Rollout(props: ReleaseProps) {
     const with_ = { ...optionParams(options), step: 'values' };
     openPage?.(operation === 'install' ? { page: INSTALL_PAGE, params: written({ ...with_, namespace: release.namespace, again: release.name }) } : { page: UPGRADE_PAGE, params: written({ ...with_, ...release, again: '1' }) });
   };
-  return <RunView facts={facts} run={{ run, seen, sent, now, notReady: read ? notReadyIn(read) : [], lost: reading.state === 'lost' ? reading : undefined, denied: reading.state === 'denied', reading: reading.state === 'reading', replaced: params.plan !== undefined && run?.source === 'live' && run.plan !== params.plan }} act={{
+  return <RunView facts={facts} run={{ run, seen, sent, now, lost: reading.state === 'lost' ? reading : undefined, denied: reading.state === 'denied', reading: reading.state === 'reading', replaced: params.plan !== undefined && run?.source === 'live' && run.plan !== params.plan }} act={{
     ...act, again,
     stop: () => { if (record && about && run?.source === 'live') send(plugin, record, about, { action: STOP, input: jsonToValue({ run: run.id }) }); },
+    evidence: (question, draw) => <Evidence key={`${question.pod.uid} ${question.once}`} question={question} draw={draw} plugin={plugin} connection={id} scope={connection.label} panel={panel} />,
     openObject: object => { const ref = refIn(object), target = ref && objectTarget({ ...ref, namespace: ref.namespace ?? home }); return target && openPage ? () => { openPage(target); } : undefined; },
   }} />;
 }

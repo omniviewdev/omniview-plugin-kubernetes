@@ -878,20 +878,6 @@ describe('the run', () => {
     expect(opened.at(-1)).toEqual({ page: 'helm-run', params: { ...release, plan: plan.plan } });
   });
 
-  it('names the workload that is not ready, with its Pods, and no object that is never waited for', async () => {
-    const metadata = { ...runs.waiting.metadata, name: 'hangs' }, health = { word: 'progressing', ready: 1, desired: 3, failing: [] };
-    const body = answers.detailOf(metadata, ...pending), live = 'helm.release.live', known = (value: unknown) => ({ state: 'known', value }), none = known({ items: [], more: 0 });
-    fake.rows[live] = [record('helm:releases', { metadata, revision: 3, status: 'pending-rollback', at: runs.waiting.waiting.since, health: known(health), services: none, ingresses: none, budgets: none, autoscalers: none,
-      objects: [{ id: 'apps/Deployment//web', kind: 'Deployment', name: 'web', namespace: metadata.namespace, state: 'observed', health, replicaSets: none, pods: known({ total: 3, ready: 1, more: 0, items: [] }) }] })];
-    vi.setSystemTime(Date.parse(runs.waiting.started) + 10_000);
-    fake.rows[DETAIL] = [record('helm:releases', { ...body, objects: [{ id: 'apps/Deployment//web', apiVersion: 'apps/v1', kind: 'Deployment', name: 'web' }] } as unknown as typeof body)];
-    fake.rows[RUN] = [record('helm:runs', { ...runs.waiting, metadata })];
-    await show('helm-run', metadata);
-    delete fake.rows[live];
-    expect(status()).toContain('Deployment web 1/3');
-    expect(status()).not.toContain('ConfigMap');
-  });
-
   it('says that nothing was changed when the check refused, and offers another plan only', async () => {
     const { opened } = await open(runs.refused, [[2, 'deployed'], [1, 'superseded']]);
     expect(status()).toContain('ConfigMap/a changed since the plan was made');

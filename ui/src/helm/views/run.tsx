@@ -1,11 +1,12 @@
 import { Badge, Button, EmptyState, ListRows, LoadingBody, Notice, ProgressBar, SectionCard, Status, Text, tip, ViewFrame, type PageHeaderCommand, type PageHeaderState } from '@omniviewdev/kit';
 import type { ReactNode } from 'react';
 
-import { valueOf, type ChangeFacts, type ReleaseFacts } from './facts';
-import { isWorkload, titleOf } from './objects';
+import { valueOf, type ChangeFacts } from './facts';
+import { isWorkload } from './objects';
 import { appliedIn, brief, focusOf, hasChanged, isActive, isOver, nameOfStep, nounOf, refIn, restOf, revStep, runFace, some, spent, stepFace, titleIn, titleOfRun, undoneFace, unsentWhy, type LiveRun, type Mark, type Outcome, type Run, type RunStep, type Sent, type StoredRun } from './operations';
 import { Needs, Unknown } from './parts';
 import { ChangeHeader, type ChangeAct } from './planned';
+import { notReadyIn, triesIn, type RolloutAct } from './rollout';
 import { headFace, isRunning } from './standing';
 import { Explorer } from './steps';
 import styles from './views.module.css';
@@ -25,9 +26,7 @@ export type RunAct = Pick<ChangeAct, 'copy' | 'openReleases' | 'recover'> & {
   readonly openNotes: () => void;
   /** Reads the run and the release once more. */
   readonly readAgain: () => void;
-  /** Opens the page of an object, where the plugin has one. */
-  readonly openObject: (object: string) => (() => void) | undefined;
-};
+} & RolloutAct;
 export type RunFacts = {
   /** The last run that this page saw step by step. `run` can know less: after a restart of the plugin only storage answers. */
   readonly seen?: LiveRun | undefined;
@@ -38,8 +37,6 @@ export type RunFacts = {
   /** The page was opened for the run of another plan than the one that is here. */
   readonly replaced?: boolean | undefined;
   readonly sent?: Sent | undefined; readonly now: string;
-  /** The workloads that are not ready, with their Pods. */
-  readonly notReady: readonly string[];
 };
 
 const State = ({ face, children }: { readonly face: Face; readonly children: string }) => <Status {...statusProps(face)}>{children}</Status>;
@@ -51,20 +48,15 @@ const Line = ({ children, actions, live }: { readonly children: ReactNode; reado
 const Stored = ({ revision, status, sure = true, still = false }: Pick<Mark, 'revision' | 'status'> & { readonly sure?: boolean; readonly still?: boolean }) => sure && status !== 'Unknown state' ? <State face={helmFace(status)}>{`${rev(revision)} ${still ? 'still ' : ''}${status.toLowerCase()}`}</State>
   : <span className={styles.facts}><Text>{rev(revision)}</Text><Unknown word why={sure ? undefined : `Was ${status.toLowerCase()}`} /></span>;
 
-/** Each workload of the newest revision with fewer ready Pods than it wants: `Deployment web 1/3`. */
-export const notReadyIn = ({ members }: Pick<ReleaseFacts, 'members'>): readonly string[] => members.flatMap(({ ref, live }) => {
-  const replicas = isWorkload(ref) ? valueOf(live)?.replicas : undefined;
-  return replicas && replicas.ready < replicas.desired ? [`${titleOf(ref)} ${replicas.ready}/${replicas.desired}`] : [];
-});
 /** What it waits for. Helm names every object that it looks at. Without a count those are named that can take their time. */
 function awaited({ what, objects }: NonNullable<LiveRun['waiting']>, notReady: readonly string[]): readonly string[] {
   if (what !== 'workloads') return objects.map(titleIn);
   return notReady.length ? notReady : objects.filter(id => { const ref = refIn(id); return ref && (isWorkload(ref) || ref.kind === 'Job' || ref.kind === 'PersistentVolumeClaim'); }).map(titleIn);
 }
-function Waits({ run, now, notReady }: { readonly run: LiveRun; readonly now: string; readonly notReady: readonly string[] }) {
-  const { waiting } = run;
+function Waits({ run, now }: { readonly run: LiveRun; readonly now: string }) {
+  const { waiting, rollout } = run;
   if (!waiting) return null;
-  const { since, until } = waiting, names = awaited(waiting, notReady), limit = Date.parse(until) - Date.parse(since), used = Math.min(limit, Math.max(0, Date.parse(now) - Date.parse(since)));
+  const { since, until } = waiting, names = awaited(waiting, notReadyIn(rollout)), limit = Date.parse(until) - Date.parse(since), used = Math.min(limit, Math.max(0, Date.parse(now) - Date.parse(since)));
   const text = `${spent(since, now)} of ${spent(since, until)}`;
   return <>
     <span className={styles.bar}><ProgressBar label="Time used" value={limit > 0 ? used / limit * 100 : 100} valueText={text} /></span>
@@ -86,9 +78,10 @@ function stopFace({ stop }: LiveRun, sent: Sent | undefined): Face | undefined {
     case 'error': return { role: 'attention', label: `Stop unconfirmed: ${brief(sent.outcome.message)}` };
   }
 }
-function Working({ run, facts: { sent, now, notReady }, act }: { readonly run: LiveRun; readonly facts: RunFacts; readonly act: RunAct }) {
+function Working({ run, facts: { sent, now }, act }: { readonly run: LiveRun; readonly facts: RunFacts; readonly act: RunAct }) {
   // After a failure the work goes on in the rollback. There is one stop for both.
   const at = run.rollback ?? run, active = at.steps.find(({ state }) => state === 'active');
+  const tries = active?.kind === 'hook' ? triesIn(at.rollout, active.object) : undefined;
   // A step that a person stopped is no problem.
   const problems = [run, ...(run.rollback ? [run.rollback] : [])].flatMap(part => part.steps.map(step => ({ step, part, face: stepFace(step, part, false) }))).filter(({ face }) => ['error', 'attention'].includes(face.role)), [problem] = problems;
   const { stop, operation } = run, rest = restOf(sent, now), asked = stopFace(run, sent), ended = sent?.state === 'over' && sent.outcome.status === 'ok';
@@ -96,7 +89,7 @@ function Working({ run, facts: { sent, now, notReady }, act }: { readonly run: L
     <Line actions={<>{asked && <State face={asked}>{asked.label}</State>}<Button size="compact" tone="danger"
       disabledReason={sent?.state === 'asked' ? 'Waiting for approval' : stop.requested || ended ? 'Already requested' : !stop.possible ? 'Storing the result' : rest ? `Ask again in ${rest} s` : undefined} onClick={act.stop}>{`Stop ${operation}…`}</Button></>}>
       <State face={runFace(at)}>{`${run.rollback ? `${nounOf(run.rollback)}: ` : ''}${active ? nameOfStep(active, at) : runFace(at).label}`}</State>
-      {active?.started && !at.waiting && <span className={styles.time}>{spent(active.started, now)}</span>}<Waits run={at} now={now} notReady={notReady} /></Line>
+      {active?.started && !at.waiting && <span className={styles.time}>{spent(active.started, now)}</span>}{tries && <Status role="attention">{tries}</Status>}<Waits run={at} now={now} /></Line>
     {problem && <Line live><State face={problem.face}>{`${nameOfStep(problem.step, problem.part)}: ${brief(problem.step.text ?? problem.face.label)}`}</State>{problems.length > 1 && <Text tone="muted">{`+${problems.length - 1} more`}</Text>}</Line>}
   </>;
 }
@@ -195,7 +188,7 @@ export function RunView({ facts, run: read, act }: { readonly facts: ChangeFacts
             : isActive(shown) ? <Working run={shown} facts={read} act={act} /> : shown && <Finished run={shown} facts={facts} act={act} />}
         </section>}
       {shown && !blind && <LeftOver run={shown} act={act} />}
-      {shown && <Explorer key={shown.id} run={shown} connection={connection} now={now} lost={blind} open={act.openObject} aside={unlisted > 0 && <Badge icon="circle-help" label="Objects not listed" count={unlisted} />} />}
+      {shown && <Explorer key={shown.id} run={shown} release={release} connection={connection} now={now} lost={blind} act={act} aside={unlisted > 0 && <Badge icon="circle-help" label="Objects not listed" count={unlisted} />} />}
     </div>
   </ViewFrame>;
 }
