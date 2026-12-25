@@ -47,6 +47,19 @@ export function podReferences(record: HostRecord | undefined, resource: Resource
   ];
 }
 
+/** Why nothing bounds a Pod's usage, where `podReferences` answers none: not every container saying is another thing than none, and neither is not knowing. */
+export function podUnbounded(record: HostRecord, resource: Resource): string {
+  const spec = member(record.record.body, 'spec');
+  const containers = objects(member(spec, 'containers'));
+  if (containers === undefined || containers.length === 0) {
+    return 'Requests and limits are not known.';
+  }
+
+  const sidecars = objects(member(spec, 'initContainers'))?.filter((container) => container.restartPolicy === 'Always') ?? [];
+  const some = [...containers, ...sidecars].some((container) => ['requests', 'limits'].some((field) => (quantityOf(text(member(member(container.resources, field), resource))) ?? 0) > 0));
+  return some ? 'Not every container has a request or limit.' : 'No request or limit.';
+}
+
 /** A Node's usage is read against what it can allocate to Pods. */
 export function nodeReferences(record: HostRecord | undefined, resource: Resource): readonly MeterReference[] {
   const value = quantityOf(text(member(member(member(record?.record.body, 'status'), 'allocatable'), resource)));

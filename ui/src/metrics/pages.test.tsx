@@ -138,6 +138,18 @@ describe('CPU and memory on the Pod page', () => {
     expect(usage(overviewSections())).toMatchObject([{ value: '1 mCPU', note: 'No request or limit.' }, { value: '2 MiB', note: 'No request or limit.' }]);
   });
 
+  /** The notes of the usage of a Pod of these containers. */
+  const notes = (containers: ReadonlyArray<object> | undefined) => {
+    const of = hostRecord({ metadata: { name: 'web', namespace: 'shop' }, spec: containers === undefined ? {} : { containers }, status: { phase: 'Running' } });
+    vi.mocked(read.usePod).mockReturnValue({ state: { kind: 'loaded' }, failure: undefined, pod: podDetail(of), record: of, currentRecord: of, deleted: false, live: true, refreshing: false, connect: async () => undefined, retry: async () => undefined, refresh: async () => undefined } as never);
+    return usage(overviewSections())?.map(({ note }) => note);
+  };
+
+  it('does not say a Pod has no request or limit when one of its containers has', () => {
+    const limited = { name: 'app', image: 'nginx', resources: { limits: { cpu: '1' } } };
+    expect(notes([limited, { name: 'proxy', image: 'envoy' }])).toEqual(['Not every container has a request or limit.', 'No request or limit.']);
+  });
+
   it('a Pod with a shared data source draws both lines', () => {
     expect(charts(podSections())).toMatchObject([
       { title: 'CPU, last hour', series: [{ points: [{ timeMs: 0, value: 0.1 }, { timeMs: 60_000, value: 0.2 }] }], thresholds: [{ value: 0.1, label: 'Request 100 mCPU' }, { value: 0.5, label: 'Limit 500 mCPU' }] },
@@ -196,13 +208,19 @@ describe('CPU and memory on the Pod page', () => {
     expect(section(podSections(), 'history')).toMatchObject({ rows: [{ label: 'History', cell: { text: 'Live metrics are off.' } }] });
   });
 
-  it('shows what this window last read of the Pod while there is no answer, with its age once it is old', () => {
+  it('shows what this window last read of the Pod while there is no answer, and when it was read once it is old', () => {
+    vi.useFakeTimers({ now: new Date(2026, 11, 25, 13, 31, 0) });
     host.current = {};
     host.phase = 'loading';
-    const readAt = Date.now() - 120_000;
+    const readAt = new Date(2026, 11, 25, 13, 29, 5).getTime();
     host.last = { 'cpu.usage': { result: series([0.25]), readAt, old: true }, 'memory.working_set': { result: series([32 * 1024 ** 2]), readAt: Date.now(), old: false } };
 
-    expect(usage()).toMatchObject([{ value: '250 mCPU', age: '2m ago', pending: undefined }, { value: '32 MiB', age: undefined, pending: undefined }]);
+    // A time, not an age: nothing draws it again, and it stays true.
+    expect(usage()).toMatchObject([{ value: '250 mCPU', age: 'at 13:29', pending: undefined }, { value: '32 MiB', age: undefined, pending: undefined }]);
+    cleanup();
+    host.last = { 'cpu.usage': { result: series([0.25]), readAt: new Date(2026, 11, 24, 23, 58, 0).getTime(), old: true } };
+    expect(usage()).toMatchObject([{ value: '250 mCPU', age: 'at 2026-12-24 23:58' }, { pending: true }]);
+    vi.useRealTimers();
   });
 
   it('reads the current values every 15 seconds and an hour of history every minute, of its own Pod', () => {
@@ -218,6 +236,14 @@ describe('CPU and memory on the Pod page', () => {
 });
 
 describe('CPU and memory on a Node page', () => {
+  it('says that what a Node can allocate is not reported, and nothing of requests', () => {
+    const useSections = nodeDefinition.detail!.useSections!;
+    const bare = hostRecord({ metadata: { name: 'worker' }, status: {} }, undefined, 'k8s:/nodes');
+    const { result } = renderHook(() => useSections({ graph: undefined, pluginID: 'kubernetes', shown: bare, record: bare, target: undefined }));
+
+    expect(result.current.sections).toMatchObject([{ items: [{ note: 'Allocatable amount not reported.' }, { note: 'Allocatable amount not reported.' }] }]);
+  });
+
   it('says what is used now against what can be allocated', () => {
     host.current = { 'cpu.usage': series([3.8]), 'memory.working_set': series([2 * 1024 ** 3]) };
 

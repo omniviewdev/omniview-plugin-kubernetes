@@ -195,11 +195,13 @@ describe('the CPU and Memory columns', () => {
   const lastCpu = (old: boolean): TableSignalDemand['lastOf'] => (body, signal) =>
     (body as KindRow).name === 'web' && signal === 'cpu.usage' ? { result: sample(0.12), readAt: Date.now() - 120_000, old } : undefined;
 
-  it('says live metrics are off where nothing was read, and shows what was with its age', () => {
+  it('says live metrics are off where nothing was read, and shows what was with when it was read', () => {
+    vi.useFakeTimers({ now: new Date(2026, 11, 25, 13, 31, 0) });
     answer({}, { off: true, lastOf: lastCpu(true) });
     show(podDefinition, [pod('web', [{ limits: { cpu: '500m' } }])]);
 
-    expect(said('web')).toEqual(['CPU, 120 mCPU, read 2m ago: 24% of limit (500 mCPU); Limit 500 mCPU', 'No value: Live metrics are off.']);
+    expect(said('web')).toEqual(['CPU, 120 mCPU, read at 13:29: 24% of limit (500 mCPU); Limit 500 mCPU', 'No value: Live metrics are off.']);
+    vi.useRealTimers();
   });
 
   it('shows the last value while a read has no answer yet', () => {

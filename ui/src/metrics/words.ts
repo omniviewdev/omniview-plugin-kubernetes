@@ -1,4 +1,4 @@
-import { compactAge, formatUnit, type MeterReference, type SignalStatus, type UnitId } from '@omniviewdev/kit';
+import { formatTime, formatUnit, type MeterReference, type SignalStatus, type UnitId } from '@omniviewdev/kit';
 import type { SignalQuery, SignalResult } from '@omniviewdev/runtime/ui/v2';
 
 // What the pages say of CPU and memory: the signals they read, and why a value is not there. A value that is absent is a dash with its reason, never 0.
@@ -46,14 +46,21 @@ export function currentRead({ status, series }: SignalResult): MetricRead {
   return value === undefined || value === null ? { kind: 'none', reason: CURRENT_WORDS[status] } : { kind: 'value', value };
 }
 
-/** The value this window last read of a current value, for where no read answers: with its age once it is old. */
+/** When an old value was read, after "Read": the clock, with the day where that is not today. A time, not an age, which would have to be drawn again to stay true. */
+export function readWhen(readAt: number): string {
+  const day = formatTime(readAt, 'date');
+  const clock = formatTime(readAt, 'time').slice(0, 5);
+  return day === formatTime(Date.now(), 'date') ? `at ${clock}` : `at ${day} ${clock}`;
+}
+
+/** The value this window last read of a current value, for where no read answers: with when it was read once it is old. */
 export function lastRead(last: ReturnType<SignalQuery['lastOf']>): { readonly value: number; readonly age?: string } | undefined {
   const read = last === undefined ? undefined : currentRead(last.result);
   if (last === undefined || read?.kind !== 'value') {
     return undefined;
   }
 
-  return last.old ? { value: read.value, age: `${compactAge(new Date(last.readAt), Date.now()).text} ago` } : { value: read.value };
+  return last.old ? { value: read.value, age: readWhen(last.readAt) } : { value: read.value };
 }
 
 /**
