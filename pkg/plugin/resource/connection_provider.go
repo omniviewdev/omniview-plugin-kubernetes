@@ -43,8 +43,6 @@ type kubeConnectionProvider struct {
 	build func(context.Context, *types.Connection) (*kubeauth.KubeClientBundle, error)
 	// connected is told of every connection that starts. It may be nil.
 	connected ConnectedHook
-	// changes is what the listed connections led to, to tell a context that was pointed at another cluster.
-	changes clusterChanges
 }
 
 // loadClients builds the clients of the connection from its kubeconfig.
@@ -180,7 +178,7 @@ func (p *kubeConnectionProvider) LoadConnections(ctx context.Context) ([]types.C
 		return nil, fmt.Errorf("failed to get kubeconfigs from settings: %w", err)
 	}
 
-	return p.changes.mark(buildInventory(ctx, kubeconfigs, logging.LevelWarn)), nil
+	return buildInventory(ctx, kubeconfigs, logging.LevelWarn), nil
 }
 
 // CheckConnection validates connectivity to the cluster.
@@ -226,7 +224,7 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 		}, "no_client", nil
 	}
 
-	// A connection that the host still holds as connected, such as one a person has saved, leads elsewhere than its file does: it is not healthy.
+	// A connection that the host still holds as connected, such as a saved one with a configuration of its own, leads elsewhere than its file does: it is not healthy.
 	if client.WriteRefusal != nil {
 		if err := client.WriteRefusal(); err != nil {
 			return types.ConnectionStatus{Connection: conn, Status: types.ConnectionStatusError, Details: err.Error(), Error: err.Error()}, "cluster_changed", nil
@@ -652,5 +650,5 @@ func extractStringSlice(data map[string]any, key string) []string {
 // loadConnectionsFromPaths loads connections from a set of kubeconfig paths (no session needed).
 func (p *kubeConnectionProvider) loadConnectionsFromPaths(kubeconfigs []string) ([]types.Connection, error) {
 	// refreshes run on every file event; a missing file, or a repeated one, would warn repeatedly.
-	return p.changes.mark(buildInventory(context.Background(), kubeconfigs, logging.LevelDebug)), nil
+	return buildInventory(context.Background(), kubeconfigs, logging.LevelDebug), nil
 }

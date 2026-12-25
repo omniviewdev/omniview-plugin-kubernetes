@@ -134,7 +134,7 @@ func connectionsFromKubeconfig(kubeconfigPath string) ([]types.Connection, strin
 		signIns, signInsLeftOut := signInsOf(config.AuthInfos[context.AuthInfo])
 		signInsLeft += signInsLeftOut
 
-		connection := types.Connection{
+		connections = append(connections, types.Connection{
 			ID:          connid.ID(connid.KindFile, locator, contextName),
 			Name:        name,
 			Description: description,
@@ -150,9 +150,8 @@ func connectionsFromKubeconfig(kubeconfigPath string) ([]types.Connection, strin
 			Keys:      slices.Clone(keys),
 			SignIn:    signIns,
 			FormerIDs: formerIDs(contextName),
-		}
-		connection.SetSensitiveData(map[string]any{privateClusterTarget: clusterTargetOf(kubeconfigDir, config.Clusters[context.Cluster])})
-		connections = append(connections, connection)
+			Target:    clusterTargetOf(kubeconfigDir, config.Clusters[context.Cluster]),
+		})
 	}
 	logKeysLeftOut(left)
 	logSignInsLeftOut(signInsLeft)

@@ -2,6 +2,13 @@ package resource
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -31,34 +38,77 @@ func writtenKubeconfig(t *testing.T, path, server, token string) {
 	require.NoError(t, clientcmd.WriteToFile(*config, path))
 }
 
-// A context that is pointed at another cluster under the same names is a change of what its clients are built from, so that the SDK ends the ones that run. A
-// new login to the same cluster is none.
-func TestAContextThatIsPointedAtAnotherClusterChangesItsConnection(t *testing.T) {
+// A connection says where its context leads, so that one pointed at another cluster under the same names is another system: the SDK ends the clients that
+// run and the host is told. A new login to the same cluster is not.
+func TestAContextThatIsPointedAtAnotherClusterHasAnotherTarget(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config")
-	writtenKubeconfig(t, path, "https://10.0.0.1:6443", "one")
-	provider := &kubeConnectionProvider{}
 	listed := func() types.Connection {
 		t.Helper()
-		connections, err := provider.loadConnectionsFromPaths([]string{path})
+		connections, err := (&kubeConnectionProvider{}).loadConnectionsFromPaths([]string{path})
 		require.NoError(t, err)
 		require.Len(t, connections, 1)
-		assert.Empty(t, connections[0].GetSensitiveData(), "nothing private is handed on")
 		return connections[0]
 	}
+	writtenKubeconfig(t, path, "https://10.0.0.1:6443", "one")
 	first := listed()
+	assert.Regexp(t, "^sha256:[0-9a-f]{64}$", first.Target)
 
 	writtenKubeconfig(t, path, "https://10.0.0.1:6443", "two")
 	renewed := listed()
-	assert.True(t, resourcev2.SameConnectionClientConfig(first, renewed), "the same cluster")
+	assert.Equal(t, first.Target, renewed.Target, "the same cluster")
+	assert.Equal(t, first.Data, renewed.Data)
 
 	writtenKubeconfig(t, path, "https://10.0.0.2:6443", "two")
 	moved := listed()
-	assert.False(t, resourcev2.SameConnectionClientConfig(renewed, moved), "another cluster")
-	assert.True(t, resourcev2.SameConnectionClientConfig(moved, listed()), "and it stays so")
+	assert.NotEqual(t, renewed.Target, moved.Target, "another cluster")
+	assert.Equal(t, renewed.Data, moved.Data, "under the same names")
+	assert.False(t, resourcev2.SameConnectionClientConfig(renewed, moved))
 
-	writtenKubeconfig(t, path, "https://10.0.0.1:6443", "two")
-	back := listed()
-	assert.False(t, resourcev2.SameConnectionClientConfig(moved, back), "clients of the second cluster are not the first's")
+	// A context that names no cluster entry, or one whose authority cannot be read, leads nowhere that could be told.
+	config := clientcmdapi.NewConfig()
+	config.Clusters["cluster"] = &clientcmdapi.Cluster{Server: "https://10.0.0.2:6443", CertificateAuthority: filepath.Join(t.TempDir(), "gone.crt")}
+	config.Contexts["work"] = &clientcmdapi.Context{Cluster: "cluster"}
+	require.NoError(t, clientcmd.WriteToFile(*config, path))
+	assert.Empty(t, listed().Target)
+	config.Contexts["work"] = &clientcmdapi.Context{Cluster: "none"}
+	require.NoError(t, clientcmd.WriteToFile(*config, path))
+	assert.Empty(t, listed().Target)
+}
+
+// The Target is the SDK's example for a kubeconfig context: the server's origin and path, the name it is checked for and the public keys of its authority. A
+// local cluster that comes back on another port counts as elsewhere; a certificate renewed with the same key, a user or a namespace does not.
+func TestWhatMakesAContextLeadElsewhere(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	authority := func(serial int64) []byte {
+		certificate := &x509.Certificate{SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: "ca"}, IsCA: true, BasicConstraintsValid: true}
+		der, err := x509.CreateCertificate(rand.Reader, certificate, certificate, &key.PublicKey, key)
+		require.NoError(t, err)
+		return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	}
+	cluster := clientcmdapi.Cluster{Server: "https://127.0.0.1:52011", CertificateAuthorityData: authority(1)}
+	target := func(change func(*clientcmdapi.Cluster)) string {
+		entry := cluster.DeepCopy()
+		change(entry)
+		return clusterTargetOf(t.TempDir(), entry)
+	}
+	same := target(func(*clientcmdapi.Cluster) {})
+	require.NotEmpty(t, same)
+
+	assert.Equal(t, same, target(func(c *clientcmdapi.Cluster) { c.CertificateAuthorityData = authority(2) }), "renewed with the same key")
+	assert.Equal(t, same, target(func(c *clientcmdapi.Cluster) { c.InsecureSkipTLSVerify = true }), "whether it is checked chooses no system")
+	assert.Equal(t, same, target(func(c *clientcmdapi.Cluster) { c.Server = "HTTPS://127.0.0.1:52011/" }), "another spelling of the server")
+	for what, change := range map[string]func(*clientcmdapi.Cluster){
+		"another port": func(c *clientcmdapi.Cluster) { c.Server = "https://127.0.0.1:52012" },
+		"another path": func(c *clientcmdapi.Cluster) { c.Server = "https://127.0.0.1:52011/k8s/clusters/c-2" },
+		"another name": func(c *clientcmdapi.Cluster) { c.TLSServerName = "other" },
+		"no authority": func(c *clientcmdapi.Cluster) { c.CertificateAuthorityData = nil },
+	} {
+		assert.NotEqual(t, same, target(change), what)
+		assert.NotEmpty(t, target(change), what)
+	}
+	assert.Empty(t, target(func(c *clientcmdapi.Cluster) { c.CertificateAuthorityData = []byte("no certificate") }), "an authority that none can be read from")
+	assert.Empty(t, target(func(c *clientcmdapi.Cluster) { c.Server = "not a server" }))
 }
 
 // recordingAPI is an API server that records the requests it gets.

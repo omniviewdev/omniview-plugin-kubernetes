@@ -109,6 +109,7 @@ var allowed = map[string]map[string]string{
 		"plugin/resource/client_transport.go":      "the clients of a connection's generation: tied by its lifetime and by its credential",
 		"plugin/exec/native_command.go":            "the plan of a native terminal (kubectl runs in the host and the plugin cannot end it: a documented limit), refused for a connection that does not run as the file's identity",
 		"plugin/resource/connections.go":           "reads the kubeconfig to list the connections: opens none",
+		"plugin/resource/cluster_target.go":        "reads the kubeconfig to tell which cluster a context leads to, ahead of a write: opens none",
 		"plugin/manifests/kubetest/connection.go":  "connects the tests of the modules to the API server that the same package serves: no code of the plugin imports it",
 		"connid/connidtest/connidtest.go":          "builds an in-memory kubeconfig for the tests of other packages: opens nothing",
 		"plugin/resource/editor_references.go":     generationOf,
