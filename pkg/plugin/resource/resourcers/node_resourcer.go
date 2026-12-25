@@ -113,7 +113,7 @@ func (n *NodeResourcer) GetActions(
 				Properties: map[string]sdkaction.SchemaProperty{
 					"gracePeriodSeconds": {Type: sdkaction.SchemaInteger, Title: "Grace period (s)", Minimum: sdkaction.Number("-1"), Maximum: sdkaction.Number("9223372036854775807"), Description: "Seconds that a pod has to stop. Default: each pod's own."},
 					"ignoreDaemonSets":   {Type: sdkaction.SchemaBoolean, Title: "Ignore DaemonSets", Default: json.RawMessage(`true`), Description: "Skips DaemonSet pods."},
-					"deleteEmptyDirData": {Type: sdkaction.SchemaBoolean, Title: "Delete emptyDir data", Default: json.RawMessage(`true`), Description: "If off, a pod with emptyDir stops the drain."},
+					"deleteEmptyDirData": {Type: sdkaction.SchemaBoolean, Title: "Delete emptyDir data", Default: json.RawMessage(`true`), Description: "The Pods' local data is lost. If off, a pod with emptyDir stops the drain."},
 					"force":              {Type: sdkaction.SchemaBoolean, Title: "Force", Default: json.RawMessage(`false`), Description: "Deletes pods that fail eviction at once, also against disruption budgets. When a deletion is refused, the other pods still go."},
 					"evictUnowned":       {Type: sdkaction.SchemaBoolean, Title: evictUnownedTitle, Default: json.RawMessage(`false`), Description: "Nothing starts them again elsewhere. If off, such a pod stops the drain before anything is changed."},
 					"timeoutSeconds":     {Type: sdkaction.SchemaInteger, Title: "Timeout (s)", Minimum: sdkaction.Number("1"), Maximum: sdkaction.Number(strconv.Itoa(drainLongest)), Default: json.RawMessage(strconv.Itoa(drainTimeout)), Description: "How long to wait for disruption budgets and for pods to stop."},
