@@ -4,6 +4,8 @@ import { useState, useSyncExternalStore } from 'react';
 
 import { connectionName } from '../host';
 
+import { Leading } from './parts';
+
 /** As many clusters as are looked through without a search. */
 const FEW = 8;
 
@@ -25,7 +27,7 @@ export function ClusterSheet({ title, connections, to, close }: { readonly title
   return <Sheet title={title} icon="server" size="narrow" onClose={close}><Stack gap={16}>
     {refused && <Notice tone="error" live="status" title={`${refused.name} not connected`} description={refused.reason} />}
     {all.length > FEW && <SearchField label="Search clusters" placeholder="Search clusters" value={query} onValueChange={search} />}
-    {here.length > 0 && <ListRows label="Connected" rows={here.map(rowOf)} />}
+    {here.length > 0 && <Leading close={close}><ListRows label="Connected" rows={here.map(rowOf)} /></Leading>}
     {away.length > 0 && <ListRows label="Not connected" rows={away.map(rowOf)} />}
     {found.length === 0 && (!loaded ? <LoadingBody label="Clusters" columns={1} /> : failed ? <EmptyState compact icon="triangle-alert" title="Connections not read" action={{ label: 'Retry', icon: 'refresh', onSelect: again }} /> : <EmptyState compact icon="server" title={term ? 'No matching clusters' : 'No clusters'} />)}
   </Stack></Sheet>;

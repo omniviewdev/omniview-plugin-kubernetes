@@ -302,6 +302,8 @@ it('lists every release that can be upgraded under one button, and the first fiv
   const items = [...document.querySelectorAll('ul[aria-label="Releases"] a')];
   expect(items.map(item => item.textContent.replace('shop', ''))).toEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g']);
   fireEvent.click(items[6]);
+  await settle();
+  expect(document.querySelector('dialog')).toBeNull();
   expect(compared.opened).toMatchObject([{ connection: 'work', reference: { address: { type: 'helm:upgrade-review', id: 'g' } } }]);
   cleanup();
   await show('helm-chart', web);
@@ -417,6 +419,9 @@ it('asks for the cluster of an install, connects one there, and says why one did
   const row = document.querySelector('ul[aria-label="Connected"] a')!;
   expect(row.textContent).toContain('other');
   fireEvent.click(row);
+  await settle();
+  // The review stands in a tab of its own: a dialog that stayed in this one would hold the whole window.
+  expect(document.querySelector('dialog')).toBeNull();
   expect(opened).toEqual([inCluster('other', 'helm:install-review', 'web', { repository: 'lab', mark: 'm', chart: 'web', version: '1.1.0', digest })]);
 });
 

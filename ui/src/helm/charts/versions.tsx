@@ -8,7 +8,7 @@ import { useAnswer, useFile, type Answer, type Asking } from './ask';
 import type { ChartAct } from './chart';
 import styles from './charts.module.css';
 import { byName, chartTarget, comparisonOf, isOlder, stateWords, type Change, type Changes, type ChartVersion, type ChartVersions } from './model';
-import { ChangeMark, ChartChips, Fault } from './parts';
+import { ChangeMark, ChartChips, Fault, Leading } from './parts';
 import { languageOf } from './tree';
 
 type VersionsProps = { readonly asking: Asking; readonly listing: Answer<ChartVersions> | undefined; /** The version that the one on screen is compared with. */ readonly from: string | undefined; readonly now: string; readonly act: ChartAct };
@@ -53,7 +53,7 @@ function UpgradeTo({ version, from, versions, act: { upgrade, origin } }: { read
   if (!releases.length || !upgrade) return null;
   return releases.length === 1 ? <Link to={upgrade(releases[0])}>{`Upgrade ${releases[0].name}…`}</Link> : <>
     <Button size="compact" icon="arrow-up" onClick={() => { choose(true); }}>Upgrade…</Button>
-    {choosing && <Sheet title={`Upgrade to ${version}`} icon="arrow-up" size="narrow" onClose={() => { choose(false); }}><ListRows label="Releases" rows={releases.map(release => ({ id: `${release.namespace}/${release.name}`, title: release.name, detail: release.namespace, to: upgrade(release) }))} /></Sheet>}
+    {choosing && <Sheet title={`Upgrade to ${version}`} icon="arrow-up" size="narrow" onClose={() => { choose(false); }}><Leading close={() => { choose(false); }}><ListRows label="Releases" rows={releases.map(release => ({ id: `${release.namespace}/${release.name}`, title: release.name, detail: release.namespace, to: upgrade(release) }))} /></Leading></Sheet>}
   </>;
 }
 

@@ -57,3 +57,7 @@ export function Fault({ refused, source, retry, children }: { readonly refused: 
   const { title, tone } = faultWords(refused, source);
   return <Notice tone={tone} live="status" title={title} actions={<Stack direction="row" align="center" gap={8}>{children}{(refused.code !== 'CONFLICT' || refused.field === '/source') && <Link to={{ page: SOURCES_PAGE, params: { source } }}>Open source</Link>}<Button size="compact" icon="refresh" onClick={retry}>Retry</Button></Stack>} />;
 }
+
+/** Links in a dialog: one that is followed closes it, as its page can open in another tab, where a dialog that stays in this one holds the whole window. Enter on a link is a click too. */
+export const Leading = ({ close, children }: { readonly close: () => void; readonly children: ReactNode }) =>
+  <div role="presentation" onClick={({ target }) => { if (target instanceof Element && target.closest('a')) close(); }}>{children}</div>;
