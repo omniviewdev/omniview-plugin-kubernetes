@@ -104,7 +104,7 @@ func (n *NodeResourcer) GetActions(
 			DeadlineSeconds: sdkaction.MaxDeadlineSeconds,
 			Confirmation: &sdkaction.Confirmation{
 				Title:   "Drain node {name}?",
-				Message: "Cordons the node and evicts its pods: workloads can stop and emptyDir data can be lost. Force ignores disruption budgets.",
+				Message: "Cordons the node and evicts its pods: workloads can stop and emptyDir data can be lost. Force ignores disruption budgets. An evicted pod without an owner does not come back.",
 				Label:   "Drain Node",
 			},
 			ParamsSchema: &sdkaction.Schema{
