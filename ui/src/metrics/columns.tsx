@@ -11,7 +11,7 @@ export function metricColumns<TRow extends KindRow>(metrics: NonNullable<KindDef
     id: resource.id,
     header: resource.label,
     fit: 'fixed',
-    // Holds `999.9 mCPU`, and the 60 px the kit's meter needs for its track.
+    // Holds `999.9 mCPU`, and the 60 px the kit's meter needs for its track with the room past it.
     width: 100,
     cell: (row) => <MetricCell resource={resource} metrics={metrics} row={row} />,
   }));

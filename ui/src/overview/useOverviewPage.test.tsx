@@ -836,9 +836,9 @@ describe('the namespaces the host says are chosen', () => {
   });
 });
 
-// The CPU and memory of the cluster: the sum of what its Nodes use over the sum of their capacity, and no total that leaves a Node out.
+// The CPU and memory of the cluster: the sum of what its Nodes use over the sum of what they can allocate, and no total that leaves a Node out.
 describe('the CPU and memory of the cluster', () => {
-  const sized = (name: string, cpu = '4') => ({ metadata: { name }, status: { conditions: [{ type: 'Ready', status: 'True' }], capacity: { cpu, memory: '8Gi' } } });
+  const sized = (name: string, cpu = '4') => ({ metadata: { name }, status: { conditions: [{ type: 'Ready', status: 'True' }], capacity: { cpu: '64', memory: '64Gi' }, allocatable: { cpu, memory: '8Gi' } } });
   const USED: Readonly<Record<string, readonly [number, number]>> = { a: [1.2, 2 * 1024 ** 3], b: [1.5, 3 * 1024 ** 3], c: [0.5, 2 * 1024 ** 3] };
   const measured = (node: string, signal: string) => ({ status: 'ok', value: USED[node]?.[signal === 'cpu.usage' ? 0 : 1] });
   const THREE = [sized('a'), sized('b'), sized('c', '8')];

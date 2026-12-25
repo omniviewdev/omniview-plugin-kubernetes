@@ -81,7 +81,7 @@ function podSections(): readonly DetailSection[] {
   return overview?.kind === 'overview' ? overview.sections : [];
 }
 
-const NODE = hostRecord({ metadata: { name: 'worker' }, status: { capacity: { cpu: '4', memory: '8Gi' } } }, undefined, 'k8s:/nodes');
+const NODE = hostRecord({ metadata: { name: 'worker' }, status: { capacity: { cpu: '8', memory: '16Gi' }, allocatable: { cpu: '4', memory: '8Gi' } } }, undefined, 'k8s:/nodes');
 
 function nodeSections(): readonly DetailSection[] {
   const useSections = nodeDefinition.detail?.useSections;
@@ -108,8 +108,8 @@ describe('CPU and memory on the Pod page', () => {
     expect(section(podSections(), 'usage')).toMatchObject({
       kind: 'stats',
       items: [
-        { label: 'CPU', value: '120 mCPU', note: '24% of the limit (500 mCPU)' },
-        { label: 'Memory', value: '96 MiB', note: '75% of the limit (128 MiB)', tone: 'warning' },
+        { label: 'CPU', value: '120 mCPU', note: '24% of limit (500 mCPU)' },
+        { label: 'Memory', value: '96 MiB', note: '75% of limit (128 MiB)', tone: 'warning' },
       ],
     });
   });
@@ -177,10 +177,10 @@ describe('CPU and memory on the Pod page', () => {
 });
 
 describe('CPU and memory on a Node page', () => {
-  it('says what is used now against capacity', () => {
+  it('says what is used now against what can be allocated', () => {
     host.current = { 'cpu.usage': series([3.8]), 'memory.working_set': series([2 * 1024 ** 3]) };
 
-    expect(nodeSections()).toMatchObject([{ id: 'usage', items: [{ value: '3.8 cores', note: '95% of capacity (4 cores)', tone: 'error' }, { value: '2 GiB', note: '25% of capacity (8 GiB)' }] }]);
+    expect(nodeSections()).toMatchObject([{ id: 'usage', items: [{ value: '3.8 cores', note: '95% of allocatable (4 cores)', tone: 'error' }, { value: '2 GiB', note: '25% of allocatable (8 GiB)' }] }]);
   });
 
   it('a Node page asks for no range', () => {

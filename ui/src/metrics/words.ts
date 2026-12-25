@@ -1,4 +1,4 @@
-import { formatUnit, type SignalStatus, type UnitId } from '@omniviewdev/kit';
+import { formatUnit, type MeterReference, type SignalStatus, type UnitId } from '@omniviewdev/kit';
 import type { SignalResult } from '@omniviewdev/runtime/ui/v2';
 
 // What the pages say of CPU and memory: the signals they read, and why a value is not there. A value that is absent is a dash with its reason, never 0.
@@ -45,11 +45,11 @@ export function currentRead({ status, series }: SignalResult): MetricRead {
 }
 
 /**
- * A usage as a share of what bounds it (`24% of the limit (500 mCPU)`), and the tone from 70% (warning) and from 90% (error). A request bounds nothing, so a usage against one has no tone: using more
+ * A usage as a share of what it is read against (`24% of limit (500 mCPU)`), in the words the meters use, and the tone from 70% (warning) and from 90% (error). A target bounds nothing, so a usage against one has no tone: using more
  * than was asked for is ordinary.
  */
-export function shareOf(used: number, bound: { readonly value: number; readonly words: string }, unit: UnitId) {
-  const share = used / bound.value;
-  const tone = bound.words === 'the request' || share < 0.7 ? undefined : share >= 0.9 ? ('error' as const) : ('warning' as const);
-  return { words: `${formatUnit(share, 'ratio')} of ${bound.words} (${amount(bound.value, unit)})`, ...(tone === undefined ? {} : { tone }) };
+export function shareOf(used: number, of: MeterReference, unit: UnitId) {
+  const share = used / of.value;
+  const tone = of.role === 'target' || share < 0.7 ? undefined : share >= 0.9 ? ('error' as const) : ('warning' as const);
+  return { words: `${formatUnit(share, 'ratio')} of ${of.name.toLowerCase()} (${amount(of.value, unit)})`, ...(tone === undefined ? {} : { tone }) };
 }
