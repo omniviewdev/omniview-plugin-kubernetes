@@ -590,7 +590,7 @@ func (n *NodeResourcer) executeDrain(
 				continue
 			}
 			if !deleteEmptyDirData && slices.ContainsFunc(pod.Spec.Volumes, func(v corev1.Volume) bool { return v.EmptyDir != nil }) {
-				return nil, passed, "Pod " + pod.Namespace + "/" + pod.Name + " has data in an emptyDir, which goes with it.", nil
+				return nil, passed, pod.Namespace + "/" + pod.Name + " has data in an emptyDir, which goes with it.", nil
 			}
 			if pod.UID == "" {
 				failedPodName, failedPodNamespace = pod.Name, pod.Namespace
@@ -602,7 +602,7 @@ func (n *NodeResourcer) executeDrain(
 			chosen = append(chosen, pod)
 		}
 		if len(unowned) != 0 {
-			refusal = podsSay(len(unowned)) + " " + map[bool]string{true: "has", false: "have"}[len(unowned) == 1] + " no owner that starts " + map[bool]string{true: "it", false: "them"}[len(unowned) == 1] + " again elsewhere: " + namesSay(unowned) + ". \"" + evictUnownedTitle + "\" evicts such Pods."
+			refusal = unownedSay(unowned) + " \"" + evictUnownedTitle + "\" evicts such Pods."
 		}
 		return chosen, passed, refusal, nil
 	}
@@ -770,7 +770,7 @@ func (n *NodeResourcer) executeDrain(
 			}
 		}
 		receipts.finish()
-		endsRun(resource.ActivityUnknown, "", "Nobody can see any more what became of "+podsSay(queue.count(podStops))+". Node "+node.Name+" stays cordoned.")
+		endsRun(resource.ActivityUnknown, "", "Nobody knows what became of "+podsSay(queue.count(podStops))+". Node "+node.Name+" stays cordoned.")
 		if sendErr := sendUnknownActionOutcome(ctx, stream, "The node was cordoned, but pod removal could not be confirmed."); sendErr != nil {
 			return sendErr
 		}

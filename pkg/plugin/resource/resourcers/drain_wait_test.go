@@ -400,12 +400,12 @@ func TestDrainEndsWithItsNode(t *testing.T) {
 		change func(s *siege)
 		says   string
 	}{
-		"deleted": {func(s *siege) { require.NoError(s, s.client.Tracker().Delete(nodes, "", "worker")) }, "Node worker was deleted during the drain. 0 of 1 Pod was evicted. Left: shop/db-0."},
+		"deleted": {func(s *siege) { require.NoError(s, s.client.Tracker().Delete(nodes, "", "worker")) }, "The node was deleted during the drain. 0 of 1 Pod was evicted. Left: shop/db-0."},
 		"replaced": {func(s *siege) {
 			node := testNode("worker")
 			node.UID = k8stypes.UID("another")
 			require.NoError(s, s.client.Tracker().Update(nodes, node, ""))
-		}, "Another node has the name worker now. 0 of 1 Pod was evicted. Left: shop/db-0."},
+		}, "The node was replaced by another one of its name. 0 of 1 Pod was evicted. Left: shop/db-0."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			siegeOf(t, func(t *testing.T) {
@@ -434,7 +434,7 @@ func TestDrainWithoutTheRightAnyMore(t *testing.T) {
 		s.run()
 		require.True(t, apierrors.IsForbidden(s.err))
 		require.Len(t, s.tries, 3)
-		require.Equal(t, "The eviction of 2 Pods was refused: Forbidden. 1 of 3 Pods was evicted. Left: shop/b, shop/c. Node worker stays cordoned.", s.last().Error.Message)
+		require.Equal(t, "Eviction of 2 Pods refused: Forbidden. 1 of 3 Pods was evicted. Left: shop/b, shop/c. Node worker stays cordoned.", s.last().Error.Message)
 		require.Equal(t, "phase evict failed Forbidden", standsOf(s.last().Activity.Run)[1])
 	})
 }
@@ -562,7 +562,7 @@ func TestDrainEndsWhenSomebodyUncordonsTheNode(t *testing.T) {
 				require.Error(t, s.err)
 				require.Empty(t, s.deletes)
 				require.Len(t, s.tries, map[bool]int{true: 1, false: 2}[force])
-				require.Equal(t, "Somebody uncordoned node worker during the drain. 0 of 1 Pod was evicted. Left: shop/db-0.", s.last().Error.Message)
+				require.Equal(t, "Somebody uncordoned the node during the drain. 0 of 1 Pod was evicted. Left: shop/db-0.", s.last().Error.Message)
 			})
 		})
 	}
@@ -646,7 +646,7 @@ func TestDrainThatCannotReadAnyMoreEndsAsUnknown(t *testing.T) {
 				require.NoError(t, s.err)
 				require.Equal(t, sdkaction.EventUnknown, s.last().Type)
 				told := s.events[len(s.events)-2].Activity.Message
-				require.Equal(t, "Nobody can see any more what became of 1 Pod. Node worker stays cordoned.", told)
+				require.Equal(t, "Nobody knows what became of 1 Pod. Node worker stays cordoned.", told)
 				require.InDelta(t, c.after.Seconds(), time.Since(s.start).Seconds(), 1)
 				final := slices.IndexFunc(s.events, func(e nodeDrainEvent) bool { return e.Affected != nil && e.Affected.Final })
 				require.GreaterOrEqual(t, final, 0)
@@ -669,8 +669,8 @@ func TestDrainRefusesPodsWithoutAnOwner(t *testing.T) {
 		s.run()
 		require.Equal(t, "CONFLICT", resource.ErrorCode(s.err))
 		says := messageOf(t, s.err)
-		require.True(t, strings.HasPrefix(says, "2 Pods have no owner that starts them again elsewhere: "), says)
-		for _, part := range []string{"shop/debug", "jobs/import", "\"Evict Pods without an owner\" evicts such Pods. Nothing was changed."} {
+		require.Contains(t, []string{"shop/debug, jobs/import", "jobs/import, shop/debug"}, strings.Split(says, " have no owner that starts them again. ")[0])
+		for _, part := range []string{"\"Evict Pods without an owner\" evicts such Pods. Nothing was changed."} {
 			require.Contains(t, says, part)
 		}
 		require.Empty(t, s.tries)
@@ -709,7 +709,7 @@ func TestDrainLooksForPodsWithoutAnOwnerAgain(t *testing.T) {
 			return false, nil, s.client.Tracker().Add(testPodOnNode("debug", "shop", "worker", alone))
 		})
 		s.run()
-		require.Equal(t, messageOf(t, s.err), "1 Pod has no owner that starts it again elsewhere: shop/debug. \"Evict Pods without an owner\" evicts such Pods. No Pod was evicted. Node worker stays cordoned.")
+		require.Equal(t, messageOf(t, s.err), "shop/debug has no owner that starts it again. \"Evict Pods without an owner\" evicts such Pods. No Pod was evicted. Node worker stays cordoned.")
 		require.Empty(t, s.tries)
 	})
 }
@@ -783,14 +783,14 @@ func TestDrainLooksWhatBecameOfAnEvictionWithoutAnAnswer(t *testing.T) {
 				return io.ErrUnexpectedEOF
 			}
 			s.run()
-			require.Equal(t, "The eviction of 1 Pod was refused: Forbidden. 1 of 2 Pods was evicted. Left: shop/web. Node worker stays cordoned.", s.last().Error.Message)
+			require.Equal(t, "Eviction of 1 Pod refused: Forbidden. 1 of 2 Pods was evicted. Left: shop/web. Node worker stays cordoned.", s.last().Error.Message)
 		})
 	})
 	t.Run("still there", func(t *testing.T) {
 		siegeOf(t, func(t *testing.T) {
 			s := lost(t, func(*siege) {})
 			require.ErrorIs(t, s.err, io.ErrUnexpectedEOF)
-			require.Equal(t, "The eviction of 1 Pod got no answer. 0 of 1 Pod was evicted. Left: shop/db-0. Node worker stays cordoned.", s.last().Error.Message)
+			require.Equal(t, "Eviction of 1 Pod got no answer. 0 of 1 Pod was evicted. Left: shop/db-0. Node worker stays cordoned.", s.last().Error.Message)
 		})
 	})
 }
@@ -899,7 +899,7 @@ func TestDrainThatEndsEarlySaysWhy(t *testing.T) {
 	forbidden := func(resource string) error {
 		return apierrors.NewForbidden(schema.GroupResource{Resource: resource}, "worker", errors.New("canary"))
 	}
-	const owner = `1 Pod has no owner that starts it again elsewhere: shop/debug. "Evict Pods without an owner" evicts such Pods. `
+	const owner = `shop/debug has no owner that starts it again. "Evict Pods without an owner" evicts such Pods. `
 	for name, c := range map[string]struct {
 		pods       []*corev1.Pod
 		verb, what string
@@ -910,10 +910,10 @@ func TestDrainThatEndsEarlySaysWhy(t *testing.T) {
 	}{
 		"a Pod without an owner":        {pods: []*corev1.Pod{testPodOnNode("debug", "shop", "worker", alone)}, says: owner + "Nothing was changed.", reason: "Refused"},
 		"one that came with the cordon": {verb: "patch", what: "nodes", nth: 1, says: owner + "No Pod was evicted. Node worker stays cordoned.", reason: "Refused"},
-		"no right to read":              {verb: "list", what: "pods", nth: 1, err: forbidden("pods"), says: "The Pods of node worker could not be read: Forbidden. Nothing was changed.", reason: "Forbidden"},
-		"no right to cordon":            {verb: "patch", what: "nodes", nth: 1, err: forbidden("nodes"), says: "Node worker could not be cordoned: Forbidden.", reason: "Forbidden"},
-		"no answer to the cordon":       {verb: "patch", what: "nodes", nth: 1, err: io.ErrUnexpectedEOF, says: "The answer of the API server was lost, so node worker can be cordoned."},
-		"unread after the cordon":       {verb: "list", what: "pods", nth: 2, err: unread(), says: "The Pods of node worker could not be read: ServiceUnavailable. Node worker stays cordoned.", reason: "ServiceUnavailable"},
+		"no right to read":              {verb: "list", what: "pods", nth: 1, err: forbidden("pods"), says: "Pods could not be read: Forbidden. Nothing was changed.", reason: "Forbidden"},
+		"no right to cordon":            {verb: "patch", what: "nodes", nth: 1, err: forbidden("nodes"), says: "Could not cordon the node: Forbidden.", reason: "Forbidden"},
+		"no answer to the cordon":       {verb: "patch", what: "nodes", nth: 1, err: io.ErrUnexpectedEOF, says: "Node worker may be cordoned now. The answer of the API server was lost."},
+		"unread after the cordon":       {verb: "list", what: "pods", nth: 2, err: unread(), says: "Pods could not be read: ServiceUnavailable. Node worker stays cordoned.", reason: "ServiceUnavailable"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			siegeOf(t, func(t *testing.T) {
@@ -950,4 +950,11 @@ func TestDrainThatEndsEarlySaysWhy(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A host cuts the last message. The names come first, and no more of them than fit.
+func TestDrainNamesPodsWithoutAnOwnerFirst(t *testing.T) {
+	require.Equal(t, "dr/lone has no owner that starts it again.", unownedSay([]string{"dr/lone"}))
+	require.Equal(t, "dr/lone, dr/two have no owner that starts them again.", unownedSay([]string{"dr/lone", "dr/two"}))
+	require.Equal(t, "dr/lone, dr/two, +3 have no owner that starts them again.", unownedSay([]string{"dr/lone", "dr/two", "a/b", "a/c", "a/d"}))
 }

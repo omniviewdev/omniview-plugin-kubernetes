@@ -586,7 +586,7 @@ func TestNativeDrainStopThroughGRPC(t *testing.T) {
 		stopsDrain(t, true, "Stopped. 0 of 1 Pod was evicted. Left: shop/db-0. Node worker stays cordoned.")
 	})
 	t.Run("while an eviction has no answer", func(t *testing.T) { // Nobody knows whether it was taken.
-		stopsDrain(t, false, "Stopped. The eviction of 1 Pod got no answer. 0 of 1 Pod was evicted. Left: shop/db-0. Node worker stays cordoned.")
+		stopsDrain(t, false, "Stopped. Eviction of 1 Pod got no answer. 0 of 1 Pod was evicted. Left: shop/db-0. Node worker stays cordoned.")
 	})
 }
 

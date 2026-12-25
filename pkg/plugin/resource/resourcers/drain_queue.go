@@ -248,25 +248,26 @@ func (q *drainQueue) says(cordoned bool) string {
 // unanswered says how many evictions nobody knows the fate of.
 func (q *drainQueue) unanswered() string {
 	if n := q.count(podUnknown); n != 0 {
-		return "The eviction of " + podsSay(n) + " got no answer."
+		return "Eviction of " + podsSay(n) + " got no answer."
 	}
 	return ""
 }
 
-// whyEnded says why in our own words. The text of the API server is not repeated.
+// whyEnded says why in our own words. The text of the API server is not repeated. A host shows some 40 characters and cuts
+// the rest, so what matters comes first, and the node has its name in the title.
 func (q *drainQueue) whyEnded(err error) string {
 	refused := q.count(podRefused)
 	switch {
 	case errors.Is(err, errDrainNodeGone):
-		return "Node " + q.node + " was deleted during the drain."
+		return "The node was deleted during the drain."
 	case errors.Is(err, errDrainNodeReplaced):
-		return "Another node has the name " + q.node + " now."
+		return "The node was replaced by another one of its name."
 	case errors.Is(err, errDrainUncordoned):
-		return "Somebody uncordoned node " + q.node + " during the drain."
+		return "Somebody uncordoned the node during the drain."
 	case refused != 0 && drainEndWord(err) != "":
-		return "The eviction of " + podsSay(refused) + " was refused: " + drainEndWord(err) + "."
+		return "Eviction of " + podsSay(refused) + " refused: " + drainEndWord(err) + "."
 	case refused != 0:
-		return "The eviction of " + podsSay(refused) + " was refused."
+		return "Eviction of " + podsSay(refused) + " refused."
 	case q.count(podUnknown) != 0:
 		return q.unanswered()
 	}
@@ -284,14 +285,26 @@ func drainEarlySays(err error, word, node string, cordoning, cordoned bool) stri
 	case cordoned:
 		left = " Node " + node + " stays cordoned."
 	case cordoning && drainMutationDisposition(err) != "":
-		return "The answer of the API server was lost, so node " + node + " can be cordoned."
+		return "Node " + node + " may be cordoned now. The answer of the API server was lost."
 	case cordoning && word != "Stopped":
-		return "Node " + node + " could not be cordoned" + why
+		return "Could not cordon the node" + why
 	}
 	if word == "Stopped" {
 		return "Stopped." + left
 	}
-	return "The Pods of node " + node + " could not be read" + why + left
+	return "Pods could not be read" + why + left
+}
+
+// unownedSay names the Pods that nothing starts again. The first two have to do, as a host cuts the rest.
+func unownedSay(names []string) string {
+	if len(names) == 1 {
+		return names[0] + " has no owner that starts it again."
+	}
+	first := strings.Join(names[:2], ", ")
+	if more := len(names) - 2; more > 0 {
+		first += ", +" + strconv.Itoa(more)
+	}
+	return first + " have no owner that starts them again."
 }
 
 // namesSay names a few and counts the others.
