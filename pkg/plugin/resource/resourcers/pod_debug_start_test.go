@@ -227,3 +227,13 @@ func TestPodDebugDoesNotAdviseRestrictedToWhoChoseIt(t *testing.T) {
 	require.ErrorAs(t, err, &failure)
 	assert.Equal(t, `This namespace enforces the "baseline" Pod Security standard, which does not allow a debug container in this Pod.`, failure.Message)
 }
+
+// The question of `debug-create` covers every profile it takes, so it says what the widest one gives: privileged, root on the node, and no time limit.
+func TestTheDebugCreateQuestionSaysThatSysadminIsPrivileged(t *testing.T) {
+	actions, err := (&PodResourcer{}).GetActions(t.Context(), nil)
+	require.NoError(t, err)
+	require.Equal(t, "debug-create", actions[0].ID)
+	require.NotNil(t, actions[0].Confirmation)
+	assert.Contains(t, actions[0].Confirmation.Message, "The sysadmin profile is privileged, with root on the node and no time limit.")
+	assert.Contains(t, actions[0].Confirmation.Message, "cannot be removed")
+}
