@@ -75,6 +75,13 @@ afterEach(() => {
 });
 
 describe('the menu of a Pod row', () => {
+  it('gives every row action the Pods list declares, so that a button a person adds finds its item', () => {
+    const listed = { records: [identified(pod('first'), 'first')] };
+    mount(podDefinition.type, listed);
+    const given = rowMenu(podDefinition, listed.records[0]!).map((item) => ('label' in item ? [item.id, item.label] : [item.id]));
+    expect(podDefinition.list.rowActions?.map(({ id, label }) => [id, label])).toEqual(given);
+  });
+
   it('opens a shell in the chosen container of the clicked Pod, in the instance that runs at the click', () => {
     const listed = { records: [identified(pod('first'), 'first')] };
     mount(podDefinition.type, listed);
