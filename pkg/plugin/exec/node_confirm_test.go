@@ -93,6 +93,9 @@ func waiting(t *testing.T, kube *fake.Clientset, config settings.Provider, opts 
 	line, err := shell.out.ReadString('\n')
 	require.NoError(t, err)
 	require.Equal(t, "Waiting for your answer to Omniview's question · worker-1\r\n", line)
+	line, err = shell.out.ReadString('\n')
+	require.NoError(t, err)
+	require.Equal(t, "This terminal takes no input until the shell is open.\r\n", line)
 	return shell
 }
 
@@ -147,11 +150,11 @@ func TestOneYesMakesOnePod(t *testing.T) {
 	kube, config := askedCluster(), nodeShellProvider(t, nil)
 	shell := waiting(t, kube, config, nodeShellOpts("kind", "a1"))
 	assert.Empty(t, changes(kube), "nothing is made before the yes")
-	require.True(t, nodewait.Confirm(startKey("kind", "a1"), defaultStart))
+	require.True(t, confirm(t.Context(), startKey("kind", "a1"), defaultStart))
 	assert.Contains(t, shell.end(t), "Did not start")
 	assert.Equal(t, 1, creates(kube))
 
-	assert.False(t, nodewait.Confirm(startKey("kind", "a1"), defaultStart), "the yes is used")
+	assert.False(t, confirm(t.Context(), startKey("kind", "a1"), defaultStart), "the yes is used")
 	unanswered(t) // the same session opened again, as a restored tab would
 	again := waiting(t, kube, config, nodeShellOpts("kind", "a1"))
 	assert.Equal(t, "No Node shell was started.\r\n", again.end(t))
@@ -169,12 +172,12 @@ func TestAYesForAnotherStartMakesNoPodAndANoEndsTheWait(t *testing.T) {
 		"identity":   {Connection: "kind", Node: "worker-1", UID: "another", Terminal: "a1"},
 		"terminal":   {Connection: "kind", Node: "worker-1", UID: nodeUID, Terminal: "b2"},
 	} {
-		assert.False(t, nodewait.Confirm(other, defaultStart), name)
+		assert.False(t, confirm(t.Context(), other, defaultStart), name)
 	}
-	nodewait.Cancel(startKey("kind", "a1"))
+	nodewait.Cancel(startKey("kind", "a1"), nodewait.NotStarted)
 	assert.Equal(t, "No Node shell was started.\r\n", shell.end(t))
 	assert.Empty(t, changes(kube))
-	assert.False(t, nodewait.Confirm(startKey("kind", "a1"), defaultStart), "a yes after the No finds nothing")
+	assert.False(t, confirm(t.Context(), startKey("kind", "a1"), defaultStart), "a yes after the No finds nothing")
 }
 
 func TestAQuestionThatIsNeverAnsweredMakesNoPod(t *testing.T) {
@@ -184,19 +187,19 @@ func TestAQuestionThatIsNeverAnsweredMakesNoPod(t *testing.T) {
 	shell := waiting(t, kube, nodeShellProvider(t, nil), nodeShellOpts("kind", "a1"))
 	assert.Equal(t, "No Node shell was started.\r\n", shell.end(t))
 	assert.Empty(t, changes(kube))
-	assert.False(t, nodewait.Confirm(startKey("kind", "a1"), defaultStart))
+	assert.False(t, confirm(t.Context(), startKey("kind", "a1"), defaultStart))
 }
 
 // A yes that no terminal waits for is kept by nobody: a terminal opened after it, or by a reloaded plugin, waits for its own.
 func TestAYesWithNoWaitingTerminalMakesNothing(t *testing.T) {
 	records(t)
 	kube := askedCluster()
-	assert.False(t, nodewait.Confirm(startKey("kind", "a1"), defaultStart))
+	assert.False(t, confirm(t.Context(), startKey("kind", "a1"), defaultStart))
 	shell := waiting(t, kube, nodeShellProvider(t, nil), nodeShellOpts("kind", "a1"))
 	shell.close()
 	shell.end(t)
 	assert.Empty(t, changes(kube))
-	assert.False(t, nodewait.Confirm(startKey("kind", "a1"), defaultStart), "the closed terminal waits no more")
+	assert.False(t, confirm(t.Context(), startKey("kind", "a1"), defaultStart), "the closed terminal waits no more")
 }
 
 // The plugin's process ends, or its connection's clients are retired, after the yes and before the create.
@@ -205,7 +208,7 @@ func TestAStopBetweenTheYesAndTheCreateMakesNoPod(t *testing.T) {
 	kube, config := askedCluster(), nodeShellProvider(t, nil)
 	generation, retire := context.WithCancel(t.Context())
 	retire()
-	err := runNodeShell(generation, &types.PluginContext{Context: t.Context(), PluginConfig: config}, &clients.ClientSet{KubeClient: kube}, "kind", "worker-1", nodeUID, approved(config), nil, attachedTab(), func() {})
+	err := runNodeShell(generation, &types.PluginContext{Context: t.Context(), PluginConfig: config}, &clients.ClientSet{KubeClient: kube}, "kind", "worker-1", nodeUID, approved(t, config), nil, attachedTab(), func() {})
 	assert.ErrorIs(t, err, context.Canceled)
 	assert.Empty(t, kube.Actions())
 }
@@ -219,10 +222,10 @@ func TestTwoWindowsAreAnsweredApart(t *testing.T) {
 	_, err := openNodeShell(t, kube, config, nodeShellOpts("kind", "a1"))
 	assert.Equal(t, "CONFLICT", resourcev2.ErrorCode(err), "one terminal waits for one press")
 
-	require.True(t, nodewait.Confirm(startKey("kind", "b2"), defaultStart))
+	require.True(t, confirm(t.Context(), startKey("kind", "b2"), defaultStart))
 	assert.Contains(t, second.end(t), "Did not start")
 	assert.Equal(t, 1, creates(kube))
-	nodewait.Cancel(startKey("kind", "a1"))
+	nodewait.Cancel(startKey("kind", "a1"), nodewait.NotStarted)
 	assert.Equal(t, "No Node shell was started.\r\n", first.end(t))
 	assert.Equal(t, 1, creates(kube))
 }
@@ -246,7 +249,7 @@ func TestAStartThatIsNoLongerWhatWasApprovedMakesNoPod(t *testing.T) {
 			if tc.set != nil {
 				require.NoError(t, config.SetSettings(tc.set))
 			}
-			require.True(t, nodewait.Confirm(startKey("kind", "a1"), tc.approved))
+			assert.False(t, confirm(t.Context(), startKey("kind", "a1"), tc.approved))
 			assert.Equal(t, tc.want, shell.end(t))
 			assert.Empty(t, changes(kube))
 		})
@@ -259,7 +262,27 @@ func TestANodeReplacedSinceTheQuestionGetsNoPod(t *testing.T) {
 	opts, old := nodeShellOpts("kind", "a1"), "replaced"
 	opts.Reference.Incarnation = &old
 	shell := waiting(t, kube, nodeShellProvider(t, nil), opts)
-	require.True(t, nodewait.Confirm(nodewait.Key{Connection: "kind", Node: "worker-1", UID: old, Terminal: "a1"}, defaultStart))
+	assert.False(t, confirm(t.Context(), nodewait.Key{Connection: "kind", Node: "worker-1", UID: old, Terminal: "a1"}, defaultStart))
 	assert.Contains(t, shell.end(t), "Node was replaced · worker-1")
 	assert.Empty(t, changes(kube))
+}
+
+// A yes that lands as the terminal closes started nothing, and whoever gave it is told so.
+func TestAYesAsTheTerminalClosesSaysNothingWasStarted(t *testing.T) {
+	records(t)
+	for name, closeAt := range map[string]func(kube *fake.Clientset, closeTab func()){
+		"before the yes is taken": func(_ *fake.Clientset, closeTab func()) { closeTab() },
+		"after it, before the Pod is made": func(kube *fake.Clientset, closeTab func()) {
+			kube.PrependReactor("get", "nodes", func(clienttesting.Action) (bool, runtime.Object, error) { closeTab(); return false, nil, nil })
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kube := askedCluster()
+			shell := waiting(t, kube, nodeShellProvider(t, nil), nodeShellOpts("kind", "a1"))
+			closeAt(kube, shell.close)
+			assert.False(t, confirm(t.Context(), startKey("kind", "a1"), defaultStart))
+			shell.end(t)
+			assert.Zero(t, creates(kube))
+		})
+	}
 }

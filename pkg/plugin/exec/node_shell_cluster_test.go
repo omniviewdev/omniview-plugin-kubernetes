@@ -84,7 +84,8 @@ func TestNodeShellOnACluster(t *testing.T) {
 		}
 		if err == nil { // the person's yes, for what the settings say now
 			image, namespace := nodeShellConfig(&types.PluginContext{PluginConfig: provider}, "kind")
-			require.True(t, nodewait.Confirm(nodewait.Key{Connection: "kind", Node: node, UID: uid, Terminal: id}, nodewait.Start{Image: image, Namespace: namespace}))
+			_, err := nodewait.Confirm(t.Context(), nodewait.Key{Connection: "kind", Node: node, UID: uid, Terminal: id}, nodewait.Start{Image: image, Namespace: namespace}) // a create that is refused starts nothing
+			require.NoError(t, err)
 		}
 		return session, err
 	}

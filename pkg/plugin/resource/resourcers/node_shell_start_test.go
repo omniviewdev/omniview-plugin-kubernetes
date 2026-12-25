@@ -47,9 +47,10 @@ func nodeShellStart(t *testing.T, params map[string]any) resource.ActionRequest 
 
 func TestTheNodeShellStartReachesItsTerminalOnce(t *testing.T) {
 	params := map[string]any{"terminal": "a1", "image": "busybox:1.37.0", "namespace": "kube-system"}
-	answer, release, ok := nodewait.Expect(nodewait.Key{Connection: "kind", Node: "worker-1", UID: "node-uid", Terminal: "a1"})
+	key := nodewait.Key{Connection: "kind", Node: "worker-1", UID: "node-uid", Terminal: "a1"}
+	wait, ok := nodewait.Expect(key)
 	require.True(t, ok)
-	defer release()
+	defer wait.Release()
 
 	for name, change := range map[string]func(*resource.ActionRequest){
 		"another connection": func(r *resource.ActionRequest) { r.Route.Connection = "prod" },
@@ -65,12 +66,30 @@ func TestTheNodeShellStartReachesItsTerminalOnce(t *testing.T) {
 		_, err := newTestNodeResourcer().ExecuteAction(t.Context(), nil, request)
 		assert.Error(t, err, name)
 	}
-	assert.Empty(t, answer, "none of those is this terminal's yes")
+	assert.Empty(t, wait.Answer(), "none of those is this terminal's yes")
 
+	told := terminalTakes(wait, true)
 	_, err := newTestNodeResourcer().ExecuteAction(t.Context(), nil, nodeShellStart(t, params))
 	require.NoError(t, err)
-	assert.Equal(t, nodewait.Start{Image: "busybox:1.37.0", Namespace: "kube-system"}, <-answer)
+	assert.Equal(t, nodewait.Answer{Approved: true, Start: nodewait.Start{Image: "busybox:1.37.0", Namespace: "kube-system"}}, <-told)
 
 	_, err = newTestNodeResourcer().ExecuteAction(t.Context(), nil, nodeShellStart(t, params))
 	assert.Equal(t, "CONFLICT", resource.ErrorCode(err), "no terminal waits for a second yes")
+
+	closed, ok := nodewait.Expect(key)
+	require.True(t, ok)
+	defer closed.Release()
+	terminalTakes(closed, false)
+	_, err = newTestNodeResourcer().ExecuteAction(t.Context(), nil, nodeShellStart(t, params))
+	assert.Equal(t, "CONFLICT", resource.ErrorCode(err), "a yes that the terminal could not use started nothing")
+}
+
+// terminalTakes stands in for the terminal that waits: it takes the answer and says whether a Pod came of it.
+func terminalTakes(wait *nodewait.Wait, started bool) <-chan nodewait.Answer {
+	told := make(chan nodewait.Answer, 1)
+	go func() {
+		told <- <-wait.Answer()
+		wait.Report(started)
+	}()
+	return told
 }

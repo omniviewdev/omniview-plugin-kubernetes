@@ -232,7 +232,7 @@ func (n *NodeResourcer) ExecuteAction(
 	case "get-conditions":
 		return n.executeGetConditions(ctx, client, input, telemetry)
 	case nodeShellStartAction:
-		return startNodeShell(input)
+		return startNodeShell(ctx, input)
 	default:
 		return resource.Value{}, fmt.Errorf("unknown action: %s", input.Action)
 	}

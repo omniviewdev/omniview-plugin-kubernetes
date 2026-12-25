@@ -111,22 +111,70 @@ describe('Node shell: the host asks, after the terminal is open', () => {
     expect(said()).toBeUndefined();
   });
 
-  it('asks one question for two presses, and asks again once that one is answered', async () => {
+  const ALREADY = 'Omniview is already asking about this Node’s shell. Answer that question first.';
+  /** A question the person has not answered: what the host was asked with, and the way to answer. */
+  const unanswered = () => {
     const answer = Promise.withResolvers<runtime.ActionOutcome>();
     vi.mocked(runtime.runAction).mockReturnValueOnce(answer.promise);
+    return answer;
+  };
+  /** What the backend says of a waiting terminal. */
+  const stillWaits = (waiting: boolean) => {
+    vi.mocked(runtime.callAction).mockImplementation(({ request }) => Promise.resolve(runtime.jsonToValue(request.action === 'kubernetes.node-shell-waiting.v1' ? { waiting } : {})));
+  };
+  const OK = { status: 'ok', value: runtime.jsonToValue({}) } as const;
+
+  it('says that the question is open on a second press, and asks nothing more until it is answered', async () => {
+    const answer = unanswered();
+    stillWaits(true);
     mount();
     press();
+    press(); // before the terminal is open: there is nothing to look for yet
+    await settle();
+    expect(said()).toBe(ALREADY);
     press();
     await settle();
-    press();
     expect(open).toHaveBeenCalledTimes(1);
     expect(runtime.runAction).toHaveBeenCalledTimes(1);
-    answer.resolve({ status: 'ok', value: runtime.jsonToValue({}) });
+    expect(said()).toBe(ALREADY);
+    expect(cancels()).toEqual([['kubernetes.node-shell-waiting.v1', { terminal: terminalOf() }]]);
+    expect(vi.mocked(runtime.runAction).mock.calls[0]![0].signal?.aborted).toBe(false);
+    answer.resolve(OK);
     await settle();
+    expect(said()).toBeUndefined();
     press();
     await settle();
     expect(runtime.runAction).toHaveBeenCalledTimes(2);
     expect(terminalOf(1)).not.toBe(terminalOf(0));
+  });
+
+  it('withdraws the question of a terminal that was closed, and asks a new one', async () => {
+    const answer = unanswered();
+    stillWaits(false);
+    mount();
+    press();
+    await settle();
+    const { signal } = vi.mocked(runtime.runAction).mock.calls[0]![0];
+    expect(signal?.aborted).toBe(false);
+    press();
+    await settle();
+    expect(signal?.aborted).toBe(true);
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(runtime.runAction).toHaveBeenCalledTimes(2);
+    // The old question ends as the host ends a withdrawn one: the person is told nothing of it.
+    answer.resolve({ status: 'cancelled' });
+    await settle();
+    expect(said()).toBeUndefined();
+    expect(cancels()).toEqual([['kubernetes.node-shell-waiting.v1', { terminal: terminalOf() }]]);
+  });
+
+  it('says in one sentence, in the header and to the terminal, that this window cannot ask', async () => {
+    vi.mocked(runtime.runAction).mockResolvedValue({ status: 'error', code: 'UNAVAILABLE', message: 'The confirmation window is unavailable.' });
+    mount();
+    press();
+    await settle();
+    expect(said()).toBe('Not started: this window cannot ask for a confirmation.');
+    expect(cancels()).toEqual([['kubernetes.node-shell-cancel.v1', { terminal: terminalOf(), reason: 'unasked' }]]);
   });
 
   it('opens and asks nothing more when the page is hidden and shown again', async () => {
@@ -148,7 +196,8 @@ describe('Node shell: the host asks, after the terminal is open', () => {
   it.each([
     ['No, or a question nobody answered', { status: 'denied' }, 'No Node shell was started: the request was not approved. After a No, wait 30 seconds before you ask again.'],
     ['a question the host withdrew', { status: 'cancelled' }, 'The request was stopped. If the terminal names no Pod, none was created.'],
-    ['a terminal that is gone', { status: 'error', code: 'CONFLICT', message: 'private words' }, 'No Node shell was started: its terminal was closed, or the Node changed.'],
+    ['a terminal that is gone', { status: 'error', code: 'CONFLICT', message: 'private words' }, 'No Node shell was started: its terminal was closed, or the terminal says why.'],
+    ['another source that is unavailable', { status: 'error', code: 'UNAVAILABLE', message: 'private words' }, 'The Node shell may not have started. If the terminal names no Pod, none was created.'],
     ['a failure that says nothing of the Pod', { status: 'error', code: 'TIMEOUT', message: 'private words' }, 'The Node shell may not have started. If the terminal names no Pod, none was created.'],
   ] as const)('after %s: says it in the header and tells the waiting terminal', async (_, outcome, words) => {
     vi.mocked(runtime.runAction).mockResolvedValue(outcome);

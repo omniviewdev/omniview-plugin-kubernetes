@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -58,12 +59,24 @@ func workerNode(ready corev1.ConditionStatus) *corev1.Node {
 
 const nodeUID = "node-uid"
 
-// approved is the answer of a person who said yes to the image and namespace that config sets for the connection "kind".
-func approved(config settings.Provider) <-chan nodewait.Start {
-	answer := make(chan nodewait.Start, 1)
+var presses atomic.Int32
+
+// approved is the wait of a terminal whose person said yes to the image and namespace that config sets for the connection "kind".
+func approved(t *testing.T, config settings.Provider) *nodewait.Wait {
+	t.Helper()
+	key := nodewait.Key{Connection: "kind", Terminal: "approved-" + strconv.Itoa(int(presses.Add(1)))}
+	wait, ok := nodewait.Expect(key)
+	require.True(t, ok)
+	t.Cleanup(wait.Release)
 	image, namespace := nodeShellConfig(&types.PluginContext{PluginConfig: config}, "kind")
-	answer <- nodewait.Start{Image: image, Namespace: namespace}
-	return answer
+	go confirm(context.Background(), key, nodewait.Start{Image: image, Namespace: namespace}) // it returns when the shell says what came of it
+	return wait
+}
+
+// confirm is the yes as `node-shell-start` gives it: true when a Pod was made for a terminal that still waited.
+func confirm(ctx context.Context, key nodewait.Key, start nodewait.Start) bool {
+	started, err := nodewait.Confirm(ctx, key, start)
+	return started && err == nil
 }
 
 // attachedTab is the resize channel of a tab that has attached and sent its first size.
@@ -91,7 +104,7 @@ func startNeverRunning(t *testing.T, kube *fake.Clientset, client kubernetes.Int
 		return false, nil, nil
 	})
 	pc := &types.PluginContext{Context: ctx, PluginConfig: config}
-	return runNodeShell(t.Context(), pc, &clients.ClientSet{KubeClient: client}, "kind", "worker-1", nodeUID, approved(config), nil, attachedTab(), func() {})
+	return runNodeShell(t.Context(), pc, &clients.ClientSet{KubeClient: client}, "kind", "worker-1", nodeUID, approved(t, config), nil, attachedTab(), func() {})
 }
 
 // changes lists what a start created and deleted, by verb and namespace.
@@ -235,7 +248,7 @@ func TestACreateThatEndsAfterTheServerStoredThePodDeletesItUnlessTheServerRefuse
 			var done []error
 			pc := &types.PluginContext{Context: ctx, PluginConfig: nodeShellProvider(t, nil)}
 
-			require.NoError(t, runNodeShell(t.Context(), pc, &clients.ClientSet{KubeClient: deleteSpy{kube, &done}}, "kind", "worker-1", nodeUID, approved(pc.PluginConfig), nil, attachedTab(), func() {}), "a start that fails is told, and ends cleanly")
+			require.NoError(t, runNodeShell(t.Context(), pc, &clients.ClientSet{KubeClient: deleteSpy{kube, &done}}, "kind", "worker-1", nodeUID, approved(t, pc.PluginConfig), nil, attachedTab(), func() {}), "a start that fails is told, and ends cleanly")
 
 			assert.Len(t, podNames(t, kube), tc.left)
 			assert.Len(t, done, 1-tc.left, "the Pod is deleted unless the server refused it")
@@ -380,14 +393,14 @@ func told(t *testing.T, native *clients.ClientSet, set map[string]any, closed bo
 		require.NoError(t, w.Close())
 	}
 	config := nodeShellProvider(t, set)
-	result = runNodeShell(t.Context(), &types.PluginContext{Context: t.Context(), PluginConfig: config}, native, "kind", "worker-1", nodeUID, approved(config), w, attachedTab(), func() {})
+	result = runNodeShell(t.Context(), &types.PluginContext{Context: t.Context(), PluginConfig: config}, native, "kind", "worker-1", nodeUID, approved(t, config), w, attachedTab(), func() {})
 	_ = w.Close()
 	shown, err := io.ReadAll(r)
 	require.NoError(t, err)
 	if len(shown) > 0 {
 		lines = strings.Split(strings.TrimSuffix(string(shown), "\r\n"), "\r\n")
-		require.Equal(t, "Waiting for your answer to Omniview's question · worker-1", lines[0])
-		lines = lines[1:]
+		require.Equal(t, []string{"Waiting for your answer to Omniview's question · worker-1", "This terminal takes no input until the shell is open."}, lines[:2])
+		lines = lines[2:]
 	}
 	return lines, result
 }
@@ -482,8 +495,9 @@ func TestAStartWaitsForTheHostToAttach(t *testing.T) {
 		if mode == "sends none" {
 			attachGrace = 100 * time.Millisecond
 		}
+		pending := approved(t, nodeShellProvider(t, nil))
 		go func() {
-			_ = runNodeShell(ctx, &types.PluginContext{Context: ctx, PluginConfig: nodeShellProvider(t, nil)}, &clients.ClientSet{KubeClient: kube}, "kind", "worker-1", nodeUID, approved(nodeShellProvider(t, nil)), nil, tab, func() { started <- len(kube.Actions()) })
+			_ = runNodeShell(ctx, &types.PluginContext{Context: ctx, PluginConfig: nodeShellProvider(t, nil)}, &clients.ClientSet{KubeClient: kube}, "kind", "worker-1", nodeUID, pending, nil, tab, func() { started <- len(kube.Actions()) })
 			done <- struct{}{}
 		}()
 		require.Eventually(t, func() bool { return len(started) == 1 }, 2*time.Second, 5*time.Millisecond, "the handler did not return")
@@ -601,7 +615,7 @@ func shellOf(t *testing.T, config settings.Provider, connection string) (namespa
 	stop := make(chan error, 1)
 	if err = nodeSessionHandler(borrow)(pc, nodeShellOpts(connection, "a1"), nil, stop, attachedTab()); err == nil {
 		image, namespace := nodeShellConfig(pc, connection)
-		require.True(t, nodewait.Confirm(startKey(connection, "a1"), nodewait.Start{Image: image, Namespace: namespace}))
+		require.True(t, confirm(t.Context(), startKey(connection, "a1"), nodewait.Start{Image: image, Namespace: namespace}))
 		assert.ErrorIs(t, <-stop, context.Canceled, "the Pod never runs: the lease ends the wait")
 	}
 	for _, action := range kube.Actions() {

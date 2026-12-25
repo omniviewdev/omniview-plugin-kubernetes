@@ -1,9 +1,10 @@
 import type { ConnectionSettingsV1, PanelHostV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import * as host from '@omniviewdev/runtime/ui/v2';
-import { callAction, extensionRootOf, jsonToValue, type ActionOutcome, type HostRecord } from '@omniviewdev/runtime/ui/v2';
+import { callAction, extensionRootOf, jsonToValue, valueToJSON, type ActionOutcome, type HostRecord } from '@omniviewdev/runtime/ui/v2';
 import { useState } from 'react';
 
 import type { KindSessionInput, KindSessions } from '../definition';
+import { isObject } from '../object';
 
 import { nodeDetail } from './detail';
 
@@ -12,6 +13,7 @@ import { nodeDetail } from './detail';
 
 export const NODE_SHELL_START_ACTION = 'node-shell-start';
 export const NODE_SHELL_CANCEL_ACTION = 'kubernetes.node-shell-cancel.v1';
+export const NODE_SHELL_WAITING_ACTION = 'kubernetes.node-shell-waiting.v1';
 
 const NO_TERMINAL = 'Could not open shell';
 const NOT_READ = 'No Node shell was started: the image and namespace of this connection could not be read.';
@@ -21,7 +23,12 @@ const NOT_STARTED: Readonly<Record<Exclude<ActionOutcome['status'], 'ok' | 'erro
   denied: 'No Node shell was started: the request was not approved. After a No, wait 30 seconds before you ask again.',
   cancelled: 'The request was stopped. If the terminal names no Pod, none was created.',
 };
-const GONE = 'No Node shell was started: its terminal was closed, or the Node changed.';
+const GONE = 'No Node shell was started: its terminal was closed, or the terminal says why.';
+const ALREADY = 'Omniview is already asking about this Node’s shell. Answer that question first.';
+/** A window that has no way to ask (a server-mode one). The terminal says the same sentence (`nodewait.NotAsked`). */
+const UNASKED = 'Not started: this window cannot ask for a confirmation.';
+/** The host's sentence for that: its refusal has no class of its own, and `UNAVAILABLE` alone is also a source that is not there. */
+const CANNOT_ASK = 'The confirmation window is unavailable.';
 
 /** Why no shell opens on the Node the record holds, or nothing when one can. */
 export function nodeShellReason(terminal: unknown, settings: ConnectionSettingsV1 | undefined, record: HostRecord | undefined): string | undefined {
@@ -50,8 +57,19 @@ async function podOf(settings: ConnectionSettingsV1, connection: string): Promis
   return image === undefined || namespace === undefined ? undefined : { image, namespace };
 }
 
-/** The Nodes this window has a question up for: another press on one asks nothing more. */
-const asking = new Set<string>();
+/** The question this window has up for a Node: the terminal it was asked for, and the way to take it back. */
+type Asking = { readonly terminal: string; readonly question: AbortController; opened: boolean };
+const asking = new Map<string, Asking>();
+
+/** Whether the terminal of a question is still there. One that cannot be asked is taken to be: not known is not no. */
+async function stillWaits(plugin: string, { route, record }: HostRecord, terminal: string): Promise<boolean> {
+  try {
+    const answer = valueToJSON(await callAction({ pluginID: plugin, request: { route, reference: record.reference, action: NODE_SHELL_WAITING_ACTION, input: jsonToValue({ terminal }) } }));
+    return !(isObject(answer) && answer.waiting === false);
+  } catch {
+    return true;
+  }
+}
 
 export type NodeShellStart = {
   readonly plugin: string;
@@ -68,36 +86,54 @@ export async function startNodeShell({ plugin, terminal, settings, record, page,
   const { route } = record;
   const { reference } = record.record;
   const at = `${route.connection}\n${record.addressKey}`;
-  if (asking.has(at)) {
-    return undefined;
+  const before = asking.get(at);
+  if (before !== undefined) {
+    // A second press: the question stands while its terminal does. That of a closed terminal is taken back, and asked anew.
+    if (!before.opened || await stillWaits(plugin, record, before.terminal) || asking.get(at) !== before) {
+      return ALREADY;
+    }
+
+    before.question.abort();
   }
 
-  asking.add(at);
+  const mine: Asking = { terminal: crypto.randomUUID().slice(0, 8), question: new AbortController(), opened: false };
+  const { signal } = mine.question;
+  asking.set(at, mine);
   try {
-    const params = { terminal: crypto.randomUUID().slice(0, 8) };
+    const params = { terminal: mine.terminal };
     try {
-      // Nothing is awaited before it: the press is what lets the host open a terminal.
+      // Nothing is awaited before it on a first press: the press is what lets the host open a terminal.
       await terminal.open({ record, route: { page, params: { name, ...params } }, params });
     } catch {
       return NO_TERMINAL;
     }
 
+    mine.opened = true;
     const pod = await podOf(settings, route.connection);
     let words = NOT_READ;
+    let reason: { readonly reason?: 'unasked' } = {};
     if (pod !== undefined) {
-      const outcome = await host.runAction({ pluginID: plugin, request: { route, reference, action: NODE_SHELL_START_ACTION, input: jsonToValue({ ...params, ...pod }) } });
-      if (outcome.status === 'ok') {
+      const outcome = await host.runAction({ pluginID: plugin, signal, request: { route, reference, action: NODE_SHELL_START_ACTION, input: jsonToValue({ ...params, ...pod }) } });
+      // A question that a later press took back: that press says what comes.
+      if (outcome.status === 'ok' || signal.aborted) {
         return undefined;
       }
 
-      words = outcome.status !== 'error' ? NOT_STARTED[outcome.status] : outcome.code === 'CONFLICT' ? GONE : UNKNOWN;
+      if (outcome.status !== 'error') {
+        words = NOT_STARTED[outcome.status];
+      } else if (outcome.code === 'UNAVAILABLE' && outcome.message === CANNOT_ASK) {
+        words = UNASKED;
+        reason = { reason: 'unasked' };
+      } else {
+        words = outcome.code === 'CONFLICT' ? GONE : UNKNOWN;
+      }
     }
 
     // The terminal waits for a start that is not coming: the backend that holds it is told. It may know already, and a call that fails leaves the terminal to end by itself.
-    void callAction({ pluginID: plugin, request: { route, reference, action: NODE_SHELL_CANCEL_ACTION, input: jsonToValue(params) } }).catch(() => undefined);
+    void callAction({ pluginID: plugin, request: { route, reference, action: NODE_SHELL_CANCEL_ACTION, input: jsonToValue({ ...params, ...reason }) } }).catch(() => undefined);
     return words;
   } finally {
-    asking.delete(at);
+    if (asking.get(at) === mine) asking.delete(at);
   }
 }
 
@@ -113,7 +149,8 @@ export function useNodeShell({ plugin, name, panel, settings, route: { page }, r
     const { incarnation } = record.record.reference;
     setSaid(undefined);
     void startNodeShell({ plugin, terminal, settings, record, page, name }).then((words) => {
-      if (words !== undefined) setSaid({ incarnation, words });
+      // A start that came of the question takes back the word that it was open.
+      setSaid((shown) => (words !== undefined ? { incarnation, words } : shown?.words === ALREADY ? undefined : shown));
     });
   };
   return {

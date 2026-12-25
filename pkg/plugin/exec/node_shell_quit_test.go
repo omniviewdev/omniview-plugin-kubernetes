@@ -25,7 +25,6 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	clienttesting "k8s.io/client-go/testing"
 
-	"github.com/omniview/kubernetes/pkg/plugin/nodewait"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	"github.com/omniviewdev/plugin-sdk/pkg/activity"
@@ -95,7 +94,7 @@ func (c *quitCluster) open(t *testing.T, generation context.Context) <-chan erro
 	pc := &types.PluginContext{Context: t.Context(), PluginConfig: nodeShellProvider(t, nil), Connection: &types.Connection{ID: "kind"}}
 	stop := make(chan error, 1)
 	require.NoError(t, nodeSessionHandler(borrow)(pc, nodeShellOpts("kind", "a1"), nil, stop, attachedTab()))
-	require.True(t, nodewait.Confirm(startKey("kind", "a1"), defaultStart))
+	require.True(t, confirm(t.Context(), startKey("kind", "a1"), defaultStart))
 	return stop
 }
 
@@ -307,7 +306,7 @@ func TestAShellsPodIsRecordedFromBeforeItExistsUntilItIsDeleted(t *testing.T) {
 			})
 
 			err := runNodeShell(t.Context(), &types.PluginContext{Context: t.Context(), PluginConfig: nodeShellProvider(t, nil)},
-				&clients.ClientSet{KubeClient: kube}, "kind", "worker-1", nodeUID, approved(nodeShellProvider(t, nil)), nil, attachedTab(), func() {})
+				&clients.ClientSet{KubeClient: kube}, "kind", "worker-1", nodeUID, approved(t, nodeShellProvider(t, nil)), nil, attachedTab(), func() {})
 			assert.Equal(t, refused, err != nil, "no terminal is there, so a Pod that stays ends the session with an error")
 
 			require.Len(t, before, 1)

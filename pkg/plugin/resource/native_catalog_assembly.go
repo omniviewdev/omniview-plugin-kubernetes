@@ -54,6 +54,9 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 			if !release.servesDryRun() {
 				descriptors = withoutPreviews(descriptors)
 			}
+			if session, ok := resourcev2.SessionFromContext(ctx); ok && session.Connection != nil && session.Connection.ID == connectionID {
+				resourcers.NameNodeShellCluster(descriptors, session.Connection.Name)
+			}
 			binding.Actions = descriptors
 		}
 		binding.Actions = append(binding.Actions, editorActionDescriptors(binding)...)
