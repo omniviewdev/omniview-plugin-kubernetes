@@ -1,4 +1,4 @@
-import { type LineChartSeries, type MeterReference, type SignalStatus, type StatItem } from '@omniviewdev/kit';
+import { compactAge, type LineChartSeries, type MeterReference, type MeterStripItem, type SignalStatus } from '@omniviewdev/kit';
 import type { DetailSection } from '@omniviewdev/runtime/ui/pages/v1';
 import { useSignalQuery, type HostRecord, type SignalQuery, type SignalSubjectRequest } from '@omniviewdev/runtime/ui/v2';
 import { useMemo } from 'react';
@@ -6,7 +6,7 @@ import { useMemo } from 'react';
 import type { KindSections, KindSectionsInput } from '../kinds/definition';
 
 import { nodeReferences, podAmount } from './bounds';
-import { amount, currentRead, RESOURCES, shareOf, SIGNALS, UNREAD, type MetricRead, type Resource } from './words';
+import { amount, currentRead, RESOURCES, SIGNALS, UNREAD, type Resource } from './words';
 
 // The CPU and memory of ONE object's page: what it uses now and, for a Pod, the last hour of it. A value that is absent says why, and is never 0.
 
@@ -15,6 +15,7 @@ const HOUR = { durationMs: 3_600_000, stepMs: 60_000 } as const;
 /** Where the usage cards stand: under the object's facts and conditions. */
 const PRIORITY = 12;
 
+const OFF = 'Live metrics are off.';
 const HISTORY_NONE = 'No points in the last hour.';
 /** Why a signal has no history. */
 const HISTORY_WORDS: Readonly<Record<SignalStatus, string>> = {
@@ -33,13 +34,16 @@ function useSubjects(pluginID: string, record: HostRecord | undefined): readonly
   return useMemo(() => (record === undefined ? [] : [{ pluginId: pluginID, route: record.route, reference: record.record.reference }]), [pluginID, record]);
 }
 
-function nowRead(query: SignalQuery, subject: SignalSubjectRequest, signal: string): MetricRead {
-  const result = query.resultOf(subject, signal);
-  if (result !== undefined) {
-    return currentRead(result);
+/** What a current value is while its read has no answer: what this window last read of it, with its age once that is old; else still being read, or none because nothing reads. */
+function unanswered(query: SignalQuery, subject: SignalSubjectRequest, signal: string): Pick<MeterStripItem, 'value' | 'age' | 'pending' | 'note'> {
+  const last = query.lastOf(subject, signal);
+  const before = last === undefined ? undefined : currentRead(last.result);
+  if (last !== undefined && before?.kind === 'value') {
+    return { value: before.value, ...(last.old ? { age: `${compactAge(new Date(last.readAt), Date.now()).text} ago` } : {}) };
   }
 
-  return query.phase === 'ready' || query.phase === 'error' ? { kind: 'none', reason: UNREAD } : { kind: 'pending' };
+  // A read of subjects that does not run is one the person switched off.
+  return query.phase === 'idle' ? { note: OFF } : { pending: true };
 }
 
 /** What the object uses now, each value against what bounds it. */
@@ -52,23 +56,17 @@ export function useUsageNow(pluginID: string, record: HostRecord | undefined, re
       return [];
     }
 
-    const items = RESOURCES.map(({ id, label, signal, unit }): StatItem => {
-      const read = nowRead(query, subject, signal);
-      if (read.kind !== 'value') {
-        return { label, note: read.kind === 'pending' ? 'Still reading.' : read.reason };
+    const items = RESOURCES.map(({ id, label, signal, unit }): MeterStripItem => {
+      const item = { id, label, references: references(record, id), format: (value: number) => amount(value, unit) };
+      const result = query.resultOf(subject, signal);
+      if (result === undefined) {
+        return { ...item, ...(query.phase === 'ready' || query.phase === 'error' ? { note: UNREAD } : unanswered(query, subject, signal)) };
       }
 
-      // The limit where there is one, else the request.
-      const bounds = references(record, id);
-      const of = bounds.find(({ role }) => role === 'ceiling') ?? bounds[0];
-      if (of === undefined) {
-        return { label, value: amount(read.value, unit) };
-      }
-
-      const { words, tone } = shareOf(read.value, of, unit);
-      return { label, value: amount(read.value, unit), note: words, ...(tone === undefined ? {} : { tone }) };
+      const read = currentRead(result);
+      return { ...item, ...(read.kind === 'none' ? { note: read.reason } : { value: read.kind === 'value' ? read.value : undefined }) };
     });
-    return [{ id: 'usage', kind: 'stats', title: 'Usage now', priority: PRIORITY, columns: 2, items }];
+    return [{ id: 'usage', kind: 'meters', title: 'Usage now', priority: PRIORITY, items }];
   }, [record, subjects, query, references]);
 }
 
