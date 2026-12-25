@@ -9,7 +9,8 @@ import (
 
 // The facts of what stops a Pod, one for each cause, which the checks of the plugin read in place of the Pod. A Pod that nothing stops has none, and no name
 // of what it is of either: a healthy Pod costs a check nothing and its facts nothing. Each holds the time that says for how long, which the check judges, so
-// that a fact changes only when the Pod does.
+// that a fact changes only when the Pod does. What a finding says of one holds nothing that changes while the problem stays, such as the count of restarts: a
+// host ends a snooze by that.
 const (
 	ImagePull       = "imagePull"
 	ContainerConfig = "containerConfig"
@@ -21,9 +22,9 @@ const (
 var problemFields = func() []resource.FactField {
 	fields := []resource.FactField{
 		{Name: ImagePull, Description: "A container whose image cannot be pulled: container, image, reason and, as since, when the Pod was made."},
-		{Name: ContainerConfig, Description: "A container that cannot be created: container, reason, detail and, as since, when the Pod was made."},
-		{Name: CrashLoop, Description: "A container that was started three times or more and stopped for another reason than memory: container, restarts, exitCode and, as since, its last end."},
-		{Name: OOMKilled, Description: "A container that was started twice or more and last stopped for want of memory: container, restarts and, as since, its last end."},
+		{Name: ContainerConfig, Description: "A container that cannot be created or run: container, detail and, as since, when the Pod was made."},
+		{Name: CrashLoop, Description: "A container that was started three times or more and stopped for another reason than memory: container, exitCode and, as since, its last end."},
+		{Name: OOMKilled, Description: "A container that was started twice or more and last stopped for want of memory: container and, as since, its last end."},
 		{Name: Unschedulable, Description: "A Pod that no node can take: detail and, as since, since when."},
 		{Name: OwnerKind, Description: "Kind of what a Pod with a problem is of: its controller, or the Deployment or Rollout above its ReplicaSet."},
 		{Name: OwnerName, Description: "Name of what a Pod with a problem is of."},
@@ -61,36 +62,50 @@ func podProblems(object, metadata map[string]any, facts map[string]resource.Fact
 			container, _ := value.(map[string]any)
 			state, _ := container["state"].(map[string]any)
 			waiting, _ := state["waiting"].(map[string]any)
-			switch reason, _ := waiting["reason"].(string); reason {
+			last, _ := container["lastState"].(map[string]any)
+			ended, _ := last["terminated"].(map[string]any)
+			stopped, _ := state["terminated"].(map[string]any)
+			reason := text(waiting, "reason")
+			// A command that cannot be run is one problem, whether the kubelet is trying it or waiting to: it is not a loop besides.
+			if state["running"] == nil && (reason == "RunContainerError" || text(ended, "reason") == "StartError" || text(stopped, "reason") == "StartError") {
+				if missing(ContainerConfig) {
+					put(ContainerConfig, map[string]string{"container": text(container, "name"), "detail": "the runtime cannot run its command.", "since": text(metadata, "creationTimestamp")})
+				}
+				continue
+			}
+			switch reason {
 			case "ImagePullBackOff", "ErrImagePull", "InvalidImageName", "ErrImageNeverPull":
+				// The kubelet says these two by turns of one image that it cannot get.
+				if reason == "ErrImagePull" {
+					reason = "ImagePullBackOff"
+				}
 				if missing(ImagePull) {
 					put(ImagePull, map[string]string{"container": text(container, "name"), "image": text(container, "image"), "reason": reason, "since": text(metadata, "creationTimestamp")})
 				}
-			case "CreateContainerConfigError", "CreateContainerError", "RunContainerError":
+			case "CreateContainerConfigError", "CreateContainerError":
 				if missing(ContainerConfig) {
+					// The words of a missing Secret or ConfigMap are the same each time; the runtime's may name the attempt.
 					detail := text(waiting, "message")
-					if detail == "" {
-						detail = reason
+					if reason != "CreateContainerConfigError" || detail == "" {
+						detail = "the runtime cannot create it."
 					}
-					put(ContainerConfig, map[string]string{"container": text(container, "name"), "reason": reason, "detail": detail, "since": text(metadata, "creationTimestamp")})
+					put(ContainerConfig, map[string]string{"container": text(container, "name"), "detail": detail, "since": text(metadata, "creationTimestamp")})
 				}
 			}
 			restarts, _ := count(container, "restartCount")
 			if restarts < 2 {
 				continue
 			}
-			last, _ := container["lastState"].(map[string]any)
-			ended, _ := last["terminated"].(map[string]any)
 			since := text(ended, "finishedAt")
 			switch {
 			case since == "":
 			case text(ended, "reason") == "OOMKilled":
 				if missing(OOMKilled) {
-					put(OOMKilled, map[string]string{"container": text(container, "name"), "restarts": strconv.FormatInt(restarts, 10), "since": since})
+					put(OOMKilled, map[string]string{"container": text(container, "name"), "since": since})
 				}
 			case restarts >= 3 && missing(CrashLoop):
 				exit, _ := integer(ended["exitCode"])
-				put(CrashLoop, map[string]string{"container": text(container, "name"), "restarts": strconv.FormatInt(restarts, 10), "exitCode": strconv.FormatInt(exit, 10), "since": since})
+				put(CrashLoop, map[string]string{"container": text(container, "name"), "exitCode": strconv.FormatInt(exit, 10), "since": since})
 			}
 		}
 	}

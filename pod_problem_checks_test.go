@@ -49,13 +49,21 @@ func containers(statuses ...any) map[string]any {
 // found is what the checks find on a Pod, from the facts the plugin derives of it: each firing check and its sentence.
 func found(t *testing.T, pod podOf) (map[string]string, *resource.DerivedFacts) {
 	t.Helper()
-	derived := resource.Derive[*unstructured.Unstructured](facts.NewNative("", "pods", "Pod", facts.NewKinds(0)).For(pluginid.ResourceProvider, "cluster"), &unstructured.Unstructured{Object: pod})
+	fired, _, derived := findings(t, pod)
+	return fired, derived
+}
+
+// findings is found, and of each firing check the sentence and the evidence together, which a host compares to tell whether a problem is still the one.
+func findings(t *testing.T, pod podOf) (fired, said map[string]string, derived *resource.DerivedFacts) {
+	t.Helper()
+	said = map[string]string{}
+	derived = resource.Derive[*unstructured.Unstructured](facts.NewNative("", "pods", "Pod", facts.NewKinds(0)).For(pluginid.ResourceProvider, "cluster"), &unstructured.Unstructured{Object: pod})
 	require.NotNil(t, derived)
 	library, issues := eval.Compile(pluginid.ID, workloadPack(t))
 	require.Empty(t, issues)
 	evaluator := eval.NewEvaluator(shown{})
 	evaluator.Reset(eval.Subject{Facts: derivedFacts(derived.Facts)})
-	fired := map[string]string{}
+	fired = map[string]string{}
 	for _, id := range podChecks {
 		compiled, ok := library.Check(pluginid.ID + "/" + id)
 		require.True(t, ok, id)
@@ -68,9 +76,12 @@ func found(t *testing.T, pod podOf) (map[string]string, *resource.DerivedFacts) 
 		require.NotEqual(t, check.OutcomeUnknown, out[0].Result.Outcome, "%s: %s %s", id, out[0].Result.Reason, out[0].Result.Detail)
 		if out[0].Result.Outcome == check.OutcomeFire {
 			fired[id] = out[0].Result.Message
+			evidence, err := json.Marshal(out[0].Result.Evidence)
+			require.NoError(t, err)
+			said[id] = out[0].Result.Message + " " + string(evidence)
 		}
 	}
-	return fired, derived
+	return fired, said, derived
 }
 
 // The checks say what stops a Pod from the facts derived of it alone, each cause by its own check, and nothing of the first moments of a start.
@@ -88,13 +99,13 @@ func TestWhatStopsAPodIsToldFromItsFacts(t *testing.T) {
 		{name: "an image", pod: brokenPod(old, containers(waits("app", "ImagePullBackOff", ""))),
 			want: map[string]string{"pod.image-pull": "The image shop/app:nope of container app cannot be pulled (ImagePullBackOff)."}},
 		{name: "an image of an init container", pod: brokenPod(old, map[string]any{"initContainerStatuses": []any{waits("migrate", "ErrImagePull", "")}, "containerStatuses": []any{waits("app", "PodInitializing", "")}}),
-			want: map[string]string{"pod.image-pull": "The image shop/migrate:nope of container migrate cannot be pulled (ErrImagePull)."}},
+			want: map[string]string{"pod.image-pull": "The image shop/migrate:nope of container migrate cannot be pulled (ImagePullBackOff)."}},
 		{name: "a secret", pod: brokenPod(old, containers(waits("app", "CreateContainerConfigError", `secret "db" not found`))),
 			want: map[string]string{"pod.container-config": `Container app cannot be started: secret "db" not found`}},
 		{name: "a loop", pod: brokenPod(old, containers(stopped(9, "Error", 2*time.Minute))),
-			want: map[string]string{"pod.crash-loop": "Container app keeps stopping: 9 restarts, the last with exit code 1."}},
+			want: map[string]string{"pod.crash-loop": "Container app keeps stopping, the last time with exit code 1."}},
 		{name: "memory", pod: brokenPod(old, containers(stopped(3, "OOMKilled", 20*time.Minute))),
-			want: map[string]string{"pod.oom-killed": "Container app was killed because memory ran out; 3 restarts."}},
+			want: map[string]string{"pod.oom-killed": "Container app is killed again and again because memory ran out."}},
 		{name: "no node", pod: brokenPod(old, map[string]any{"phase": "Pending", "conditions": []any{map[string]any{"type": "PodScheduled", "status": "False", "reason": "Unschedulable", "message": "0/3 nodes are available.", "lastTransitionTime": ago(10 * time.Minute)}}}),
 			want: map[string]string{"pod.unschedulable": "No node can take the Pod: 0/3 nodes are available."}},
 		{name: "restarts long past", pod: brokenPod(old, containers(recovered)),
@@ -133,4 +144,49 @@ type shown struct{}
 
 func (shown) Redact(_ context.Context, _ *eval.Subject, _ string, value json.RawMessage) (json.RawMessage, error) {
 	return value, nil
+}
+
+// A problem that stays says the same at every restart and every pull: a host ends a snooze "when it changes" by the sentence and the evidence.
+func TestAProblemThatStaysSaysTheSame(t *testing.T) {
+	old := 30 * time.Minute
+	for _, tc := range []struct {
+		check        string
+		before, after map[string]any
+	}{
+		{check: "pod.crash-loop", before: containers(stopped(3, "Error", 8*time.Minute)), after: containers(stopped(4, "Error", time.Minute))},
+		{check: "pod.oom-killed", before: containers(stopped(2, "OOMKilled", 8*time.Minute)), after: containers(stopped(3, "OOMKilled", time.Minute))},
+		{check: "pod.image-pull", before: containers(waits("app", "ErrImagePull", "a")), after: containers(waits("app", "ImagePullBackOff", "b"))},
+	} {
+		t.Run(tc.check, func(t *testing.T) {
+			_, before, _ := findings(t, brokenPod(old, tc.before))
+			_, after, _ := findings(t, brokenPod(old, tc.after))
+			require.Contains(t, before, tc.check, "%v", before)
+			assert.Equal(t, before[tc.check], after[tc.check])
+		})
+	}
+}
+
+// A command that cannot be run is listed once, and says the same whether the kubelet is trying it or waiting to.
+func TestACommandThatCannotBeRunIsListedOnce(t *testing.T) {
+	failed := func(state map[string]any, restarts int64) map[string]any {
+		return containers(map[string]any{"name": "app", "image": "shop/app:1", "restartCount": restarts, "state": state,
+			"lastState": map[string]any{"terminated": map[string]any{"reason": "StartError", "exitCode": int64(128), "message": "failed to create task " + ago(0), "finishedAt": ago(time.Minute)}}})
+	}
+	waiting := func(reason string) map[string]any {
+		return map[string]any{"waiting": map[string]any{"reason": reason, "message": "back-off " + reason}}
+	}
+	var first map[string]string
+	for _, status := range []map[string]any{
+		failed(waiting("RunContainerError"), 1),
+		failed(waiting("CrashLoopBackOff"), 7),
+		failed(map[string]any{"terminated": map[string]any{"reason": "StartError", "exitCode": int64(128)}}, 8),
+	} {
+		fired, said, _ := findings(t, brokenPod(30*time.Minute, status))
+		require.Len(t, fired, 1, "%v", fired)
+		assert.Equal(t, "Container app cannot be started: the runtime cannot run its command.", fired["pod.container-config"])
+		if first == nil {
+			first = said
+		}
+		assert.Equal(t, first, said)
+	}
 }

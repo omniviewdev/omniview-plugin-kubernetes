@@ -26,17 +26,17 @@ subjects:
   type: "k8s:/pods"
   provider: kubernetes
   address: {id: first-secret, scope: {namespace: shop}}
-  facts: {"restarts": 0, "containerConfig": {"container": "app", "reason": "CreateContainerConfigError", "detail": "CreateContainerConfigError", "since": "2026-12-01T00:00:00Z"}, "ownerKind": "Deployment", "ownerName": "web"}
+  facts: {"restarts": 0, "containerConfig": {"container": "app", "detail": "CreateContainerConfigError", "since": "2026-12-01T00:00:00Z"}, "ownerKind": "Deployment", "ownerName": "web"}
 - id: recovered
   type: "k8s:/pods"
   provider: kubernetes
   address: {id: recovered, scope: {namespace: shop}}
-  facts: {"restarts": 4, "crashLoop": {"container": "app", "restarts": "4", "exitCode": "1", "since": "2026-11-30T23:30:00Z"}, "ownerKind": "Deployment", "ownerName": "web"}
+  facts: {"restarts": 4, "crashLoop": {"container": "app", "exitCode": "1", "since": "2026-11-30T23:30:00Z"}, "ownerKind": "Deployment", "ownerName": "web"}
 - id: fed-again
   type: "k8s:/pods"
   provider: kubernetes
   address: {id: fed-again, scope: {namespace: shop}}
-  facts: {"restarts": 2, "oomKilled": {"container": "app", "restarts": "2", "since": "2026-11-30T22:30:00Z"}, "ownerKind": "Deployment", "ownerName": "web"}
+  facts: {"restarts": 2, "oomKilled": {"container": "app", "since": "2026-11-30T22:30:00Z"}, "ownerKind": "Deployment", "ownerName": "web"}
 - id: waiting-for-a-node
   type: "k8s:/pods"
   provider: kubernetes

@@ -14,6 +14,7 @@ checks:
     when: >-
       has(self.facts.restarts) && self.facts.restarts > 5.0
       && !(has(self.facts.crashLoop) && now - timestamp(self.facts.crashLoop.since) < duration('10m'))
+      && !has(self.facts.containerConfig)
       && !(has(self.facts.oomKilled) && now - timestamp(self.facts.oomKilled.since) < duration('1h'))
     tests:
       fires: [fixtures/pod-problems.fires.yaml]
@@ -58,7 +59,6 @@ checks:
       has(self.facts.containerConfig) && now - timestamp(self.facts.containerConfig.since) > duration('1m')
     evidence:
       container: self.facts.containerConfig.container
-      reason: self.facts.containerConfig.reason
       detail: self.facts.containerConfig.detail
       ownerKind: "has(self.facts.ownerKind) ? self.facts.ownerKind : ''"
       ownerName: "has(self.facts.ownerName) ? self.facts.ownerName : ''"
@@ -82,11 +82,10 @@ checks:
       has(self.facts.crashLoop) && now - timestamp(self.facts.crashLoop.since) < duration('10m')
     evidence:
       container: self.facts.crashLoop.container
-      restarts: self.facts.crashLoop.restarts
       exitCode: self.facts.crashLoop.exitCode
       ownerKind: "has(self.facts.ownerKind) ? self.facts.ownerKind : ''"
       ownerName: "has(self.facts.ownerName) ? self.facts.ownerName : ''"
-    message: 'Container {evidence.container} keeps stopping: {evidence.restarts} restarts, the last with exit code {evidence.exitCode}.'
+    message: 'Container {evidence.container} keeps stopping, the last time with exit code {evidence.exitCode}.'
     tests:
       fires: [fixtures/pod-problems.fires.yaml]
       clears: [fixtures/pod-problems.clears.yaml]
@@ -106,10 +105,9 @@ checks:
       has(self.facts.oomKilled) && now - timestamp(self.facts.oomKilled.since) < duration('1h')
     evidence:
       container: self.facts.oomKilled.container
-      restarts: self.facts.oomKilled.restarts
       ownerKind: "has(self.facts.ownerKind) ? self.facts.ownerKind : ''"
       ownerName: "has(self.facts.ownerName) ? self.facts.ownerName : ''"
-    message: 'Container {evidence.container} was killed because memory ran out; {evidence.restarts} restarts.'
+    message: 'Container {evidence.container} is killed again and again because memory ran out.'
     tests:
       fires: [fixtures/pod-problems.fires.yaml]
       clears: [fixtures/pod-problems.clears.yaml]
