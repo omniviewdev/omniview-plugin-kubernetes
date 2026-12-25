@@ -26,7 +26,7 @@ describe('the Problem section', () => {
     const unknown = (type: string) => ({ type, status: 'Unknown', reason: 'NodeStatusUnknown', message: 'Kubelet stopped posting node status.', lastTransitionTime: AT });
     const found = conditionProblems(conditionRows([unknown('MemoryPressure'), unknown('DiskPressure'), unknown('Ready')]));
 
-    expect(found).toEqual([{ key: 'Ready:0', word: 'NodeStatusUnknown', role: 'attention', subject: 'Ready, MemoryPressure, DiskPressure', detail: 'Kubelet stopped posting node status.', note: 'Kubelet stopped posting node status.', at: Date.parse(AT) }]);
+    expect(found).toEqual([{ key: 'Ready:0', word: 'NodeStatusUnknown', role: 'attention', subject: 'Ready +2', detail: 'Kubelet stopped posting node status.', note: 'Kubelet stopped posting node status.', at: Date.parse(AT) }]);
   });
 
   it('takes the conditions of an object that are not as they should be, with what they say', () => {

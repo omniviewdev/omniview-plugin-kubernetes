@@ -90,7 +90,8 @@ export function conditionProblems(rows: readonly ConditionRow[]): readonly Probl
       key,
       word: reason ?? status,
       role: same.some(({ role }) => role === 'error') ? 'error' : first.role,
-      subject: same.map(({ type }) => type).join(', '),
+      // The others are named by the Conditions of the page.
+      subject: same.length === 1 ? first.type : `${first.type} +${String(same.length - 1)}`,
       ...(message === undefined ? {} : { detail: message, note: message }),
       ...(changedAt === undefined ? {} : { at: changedAt }),
     };
