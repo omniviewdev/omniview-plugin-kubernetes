@@ -42,13 +42,13 @@ describe('the page of a broken object', () => {
   it('says why a claim waits, from what the cluster last said of it', () => {
     events.heard = [{ id: 'old', at: 1, severity: 'warning', reason: 'Other', message: 'older' }, { id: 'new', at: 2, severity: 'warning', reason: 'ProvisioningFailed', message: 'storageclass.storage.k8s.io "fast" not found' }];
 
-    expect(problem(sectionsOf(claim('Pending')))).toMatchObject({ priority: 1, rows: [{ word: 'Pending', role: 'attention', subject: 'Storage class fast', detail: 'storageclass.storage.k8s.io "fast" not found' }] });
+    expect(problem(sectionsOf(claim('Pending')))).toMatchObject({ priority: 1, rows: [{ word: 'Pending', role: 'attention', subject: 'fast', detail: 'storageclass.storage.k8s.io "fast" not found' }] });
   });
 
   it('says a claim without a class has none, keeps the row one shape before any event, and asks nothing of a bound claim', () => {
     events.heard = [];
     events.asked.length = 0;
-    expect(problem(sectionsOf(claim('Pending', {})))).toMatchObject({ rows: [{ subject: 'No storage class', detail: 'No event yet.' }] });
+    expect(problem(sectionsOf(claim('Pending', {})))).toMatchObject({ rows: [{ subject: 'None', detail: 'No event yet.' }] });
     expect(events.asked.at(-1)).toMatchObject({ signal: 'events', enabled: true });
 
     expect(problem(sectionsOf(claim('Bound')))).toBeUndefined();

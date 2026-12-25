@@ -75,16 +75,26 @@ export function problemSection(problems: readonly Problem[], headings: ProblemHe
   };
 }
 
-/** The conditions of an object that are not as they should be. */
+/** The conditions of an object that are not as they should be: one row for those that say the same (a Node whose agent is gone says so of each of its conditions), with `Ready` first. */
 export function conditionProblems(rows: readonly ConditionRow[]): readonly Problem[] {
-  return rows.filter(notOk).map(({ key, type, role, reason, status, message, changedAt }) => ({
-    key,
-    word: reason ?? status,
-    role,
-    subject: type,
-    ...(message === undefined ? {} : { detail: message, note: message }),
-    ...(changedAt === undefined ? {} : { at: changedAt }),
-  }));
+  const said = new Map<string, ConditionRow[]>();
+  for (const row of rows.filter(notOk).sort((a, b) => Number(b.type === 'Ready') - Number(a.type === 'Ready'))) {
+    const words = `${row.reason ?? row.status}\n${row.message ?? ''}`;
+    said.set(words, [...(said.get(words) ?? []), row]);
+  }
+
+  return [...said.values()].map((same) => {
+    const [first] = same as [ConditionRow, ...ConditionRow[]];
+    const { key, reason, status, message, changedAt } = first;
+    return {
+      key,
+      word: reason ?? status,
+      role: same.some(({ role }) => role === 'error') ? 'error' : first.role,
+      subject: same.map(({ type }) => type).join(', '),
+      ...(message === undefined ? {} : { detail: message, note: message }),
+      ...(changedAt === undefined ? {} : { at: changedAt }),
+    };
+  });
 }
 
 /** The headings of problems that are conditions. */

@@ -28,11 +28,11 @@ export function useClaimProblem({ pluginID, shown }: KindSectionsInput): KindSec
       key: 'claim',
       word: phase,
       role: phase === 'Lost' ? 'error' : 'attention',
-      subject: storageClass === undefined || storageClass === '' ? 'No storage class' : `Storage class ${storageClass}`,
+      subject: storageClass === undefined || storageClass === '' ? 'None' : storageClass,
       // A line from the first frame, so that the reason that comes changes no height.
       detail: said?.message ?? NO_EVENT,
       ...(said === undefined ? {} : { note: said.message, at: said.at }),
-    }], { of: 'Claim', figure: 'Since' });
+    }], { of: 'Storage class', figure: 'Since' });
     return section === undefined ? [] : [section];
   }, [waiting, phase, shown, read.events]);
   return { sections };
