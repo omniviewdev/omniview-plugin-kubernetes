@@ -67,6 +67,8 @@ describe('the previous version\'s keys', () => {
       recent: [['prod-use1', NOW - 5], ['kind-dev', NOW]],
       names: [['prod-use1', 'Prod US'], ['only-a-name', 'Only a name']],
       folders: [],
+      // What the settings hold is not read; that a connection has them is what the sheet lists as not imported.
+      lost: ['prod-use1', 'kind-dev', 'only-a-name'].map((id) => ({ id: `settings:${id}`, title: id === 'prod-use1' ? 'Prod US' : id === 'only-a-name' ? 'Only a name' : id, detail: 'Prometheus settings, node shell settings' })),
     });
   });
 

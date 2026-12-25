@@ -37,6 +37,7 @@ const notImported = (plan: Plan): Row[] => [
   ...plan.none.map((id) => ({ id: `none:${id}`, title: id, detail: 'Not found' })),
   ...plan.many.map(([id, marks]) => ({ id: `many:${id}`, title: id, detail: `${marks.map((mark) => KINDS[mark].title).join(', ')} · In two kubeconfigs` })),
   ...plan.unread.map((what) => ({ id: `unread:${what}`, title: what, detail: 'Could not be read' })),
+  ...plan.lost,
 ];
 
 export function ImportOffer({ importing, onReview, tell }: { readonly importing: Importing; readonly onReview: () => void; readonly tell: (answer: Answer) => void }) {

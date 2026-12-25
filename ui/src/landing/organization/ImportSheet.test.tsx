@@ -50,8 +50,8 @@ const RECORD = 'migration.v1';
 const IDENTITIES = 'identities.v1';
 const RECENT = 'recent.v1';
 const FOLDERS = 'folders.v1';
-const LEGACY = ['cluster_favorites', 'cluster_overrides', 'cluster_recent', 'cluster_groups', 'hub_sections'];
-const [PINS_OLD, OVERRIDES_OLD, OPENED_OLD, GROUPS_OLD, SECTIONS_OLD] = LEGACY;
+const LEGACY = ['cluster_favorites', 'cluster_overrides', 'cluster_recent', 'cluster_groups', 'hub_sections', 'cluster_saved_lenses'];
+const [PINS_OLD, OVERRIDES_OLD, OPENED_OLD, GROUPS_OLD, SECTIONS_OLD, LENSES_OLD] = LEGACY;
 const DISMISSED = { version: 1, dismissed: true, imported: {} };
 const FULL = { version: 1, entries: Array.from({ length: 100 }, (_, at) => ({ key: `k${String(at)}`, at: at + 1 })) };
 const LOADING = { phase: 'loading', value: undefined, revision: '' } as const;
@@ -78,8 +78,8 @@ beforeEach(() => {
 afterEach(cleanup);
 
 /** The host's nine keys over disks that hold these values; where one is left out, nothing is stored under it. The key named `loading` has not answered its first read, and the one named `broken` could not be read: the runtime's snapshot is then the phase `error` over what an earlier read gave. */
-function host(held: { readonly organization?: unknown; readonly record?: unknown; readonly identities?: unknown; readonly recent?: unknown; readonly folders?: unknown; readonly legacy?: unknown; readonly overrides?: unknown; readonly opened?: unknown; readonly groups?: unknown; readonly sections?: unknown; readonly loading?: string; readonly broken?: string | readonly string[] } = {}) {
-  const disks = { [ORGANIZATION]: diskOf(held.organization), [RECORD]: diskOf(held.record), [IDENTITIES]: diskOf(held.identities), [RECENT]: diskOf(held.recent), [FOLDERS]: diskOf(held.folders), [PINS_OLD]: diskOf(held.legacy), [OVERRIDES_OLD]: diskOf(held.overrides), [OPENED_OLD]: diskOf(held.opened), [GROUPS_OLD]: diskOf(held.groups), [SECTIONS_OLD]: diskOf(held.sections) };
+function host(held: { readonly organization?: unknown; readonly record?: unknown; readonly identities?: unknown; readonly recent?: unknown; readonly folders?: unknown; readonly legacy?: unknown; readonly overrides?: unknown; readonly opened?: unknown; readonly groups?: unknown; readonly sections?: unknown; readonly lenses?: unknown; readonly loading?: string; readonly broken?: string | readonly string[] } = {}) {
+  const disks = { [ORGANIZATION]: diskOf(held.organization), [RECORD]: diskOf(held.record), [IDENTITIES]: diskOf(held.identities), [RECENT]: diskOf(held.recent), [FOLDERS]: diskOf(held.folders), [PINS_OLD]: diskOf(held.legacy), [OVERRIDES_OLD]: diskOf(held.overrides), [OPENED_OLD]: diskOf(held.opened), [GROUPS_OLD]: diskOf(held.groups), [SECTIONS_OLD]: diskOf(held.sections), [LENSES_OLD]: diskOf(held.lenses) };
   for (const [key, disk] of Object.entries(disks)) {
     const window = disk.window();
     const stale = { phase: 'error', value: disk.stored(), revision: 'stale' } as const;
@@ -151,6 +151,17 @@ describe('what one context of two kubeconfigs does not get', () => {
   });
 });
 
+describe('what the previous version kept and this one has no place for', () => {
+  it('is listed as not imported: saved lenses by name, and each connection\'s Prometheus and node shell settings', async () => {
+    await mount({
+      overrides: { 'prod-use1': { displayName: 'Prod US', metricConfig: { prometheusPort: 9090 }, nodeShellConfig: { image: 'busybox' } }, 'kind-dev': { nodeShellConfig: { command: 'sh' } } },
+      lenses: [{ id: 'l1', name: 'Broken Pods' }, { id: 'l2' }],
+    });
+    await press('Review…');
+    expect(list('Not imported')).toEqual(['Prod USPrometheus settings, node shell settings', 'kind-devNode shell settings', 'Broken PodsSaved lens']);
+  });
+});
+
 describe('the offer', () => {
   it('is made only when something would be added, and the header\'s item only while a previous key holds something to bring, the person decided, an import was done or a document it writes cannot be read (the sheet says which): neither where the host keeps no saved data or has not answered', async () => {
     const record = { version: 1, imported: { connections: { 'prod-use1': ['pin'] } } };
@@ -162,7 +173,7 @@ describe('the offer', () => {
       ['the record holds it', { legacy: ['prod-use1'], record }, 'item'],
       ['pinned already', { legacy: ['prod-use1'], organization: { version: 1, pins: ['use1-aa'] } }, 'item'],
       ['no context matches', { legacy: ['gone-cluster', 'prod-dup'] }, 'item'],
-      ['an override with nothing to bring: a name that is the context says nothing', { overrides: { 'prod-use1': { displayName: 'prod-use1', metricConfig: {} } } }, 'none'],
+      ['an override with nothing to bring: a name that is the context says nothing', { overrides: { 'prod-use1': { displayName: 'prod-use1', avatar: 'x' } } }, 'none'],
       ['a name to give', { overrides: { 'prod-use1': { displayName: 'Prod US' } } }, 'offer'],
       ['dismissed', { legacy: OLD, record: DISMISSED }, 'item'],
       ['an import finished', { legacy: OLD, record: { version: 1, at: 1, imported: {} } }, 'item'],
@@ -224,7 +235,7 @@ describe('the offer', () => {
       ['prod-use1Closest: Amber'],
       ['prod-use1', 'kind-dev'],
     ]);
-    expect([list('Not imported'), world.swaps]).toEqual([['prod-apse2Tags · Already set', 'prod-apse2Notes · Too long', 'kind-devColours · No match: Pink', 'gone-clusterNot found', 'gone-twoNot found', 'prod-dupPins · In two kubeconfigs'], []]);
+    expect([list('Not imported'), world.swaps]).toEqual([['prod-apse2Tags · Already set', 'prod-apse2Notes · Too long', 'kind-devColours · No match: Pink', 'gone-clusterNot found', 'gone-twoNot found', 'prod-dupPins · In two kubeconfigs', 'Prod USPrometheus settings'], []]);
     expect(sheet().querySelectorAll('p')).toHaveLength(0);
 
     await press('Import', sheet());
@@ -238,12 +249,12 @@ describe('the offer', () => {
       imported: { connections: { 'prod-use1': ['name', 'pin', 'tags', 'note', 'color', 'recent'], 'prod-apse2': ['pin', 'tags'], 'kind-dev': ['pin', 'tags', 'recent'] } },
     });
     expect(within(sheet()).getByRole('status')).toHaveTextContent('Imported: 1 name, 3 pins, 2 sets of tags, 1 note, 1 colour, and 2 recent connections');
-    expect([list('Not imported'), within(sheet()).queryByRole('button', { name: /^Import/ }), review()]).toEqual([['prod-apse2Notes · Too long', 'kind-devColours · No match: Pink', 'gone-clusterNot found', 'gone-twoNot found', 'prod-dupPins · In two kubeconfigs'], null, null]);
+    expect([list('Not imported'), within(sheet()).queryByRole('button', { name: /^Import/ }), review()]).toEqual([['prod-apse2Notes · Too long', 'kind-devColours · No match: Pink', 'gone-clusterNot found', 'gone-twoNot found', 'prod-dupPins · In two kubeconfigs', 'Prod USPrometheus settings'], null, null]);
 
     fireEvent.click(within(sheet()).getAllByRole('button', { name: 'Close' }).at(-1) as HTMLElement);
     await press('Open');
     expect(within(sheet()).getByText('Nothing to import')).toBeInTheDocument();
-    expect([world.swaps, LEGACY.map((key) => disks[key].writes())]).toEqual([[ORGANIZATION, IDENTITIES, RECENT, RECORD], [0, 0, 0, 0, 0]]);
+    expect([world.swaps, LEGACY.map((key) => disks[key].writes())]).toEqual([[ORGANIZATION, IDENTITIES, RECENT, RECORD], [0, 0, 0, 0, 0, 0]]);
   });
 
   it('tells a choice that could not be saved and keeps the offer; Do not ask again, once saved, writes `dismissed`', async () => {
@@ -263,14 +274,14 @@ describe('the offer', () => {
     const reads = () => LEGACY.map((key) => world.read.has(key));
     for (const record of [DISMISSED, { version: 1, at: 1, imported: {} }]) {
       await mount({ legacy: OLD, overrides: OVERRIDES, opened: OPENED, identities: HELD, record });
-      expect([reads(), item() !== null, review()]).toEqual([[false, false, false, false, false], true, null]);
+      expect([reads(), item() !== null, review()]).toEqual([[false, false, false, false, false, false], true, null]);
       await press('Open');
-      expect([reads(), list('Pins'), list('Tags'), list('Recent'), review()]).toEqual([[true, true, true, true, true], ['prod-use1', 'prod-apse2', 'kind-dev'], ['prod-use1prod, team-a', 'kind-devdev'], ['prod-use1', 'kind-dev'], null]);
+      expect([reads(), list('Pins'), list('Tags'), list('Recent'), review()]).toEqual([[true, true, true, true, true, true], ['prod-use1', 'prod-apse2', 'kind-dev'], ['prod-use1prod, team-a', 'kind-devdev'], ['prod-use1', 'kind-dev'], null]);
       cleanup();
       world.read.clear();
     }
 
-    for (const loading of [PINS_OLD, OVERRIDES_OLD, OPENED_OLD, GROUPS_OLD, SECTIONS_OLD]) {
+    for (const loading of [PINS_OLD, OVERRIDES_OLD, OPENED_OLD, GROUPS_OLD, SECTIONS_OLD, LENSES_OLD]) {
       await mount({ legacy: OLD, overrides: OVERRIDES, opened: OPENED, identities: HELD, record: DISMISSED, loading });
       await press('Open');
       expect([loading, screen.queryByRole('dialog')]).toEqual([loading, null]);
