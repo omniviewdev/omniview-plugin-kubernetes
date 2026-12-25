@@ -13,7 +13,8 @@ env:
 
 jobs:
   # The report jobs tell the marketplace where this run stands, so a build shows as soon as it starts. No job needs them,
-  # they run on hosted runners that start in seconds, and only they are given the API key besides publish. The marketplace
+  # they run on hosted runners that start in seconds, and only they are given the API key besides publish. They use the marketplace's public
+  # address, as OMNIVIEW_API_URL is one that only the self-hosted runner reaches. The marketplace
   # only moves a build forward, so a late report changes nothing.
   # A report job that fails (action download, lost runner, time limit) does not fail the run.
   # The step stops before the job does: a step over its limit fails, while a job over its limit counts as cancelled.
@@ -27,7 +28,6 @@ jobs:
         timeout-minutes: 1
         with:
           api-key: ${{ secrets.OMNIVIEW_API_KEY }}
-          api-url: ${{ vars.OMNIVIEW_API_URL }}
           publisher-slug: omniview
           plugin-id: kubernetes
           state: building
@@ -43,7 +43,6 @@ jobs:
         timeout-minutes: 1
         with:
           api-key: ${{ secrets.OMNIVIEW_API_KEY }}
-          api-url: ${{ vars.OMNIVIEW_API_URL }}
           publisher-slug: omniview
           plugin-id: kubernetes
           state: testing
@@ -59,7 +58,6 @@ jobs:
         timeout-minutes: 1
         with:
           api-key: ${{ secrets.OMNIVIEW_API_KEY }}
-          api-url: ${{ vars.OMNIVIEW_API_URL }}
           publisher-slug: omniview
           plugin-id: kubernetes
           state: publishing
@@ -216,7 +214,6 @@ jobs:
         if: always()
         with:
           api-key: ${{ secrets.OMNIVIEW_API_KEY }}
-          api-url: ${{ vars.OMNIVIEW_API_URL }}
           publisher-slug: omniview
           plugin-id: kubernetes
           state: ${{ contains(needs.*.result, 'failure') && 'failed' || contains(needs.*.result, 'cancelled') && 'cancelled' || 'finished' }}
