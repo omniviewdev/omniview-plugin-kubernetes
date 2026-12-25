@@ -21,7 +21,7 @@ import (
 // A rolls without a cluster: what it reads is what the test says.
 func reader(t *testing.T, read func(context.Context, manifests.Fallen) ([]logLine, error)) *rolls {
 	r := &Run{from: New()}
-	f := &rolls{run: r, read: read, tries: make(map[string]int), last: make(chan struct{})}
+	f := &rolls{run: r, read: read, causes: make(map[string]*caught), last: make(chan struct{})}
 	f.ctx, f.leave = context.WithCancel(t.Context())
 	return f
 }
@@ -42,7 +42,10 @@ func (f *rolls) pods() (out []string) {
 func TestARunReadsOneLogForEachCause(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		asked := 0
-		f := reader(t, func(context.Context, manifests.Fallen) ([]logLine, error) { asked++; return nil, nil })
+		f := reader(t, func(context.Context, manifests.Fallen) ([]logLine, error) {
+			asked++
+			return []logLine{{text: "x"}}, nil
+		})
 		unready := manifests.Fallen{Of: "web", Reason: "ContainersNotReady", Pod: "web-9"}
 		for _, fallen := range [][]manifests.Fallen{
 			{unready}, {crash("web", "Crashed", "web-1"), crash("web", "Crashed", "web-2")}, {crash("web", "Crashed", "web-2")},
@@ -97,7 +100,7 @@ func TestTheEndOfALogIsBounded(t *testing.T) {
 	line := func(at time.Time, text string) string { return at.Format(time.RFC3339Nano) + " " + text + "\n" }
 	texts := func(body string) []string {
 		t.Helper()
-		lines, err := linesOf(io.MultiReader(strings.NewReader(body)), ended)
+		lines, _, err := linesOf(strings.NewReader(body), ended)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -122,22 +125,29 @@ func TestTheEndOfALogIsBounded(t *testing.T) {
 func TestTheLogIsOfTheContainerThatEnded(t *testing.T) {
 	l := newLab(t)
 	ended := time.Date(2026, 12, 25, 12, 0, 5, 0, time.UTC)
+	l.put(podsAt+"web-1", func(o map[string]any) {
+		o["apiVersion"], o["kind"] = "v1", "Pod"
+		m := metadataOf(o)
+		m["name"], m["namespace"], m["uid"] = "web-1", "shop", "first"
+	})
 	var asked []string
-	current := ended
+	current, before := ended, ended
+	during := func() {}
 	l.on = func(w http.ResponseWriter, r *http.Request, _ call) bool {
 		if !strings.HasSuffix(r.URL.Path, "/pods/web-1/log") {
 			return false
 		}
 		asked = append(asked, r.URL.RawQuery)
+		during()
 		if r.URL.Query().Get("previous") == "true" {
-			_, _ = io.WriteString(w, ended.Format(time.RFC3339Nano)+" before\n")
+			_, _ = io.WriteString(w, before.Format(time.RFC3339Nano)+" before\n")
 		} else {
 			_, _ = io.WriteString(w, current.Format(time.RFC3339Nano)+" now\n")
 		}
 		return true
 	}
 	read := func(of manifests.Fallen) string {
-		of.Namespace, of.Pod, of.Container, of.Ended = "shop", "web-1", "app", ended
+		of.Namespace, of.Pod, of.UID, of.Container, of.Ended = "shop", "web-1", "first", "app", ended
 		var text string
 		if err := way.Look(t.Context(), l.api, func(ctx context.Context, access way.Looking) error {
 			lines, err := logsThrough(access)(ctx, of)
@@ -146,7 +156,7 @@ func TestTheLogIsOfTheContainerThatEnded(t *testing.T) {
 			}
 			return err
 		}); err != nil {
-			t.Fatal(err)
+			return err.Error()
 		}
 		return text
 	}
@@ -155,6 +165,124 @@ func TestTheLogIsOfTheContainerThatEnded(t *testing.T) {
 	expect(t, read(manifests.Fallen{Previous: true}), "before")
 	current = ended.Add(2 * time.Second)
 	expect(t, read(manifests.Fallen{}), "before")
+	// It ended once more, so its log is of an end that nobody asked for yet.
+	before = ended.Add(12 * time.Second)
+	expect(t, []string{read(manifests.Fallen{}), read(manifests.Fallen{Previous: true})}, []string{errOtherLine.Error(), errOtherLine.Error()})
+
+	// A Pod that goes under the question was this one. Another one of its name is not, whenever it comes.
+	current = ended
+	during = func() { l.erase(podsAt + "web-1") }
+	expect(t, read(manifests.Fallen{}), "now")
+	expect(t, read(manifests.Fallen{}), errOtherPod.Error())
+	other := func(uid string) {
+		l.put(podsAt+"web-1", func(o map[string]any) {
+			o["apiVersion"], o["kind"] = "v1", "Pod"
+			m := metadataOf(o)
+			m["name"], m["namespace"], m["uid"] = "web-1", "shop", uid
+		})
+	}
+	other("first")
+	during = func() { other("second") }
+	expect(t, read(manifests.Fallen{}), errOtherPod.Error())
+	during = func() {}
+	expect(t, read(manifests.Fallen{}), errOtherPod.Error())
+}
+
+// A crash that said nothing leaves what an earlier one said, and a later one that says something takes the place of nothing.
+func TestTheLastEndThatSaidSomethingIsKept(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ended, says := time.Now(), []string{"", "", "panic: no database", "later"}
+		asked := 0
+		f := reader(t, func(context.Context, manifests.Fallen) (out []logLine, _ error) {
+			if asked++; says[asked-1] != "" {
+				out = []logLine{{text: says[asked-1]}}
+			}
+			return out, nil
+		})
+		for n := range 4 {
+			of := crash("web", "Crashed", "web-1")
+			of.Ended = ended.Add(time.Duration(n) * time.Minute)
+			for range 3 { // The same end is told more than once.
+				f.catch([]manifests.Fallen{of}, false)
+				synctest.Wait()
+			}
+		}
+		if asked != 3 || len(f.run.logs) != 1 || f.run.logs[0].lines[0].text != "panic: no database" {
+			t.Error(asked, f.run.logs)
+		}
+		f.run.keeps(lastWords{of: crash("web", "Crashed", "web-1")})
+		expect(t, len(f.run.logs[0].lines), 1)
+	})
+}
+
+func TestManyHooksShareOneWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := reader(t, nil)
+		f.asks, f.ended = make(chan chan struct{}), make(chan struct{}) // Its look waits for the cluster.
+		began := time.Now()
+		for range 100 {
+			f.settle()
+		}
+		expect(t, time.Since(began), logFor)
+	})
+}
+
+// A run outlives its connection. The lines that it kept do not, and each time the cluster says who may have them.
+func TestWhoGetsAKeptLog(t *testing.T) {
+	l := newLab(t)
+	run, err := l.run(options())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, r := run["run"].(string), l.Run(shop)
+	fill := func() {
+		r.forgets, r.logs = false, []lastWords{{manifests.Fallen{Of: "web", Namespace: "shop", Pod: "web-1"}, time.Now(), []logLine{{time.Now(), "canary-log"}}}}
+	}
+	given := func() bool {
+		answer, err := l.Logs(t.Context(), l.api, shop, id)
+		if (err == nil) != strings.Contains(printed(answer), "canary-log") {
+			t.Error(printed(answer), err)
+		}
+		return err == nil
+	}
+	fill()
+	var asked []string
+	reply := func(w http.ResponseWriter) bool { return false }
+	l.api.reviewed = func(w http.ResponseWriter, body string) bool { asked = append(asked, body); return reply(w) }
+	expect(t, given(), true)
+	if len(asked) != 1 || !strings.Contains(asked[0], `"namespace":"shop"`) || !strings.Contains(asked[0], `"verb":"get"`) || !strings.Contains(asked[0], `"resource":"pods"`) || !strings.Contains(asked[0], `"subresource":"log"`) {
+		t.Error("the cluster was asked ", asked)
+	}
+	reply = func(w http.ResponseWriter) bool {
+		answer(w, 201, map[string]any{"kind": "SelfSubjectAccessReview", "apiVersion": "authorization.k8s.io/v1", "status": map[string]any{"allowed": false}})
+		return true
+	}
+	expect(t, given(), false)
+	reply = func(w http.ResponseWriter) bool {
+		answer(w, 500, problem(500, "InternalError", "PRIVATE"))
+		return true
+	}
+	expect(t, given(), false)
+	reply = func(http.ResponseWriter) bool { return false }
+	expect(t, given(), true) // They are still there for who may read them.
+
+	l.api.mu.Lock()
+	l.login = "somebody else"
+	l.api.mu.Unlock()
+	expect(t, []any{given(), r.logs}, []any{false, []lastWords(nil)})
+	l.api.mu.Lock()
+	l.login = ""
+	l.api.mu.Unlock()
+	fill()
+	l.api.access.Session = "opened again"
+	expect(t, []any{given(), r.logs}, []any{false, []lastWords(nil)})
+
+	fill()
+	l.Forget("another opening")
+	expect(t, len(r.logs), 1)
+	l.Forget(r.plan.session)
+	r.keeps(lastWords{of: crash("web", "Crashed", "web-1")}) // A read that ends after the connection did.
+	expect(t, r.logs, []lastWords(nil))
 }
 
 // The end of a hook deletes its Job and Pod at once. What they wrote is read first, and only the question for it tells it.
@@ -199,12 +327,12 @@ func TestTheLogOfAFailedHookIsReadBeforeItGoes(t *testing.T) {
 			t.Fatal("the hook did not fail, or is still there: ", err)
 		}
 		run := l.seen() // It looks for canaries.
-		logs, err := l.Logs(shop, run["run"].(string))
+		logs, err := l.Logs(t.Context(), l.api, shop, run["run"].(string))
 		if err != nil || !strings.Contains(printed(logs), `"lines":[{"at":"2026-12-25T12:00:05Z","text":"canary-log"}]`) || !strings.Contains(printed(logs), `"pod":"hook-1"`) {
 			t.Error(printed(logs), err)
 		}
 		for _, id := range []string{"other", run["run"].(string) + ":rollback"} {
-			if _, err := l.Logs(shop, id); err == nil {
+			if _, err := l.Logs(t.Context(), l.api, shop, id); err == nil {
 				t.Error(id, " has logs")
 			}
 		}

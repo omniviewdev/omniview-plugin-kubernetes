@@ -2,16 +2,23 @@ package operate
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 
+	sdk "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	authorization "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	reviews "k8s.io/client-go/kubernetes/typed/authorization/v1"
 	core "k8s.io/client-go/kubernetes/typed/core/v1"
 
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/way"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 )
@@ -23,14 +30,22 @@ const (
 	maxLogTries = 3
 	logLines    = 50
 	logBytes    = 16 << 10
-	// logFor is how long a run waits for logs before it deletes what wrote them.
+	// logFor is how long a run waits for logs before it deletes what wrote them: once at its end, and once for all of its hooks.
 	logFor = 2 * time.Second
+	// askFor is how long the answer to a page waits for the cluster to say that the person may read a log.
+	askFor = 5 * time.Second
+)
+
+var (
+	errOtherPod  = errors.New("another Pod has this name")
+	errOtherLine = errors.New("the container ended again, and this is the log of its later end")
 )
 
 // lastWords is the end of the log of a container that failed. A rollback deletes its Pod, and the log goes with it.
 //
 // A program can write anything there, also a secret. So it is in the memory of its run alone, for as long as that is
-// kept, and nothing but Logs answers it: no state of a run, no event, no log of this process.
+// kept and the connection that it was read through is open. Nothing but Logs answers it: no state of a run, no event, no
+// log of this process.
 type lastWords struct {
 	of    manifests.Fallen
 	at    time.Time
@@ -48,14 +63,20 @@ func (f *rolls) catch(fallen []manifests.Fallen, last bool) {
 	defer f.mu.Unlock()
 	for _, of := range fallen {
 		cause := of.Of + " " + of.Reason
-		if !of.Failed && (!last || slices.ContainsFunc(f.caught, func(c string) bool { return strings.HasPrefix(c, of.Of+" ") })) {
+		it := f.causes[cause]
+		if it == nil {
+			if len(f.causes) == maxLogs || !of.Failed && (!last || f.knows(of.Of)) {
+				continue
+			}
+			it = &caught{}
+			f.causes[cause] = it
+		}
+		// An end that said nothing is not asked again. The next one can say something.
+		if it.done || it.tries == maxLogTries || it.silent && it.ended.Equal(of.Ended) {
 			continue
 		}
-		if slices.Contains(f.caught, cause) || len(f.caught) == maxLogs || f.tries[cause] == maxLogTries {
-			continue
-		}
-		f.caught = append(f.caught, cause)
-		f.tries[cause]++
+		it.done = true
+		it.tries++
 		done := make(chan struct{})
 		f.reads = append(f.reads, done)
 		go func() {
@@ -64,28 +85,84 @@ func (f *rolls) catch(fallen []manifests.Fallen, last bool) {
 			ctx, cancel := context.WithTimeout(f.ctx, logFor)
 			defer cancel()
 			lines, err := f.read(ctx, of)
-			if err != nil {
-				f.mu.Lock()
-				defer f.mu.Unlock()
-				f.caught = slices.DeleteFunc(f.caught, func(c string) bool { return c == cause })
-				return
+			f.mu.Lock()
+			it.done = err == nil && len(lines) != 0
+			it.silent, it.ended = err == nil && len(lines) == 0, of.Ended
+			f.mu.Unlock()
+			if err == nil {
+				f.run.keeps(lastWords{of, time.Now(), lines})
 			}
-			f.run.mu.Lock()
-			defer f.run.mu.Unlock()
-			f.run.logs = append(f.run.logs, lastWords{of, time.Now(), lines})
 		}()
 	}
 }
 
-// settle has the Pods looked at once more and waits for their logs, before something deletes them.
-func (f *rolls) settle() {
-	limit := time.After(logFor)
-	f.mu.Lock()
-	ended := f.ended
-	f.mu.Unlock()
-	if ended == nil {
+// caught is one cause: whether its log is being read or was read, how often it was asked for, and the end that said nothing.
+type caught struct {
+	done, silent bool
+	tries        int
+	ended        time.Time
+}
+
+func (f *rolls) knows(of string) bool {
+	for cause := range f.causes {
+		if strings.HasPrefix(cause, of+" ") {
+			return true
+		}
+	}
+	return false
+}
+
+// keeps holds one log for each cause: the last that had a line.
+func (r *Run) keeps(l lastWords) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.forgets {
 		return
 	}
+	for i, other := range r.logs {
+		if other.of.Of == l.of.Of && other.of.Reason == l.of.Reason {
+			if len(l.lines) != 0 {
+				r.logs[i] = l
+			}
+			return
+		}
+	}
+	r.logs = append(r.logs, l)
+}
+
+// forget drops the logs of a run for good.
+func (r *Run) forget() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.logs, r.forgets = nil, true
+}
+
+// Forget drops every log that was read through an opening of the connection that ended.
+func (o *Operations) Forget(session string) {
+	for _, r := range o.Runs() {
+		for _, part := range []*Run{r, r.last()} {
+			if part.plan != nil && part.plan.session == session {
+				part.forget()
+			}
+		}
+	}
+}
+
+// settle has the Pods looked at once more and waits for their logs, before something deletes them. However many hooks a
+// run deletes, it waits no longer than logFor for all of them.
+func (f *rolls) settle() {
+	f.mu.Lock()
+	ended, left, began := f.ended, logFor-f.waited, time.Now()
+	f.mu.Unlock()
+	if ended == nil || left <= 0 {
+		return
+	}
+	defer func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.waited += time.Since(began)
+	}()
+	limit := time.After(left)
 	done := make(chan struct{})
 	select {
 	case f.asks <- done:
@@ -122,29 +199,52 @@ func logsThrough(access way.Looking) func(context.Context, manifests.Fallen) ([]
 		if err != nil {
 			return nil, err
 		}
-		read := func(previous bool) ([]logLine, error) {
+		// The API gives a log by name alone. A StatefulSet makes a Pod of the same name at once.
+		uid := func() (string, error) {
+			found, err := client.Pods(of.Namespace).List(ctx, metav1.ListOptions{FieldSelector: "metadata.name=" + of.Pod})
+			if err != nil || len(found.Items) == 0 {
+				return "", err
+			}
+			return string(found.Items[0].UID), nil
+		}
+		read := func(previous bool) (lines []logLine, late bool, err error) {
 			most := int64(logLines)
 			body, err := client.Pods(of.Namespace).GetLogs(of.Pod, &corev1.PodLogOptions{Container: of.Container, Previous: previous, TailLines: &most, Timestamps: true}).Stream(ctx)
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
 			defer body.Close()
 			return linesOf(body, of.Ended)
 		}
-		lines, err := read(of.Previous)
-		if err != nil || len(lines) != 0 || of.Previous || of.Ended.IsZero() {
-			return lines, err
+		if now, err := uid(); err != nil || now != of.UID {
+			return nil, cmp.Or(err, errOtherPod)
 		}
-		// It can have started again under the question. Then what it said before is the previous log.
-		if before, err := read(true); err == nil {
-			return before, nil
+		lines, late, err := read(of.Previous)
+		if err == nil && len(lines) == 0 && !of.Previous && !of.Ended.IsZero() {
+			// It can have started again under the question. Then what it said before is the previous log.
+			if before, later, wrong := read(true); wrong == nil {
+				lines, late = before, later
+			} else if late || ctx.Err() != nil {
+				err = wrong
+			}
 		}
-		return nil, ctx.Err()
+		if err != nil {
+			return nil, err
+		}
+		if late && len(lines) == 0 {
+			return nil, errOtherLine // The next look has the later end.
+		}
+		// One that is gone was still this one before.
+		if now, err := uid(); err != nil || now != "" && now != of.UID {
+			return nil, cmp.Or(err, errOtherPod)
+		}
+		return lines, nil
 	}
 }
 
-// linesOf keeps the end of a log. What was written after ended is of the next start of the container.
-func linesOf(from io.Reader, ended time.Time) ([]logLine, error) {
+// linesOf keeps the end of a log. What was written after ended is of the next start of the container, and late says that
+// there was some.
+func linesOf(from io.Reader, ended time.Time) (lines []logLine, late bool, err error) {
 	var kept []byte
 	cut, chunk := false, make([]byte, 4<<10)
 	for {
@@ -157,13 +257,12 @@ func linesOf(from io.Reader, ended time.Time) ([]logLine, error) {
 			break
 		}
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
 	if at := bytes.IndexByte(kept, '\n'); cut && at >= 0 && at < len(kept)-1 {
 		kept = kept[at+1:] // Its first line has no beginning.
 	}
-	var out []logLine
 	for line := range strings.Lines(strings.ToValidUTF8(string(kept), "\uFFFD")) {
 		line = strings.TrimRight(line, "\r\n")
 		stamped, text, _ := strings.Cut(line, " ")
@@ -173,15 +272,20 @@ func linesOf(from io.Reader, ended time.Time) ([]logLine, error) {
 		}
 		// Kubernetes tells the end in whole seconds.
 		if ended.IsZero() || at.Before(ended.Truncate(time.Second).Add(time.Second)) {
-			out = append(out, logLine{at, text})
+			lines = append(lines, logLine{at, text})
+		} else {
+			late = true
 		}
 	}
-	return out[max(0, len(out)-logLines):], nil
+	return lines[max(0, len(lines)-logLines):], late, nil
 }
 
+var errNoLogs = sdk.NewError("FORBIDDEN", "The cluster did not say that this login may read these logs.")
+
 // Logs answers the last lines of what failed in a run. It is a question of its own, so that they are in no state of the
-// run, which the host keeps.
-func (o *Operations) Logs(key Key, id string) (map[string]any, error) {
+// run, which the host keeps. The cluster is asked each time whether this login may read them now, and without its yes
+// they are not given.
+func (o *Operations) Logs(ctx context.Context, from host.Connection, key Key, id string) (map[string]any, error) {
 	r := o.Run(key)
 	id, undone := strings.CutSuffix(id, ":rollback")
 	if r == nil || r.id != id {
@@ -193,9 +297,42 @@ func (o *Operations) Logs(key Key, id string) (map[string]any, error) {
 		}
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	logs := make([]any, len(r.logs))
-	for i, l := range r.logs {
+	kept := slices.Clone(r.logs)
+	r.mu.Unlock()
+	if len(kept) == 0 {
+		return map[string]any{"logs": []any{}}, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, askFor)
+	defer cancel()
+	if err := within(ctx, from, func(ctx context.Context, access way.Looking) error {
+		reads := newLane(ctx, access, key.Namespace).plain
+		same, err := r.plan.sameLogin(ctx, access.Session(), reads)
+		if err != nil {
+			return errNoLogs
+		}
+		if !same {
+			r.forget()
+			return errNoLogs
+		}
+		client, err := reviews.NewForConfigAndClient(reads.config, reads.client)
+		if err != nil {
+			return errNoLogs
+		}
+		kept = slices.DeleteFunc(kept, func(l lastWords) bool {
+			answer, err := client.SelfSubjectAccessReviews().Create(ctx, &authorization.SelfSubjectAccessReview{Spec: authorization.SelfSubjectAccessReviewSpec{
+				ResourceAttributes: &authorization.ResourceAttributes{Namespace: l.of.Namespace, Verb: "get", Resource: "pods", Subresource: "log", Name: l.of.Pod},
+			}}, metav1.CreateOptions{})
+			return err != nil || !answer.Status.Allowed
+		})
+		if len(kept) == 0 {
+			return errNoLogs
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	logs := make([]any, len(kept))
+	for i, l := range kept {
 		lines := make([]any, len(l.lines))
 		for j, line := range l.lines {
 			at := ""

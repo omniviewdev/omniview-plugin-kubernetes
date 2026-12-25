@@ -462,15 +462,15 @@ func RunRegistration[T any](client func(context.Context, *T, resource.AccessRout
 			if err != nil {
 				return resource.Value{}, err
 			}
-			ask := c.operations.Stop
-			switch req.Action {
+			var answer map[string]any
+			switch id := req.Input.Map["run"].String; req.Action {
 			case stopRun:
+				answer, err = c.operations.Stop(k, id)
 			case readLogs:
-				ask = c.operations.Logs
+				answer, err = c.operations.Logs(ctx, c.from, k, id)
 			default:
 				return resource.Value{}, resource.NewError("UNSUPPORTED", "A run has no such action.")
 			}
-			answer, err := ask(k, req.Input.Map["run"].String)
 			if err != nil {
 				return resource.Value{}, classify(err)
 			}

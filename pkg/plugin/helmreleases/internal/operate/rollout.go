@@ -32,17 +32,17 @@ type rolls struct {
 	mu   sync.Mutex
 	of   []manifests.Rolling
 	over bool
-	// caught are the causes whose log was read or is being read, reads those reads, and tries counts them.
-	caught []string
-	tries  map[string]int
+	// causes are those whose log was asked for, reads those questions, and waited how long hooks were held up for them.
+	causes map[string]*caught
 	reads  []chan struct{}
+	waited time.Duration
 	// more is told of another object to follow, and of news, and last that the end came. ended is closed when nothing is read any more.
 	more, last, ended chan struct{}
 	leave             context.CancelFunc
 }
 
 func newRolls(ctx context.Context, r *Run, from cluster.Connection, access way.Looking) *rolls {
-	out := &rolls{run: r, from: from, read: logsThrough(access), asks: make(chan chan struct{}), tries: make(map[string]int), more: make(chan struct{}, 1), last: make(chan struct{})}
+	out := &rolls{run: r, from: from, read: logsThrough(access), asks: make(chan chan struct{}), causes: make(map[string]*caught), more: make(chan struct{}, 1), last: make(chan struct{})}
 	out.ctx, out.leave = context.WithCancel(ctx)
 	return out
 }

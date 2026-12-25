@@ -91,7 +91,7 @@ func TestARunTellsItsPodsAndNoWordOfThem(t *testing.T) {
 	if all := printed(run) + strings.Join(told, ""); strings.Contains(all, "canary-") {
 		t.Error("a foreign text is told: ", all)
 	}
-	if logs, err := l.Logs(shop, run["run"].(string)); err != nil || !strings.Contains(printed(logs), "canary-log") {
+	if logs, err := l.Logs(t.Context(), l.api, shop, run["run"].(string)); err != nil || !strings.Contains(printed(logs), "canary-log") {
 		t.Error("nothing was kept: ", printed(logs), err)
 	}
 	l.api.mu.Lock()

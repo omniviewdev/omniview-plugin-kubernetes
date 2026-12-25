@@ -192,6 +192,18 @@ func TestKindUpgradeKeepsTheLogOfWhatItRollsBack(t *testing.T) {
 	lines := kept["lines"].([]any)
 	require.Len(t, lines, 2)
 	require.Equal(t, "panic: no database", lines[1].(map[string]any)["text"])
+
+	// Another opening of the connection can have another login. The run is still told, and its lines are gone.
+	_, err = l.provider.StopConnection(t.Context(), "lab")
+	require.NoError(t, err)
+	_, err = l.provider.StartConnection(t.Context(), "lab")
+	require.NoError(t, err)
+	l.ctx = l.current()
+	state, _ := l.waits(last["run"])
+	require.Equal(t, "failed", state)
+	answer, err = l.call(helmreleases.RunType, "helm.run.logs", map[string]any{"run": last["run"]})
+	require.NoError(t, err)
+	require.Empty(t, answer["logs"])
 }
 
 func TestKindUpgradeStops(t *testing.T) {
