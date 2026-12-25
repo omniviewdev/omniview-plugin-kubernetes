@@ -1,4 +1,4 @@
-import { compactAge, type LineChartSeries, type MeterReference, type MeterStripItem, type SignalStatus } from '@omniviewdev/kit';
+import { type LineChartSeries, type MeterReference, type MeterStripItem, type SignalStatus } from '@omniviewdev/kit';
 import type { DetailSection } from '@omniviewdev/runtime/ui/pages/v1';
 import { useSignalQuery, type HostRecord, type SignalQuery, type SignalSubjectRequest } from '@omniviewdev/runtime/ui/v2';
 import { useMemo } from 'react';
@@ -6,7 +6,7 @@ import { useMemo } from 'react';
 import type { KindSections, KindSectionsInput } from '../kinds/definition';
 
 import { nodeReferences, podAmount } from './bounds';
-import { amount, currentRead, RESOURCES, SIGNALS, UNREAD, type Resource } from './words';
+import { amount, currentRead, lastRead, OFF, RESOURCES, SIGNALS, UNREAD, type Resource } from './words';
 
 // The CPU and memory of ONE object's page: what it uses now and, for a Pod, the last hour of it. A value that is absent says why, and is never 0.
 
@@ -15,7 +15,6 @@ const HOUR = { durationMs: 3_600_000, stepMs: 60_000 } as const;
 /** Where the usage cards stand: under the object's facts and conditions. */
 const PRIORITY = 12;
 
-const OFF = 'Live metrics are off.';
 const UNBOUNDED = 'No request or limit.';
 const HISTORY_NONE = 'No points in the last hour.';
 /** Why a signal has no history. */
@@ -35,16 +34,9 @@ function useSubjects(pluginID: string, record: HostRecord | undefined): readonly
   return useMemo(() => (record === undefined ? [] : [{ pluginId: pluginID, route: record.route, reference: record.record.reference }]), [pluginID, record]);
 }
 
-/** What a current value is while its read has no answer: what this window last read of it, with its age once that is old; else still being read, or none because nothing reads. */
+/** What a current value is while no read answers it: what this window last read of it, else still being read, or none because the person switched reading off. */
 function unanswered(query: SignalQuery, subject: SignalSubjectRequest, signal: string): Pick<MeterStripItem, 'value' | 'age' | 'pending' | 'note'> {
-  const last = query.lastOf(subject, signal);
-  const before = last === undefined ? undefined : currentRead(last.result);
-  if (last !== undefined && before?.kind === 'value') {
-    return { value: before.value, ...(last.old ? { age: `${compactAge(new Date(last.readAt), Date.now()).text} ago` } : {}) };
-  }
-
-  // A read of subjects that does not run is one the person switched off.
-  return query.phase === 'idle' ? { note: OFF } : { pending: true };
+  return lastRead(query.lastOf(subject, signal)) ?? (query.off ? { note: OFF } : { pending: true });
 }
 
 /** What the object uses now, each value against what bounds it. */
@@ -91,7 +83,8 @@ export function usePodHistory(pluginID: string, record: HostRecord | undefined):
       // A `null` is a gap and stays one. A value whose source said no time has no place on a chart.
       const points: LineChartSeries['points'] = series?.times.flatMap((time, at) => (time === null ? [] : [{ timeMs: time / 1000, value: series.values[at] ?? null }])) ?? [];
       if (!points.some(({ value }) => value !== null)) {
-        without.push({ label, words: result === undefined ? (query.phase === 'ready' || query.phase === 'error' ? UNREAD : 'Still reading history.') : HISTORY_WORDS[result.status] });
+        const unread = query.off ? OFF : query.phase === 'ready' || query.phase === 'error' ? UNREAD : 'Still reading history.';
+        without.push({ label, words: result === undefined ? unread : HISTORY_WORDS[result.status] });
         continue;
       }
 
