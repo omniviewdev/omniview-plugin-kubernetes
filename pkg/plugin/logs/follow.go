@@ -202,7 +202,7 @@ func (f *containerFollow) cut(cause error, chunk []byte) {
 	}
 	ended := []byte{'\n'}
 	if !complete {
-		ended = append(ended, lostLine(f.last)...)
+		ended = append(ended, f.said(lostText)...)
 	}
 	f.out = append(ended, f.out...)
 }
@@ -224,7 +224,7 @@ func (f *containerFollow) keep(line []byte) []byte {
 		}
 		f.skipping = false
 		if f.skipped < f.skipAt {
-			gap = lostLine(f.skip)
+			gap = f.said(lostText)
 		}
 	}
 	switch {
@@ -251,15 +251,6 @@ func lineTime(line []byte) (int64, bool) {
 	return t.UnixNano(), true
 }
 
-// lostLine is the line that says of a gap, a microsecond after the last line that was read.
-func lostLine(after int64) []byte {
-	return saidLine(after, lostText)
-}
-
-func saidLine(after int64, text string) []byte {
-	return []byte(time.Unix(0, after).Add(time.Microsecond).UTC().Format(time.RFC3339Nano) + " " + text + "\n")
-}
-
 // finish ends the follow for good: partial is the last line of a log that nothing more will be read of, and it is the one a person looks for before a crash.
 func (f *containerFollow) finish(end error, partial []byte) {
 	if len(partial) > 0 {
@@ -270,19 +261,16 @@ func (f *containerFollow) finish(end error, partial []byte) {
 
 // say puts a line of the stream's own after what is still to be taken.
 func (f *containerFollow) say(text string) {
-	f.out = append(f.out, saidLine(f.point(), text)...)
+	f.out = append(f.out, f.said(text)...)
 }
 
-// point is how far the log was read, or where nothing was, where the source was taken up from.
-func (f *containerFollow) point() int64 {
-	switch {
-	case f.last != 0:
-		return f.last
-	case f.req.resume != nil:
-		return f.req.resume.After.UnixNano()
-	default:
-		return f.k.clock.Now().UnixNano()
+// said is a line of the stream's own. It has no time: the SDK takes a source up again at the time of a line, and this one is in no log. Only a stream that was
+// taken up and has read nothing past that point gives it one, just past it: the SDK cuts such a stream at a line that has none.
+func (f *containerFollow) said(text string) []byte {
+	if resume := f.req.resume; resume != nil && !time.Unix(0, f.last).After(resume.After) {
+		return []byte(resume.After.Add(time.Microsecond).UTC().Format(time.RFC3339Nano) + " " + text + "\n")
 	}
+	return []byte(text + "\n")
 }
 
 // gone ends the follow of a container whose Pod is no more. A stream that ended cleanly had all of the log; one that failed may not have.

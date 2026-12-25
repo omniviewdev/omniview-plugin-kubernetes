@@ -420,7 +420,7 @@ func serveLog(w http.ResponseWriter, r *http.Request, log *fakeLog, query url.Va
 	if partial != "" {
 		prefix := ""
 		if timestamps {
-			prefix = time.Now().UTC().Format(kubeletTimeFormat) + " "
+			prefix = log.stampOfPartial().UTC().Format(kubeletTimeFormat) + " "
 		}
 		if emit(prefix + partial) {
 			return
@@ -462,7 +462,8 @@ type fakeLine struct {
 type fakeLog struct {
 	mu        sync.Mutex
 	lines     []fakeLine
-	partial   string // a record with no line feed yet
+	partial   string    // a record with no line feed yet
+	partialAt time.Time // and its time, the same for every read of it
 	followers map[*fakeFollower]struct{}
 	exited    bool // the container has exited: a follow of its log ends at its end
 }
@@ -487,7 +488,16 @@ func (l *fakeLog) append(line fakeLine) {
 func (l *fakeLog) writePartial(text string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.partial = text
+	l.partial, l.partialAt = text, time.Time{}
+	if len(l.lines) > 0 {
+		l.partialAt = l.lines[len(l.lines)-1].at.Add(time.Microsecond)
+	}
+}
+
+func (l *fakeLog) stampOfPartial() time.Time {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.partialAt
 }
 
 // end ends the response of every follow stream that is open on the file, as the kubelet does when

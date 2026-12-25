@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -286,7 +287,16 @@ func TestTheRestOfAContainerIsReadHoweverLongItsLogsAreAway(t *testing.T) {
 				restarts, want = 3, []string{"first 000001", "first 000002", "the log cannot be reached", "some lines may be missing", "restarted: OOMKilled", "second 000001", "second 000002"}
 			}
 			r.kubelet.writeNumbered(c, "second", 1, 2)
-			pods.Modify(webPod("web-1", restarted("app", restarts, "OOMKilled", 137)))
+			next := webPod("web-1", restarted("app", restarts, "OOMKilled", 137))
+			r.api.setPods(next)
+			pods.Modify(next)
+			// Restarted twice, there is nothing left to read, which the status alone says. It is waited for with the logs still away: a log asked for on the word of
+			// an older status, past a container that wrote nothing, cannot be told from the old one's.
+			if gone {
+				r.advances("the gap to be said", func() bool {
+					return slices.ContainsFunc(r.h.Texts(id), func(line string) bool { return strings.Contains(line, "may be missing") })
+				})
+			}
 			r.kubelet.mu.Lock()
 			c.status = 0
 			r.kubelet.mu.Unlock()
@@ -410,7 +420,10 @@ func linesOf(stream io.Reader) <-chan string {
 		defer close(lines)
 		scanner := bufio.NewScanner(stream)
 		for scanner.Scan() {
-			_, text, _ := strings.Cut(scanner.Text(), " ")
+			text := scanner.Text()
+			if _, timed := lineTime(scanner.Bytes()); timed {
+				_, text, _ = strings.Cut(text, " ")
+			}
 			lines <- text
 		}
 	}()
@@ -548,9 +561,42 @@ func TestTheWaitsOfAFollowAreSpreadByTheJitter(t *testing.T) {
 	r.clock.Advance(time.Millisecond)
 
 	require.Eventually(t, func() bool { return len(r.kubelet.Gets()) == gets+1 }, mustHappen, time.Millisecond)
-	assert.Len(t, spread, 1+r.clock.PendingTimers())
+	require.NoError(t, r.clock.WaitForTimers(waitCtx, 1), "the follow waits again")
+	assert.Len(t, spread, 2, "each wait is spread")
 	require.NoError(t, stream.Close())
 	<-read
+}
+
+// A line of the stream's own carries no time that the SDK would look for in the log when it takes the source up again. A stream that was taken up and has read
+// nothing past its point is the exception: the SDK cuts it at a line with no time.
+func TestALineOfTheStreamsOwnHasNoTimeThatIsNotInTheLog(t *testing.T) {
+	point := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
+	for _, resumed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("taken up: %t", resumed), func(t *testing.T) {
+			r := newKindRig(t)
+			c := r.kubelet.container("ns", "web-1", "app")
+			r.kubelet.setPod(testPod("web-1"))
+			stream, err := r.open(r.request("web-1", "app", func(req *logsv2.OpenRequest) {
+				if resumed {
+					req.Resume = &logsv2.Resume{After: point, SkipAt: 1}
+				}
+			}))
+			require.NoError(t, err)
+			defer func() { _ = stream.Close() }()
+			r.kubelet.mu.Lock()
+			c.status = http.StatusForbidden
+			r.kubelet.mu.Unlock()
+			c.current.end()
+
+			body, _ := io.ReadAll(stream)
+
+			want := lostText + "\n"
+			if resumed {
+				want = "2026-11-22T10:00:00.000001Z " + want
+			}
+			assert.Equal(t, want, string(body))
+		})
+	}
 }
 
 // A read of a Pod that began before a stream ended says nothing of that end, and is not shared with it.
