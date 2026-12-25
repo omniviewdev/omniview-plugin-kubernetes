@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
@@ -287,7 +288,9 @@ func (r *rolling) crashing(status fields, spec fields) manifests.Rolling {
 }
 
 // Between two crashes the Pod is ready, and a run that ended then would look like one that went well.
-func TestACrashIsNotForgottenWhileItRunsAgain(t *testing.T) {
+func TestACrashIsNotForgottenWhileItRunsAgain(t *testing.T) { synctest.Test(t, crashedAndRunsAgain) }
+
+func crashedAndRunsAgain(t *testing.T) {
 	r := openRollout(t, "")
 	// The end, the pause after it and the next run are one failure, with one word.
 	const crashed = `"causes":[{"count":1,"reason":"Crashed"}]`
@@ -308,7 +311,9 @@ func TestACrashIsNotForgottenWhileItRunsAgain(t *testing.T) {
 	}
 }
 
-func TestACrashIsOverWhenTheContainerStaysUp(t *testing.T) {
+func TestACrashIsOverWhenTheContainerStaysUp(t *testing.T) { synctest.Test(t, crashedAndStaysUp) }
+
+func crashedAndStaysUp(t *testing.T) {
 	last := states(t)[9]
 	for name, c := range map[string]struct {
 		ago      time.Duration
