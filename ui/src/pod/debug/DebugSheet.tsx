@@ -17,7 +17,7 @@ const MODES: ReadonlyArray<{ readonly value: DebugMode; readonly label: string }
 ];
 
 /** All that root in the Pod gives, said where it is chosen; the host's question says the same (`pkg/plugin/resource/resourcers/pod_debug.go`). */
-const ROOT_GIVES = 'Root: full control of the target’s files, processes and secrets, and of every container that shares its processes, and can capture traffic.';
+const ROOT_GIVES = 'Root in this Pod: full control of its containers’ files, processes and secrets, and can capture traffic.';
 
 export type DebugSheetProps = {
   readonly pod: string;
@@ -81,19 +81,19 @@ export function DebugSheet({ pod, target, targets, access, noRoot, blocked, onSt
   return (
     <Sheet size="narrow" icon="square-terminal" title={`Debug ${pod}`} onClose={onClose} footer={actions}>
       <Stack gap={12}>
-        <Field label="Image" message={message} lane layout="stacked">
+        <Field label="Image" message={message} lane>
           {/* eslint-disable-next-line jsx-a11y-x/no-autofocus -- the first field of a dialog takes the focus, as the kit says of `autoFocus` */}
           <TextInput value={image} onValueChange={setImage} onCommit={start} mono autoFocus />
         </Field>
-        <Field label="Target container" layout="stacked">
+        <Field label="Target container" info="The new container runs beside it, shares the Pod’s network and sees its processes.">
           <Select value={chosen} onValueChange={setChosen} options={targets.map((name) => ({ value: name, label: name }))} width="fill" />
         </Field>
-        <Field label="Access" layout="stacked">
+        <Field label="Access">
           <Select value={mode} onValueChange={(value) => { setMode(value === 'root' ? 'root' : 'restricted'); }} options={noRoot === undefined ? MODES : MODES.map((option) => ({ ...option, disabled: option.value === 'root' }))} width="fill" />
         </Field>
         {noRoot === undefined ? null : <Text tone="muted">{noRoot}</Text>}
         {mode === 'root' ? <Notice tone="warning">{ROOT_GIVES}</Notice> : null}
-        <Text tone="muted">A new container runs beside the target, and a shell opens in it. It shares the Pod’s network and can see the target’s processes. It cannot be removed: it stays in the Pod until the Pod ends.</Text>
+        <Text tone="muted">It stays in the Pod until the Pod ends.</Text>
         {refused === undefined ? null : <Notice tone="error" live="alert">{refused}</Notice>}
       </Stack>
     </Sheet>

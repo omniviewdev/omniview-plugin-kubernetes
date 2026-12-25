@@ -87,7 +87,7 @@ func (d *DeploymentResourcer) GetActions(
 			Preview:     sdkaction.PreviewDryRun,
 			ParamsSchema: &sdkaction.Schema{
 				Properties: map[string]sdkaction.SchemaProperty{
-					"replicas": {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("0"), Maximum: sdkaction.Number("2147483647"), Description: "Desired number of replicas"},
+					"replicas": {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("0"), Maximum: sdkaction.Number("2147483647")},
 				},
 				Required:             []string{"replicas"},
 				AdditionalProperties: new(false),
