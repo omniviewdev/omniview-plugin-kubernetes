@@ -1,5 +1,5 @@
 import type { ResourceRecord, Value } from '@omniviewdev/runtime/ui/v2';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import type { SaveState } from './save';
 import type { CheckResult } from './source';
@@ -63,11 +63,7 @@ export function createDraftStore(): DraftStore {
 /** Keep draft text above the in-page tabs. The page subscribes only to the dirty bit, not each edit. */
 export function useResourceDraft(identity: string): DraftStore {
   const [owned, setOwned] = useState(() => ({ identity, store: createDraftStore() }));
-  // A save still on its way is stopped when the page closes or turns to another object: the host withdraws its question.
-  useEffect(() => () => {
-    const save = owned.store.readSave();
-    if (save?.kind === 'pending') save.cancel();
-  }, [owned]);
+  // A save on its way is left to the host when the page goes, hidden or closed: it takes its question back itself, and alone knows what was written.
   if (owned.identity !== identity) {
     const store = createDraftStore();
     setOwned({ identity, store });
