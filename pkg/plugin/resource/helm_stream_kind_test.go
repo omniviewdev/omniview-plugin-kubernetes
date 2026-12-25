@@ -8,6 +8,7 @@ import (
 	"time"
 
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
+	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/require"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
@@ -68,6 +69,15 @@ func TestKindStreamEndsWithTheChange(t *testing.T) {
 		last := ended(t, events)
 		require.Equal(t, sdkaction.EventComplete, last.Type, "%s: %s", c.name, mustJSON(t, last))
 		t.Log(c.name, last.Activity.Message)
+		if c.name != "install" {
+			require.Empty(t, last.Activity.Actions, c.name)
+			continue
+		}
+		require.Len(t, last.Activity.Actions, 1)
+		opens := last.Activity.Actions[0].Target
+		require.Equal(t, []string{"helm:releases", "web", l.namespace}, []string{opens.Reference.Address.Type, opens.Reference.Address.ID, opens.Reference.Address.Scope[0].Value})
+		require.Equal(t, "helm:releases", opens.TargetID)
+		require.NoError(t, resourcev2.ValidateActivityPresentation(*last.Activity))
 	}
 	require.Empty(t, l.objects()+l.records())
 }

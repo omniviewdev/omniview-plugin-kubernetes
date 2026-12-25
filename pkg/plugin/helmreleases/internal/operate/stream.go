@@ -26,6 +26,17 @@ const (
 	maxSentence = 1000
 )
 
+// Place is where the caller has the release.
+type Place struct {
+	sdk.ResourceAddress
+	Route sdk.AccessRoute
+	// Representation is the form in which it is opened.
+	Representation string
+}
+
+// pluginID is the id of this plugin in the host.
+const pluginID = "kubernetes"
+
 // Stream takes the plan that an input names, says that it is ready, and does the plan. It answers when the run ended,
 // and its last event says how. Everything that it tells is read from the run, as the pages read it.
 //
@@ -34,7 +45,7 @@ const (
 //
 // The release is where the caller has it, and what the events name is there too. The error says how the run ended as well,
 // for a trace.
-func (o *Operations) Stream(ctx context.Context, from host.Connection, key Key, input map[string]any, action string, release sdk.ResourceAddress, out chan<- Event) error {
+func (o *Operations) Stream(ctx context.Context, from host.Connection, key Key, input map[string]any, action string, release Place, out chan<- Event) error {
 	var op *operation
 	for _, it := range []*operation{rollbacks, upgrades, installs, uninstalls} {
 		if it.action == action {
@@ -48,11 +59,16 @@ func (o *Operations) Stream(ctx context.Context, from host.Connection, key Key, 
 	if err != nil {
 		return err
 	}
+	if op == installs {
+		p.opens = []sdk.ActivityAction{{ID: "open", Kind: "navigate-resource", Label: "Open " + p.key.Name, Target: &sdk.ResourceNavigationIntent{
+			PluginID: pluginID, TargetID: release.Type, Route: release.Route, Reference: sdk.ResourceReference{Address: release.ResourceAddress}, Representation: release.Representation,
+		}}}
+	}
 	if err := ready(ctx, p, out); err != nil {
 		o.giveBack(p)
 		return err
 	}
-	return o.start(ctx, from, p).follow(ctx, release, out)
+	return o.start(ctx, from, p).follow(ctx, release.ResourceAddress, out)
 }
 
 // ready says that the plan was taken, and answers once the caller has it. The events lie in a queue of one, and the
@@ -72,7 +88,7 @@ func ready(ctx context.Context, p *plan, out chan<- Event) error {
 func (p *plan) shown(text string, done, all int) *sdk.ActivityPresentation {
 	return &sdk.ActivityPresentation{
 		Title: strings.ToUpper(p.op.name[:1]) + p.op.name[1:] + " " + p.key.Name, Message: manifests.Clip(text, maxSentence),
-		Progress: &sdk.ActivityProgress{Kind: "steps", Current: strconv.Itoa(done), Total: strconv.Itoa(all), Label: "Steps"},
+		Progress: &sdk.ActivityProgress{Kind: "steps", Current: strconv.Itoa(done), Total: strconv.Itoa(all), Label: "Steps"}, Actions: p.opens,
 	}
 }
 
@@ -89,6 +105,9 @@ func (r *Run) shown(at sdk.ResourceAddress) *sdk.ActivityPresentation {
 	}
 	out := r.plan.shown(r.sentence(), done, all)
 	out.Run = r.activity(at)
+	if r.over() && r.status == "" {
+		out.Actions = nil // No revision is stored: there is nothing to open.
+	}
 	return out
 }
 

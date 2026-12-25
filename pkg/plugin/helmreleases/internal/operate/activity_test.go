@@ -261,7 +261,7 @@ func TestTheActivityIsToldOnChangeAndTwiceASecond(t *testing.T) {
 			close(read)
 		}()
 		go func() {
-			told <- l.Stream(context.Background(), l.api, shop, given, RollbackAction, releaseAt, out)
+			told <- l.Stream(context.Background(), l.api, shop, given, RollbackAction, placeAt, out)
 			close(out)
 		}()
 		<-reached
