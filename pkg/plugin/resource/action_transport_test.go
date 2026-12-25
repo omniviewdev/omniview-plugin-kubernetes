@@ -594,7 +594,7 @@ func stopsDrain(t *testing.T, answers bool, says string) {
 		case "/api/v1/nodes/worker":
 			_, _ = io.WriteString(w, `{"apiVersion":"v1","kind":"Node","metadata":{"name":"worker","uid":"worker-uid"},"spec":{"unschedulable":true}}`)
 		case "/api/v1/pods":
-			_, _ = io.WriteString(w, `{"apiVersion":"v1","kind":"PodList","items":[{"metadata":{"name":"db-0","namespace":"shop","uid":"db-uid"},"spec":{"nodeName":"worker"},"status":{"phase":"Running"}}]}`)
+			_, _ = io.WriteString(w, `{"apiVersion":"v1","kind":"PodList","items":[{"metadata":{"name":"db-0","namespace":"shop","uid":"db-uid","ownerReferences":[{"apiVersion":"apps/v1","kind":"StatefulSet","name":"db","uid":"set-uid","controller":true}]},"spec":{"nodeName":"worker"},"status":{"phase":"Running"}}]}`)
 		case "/api/v1/namespaces/shop/pods/db-0/eviction":
 			if !answers {
 				_, _ = io.Copy(io.Discard, r.Body)
@@ -622,6 +622,11 @@ func stopsDrain(t *testing.T, answers bool, says string) {
 	done := make(chan error, 1)
 	go func() { done <- client.StreamAction(ctx, request, events); close(events) }()
 	<-asked
+	for answers { // Until the answer is here, nobody knows what became of the eviction.
+		if event := <-events; event.Activity != nil && event.Activity.Message == "db-0 waits for budget db" {
+			break
+		}
+	}
 	found, err := client.CancelAction(ctx, "drain")
 	require.NoError(t, err)
 	require.True(t, found)

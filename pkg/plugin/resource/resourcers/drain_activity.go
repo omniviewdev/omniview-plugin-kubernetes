@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -147,22 +148,31 @@ func (d *drainRun) fails(id, reason string) {
 	d.changed = true
 }
 
-// holdsSay is what the Pods wait for that are not evicted yet.
+// holdsSay is what the Pods wait for that are not evicted yet: the first one with its budget, and how many others wait.
 func (d *drainRun) holdsSay() string {
-	held := 0
+	says, more := "", 0
 	for _, it := range d.pods {
-		if it.state == resource.ActivityBlocked {
-			held++
+		switch {
+		case it.state != resource.ActivityBlocked:
+		case says != "":
+			more++
+		case it.budget != "":
+			says = it.pod.Name + " waits for budget " + it.budget
+		default:
+			says = it.pod.Name + " waits for a disruption budget"
 		}
 	}
-	switch held {
-	case 0:
+	if says == "" {
 		return "Evicting selected pods"
-	case 1:
-		return "1 Pod waits for a disruption budget"
 	}
-	return podsSay(held) + " wait for a disruption budget"
+	if more != 0 {
+		says += ", +" + strconv.Itoa(more)
+	}
+	return says
 }
+
+// held says that budgets hold every Pod that is left, while the drain goes on.
+func (d *drainRun) held() bool { return d.phases[1].State == resource.ActivityRunning && d.stuck() }
 
 // maxReason is the longest reason that an activity takes.
 const maxReason = 64
@@ -218,7 +228,14 @@ func (d *drainRun) ends(state resource.ActivityState, reason string) {
 }
 
 // done is for a drain that got through.
-func (d *drainRun) done() { d.begin("") }
+func (d *drainRun) done() {
+	for i := range d.phases {
+		if p := &d.phases[i]; p.State == resource.ActivityFailed { // What was refused is gone all the same.
+			p.State, p.Reason = resource.ActivityRunning, ""
+		}
+	}
+	d.begin("")
+}
 
 // waits says that something is left to be told, and that its time came.
 func (d *drainRun) waits() bool { return d.changed && time.Since(d.told) >= drainRunEvery }
@@ -238,7 +255,7 @@ func (d *drainRun) due(last bool) *resource.ActivityRun {
 	}
 	d.changed, d.told = false, time.Now()
 	out := &resource.ActivityRun{Phases: append([]resource.ActivityPhase(nil), d.phases...)}
-	if evict := &out.Phases[1]; evict.State == resource.ActivityRunning && d.stuck() {
+	if evict := &out.Phases[1]; d.held() {
 		evict.State, evict.Reason = resource.ActivityBlocked, string(policyv1.DisruptionBudgetCause)
 	}
 	counts := make(map[string]*resource.ActivityGroup, len(d.groups))

@@ -91,6 +91,7 @@ func testPodOnNode(name, namespace, nodeName string, opts ...func(*corev1.Pod)) 
 			Phase: corev1.PodRunning,
 		},
 	}
+	ownedBy("ReplicaSet", "app")(pod)
 	for _, o := range opts {
 		o(pod)
 	}
@@ -651,6 +652,7 @@ func TestNodeResourcer_Drain_ReceiptLossDoesNotStopEvictions(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
+				oneByOne(t)
 				first := testPodOnNode("first", "team-a", "worker")
 				second := testPodOnNode("second", "team-a", "worker")
 				last := testPodOnNode("third", "team-a", "worker")
@@ -714,7 +716,7 @@ func TestNodeDrainTelemetryFailures(t *testing.T) {
 		{name: "list", verb: "list", resource: "pods", stage: "selecting", operation: "list_pods"},
 		{name: "eviction", verb: "create", resource: "pods", pod: true, stage: "evicting", operation: "evict_pod"},
 		{name: "force delete", verb: "delete", resource: "pods", pod: true, stage: "evicting", operation: "delete_pod"},
-		{name: "observe", verb: "get", resource: "pods", pod: true, stage: "observing", operation: "get_pod"},
+		{name: "observe", verb: "list", resource: "pods", pod: true, stage: "observing", operation: "list_pods"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			core, logs := observer.New(zap.InfoLevel)
@@ -726,8 +728,12 @@ func TestNodeDrainTelemetryFailures(t *testing.T) {
 			cs := newNodeClientSet(objects...)
 			client := cs.KubeClient.(*fake.Clientset)
 			if tc.verb != "" {
+				looks := 0
 				client.PrependReactor(tc.verb, tc.resource, func(action k8stesting.Action) (bool, runtime.Object, error) {
 					if tc.name == "eviction" && action.GetSubresource() != "eviction" {
+						return false, nil, nil
+					}
+					if looks++; tc.name == "observe" && looks <= 2 { // Those that select the Pods.
 						return false, nil, nil
 					}
 					return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: tc.resource}, "private-pod", errors.New("secret-api-message"))
@@ -773,7 +779,10 @@ func TestNodeDrainTelemetryFailures(t *testing.T) {
 				assert.Equal(t, "Forbidden", fields["k8s_reason"])
 				assert.EqualValues(t, 403, fields["k8s_status_code"])
 			}
-			if tc.name == "list" || tc.pod {
+			if tc.name == "list" {
+				assert.Equal(t, false, fields["cordon_known"], "the Pods are looked at before anything is changed")
+			}
+			if tc.pod {
 				assert.Equal(t, true, fields["cordon_known"])
 				assert.Equal(t, true, fields["cordon_succeeded"])
 			}
@@ -873,7 +882,7 @@ func TestNodeResourcer_Drain_GracePeriodOptions(t *testing.T) {
 		want  *int64
 	}{
 		{name: "drawer pod defaults", value: &resource.Value{Kind: "int64", Int: "-1"}},
-		{name: "absent retains thirty seconds", want: ptrInt64(30)},
+		{name: "absent is that of the pod"},
 		{name: "immediate", value: &resource.Value{Kind: "int64", Int: "0"}, want: ptrInt64(0)},
 		{name: "explicit", value: &resource.Value{Kind: "int64", Int: "45"}, want: ptrInt64(45)},
 		{name: "maximum", value: &resource.Value{Kind: "int64", Int: "9223372036854775807"}, want: ptrInt64(9223372036854775807)},
@@ -910,7 +919,7 @@ func TestNodeResourcer_Drain_GracePeriodOptions(t *testing.T) {
 			assert.Equal(t, tc.want, eviction.DeleteOptions.GracePeriodSeconds)
 			require.NotNil(t, eviction.DeleteOptions.Preconditions)
 			assert.Equal(t, pod.UID, *eviction.DeleteOptions.Preconditions.UID)
-			patch := cs.KubeClient.(*fake.Clientset).Actions()[0].(k8stesting.PatchAction)
+			patch := cs.KubeClient.(*fake.Clientset).Actions()[1].(k8stesting.PatchAction) // After a look at the Pods.
 			assert.JSONEq(t, `{"metadata":{"uid":"node-uid"},"spec":{"unschedulable":true}}`, string(patch.GetPatch()))
 		})
 	}
@@ -988,13 +997,13 @@ func checkDrainProgress(t *testing.T) {
 	client.PrependReactor("create", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
 		return true, action.(k8stesting.CreateAction).GetObject(), nil
 	})
-	observations := 0
-	client.PrependReactor("get", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+	observations := -2 // Two looks select the Pods.
+	client.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
 		observations++
 		if observations == 3 {
-			return true, nil, apierrors.NewNotFound(schema.GroupResource{Resource: "pods"}, pod.Name)
+			return true, &corev1.PodList{}, nil
 		}
-		return true, pod, nil
+		return true, &corev1.PodList{Items: []corev1.Pod{*pod}}, nil
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -1088,7 +1097,11 @@ func TestNodeResourcer_Drain_ErrorsNeverComplete(t *testing.T) {
 				return true, action.(k8stesting.CreateAction).GetObject(), nil
 			})
 			if stage == "observation" {
-				client.PrependReactor("get", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+				looks := 0
+				client.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+					if looks++; looks <= 2 {
+						return false, nil, nil
+					}
 					return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "pods"}, "app", errors.New("denied"))
 				})
 			}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/types"
 
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 )
@@ -28,7 +30,14 @@ const (
 	drainLastAnswer = 10 * time.Second
 	// drainNamed is how many Pods the end of a drain names.
 	drainNamed = 4
+	// drainLastLook is how long the end of a drain waits for a last look at the Pods.
+	drainLastLook = 2 * time.Second
+
+	evictUnownedTitle = "Evict Pods without an owner"
 )
+
+// drainTogether is how many evictions are on their way at once.
+var drainTogether = 10
 
 var (
 	errDrainTimeout      = fmt.Errorf("the drain took too long: %w", context.DeadlineExceeded)
@@ -37,20 +46,13 @@ var (
 	errDrainUncordoned   = errors.New("the node was uncordoned during the drain")
 )
 
-// drainDeadline is a time on the wall: the clock that Go measures with stands still while the computer sleeps, and
-// nothing is evicted hours after the time that was told.
-func drainDeadline(limit time.Duration) time.Time { return time.Now().Round(0).Add(limit) }
-
 // drainNodeEnded says that the node is not the one any more that was cordoned for this drain.
 func drainNodeEnded(err error) bool {
 	return errors.Is(err, errDrainNodeGone) || errors.Is(err, errDrainNodeReplaced) || errors.Is(err, errDrainUncordoned)
 }
 
 // drainUnread is a read that failed. The next one can work: an API server can be away for a while.
-type drainUnread struct {
-	error
-	pod *corev1.Pod // or the node
-}
+type drainUnread struct{ error }
 
 func (e drainUnread) Unwrap() error { return e.error }
 
@@ -75,6 +77,19 @@ type queuedPod struct {
 	state          queuedState
 	tried, evicted bool
 	next           time.Time
+	// err is why it was refused or got no answer, and operation what was asked.
+	err       error
+	operation string
+	// conflicted says that the API server found another Pod under this name, and seen that one without an answer was
+	// looked for.
+	conflicted, seen bool
+}
+
+// drainAnswer is what one eviction came to.
+type drainAnswer struct {
+	disposition string
+	err         error
+	operation   string
 }
 
 // accepted is for a Pod that stops now, by this drain or because it was gone already.
@@ -87,10 +102,6 @@ func (it *queuedPod) accepted(run *drainRun, evicted bool) {
 type drainQueue struct {
 	node string
 	pods []*queuedPod
-	// failed is the first error of a Pod that is not asked for again, with the Pod and what was done.
-	failed    error
-	first     *corev1.Pod
-	operation string
 }
 
 func (q *drainQueue) takes(pods []*corev1.Pod) {
@@ -108,20 +119,80 @@ func (q *drainQueue) count(state queuedState) (n int) {
 	return n
 }
 
-func (q *drainQueue) fails(it *queuedPod, err error, operation string) {
-	if q.failed == nil {
-		q.failed, q.first, q.operation = err, it.pod, operation
+// failure is the first Pod that is not asked for again and is still there.
+func (q *drainQueue) failure() *queuedPod {
+	for _, it := range q.pods {
+		if it.state == podRefused || it.state == podUnknown {
+			return it
+		}
+	}
+	return nil
+}
+
+// due are the Pods to ask for now.
+func (q *drainQueue) due(now time.Time) (out []*queuedPod) {
+	for _, it := range q.pods {
+		if it.state == podWaits && !now.Before(it.next) {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// open says that something can still happen to a Pod.
+func (q *drainQueue) open() bool {
+	return slices.ContainsFunc(q.pods, func(it *queuedPod) bool {
+		return it.state == podWaits || it.state == podStops || it.state == podUnknown && !it.seen
+	})
+}
+
+func (q *drainQueue) looksNoMore() {
+	for _, it := range q.pods {
+		it.seen = true
 	}
 }
 
-// next is when to look again: in a second while a Pod stops, or else when the first one is asked for again.
-func (q *drainQueue) next(now, deadline time.Time) time.Time {
-	next := deadline
+// sees takes what is on the node now. It answers how many Pods are gone since, and how many ended by themselves.
+func (q *drainQueue) sees(pods []corev1.Pod, run *drainRun) (removed, ended int) {
+	there := make(map[types.UID]*corev1.Pod, len(pods))
+	for i := range pods {
+		there[pods[i].UID] = &pods[i]
+	}
+	for _, it := range q.pods {
+		if it.state == podGone || it.state == podEnded {
+			continue
+		}
+		current := there[it.pod.UID]
+		// One whose eviction got no answer was evicted all the same, when it goes.
+		unknown := it.state == podUnknown
+		switch {
+		case current == nil:
+			it.state, it.evicted = podGone, it.evicted || unknown
+			removed++
+			run.set(it.pod, resource.ActivityDone, "", "")
+		case it.state == podStops:
+		case current.Status.Phase == corev1.PodSucceeded || current.Status.Phase == corev1.PodFailed:
+			it.state = podEnded
+			ended++
+			run.set(it.pod, resource.ActivityDone, "Completed", "")
+		case current.DeletionTimestamp != nil:
+			it.accepted(run, unknown)
+		default:
+			it.seen = true
+		}
+	}
+	return removed, ended
+}
+
+// next is when to look again: in a second while a Pod stops or got no answer, or else when the first one is asked for
+// again.
+func (q *drainQueue) next(now time.Time) time.Time {
+	next := now.Add(drainBusy)
 	for _, it := range q.pods {
 		at := now.Add(time.Second)
 		if it.state == podWaits {
 			at = it.next
-		} else if it.state != podStops {
+		} else if it.state != podStops && (it.state != podUnknown || it.seen) {
 			continue
 		}
 		if at.Before(next) {
@@ -165,10 +236,8 @@ func (q *drainQueue) says(cordoned bool) string {
 		verb = " was"
 	}
 	out := strconv.Itoa(evicted) + " of " + podsSay(all) + verb + " evicted."
-	if more := len(left) - drainNamed; more > 0 {
-		out += " Left: " + strings.Join(left[:drainNamed], ", ") + " and " + strconv.Itoa(more) + " " + map[bool]string{true: "other", false: "others"}[more == 1] + "."
-	} else if len(left) != 0 {
-		out += " Left: " + strings.Join(left, ", ") + "."
+	if len(left) != 0 {
+		out += " Left: " + namesSay(left) + "."
 	}
 	if cordoned {
 		out += " Node " + q.node + " stays cordoned."
@@ -202,6 +271,15 @@ func (q *drainQueue) whyEnded(err error) string {
 		return q.unanswered()
 	}
 	return "The drain could not go on."
+}
+
+// namesSay names a few and counts the others.
+func namesSay(names []string) string {
+	more := len(names) - drainNamed
+	if more <= 0 {
+		return strings.Join(names, ", ")
+	}
+	return strings.Join(names[:drainNamed], ", ") + " and " + strconv.Itoa(more) + " " + map[bool]string{true: "other", false: "others"}[more == 1]
 }
 
 func podsSay(n int) string {
