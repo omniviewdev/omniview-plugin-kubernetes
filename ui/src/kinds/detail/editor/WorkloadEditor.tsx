@@ -58,7 +58,7 @@ function resetProblem(intent: ResetIntent, draft: ResourceDraft | undefined, cur
   const previous = saved.host.record;
   if (current === undefined || !sameResource(previous, current) || !sameResourceRevision(previous, current) ||
       extensionRootOf(saved.host) !== saved.witness) {
-    return `The saved ${kind} changed. Nothing was reset.`;
+    return `The saved ${kind} changed. Nothing was discarded.`;
   }
   return undefined;
 }
@@ -249,6 +249,9 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
     const saved = existing?.original ?? baselineText;
     store.write(next === saved ? undefined : { baseline: opening, original: saved, text: next, accepted: existing?.accepted });
   };
+  const root = useRef<HTMLDivElement>(null);
+  // Where the focused command or document is gone (Cancel save once pressed, the comparison once saved), the focus goes back to the editor, where Save's key is heard.
+  const refocus = useRef(false);
   const check = () => {
     const existing = store.read();
     if (existing !== undefined && checkReason === undefined) {
@@ -262,6 +265,10 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
       const came = store.readSave();
       if (came?.kind !== 'saved') return undefined;
       shown.add(came.text);
+      // What was saved has nothing left to compare: the person is back in the document, where they were in it, and Save's key is heard there.
+      refocus.current = document.activeElement !== null && root.current?.contains(document.activeElement) === true;
+      setView('source');
+      setAgainstLatest(false);
       return reread?.();
     });
   };
@@ -317,14 +324,11 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
     setView(comparing ? 'source' : 'review');
     setAgainstLatest(!comparing && relation === 'changed');
   };
-  const root = useRef<HTMLDivElement>(null);
-  // Cancel save is gone once it is pressed: the focus goes back to the editor, where Save's key is heard.
-  const refocus = useRef(false);
   useLayoutEffect(() => {
     if (!refocus.current || saving) return;
     refocus.current = false;
     [...root.current!.querySelectorAll<HTMLElement>('[data-ov-editor-input]')].find((node) => node.closest('[hidden]') === null)?.focus();
-  }, [saving]);
+  }, [saving, view]);
   // A narrow editor has no room for every label.
   const [narrow, setNarrow] = useState(false);
   useLayoutEffect(() => {
@@ -487,12 +491,12 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
       )}
       {resetting === undefined ? null : (
         <ConfirmDialog
-          title={resetting.saved === undefined ? 'Discard draft' : 'Reset editor'}
+          title="Discard draft"
           icon="rotate-cw"
           subject={subject}
           tier="plain"
           message={resetting.saved === undefined ? 'The local draft will be discarded.' : `The local draft will be replaced with the saved ${kind}.`}
-          confirmLabel={resetting.saved === undefined ? 'Discard' : 'Reset'}
+          confirmLabel="Discard"
           tone="danger"
           error={resetError}
           onConfirm={reset}
