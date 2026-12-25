@@ -121,8 +121,14 @@ func TestKeysTypedBeforeTheShellIsOpenNeverReachIt(t *testing.T) {
 		advance(50 * time.Millisecond)
 		shell.types(t, piece)
 	}
-	advance(time.Second)
-	<-ready
+	for open := false; !open; { // a piece that the drop reads only after time moved counts from then: time goes on until the shell opens
+		advance(time.Second)
+		select {
+		case <-ready:
+			open = true
+		case <-looked:
+		}
+	}
 	shell.types(t, "go\n")
 	assert.Equal(t, "go\n", <-shell.sent)
 }
@@ -196,7 +202,10 @@ func openOnAPTYOf(t *testing.T, generation context.Context) *ptyShell {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = terminal.Close() })
 	ctx, cancel := context.WithCancel(t.Context())
-	t.Cleanup(cancel)
+	t.Cleanup(func() { // before the test's records go: the delete of the shell's Pod writes them
+		cancel()
+		FinishNodeShells(context.Background())
+	})
 	shell := &ptyShell{keys: terminal.MasterFd(), sent: sent, stop: make(chan error, 1), close: cancel, lines: make(chan string, 64)}
 	go func() {
 		piece := make([]byte, 512)
