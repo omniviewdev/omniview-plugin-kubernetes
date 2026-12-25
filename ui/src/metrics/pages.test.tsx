@@ -146,9 +146,17 @@ describe('CPU and memory on the Pod page', () => {
     expect(section(podSections(), 'history')).toMatchObject({ rows: [{ label: 'CPU', cell: { text: 'No points in the last hour.' } }, { label: 'Memory', cell: { text: 'Could not be read.' } }] });
     cleanup();
 
+  });
+
+  it('keeps the height of one card while it reads, so that a source being shared does not move the page', () => {
     host.history = {};
     host.phase = 'loading';
-    expect(charts(podSections())).toEqual([]);
+    const sections = podSections();
+
+    expect(charts(sections)).toEqual([expect.objectContaining({ id: 'history', title: 'Last hour' })]);
+    expect(charts(sections)[0]).toMatchObject({ series: [{ id: 'cpu', points: [] }] });
+    expect(charts(sections)[0]).not.toHaveProperty('needsSource');
+    expect(sections.filter(({ id, kind }) => id === 'history' && kind === 'kv')).toEqual([]);
   });
 
   it('a null point is a gap', () => {

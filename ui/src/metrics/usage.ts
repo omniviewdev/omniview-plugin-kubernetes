@@ -102,6 +102,11 @@ export function usePodHistory(pluginID: string, record: HostRecord | undefined):
     };
     // With nothing from a source for any of them the page says so in one place.
     const sourceless = RESOURCES.every(({ signal }) => OF_THE_SOURCE.has(query.resultOf(subject, signal)?.status));
+    // While neither is answered yet, as when a source was just shared, the card stands at its height and says nothing of either.
+    if (query.phase !== 'ready' && query.phase !== 'error' && RESOURCES.every(({ signal }) => query.resultOf(subject, signal) === undefined)) {
+      return [{ ...chartOf(RESOURCES[0], []), id: 'history', title: 'Last hour' }];
+    }
+
     for (const resource of RESOURCES) {
       const { label, signal } = resource;
       const result = query.resultOf(subject, signal);
