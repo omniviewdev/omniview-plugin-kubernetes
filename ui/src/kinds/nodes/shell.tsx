@@ -1,6 +1,6 @@
 import type { ConnectionSettingsV1, PanelHostV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import * as host from '@omniviewdev/runtime/ui/v2';
-import { callAction, extensionRootOf, jsonToValue, valueToJSON, type ActionOutcome, type HostRecord } from '@omniviewdev/runtime/ui/v2';
+import { callAction, extensionRootOf, jsonToValue, parseAppError, valueToJSON, type ActionOutcome, type HostRecord } from '@omniviewdev/runtime/ui/v2';
 import { useState } from 'react';
 
 import type { KindSessionInput, KindSessions } from '../definition';
@@ -16,6 +16,7 @@ export const NODE_SHELL_CANCEL_ACTION = 'kubernetes.node-shell-cancel.v1';
 export const NODE_SHELL_WAITING_ACTION = 'kubernetes.node-shell-waiting.v1';
 
 const NO_TERMINAL = 'Could not open shell';
+const NO_RIGHT = 'Could not open shell: a Node shell needs the right to get nodes, and you do not have it.';
 const NOT_READ = 'No Node shell was started: the image and namespace of this connection could not be read.';
 const UNKNOWN = 'The Node shell may not have started. If the terminal names no Pod, none was created.';
 /** Why the host ran nothing, or cannot say that it did. `denied` is a No, a question that expired, and a rule of the host's alike. */
@@ -79,6 +80,16 @@ export type NodeShellStart = {
   readonly name: string;
 };
 
+/** Why the host opened no terminal, as far as the cluster says: it does not say it, and it reads the Node before it opens one. Not known is not "you may not". */
+async function noTerminal(plugin: string, { route, record }: HostRecord): Promise<string> {
+  try {
+    await callAction({ pluginID: plugin, request: { route, reference: record.reference, action: 'get-conditions', input: jsonToValue({}) } });
+    return NO_TERMINAL;
+  } catch (error) {
+    return parseAppError(error).code === 'FORBIDDEN' ? NO_RIGHT : NO_TERMINAL;
+  }
+}
+
 /** One press on "Node shell". Answers what the person is told when no shell was started, and nothing when one was. */
 export async function startNodeShell({ plugin, terminal, settings, record, page, name }: NodeShellStart): Promise<string | undefined> {
   const { route } = record;
@@ -103,7 +114,7 @@ export async function startNodeShell({ plugin, terminal, settings, record, page,
       // Nothing is awaited before it on a first press: the press is what lets the host open a terminal.
       await terminal.open({ record, route: { page, params: { name, ...params } }, params });
     } catch {
-      return NO_TERMINAL;
+      return await noTerminal(plugin, record);
     }
 
     mine.opened = true;

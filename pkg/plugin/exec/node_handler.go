@@ -66,6 +66,8 @@ func nodeSessionHandler(borrow clients.Borrower) exec.TTYHandlerFunc {
 			})
 			if !started {
 				ready <- err
+			} else if ctx.Context.Err() == nil && (errors.Is(err, context.Canceled) || resourcev2.ErrorCode(err) == "CANCELLED") {
+				err = nil // the connection ended, which the terminal was told in words (runNodeShell): the host has no error to print
 			}
 			stopCh <- err
 		}()
@@ -111,6 +113,17 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 		detached = native.StreamingClientset.CoreV1().Pods(namespace)
 	}
 	sizes, attached := latestSize(leased, resize)
+	tell := func(line string) error { _, err := tty.WriteString(line + "\r\n"); return err }
+	opened := false // the person has the shell
+	defer func() {  // after the Pod's delete: the end of the connection, under the shell or the wait for it, is said in words
+		switch {
+		case generation.Err() == nil || ctx.Context.Err() != nil:
+		case opened:
+			_ = tell("The connection ended. The Node shell is closed.")
+		default:
+			_ = tell("The connection ended. No Node shell was started.")
+		}
+	}()
 	quietInput, stopInput := dropTyped(tty) // nothing typed until the shell is open reaches it
 	defer stopInput()
 	started()
@@ -121,7 +134,6 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 		return leased.Err()
 	}
 
-	tell := func(line string) error { _, err := tty.WriteString(line + "\r\n"); return err }
 	_ = tell("Waiting for your answer to Omniview's question · " + nodeName + "\r\nThis terminal takes no input until the shell is open.")
 	answered := nodewait.Answer{Words: nodewait.NotStarted, Asked: context.Background()}
 	select {
@@ -203,7 +215,6 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 		_ = tell(label)
 		return nil
 	}
-	_ = tell(debugPodName + " · " + namespace + " · " + image)
 	if err := sweepEnded(leased, pods, debugPodStale); err != nil {
 		log.Warnw(baseCtx, "node debug pod sweep failed", diag.ClassifyError(err, false).LogFields()...)
 	}
@@ -289,6 +300,7 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 	record()                              // and recorded before it exists, so that a process that dies leaves its name
 	created, err := pods.Create(making, pod, metav1.CreateOptions{})
 	if err == nil || !refused(err) { // a refused Create stored nothing, and its name may be another's; any other end may have stored the Pod
+		_ = tell(debugPodName + " · " + namespace + " · " + image) // named once it is there, or may be
 		lost = err != nil
 		defer cleanup()
 	} else {
@@ -300,7 +312,10 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 		span.AddEvent("debug_pod_create_failed", trace.WithAttributes(class.SpanAttrs()...))
 		log.Debugw(baseCtx, "node debug pod create failed", "node", nodeName)
 		log.Warnw(baseCtx, "node debug pod create failed", class.LogFields()...)
-		if answered.Asked.Err() != nil {
+		switch {
+		case leased.Err() != nil:
+			return leased.Err()
+		case answered.Asked.Err() != nil:
 			return fail(outOfTime)
 		}
 		return fail(createLabel(err, namespace, image))
@@ -340,8 +355,7 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 	// Exec into the debug pod, which stays leased until the shell ends. The exec is by name, so it is made only into the Pod that was created.
 	target := podShellTarget{namespace: namespace, name: debugPodName, uid: string(created.UID), container: "debug", id: up.ContainerID, restart: strconv.Itoa(int(up.RestartCount)),
 		command: podShellArgv(nil, true)}
-	admitted := false
-	if err = target.stream(leased, native, tty, sizes, func() { quietInput(leased); admitted = true }); err != nil && !admitted {
+	if err = target.stream(leased, native, tty, sizes, func() { quietInput(leased); opened = true }); err != nil && !opened && leased.Err() == nil {
 		log.Warnw(baseCtx, "node debug exec setup failed", diag.ClassifyError(err, false).LogFields()...)
 		return fail("Did not start · " + image)
 	}

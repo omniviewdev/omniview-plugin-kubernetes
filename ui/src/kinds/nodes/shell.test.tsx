@@ -232,9 +232,23 @@ describe('Node shell: the host asks, after the terminal is open', () => {
     await settle();
     expect(said()).toBe('Could not open shell');
     expect(runtime.runAction).not.toHaveBeenCalled();
-    expect(cancels()).toEqual([]);
+    // The host does not say why: the page reads the Node, to see whether the person may.
+    expect(cancels()).toEqual([['get-conditions', {}]]);
     press();
     await settle();
     expect(said()).toBeUndefined();
+  });
+
+  it.each([
+    ['may not get the Node', { code: 'FORBIDDEN', title: 'Access denied', message: 'private words' }, 'Could not open shell: a Node shell needs the right to get nodes, and you do not have it.'],
+    ['cannot say whether the person may', { code: 'UNAVAILABLE', title: 'Unavailable', message: 'private words' }, 'Could not open shell'],
+  ])('says why no terminal opened when the cluster says that the person %s', async (_, refusal, words) => {
+    open.mockRejectedValueOnce(new Error('refused'));
+    vi.mocked(runtime.callAction).mockRejectedValue(refusal);
+    mount();
+    press();
+    await settle();
+    expect(said()).toBe(words);
+    expect(runtime.runAction).not.toHaveBeenCalled();
   });
 });

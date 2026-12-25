@@ -186,6 +186,11 @@ func (s *ptyShell) ready() <-chan struct{} {
 // openOnAPTY opens a Node shell's terminal on a PTY as the SDK makes one for a session.
 func openOnAPTY(t *testing.T) *ptyShell {
 	t.Helper()
+	return openOnAPTYOf(t, t.Context())
+}
+
+func openOnAPTYOf(t *testing.T, generation context.Context) *ptyShell {
+	t.Helper()
 	native, sent := shellServer(t)
 	terminal, err := exec.NewRealTerminalFactory()()
 	require.NoError(t, err)
@@ -207,9 +212,26 @@ func openOnAPTY(t *testing.T) *ptyShell {
 		}
 	}()
 	borrow := func(_ context.Context, _ resourcev2.AccessRoute, use func(context.Context, *clients.ClientSet) error) error {
-		return use(t.Context(), native)
+		leased, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		defer context.AfterFunc(generation, cancel)()
+		return leaseOf(leased, native, use)
 	}
 	pc := &types.PluginContext{Context: ctx, PluginConfig: nodeShellProvider(t, nil), Connection: &types.Connection{ID: "kind"}}
 	require.NoError(t, nodeSessionHandler(borrow)(pc, nodeShellOpts("kind", "a1"), terminal.SlaveFd(), shell.stop, attachedTab()))
 	return shell
+}
+
+// A connection that ends under an open shell closes it in words.
+func TestADisconnectUnderAnOpenShellSaysThatItIsClosed(t *testing.T) {
+	records(t)
+	generation, disconnect := context.WithCancel(t.Context())
+	defer disconnect()
+	shell := openOnAPTYOf(t, generation)
+	shell.until(t, "takes no input until the shell is open")
+	require.True(t, confirm(t.Context(), startKey("kind", "a1"), defaultStart))
+	shell.until(t, "ready")
+	disconnect()
+	require.NoError(t, <-shell.stop)
+	shell.until(t, "The connection ended. The Node shell is closed.")
 }

@@ -464,8 +464,12 @@ func TestAStartThatCannotRunIsToldInOneLabel(t *testing.T) {
 			})
 			lines, err := told(t, &clients.ClientSet{KubeClient: kube}, customShell, false)
 			require.NoError(t, err)
-			require.Len(t, lines, 2)
-			assert.Equal(t, tc.want, lines[1])
+			named := tc.pod.Phase != "" || len(tc.pod.ContainerStatuses) > 0 || tc.create != nil && !refused(tc.create)
+			if tc.nodeErr != nil || name == "no such node" || name == "node not ready" || name == "node never reported" {
+				named = false
+			}
+			require.Len(t, lines, map[bool]int{false: 1, true: 2}[named], lines)
+			assert.Equal(t, tc.want, lines[len(lines)-1])
 			assert.Empty(t, podNames(t, kube), "the Pod is deleted")
 			assert.Equal(t, reads > 0, live, "a shell is the process's own while its Pod is waited for")
 			FinishNodeShells(t.Context()) // another test's shell may still be in its delete
@@ -474,16 +478,27 @@ func TestAStartThatCannotRunIsToldInOneLabel(t *testing.T) {
 	}
 }
 
-// The first line names the Pod that is created, with the namespace and the image that are set.
-func TestTheFirstLineNamesThePodNamespaceAndImage(t *testing.T) {
+// The Pod's name is told once the Pod is there, with the namespace and the image that are set.
+func TestThePodIsNamedOnceItExists(t *testing.T) {
+	refused := fake.NewSimpleClientset(workerNode(corev1.ConditionTrue))
+	refused.PrependReactor("create", "pods", func(clienttesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewNotFound(corev1.Resource("namespaces"), "omniview-shell")
+	})
+	lines, err := told(t, &clients.ClientSet{KubeClient: refused}, customShell, false)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"No namespace · omniview-shell"}, lines)
+
 	kube, created := fake.NewSimpleClientset(workerNode(corev1.ConditionTrue)), ""
 	kube.PrependReactor("create", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
 		created = action.(clienttesting.CreateAction).GetObject().(*corev1.Pod).Name
-		return true, nil, apierrors.NewNotFound(corev1.Resource("namespaces"), "omniview-shell") // the start ends here
+		return false, nil, nil
 	})
-	lines, err := told(t, &clients.ClientSet{KubeClient: kube}, customShell, false)
+	kube.PrependReactor("get", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) { // it failed, so that the start ends
+		return true, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: created}, Status: corev1.PodStatus{Phase: corev1.PodFailed}}, nil
+	})
+	lines, err = told(t, &clients.ClientSet{KubeClient: kube}, customShell, false)
 	require.NoError(t, err)
-	assert.Equal(t, created+" · omniview-shell · alpine:3.22", lines[0])
+	assert.Equal(t, []string{created + " · omniview-shell · alpine:3.22", "Did not start · alpine:3.22"}, lines)
 }
 
 // The host attaches before the tab's first resize: nothing is done before it, though the handler has returned; a caller that sends none is not waited for long, and a closed tab ends the start.

@@ -101,7 +101,7 @@ func (c *quitCluster) open(t *testing.T, generation context.Context) <-chan erro
 // A quit stops the connection while the shell is open: the Pod is deleted all the same, by a client that the stop does not cancel.
 func TestStoppingTheConnectionStillDeletesTheNodeShellPod(t *testing.T) {
 	cluster, generation := newQuitCluster(t, nil)
-	require.ErrorIs(t, <-cluster.open(t, generation), context.Canceled)
+	require.NoError(t, <-cluster.open(t, generation))
 	FinishNodeShells(t.Context())
 	assert.EqualValues(t, 1, cluster.deleted.Load())
 }
@@ -113,7 +113,7 @@ func TestAStopOfTheConnectionDoesNotWaitForTheDelete(t *testing.T) {
 	release := sync.OnceFunc(func() { close(held) })
 	cluster, generation := newQuitCluster(t, held)
 	t.Cleanup(release) // runs before the server's Close
-	require.ErrorIs(t, <-cluster.open(t, generation), context.Canceled)
+	require.NoError(t, <-cluster.open(t, generation))
 	<-cluster.asked
 	assert.Zero(t, cluster.deleted.Load(), "the lease is back before the server has answered")
 

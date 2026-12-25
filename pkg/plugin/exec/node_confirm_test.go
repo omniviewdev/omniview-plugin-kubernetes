@@ -76,12 +76,18 @@ func (s *shellTerminal) end(t *testing.T) string {
 
 func openNodeShell(t *testing.T, kube *fake.Clientset, config settings.Provider, opts exec.SessionOptions) (*shellTerminal, error) {
 	t.Helper()
+	return openNodeShellOn(t, t.Context(), kube, config, opts)
+}
+
+// openNodeShellOn opens a terminal on the connection of generation, whose end a lease reports as the SDK's does.
+func openNodeShellOn(t *testing.T, generation context.Context, kube *fake.Clientset, config settings.Provider, opts exec.SessionOptions) (*shellTerminal, error) {
+	t.Helper()
 	read, write, err := os.Pipe()
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(func() { cancel(); _ = write.Close(); _ = read.Close() })
 	borrow := func(_ context.Context, _ resourcev2.AccessRoute, use func(context.Context, *clients.ClientSet) error) error {
-		return use(t.Context(), &clients.ClientSet{KubeClient: kube})
+		return leaseOf(generation, &clients.ClientSet{KubeClient: kube}, use)
 	}
 	pc := &types.PluginContext{Context: ctx, PluginConfig: config, Connection: &types.Connection{ID: opts.Route.Connection}}
 	shell := &shellTerminal{stop: make(chan error, 1), out: bufio.NewReader(read), write: write, close: cancel}
@@ -321,4 +327,36 @@ func TestAnActionThatEndedStopsItsStart(t *testing.T) {
 	assert.False(t, confirm(asked, startKey("kind", "a1"), defaultStart))
 	assert.Contains(t, shell.end(t), "Not started · the request ran out of time")
 	assert.Zero(t, creates(kube))
+}
+
+// leaseOf lends the clients as the SDK's controller does: a use that ends after its connection did answers that it was cancelled.
+func leaseOf(generation context.Context, native *clients.ClientSet, use func(context.Context, *clients.ClientSet) error) error {
+	if err := use(generation, native); err != nil {
+		return err
+	}
+	if generation.Err() != nil {
+		return resourcev2.NewError("CANCELLED", "")
+	}
+	return nil
+}
+
+// A disconnect while the question is up is told in words: the session ends with no error for the host to print.
+func TestADisconnectWhileAskedSaysThatNothingWasStarted(t *testing.T) {
+	records(t)
+	kube := askedCluster()
+	generation, disconnect := context.WithCancel(t.Context())
+	defer disconnect()
+	shell, err := openNodeShellOn(t, generation, kube, nodeShellProvider(t, nil), nodeShellOpts("kind", "a1"))
+	require.NoError(t, err)
+	for range 2 { // waiting, and no input
+		_, err = shell.out.ReadString('\n')
+		require.NoError(t, err)
+	}
+	disconnect()
+	assert.NoError(t, <-shell.stop)
+	require.NoError(t, shell.write.Close())
+	rest, err := io.ReadAll(shell.out)
+	require.NoError(t, err)
+	assert.Equal(t, "The connection ended. No Node shell was started.\r\n", string(rest))
+	assert.Empty(t, changes(kube))
 }
