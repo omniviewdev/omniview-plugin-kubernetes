@@ -108,6 +108,11 @@ func podSessionHandler(borrow clients.Borrower) sdkexec.TTYHandlerFunc {
 		_, hasRestart := opts.Params["containerRestart"]
 		if !hasID && !hasRestart {
 			// Ordinary exec and debug attach do not claim this attested origin.
+			if pc != nil && pc.Connection != nil {
+				if err := borrow.RefuseMoved(pc.Context, pc.Connection.ID); err != nil {
+					return err
+				}
+			}
 			return PodHandler(pc, opts, tty, stop, resize)
 		}
 		if pc == nil || pc.Context == nil || tty == nil || opts.Reference == nil || opts.Reference.Incarnation == nil || opts.Route == nil || opts.ResourceData != nil ||

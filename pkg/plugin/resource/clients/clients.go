@@ -33,6 +33,17 @@ const DefaultResyncPeriod = 30 * time.Minute
 // until the callback returns. Retirement cancels the callback context.
 type Borrower func(context.Context, resourcev2.AccessRoute, func(context.Context, *ClientSet) error) error
 
+// RefuseMoved says why nothing that is built anew from the kubeconfig may be opened for the connection, and nil while it may. What is built now leads where
+// the file says now, which can be another cluster than the one that the connection's own clients read and a person sees.
+func (borrow Borrower) RefuseMoved(ctx context.Context, connection string) error {
+	if borrow == nil {
+		return resourcev2.NewError("UNAVAILABLE", "The connection is not available.")
+	}
+	return borrow(ctx, resourcev2.AccessRoute{Connection: connection}, func(_ context.Context, client *ClientSet) error {
+		return client.RefuseWrite()
+	})
+}
+
 // CredentialHold is what a ClientSet keeps of the credential broker: the generation's hold on its credential, which
 // ends with the generation.
 type CredentialHold interface {
