@@ -77,6 +77,8 @@ type fakeContainer struct {
 
 	// status, when set, answers every request for the container with it.
 	status int
+	// previousStatus, when set, answers every request for the previous log with it.
+	previousStatus int
 	// waiting, when set, is the reason the container has not started.
 	waiting string
 	// serve, when set, answers every request for the container itself.
@@ -249,6 +251,10 @@ func (k *fakeKubelet) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			previous = c.previous
 		}
 		k.mu.Unlock()
+		if status := k.previousStatusOf(namespace + "/" + pod + "/" + query.Get("container")); status != 0 {
+			fakeStatus(w, status, http.StatusText(status), "refused by the fake kubelet")
+			return
+		}
 		if previous == nil {
 			fakeStatus(w, http.StatusBadRequest, "BadRequest", "previous terminated container not found")
 			return
@@ -314,6 +320,10 @@ func (k *fakeKubelet) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	follow := query.Get("follow") == "true"
 	log := current
 	if query.Get("previous") == "true" {
+		if status := k.previousStatusOf(namespace + "/" + pod + "/" + name); status != 0 {
+			fakeStatus(w, status, http.StatusText(status), "refused by the fake kubelet")
+			return
+		}
 		if previous == nil {
 			fakeStatus(w, http.StatusBadRequest, "BadRequest", fmt.Sprintf("previous terminated container %q in pod %q not found", name, pod))
 			return
@@ -322,6 +332,15 @@ func (k *fakeKubelet) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		follow = false // an instance that has terminated has nothing to follow
 	}
 	serveLog(w, r, log, query, follow, k.serverNow())
+}
+
+func (k *fakeKubelet) previousStatusOf(key string) int {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if c := k.containers[key]; c != nil {
+		return c.previousStatus
+	}
+	return 0
 }
 
 // fakeStatus writes a Status the way the API server does, which client-go turns into a
