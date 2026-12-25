@@ -74,4 +74,32 @@ describe('a credential in a command line', () => {
     expect(covered('--token-file=/var/run/token', '--password=$(DB_PASSWORD)', '--mode', 'fast', 'https://example.com/?tab=orders')).toEqual([undefined, undefined, undefined, undefined, undefined]);
     expect(maskedArgs(['cli', '--token=abc'])).toEqual(['cli', '--token=\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022']);
   });
+
+  it.each([
+    ['an export in a script', ['sh', '-c', 'export AWS_SECRET_ACCESS_KEY=x; cmd']],
+    ['a name that ends in _PASS', ['sh', '-c', 'export DB_PASS=x']],
+    ['a flag of one dash and a long name, its value after it', ['cli', '-token', 'x']],
+    ['a flag of one dash and a long name, its value in it', ['cli', '-token=x']],
+    ['a GitHub token alone', ['cli', 'ghp_0123456789abcdefghij0123456789abcdef']],
+    ['a GitLab token alone', ['cli', 'glpat-0123456789abcdefghij']],
+    ['an AWS access key alone', ['cli', 'AKIAIOSFODNN7EXAMPLE']],
+    ['a signed web token alone', ['cli', 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9.c2lnbmF0dXJlLWJ5dGVz']],
+    ['a password in JSON', ['cli', '{"user":"app","password":"x"}']],
+    ['a basic login in a header', ['curl', '-H', 'Authorization: Basic YXBwOmh1bnRlcjI=']],
+    ['a value that starts with a dash', ['cli', '--password', '-hunter2']],
+    ['a flag and its value inside a script', ['sh', '-c', 'mysql --password x -e "select 1"']],
+  ])('is covered for %s', (_, args) => {
+    expect(covered(...args)?.at(-1)).toBe(args.at(-1));
+  });
+
+  it.each([
+    ['a reference in a script', ['sh', '-c', 'export TOKEN="$API_TOKEN"; cmd --password ${PW}']],
+    ['a reference of the kubelet', ['cli', 'PGPASSWORD=$(PW)']],
+    ['where a credential is', ['sh', '-c', 'cmd --token-file /var/run/token --secret-name=app']],
+    ['an image whose name says secret', ['cli', 'registry.example.com/tools/secret-manager:v2']],
+    ['a flag after a flag', ['cli', '--token', '--verbose']],
+    ['the word alone', ['kubectl', 'get', 'secret', 'app']],
+  ])('is left open for %s', (_, args) => {
+    expect(covered(...args)).toEqual(args.map(() => undefined));
+  });
 });

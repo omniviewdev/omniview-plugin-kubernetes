@@ -68,9 +68,21 @@ function argOf(text: string): Arg {
 /** A name of a credential that names where one is, and holds none: a file, a path, a directory or the name of an object. */
 const NAMES_A_PLACE = /[-_.](?:file|path|dir|name)$/i;
 const holdsCredential = (name: string): boolean => looksLikeCredential(name) && !NAMES_A_PLACE.test(name);
-/** Text with the shape of a credential, wherever it stands in an argument (a shell's script is one argument): a login in an address, a bearer token, or an assignment to a name of one. */
-const CREDENTIAL_TEXT = /[a-z][a-z0-9+.-]*:\/\/[^\s/@]*:[^\s/@]+@|[^\s:/@]+:[^\s@]+@(?:tcp|udp|unix)\(|\bbearer\s+[A-Za-z0-9._~+/-]{6,}|(?:password|passwd|secret|token|api[-_]?key)\s*[=:]\s*(?!\$\()[^\s$]/i;
-const ASSIGNMENT = /^([A-Za-z_][\w.-]*)=([\s\S]+)$/;
+/**
+ * What gives a credential away wherever it stands in a text (a shell's script is one argument). A shape: a login in an address, a bearer token or a basic login, and the tokens that say what they are (GitHub, GitLab, AWS, a signed web token).
+ */
+const SHAPE = /[a-z][a-z0-9+.-]*:\/\/[^\s/@]*:[^\s/@]+@|[^\s:/@]+:[^\s@]+@(?:tcp|udp|unix)\(|\bbearer\s+[A-Za-z0-9._~+/-]{6,}|\bauthorization["']?\s*[:=]\s*["']?basic\s+[A-Za-z0-9+/]|\b(?:gh[opusr]_|github_pat_|glpat-)[A-Za-z0-9_-]{16,}|\bAKIA[0-9A-Z]{16}\b|\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/i;
+/** And a name that is given something: `NAME=x`, `NAME: x`, `"name": "x"`, or `--name x`. What it is given begins with anything but `$`, which names a variable; the word after a flag is no long flag. The name is the rule of every name. */
+const NAMED = [
+  /(?<![\w./-])-{0,2}([A-Za-z_][\w.-]*)["']?\s*[=:]\s*(?=["']?[^\s"'$;&|,}])/g,
+  /(?<!\S)--?([A-Za-z][\w.-]*)[ \t]+(?=["']?(?!--|-[A-Za-z](?![\w]))[^\s"'$;&|])/g,
+];
+
+const saysSecret = (text: string): boolean => SHAPE.test(text) || NAMED.some((named) => Array.from(text.matchAll(named)).some(([, name = '']) => holdsCredential(name)));
+/** A flag whose value is the next argument: one dash or two, and a name of one letter or more. */
+const BARE_FLAG = /^--?([A-Za-z][\w.-]*)$/;
+/** An argument that is a flag itself, and so not the value of the one before it. */
+const NEXT_FLAG = /^(?:--[A-Za-z][\w.-]*|-[A-Za-z])(?:=|$)/;
 
 /** Whether the value holds anything but references: a reference to a variable is its name, and no secret. */
 const written = (value: string): boolean => value !== '' && tokensOf(value).some(({ kind }) => kind === 'text');
@@ -80,12 +92,12 @@ function argsOf(all: readonly string[]): readonly Arg[] {
   let flagged = false;
   return all.map((text) => {
     const arg = argOf(text);
-    const after = flagged && !text.startsWith('-');
+    const after = flagged && !NEXT_FLAG.test(text);
     const value = FLAG.exec(text)?.[2];
-    flagged = arg.flag !== undefined && value === undefined && holdsCredential(arg.flag.replace(/^-+/, ''));
+    const bare = BARE_FLAG.exec(text)?.[1];
+    flagged = bare !== undefined && holdsCredential(bare);
     const rest = value ?? (arg.flag === undefined ? text : '');
-    const named = arg.flag === undefined ? ASSIGNMENT.exec(text)?.[1] : arg.flag.replace(/^-+/, '');
-    const covered = written(rest) && (after || named !== undefined && holdsCredential(named) || CREDENTIAL_TEXT.test(rest));
+    const covered = written(rest) && (after || arg.flag !== undefined && holdsCredential(arg.flag.replace(/^-+/, '')) || saysSecret(rest));
     return covered ? { ...arg, covered: rest } : arg;
   });
 }
