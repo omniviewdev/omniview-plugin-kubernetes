@@ -140,8 +140,9 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   // one for one render, so that the editor sees its value change. `shown` holds the last clean texts; a change that is put back is one Undo away from them.
   const [undone, setUndone] = useState<string>();
   const [shown] = useState(() => new Set<string>());
-  useLayoutEffect(() => {
-    if (undone !== undefined) setUndone(undefined);
+  // The second render comes after the commit that showed the old text: the editor's own effect has seen it by then, and a microtask queued here follows that commit.
+  useEffect(() => {
+    if (undone !== undefined) queueMicrotask(() => { setUndone(undefined); });
   }, [undone]);
   const text = waiting?.text ?? draft?.text ?? undone ?? baselineText;
   useLayoutEffect(() => {

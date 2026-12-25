@@ -955,6 +955,9 @@ it.each(['9007199254740993.0', '9223372036854775808'])('sends nothing for the nu
   expect(printed('Not saved')).toHaveTextContent('/spec/priority');
 });
 
+/** Ctrl+Z in the YAML, and what the editor does of its own after it. */
+const undo = () => act(async () => { fireEvent.keyDown(source(), { key: 'z', ctrlKey: true }); });
+
 it('shows what was sent, read-only, until the stored object arrives in a fresh editor', async () => {
   const page = await mountEditor(<Page />);
   editImage();
@@ -968,7 +971,7 @@ it('shows what was sent, read-only, until the stored object arrives in a fresh e
   expect(printed('Saved')).toHaveTextContent('The Pod was saved.');
   expect(source().value).toContain('resourceVersion: "18"');
   expect(source()).not.toHaveAttribute('readonly');
-  fireEvent.keyDown(source(), { key: 'z', ctrlKey: true });
+  await undo();
   expect(source().value).toContain('resourceVersion: "18"');
 });
 
@@ -979,7 +982,7 @@ it('lets a person leave the wait when the cluster stored no change', async () =>
   fireEvent.click(screen.getByRole('button', { name: 'Show stored object' }));
   expect(source().value).toContain('busybox:1');
   expect(source()).not.toHaveAttribute('readonly');
-  fireEvent.keyDown(source(), { key: 'z', ctrlKey: true });
+  await undo();
   expect(source().value).toContain('busybox:1');
 });
 
@@ -1000,7 +1003,7 @@ it('does not let Undo resurrect a previous live revision or replaced Pod', async
   for (const [image, revision, uid] of [['busybox:2', '18', 'pod-1'], ['busybox:3', '19', 'pod-2']]) {
     present(record(image, revision, uid));
     page.rerender(<Page />);
-    fireEvent.keyDown(source(), { key: 'z', ctrlKey: true });
+    await undo();
     expect(source().value).toContain(`image: ${image}`);
     expect(source().value).toContain(`uid: ${uid}`);
     expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Clean');
@@ -1008,7 +1011,7 @@ it('does not let Undo resurrect a previous live revision or replaced Pod', async
 
   const saved = source().value;
   fireEvent.change(source(), { target: { value: saved.replace('busybox:3', 'local:1') } });
-  fireEvent.keyDown(source(), { key: 'z', ctrlKey: true });
+  await undo();
   expect(source().value).toBe(saved);
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Clean');
 });
