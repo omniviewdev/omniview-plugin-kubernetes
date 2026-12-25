@@ -1,9 +1,11 @@
 package resource
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
+	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/require"
 )
 
@@ -39,6 +41,35 @@ func pods(item map[string]any, side string) []any {
 	return items
 }
 
+// tells says that the activity of the host has the workloads as the run has them, each Pod with the way to it.
+func (l *rollbackLab) tells(run map[string]any, part string, names ...string) {
+	l.t.Helper()
+	activity := l.activity
+	require.NotNil(l.t, activity)
+	require.NotContains(l.t, mustJSON(l.t, activity), "canary")
+	require.NotContains(l.t, mustJSON(l.t, activity), "Back-off pulling")
+	for _, name := range names {
+		item := rolled(l.t, run, name)
+		at := slices.IndexFunc(activity.Groups, func(g resourcev2.ActivityGroup) bool {
+			return g.Title == name && strings.HasPrefix(g.Phase, "rollback/") == (part != "")
+		})
+		require.GreaterOrEqual(l.t, at, 0, "%s in %s", name, mustJSON(l.t, activity))
+		group, fresh := activity.Groups[at], item["new"].(map[string]any)
+		require.Equal(l.t, []any{item["kind"], fresh["failing"], fresh["done"]}, []any{group.Kind, int64(group.Failed), int64(group.Done)}, mustJSON(l.t, group))
+		for _, pod := range pods(item, "new") {
+			pod := pod.(map[string]any)
+			at := slices.IndexFunc(activity.Items, func(i resourcev2.ActivityItem) bool { return i.ID == part+pod["uid"].(string) })
+			require.GreaterOrEqual(l.t, at, 0, mustJSON(l.t, activity))
+			it := activity.Items[at]
+			require.Equal(l.t, []any{group.ID, pod["name"], pod["word"] == "failing", "host"}, []any{it.Group, it.Resource.Address.ID, it.State == resourcev2.ActivityFailed, it.Resource.Address.Authority})
+			if reason, _ := pod["reason"].(string); reason != "" {
+				require.Equal(l.t, reason, it.Reason)
+			}
+		}
+	}
+	l.t.Logf("%d bytes: %s", len(mustJSON(l.t, activity)), mustJSON(l.t, activity.Phases))
+}
+
 // The new Pods cannot pull their image, and the old ones go on. The rollback has a rollout of its own.
 func TestKindARunShowsItsPods(t *testing.T) {
 	// Kubernetes never replaces the broken Pod of a StatefulSet by itself, so that one is not rolled back here.
@@ -67,6 +98,10 @@ func TestKindARunShowsItsPods(t *testing.T) {
 				require.NotNil(t, rolled(t, last["rollback"], "web-set"))
 			}
 			require.NotContains(t, mustJSON(t, last), "Back-off pulling")
+			l.tells(last, "", "web", "web-set")
+			if failure == "rollback" {
+				l.tells(last["rollback"].(map[string]any), "rollback/", "web", "web-set")
+			}
 		})
 	}
 }
@@ -83,6 +118,7 @@ func TestKindARunShowsThePodOfAHook(t *testing.T) {
 	pod := pods(item, "new")[0].(map[string]any)
 	require.Equal(t, []any{"failing", int64(3), "hook"}, []any{pod["word"], pod["exitCode"], pod["container"]}, mustJSON(t, pod))
 	require.NotContains(t, mustJSON(t, last), "canary-log")
+	l.tells(last, "", "web-hook")
 }
 
 // Without a probe a container is ready until it crashes once more, and a run can end in any second of that.
@@ -124,4 +160,6 @@ spec:
 	require.Error(t, <-done)
 	last := l.ends(run, "stopped", "stoppedByPerson")
 	require.Equal(t, int64(1), rolled(t, last, "web-crash")["new"].(map[string]any)["failing"], mustJSON(t, last["rollout"]))
+	require.Equal(t, resourcev2.ActivitySkipped, l.activity.Phases[len(l.activity.Phases)-2].State, mustJSON(t, l.activity.Phases))
+	require.Equal(t, "host", l.activity.Items[0].Resource.Address.Authority, "an install has no reference of its own")
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"reflect"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -1001,15 +1002,21 @@ func checkDrainProgress(t *testing.T) {
 	require.NoError(t, newTestNodeResourcer().StreamAction(ctx, cs, workloadActionRequest("drain", "worker", "", nil), stream))
 	close(stream)
 	waiting := 0
+	var told *resource.Value
 	for event := range stream {
 		if event.Type == sdkaction.EventReady || event.Type == sdkaction.EventAffected {
 			continue
 		}
 		require.NotNil(t, event.Activity)
 		require.NoError(t, resource.ValidateActivityPresentation(*event.Activity))
-		if event.Data.Map["stage"].String == "waiting" {
-			waiting++
+		if event.Data.Map["stage"].String != "waiting" {
+			continue
 		}
+		if reflect.DeepEqual(event.Data, told) {
+			require.NotNil(t, event.Activity.Run, "the same again tells a new state of the Pods")
+			continue
+		}
+		waiting, told = waiting+1, event.Data
 	}
 	require.Equal(t, 3, observations)
 	require.Equal(t, 2, waiting, "initial waiting and changed removal count only")

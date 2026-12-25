@@ -33,6 +33,8 @@ type rollbackLab struct {
 	store string
 	// cancel is the stop of the host for what was started last.
 	cancel func()
+	// activity is the last run that the host was told of what was started last, once that ended.
+	activity *resourcev2.ActivityRun
 }
 
 const rollbackChart = `
@@ -216,6 +218,9 @@ func (l *rollbackLab) start(plan map[string]any) <-chan error {
 		ready := false
 		for last = range events {
 			ready = ready || last.Type == sdkaction.EventReady
+			if last.Activity != nil && last.Activity.Run != nil {
+				l.activity = last.Activity.Run
+			}
 		}
 		if err := <-told; !ready {
 			done <- err
@@ -249,6 +254,7 @@ func (l *rollbackLab) start(plan map[string]any) <-chan error {
 func (l *rollbackLab) streams(ctx context.Context, action string, input map[string]any) (<-chan helmreleases.Event, <-chan error) {
 	l.t.Helper()
 	client, request := nativeBoundaryGRPCClient(l.t, l.provider), l.request(helm.ReleaseType, action, input)
+	client.Announce(resourcev2.FeatureActivityRun)
 	request.OperationID = "one"
 	catalog, err := client.Catalog(ctx, resourcev2.CatalogRequest{Route: l.route})
 	require.NoError(l.t, err)

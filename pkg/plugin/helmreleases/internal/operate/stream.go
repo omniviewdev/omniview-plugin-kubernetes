@@ -2,6 +2,7 @@ package operate
 
 import (
 	"context"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -31,8 +32,9 @@ const (
 // Before ready nothing began: the plan can be used again when the caller leaves. After it only a stop that was asked for
 // stops the run. A caller that goes away, or a call that took too long, loses the events and nothing else.
 //
-// The error says how the run ended as well, for a trace.
-func (o *Operations) Stream(ctx context.Context, from host.Connection, key Key, input map[string]any, action string, out chan<- Event) error {
+// The release is where the caller has it, and what the events name is there too. The error says how the run ended as well,
+// for a trace.
+func (o *Operations) Stream(ctx context.Context, from host.Connection, key Key, input map[string]any, action string, release sdk.ResourceAddress, out chan<- Event) error {
 	var op *operation
 	for _, it := range []*operation{rollbacks, upgrades, installs, uninstalls} {
 		if it.action == action {
@@ -50,7 +52,7 @@ func (o *Operations) Stream(ctx context.Context, from host.Connection, key Key, 
 		o.giveBack(p)
 		return err
 	}
-	return o.start(ctx, from, p).follow(ctx, out)
+	return o.start(ctx, from, p).follow(ctx, release, out)
 }
 
 // ready says that the plan was taken, and answers once the caller has it. The events lie in a queue of one, and the
@@ -75,7 +77,7 @@ func (p *plan) shown(text string, done, all int) *sdk.ActivityPresentation {
 }
 
 // shown is the run in one line, and how many of its steps ended.
-func (r *Run) shown() *sdk.ActivityPresentation {
+func (r *Run) shown(at sdk.ResourceAddress) *sdk.ActivityPresentation {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	done, all := r.progress()
@@ -85,7 +87,9 @@ func (r *Run) shown() *sdk.ActivityPresentation {
 		r.undo.mu.Unlock()
 		done, all = done+more, all+of
 	}
-	return r.plan.shown(r.sentence(), done, all)
+	out := r.plan.shown(r.sentence(), done, all)
+	out.Run = r.activity(at)
+	return out
 }
 
 func (r *Run) progress() (done, all int) {
@@ -97,7 +101,7 @@ func (r *Run) progress() (done, all int) {
 	return done, len(r.steps)
 }
 
-func (r *Run) follow(ctx context.Context, out chan<- Event) error {
+func (r *Run) follow(ctx context.Context, at sdk.ResourceAddress, out chan<- Event) error {
 	changed, leave := r.from.Watch()
 	defer leave()
 	left := ctx.Done()
@@ -108,10 +112,10 @@ func (r *Run) follow(ctx context.Context, out chan<- Event) error {
 	for {
 		select {
 		case <-r.done:
-			return r.tellsEnd(out)
+			return r.tellsEnd(at, out)
 		case <-left:
 			if !sdk.ActionStopRequested(ctx) {
-				return r.loses(out)
+				return r.loses(at, out)
 			}
 			left = nil
 			r.stop(errByPerson) // The end is told as for any run: the result can be on its way already.
@@ -119,11 +123,14 @@ func (r *Run) follow(ctx context.Context, out chan<- Event) error {
 			due = true
 		case <-timer.C:
 			timer.Reset(progressEvery)
-			now := r.shown()
-			if !due || now.Message == last.Message && *now.Progress == *orNone(last.Progress) {
+			if !due {
 				continue
 			}
 			due = false
+			now := r.shown(at)
+			if reflect.DeepEqual(*now, last) {
+				continue
+			}
 			select {
 			case out <- Event{Type: sdkaction.EventProgress, Activity: now}:
 				last = *now
@@ -135,21 +142,14 @@ func (r *Run) follow(ctx context.Context, out chan<- Event) error {
 	}
 }
 
-func orNone(p *sdk.ActivityProgress) *sdk.ActivityProgress {
-	if p == nil {
-		return &sdk.ActivityProgress{}
-	}
-	return p
-}
-
 // loses ends the events of a run that goes on without its caller. A connection that is being closed stops the run,
 // which then ends soon, and that end is told.
-func (r *Run) loses(out chan<- Event) error {
+func (r *Run) loses(at sdk.ResourceAddress, out chan<- Event) error {
 	limit := time.After(closeFor + lastFor)
 	for look := time.After(lastFor / 4); ; look = nil {
 		select {
 		case <-r.done:
-			return r.tellsEnd(out)
+			return r.tellsEnd(at, out)
 		case <-look:
 			if r.stoppedBy() != nil {
 				continue
@@ -163,11 +163,11 @@ func (r *Run) loses(out chan<- Event) error {
 }
 
 // tellsEnd says how the run ended: only a change that was done is complete.
-func (r *Run) tellsEnd(out chan<- Event) error {
+func (r *Run) tellsEnd(at sdk.ResourceAddress, out chan<- Event) error {
 	r.mu.Lock()
 	state, text := r.condition, manifests.Clip(r.sentence(), maxSentence)
 	r.mu.Unlock()
-	end := Event{Activity: r.shown()}
+	end := Event{Activity: r.shown(at)}
 	switch state {
 	case succeeded:
 		end.Type = sdkaction.EventComplete

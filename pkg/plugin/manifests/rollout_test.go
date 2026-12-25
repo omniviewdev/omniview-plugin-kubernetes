@@ -149,9 +149,9 @@ func TestADeploymentHasASideForEachReplicaSet(t *testing.T) {
 	}
 	got := r.read(of("apps/v1", "Deployment", "web"))
 	r.says(got, `"id":"id/web"`, `"sided":true`, `"state":"known"`,
-		`"new":{"causes":[{"count":22,"reason":"OOMKilled"},{"count":3,"reason":"ImagePullBackOff"}],"desired":30,"failing":25,`,
+		`"new":{"causes":[{"count":22,"reason":"OOMKilled"},{"count":3,"reason":"ImagePullBackOff"}],"desired":30,"done":0,"failing":25,`,
 		`"container":"app","created":"2026-12-25T00:00:00Z","ended":"OOMKilled","exitCode":137,"name":"new-00","node":"n1","reason":"OOMKilled","restarts":3,"uid":"new-00","word":"failing"`,
-		`"old":{"causes":[],"desired":25,"failing":0,`)
+		`"old":{"causes":[],"desired":25,"done":25,"failing":0,`)
 	if n := strings.Count(got, `"more":5`); n != 2 {
 		t.Errorf("each side lists 20 of 25: %s", got)
 	}
@@ -181,7 +181,7 @@ func TestASetHasASideForEachRevision(t *testing.T) {
 	r.pod("db-1", "db", "db-old", "ready")
 	r.pod("db-2", "db", "db-new", "oom")
 	db := of("apps/v1", "StatefulSet", "db")
-	r.says(r.read(db), `"sided":true`, `"new":{"causes":[{"count":1,"reason":"OOMKilled"}],"desired":3,"failing":1`, `"old":{"causes":[],"desired":2,"failing":0`)
+	r.says(r.read(db), `"sided":true`, `"new":{"causes":[{"count":1,"reason":"OOMKilled"}],"desired":3,"done":0,"failing":1`, `"old":{"causes":[],"desired":2,"done":2,"failing":0`)
 	// The controller did not see the last change, so what it calls new is not.
 	set(1)
 	r.says(r.until(`"sided":false`, db), `"old":null`, `"total":3`)
@@ -190,7 +190,7 @@ func TestASetHasASideForEachRevision(t *testing.T) {
 func TestADaemonSetHasSidesWithTheRightToSeeItsRevisions(t *testing.T) {
 	agent := of("apps/v1", "DaemonSet", "agent")
 	for deny, want := range map[string][]string{
-		"":                    {`"sided":true`, `"desired":2,"failing":1`, `"old":{"causes":[],"desired":1`},
+		"":                    {`"sided":true`, `"desired":2,"done":0,"failing":1`, `"old":{"causes":[],"desired":1`},
 		"controllerrevisions": {`"sided":false`, `"state":"known"`, `"old":null`, `"total":2`},
 		"pods":                {`{"items":[],"more":0`, `"state":"denied"`, `"needs":"list and watch pods in shop"`},
 	} {
@@ -304,7 +304,7 @@ func crashedAndRunsAgain(t *testing.T) {
 		case i < 2: // It did not crash yet.
 			r.says(got, `"failing":0`)
 		case runs:
-			r.says(got, crashed, `"failing":1`, `"word":"ready"`, `"unstable":true`, `"container":"app"`, `"exitCode":1`, `"ended":"Error"`, `"reason":"Crashed"`)
+			r.says(got, crashed, `"done":0`, `"failing":1`, `"word":"ready"`, `"unstable":true`, `"container":"app"`, `"exitCode":1`, `"ended":"Error"`, `"reason":"Crashed"`)
 		default:
 			r.says(got, crashed, `"failing":1`, `"word":"failing"`, `"exitCode":1`, `"reason":"Crashed"`)
 		}
