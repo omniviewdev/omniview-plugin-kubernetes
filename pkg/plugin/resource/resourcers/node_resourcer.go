@@ -452,9 +452,9 @@ func (n *NodeResourcer) executeDrain(
 	// quiet is until when nothing is reported after a send that stalled: each one costs the evictions its time.
 	var quiet time.Time
 	stage, operation = "cordoning", "emit_progress"
-	saidStage, said := "", ""
+	saidStage := ""
 	eventOf := func(eventType sdkaction.EventType, stage, message string, last bool) (nodeDrainEvent, error) {
-		saidStage, said = stage, message
+		saidStage = stage
 		data, err := nativeActionEventValue(map[string]interface{}{
 			"stage": stage, "message": message, "drained": drained, "selected": total, "skipped": skipped,
 		})
@@ -508,9 +508,9 @@ func (n *NodeResourcer) executeDrain(
 		}
 	}
 	// The error that ends a drain says nothing of its Pods, so the last state of them goes before it.
-	endsRun := func(state resource.ActivityState, reason string) {
+	endsRun := func(state resource.ActivityState, reason, says string) {
 		run.ends(state, reason)
-		if event, err := eventOf(sdkaction.EventProgress, saidStage, said, true); err == nil {
+		if event, err := eventOf(sdkaction.EventProgress, saidStage, says, true); err == nil {
 			offerDrainEvent(context.Background(), stream, event)
 		}
 	}
@@ -534,8 +534,18 @@ func (n *NodeResourcer) executeDrain(
 		if word == "Stopped" {
 			state, end = resource.ActivitySkipped, sdkaction.EventCancelled
 		}
-		if !selectionKnown {
-			endsRun(state, word) // The error says the rest.
+		var refusal *resource.ResourceOperationError
+		switch refused := errors.As(resultErr, &refusal); {
+		case !selectionKnown && refused:
+			receipts.finish()
+			run.ends(state, "Refused")
+			if event, err := eventOf(end, saidStage, refusal.Message, true); err == nil {
+				event.Data, event.Error = nil, refusal
+				offerDrainEvent(context.WithoutCancel(ctx), stream, event)
+			}
+			return
+		case !selectionKnown: // The error has the code, and a host shows the last message.
+			endsRun(state, word, drainEarlySays(resultErr, word, queue.node, operation == "patch_node", cordonKnown))
 			return
 		}
 		receipts.finish()
@@ -760,7 +770,7 @@ func (n *NodeResourcer) executeDrain(
 			}
 		}
 		receipts.finish()
-		endsRun(resource.ActivityUnknown, "")
+		endsRun(resource.ActivityUnknown, "", "Nobody can see any more what became of "+podsSay(queue.count(podStops))+". Node "+node.Name+" stays cordoned.")
 		if sendErr := sendUnknownActionOutcome(ctx, stream, "The node was cordoned, but pod removal could not be confirmed."); sendErr != nil {
 			return sendErr
 		}
