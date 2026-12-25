@@ -123,7 +123,7 @@ func TestNodeResourcer_GetActions(t *testing.T) {
 	}{
 		"cordon":           {"scheduling", 10, sdkaction.EffectWrite, ""},
 		"uncordon":         {"scheduling", 20, sdkaction.EffectWrite, ""},
-		"drain":            {"maintenance", 10, sdkaction.EffectDestructive, "Force can bypass disruption budgets"},
+		"drain":            {"maintenance", 10, sdkaction.EffectDestructive, "Force ignores disruption budgets"},
 		"add-taint":        {"scheduling", 30, sdkaction.EffectDestructive, "evict pods"},
 		"remove-taint":     {"scheduling", 40, sdkaction.EffectDestructive, "all taints with the selected key"},
 		"get-conditions":   {"inspection", 10, sdkaction.EffectRead, ""},

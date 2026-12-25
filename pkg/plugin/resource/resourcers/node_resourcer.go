@@ -99,15 +99,15 @@ func (n *NodeResourcer) GetActions(
 			Streaming:    true,
 			Confirmation: &sdkaction.Confirmation{
 				Title:   "Drain node {name}?",
-				Message: "This cordons the node and evicts eligible pods. It can interrupt workloads and delete emptyDir data. Force can bypass disruption budgets.",
+				Message: "Cordons the node and evicts its pods: workloads can stop and emptyDir data can be lost. Force ignores disruption budgets.",
 				Label:   "Drain Node",
 			},
 			ParamsSchema: &sdkaction.Schema{
 				Properties: map[string]sdkaction.SchemaProperty{
-					"gracePeriodSeconds": {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("-1"), Maximum: sdkaction.Number("9223372036854775807"), Description: "Seconds to wait for graceful termination (default 30); -1 uses each pod's termination grace period"},
-					"ignoreDaemonSets":   {Type: sdkaction.SchemaBoolean, Description: "Ignore DaemonSet-managed pods (default true)"},
-					"deleteEmptyDirData": {Type: sdkaction.SchemaBoolean, Description: "Delete pods using emptyDir volumes (default true)"},
-					"force":              {Type: sdkaction.SchemaBoolean, Description: "Force-delete pods that fail eviction (default false)"},
+					"gracePeriodSeconds": {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("-1"), Maximum: sdkaction.Number("9223372036854775807"), Description: "Default 30. -1 uses each pod's own grace period."},
+					"ignoreDaemonSets":   {Type: sdkaction.SchemaBoolean, Description: "Skips DaemonSet pods. Default: on."},
+					"deleteEmptyDirData": {Type: sdkaction.SchemaBoolean, Description: "If off, a pod with emptyDir stops the drain. Default: on."},
+					"force":              {Type: sdkaction.SchemaBoolean, Description: "Deletes pods that fail eviction at once, also against disruption budgets. Default: off."},
 				},
 				AdditionalProperties: new(false),
 			},

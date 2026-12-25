@@ -88,7 +88,7 @@ func TestPodResourcerAdvertisesDebugCreate(t *testing.T) {
 	assert.False(t, a.Streaming)
 	require.NotNil(t, a.Confirmation)
 	assert.Contains(t, a.Confirmation.Title, "{name}")
-	assert.Contains(t, a.Confirmation.Message, "cannot be removed")
+	assert.Contains(t, a.Confirmation.Message, "Cannot be removed")
 	assert.Contains(t, a.Confirmation.Message, "elevated profile")
 
 	input := debugInput()
