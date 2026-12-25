@@ -86,21 +86,15 @@ function limitsSections(limits: LimitsRead, retry: () => void): readonly DetailS
 }
 
 /**
- * What of the answer is kept current and what is not, as a mark of its own: the counts and the workloads follow the objects of the Namespace when the host watches the kinds it counts, and are the cluster's word as of the last read when it does
- * not; the quotas and the limit ranges are never followed, so they are what the cluster said when the page opened or when a person last asked again. It says so and keeps no timer: a moment is an instant the page keeps current by its own clock.
+ * When the counts and the workloads were read, where the host does not keep them current: the time alone, which a moment that is an instant keeps current by the page's own clock. An answer that follows its Namespace has nothing to say of it,
+ * and neither does one the host cannot date.
  */
-function freshnessSection({ following, asOf }: SummaryStanding): DetailListSection {
-  const when: Cell | undefined = asOf === undefined ? undefined : { kind: 'age', at: asOf };
-  return {
-    kind: 'list',
-    id: 'freshness',
-    title: 'Last read',
-    priority: FRESHNESS,
-    rows: [
-      say('followed', 'Counts and workloads', following ? 'Kept current as objects in this Namespace change.' : 'Not kept current: this is what the cluster said at the last read. Refresh to read again.', when),
-      say('read', 'Quotas and limit ranges', 'Read when this page opened. Refresh to read them again.'),
-    ],
-  };
+function freshnessSection({ following, asOf }: SummaryStanding): DetailListSection | undefined {
+  if (following || asOf === undefined) {
+    return undefined;
+  }
+
+  return { kind: 'list', id: 'freshness', title: 'Last read', priority: FRESHNESS, rows: [{ id: 'followed', title: { kind: 'text', text: 'Counts and workloads' }, meta: { kind: 'age', at: asOf } }] };
 }
 
 // --- the contents -----------------------------------------------------------------------------------------------------------------------------------------------------

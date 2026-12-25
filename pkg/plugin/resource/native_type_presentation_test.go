@@ -53,7 +53,7 @@ func refreshDefinition(plural string, columns map[string]string) string {
 }
 
 var serverOwnedPaths = []resourcev2.FieldPath{
-	{"metadata", "managedFields"}, {"metadata", "generation"}, {"metadata", "resourceVersion"}, {"metadata", "uid"},
+	{"apiVersion"}, {"kind"}, {"metadata", "managedFields"}, {"metadata", "generation"}, {"metadata", "resourceVersion"}, {"metadata", "uid"},
 	{"metadata", "creationTimestamp"}, {"metadata", "selfLink"}, {"metadata", "deletionTimestamp"}, {"metadata", "deletionGracePeriodSeconds"},
 }
 

@@ -28,9 +28,11 @@ var (
 	nativePhaseField   = resourcev2.FieldPath{"status", "phase"}
 	// The paths the server owns: a person never writes them, and a diff of an edit leaves them out. A status is one of them only
 	// where a subresource of its own writes it.
-	nativeReadOnlyWithStatus = append([]resourcev2.FieldPath{{"status"}}, nativeServerMetadata...)
-	nativeConditionsPath     = resourcev2.FieldPath{"status", "conditions"}
-	nativeBuiltinConditions  = &resourcev2.ConditionsHint{
+	nativeReadOnlyWithStatus = append([]resourcev2.FieldPath{{"status"}}, nativeReadOnly...)
+	// What names a record's own type is the server's too: an update cannot change it.
+	nativeReadOnly          = append([]resourcev2.FieldPath{{"apiVersion"}, {"kind"}}, nativeServerMetadata...)
+	nativeConditionsPath    = resourcev2.FieldPath{"status", "conditions"}
+	nativeBuiltinConditions = &resourcev2.ConditionsHint{
 		Path: nativeConditionsPath, Type: "type", Status: "status", Reason: "reason", Message: "message", Time: "lastTransitionTime",
 	}
 	// The status word of a custom resource with conditions: its Ready condition's, else its Available condition's. With neither
@@ -68,7 +70,7 @@ var nativeBuiltinStatus = map[[2]string]struct{ phase, conditions bool }{
 
 // nativeBasePresentation is what a type declares whatever its definition says of it: where its creation time is, what the server owns and its grouping word.
 func nativeBasePresentation(binding nativeType) *resourcev2.TypePresentation {
-	presentation := &resourcev2.TypePresentation{CreatedField: nativeCreatedField, ReadOnlyPaths: nativeServerMetadata}
+	presentation := &resourcev2.TypePresentation{CreatedField: nativeCreatedField, ReadOnlyPaths: nativeReadOnly}
 	if nativeStatusSubresource(binding) {
 		presentation.ReadOnlyPaths = nativeReadOnlyWithStatus
 	}

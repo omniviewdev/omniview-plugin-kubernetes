@@ -252,41 +252,20 @@ describe('the quotas and limit ranges, which are a read of their own', () => {
 describe('what is kept current', () => {
   const freshness = (standing: SummaryStanding) => byId<DetailListSection>(ready({}, standing), 'freshness');
 
-  it('says which of the answer follows the Namespace and which is read once: the counts and the workloads follow, the quotas and the limit ranges are read when the page opens', () => {
-    expect(freshness(FOLLOWED)).toMatchObject({
-      kind: 'list',
-      title: 'Last read',
-      rows: [
-        { id: 'followed', title: { text: 'Counts and workloads' }, detail: 'Kept current as objects in this Namespace change.', meta: { kind: 'age', at: FOLLOWED.asOf } },
-        { id: 'read', title: { text: 'Quotas and limit ranges' }, detail: 'Read when this page opened. Refresh to read them again.' },
-      ],
-    });
-    expect(freshness(FOLLOWED)).not.toHaveProperty('count');
+  it('says nothing of an answer that follows its Namespace, nor of one the host cannot date', () => {
+    expect(freshness(FOLLOWED)).toBeUndefined();
+    expect(freshness({ ...FOLLOWED, following: false, asOf: undefined })).toBeUndefined();
   });
 
-  it('says that an answer the host does not keep current is the cluster\'s word as of its last read, and is never drawn as current', () => {
-    const [followed, read] = freshness({ ...FOLLOWED, following: false })?.rows ?? [];
-    expect(followed?.detail).toBe('Not kept current: this is what the cluster said at the last read. Refresh to read again.');
-    expect(read?.detail).toBe('Read when this page opened. Refresh to read them again.');
-  });
-
-  it('dates the read only when the host says when it last confirmed the answer', () => {
-    const [followed, read] = freshness({ ...FOLLOWED, asOf: undefined })?.rows ?? [];
-    expect(followed).not.toHaveProperty('meta');
-    expect(read).not.toHaveProperty('meta');
-  });
-
-  it('is drawn for an answer and for no placeholder: while the read is on its way, refused or failed, nothing is said to be current', () => {
-    for (const read of [{ kind: 'loading' }, { kind: 'denied' }, { kind: 'failed' }] as const) {
-      expect(byId(sections(read), 'freshness')).toBeUndefined();
-    }
+  it('dates an answer the host does not keep current, by the time alone', () => {
+    expect(freshness({ ...FOLLOWED, following: false })?.rows).toEqual([{ id: 'followed', title: { kind: 'text', text: 'Counts and workloads' }, meta: { kind: 'age', at: FOLLOWED.asOf } }]);
   });
 });
 
 it('draws the sections in the order of the design: the contents, what needs attention, the quotas, the limit ranges and what was kept current', () => {
   const list = ready(
     { workloads: { state: 'ok', evaluated: 1, truncated: false, omitted: 0, failing: [failing('api')] } },
-    FOLLOWED,
+    { ...FOLLOWED, following: false },
     readLimits({
       quotas: { state: 'ok', items: [{ name: 'q', scopes: [], resources: [{ name: 'pods', hard: '1', used: '0', ratio: 0 }] }] },
       limitRanges: { state: 'ok', items: [{ name: 'l', limits: [{ type: 'Pod', max: { cpu: '1' } }] }] },
