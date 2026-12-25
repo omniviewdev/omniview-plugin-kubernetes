@@ -8,7 +8,7 @@ import { feedOf } from './host';
 import { send, useKeptLogs, usePlan, useSent, type Subject } from './operate';
 import { PLAN_RECOVERY, PLAN_ROLLBACK, PLAN_UNINSTALL, recoveryPlanOf, rollbackPlanOf, STOP, uninstallPlanOf } from './operations';
 import type { ReleaseProps } from './pages';
-import { INSTALL_PAGE, RELEASE_PAGE, UPGRADE_PAGE } from './releases';
+import { INSTALL_PAGE, RECOVERY_PAGE, RELEASE_PAGE, UPGRADE_PAGE } from './releases';
 import { useNow } from './source';
 import { useKept, useStored, written } from './useRelease';
 import { homeOf } from './views/facts';
@@ -87,8 +87,10 @@ export function Rollout({ PodEvidence, ...props }: ReleaseProps & { readonly Pod
     const with_ = { ...optionParams(options), step: 'values' };
     openPage?.(operation === 'install' ? { page: INSTALL_PAGE, params: written({ ...with_, namespace: release.namespace, again: release.name }) } : { page: UPGRADE_PAGE, params: written({ ...with_, ...release, again: '1' }) });
   };
+  // Of a run that this page saw, Pods that still move say nothing: it is known not to run any more.
+  const quiet = kept && read?.pending?.quietAt && Date.parse(now) >= Date.parse(read.pending.quietAt);
   return <RunView facts={facts} run={{ run, past: kept, seen, sent, now, lost: reading.state === 'lost' ? reading : undefined, denied: reading.state === 'denied', reading: reading.state === 'reading', replaced }} act={{
-    ...act, again,
+    ...act, again, recover: act.recover ?? (quiet && run?.source === 'storage' ? () => { openPage?.({ page: RECOVERY_PAGE, params: release }); } : undefined),
     compare: (from, to) => { openPage?.({ page: RELEASE_PAGE, params: { ...release, tab: 'history', to: rev(to), from: rev(from) } }); },
     stop: () => { if (record && about && run?.source === 'live') send(plugin, record, about, { action: STOP, input: jsonToValue({ run: run.id }) }); },
     evidence: (question, draw) => { const { namespace, pod, previous, once, quiet, went } = question; return <PodEvidence key={pod.uid} quiet={quiet} plugin={plugin} connection={id} scope={connection.label} panel={panel} namespace={namespace} name={pod.name} uid={pod.uid} container={pod.container} previous={previous} once={once}

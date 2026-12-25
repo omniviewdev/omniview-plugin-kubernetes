@@ -1,5 +1,5 @@
 import { valueOf, type ReleaseAct, type ReleaseFacts, type Revision } from './facts';
-import { helmFace, isPending, rev, runningWord, staleSince, standingFace } from './words';
+import { clock, helmFace, isPending, QUIET_MS, rev, runningWord, staleSince, standingFace } from './words';
 
 export const chartLine = ({ chart, version }: Revision) => [chart, version].filter(Boolean).join(' ') || undefined;
 
@@ -12,7 +12,14 @@ export const isStale = ({ reading, now }: ReleaseFacts) => reading.state === 'st
 export const isRunning = ({ pending }: Pick<ReleaseFacts, 'pending'>) => pending !== undefined && !pending.stuck;
 export const sinceOf = ({ pending }: Pick<ReleaseFacts, 'pending'>) => pending?.since;
 /** Pods are being replaced or started, and nothing is wrong with them. */
-export const isRolling = ({ health }: ReleaseFacts) => { const value = health.state === 'known' ? valueOf(health) : undefined; return value?.word === 'Progressing' && !value.problem; };
+export const isRolling = ({ health }: Pick<ReleaseFacts, 'health'>) => { const value = health.state === 'known' ? valueOf(health) : undefined; return value?.word === 'Progressing' && !value.problem; };
+/** From when a recovery is possible. A client that is at work leaves traces, so it is said once nothing was heard for a minute, and at once when it is known that the run was `cut`. */
+export function recoveryAt({ pending, health }: Partial<Pick<ReleaseFacts, 'pending' | 'health'>>, now: string, cut = false): string | undefined {
+  // While Pods move without a problem, none is offered then either.
+  if (!pending?.quietAt || pending.stuck || pending.run || (!cut && health && isRolling({ health }))) return undefined;
+  const left = Date.parse(pending.quietAt) - Date.parse(now);
+  return left > 0 && (cut || left <= QUIET_MS - 60_000) ? `Recovery from ${clock(pending.quietAt)}` : undefined;
+}
 /** Helm's status of the newest revision. */
 export const headFace = ({ head, pending }: Pick<ReleaseFacts, 'head' | 'pending'>) => pending ? standingFace(head.status, pending.stuck) : helmFace(head.status);
 
