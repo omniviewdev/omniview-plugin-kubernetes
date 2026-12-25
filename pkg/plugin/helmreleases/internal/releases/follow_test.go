@@ -107,6 +107,10 @@ func counted(server *kubetest.Server) map[string]int {
 }
 
 func TestReadersShareOneWatchThatEndsWithTheLast(t *testing.T) {
+	synctest.Test(t, readersShareOneWatch)
+}
+
+func readersShareOneWatch(t *testing.T) {
 	reader, server := serving(t, fixture("payments", 1, "deployed"), fixture("alpha", 1, "deployed"))
 	all := followed(t, reader, Scope{})
 	one := followed(t, reader, Scope{"payments", []string{"checkout"}})
@@ -114,7 +118,7 @@ func TestReadersShareOneWatchThatEndsWithTheLast(t *testing.T) {
 		t.Fatal("a reader did not get its own scope")
 	}
 	// Reads inside of an open watch need no list.
-	serves(t, reader, Scope{})
+	synctest.Wait()
 	if rows, err := reader.List(t.Context(), Scope{Namespace: "payments"}); err != nil || len(rows) != 1 {
 		t.Fatalf("%+v %v", rows, err)
 	}
@@ -127,6 +131,7 @@ func TestReadersShareOneWatchThatEndsWithTheLast(t *testing.T) {
 	if rows := all.Rows([]Key{{Namespace: "payments", Name: "checkout"}}); rows[0].Payload != PayloadRead {
 		t.Fatalf("a quick change was told without its payload: %+v", rows)
 	}
+	synctest.Wait()
 	requests(t, server, map[string]int{"list secrets in payments": 1})
 	server.Delete("payments", "sh.helm.release.v1.checkout.v1")
 	server.Delete("payments", "sh.helm.release.v1.checkout.v2")
@@ -134,6 +139,7 @@ func TestReadersShareOneWatchThatEndsWithTheLast(t *testing.T) {
 		t.Fatalf("%q %q", a, b)
 	}
 	all.Close()
+	synctest.Wait()
 	if server.Watches() != 1 {
 		t.Fatal("the watch ended while a reader was there")
 	}
@@ -173,7 +179,11 @@ func TestFollowSaysWhatIsRefused(t *testing.T) {
 	if len(w.Stored()) != 1 {
 		t.Fatal("the list was permitted and is missing")
 	}
-	if _, err := w.Next(t.Context()); !errors.Is(err, ErrNotFollowed) {
+	var err error
+	for err == nil { // The record can be read before the watch is refused.
+		_, err = w.Next(t.Context())
+	}
+	if !errors.Is(err, ErrNotFollowed) {
 		t.Fatalf("%v", err)
 	}
 	if _, err := reader.Follow(t.Context(), []Scope{{Namespace: "secret"}}, true); !apierrors.IsForbidden(err) {
@@ -459,7 +469,11 @@ func TestPayloadReadsHaveOneBoundPerConnection(t *testing.T) {
 	var now, peak atomic.Int32
 	reader := between(t, server, func(r *http.Request) int {
 		if payload(r) {
-			peak.Store(max(peak.Load(), now.Add(1)))
+			for n := now.Add(1); ; {
+				if most := peak.Load(); n <= most || peak.CompareAndSwap(most, n) {
+					break
+				}
+			}
 			time.Sleep(20 * time.Millisecond)
 			now.Add(-1)
 		}

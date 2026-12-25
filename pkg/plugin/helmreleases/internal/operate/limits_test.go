@@ -177,10 +177,10 @@ func TestAHookOfASubchartIsNotForgotten(t *testing.T) {
 func TestThePlansThatAreKeptHaveABound(t *testing.T) {
 	o := New()
 	for range 5 {
-		o.remember(&plan{size: maxHeld / 3, expires: time.Now().Add(time.Minute)})
+		o.remember(&plan{size: maxHeld / 3, expires: o.clock.For(time.Minute)})
 	}
 	expect(t, len(o.plans), 3)
-	o.remember(&plan{size: 2 * maxHeld, expires: time.Now().Add(time.Minute)})
+	o.remember(&plan{size: 2 * maxHeld, expires: o.clock.For(time.Minute)})
 	expect(t, len(o.plans), 1)
 }
 

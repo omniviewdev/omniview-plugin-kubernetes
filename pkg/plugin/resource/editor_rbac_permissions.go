@@ -2,6 +2,7 @@ package resource
 
 import (
 	"context"
+	"encoding/json"
 	"strconv"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
@@ -31,7 +32,7 @@ func rbacPermissionsDescriptor() sdkaction.Descriptor {
 		ParamsSchema: &sdkaction.Schema{
 			Properties: map[string]sdkaction.SchemaProperty{
 				"resourceVersion": {Type: sdkaction.SchemaString, Description: "The resourceVersion of the Role or ClusterRole record."},
-				"mode":            {Type: sdkaction.SchemaString, Enum: []string{"declared", "all"}, Description: "Declared rule targets (default) or a page of discovered targets."},
+				"mode":            {Type: sdkaction.SchemaString, Enum: []string{"declared", "all"}, Default: json.RawMessage(`"declared"`), Description: "Declared rule targets, or a page of discovered targets."},
 				"pageSize":        {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("1"), Maximum: sdkaction.Number(strconv.Itoa(rbacPermissionsMaxPage)), Description: "Maximum targets in one window."},
 				"cursor":          {Type: sdkaction.SchemaString, Description: "Opaque continuation for the same record, discovery snapshot, and window filters."},
 				"domain":          {Type: sdkaction.SchemaString, Enum: []string{"resources", "urls"}},

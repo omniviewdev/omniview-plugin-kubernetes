@@ -30,9 +30,19 @@ func ownedBy(kind, name string) func(*corev1.Pod) {
 }
 
 func refusedByBudget(says string) error {
-	err := apierrors.NewTooManyRequests("canary-text", 0)
+	err := apierrors.NewTooManyRequests("canary-text", 10) // As for a budget that is being processed.
 	err.ErrStatus.Details.Causes = append(err.ErrStatus.Details.Causes, metav1.StatusCause{Type: policyv1.DisruptionBudgetCause, Message: says})
 	return err
+}
+
+// alone has no owner that starts it again.
+func alone(pod *corev1.Pod) { pod.OwnerReferences = nil }
+
+// oneByOne is for a test whose API server answers one request after the other, as a fake one does.
+func oneByOne(t *testing.T) {
+	together := drainTogether
+	drainTogether = 1
+	t.Cleanup(func() { drainTogether = together })
 }
 
 type drained struct {
@@ -45,6 +55,7 @@ type drained struct {
 // drains runs a drain whose evictions are answered by evict. A Pod whose eviction was accepted is gone after that time.
 func drains(t *testing.T, takes, stops time.Duration, evict func(name string) error, pods ...*corev1.Pod) (out drained) {
 	t.Helper()
+	oneByOne(t)
 	objects := []runtime.Object{testNode("worker")}
 	for _, pod := range pods {
 		objects = append(objects, pod)
@@ -64,7 +75,7 @@ func drains(t *testing.T, takes, stops time.Duration, evict func(name string) er
 	})
 	stream, done := make(chan nodeDrainEvent), make(chan error, 1)
 	go func() {
-		request := workloadActionRequest("drain", "worker", "", nil)
+		request := workloadActionRequest("drain", "worker", "", map[string]any{"evictUnowned": true})
 		request.Reference.Address.Provider, request.Reference.Address.Authority = "kubernetes", "cluster"
 		done <- newTestNodeResourcer().StreamAction(context.Background(), cs, request, stream)
 		close(stream)
@@ -103,13 +114,13 @@ func TestDrainActivityNamesThePodThatABudgetHolds(t *testing.T) {
 				return refusedByBudget("The disruption budget db needs 1 healthy pods and has 1 currently")
 			}
 			return nil
-		}, testPodOnNode("alone", "shop", "worker"), testPodOnNode("db-0", "shop", "worker", ownedBy("StatefulSet", "db")), testPodOnNode("web-1", "shop", "worker", ownedBy("ReplicaSet", "web-7d9c")))
+		}, testPodOnNode("alone", "shop", "worker", alone), testPodOnNode("db-0", "shop", "worker", ownedBy("StatefulSet", "db")), testPodOnNode("web-1", "shop", "worker", ownedBy("ReplicaSet", "web-7d9c")))
 		require.Error(t, got.err)
 		last := got.runs[len(got.runs)-1]
 		require.Equal(t, []string{
-			"phase cordon done ", "phase evict failed DisruptionBudget", "phase wait skipped ",
-			"StatefulSet db blocked DisruptionBudget 0+0/1", "ReplicaSet web-7d9c skipped  0+0/1",
-			"alone of  running Terminating", "db-0 of uid-db blocked DisruptionBudget", "web-1 of uid-web-7d9c skipped ",
+			"phase cordon done ", "phase evict failed Timeout", "phase wait skipped ",
+			"StatefulSet db blocked db 0+0/1", "ReplicaSet web-7d9c done  1+0/1", "PodDisruptionBudget db blocked  0+0/1",
+			"alone of  done ", "db-0 of uid-db blocked db", "web-1 of uid-web-7d9c done ",
 		}, standsOf(last))
 		require.Equal(t, "The disruption budget db needs 1 healthy pods and has 1 currently.", last.Items[1].Message)
 		require.Equal(t, "k8s:apps/statefulsets", last.Groups[0].Resource.Address.Type)
@@ -124,8 +135,8 @@ func TestDrainActivityRepeatsNoTextOfAServer(t *testing.T) {
 		state                  resource.ActivityState
 		reason, message, phase string
 	}{
-		"a budget with another sentence": {refusedByBudget("canary budget"), resource.ActivityBlocked, "DisruptionBudget", "A disruption budget allows no eviction now.", "DisruptionBudget"},
-		"too many requests":              {apierrors.NewTooManyRequests("canary", 0), resource.ActivityFailed, "TooManyRequests", "", "TooManyRequests"},
+		"a budget with another sentence": {refusedByBudget("canary budget"), resource.ActivityBlocked, "DisruptionBudget", "A disruption budget allows no eviction now.", "Timeout"},
+		"too many requests":              {apierrors.NewTooManyRequests("canary", 0), resource.ActivitySkipped, "TooManyRequests", "", "Timeout"},
 		"a reason of its own":            {&apierrors.StatusError{ErrStatus: metav1.Status{Status: "Failure", Code: 403, Reason: "canary", Message: "canary"}}, resource.ActivityFailed, "", "", ""},
 		"no answer":                      {io.ErrUnexpectedEOF, resource.ActivityUnknown, "", "The answer of the API server was lost.", ""},
 	} {
@@ -151,7 +162,7 @@ func textOfEvent(event nodeDrainEvent) string {
 // Nothing else happens while a Pod stops, and what was held back for the rate is told all the same.
 func TestDrainActivitySaysThatItWaits(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		got := drains(t, 0, 10*time.Second, func(string) error { return nil }, testPodOnNode("web", "shop", "worker"))
+		got := drains(t, 0, 10*time.Second, func(string) error { return nil }, testPodOnNode("web", "shop", "worker", alone))
 		require.NoError(t, got.err)
 		require.Equal(t, []string{"phase cordon done ", "phase evict done ", "phase wait running ", "web of  running Terminating"}, standsOf(got.runs[len(got.runs)-3]))
 	})

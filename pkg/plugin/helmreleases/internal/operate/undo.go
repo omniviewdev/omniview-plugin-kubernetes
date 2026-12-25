@@ -32,8 +32,8 @@ func (x *execution) goBack(settled bool) (how, why string) {
 	}
 	x.change(func() { x.phase = rollingBack })
 	p, text := x.planBack()
-	if stop := x.stoppedBy(); stop != nil {
-		return stopped, "Stopped."
+	if x.wakes() != nil {
+		return x.notUndone()
 	}
 	if text != "" {
 		return refused, text

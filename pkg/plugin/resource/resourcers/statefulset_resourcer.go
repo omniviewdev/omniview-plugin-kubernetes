@@ -84,6 +84,7 @@ func (s *StatefulSetResourcer) GetActions(
 			Group:       "scheduling",
 			Order:       10,
 			Preview:     sdkaction.PreviewDryRun,
+			FormState:   scaleStateAction,
 			ParamsSchema: &sdkaction.Schema{
 				Properties: map[string]sdkaction.SchemaProperty{
 					"replicas": {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("0"), Maximum: sdkaction.Number("2147483647")},
@@ -92,6 +93,7 @@ func (s *StatefulSetResourcer) GetActions(
 				AdditionalProperties: new(false),
 			},
 		},
+		scaleStateDescriptor(),
 	}, nil
 }
 
@@ -105,6 +107,8 @@ func (s *StatefulSetResourcer) ExecuteAction(
 		return s.executeRestart(ctx, client, input)
 	case "scale":
 		return s.executeScale(ctx, client, input)
+	case scaleStateAction:
+		return scaleState(ctx, client, input, "StatefulSet")
 	default:
 		return resource.Value{}, fmt.Errorf("unknown action: %s", input.Action)
 	}

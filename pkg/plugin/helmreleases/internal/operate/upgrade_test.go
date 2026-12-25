@@ -581,12 +581,11 @@ func TestARollbackAfterAFailureKeepsItsPromises(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			l := newUpgradeLab(t, nil)
 			plan := l.plans(o, ofRepository("extra: true"))
-			once := false
+			var once atomic.Bool
 			l.on = func(w http.ResponseWriter, _ *http.Request, it call) bool {
-				if it.dry || it.verb != "delete" || it.name != "new" || once {
+				if it.dry || it.verb != "delete" || it.name != "new" || !once.CompareAndSwap(false, true) {
 					return false
 				}
-				once = true
 				l.record(4, common.StatusDeployed, second)
 				answer(w, 403, problem(403, "Forbidden", "PRIVATE"))
 				return true
@@ -715,7 +714,7 @@ func TestAPlanIsForgottenWhenItExpires(t *testing.T) {
 		l.plans(upgradeOptions(), ofRepository("password: canary-typed"))
 		p := l.Operations.plans[0]
 		l.Operations.plans = nil
-		p.expires = time.Now().Add(20 * time.Millisecond)
+		p.expires = l.clock.For(20 * time.Millisecond)
 		l.remember(p)
 		time.Sleep(200 * time.Millisecond)
 		l.Operations.mu.Lock()
@@ -834,6 +833,7 @@ func stopUpgrade(t *testing.T) {
 					return
 				}
 				time.Sleep(10 * time.Millisecond)
+				synctest.Wait() // The request that stopped it is over.
 				late := objectWrites(l.wrote()[len(before):])
 				if took && (len(late) > 1 || len(late) == 1 && late[0] != hit.Load()) {
 					t.Errorf("%d %s: written after the stop: %v", n, hit.Load(), late)

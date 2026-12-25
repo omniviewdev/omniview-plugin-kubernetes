@@ -259,7 +259,7 @@ describe('the reads the page opens, and when', () => {
     expect(hooks.useConnectionMetadata).toHaveBeenLastCalledWith({ pluginID: 'kubernetes', connectionID: undefined, enabled: false });
   });
 
-  it('reads the connection the route names, and the plugin\'s first when it names none the plugin knows', () => {
+  it('reads the connection the route names, and no other when the plugin does not know that one', () => {
     fake.set({ connections: [{ id: 'kind-a' }, { id: 'kind-b' }] });
     mount({ ...CONTEXT, route: { ...CONTEXT.route, connection: 'kind-b' } });
     expect(new Set(fake.reads.map((read) => read.connection))).toEqual(new Set(['kind-b']));
@@ -268,7 +268,7 @@ describe('the reads the page opens, and when', () => {
     fake.reset(KINDS);
     fake.set({ connections: [{ id: 'kind-a' }, { id: 'kind-b' }] });
     mount({ ...CONTEXT, route: { ...CONTEXT.route, connection: 'kind-gone' } });
-    expect(new Set(fake.reads.map((read) => read.connection))).toEqual(new Set(['kind-a']));
+    expect(fake.reads).toEqual([]);
   });
 
   it('drops every read when the page goes: what is in flight is cancelled, and nothing is left observed', () => {
@@ -314,8 +314,9 @@ describe('the state of the page: the connection\'s, and nothing else', () => {
 
   it('says "No connections", with nothing to retry, when the plugin has none: the words the lists say', () => {
     fake.set({ connections: [] });
-    const { result } = mount();
-    const list = renderHook(() => listPage(podDefinition, detailTarget).usePage(CONTEXT)).result.current;
+    const unnamed: ContextV1 = { ...CONTEXT, route: { page: 'overview', params: {} } };
+    const { result } = mount(unnamed);
+    const list = renderHook(() => listPage(podDefinition, detailTarget).usePage(unnamed)).result.current;
 
     expect(state(result.current)).toEqual({ kind: 'failed', message: 'No connections' });
     expect(state(result.current)).toEqual(list.source.state);
@@ -1014,4 +1015,20 @@ describe('the Pods by state and the recent warnings', () => {
     card.remove();
     outside.remove();
   });
+});
+
+it('reads and starts nothing for a route that names a connection which is not in the kubeconfig any more', () => {
+  fake.set({ phase: 'disconnected' });
+  const { result } = mount({ plugin: 'kubernetes', route: { page: 'overview', connection: 'prod-0123456789', params: {} } });
+  expect(fake.reads).toEqual([]);
+  expect(fake.connect).not.toHaveBeenCalled();
+  expect(result.current.source.state).toEqual({ kind: 'failed', message: 'prod is not in the kubeconfig any more. Choose another connection.' });
+});
+
+it('reads and starts none of several connections where the route names none, and asks for one', () => {
+  fake.set({ phase: 'disconnected', connections: [{ id: 'kind-a' }, { id: 'kind-b' }] });
+  const { result } = mount({ plugin: 'kubernetes', route: { page: 'overview', params: {} } });
+  expect(fake.reads).toEqual([]);
+  expect(fake.connect).not.toHaveBeenCalled();
+  expect(result.current.source.state).toEqual({ kind: 'failed', message: 'Choose a connection.' });
 });

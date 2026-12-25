@@ -130,20 +130,16 @@ describe('usePodsPage: which connection it reads', () => {
     }));
   });
 
-  it('reads the first connection when the route names none, or one the plugin does not know', () => {
-    know('kind-a', 'kind-b');
+  it('reads the only connection when the route names none, and no connection for one the plugin does not know', () => {
+    know('kind-a');
     mount();
-    expect(usePods).toHaveBeenLastCalledWith(podDefinition, {
-      filterList: true,
-      pluginID: 'kubernetes',
-      connectionID: 'kind-a',
-    });
+    expect(usePods).toHaveBeenLastCalledWith(podDefinition, expect.objectContaining({ connectionID: 'kind-a' }));
     cleanup();
     mount('kind-gone');
     expect(usePods).toHaveBeenLastCalledWith(podDefinition, {
       filterList: true,
       pluginID: 'kubernetes',
-      connectionID: 'kind-a',
+      connectionID: undefined,
     });
   });
 
@@ -213,8 +209,8 @@ describe('usePodsPage: what it hands the host', () => {
     });
   });
 
-  it("declares the scope lane and the connection in the path when the route names none: the connection the page picked, the plugin's first", () => {
-    know('kind-a', 'kind-b');
+  it('declares the scope lane and the connection in the path when the route names none and the plugin has one connection', () => {
+    know('kind-a');
     const { frame } = mount().result.current;
     expect(frame.path).toEqual(['Kubernetes', 'kind-a', 'Pods']);
     expect(frame.scope).toEqual([
@@ -223,16 +219,16 @@ describe('usePodsPage: what it hands the host', () => {
     ]);
   });
 
-  it('shows the connection it reads, not the one the route names, when the plugin does not know that one', () => {
+  it('names no other connection when the plugin does not know the one the route names', () => {
     know('kind-a');
     const { frame } = mount('kind-gone').result.current;
     expect(frame.scope?.[0]).toEqual({
       label: 'Connection',
       icon: 'server',
-      text: 'kind-a',
+      text: 'Choose connection',
       role: 'connection',
     });
-    expect(frame.path).toEqual(['Kubernetes', 'kind-a', 'Pods']);
+    expect(frame.path).toEqual(['Kubernetes', 'Pods']);
   });
 });
 
@@ -240,9 +236,9 @@ describe('usePodsPage: what it hands the host', () => {
 // prints an id, and two connections of one name are told apart by the kubeconfig they came from.
 describe('usePodsPage: the frame says the name of the connection, and the reads use its id', () => {
   it('says the name in the lane and in the path, and reads and keys by the id, whether the route names the connection or not', () => {
-    knowDerived('kind-a', 'kind-b');
     for (const route of [idOf('kind-b'), undefined]) {
       const picked = route === undefined ? 'kind-a' : 'kind-b';
+      knowDerived(...(route === undefined ? ['kind-a'] : ['kind-a', 'kind-b']));
       const { frame } = mount(route).result.current;
       expect(frame.path).toEqual(['Kubernetes', picked, 'Pods']);
       expect(frame.scope?.[0]).toEqual({
@@ -261,22 +257,22 @@ describe('usePodsPage: the frame says the name of the connection, and the reads 
     }
   });
 
-  it('reads the first connection, and names it, for a route that holds an old id (before ids were derived the id was the context name) or the id of a connection that is gone', () => {
+  it('reads and names nothing for a route that holds an old id (before ids were derived the id was the context name) or the id of a connection that is gone', () => {
     knowDerived('kind-a', 'kind-b');
     for (const stale of ['kind-b', idOf('kind-gone')]) {
       const { frame } = mount(stale).result.current;
       expect(frame.scope?.[0]).toEqual({
         label: 'Connection',
         icon: 'server',
-        text: 'kind-a',
+        text: 'Choose connection',
         role: 'connection',
       });
-      expect(frame.path).toEqual(['Kubernetes', 'kind-a', 'Pods']);
+      expect(frame.path).toEqual(['Kubernetes', 'Pods']);
       expect(JSON.stringify(frame)).not.toContain(stale);
       expect(usePods).toHaveBeenLastCalledWith(podDefinition, {
         filterList: true,
         pluginID: 'kubernetes',
-        connectionID: idOf('kind-a'),
+        connectionID: undefined,
       });
       cleanup();
     }
@@ -811,5 +807,26 @@ describe('the namespaces a list reads: what the host says is chosen', () => {
 
       expect(result.current.source.state).toEqual({ kind: 'failed', message: 'You do not have permission to list Nodes in this cluster.' });
     });
+  });
+});
+
+describe('a route that names a connection which is not in the kubeconfig any more', () => {
+  it('lists nothing from another connection, offers no row menu and says which one is gone', () => {
+    knowDerived('dev', 'kind-a');
+    const { result } = mount('prod-0123456789');
+    expect(usePods).toHaveBeenLastCalledWith(podDefinition, expect.objectContaining({ connectionID: undefined }));
+    expect(result.current.source.state).toEqual({ kind: 'failed', message: 'prod is not in the kubeconfig any more. Choose another connection.' });
+    expect(result.current.layer).toBeUndefined();
+  });
+
+  it('reads none of several connections where the route names none, and asks for one', () => {
+    knowDerived('dev', 'kind-a');
+    const { result } = mount();
+    expect(usePods).toHaveBeenLastCalledWith(podDefinition, expect.objectContaining({ connectionID: undefined }));
+    expect(result.current.source.state).toEqual({ kind: 'failed', message: 'Choose a connection.' });
+    expect(result.current.layer).toBeUndefined();
+    cleanup();
+    knowDerived('dev');
+    expect(mount().result.current.layer).toBeDefined();
   });
 });

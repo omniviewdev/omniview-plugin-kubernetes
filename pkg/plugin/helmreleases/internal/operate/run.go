@@ -16,6 +16,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/way"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/cluster"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/limit"
 )
 
 // States of a run.
@@ -67,9 +68,9 @@ func (s step) answer() map[string]any {
 }
 
 type waiting struct {
-	what         string
-	objects      []string
-	since, until time.Time
+	what    string
+	objects []string
+	limit   limit.Limit
 }
 
 type outcome struct {
@@ -98,7 +99,10 @@ type Run struct {
 	steps          []step
 	waits          *waiting
 	started, over_ time.Time
-	outcome        *outcome
+	// looked is when somebody saw the run go on last, on the wall. slept says that it overslept.
+	looked  time.Time
+	slept   bool
+	outcome *outcome
 	// Why it stops, when that was asked, and what ends its waits.
 	why     error
 	asked   time.Time
@@ -138,7 +142,7 @@ func (r *Run) last() *Run {
 }
 
 func newRun(o *Operations, p *plan) *Run {
-	r := &Run{Key: p.key, id: rand.Text(), plan: p, from: o, done: make(chan struct{}), condition: checking, phase: atCheck, started: time.Now(), former: p.deployed.status}
+	r := &Run{Key: p.key, id: rand.Text(), plan: p, from: o, done: make(chan struct{}), condition: checking, phase: atCheck, started: time.Now(), looked: o.clock.Now(), former: p.deployed.status}
 	add := func(s step) { s.state = queued; r.steps = append(r.steps, s) }
 	add(step{id: atCheck, phase: atCheck, kind: "check"})
 	if p.newNamespace {
@@ -204,7 +208,10 @@ func (r *Run) end(id, state, result, text string) {
 	})
 }
 
-func (r *Run) await(w *waiting) { r.change(func() { r.waits = w }) }
+func (r *Run) await(w *waiting) {
+	_ = r.wakes() // The wait that ends here can be over for hours, and its own timer says no more than that it is.
+	r.change(func() { r.waits = w })
+}
 
 func (r *Run) state() string {
 	r.mu.Lock()
@@ -228,7 +235,9 @@ func (r *Run) stop(why error) bool {
 		return false
 	}
 	if r.why == nil {
-		r.why, r.asked = why, time.Now()
+		if r.why = why; why != errBySleep { // Nobody asked for that one.
+			r.asked = time.Now()
+		}
 		r.condition = stopping
 		for _, end := range r.closing {
 			end(why)
@@ -253,6 +262,66 @@ func (r *Run) stoppedBy() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.why
+}
+
+// overslept says that the time of the run passed while the computer slept: its wait is over for longer than a running
+// program needs to see it, or nobody looked at the run for as long as a wait can take. What it had to do was reviewed for
+// then and not for now. Each sleep counts alone.
+func (r *Run) overslept() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := r.from.clock.Now()
+	if w := r.waits; w != nil && w.limit.Late() || now.Sub(r.looked) >= max(r.plan.options.Timeout, limit.Lateness) {
+		r.slept = true
+	}
+	r.looked = now
+	return r.slept
+}
+
+// wakes ends a run that overslept, and answers why nothing more may start. It is asked before each write.
+func (r *Run) wakes() error {
+	if r.overslept() {
+		r.stop(errBySleep)
+	}
+	return r.stoppedBy()
+}
+
+// looksAwake ends the waits of a run that overslept soon after the computer woke up.
+func (r *Run) looksAwake(until context.Context) {
+	for sleep(until, time.Second) {
+		_ = r.wakes() // A stop ends the waits itself.
+	}
+}
+
+// toldStop is how a run ends that did not go on, with its code and why. Only what somebody asked for was stopped.
+func toldStop(why error) (state, code, text string) {
+	switch why {
+	case errBySleep:
+		return failed, "timedOut", "Timed out while the computer slept."
+	case errByClosing:
+		return stopped, "connectionClosed", "The connection was closed."
+	case errByOther:
+		return stopped, "takenOver", "Stopped in Omniview."
+	}
+	return stopped, "stoppedByPerson", "Stopped in Omniview."
+}
+
+// stoppedStep is the result of a step that was under way then.
+func (r *Run) stoppedStep() (result, text string) {
+	if r.stoppedBy() == errBySleep {
+		return timedOut, "Timed out while the computer slept."
+	}
+	return stopped, "It was stopped."
+}
+
+const notAlone = "The computer slept past the time of this run, so nothing more is changed without a person."
+
+// notUndone is why what follows a failure did not go on.
+func (r *Run) notUndone() (how, why string) {
+	if r.stoppedBy() == errBySleep {
+		return refused, notAlone
+	}
+	return stopped, "Stopped."
 }
 
 func (r *Run) finish(state, code, text string, notReady ...string) {
@@ -438,7 +507,7 @@ func (r *Run) Object() map[string]any {
 		out["to"] = int64(p.options.To)
 	}
 	if w := r.waits; w != nil {
-		out["waiting"] = map[string]any{"what": w.what, "objects": manifests.List(w.objects), "since": stamp(w.since), "until": stamp(w.until)}
+		out["waiting"] = map[string]any{"what": w.what, "objects": manifests.List(w.objects), "since": stamp(w.limit.Since()), "until": stamp(w.limit.Until())}
 	}
 	if r.status != "" {
 		var former any

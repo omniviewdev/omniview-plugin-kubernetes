@@ -72,7 +72,7 @@ func (o *Operations) PlanRecovery(ctx context.Context, from host.Connection, key
 		if !pending(head.status) {
 			return refusal("CONFLICT", "storage", "Revision "+strconv.Itoa(head.revision)+" is "+manifests.Clip(head.status, 40)+". Only a pending record can be recovered.")
 		}
-		p := &plan{id: rand.Text(), op: recoveries, key: key, storage: in.kind, expires: time.Now().Add(planLives), head: head, session: access.Session()}
+		p := &plan{id: rand.Text(), op: recoveries, key: key, storage: in.kind, expires: o.clock.For(planLives), head: head, session: access.Session()}
 		if p.who, err = whoami(ctx, reads); err != nil {
 			return err
 		}
@@ -125,7 +125,7 @@ func (o *Operations) PlanRecovery(ctx context.Context, from host.Connection, key
 		p.digest = o.sum([]any{key, in.kind, head.revision, head.uid, head.version, summary})
 		p.input = map[string]any{"plan": p.id, "digest": p.digest, "release": key.Namespace + "/" + key.Name, "revision": int64(head.revision), "summary": summary}
 		answer = map[string]any{
-			"operation": "recover", "plan": p.id, "digest": p.digest, "made": stamp(time.Now()), "expires": stamp(p.expires),
+			"operation": "recover", "plan": p.id, "digest": p.digest, "made": stamp(time.Now()), "expires": stamp(p.expires.Until()),
 			"release": map[string]any{"namespace": key.Namespace, "name": key.Name}, "storage": in.kind, "record": revisionAnswer(head, r), "deployed": revisionAnswer(p.deployed, nil),
 			"writer": manifests.Clip(head.writer, 128), "lastWrite": stamp(head.written), "hooks": hooks,
 			"safeWhen": []any{
