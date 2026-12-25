@@ -493,4 +493,5 @@ func TestAnUpgradeThatRolledBackIsNoSuccess(t *testing.T) {
 		last = e
 	}
 	expect(t, []any{last.Type, sdk.ErrorCode(err), outcomeOf(l.seen())["rolledBack"]}, []any{sdkaction.EventError, "PARTIAL_RESULT", succeeded})
+	expect(t, []any{last.Error.Message, strings.HasSuffix(last.Error.Message, " Rolled back to r2 (r4).")}, []any{last.Activity.Message, true})
 }

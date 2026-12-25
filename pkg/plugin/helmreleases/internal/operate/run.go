@@ -420,9 +420,54 @@ func (r *Run) lostData() []string {
 	return out
 }
 
+// stands is what became of the rollback after an upgrade that did not succeed, in the words of the page, and which
+// revisions there are now. Nothing is said of a release that another client took over.
+func (r *Run) stands() string {
+	how := r.outcome.rolledBack
+	if r.plan.op != upgrades || r.plan.options.OnFailure != RollBack || r.condition != failed && r.condition != stopped || r.outcome.code == "takenOver" {
+		return ""
+	}
+	last, why, theirs := r, r.outcome.reason, r.outcome.reason == elsewhere
+	if r.undo != nil {
+		r.undo.mu.Lock()
+		defer r.undo.mu.Unlock()
+		last, how, why = r.undo, r.undo.condition, ""
+		if r.undo.outcome != nil {
+			why, theirs = r.undo.outcome.text, r.undo.outcome.code == "takenOver"
+		}
+	}
+	said := ""
+	switch how {
+	case succeeded:
+		return " " + why
+	case failed, refused:
+		said = " Rollback " + how + ". " + why
+	case stopped:
+		said = " Rollback stopped."
+	case unknown:
+		return " Rollback result unknown. " + why
+	default:
+		if said = " No rollback."; r.condition == failed {
+			said = " Rollback not needed."
+		}
+	}
+	if theirs {
+		return said // Its revisions are not those that were seen here.
+	}
+	return said + last.revisions()
+}
+
+// revisions says how the new revision and the deployed one are stored, as far as that was seen.
+func (r *Run) revisions() string {
+	if r.status == "" || r.status == unknown || r.former == "" || r.plan.deployed.revision == 0 {
+		return ""
+	}
+	return " r" + strconv.Itoa(r.plan.result()) + " " + r.status + ", r" + strconv.Itoa(r.plan.deployed.revision) + " " + r.former + "."
+}
+
 func (r *Run) sentence() string {
 	if r.outcome != nil {
-		return r.outcome.text
+		return r.outcome.text + r.stands()
 	}
 	switch {
 	case r.phase == rollingBack && r.undo != nil:

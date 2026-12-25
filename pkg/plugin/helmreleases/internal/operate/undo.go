@@ -49,8 +49,10 @@ func (x *execution) goBack(settled bool) (how, why string) {
 	return "", ""
 }
 
+// elsewhere is why nothing is rolled back that another client changed.
+const elsewhere = "The release was changed by another client."
+
 func (x *execution) planBack() (*plan, string) {
-	const elsewhere = "The release was changed by another client."
 	ctx, cancel := context.WithTimeout(x.until, 3*time.Minute)
 	defer cancel()
 	options := x.plan.options
