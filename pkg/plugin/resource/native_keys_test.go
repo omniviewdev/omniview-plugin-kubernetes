@@ -23,7 +23,7 @@ import (
 // The keys the catalog declares are what a host that keeps history reads of the bodies of a connection and joins to the resources of other plugins that hold the same value (package link): the catalog is
 // assembled by the provider the plugin starts, so that what it serves is what the host is given.
 
-// keysCatalog is the catalog of a connection to a cluster that serves every type the plugin declares keys of: the Pods, Services, Ingresses, Nodes, PersistentVolumes and ServiceAccounts of the API, the kinds of the
+// keysCatalog is the catalog of a connection to a cluster that serves every type the plugin declares keys of: the Pods, workloads, Services, Ingresses, Nodes, PersistentVolumes and ServiceAccounts of the API, the kinds of the
 // controllers of AWS that a cluster of EKS has (a TargetGroupBinding, an ENIConfig, a SecurityGroupPolicy), a kind of ACK and a kind of Crossplane, which only discovery finds, and a kind of a controller that makes
 // nothing in AWS. identity is what the catalog observed of its cluster, and may be nil.
 func keysCatalog(t *testing.T, identity *nativeIdentity) resourcev2.Catalog {
@@ -37,6 +37,15 @@ func keysCatalog(t *testing.T, identity *nativeIdentity) resourcev2.Catalog {
 			{Name: "nodes", Kind: "Node", Verbs: verbs},
 			{Name: "persistentvolumes", Kind: "PersistentVolume", Verbs: verbs},
 			{Name: "serviceaccounts", Kind: "ServiceAccount", Namespaced: true, Verbs: verbs},
+		}},
+		{GroupVersion: "apps/v1", APIResources: []metav1.APIResource{
+			{Name: "deployments", Kind: "Deployment", Namespaced: true, Verbs: verbs},
+			{Name: "statefulsets", Kind: "StatefulSet", Namespaced: true, Verbs: verbs},
+			{Name: "daemonsets", Kind: "DaemonSet", Namespaced: true, Verbs: verbs},
+		}},
+		{GroupVersion: "batch/v1", APIResources: []metav1.APIResource{
+			{Name: "jobs", Kind: "Job", Namespaced: true, Verbs: verbs},
+			{Name: "cronjobs", Kind: "CronJob", Namespaced: true, Verbs: verbs},
 		}},
 		{GroupVersion: "networking.k8s.io/v1", APIResources: []metav1.APIResource{
 			{Name: "ingresses", Kind: "Ingress", Namespaced: true, Verbs: verbs},
@@ -391,7 +400,8 @@ func TestTheKeysTheCatalogDeclaresJoinTheObjectsOfAClusterToTheResourcesOfTheClo
 		object("share", "k8s:/persistentvolumes", `{"metadata":{"name":"pvc-3"},"spec":{"csi":{"driver":"efs.csi.aws.com","volumeHandle":"`+keysFileSystem+`::`+keysAccessPoint+`"}}}`),
 		object("disk-of-gce", "k8s:/persistentvolumes", `{"metadata":{"name":"pvc-4"},"spec":{"csi":{"driver":"pd.csi.storage.gke.io","volumeHandle":"projects/p/zones/z/disks/d"}}}`),
 		object("web-account", "k8s:/serviceaccounts", `{"metadata":{"name":"web","namespace":"shop","annotations":{"eks.amazonaws.com/role-arn":"`+keysRole+`"}}}`),
-		object("web-pod", "k8s:/pods", `{"metadata":{"name":"web-5d8f7c9b6d-x2k4p","namespace":"shop"},"spec":{"containers":[{"name":"web","image":"`+keysRepository+`:1.4.2"},{"name":"proxy","image":"nginx:1.25"}]}}`),
+		object("web", "k8s:apps/deployments", `{"metadata":{"name":"web","namespace":"shop"},"spec":{"template":{"spec":{"containers":[{"name":"web","image":"`+keysRepository+`:1.4.2"},{"name":"proxy","image":"nginx:1.25"}]}}}}`),
+		object("web-pod", "k8s:/pods", `{"metadata":{"name":"web-5d8f7c9b6d-x2k4p","namespace":"shop"},"status":{"containerStatuses":[{"name":"web","imageID":"`+keysRepository+`@sha256:0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9"}]}}`),
 		object("web-binding", "k8s:elbv2.k8s.aws/targetgroupbindings", `{"metadata":{"name":"web","namespace":"shop"},"spec":{"targetGroupARN":"`+keysTargetGroup+`","serviceRef":{"name":"web","port":8080}}}`),
 		object("zone-a", "k8s:crd.k8s.amazonaws.com/eniconfigs", `{"metadata":{"name":"eu-west-1a"},"spec":{"subnet":"`+keysSubnet+`","securityGroups":["`+keysGroupWeb+`","`+keysGroupShared+`"]}}`),
 		object("web-policy", "k8s:vpcresources.k8s.aws/securitygrouppolicies", `{"metadata":{"name":"web","namespace":"shop"},"spec":{"podSelector":{"matchLabels":{"app":"web"}},"securityGroups":{"groupIds":["`+keysGroupEdge+`"]}}}`),
@@ -423,7 +433,7 @@ func TestTheKeysTheCatalogDeclaresJoinTheObjectsOfAClusterToTheResourcesOfTheClo
 		keysLinkAs("backed_by", link.KindAWSEFSFileSystem, "share", "file-system", keysFileSystem),
 		keysLinkAs("backed_by", link.KindAWSEFSAccessPoint, "share", "access-point", keysAccessPoint),
 		keysLinkAs("authenticates_with", link.KindAWSARN, "web-account", "role", keysRole),
-		keysLinkAs("uses", link.KindOCIRepository, "web-pod", "repository", keysRepository),
+		keysLinkAs("uses", link.KindOCIRepository, "web", "repository", keysRepository),
 		keysLinkAs("uses", link.KindAWSARN, "web-binding", "target-group", keysTargetGroup),
 		keysLinkAs("uses", link.KindAWSVPCID, "zone-a", "subnet", keysSubnet),
 		keysLinkAs("uses", link.KindAWSVPCID, "zone-a", "sg-web", keysGroupWeb),
@@ -432,8 +442,8 @@ func TestTheKeysTheCatalogDeclaresJoinTheObjectsOfAClusterToTheResourcesOfTheClo
 		keysLinkAs("manages", link.KindAWSARN, "assets-of-ack", "bucket-assets", keysBucketAssets),
 		keysLinkAs("manages", link.KindAWSARN, "logs-of-crossplane", "bucket-logs", keysBucketLogs),
 	}
-	// The image of Docker Hub names a repository that no resource of the cloud holds.
-	dangling := []linktest.Dangling{{Rule: "uses " + link.KindOCIRepository, Count: 1}}
+	// The image of Docker Hub names a repository that no resource of the cloud holds, and none holds the digest the Pod runs.
+	dangling := []linktest.Dangling{{Rule: "uses " + link.KindOCIDigest, Count: 1}, {Rule: "uses " + link.KindOCIRepository, Count: 1}}
 
 	keysJoin(t, kube, linktest.Expectation{At: 1, Links: strong, Dangling: dangling}, resources...)
 

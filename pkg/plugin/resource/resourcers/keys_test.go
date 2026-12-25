@@ -429,24 +429,63 @@ func TestAServiceAccountAuthenticatesWithTheRoleItsAnnotationNames(t *testing.T)
 	}
 }
 
-// A Pod refers to the repository of each image it runs: the tag and the digest are no part of it, so every tag of an image is one key, and an image that two containers run is one. A digest is no key: no plugin holds one.
-func TestAPodUsesTheRepositoryOfEachImageItRunsOnce(t *testing.T) {
-	repository, hub := referenceKey("uses", link.KindOCIRepository, keyRepository), referenceKey("uses", link.KindOCIRepository, keyHubNginx)
-	resolved := k8scorev1.ContainerStatus{Name: "container-0", Image: keyRepository + ":1.4.2", ImageID: "docker-pullable://" + keyRepository + "@" + keyDigest}
+// A Pod refers to the digest of each image its containers run, as the kubelet resolved it, and to no repository.
+func TestAPodUsesTheDigestOfEachImageItRunsOnce(t *testing.T) {
+	const (
+		other    = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+		configID = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+	)
+	digest := func(value string) link.Key { return referenceKey("uses", link.KindOCIDigest, value) }
+	running := func(ids ...string) []k8scorev1.ContainerStatus {
+		statuses := make([]k8scorev1.ContainerStatus, len(ids))
+		for i, id := range ids {
+			statuses[i] = k8scorev1.ContainerStatus{Name: "container-" + strconv.Itoa(i), Image: keyRepository + ":1.4.2", ImageID: id}
+		}
+		return statuses
+	}
 	for _, tc := range []struct {
-		name string
-		body []byte
-		keys []link.Key
+		name     string
+		statuses []k8scorev1.ContainerStatus
+		keys     []link.Key
 	}{
-		{"an image of ECR and an image of Docker Hub", keyPodBody(t, []string{keyRepository + ":1.4.2", "nginx:1.25"}, nil), []link.Key{repository, hub}},
-		{"one image by two tags, by its digest and by no tag", keyPodBody(t, []string{keyRepository + ":1.4.2", keyRepository + ":1.4.3", keyRepository + "@" + keyDigest, keyRepository}, nil), []link.Key{repository}},
-		{"an image that only an init container runs is not read", keyPodBody(t, []string{"nginx:1.25"}, []string{keyRepository + ":migrate"}), []link.Key{hub}},
-		{"the digest that the status resolved the image to is no key", keyPodBody(t, []string{keyRepository + ":1.4.2"}, nil, resolved), []link.Key{repository}},
-		{"a Pod with no container", keyPodBody(t, nil, nil), nil},
+		{"an image Docker pulled", running("docker-pullable://" + keyRepository + "@" + keyDigest), []link.Key{digest(keyDigest)}},
+		{"an image containerd or CRI-O pulled", running(keyRepository + "@" + keyDigest), []link.Key{digest(keyDigest)}},
+		{"two containers of one image and one of another", running(keyRepository+"@"+keyDigest, "mirror.example.test/shop/web@"+keyDigest, keyHubNginx+"@"+other), []link.Key{digest(keyDigest), digest(other)}},
+		{"a Pod that has not pulled its image yet", running(""), nil},
+		// The image ID of an image that was loaded onto the node names its configuration. No declaration can leave it out: it is a key that no digest of a manifest is equal to.
+		{"an image Docker loaded and never pulled", running("docker://" + configID), []link.Key{digest(configID)}},
+		{"an image containerd loaded and never pulled", running(configID), []link.Key{digest(configID)}},
+		{"no status", nil, nil},
 	} {
-		keys, left := readKeys(t, keyPodType, tc.body)
+		keys, left := readKeys(t, keyPodType, keyPodBody(t, []string{keyRepository + ":1.4.2"}, nil, tc.statuses...))
 		assert.Equal(t, tc.keys, keys, tc.name)
 		assert.Empty(t, left, tc.name)
+	}
+}
+
+func TestAnInitContainersImageIsNotReadOfAPod(t *testing.T) {
+	body := []byte(`{"status":{"initContainerStatuses":[{"imageID":"` + keyRepository + `@` + keyDigest + `"}],"ephemeralContainerStatuses":[{"imageID":"` + keyRepository + `@` + keyDigest + `"}]}}`)
+
+	keys, left := readKeys(t, keyPodType, body)
+
+	assert.Empty(t, keys)
+	assert.Empty(t, left)
+}
+
+// A workload refers to the repository of each image of its template: every tag of an image is one key.
+func TestAWorkloadUsesTheRepositoryOfEachImageOfItsTemplateOnce(t *testing.T) {
+	template := `{"spec":{"initContainers":[{"image":"busybox"}],"containers":[{"image":"` + keyRepository + `:1.4.2"},{"image":"` + keyRepository + `@` + keyDigest + `"},{"image":"nginx:1.25"}]}}`
+	want := []link.Key{referenceKey("uses", link.KindOCIRepository, keyRepository), referenceKey("uses", link.KindOCIRepository, keyHubNginx)}
+	for token, body := range map[string]string{
+		"k8s:apps/deployments":  `{"spec":{"template":` + template + `}}`,
+		"k8s:apps/statefulsets": `{"spec":{"template":` + template + `}}`,
+		"k8s:apps/daemonsets":   `{"spec":{"template":` + template + `}}`,
+		"k8s:batch/jobs":        `{"spec":{"template":` + template + `}}`,
+		"k8s:batch/cronjobs":    `{"spec":{"jobTemplate":{"spec":{"template":` + template + `}}}}`,
+	} {
+		keys, left := readKeys(t, token, []byte(body))
+		assert.Equal(t, want, keys, token)
+		assert.Empty(t, left, token)
 	}
 }
 

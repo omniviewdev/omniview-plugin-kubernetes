@@ -10,6 +10,9 @@ import (
 // loadBalancerHostnames is the path of the host names that the cloud gave the load balancer of an Ingress or of a Service of type LoadBalancer, which the status of the object lists, one for each address.
 const loadBalancerHostnames = "status.loadBalancer.ingress.#.hostname"
 
+// templateImages is the path of the images of the containers of a workload's Pod template.
+const templateImages = "spec.template.spec.containers.#.image"
+
 // The API groups of the controllers that make resources of AWS from objects of a cluster, which GroupKeys reads the objects of a discovered type by. The controllers of ACK serve each service under
 // `<service>.services.k8s.aws`, and the provider of AWS of Crossplane serves each under `<service>.aws.upbound.io`. The suffixes begin at the dot: the group of exactly `services.k8s.aws` or `aws.upbound.io`
 // holds the controllers' own types (an AdoptedResource, a ProviderConfig), which manage nothing.
@@ -29,7 +32,7 @@ func annotationPath(name string) string {
 //
 // Every row is a reference, held by the object that refers to what it names, under the relationship that reads from the object to the resource (resource.RelationshipType.HolderDirection: each relationship here is held by
 // its origin). A Node `runs_on` the instance its provider ID names, a PersistentVolume is `backed_by` the volume or the file system its driver serves, a ServiceAccount `authenticates_with` the role its annotation names,
-// a Pod, an Ingress, a Service, a TargetGroupBinding, an ENIConfig and a SecurityGroupPolicy `uses` what they name, a Service `exposes` the host an ExternalName names, and the objects of a controller that makes resources of
+// a Pod, a workload, an Ingress, a Service, a TargetGroupBinding, an ENIConfig and a SecurityGroupPolicy `uses` what they name, a Service `exposes` the host an ExternalName names, and the objects of a controller that makes resources of
 // AWS `manage` them (GroupKeys).
 //
 // A field is read only for an object it is about, which its condition says (link.KeyCondition): the provider ID of a Node that begins `aws://`, the volume handle of a PersistentVolume whose driver is the one of EBS or of EFS, and,
@@ -42,8 +45,12 @@ func annotationPath(name string) string {
 //
 // A volume handle of EFS names a file system, and an access point when it has one: the two fields read one path, and a handle with no access point counts one unresolved value of the kind of the access points.
 //
-// A Pod declares one field, the image of each of its containers, and gets one key for each repository: the tag and the digest of an image are no part of it, and no digest is declared (no plugin holds one). The images of the
-// init containers are not declared. An object that has no such path keeps the host's scan of its body going to the end, which cost 15 points of ingest on the host's benchmark of a cluster of Pods for almost no key.
+// A Pod declares one field, the image ID of each of its containers, and gets one key for each digest: the digest of the manifest the kubelet pulled, which is the manifest list of an image built for several platforms. A Pod that
+// has not pulled its images yet has no image ID and gives no key. An image that was loaded onto the node and never pulled has a bare `sha256:` image ID, the digest of its configuration: the kind cannot tell it from the digest
+// of a manifest, so it is a key, and it joins nothing that holds the digest of a manifest. The images of the init and ephemeral containers are not declared.
+//
+// A Deployment, StatefulSet, DaemonSet, Job and CronJob declare the repository of each image of the containers of their Pod template: the tag and the digest are no part of it. A Pod that none of them makes (a bare or static Pod,
+// or one of another controller) refers to no repository.
 //
 // No other type declares a key. The host reads the keys of every member of a type it follows, and a cluster holds far more Pods than load balancers: a type declares keys when a link needs them.
 //
@@ -99,9 +106,18 @@ func KeyTable() map[string][]link.KeyField {
 		},
 
 		// ── k8s:/pods ──────────────────────────────────────────────
+		// The digest the kubelet resolved each image to, which a registry and a build name the same image by. The workload that makes the Pod names the repository (below).
 		"k8s:/pods": {
-			{Kind: link.KindOCIRepository, Path: "spec.containers.#.image", Relationship: uses},
+			{Kind: link.KindOCIDigest, Path: "status.containerStatuses.#.imageID", Relationship: uses},
 		},
+
+		// ── the workloads that make Pods ───────────────────────────
+		// The repository of each image of the Pod template. A ReplicaSet restates its Deployment, so it declares none.
+		"k8s:apps/deployments":  {{Kind: link.KindOCIRepository, Path: templateImages, Relationship: uses}},
+		"k8s:apps/statefulsets": {{Kind: link.KindOCIRepository, Path: templateImages, Relationship: uses}},
+		"k8s:apps/daemonsets":   {{Kind: link.KindOCIRepository, Path: templateImages, Relationship: uses}},
+		"k8s:batch/jobs":        {{Kind: link.KindOCIRepository, Path: templateImages, Relationship: uses}},
+		"k8s:batch/cronjobs":    {{Kind: link.KindOCIRepository, Path: "spec.jobTemplate." + templateImages, Relationship: uses}},
 
 		// ── k8s:elbv2.k8s.aws/targetgroupbindings ──────────────────────────
 		"k8s:elbv2.k8s.aws/targetgroupbindings": {
