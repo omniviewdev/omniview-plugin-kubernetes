@@ -13,7 +13,10 @@ export function conditionsSection(rows: readonly ConditionRow[], priority: numbe
     return undefined;
   }
 
+  const bad = rows.filter((row) => row.role === 'attention' || row.role === 'error').length;
   return {
+    // Said only when there is one: a bad one among many can be below the fold. A host that does not know the member leaves it out.
+    ...(bad === 0 ? {} : { meta: `${bad} not OK` }),
     id: 'conditions',
     kind: 'list',
     title: 'Conditions',

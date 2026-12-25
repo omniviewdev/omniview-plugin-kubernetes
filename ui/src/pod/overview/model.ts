@@ -220,7 +220,7 @@ export function podOverview(pod: PodDetail, addressKey?: string): PodOverview {
     initContainers: containerRows('init', pod, addressKey),
     debugContainers: containerRows('ephemeral', pod, addressKey),
     volumes: volumesModel(pod.spec, pod.metadata.namespace),
-    conditions: conditionRows(pod.status.conditions),
+    conditions: conditionRows(pod.status.conditions, pod.spec.readinessGates),
     labels: labelModels(pod.metadata.labels),
     annotations: annotationModels(pod.metadata.annotations),
   };

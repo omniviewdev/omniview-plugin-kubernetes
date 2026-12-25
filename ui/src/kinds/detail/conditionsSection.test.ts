@@ -43,3 +43,28 @@ describe('which way is good is said for known types only', () => {
     expect(conditionRole('FailureTarget', 'False')).toBe('healthy');
   });
 });
+
+describe('a row is named by its type', () => {
+  it('keeps its name when another condition comes in front, and tells two of a type apart', () => {
+    const ids = (...types: string[]) => conditionRows(types.map((type) => ({ type, status: 'True' }))).map((found) => found.key);
+    expect(ids('Ready', 'Synced', 'Ready')).toEqual(['Ready:0', 'Synced:0', 'Ready:1']);
+    expect(ids('New', 'Ready', 'Synced', 'Ready').slice(1)).toEqual(ids('Ready', 'Synced', 'Ready'));
+  });
+});
+
+describe('what is known to be bad', () => {
+  it('reads an error condition that is on as a problem', () => {
+    expect([conditionRole('ModifyVolumeError', 'True'), conditionRole('ModifyVolumeError', 'False')]).toEqual(['attention', 'healthy']);
+  });
+
+  it('knows that True is good for the readiness gates a Pod lists, and for no other name of its own', () => {
+    const conditions = [{ type: 'shop.example.com/warmed', status: 'False' }, { type: 'shop.example.com/other', status: 'False' }];
+    expect(conditionRows(conditions, ['shop.example.com/warmed']).map((found) => found.role)).toEqual(['attention', 'info']);
+    expect(conditionRows([{ type: 'shop.example.com/warmed', status: 'True' }], ['shop.example.com/warmed'])[0]?.role).toBe('healthy');
+  });
+
+  it('says in the heading how many are not as they should be, and nothing when all are', () => {
+    expect(conditionsSection(conditionRows([{ type: 'Ready', status: 'False' }, { type: 'MemoryPressure', status: 'True' }, { type: 'Initialized', status: 'True' }]), 10)).toMatchObject({ count: 3, meta: '2 not OK' });
+    expect(conditionsSection(conditionRows([{ type: 'Ready', status: 'True' }]), 10)).not.toHaveProperty('meta');
+  });
+});
