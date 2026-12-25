@@ -1027,6 +1027,19 @@ it('has Check, Changes, Discard and Save as labelled commands of the editor befo
   expect(sent()).toHaveLength(1);
 });
 
+it('goes back to the document the person was in once a save from Changes is stored', async () => {
+  const call = unansweredSave();
+  await mountEditor(<Page />);
+  editImage();
+  fireEvent.click(command('Changes'));
+  screen.getByRole('textbox', { name: 'Pod YAML diff · cart-api' }).focus();
+  save();
+  await act(async () => { call.resolve({ status: 'ok', value: { kind: 'null' } }); });
+  expect(screen.queryByRole('textbox', { name: 'Pod YAML diff · cart-api' })).not.toBeInTheDocument();
+  expect(source()).toBeVisible();
+  expect(source()).toHaveFocus();
+});
+
 it('shows what changed in the review, from the command, and goes back with it', async () => {
   await mountEditor(<Page />);
   editImage();
@@ -1061,7 +1074,7 @@ it('stays in its one document through a discard, and Undo does not bring the dra
   const opened = source().dataset.document;
   editImage();
   fireEvent.click(command('Discard'));
-  fireEvent.click(within(screen.getByRole('dialog', { name: 'Reset editor' })).getByRole('button', { name: 'Reset' }));
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'Discard draft' })).getByRole('button', { name: 'Discard' }));
   expect(source().dataset.document).toBe(opened);
   expect(source().value).toContain('busybox:1');
   await undo();
@@ -1179,9 +1192,9 @@ it('compares same-UID watch changes without rebasing and keeps a replaced Pod dr
   fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
   present(record('replaced:1', '19', 'pod-2'));
   page.rerender(<Page />);
-  const expired = within(screen.getByRole('dialog', { name: 'Reset editor' }));
-  fireEvent.click(expired.getByRole('button', { name: 'Reset' }));
-  expect(expired.getByText('The saved Pod changed. Nothing was reset.')).toBeVisible();
+  const expired = within(screen.getByRole('dialog', { name: 'Discard draft' }));
+  fireEvent.click(expired.getByRole('button', { name: 'Discard' }));
+  expect(expired.getByText('The saved Pod changed. Nothing was discarded.')).toBeVisible();
   fireEvent.click(expired.getByRole('button', { name: 'Cancel' }));
   expect(command('Changes')).not.toHaveAttribute('data-ov-tip');
   expect(screen.getByLabelText('Original YAML')).toHaveTextContent('busybox:1');
@@ -1189,7 +1202,7 @@ it('compares same-UID watch changes without rebasing and keeps a replaced Pod dr
   expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Pod YAML diff · cart-api' }).value).toContain('local:2');
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
   fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
-  fireEvent.click(within(screen.getByRole('dialog', { name: 'Reset editor' })).getByRole('button', { name: 'Reset' }));
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'Discard draft' })).getByRole('button', { name: 'Discard' }));
   expect(source().value).toContain('replaced:1');
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Clean');
 });
@@ -1298,12 +1311,12 @@ it.each([
   await mountEditor(<Page />);
   fireEvent.change(source(), { target: { value: source().value.replace('busybox:1', 'local:2') } });
   fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
-  const dialog = within(screen.getByRole('dialog', { name: 'Reset editor' }));
-  expect(dialog.queryByText(/nothing was reset/i)).not.toBeInTheDocument();
+  const dialog = within(screen.getByRole('dialog', { name: 'Discard draft' }));
+  expect(dialog.queryByText(/nothing was discarded/i)).not.toBeInTheDocument();
 
   vi.mocked(runtime.extensionRootOf).mockReturnValue(witness);
-  fireEvent.click(dialog.getByRole('button', { name: 'Reset' }));
-  expect(dialog.getByText('The saved Pod changed. Nothing was reset.')).toBeVisible();
+  fireEvent.click(dialog.getByRole('button', { name: 'Discard' }));
+  expect(dialog.getByText('The saved Pod changed. Nothing was discarded.')).toBeVisible();
   expect(source().value).toContain('local:2');
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
 });
@@ -1628,9 +1641,9 @@ it('does not reset a batch draft against a revision newer than the confirmation'
   fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
   following(workload('k8s:batch/cronjobs', '18', 'latest'));
   mounted.rerender(<Page location={location} />);
-  const dialog = within(screen.getByRole('dialog', { name: 'Reset editor' }));
-  fireEvent.click(dialog.getByRole('button', { name: 'Reset' }));
-  expect(dialog.getByText('The saved CronJob changed. Nothing was reset.')).toBeVisible();
+  const dialog = within(screen.getByRole('dialog', { name: 'Discard draft' }));
+  fireEvent.click(dialog.getByRole('button', { name: 'Discard' }));
+  expect(dialog.getByText('The saved CronJob changed. Nothing was discarded.')).toBeVisible();
   expect(yaml.value).toContain('track: local');
   expect(yaml.value).toContain('resourceVersion: "17"');
 });
@@ -1660,7 +1673,7 @@ it('resets a draft of an object that is not followed from what was read', async 
   await mountEditor(<Page />);
   editImage();
   fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
-  fireEvent.click(within(screen.getByRole('dialog', { name: 'Reset editor' })).getByRole('button', { name: 'Reset' }));
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'Discard draft' })).getByRole('button', { name: 'Discard' }));
   await settleEditorMount();
   expect(source().value).toContain('busybox:1');
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Clean');
