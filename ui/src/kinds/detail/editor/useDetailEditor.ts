@@ -143,6 +143,7 @@ export function useDetailEditor(
           kindRule: kind.detail?.readOnly,
           manifest,
           route: view.readableRecord?.route,
+          reread: view.unfollowed ? view.refresh : undefined,
         }),
   };
   if (presented !== undefined) {

@@ -25,6 +25,8 @@ type Mode = Feedback & { readonly cue: string; readonly detail?: string };
 type Notice = Feedback & { readonly detail: string };
 
 const LIVE: Mode = { icon: 'activity', label: 'Live source', cue: 'Live' };
+/** The source of a page that does not follow its object (`reread`). */
+const LAST_READ: Mode = { icon: 'eye', label: 'Last read source', cue: 'Last read' };
 const DRAFT: Mode = { icon: 'pencil', label: 'Local draft', cue: 'Draft', detail: 'Closing this tab or reloading the plugin discards the draft.' };
 const READ_ONLY: Mode = { icon: 'eye', label: 'Read-only source', cue: 'Read-only' };
 const SAVING: Notice = { icon: 'loader-circle', label: 'Saving', detail: 'Waiting for Omniview to confirm and save.' };
@@ -42,7 +44,7 @@ function resetProblem(intent: ResetIntent, draft: ResourceDraft | undefined, cur
   if (saved === undefined) return undefined;
   const previous = saved.host.record;
   if (current === undefined || !sameResource(previous, current) || !sameResourceRevision(previous, current) ||
-      saved.witness === undefined || extensionRootOf(saved.host) !== saved.witness) {
+      extensionRootOf(saved.host) !== saved.witness) {
     return `The saved ${kind} changed. Nothing was reset.`;
   }
   return undefined;
@@ -61,6 +63,8 @@ type Props = {
   readonly manifest?: ((body: Value) => Value) | undefined;
   /** The route of `displayed`. */
   readonly route?: HostRecord['route'] | undefined;
+  /** Reads the object again, where the page does not follow it: nothing else brings what a Save stored. */
+  readonly reread?: (() => Promise<void>) | undefined;
 };
 
 function documentKeys(record: ResourceRecord | undefined) {
@@ -100,7 +104,7 @@ type WorkspaceProps = Props & {
   readonly warning: string | undefined;
 };
 
-function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, current: observed, target, manifest, locked, warning }: WorkspaceProps) {
+function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, current: observed, target, manifest, locked, warning, reread }: WorkspaceProps) {
   const { name, namespace, kind } = identity;
   const instance = useId();
   const draft = useSyncExternalStore(store.subscribe, store.read);
@@ -119,6 +123,8 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const [openingEpoch] = useState(() => store.readEpoch());
   const [view, setView] = useState<EditorView>('source');
   const [againstLatest, setAgainstLatest] = useState(false);
+  // The comparison with the latest is asked for one draft: it ends with that draft, saved or undone, and with a view that is chosen.
+  if (againstLatest && draft === undefined) setAgainstLatest(false);
   const [resetting, setResetting] = useState<ResetIntent>();
   const [confirming, setConfirming] = useState(false);
   const live = useMemo(() => observed !== undefined && manifest === undefined && canDraftSource(observed.record, identity) ? observed : undefined, [observed, manifest, identity]);
@@ -128,7 +134,6 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const relation = draft === undefined ? 'clean' : !editable ? 'unavailable' :
     !sameResource(draft.baseline, current) ? 'replaced' : sameResourceRevision(draft.baseline, current) ? 'current' : 'changed';
   const compareLatest = view === 'review' && againstLatest && relation === 'changed';
-  const editableReview = editable && (relation === 'clean' || relation === 'current');
   const baseline = draft?.baseline ?? displayed;
   const baselineBody = useMemo(() => {
     if (baseline === undefined) return undefined;
@@ -158,7 +163,8 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const held = saving || waiting !== undefined;
   const editableSource = locked === undefined && !held && (editable || draft !== undefined);
   const format = current?.representation;
-  const schemaTarget = format !== undefined && (view === 'source' || editableReview) && (draft === undefined ||
+  // Review is the same document of the draft as YAML, typed in the same way whatever becomes of the object underneath: another one would open at its top and lose what is being typed. Only a comparison with the latest is another, and is only read.
+  const schemaTarget = format !== undefined && !compareLatest && (draft === undefined ||
     (relation !== 'replaced' && draft.baseline.representation.id === format.id &&
       draft.baseline.representation.revision === format.revision)) ? target : undefined;
   const assist = useResourceSchema(pluginID, schemaTarget);
@@ -166,10 +172,9 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const uri = `file:///omniview/${encodeURIComponent(pluginID)}/workload/${encodeURIComponent(instance)}/${String(epoch)}`;
   // One document for one object: a newer revision of a clean text goes into it, so that the focus, the caret and the scroll stay. An edited draft keeps its old observation.
   const { resource: documentKey, snapshot: baselineKey } = useMemo(() => documentKeys(baseline), [baseline]);
-  const comparisonKey = useMemo(() => documentKeys(compared).snapshot, [compared]);
   const sourceUri = `${uri}/${documentKey}/source.yaml`;
-  const reviewUri = editableReview ? sourceUri :
-    `${uri}/${baselineKey}/${compareLatest ? `latest/${comparisonKey}` : 'original'}/review.yaml`;
+  // The comparison is one document too: the latest object changes in it, and it stays where it was scrolled to.
+  const reviewUri = compareLatest ? `${uri}/${baselineKey}/latest/review.yaml` : sourceUri;
   const presentationSupported = CodeEditor.supportsPresentation === true;
   const ownershipBaseline = useMemo(() => presentationSupported && baseline !== undefined && (baseline === current || canDraftSource(baseline, identity))
     ? baselineBody : undefined, [baseline, baselineBody, current, identity, presentationSupported]);
@@ -219,7 +224,8 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
     }
   };
   const send = () => {
-    if (live !== undefined && saveReason === undefined) void saveDraft(pluginID, store, live, witness, identity);
+    if (live === undefined || saveReason !== undefined) return;
+    void saveDraft(pluginID, store, live, witness, identity).then(() => (store.readSave()?.kind === 'saved' ? reread?.() : undefined));
   };
   // The host's own question cannot say the warning, so it is asked here first.
   const save = () => {
@@ -238,12 +244,11 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
     store.write(undefined);
     store.renew();
     setView('source');
-    setAgainstLatest(false);
     setResetting(undefined);
   };
 
-  const mode = locked !== undefined ? READ_ONLY : draft !== undefined ? DRAFT : editable && waiting === undefined ? LIVE : READ_ONLY;
-  const readOnlyDraftReview = draft !== undefined && view === 'review' && !editableReview;
+  const mode = locked !== undefined ? READ_ONLY : draft !== undefined ? DRAFT : editable && waiting === undefined ? reread === undefined ? LIVE : LAST_READ : READ_ONLY;
+  const readOnlyDraftReview = compareLatest;
   const stateLabel = readOnlyDraftReview ? `${mode.label} · Read-only comparison` : mode.label;
   // What a Save came to is printed in the footer, not only told to a screen reader.
   const outcome: Notice | undefined =
@@ -256,9 +261,9 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const printed = outcome ?? lockedNotice ?? failedCheck;
   const notice: Notice | undefined = printed ?? (
     displayed !== undefined && displayed.coverage.kind !== 'complete' ? { icon: 'status-info', label: 'Partial read', detail: `Only part of this ${kind} was read, so it cannot be saved.` } :
-    relation === 'changed' ? { icon: 'status-warning', label: `Live ${kind} changed`, detail: 'Your draft is kept. Save applies your edits to the latest object, or compare first.' } :
+    relation === 'changed' ? { icon: 'status-warning', label: reread === undefined ? `Live ${kind} changed` : `${kind} changed`, detail: 'Your draft is kept. Save applies your edits to the latest object, or compare first.' } :
     relation === 'replaced' ? { icon: 'status-warning', label: `${kind} replaced`, detail: `Your draft belongs to the previous ${kind}.` } :
-    relation === 'unavailable' ? { icon: 'status-warning', label: 'Live source unavailable', detail: 'Your draft is kept.' } :
+    relation === 'unavailable' ? { icon: 'status-warning', label: reread === undefined ? 'Live source unavailable' : 'Source unavailable', detail: 'Your draft is kept.' } :
     checked?.kind === 'valid' ? { icon: 'status-success', label: 'Local checks passed', detail: `YAML and ${kind} identity checked locally. Nothing was sent to the cluster.` } :
     checked?.kind === 'unchanged' ? { icon: 'status-info', label: `No ${kind} fields changed`, detail: 'Only comments or formatting changed.' } :
     assist.kind === 'unavailable' ? { icon: 'status-warning', label: 'Schema assistance unavailable', detail: 'Schema validation and completions are unavailable for this source.' } : undefined);
@@ -275,7 +280,10 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
       <EditorWorkspace
         view={view}
         views={VIEWS}
-        onViewChange={setView}
+        onViewChange={(next) => {
+          setView(next);
+          setAgainstLatest(false);
+        }}
         actions={
           <>
             {ownership.picker}
@@ -316,8 +324,9 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
               original={original}
               modified={text}
               language="yaml"
-              onChange={editableReview && editableSource ? edit : undefined}
-              schema={editableReview ? schema : undefined}
+              // The comparison does not say which change was an Undo. An older text of the object, its resourceVersion with it, is not one that a person types.
+              onChange={!compareLatest && editableSource ? (next) => { edit(next, { history: true }); } : undefined}
+              schema={compareLatest ? undefined : schema}
               accessibleLabel={`${compareLatest ? `Latest ${kind} YAML comparison` : `${kind} YAML diff`} · ${name}`}
             />
           </div>

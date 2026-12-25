@@ -61,7 +61,7 @@ describe('the pages that place a point for contributors', () => {
     record.record.reference.incarnation = 'uid-1';
     if (namespace === undefined) record.record.reference.address.scope = [];
     vi.mocked(read.useKindObject).mockReturnValue({
-      state: { kind: 'loaded' }, failure: undefined, record, currentRecord: record, deleted: false, live: true, refreshing: false,
+      state: { kind: 'loaded' }, failure: undefined, record, currentRecord: record, deleted: false, unfollowed: false, live: true, refreshing: false,
       connect: vi.fn(), retry: vi.fn(), refresh: vi.fn(), deleteTarget: () => undefined, deleteGeneration: undefined,
       readableRecord: undefined, readableTarget: undefined,
     } as never);

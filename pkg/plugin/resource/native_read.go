@@ -110,6 +110,18 @@ func NativeQuery(ctx context.Context, derive *facts.Native, client dynamic.Inter
 	}, representation, selector.String(), resourcev2.MaxValueNodes)
 }
 
+// nativeGetAsList is what a List narrowed to name would have answered, read by GET: that object, or nothing when there is none.
+func nativeGetAsList(ctx context.Context, native dynamic.ResourceInterface, gvr schema.GroupVersionResource, name string) (*unstructured.UnstructuredList, error) {
+	object, err := native.Get(diag.ResourceRead(ctx, gvr, "get"), name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return &unstructured.UnstructuredList{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*object}}, nil
+}
+
 // nativeEnumerate fills one source page from native Lists.
 //
 // Each List is sized to the room the page has left, so every item it returns
@@ -184,6 +196,8 @@ func nativeEnumerate(ctx context.Context, derive *facts.Native, client dynamic.I
 	budgetFull := false
 	// serverRemaining is how many objects the API server said remain after the last List the page took, when it said.
 	var serverRemaining *int64
+	// unpaged is the length of a whole collection that a count read was answered with.
+	unpaged := 0
 acquire:
 	for calls := 0; cursor.Slot < len(slots) && len(page.Records) < int(request.PageSize) && calls < int(request.PageSize)+len(slots); {
 		slot := slots[cursor.Slot]
@@ -194,9 +208,14 @@ acquire:
 		// each List to the room left in the page lets every returned item join
 		// the page, so the token is always an exact cursor.
 		limit := min(remaining, ceiling)
-		list, err := nativeResourceClient(client, gvr, namespaced, namespace).List(diag.ResourceRead(ctx, gvr, "list"), metav1.ListOptions{
+		native := nativeResourceClient(client, gvr, namespaced, namespace)
+		list, err := native.List(diag.ResourceRead(ctx, gvr, "list"), metav1.ListOptions{
 			Limit: int64(limit), Continue: cursor.Continue, LabelSelector: selector, FieldSelector: slot.fieldSelector(),
 		})
+		// A role may allow get on an object and no list of its kind: a slot that names one object is then read by GET.
+		if apierrors.IsForbidden(err) && selector == "" && slot.name != "" && (namespace != "" || !namespaced) {
+			list, err = nativeGetAsList(ctx, native, gvr, slot.name)
+		}
 		if err != nil {
 			if apierrors.IsResourceExpired(err) || apierrors.IsGone(err) {
 				return resourcev2.SourcePage{}, resourcev2.NewError("RESET_REQUIRED", "The native source continuation has expired")
@@ -229,7 +248,12 @@ acquire:
 			if len(page.Records) > 0 {
 				break
 			}
-			return resourcev2.SourcePage{}, resourcev2.NewError("RESOURCE_LIMIT", "The complete native source page exceeds the requested page size")
+			// A server that does not page (ComponentStatuses) answers a count read with the whole collection: its length is the count. No other page is cut, since what it left out could not be asked for again.
+			if request.PageSize != 1 || request.Cursor != nil || len(slots) != 1 {
+				return resourcev2.SourcePage{}, resourcev2.NewError("RESOURCE_LIMIT", "The complete native source page exceeds the requested page size")
+			}
+			unpaged = len(list.Items)
+			list.Items = list.Items[:1]
 		}
 		if continuation != "" && continuation == cursor.Continue {
 			return resourcev2.SourcePage{}, resourcev2.NewError("RESET_REQUIRED", "The API server did not advance the native source continuation")
@@ -342,6 +366,10 @@ acquire:
 		}
 	}
 	page.Count = nativePageCount(page, request.Cursor != nil, selector == "" && len(slots) == 1 && slots[0].name == "", serverRemaining)
+	if unpaged != 0 {
+		page.Count = nativeCount("exact", int64(unpaged))
+		page.Coverage = resourcev2.Coverage{Kind: "partial", Paths: []string{}, Reason: "The API server does not page this list: only its first object is here."}
+	}
 	if err := resourcev2.ValidateSourcePage(page); err != nil {
 		return resourcev2.SourcePage{}, err
 	}

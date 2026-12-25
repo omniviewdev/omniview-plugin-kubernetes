@@ -16,6 +16,9 @@ import { authorityIssue, PLUGIN_ID, settled } from '../useKindRows';
 // dimension unrestricted), so it would list the namespace, and it is no read for a person who may get one object and not list. The host follows the collection when the plugin can (`freshness` says whether it does), so an object
 // deleted while its page is open leaves the snapshot and the page says so.
 //
+// A person may `get` an object and not `list` its kind, and the host's follow needs the list. When that binding is refused the same collection of one is asked for without following it (`updates: 'none'`), which the plugin answers
+// with a GET of the name. Such an object does not change on the page by itself (`unfollowed`): only Refresh reads it again, and it tries the followed binding too. There is no witness for it, and the host reads the stored object again before any write.
+//
 // What the host took back (a denial) is never drawn again until the host delivers again (`useFreshAnswer`: the runtime keeps a binding's data through those states), and neither is what a denial of the catalog or of the target
 // withdrew. The records of the view carry the label the host opened it with (`HostRecord.targetId`), which is the label of the acquisition: the id of the resolution that admitted the target is another one.
 
@@ -44,6 +47,10 @@ export type KindObjectView = {
   readonly deleted: boolean;
   /** The host took the object back (a denial of the read, of the catalog or of the target), and has not answered since: nothing of it is held, and a draft made of it is not to be kept. An object that is gone is `deleted`, which is a complete read without it. */
   readonly withdrawn: boolean;
+  /** The person may not list the kind: the object is read by its name alone, and the page does not follow what changes it. */
+  readonly unfollowed: boolean;
+  /** A Refresh of an `unfollowed` object was answered and nothing has been read since: the host reads a source at most once in a few seconds and answers in between as if it had. */
+  readonly unread: boolean;
   /** The host keeps the object current: the binding is ready and says it is followed. */
   readonly live: boolean;
   /** A refresh or a resynchronisation is running on an object that is shown. */
@@ -101,11 +108,36 @@ export function useKindObjectSource(kind: { readonly type: string; readonly deta
     () => (!reading || !served ? undefined : { source: 'resources', plugin: pluginID, connection, type: kind.type, scope }),
     [reading, served, pluginID, connection, kind.type, scope],
   );
-  const object = useBinding(objectBinding);
-  return { inNamespace, reading, readiness, resourceTypes, served, target, admission, binding: objectBinding, object };
+  const followKey = objectBinding === undefined ? '' : JSON.stringify(objectBinding);
+  const [refused, setRefused] = useState<{ readonly key: string; readonly generation: number } | undefined>(undefined);
+  const unfollowed = objectBinding !== undefined && refused?.key === followKey;
+  const onceBinding = useMemo<ResourcesBinding | undefined>(() => (unfollowed ? { ...objectBinding, updates: 'none' } : undefined), [unfollowed, objectBinding]);
+  const once = useBinding(onceBinding);
+  const follow = useBinding(objectBinding);
+  const { phase, error } = follow.state;
+  if (phase === 'denied' && error?.code !== 'UNAUTHORIZED') {
+    if (refused?.key !== followKey) setRefused({ key: followKey, generation: follow.generation });
+  } else if (refused !== undefined && phase === 'ready' && follow.generation > refused.generation) {
+    // As for any withdrawal (`useFreshAnswer`), only a new delivery ends it.
+    setRefused(undefined);
+  }
+
+  const object = unfollowed ? once : follow;
+  const refreshOnce = once.refresh;
+  const refreshFollow = follow.refresh;
+  // The followed binding is tried again with the person's Refresh, so that a right given meanwhile takes effect. What it answers is in its state.
+  const refresh = useCallback(() => {
+    if (!unfollowed) return refreshFollow();
+    void Promise.resolve(refreshFollow()).catch(() => undefined);
+    return refreshOnce();
+  }, [unfollowed, refreshFollow, refreshOnce]);
+  return { inNamespace, reading, readiness, resourceTypes, served, target, admission, binding: onceBinding ?? objectBinding, object, refresh, unfollowed };
 }
 
 const NO_RECORDS: readonly HostRecord[] = [];
+
+/** How long after the host answers a Refresh a read may still begin to be told, before the page says that nothing was read. The host tells no time for this. */
+const UNREAD_AFTER_MS = 500;
 
 /**
  * What a refusal of the catalog or of the target took back (a denial of the chain that admitted the read, whatever the binding still says: the runtime keeps the last catalog and target beside the error of a read again, and the binding
@@ -133,7 +165,7 @@ type ChainLatch = {
  */
 export function useKindObject(kind: { readonly kind: string; readonly type: string; readonly detail: Pick<KindDetail, 'identity'> }, { pluginID = PLUGIN_ID, connectionID, namespace, name }: UseKindObjectOptions): KindObjectView {
   'use no memo'; // The runtime can retire a live root without changing the record or the query result.
-  const { inNamespace, reading, readiness, resourceTypes, served, target, binding, object } = useKindObjectSource(kind, { pluginID, connectionID, namespace, name });
+  const { inNamespace, reading, readiness, resourceTypes, served, target, binding, object, refresh: refetchObject, unfollowed } = useKindObjectSource(kind, { pluginID, connectionID, namespace, name });
   const connected = readiness.phase === 'connected';
   // The runtime keeps a binding's data through a denial, an object that is gone and an object made again, so what the host took back is drawn again only by a delivery that follows it.
   const bindingKey = binding === undefined ? '' : JSON.stringify(binding);
@@ -165,10 +197,14 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
   const records = answer ?? NO_RECORDS;
   const record = useMemo(() => (connected ? records.find((host) => isTheObject(host, inNamespace, namespace, name)) : undefined), [connected, records, inNamespace, namespace, name]);
   // What the page has shown: an object that leaves its source view after it was on this page was deleted, and one that never was there was never found. The memory is of this object alone: a route that moves to another starts it again.
+  // It holds under one authority: the host issues another when the connection is started again, which may reach another cluster, and nothing shown before says that this one had the object.
   const identity = `${connectionID ?? ''}\n${namespace ?? ''}\n${name}`;
-  const [shown, setShown] = useState<string | undefined>(undefined);
-  if (shown !== identity && (record !== undefined || shown !== undefined)) {
-    setShown(record === undefined ? undefined : identity);
+  const authority = record?.record.reference.address.authority;
+  const [shown, setShown] = useState<{ readonly identity: string; readonly authority: string } | undefined>(undefined);
+  if (authority !== undefined) {
+    if (shown?.identity !== identity || shown.authority !== authority) setShown({ identity, authority });
+  } else if (shown !== undefined && shown.identity !== identity) {
+    setShown(undefined);
   }
   // The host's own word that there is no such object (`not-found`), or a ready answer with none, is the object's own complete read; a binding still on its way says nothing.
   const complete = connected && (record !== undefined || bound.phase === 'ready' || bound.phase === 'not-found');
@@ -187,7 +223,6 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
   const { connect, retry: retryConnection } = readiness;
   const refetchCatalog = resourceTypes.refetch;
   const refetchTarget = target.refetch;
-  const refetchObject = object.refresh;
   const catalogFailed = resourceTypes.error !== null && resourceTypes.error !== undefined;
   const targetFailed = target.error !== null && target.error !== undefined;
 
@@ -257,6 +292,19 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
   const quiet = rereading !== undefined && rereading.loading && rereading.binding === bindingKey && rereading.generation === object.generation && bound.phase === 'loading' && record !== undefined;
   const generation = object.generation;
   const phase = bound.phase;
+  // A Refresh that was answered on this delivery and has not been seen to read: neither a `loading` nor another delivery since.
+  const [answered, setAnswered] = useState<{ readonly binding: string; readonly generation: number } | undefined>(undefined);
+  if (answered !== undefined && (answered.binding !== bindingKey || answered.generation !== object.generation || bound.phase !== 'ready')) {
+    setAnswered(undefined);
+  }
+
+  // The host's events may come a moment after its answer: nothing is said of the answer before that moment is over.
+  const [quietlyAnswered, setQuietlyAnswered] = useState<typeof answered>(undefined);
+  useEffect(() => {
+    if (answered === undefined) return undefined;
+    const moment = setTimeout(() => setQuietlyAnswered(answered), UNREAD_AFTER_MS);
+    return () => clearTimeout(moment);
+  }, [answered]);
   const refresh = useCallback(async () => settled(async () => {
     setRereading(phase === 'ready' ? { binding: bindingKey, generation, loading: false } : undefined);
     try {
@@ -267,6 +315,7 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
     }
 
     setRereading((held) => (held === undefined || held.binding !== bindingKey || held.generation !== generation ? held : held.loading ? held : undefined));
+    if (phase === 'ready') setAnswered({ binding: bindingKey, generation });
   }), [refetchObject, generation, bindingKey, phase]);
   // The host reads the object again behind the one that is shown.
   const refreshing = complete && record !== undefined && bound.phase === 'loading';
@@ -293,12 +342,12 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
   // and live outlets still require the fetch to settle.
   const observed = refreshing ? undefined : admitted;
   const readable = admitted !== undefined && admitted.record.representation.id === acquired?.target.representation ? admitted : undefined;
-  const currentRecord = followed ? observed : undefined;
+  const currentRecord = followed || unfollowed ? observed : undefined;
   const displayedRecord = useMemo(() => {
     if (currentRecord === undefined || acquired === undefined ||
       !served?.capabilities.some((capability) => capability.operation === 'action')) return undefined;
-    return () => liveActionRecord(currentRecord, acquired.target.representation, name, inNamespace ? namespace : undefined);
-  }, [currentRecord, acquired, served, name, inNamespace, namespace]);
+    return () => liveActionRecord(currentRecord, acquired.target.representation, name, inNamespace ? namespace : undefined, !unfollowed);
+  }, [currentRecord, acquired, served, name, inNamespace, namespace, unfollowed]);
   let deleteTarget: KindObjectView['deleteTarget'];
   // A type the host follows publishes a witness for each member it holds and takes it back when the member leaves. The state cannot tell a following source that the host degraded (its byte budget) from one that finished, so such a type is asked
   // for the witness whatever the freshness says: where there is none the member is not known to be there.
@@ -306,7 +355,7 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
   if (observed !== undefined && acquired !== undefined && served !== undefined) {
     const target = resourceDeleteTarget(observed, acquired, served.capabilities, kind.kind, name, inNamespace ? namespace : undefined);
     if (target !== undefined) {
-      if (!watchBacked) {
+      if (!watchBacked || unfollowed) {
         deleteTarget = () => target;
       } else {
         const root = extensionRootOf(observed);
@@ -332,7 +381,9 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
     displayedRecord,
     deleteTarget,
     deleteGeneration: deleteTarget === undefined ? undefined : delivery,
-    deleted: state.kind === 'empty' && shown === identity,
+    deleted: state.kind === 'empty' && shown?.identity === identity && shown.authority === target.data?.target.authority,
+    unfollowed,
+    unread: unfollowed && answered !== undefined && quietlyAnswered === answered,
     withdrawn,
     live: followed,
     refreshing,
