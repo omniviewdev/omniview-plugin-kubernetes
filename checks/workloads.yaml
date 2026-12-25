@@ -1,16 +1,193 @@
 schema: omniview.checks/v1
 checks:
   - id: kubernetes/pod.restarts
-    version: 1.0.0
+    version: 1.1.0
     title: Pod reports more than five container restarts in total
-    description: The count is cumulative across the pod's regular containers. It does not show when they restarted.
+    description: The count is cumulative across the pod's regular containers. It does not show when they restarted. A Pod whose container is failing now is listed by that cause instead.
     category: reliability
     severity: warning
     maturity: stable
     target:
       provider: kubernetes
       type: "k8s:/pods"
-    when: self.facts.restarts > 5.0
+    needs: [body]
+    clock: 1m
+    when: >-
+      self.facts.restarts > 5.0 && !(!has(self.body.metadata.deletionTimestamp)
+      && !(has(self.body.status.phase) && self.body.status.phase in ['Succeeded', 'Failed'])
+      && ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).exists(c, (c.restartCount >= 3 && has(c.lastState) && has(c.lastState.terminated) && has(c.lastState.terminated.finishedAt) && !(has(c.lastState.terminated.reason) && c.lastState.terminated.reason == 'OOMKilled')
+        && now - timestamp(c.lastState.terminated.finishedAt) < duration('10m')) || (c.restartCount >= 2 && has(c.lastState) && has(c.lastState.terminated) && has(c.lastState.terminated.finishedAt) && has(c.lastState.terminated.reason) && c.lastState.terminated.reason == 'OOMKilled'
+        && now - timestamp(c.lastState.terminated.finishedAt) < duration('1h'))))
+    tests:
+      fires: [fixtures/pod-problems.fires.yaml]
+      clears: [fixtures/pod-problems.clears.yaml]
+      unknown: [fixtures/pod-problems.unknown.yaml]
+  - id: kubernetes/pod.image-pull
+    version: 1.0.0
+    title: A container's image cannot be pulled
+    description: The kubelet cannot get an image of the Pod, so its container does not start. Check the name and tag of the image, and the pull secret.
+    category: availability
+    severity: error
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:/pods"
+    needs: [body]
+    clock: 1m
+    when: >-
+      !has(self.body.metadata.deletionTimestamp)
+      && !(has(self.body.status.phase) && self.body.status.phase in ['Succeeded', 'Failed'])
+      && now - timestamp(self.body.metadata.creationTimestamp) > duration('1m')
+      && ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).exists(c, has(c.state) && has(c.state.waiting) && has(c.state.waiting.reason) && c.state.waiting.reason in ['ImagePullBackOff', 'ErrImagePull', 'InvalidImageName', 'ErrImageNeverPull'])
+    evidence:
+      container: >-
+        ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).filter(c, has(c.state) && has(c.state.waiting) && has(c.state.waiting.reason) && c.state.waiting.reason in ['ImagePullBackOff', 'ErrImagePull', 'InvalidImageName', 'ErrImageNeverPull'])[0].name
+      image: >-
+        ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).filter(c, has(c.state) && has(c.state.waiting) && has(c.state.waiting.reason) && c.state.waiting.reason in ['ImagePullBackOff', 'ErrImagePull', 'InvalidImageName', 'ErrImageNeverPull'])[0].image
+      reason: >-
+        ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).filter(c, has(c.state) && has(c.state.waiting) && has(c.state.waiting.reason) && c.state.waiting.reason in ['ImagePullBackOff', 'ErrImagePull', 'InvalidImageName', 'ErrImageNeverPull'])[0].state.waiting.reason
+      ownerKind: >-
+        has(self.body.metadata.ownerReferences) && self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller).size() > 0 ? self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller)[0].kind : ''
+      ownerName: >-
+        has(self.body.metadata.ownerReferences) && self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller).size() > 0 ? self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller)[0].name : ''
+    message: 'The image {evidence.image} of container {evidence.container} cannot be pulled ({evidence.reason}).'
+    tests:
+      fires: [fixtures/pod-problems.fires.yaml]
+      clears: [fixtures/pod-problems.clears.yaml]
+      unknown: [fixtures/pod-problems.unknown.yaml]
+  - id: kubernetes/pod.container-config
+    version: 1.0.0
+    title: A container cannot be created
+    description: Something a container needs to be created is missing or wrong, such as a Secret, a ConfigMap, a key of one or the command.
+    category: availability
+    severity: error
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:/pods"
+    needs: [body]
+    clock: 1m
+    when: >-
+      !has(self.body.metadata.deletionTimestamp)
+      && !(has(self.body.status.phase) && self.body.status.phase in ['Succeeded', 'Failed'])
+      && now - timestamp(self.body.metadata.creationTimestamp) > duration('1m')
+      && ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).exists(c, has(c.state) && has(c.state.waiting) && has(c.state.waiting.reason) && c.state.waiting.reason in ['CreateContainerConfigError', 'CreateContainerError', 'RunContainerError'])
+    evidence:
+      container: >-
+        ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).filter(c, has(c.state) && has(c.state.waiting) && has(c.state.waiting.reason) && c.state.waiting.reason in ['CreateContainerConfigError', 'CreateContainerError', 'RunContainerError'])[0].name
+      reason: >-
+        ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).filter(c, has(c.state) && has(c.state.waiting) && has(c.state.waiting.reason) && c.state.waiting.reason in ['CreateContainerConfigError', 'CreateContainerError', 'RunContainerError'])[0].state.waiting.reason
+      detail: >-
+        ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).filter(c, has(c.state) && has(c.state.waiting) && has(c.state.waiting.reason) && c.state.waiting.reason in ['CreateContainerConfigError', 'CreateContainerError', 'RunContainerError']).map(c, has(c.state.waiting.message) ? c.state.waiting.message : c.state.waiting.reason)[0]
+      ownerKind: >-
+        has(self.body.metadata.ownerReferences) && self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller).size() > 0 ? self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller)[0].kind : ''
+      ownerName: >-
+        has(self.body.metadata.ownerReferences) && self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller).size() > 0 ? self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller)[0].name : ''
+    message: 'Container {evidence.container} cannot be started: {evidence.detail}'
+    tests:
+      fires: [fixtures/pod-problems.fires.yaml]
+      clears: [fixtures/pod-problems.clears.yaml]
+      unknown: [fixtures/pod-problems.unknown.yaml]
+  - id: kubernetes/pod.crash-loop
+    version: 1.0.0
+    title: A container keeps stopping
+    description: A container has stopped and been started again three times or more, the last time within ten minutes. Its log says why.
+    category: availability
+    severity: error
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:/pods"
+    needs: [body]
+    clock: 1m
+    when: >-
+      !has(self.body.metadata.deletionTimestamp)
+      && !(has(self.body.status.phase) && self.body.status.phase in ['Succeeded', 'Failed'])
+      && ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).exists(c, c.restartCount >= 3 && has(c.lastState) && has(c.lastState.terminated) && has(c.lastState.terminated.finishedAt) && !(has(c.lastState.terminated.reason) && c.lastState.terminated.reason == 'OOMKilled')
+        && now - timestamp(c.lastState.terminated.finishedAt) < duration('10m'))
+    evidence:
+      container: >-
+        ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).filter(c, c.restartCount >= 3 && has(c.lastState) && has(c.lastState.terminated) && has(c.lastState.terminated.finishedAt) && !(has(c.lastState.terminated.reason) && c.lastState.terminated.reason == 'OOMKilled')
+        && now - timestamp(c.lastState.terminated.finishedAt) < duration('10m'))[0].name
+      restarts: >-
+        ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).filter(c, c.restartCount >= 3 && has(c.lastState) && has(c.lastState.terminated) && has(c.lastState.terminated.finishedAt) && !(has(c.lastState.terminated.reason) && c.lastState.terminated.reason == 'OOMKilled')
+        && now - timestamp(c.lastState.terminated.finishedAt) < duration('10m'))[0].restartCount
+      exitCode: >-
+        ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).filter(c, c.restartCount >= 3 && has(c.lastState) && has(c.lastState.terminated) && has(c.lastState.terminated.finishedAt) && !(has(c.lastState.terminated.reason) && c.lastState.terminated.reason == 'OOMKilled')
+        && now - timestamp(c.lastState.terminated.finishedAt) < duration('10m'))[0].lastState.terminated.exitCode
+      ownerKind: >-
+        has(self.body.metadata.ownerReferences) && self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller).size() > 0 ? self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller)[0].kind : ''
+      ownerName: >-
+        has(self.body.metadata.ownerReferences) && self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller).size() > 0 ? self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller)[0].name : ''
+    message: 'Container {evidence.container} keeps stopping: {evidence.restarts} restarts, the last with exit code {evidence.exitCode}.'
+    tests:
+      fires: [fixtures/pod-problems.fires.yaml]
+      clears: [fixtures/pod-problems.clears.yaml]
+      unknown: [fixtures/pod-problems.unknown.yaml]
+  - id: kubernetes/pod.oom-killed
+    version: 1.0.0
+    title: A container is killed for its memory again and again
+    description: A container was killed because memory ran out and started again. Its memory limit is too low for what it does, or it leaks.
+    category: availability
+    severity: error
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:/pods"
+    needs: [body]
+    clock: 1m
+    when: >-
+      !has(self.body.metadata.deletionTimestamp)
+      && !(has(self.body.status.phase) && self.body.status.phase in ['Succeeded', 'Failed'])
+      && ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).exists(c, c.restartCount >= 2 && has(c.lastState) && has(c.lastState.terminated) && has(c.lastState.terminated.finishedAt) && has(c.lastState.terminated.reason) && c.lastState.terminated.reason == 'OOMKilled'
+        && now - timestamp(c.lastState.terminated.finishedAt) < duration('1h'))
+    evidence:
+      container: >-
+        ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).filter(c, c.restartCount >= 2 && has(c.lastState) && has(c.lastState.terminated) && has(c.lastState.terminated.finishedAt) && has(c.lastState.terminated.reason) && c.lastState.terminated.reason == 'OOMKilled'
+        && now - timestamp(c.lastState.terminated.finishedAt) < duration('1h'))[0].name
+      restarts: >-
+        ((has(self.body.status.initContainerStatuses) ? self.body.status.initContainerStatuses : []) + (has(self.body.status.containerStatuses) ? self.body.status.containerStatuses : [])).filter(c, c.restartCount >= 2 && has(c.lastState) && has(c.lastState.terminated) && has(c.lastState.terminated.finishedAt) && has(c.lastState.terminated.reason) && c.lastState.terminated.reason == 'OOMKilled'
+        && now - timestamp(c.lastState.terminated.finishedAt) < duration('1h'))[0].restartCount
+      ownerKind: >-
+        has(self.body.metadata.ownerReferences) && self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller).size() > 0 ? self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller)[0].kind : ''
+      ownerName: >-
+        has(self.body.metadata.ownerReferences) && self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller).size() > 0 ? self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller)[0].name : ''
+    message: 'Container {evidence.container} was killed because memory ran out; {evidence.restarts} restarts.'
+    tests:
+      fires: [fixtures/pod-problems.fires.yaml]
+      clears: [fixtures/pod-problems.clears.yaml]
+      unknown: [fixtures/pod-problems.unknown.yaml]
+  - id: kubernetes/pod.unschedulable
+    version: 1.0.0
+    title: No node can take the Pod
+    description: The scheduler has found no node for the Pod for five minutes or longer, so none of its containers runs.
+    category: availability
+    severity: error
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:/pods"
+    needs: [body]
+    clock: 1m
+    when: >-
+      !has(self.body.metadata.deletionTimestamp)
+      && !(has(self.body.status.phase) && self.body.status.phase in ['Succeeded', 'Failed'])
+      && has(self.body.status.conditions)
+      && self.body.status.conditions.exists(c, c.type == 'PodScheduled' && c.status == 'False' && has(c.reason) && c.reason == 'Unschedulable' && has(c.lastTransitionTime)
+        && now - timestamp(c.lastTransitionTime) > duration('5m'))
+    evidence:
+      detail: >-
+        self.body.status.conditions.filter(c, c.type == 'PodScheduled' && c.status == 'False' && has(c.reason) && c.reason == 'Unschedulable' && has(c.lastTransitionTime)
+        && now - timestamp(c.lastTransitionTime) > duration('5m')).map(c, has(c.message) ? c.message : c.reason)[0]
+      ownerKind: >-
+        has(self.body.metadata.ownerReferences) && self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller).size() > 0 ? self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller)[0].kind : ''
+      ownerName: >-
+        has(self.body.metadata.ownerReferences) && self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller).size() > 0 ? self.body.metadata.ownerReferences.filter(o, has(o.controller) && o.controller)[0].name : ''
+    message: 'No node can take the Pod: {evidence.detail}'
+    tests:
+      fires: [fixtures/pod-problems.fires.yaml]
+      clears: [fixtures/pod-problems.clears.yaml]
+      unknown: [fixtures/pod-problems.unknown.yaml]
   - id: kubernetes/deployment.paused
     version: 1.0.0
     title: Deployment rollout is paused
