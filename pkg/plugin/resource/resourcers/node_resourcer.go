@@ -108,6 +108,8 @@ func (n *NodeResourcer) GetActions(
 				Label:   "Drain Node",
 			},
 			ParamsSchema: &sdkaction.Schema{
+				// A person is not asked again after this form, so what the run does stands in it.
+				Description: "Evicts the node's Pods; workloads can stop.",
 				Properties: map[string]sdkaction.SchemaProperty{
 					"gracePeriodSeconds": {Type: sdkaction.SchemaInteger, Title: "Grace period (s)", Minimum: sdkaction.Number("-1"), Maximum: sdkaction.Number("9223372036854775807"), Description: "Seconds that a pod has to stop. Default: each pod's own."},
 					"ignoreDaemonSets":   {Type: sdkaction.SchemaBoolean, Title: "Ignore DaemonSets", Default: json.RawMessage(`true`), Description: "Skips DaemonSet pods."},
@@ -134,6 +136,7 @@ func (n *NodeResourcer) GetActions(
 				Label:   "Add Taint",
 			},
 			ParamsSchema: &sdkaction.Schema{
+				Description: "NoExecute evicts Pods that do not tolerate it.",
 				Properties: map[string]sdkaction.SchemaProperty{
 					"key":    {Type: sdkaction.SchemaString, MinLength: new(uint64(1))},
 					"value":  {Type: sdkaction.SchemaString},
@@ -158,6 +161,7 @@ func (n *NodeResourcer) GetActions(
 				Label:   "Remove Taint",
 			},
 			ParamsSchema: &sdkaction.Schema{
+				Description: "With no effect, every taint with the key goes.",
 				Properties: map[string]sdkaction.SchemaProperty{
 					"key":    {Type: sdkaction.SchemaString, MinLength: new(uint64(1))},
 					"effect": {Type: sdkaction.SchemaString, Enum: []string{"NoSchedule", "PreferNoSchedule", "NoExecute"}},

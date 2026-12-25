@@ -57,7 +57,7 @@ func (d *DeploymentResourcer) GetActions(
 			Presentation: &sdkaction.Presentation{Primary: true, Palette: new(true), Agent: nil},
 			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 			Streaming:    true,
-			Confirmation: rolloutRestartConfirmation("Deployment"),
+			Confirmation: rolloutRestartConfirmation(),
 		},
 		{
 			ID:           "rollout-restart",
@@ -70,7 +70,7 @@ func (d *DeploymentResourcer) GetActions(
 			Group:        "rollout",
 			Order:        20,
 			Presentation: &sdkaction.Presentation{Primary: false, Palette: new(false), Agent: nil},
-			Confirmation: rolloutRestartConfirmation("Deployment"),
+			Confirmation: rolloutRestartConfirmation(),
 			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 			Preview:      sdkaction.PreviewDryRun,
 		},

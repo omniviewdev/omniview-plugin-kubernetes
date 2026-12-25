@@ -46,6 +46,7 @@ func podExecActionDescriptor() sdkaction.Descriptor {
 			Label:   "Run Command",
 		},
 		ParamsSchema: &sdkaction.Schema{
+			Description: "May keep running after the timeout.",
 			Properties: map[string]sdkaction.SchemaProperty{
 				"command":   {Type: sdkaction.SchemaArray, Items: &sdkaction.SchemaProperty{Type: sdkaction.SchemaString}, Description: "Program and arguments. No shell is implied."},
 				"container": {Type: sdkaction.SchemaString, Description: "The Pod's default container when none is named."},
