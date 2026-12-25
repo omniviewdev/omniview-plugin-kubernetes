@@ -57,6 +57,8 @@ type ClientSet struct {
 	// StreamingClientset borrows the same generation without finite resource budgets.
 	StreamingClientset  *kubernetes.Clientset
 	StreamingHTTPClient *http.Client
+	// WriteRefusal says why the clients may no longer write, and nil while they may. It is nil where nothing can take that away.
+	WriteRefusal func() error
 	// Credential is the generation's hold on the credential broker. It is nil while the broker is off. DestroyClient closes it.
 	Credential CredentialHold
 
