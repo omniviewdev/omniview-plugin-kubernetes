@@ -369,7 +369,8 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
 
   const total = entries.reduce((sum, entry) => sum + entry.size, 0);
   const changed = itemsOf(draft).length;
-  const shown = filter === '' ? rows : rows.filter((row) => (row.item?.key ?? row.entry?.key ?? '').toLowerCase().includes(filter.toLowerCase()));
+  // A key that is open for editing stays, whatever it is named while the name is typed.
+  const shown = filter === '' ? rows : rows.filter((row) => editing.has(row.id) || (row.item?.key ?? row.entry?.key ?? '').toLowerCase().includes(filter.toLowerCase()));
   /** The control that opens a key in the viewer: for a key that reads as PEM and that the cluster holds as the person sees it (the sheet says what the cluster holds, never an unsaved edit). */
   const inspectOf = (row: Row): Inspect | undefined => {
     const key = row.entry?.key;

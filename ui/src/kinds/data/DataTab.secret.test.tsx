@@ -212,6 +212,32 @@ describe('editing a key', () => {
     await waitFor(() => { expect(screen.getByText('Saved')).toBeInTheDocument(); });
   });
 
+  it('is typed into one document whatever its text reads as, and no part of the value is in the document\'s address or in a log', async () => {
+    const logged = ['log', 'info', 'warn', 'error', 'debug'].map((level) => vi.spyOn(console, level as 'log'));
+    open();
+    await settled();
+    await press('Edit password', card('password'));
+    const field = () => within(card('password')).getByRole<HTMLTextAreaElement>('textbox', { name: 'Value of password' });
+    const address = field().dataset.uri;
+    field().focus();
+    fireEvent.change(field(), { target: { value: '' } });
+    const languages = new Set<string>();
+    for (const character of 'token: zq7\nEND') {
+      fireEvent.change(field(), { target: { value: `${field().value}${character}` } });
+      expect(field()).toHaveFocus();
+      expect(field().dataset.uri).toBe(address);
+      languages.add(field().dataset.language ?? '');
+    }
+
+    expect(languages).toContain('yaml');
+    expect(languages).toContain('text');
+    expect(field()).toHaveValue('token: zq7\nEND');
+    for (const part of [HELD.password, 'zq7']) {
+      expect(decodeURIComponent(address ?? '')).not.toContain(part);
+      expect(JSON.stringify(logged.map((spy) => spy.mock.calls))).not.toContain(part);
+    }
+  });
+
   it('keeps the values of a Secret covered in the review until a press asks to see them', async () => {
     open();
     await settled();

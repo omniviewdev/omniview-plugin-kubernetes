@@ -1,6 +1,6 @@
 import { Button, CodeEditor, ConfirmDialog, DiffEditor, EditorWorkspace, ErrorBody, Icon, IconButton, Notice as Warning, tip, type EditorView, type IconName } from '@omniviewdev/kit';
 import { exactBody, extensionRootOf, type ExtensionRootV1, type HostRecord, type ResolvedResourceTarget, type ResourceRecord, type Value } from '@omniviewdev/runtime/ui/v2';
-import { useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
 import { VALUES_ELSEWHERE } from '../../data/manifest';
 import { dataActions } from '../../data/save';
@@ -14,6 +14,9 @@ import { canDraftSource, checkResourceSource, resourceSourceBody, printSource, t
 import { sameResource, sameResourceRevision } from './sourceIdentity';
 import { useResourceSchema } from './useResourceSchema';
 import styles from './WorkloadEditor.module.css';
+
+/** How many clean texts an Undo is recognised against. One that is put back stands on the Undo stack again, so Undo does not go further than the last one. */
+const SHOWN_TEXTS = 8;
 
 const VIEWS = [{ value: 'source', label: 'YAML' }, { value: 'review', label: 'Review changes' }] as const;
 
@@ -63,9 +66,8 @@ type Props = {
 function documentKeys(record: ResourceRecord | undefined) {
   if (record === undefined) return { resource: 'unavailable', snapshot: 'unavailable' };
   const { address, incarnation } = record.reference;
-  const resource = encodeURIComponent(JSON.stringify([
-    address.provider, address.authority, address.type, address.id, address.scope[0]?.value, incarnation,
-  ]));
+  // The object's own, as `sameResource` takes it: a connection that is opened again keeps the document.
+  const resource = encodeURIComponent(JSON.stringify([address.provider, address.type, address.id, address.scope[0]?.value, incarnation]));
   const snapshot = encodeURIComponent(JSON.stringify([record.sourceRevision, record.representation.id, record.representation.revision]));
   return { resource, snapshot: `${resource}/${snapshot}` };
 }
@@ -134,7 +136,21 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   }, [baseline, manifest, identity]);
   const baselineText = useMemo(() => draft?.original ?? (baselineBody === undefined ? '' : printSource(baselineBody)),
     [baselineBody, draft?.original]);
-  const text = waiting?.text ?? draft?.text ?? baselineText;
+  // Undo in that document can give an older revision's text back. That is no edit of the person's: the current text is put back, after `undone` has shown the old
+  // one for one render, so that the editor sees its value change. `shown` holds the last clean texts; a change that is put back is one Undo away from them.
+  const [undone, setUndone] = useState<string>();
+  const [shown] = useState(() => new Set<string>());
+  // The second render comes after the commit that showed the old text: the editor's own effect has seen it by then, and a microtask queued here follows that commit.
+  useEffect(() => {
+    if (undone !== undefined) queueMicrotask(() => { setUndone(undefined); });
+  }, [undone]);
+  const text = waiting?.text ?? draft?.text ?? undone ?? baselineText;
+  useLayoutEffect(() => {
+    if (draft !== undefined) return;
+    shown.delete(text);
+    shown.add(text);
+    if (shown.size > SHOWN_TEXTS) shown.delete(shown.values().next().value!);
+  }, [draft, text, shown]);
   const compared = compareLatest ? current : undefined;
   const original = useMemo(() => compared === undefined ? baselineText : printSource(resourceSourceBody(compared, identity)),
     [baselineText, compared, identity]);
@@ -148,10 +164,10 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const assist = useResourceSchema(pluginID, schemaTarget);
   const schema = assist.kind === 'available' ? assist.schema : undefined;
   const uri = `file:///omniview/${encodeURIComponent(pluginID)}/workload/${encodeURIComponent(instance)}/${String(epoch)}`;
-  // A watch update replaces the clean model, not its undo history. An edited draft keeps its old observation.
-  const { resource: ownershipDocumentKey, snapshot: baselineKey } = useMemo(() => documentKeys(baseline), [baseline]);
+  // One document for one object: a newer revision of a clean text goes into it, so that the focus, the caret and the scroll stay. An edited draft keeps its old observation.
+  const { resource: documentKey, snapshot: baselineKey } = useMemo(() => documentKeys(baseline), [baseline]);
   const comparisonKey = useMemo(() => documentKeys(compared).snapshot, [compared]);
-  const sourceUri = `${uri}/${baselineKey}/source.yaml`;
+  const sourceUri = `${uri}/${documentKey}/source.yaml`;
   const reviewUri = editableReview ? sourceUri :
     `${uri}/${baselineKey}/${compareLatest ? `latest/${comparisonKey}` : 'original'}/review.yaml`;
   const presentationSupported = CodeEditor.supportsPresentation === true;
@@ -163,7 +179,7 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const ownership = useFieldOwnershipLens({
     active: view === 'source',
     baseline: ownershipBaseline,
-    documentKey: ownershipDocumentKey,
+    documentKey,
     value: text,
     foldSource,
   });
@@ -181,9 +197,14 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const checked = draft?.check;
   const checkLabel = checked?.kind === 'invalid' ? 'Retry check' : 'Check changes';
 
-  const edit = (next: string) => {
+  // `change` says that an Undo or a Redo made the text. A kit that does not say it gives no text back: all it reports is the person's.
+  const edit = (next: string, change?: { readonly history: boolean }) => {
     const existing = store.read();
     if (existing?.text === next) return;
+    if (existing === undefined && change?.history === true && shown.has(next)) {
+      setUndone(next);
+      return;
+    }
     store.writeSave(undefined);
     const opening = existing?.baseline ?? displayed;
     if (opening === undefined) return;
