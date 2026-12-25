@@ -11,7 +11,7 @@ export const CHARTS_PAGE = 'helm-charts', CHART_PAGE = 'helm-chart';
 export const CHART_TYPE = 'helm:charts';
 
 /** One chart everywhere. `source`: `repo:<name>` or `oci:<host>/<path>`. */
-export type ChartRef = { readonly source: string; readonly name: string; readonly version?: string | undefined; readonly digest?: string | undefined };
+export type ChartRef = { readonly source: string; /** Which address the repository has that is meant. */ readonly mark?: string | undefined; readonly name: string; readonly version?: string | undefined; readonly digest?: string | undefined };
 const REGISTRY = 'oci:';
 export const isRegistry = (source: string) => source.startsWith(REGISTRY);
 /** A part of the path of a registry can be a token. Then `***` stands for it, and a hash at the end of the id tells two apart that are shown alike. */
@@ -20,21 +20,23 @@ export const isMasked = (source: string) => masked.test(source);
 const placeOf = (source: string) => source.replace(/^(repo|oci):/, '');
 export const sourceLabel = (source: string) => placeOf(isMasked(source) ? source.slice(0, -13) : source);
 const filled = (params: Readonly<Record<string, string | undefined>>) => Object.fromEntries(Object.entries(params).filter((entry): entry is [string, string] => !!entry[1]));
-export const chartTarget = ({ source, name, version }: ChartRef, more: Params = {}) => ({ page: CHART_PAGE, params: filled({ source, name, version, ...more }) });
+/** What a link says of the address of a source. A registry has it in its id. */
+export const markOf = (source: string, mark: string | undefined) => isRegistry(source) ? undefined : mark || undefined;
+export const chartTarget = ({ source, mark, name, version }: ChartRef, more: Params = {}) => ({ page: CHART_PAGE, params: filled({ source, mark, name, version, ...more }) });
 const addressOf = ({ source, name }: ChartRef) => isRegistry(source) ? `oci://${placeOf(source)}/${name}` : `${placeOf(source)}/${name}`;
 /** The arguments of the Helm client for this chart. */
 export const helmArguments = (ref: ChartRef) => `${addressOf(ref)}${ref.version ? ` --version ${ref.version}` : ''}`;
 /** The install with this chart chosen. The digest is that of the package which a person looked at. */
-export const installTarget = (ref: ChartRef) => ({ page: INSTALL_PAGE, params: filled({ ...(isRegistry(ref.source) ? { reference: addressOf(ref) } : { repository: sourceLabel(ref.source), chart: ref.name }), version: ref.version, digest: ref.digest }) });
+export const installTarget = (ref: ChartRef) => ({ page: INSTALL_PAGE, params: filled({ ...(isRegistry(ref.source) ? { reference: addressOf(ref) } : { repository: sourceLabel(ref.source), mark: ref.mark, chart: ref.name }), version: ref.version, digest: ref.digest }) });
 /** What an address chose, with what a person picked instead. The digest of the address is that of its chart alone. */
 export function withPicked(given: Choice, picked: Partial<Choice>): Choice {
-  const other = (['source', 'repository', 'chart', 'version', 'reference', 'tag'] as const).some(key => picked[key] !== undefined && picked[key] !== given[key]);
+  const other = (['source', 'repository', 'mark', 'chart', 'version', 'reference', 'tag'] as const).some(key => picked[key] !== undefined && picked[key] !== given[key]);
   return { ...given, ...(other ? { digest: '' } : {}), ...picked };
 }
-/** The chart that an address chose for an install. */
+/** The chart that an address chose for an install. A name without the mark of its address says nothing: the person chooses the repository. */
 export function choiceIn(params: Params, picked: Partial<Choice>): Choice {
-  const { reference = '', repository = '', chart = '', version = '', digest = '' } = params;
-  return withPicked({ source: reference ? 'oci' : 'repository', repository, chart, version: reference ? '' : version, reference, tag: reference ? version : '', digest }, picked);
+  const { reference = '', mark = '', chart = '', version = '', digest = '' } = params, repository = mark ? params.repository ?? '' : '';
+  return withPicked({ source: reference ? 'oci' : 'repository', repository, mark, chart, version: reference ? '' : version, reference, tag: reference ? version : '', digest }, picked);
 }
 
 const oneOf = <T extends string>(field: unknown, ...words: readonly T[]) => words.find(word => word === field);
@@ -54,7 +56,7 @@ export const isFault = (state: SourceState) => state !== 'ready' && state !== 'r
 export type Installs = 'known' | 'partial' | 'unknown';
 export type CatalogSource = { readonly id: string; readonly label: string; readonly state: SourceState; readonly charts: number; readonly matched: number; readonly fetched?: string | undefined };
 export type CatalogChart = {
-  readonly key: string; readonly source: string; /** The source as a person knows it. */ readonly label: string; readonly name: string; readonly version: string; readonly app?: string | undefined; readonly about?: string | undefined; readonly library: boolean; readonly deprecated: boolean;
+  readonly key: string; readonly source: string; readonly mark?: string | undefined; /** The source as a person knows it. */ readonly label: string; readonly name: string; readonly version: string; readonly app?: string | undefined; readonly about?: string | undefined; readonly library: boolean; readonly deprecated: boolean;
   readonly created?: string | undefined; readonly versions: number; readonly installed: number; readonly update: boolean;
 };
 export type CatalogPage = { readonly charts: readonly CatalogChart[]; readonly matched: number; readonly total: number; readonly next?: number | undefined; readonly snapshot: string; readonly installs: Installs; readonly sources: readonly CatalogSource[] };
@@ -62,13 +64,13 @@ export type CatalogPage = { readonly charts: readonly CatalogChart[]; readonly m
 export function catalogOf(body: unknown): CatalogPage | undefined {
   const fields = members(body), snapshot = textOf(fields?.snapshot), installs = oneOf(fields?.installs, 'known', 'partial', 'unknown');
   if (!fields || !snapshot || !installs || !Array.isArray(fields.charts)) return undefined;
-  const labels = new Map(each(fields.sources, item => ({ id: textOf(item.id), label: textOf(item.label) })).map(({ id, label }) => [id, label]));
+  const known = new Map(each(fields.sources, item => ({ id: textOf(item.id), label: textOf(item.label), mark: textOf(item.mark) })).map(item => [item.id, item]));
   const next = fields.next === undefined ? undefined : count(fields.next);
   return {
     snapshot, installs, matched: count(fields.matched), total: count(fields.total), next: next || undefined,
     charts: each(fields.charts, item => {
       const source = textOf(item.source), name = textOf(item.name), version = textOf(item.version);
-      return source && name && version ? { key: `${source}/${name}`, source, label: labels.get(source) ?? sourceLabel(source), name, version, app: textOf(item.appVersion), about: textOf(item.description), library: item.type === 'library', deprecated: yes(item.deprecated),
+      return source && name && version ? { key: `${source}/${name}`, source, mark: markOf(source, known.get(source)?.mark), label: known.get(source)?.label ?? sourceLabel(source), name, version, app: textOf(item.appVersion), about: textOf(item.description), library: item.type === 'library', deprecated: yes(item.deprecated),
         created: instant(item.created), versions: count(item.versions), installed: count(item.installed), update: yes(item.update) } : undefined;
     }),
     sources: each(fields.sources, item => {
@@ -86,19 +88,21 @@ const fitsOf = (field: unknown): Fits => oneOf(field, 'yes', 'no', 'unstated') ?
 export type ChartVersion = { readonly version: string; readonly app?: string | undefined; readonly kube?: string | undefined; readonly fits: Fits; readonly created?: string | undefined; readonly deprecated: boolean; readonly installed: number };
 /** A release of a chart of this name. Which source it is from is another question (`homeOf`). */
 export type InstalledRelease = { readonly namespace: string; readonly name: string; readonly version: string; readonly app?: string | undefined };
-export type ChartVersions = { readonly state: SourceState; readonly items: readonly ChartVersion[]; readonly total: number; /** The registry stopped before the end of its list. */ readonly partial: boolean; readonly installs: Installs; readonly releases: readonly InstalledRelease[]; /** Those of the source, to show. */ readonly address: string; readonly label?: string | undefined };
+export type ChartVersions = { readonly state: SourceState; readonly items: readonly ChartVersion[]; readonly total: number; /** The registry stopped before the end of its list. */ readonly partial: boolean; readonly installs: Installs; readonly releases: readonly InstalledRelease[]; /** Those of the source, to show. */ readonly address: string; readonly mark: string; readonly label?: string | undefined };
 export function versionsOf(body: unknown): ChartVersions | undefined {
   const fields = members(body), state = oneOf(fields?.state, ...states), installs = oneOf(fields?.installs, 'known', 'partial', 'unknown');
   if (!fields || !state || !installs) return undefined;
   return {
-    state, installs, address: textOf(fields.address) ?? '', label: textOf(fields.label), total: count(fields.total), partial: yes(fields.partial),
+    state, installs, address: textOf(fields.address) ?? '', mark: textOf(fields.mark) ?? '', label: textOf(fields.label), total: count(fields.total), partial: yes(fields.partial),
     items: each(fields.versions, item => { const version = textOf(item.version); return version ? { version, app: textOf(item.appVersion), kube: textOf(item.kubeVersion), fits: fitsOf(item.fits), created: instant(item.created), deprecated: yes(item.deprecated), installed: count(item.installed) } : undefined; }),
     releases: each(fields.releases, item => { const namespace = textOf(item.namespace), name = textOf(item.name), version = textOf(item.version); return namespace && name && version ? { namespace, name, version, app: textOf(item.appVersion) } : undefined; }),
   };
 }
+export const byName = (a: InstalledRelease, b: InstalledRelease) => a.name.localeCompare(b.name) || a.namespace.localeCompare(b.namespace);
 export const isOlder = ({ version }: InstalledRelease, next: string) => compareVersions(version, next) < 0;
-/** The version that a page shows when its address names none: the newest that is no pre-release. */
-export const newestIn = (items: readonly ChartVersion[]) => (items.find(({ version }) => !version.split('+')[0].includes('-')) ?? items[0])?.version;
+const isRelease = ({ version }: ChartVersion) => !version.split('+')[0].includes('-');
+/** The version that a page shows when its address names none: the newest that a person can take here, else the newest release. */
+export const newestIn = (items: readonly ChartVersion[]) => (items.find(item => isRelease(item) && !item.deprecated && item.fits !== 'no') ?? items.find(isRelease) ?? items[0])?.version;
 
 // ---- Contents ----
 

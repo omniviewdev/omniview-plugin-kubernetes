@@ -15,7 +15,7 @@ const MOST = 500, PAUSE = 600;
 async function askAll(plugin: string, subject: Subject, pairs: readonly Pair[], signal: AbortSignal) {
   let all: readonly Source[] | undefined;
   for (let from = 0; from === 0 || from < pairs.length; from += MOST) {
-    const charts = pairs.slice(from, from + MOST), input = jsonToValue({ charts: charts.map(({ name, version, app }) => ({ name, version, ...(app ? { appVersion: app } : {}) })) });
+    const charts = pairs.slice(from, from + MOST), input = jsonToValue({ charts: charts.map(({ name, version, app, kube }) => ({ name, version, ...(app ? { appVersion: app } : {}), ...(kube ? { kubeVersion: kube } : {}) })) });
     const found = sourcesIn(valueToJSON(await callAction({ ...requestFor(plugin, subject, 'helm.charts.newer', input), signal })), charts);
     if (!found) throw new Error('Answer not verified');
     all = all ? mergedSources(all, found) : found;

@@ -11,7 +11,7 @@ import { compareVersions, isPreRelease, versionOf } from './semver';
 
 /** What came of the read of one connected cluster. */
 export type Reading = {
-  readonly state: 'reading' | 'live' | 'read' | 'stale' | 'failed' | 'denied';
+  /** The Kubernetes that the cluster has, where it is known. */ readonly kube?: string | undefined; readonly state: 'reading' | 'live' | 'read' | 'stale' | 'failed' | 'denied';
   readonly rows: readonly ReleaseRow[];
   /** When the rows were read as a whole. */
   readonly at?: string | undefined;
@@ -53,6 +53,8 @@ export function standOf({ state, at, only, partial, connection }: Pick<Cluster, 
 }
 
 export type FleetRow = ReleaseRow & {
+  /** The Kubernetes of its cluster. */
+  readonly kube?: string | undefined;
   readonly cluster: string; readonly clusterLabel: string;
   /** When its cluster was last read, where nobody follows it now. */
   readonly since?: string | undefined;
@@ -62,7 +64,7 @@ export type FleetRow = ReleaseRow & {
   readonly search: string; readonly rank: number; readonly time: number;
 };
 const rowIn = (row: ReleaseRow, cluster: Cluster, old: boolean): FleetRow => { const { id, label, at } = cluster; return {
-  ...row, key: `${id}/${row.key}`, cluster: id, clusterLabel: label, since: old ? at : undefined, lost: old && standOf(cluster) === 'lost',
+  ...row, key: `${id}/${row.key}`, cluster: id, clusterLabel: label, kube: cluster.kube, since: old ? at : undefined, lost: old && standOf(cluster) === 'lost',
   search: [row.name, row.namespace, row.installedIn, label, row.status, rev(row.revision), chartOf(row), row.app, row.note].join(' ').toLowerCase(),
   // Of two that need the same look, the one that is known to need it now comes first.
   rank: attentionRank(standing(row)) * 2 + (old ? 1 : 0), time: row.updated ? Date.parse(row.updated) : 0,
@@ -74,7 +76,7 @@ function rowsIn(cluster: Cluster, now: string): readonly FleetRow[] {
   // Only an operation without an end can become stuck as time passes.
   const pending = waits.get(cluster.rows) ?? cluster.rows.some(({ status }) => isPending(status));
   waits.set(cluster.rows, pending);
-  const marked = pending ? markStuck(cluster.rows, now) : cluster.rows, { old } = cluster, of = JSON.stringify([cluster.id, cluster.label, old && cluster.at, old && standOf(cluster)]);
+  const marked = pending ? markStuck(cluster.rows, now) : cluster.rows, { old } = cluster, of = JSON.stringify([cluster.id, cluster.label, cluster.kube, old && cluster.at, old && standOf(cluster)]);
   const known = made.get(marked);
   if (known?.of === of) return known.rows;
   const rows = marked.map(row => rowIn(row, cluster, old)).sort(byNeed);

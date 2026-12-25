@@ -1,21 +1,31 @@
-import { EmptyState, LoadingBody, Matrix, SearchField, SegmentedControl, WorkspaceToolbar, type DataViewState, type MatrixHeader, type MatrixMark } from '@omniviewdev/kit';
+import { EmptyState, LoadingBody, Matrix, PageHeader, SearchField, SegmentedControl, Stack, Text, WorkspaceToolbar, type DataViewState, type MatrixHeader, type MatrixMark } from '@omniviewdev/kit';
 import { useCallback, useMemo } from 'react';
 
-import { ALL_RELEASES_PAGE } from '../releases';
+import { ALL_RELEASES_PAGE, VERSIONS_PAGE } from '../releases';
 import { conditionOf } from '../views/conditions';
 import type { Params } from '../views/facts';
 import styles from '../views/views.module.css';
 import { amount, plural } from '../views/words';
 
 import type { Fleet } from './clusters';
-import { standWord } from './parts';
+import { emptyOf, factsOf, standWord, useClusters } from './parts';
+import { tile, Views } from './releases';
 import { chartsIn, standOf, type FleetRow, type Homes } from './rows';
 
 const BEHIND = '#behind';
-type VersionsProps = { readonly fleet: Fleet; readonly rows: readonly FleetRow[]; readonly homes: Homes; readonly params: Params; readonly setParams: (next: Params) => void; readonly empty: DataViewState };
+type VersionsProps = { readonly fleet: Fleet; readonly rows: readonly FleetRow[]; readonly homes: Homes; readonly params: Params; readonly setParams: (next: Params) => void };
 
 /** One row for each chart, one column for each cluster, and in the cell the version that runs there. What is older than another one of the same chart that runs is marked. A cluster that gave nothing keeps its column, with the reason. */
-export function Versions({ fleet: { clusters, now }, rows, homes, params, setParams, empty }: VersionsProps) {
+export function Versions(props: VersionsProps) {
+  const { fleet, rows } = props, control = useClusters(fleet);
+  return <div className={styles.page}>
+    <PageHeader title="Chart versions" tile={{ ...tile, icon: 'list-ordered' }} facts={factsOf(fleet)} />
+    <WorkspaceToolbar label="Totals" end={<Stack direction="row" align="center" gap={8}>{control.button}<Views page={VERSIONS_PAGE} /></Stack>}><Text>{plural(rows.length, 'release')}</Text></WorkspaceToolbar>
+    <Grid {...props} empty={emptyOf(fleet, control, 'No Helm releases')} />
+    {control.sheet}
+  </div>;
+}
+function Grid({ fleet: { clusters, now }, rows, homes, params, setParams, empty }: VersionsProps & { readonly empty: DataViewState }) {
   const { lines, byChart, behind, differ } = useMemo(() => chartsIn(rows, homes), [rows, homes]);
   const needle = (params.q ?? '').trim().toLowerCase(), only = params.differs === '1';
   const shown = useMemo(() => lines.filter(line => (!only || line.differs) && line.chart.toLowerCase().includes(needle)), [lines, only, needle]);

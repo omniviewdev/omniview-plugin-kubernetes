@@ -2,7 +2,7 @@ import type { ConnectionsHostV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 
 import { useHeld } from '../held';
-import { homeIn, useChosenConnection } from '../host';
+import { homeIn, useChosenConnection, useServerVersion } from '../host';
 import { follows, listOf, plainOf, projection, releasesOf } from '../releases';
 import { snapshotOf, useAllowed, useNow } from '../source';
 
@@ -29,7 +29,7 @@ const unread: Reading = { state: 'reading', rows: [] };
 type Tell = (id: string, reading: Reading) => void;
 const Reader = memo(function Reader({ plugin, id, tell }: { readonly plugin: string; readonly id: string; readonly tell: Tell }): ReactNode {
   const list = useMemo(() => listOf(plugin, id, none), [plugin, id]), plain = useMemo(() => plainOf(plugin, id), [plugin, id]);
-  const held = useHeld(list), home = homeIn(useChosenConnection(plugin, id, 'none').chosen);
+  const held = useHeld(list), kube = useServerVersion(plugin, id), home = homeIn(useChosenConnection(plugin, id, 'none').chosen);
   const { records, state, binding } = useAllowed(held ?? plain, useMemo(() => home ? [home] : none, [home]), projection, 'there');
   const rows = useMemo(() => binding && records ? releasesOf(records, binding) : undefined, [binding, records]);
   const reading = useMemo((): Reading => {
@@ -37,12 +37,12 @@ const Reader = memo(function Reader({ plugin, id, tell }: { readonly plugin: str
     const { state: { kind, ...told }, rows: shown, partial, silent } = snapshotOf(state, rows, `list secrets in ${only ?? 'every namespace'}`);
     const at = shown.find(row => row.quiet)?.quiet, read = state.asOf ? new Date(state.asOf).toISOString() : undefined;
     const why = 'needs' in told ? `Needs ${told.needs}` : 'message' in told ? told.message : undefined;
-    const base = { rows: shown, at: at ?? read, why, only, partial };
+    const base = { rows: shown, at: at ?? read, why, only, partial, kube };
     if (kind === 'denied') return { ...base, state: 'denied' };
     if (kind === 'failed') return { ...base, state: shown.length ? 'stale' : 'failed' };
     if (kind === 'loading' || state.phase !== 'ready') return { ...base, state: state.freshness === 'stale' ? 'stale' : 'reading' };
     return { ...base, state: silent || at || state.freshness === 'stale' ? 'stale' : binding && follows(binding) && state.freshness === 'live' ? 'live' : 'read' };
-  }, [binding, rows, state]);
+  }, [binding, rows, state, kube]);
   useEffect(() => { tell(id, reading); }, [tell, id, reading]);
   // A cluster that comes back is read again. Until then its rows are the kept ones, with their age.
   useEffect(() => () => { tell(id, unread); }, [tell, id]);

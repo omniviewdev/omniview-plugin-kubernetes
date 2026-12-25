@@ -37,6 +37,8 @@ type Configured struct {
 	ID, Name string
 	// Address is one to show.
 	Address string
+	// Mark tells the whole address from another one (helmsources.AddressMark).
+	Mark string
 	// Index is where the client keeps the index. A registry has none.
 	Index string
 }
@@ -53,7 +55,7 @@ func ConfiguredRepositories() ([]Configured, error) {
 		if entry == nil {
 			continue
 		}
-		one := Configured{ID: helmsources.IDOf(entry), Name: entry.Name, Address: publicURL(entry.URL)}
+		one := Configured{ID: helmsources.IDOf(entry), Name: entry.Name, Address: publicURL(entry.URL), Mark: helmsources.AddressMark(entry.URL)}
 		if !registry.IsOCI(entry.URL) {
 			one.Index = filepath.Join(cache, helmpath.CacheIndexFile(entry.Name))
 		}
@@ -73,6 +75,9 @@ func FetchIndexed(ctx context.Context, ref host.ChartRef, url, digest string) (h
 	entry := file.Get(ref.Repository)
 	if entry == nil {
 		return host.Package{}, chartRefusal("NOT_FOUND", "source", "No repository of this name is configured.")
+	}
+	if ref.Mark != "" && ref.Mark != helmsources.AddressMark(entry.URL) {
+		return host.Package{}, chartRefusal("CONFLICT", "source", "Source changed")
 	}
 	return fetchIndexed(ctx, file, entry, ref, url, digest)
 }

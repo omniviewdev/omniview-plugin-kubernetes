@@ -10,9 +10,11 @@ import (
 
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/require"
+	helmchart "helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/repo"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
+	"github.com/omniview/kubernetes/pkg/plugin/helmsources"
 )
 
 func running(charts ...[3]string) map[string]any {
@@ -53,7 +55,7 @@ func TestTheStepToTheNewestVersion(t *testing.T) {
 		{"shop", "main", "", "1.10.2 7 unknown"},
 		{"built", "1.0.0", "", "1.0.1+build-7  patch"}, // The dash is in the build, so it is no pre-release.
 		{"early", "0.0.9", "", "  preRelease"},
-		{"old", "1.0.0", "", "1.0.1  patch deprecated listed"},
+		{"old", "1.0.0", "", "1.0.0  current deprecated listed"}, // Only the one that was given up is newer.
 		{"back", "1.0.1", "", "1.0.1  current listed"},
 		{"stranger", "1.0.0", "", ""},
 	} {
@@ -72,6 +74,47 @@ func TestTheStepToTheNewestVersion(t *testing.T) {
 		}
 		require.Equal(t, c.want, got, "%s %s %s", c.name, c.version, c.app)
 	}
+}
+
+// A page can stay open while another source takes the name of the one that it shows.
+func TestAChartIsNotReadFromAnotherSourceOfTheName(t *testing.T) {
+	l := newLab(t)
+	l.source("lab", "https://unused.invalid/charts", meta("web", "1.0.0"))
+	asked := func(mark string) map[string]any {
+		return map[string]any{"source": "repo:lab", "name": "web", "version": "1.0.0", "path": "values.yaml", "from": "0.9.0", "to": "1.0.0", "mark": mark}
+	}
+	l.must(versionsAction, asked(helmsources.AddressMark("https://unused.invalid/charts")))
+	for _, id := range []string{versionsAction, readAction, fileAction, compareAction} {
+		_, err := l.ask(id, asked(helmsources.AddressMark("https://gone.invalid/charts")))
+		require.Equal(t, "CONFLICT", resource.ErrorCode(err), id)
+	}
+}
+
+// The author gave the newest one up, and the cluster cannot take the one before it.
+func TestOnlyAVersionThatCanBeTakenIsOffered(t *testing.T) {
+	l := newLab(t)
+	with := func(name, version, kube string, deprecated bool) *repo.ChartVersion {
+		return meta(name, version, func(m *helmchart.Metadata) { m.KubeVersion, m.Deprecated = kube, deprecated })
+	}
+	l.source("lab", "https://unused.invalid",
+		with("shop", "1.4.0-rc.1", "", false), with("shop", "1.3.0", "", true), with("shop", "1.2.0", ">=1.40.0", false), with("shop", "1.1.0", ">=1.20.0", false), with("shop", "1.0.0", "", false),
+		with("ahead", "1.1.0", ">=1.40.0", false), with("ahead", "1.0.0", "", false))
+	for _, c := range []struct{ name, version, kube, want string }{
+		{"shop", "1.0.0", "v1.34.0", "1.1.0 minor true"}, {"shop", "1.0.0", "v1.41.0", "1.2.0 minor true"}, {"shop", "1.0.0", "", "1.2.0 minor true"},
+		{"shop", "1.1.0", "v1.34.0", "1.1.0 unfit true"}, {"shop", "1.2.0", "v1.41.0", "1.2.0 current true"},
+		{"ahead", "1.0.0", "v1.34.0-gke.1", "1.0.0 unfit false"}, {"ahead", "1.0.0", "v1.40.0", "1.1.0 minor false"},
+	} {
+		in := running([3]string{c.name, c.version, ""})
+		in["charts"].([]any)[0].(map[string]any)["kubeVersion"] = c.kube
+		found := l.must(newerAction, in)["sources"].([]any)[0].(map[string]any)["installed"]
+		require.Equal(t, []string{c.want}, column(found, "newest", "step", "deprecated"), "%s %s on %q", c.name, c.version, c.kube)
+	}
+	l.installs = Installs{Known: true, All: true, Releases: []helmreleases.Installed{{Namespace: "a", Name: "one", Chart: "shop", Version: "1.1.0"}, {Namespace: "a", Name: "two", Chart: "ahead", Version: "1.0.0"}}}
+	updates := func(kube string) []string {
+		return column(l.must(searchAction, map[string]any{"updates": true, "sort": "name", "kubeVersion": kube})["charts"], "name")
+	}
+	require.Empty(t, updates("v1.34.0"))
+	require.Equal(t, []string{"ahead", "shop"}, updates("v1.41.0"))
 }
 
 func TestARegistryIsComparedOnlyWithTagsThatSomebodyListed(t *testing.T) {

@@ -34,8 +34,8 @@ export function Upgrade(props: ReleaseProps) {
   const [picked, pick] = useState<Partial<Choice>>({}), [strategy, choose] = useState<Strategy>(draft?.strategy ?? 'resetThenReuse');
   const base = facts && baseOf(facts), never = facts && cannotUpgrade(facts.head);
   const choice = withPicked(draft?.choice ?? { ...nothingChosen, source: 'release', chart: base?.chart ?? '', ...chartIn(params) }, picked);
-  const sources = useSources(plugin, choice.source === 'repository' ? id : undefined, choice.repository, choice.chart);
-  const lacks = never ?? lacking(choice) ?? (sources.removed ? 'Choose a repository' : undefined);
+  const sources = useSources(plugin, choice.source === 'repository' ? id : undefined, choice);
+  const lacks = never ?? lacking(choice) ?? (sources.changed ? 'Source changed' : sources.removed ? 'Choose a repository' : undefined);
   const { step, open, chosen, text, write, checked, blocked, discard, check, guard, line, question } = useWizard({ noun: 'upgrade', icon: 'arrow-up', params, setParams: props.context.setParams, choice, lacks, draft });
 
   const options = optionsIn(params, 'upgrade'), { wait, timeout, onFailure } = options, storage = facts && storageIn(facts);

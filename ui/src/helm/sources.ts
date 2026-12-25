@@ -2,7 +2,9 @@ import { callAction, jsonToValue, runAction, useBinding, valueToJSON, type Bindi
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { count, each, instant, members, textOf } from './fields';
+import { useServerVersion } from './host';
 import { refusalOf } from './operate';
+import type { Choice } from './views/choice';
 import type { Charts, ChartVersion, Repositories, Sources, Versions } from './views/chart';
 import type { ChartFile, Found, FoundChart } from './views/charts';
 import { brief } from './views/operations';
@@ -21,7 +23,7 @@ const notFetched: Readonly<Record<string, string>> = { CONNECTION_ERROR: 'Reposi
 function versionsIn(body: unknown): { readonly items: readonly ChartVersion[]; readonly total: number } | undefined {
   const data = members(members(body)?.data);
   if (!data || !Array.isArray(data.versions)) return undefined;
-  const items = each(data.versions, item => { const version = textOf(item.version); return version ? { version, app: textOf(item.appVersion), at: instant(item.created), deprecated: item.deprecated === true, kube: textOf(item.kubeVersion), digest: textOf(item.digest) } : undefined; });
+  const items = each(data.versions, item => { const version = textOf(item.version); return version ? { version, app: textOf(item.appVersion), at: instant(item.created), deprecated: item.deprecated === true, kube: textOf(item.kubeVersion), excluded: item.excluded === true, digest: textOf(item.digest) } : undefined; });
   return { items, total: Math.max(items.length, count(data.total)) };
 }
 
@@ -63,13 +65,14 @@ export function useChartFile(plugin: string, target: HostRecord | undefined, ver
 }
 
 /** The repositories of Helm, the charts of the one that is chosen, and the versions of the chart that is chosen. */
-export function useSources(plugin: string, connection: string | undefined, repository: string, chart: string): Sources & { /** The chosen chart, as the host names it. */ readonly target: HostRecord | undefined } {
+export function useSources(plugin: string, connection: string | undefined, { repository, mark, chart }: Pick<Choice, 'repository' | 'mark' | 'chart'>): Sources & { /** The chosen chart, as the host names it. */ readonly target: HostRecord | undefined } {
   const { data, state } = useBinding(useMemo(() => connection ? source(plugin, connection, 'helm:repositories') : undefined, [plugin, connection]));
   const repositories = useMemo((): Repositories => {
     const phase = phaseOf(state);
-    return phase === 'ready' ? { state: phase, items: (data ?? []).flatMap(({ record: { body } }) => { const fields = members(body), name = textOf(fields?.name); return name ? [{ name, address: textOf(fields?.url) ?? '', registry: fields?.type === 'oci' }] : []; }) } : { state: phase };
+    return phase === 'ready' ? { state: phase, items: (data ?? []).flatMap(({ record: { body } }) => { const fields = members(body), name = textOf(fields?.name); return name ? [{ name, address: textOf(fields?.url) ?? '', mark: textOf(fields?.mark) ?? '', registry: fields?.type === 'oci' }] : []; }) } : { state: phase };
   }, [data, state]);
-  const indexed = repositories.state === 'ready' && repositories.items.some(({ name, registry }) => name === repository && !registry);
+  const place = repositories.state === 'ready' ? repositories.items.find(({ name }) => name === repository) : undefined, changed = place !== undefined && place.mark !== mark;
+  const indexed = !changed && repositories.state === 'ready' && repositories.items.some(({ name, registry }) => name === repository && !registry);
   const owner = indexed ? data?.find(({ record: { reference } }) => reference.address.id === repository) : undefined;
 
   // The host takes a reference only as it gave it, so the chart is looked up among those of its repository.
@@ -82,11 +85,12 @@ export function useSources(plugin: string, connection: string | undefined, repos
   }, [indexed, listed, found, repository]);
   const target = indexed ? found?.find(({ record: { reference } }) => reference.address.id === `${repository}/${chart}`) : undefined;
 
-  const [turn, setTurn] = useState(0), told = useRead(plugin, target, 'get-versions', {}, turn, versionsIn);
+  const [turn, setTurn] = useState(0);
+  const kube = useServerVersion(plugin, connection), here: Readonly<Record<string, string>> = kube ? { kubeVersion: kube } : {}, told = useRead(plugin, target, 'get-versions', here, turn, versionsIn);
   const versions: Versions | undefined = told && (told.refused ? { state: 'failed', reason: told.refused.message } : told.value ? { state: 'ready', ...told.value } : { state: 'reading' });
   // The charts are listed until one of them is chosen.
   const [typed, search] = useState(''), term = useSettled(typed.trim(), 250), picking = indexed && !target && (!chart || charts?.state === 'ready');
-  const matching = useRead(plugin, picking ? owner : undefined, 'list-charts', term ? { search: term } : {}, turn, foundIn);
+  const matching = useRead(plugin, picking ? owner : undefined, 'list-charts', { ...here, ...(term ? { search: term } : {}) }, turn, foundIn);
   const choices: Found | undefined = matching && (matching.refused ? { state: matching.refused.code === 'NOT_FOUND' ? 'none' : 'failed' } : matching.value ?? { state: 'reading' });
 
   const [fetched, setFetched] = useState<{ readonly of: HostRecord; /** Why it did not work. Undefined while it goes on. */ readonly fault?: string }>();
@@ -104,5 +108,5 @@ export function useSources(plugin: string, connection: string | undefined, repos
   const own = owner && fetched?.of === owner ? fetched : undefined;
   // A link can name a repository that was removed since.
   const removed = repositories.state === 'ready' && repository !== '' && !repositories.items.some(({ name }) => name === repository);
-  return { repositories, removed, charts, found: choices, search: typed, searchFor: search, target, versions, fetchAgain, fetching: own !== undefined && own.fault === undefined, fault: own?.fault };
+  return { repositories, removed, changed, charts, found: choices, search: typed, searchFor: search, target, versions, fetchAgain, fetching: own !== undefined && own.fault === undefined, fault: own?.fault };
 }

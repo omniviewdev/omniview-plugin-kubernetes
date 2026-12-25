@@ -38,7 +38,7 @@ function moveInResults(root: HTMLElement, event: KeyboardEvent) {
 }
 
 const columnsOf = (matcher: Matcher | undefined, now: string): readonly DataTableColumn<CatalogChart>[] => [
-  { id: 'name', header: 'Chart', fit: 'id', lead: 28, required: true, text: ({ name }) => name, cell: ({ source, name }) => <IdentityCell name={name} to={chartTarget({ source, name })} lead={<ChartMark name={name} />} /> },
+  { id: 'name', header: 'Chart', fit: 'id', lead: 28, required: true, text: ({ name }) => name, cell: ({ source, mark, name }) => <IdentityCell name={name} to={chartTarget({ source, mark, name })} lead={<ChartMark name={name} />} /> },
   { id: 'about', header: 'Description', fit: 'flex', text: ({ about }) => about ?? '', cell: ({ about, library, deprecated, installed, update }) => <span className={styles.about}>
     <ChartChips library={library} deprecated={deprecated}><InstalledMark installed={installed} update={update} /></ChartChips>
     <span className={styles.clip}>{about ? <Highlight text={about} matcher={matcher} /> : <MissingValue name="No description" />}</span></span> },
@@ -49,7 +49,7 @@ const columnsOf = (matcher: Matcher | undefined, now: string): readonly DataTabl
 ];
 
 function Cards({ charts, now }: { readonly charts: readonly CatalogChart[]; readonly now: string }) {
-  return <CardGrid label="Charts" items={charts} getKey={({ key }) => key} renderCard={chart => <ResourceCard title={chart.name} to={chartTarget({ source: chart.source, name: chart.name })} lead={<ChartMark name={chart.name} />}
+  return <CardGrid label="Charts" items={charts} getKey={({ key }) => key} renderCard={chart => <ResourceCard title={chart.name} to={chartTarget({ source: chart.source, mark: chart.mark, name: chart.name })} lead={<ChartMark name={chart.name} />}
     status={<Text tone="muted" variant="caption">{chart.version}</Text>} meta={chart.about ?? 'No description'}
     actions={<span className={styles.foot}><span className={styles.clip}>{[chart.label, chart.created && age(chart.created, now)].filter(Boolean).join(' · ')}</span>
       <ChartChips library={chart.library} deprecated={chart.deprecated}><InstalledMark installed={chart.installed} update={chart.update} /></ChartChips></span>} />} />;

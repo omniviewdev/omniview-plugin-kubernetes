@@ -37,7 +37,7 @@ export function Copied({ text, label, children }: { readonly text: string; reado
 
 function faultWords({ code, field, message }: Refused, source: string): { readonly title: string; readonly tone: 'warning' | 'error' } {
   switch (code) {
-    case 'CONFLICT': return { tone: 'error', title: field === '/version' ? 'Package is another chart' : 'Digest does not match' };
+    case 'CONFLICT': return { tone: 'error', title: field === '/source' ? 'Source changed' : field === '/version' ? 'Package is another chart' : 'Digest does not match' };
     case 'NOT_FOUND': return { tone: 'warning', title: field === '/source' || field === '/repository' ? 'Source removed' : field === '/name' ? 'Chart not found' : 'Version not found' };
     case 'UNAUTHORIZED': return { tone: 'warning', title: loginRefused(isRegistry(source) ? 'registry' : 'repository') };
     case 'UNAVAILABLE': case 'CONNECTION_ERROR': case 'TIMEOUT': return { tone: 'warning', title: 'Source not responding' };
@@ -55,5 +55,5 @@ export function Waiting({ children, stop }: { readonly children: string; readonl
 /** Why there is nothing to read, and what to do next. */
 export function Fault({ refused, source, retry, children }: { readonly refused: Refused; readonly source: string; readonly retry: () => void; readonly children?: ReactNode }) {
   const { title, tone } = faultWords(refused, source);
-  return <Notice tone={tone} live="status" title={title} actions={<Stack direction="row" align="center" gap={8}>{children}{refused.code !== 'CONFLICT' && <Link to={{ page: SOURCES_PAGE, params: { source } }}>Open source</Link>}<Button size="compact" icon="refresh" onClick={retry}>Retry</Button></Stack>} />;
+  return <Notice tone={tone} live="status" title={title} actions={<Stack direction="row" align="center" gap={8}>{children}{(refused.code !== 'CONFLICT' || refused.field === '/source') && <Link to={{ page: SOURCES_PAGE, params: { source } }}>Open source</Link>}<Button size="compact" icon="refresh" onClick={retry}>Retry</Button></Stack>} />;
 }

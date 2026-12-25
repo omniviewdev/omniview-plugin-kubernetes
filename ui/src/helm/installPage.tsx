@@ -46,13 +46,13 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   const connection = useMemo(() => ({ id: id ?? '', label, releaseVisual: RELEASE_VISUAL, objectVisual }), [id, label, objectVisual]);
   // A draft is a whole choice, and its digest is that of its chart alone, as with an address.
   const [picked, pick] = useState<Partial<Choice>>({}), choice = draft ? withPicked(draft.choice, picked) : choiceIn(params, picked);
-  const sources = useSources(plugin, id, choice.repository, choice.chart), { target } = sources;
+  const sources = useSources(plugin, id, choice), { target } = sources;
 
   // The one namespace that is chosen for the connection, else the one of its context, as with Helm.
   const scope = useNamespaceScope(selection), only = scope ? namespacesOf(scope) : [];
   const [typed, rename] = useState<Partial<ReleaseName>>(again ? { name: again } : {});
   const release = { name: typed.name ?? proposedName(choice), namespace: typed.namespace ?? params.namespace ?? (only.length === 1 ? only[0] : home ?? 'default') };
-  const wrong = nameFault(release.name) ?? namespaceFault(release.namespace), lacks = lacking(choice) ?? (sources.removed ? 'Choose a repository' : undefined);
+  const wrong = nameFault(release.name) ?? namespaceFault(release.namespace), lacks = lacking(choice) ?? (sources.changed ? 'Source changed' : sources.removed ? 'Choose a repository' : undefined);
   const { step, open, chosen, text, write, checked, blocked, discard, check, guard, line, question } = useWizard({ noun: 'install', icon: 'plus', params, setParams, choice, lacks, holds: wrong, draft });
 
   // A name is asked about once a person stops typing it.

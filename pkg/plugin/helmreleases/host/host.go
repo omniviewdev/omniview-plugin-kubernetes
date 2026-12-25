@@ -48,7 +48,11 @@ type Operator interface {
 }
 
 // ChartRef names one version of a chart: of a configured repository, or of a registry (oci://host/path).
-type ChartRef struct{ Repository, Chart, Reference, Version string }
+type ChartRef struct {
+	Repository, Chart, Reference, Version string
+	// Mark tells which address the repository had when it was chosen. Another repository can take the name.
+	Mark string
+}
 
 // Package is a chart as its source gave it.
 type Package struct {

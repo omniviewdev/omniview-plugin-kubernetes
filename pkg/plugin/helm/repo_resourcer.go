@@ -67,6 +67,7 @@ func repoEntryToMap(entry *repo.Entry) map[string]interface{} {
 	return map[string]interface{}{
 		"name":                     entry.Name,
 		"url":                      publicURL(entry.URL),
+		"mark":                     helmsources.AddressMark(entry.URL),
 		"type":                     repoType,
 		"insecure_skip_tls_verify": entry.InsecureSkipTLSverify,
 		"pass_credentials_all":     entry.PassCredentialsAll,
@@ -113,8 +114,9 @@ func (r *RepoResourcerWithActions) GetActions(
 			Order:       10,
 			ParamsSchema: &sdkaction.Schema{
 				Properties: map[string]sdkaction.SchemaProperty{
-					"search": {Type: sdkaction.SchemaString, Description: "Words that the name, the description or the keywords have"},
-					"limit":  {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("1"), Maximum: sdkaction.Number("256"), Description: "Maximum number of charts to return (default 100)"},
+					"search":      {Type: sdkaction.SchemaString, Description: "Words that the name, the description or the keywords have"},
+					"kubeVersion": {Type: sdkaction.SchemaString, Description: "The Kubernetes of the cluster, to propose a version that it allows"},
+					"limit":       {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("1"), Maximum: sdkaction.Number("256"), Description: "Maximum number of charts to return (default 100)"},
 				},
 				AdditionalProperties: new(false),
 			},

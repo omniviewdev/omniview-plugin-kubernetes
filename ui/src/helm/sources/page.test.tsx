@@ -118,7 +118,7 @@ it('says that a login was refused at its field, and that one was not stored when
   answers['helm.source.login.check'] = { cause: '', address: 'https://vault.example.com', store: 'x', check: 'WORD' };
   start.mockResolvedValue({ status: 'denied' });
   await press('Log in');
-  expect(said()).toContain('Login not stored');
+  expect(said()).toContain('Login not stored. Paused for 30 s');
   expect(document.querySelector('dialog')).not.toBeNull();
   expect(sent(call).at(-1)).toEqual({ action: 'helm.source.login.forget', id: undefined, input: { check: 'WORD' } });
 });
@@ -265,6 +265,7 @@ it('says that a login stays when its source is removed', async () => {
   await show({ source: 'repo:shop' });
   start.mockResolvedValue({ status: 'ok', value: jsonToValue({ loginKept: true }) });
   await press('More actions');
+  expect([...document.querySelectorAll('[role="menuitem"]')].map(item => item.textContent).filter(item => /Refresh|Show charts|Copy address|Log in/.test(item))).toEqual([]);
   fireEvent.click([...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.includes('Remove…'))!);
   await settle();
   expect(said()).toContain('Login kept');

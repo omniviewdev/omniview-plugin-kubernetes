@@ -19,7 +19,7 @@ const release = (name: string, status: string) => ({
   record: { reference: { address: { provider: 'kubernetes', authority: 'a', type: RELEASE_TYPE, id: name, scope: [{ dimension: 'namespace', value: 'shop' }] } }, coverage: { kind: 'complete', paths: [] }, representation: { id: 'helm.release.index', revision: '1' },
     ...tellBody(jsonToValue({ metadata: { namespace: 'shop', name }, revision: 1, status })) },
 });
-const context = (page: string, open: readonly string[]) => ({ plugin: 'kubernetes', route: { page, connection: ['landing', 'helm-all-releases', 'helm-updates'].includes(page) ? undefined : 'work', params: {} }, open, pane: 'helm' }) as unknown as PaneContextV1;
+const context = (page: string, open: readonly string[]) => ({ plugin: 'kubernetes', route: { page, connection: ['landing', 'helm-all-releases', 'helm-versions', 'helm-updates'].includes(page) ? undefined : 'work', params: {} }, open, pane: 'helm' }) as unknown as PaneContextV1;
 const tree = (page: string, open: readonly string[]) => renderHook(() => helmPane.useTree!(context(page, open))).result.current;
 const nodes = (page: string, open: readonly string[]) => { const answer = tree(page, open); return answer.state === 'ready' ? answer.nodes : []; };
 const header = (open: readonly string[]) => renderHook(() => helmPane.useHeader!(context('pods', open))).result.current;
@@ -33,7 +33,7 @@ it('has the releases of the open cluster, and the pages of all clusters also whe
   expect(cluster).toMatchObject({ label: 'This cluster', expanded: true });
   expect(cluster?.children?.map(({ label, count }) => [label, count])).toEqual([['Releases', 4], ['Needs attention', 2], ['Running', 1]]);
   host.asked = [];
-  for (const page of ['landing', 'helm-all-releases', 'helm-updates']) expect(tree(page, ['helm-cluster'])).toEqual({ state: 'ready', nodes: others });
+  for (const page of ['landing', 'helm-all-releases', 'helm-versions', 'helm-updates']) expect(tree(page, ['helm-cluster'])).toEqual({ state: 'ready', nodes: others });
   // The plugin's first connection is never taken for one that a person opened.
   expect(host.asked).toEqual([]);
 });

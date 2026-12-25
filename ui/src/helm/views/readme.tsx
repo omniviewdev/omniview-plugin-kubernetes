@@ -42,7 +42,7 @@ export function ReadmeText({ name, uri, text, copy }: { readonly name: string; r
   useAddresses(root, useCallback((address: string) => { void copy(address).then(() => { say(`Copied ${address}`); }, () => { say('Copy failed'); }); }, [copy]));
   const more = <Button size="compact" onClick={() => { setWhole(!whole); }}>{whole ? 'Show formatted' : 'Show all as text'}</Button>;
   // One element stays around both views, so that the links of the second are watched as those of the first.
-  return <div ref={root}>
+  return <div ref={root} className={styles.readmeText}>
     {said && <div role="status" className={styles.said}><Status role="info">{said}</Status></div>}
     {whole ? <Stack gap={8}><Stack direction="row">{more}</Stack><div className={styles.wholeText}><CodeEditor uri={uri} language="text" readOnly value={text} accessibleLabel={`Readme of ${name}`} /></div></Stack>
       : <><Drawn key={text} label={`Readme of ${name}`} parts={parts} />{rest && <Stack direction="row" align="center" gap={8}><Text tone="muted">Cut here</Text>{more}</Stack>}</>}

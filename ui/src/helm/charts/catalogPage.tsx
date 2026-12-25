@@ -2,7 +2,7 @@ import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useEffect, useMemo, useState } from 'react';
 
 import { useCarried } from '../connected';
-import { useRecordOpen } from '../host';
+import { useRecordOpen, useServerVersion } from '../host';
 import { RELEASES_PAGE } from '../releases';
 import { useNow } from '../source';
 import { written } from '../useRelease';
@@ -23,9 +23,9 @@ const shows: Readonly<Record<Show, Pick<Query, 'installed' | 'updates' | 'deprec
 export function Catalog({ context }: { readonly context: CustomPageContextV1 }) {
   useRecordOpen(context);
   const { plugin, route: { params }, setParams, openPage } = context;
-  const { id, missing } = useCarried(context), charts = useCharts(plugin, id), now = useNow();
+  const { id, missing } = useCarried(context), charts = useCharts(plugin, id), now = useNow(), kube = useServerVersion(plugin, id);
   const view = params.view === 'list' ? 'list' : 'cards', show = isShow(params.show) ? params.show : 'all', sort = isSort(params.sort) ? params.sort : 'match', text = params.q ?? '', source = params.source ?? '';
-  const query = useMemo((): Query => ({ query: text.trim().slice(0, 100), sources: source ? [source] : [], sort, ...shows[show] }), [text, source, sort, show]);
+  const query = useMemo((): Query => ({ query: text.trim().slice(0, 100), sources: source ? [source] : [], sort, ...(kube ? { kubeVersion: kube } : {}), ...shows[show] }), [text, source, sort, kube, show]);
   // More of the same list, until it is another one.
   const key = JSON.stringify([query, view]), [more, setMore] = useState({ key, steps: 1 }), steps = more.key === key ? more.steps : 1;
   const catalog = useCatalog(plugin, charts, query, steps * STEP[view]), { again } = catalog;

@@ -39,6 +39,12 @@ func (w *world) storedLogin(host string) {
 	w.write(cli.New().RegistryConfig, `{"auths":{"`+host+`":{"auth":"`+encoded+`"}}}`)
 }
 
+func TestTheMarkOfAnAddress(t *testing.T) {
+	mark := AddressMark("https://charts.example.com/ghp_0123456789abcdefghijABCDEFGHIJ012345/charts")
+	require.Equal(t, mark, AddressMark("https://bob:hunter2@charts.example.com/ghp_0123456789abcdefghijABCDEFGHIJ012345/charts?key=1"))
+	require.NotEqual(t, mark, AddressMark("https://charts.example.com/ghp_0123456789abcdefghijABCDEFGHIJ999999/charts"), "both are shown masked")
+}
+
 func TestAStoredLoginOfARegistryIsNotSentInTheClear(t *testing.T) {
 	const address, id = "oci://registry.example.com/team", "oci:registry.example.com/team"
 	for name, act := range map[string]func(*world) string{

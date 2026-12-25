@@ -452,6 +452,25 @@
     padding: var(--ov-spacing-8) var(--ov-spacing-12);
   }
 
+  /* All stages of an install stand side by side in a window of 1280 px. More of them scroll, with a bar in the colours of the page. */
+  .stages {
+    min-inline-size: 0;
+  }
+
+  .stages > * {
+    overflow-y: hidden;
+    scrollbar-color: var(--ov-border-control) var(--ov-bg-editor);
+  }
+
+  .stages > * > * {
+    flex-basis: 140px;
+  }
+
+  /* A cell is as wide as its longest word, and the table scrolls where that is too much. */
+  .readmeText :is(th, td) {
+    overflow-wrap: break-word;
+  }
+
   .evidence {
     display: grid;
     grid-template-rows: minmax(0, 1fr);

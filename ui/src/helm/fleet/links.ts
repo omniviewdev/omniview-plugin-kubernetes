@@ -11,7 +11,7 @@ import type { Params, ReleaseName } from '../views/facts';
 // The host asks the plugin which page shows the address (`palette.resourceTarget`), so the review of an upgrade has an address of its own beside that of the release.
 
 /** One version of a chart in one source: `repo:<name>` or `oci:<host>/<path>`. */
-export type ChartRef = { readonly source: string; readonly name: string; readonly version: string };
+export type ChartRef = { readonly source: string; /** Tells the address of a repository, because another one can take its name. */ readonly mark?: string | undefined; readonly digest?: string | undefined; readonly name: string; readonly version: string };
 
 const REVIEW = 'helm:upgrade-review', CHARTS = 'helm:chart-page';
 const chartPageIds: readonly string[] = [CHARTS_PAGE, CHART_PAGE, SOURCES_PAGE];
@@ -22,7 +22,7 @@ const at = (plugin: string, connection: string, type: string, name: string, scop
 export const releaseIn = (plugin: string, connection: string, { namespace, name }: ReleaseName) => at(plugin, connection, RELEASE_TYPE, name, { namespace });
 /** The review of an upgrade of a release in its own cluster, with the chart filled in. */
 export const reviewIn = (plugin: string, connection: string, { namespace, name }: ReleaseName, chart: ChartRef) =>
-  at(plugin, connection, REVIEW, name, { namespace, source: chart.source, chart: chart.name, version: chart.version });
+  at(plugin, connection, REVIEW, name, { namespace, source: chart.source, chart: chart.name, version: chart.version, ...(chart.mark ? { mark: chart.mark } : {}), ...(chart.digest ? { digest: chart.digest } : {}) });
 
 /** The page of a chart, or the catalog, read in the cluster that is named. Both are about this machine, and the host reads no page without a connection. */
 export const chartPageIn = (plugin: string, connection: string, { page, params = {} }: PageLinkTarget) => at(plugin, connection, CHARTS, params.name ?? params.q ?? params.source ?? page, { page, ...params });
@@ -32,13 +32,13 @@ export function reviewTarget({ type, id, scope }: Pick<LinkedAddress, 'type' | '
   if (!id || (type !== REVIEW && type !== CHARTS)) return undefined;
   const params = Object.fromEntries(scope.map(({ dimension, value }) => [dimension, value]));
   if (type === CHARTS) { const { page, ...rest } = params; return chartPageIds.includes(page) ? { page, params: rest } : undefined; }
-  const { namespace, source, chart, version } = params;
-  return namespace && source && chart && version && scope.length === 4 ? { page: UPGRADE_PAGE, params: { namespace, name: id, source, chart, version } } : undefined;
+  const { namespace, source, chart, version, mark, digest, ...rest } = params;
+  return namespace && source && chart && version && Object.keys(rest).length === 0 ? { page: UPGRADE_PAGE, params: { namespace, name: id, source, chart, version, ...(mark ? { mark } : {}), ...(digest ? { digest } : {}) } } : undefined;
 }
 
-/** What the parameters of a review choose at first. Nothing, when they name no whole chart. */
-export function chartIn({ source, chart, version, digest = '' }: Params): Partial<Choice> {
+/** What the parameters of a review choose at first. Nothing, when they name no whole chart. A repository without the mark of its address is not chosen: only its name is known. */
+export function chartIn({ source, mark = '', chart, version, digest = '' }: Params): Partial<Choice> {
   if (!source || !chart || !version) return {};
   const [, kind, place] = /^(repo|oci):(.+)$/.exec(source) ?? [];
-  return kind === 'repo' ? { source: 'repository', repository: place, chart, version, digest } : kind === 'oci' ? { source: 'oci', reference: `oci://${place}/${chart}`, tag: version, digest } : {};
+  return kind === 'repo' ? { source: 'repository', repository: mark && place, mark, chart, version, digest } : kind === 'oci' ? { source: 'oci', reference: `oci://${place}/${chart}`, tag: version, digest } : {};
 }

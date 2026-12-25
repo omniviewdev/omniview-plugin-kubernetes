@@ -62,6 +62,16 @@ func ReadIndex(ctx context.Context, path string) ([]byte, error) { return operat
 // Stable says that a version is no pre-release.
 func Stable(version string) bool { return operate.Stable(version) }
 
+// Excludes says that a chart does not allow the Kubernetes of a cluster. A chart that names no range, and a cluster whose
+// version nobody knows, exclude nothing.
+func Excludes(asks, cluster string) bool { return operate.Excludes(asks, cluster) }
+
+// Offered says that a version can be chosen for a person who named none: no pre-release, not given up by its author, and
+// allowed on the cluster.
+func Offered(version, asks string, deprecated bool, cluster string) bool {
+	return Stable(version) && !deprecated && !Excludes(asks, cluster)
+}
+
 // ReadIndexNames answers only the names of its charts.
 func ReadIndexNames(ctx context.Context, path string) ([]string, error) {
 	return operate.ReadIndexNames(ctx, path)
@@ -143,7 +153,7 @@ func changeActions() []sdkaction.Descriptor {
 		Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectRead, OpenWorld: true, DeadlineSeconds: 180, Presentation: hidden(false),
 		ParamsSchema: schema([]string{"source"}, map[string]sdkaction.SchemaProperty{
 			"source":     choice("Where the chart comes from: the release itself, a configured repository, or a registry.", operate.FromRelease, operate.FromRepository, operate.FromRegistry),
-			"repository": text("The name of the configured repository."), "chart": text("The name of the chart in it."), "reference": text("The chart in a registry: oci://host/path/chart."),
+			"repository": text("The name of the configured repository."), "mark": text("Which address that repository has to have: a hash of it."), "chart": text("The name of the chart in it."), "reference": text("The chart in a registry: oci://host/path/chart."),
 			"version": text("One exact version."), "digest": text("The digest that the package must have: sha256:…"),
 			"values":         text("The values that change, as YAML. They are kept only as long as the plan."),
 			"strategy":       choice("What happens to the values of the release.", operate.ResetThenReuse, operate.Reset, operate.Reuse),
@@ -172,7 +182,7 @@ func changeActions() []sdkaction.Descriptor {
 		ParamsSchema: schema([]string{"name", "source", "version"}, map[string]sdkaction.SchemaProperty{
 			"name":       text("The name of the new release."),
 			"source":     choice("Where the chart comes from: a configured repository, or a registry.", operate.FromRepository, operate.FromRegistry),
-			"repository": text("The name of the configured repository."), "chart": text("The name of the chart in it."), "reference": text("The chart in a registry: oci://host/path/chart."),
+			"repository": text("The name of the configured repository."), "mark": text("Which address that repository has to have: a hash of it."), "chart": text("The name of the chart in it."), "reference": text("The chart in a registry: oci://host/path/chart."),
 			"version": text("One exact version."), "digest": text("The digest that the package must have: sha256:…"),
 			"values":          text("The values, as YAML. They are kept only as long as the plan."),
 			"createNamespace": {Type: sdkaction.SchemaBoolean, Description: "Make the namespace when it is missing."},
@@ -228,7 +238,7 @@ func changeActions() []sdkaction.Descriptor {
 		Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectWrite, DeadlineSeconds: 60, Presentation: hidden(false),
 		Confirmation: &sdkaction.Confirmation{
 			Title:   "Mark the unfinished operation of {name} as failed?",
-			Message: "Marks the pending revision as failed. No other client may still work on it.",
+			Message: "No other client may still work on it. Marks the pending revision as failed.",
 			Label:   "Mark as failed",
 		},
 		ParamsSchema: schema([]string{"plan", "digest", "release", "revision", "summary"}, map[string]sdkaction.SchemaProperty{
@@ -280,6 +290,7 @@ func chosen(given map[string]any) (operate.Options, operate.Upgrade) {
 		"wait": &options.Wait, "onFailure": &options.OnFailure, "storage": &options.Storage, "strategy": &options.Strategy,
 		"values": &asked.Values, "source": &asked.Source.Kind, "repository": &asked.Source.Repository, "chart": &asked.Source.Chart,
 		"reference": &asked.Source.Reference, "version": &asked.Source.Version, "digest": &asked.Source.Digest,
+		"mark": &asked.Source.Mark,
 	} {
 		if text, ok := given[name].(string); ok {
 			*value = text

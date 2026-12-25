@@ -1,21 +1,21 @@
 import { each, instant, members, textOf } from '../fields';
 
-import { isRegistry, sourceLabel } from '../charts/model';
+import { isRegistry, markOf, sourceLabel } from '../charts/model';
 
 import type { ChartRef } from './links';
 import type { FleetRow, Homes } from './rows';
 
 // What the sources have of the charts that run. Helm does not store where a chart came from, so a source is taken for the one of a release only when it has the installed version too. In every other case the person says which one it is.
 
-const steps = { major: 'Major', minor: 'Minor', patch: 'Patch', current: 'Up to date', preRelease: 'Only pre-releases', unknown: 'Unknown' } as const;
+const steps = { major: 'Major', minor: 'Minor', patch: 'Patch', current: 'Up to date', preRelease: 'Only pre-releases', unfit: 'Does not fit', unknown: 'Unknown' } as const;
 export type Step = (typeof steps)[keyof typeof steps];
 /** What one source has under the name of a chart. */
-export type Offer = { readonly source: string; /** The source as a person knows it. */ readonly label: string; readonly newest?: string | undefined; readonly app?: string | undefined; readonly step: Step; readonly deprecated: boolean; /** It has a version of the same number. */ readonly has: boolean; /** That is the installed one, with the same version of the app where both state one. A registry never proves it. */ readonly listed: boolean };
+export type Offer = { readonly source: string; /** Tells its address, as a link carries it. A registry has its address in its id. */ readonly mark?: string | undefined; /** The source as a person knows it. */ readonly label: string; readonly newest?: string | undefined; /** The digest of the newest one, where the index states it. */ readonly digest?: string | undefined; readonly app?: string | undefined; readonly step: Step; readonly deprecated: boolean; /** It has a version of the same number. */ readonly has: boolean; /** That is the installed one, with the same version of the app where both state one. A registry never proves it. */ readonly listed: boolean };
 export const isNewer = ({ step, newest }: Offer) => newest !== undefined && (step === 'Major' || step === 'Minor' || step === 'Patch');
 
-export type Pair = { readonly name: string; readonly version: string; /** The version of the app that the installed chart states. */ readonly app?: string | undefined };
-export const pairKey = ({ name, version, app = '' }: Pair) => `${name} ${version} ${app}`;
-const pairIn = ({ chart, version, app }: Pick<FleetRow, 'chart' | 'version' | 'app'>): Pair | undefined => chart && version ? { name: chart, version, app } : undefined;
+export type Pair = { readonly name: string; readonly version: string; /** The version of the app that the installed chart states. */ readonly app?: string | undefined; /** The Kubernetes of its cluster: only a version that it allows is an update. */ readonly kube?: string | undefined };
+export const pairKey = ({ name, version, app = '', kube }: Pair) => `${name} ${version} ${app}${kube ? ` ${kube}` : ''}`;
+const pairIn = ({ chart, version, app, kube }: Pick<FleetRow, 'chart' | 'version' | 'app' | 'kube'>): Pair | undefined => chart && version ? { name: chart, version, app, kube } : undefined;
 /** Every chart that runs, once for each version. */
 export function pairsOf(rows: readonly FleetRow[]): readonly Pair[] {
   const pairs = new Map<string, Pair>();
@@ -25,7 +25,7 @@ export function pairsOf(rows: readonly FleetRow[]): readonly Pair[] {
 
 export type Source = {
   /** `repo:<name>` or `oci:<host>/<path>`, as the parts of the module name a source to each other. */
-  readonly id: string; readonly label: string; readonly address: string;
+  readonly id: string; readonly label: string; readonly address: string; /** Tells the whole address from another one, because another source can take the name. */ readonly mark: string;
   /** `registry`: it has no list of its charts, so only those are known whose versions somebody looked at. `none`: its index was never fetched. */
   readonly state: 'reading' | 'ready' | 'registry' | 'none' | 'failed';
   /** When its index was fetched. */
@@ -43,13 +43,13 @@ export function sourcesIn(body: unknown, asked: readonly Pair[]): readonly Sourc
     const id = textOf(item.id), state = statesOf[textOf(item.state) ?? ''];
     if (!id || !state || !Array.isArray(item.installed)) return undefined;
     // What is asked for and not named is not there. Of a source that is not read, or of a registry, nobody can say that.
-    const label = textOf(item.label) ?? sourceLabel(id), offers = new Map<string, Offer | undefined>(state === 'ready' ? asked.map(pair => [pairKey(pair), undefined]) : []);
+    const address = textOf(item.address) ?? '', mark = textOf(item.mark) ?? '', label = textOf(item.label) ?? sourceLabel(id), offers = new Map<string, Offer | undefined>(state === 'ready' ? asked.map(pair => [pairKey(pair), undefined]) : []);
     for (const one of item.installed) {
       const fields = members(one), pair = typeof fields?.at === 'number' ? asked[fields.at] : undefined, step = Object.entries(steps).find(([word]) => word === fields?.step)?.[1];
       if (!fields || !pair || pair.name !== fields.name || pair.version !== fields.version || !step) return undefined;
-      offers.set(pairKey(pair), { source: id, label, newest: textOf(fields.newest), app: textOf(fields.appVersion), step, deprecated: fields.deprecated === true, has: fields.has === true, listed: fields.listed === true });
+      offers.set(pairKey(pair), { source: id, mark: markOf(id, mark), label, newest: textOf(fields.newest), digest: textOf(fields.digest), app: textOf(fields.appVersion), step, deprecated: fields.deprecated === true, has: fields.has === true, listed: fields.listed === true });
     }
-    return { id, label, address: textOf(item.address) ?? '', state, fetched: instant(item.fetched), offers };
+    return { id, label, address, mark, state, fetched: instant(item.fetched), offers };
   });
   return found.length === all.length ? found : undefined;
 }
@@ -57,7 +57,7 @@ export function sourcesIn(body: unknown, asked: readonly Pair[]): readonly Sourc
 export const mergedSources = (one: readonly Source[], other: readonly Source[]): readonly Source[] =>
   one.flatMap(source => { const more = other.find(({ id }) => id === source.id); return more ? [{ ...more, offers: new Map([...source.offers, ...more.offers]) }] : []; });
 
-export const verdicts = ['Major', 'Minor', 'Patch', 'Several sources', 'Source?', 'Checking', 'Unknown', 'Only pre-releases', 'Not found', 'Up to date'] as const;
+export const verdicts = ['Major', 'Minor', 'Patch', 'Several sources', 'Source?', 'Checking', 'Unknown', 'Only pre-releases', 'Does not fit', 'Not found', 'Up to date'] as const;
 export type Verdict = (typeof verdicts)[number];
 export type Update = {
   readonly verdict: Verdict;
@@ -68,15 +68,9 @@ export type Update = {
   /** The person said which source it is. */
   readonly chosen: boolean; readonly deprecated: boolean;
 };
-type Asked = Pick<FleetRow, 'chart' | 'version' | 'app' | 'awaited'>;
-/** A short hash (FNV-1a, 64 bits) that tells one address from another without showing it: a path can hold a key. The host gives no login or query with an address. */
-export function addressMark(address: string): string {
-  let hash = 0xcbf29ce484222325n;
-  for (const byte of new TextEncoder().encode(address)) hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n);
-  return hash.toString(16).padStart(16, '0');
-}
+type Asked = Pick<FleetRow, 'chart' | 'version' | 'app' | 'kube' | 'awaited'>;
 /** What a choice is of: a source and its address, because another source can take the name. */
-export const choiceId = ({ id, address }: Pick<Source, 'id' | 'address'>) => `${id} ${addressMark(address)}`;
+export const choiceId = ({ id, mark }: Pick<Source, 'id' | 'mark'>) => `${id} ${mark}`;
 /** What a person chose for a release: what that source has, or `gone` when it is no longer there or has the chart no more. */
 type Chosen = Offer | 'gone' | undefined;
 function chosenIn(offers: readonly Offer[], sources: readonly Source[], chosen: string | undefined): Chosen {
@@ -117,7 +111,7 @@ export function homeAt(pair: Pair, sources: readonly Source[], chosen: string | 
 export function homesIn(sources: readonly Source[], chosenFor: ChosenFor): Homes {
   const known = new Map<string, readonly string[]>();
   return row => {
-    const chosen = chosenFor(row), key = `${row.chart ?? ''} ${row.version ?? ''} ${row.app ?? ''} ${chosen ?? ''}`, found = known.get(key) ?? homesOf(row, sources, chosen);
+    const chosen = chosenFor(row), key = `${row.chart ?? ''} ${row.version ?? ''} ${row.app ?? ''} ${row.kube ?? ''} ${chosen ?? ''}`, found = known.get(key) ?? homesOf(row, sources, chosen);
     known.set(key, found);
     return found;
   };
@@ -141,7 +135,7 @@ export function updateOf(row: Asked, sources: readonly Source[], chosen?: string
 }
 /** What is known of a chart in a registry that is no source: whether it has a tag of the installed version. */
 export const taggedOffer = (source: string, has: boolean): Offer => ({ source, label: sourceLabel(source), step: 'Unknown', deprecated: false, has, listed: false });
-export const refOf = (chart: string, { source, newest }: Offer): ChartRef | undefined => newest === undefined ? undefined : { source, name: chart, version: newest };
+export const refOf = (chart: string, { source, mark, newest, digest }: Offer): ChartRef | undefined => newest === undefined ? undefined : { source, mark, name: chart, version: newest, digest };
 
 export type UpdateRow = FleetRow & Update;
 /** The source that a person chose for a release, as `choiceId` names it. */
@@ -150,7 +144,7 @@ export type ChosenFor = (row: Pick<FleetRow, 'cluster' | 'namespace' | 'name' | 
 export function updateRows(rows: readonly FleetRow[], sources: readonly Source[], chosenFor: ChosenFor) {
   const answers = new Map<string, Update>();
   const of = (row: FleetRow) => {
-    const chosen = chosenFor(row), key = `${row.chart ?? ''} ${row.version ?? ''} ${row.app ?? ''} ${chosen ?? ''} ${String(row.awaited === true)}`, known = answers.get(key) ?? updateOf(row, sources, chosen);
+    const chosen = chosenFor(row), key = `${row.chart ?? ''} ${row.version ?? ''} ${row.app ?? ''} ${row.kube ?? ''} ${chosen ?? ''} ${String(row.awaited === true)}`, known = answers.get(key) ?? updateOf(row, sources, chosen);
     answers.set(key, known);
     return known;
   };

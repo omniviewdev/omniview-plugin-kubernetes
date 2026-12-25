@@ -10,8 +10,10 @@ const digest = `sha256:${'a'.repeat(64)}`;
 describe('the identity of a chart', () => {
   it('leads to an install with the chart chosen, from a repository and from a registry', () => {
     expect(chartTarget({ source: 'repo:lab', name: 'web' }, { tab: undefined })).toEqual({ page: 'helm-chart', params: { source: 'repo:lab', name: 'web' } });
-    const repository = installTarget({ source: 'repo:lab', name: 'web', version: '1.0.0', digest }).params, registry = installTarget({ source: 'oci:host.test:5000/charts', name: 'web', version: '1.0.0', digest }).params;
-    expect(choiceIn(repository, {})).toMatchObject({ source: 'repository', repository: 'lab', chart: 'web', version: '1.0.0', digest });
+    const repository = installTarget({ source: 'repo:lab', mark: 'm', name: 'web', version: '1.0.0', digest }).params, registry = installTarget({ source: 'oci:host.test:5000/charts', name: 'web', version: '1.0.0', digest }).params;
+    expect(choiceIn(repository, {})).toMatchObject({ source: 'repository', repository: 'lab', mark: 'm', chart: 'web', version: '1.0.0', digest });
+    // A name alone does not say which address it had.
+    expect(choiceIn({ ...repository, mark: '' }, {}).repository).toBe('');
     expect(choiceIn(registry, {})).toMatchObject({ source: 'oci', reference: 'oci://host.test:5000/charts/web', tag: '1.0.0', digest });
     expect(helmArguments({ source: 'oci:host.test/charts', name: 'web', version: '1.0.0' })).toBe('oci://host.test/charts/web --version 1.0.0');
   });
@@ -40,6 +42,9 @@ describe('an answer of the plugin', () => {
     const item = (version: string) => ({ version, fits: 'unknown', deprecated: false, installed: 0 }) as const;
     expect(newestIn([item('2.0.0-rc.1'), item('1.0.0+build-1'), item('0.9.0')])).toBe('1.0.0+build-1');
     expect(newestIn([item('2.0.0-rc.1')])).toBe('2.0.0-rc.1');
+    // Nothing is chosen for a person that its author gave up or that the cluster excludes, while there is another.
+    expect(newestIn([{ ...item('1.3.0'), deprecated: true }, { ...item('1.2.0'), fits: 'no' }, item('1.1.0')])).toBe('1.1.0');
+    expect(newestIn([{ ...item('1.3.0'), deprecated: true }])).toBe('1.3.0');
     expect(newestIn([])).toBeUndefined();
   });
 });

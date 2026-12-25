@@ -33,7 +33,7 @@ const sourcesOf = ({ from, offers }: UpdateRow) => (from ? [from] : offers).map(
 /** A cluster that is connected, to read the pages about charts in. */
 const hereIn = (line: UpdateLine) => (line.group?.rows ?? [line]).find(({ since }) => !since)?.cluster;
 /** The chart in the source that a release is from, else a search for its name in all of them. */
-const chartPageOf = (plugin: string, line: UpdateLine, more: Params = {}) => { const { chart, from } = line, cluster = hereIn(line); return cluster && chart ? chartPageIn(plugin, cluster, from ? chartTarget({ source: from.source, name: chart, version: from.newest }, more) : { page: CHARTS_PAGE, params: { q: chart } }) : undefined; };
+const chartPageOf = (plugin: string, line: UpdateLine, more: Params = {}) => { const { chart, from } = line, cluster = hereIn(line); return cluster && chart ? chartPageIn(plugin, cluster, from ? chartTarget({ source: from.source, mark: from.mark, name: chart, version: from.newest }, more) : { page: CHARTS_PAGE, params: { q: chart } }) : undefined; };
 /** What changes from the installed version to the newest one. */
 const Versions = ({ plugin, line }: { readonly plugin: string; readonly line: UpdateLine }) => {
   const { version, from, chart } = line;
@@ -44,7 +44,8 @@ const Versions = ({ plugin, line }: { readonly plugin: string; readonly line: Up
 const sizeOf = ({ rows, clusters }: UpdateGroup) => `${plural(rows.length, 'release')} · ${plural(clusters, 'cluster')}`;
 
 type Acts = { readonly choose: (rows: readonly UpdateRow[]) => void; readonly toggle: (key: string) => void; readonly tick: (rows: readonly UpdateRow[], on: boolean) => void };
-function columnsOf(plugin: string, now: string, fetched: ReadonlyMap<string, string | undefined>, ticked: ReadonlySet<string>, { choose, toggle, tick }: Acts): readonly DataTableColumn<UpdateLine>[] {
+/** `open`: a group is unfolded. Only its releases have a namespace. */
+function columnsOf(plugin: string, now: string, fetched: ReadonlyMap<string, string | undefined>, ticked: ReadonlySet<string>, open: boolean, { choose, toggle, tick }: Acts): readonly DataTableColumn<UpdateLine>[] {
   const pick = (line: UpdateLine) => {
     const own = (line.group?.rows ?? [line]).filter(row => reviewOf(plugin, row)), on = own.filter(row => ticked.has(row.key)).length;
     return own.length > 0 && <span className={styles.box}><Checkbox label={line.group ? `Select ${plural(own.length, 'release')} of ${line.chart ?? 'Unknown'}` : `Select ${line.name} in ${line.clusterLabel}`} checked={on === 0 ? false : on === own.length || 'mixed'} onCheckedChange={() => { tick(own, on < own.length); }} /></span>;
@@ -59,7 +60,7 @@ function columnsOf(plugin: string, now: string, fetched: ReadonlyMap<string, str
     { id: 'cluster', header: 'Releases', fit: 'fixed', width: 144, required: true, text: line => line.group ? sizeOf(line.group) : clusterText(line, now), cell: line => line.group ? sizeOf(line.group) : clusterCell(line, now) },
     { id: 'step', header: 'Step', fit: 'fixed', width: 124, required: true, cell: line => line.group && <Step word={line.verdict} /> },
     { id: 'source', header: 'Source', fit: 'flex', text: sourcesOf, cell: line => !line.group ? null : line.offers.length ? sourcesOf(line) : <MissingValue name="No source" /> },
-    { id: 'namespace', header: 'Namespace', fit: 'flex', text: line => line.group ? '' : line.namespace, cell: line => line.group ? null : line.namespace },
+    ...(open ? [{ id: 'namespace', header: 'Namespace', fit: 'flex', text: line => line.group ? '' : line.namespace, cell: line => line.group ? null : line.namespace } satisfies DataTableColumn<UpdateLine>] : []),
     { id: 'age', header: 'Index age', fit: 'fixed', width: 96, defaultHidden: true, cell: line => { const at = line.from && fetched.get(line.from.source); return !line.group ? null : at ? age(at, now) : <MissingValue name={line.offers.length ? 'Source not known' : 'No index'} />; } },
     { id: 'review', header: 'Review', fit: 'fixed', width: 132, hideHeader: true, required: true, cell: line => {
       if (unclear(line)) return <Button size="row" onClick={() => { choose(line.group?.rows ?? [line]); }}>Choose source</Button>;
@@ -128,10 +129,11 @@ export function Updates({ plugin, fleet, rows: all, comparison, choices, params,
   // Who searches wants the releases that were found, so a group is open until it is folded: apart from what was unfolded in the whole list.
   const unfolded = (params.q ?? '').trim() !== '', list = unfolded ? 'found' : 'all';
   const toggle = useCallback((key: string) => { const own = `${list} ${key}`; turn(last => { const next = new Set(last); if (!next.delete(own)) next.add(own); return next; }); }, [list]);
-  const columns = useMemo(() => columnsOf(plugin, now, fetched, ticked, {
+  const isOpen = unfolded || [...turned].some(key => key.startsWith('all '));
+  const columns = useMemo(() => columnsOf(plugin, now, fetched, ticked, isOpen, {
     choose: chosen => { setPanel({ offers: new Set(chosen.map(keyOf)) }); }, toggle,
     tick: (own, on) => { setTicked(last => { const next = new Set(last); for (const { key } of own) if (on) next.add(key); else next.delete(key); return next; }); },
-  }), [plugin, now, fetched, ticked, toggle]);
+  }), [plugin, now, fetched, ticked, isOpen, toggle]);
   const arrange = (found: readonly UpdateLine[]) => groupLines(found, key => turned.has(`${list} ${key}`) !== unfolded);
   // What went away or is up to date now is no longer ticked.
   const chosen = useMemo(() => ticked.size ? rows.filter(row => ticked.has(row.key) && reviewOf(plugin, row)) : none, [rows, ticked, plugin]);
@@ -162,7 +164,7 @@ export function Updates({ plugin, fleet, rows: all, comparison, choices, params,
         { count: countOf(rows, row => row.deprecated), label: 'deprecated', to: link({ deprecated: 'Yes' }) }, counted('Not found', 'not found'), counted('Unknown', 'unknown'),
       ] : []} />
     </WorkspaceToolbar>
-    <Collection<UpdateLine> label="Chart updates" noun="release" plural="releases" searchLabel="Search releases by name, cluster, namespace or chart" params={params} setParams={setParams}
+    <Collection<UpdateLine> label="Chart updates" noun="release" plural="releases" lines={{ noun: 'group', plural: 'groups', count: found => arrange(found).filter(line => line.group).length }} searchLabel="Search releases by name, cluster, namespace or chart" params={params} setParams={setParams}
       rows={looked ? rows : none} arrange={arrange} facets={facets} pinned={pinned} text={searched} yields={['namespace', 'age', 'source']} empty={empty} complete={isWhole(fleet) && !checking}
       status={looked ? [current > 0 && !checking && `${amount(current)} up to date`, checking && 'Checking'].filter(Boolean).join(' · ') : ''}
       panel={first ? { label: 'Sources of a chart', close, content: <OffersPanel key={first.key} plugin={plugin} rows={[first, ...others]} now={now} sources={sources} fetched={fetched} choices={choices} close={close} /> }

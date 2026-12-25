@@ -31,7 +31,7 @@ vi.mock('@omniviewdev/kit', async original => ({
   CodeEditor: ({ value, accessibleLabel, select }: kit.CodeEditorProps) => <textarea aria-label={accessibleLabel} readOnly value={value} data-select={select && value.slice(select.start, select.end)} />,
   DiffEditor: ({ original: before, modified, accessibleLabel }: kit.DiffEditorProps) => <div aria-label={accessibleLabel}>{`${before} => ${modified}`}</div>,
 }));
-vi.mock('../host', async original => ({ ...await original<typeof import('../host')>(), useChosenConnection: () => ({ chosen: place.gone ? undefined : { id: 'work' }, named: place.gone ? undefined : 'work', pending: false }), useRecordOpen: () => undefined }));
+vi.mock('../host', async original => ({ ...await original<typeof import('../host')>(), useChosenConnection: () => ({ chosen: place.gone ? undefined : { id: 'work' }, named: place.gone ? undefined : 'work', pending: false }), useRecordOpen: () => undefined, useServerVersion: () => 'v1.35.0' }));
 
 const call = vi.mocked(callAction);
 type Asked = { readonly action: string; readonly input: Record<string, unknown> };
@@ -64,7 +64,7 @@ const search = () => document.querySelector<HTMLInputElement>('input[type="searc
 
 const chart = (name: string, more: object = {}) => ({ source: 'repo:lab', name, version: '1.0.0', appVersion: '3', description: `About ${name}`, type: 'application', deprecated: false, created: '2026-12-20T00:00:00Z', versions: 2, installed: 0, update: false, ...more });
 const catalog = (charts: readonly object[], more: object = {}) => ({ charts, matched: charts.length, total: 10_000, snapshot: 's', installs: 'known', sources: [{ id: 'repo:lab', kind: 'repository', label: 'lab', state: 'ready', charts: 9, matched: charts.length, fetched: '2026-12-23T00:00:00Z' }], ...more });
-const versions = (more: object = {}) => ({ state: 'ready', total: 2, cluster: 'v1.35.0', installs: 'known', releases: [], versions: ['1.1.0', '1.0.0'].map(version => ({ version, appVersion: '3', created: '2026-12-20T00:00:00Z', deprecated: false, kubeVersion: '', fits: 'unstated', installed: 0 })), ...more });
+const versions = (more: object = {}) => ({ state: 'ready', mark: 'm', total: 2, cluster: 'v1.35.0', installs: 'known', releases: [], versions: ['1.1.0', '1.0.0'].map(version => ({ version, appVersion: '3', created: '2026-12-20T00:00:00Z', deprecated: false, kubeVersion: '', fits: 'unstated', installed: 0 })), ...more });
 const contents = (more: object = {}) => ({
   name: 'web', version: '1.1.0', appVersion: '3', description: 'Serves', type: 'application', deprecated: false, kubeVersion: '>=1.30.0', fits: 'yes', cluster: 'v1.35.0', home: 'https://web.test', sources: [], maintainers: [{ name: 'Ann' }], licence: { text: 'MIT' },
   dependencies: [{ name: 'db', version: '1.x', locked: '1.4.0', repository: 'https://db.test', condition: 'db.on', included: true }], crds: [{ name: 'ws.x.test', kind: 'W', versions: ['v1'], path: 'crds/w.yaml' }], images: [{ image: 'org/web:1', path: 'image' }], imagesFrom: 'defaults',
@@ -74,7 +74,7 @@ const contents = (more: object = {}) => ({
 });
 const texts: Readonly<Record<string, string>> = { 'README.md': '# Web\n\n<script>alert(1)</script>\n\n![badge](https://spy.test/a.png) [docs](https://docs.test)', 'values.yaml': 'image:\n  tag: "1"\nother: 1\n', 'templates/a.yaml': 'kind: {{ .Values.kind }}' };
 /** What the sources have of the charts that run: each by its id with the versions that it lists. */
-const newer = (sources: Readonly<Record<string, readonly string[]>>) => ({ charts }: Asked['input']) => ({ sources: Object.entries(sources).map(([id, listed]) => ({ id, label: id.replace(/^\w+:/, ''), address: id === 'repo:lab' ? '' : 'oci://ghcr.test/org', state: id.startsWith('oci:') ? 'notListed' : 'ready',
+const newer = (sources: Readonly<Record<string, readonly string[]>>) => ({ charts }: Asked['input']) => ({ sources: Object.entries(sources).map(([id, listed]) => ({ id, label: id.replace(/^\w+:/, ''), mark: 'm', address: id === 'repo:lab' ? '' : 'oci://ghcr.test/org', state: id.startsWith('oci:') ? 'notListed' : 'ready',
   installed: (charts as readonly { readonly name: string; readonly version: string }[]).map(({ name, version }, at) => ({ at, name, version, newest: '1.1.0', step: 'minor', deprecated: false, has: listed.includes(version), listed: !id.startsWith('oci:') && listed.includes(version) })) })) });
 const chartAnswers = { 'helm.charts.versions': versions(), 'helm.charts.read': contents(), 'helm.charts.file': ({ path }: Asked['input']) => ({ path, state: 'text', text: texts[path as string] }) };
 const web = { source: 'repo:lab', name: 'web' };
@@ -178,7 +178,7 @@ it('draws a readme without its HTML and pictures, and what is known of the packa
   expect(document.querySelectorAll('img, script')).toHaveLength(0);
   for (const text of ['Fits v1.35.0', 'Matches source', 'Not signed', 'Not installed', 'MIT', 'Ann']) expect(said()).toContain(text);
   await press('Install…');
-  expect(page.opened).toEqual([{ page: 'helm-install', params: { repository: 'lab', chart: 'web', version: '1.1.0', digest: `sha256:${'a'.repeat(64)}` } }]);
+  expect(page.opened).toEqual([{ page: 'helm-install', params: { repository: 'lab', mark: 'm', chart: 'web', version: '1.1.0', digest: `sha256:${'a'.repeat(64)}` } }]);
 });
 
 it('shows where a link of a readme leads, whatever its author says, and copies that', async () => {
@@ -264,7 +264,33 @@ it('leads from a chart to its source, to its releases in all clusters, and from 
   // Another chart of the name is offered nothing.
   expect(button('Upgrade stranger…')).toBeUndefined();
   await press('Upgrade front…');
-  expect(compared.opened).toEqual([{ page: 'helm-upgrade', params: { namespace: 'shop', name: 'front', source: 'repo:lab', chart: 'web', version: '1.1.0', digest: `sha256:${'a'.repeat(64)}` } }]);
+  expect(compared.opened).toEqual([{ page: 'helm-upgrade', params: { namespace: 'shop', name: 'front', source: 'repo:lab', mark: 'm', chart: 'web', version: '1.1.0', digest: `sha256:${'a'.repeat(64)}` } }]);
+});
+
+it('asks only for the source that its address meant, and leads to nothing of another one', async () => {
+  const changed = refusal('CONFLICT', '/source');
+  answer({ ...chartAnswers, 'helm.charts.versions': changed, 'helm.charts.read': changed });
+  await show('helm-chart', { ...web, version: '1.1.0', mark: 'old' });
+  expect(asked.map(({ input }) => input.mark)).toEqual(['old', 'old']);
+  expect(said()).toContain('Source changed');
+  expect(button('Install…')?.getAttribute('aria-disabled') ?? 'none').not.toBe('false');
+});
+
+it('lists every release that can be upgraded under one button, and the first five of a chart until all are asked for', async () => {
+  const releases = ['g', 'c', 'a', 'f', 'b', 'e', 'd'].map(name => ({ namespace: 'shop', name, version: '1.0.0' })), failed = new Error('none');
+  answer({ ...chartAnswers, 'helm.charts.versions': versions({ releases }), 'helm.charts.newer': newer({ 'repo:lab': ['1.0.0'] }), 'helm.charts.compare': failed });
+  const compared = await show('helm-chart', { ...web, tab: 'versions', from: '1.0.0' });
+  await press('Upgrade…');
+  const items = [...document.querySelectorAll('[role="menuitem"]')];
+  expect(items.map(item => item.textContent.replace('shop', ''))).toEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g']);
+  fireEvent.click(items[6]);
+  expect(compared.opened).toMatchObject([{ page: 'helm-upgrade', params: { name: 'g', version: '1.1.0' } }]);
+  cleanup();
+  await show('helm-chart', web);
+  const rows = () => document.querySelectorAll('ul[aria-label="Installed in"] > li').length;
+  expect(rows()).toBe(5);
+  await press('All 7');
+  expect(rows()).toBe(7);
 });
 
 it('offers an upgrade to a release that a registry can be the source of, and the choice for one that it cannot', async () => {
@@ -280,7 +306,7 @@ it('offers an upgrade to a release that a registry can be the source of, and the
   fireEvent.click(row('other').querySelector('button')!);
   await settle();
   // The same choice as in the updates of all clusters.
-  expect(saved.snapshot.value).toEqual({ version: 1, entries: { work: { 'shop/other': { chart: 'web', source, address: expect.stringMatching(/^[0-9a-f]{16}$/) } } } });
+  expect(saved.snapshot.value).toEqual({ version: 1, entries: { work: { 'shop/other': { chart: 'web', source, mark: 'm' } } } });
   expect(row('other').textContent).toContain('Chosen');
   fireEvent.click([...row('other').querySelectorAll('button')].find(item => item.textContent === 'Upgrade…')!);
   expect(page.opened).toEqual([{ page: 'helm-upgrade', params: { namespace: 'shop', name: 'other', source, chart: 'web', version: '1.1.0', digest: `sha256:${'a'.repeat(64)}` } }]);
@@ -288,7 +314,7 @@ it('offers an upgrade to a release that a registry can be the source of, and the
   expect(buttons('other')).toEqual(['Use source']);
   cleanup();
   // Who chose another source for a release is not offered this one's version.
-  saved.set({ version: 1, entries: { work: { 'shop/front': { chart: 'web', source: 'repo:lab', address: '0123456789abcdef' } } } });
+  saved.set({ version: 1, entries: { work: { 'shop/front': { chart: 'web', source: 'repo:lab', mark: 'other' } } } });
   await show('helm-chart', { source, name: 'web' });
   expect(buttons('front')).toEqual(['Use source']);
   saved.set(undefined);
@@ -306,7 +332,7 @@ it('offers no upgrade while more than one source has the installed version, or t
   await show('helm-chart', { ...web, tab: 'versions', from: '1.0.0' });
   expect(button('Upgrade front…')).toBeUndefined();
   cleanup();
-  saved.set({ version: 1, entries: { work: { 'shop/front': { chart: 'web', source: 'repo:gone', address: '0123456789abcdef' } } } });
+  saved.set({ version: 1, entries: { work: { 'shop/front': { chart: 'web', source: 'repo:gone', mark: 'other' } } } });
   answer({ ...given, 'helm.charts.newer': newer({ 'repo:lab': ['1.0.0'] }) });
   await show('helm-chart', web);
   expect(buttons()).toEqual(['Use source']);

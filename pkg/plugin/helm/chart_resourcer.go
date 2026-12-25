@@ -146,15 +146,18 @@ func (r *ChartResourcerWithActions) GetActions(
 			ParamsSchema: versionParams,
 		},
 		{
-			ID:           "get-versions",
-			Label:        "Get All Versions",
-			Description:  "Get all available versions of this chart",
-			Icon:         "list-ordered",
-			Scope:        sdkaction.ScopeInstance,
-			Effect:       sdkaction.EffectRead,
-			Group:        "inspection",
-			Order:        40,
-			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
+			ID:          "get-versions",
+			Label:       "Get All Versions",
+			Description: "Get all available versions of this chart",
+			Icon:        "list-ordered",
+			Scope:       sdkaction.ScopeInstance,
+			Effect:      sdkaction.EffectRead,
+			Group:       "inspection",
+			Order:       40,
+			ParamsSchema: &sdkaction.Schema{
+				Properties:           map[string]sdkaction.SchemaProperty{"kubeVersion": {Type: sdkaction.SchemaString, Description: "The Kubernetes of the cluster, to mark the versions that do not allow it"}},
+				AdditionalProperties: new(false),
+			},
 		},
 		{
 			ID:           "get-chart-detail",
@@ -188,7 +191,7 @@ func (r *ChartResourcerWithActions) Action(
 	case "get-readme":
 		return r.executeGetReadme(ctx, repoName, chartName, input)
 	case "get-versions":
-		return r.executeGetVersions(ctx, repoName, chartName)
+		return r.executeGetVersions(ctx, repoName, chartName, clusterOf(input))
 	case "get-chart-detail":
 		return r.executeGetChartDetail(ctx, repoName, chartName, input)
 	default:
@@ -264,7 +267,10 @@ func (r *ChartResourcerWithActions) executeGetReadme(ctx context.Context, repoNa
 	})
 }
 
-func (r *ChartResourcerWithActions) executeGetVersions(ctx context.Context, repoName, chartName string) (resource.Value, error) {
+// clusterOf is the Kubernetes that a reader says its cluster has, or nothing.
+func clusterOf(input resource.ActionRequest) string { return input.Input.Map["kubeVersion"].String }
+
+func (r *ChartResourcerWithActions) executeGetVersions(ctx context.Context, repoName, chartName, cluster string) (resource.Value, error) {
 	idx, ok, err := loadConfiguredIndex(ctx, repoName)
 	if err != nil {
 		return resource.Value{}, err
@@ -291,6 +297,7 @@ func (r *ChartResourcerWithActions) executeGetVersions(ctx context.Context, repo
 		}
 		if v.KubeVersion != "" {
 			entry["kubeVersion"] = v.KubeVersion
+			entry["excluded"] = helmreleases.Excludes(v.KubeVersion, cluster)
 		}
 		if v.Digest != "" {
 			entry["digest"] = v.Digest
@@ -332,7 +339,7 @@ func (r *ChartResourcerWithActions) executeGetChartDetail(ctx context.Context, r
 	}
 
 	// Get all versions from the index
-	versionsResult, err := r.executeGetVersions(ctx, repoName, chartName)
+	versionsResult, err := r.executeGetVersions(ctx, repoName, chartName, "")
 	if err != nil {
 		return resource.Value{}, err
 	}

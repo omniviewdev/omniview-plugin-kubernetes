@@ -1,4 +1,4 @@
-import { Button, Chip, DataTable, DiffEditor, EmptyState, IconButton, Link, ListRows, LoadingBody, MissingValue, SearchField, SectionCard, Select, Sheet, Stack, Status, Text, type DataTableColumn } from '@omniviewdev/kit';
+import { Button, Chip, DataTable, DiffEditor, EmptyState, IconButton, Link, ListRows, LoadingBody, menuTrigger, MissingValue, SearchField, SectionCard, Select, Sheet, Stack, Status, Text, useMenu, type DataTableColumn } from '@omniviewdev/kit';
 import { useMemo, useState } from 'react';
 
 import { Age } from '../views/parts';
@@ -7,7 +7,7 @@ import { amount } from '../views/words';
 import { useAnswer, useFile, type Answer, type Asking } from './ask';
 import type { ChartAct } from './chart';
 import styles from './charts.module.css';
-import { chartTarget, comparisonOf, isOlder, stateWords, type Change, type Changes, type ChartVersion, type ChartVersions } from './model';
+import { byName, chartTarget, comparisonOf, isOlder, stateWords, type Change, type Changes, type ChartVersion, type ChartVersions } from './model';
 import { ChangeMark, ChartChips, Fault } from './parts';
 import { languageOf } from './tree';
 
@@ -33,8 +33,8 @@ function FileDifference({ asking, from, change, close }: { readonly asking: Aski
 }
 
 function Comparison({ asking, from }: { readonly asking: Asking; readonly from: string }) {
-  const { plugin, charts, chart: { source, name }, version } = asking, [file, open] = useState<Change>();
-  const { answer, again } = useAnswer(plugin, charts, 'helm.charts.compare', useMemo(() => ({ source, name, from, to: version }), [source, name, from, version]), comparisonOf);
+  const { plugin, charts, chart: { source, mark, name }, version } = asking, [file, open] = useState<Change>();
+  const { answer, again } = useAnswer(plugin, charts, 'helm.charts.compare', useMemo(() => ({ source, name, from, to: version, ...(mark ? { mark } : {}) }), [source, mark, name, from, version]), comparisonOf);
   if (answer?.state === 'failed') return <Fault refused={answer.refused} source={source} retry={again} />;
   if (answer?.state !== 'ready') return <LoadingBody label="Comparison" columns={2} />;
   const { values, schema, templates, images, dependencies } = answer.value;
@@ -44,6 +44,14 @@ function Comparison({ asking, from }: { readonly asking: Asking; readonly from: 
     {templates.items.length > 0 && <SectionCard title="Templates" count={templates.items.length + templates.more}><ListRows label="Templates" rows={templates.items.map(change => ({ id: change.path, title: change.path, icon: <ChangeMark change={change.change} />, onActivate: () => { open(change); } }))} /></SectionCard>}
     {file && <FileDifference asking={asking} from={from} change={file} close={() => { open(undefined); }} />}
   </div>;
+}
+
+/** The upgrade of a release from the one version to the other. With several the person says which. */
+function UpgradeTo({ version, from, versions, act: { upgrade, origin } }: { readonly version: string; readonly from: string; readonly versions: ChartVersions; readonly act: ChartAct }) {
+  const releases = upgrade ? versions.releases.filter(release => release.version === from && origin.standing(release) === 'ours' && isOlder(release, version)).sort(byName) : [];
+  const menu = useMenu(() => releases.map(release => ({ kind: 'action', id: `${release.namespace}/${release.name}`, label: release.name, metadata: release.namespace, onSelect: () => { upgrade?.(release); } })));
+  if (!releases.length) return null;
+  return releases.length === 1 ? <Button size="compact" icon="arrow-up" onClick={() => { upgrade?.(releases[0]); }}>{`Upgrade ${releases[0].name}…`}</Button> : <Button size="compact" icon="arrow-up" chevron {...menuTrigger(menu, 'releases')}>Upgrade…</Button>;
 }
 
 export function Versions({ asking, listing, from, now, act }: VersionsProps) {
@@ -67,7 +75,7 @@ export function Versions({ asking, listing, from, now, act }: VersionsProps) {
   if (from && version && from !== version) return <Stack gap={16}>
     <Stack direction="row" align="center" gap={8}><Select label="Compare with" value={from} options={items.filter(item => item.version !== version).map(item => ({ value: item.version, label: item.version }))} onValueChange={next => { act.change({ from: next }); }} />
       <Text>{`→ ${version}`}</Text><Button size="compact" variant="ghost" icon="list" onClick={() => { act.change({ from: undefined }); }}>All versions</Button>
-      {act.upgrade && versions.releases.filter(release => release.version === from && act.origin.standing(release) === 'ours' && isOlder(release, version)).slice(0, 3).map(release => <Button key={`${release.namespace}/${release.name}`} size="compact" icon="arrow-up" onClick={() => { act.upgrade?.(release); }}>{`Upgrade ${release.name}…`}</Button>)}</Stack>
+      <UpgradeTo version={version} from={from} versions={versions} act={act} /></Stack>
     <Comparison key={`${from} ${version}`} asking={asking} from={from} />
   </Stack>;
   return <div className={styles.whole}>

@@ -40,6 +40,8 @@ func (i Installs) state() string {
 }
 
 type query struct {
+	// kube is the Kubernetes of the cluster, or nothing.
+	kube               string
 	words              []string
 	text               string
 	sources            []string
@@ -64,7 +66,7 @@ type searched struct {
 }
 
 func (s searched) answer() map[string]any {
-	out := map[string]any{"id": s.id, "kind": s.kind(), "label": s.label, "state": s.state, "charts": int64(0)}
+	out := map[string]any{"id": s.id, "kind": s.kind(), "label": s.label, "mark": s.mark, "state": s.state, "charts": int64(0)}
 	if s.index != nil {
 		out["charts"], out["fetched"] = int64(len(s.index.charts)), s.index.at.Format(time.RFC3339)
 	}
@@ -153,7 +155,7 @@ func (m *Module) search(ctx context.Context, q query, installs Installs) (map[st
 			}
 			one := match{source: s, chart: c, rank: rank}
 			if versions := releases[c.name]; versions != nil {
-				one.installed, one.update = c.installed(versions)
+				one.installed, one.update = c.installed(versions, q.kube)
 			}
 			if q.installed && one.installed == 0 || q.updates && !one.update {
 				continue
@@ -242,13 +244,14 @@ func (m *Module) homes(sources []searched, c installed) (count int) {
 	return count
 }
 
-// installed counts the releases with a version that this source lists, and says whether one is older than the newest. With
+// installed counts the releases with a version that this source lists, and says whether one can take a newer one. With
 // two sources that have it nobody knows whose it is, so none of them has an update for it.
-func (c *chart) installed(all []inUse) (count int, update bool) {
+func (c *chart) installed(all []inUse, kube string) (count int, update bool) {
+	best := slices.IndexFunc(c.versions, func(v version) bool { return helmreleases.Offered(v.text, v.kube, v.deprecated, kube) })
 	for _, r := range all {
 		if at := slices.IndexFunc(c.versions, r.is); at >= 0 {
 			count += r.count
-			update = update || r.homes == 1 && c.stable && at > c.newest
+			update = update || r.homes == 1 && best >= 0 && at > best
 		}
 	}
 	return count, update
@@ -296,11 +299,11 @@ func fits(asks, cluster string, known bool) string {
 }
 
 // versions lists the versions of a chart, the newest first: those of the index, or the tags of the registry.
-func (m *Module) versions(ctx context.Context, id, name, cluster string, installs Installs) (map[string]any, error) {
+func (m *Module) versions(ctx context.Context, id, mark, name, cluster string, installs Installs) (map[string]any, error) {
 	if !chartName.MatchString(name) {
 		return nil, refused("INVALID_INPUT", "name", "This is no name of a chart.")
 	}
-	s, err := m.sourceOf(id)
+	s, err := m.sourceOf(id, mark)
 	if err != nil {
 		return nil, err
 	}
@@ -348,7 +351,7 @@ func (m *Module) versions(ctx context.Context, id, name, cluster string, install
 		}
 		told = append(told, one)
 	}
-	return map[string]any{"address": s.address, "label": s.label, "state": state, "versions": told, "total": int64(len(list)), "partial": partial, "cluster": cluster, "installs": installs.state(), "releases": releases}, nil
+	return map[string]any{"address": s.address, "mark": s.mark, "label": s.label, "state": state, "versions": told, "total": int64(len(list)), "partial": partial, "cluster": cluster, "installs": installs.state(), "releases": releases}, nil
 }
 
 // stateOf says what a registry that listed no tags is, or nothing for an error that is about something else.

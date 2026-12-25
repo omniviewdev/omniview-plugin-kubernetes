@@ -86,7 +86,7 @@ func (m *Module) run(ctx context.Context, req resource.ActionRequest, installs f
 	}
 	in, _ := native.(map[string]any)
 	text := func(name string) string { value, _ := in[name].(string); return value }
-	asked := ref{Source: text("source"), Name: text("name"), Version: text("version"), Digest: text("digest")}
+	asked := ref{Source: text("source"), Mark: text("mark"), Name: text("name"), Version: text("version"), Digest: text("digest")}
 	switch req.Action {
 	case searchAction:
 		q, err := queryOf(in)
@@ -95,7 +95,7 @@ func (m *Module) run(ctx context.Context, req resource.ActionRequest, installs f
 		}
 		return m.search(ctx, q, installs())
 	case versionsAction:
-		return m.versions(ctx, asked.Source, asked.Name, cluster(), installs())
+		return m.versions(ctx, asked.Source, asked.Mark, asked.Name, cluster(), installs())
 	case readAction:
 		found, err := m.open(ctx, asked)
 		if err != nil {
@@ -111,7 +111,7 @@ func (m *Module) run(ctx context.Context, req resource.ActionRequest, installs f
 	case compareAction:
 		return m.compare(ctx, asked, text("from"), text("to"))
 	case newerAction:
-		charts, err := installedIn(in["charts"])
+		charts, err := wantedIn(in["charts"])
 		if err != nil {
 			return nil, err
 		}
@@ -138,6 +138,7 @@ func queryOf(in map[string]any) (query, error) {
 		}
 	}
 	q.deprecated, _ = in["deprecated"].(string)
+	q.kube, _ = in["kubeVersion"].(string)
 	q.sort, _ = in["sort"].(string)
 	q.installed, _ = in["installed"].(bool)
 	q.updates, _ = in["updates"].(bool)
@@ -154,6 +155,7 @@ func descriptors() []sdkaction.Descriptor {
 	}
 	one := text("The id of a source.")
 	named := func(more map[string]sdkaction.SchemaProperty) map[string]sdkaction.SchemaProperty {
+		more["mark"] = text("Which address the source has to have: a hash of it.")
 		more["source"], more["name"] = one, text("The name of the chart.")
 		return more
 	}
@@ -169,9 +171,10 @@ func descriptors() []sdkaction.Descriptor {
 			"query": text("Words that the name, the keywords or the description have."), "sources": {Type: sdkaction.SchemaArray, Items: &one, Description: "Only charts of these sources."},
 			"deprecated": {Type: sdkaction.SchemaString, Description: "Whether deprecated charts are listed.", Enum: []string{"any", "no", "only"}},
 			"installed":  yes("Only charts that a release has."), "updates": yes("Only charts that are newer than a release of them."),
-			"sort":   {Type: sdkaction.SchemaString, Description: "The order.", Enum: []string{"match", "name", "updated"}},
-			"offset": {Type: sdkaction.SchemaInteger, Description: "How many to leave out.", Minimum: sdkaction.Number("0")},
-			"limit":  {Type: sdkaction.SchemaInteger, Description: "How many to list.", Minimum: sdkaction.Number("1"), Maximum: sdkaction.Number("200")},
+			"kubeVersion": text("The Kubernetes of the cluster. Only a version that it allows is an update."),
+			"sort":        {Type: sdkaction.SchemaString, Description: "The order.", Enum: []string{"match", "name", "updated"}},
+			"offset":      {Type: sdkaction.SchemaInteger, Description: "How many to leave out.", Minimum: sdkaction.Number("0")},
+			"limit":       {Type: sdkaction.SchemaInteger, Description: "How many to list.", Minimum: sdkaction.Number("1"), Maximum: sdkaction.Number("200")},
 		}),
 		read(versionsAction, "List versions", "List the versions of a chart, from the index on this machine or from its registry", 110, true, []string{"source", "name"}, named(map[string]sdkaction.SchemaProperty{})),
 		read(readAction, "Read a chart", "Read what is in one version of a chart", 120, true, []string{"source", "name", "version"}, named(map[string]sdkaction.SchemaProperty{
@@ -186,7 +189,7 @@ func descriptors() []sdkaction.Descriptor {
 		read(newerAction, "Find newer charts", "Say what each source has of installed charts, as far as it is on this machine", 150, false, []string{"charts"}, map[string]sdkaction.SchemaProperty{
 			"charts": {Type: sdkaction.SchemaArray, Description: "The installed charts, at most 500.", Items: &sdkaction.SchemaProperty{
 				Type: sdkaction.SchemaObject, AdditionalProperties: &never, Required: []string{"name", "version"},
-				Properties: map[string]sdkaction.SchemaProperty{"name": text("The name of the chart."), "version": text("The version that is installed."), "appVersion": text("The version of the app that the installed chart states.")},
+				Properties: map[string]sdkaction.SchemaProperty{"name": text("The name of the chart."), "version": text("The version that is installed."), "appVersion": text("The version of the app that the installed chart states."), "kubeVersion": text("The Kubernetes of its cluster. Only a version that it allows is offered.")},
 			}},
 		}),
 	}

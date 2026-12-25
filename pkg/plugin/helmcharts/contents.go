@@ -84,12 +84,12 @@ func (m *Module) open(ctx context.Context, r ref) (*opened, error) {
 	if err := r.check(); err != nil {
 		return nil, err
 	}
-	from, err := m.sourceOf(r.Source)
+	from, err := m.sourceOf(r.Source, r.Mark)
 	if err != nil {
 		return nil, err
 	}
 	stated := r.Digest
-	r.Digest = ""
+	r.Digest, r.Mark = "", ""
 	is, err := m.place(ctx, from, r)
 	if err != nil {
 		return nil, err
@@ -211,7 +211,7 @@ func (m *Module) compare(ctx context.Context, r ref, from, to string) (map[strin
 	}
 	var both [2]*opened
 	for i, version := range []string{from, to} {
-		one, err := m.open(ctx, ref{Source: r.Source, Name: r.Name, Version: version})
+		one, err := m.open(ctx, ref{Source: r.Source, Mark: r.Mark, Name: r.Name, Version: version})
 		if err != nil {
 			return nil, err
 		}

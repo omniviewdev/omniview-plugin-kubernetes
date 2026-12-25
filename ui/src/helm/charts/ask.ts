@@ -51,13 +51,13 @@ export function useAnswer<T>(plugin: string, { subject, refused }: Charts, actio
 /** How a tab reads what belongs to the version on screen. */
 export type Asking = { readonly plugin: string; readonly charts: Charts; readonly chart: ChartRef; readonly version: string; /** The package that is on screen. Another one under the same version is refused. */ readonly digest?: string | undefined; readonly readAgain: () => void };
 /** The text of one file of the package. Nothing is asked without one. */
-export function useFile({ plugin, charts, chart: { source, name }, version, digest, readAgain }: Asking, path: string | undefined) {
+export function useFile({ plugin, charts, chart: { source, mark, name }, version, digest, readAgain }: Asking, path: string | undefined) {
   const read = useCallback((body: unknown) => path === undefined ? undefined : fileTextOf(body, path), [path]);
-  const { answer, again } = useAnswer(plugin, charts, 'helm.charts.file', useMemo(() => path && version ? { source, name, version, path, ...(digest ? { digest } : {}) } : undefined, [source, name, version, path, digest]), read);
+  const { answer, again } = useAnswer(plugin, charts, 'helm.charts.file', useMemo(() => path && version ? { source, name, version, path, ...(mark ? { mark } : {}), ...(digest ? { digest } : {}) } : undefined, [source, mark, name, version, path, digest]), read);
   return { answer, again: answer?.state === 'failed' && answer.refused.code === 'CONFLICT' ? readAgain : again };
 }
 
-export type Query = { readonly query: string; readonly sources: readonly string[]; readonly sort: string; readonly deprecated: string; readonly installed: boolean; readonly updates: boolean };
+export type Query = { readonly query: string; readonly sources: readonly string[]; readonly sort: string; readonly deprecated: string; readonly installed: boolean; readonly updates: boolean; /** The Kubernetes of the cluster, where it is known: what it excludes is no update. */ readonly kubeVersion?: string };
 const PAGE = 100;
 type Rows = { readonly subject: Subject; readonly key: string; readonly turn: number; readonly charts: readonly CatalogChart[]; readonly page: CatalogPage };
 export type Catalog = {

@@ -200,6 +200,13 @@ func openAddress(address string) string {
 // path that can be a token.
 func PublicAddress(address string) string { return masked(address, true) }
 
+// AddressMark is a hash that tells one address from another without showing it: two that are masked alike differ. The
+// login and the query are no part of it. A link has it beside the name of a source, because another one can take the name.
+func AddressMark(address string) string {
+	sum := sha256.Sum256([]byte(openAddress(address)))
+	return hex.EncodeToString(sum[:8])
+}
+
 // personAddress has the parts that only can be a token, for the person whose source it is.
 func personAddress(address string) string { return masked(address, false) }
 

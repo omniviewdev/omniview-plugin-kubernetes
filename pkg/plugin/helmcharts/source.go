@@ -13,6 +13,7 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
+	"github.com/omniview/kubernetes/pkg/plugin/helmsources"
 )
 
 var (
@@ -42,6 +43,8 @@ type source struct {
 	path string
 	// address is that of the repository, without a login.
 	address string
+	// mark tells the whole address of a repository from another one, and of a registry the one that is shown.
+	mark string
 }
 
 func (s source) registry() bool { return strings.HasPrefix(s.id, registryPrefix) }
@@ -81,7 +84,7 @@ func (m *Module) configured() ([]source, error) {
 			label = registryLabel(id)
 		}
 		if registryLabel(id) != "" && !slices.ContainsFunc(out, func(s source) bool { return s.id == id }) {
-			out = append(out, source{id: id, label: label, address: address})
+			out = append(out, source{id: id, label: label, address: address, mark: helmsources.AddressMark(address)})
 		}
 	}
 	paths := make([]string, 0, len(repositories))
@@ -91,7 +94,7 @@ func (m *Module) configured() ([]source, error) {
 			continue
 		}
 		paths = append(paths, r.Index)
-		out = append(out, source{id: repositoryPrefix + r.Name, label: plain(r.Name, 253), name: r.Name, path: r.Index, address: r.Address})
+		out = append(out, source{id: repositoryPrefix + r.Name, label: plain(r.Name, 253), name: r.Name, path: r.Index, address: r.Address, mark: r.Mark})
 	}
 	if m.registries != nil {
 		for _, r := range m.registries() {
@@ -107,7 +110,8 @@ func refused(code, field, text string) error {
 }
 
 // sourceOf answers the source of an id. A chart can be opened from a registry that nobody configured.
-func (m *Module) sourceOf(id string) (source, error) {
+// With a mark it has to be the one with that address: another one can have taken its name.
+func (m *Module) sourceOf(id, mark string) (source, error) {
 	open := registryID.MatchString(id)
 	if !open && !strings.HasPrefix(id, repositoryPrefix) && !maskedID.MatchString(id) {
 		return source{}, refused("INVALID_INPUT", "source", "This is no source of charts.")
@@ -117,16 +121,20 @@ func (m *Module) sourceOf(id string) (source, error) {
 		return source{}, err
 	}
 	if at := slices.IndexFunc(all, func(s source) bool { return s.id == id }); at >= 0 {
+		if mark != "" && !all[at].registry() && mark != all[at].mark {
+			return source{}, refused("CONFLICT", "source", "Source changed")
+		}
 		return all[at], nil
 	}
 	if open {
-		return source{id: id, label: registryLabel(id), address: "oci://" + registryLabel(id)}, nil
+		address := "oci://" + registryLabel(id)
+		return source{id: id, label: registryLabel(id), address: address, mark: helmsources.AddressMark(address)}, nil
 	}
 	return source{}, refused("NOT_FOUND", "source", "This source is not configured.")
 }
 
 // ref is one version of a chart.
-type ref struct{ Source, Name, Version, Digest string }
+type ref struct{ Source, Mark, Name, Version, Digest string }
 
 func (r ref) check() error {
 	switch {
@@ -180,7 +188,7 @@ func (p place) fetch(ctx context.Context) (host.Package, error) {
 	if p.source.registry() {
 		return helm.FetchChart(ctx, host.ChartRef{Reference: p.source.reference(p.Name), Version: p.Version})
 	}
-	return helm.FetchIndexed(ctx, host.ChartRef{Repository: p.source.name, Chart: p.Name, Version: p.Version}, p.url, p.digest)
+	return helm.FetchIndexed(ctx, host.ChartRef{Repository: p.source.name, Chart: p.Name, Version: p.Version, Mark: p.source.mark}, p.url, p.digest)
 }
 
 // tags holds what registries listed for a short time: a page asks again whenever it opens.

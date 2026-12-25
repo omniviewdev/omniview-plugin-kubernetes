@@ -17,7 +17,7 @@ type Row = Readonly<Record<string, unknown>>;
 type Asked = { readonly connection: string; readonly type: string; readonly representation: string };
 const host = vi.hoisted(() => ({
   asked: [] as Asked[], calls: [] as { action: string; charts: unknown; connection: string }[], runs: [] as string[],
-  rows: {} as Record<string, Row[]>, phase: {} as Record<string, Partial<DataState>>, sources: [] as Row[], saved: undefined as unknown, revision: 0, store: undefined as unknown, snapshot: { phase: 'ready', value: undefined as unknown, revision: '0' }, savedBy: new Set<() => void>(), refreshing: false, records: new Map<string, unknown>(),
+  rows: {} as Record<string, Row[]>, phase: {} as Record<string, Partial<DataState>>, sources: [] as Row[], saved: undefined as unknown, revision: 0, store: undefined as unknown, snapshot: { phase: 'ready', value: undefined as unknown, revision: '0' }, kube: {} as Record<string, string>, savedBy: new Set<() => void>(), refreshing: false, records: new Map<string, unknown>(),
 }));
 const now = '2026-12-24T12:00:00.000Z';
 vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
@@ -37,6 +37,10 @@ vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
   pluginData: () => host.store ??= {
     subscribe: (listener: () => void) => { host.savedBy.add(listener); return () => { host.savedBy.delete(listener); }; }, getSnapshot: () => host.snapshot.value === host.saved ? host.snapshot : host.snapshot = { phase: 'ready', value: host.saved, revision: String(host.revision) },
     refresh: async () => undefined, swap: async (_: string, value: unknown) => { host.saved = value; host.revision += 1; for (const listener of host.savedBy) listener(); return { kind: 'swapped' }; },
+  },
+  useConnectionMetadata: ({ connectionID }: { connectionID?: string }) => {
+    const value = host.kube[connectionID ?? ''];
+    return { supported: true, transportAvailable: true, isLoading: false, error: undefined, snapshot: value ? { active: true, refreshing: false, entries: { 'kubernetes.server.version': { state: 'current', value } } } : undefined };
   },
   useConnections: () => ({ connections: { data: [], isPending: false } }),
   useConnectionReadiness: () => { throw new Error('a page of all clusters watches no single connection'); },
@@ -94,7 +98,7 @@ beforeAll(() => {
 beforeEach(() => {
   vi.useFakeTimers({ now: Date.parse(now), toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
   forgetClusters();
-  Object.assign(host, { saved: undefined, asked: [], calls: [], runs: [], phase: {}, sources: [], records: new Map(), rows: { eu: [release('checkout')], us: [release('checkout', { status: 'failed', chartVersion: '1.1.0' })], dev: [release('secret-of-dev')] } });
+  Object.assign(host, { kube: {}, saved: undefined, asked: [], calls: [], runs: [], phase: {}, sources: [], records: new Map(), rows: { eu: [release('checkout')], us: [release('checkout', { status: 'failed', chartVersion: '1.1.0' })], dev: [release('secret-of-dev')] } });
   followed.length = 0;
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
@@ -190,17 +194,40 @@ it('says why there is nothing to show', () => {
   expect(said()).toContain('No Helm releases');
 });
 
-const lab: Row = { id: 'repo:lab', state: 'ready', address: 'https://lab.test', fetched: '2026-12-22T12:00:00Z', installed: [] };
+const lab: Row = { id: 'repo:lab', state: 'ready', address: 'https://lab.test', mark: 'mark-of-lab', fetched: '2026-12-22T12:00:00Z', installed: [] };
 const found = (newest: string, step: string, more: Row = {}) => [{ at: 0, name: 'web', version: '1.0.0', newest, step, deprecated: false, has: true, listed: true, ...more }];
 it('shows which cluster is behind in the versions of a chart', async () => {
   host.sources = [{ ...lab, installed: ['1.0.0', '1.1.0'].map((version, at) => ({ at, name: 'web', version, newest: '1.1.0', step: at ? 'current' : 'minor', deprecated: false, has: true, listed: true })) }];
-  open('helm-all-releases', connectionsOf(connection('eu', 'connected'), connection('us', 'connected')).handle, { view: 'versions' });
+  open('helm-versions', connectionsOf(connection('eu', 'connected'), connection('us', 'connected')).handle);
   // Before a source has both versions, nobody knows that they are of one chart.
   expect(document.body.innerHTML).not.toContain('behind');
   await answers();
   expect(screen.getByRole('button', { name: 'eu: web 1.0.0, behind 1.1.0' })).toBeTruthy();
   expect(document.body.innerHTML).toContain('eu: 1 chart behind');
   expect(document.body.innerHTML).not.toContain('us: 1 chart behind');
+});
+
+it('asks for each cluster with its own Kubernetes, and says where nothing newer fits', async () => {
+  host.kube = { eu: 'v1.34.0', us: 'v1.41.0' };
+  host.rows = { eu: [release('checkout')], us: [release('orders')] };
+  host.sources = [{ ...lab, installed: [{ at: 0, name: 'web', version: '1.0.0', newest: '1.0.0', step: 'unfit', deprecated: false, has: true, listed: true }, { at: 1, name: 'web', version: '1.0.0', newest: '1.2.0', step: 'minor', deprecated: false, has: true, listed: true }] }];
+  open('helm-updates', connectionsOf(connection('eu', 'connected'), connection('us', 'connected')).handle);
+  await answers();
+  expect(host.calls.at(-1)?.charts).toEqual(['v1.34.0', 'v1.41.0'].map(kubeVersion => ({ name: 'web', version: '1.0.0', appVersion: '7', kubeVersion })));
+  expect(lines()).toHaveLength(2);
+  expect(lines().find(line => line.includes('1.2.0'))).toContain('Minor');
+  expect(lines().find(line => !line.includes('1.2.0'))).toContain('Does not fit');
+});
+
+it('counts the lines of the updates in the footer, and has namespaces only beside releases', async () => {
+  host.rows = { eu: [release('checkout'), release('orders')], us: [release('checkout')] };
+  host.sources = [{ ...lab, installed: found('1.1.0', 'minor') }];
+  open('helm-updates', connectionsOf(connection('eu', 'connected'), connection('us', 'connected')).handle);
+  await answers();
+  expect(said()).toMatch(/1 group.*3 releases/);
+  expect(screen.queryByRole('columnheader', { name: 'Namespace' })).toBeNull();
+  unfold('web');
+  expect(screen.getByRole('columnheader', { name: 'Namespace' })).toBeTruthy();
 });
 
 it('compares each chart once with all sources, through one cluster that is connected, and fetches nothing by itself', async () => {
@@ -219,7 +246,7 @@ it('compares each chart once with all sources, through one cluster that is conne
   expect(lines()).toHaveLength(4);
   fireEvent.click(screen.getByRole('link', { name: 'Review upgrade of orders in eu to 1.1.0' }));
   expect(followed.map(({ target }) => 'resource' in target && [target.resource.connection, target.resource.reference.address.scope])).toEqual([['eu', [
-    { dimension: 'namespace', value: 'shop' }, { dimension: 'source', value: 'repo:lab' }, { dimension: 'chart', value: 'web' }, { dimension: 'version', value: '1.1.0' }]]]);
+    { dimension: 'namespace', value: 'shop' }, { dimension: 'source', value: 'repo:lab' }, { dimension: 'chart', value: 'web' }, { dimension: 'version', value: '1.1.0' }, { dimension: 'mark', value: 'mark-of-lab' }]]]);
   // What the update changes, in the pages about charts of a cluster that is connected.
   fireEvent.click(screen.getByRole('link', { name: 'Compare web 1.0.0 with 1.1.0' }));
   expect(followed.map(({ target }) => 'resource' in target && [target.resource.connection, target.resource.reference.address.type]).at(-1)).toEqual(['eu', 'helm:chart-page']);
@@ -232,7 +259,7 @@ it('compares each chart once with all sources, through one cluster that is conne
 
 it('offers no upgrade from a source that may have another chart of the name, until the person chooses it for the release', async () => {
   host.rows = { eu: [release('checkout')], us: [release('checkout')] };
-  const one = { ...lab, id: 'repo:one', address: 'https://one.test', installed: found('1.1.0', 'minor', { has: false, listed: false }) }, two = { ...lab, id: 'repo:two', address: 'https://two.test/charts', installed: found('4.0.0', 'major', { has: false, listed: false }) };
+  const one = { ...lab, id: 'repo:one', address: 'https://one.test', installed: found('1.1.0', 'minor', { has: false, listed: false }) }, two = { ...lab, id: 'repo:two', address: 'https://two.test/charts', mark: 'mark-of-two', installed: found('4.0.0', 'major', { has: false, listed: false }) };
   host.sources = [one, two];
   const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected'));
   const page = open('helm-updates', connections.handle);
@@ -249,7 +276,7 @@ it('offers no upgrade from a source that may have another chart of the name, unt
   expect(sources().textContent.replaceAll('\u00a0', ' ')).toContain('Does not have 1.0.0');
   fireEvent.click(within(sources()).getByRole('button', { name: 'Use two' }));
   await answers();
-  expect(host.saved).toEqual({ version: 1, entries: { eu: { 'shop/checkout': { chart: 'web', source: 'repo:two', address: expect.stringMatching(/^[0-9a-f]{16}$/) } } } });
+  expect(host.saved).toEqual({ version: 1, entries: { eu: { 'shop/checkout': { chart: 'web', source: 'repo:two', mark: 'mark-of-two' } } } });
   expect(JSON.stringify(host.saved)).not.toContain('two.test');
   expect(said()).toContain('1 update · 1 major · 1 source?');
   page.unmount();
@@ -263,7 +290,7 @@ it('offers no upgrade from a source that may have another chart of the name, unt
   cleanup();
 
   // Another source took the name: it is not the one that was chosen, and the old choice can be forgotten.
-  host.sources = [one, { ...two, address: 'https://somebody.else/charts' }];
+  host.sources = [one, { ...two, mark: 'another' }];
   open('helm-updates', connections.handle);
   await answers();
   expect(said()).toContain('0 updates · 2 source?');
@@ -306,7 +333,7 @@ it('counts what is refused, what is lost and what is not connected apart, and is
   expect(said()).toContain('2 clusters');
   expect(said()).toContain('1 of 2 live');
   list.unmount();
-  open('helm-all-releases', connections.handle, { view: 'versions' });
+  open('helm-versions', connections.handle);
   expect(screen.getByRole('columnheader', { name: /us · No access/ })).toBeTruthy();
   connections.tell(connection('eu', 'connected'));
   expect(said()).toMatch(/1 cluster.{0,3}Live/);

@@ -56,6 +56,9 @@ func FetchChart(ctx context.Context, ref host.ChartRef) (host.Package, error) {
 	if entry == nil {
 		return host.Package{}, chartRefusal("NOT_FOUND", "repository", "No repository of this name is configured.")
 	}
+	if ref.Mark != "" && ref.Mark != helmsources.AddressMark(entry.URL) {
+		return host.Package{}, chartRefusal("CONFLICT", "repository", "Source changed")
+	}
 	if registry.IsOCI(entry.URL) {
 		return fetchFromRegistry(ctx, file, entry, nil, strings.TrimSuffix(entry.URL, "/")+"/"+ref.Chart, ref.Version, ref.Repository)
 	}

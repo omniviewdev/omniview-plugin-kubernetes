@@ -45,6 +45,21 @@
     inline-size: clamp(152px, 14vw, 208px);
   }
 
+  /* The line under the title, from where its words begin. */
+  .summary {
+    overflow: hidden;
+    padding-inline-start: 44px;
+    color: var(--ov-fg-muted);
+    font-size: var(--ov-fs-12);
+    line-height: var(--ov-lh-16);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .more {
+    padding: var(--ov-spacing-4) var(--ov-spacing-8);
+  }
+
   .version {
     inline-size: 240px;
   }

@@ -11,7 +11,7 @@ import { ReadmeText } from '../views/readme';
 import { useFile, type Asking } from './ask';
 import type { ChartAct, Origin } from './chart';
 import styles from './charts.module.css';
-import { chartTarget, isOlder, type ChartVersions, type Contents, type InstalledRelease } from './model';
+import { byName, chartTarget, isOlder, type ChartVersions, type Contents, type InstalledRelease } from './model';
 import { Copied, Fault } from './parts';
 
 const bare = (address: string) => address.replace(/^https?:\/\//, '').replace(/\/$/, '');
@@ -36,13 +36,14 @@ const Package = ({ contents: { digest, stated, manifestDigest, provenance: signe
   { label: 'Provenance', value: <Status role="stopped">{provenance[signed]}</Status> },
 ]} /></FactsCard>;
 
+const SHOWN = 5;
 type InstalledProps = { readonly versions: ChartVersions | undefined; readonly version: string; readonly name: string; readonly origin: Origin; readonly upgrade?: ChartAct['upgrade'] };
 /** The releases that have the chart. One with an older version can take the one on screen, once it is known to be of this source. */
 export function InstalledIn({ versions, version, name, origin: { standing, isChosen, choose }, upgrade }: InstalledProps) {
-  const [fault, setFault] = useState<string>();
+  const [fault, setFault] = useState<string>(), [all, showAll] = useState(false);
   if (!versions) return null;
-  const { installs, releases } = versions, all = <Link to={{ page: RELEASES_PAGE }}>Open releases</Link>;
-  if (installs === 'unknown') return <Unread title="Installed in" why="Releases not read">{all}</Unread>;
+  const { installs } = versions, releases = [...versions.releases].sort(byName), shown = all ? releases : releases.slice(0, SHOWN), list = <Link to={{ page: RELEASES_PAGE }}>Open releases</Link>;
+  if (installs === 'unknown') return <Unread title="Installed in" why="Releases not read">{list}</Unread>;
   const keep = (release: InstalledRelease, on: boolean) => { setFault(undefined); void choose(release, on).then(setFault); };
   const rowOf = (release: InstalledRelease): ListRow => {
     const stand = standing(release), ours = stand === 'ours', word = typeof stand === 'object' ? stand.word : undefined, chosen = isChosen(release), older = upgrade !== undefined && stand !== undefined && isOlder(release, version);
@@ -57,7 +58,8 @@ export function InstalledIn({ versions, version, name, origin: { standing, isCho
   };
   return <SectionCard title="Installed in" count={releases.length} meta={installs === 'partial' ? 'Partial' : undefined} actions={<Link to={{ page: ALL_RELEASES_PAGE, params: { chart: conditionOf(name) ?? '' } }}>All clusters</Link>}>
     {fault !== undefined && <Notice tone="error" live="status" title={fault} />}
-    <ListRows label="Installed in" rows={releases.length ? [...releases].sort((a, b) => Number(standing(b) === 'ours') - Number(standing(a) === 'ours')).map(rowOf) : [{ id: 'none', title: <Text tone="muted">{installs === 'partial' ? 'None found' : 'Not installed'}</Text> }]} />
+    <ListRows label="Installed in" rows={releases.length ? shown.map(rowOf) : [{ id: 'none', title: <Text tone="muted">{installs === 'partial' ? 'None found' : 'Not installed'}</Text> }]} />
+    {shown.length < releases.length && <div className={styles.more}><Button size="row" variant="ghost" onClick={() => { showAll(true); }}>{`All ${releases.length}`}</Button></div>}
   </SectionCard>;
 }
 

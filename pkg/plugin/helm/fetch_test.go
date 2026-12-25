@@ -111,13 +111,13 @@ func TestIndexLimitAppliesPerRepositoryNotToTheirSum(t *testing.T) {
 	}
 	require.NoError(t, file.WriteFile(repoFile(), 0o600))
 
-	value, err := NewChartResourcerWithActions(zap.NewNop().Sugar()).executeGetVersions(t.Context(), "a", "chart")
+	value, err := NewChartResourcerWithActions(zap.NewNop().Sugar()).executeGetVersions(t.Context(), "a", "chart", "")
 	require.NoError(t, err, "two indexes that are each within the limit must stay readable")
 	require.NotNil(t, value.Map["data"])
 
-	_, err = NewChartResourcerWithActions(zap.NewNop().Sugar()).executeGetVersions(t.Context(), "missing", "chart")
+	_, err = NewChartResourcerWithActions(zap.NewNop().Sugar()).executeGetVersions(t.Context(), "missing", "chart", "")
 	require.ErrorContains(t, err, "repository missing not found in local cache")
-	_, err = NewChartResourcerWithActions(zap.NewNop().Sugar()).executeGetVersions(t.Context(), "a", "absent")
+	_, err = NewChartResourcerWithActions(zap.NewNop().Sugar()).executeGetVersions(t.Context(), "a", "absent", "")
 	require.ErrorContains(t, err, "chart absent not found in repository a")
 }
 
@@ -314,7 +314,7 @@ func TestCachedIndexIsNotModifiedByReaders(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for range 2 {
-				_, err := charts.executeGetVersions(t.Context(), "rich", "alpha")
+				_, err := charts.executeGetVersions(t.Context(), "rich", "alpha", "")
 				assert.NoError(t, err)
 				_, err = repos.executeListCharts(t.Context(), resource.ActionRequest{Input: resource.Value{Kind: "map"}, Reference: resource.ResourceReference{Address: resource.ResourceAddress{ID: "rich"}}})
 				assert.NoError(t, err)

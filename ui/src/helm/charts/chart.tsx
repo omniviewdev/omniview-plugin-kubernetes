@@ -1,4 +1,4 @@
-import { EmptyState, Field, LoadingBody, PageHeader, RichSelect, Stack, TabPanel, Tabs, Text, TextInput, ViewFrame, WorkspaceToolbar } from '@omniviewdev/kit';
+import { EmptyState, Field, LoadingBody, PageHeader, RichSelect, Stack, TabPanel, Tabs, Text, TextInput, tip, ViewFrame, WorkspaceToolbar } from '@omniviewdev/kit';
 import { useState, type ReactNode } from 'react';
 
 import { versionFault } from '../views/choice';
@@ -88,12 +88,13 @@ export function ChartView({ chart, version, listing, reading, now, tab, params, 
   if (!source || !name) return <EmptyState icon="archive" title="No chart chosen" action={{ label: 'Open catalog', onSelect: () => { act.openCatalog(); } }} />;
   const library = contents?.library === true;
   return <ViewFrame label={`Chart ${name}`} resetKey={tab} fill={tab === 'versions' ? !params.from && (versions?.items.length ?? 0) > 0 : (tab === 'values' || tab === 'templates') && contents !== undefined} tabs={strip} header={<Stack gap={12}>
-    <PageHeader title={name} subtitle={contents?.about} tile={{ icon: 'archive', tone: 'blue' }} path={[{ label: 'Chart catalog', onSelect: () => { act.openCatalog(); } }, { label, onSelect: () => { act.openCatalog({ source }); } }, { label: name }]}
+    <PageHeader title={name} tile={{ icon: 'archive', tone: 'blue' }} path={[{ label: 'Chart catalog', onSelect: () => { act.openCatalog(); } }, { label, onSelect: () => { act.openCatalog({ source }); } }, { label: name }]}
       state={contents?.deprecated || own?.deprecated ? { role: 'attention', label: 'Deprecated' } : undefined}
       facts={[{ text: label, icon: 'database' }, ...(contents?.app ?? own?.app ? [{ text: `App ${contents?.app ?? own?.app}` }] : []), ...(library ? [{ text: 'Library' }] : []), ...(own?.created ? [{ text: `${age(own.created, now)} old`, icon: 'clock' as const }] : [])]}
       commands={{ primary: { id: 'install', label: 'Install…', icon: 'plus', disabledReason: library ? 'Library chart' : !contents ? 'Chart not read' : act.install ? undefined : 'Not here', onSelect: () => { act.install?.(); } },
         // The Helm client cannot use an address with a masked part.
         secondary: version && !isMasked(source) ? [{ id: 'copy', label: copied?.version === version ? copied.word : 'Copy reference', icon: 'copy', onSelect: () => { act.copyReference().then(() => { say({ version, word: 'Copied' }); }, () => { say({ version, word: 'Copy failed' }); }); } }] : undefined }} />
+    {contents?.about && <div className={styles.summary} {...tip(contents.about)}>{contents.about}</div>}
     <VersionBar version={version} listing={listing} reading={reading} act={act} />
   </Stack>}>
     <TabPanel id="chart" selected={tab}>{drawn()}</TabPanel>

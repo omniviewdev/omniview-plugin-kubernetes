@@ -32,7 +32,7 @@ export function Values({ asking, contents, field }: { readonly asking: Asking; r
   return <div className={styles.panes}>
     <div className={styles.pane}><div className={styles.body}>
       {!file || file.state !== 'text' ? <EmptyState compact icon="file-text" title={file ? 'Values too large' : 'No default values'} />
-        : text !== undefined ? <CodeEditor uri={`helm-chart:/${asking.chart.source}/${asking.chart.name}/${asking.version}/values.yaml`} language="yaml" readOnly value={text} select={select} accessibleLabel="Default values" />
+        : text !== undefined ? <CodeEditor uri={`helm-chart:/${asking.chart.source}/${asking.chart.name}/${asking.version}/values.yaml`} language="yaml" readOnly wrap value={text} select={select} accessibleLabel="Default values" />
         : <Stack pad={12}>{answer?.state === 'failed' ? <Fault refused={answer.refused} source={asking.chart.source} retry={again} /> : <LoadingBody label="Default values" columns={1} />}</Stack>}
     </div></div>
     <div className={styles.pane}>

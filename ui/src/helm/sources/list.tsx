@@ -82,23 +82,24 @@ function SourcePanel({ row, now, visual, menu, act, going, busy }: Pick<ListProp
 /** Every source of this machine. It fills the box that it is given. */
 export function SourceList({ rows, complete, empty, params, now, visual, place, progress, busy, testing, act }: ListProps) {
   const goingOf = (id: string) => testing.has(id) ? 'running' : progress?.of.get(id);
-  const menu = useMenu((key): readonly MenuItem[] | null => {
-    const row = rows.find(item => item.id === key);
-    if (!row) return null;
-    const { login } = row;
+  /** `inPanel`: beside the buttons of the panel, which are not said twice. */
+  const itemsOf = (row: Row, inPanel: boolean): readonly MenuItem[] => {
+    const { login } = row, none = login.state === 'none' || login.state === 'refused';
     return [
-      { kind: 'action', id: 'refresh', icon: 'refresh', label: 'Refresh', disabled: busy ? 'Refresh running' : undefined, onSelect: () => { act.refresh?.([row.id]); } },
+      ...(inPanel ? [] : [{ kind: 'action', id: 'refresh', icon: 'refresh', label: 'Refresh', disabled: busy ? 'Refresh running' : undefined, onSelect: () => { act.refresh?.([row.id]); } } as const]),
       { kind: 'action', id: 'test', icon: 'circle-check', label: 'Test', onSelect: () => { act.test(row); } },
-      ...(act.charts ? [{ kind: 'action', id: 'charts', icon: 'archive', label: 'Show charts', onSelect: () => { act.charts?.(row); } } as const] : []),
-      { kind: 'action', id: 'copy', icon: 'copy', label: 'Copy address', onSelect: () => { act.copy(row.address); } },
+      ...(act.charts && !inPanel ? [{ kind: 'action', id: 'charts', icon: 'archive', label: 'Show charts', onSelect: () => { act.charts?.(row); } } as const] : []),
+      ...(inPanel ? [] : [{ kind: 'action', id: 'copy', icon: 'copy', label: 'Copy address', onSelect: () => { act.copy(row.address); } } as const]),
       { kind: 'separator', id: 'change' },
       { kind: 'action', id: 'edit', icon: 'pencil', label: 'Edit…', onSelect: () => { act.edit(row); } },
-      { kind: 'action', id: 'login', icon: 'key-round', label: login.state === 'none' || login.state === 'refused' ? 'Log in…' : 'Change login…', onSelect: () => { act.login(row); } },
-      ...(login.state === 'none' ? [] : [{ kind: 'action', id: 'logout', icon: 'unplug', label: 'Log out…', disabled: login.place === 'docker' ? DOCKER : undefined, onSelect: () => { act.logout(row); } } as const]),
+      ...(inPanel && none ? [] : [{ kind: 'action', id: 'login', icon: 'key-round', label: none ? 'Log in…' : 'Change login…', onSelect: () => { act.login(row); } } as const]),
+      ...(login.state === 'none' || (inPanel && !none) ? [] : [{ kind: 'action', id: 'logout', icon: 'unplug', label: 'Log out…', disabled: login.place === 'docker' ? DOCKER : undefined, onSelect: () => { act.logout(row); } } as const]),
       { kind: 'separator', id: 'end' },
       { kind: 'action', id: 'remove', icon: 'trash', label: 'Remove…', destructive: true, onSelect: () => { act.remove(row); } },
     ];
-  });
+  };
+  const menuFor = (inPanel: boolean) => (key: string | undefined) => { const row = rows.find(item => item.id === key); return row ? itemsOf(row, inPanel) : null; };
+  const menu = useMenu(menuFor(false)), more = useMenu(menuFor(true));
   const columns: readonly DataTableColumn<Row>[] = [
     { id: 'name', header: 'Source', fit: 'id', lead: 26, sortKey: row => row.name, text: row => row.name, cell: row => <IdentityCell name={row.name} to={{ page: SOURCES_PAGE, params: { source: row.id } }} lead={<ResourceGlyph type={visual} fallback="database" size={20} tone="blue" />} /> },
     { id: 'state', header: 'State', fit: 'fixed', width: 196, required: true, sortKind: 'number', sortKey: stateRank, cell: row => <State source={row} going={goingOf(row.id)} /> },
@@ -132,8 +133,8 @@ export function SourceList({ rows, complete, empty, params, now, visual, place, 
       <Totals total={empty.kind === 'loading' && !rows.length ? 'Loading…' : plural(rows.length, 'source')} items={totals} />
     </WorkspaceToolbar>
     <Collection label="Chart sources" noun="source" plural="sources" searchLabel="Search sources by name or address" params={params} setParams={act.setParams} complete={complete}
-      rows={sorted} facets={facets} pinned={pinned} text={textIn} yields={['address', 'kind', 'marks', 'login']} empty={empty} status="" holding={{ scope: place }}
-      panel={chosen && { label: 'Source details', close: () => { act.setParams({ source: undefined }); }, content: <SourcePanel row={chosen} now={now} visual={visual} menu={menu} act={act} going={goingOf(chosen.id)} busy={busy} /> }}
+      rows={sorted} facets={facets} pinned={pinned} text={textIn} yields={['marks', 'login', 'fetched', 'charts', 'address', 'kind']} empty={empty} status="" holding={{ scope: place }}
+      panel={chosen && { label: 'Source details', close: () => { act.setParams({ source: undefined }); }, content: <SourcePanel row={chosen} now={now} visual={visual} menu={more} act={act} going={goingOf(chosen.id)} busy={busy} /> }}
       table={{ columns, getRowKey: keyOf, rowGlyph: 20, onRowActivate: row => { act.setParams({ source: row.id }); }, onRowFocus: row => { if (row && chosen) act.setParams({ source: row.id }); }, rowMenu: menu, rowsAreImmutable: false }} />
   </>;
 }

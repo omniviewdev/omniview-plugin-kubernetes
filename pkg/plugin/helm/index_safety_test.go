@@ -1,6 +1,8 @@
 package helm
 
 import (
+	"helm.sh/helm/v3/pkg/chart"
+	"helm.sh/helm/v3/pkg/repo"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -62,6 +64,22 @@ entries:
 		said = append(said, v.Version+" "+v.Description+" "+strings.Join(v.URLs, ","))
 	}
 	require.Equal(t, []string{"2.0.0-rc.1 next d", "1.1.0+x-1 stable c", "1.0.0  a"}, said)
-	found, _ := matching(index, "stable")
+	found, _ := matching(index, "stable", "")
 	require.Len(t, found, 1)
+}
+
+// The list chooses a version for the person, so it is one that can be installed as it is.
+func TestTheListProposesAVersionThatFits(t *testing.T) {
+	entry := func(version, kube string, deprecated bool) *repo.ChartVersion {
+		return &repo.ChartVersion{Metadata: &chart.Metadata{Name: "shop", Version: version, KubeVersion: kube, Deprecated: deprecated}}
+	}
+	index := repo.NewIndexFile()
+	index.Entries["shop"] = repo.ChartVersions{entry("1.4.0-rc.1", "", false), entry("1.3.0", "", true), entry("1.2.0", ">=1.40.0", false), entry("1.1.0", "", false)}
+	for kube, want := range map[string]string{"v1.34.0": "1.1.0", "v1.40.0": "1.2.0", "": "1.2.0"} {
+		found, _ := matching(index, "", kube)
+		require.Equal(t, want, found[0].Version, kube)
+	}
+	index.Entries["shop"] = index.Entries["shop"][:2]
+	found, _ := matching(index, "", "")
+	require.Equal(t, "1.3.0", found[0].Version, "without one it is the newest")
 }
