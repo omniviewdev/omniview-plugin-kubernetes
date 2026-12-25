@@ -85,7 +85,7 @@ func TestWaitForDebugShellSaysInPlainWordsWhyNoShellCanOpen(t *testing.T) {
 	}
 }
 
-// A terminal is opened before the debug container is added, in the person's own press. It is established at once, says that it waits, and ends with the words of a refused addition.
+// A terminal is opened before the debug container is added, in the person's own press. It is established at once, says that it waits, and ends with the words of a refused addition, which is no failure.
 func TestDebugShellIsEstablishedBeforeTheContainerAndEndsWithARefusal(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -116,10 +116,13 @@ func TestDebugShellIsEstablishedBeforeTheContainerAndEndsWithARefusal(t *testing
 	debugwait.Refused(debugwait.Key{Connection: "test", Namespace: "debug-test", Pod: "app", Container: "debugger-1a2b"}, "You may not add a debug container to this Pod.")
 	select {
 	case end := <-stop:
-		require.EqualError(t, end, "You may not add a debug container to this Pod.")
+		require.NoError(t, end)
 	case <-time.After(5 * time.Second):
 		t.Fatal("the session did not end")
 	}
+	line, err = lines.ReadString('\n')
+	require.NoError(t, err)
+	assert.Equal(t, "You may not add a debug container to this Pod.\r\n", line)
 }
 
 // A refusal the plugin never hears of (the host's) leaves a Pod with no such container. The wait for it ends after the
