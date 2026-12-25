@@ -1,7 +1,6 @@
 package facts
 
 import (
-	"strconv"
 	"unicode/utf8"
 
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -23,7 +22,7 @@ var problemFields = func() []resource.FactField {
 	fields := []resource.FactField{
 		{Name: ImagePull, Description: "A container whose image cannot be pulled: container, image, reason and, as since, when the Pod was made."},
 		{Name: ContainerConfig, Description: "A container that cannot be created or run: container, detail and, as since, when the Pod was made."},
-		{Name: CrashLoop, Description: "A container that was started three times or more and stopped for another reason than memory: container, exitCode and, as since, its last end."},
+		{Name: CrashLoop, Description: "A container that was started three times or more and stopped for another reason than memory: container and, as since, its last end."},
 		{Name: OOMKilled, Description: "A container that was started twice or more and last stopped for want of memory: container and, as since, its last end."},
 		{Name: Unschedulable, Description: "A Pod that no node can take: detail and, as since, since when."},
 		{Name: OwnerKind, Description: "Kind of what a Pod with a problem is of: its controller, or the Deployment or Rollout above its ReplicaSet."},
@@ -104,8 +103,7 @@ func podProblems(object, metadata map[string]any, facts map[string]resource.Fact
 					put(OOMKilled, map[string]string{"container": text(container, "name"), "since": since})
 				}
 			case restarts >= 3 && missing(CrashLoop):
-				exit, _ := integer(ended["exitCode"])
-				put(CrashLoop, map[string]string{"container": text(container, "name"), "exitCode": strconv.FormatInt(exit, 10), "since": since})
+				put(CrashLoop, map[string]string{"container": text(container, "name"), "since": since})
 			}
 		}
 	}

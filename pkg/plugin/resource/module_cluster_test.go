@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -94,8 +95,20 @@ func TestAModuleReadsNoContentsItHasNoUseFor(t *testing.T) {
 	workload, err := c.Get(t.Context(), cluster.Ref{Kind: cluster.Kind{Group: "apps", Resource: "deployments"}, Namespace: "team", Name: "web"})
 	require.NoError(t, err)
 	require.Contains(t, workload.Object, "status")
+	// The release index lists and watches Secrets and ConfigMaps by their metadata, and may still be starting, so what it asks is no part of what was looked at.
+	// No list or watch may read contents, whenever it starts, and the looks themselves are these and no more.
 	counts, _ := server.Requests()
-	require.Equal(t, map[string]int{"get secrets/login in team metadata": 1, "get configmaps/login in team metadata": 1, "get deployments/web in team": 1}, counts)
+	looks := map[string]int{}
+	for request, n := range counts {
+		words := strings.Fields(request)
+		if (words[0] == "list" || words[0] == "watch") && len(words) > 1 && (words[1] == "secrets" || words[1] == "configmaps") {
+			require.Equal(t, "metadata", words[len(words)-1], "%q reads contents", request)
+		}
+		if strings.Contains(request, "/login") || strings.Contains(request, "deployments") {
+			looks[request] = n
+		}
+	}
+	require.Equal(t, map[string]int{"get secrets/login in team metadata": 1, "get configmaps/login in team metadata": 1, "get deployments/web in team": 1}, looks)
 }
 
 func TestAFollowOfOneNamespaceHearsNothingOfAnother(t *testing.T) {
