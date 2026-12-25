@@ -1006,3 +1006,11 @@ it('reads and starts nothing for a route that names a connection which is not in
   expect(fake.connect).not.toHaveBeenCalled();
   expect(result.current.source.state).toEqual({ kind: 'failed', message: 'prod is not in the kubeconfig any more. Choose another connection.' });
 });
+
+it('reads and starts none of several connections where the route names none, and asks for one', () => {
+  fake.set({ phase: 'disconnected', connections: [{ id: 'kind-a' }, { id: 'kind-b' }] });
+  const { result } = mount({ plugin: 'kubernetes', route: { page: 'overview', params: {} } });
+  expect(fake.reads).toEqual([]);
+  expect(fake.connect).not.toHaveBeenCalled();
+  expect(result.current.source.state).toEqual({ kind: 'failed', message: 'Choose a connection.' });
+});

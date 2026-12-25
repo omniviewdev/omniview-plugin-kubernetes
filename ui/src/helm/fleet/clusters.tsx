@@ -13,16 +13,28 @@ import { clustersOf, mayKeep, type Cluster, type Kept, type Reading } from './ro
 
 /** The last rows of each cluster that this window read. They are in the memory of the window alone, and go when the login or the right to them does. */
 const kept = new Map<string, Kept>();
+/** What each listed connection was last listed to reach: the cluster and the user of its context. */
+const reached = new Map<string, string>();
 let watched: { readonly connections: ConnectionsHostV1; readonly stop: () => void } | undefined;
 /** Drops what was kept of a cluster with the login or the right to it, also while no page of all clusters is open. It listens to the window's own list and asks nothing. */
 function watchLogins(connections: ConnectionsHostV1) {
-  const drop = () => { for (const connection of connections.getSnapshot().connections) if (!mayKeep(connection)) kept.delete(connection.key); };
+  const drop = () => {
+    const { connections: listed, loaded, failed } = connections.getSnapshot(), keys = new Set<string>();
+    for (const connection of listed) {
+      const { key, labels } = connection, target = JSON.stringify([labels['kubeconfig.cluster'], labels['kubeconfig.user']]);
+      keys.add(key);
+      if (!mayKeep(connection) || (reached.has(key) && reached.get(key) !== target)) kept.delete(key);
+      reached.set(key, target);
+    }
+    // An id comes back with the same path and context name, whatever it then points at.
+    if (loaded && !failed) for (const key of kept.keys()) if (!keys.has(key)) kept.delete(key);
+  };
   drop();
   if (watched?.connections === connections) return;
   watched?.stop();
   watched = { connections, stop: connections.subscribe(drop) };
 }
-export const forgetClusters = () => { kept.clear(); watched?.stop(); watched = undefined; };
+export const forgetClusters = () => { kept.clear(); reached.clear(); watched?.stop(); watched = undefined; };
 
 const none: readonly string[] = [];
 const unread: Reading = { state: 'reading', rows: [] };

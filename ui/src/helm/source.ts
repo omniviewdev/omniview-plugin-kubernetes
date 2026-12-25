@@ -146,7 +146,7 @@ function useLost(broken: boolean, answered: boolean, key: string): string | unde
 }
 
 /** The connection that a page reads: its key, and its name for a person. `home`: the namespace of its context. */
-export type PageConnection = { readonly id: string | undefined; readonly label: string; readonly home?: string | undefined; /** The connections of the plugin are on their way. */ readonly pending: boolean; /** What to say where the route's connection is in the list no longer. */ readonly gone?: string | undefined };
+export type PageConnection = { readonly id: string | undefined; readonly label: string; readonly home?: string | undefined; /** The connections of the plugin are on their way. */ readonly pending: boolean; /** What to say where the list has no connection for this page. */ readonly unchosen?: string | undefined };
 type Asking = {
   readonly fields?: BindingProjection;
   /** The namespaces to read when every namespace is refused. Without them it is the one of the context, as with Helm. */
@@ -163,7 +163,7 @@ export function useReach(plugin: string, connection: string | undefined, enabled
   return { readiness, reach: starting ? 'there' as const : reachOf(phase) };
 }
 /** Reads releases, and says how far to trust them. */
-export function useRows(plugin: string, { id: connection, label, pending, gone }: PageConnection, wide: ReleaseBinding | undefined, { fields, instead }: Asking = {}) {
+export function useRows(plugin: string, { id: connection, label, pending, unchosen }: PageConnection, wide: ReleaseBinding | undefined, { fields, instead }: Asking = {}) {
   const { readiness, reach } = useReach(plugin, connection, !!wide), { phase } = readiness;
   const configured: unknown = readiness.connection?.data.namespace;
   const home = typeof configured === 'string' ? configured : '';
@@ -179,7 +179,7 @@ export function useRows(plugin: string, { id: connection, label, pending, gone }
   // not start it again.
   const { refresh, asking, failed } = useRefresh(readiness.phase === 'connected' ? refreshView : readiness.retry);
   let problem: string | undefined;
-  if (!connection) problem = pending ? undefined : gone ?? 'Connection removed';
+  if (!connection) problem = pending ? undefined : unchosen ?? 'Connection removed';
   else if (reach === 'away' && phase === 'disconnected') problem = 'Disconnected';
   else if (reach !== 'there') problem = 'Connection unavailable';
   else if (failed) problem = 'Refresh failed';

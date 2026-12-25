@@ -130,14 +130,10 @@ describe('usePodsPage: which connection it reads', () => {
     }));
   });
 
-  it('reads the first connection when the route names none, and no connection for one the plugin does not know', () => {
-    know('kind-a', 'kind-b');
+  it('reads the only connection when the route names none, and no connection for one the plugin does not know', () => {
+    know('kind-a');
     mount();
-    expect(usePods).toHaveBeenLastCalledWith(podDefinition, {
-      filterList: true,
-      pluginID: 'kubernetes',
-      connectionID: 'kind-a',
-    });
+    expect(usePods).toHaveBeenLastCalledWith(podDefinition, expect.objectContaining({ connectionID: 'kind-a' }));
     cleanup();
     mount('kind-gone');
     expect(usePods).toHaveBeenLastCalledWith(podDefinition, {
@@ -213,8 +209,8 @@ describe('usePodsPage: what it hands the host', () => {
     });
   });
 
-  it("declares the scope lane and the connection in the path when the route names none: the connection the page picked, the plugin's first", () => {
-    know('kind-a', 'kind-b');
+  it('declares the scope lane and the connection in the path when the route names none and the plugin has one connection', () => {
+    know('kind-a');
     const { frame } = mount().result.current;
     expect(frame.path).toEqual(['Kubernetes', 'kind-a', 'Pods']);
     expect(frame.scope).toEqual([
@@ -240,9 +236,9 @@ describe('usePodsPage: what it hands the host', () => {
 // prints an id, and two connections of one name are told apart by the kubeconfig they came from.
 describe('usePodsPage: the frame says the name of the connection, and the reads use its id', () => {
   it('says the name in the lane and in the path, and reads and keys by the id, whether the route names the connection or not', () => {
-    knowDerived('kind-a', 'kind-b');
     for (const route of [idOf('kind-b'), undefined]) {
       const picked = route === undefined ? 'kind-a' : 'kind-b';
+      knowDerived(...(route === undefined ? ['kind-a'] : ['kind-a', 'kind-b']));
       const { frame } = mount(route).result.current;
       expect(frame.path).toEqual(['Kubernetes', picked, 'Pods']);
       expect(frame.scope?.[0]).toEqual({
@@ -823,9 +819,12 @@ describe('a route that names a connection which is not in the kubeconfig any mor
     expect(result.current.layer).toBeUndefined();
   });
 
-  it('offers no row menu where the route names no connection and there are several', () => {
+  it('reads none of several connections where the route names none, and asks for one', () => {
     knowDerived('dev', 'kind-a');
-    expect(mount().result.current.layer).toBeUndefined();
+    const { result } = mount();
+    expect(usePods).toHaveBeenLastCalledWith(podDefinition, expect.objectContaining({ connectionID: undefined }));
+    expect(result.current.source.state).toEqual({ kind: 'failed', message: 'Choose a connection.' });
+    expect(result.current.layer).toBeUndefined();
     cleanup();
     knowDerived('dev');
     expect(mount().result.current.layer).toBeDefined();

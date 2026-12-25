@@ -643,7 +643,7 @@ describe('Delete on the list', () => {
     answer(readable);
     know('kind-a', 'kind-b');
     rerender(restored);
-    expect(result.current.source.rows[0]).toBe(row);
+    expect(result.current.source.rows).toEqual([]);
     expect(result.current.delete).toBeUndefined();
 
     know('kind-a');

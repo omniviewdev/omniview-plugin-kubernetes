@@ -12,10 +12,8 @@ import { namespacesOf, NAMESPACE_SCOPE, scopeFaceText, type NamespaceScope } fro
 // name is an unreadable ARN), or the user renamed it. Its DESCRIPTION is the secondary text the plugin gives it (`EKS · us-east-1 · 111122223333`). The frame prints names and never ids.
 
 export type PageConnection = {
-  /** The connection the page reads: the one the route names and no other, or the first one where the route names none. Absent while the plugin's connections are on their way. Its `id` is the key the page reads by; never print it. */
+  /** The connection the page reads: the one the route names, or the only one where the route names none. Absent otherwise, and while the plugin's connections are on their way. Its `id` is the key the page reads by; never print it. */
   readonly chosen: Connection | undefined;
-  /** The route names this connection, or names none and this is the only known connection. A default is not enough for a mutation. */
-  readonly unambiguous: boolean;
   /** The plugin's connections are on their way. */
   readonly pending: boolean;
   /**
@@ -23,8 +21,11 @@ export type PageConnection = {
    * connection has the same name (see `connectionName`). It is never the connection's id and never the route, which holds an id. Undefined where there is no `chosen`.
    */
   readonly named: string | undefined;
-  /** The route names a connection that the list, once read, does not hold: the one line a page says in place of reading or starting anything. The person chooses another in the lane. */
-  readonly gone: string | undefined;
+  /**
+   * The list, once read, has no connection for this page although it could have one: the route names one it does not hold, or names none and there are several. The one line a page says
+   * in place of reading or starting anything; the person chooses in the lane.
+   */
+  readonly unchosen: string | undefined;
 };
 
 /** What a connection is called when it has no name and no context to take one from. */
@@ -111,31 +112,41 @@ function goneText(id: string, others: boolean): string {
   return others ? `${said} Choose another connection.` : said;
 }
 
+/** What a page says where its route names no connection and there are several: none of them is the page's until a person says so. */
+const CHOOSE_ONE_TEXT = 'Choose a connection.';
+
 /**
- * A route that names a connection reads that one or nothing: another connection is another cluster. A route that names none reads the first one, and the lane says which.
- * While the connections are pending, or could not be read, nothing is known to be gone.
+ * A route that names a connection reads that one or nothing: another connection is another cluster. A route that names none reads the only connection, and none of several, whose order
+ * says nothing about which cluster a person means. While the connections are pending, or could not be read, nothing is said of them.
  */
 export function useChosenConnection(plugin: string, route: string | undefined): PageConnection {
   const { connections } = useConnections({ plugin });
   const list = connections.data ?? [];
-  const chosen = route === undefined ? list[0] : list.find((candidate) => candidate.id === route);
+  const chosen = route === undefined ? (list.length === 1 ? list[0] : undefined) : list.find((candidate) => candidate.id === route);
   const pending = connections.isPending;
-  const unambiguous = !pending && chosen !== undefined && (route !== undefined || list.length === 1);
   const named = chosen === undefined ? undefined : connectionName(chosen, list);
-  const gone = route !== undefined && chosen === undefined && connections.data !== undefined ? goneText(route, list.length > 0) : undefined;
+  let unchosen: string | undefined;
+  if (chosen === undefined && connections.data !== undefined) {
+    if (route !== undefined) {
+      unchosen = goneText(route, list.length > 0);
+    } else if (list.length > 1) {
+      unchosen = CHOOSE_ONE_TEXT;
+    }
+  }
+
   const id = chosen?.id;
   useEffect(() => {
     if (id !== undefined && named !== undefined) {
       lastNames.set(id, named);
     }
   }, [id, named]);
-  return { chosen, pending, unambiguous, named, gone };
+  return { chosen, pending, named, unchosen };
 }
 
 /** What a page says when the plugin has no connection (or is not installed): there is nothing to read, and nothing to retry. The lists and the cluster overview say it alike. */
 export const NO_CONNECTIONS_TEXT = 'No connections';
 
-/** What the Connection face says before the plugin's connections have answered, when the plugin has none, and where the route's connection is gone. */
+/** What the Connection face says before the plugin's connections have answered, when the plugin has none, and where the page has none chosen. */
 const WAITING_TEXT = 'Loading…';
 const NO_CONNECTION_TEXT = 'None';
 const CHOOSE_TEXT = 'Choose connection';
@@ -144,8 +155,8 @@ const CHOOSE_TEXT = 'Choose connection';
  * The scope lane's Connection face. A page declares its lane from its first render, whatever it does not know yet: the host reserves the lane while a plugin loads, and a frame
  * without one gives it back and moves the page by its 40 px (docs/ui-next/status/S1b.md). So the face is always there, and its text is a word while the connection is not known.
  */
-export function connectionFace({ named, pending, gone }: Pick<PageConnection, 'named' | 'pending' | 'gone'>): ShellScopeFace {
-  return { label: 'Connection', icon: 'server', text: named ?? (pending ? WAITING_TEXT : gone === undefined ? NO_CONNECTION_TEXT : CHOOSE_TEXT), role: 'connection' };
+export function connectionFace({ named, pending, unchosen }: Pick<PageConnection, 'named' | 'pending' | 'unchosen'>): ShellScopeFace {
+  return { label: 'Connection', icon: 'server', text: named ?? (pending ? WAITING_TEXT : unchosen === undefined ? NO_CONNECTION_TEXT : CHOOSE_TEXT), role: 'connection' };
 }
 
 /** The most characters of a face's cue (`ShellScopeFace.cue`): the host draws no more, and a longer one is left out rather than cut. */

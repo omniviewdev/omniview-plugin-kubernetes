@@ -31,7 +31,7 @@ const noRowFacts: NonNullable<KindDefinition<KindRow>['list']['useRowFacts']> = 
  *
  * The Namespaces face is the control of the namespace dimension (`namespacesControl`): it says the namespaces the page is read in. On the page of a kind that lives in no namespace it says, while a few are chosen, that the choice does not filter the kind.
  */
-export function kindFrame(kind: Pick<KindDefinition<KindRow>, 'namespaced' | 'nouns' | 'tile'>, connection: Pick<PageConnection, 'named' | 'pending' | 'gone'>, scope: NamespaceScope = ALL_NAMESPACES): FrameV1 {
+export function kindFrame(kind: Pick<KindDefinition<KindRow>, 'namespaced' | 'nouns' | 'tile'>, connection: Pick<PageConnection, 'named' | 'pending' | 'unchosen'>, scope: NamespaceScope = ALL_NAMESPACES): FrameV1 {
   const { named } = connection;
   const title = kind.nouns.other;
   return {
@@ -54,7 +54,7 @@ export function useKindPage<TRow extends KindRow>(
   const { chosen, pending } = connection;
   const narrowed = useNamespaceScope(selection);
   const scope = narrowed ?? ALL_NAMESPACES;
-  const ownRoute = route.page === kind.page && connection.unambiguous;
+  const ownRoute = route.page === kind.page && chosen !== undefined;
   const allowDelete = deleteResources !== undefined && ownRoute;
   const allowActions = ownRoute && !Object.hasOwn(route.params, 'connection');
   const view = useKindRows(kind, {
@@ -72,7 +72,7 @@ export function useKindPage<TRow extends KindRow>(
   const authorized = access === 'readable' && received !== 'none';
   useRowFacts({ plugin, connection: chosen?.id, ready: state.kind === 'loaded' && authorized });
   // What the rows' menus open (Logs, Shell) needs the page's panel and each row's record.
-  const rowActions = useRowActions(kind.type, kind.list.rowMenu === undefined || chosen === undefined || !connection.unambiguous
+  const rowActions = useRowActions(kind.type, kind.list.rowMenu === undefined || chosen === undefined
     ? undefined
     : {
       plugin,
@@ -93,7 +93,7 @@ export function useKindPage<TRow extends KindRow>(
 
   const frame = kindFrame(kind, connection, scope);
   if (chosen === undefined) {
-    const nothing = connection.gone === undefined ? NO_CONNECTIONS : { ...NO_CONNECTIONS, state: { kind: 'failed', message: connection.gone } as const };
+    const nothing = connection.unchosen === undefined ? NO_CONNECTIONS : { ...NO_CONNECTIONS, state: { kind: 'failed', message: connection.unchosen } as const };
     const inactive = pending ? WAITING : nothing;
     return {
       frame,

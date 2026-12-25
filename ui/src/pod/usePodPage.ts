@@ -119,9 +119,11 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
   const named = namespace !== '' && name !== '' &&
     (route.connection === undefined || connection.pending || connection.chosen !== undefined);
   const age = useAge(pod?.metadata.creationTimestamp, compactAge);
-  const status = named
-    ? detailState(view, namespace, name)
-    : ((connection.gone === undefined ? { kind: 'not-found' } : { kind: 'not-found', title: connection.gone, message: 'Nothing was read.' }) satisfies DetailState);
+  let status: DetailState = named ? detailState(view, namespace, name) : { kind: 'not-found' };
+  if (connection.unchosen !== undefined) {
+    status = { kind: 'not-found', title: connection.unchosen, message: 'Nothing was read.' };
+  }
+
   // The Pod's address key while the page shows it: the key of its visual in the window's store, and the base of its containers' keys.
   const addressKey = status.kind === 'ready' ? record?.addressKey : undefined;
   const visual = addressKey === undefined ? undefined : resourceVisualKey(addressKey);
@@ -132,7 +134,7 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
   const actionable = readableRoute && !view.refreshing;
   const current = actionable && route.connection === selected;
   const terminating = deletionInProgress(record);
-  const exactResource = actionable && connection.unambiguous;
+  const exactResource = actionable && connection.chosen !== undefined;
   const deleteTarget = exactResource ? view.deleteTarget : undefined;
   const remove = detailDeleteCommand(deleteResources, deleteTarget, terminating);
   const shellObject = useMemo(
@@ -206,8 +208,8 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
           ...(containers === undefined ? {} : { containers }),
           ...(placement === undefined ? {} : { placement }),
           secondaryTabs: {
-            ...objectTabContent(podPermissionsTab, plugin, view, readableRoute, connection.unambiguous),
-            ...objectTabContent(eventsTab, plugin, view, readableRoute, connection.unambiguous),
+            ...objectTabContent(podPermissionsTab, plugin, view, readableRoute, connection.chosen !== undefined),
+            ...objectTabContent(eventsTab, plugin, view, readableRoute, connection.chosen !== undefined),
           },
         })
       : undefined;
@@ -217,7 +219,7 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
     refreshing: view.refreshing,
     refresh: view.refresh,
   };
-  const edited = useDetailEditor(source, view, podDefinition, context, selected, current && connection.unambiguous);
+  const edited = useDetailEditor(source, view, podDefinition, context, selected, current && connection.chosen !== undefined);
   // The history's tabs, where the window has a history of this connection and the host records Pods: the view's `extraTabs`.
   const withHistory = useHistoryTabs(edited.source, { graph, reference: record?.record.reference, name, kind: podDefinition.kind });
   const displayedDeleteTarget = presented === undefined ? undefined : deleteTarget;
