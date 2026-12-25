@@ -171,7 +171,9 @@ func TestTheRestOfAContainerThatCannotBeReadIsSaidToBeLost(t *testing.T) {
 	r.kubelet.rotate(c)
 	r.kubelet.rotate(c)
 	r.kubelet.writeNumbered(c, "third", 1, 1)
-	pods.Modify(webPod("web-1", restarted("app", 3, "Error", 1)))
+	// The session has the new container before the clock moves. One that had not would open the old one again, which says the gap again.
+	pods.Modify(webPod("web-1", restarted("app", 3, "Error", 1), scheduled("node-b")))
+	r.shows(id, "node-b")
 	release()
 
 	r.advances("the new container to be read", func() bool { return len(r.h.Texts(id)) >= 5 })
@@ -290,9 +292,11 @@ func TestTheRestOfAContainerIsReadHoweverLongItsLogsAreAway(t *testing.T) {
 				restarts, want = 3, []string{"first 000001", "first 000002", "the log cannot be reached", "some lines may be missing", "restarted: OOMKilled", "second 000001", "second 000002"}
 			}
 			r.kubelet.writeNumbered(c, "second", 1, 2)
-			next := webPod("web-1", restarted("app", restarts, "OOMKilled", 137))
+			next := webPod("web-1", restarted("app", restarts, "OOMKilled", 137), scheduled("node-b"))
 			r.api.setPods(next)
 			pods.Modify(next)
+			// The session has the new container before the clock moves. One that had not would open the old one again, which says the gap again.
+			r.shows(id, "node-b")
 			// Restarted twice, there is nothing left to read, which the status alone says. It is waited for with the logs still away: a log asked for on the word of
 			// an older status, past a container that wrote nothing, cannot be told from the old one's.
 			if gone {
