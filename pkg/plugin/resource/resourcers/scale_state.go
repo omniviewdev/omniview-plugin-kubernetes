@@ -31,7 +31,7 @@ func scaleStateDescriptor() sdkaction.Descriptor {
 }
 
 // scaleState says the replicas the workload of kind asks for, and the bounds of the one autoscaler that targets it. What cannot
-// be read is left out: a person who may not list autoscalers is told of none, and two of them state no bounds.
+// be read is left out: a person who may not list autoscalers is told of none, and of two it is said only that there are several.
 func scaleState(ctx context.Context, client *clients.ClientSet, input resource.ActionRequest, kind string) (resource.Value, error) {
 	namespace, err := nativeRequestNamespace(input.Reference.Address.Scope)
 	if err != nil {
@@ -66,7 +66,7 @@ func scaleState(ctx context.Context, client *clients.ClientSet, input resource.A
 			return resource.Value{}, ctx.Err()
 		}
 	} else {
-		found := -1
+		found, several := -1, false
 		for i, item := range list.Items {
 			target := item.Spec.ScaleTargetRef
 			group, groupErr := schema.ParseGroupVersion(target.APIVersion)
@@ -74,12 +74,15 @@ func scaleState(ctx context.Context, client *clients.ClientSet, input resource.A
 				continue
 			}
 			if found >= 0 {
-				found = -1
+				several = true
 				break
 			}
 			found = i
 		}
-		if found >= 0 {
+		switch {
+		case several:
+			field.SetBy = "several autoscalers"
+		case found >= 0:
 			scaler := list.Items[found]
 			minimum := int32(1)
 			if scaler.Spec.MinReplicas != nil {

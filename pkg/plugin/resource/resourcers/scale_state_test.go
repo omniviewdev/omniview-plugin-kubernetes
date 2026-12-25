@@ -62,13 +62,12 @@ func TestScaleStateSaysTheReplicasAndTheBoundsThatAnAutoscalerKeeps(t *testing.T
 		field := read(t, fake.NewClientset(deployment.DeepCopy(), scaler("web-hpa", "Deployment", "web", nil, 8)))
 		assert.Equal(t, whole("1"), field.Minimum)
 	})
-	t.Run("none, or two, state no bounds", func(t *testing.T) {
-		for _, objects := range [][]runtime.Object{
-			{deployment.DeepCopy()},
-			{deployment.DeepCopy(), scaler("a", "Deployment", "web", nil, 8), scaler("b", "Deployment", "web", nil, 9)},
-		} {
-			assert.Equal(t, resource.FieldState{Current: whole("3"), Unit: "replicas"}, read(t, fake.NewClientset(objects...)))
-		}
+	t.Run("none states nothing of one", func(t *testing.T) {
+		assert.Equal(t, resource.FieldState{Current: whole("3"), Unit: "replicas"}, read(t, fake.NewClientset(deployment.DeepCopy())))
+	})
+	t.Run("two state no bounds, and that there are several", func(t *testing.T) {
+		client := fake.NewClientset(deployment.DeepCopy(), scaler("a", "Deployment", "web", nil, 8), scaler("b", "Deployment", "web", nil, 9))
+		assert.Equal(t, resource.FieldState{Current: whole("3"), Unit: "replicas", SetBy: "several autoscalers"}, read(t, client))
 	})
 	t.Run("autoscalers that cannot be listed are not known", func(t *testing.T) {
 		client := fake.NewClientset(deployment.DeepCopy())
