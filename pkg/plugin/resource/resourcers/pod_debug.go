@@ -60,7 +60,7 @@ func (p *PodResourcer) GetActions(context.Context, *clients.ClientSet) ([]sdkact
 		Order:       10,
 		Confirmation: &sdkaction.Confirmation{
 			Title:   "Add a debug container to pod {name}?",
-			Message: "This container cannot be removed from the pod. An elevated profile can grant additional access.",
+			Message: "This container cannot be removed from the pod. An elevated profile grants additional access. The sysadmin profile is privileged, with root on the node and no time limit.",
 			Label:   "Add Debug Container",
 		},
 		ParamsSchema: &sdkaction.Schema{
