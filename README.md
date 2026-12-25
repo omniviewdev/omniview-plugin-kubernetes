@@ -11,6 +11,7 @@ Work with your Kubernetes clusters in [Omniview](https://omniview.dev): browse w
 - **Port forwarding** from your computer to a Pod or a Service.
 - **Helm.** See the releases in a cluster and what each one installed. The Helm pages change nothing.
 - **Metrics.** CPU and memory now, from metrics-server. History needs Prometheus or Grafana.
+- **For other plugins.** Another plugin that asks for them can read and change Nodes, Karpenter node pools and claims, and Flux objects.
 
 ## What it needs
 
@@ -26,10 +27,11 @@ Work with your Kubernetes clusters in [Omniview](https://omniview.dev): browse w
 
 - It reads your kubeconfig files and watches them for changes. It does not change them.
 - It keeps its settings, your preferences and a note of each node shell Pod that still exists in Omniview's own folder.
+- While a cluster is connected, Omniview also follows its main resource types and saves their changes on this computer. You can change this in **Settings → Resource History**.
 
 **In your clusters**
 
-It reads what you open. Secret values stay hidden until you reveal a key. It changes something only when you ask for it:
+While a cluster is connected, Omniview also follows its main resource types and saves their changes on this computer. You can change this in **Settings → Resource History**. Secret values stay hidden until you reveal a key. The plugin changes something only when you ask for it:
 
 - What you edit, delete or act on.
 - A **debug container** is added to the Pod you choose. Kubernetes cannot remove it again: it runs until its program ends or the Pod is deleted.
@@ -44,4 +46,4 @@ A **port forward** opens a port on your computer and creates nothing in the clus
 
 ## License
 
-[Apache-2.0](https://github.com/omniviewdev/omniview-plugin-kubernetes/blob/main/LICENSE)
+[Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0)
