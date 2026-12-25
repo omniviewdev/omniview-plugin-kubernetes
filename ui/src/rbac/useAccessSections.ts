@@ -33,7 +33,7 @@ export function useAccessSections({ pluginID, shown, record, target, onRefresh, 
 /** The Bound to card of a Role or a ClusterRole: the subjects of the bindings that grant it. */
 export function useBoundSections({ pluginID, record, onRefresh, resolve }: KindSectionsInput): KindSections {
   // Bound and drawn against `record`, the object the page may read at its current version: `shown` is display data the page keeps while it reads again, and the page may no longer be authorized to read what it shows.
-  const { read, retry } = useBoundTo(pluginID, record, onRefresh);
+  const { read, retry, readAt } = useBoundTo(pluginID, record, onRefresh);
   const { expanded, toggle } = useExpansion(record);
-  return { sections: record === undefined ? [] : [boundSection(read, { expanded, toggle, retry, resolve })] };
+  return record === undefined ? { sections: [] } : { sections: [boundSection(read, { expanded, toggle, retry, resolve })], readAt };
 }

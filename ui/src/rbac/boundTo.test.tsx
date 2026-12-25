@@ -104,6 +104,11 @@ describe('the bindings of a role, read through the graph', () => {
     expect(binding).toHaveBeenLastCalledWith(undefined);
   });
 
+  it('dates the answer of a graph that nothing keeps current', () => {
+    held(answer([node(RB, 'a', -1, 'team', whole(['User//ada']))]), { phase: 'ready', freshness: 'stale', asOf: '2026-12-20T10:00:00Z' });
+    expect(renderHook(() => useBoundTo('kubernetes', role)).result.current.readAt).toBe(Date.parse('2026-12-20T10:00:00Z'));
+  });
+
   it('is loading until the host answers, and keeps the answer it holds while the host reads again', () => {
     const { result } = renderHook(() => useBoundTo('kubernetes', role));
     expect(result.current.read).toEqual({ kind: 'loading' });
