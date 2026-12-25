@@ -3,8 +3,6 @@
 // the local Helm client domain. Type and ID tokens stay opaque outside this adapter.
 // Source cursors belong to native acquisition and provide best-effort paging,
 // never host query continuation or atomic update continuity.
-// A type action uses the exact query scope and takes the name of the new repository
-// in its input. It never constructs an instance reference to authorize creation.
 //
 // Package helmreleases replaces this package step by step. It answers every list, page and update of a
 // release already, wherever the cluster stores it. Until their step comes, these files serve the rest:
@@ -13,7 +11,8 @@
 //   - service.go, storage.go, request.go, value.go, observability.go: what those need, such as the storage
 //     that holds the release they are about.
 //   - release_facts.go, release_membership.go: the facts and member links of a release, for both packages.
-//   - repo_resourcer.go, chart_resourcer.go, fetch.go, read.go: repositories and charts.
+//   - repo_resourcer.go, chart_resourcer.go, fetch.go, read.go: repositories and charts. Package helmsources changes and
+//     refreshes the repositories.
 //   - chart_search.go: the search in the charts of a repository.
 //   - source.go: the package of a chart, for the install and the upgrade of the other package.
 //   - register.go, catalog.go, operations.go: the types and the way in. They go last.
@@ -21,6 +20,7 @@ package helm
 
 import (
 	"context"
+	"github.com/omniview/kubernetes/pkg/plugin/helmsources"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.uber.org/zap"
@@ -34,6 +34,12 @@ const (
 	helmLocalDomain    = "helm-client"
 )
 
+// sourceList holds the sources of this machine, whatever connection asks.
+var sourceList = helmsources.New(helmsources.Options{Client: repositoryClient, Refusal: refusedAddress, MaxIndex: maxIndexBytes})
+
+// Registries are those of the list of chart sources, with an address to show.
+func Registries() []helmsources.Registry { return sourceList.Registries() }
+
 type HelmAncillary struct {
 	release    *ReleaseResourcer
 	repository *RepoResourcerWithActions
@@ -45,14 +51,11 @@ func NewHelmAncillary(log *zap.SugaredLogger) *HelmAncillary {
 	return &HelmAncillary{NewReleaseResourcer(log), NewRepoResourcerWithActions(log), NewChartResourcerWithActions(log)}
 }
 func (h *HelmAncillary) Registrations() []resource.Registration[clients.ClientSet] {
-	out := make([]resource.Registration[clients.ClientSet], 0, 3)
+	out := make([]resource.Registration[clients.ClientSet], 0, 4)
 	for _, t := range []string{ReleaseType, RepositoryType, ChartType} {
 		registration := resource.Registration[clients.ClientSet]{Type: t, Get: h.Get, Enumerate: h.Enumerate, Action: h.Action}
 		registration.Actions, _ = h.GetActions(context.Background(), nil, t)
-		if t != ChartType {
-			registration.Mutate = h.Mutate
-		}
 		out = append(out, registration)
 	}
-	return out
+	return append(out, helmsources.Registration[clients.ClientSet](sourceList))
 }

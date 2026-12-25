@@ -1,7 +1,7 @@
 import type { IconName, LinkTarget, PageLinkTarget } from '@omniviewdev/kit';
 import type { PageV1, PaletteResourceAddressV1, PaletteV1, SidebarNodeV1 } from '@omniviewdev/runtime/ui/pages/v1';
 
-import { RELEASE_TYPE, releaseTarget } from '../helm';
+import { RELEASE_TYPE, releaseTarget, reviewTarget } from '../helm';
 import { OVERVIEW_ENTRY } from '../overview/entry';
 import type { SidebarCounts } from '../sidebar/count';
 
@@ -109,6 +109,9 @@ export const KIND_TYPES: readonly string[] = KINDS.map(({ type }) => type);
 /** Turns the host's verified native address into the same object route a list row opens. */
 function resourceTarget({ provider, type, id, scope }: PaletteResourceAddressV1): PageLinkTarget | undefined {
   if (provider !== PROVIDER) return undefined;
+
+  const review = reviewTarget({ type, id, scope });
+  if (review) return review;
 
   const namespace = scope[0]?.dimension === 'namespace' ? scope[0].value : undefined;
   const namespaced = namespace !== undefined;

@@ -1,5 +1,5 @@
 import { DataView, FilterList, Link, ListFilterInspector, SearchField, Text, type DataTableColumn, type DataTableLayout, type DataTableProps, type DataViewState, type FilterListItem, type LinkTarget } from '@omniviewdev/kit';
-import { Fragment, useEffect, useMemo, useRef, useState, type FocusEvent, type PointerEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type PointerEvent, type ReactNode } from 'react';
 
 import { chosenIn, conditionOf, sortIn, sortParam } from './conditions';
 import type { Params } from './facts';
@@ -72,7 +72,11 @@ type CollectionProps<T> = {
   readonly params: Params; readonly setParams: (next: Params) => void;
   readonly rows: readonly T[]; readonly facets: readonly Facet<T>[]; readonly pinned: readonly string[]; readonly text: (row: T) => string;
   readonly table: Omit<DataTableProps<T>, 'label' | 'rows' | 'sort' | 'onSortChange'>;
-  /** Columns that give way while a panel is open. */
+  /** Makes the lines of the table from the rows that match, such as one line for a group of them. The counts stay those of the rows. */
+  readonly arrange?: ((rows: readonly T[]) => readonly T[]) | undefined;
+  /** What the table draws one line of, where that is not a row. The footer counts these, and says how many rows they are. */
+  readonly lines?: { readonly noun: string; readonly plural: string; readonly count: (rows: readonly T[]) => number } | undefined;
+  /** Columns that give way while a panel is open and there is no room for them, the first one first. */
   readonly yields: readonly string[];
   readonly end?: ReactNode; readonly status: string;
   /** What the body says while there are no rows at all. */
@@ -86,7 +90,7 @@ type CollectionProps<T> = {
 };
 
 /** A list, its conditions and one docked panel. The rows stay in sight beside the filters and beside the thing that is inspected. It fills the box it is given. */
-export function Collection<T>({ label, noun, plural, searchLabel, params, setParams, rows: live, facets, pinned: defaults, text, table, yields, end, status, empty, complete, holding, panel }: CollectionProps<T>) {
+export function Collection<T>({ label, noun, plural, searchLabel, params, setParams, rows: live, facets, pinned: defaults, text, table, arrange, lines, yields, end, status, empty, complete, holding, panel }: CollectionProps<T>) {
   const { rows, columns, was, word, watch } = useSteady(live, table.columns, table.getRowKey, holding);
   const [pinned, setPinned] = useState(defaults);
   const [filtering, setFiltering] = useState(false);
@@ -116,9 +120,9 @@ export function Collection<T>({ label, noun, plural, searchLabel, params, setPar
     place.addEventListener('keydown', leave);
     return () => { place.removeEventListener('keydown', leave); };
   }, [close]);
-  const filterOpen = filtering && !panel;
+  const filterOpen = filtering && !panel, beside = filterOpen || inspecting, [frame, width] = useWidth();
   return <div className={styles.docked}>
-    <div className={styles.list} {...watch}>
+    <div ref={frame} className={styles.list} {...watch}>
       <DataView label={label} toolbarLayout="compact" toolbar={
         <ListFilterInspector label={`Filter ${plural}`} container={dock} open={filterOpen} onOpen={() => { panel?.close(); setFiltering(true); }} onClose={() => { setFiltering(false); }}
           search={<SearchField label={searchLabel} placeholder={`Search ${plural}`} value={search} onValueChange={q => { setParams({ q: q || undefined }); }} />}
@@ -134,10 +138,11 @@ export function Collection<T>({ label, noun, plural, searchLabel, params, setPar
               groups={[{ id, label: 'Is any of', items: [...Array.from(counts, ([value, count]) => ({ id: value, label: value, count, checked: selected.includes(value) })), ...more] }]} />;
           }}
           summary={`${amount(counted)} of ${amount(live.length)} ${plural}`} end={end} />
-      } table={{ ...table, columns, rows: shown, sort: sortIn(params), onSortChange: sort => { setParams(sortParam(sort)); },
-        ...(filterOpen || panel ? { layout: without(table.columns, yields, table.layout), onLayoutChange: undefined } : {}) }}
+      } table={{ ...table, columns, rows: arrange ? arrange(shown) : shown, sort: sortIn(params), onSortChange: sort => { setParams(sortParam(sort)); },
+        ...(beside ? { layout: without(table.columns, givingWay(table.columns, yields, table.layout, width), table.layout), onLayoutChange: undefined } : {}) }}
         state={shown.length ? undefined : rows.length === 0 && empty ? empty : { kind: 'empty', title: `No matching ${plural}`, action: { label: 'Clear filters', onSelect: clear } }}
-        footer={{ shown: counted, total: complete ? { kind: 'exact', value: live.length } : { kind: 'unknown', loaded: live.length }, noun, plural, status: { text: [word, status].filter(Boolean).join(' · ') } }} />
+        footer={lines ? { shown: lines.count(shown), total: { kind: 'exact', value: lines.count(live) }, noun: lines.noun, plural: lines.plural, status: { text: [`${amount(counted)} ${counted === 1 ? noun : plural}${complete ? '' : ' loaded'}`, word, status].filter(Boolean).join(' · ') } }
+          : { shown: counted, total: complete ? { kind: 'exact', value: live.length } : { kind: 'unknown', loaded: live.length }, noun, plural, status: { text: [word, status].filter(Boolean).join(' · ') } }} />
     </div>
     {panel && <aside ref={region} tabIndex={-1} aria-label={panel.label} className={styles.panel}>{panel.content}</aside>}
     <aside ref={setDock} aria-label="Filters" className={styles.panel} hidden={!filterOpen} />
@@ -148,6 +153,32 @@ export function Collection<T>({ label, noun, plural, searchLabel, params, setPar
 export const Totals = ({ total, items }: { readonly total: string; readonly items: readonly { readonly count: number; readonly label: string; readonly to: LinkTarget }[] }) =>
   <Text>{total}{items.filter(item => item.count > 0).map(({ count, label, to }) => <Fragment key={label}> · <Link to={to}>{`${amount(count)} ${label}`}</Link></Fragment>)}</Text>;
 
+/** The width of the list, once it is drawn. */
+function useWidth() {
+  const frame = useRef<HTMLDivElement>(null), [width, setWidth] = useState<number>();
+  useLayoutEffect(() => {
+    const place = frame.current;
+    if (!place) return;
+    const measure = () => { setWidth(place.clientWidth); }, seen = new ResizeObserver(measure);
+    measure();
+    seen.observe(place);
+    return () => { seen.disconnect(); };
+  }, []);
+  return [frame, width] as const;
+}
+const NAME = 150, TEXT = 120;
+/** Which columns have to go before the others have room. */
+function givingWay<T>(columns: readonly DataTableColumn<T>[], yields: readonly string[], layout: DataTableLayout | undefined, width: number | undefined): readonly string[] {
+  if (width === undefined) return yields;
+  const drawn = columns.filter(({ id, defaultHidden }) => !layout?.hidden?.includes(id) && (!defaultHidden || layout?.order?.includes(id)));
+  let need = drawn.reduce((sum, column) => sum + (layout?.widths?.[column.id] ?? column.width ?? (column.fit === 'id' ? NAME : TEXT)), 0);
+  return yields.filter(id => {
+    const column = drawn.find(item => item.id === id);
+    if (!column || need <= width) return false;
+    need -= layout?.widths?.[id] ?? column.width ?? TEXT;
+    return true;
+  });
+}
 /** The columns that a panel already shows give their room to the rest while it is open. What the person chose for the table stays as it was. */
 const without = <T,>(columns: readonly DataTableColumn<T>[], ids: readonly string[], layout: DataTableLayout = {}): DataTableLayout => ({
   ...layout, order: [...new Set([...layout.order ?? [], ...columns.map(column => column.id)])],

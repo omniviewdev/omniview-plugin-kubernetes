@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -50,7 +51,7 @@ var (
 	chartName      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,249}$`)
 	versionText    = regexp.MustCompile(`^v?[0-9][0-9A-Za-z.+-]{0,127}$`)
 	// A reference has no login, no tag and no digest in it. The first colon can only be that of a port.
-	referenceText = regexp.MustCompile(`^oci://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?(/[a-z0-9]([a-z0-9._-]*[a-z0-9])?){1,16}$`)
+	referenceText = regexp.MustCompile(`^oci://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?(/(\*\*\*|[a-z0-9]([a-z0-9._-]*[a-z0-9])?)(~[0-9a-f]{12})?){1,16}$`)
 	digestText    = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 )
 
@@ -217,7 +218,7 @@ func (m *maker) unpack() *chart.Chart {
 	switch {
 	case next.Metadata.Type == "library":
 		return refuse("The chart is a library for other charts. It cannot be installed.")
-	case m.Source.Kind == FromRepository && next.Name() != m.Source.Chart, strings.TrimPrefix(next.Metadata.Version, "v") != strings.TrimPrefix(m.Source.Version, "v"):
+	case next.Name() != m.Source.name(), strings.TrimPrefix(next.Metadata.Version, "v") != strings.TrimPrefix(m.Source.Version, "v"):
 		return refuse("The package says that it is " + m.Chart.title() + ", which is not what was asked for.")
 	}
 	m.say(opened)
@@ -238,6 +239,15 @@ func (m *maker) unpack() *chart.Chart {
 		return nil
 	}
 	return next
+}
+
+// name is that of the chart that was asked for. In a registry it is the end of the reference.
+func (s Source) name() string {
+	if s.Kind == FromRepository {
+		return s.Chart
+	}
+	name, _, _ := strings.Cut(path.Base(s.Reference), "~") // What names a masked source is no part of it.
+	return name
 }
 
 func describe(c *chart.Chart) described {

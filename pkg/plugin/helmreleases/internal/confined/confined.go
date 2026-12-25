@@ -240,7 +240,7 @@ func Run(ctx context.Context, limits Limits, task []byte, answers func(context.C
 	defer cancel()
 	cmd := exec.CommandContext(within, itself(self), argument)
 	cmd.Dir = filepath.Dir(self)
-	cmd.Env = []string{"GOTRACEBACK=none", "GOMAXPROCS=4"} // Not nil, which would be the environment of the program.
+	cmd.Env = environment // Not nil, which would be the environment of the program.
 	cmd.WaitDelay = 5 * time.Second
 	var printed noise
 	cmd.Stderr = &printed

@@ -1237,7 +1237,7 @@ func (w *work) limits() []any {
 		say("closing", "Closing the connection or Omniview stops the install. The release can stay pending then, and can be recovered.")
 		return out
 	}
-	say("others", "The plan is checked again before the first change. What somebody changes in these objects after that is written over or deleted.")
+	say("others", "What somebody changes in these objects after the last check is written over or deleted. The plan is checked again before the first change.")
 	say("release", "Right before each write Omniview looks whether another Helm client changed the release, and stops if one did. One write can already be on its way then.")
 	if len(w.hooks) != 0 {
 		say("hooks", "Nothing undoes what a hook does, and a stop does not end a hook that runs.")

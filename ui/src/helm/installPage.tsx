@@ -3,15 +3,17 @@ import { useResolvedResourceTarget, type Value } from '@omniviewdev/runtime/ui/v
 import { useCallback, useMemo, useState } from 'react';
 
 import { newTextOf, optionParams, optionsIn, useReview } from './change';
+import { choiceIn, withPicked } from './charts/model';
+import { useCarried } from './connected';
 import { draftOf, keepDraft } from './drafts';
 import { namespacesOf, useNamespaceScope, useRecordOpen } from './host';
 import { refusalOf, usePlan, type Subject } from './operate';
 import { installPlanOf, PLAN_INSTALL, runOfRelease } from './operations';
 import type { ReleaseProps } from './pages';
 import { RECOVERY_PAGE, RELEASE_PAGE, RELEASE_TYPE, RELEASE_VISUAL, RUN_PAGE } from './releases';
-import { useNow, useReach, useRun } from './source';
+import { useNow, useRun } from './source';
 import { useChartFile, useSettled, useSources } from './sources';
-import { copy, listTarget, usePageConnection, written } from './useRelease';
+import { copy, listTarget, written } from './useRelease';
 import { ChartStep } from './views/chart';
 import { Defaults, Readme, ReadmeButton } from './views/charts';
 import { lacking, nameFault, namespaceFault, proposedName, type Choice } from './views/choice';
@@ -21,7 +23,7 @@ import { isActive, stopOf, type Options } from './views/operations';
 import { ChangeHeader, PlanNotices } from './views/planned';
 import { ValuesStep } from './views/values';
 import styles from './views/views.module.css';
-import { goesOn, namingLogin, nothingChosen, sourceOf, useWizard, versionIn, waysBack } from './wizard';
+import { goesOn, namingLogin, sourceOf, useWizard, versionIn, waysBack } from './wizard';
 
 /** How long a name rests before a plan is made for it. */
 const PAUSE = 400;
@@ -40,16 +42,17 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   useRecordOpen(context);
   const { plugin, route: { params, connection: where }, openPage, setParams, scope: selection } = context, { again, namespace: given = '' } = params;
   const [draft] = useState(() => again ? draftOf(where, { namespace: given, name: again }) : undefined);
-  const { id, label, home } = usePageConnection(context), { reach } = useReach(plugin, id, id !== undefined), clock = useNow();
+  const { id, label, home, reach, missing } = useCarried(context), clock = useNow();
   const connection = useMemo(() => ({ id: id ?? '', label, releaseVisual: RELEASE_VISUAL, objectVisual }), [id, label, objectVisual]);
-  const [picked, pick] = useState<Partial<Choice>>(draft?.choice ?? {}), choice: Choice = { ...nothingChosen, source: 'repository', repository: params.repository ?? '', chart: params.chart ?? '', version: params.version ?? '', ...picked };
-  const sources = useSources(plugin, id, choice.repository, choice.chart), { target } = sources;
+  // A draft is a whole choice, and its digest is that of its chart alone, as with an address.
+  const [picked, pick] = useState<Partial<Choice>>({}), choice = draft ? withPicked(draft.choice, picked) : choiceIn(params, picked);
+  const sources = useSources(plugin, id, choice), { target } = sources;
 
   // The one namespace that is chosen for the connection, else the one of its context, as with Helm.
   const scope = useNamespaceScope(selection), only = scope ? namespacesOf(scope) : [];
   const [typed, rename] = useState<Partial<ReleaseName>>(again ? { name: again } : {});
   const release = { name: typed.name ?? proposedName(choice), namespace: typed.namespace ?? params.namespace ?? (only.length === 1 ? only[0] : home ?? 'default') };
-  const wrong = nameFault(release.name) ?? namespaceFault(release.namespace), lacks = lacking(choice);
+  const wrong = nameFault(release.name) ?? namespaceFault(release.namespace), lacks = lacking(choice) ?? (sources.changed ? 'Source changed' : sources.removed ? 'Choose a repository' : undefined);
   const { step, open, chosen, text, write, checked, blocked, discard, check, guard, line, question } = useWizard({ noun: 'install', icon: 'plus', params, setParams, choice, lacks, holds: wrong, draft });
 
   // A name is asked about once a person stops typing it.
@@ -75,6 +78,7 @@ export function Install({ context, objectVisual }: ReleaseProps) {
     openTaken: guarded(() => { openPage?.({ page: RELEASE_PAGE, params: about }); }), recoverTaken: guarded(() => { openPage?.({ page: RECOVERY_PAGE, params: about }); }),
   };
   const { fix, instead, toValues } = waysBack(planning, sources, open), planned = newTextOf(plan, params);
+  if (missing && step === 'chart' && sources.repositories.state !== 'ready') return missing;
   if (step === 'review') return <>
     <InstallReview facts={facts} options={options} standing={standing} steps={line} instead={instead} fix={fix} toValues={toValues} asked={planned?.asked ?? (params.sheet === 'manifest' && plan ? { missing: 'Not in this plan' } : undefined)} texts={{ after: planned?.after }} act={{
       ...act, change: choose, openText: (object, hook) => { change({ sheet: 'manifest', object, hook: hook ? '1' : undefined }); },
@@ -91,7 +95,7 @@ export function Install({ context, objectVisual }: ReleaseProps) {
       secondary={step === 'values' && text ? [{ id: 'discard', label: 'Discard', icon: 'rotate-ccw', onSelect: discard }] : undefined} />{line}</>}>
       <div className={styles.change}>{step === 'chart'
         ? <div className={readable && reading ? styles.beside : undefined}>
-          <ChartStep now={clock} connection={connection} choice={choice} change={next => { pick(last => ({ ...last, ...next })); }} {...sources} about={readable && <ReadmeButton chart={choice.chart} open={() => { read(true); }} />} />
+          <ChartStep now={clock} choice={choice} change={next => { pick(last => ({ ...last, ...next })); }} {...sources} about={readable && <ReadmeButton chart={choice.chart} open={() => { read(true); }} />} />
           {readable && reading && <Readme title={choice.chart} file={readme ?? { state: 'reading' }} copy={copy} close={() => { read(false); }} />}
         </div>
         : <Stack gap={16}>

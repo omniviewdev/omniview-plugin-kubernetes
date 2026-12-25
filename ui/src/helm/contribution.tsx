@@ -2,9 +2,13 @@ import type { CustomPageContextV1, CustomPageV1 } from '@omniviewdev/runtime/ui/
 import type { ReactNode } from 'react';
 
 import { RecoveryReview, RollbackReview, Rollout, Uninstall } from './changePages';
+import { chartPages } from './charts';
+import { fleetPages } from './fleet/pages';
 import { Install } from './installPage';
 import { Release, Releases, type ReleaseProps } from './pages';
 import { INSTALL_PAGE, RECOVERY_PAGE, RELEASE_PAGE, RELEASE_VISUAL, RELEASES_PAGE, ROLLBACK_PAGE, RUN_PAGE, UNINSTALL_PAGE, UPGRADE_PAGE } from './releases';
+import { SOURCES_PAGE } from './sources/facts';
+import { Sources } from './sources/page';
 import { Upgrade } from './upgradePage';
 import type { ObjectRef } from './views/facts';
 
@@ -32,5 +36,6 @@ export function helmPages(objectTarget: ObjectTarget, objectVisual: ObjectVisual
   });
   // An install is about no release yet. What a person chose for it stays while the parameters change.
   const install: CustomPageV1 = { kind: 'custom', scope: 'connection', title: 'Install chart', icon: 'plus', layout: 'frame', Body: ({ context }: { readonly context: CustomPageContextV1 }) => <Install context={context} objectTarget={objectTarget} objectVisual={objectVisual} /> };
-  return { [INSTALL_PAGE]: install, [RELEASES_PAGE]: releases, [RELEASE_PAGE]: release, [ROLLBACK_PAGE]: about('Rollback', 'Helm rollback', 'undo', RollbackReview), [UPGRADE_PAGE]: about('Upgrade', 'Helm upgrade', 'arrow-up', Upgrade), [UNINSTALL_PAGE]: about('Uninstall', 'Helm uninstall', 'trash', Uninstall), [RUN_PAGE]: about('Rollout', 'Helm rollout', 'activity', Rollout), [RECOVERY_PAGE]: about('Recovery', 'Helm recovery', 'undo', RecoveryReview) } as const;
+  const sources: CustomPageV1 = { kind: 'custom', scope: 'connection', title: 'Chart sources', icon: 'database', layout: 'pane', Body: ({ context }: { readonly context: CustomPageContextV1 }) => <Sources context={context} /> };
+  return { ...fleetPages, ...chartPages, [SOURCES_PAGE]: sources, [INSTALL_PAGE]: install, [RELEASES_PAGE]: releases, [RELEASE_PAGE]: release, [ROLLBACK_PAGE]: about('Rollback', 'Helm rollback', 'undo', RollbackReview), [UPGRADE_PAGE]: about('Upgrade', 'Helm upgrade', 'arrow-up', Upgrade), [UNINSTALL_PAGE]: about('Uninstall', 'Helm uninstall', 'trash', Uninstall), [RUN_PAGE]: about('Rollout', 'Helm rollout', 'activity', Rollout), [RECOVERY_PAGE]: about('Recovery', 'Helm recovery', 'undo', RecoveryReview) } as const;
 }

@@ -24,6 +24,7 @@ var neverLentTypes = []string{
 	"helm:releases",
 	"helm:repositories",
 	"helm:runs",
+	"helm:sources",
 	"k8s:/configmaps",
 	"k8s:/secrets",
 	"k8s:acid.zalan.do/operatorconfigurations",

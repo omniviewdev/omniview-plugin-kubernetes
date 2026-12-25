@@ -21,10 +21,10 @@ export type Step = (typeof steps)[number]['id'];
 export const goesOn = ({ state }: LiveRun) => state !== 'checking' && state !== 'refused';
 
 /** The chart as the plugin is asked for it. */
-export function sourceOf({ source, repository, chart, version, reference, tag, digest }: Choice): Readonly<Record<string, string>> {
-  return source === 'release' ? { source } : source === 'repository' ? { source, repository, chart, version } : { source, reference, version: tag, ...(digest ? { digest } : {}) };
+export function sourceOf({ source, repository, mark, chart, version, reference, tag, digest }: Choice): Readonly<Record<string, string>> {
+  return source === 'release' ? { source } : source === 'repository' ? { source, repository, mark, chart, version, ...(digest ? { digest } : {}) } : { source, reference, version: tag, ...(digest ? { digest } : {}) };
 }
-export const nothingChosen: Omit<Choice, 'source'> = { repository: '', chart: '', version: '', reference: '', tag: '', digest: '' };
+export const nothingChosen: Omit<Choice, 'source'> = { repository: '', mark: '', chart: '', version: '', reference: '', tag: '', digest: '' };
 export const versionIn = (choice: Choice | undefined) => choice?.source === 'repository' ? choice.version : choice?.source === 'oci' ? choice.tag : undefined;
 /** The host has one sentence for a refused login. Here it is the source of the chart that refused it. */
 export const namingLogin = <T,>(planning: Planning<T>, choice: Choice | undefined): Planning<T> => planning.refused?.code === 'UNAUTHORIZED' && choice && choice.source !== 'release'

@@ -121,7 +121,7 @@ function Steps({ run, connection, now, lost, open, aside }: ExplorerProps) {
   const live = !lost && run.ended === undefined;
   const openIt = step?.object ? open(step.object) : undefined, shown = step && stepFace(step, run, lost);
   return <>
-    <Pipeline label="Stages" live={live} selectedId={stage?.id} onSelect={setSelected} columns={rows.map(row => [{ id: row.id, label: row.label, status: row.status, role: row.role, queued: row.queued, elapsed: row.elapsed }])} />
+    <div className={styles.stages}><Pipeline label="Stages" live={live} selectedId={stage?.id} onSelect={setSelected} columns={rows.map(row => [{ id: row.id, label: row.label, status: row.status, role: row.role, queued: row.queued, elapsed: row.elapsed }])} /></div>
     <div className={styles.tools}><Toolbar label="Run evidence" size="compact"
       start={<SegmentedControl<'events' | 'timing'> label="Evidence" value={mode} onValueChange={setMode} options={[{ value: 'events', label: 'Events' }, { value: 'timing', label: 'Timing' }]} />}
       end={mode === 'events' && <>{aside}{selected !== undefined && <Button size="row" variant="ghost" onClick={() => { setSelected(undefined); }}>All events</Button>}<SearchField label="Find in events" placeholder="Find in events" size="row" value={query} onValueChange={setQuery} /></>} /></div>

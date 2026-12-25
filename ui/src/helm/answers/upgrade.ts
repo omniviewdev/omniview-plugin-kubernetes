@@ -52,7 +52,7 @@ export const rolledBack = (how: string, more: Fields = {}) => {
     rollback: rollbackRun(state, { run: 'RUN-BACK', from: 8, to: 6, result: 9, ended: end, text, steps: stepsAt(7), outcome: { ...counts, code, text }, record: status ? { revision: 9, status, settled: status !== 'pending-rollback', previous: { revision: 6, status: 'superseded' } } : null }), ...more,
   });
 };
-export const repository = (name: string, type = 'default') => ({ name, url: `https://charts.example.com/${name}`, type });
+export const repository = (name: string, type = 'default') => ({ name, url: `https://charts.example.com/${name}`, mark: `mark-of-${name}`, type });
 export const versions = (total?: number) => {
   const items = ['2.10.0', '2.9.0', '2.8.1'].map((version, index) => ({ version, appVersion: `1.${21 - index}`, created: '2026-12-20T10:00:00Z', deprecated: index === 2, digest: `sha256:${'a'.repeat(64)}` }));
   return { data: { versions: items, total: total ?? items.length } };

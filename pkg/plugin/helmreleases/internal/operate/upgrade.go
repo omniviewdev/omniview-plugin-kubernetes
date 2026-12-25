@@ -596,3 +596,8 @@ func copied(c *chart.Chart) (*chart.Chart, error) {
 	out := &chart.Chart{}
 	return out, json.Unmarshal(body, out)
 }
+
+// Excludes says that a chart asks for another Kubernetes than that of the cluster. What nobody stated excludes nothing.
+func Excludes(asks, cluster string) bool {
+	return asks != "" && cluster != "" && !chartutil.IsCompatibleRange(asks, cluster)
+}
