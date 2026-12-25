@@ -100,7 +100,7 @@ func TestPodShellAdmitsOnlyEstablishedGenerationBoundStream(t *testing.T) {
 				if route.Connection != "test" {
 					t.Errorf("unexpected route %q", route.Connection)
 				}
-				return use(generation, &clients.ClientSet{Clientset: kube, StreamingClientset: kube, RESTConfig: cfg})
+				return leaseOf(generation, &clients.ClientSet{Clientset: kube, StreamingClientset: kube, RESTConfig: cfg}, use)
 			}
 			file, err := os.CreateTemp(t.TempDir(), "terminal")
 			require.NoError(t, err)
@@ -153,6 +153,12 @@ func TestPodShellAdmitsOnlyEstablishedGenerationBoundStream(t *testing.T) {
 			case <-released:
 			case <-time.After(2 * time.Second):
 				t.Fatal("leased Pod shell outlived its generation")
+			}
+			if scenario == "admitted" { // the end of the connection is no failure of the shell: it is said in words
+				require.NoError(t, <-stop)
+				contents, err := os.ReadFile(file.Name())
+				require.NoError(t, err)
+				require.Equal(t, stagedInput+"\r\nThe connection ended.\r\n", string(contents))
 			}
 		})
 	}

@@ -22,6 +22,11 @@ const debugPending = "pending"
 // 5 s) and the run itself (the deadline `debug-start` declares, 30 s). A Pod that has no such container by then gets none.
 var debugAddLimit = 2*time.Minute + 5*time.Second + 30*time.Second
 
+// debugRefusal are the words for an addition that was not made: the person said no, or may not, or it was never asked for.
+type debugRefusal string
+
+func (r debugRefusal) Error() string { return string(r) }
+
 // waitForDebugShell waits until the debug container runs in the original Pod and answers its status. A container that is in the Pod is
 // waited for with no bound: it ends with what the cluster says, with a refusal of the addition, or when the person closes the terminal. Its errors
 // are the words the terminal says, which hold no text of the cluster's but a reason code.
@@ -60,9 +65,9 @@ func waitForDebugShell(ctx context.Context, client kubernetes.Interface, namespa
 		case <-ctx.Done():
 			return none, ctx.Err()
 		case words := <-refused:
-			return none, errors.New(words)
+			return none, debugRefusal(words)
 		case <-absent:
-			return none, errors.New("No debug container was added, so no shell was opened.") //nolint:staticcheck // A person reads this sentence in the terminal.
+			return none, debugRefusal("No debug container was added, so no shell was opened.")
 		case <-ticker.C:
 		}
 	}

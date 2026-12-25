@@ -30,7 +30,6 @@ import (
 	"github.com/omniviewdev/plugin-sdk/pkg/activity"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
-	"github.com/omniviewdev/plugin-sdk/pkg/v1/exec"
 )
 
 // quitCluster is an API server over HTTP with the clients that a connection has, whose requests end with the connection's generation.
@@ -93,16 +92,16 @@ func (c *quitCluster) open(t *testing.T, generation context.Context) <-chan erro
 		return use(leased, c.native)
 	}
 	pc := &types.PluginContext{Context: t.Context(), PluginConfig: nodeShellProvider(t, nil), Connection: &types.Connection{ID: "kind"}}
-	opts := exec.SessionOptions{Route: &resourcev2.AccessRoute{Connection: "kind"}, ResourceData: execResourceData(t, map[string]interface{}{"metadata": map[string]interface{}{"name": "worker-1"}})}
 	stop := make(chan error, 1)
-	require.NoError(t, nodeSessionHandler(borrow)(pc, opts, nil, stop, attachedTab()))
+	require.NoError(t, nodeSessionHandler(borrow)(pc, nodeShellOpts("kind", "a1"), nil, stop, attachedTab()))
+	require.True(t, confirm(t.Context(), startKey("kind", "a1"), defaultStart))
 	return stop
 }
 
 // A quit stops the connection while the shell is open: the Pod is deleted all the same, by a client that the stop does not cancel.
 func TestStoppingTheConnectionStillDeletesTheNodeShellPod(t *testing.T) {
 	cluster, generation := newQuitCluster(t, nil)
-	require.ErrorIs(t, <-cluster.open(t, generation), context.Canceled)
+	require.NoError(t, <-cluster.open(t, generation))
 	FinishNodeShells(t.Context())
 	assert.EqualValues(t, 1, cluster.deleted.Load())
 }
@@ -114,7 +113,7 @@ func TestAStopOfTheConnectionDoesNotWaitForTheDelete(t *testing.T) {
 	release := sync.OnceFunc(func() { close(held) })
 	cluster, generation := newQuitCluster(t, held)
 	t.Cleanup(release) // runs before the server's Close
-	require.ErrorIs(t, <-cluster.open(t, generation), context.Canceled)
+	require.NoError(t, <-cluster.open(t, generation))
 	<-cluster.asked
 	assert.Zero(t, cluster.deleted.Load(), "the lease is back before the server has answered")
 
@@ -307,7 +306,7 @@ func TestAShellsPodIsRecordedFromBeforeItExistsUntilItIsDeleted(t *testing.T) {
 			})
 
 			err := runNodeShell(t.Context(), &types.PluginContext{Context: t.Context(), PluginConfig: nodeShellProvider(t, nil)},
-				&clients.ClientSet{KubeClient: kube}, "kind", "worker-1", nil, attachedTab(), func() {})
+				&clients.ClientSet{KubeClient: kube}, "kind", "worker-1", nodeUID, approved(t, nodeShellProvider(t, nil)), nil, attachedTab(), func() {})
 			assert.Equal(t, refused, err != nil, "no terminal is there, so a Pod that stays ends the session with an error")
 
 			require.Len(t, before, 1)
@@ -351,4 +350,23 @@ func TestAForbiddenDeleteOfAPodThatIsGoneDropsItsRecord(t *testing.T) {
 
 	assert.Empty(t, recordedNames(t))
 	assert.Empty(t, told.alerts)
+}
+
+// The answer to a create was lost, so the server may store the Pod after the delete has found none: the record stays, and
+// the next connect looks again.
+func TestARecordStaysWhenTheAnswerToItsCreateWasLost(t *testing.T) {
+	records(t)
+	kube, name := fake.NewSimpleClientset(workerNode(corev1.ConditionTrue)), ""
+	kube.PrependReactor("create", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
+		name = action.(clienttesting.CreateAction).GetObject().(*corev1.Pod).Name
+		return true, nil, apierrors.NewTimeoutError("too slow", 1)
+	})
+	_, err := told(t, &clients.ClientSet{KubeClient: kube}, nil, false)
+	require.NoError(t, err)
+	require.Equal(t, []string{strings.TrimPrefix(name, debugPodPrefix)}, recordedNames(t))
+
+	require.NoError(t, kube.Tracker().Add(runningPod(strings.TrimPrefix(name, debugPodPrefix), "late"))) // stored after all
+	require.NoError(t, sweepLeft(t.Context(), "kind", kube.CoreV1()))
+	assert.Empty(t, podNames(t, kube))
+	assert.Empty(t, recordedNames(t))
 }

@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/diag"
+	"github.com/omniview/kubernetes/pkg/plugin/nodewait"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -45,15 +47,27 @@ func nodeSessionHandler(borrow clients.Borrower) exec.TTYHandlerFunc {
 		if borrow == nil || opts.Route == nil {
 			return resourcev2.NewError("UNAVAILABLE", "The admitted Node connection is unavailable")
 		}
-		ready, route := make(chan error, 1), *opts.Route
+		// A session that no question can be about makes nothing, whoever opened it.
+		terminal := opts.Params["terminal"]
+		if terminal == "" || opts.Reference == nil || opts.Reference.Incarnation == nil {
+			return resourcev2.NewError("FORBIDDEN", "A Node shell starts only after Omniview has asked about it")
+		}
+		uid, ready, route := *opts.Reference.Incarnation, make(chan error, 1), *opts.Route
+		pending, ok := nodewait.Expect(nodewait.Key{Connection: route.Connection, Node: nodeName, UID: uid, Terminal: terminal})
+		if !ok {
+			return resourcev2.NewError("CONFLICT", "A terminal already waits for this Node shell")
+		}
 		go func() {
+			defer pending.Release()
 			started := false
 			// The lease ends only with the connection: runNodeShell ends the shell with the session, and tells the two apart.
 			err := borrow(context.WithoutCancel(ctx.Context), route, func(generation context.Context, native *clients.ClientSet) error {
-				return runNodeShell(generation, ctx, native, route.Connection, nodeName, tty, resize, func() { started = true; ready <- nil })
+				return runNodeShell(generation, ctx, native, route.Connection, nodeName, uid, pending, tty, resize, func() { started = true; ready <- nil })
 			})
 			if !started {
 				ready <- err
+			} else if resourcev2.ErrorCode(err) == "CANCELLED" {
+				err = nil // the lease answers so for a connection that ended, whatever the use answered: runNodeShell said it
 			}
 			stopCh <- err
 		}()
@@ -72,11 +86,13 @@ func nodeSessionHandler(borrow clients.Borrower) exec.TTYHandlerFunc {
 	}
 }
 
-// runNodeShell creates a privileged debug pod on the target node, execs into it, and deletes it when the shell ends or fails to start.
+// runNodeShell waits for the answer to the host's question, creates a privileged debug pod on the target node, execs into it,
+// and deletes it when the shell ends or fails to start. Without an approved start it creates nothing, and what is typed before
+// the shell is open is thrown away.
 // generation ends when the connection's clients are retired, as a quit does; the shell ends then, and when its session does.
 // It calls started once its input is checked, so the handler has returned before anything else can fail: a start that fails after that
 // is one label in the terminal and a clean end of the session, and not an error that the host shows as "could not start".
-func runNodeShell(generation context.Context, ctx *types.PluginContext, native *clients.ClientSet, connection, nodeName string, tty *os.File, resize <-chan exec.SessionResizeInput, started func()) (result error) {
+func runNodeShell(generation context.Context, ctx *types.PluginContext, native *clients.ClientSet, connection, nodeName, nodeUID string, pending *nodewait.Wait, tty *os.File, resize <-chan exec.SessionResizeInput, started func()) (result error) {
 	leased, cancel := context.WithCancel(generation)
 	defer cancel()
 	defer context.AfterFunc(ctx.Context, cancel)()
@@ -97,6 +113,28 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 		detached = native.StreamingClientset.CoreV1().Pods(namespace)
 	}
 	sizes, attached := latestSize(leased, resize)
+	tell := func(line string) error { _, err := tty.WriteString(line + "\r\n"); return err }
+	opened := false     // the person has the shell
+	leftBehind := false // result is a Pod left running, for a terminal that could not be told
+	// The one place for the end of the session or of its connection, at whatever step it came: the question, the Node read, the create,
+	// the wait or the shell. Whatever that step answered, it is a clean end, and a connection that ended is said in the terminal.
+	defer func() { // after the Pod's delete
+		if generation.Err() == nil && ctx.Context.Err() == nil {
+			return
+		}
+		if !leftBehind {
+			result = nil
+		}
+		switch {
+		case ctx.Context.Err() != nil: // the terminal is closed
+		case opened:
+			_ = tell("\r\nThe connection ended. The Node shell is closed.") // below the shell's prompt
+		default:
+			_ = tell("The connection ended. No Node shell was started.")
+		}
+	}()
+	quietInput, stopInput := dropTyped(tty) // nothing typed until the shell is open reaches it
+	defer stopInput()
 	started()
 	select { // the host attaches before the tab's first resize: nothing is told to a terminal that is not there yet
 	case <-attached:
@@ -104,6 +142,32 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 	case <-leased.Done():
 		return leased.Err()
 	}
+
+	_ = tell("Waiting for your answer to Omniview's question · " + nodeName + "\r\nThis terminal takes no input until the shell is open.")
+	answered := nodewait.Answer{Words: nodewait.NotStarted, Asked: context.Background()}
+	select {
+	case answered = <-pending.Answer():
+	case <-time.After(debugAddLimit): // the host's question has ended by now
+	case <-leased.Done():
+	}
+	// The connection, the plugin or the tab ended, whatever was answered. The tab's own end reaches the lease a moment later.
+	over := func() error { return cmp.Or(ctx.Context.Err(), leased.Err()) }
+	if over() != nil {
+		return over()
+	}
+	if !answered.Approved {
+		return tell(answered.Words)
+	}
+	// The Pod is what the question said: a setting that changed since, or that the question did not show, stops the start.
+	if nowImage, nowNamespace := nodeShellConfig(ctx, connection); answered.Start != (nodewait.Start{Image: image, Namespace: namespace}) || answered.Start != (nodewait.Start{Image: nowImage, Namespace: nowNamespace}) {
+		return tell("Not started · the image or namespace is not the one you approved")
+	}
+
+	// What makes the Pod ends with the action that carried the yes, too: a run that timed out starts nothing afterwards.
+	making, stopMaking := context.WithCancel(leased)
+	defer stopMaking()
+	defer context.AfterFunc(answered.Asked, stopMaking)()
+	const outOfTime = "Not started · the request ran out of time"
 
 	// Define the privileged debug pod.
 	var id [4]byte
@@ -154,22 +218,29 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 	log := execLogger(ctx)
 	baseCtx := execBaseContext(ctx)
 	span := trace.SpanFromContext(baseCtx)
-	tell := func(line string) error { _, err := tty.WriteString(line + "\r\n"); return err }
 	fail := func(label string) error { // a start that fails is a label and a clean end: no error carries the server's words
 		reason, _, _ := strings.Cut(label, " · ")
 		log.Warnw(baseCtx, "node shell did not start", "reason", reason)
 		_ = tell(label)
 		return nil
 	}
-	_ = tell(debugPodName + " · " + namespace + " · " + image)
 	if err := sweepEnded(leased, pods, debugPodStale); err != nil {
 		log.Warnw(baseCtx, "node debug pod sweep failed", diag.ClassifyError(err, false).LogFields()...)
 	}
-	switch node, err := native.KubeClient.CoreV1().Nodes().Get(leased, nodeName, metav1.GetOptions{}); { // a Pod bound to a Node that is gone or down never runs
+	switch node, err := native.KubeClient.CoreV1().Nodes().Get(making, nodeName, metav1.GetOptions{}); { // a Pod bound to a Node that is gone or down never runs
+	case over() != nil:
+		return over()
+	case answered.Asked.Err() != nil:
+		return tell(outOfTime)
 	case apierrors.IsNotFound(err):
 		return fail("No such node · " + nodeName)
-	case err == nil && !nodeReady(node):
+	case err != nil: // the Node of that name may be another than the one the person was asked about
+		log.Warnw(baseCtx, "node shell could not read its node", diag.ClassifyError(err, false).LogFields()...)
+		return fail("Could not check the Node · " + nodeName)
+	case !nodeReady(node):
 		return fail("Node not ready · " + nodeName)
+	case string(node.UID) != nodeUID:
+		return fail("Node was replaced · " + nodeName)
 	}
 
 	// Delete the pod when the shell ends, on a context of its own, so the delete succeeds even when the session's is done. A
@@ -180,6 +251,7 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 		close(tried)
 	}
 	var uid string // of the created Pod, when the server's answer says it
+	var lost bool  // the answer to the create never came: the server may store the Pod yet
 	left := shellRecord{Connection: connection, Namespace: namespace, Name: debugPodName, Node: nodeName, Machine: machineID(), PID: os.Getpid(), Created: time.Now().UTC()}
 	record := func() {
 		if err := recordShell(left); err != nil {
@@ -204,6 +276,9 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 			case delErr == nil:
 				log.Debugw(baseCtx, "node debug pod deleted", "resource_id", debugPodName)
 				forget()
+			case apierrors.IsNotFound(delErr) && lost:
+				// Not there now is not never: the record stays, and the next connect looks again.
+				delErr = nil
 			case apierrors.IsNotFound(delErr), apierrors.IsConflict(delErr):
 				// Already gone, or another Pod has its name: nothing left to clean up.
 				log.Debugw(baseCtx, "node debug pod already deleted", "resource_id", debugPodName)
@@ -223,7 +298,7 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 			}
 			said := "Privileged Pod left running on " + nodeName + " · remove it with: " + removalCommand(namespace, debugPodName)
 			if tell(said) != nil { // the terminal is closed: the end of the session tells it
-				result = &exec.ExecError{Err: errors.New(said), Title: "Pod left running", Message: said}
+				result, leftBehind = &exec.ExecError{Err: errors.New(said), Title: "Pod left running", Message: said}, true
 			}
 		}
 	}
@@ -232,8 +307,10 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 	tried = make(chan struct{})
 	liveShells.Store(debugPodName, tried) // held from before it exists, so that no sweep takes it
 	record()                              // and recorded before it exists, so that a process that dies leaves its name
-	created, err := pods.Create(leased, pod, metav1.CreateOptions{})
+	created, err := pods.Create(making, pod, metav1.CreateOptions{})
 	if err == nil || !refused(err) { // a refused Create stored nothing, and its name may be another's; any other end may have stored the Pod
+		_ = tell(debugPodName + " · " + namespace + " · " + image) // named once it is there, or may be
+		lost = err != nil
 		defer cleanup()
 	} else {
 		forget()
@@ -244,9 +321,16 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 		span.AddEvent("debug_pod_create_failed", trace.WithAttributes(class.SpanAttrs()...))
 		log.Debugw(baseCtx, "node debug pod create failed", "node", nodeName)
 		log.Warnw(baseCtx, "node debug pod create failed", class.LogFields()...)
+		switch {
+		case leased.Err() != nil:
+			return leased.Err()
+		case answered.Asked.Err() != nil:
+			return fail(outOfTime)
+		}
 		return fail(createLabel(err, namespace, image))
 	}
 	uid = string(created.UID)
+	pending.Report(over() == nil && answered.Asked.Err() == nil) // the yes is told what came of it
 	left.UID = uid
 	record()
 	span.AddEvent("debug_pod_created", trace.WithAttributes(
@@ -280,8 +364,7 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 	// Exec into the debug pod, which stays leased until the shell ends. The exec is by name, so it is made only into the Pod that was created.
 	target := podShellTarget{namespace: namespace, name: debugPodName, uid: string(created.UID), container: "debug", id: up.ContainerID, restart: strconv.Itoa(int(up.RestartCount)),
 		command: podShellArgv(nil, true)}
-	admitted := false
-	if err = target.stream(leased, native, tty, sizes, func() { admitted = true }); err != nil && !admitted {
+	if err = target.stream(leased, native, tty, sizes, func() { quietInput(leased); opened = true }); err != nil && !opened && leased.Err() == nil {
 		log.Warnw(baseCtx, "node debug exec setup failed", diag.ClassifyError(err, false).LogFields()...)
 		return fail("Did not start · " + image)
 	}

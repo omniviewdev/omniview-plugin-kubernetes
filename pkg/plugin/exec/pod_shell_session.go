@@ -2,6 +2,7 @@ package exec
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -143,11 +144,19 @@ func podSessionHandler(borrow clients.Borrower) sdkexec.TTYHandlerFunc {
 				ready <- nil
 			}
 			err := borrow(pc.Context, route, func(ctx context.Context, native *clients.ClientSet) error {
+				var err error
 				if refused == nil {
-					return target.stream(ctx, native, tty, resize, accept)
+					err = target.stream(ctx, native, tty, resize, accept)
+				} else {
+					accept()
+					err = target.streamWhenRunning(ctx, native, tty, resize, refused)
 				}
-				accept()
-				return target.streamWhenRunning(ctx, native, tty, resize, refused)
+				// The end of the connection, under the shell or the wait for it, is no failure of the shell: the terminal says it in words.
+				if accepted && ctx.Err() != nil && pc.Context.Err() == nil {
+					_, _ = tty.WriteString("\r\nThe connection ended.\r\n")
+					return nil
+				}
+				return err
 			})
 			if !accepted {
 				if err == nil {
@@ -155,6 +164,10 @@ func podSessionHandler(borrow clients.Borrower) sdkexec.TTYHandlerFunc {
 				}
 				ready <- err
 				return
+			}
+			// A lease that ended under the shell answers that it was cancelled, which the terminal was told: the host has no error to print.
+			if pc.Context.Err() == nil && (errors.Is(err, context.Canceled) || resourcev2.ErrorCode(err) == "CANCELLED") {
+				err = nil
 			}
 			select {
 			case stop <- err:
@@ -250,6 +263,12 @@ func (t podShellTarget) streamWhenRunning(ctx context.Context, native *clients.C
 	status, err := waitForDebugShell(ctx, native.Clientset, t.namespace, t.name, t.uid, t.container, refused, func(image string) {
 		_, _ = fmt.Fprintf(tty, "Its image is %q, which may need downloading first.\r\n", image)
 	})
+	var refusal debugRefusal
+	if errors.As(err, &refusal) {
+		// No container was added, so there is no shell: nothing failed.
+		_, _ = fmt.Fprintf(tty, "%s\r\n", refusal)
+		return nil
+	}
 	if err != nil {
 		// The words the session ends with: the terminal prints them.
 		return err

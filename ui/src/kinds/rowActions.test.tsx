@@ -5,6 +5,8 @@ import { cloneElement, type ReactElement } from 'react';
 import { act, cleanup, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { accessorOf } from '../connectionSettings.testing';
+
 import { cronJobDefinition } from './cronjobs/definition';
 import { deploymentDefinition } from './deployments/definition';
 import { nodeDefinition } from './nodes/definition';
@@ -15,6 +17,8 @@ import { hostRecord } from './testing';
 vi.mock('@omniviewdev/runtime/ui/v2', async (load) => ({
   ...(await load<typeof runtime>()),
   extensionRootOf: vi.fn(),
+  runAction: vi.fn(),
+  callAction: vi.fn(),
 }));
 
 const openShell = vi.fn<NonNullable<PanelHostV1['terminal']>['open']>();
@@ -36,7 +40,7 @@ function mount(type: string, listed: { records: runtime.HostRecord[] }) {
     connection: 'kind-test',
     scope: 'kind',
     panel,
-    settings: undefined,
+    settings: accessorOf().accessor,
     current: (key) => {
       const record = listed.records.find((candidate) => candidate.key === key);
       return record === undefined ? undefined : { record };
@@ -62,6 +66,8 @@ const rowMenu = <TRow extends Parameters<NonNullable<typeof podDefinition.list.r
 beforeEach(() => {
   vi.mocked(runtime.extensionRootOf).mockReturnValue(Object.freeze({}) as runtime.ExtensionRootV1);
   openShell.mockResolvedValue(undefined);
+  vi.mocked(runtime.runAction).mockResolvedValue({ status: 'ok', value: runtime.jsonToValue({}) });
+  vi.mocked(runtime.callAction).mockResolvedValue(runtime.jsonToValue({}));
 });
 afterEach(() => {
   cleanup();
@@ -136,26 +142,39 @@ describe('the menus of the other rows', () => {
     expect(rowMenu(cronJobDefinition, cronJob({}))[0]).toMatchObject({ disabled: 'This CronJob has not run yet, so it has no logs to read.' });
   });
 
-  it('says nothing by itself when a Node leaves the list after its shell was opened', async () => {
-    const node = identified(hostRecord({ metadata: { name: 'worker', uid: 'n' }, status: { nodeInfo: { kubeletVersion: 'v1.34.0', operatingSystem: 'linux' } } }, 'node:worker', nodeDefinition.type), 'n');
-    const listed = { records: [node] };
-    const redraw = mount(nodeDefinition.type, listed);
+  const worker = () => identified(hostRecord({ metadata: { name: 'worker', uid: 'n' }, status: { nodeInfo: { kubeletVersion: 'v1.34.0', operatingSystem: 'linux' } } }, 'node:worker', nodeDefinition.type), 'n');
+
+  it('opens the terminal of the clicked Node and leaves the question to the host', async () => {
+    const node = worker();
+    mount(nodeDefinition.type, { records: [node] });
     press(rowMenu(nodeDefinition, node), 'Node shell…');
-    await act(async () => { screen.getByRole('button', { name: 'Open shell' }).click(); });
-    listed.records = [];
-    redraw();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(openShell).toHaveBeenCalledOnce();
+    const { terminal } = openShell.mock.calls[0]![0].params!;
+    expect(openShell.mock.calls[0]![0]).toEqual({ record: node, route: { page: 'node', params: { name: 'worker', terminal } }, params: { terminal } });
+    await act(async () => undefined);
+    expect(vi.mocked(runtime.runAction).mock.calls.map(([{ request }]) => [request.action, request.reference])).toEqual([['node-shell-start', node.record.reference]]);
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('asks before a Node shell, and opens it on the Node that was clicked', async () => {
-    const node = identified(hostRecord({ metadata: { name: 'worker', uid: 'n' }, status: { nodeInfo: { kubeletVersion: 'v1.34.0', operatingSystem: 'linux' } } }, 'node:worker', nodeDefinition.type), 'n');
+  it('says in the list that a Node shell was not approved', async () => {
+    vi.mocked(runtime.runAction).mockResolvedValue({ status: 'denied' });
+    const node = worker();
+    mount(nodeDefinition.type, { records: [node] });
+    press(rowMenu(nodeDefinition, node), 'Node shell…');
+    await act(async () => undefined);
+    expect(screen.getByRole('dialog', { name: 'Node shell' })).toHaveTextContent('No Node shell was started: the request was not approved.');
+  });
+
+  it('opens nothing on a Node that left the list', () => {
+    const node = worker();
     const listed = { records: [node] };
     mount(nodeDefinition.type, listed);
-    press(rowMenu(nodeDefinition, node), 'Node shell…');
+    const menu = rowMenu(nodeDefinition, node);
+    listed.records = [];
+    press(menu, 'Node shell…');
     expect(openShell).not.toHaveBeenCalled();
-    // Asked of the host once the dialog is gone.
-    await act(async () => { screen.getByRole('button', { name: 'Open shell' }).click(); });
-    expect(openShell).toHaveBeenCalledExactlyOnceWith({ record: node, route: { page: 'node', params: { name: 'worker' } } });
+    expect(screen.getByRole('dialog', { name: 'worker is no longer in the list' })).toBeTruthy();
   });
 });
 
