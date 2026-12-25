@@ -318,7 +318,7 @@ func (r *Run) dirty() bool {
 	}
 	// A hook that took the place of an object replaced it.
 	return slices.ContainsFunc(r.plan.hooks, func(h *hook) bool {
-		return h.who.uid != h.held && slices.ContainsFunc(r.plan.becomes, func(o *object) bool { return o.place() == h.place() })
+		return h.who.uid != h.held && slices.ContainsFunc(r.plan.becomes, h.replaces)
 	})
 }
 

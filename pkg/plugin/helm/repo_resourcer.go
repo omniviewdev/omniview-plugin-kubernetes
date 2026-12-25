@@ -169,7 +169,7 @@ func (r *RepoResourcerWithActions) Action(
 	case "refresh-repository":
 		return r.executeRefresh(ctx, input)
 	case "list-charts":
-		return r.executeListCharts(input)
+		return r.executeListCharts(ctx, input)
 	case "add":
 		return r.executeAdd(ctx, input)
 	default:

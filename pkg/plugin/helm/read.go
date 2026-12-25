@@ -40,7 +40,7 @@ func (h *HelmAncillary) Get(ctx context.Context, client *clients.ClientSet, requ
 		if len(parts) != 2 {
 			return resource.Record{}, resource.NewError("INVALID_REQUEST", "chart ID must be repo/chart")
 		}
-		index, err := loadIndex(parts[0])
+		index, err := loadIndex(ctx, parts[0])
 		if err != nil {
 			return resource.Record{}, err
 		}
@@ -56,7 +56,7 @@ func (h *HelmAncillary) Get(ctx context.Context, client *clients.ClientSet, requ
 // index is expensive and paged chart reads repeat it, so parsed indexes are kept
 // and reused while the file's modification time and size are unchanged. The
 // returned index is shared and must not be modified.
-func loadIndex(name string) (*repo.IndexFile, error) {
+func loadIndex(ctx context.Context, name string) (*repo.IndexFile, error) {
 	path := filepath.Join(cli.New().RepositoryCache, name+"-index.yaml")
 	info, e := os.Stat(path)
 	if e != nil {
@@ -69,7 +69,17 @@ func loadIndex(name string) (*repo.IndexFile, error) {
 	if index := parsedIndexes.get(path, info); index != nil {
 		return index, nil
 	}
-	index, err := repo.LoadIndexFile(path)
+	// Parsing takes many times the size of the file for a moment, so one reader does it for all that came with it.
+	select {
+	case parsing <- struct{}{}:
+		defer func() { <-parsing }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if index := parsedIndexes.get(path, info); index != nil {
+		return index, nil
+	}
+	index, err := parseIndex(path)
 	if err != nil {
 		return nil, err
 	}
@@ -101,6 +111,12 @@ type parsedIndexCache struct {
 }
 
 var parsedIndexes parsedIndexCache
+
+// parsing is held by the one reader that parses. A channel, so that a reader who leaves need not wait.
+var parsing = make(chan struct{}, 1)
+
+// parseIndex reads an index file. A test counts how often.
+var parseIndex = repo.LoadIndexFile
 
 func (c *parsedIndexCache) get(path string, info os.FileInfo) *repo.IndexFile {
 	c.mu.Lock()
@@ -236,7 +252,7 @@ func (h *HelmAncillary) Enumerate(ctx context.Context, c *clients.ClientSet, r r
 			if len(selected) > 0 && !selected[entry.Name] {
 				continue
 			}
-			index, err := loadIndex(entry.Name)
+			index, err := loadIndex(ctx, entry.Name)
 			if os.IsNotExist(err) {
 				continue
 			}

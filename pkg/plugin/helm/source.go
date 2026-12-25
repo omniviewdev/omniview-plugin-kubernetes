@@ -53,7 +53,7 @@ func FetchChart(ctx context.Context, ref host.ChartRef) (host.Package, error) {
 	if registry.IsOCI(entry.URL) {
 		return fetchFromRegistry(ctx, file, entry, nil, strings.TrimSuffix(entry.URL, "/")+"/"+ref.Chart, ref.Version, ref.Repository)
 	}
-	index, configured, err := loadConfiguredIndex(ref.Repository)
+	index, configured, err := loadConfiguredIndex(ctx, ref.Repository)
 	if err != nil {
 		return host.Package{}, resource.NewError("UNAVAILABLE", "The index of this repository cannot be read. Refresh the repository.")
 	}

@@ -2,6 +2,7 @@ package helm
 
 import (
 	"cmp"
+	"context"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -27,13 +28,13 @@ const (
 
 // executeListCharts answers the charts of a repository that match a search. It reads the index that is on this machine
 // and fetches nothing.
-func (r *RepoResourcerWithActions) executeListCharts(input resource.ActionRequest) (resource.Value, error) {
+func (r *RepoResourcerWithActions) executeListCharts(ctx context.Context, input resource.ActionRequest) (resource.Value, error) {
 	name := input.Reference.Address.ID
 	params, err := actionParams(input)
 	if err != nil {
 		return resource.Value{}, err
 	}
-	index, ok, err := loadConfiguredIndex(name)
+	index, ok, err := loadConfiguredIndex(ctx, name)
 	if err != nil {
 		return resource.Value{}, err
 	}

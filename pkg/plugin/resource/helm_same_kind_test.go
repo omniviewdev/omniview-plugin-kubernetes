@@ -159,3 +159,27 @@ func TestKindAnInstallTakesALargeDocument(t *testing.T) {
 	plan := l.plan("", nil)
 	require.Equal(t, true, plan["ready"], mustJSON(t, plan["checks"]))
 }
+
+// The old chart names the event by one group. It is gone before the upgrade, or the next chart has it as a hook of the other.
+func TestKindAnEventOfTheOtherGroup(t *testing.T) {
+	for name, c := range map[string]struct {
+		notes string
+		gone  bool
+	}{"gone": {gone: true}, "hook": {notes: ", annotations: {helm.sh/hook: pre-upgrade}"}} {
+		t.Run(name, func(t *testing.T) {
+			about := "{kind: ConfigMap, name: web-config, namespace: rollback-in-event-" + name + "}"
+			next := fmt.Sprintf(kindEvent, "events.k8s.io/v1", "regarding: "+about+"\nnote: new\nreportingController: lab.test/x")
+			l := becomes(t, "event-"+name, fmt.Sprintf(kindEvent, "v1", "involvedObject: "+about+"\nmessage: old\nreportingComponent: lab.test/x"),
+				strings.Replace(next, "name: web-event", "name: web-event"+c.notes, 1))
+			if c.gone {
+				l.in("delete", "events.v1.", "web-event")
+			}
+			plan := l.upgradeLab.plan("color: blue\n", nil)
+			require.Equal(t, true, plan["ready"], mustJSON(t, plan["checks"]))
+			run := l.follow()
+			require.NoError(t, <-l.start(plan))
+			l.ends(run, "succeeded", "deployed")
+			require.Equal(t, "new", l.in("get", "events.v1.", "web-event", "-o", "jsonpath={.message}"))
+		})
+	}
+}

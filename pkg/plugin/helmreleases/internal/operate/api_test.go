@@ -244,6 +244,16 @@ func changes(r *http.Request, body []byte) bool {
 
 const mirrored = "mirror.test/v1"
 
+// mirroring names the second group in every object of an answer.
+type mirroring struct{ http.ResponseWriter }
+
+func (m mirroring) Write(p []byte) (int, error) {
+	_, err := m.ResponseWriter.Write(bytes.ReplaceAll(p, []byte(`"apiVersion":"v1"`), []byte(`"apiVersion":"`+mirrored+`"`)))
+	return len(p), err
+}
+
+func (m mirroring) Flush() { m.ResponseWriter.(http.Flusher).Flush() }
+
 func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.Trim(r.URL.Path, "/")
 	if at, ok := strings.CutPrefix(path, "apis/"+mirrored+"/"); ok && a.mirror {
@@ -251,6 +261,10 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		body = bytes.ReplaceAll(body, []byte(mirrored), []byte("v1"))
 		to := r.Clone(r.Context())
 		to.URL.Path, to.Body, to.ContentLength = "/api/v1/"+at, io.NopCloser(bytes.NewReader(body)), int64(len(body))
+		if r.Method == http.MethodGet && !strings.Contains(strings.TrimPrefix(at, "namespaces/"+strings.Split(at+"//", "/")[1]+"/"), "/") {
+			a.ServeHTTP(mirroring{w}, to) // A list or a watch.
+			return
+		}
 		recorder := httptest.NewRecorder()
 		a.ServeHTTP(recorder, to)
 		answered := recorder.Body.Bytes()

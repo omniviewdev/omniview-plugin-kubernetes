@@ -208,7 +208,7 @@ func TestVersionsOfAChartWithALongHistory(t *testing.T) {
 	}
 	require.NoError(t, os.Remove(path))
 	require.NoError(t, index.WriteFile(path, 0o600))
-	value, err := NewChartResourcerWithActions(zap.NewNop().Sugar()).executeGetVersions("lab", "web")
+	value, err := NewChartResourcerWithActions(zap.NewNop().Sugar()).executeGetVersions(t.Context(), "lab", "web")
 	require.NoError(t, err)
 	data := value.Map["data"].Map
 	require.Equal(t, "300", data["total"].Int)

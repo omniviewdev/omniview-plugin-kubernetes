@@ -34,7 +34,7 @@ func NewChartResourcer(logger *zap.SugaredLogger) *ChartResourcer {
 // ok is false when the repository is not configured or has no cached index.
 // Only the requested index is read, so the limit on one index file applies per
 // repository and not to the sum over every configured repository.
-func loadConfiguredIndex(name string) (idx *repo.IndexFile, ok bool, err error) {
+func loadConfiguredIndex(ctx context.Context, name string) (idx *repo.IndexFile, ok bool, err error) {
 	f, err := loadRepoFile()
 	if err != nil {
 		return nil, false, err
@@ -42,7 +42,7 @@ func loadConfiguredIndex(name string) (idx *repo.IndexFile, ok bool, err error) 
 	if !f.Has(name) {
 		return nil, false, nil
 	}
-	idx, err = loadIndex(name)
+	idx, err = loadIndex(ctx, name)
 	if os.IsNotExist(err) {
 		return nil, false, nil
 	}
@@ -188,7 +188,7 @@ func (r *ChartResourcerWithActions) Action(
 	case "get-readme":
 		return r.executeGetReadme(ctx, repoName, chartName, input)
 	case "get-versions":
-		return r.executeGetVersions(repoName, chartName)
+		return r.executeGetVersions(ctx, repoName, chartName)
 	case "get-chart-detail":
 		return r.executeGetChartDetail(ctx, repoName, chartName, input)
 	default:
@@ -206,7 +206,7 @@ func readChart(ctx context.Context, repoName, chartName string, input resource.A
 	}
 	asked, _ := params["version"].(string)
 	version := asked
-	index, ok, err := loadConfiguredIndex(repoName)
+	index, ok, err := loadConfiguredIndex(ctx, repoName)
 	if err != nil {
 		return none, err
 	}
@@ -264,8 +264,8 @@ func (r *ChartResourcerWithActions) executeGetReadme(ctx context.Context, repoNa
 	})
 }
 
-func (r *ChartResourcerWithActions) executeGetVersions(repoName, chartName string) (resource.Value, error) {
-	idx, ok, err := loadConfiguredIndex(repoName)
+func (r *ChartResourcerWithActions) executeGetVersions(ctx context.Context, repoName, chartName string) (resource.Value, error) {
+	idx, ok, err := loadConfiguredIndex(ctx, repoName)
 	if err != nil {
 		return resource.Value{}, err
 	}
@@ -341,7 +341,7 @@ func (r *ChartResourcerWithActions) executeGetChartDetail(ctx context.Context, r
 	}
 
 	// Get all versions from the index
-	versionsResult, err := r.executeGetVersions(repoName, chartName)
+	versionsResult, err := r.executeGetVersions(ctx, repoName, chartName)
 	if err != nil {
 		return resource.Value{}, err
 	}

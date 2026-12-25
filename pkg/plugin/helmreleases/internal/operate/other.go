@@ -213,8 +213,10 @@ const startsWithin = 30 * time.Second
 // provesHook says whether an object is what a hook of this release made: this process saw it, or a stored revision says
 // that the hook ran when the object was made, and the object is what it makes.
 func (w *work) provesHook(h *hook) bool {
-	if uid := w.hooked[h.place()]; uid != "" && uid == h.who.uid {
-		return true
+	for _, uid := range w.hooked { // By any place: another group can serve it as well.
+		if uid == h.who.uid {
+			return true
+		}
 	}
 	made, err := time.Parse(time.RFC3339, metadataText(h.is, "creationTimestamp"))
 	if err != nil {

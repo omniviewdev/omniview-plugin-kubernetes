@@ -153,3 +153,48 @@ func TestAnUninstallNamesAnObjectOfTwoGroupsOnce(t *testing.T) {
 	expect(t, []any{len(rowsOf(plan, "thing")), plan["ready"]}, []any{1, true})
 	expect(t, []any{l.goesAway(plan)["state"], l.color("thing")}, []any{succeeded, "none"})
 }
+
+// Nobody can see that two rows are one object when it is gone before the upgrade.
+func TestAnObjectOfTwoGroupsThatIsGoneIsMadeAgain(t *testing.T) {
+	l := twoGroups(t, "two")
+	delete(l.objects, objectsAt+"thing")
+	plan := l.plans(upgradeOptions(), ofRepository(""))
+	expect(t, []any{rowsOf(plan, "thing"), plan["ready"]}, []any{[]string{mirrored + " create", "v1 gone"}, true})
+	run := l.does(plan)
+	expect(t, []any{run["state"], l.color("thing")}, []any{succeeded, "two"})
+	if !strings.Contains(results(run), "ConfigMap/thing gone") {
+		t.Error(results(run))
+	}
+}
+
+func TestAnObjectCanBecomeAHookOfAnotherGroup(t *testing.T) {
+	made := func() *upgradeLab {
+		l := newUpgradeLab(t, map[string]string{"web/templates/thing.yaml": strings.Replace(thing("helm.sh/hook: pre-upgrade", "hook"), "v1", mirrored, 1)})
+		l.mirror = true
+		l.record(3, common.StatusDeployed, second+"---\n"+thing("", "object"))
+		l.install(thing("", "object"))
+		return l
+	}
+	l := made()
+	o := upgradeOptions()
+	o.DeletesData = true // Nobody knows what a custom kind holds.
+	plan := l.plans(o, ofRepository(""))
+	expect(t, []any{rowsOf(plan, "thing"), stateOf(plan, "hookObjects"), plan["ready"]}, []any{[]string(nil), pass, true})
+	run := l.does(plan)
+	expect(t, []any{run["state"], outcomeOf(run)["text"] != "", l.color("thing")}, []any{succeeded, true, "hook"})
+
+	l = made()
+	o.OnFailure = RollBack
+	plan = l.plans(o, ofRepository(""))
+	once := false
+	l.on = func(w http.ResponseWriter, _ *http.Request, it call) bool {
+		if it.String() != "patch configmaps a" || it.dry || once {
+			return false
+		}
+		once = true
+		answer(w, 403, problem(403, "Forbidden", "PRIVATE"))
+		return true
+	}
+	run = l.does(plan)
+	expect(t, []any{run["state"], outcomeOf(run)["rolledBack"], outcomeOf(run)["rollbackReason"], l.color("thing")}, []any{failed, succeeded, "", "object"})
+}

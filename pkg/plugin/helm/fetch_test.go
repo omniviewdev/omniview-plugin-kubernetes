@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -48,9 +49,9 @@ func TestLoadIndexReusesParsedIndexUntilFileChanges(t *testing.T) {
 	path := filepath.Join(cache, "stable-index.yaml")
 	writeIndex(t, path, "first", "")
 
-	first, err := loadIndex("stable")
+	first, err := loadIndex(t.Context(), "stable")
 	require.NoError(t, err)
-	again, err := loadIndex("stable")
+	again, err := loadIndex(t.Context(), "stable")
 	require.NoError(t, err)
 	require.Same(t, first, again, "an unchanged file must not be parsed again")
 
@@ -58,11 +59,11 @@ func TestLoadIndexReusesParsedIndexUntilFileChanges(t *testing.T) {
 	info, err := os.Stat(path)
 	require.NoError(t, err)
 	require.NoError(t, os.Chtimes(path, time.Now(), info.ModTime().Add(time.Hour)))
-	touched, err := loadIndex("stable")
+	touched, err := loadIndex(t.Context(), "stable")
 	require.NoError(t, err)
 	require.NotSame(t, first, touched, "a changed modification time must be a miss")
 	require.Contains(t, touched.Entries, "first")
-	hit, err := loadIndex("stable")
+	hit, err := loadIndex(t.Context(), "stable")
 	require.NoError(t, err)
 	require.Same(t, touched, hit)
 
@@ -71,14 +72,14 @@ func TestLoadIndexReusesParsedIndexUntilFileChanges(t *testing.T) {
 	require.NoError(t, err)
 	writeIndex(t, path, "second-longer-name", "")
 	require.NoError(t, os.Chtimes(path, time.Now(), info.ModTime()))
-	resized, err := loadIndex("stable")
+	resized, err := loadIndex(t.Context(), "stable")
 	require.NoError(t, err)
 	require.NotSame(t, touched, resized, "a changed size must be a miss")
 	require.Contains(t, resized.Entries, "second-longer-name")
 
 	// A removed index is an error and is no longer retained.
 	require.NoError(t, os.Remove(path))
-	_, err = loadIndex("stable")
+	_, err = loadIndex(t.Context(), "stable")
 	require.True(t, os.IsNotExist(err))
 	require.Empty(t, parsedIndexes.entries)
 }
@@ -89,7 +90,7 @@ func TestParsedIndexCacheIsBounded(t *testing.T) {
 	for i := range maxParsedIndexes + 4 {
 		name := "repo-" + string(rune('a'+i))
 		writeIndex(t, filepath.Join(cache, name+"-index.yaml"), "chart", "")
-		_, err := loadIndex(name)
+		_, err := loadIndex(t.Context(), name)
 		require.NoError(t, err)
 	}
 	require.Len(t, parsedIndexes.entries, maxParsedIndexes)
@@ -115,13 +116,13 @@ func TestIndexLimitAppliesPerRepositoryNotToTheirSum(t *testing.T) {
 	}
 	require.NoError(t, file.WriteFile(repoFile(), 0o600))
 
-	value, err := NewChartResourcerWithActions(zap.NewNop().Sugar()).executeGetVersions("a", "chart")
+	value, err := NewChartResourcerWithActions(zap.NewNop().Sugar()).executeGetVersions(t.Context(), "a", "chart")
 	require.NoError(t, err, "two indexes that are each within the limit must stay readable")
 	require.NotNil(t, value.Map["data"])
 
-	_, err = NewChartResourcerWithActions(zap.NewNop().Sugar()).executeGetVersions("missing", "chart")
+	_, err = NewChartResourcerWithActions(zap.NewNop().Sugar()).executeGetVersions(t.Context(), "missing", "chart")
 	require.ErrorContains(t, err, "repository missing not found in local cache")
-	_, err = NewChartResourcerWithActions(zap.NewNop().Sugar()).executeGetVersions("a", "absent")
+	_, err = NewChartResourcerWithActions(zap.NewNop().Sugar()).executeGetVersions(t.Context(), "a", "absent")
 	require.ErrorContains(t, err, "chart absent not found in repository a")
 }
 
@@ -194,7 +195,7 @@ func TestDownloadRepoIndexStagesChecksSizeAndKeepsPreviousIndex(t *testing.T) {
 	path, err := downloadRepoIndex(context.Background(), entry, settings)
 	require.NoError(t, err)
 	require.Equal(t, filepath.Join(cache, "stable-index.yaml"), path)
-	index, err := loadIndex("stable")
+	index, err := loadIndex(t.Context(), "stable")
 	require.NoError(t, err)
 	require.Contains(t, index.Entries, "fresh")
 	require.FileExists(t, filepath.Join(cache, "stable-charts.txt"))
@@ -350,13 +351,13 @@ func TestOversizedParsedIndexIsReturnedButNotRetained(t *testing.T) {
 	writeIndex(t, path, "chart", "")
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	index, err := loadIndex("stable")
+	index, err := loadIndex(t.Context(), "stable")
 	require.NoError(t, err)
 	require.NotNil(t, index)
 	parsedIndexes.put(path, fakeIndexFileInfo{FileInfo: info, size: maxParsedIndexBytes + 1, modTime: info.ModTime()}, index)
 	require.Zero(t, parsedIndexes.bytes)
 	require.Empty(t, parsedIndexes.entries)
-	again, err := loadIndex("stable")
+	again, err := loadIndex(t.Context(), "stable")
 	require.NoError(t, err)
 	require.NotNil(t, again)
 }
@@ -389,7 +390,7 @@ func TestCachedIndexIsNotModifiedByReaders(t *testing.T) {
 	require.NoError(t, file.WriteFile(repoFile(), 0o600))
 
 	snapshot := func() ([]byte, *repo.IndexFile) {
-		index, err := loadIndex("rich")
+		index, err := loadIndex(t.Context(), "rich")
 		require.NoError(t, err)
 		data, err := json.Marshal(index)
 		require.NoError(t, err)
@@ -413,9 +414,9 @@ func TestCachedIndexIsNotModifiedByReaders(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for range 2 {
-				_, err := charts.executeGetVersions("rich", "alpha")
+				_, err := charts.executeGetVersions(t.Context(), "rich", "alpha")
 				assert.NoError(t, err)
-				_, err = repos.executeListCharts(resource.ActionRequest{Input: resource.Value{Kind: "map"}, Reference: resource.ResourceReference{Address: resource.ResourceAddress{ID: "rich"}}})
+				_, err = repos.executeListCharts(t.Context(), resource.ActionRequest{Input: resource.Value{Kind: "map"}, Reference: resource.ResourceReference{Address: resource.ResourceAddress{ID: "rich"}}})
 				assert.NoError(t, err)
 				_, err = ancillary.Get(context.Background(), nil, resource.GetRequest{Reference: richRef("rich/mid")})
 				assert.NoError(t, err)
@@ -431,4 +432,48 @@ func TestCachedIndexIsNotModifiedByReaders(t *testing.T) {
 	after, again := snapshot()
 	require.Same(t, cached, again, "readers must have been served by the cached value")
 	require.Equal(t, string(before), string(after), "a reader modified the shared index")
+}
+
+// Parsing takes many times the size of an index, so readers that come together share one. Who leaves does not wait.
+func TestReadersOfOneIndexParseItOnce(t *testing.T) {
+	cache := helmCacheFixture(t)
+	parsedIndexes = parsedIndexCache{}
+	writeIndex(t, filepath.Join(cache, "stable-index.yaml"), "chart", "")
+	var parses atomic.Int32
+	began, goOn := make(chan struct{}, 8), make(chan struct{})
+	former := parseIndex
+	parseIndex = func(path string) (*repo.IndexFile, error) {
+		parses.Add(1)
+		began <- struct{}{}
+		<-goOn
+		return former(path)
+	}
+	t.Cleanup(func() { parseIndex = former })
+	var readers sync.WaitGroup
+	read := func() {
+		if _, err := loadIndex(t.Context(), "stable"); err != nil {
+			t.Error(err)
+		}
+	}
+	readers.Go(read)
+	<-began
+	for range 3 {
+		readers.Go(read)
+	}
+	gone, cancel := context.WithCancel(t.Context())
+	left := make(chan error, 1)
+	go func() {
+		_, err := loadIndex(gone, "stable")
+		left <- err
+	}()
+	cancel()
+	select {
+	case err := <-left:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		t.Error("a reader that left waits for the others")
+	}
+	close(goOn)
+	readers.Wait()
+	require.Equal(t, int32(1), parses.Load())
 }

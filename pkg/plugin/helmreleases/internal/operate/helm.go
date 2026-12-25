@@ -731,9 +731,9 @@ func (x *execution) touch(info *resource.Info) *attempt {
 	return x.acts.begin(x.who[placeOf(info)], at)
 }
 
-// early says that a hook which ran before anything was applied has this place.
+// early says that a hook which ran before anything was applied took this place.
 func (x *execution) early(place string) bool {
-	return slices.ContainsFunc(x.plan.hooks, func(h *hook) bool { return h.before() && h.place() == place })
+	return slices.ContainsFunc(x.plan.becomes, func(o *object) bool { return o.place() == place })
 }
 
 func objectName(info *resource.Info) string {
@@ -856,11 +856,13 @@ func (c *client) Update(former, target kube.ResourceList, options ...kube.Client
 			continue // It is the one that was just applied, or a hook made it.
 		}
 		id := "apply:" + x.names[placeOf(info)]
-		if at := slices.IndexFunc(x.plan.objects, func(o *object) bool { return o.place() == placeOf(info) }); at < 0 || x.plan.objects[at].action == notOurs {
-			if at < 0 {
-				return all, errNoPlan
-			}
-			x.end(id, passed, notOurs, x.plan.objects[at].reason)
+		at := slices.IndexFunc(x.plan.objects, func(o *object) bool { return o.place() == placeOf(info) })
+		if at < 0 {
+			return all, errNoPlan
+		}
+		// What is there by now of one that was gone is not what the plan saw, or was just made under another group.
+		if o := x.plan.objects[at]; o.action == notOurs || o.action == gone {
+			x.end(id, passed, o.action, o.reason)
 			continue
 		}
 		x.begin(id, apply)

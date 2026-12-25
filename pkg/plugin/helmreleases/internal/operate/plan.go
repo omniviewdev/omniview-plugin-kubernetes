@@ -182,6 +182,11 @@ type hook struct {
 	held string
 }
 
+// replaces says that a hook takes the place of an object, which another group can serve as well.
+func (h *hook) replaces(o *object) bool {
+	return o.place() == h.place() || h.held != "" && o.who.uid == h.held
+}
+
 func (h *hook) before() bool {
 	return h.event == release.HookPreRollback || h.event == release.HookPreUpgrade || h.event == release.HookPreInstall || h.event == release.HookPreDelete
 }
@@ -661,7 +666,7 @@ func (w *work) compare(former, target kube.ResourceList) error {
 	for _, info := range former.Difference(target) {
 		it := was.of(info)
 		o := &object{Object: objectOf(info), id: it.id, gvr: info.Mapping.Resource, former: info}
-		if early[o.place()] { // The hook takes its place before anything is applied, and deleting it afterwards would delete the hook's.
+		if _, takes := early[o.place()]; takes { // The hook takes its place before anything is applied, and deleting it afterwards would delete the hook's.
 			w.becomes = append(w.becomes, o)
 			continue
 		}
@@ -687,6 +692,14 @@ func (w *work) compare(former, target kube.ResourceList) error {
 		return err
 	}
 	w.sameObjects(lives, stated)
+	w.objects = slices.DeleteFunc(w.objects, func(o *object) bool { // The hook can name it by another group.
+		o.who = identityOf(lives[o])
+		takes := o.target == nil && slices.Contains(slices.Collect(maps.Values(early)), o.who.uid) && o.who.uid != ""
+		if takes {
+			w.becomes = append(w.becomes, o)
+		}
+		return takes
+	})
 	afters := make([]map[string]any, len(w.objects))
 	refusals := make([]told, len(w.objects))
 	if err := each(w.ctx, len(w.objects), func(i int) {
@@ -789,12 +802,13 @@ func (w *work) compare(former, target kube.ResourceList) error {
 	return nil
 }
 
-// earlyHooks are the places of the hooks that run before anything is applied.
-func (w *work) earlyHooks() map[string]bool {
-	out := make(map[string]bool)
+// earlyHooks are the places of the hooks that run before anything is applied, with the uid of what is there.
+func (w *work) earlyHooks() map[string]string {
+	out := make(map[string]string)
 	for _, h := range hooksFor(w.target, w.op.pre) {
 		if infos, err := build(w.dry.client, h.Manifest, false); err == nil && len(infos) == 1 { // Else a check of the hooks refuses it.
-			out[placeOf(infos[0])] = true
+			live, _ := read(infos[0]) // The check of the hooks says why there is no answer.
+			out[placeOf(infos[0])] = identityOf(live).uid
 		}
 	}
 	return out
@@ -1038,7 +1052,7 @@ func (w *work) plannedHooks() error {
 				// Helm never deletes a definition, so it cannot make this one again.
 				case it.Kind == definition || len(h.DeletePolicies) != 0 && !slices.Contains(h.DeletePolicies, release.HookBeforeHookCreation):
 					state.state, state.text = fail, it.name()+" exists, and Helm does not remove it first. The hook would fail."
-				case slices.ContainsFunc(w.becomes, func(o *object) bool { return o.place() == it.place() }) && notOwn(live, w.key) == "": // Its own object.
+				case slices.ContainsFunc(w.becomes, it.replaces) && notOwn(live, w.key) == "": // Its own object.
 				case !w.provesHook(it):
 					w.strangeHook(it)
 				}
