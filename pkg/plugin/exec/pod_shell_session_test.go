@@ -22,7 +22,7 @@ import (
 )
 
 func TestPodShellAdmitsOnlyEstablishedGenerationBoundStream(t *testing.T) {
-	for _, scenario := range []string{"admitted", "replaced during upgrade", "denied upgrade", "unsupported transport"} {
+	for _, scenario := range []string{"admitted", "replaced during upgrade", "denied upgrade", "unsupported transport", "context points elsewhere"} {
 		t.Run(scenario, func(t *testing.T) {
 			var reads, upgrades atomic.Int32
 			releaseServer := make(chan struct{})
@@ -100,7 +100,13 @@ func TestPodShellAdmitsOnlyEstablishedGenerationBoundStream(t *testing.T) {
 				if route.Connection != "test" {
 					t.Errorf("unexpected route %q", route.Connection)
 				}
-				return leaseOf(generation, &clients.ClientSet{Clientset: kube, StreamingClientset: kube, RESTConfig: cfg}, use)
+				native := &clients.ClientSet{Clientset: kube, StreamingClientset: kube, RESTConfig: cfg}
+				if scenario == "context points elsewhere" {
+					native.WriteRefusal = func() error {
+						return resourcev2.NewError("CONFLICT", "This connection now points at another cluster. Reconnect.")
+					}
+				}
+				return leaseOf(generation, native, use)
 			}
 			file, err := os.CreateTemp(t.TempDir(), "terminal")
 			require.NoError(t, err)
@@ -115,6 +121,10 @@ func TestPodShellAdmitsOnlyEstablishedGenerationBoundStream(t *testing.T) {
 			stop := make(chan error, 1)
 			err = podExecHandler(borrow).TTYHandler(pc, podShellOptionsFixture(), file, stop, nil)
 			switch scenario {
+			case "context points elsewhere":
+				require.Equal(t, "CONFLICT", resourcev2.ErrorCode(err))
+				require.Zero(t, reads.Load())
+				require.Zero(t, upgrades.Load())
 			case "unsupported transport":
 				require.Equal(t, "UNAVAILABLE", resourcev2.ErrorCode(err))
 				require.Zero(t, reads.Load())

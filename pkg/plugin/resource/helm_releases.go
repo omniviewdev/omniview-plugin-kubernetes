@@ -179,6 +179,9 @@ func (c *helmConnection) Operate(ctx context.Context, work func(context.Context,
 		if client != c.client || client.RESTConfig == nil || client.StreamingHTTPClient == nil {
 			return resourcev2.NewError("RESET_REQUIRED", "The connection was opened again. Read the release once more.")
 		}
+		if err := client.RefuseWrite(); err != nil {
+			return err
+		}
 		work(ctx, host.Access{Config: client.RESTConfig, Client: client.StreamingHTTPClient, Session: c.session})
 		return nil
 	})

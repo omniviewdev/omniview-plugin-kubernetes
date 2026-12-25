@@ -20,7 +20,8 @@ import (
 var errClusterChanged = resource.NewError("CONFLICT", "This connection now points at another cluster. Reconnect.")
 
 // clusterTargetOf is the Target of a cluster entry, as the SDK builds it for a kubeconfig context (docs/connections.md): a digest of the server's origin and
-// path, the name the server is checked for and the public keys of its authority. It names no user and no namespace. It is empty where the entry does not say
+// path, the name the server is checked for and the public keys of its authority; where no authority is stated, also the proxy it is reached through, without the
+// proxy's login. It names no user and no namespace. It is empty where the entry does not say
 // for certain which cluster it is: there is none, its server is no origin, or an authority is stated and none can be read from it.
 func clusterTargetOf(kubeconfigDir string, cluster *clientcmdapi.Cluster) string {
 	if cluster == nil {
@@ -39,6 +40,12 @@ func clusterTargetOf(kubeconfigDir string, cluster *clientcmdapi.Cluster) string
 			return ""
 		}
 		parts = append(parts, digests...)
+	} else if cluster.ProxyURL != "" {
+		proxy, err := url.Parse(cluster.ProxyURL)
+		if err != nil {
+			return ""
+		}
+		parts = append(parts, proxy.Scheme+"://"+strings.ToLower(proxy.Host))
 	}
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\n")))
 	return "sha256:" + hex.EncodeToString(sum[:])
@@ -58,17 +65,18 @@ func readClusterTarget(path, contextName string) (string, bool) {
 	return target, target != ""
 }
 
-// writeGuard says, for clients that are built now, why they may no longer write. It is nil where the connection names no cluster that could be compared.
-func writeGuard(conn *types.Connection) func() error {
+// writeGuard says, for clients that are built now, which cluster they are built for and why they may no longer write. It is empty and nil where the connection
+// names no cluster that could be compared.
+func writeGuard(conn *types.Connection) (string, func() error) {
 	path, contextName, err := kubeconfigOf(conn)
 	if err != nil {
-		return nil
+		return "", nil
 	}
 	built, ok := readClusterTarget(path, contextName)
 	if !ok {
-		return nil
+		return "", nil
 	}
-	return func() error {
+	return built, func() error {
 		if now, ok := readClusterTarget(path, contextName); ok && now != built {
 			return errClusterChanged
 		}

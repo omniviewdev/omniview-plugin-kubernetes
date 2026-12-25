@@ -18,12 +18,14 @@ import (
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/connid"
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
@@ -109,6 +111,68 @@ func TestWhatMakesAContextLeadElsewhere(t *testing.T) {
 	}
 	assert.Empty(t, target(func(c *clientcmdapi.Cluster) { c.CertificateAuthorityData = []byte("no certificate") }), "an authority that none can be read from")
 	assert.Empty(t, target(func(c *clientcmdapi.Cluster) { c.Server = "not a server" }))
+
+	// With no authority stated, the proxy is what says which of two clusters of one private address is meant. Who logs in to the proxy says nothing of that.
+	proxied := func(proxy string) string {
+		return target(func(c *clientcmdapi.Cluster) { c.CertificateAuthorityData, c.ProxyURL = nil, proxy })
+	}
+	assert.NotEqual(t, proxied("socks5://bastion-a:1080"), proxied("socks5://bastion-b:1080"), "another proxy")
+	assert.Equal(t, proxied("http://ann:one@bastion-a:3128"), proxied("http://ann:two@bastion-a:3128"), "another password")
+	assert.Equal(t, same, target(func(c *clientcmdapi.Cluster) { c.ProxyURL = "socks5://bastion-b:1080" }), "the authority says which cluster it is")
+}
+
+// A host can hold the Target that was listed before the file changed, and a change outside the folder of the kubeconfig is heard by no watch. A start then builds
+// no clients, and has the list read again.
+func TestAStartDoesNotReachAnotherClusterThanTheOneListed(t *testing.T) {
+	authority := func() []byte {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		require.NoError(t, err)
+		certificate := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "ca"}, IsCA: true, BasicConstraintsValid: true}
+		der, err := x509.CreateCertificate(rand.Reader, certificate, certificate, &key.PublicKey, key)
+		require.NoError(t, err)
+		return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	}
+	ca := filepath.Join(t.TempDir(), "ca.crt")
+	require.NoError(t, os.WriteFile(ca, authority(), 0o600))
+	path := filepath.Join(t.TempDir(), "config")
+	config := clientcmdapi.NewConfig()
+	config.Clusters["cluster"] = &clientcmdapi.Cluster{Server: "https://127.0.0.1:52011", CertificateAuthority: ca}
+	config.Contexts["work"] = &clientcmdapi.Context{Cluster: "cluster"}
+	require.NoError(t, clientcmd.WriteToFile(*config, path))
+
+	provider := &kubeConnectionProvider{}
+	ctx, cancel := context.WithCancel(connectionTestSession(context.Background(), path))
+	defer cancel()
+	updates, err := provider.WatchConnections(ctx)
+	require.NoError(t, err)
+	held := nextSnapshot(t, updates, 1)[0]
+	require.NotEmpty(t, held.Target)
+
+	require.NoError(t, os.WriteFile(ca, authority(), 0o600))
+	bundle, err := provider.loadClients(context.Background(), &held)
+
+	require.ErrorIs(t, err, errClusterChanged)
+	assert.Nil(t, bundle)
+	now := nextSnapshot(t, updates, 1)[0]
+	assert.NotEqual(t, held.Target, now.Target)
+	bundle, err = provider.loadClients(context.Background(), &now)
+	require.NoError(t, err)
+	assert.NotNil(t, bundle)
+}
+
+// A change of a Helm release goes out on the streaming transport, which asks nothing of itself: the module is not handed it for clients that may not write.
+func TestAHelmChangeDoesNotStartOnClientsThatMayNotWrite(t *testing.T) {
+	f := newScopeWatchFixture(t)
+	f.client.RESTConfig, f.client.StreamingHTTPClient = &rest.Config{}, &http.Client{}
+	connection := &helmConnection{newModuleCluster(f.provider, f.client, scopeWatchRoute.Connection), "session"}
+	var changes int
+	change := func(context.Context, host.Access) { changes++ }
+	require.NoError(t, connection.Operate(t.Context(), change))
+
+	f.client.WriteRefusal = func() error { return errClusterChanged }
+
+	require.ErrorIs(t, connection.Operate(t.Context(), change), errClusterChanged)
+	assert.Equal(t, 1, changes)
 }
 
 // recordingAPI is an API server that records the requests it gets.

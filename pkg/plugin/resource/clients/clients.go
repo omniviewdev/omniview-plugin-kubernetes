@@ -58,6 +58,7 @@ type ClientSet struct {
 	StreamingClientset  *kubernetes.Clientset
 	StreamingHTTPClient *http.Client
 	// WriteRefusal says why the clients may no longer write, and nil while they may. It is nil where nothing can take that away.
+	// The HTTPClient asks before each write of its own. A change that goes out another way asks RefuseWrite before it starts.
 	WriteRefusal func() error
 	// Credential is the generation's hold on the credential broker. It is nil while the broker is off. DestroyClient closes it.
 	Credential CredentialHold
@@ -70,6 +71,14 @@ type ClientSet struct {
 	informerStop chan struct{}
 	// counts are the count reads of this connection (CountReads); a shutdown drops them with the sources, so that nothing the old clients were answered outlives them.
 	counts *CountReads
+}
+
+// RefuseWrite says why these clients may not start a change, and nil while they may.
+func (c *ClientSet) RefuseWrite() error {
+	if c.WriteRefusal == nil {
+		return nil
+	}
+	return c.WriteRefusal()
 }
 
 // StreamContext returns the context of a stream that opens an upgraded connection (an exec, attach or shell session) with this

@@ -200,6 +200,10 @@ func (t podShellTarget) stream(ctx context.Context, native *clients.ClientSet, t
 		native.RESTConfig.Transport != nil || native.RESTConfig.Dial != nil {
 		return resourcev2.NewError("UNAVAILABLE", "The admitted Pod connection is unavailable")
 	}
+	// A shell changes whatever it is told to, on a stream that is not sent by the client that asks before each write.
+	if err := native.RefuseWrite(); err != nil {
+		return err
+	}
 	setup, endSetup := context.WithTimeout(ctx, 5*time.Second)
 	defer endSetup()
 	verify := func() error {
