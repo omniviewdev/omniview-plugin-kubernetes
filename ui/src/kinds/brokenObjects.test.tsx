@@ -63,6 +63,19 @@ describe('the page of a broken object', () => {
     expect(problem(sectionsOf(claim('Pending')))).toBeUndefined();
   });
 
+  it('lets what was said last win: a claim that waits for its consumer again is no problem', () => {
+    const failed = { id: 'f', at: 1, severity: 'warning', reason: 'ProvisioningFailed', message: 'quota exceeded' };
+    const waits = { id: 'w', at: 2, severity: 'info', reason: 'WaitForFirstConsumer', message: 'waiting for first consumer to be created before binding' };
+
+    events.heard = [failed, waits];
+    expect(problem(sectionsOf(claim('Pending')))).toBeUndefined();
+    events.heard = [waits, { ...failed, at: 3 }];
+    expect(problem(sectionsOf(claim('Pending')))).toMatchObject({ rows: [{ detail: 'quota exceeded' }] });
+    // A provisioner says that it is at work beside what fails, so that says nothing against it.
+    events.heard = [failed, { id: 'e', at: 2, severity: 'info', reason: 'ExternalProvisioning', message: 'waiting for a volume to be created' }];
+    expect(problem(sectionsOf(claim('Pending')))).toMatchObject({ rows: [{ detail: 'quota exceeded' }] });
+  });
+
   it('says a claim without a class has none, and asks nothing of a bound claim', () => {
     events.heard = [{ id: 'a', at: 1, severity: 'info', reason: 'FailedBinding', message: 'no persistent volumes available for this claim and no storage class is set' }];
     events.asked.length = 0;

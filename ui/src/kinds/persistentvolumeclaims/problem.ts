@@ -7,6 +7,8 @@ import { member, text } from '../object';
 
 // Why a claim is not bound. The object says only that it waits, which it may rightly do (for its first consumer, for a provisioner at work): what is wrong is in what the cluster said of it, so there is a problem only once it said so.
 
+/** The claim waits for its first consumer, as it should. */
+const WAITS = 'WaitForFirstConsumer';
 /** A warning, or that no volume can be found for the claim, which the cluster says in a plain event. */
 const tells = ({ severity, reason }: SignalEventRow): boolean => severity === 'warning' || reason === 'FailedBinding';
 
@@ -23,7 +25,9 @@ export function useClaimProblem({ pluginID, shown }: KindSectionsInput): KindSec
       return [];
     }
 
-    const said = latestOf(read.events.filter(tells));
+    // What was said last wins: that it waits for its consumer takes back an older warning.
+    const last = latestOf(read.events.filter((event) => tells(event) || event.reason === WAITS));
+    const said = last?.reason === WAITS ? undefined : last;
     if (phase === 'Pending' && said === undefined) {
       return [];
     }
