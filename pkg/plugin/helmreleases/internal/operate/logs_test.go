@@ -248,7 +248,7 @@ func TestWhoGetsAKeptLog(t *testing.T) {
 	fill()
 	var asked []string
 	reply := func(w http.ResponseWriter) bool { return false }
-	l.api.reviewed = func(w http.ResponseWriter, body string) bool { asked = append(asked, body); return reply(w) }
+	l.reviewed = func(w http.ResponseWriter, body string) bool { asked = append(asked, body); return reply(w) }
 	expect(t, given(), true)
 	if len(asked) != 1 || !strings.Contains(asked[0], `"namespace":"shop"`) || !strings.Contains(asked[0], `"verb":"get"`) || !strings.Contains(asked[0], `"resource":"pods"`) || !strings.Contains(asked[0], `"subresource":"log"`) {
 		t.Error("the cluster was asked ", asked)
@@ -274,7 +274,7 @@ func TestWhoGetsAKeptLog(t *testing.T) {
 	l.login = ""
 	l.api.mu.Unlock()
 	fill()
-	l.api.access.Session = "opened again"
+	l.access.Session = "opened again"
 	expect(t, []any{given(), r.logs}, []any{false, []lastWords(nil)})
 
 	fill()

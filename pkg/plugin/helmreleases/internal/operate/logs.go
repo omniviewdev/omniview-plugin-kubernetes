@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -195,7 +194,8 @@ func (f *rolls) awaitLogs(limit <-chan time.Time) {
 // logsThrough reads with the login of the run, and can only read.
 func logsThrough(access way.Looking) func(context.Context, manifests.Fallen) ([]logLine, error) {
 	return func(ctx context.Context, of manifests.Fallen) ([]logLine, error) {
-		client, err := core.NewForConfigAndClient(access.Config(), &http.Client{Transport: access.Transport()})
+		reads := newLane(ctx, access, of.Namespace).plain
+		client, err := core.NewForConfigAndClient(reads.config, reads.client)
 		if err != nil {
 			return nil, err
 		}
@@ -213,7 +213,7 @@ func logsThrough(access way.Looking) func(context.Context, manifests.Fallen) ([]
 			if err != nil {
 				return nil, false, err
 			}
-			defer body.Close()
+			defer func() { _ = body.Close() }()
 			return linesOf(body, of.Ended)
 		}
 		if now, err := uid(); err != nil || now != of.UID {
