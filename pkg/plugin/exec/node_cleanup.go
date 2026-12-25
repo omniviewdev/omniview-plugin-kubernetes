@@ -2,57 +2,27 @@ package exec
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
-	"io"
-	"os"
+	"errors"
+	"sync"
 	"time"
 
-	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	k8stypes "k8s.io/apimachinery/pkg/types"
+	typedcorev1 "k8s.io/client-go/kubernetes/typed/core/v1"
 
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
-	"github.com/omniview/kubernetes/pkg/pluginid"
 	logging "github.com/omniviewdev/plugin-sdk/log"
+	"github.com/omniviewdev/plugin-sdk/pkg/activity"
+	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
-	pluginutils "github.com/omniviewdev/plugin-sdk/pkg/utils"
-	"github.com/omniviewdev/plugin-sdk/settings"
 )
 
-// nodeShellOwnerLabel names the installation that made a Node shell's Pod, so that it can remove the ones it left behind.
-const nodeShellOwnerLabel = "omniview/node-shell-owner"
-
-// ownerID is this installation's value of nodeShellOwnerLabel, and empty while it has none. Register sets how it is read,
-// which is done at the first use: a plugin that is only asked to describe itself writes nothing.
-var ownerID = func() string { return "" }
-
-// readInstallationID reads the id that the plugin's store keeps, and makes it when there is none. A store that cannot be
-// read or written gives no id: no Pod is then known as this installation's, and none is taken for it.
-func readInstallationID() string {
-	file, err := pluginutils.GetStore("node-shell-owner", pluginid.ID)
-	if err != nil {
-		logging.Default().Named("exec").Warnw(context.Background(), "node shell owner id unavailable", diag.ClassifyError(err, false).LogFields()...)
-		return ""
-	}
-	defer func() { _ = file.Close() }()
-	return installationID(file)
-}
-
-func installationID(file *os.File) string {
-	var id [16]byte
-	text := make([]byte, hex.EncodedLen(len(id)))
-	if _, err := io.ReadFull(file, text); err == nil {
-		if _, err = hex.Decode(id[:], text); err == nil {
-			return string(text)
-		}
-	}
-	_, _ = rand.Read(id[:])
-	hex.Encode(text, id[:])
-	if _, err := file.WriteAt(text, 0); err != nil {
-		return ""
-	}
-	return string(text)
+// alerts is where the person is told of a Pod that stays, when no terminal is there to say it. Register sets it.
+var alerts interface {
+	UpsertAlert(context.Context, activity.AlertRequest) (activity.Record, error)
+	ResolveAlert(context.Context, activity.ResolveAlertRequest) (activity.Record, error)
 }
 
 // FinishNodeShells waits, until ctx ends, for the deletes of the Node shells' Pods. The process ends with it: main calls it
@@ -68,34 +38,107 @@ func FinishNodeShells(ctx context.Context) {
 	})
 }
 
-// SweepLeftNodeShells removes, in the background, the Node shell Pods of a connection that this installation made and that no
-// shell holds: what a quit, a killed plugin or a lost cluster left behind. It is told of every connection that starts.
-func SweepLeftNodeShells(ctx context.Context, config settings.Provider, connection types.Connection, native *clients.ClientSet) {
-	_, namespace := nodeShellConfig(&types.PluginContext{PluginConfig: config}, connection.ID)
-	if !validNamespace(namespace) {
-		return
-	}
-	pods := native.KubeClient.CoreV1().Pods(namespace)
+// sweeping lets one sweep of the records run at a time.
+var sweeping sync.Mutex
+
+// SweepLeftNodeShells removes, in the background, the Node shell Pods of a connection that a shell left behind: a quit, a
+// killed plugin or a lost cluster. It is told of every connection that starts, and asks the cluster only for the Pods that
+// the store records for it.
+func SweepLeftNodeShells(ctx context.Context, connection types.Connection, native *clients.ClientSet) {
+	pods := native.KubeClient.CoreV1()
 	// The sweep outlives the start of the connection; the clients' own requests end when the connection stops.
 	ctx = context.WithoutCancel(ctx)
 	go func() {
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		err := sweepLeft(ctx, pods)
-		log := logging.Default().Named("exec")
-		switch {
-		case err == nil:
-		case apierrors.IsForbidden(err): // who may not list these Pods made none
-			log.Debugw(ctx, "node debug pod sweep not allowed", "namespace", namespace)
-		default:
-			log.Warnw(ctx, "node debug pod sweep failed", diag.ClassifyError(err, false).LogFields()...)
+		if err := sweepLeft(ctx, connection.ID, pods); err != nil {
+			logging.Default().Named("exec").Warnw(ctx, "node debug pod left behind was not removed", diag.ClassifyError(err, false).LogFields()...)
 		}
 	}()
 }
 
-// leftBehind reports a Pod that this installation made and no shell of this process holds: its shell is over.
-func leftBehind(pod *corev1.Pod) bool {
-	_, held := liveShells.Load(pod.Name)
-	own := ownerID()
-	return !held && own != "" && pod.Labels[nodeShellOwnerLabel] == own
+// sweepLeft deletes the recorded Pods of a connection whose shell is over. One that cannot be deleted stays recorded, for the next connect.
+func sweepLeft(ctx context.Context, connection string, pods typedcorev1.PodsGetter) error {
+	sweeping.Lock()
+	defer sweeping.Unlock()
+	records, err := recordedShells()
+	var failed []error
+	if err != nil {
+		failed = append(failed, err)
+	}
+	for _, shell := range records {
+		if shell.Connection == connection && shell.over() {
+			failed = append(failed, removeLeft(ctx, pods.Pods(shell.Namespace), shell))
+		}
+	}
+	return errors.Join(failed...)
+}
+
+// removeLeft deletes one recorded Pod, pinned to its UID, so that another of the same name is never taken. A record without a
+// UID is of a create whose answer was lost: the Pod is read, and must be a Node shell's by its labels.
+func removeLeft(ctx context.Context, pods typedcorev1.PodInterface, shell shellRecord) error {
+	uid := shell.UID
+	if uid == "" {
+		pod, err := pods.Get(ctx, shell.Name, metav1.GetOptions{})
+		switch {
+		case apierrors.IsNotFound(err):
+			return gone(ctx, shell.Name)
+		case err != nil:
+			return stays(ctx, shell, err)
+		case pod.Labels["app.kubernetes.io/managed-by"] != "omniview" || pod.Labels[nodeShellLabel] != "true":
+			return gone(ctx, shell.Name)
+		}
+		uid = string(pod.UID)
+	}
+	switch err := pods.Delete(ctx, shell.Name, deletePinned(uid)); {
+	case err == nil:
+		logging.Default().Named("exec").Info(ctx, "removed a node debug pod that was left behind",
+			logging.String("pod", shell.Name), logging.String("node", shell.Node))
+		return gone(ctx, shell.Name)
+	case apierrors.IsNotFound(err), apierrors.IsConflict(err): // the Pod is gone, or another has its name
+		return gone(ctx, shell.Name)
+	default:
+		return stays(ctx, shell, err)
+	}
+}
+
+// deletePinned deletes at once, and only the Pod of this UID when it is known.
+func deletePinned(uid string) metav1.DeleteOptions {
+	options := metav1.DeleteOptions{GracePeriodSeconds: new(int64)}
+	if uid != "" {
+		options.Preconditions = &metav1.Preconditions{UID: (*k8stypes.UID)(&uid)}
+	}
+	return options
+}
+
+// gone drops the record of a Pod that is not there any more.
+func gone(ctx context.Context, name string) error {
+	err := forgetShell(name)
+	if alerts != nil {
+		_, _ = alerts.ResolveAlert(ctx, activity.ResolveAlertRequest{Key: alertKey(name), ObservedAt: time.Now().UTC().Format(time.RFC3339Nano)})
+	}
+	return err
+}
+
+// stays reports a Pod that could not be removed. A refusal does not pass by itself, so the person is told.
+func stays(ctx context.Context, shell shellRecord, err error) error {
+	if apierrors.IsForbidden(err) && alerts != nil {
+		_, alertErr := alerts.UpsertAlert(ctx, activity.AlertRequest{
+			Spec: activity.Spec{Severity: "warning", Presentation: resourcev2.ActivityPresentation{
+				Title: "Privileged Pod left on node " + shell.Node,
+				Message: "Omniview made this node shell Pod and is not allowed to delete it. Remove it with: " +
+					removalCommand(shell.Namespace, shell.Name),
+			}},
+			Key:        alertKey(shell.Name),
+			ObservedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		})
+		return errors.Join(err, alertErr)
+	}
+	return err
+}
+
+func alertKey(name string) string { return "node-shell-left/" + name }
+
+func removalCommand(namespace, name string) string {
+	return "kubectl delete pod " + name + " -n " + namespace
 }

@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	v1 "k8s.io/api/core/v1"
@@ -31,7 +30,7 @@ import (
 )
 
 func Register(plugin *sdk.Plugin, borrow clients.Borrower) {
-	ownerID = sync.OnceValue(readInstallationID)
+	openRecords, alerts = openShellRecords, plugin.Activities()
 	// Register the capabilities
 	if err := exec.RegisterPlugin(plugin, exec.PluginOpts{
 		Handlers: []exec.Handler{

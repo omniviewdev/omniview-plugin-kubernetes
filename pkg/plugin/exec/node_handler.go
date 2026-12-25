@@ -149,9 +149,6 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 			},
 		},
 	}
-	if owner := ownerID(); owner != "" {
-		pod.Labels[nodeShellOwnerLabel] = owner
-	}
 
 	// Create the debug pod.
 	log := execLogger(ctx)
@@ -182,21 +179,35 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 		liveShells.Delete(debugPodName)
 		close(tried)
 	}
+	var uid string // of the created Pod, when the server's answer says it
+	left := shellRecord{Connection: connection, Namespace: namespace, Name: debugPodName, Node: nodeName, Machine: machineID(), PID: os.Getpid()}
+	record := func() {
+		if err := recordShell(left); err != nil {
+			log.Warnw(baseCtx, "node debug pod was not recorded", diag.ClassifyError(err, false).LogFields()...)
+		}
+	}
+	forget := func() {
+		if err := forgetShell(debugPodName); err != nil {
+			log.Warnw(baseCtx, "node debug pod record was not removed", diag.ClassifyError(err, false).LogFields()...)
+		}
+	}
 	cleanup := func() {
 		deleted := make(chan error, 1)
 		go func() {
 			defer release()
 			cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(leased), 30*time.Second)
 			defer cleanupCancel()
-			delErr := detached.Delete(cleanupCtx, debugPodName, metav1.DeleteOptions{GracePeriodSeconds: &zero})
+			delErr := detached.Delete(cleanupCtx, debugPodName, deletePinned(uid))
 			class := diag.ClassifyError(delErr, false)
 			span.AddEvent("debug_pod_cleanup", trace.WithAttributes(class.SpanAttrs()...))
 			switch {
 			case delErr == nil:
 				log.Debugw(baseCtx, "node debug pod deleted", "resource_id", debugPodName)
-			case apierrors.IsNotFound(delErr):
-				// Already gone: nothing left to clean up.
+				forget()
+			case apierrors.IsNotFound(delErr), apierrors.IsConflict(delErr):
+				// Already gone, or another Pod has its name: nothing left to clean up.
 				log.Debugw(baseCtx, "node debug pod already deleted", "resource_id", debugPodName)
+				forget()
 				delErr = nil
 			default:
 				log.Debugw(baseCtx, "node debug pod cleanup failed", "resource_id", debugPodName)
@@ -210,9 +221,9 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 			if delErr == nil {
 				return
 			}
-			left := "Pod left running · " + debugPodName + " · " + namespace
-			if tell(left) != nil { // the terminal is closed: the end of the session tells it
-				result = &exec.ExecError{Err: errors.New(left), Title: "Pod left running", Message: left}
+			said := "Privileged Pod left running on " + nodeName + " · remove it with: " + removalCommand(namespace, debugPodName)
+			if tell(said) != nil { // the terminal is closed: the end of the session tells it
+				result = &exec.ExecError{Err: errors.New(said), Title: "Pod left running", Message: said}
 			}
 		}
 	}
@@ -220,10 +231,12 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 	createStarted := time.Now()
 	tried = make(chan struct{})
 	liveShells.Store(debugPodName, tried) // held from before it exists, so that no sweep takes it
+	record()                              // and recorded before it exists, so that a process that dies leaves its name
 	created, err := pods.Create(leased, pod, metav1.CreateOptions{})
 	if err == nil || !refused(err) { // a refused Create stored nothing, and its name may be another's; any other end may have stored the Pod
 		defer cleanup()
 	} else {
+		forget()
 		release()
 	}
 	if err != nil {
@@ -233,6 +246,9 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 		log.Warnw(baseCtx, "node debug pod create failed", class.LogFields()...)
 		return fail(createLabel(err, namespace, image))
 	}
+	uid = string(created.UID)
+	left.UID = uid
+	record()
 	span.AddEvent("debug_pod_created", trace.WithAttributes(
 		attribute.Int64("create_ms", time.Since(createStarted).Milliseconds()),
 	))
@@ -278,42 +294,29 @@ func refused(err error) bool {
 	return errors.As(err, &status) && status.Status().Code/100 == 4
 }
 
-const nodeShellSelector = "app.kubernetes.io/managed-by=omniview," + nodeShellLabel + "=true"
-
-// sweepEnded deletes the Pods of Node shells that are over, by their name and labels: those that ended, those that this installation left behind,
-// and those created longer ago than olderThan whatever their phase, since a Pod on a dead node is never ended by its deadline. The last test goes by
-// the age and never by the phase, so a shell that runs is not taken, of whichever window or app it is, and it spares the shells this process runs
-// (one kept open past its deadline is ended by it anyway).
+// sweepEnded deletes the Pods of Node shells that are over, by their name and labels: those that ended, and those created longer ago than olderThan
+// whatever their phase, since a Pod on a dead node is never ended by its deadline. The second test goes by the age and never by the phase, so a shell
+// that runs is not taken, of whichever window or app it is, and it spares the shells this process runs (one kept open past its deadline is ended by it anyway).
 func sweepEnded(ctx context.Context, pods typedcorev1.PodInterface, olderThan time.Duration) error {
-	return sweep(ctx, pods, nodeShellSelector, func(pod *corev1.Pod) bool {
-		_, ours := liveShells.Load(pod.Name)
-		return pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed || leftBehind(pod) ||
-			(!ours && time.Since(pod.CreationTimestamp.Time) > olderThan)
-	})
-}
-
-// sweepLeft deletes only what this installation left behind.
-func sweepLeft(ctx context.Context, pods typedcorev1.PodInterface) error {
-	own := ownerID()
-	if own == "" {
-		return nil
-	}
-	return sweep(ctx, pods, nodeShellSelector+","+nodeShellOwnerLabel+"="+own, leftBehind)
-}
-
-func sweep(ctx context.Context, pods typedcorev1.PodInterface, selector string, over func(*corev1.Pod) bool) error {
-	list, err := pods.List(ctx, metav1.ListOptions{LabelSelector: selector})
+	list, err := pods.List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/managed-by=omniview," + nodeShellLabel + "=true"})
 	if err != nil {
 		return err
 	}
-	for i := range list.Items {
-		if pod := &list.Items[i]; strings.HasPrefix(pod.Name, debugPodPrefix) && over(pod) {
-			if err := pods.Delete(ctx, pod.Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
-				return err
-			}
+	var failed []error
+	for _, pod := range list.Items {
+		_, ours := liveShells.Load(pod.Name)
+		over := pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed || (!ours && time.Since(pod.CreationTimestamp.Time) > olderThan)
+		if !strings.HasPrefix(pod.Name, debugPodPrefix) || !over {
+			continue
+		}
+		switch err := pods.Delete(ctx, pod.Name, deletePinned(string(pod.UID))); {
+		case err == nil:
+			logging.Default().Named("exec").Info(ctx, "removed a node debug pod that was over", logging.String("pod", pod.Name), logging.String("node", pod.Spec.NodeName))
+		case !apierrors.IsNotFound(err) && !apierrors.IsConflict(err):
+			failed = append(failed, err)
 		}
 	}
-	return nil
+	return errors.Join(failed...)
 }
 
 // latestSize keeps only the newest size until the exec stream asks for it: the SDK drops a resize that nobody takes within 500 ms.

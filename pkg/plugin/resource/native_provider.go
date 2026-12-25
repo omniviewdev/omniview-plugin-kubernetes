@@ -20,7 +20,6 @@ import (
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/telemetry"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
-	"github.com/omniviewdev/plugin-sdk/settings"
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 )
@@ -117,7 +116,7 @@ func withCredentials(registry *credentials.Registry) providerOption {
 }
 
 // ConnectedHook is told of a connection that has started. It returns at once.
-type ConnectedHook func(context.Context, settings.Provider, types.Connection, *clients.ClientSet)
+type ConnectedHook func(context.Context, types.Connection, *clients.ClientSet)
 
 // withConnected tells hook of every connection that starts.
 func withConnected(hook ConnectedHook) providerOption {
@@ -184,8 +183,8 @@ func (p *kubernetesProvider) startConnection(ctx context.Context, connection typ
 	if err := p.startNativeConnectionCatalogWatch(ctx, connection, client); err != nil {
 		return err
 	}
-	if session, ok := resourcev2.SessionFromContext(ctx); ok && p.connections.connected != nil {
-		p.connections.connected(ctx, session.PluginConfig, connection, client)
+	if p.connections.connected != nil {
+		p.connections.connected(ctx, connection, client)
 	}
 	return nil
 }

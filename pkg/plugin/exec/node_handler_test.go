@@ -441,6 +441,7 @@ func TestAStartThatCannotRunIsToldInOneLabel(t *testing.T) {
 			assert.Equal(t, tc.want, lines[1])
 			assert.Empty(t, podNames(t, kube), "the Pod is deleted")
 			assert.Equal(t, reads > 0, live, "a shell is the process's own while its Pod is waited for")
+			FinishNodeShells(t.Context()) // another test's shell may still be in its delete
 			liveShells.Range(func(name, _ any) bool { t.Errorf("%v is live after its shell has ended", name); return true })
 		})
 	}
@@ -553,7 +554,7 @@ func TestAFailedCleanupIsTold(t *testing.T) {
 		})
 		kube.PrependReactor("delete", "pods", func(clienttesting.Action) (bool, runtime.Object, error) { return true, nil, tc.err })
 		lines, err := told(t, &clients.ClientSet{KubeClient: kube}, nil, tc.closed)
-		const left = `^Pod left running · omniview-node-shell-[0-9a-f]{8} · kube-system$`
+		const left = `^Privileged Pod left running on worker-1 · remove it with: kubectl delete pod omniview-node-shell-[0-9a-f]{8} -n kube-system$`
 		var end *exec.ExecError
 		switch name {
 		case "open":
