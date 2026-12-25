@@ -28,6 +28,7 @@ import (
 	"k8s.io/client-go/rest"
 	clienttesting "k8s.io/client-go/testing"
 
+	"github.com/omniview/kubernetes/pkg/plugin/nodewait"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
@@ -52,7 +53,17 @@ func shellPod(name, namespace string, phase corev1.PodPhase, labels map[string]s
 }
 
 func workerNode(ready corev1.ConditionStatus) *corev1.Node {
-	return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker-1"}, Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: ready}}}}
+	return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker-1", UID: nodeUID}, Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: ready}}}}
+}
+
+const nodeUID = "node-uid"
+
+// approved is the answer of a person who said yes to the image and namespace that config sets for the connection "kind".
+func approved(config settings.Provider) <-chan nodewait.Start {
+	answer := make(chan nodewait.Start, 1)
+	image, namespace := nodeShellConfig(&types.PluginContext{PluginConfig: config}, "kind")
+	answer <- nodewait.Start{Image: image, Namespace: namespace}
+	return answer
 }
 
 // attachedTab is the resize channel of a tab that has attached and sent its first size.
@@ -80,7 +91,7 @@ func startNeverRunning(t *testing.T, kube *fake.Clientset, client kubernetes.Int
 		return false, nil, nil
 	})
 	pc := &types.PluginContext{Context: ctx, PluginConfig: config}
-	return runNodeShell(t.Context(), pc, &clients.ClientSet{KubeClient: client}, "kind", "worker-1", nil, attachedTab(), func() {})
+	return runNodeShell(t.Context(), pc, &clients.ClientSet{KubeClient: client}, "kind", "worker-1", nodeUID, approved(config), nil, attachedTab(), func() {})
 }
 
 // changes lists what a start created and deleted, by verb and namespace.
@@ -224,7 +235,7 @@ func TestACreateThatEndsAfterTheServerStoredThePodDeletesItUnlessTheServerRefuse
 			var done []error
 			pc := &types.PluginContext{Context: ctx, PluginConfig: nodeShellProvider(t, nil)}
 
-			require.NoError(t, runNodeShell(t.Context(), pc, &clients.ClientSet{KubeClient: deleteSpy{kube, &done}}, "kind", "worker-1", nil, attachedTab(), func() {}), "a start that fails is told, and ends cleanly")
+			require.NoError(t, runNodeShell(t.Context(), pc, &clients.ClientSet{KubeClient: deleteSpy{kube, &done}}, "kind", "worker-1", nodeUID, approved(pc.PluginConfig), nil, attachedTab(), func() {}), "a start that fails is told, and ends cleanly")
 
 			assert.Len(t, podNames(t, kube), tc.left)
 			assert.Len(t, done, 1-tc.left, "the Pod is deleted unless the server refused it")
@@ -239,7 +250,7 @@ func TestWhatTheValidatorsRefuseNeverReachesTheAPI(t *testing.T) {
 		kube := fake.NewSimpleClientset()
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second) // a start that is not refused would wait for a Pod that never runs
 		defer cancel()
-		err := runNodeShell(ctx, &types.PluginContext{Context: ctx, PluginConfig: config}, &clients.ClientSet{KubeClient: kube}, "kind", node, nil, nil, nil)
+		err := runNodeShell(ctx, &types.PluginContext{Context: ctx, PluginConfig: config}, &clients.ClientSet{KubeClient: kube}, "kind", node, nodeUID, nil, nil, nil, nil)
 		return len(kube.Actions()), err
 	}
 	for _, tc := range []struct{ node, image, namespace, want string }{
@@ -337,7 +348,6 @@ func TestNodeShellIsFedTheResize(t *testing.T) {
 
 func TestNodeSessionHandlerRefusals(t *testing.T) {
 	named := map[string]interface{}{"metadata": map[string]interface{}{"name": "worker-1"}}
-	route := &resourcev2.AccessRoute{Connection: "test"}
 	borrow := func(context.Context, resourcev2.AccessRoute, func(context.Context, *clients.ClientSet) error) error {
 		return errors.New("lease refused")
 	}
@@ -348,7 +358,7 @@ func TestNodeSessionHandlerRefusals(t *testing.T) {
 		"no metadata":   {exec.SessionOptions{ResourceData: execResourceData(t, map[string]interface{}{})}, "metadata is required"},
 		"no node name":  {exec.SessionOptions{ResourceData: execResourceData(t, map[string]interface{}{"metadata": map[string]interface{}{}})}, "node name is required"},
 		"no route":      {exec.SessionOptions{ResourceData: execResourceData(t, named)}, "The admitted Node connection is unavailable"},
-		"lease refused": {exec.SessionOptions{ResourceData: execResourceData(t, named), Route: route}, "lease refused"},
+		"lease refused": {nodeShellOpts("test", "a1"), "lease refused"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second) // an error nobody delivers is a failed assertion, not a hang
@@ -369,12 +379,15 @@ func told(t *testing.T, native *clients.ClientSet, set map[string]any, closed bo
 	if closed {
 		require.NoError(t, w.Close())
 	}
-	result = runNodeShell(t.Context(), &types.PluginContext{Context: t.Context(), PluginConfig: nodeShellProvider(t, set)}, native, "kind", "worker-1", w, attachedTab(), func() {})
+	config := nodeShellProvider(t, set)
+	result = runNodeShell(t.Context(), &types.PluginContext{Context: t.Context(), PluginConfig: config}, native, "kind", "worker-1", nodeUID, approved(config), w, attachedTab(), func() {})
 	_ = w.Close()
 	shown, err := io.ReadAll(r)
 	require.NoError(t, err)
 	if len(shown) > 0 {
 		lines = strings.Split(strings.TrimSuffix(string(shown), "\r\n"), "\r\n")
+		require.Equal(t, "Waiting for your answer to Omniview's question · worker-1", lines[0])
+		lines = lines[1:]
 	}
 	return lines, result
 }
@@ -470,7 +483,7 @@ func TestAStartWaitsForTheHostToAttach(t *testing.T) {
 			attachGrace = 100 * time.Millisecond
 		}
 		go func() {
-			_ = runNodeShell(ctx, &types.PluginContext{Context: ctx, PluginConfig: nodeShellProvider(t, nil)}, &clients.ClientSet{KubeClient: kube}, "kind", "worker-1", nil, tab, func() { started <- len(kube.Actions()) })
+			_ = runNodeShell(ctx, &types.PluginContext{Context: ctx, PluginConfig: nodeShellProvider(t, nil)}, &clients.ClientSet{KubeClient: kube}, "kind", "worker-1", nodeUID, approved(nodeShellProvider(t, nil)), nil, tab, func() { started <- len(kube.Actions()) })
 			done <- struct{}{}
 		}()
 		require.Eventually(t, func() bool { return len(started) == 1 }, 2*time.Second, 5*time.Millisecond, "the handler did not return")
@@ -585,9 +598,10 @@ func shellOf(t *testing.T, config settings.Provider, connection string) (namespa
 		return use(t.Context(), &clients.ClientSet{KubeClient: kube})
 	}
 	pc := &types.PluginContext{Context: ctx, PluginConfig: config, Connection: &types.Connection{ID: connection}}
-	opts := exec.SessionOptions{Route: &resourcev2.AccessRoute{Connection: connection}, ResourceData: execResourceData(t, map[string]interface{}{"metadata": map[string]interface{}{"name": "worker-1"}})}
 	stop := make(chan error, 1)
-	if err = nodeSessionHandler(borrow)(pc, opts, nil, stop, attachedTab()); err == nil {
+	if err = nodeSessionHandler(borrow)(pc, nodeShellOpts(connection, "a1"), nil, stop, attachedTab()); err == nil {
+		image, namespace := nodeShellConfig(pc, connection)
+		require.True(t, nodewait.Confirm(startKey(connection, "a1"), nodewait.Start{Image: image, Namespace: namespace}))
 		assert.ErrorIs(t, <-stop, context.Canceled, "the Pod never runs: the lease ends the wait")
 	}
 	for _, action := range kube.Actions() {

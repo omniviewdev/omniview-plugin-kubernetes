@@ -10,10 +10,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
+	"github.com/omniview/kubernetes/pkg/plugin/nodewait"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
@@ -58,13 +60,21 @@ func TestNodeShellOnACluster(t *testing.T) {
 	_, err = manager.Stream(t.Context(), input)
 	require.NoError(t, err)
 	pc := &types.PluginContext{Context: t.Context(), Connection: &types.Connection{ID: "kind"}}
+	object, err := kube.CoreV1().Nodes().Get(t.Context(), node, metav1.GetOptions{})
+	require.NoError(t, err)
 	open := func(id string) (session *exec.Session, err error) {
-		if session, err = manager.CreateResourceSession(pc, exec.SessionOptions{ID: id, ResourcePlugin: handler.Plugin, ResourceKey: handler.Resource, Command: handler.DefaultCommand,
-			Route: &resourcev2.AccessRoute{Connection: "kind"}, ResourceData: execResourceData(t, map[string]interface{}{"metadata": map[string]interface{}{"name": node}})}); err != nil {
+		opts := nodeShellOpts("kind", id)
+		uid := string(object.UID)
+		opts.ID, opts.Command, opts.Reference.Address.ID, opts.Reference.Incarnation = id, handler.DefaultCommand, node, &uid
+		if session, err = manager.CreateResourceSession(pc, opts); err != nil {
 			return nil, err
 		}
 		if _, _, err = manager.AttachSession(pc, id); err == nil { // what the host does for a tab: attach in the same call, then send the first size of the tab's fit
 			err = manager.ResizeSession(nil, id, 24, 80)
+		}
+		if err == nil { // the person's yes, for what the settings say now
+			image, namespace := nodeShellConfig(&types.PluginContext{PluginConfig: provider}, "kind")
+			require.True(t, nodewait.Confirm(nodewait.Key{Connection: "kind", Node: node, UID: uid, Terminal: id}, nodewait.Start{Image: image, Namespace: namespace}))
 		}
 		return session, err
 	}
@@ -89,7 +99,7 @@ func TestNodeShellOnACluster(t *testing.T) {
 	session, err := open("defaults") // kube-system and busybox:1.37.0, which nobody set
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return pods("kube-system") == "kube-system busybox:1.37.0 "+node+" 14400 false Running" }, 60*time.Second, 500*time.Millisecond)
-	assert.Regexp(t, `^omniview-node-shell-[0-9a-f]{8} · kube-system · busybox:1.37.0\r\n`, shown(), "the first line names the Pod, namespace and image")
+	assert.Regexp(t, `\nomniview-node-shell-[0-9a-f]{8} · kube-system · busybox:1.37.0\r\n`, shown(), "the first line names the Pod, namespace and image")
 	t.Log("spec as stored:", kubectl("get", "pods", "-n", "kube-system", "-l", nodeShellLabel+"=true", "-o", "jsonpath={.items[0].spec}"))
 	require.NoError(t, manager.ResizeSession(nil, session.ID, 31, 97))
 	input <- exec.StreamInput{SessionID: session.ID, Data: []byte("stty size\n")}

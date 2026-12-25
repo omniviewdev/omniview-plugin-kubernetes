@@ -200,6 +200,7 @@ func (n *NodeResourcer) GetActions(
 				AdditionalProperties: new(false),
 			},
 		},
+		nodeShellStartDescriptor(),
 	}, nil
 }
 
@@ -230,6 +231,8 @@ func (n *NodeResourcer) ExecuteAction(
 		return n.executeRemoveTaint(ctx, client, input, telemetry)
 	case "get-conditions":
 		return n.executeGetConditions(ctx, client, input, telemetry)
+	case nodeShellStartAction:
+		return startNodeShell(input)
 	default:
 		return resource.Value{}, fmt.Errorf("unknown action: %s", input.Action)
 	}

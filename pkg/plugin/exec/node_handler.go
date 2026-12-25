@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/diag"
+	"github.com/omniview/kubernetes/pkg/plugin/nodewait"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -45,12 +46,22 @@ func nodeSessionHandler(borrow clients.Borrower) exec.TTYHandlerFunc {
 		if borrow == nil || opts.Route == nil {
 			return resourcev2.NewError("UNAVAILABLE", "The admitted Node connection is unavailable")
 		}
-		ready, route := make(chan error, 1), *opts.Route
+		// A session that no question can be about makes nothing, whoever opened it.
+		terminal := opts.Params["terminal"]
+		if terminal == "" || opts.Reference == nil || opts.Reference.Incarnation == nil {
+			return resourcev2.NewError("FORBIDDEN", "A Node shell starts only after Omniview has asked about it")
+		}
+		uid, ready, route := *opts.Reference.Incarnation, make(chan error, 1), *opts.Route
+		answer, release, ok := nodewait.Expect(nodewait.Key{Connection: route.Connection, Node: nodeName, UID: uid, Terminal: terminal})
+		if !ok {
+			return resourcev2.NewError("CONFLICT", "A terminal already waits for this Node shell")
+		}
 		go func() {
+			defer release()
 			started := false
 			// The lease ends only with the connection: runNodeShell ends the shell with the session, and tells the two apart.
 			err := borrow(context.WithoutCancel(ctx.Context), route, func(generation context.Context, native *clients.ClientSet) error {
-				return runNodeShell(generation, ctx, native, route.Connection, nodeName, tty, resize, func() { started = true; ready <- nil })
+				return runNodeShell(generation, ctx, native, route.Connection, nodeName, uid, answer, tty, resize, func() { started = true; ready <- nil })
 			})
 			if !started {
 				ready <- err
@@ -72,11 +83,12 @@ func nodeSessionHandler(borrow clients.Borrower) exec.TTYHandlerFunc {
 	}
 }
 
-// runNodeShell creates a privileged debug pod on the target node, execs into it, and deletes it when the shell ends or fails to start.
+// runNodeShell waits for the answer to the host's question, creates a privileged debug pod on the target node, execs into it,
+// and deletes it when the shell ends or fails to start. Without an approved start it creates nothing.
 // generation ends when the connection's clients are retired, as a quit does; the shell ends then, and when its session does.
 // It calls started once its input is checked, so the handler has returned before anything else can fail: a start that fails after that
 // is one label in the terminal and a clean end of the session, and not an error that the host shows as "could not start".
-func runNodeShell(generation context.Context, ctx *types.PluginContext, native *clients.ClientSet, connection, nodeName string, tty *os.File, resize <-chan exec.SessionResizeInput, started func()) (result error) {
+func runNodeShell(generation context.Context, ctx *types.PluginContext, native *clients.ClientSet, connection, nodeName, nodeUID string, answer <-chan nodewait.Start, tty *os.File, resize <-chan exec.SessionResizeInput, started func()) (result error) {
 	leased, cancel := context.WithCancel(generation)
 	defer cancel()
 	defer context.AfterFunc(ctx.Context, cancel)()
@@ -103,6 +115,26 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 	case <-time.After(attachGrace):
 	case <-leased.Done():
 		return leased.Err()
+	}
+
+	tell := func(line string) error { _, err := tty.WriteString(line + "\r\n"); return err }
+	_ = tell("Waiting for your answer to Omniview's question · " + nodeName)
+	var approved nodewait.Start
+	var yes bool
+	select {
+	case approved, yes = <-answer:
+	case <-time.After(debugAddLimit): // the host's question has ended by now
+	case <-leased.Done():
+	}
+	if leased.Err() != nil { // the connection, the plugin or the tab ended, whatever was answered
+		return leased.Err()
+	}
+	if !yes {
+		return tell("No Node shell was started.")
+	}
+	// The Pod is what the question said: a setting that changed since, or that the question did not show, stops the start.
+	if nowImage, nowNamespace := nodeShellConfig(ctx, connection); approved != (nodewait.Start{Image: image, Namespace: namespace}) || approved != (nodewait.Start{Image: nowImage, Namespace: nowNamespace}) {
+		return tell("Not started · the image or namespace is not the one you approved")
 	}
 
 	// Define the privileged debug pod.
@@ -154,7 +186,6 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 	log := execLogger(ctx)
 	baseCtx := execBaseContext(ctx)
 	span := trace.SpanFromContext(baseCtx)
-	tell := func(line string) error { _, err := tty.WriteString(line + "\r\n"); return err }
 	fail := func(label string) error { // a start that fails is a label and a clean end: no error carries the server's words
 		reason, _, _ := strings.Cut(label, " · ")
 		log.Warnw(baseCtx, "node shell did not start", "reason", reason)
@@ -170,6 +201,8 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 		return fail("No such node · " + nodeName)
 	case err == nil && !nodeReady(node):
 		return fail("Node not ready · " + nodeName)
+	case err == nil && string(node.UID) != nodeUID:
+		return fail("Node was replaced · " + nodeName)
 	}
 
 	// Delete the pod when the shell ends, on a context of its own, so the delete succeeds even when the session's is done. A

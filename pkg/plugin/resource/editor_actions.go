@@ -85,6 +85,10 @@ func editorActionDescriptors(binding nativeType) []sdkaction.Descriptor {
 				},
 			})
 		}
+	case "k8s:/nodes":
+		if verbSliceContains(binding.API.Verbs, "get") {
+			result = append(result, nodeShellCancelDescriptor())
+		}
 	case "k8s:/pods":
 		if verbSliceContains(binding.API.Verbs, "get") {
 			result = append(result, debugAccessDescriptor(), debugCancelDescriptor())
@@ -245,6 +249,9 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 	if request.Action == debugCancelAction {
 		// It ends a wait of this process and asks the cluster nothing.
 		return debugCancel(request)
+	}
+	if request.Action == nodeShellCancelAction {
+		return nodeShellCancel(request)
 	}
 	if request.Action == localPortAction {
 		// It asks this computer and not the cluster.
