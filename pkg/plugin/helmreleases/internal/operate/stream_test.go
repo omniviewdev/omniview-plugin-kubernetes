@@ -48,7 +48,7 @@ func (l lab) through(ctx context.Context, from host.Connection, key Key, input m
 	l.t.Helper()
 	out := make(chan Event, 1)
 	told := make(chan error, 1)
-	go func() { told <- l.Stream(ctx, from, key, input, action, releaseAt, out); close(out) }()
+	go func() { told <- l.Stream(ctx, from, key, input, action, placeAt, out); close(out) }()
 	var events []Event
 	for e := range out {
 		events = append(events, e)
@@ -75,6 +75,9 @@ func (l lab) through(ctx context.Context, from host.Connection, key Key, input m
 	}
 	return nil, last.Error
 }
+
+// placeAt is where the host has the release.
+var placeAt = Place{ResourceAddress: releaseAt, Route: sdk.AccessRoute{Connection: "lab"}, Representation: "helm.release"}
 
 // releaseAt is where the host has the release.
 var releaseAt = sdk.ResourceAddress{Provider: "kubernetes", Authority: "host", Type: wiredType, ID: "web", Scope: []sdk.ScopeEntry{{Dimension: "namespace", Value: "shop"}}}
@@ -146,7 +149,7 @@ func (l lab) wire(action string, deadline uint32) *wire {
 						given[name] = int64(n)
 					}
 				}
-				return l.Stream(ctx, from, shop, given, action, releaseAt, out)
+				return l.Stream(ctx, from, shop, given, action, placeAt, out)
 			},
 		}},
 		ErrorClassifier: plainErrors{},
@@ -407,7 +410,7 @@ func TestAClosedConnectionIsToldAsStopped(t *testing.T) {
 		defer leave()
 		defer context.AfterFunc(l.closed, leave)()
 		out := make(chan Event, 1000)
-		_ = l.Stream(ctx, l.api, shop, given, RollbackAction, releaseAt, out)
+		_ = l.Stream(ctx, l.api, shop, given, RollbackAction, placeAt, out)
 		close(out)
 		var last Event
 		for e := range out {
@@ -426,7 +429,7 @@ func TestAPlanThatNobodyWaitsForIsGivenBack(t *testing.T) {
 		ctx, leave := context.WithCancel(t.Context())
 		out := make(chan Event, 1) // The queue of the server. It takes ready, and the server refuses it.
 		time.AfterFunc(50*time.Millisecond, leave)
-		if err := l.Stream(ctx, l.api, shop, given, RollbackAction, releaseAt, out); !errors.Is(err, context.Canceled) {
+		if err := l.Stream(ctx, l.api, shop, given, RollbackAction, placeAt, out); !errors.Is(err, context.Canceled) {
 			t.Error(err)
 		}
 		expect(t, []any{l.Run(shop) == nil, l.wrote(), l.running(shop), together.Load()}, []any{true, []string(nil), false, int32(0)})
@@ -455,7 +458,7 @@ func TestProgressIsBounded(t *testing.T) {
 		given := input(t, l.plansAway(awayOptions()))
 		out := make(chan Event, 10_000)
 		began := time.Now()
-		if err := l.Stream(t.Context(), l.api, shop, given, UninstallAction, releaseAt, out); err != nil {
+		if err := l.Stream(t.Context(), l.api, shop, given, UninstallAction, placeAt, out); err != nil {
 			t.Fatal(err)
 		}
 		took := time.Since(began)
@@ -486,7 +489,7 @@ func TestAnUpgradeThatRolledBackIsNoSuccess(t *testing.T) {
 	given := input(t, l.plans(o, ofRepository("extra: true")))
 	l.on = refuse("create configmaps extra", 403, problem(403, "Forbidden", "PRIVATE"))
 	out := make(chan Event, 1000)
-	err := l.Stream(t.Context(), l.api, shop, given, UpgradeAction, releaseAt, out)
+	err := l.Stream(t.Context(), l.api, shop, given, UpgradeAction, placeAt, out)
 	close(out)
 	var last Event
 	for e := range out {
@@ -494,4 +497,62 @@ func TestAnUpgradeThatRolledBackIsNoSuccess(t *testing.T) {
 	}
 	expect(t, []any{last.Type, sdk.ErrorCode(err), outcomeOf(l.seen())["rolledBack"]}, []any{sdkaction.EventError, "PARTIAL_RESULT", succeeded})
 	expect(t, []any{last.Error.Message, strings.HasSuffix(last.Error.Message, " Rolled back to r2 (r4).")}, []any{last.Activity.Message, true})
+}
+
+// An install is about a type, so nothing but its events names the release that a person wants to open.
+func TestAnInstallSaysWhatToOpen(t *testing.T) {
+	opened := func(e Event) string {
+		if e.Activity == nil || len(e.Activity.Actions) == 0 {
+			return ""
+		}
+		return printed(e.Activity.Actions)
+	}
+	for name, c := range map[string]struct {
+		refuses string
+		falls   string // what follows a failure
+		stays   bool
+	}{
+		"that succeeds":           {"", Leave, true},
+		"that fails":              {"create configmaps a", Leave, true},
+		"that is uninstalled":     {"create configmaps b", Uninstall, false},
+		"that stores no revision": {"create secrets " + keyOf("web", 1), Leave, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				l := newInstallLab(t, nil)
+				o := installOptions()
+				o.OnFailure = c.falls
+				given := input(t, l.plans(o, ""))
+				if c.refuses != "" {
+					l.on = refuse(c.refuses, 403, problem(403, "Forbidden", "PRIVATE"))
+				}
+				out := make(chan Event, 1000)
+				_ = l.Stream(t.Context(), l.api, shop, given, InstallAction, placeAt, out)
+				close(out)
+				var events []Event
+				for e := range out {
+					events = append(events, e)
+				}
+				l.protocol(events)
+				if first := events[0].Activity.Actions; len(first) != 1 {
+					t.Fatal("ready opens nothing")
+				} else {
+					expect(t, []any{first[0].Kind, first[0].Label, first[0].Target.PluginID, first[0].Target.Route.Connection, printed(first[0].Target.Reference.Address)},
+						[]any{"navigate-resource", "Open web", "kubernetes", "lab", printed(releaseAt)})
+				}
+				last := opened(events[len(events)-1])
+				expect(t, []any{last != "", l.Run(shop).status != ""}, []any{c.stays, c.stays})
+				if c.stays {
+					expect(t, last, opened(events[0]))
+				}
+			})
+		})
+	}
+	l := newLab(t)
+	out := make(chan Event, 1000)
+	_ = l.Stream(t.Context(), l.api, shop, input(t, l.planned(options())), RollbackAction, placeAt, out)
+	close(out)
+	for e := range out {
+		expect(t, opened(e), "") // The host has the release of these already.
+	}
 }

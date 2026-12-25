@@ -124,8 +124,10 @@ type plan struct {
 	// hooked are the objects that hooks of former runs of this process made: their places and uids.
 	hooked map[string]string
 	agreed agreement
-	risks  []risk
-	lost   loss
+	// opens leads from an install to its release: the host has it of every other change.
+	opens []sdk.ActivityAction
+	risks []risk
+	lost  loss
 	// moved is where an object is applied that the former manifest has at another place, by those places.
 	moved map[string]string
 	// becomes are objects that a hook replaces before anything is applied.
