@@ -184,6 +184,32 @@ func TestTheActivityOfARunThatWaits(t *testing.T) {
 	expect(t, groupsOf(run), []string{"wait | Deployment bad blocked Crashed 0+1/1 old 0", "wait | Deployment good done  1+0/1 old 0", "wait | Deployment rolling running  1+0/2 old 1"})
 }
 
+// The host calls what still runs at the end unknown, and lists that first.
+func TestAPodThatGoesAwayIsNoTrouble(t *testing.T) {
+	r := &Run{plan: &plan{op: upgrades}, condition: failed, over_: time.Now(), outcome: &outcome{}, undo: &Run{plan: &plan{op: rollbacks}, condition: succeeded, over_: time.Now()}}
+	r.undo.steps = []step{{id: atWait, phase: atWait, kind: "wait", state: passed}}
+	r.undo.rollout = rolls_(workload("web", 2, []map[string]any{podThat("web-gone", "stopping", "reason", "Terminating"), podThat("web-1", "ready")}, []map[string]any{podThat("web-bad", "stopping", "reason", "Terminating"), podThat("web-late", "ready")}))
+	run := r.activityNow()
+	valid(t, run)
+	var got []string
+	for _, it := range run.Items {
+		got = append(got, strings.TrimSpace(it.Title+" "+string(it.State)+" "+it.Reason))
+	}
+	expect(t, got, []string{"web-1 done", "web-late done", "web-gone skipped Going away", "web-bad skipped Going away"})
+}
+
+func TestTheActivitySaysNotReadyInPlainWords(t *testing.T) {
+	r := &Run{plan: &plan{op: upgrades}, condition: running, phase: atWait, started: time.Now()}
+	r.steps = []step{{id: atWait, phase: atWait, kind: "wait", state: active, started: r.started}}
+	r.rollout = rolls_(workload("web", 3, []map[string]any{podThat("web-1", "failing", "reason", "ContainersNotReady"), podThat("web-2", "failing", "reason", "Crashed"), podThat("web-3", "notReady", "reason", "ContainersNotReady")}, nil))
+	run := r.activityNow()
+	valid(t, run)
+	if text := printed(run); strings.Contains(text, "ContainersNotReady") {
+		t.Error(text)
+	}
+	expect(t, []any{run.Items[0].Reason, run.Items[2].Reason, run.Groups[0].Message}, []any{"Not ready", "Not ready", "Not ready 1, Crashed 1"})
+}
+
 func TestTheActivityOfAChangeThatWasStopped(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l := newUpgradeLab(t, nil)

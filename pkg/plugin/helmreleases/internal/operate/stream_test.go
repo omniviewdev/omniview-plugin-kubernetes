@@ -89,6 +89,15 @@ func (l lab) states(run *Run, want string) {
 	}
 }
 
+// withoutLog is an event without the one place for what a program wrote.
+func withoutLog(e Event) Event {
+	if e.Activity != nil && e.Activity.Run != nil {
+		activity, run := *e.Activity, *e.Activity.Run
+		run.Log, activity.Run, e.Activity = nil, &run, &activity
+	}
+	return e
+}
+
 // protocol says that the events are one ready, progress, and one end, and tell no value.
 func (l lab) protocol(events []Event) {
 	l.t.Helper()
@@ -97,7 +106,7 @@ func (l lab) protocol(events []Event) {
 		if (e.Type == sdkaction.EventReady) != (i == 0) || ends != (i == len(events)-1) {
 			l.t.Errorf("event %d of %d is %s", i, len(events), e.Type)
 		}
-		if text := printed(e); strings.Contains(text, "canary") || strings.Contains(text, "PRIVATE") {
+		if text := printed(withoutLog(e)); strings.Contains(text, "canary") || strings.Contains(text, "PRIVATE") {
 			l.t.Errorf("an event tells a value: %s", text)
 		}
 		if e.Activity != nil {

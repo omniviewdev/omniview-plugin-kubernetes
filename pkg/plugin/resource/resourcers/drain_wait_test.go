@@ -166,7 +166,7 @@ func TestDrainAsksABudgetAgainAndGoesOnWithTheOthers(t *testing.T) {
 		require.GreaterOrEqual(t, held, 0, "nothing else goes on")
 		run := s.runs[held]
 		require.Equal(t, s.start.Add(10*time.Minute).UTC().Format(time.RFC3339), run.Phases[1].Until)
-		require.Equal(t, []any{"db", dbNeeds + "."}, []any{run.Items[0].Reason, run.Items[0].Message})
+		require.Equal(t, []any{"db", "The disruption budget db needs 1 healthy pod and has 1 currently."}, []any{run.Items[0].Reason, run.Items[0].Message})
 		at := slices.IndexFunc(run.Groups, func(g resource.ActivityGroup) bool { return g.Kind == "PodDisruptionBudget" })
 		require.GreaterOrEqual(t, at, 0)
 		budget := run.Groups[at]

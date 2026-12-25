@@ -44,8 +44,10 @@ func pods(item map[string]any, side string) []any {
 // tells says that the activity of the host has the workloads as the run has them, each Pod with the way to it.
 func (l *rollbackLab) tells(run map[string]any, part string, names ...string) {
 	l.t.Helper()
-	activity := l.activity
-	require.NotNil(l.t, activity)
+	require.NotNil(l.t, l.activity)
+	without := *l.activity
+	without.Log = nil // The one place for what a program wrote.
+	activity := &without
 	require.NotContains(l.t, mustJSON(l.t, activity), "canary")
 	require.NotContains(l.t, mustJSON(l.t, activity), "Back-off pulling")
 	for _, name := range names {
@@ -120,6 +122,47 @@ func TestKindARunShowsThePodOfAHook(t *testing.T) {
 	require.Equal(t, []any{"failing", int64(3), "hook"}, []any{pod["word"], pod["exitCode"], pod["container"]}, mustJSON(t, pod))
 	require.NotContains(t, mustJSON(t, last), "canary-log")
 	l.tells(last, "", "web-hook")
+	require.Equal(t, []string{pod["name"].(string) + " / hook", "canary-log"}, l.activity.Log)
+}
+
+// The new Pod crashes, and the rollback works. The Pod that crashed takes its time to go.
+func TestKindARunHasTheLastLinesOfACrash(t *testing.T) {
+	l := newInstallLab(t, "lines")
+	l.adds(map[string]string{atThing: `apiVersion: apps/v1
+kind: Deployment
+metadata: {name: web-lines}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: lines}}
+  template:
+    metadata: {labels: {app: lines}, annotations: {color: "{{ .Values.color }}"}}
+    spec:
+      terminationGracePeriodSeconds: 25
+      containers:
+      - {name: beside, image: "docker.io/kindest/local-path-helper:v20241212-8ac705d0", command: [bash, -c, "trap : TERM; echo canary-beside; while :; do read -rt 1 <> <(:) || :; done"]}
+      - {name: app, image: "docker.io/kindest/local-path-helper:v20241212-8ac705d0", command: [bash, -c, "if [ {{ .Values.color }} = red ]; then while :; do read -rt 1 <> <(:) || :; done; fi; echo canary-start; echo 'FATAL: canary-password refused'; echo bye; exit 3"]}
+`})
+	l.upgrade("helm")
+	l.in("rollout", "status", "deployment/web-lines", "--timeout=60s")
+	run := l.follow()
+	require.Error(t, <-l.start(l.upgradeLab.plan("color: blue\n", map[string]any{"onFailure": "rollback"})))
+	last := l.ends(run, "failed", "notReady")
+	require.Equal(t, "Not ready: Deployment/web-lines within 1 minute. Rolled back to r1 (r3).", last["text"])
+	require.Len(t, l.activity.Log, 3)
+	require.Regexp(t, `^web-lines-\S+ / app$`, l.activity.Log[0])
+	require.Equal(t, []string{"FATAL: canary-password refused", "bye"}, l.activity.Log[1:])
+	require.NotContains(t, mustJSON(t, last), "canary-")
+	l.tells(last, "", "web-lines")
+	going := 0
+	for _, it := range l.activity.Items {
+		require.NotContains(t, []string{"Terminating", "ContainersNotReady"}, it.Reason)
+		if it.Reason == "Going away" {
+			going++
+			require.Equal(t, resourcev2.ActivitySkipped, it.State)
+		}
+		require.False(t, strings.HasPrefix(it.ID, "rollback/") && it.State == resourcev2.ActivityFailed, mustJSON(t, it))
+	}
+	require.Equal(t, 1, going, mustJSON(t, l.activity.Items))
 }
 
 // Without a probe a container is ready until it crashes once more, and a run can end in any second of that.

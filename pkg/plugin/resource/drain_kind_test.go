@@ -145,7 +145,7 @@ func TestKindDrainWaits(t *testing.T) {
 				at = i
 			}
 		}
-		require.Equal(t, []string{"db-budget", "The disruption budget db-budget needs 1 healthy pods and has 1 currently."}, []string{run.Items[at].Reason, run.Items[at].Message})
+		require.Equal(t, []string{"db-budget", "The disruption budget db-budget needs 1 healthy pod and has 1 currently."}, []string{run.Items[at].Reason, run.Items[at].Message})
 		require.NotEmpty(t, run.Phases[1].Until)
 		l.in("patch", "pdb", "db-budget", "--type=merge", "-p", `{"spec":{"minAvailable":0}}`)
 		end := last(events)

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -29,6 +30,8 @@ const (
 	maxLogTries = 3
 	logLines    = 50
 	logBytes    = 16 << 10
+	// tailLines are the lines of the log that the activity of the run has, below the one that says whose they are.
+	tailLines = 11
 	// logFor is how long a run waits for logs before it deletes what wrote them: once at its end, and once for all of its hooks.
 	logFor = 2 * time.Second
 	// askFor is how long the answer to a page waits for the cluster to say that the person may read a log.
@@ -43,8 +46,8 @@ var (
 // lastWords is the end of the log of a container that failed. A rollback deletes its Pod, and the log goes with it.
 //
 // A program can write anything there, also a secret. So it is in the memory of its run alone, for as long as that is
-// kept and the connection that it was read through is open. Nothing but Logs answers it: no state of a run, no event, no
-// log of this process.
+// kept and the connection that it was read through is open. Logs answers it, and the Log of the activity has a few lines
+// of it, which the host stores nowhere. No state of a run, no other part of an event and no log of this process has any.
 type lastWords struct {
 	of    manifests.Fallen
 	at    time.Time
@@ -113,6 +116,7 @@ func (f *rolls) knows(of string) bool {
 
 // keeps holds one log for each cause: the last that had a line.
 func (r *Run) keeps(l lastWords) {
+	defer r.from.tell()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.forgets {
@@ -127,6 +131,53 @@ func (r *Run) keeps(l lastWords) {
 		}
 	}
 	r.logs = append(r.logs, l)
+}
+
+var (
+	// wrong is a line that says that something went wrong, and fatal one that a program ends with.
+	wrong = regexp.MustCompile(`(?i)\b(?:error|panic|fatal|traceback|uncaught|unhandled)\b|(?-i:[a-z](?:Error|Exception)\b|\b(?:ERRO|FATA)\[|^[EF][0-9]{4} )`)
+	fatal = regexp.MustCompile(`(?i)\b(?:panic|fatal|traceback|uncaught|unhandled)\b|(?-i:\bFATA\[|^F[0-9]{4} )`)
+)
+
+// tail is what the activity has of the logs: the Pod and the container that failed first, and a few of its lines. A
+// change that succeeded has none. The caller holds the lock.
+func (r *Run) tail() []string {
+	if r.condition == succeeded {
+		return nil
+	}
+	var first *lastWords
+	for i := range r.logs {
+		if l := &r.logs[i]; l.of.Failed && len(l.lines) != 0 && (first == nil || l.of.Ended.Before(first.of.Ended)) {
+			first = l
+		}
+	}
+	if first == nil {
+		return nil
+	}
+	lines := tailOf(first.lines)
+	if len(lines) == 0 {
+		return nil
+	}
+	return append([]string{first.of.Pod + " / " + first.of.Container}, lines...)
+}
+
+// tailOf begins with the first line that says what went wrong. Where the program goes on for long after that, it begins
+// with the one that ended it. A log without such a line gives its end.
+func tailOf(lines []logLine) []string {
+	texts := make([]string, 0, len(lines))
+	for _, l := range lines {
+		if strings.TrimSpace(l.text) != "" {
+			texts = append(texts, l.text)
+		}
+	}
+	at := slices.IndexFunc(texts, wrong.MatchString)
+	if at < 0 {
+		return texts[max(0, len(texts)-tailLines):]
+	}
+	if last := slices.IndexFunc(texts, fatal.MatchString); last >= at+tailLines {
+		at = last
+	}
+	return texts[at:min(len(texts), at+tailLines)]
 }
 
 // forget drops the logs of a run for good.

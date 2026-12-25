@@ -97,6 +97,7 @@ func (r *Run) work(leased context.Context, access way.Changing) {
 	acting, cut := context.WithCancel(whole)
 	defer cut()
 	defer context.AfterFunc(leased, func() {
+		r.forget() // Also when somebody had stopped it before.
 		r.stop(errByClosing)
 		time.AfterFunc(answerFor, cut)
 		time.AfterFunc(closeFor, end)

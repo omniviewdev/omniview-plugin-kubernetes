@@ -12,7 +12,8 @@ import (
 )
 
 // What the host shows of a run: the stages of the page of the run, what it rolls out, and what went wrong. All of it is
-// read from the run, so the two say the same. No text of a program, of an event or of a Pod's status is in a run.
+// read from the run, so the two say the same. The text of a program is in Log alone, which the host stores nowhere. No
+// text of an event or of a Pod's status is in a run.
 
 // stages are the parts of a run as the page names them. That of a hook ends with the name of the change.
 var stages = []struct {
@@ -44,11 +45,15 @@ func (r *Run) activity(at sdk.ResourceAddress) (out *sdk.ActivityRun) {
 	}()
 	out = &sdk.ActivityRun{}
 	r.tellsStages(out, at, "")
+	out.Log = r.tail()
 	switch {
 	case r.undo != nil:
 		r.undo.mu.Lock()
 		defer r.undo.mu.Unlock()
 		r.undo.tellsStages(out, at, "rollback/")
+		if out.Log == nil {
+			out.Log = r.undo.tail()
+		}
 	case r.phase == rollingBack || r.outcome != nil && r.outcome.rolledBack == refused:
 		out.Phases = append(out.Phases, r.undoing("rollback", "Rollback", func(o *outcome) string { return o.rolledBack }))
 	case r.phase == uninstalling || r.outcome != nil && r.outcome.uninstalled != "" && r.outcome.uninstalled != "no":
@@ -277,9 +282,9 @@ func (r *Run) tellsRollout(out *sdk.ActivityRun, at sdk.ResourceAddress, prefix 
 		for i, cause := range causes {
 			c := cause.(map[string]any)
 			if i == 0 && g.State != sdk.ActivitySkipped {
-				g.Reason = fieldOf(c, "reason")
+				g.Reason = worded(fieldOf(c, "reason"))
 			}
-			all = append(all, fieldOf(c, "reason")+" "+strconv.FormatUint(uint64(counted(c["count"])), 10))
+			all = append(all, worded(fieldOf(c, "reason"))+" "+strconv.FormatUint(uint64(counted(c["count"])), 10))
 		}
 		if len(all) > 1 {
 			g.Message = strings.Join(all, ", ")
@@ -288,13 +293,19 @@ func (r *Run) tellsRollout(out *sdk.ActivityRun, at sdk.ResourceAddress, prefix 
 			g.Message = strconv.FormatUint(uint64(counted(attempts["failed"])), 10) + " of " + strconv.FormatUint(uint64(counted(attempts["limit"])), 10) + " attempts failed"
 		}
 		out.Groups = append(out.Groups, g)
+		var going []sdk.ActivityItem
 		for i, side := range []map[string]any{fresh, former} {
 			out.MoreItems += counted(side["more"])
 			pods, _ := side["items"].([]any)
 			for _, pod := range pods {
-				out.Items = append(out.Items, itemOf(pod.(map[string]any), g.ID, prefix, at, namespace, i == 1))
+				if it := itemOf(pod.(map[string]any), g.ID, prefix, at, namespace, i == 1); it.State == sdk.ActivitySkipped {
+					going = append(going, it)
+				} else {
+					out.Items = append(out.Items, it)
+				}
 			}
 		}
+		out.Items = append(out.Items, going...)
 	}
 	out.MoreGroups += counted(r.rollout["more"])
 }
@@ -319,9 +330,17 @@ func (r *Run) rolledOut(g sdk.ActivityGroup, hook *step) (sdk.ActivityState, str
 	return state, reason
 }
 
+// worded says a reason of Kubernetes in the words of the page.
+func worded(reason string) string {
+	if reason == "ContainersNotReady" {
+		return "Not ready"
+	}
+	return reason
+}
+
 func itemOf(pod map[string]any, group, prefix string, at sdk.ResourceAddress, namespace string, old bool) sdk.ActivityItem {
 	out := sdk.ActivityItem{
-		ID: prefix + fieldOf(pod, "uid"), Group: group, Title: fieldOf(pod, "name"), State: sdk.ActivityRunning, Old: old, Reason: fieldOf(pod, "reason"),
+		ID: prefix + fieldOf(pod, "uid"), Group: group, Title: fieldOf(pod, "name"), State: sdk.ActivityRunning, Old: old, Reason: worded(fieldOf(pod, "reason")),
 		Resource: referenceTo(at, "/Pod//", namespace, fieldOf(pod, "name"), fieldOf(pod, "uid")),
 	}
 	switch word := fieldOf(pod, "word"); {
@@ -329,6 +348,9 @@ func itemOf(pod map[string]any, group, prefix string, at sdk.ResourceAddress, na
 		out.State = sdk.ActivityFailed
 	case word == "ready" || word == "ended":
 		out.State = sdk.ActivityDone
+	case word == "stopping":
+		// It was told to go, and the run does not wait for it. As running it would be unknown once the run is over.
+		out.State, out.Reason = sdk.ActivitySkipped, "Going away"
 	}
 	if out.State != sdk.ActivityFailed {
 		return out

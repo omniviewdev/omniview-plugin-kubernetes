@@ -122,9 +122,26 @@ func TestDrainActivityNamesThePodThatABudgetHolds(t *testing.T) {
 			"StatefulSet db blocked db 0+0/1", "ReplicaSet web-7d9c done  1+0/1", "PodDisruptionBudget db blocked  0+0/1",
 			"alone of  done ", "db-0 of uid-db blocked db", "web-1 of uid-web-7d9c done ",
 		}, standsOf(last))
-		require.Equal(t, "The disruption budget db needs 1 healthy pods and has 1 currently.", last.Items[1].Message)
+		require.Equal(t, "The disruption budget db needs 1 healthy pod and has 1 currently.", last.Items[1].Message)
 		require.Equal(t, "k8s:apps/statefulsets", last.Groups[0].Resource.Address.Type)
 		require.Equal(t, "cluster", last.Items[1].Resource.Address.Authority)
+	})
+}
+
+// A rollout can have Pods of two ReplicaSets on the node. A person knows the Deployment. A ReplicaSet of its own stays one.
+func TestDrainActivityNamesTheDeployment(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		of := func(name, set, hash string) *corev1.Pod {
+			pod := testPodOnNode(name, "shop", "worker", ownedBy("ReplicaSet", set))
+			pod.Labels = map[string]string{"pod-template-hash": hash}
+			return pod
+		}
+		got := drains(t, 0, 10*time.Second, func(string) error { return nil }, of("web-1", "web-7d9c", "7d9c"), of("web-2", "web-5f6b", "5f6b"), of("own-1", "own", ""), of("odd-1", "odd", "7d9c"))
+		require.NoError(t, got.err)
+		run := got.runs[len(got.runs)-1]
+		require.Equal(t, []string{"ReplicaSet odd done  1+0/1", "ReplicaSet own done  1+0/1", "Deployment web done  2+0/2"}, standsOf(run)[3:6])
+		at := run.Groups[2].Resource
+		require.Equal(t, []any{"k8s:apps/deployments", "web", true}, []any{at.Address.Type, at.Address.ID, at.Incarnation == nil})
 	})
 }
 
