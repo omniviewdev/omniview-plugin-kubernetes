@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -146,7 +147,7 @@ func use(t *testing.T, folder string) {
 // left is the record of a Pod that a process of this machine, gone by now, made on the connection "kind".
 func leftRecord(t *testing.T, name, uid string) shellRecord {
 	t.Helper()
-	return shellRecord{Connection: "kind", Namespace: "kube-system", Name: debugPodPrefix + name, Node: "worker-1", UID: uid, Machine: machineID(), PID: os.Getpid()}
+	return shellRecord{Connection: "kind", Namespace: "kube-system", Name: debugPodPrefix + name, Node: "worker-1", UID: uid, Machine: machineID(), PID: os.Getpid(), Created: time.Now()}
 }
 
 func keep(t *testing.T, shells ...shellRecord) {
@@ -310,10 +311,24 @@ func TestAShellsPodIsRecordedFromBeforeItExistsUntilItIsDeleted(t *testing.T) {
 			assert.Equal(t, refused, err != nil, "no terminal is there, so a Pod that stays ends the session with an error")
 
 			require.Len(t, before, 1)
-			assert.Equal(t, shellRecord{Connection: "kind", Namespace: "kube-system", Name: before[0].Name, Node: "worker-1", Machine: machineID(), PID: os.Getpid()}, before[0])
+			assert.WithinDuration(t, time.Now(), before[0].Created, time.Minute)
+			assert.Equal(t, shellRecord{Connection: "kind", Namespace: "kube-system", Name: before[0].Name, Node: "worker-1", Machine: machineID(), PID: os.Getpid(), Created: before[0].Created}, before[0])
 			require.Len(t, after, 1)
 			assert.Equal(t, "made", after[0].UID)
 			assert.Len(t, recordedNames(t), map[bool]int{false: 0, true: 1}[refused])
 		})
 	}
+}
+
+// A record lasts as long as its Pod can run: one older than the deadline goes, of whatever machine or connection, and one
+// that is removed while the folder is read keeps nothing else from being read.
+func TestAnOldRecordGoesAndAVanishedOneIsPassedOver(t *testing.T) {
+	folder := records(t)
+	old, young := leftRecord(t, "old", "u1"), leftRecord(t, "young", "u2")
+	old.Machine, old.Connection, old.Created = "another-machine", "prod", time.Now().Add(-debugPodStale-time.Minute)
+	young.Machine = "another-machine"
+	keep(t, old, young)
+	require.NoError(t, os.Symlink("gone", filepath.Join(folder, debugPodPrefix+"vanished.json"))) // listed, and not there to read
+	require.NoError(t, sweepLeft(t.Context(), "kind", fake.NewSimpleClientset().CoreV1()))
+	assert.Equal(t, []string{"young"}, recordedNames(t))
 }

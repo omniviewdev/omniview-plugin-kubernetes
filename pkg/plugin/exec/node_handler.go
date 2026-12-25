@@ -180,7 +180,7 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 		close(tried)
 	}
 	var uid string // of the created Pod, when the server's answer says it
-	left := shellRecord{Connection: connection, Namespace: namespace, Name: debugPodName, Node: nodeName, Machine: machineID(), PID: os.Getpid()}
+	left := shellRecord{Connection: connection, Namespace: namespace, Name: debugPodName, Node: nodeName, Machine: machineID(), PID: os.Getpid(), Created: time.Now().UTC()}
 	record := func() {
 		if err := recordShell(left); err != nil {
 			log.Warnw(baseCtx, "node debug pod was not recorded", diag.ClassifyError(err, false).LogFields()...)

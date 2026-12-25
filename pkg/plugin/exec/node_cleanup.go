@@ -58,6 +58,7 @@ func SweepLeftNodeShells(ctx context.Context, connection types.Connection, nativ
 }
 
 // sweepLeft deletes the recorded Pods of a connection whose shell is over. One that cannot be deleted stays recorded, for the next connect.
+// A record older than debugPodStale goes, whatever its connection or machine: its deadline has ended the Pod.
 func sweepLeft(ctx context.Context, connection string, pods typedcorev1.PodsGetter) error {
 	sweeping.Lock()
 	defer sweeping.Unlock()
@@ -69,6 +70,9 @@ func sweepLeft(ctx context.Context, connection string, pods typedcorev1.PodsGett
 	for _, shell := range records {
 		if shell.Connection == connection && shell.over() {
 			failed = append(failed, removeLeft(ctx, pods.Pods(shell.Namespace), shell))
+		}
+		if time.Since(shell.Created) > debugPodStale {
+			failed = append(failed, forgetShell(shell.Name))
 		}
 	}
 	return errors.Join(failed...)

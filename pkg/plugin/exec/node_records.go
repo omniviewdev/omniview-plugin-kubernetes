@@ -1,12 +1,17 @@
 package exec
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
+	"runtime"
 	"strings"
+	"sync"
 	"syscall"
+	"time"
 
 	"github.com/omniview/kubernetes/pkg/pluginid"
 	"github.com/omniviewdev/plugin-sdk/pkg/state"
@@ -22,6 +27,19 @@ type shellRecord struct {
 	// Machine and PID name the process that holds the shell's stream. No other process ever can.
 	Machine string `json:"machine"`
 	PID     int    `json:"pid"`
+	// Created is when the Pod was asked for: once its deadline has ended it, the record goes.
+	Created time.Time `json:"created"`
+}
+
+// machineID names this machine in a record: a hash of hostUUID, read once, and empty when that cannot be read.
+var machineID = sync.OnceValue(func() string { return hashedHost(hostUUID()) })
+
+func hashedHost(id string) string {
+	if id == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("omniview/node-shell " + id))
+	return hex.EncodeToString(sum[:])
 }
 
 // over reports that no shell of the Pod can be running: this process does not hold it, and the process that did is one of
@@ -42,8 +60,10 @@ func processRuns(pid int) bool {
 		return true
 	}
 	process, err := os.FindProcess(pid)
-	if err != nil { // Windows says so of a process that has ended
-		return false
+	if err != nil {
+		// Windows fails here for a process that has ended, with ERROR_INVALID_PARAMETER. Any other failure, access denied
+		// among them, is of a process that may run.
+		return runtime.GOOS != "windows" || !errors.Is(err, syscall.Errno(87))
 	}
 	defer func() { _ = process.Release() }()
 	return !errors.Is(process.Signal(syscall.Signal(0)), os.ErrProcessDone)
@@ -125,6 +145,9 @@ func recordedShells() ([]shellRecord, error) {
 			continue
 		}
 		data, err := folder.ReadFile(entry.Name())
+		if errors.Is(err, fs.ErrNotExist) { // removed since the folder was listed
+			continue
+		}
 		if err != nil {
 			return shells, err
 		}
