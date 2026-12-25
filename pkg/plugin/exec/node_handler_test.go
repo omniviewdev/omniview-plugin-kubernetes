@@ -80,7 +80,7 @@ func startNeverRunning(t *testing.T, kube *fake.Clientset, client kubernetes.Int
 		return false, nil, nil
 	})
 	pc := &types.PluginContext{Context: ctx, PluginConfig: config}
-	return runNodeShell(ctx, pc, &clients.ClientSet{KubeClient: client}, "kind", "worker-1", nil, attachedTab(), func() {})
+	return runNodeShell(t.Context(), pc, &clients.ClientSet{KubeClient: client}, "kind", "worker-1", nil, attachedTab(), func() {})
 }
 
 // changes lists what a start created and deleted, by verb and namespace.
@@ -224,7 +224,7 @@ func TestACreateThatEndsAfterTheServerStoredThePodDeletesItUnlessTheServerRefuse
 			var done []error
 			pc := &types.PluginContext{Context: ctx, PluginConfig: nodeShellProvider(t, nil)}
 
-			require.NoError(t, runNodeShell(ctx, pc, &clients.ClientSet{KubeClient: deleteSpy{kube, &done}}, "kind", "worker-1", nil, attachedTab(), func() {}), "a start that fails is told, and ends cleanly")
+			require.NoError(t, runNodeShell(t.Context(), pc, &clients.ClientSet{KubeClient: deleteSpy{kube, &done}}, "kind", "worker-1", nil, attachedTab(), func() {}), "a start that fails is told, and ends cleanly")
 
 			assert.Len(t, podNames(t, kube), tc.left)
 			assert.Len(t, done, 1-tc.left, "the Pod is deleted unless the server refused it")
@@ -581,7 +581,7 @@ func shellOf(t *testing.T, config settings.Provider, connection string) (namespa
 	defer cancel()
 	kube.PrependReactor("get", "pods", func(clienttesting.Action) (bool, runtime.Object, error) { cancel(); return false, nil, nil })
 	borrow := func(_ context.Context, _ resourcev2.AccessRoute, use func(context.Context, *clients.ClientSet) error) error {
-		return use(ctx, &clients.ClientSet{KubeClient: kube})
+		return use(t.Context(), &clients.ClientSet{KubeClient: kube})
 	}
 	pc := &types.PluginContext{Context: ctx, PluginConfig: config, Connection: &types.Connection{ID: connection}}
 	opts := exec.SessionOptions{Route: &resourcev2.AccessRoute{Connection: connection}, ResourceData: execResourceData(t, map[string]interface{}{"metadata": map[string]interface{}{"name": "worker-1"}})}

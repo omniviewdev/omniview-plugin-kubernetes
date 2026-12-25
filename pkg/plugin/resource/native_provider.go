@@ -20,6 +20,7 @@ import (
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/telemetry"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
+	"github.com/omniviewdev/plugin-sdk/settings"
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 )
@@ -115,6 +116,14 @@ func withCredentials(registry *credentials.Registry) providerOption {
 	}
 }
 
+// ConnectedHook is told of a connection that has started. It returns at once.
+type ConnectedHook func(context.Context, settings.Provider, types.Connection, *clients.ClientSet)
+
+// withConnected tells hook of every connection that starts.
+func withConnected(hook ConnectedHook) providerOption {
+	return func(connections *kubeConnectionProvider) { connections.connected = hook }
+}
+
 func newKubernetesProvider(logger *zap.SugaredLogger, retireMetrics func(string), options ...providerOption) (*kubernetesProvider, error) {
 	if retireMetrics == nil {
 		return nil, resourcev2.NewError("INVALID_REQUEST", "Native metric connection retirement is required")
@@ -154,7 +163,7 @@ func newKubernetesProvider(logger *zap.SugaredLogger, retireMetrics func(string)
 			},
 			DestroyClient:   provider.connections.DestroyClient,
 			CheckConnection: provider.checkConnection,
-			OnStart:         labelConnectStart(provider.startNativeConnectionCatalogWatch),
+			OnStart:         labelConnectStart(provider.startConnection),
 			OnStop: func(_ context.Context, connection types.Connection, client *clients.ClientSet) error {
 				diag.ConnectionRetired(connection.ID)
 				if provider.retireNativeCatalog(connection.ID, client) {
@@ -169,6 +178,16 @@ func newKubernetesProvider(logger *zap.SugaredLogger, retireMetrics func(string)
 	}
 	provider.Controller = controller
 	return provider, nil
+}
+
+func (p *kubernetesProvider) startConnection(ctx context.Context, connection types.Connection, client *clients.ClientSet) error {
+	if err := p.startNativeConnectionCatalogWatch(ctx, connection, client); err != nil {
+		return err
+	}
+	if session, ok := resourcev2.SessionFromContext(ctx); ok && p.connections.connected != nil {
+		p.connections.connected(ctx, session.PluginConfig, connection, client)
+	}
+	return nil
 }
 
 func nativeSpecializedHelpers(logger *zap.SugaredLogger) map[string]any {

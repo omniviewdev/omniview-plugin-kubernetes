@@ -48,8 +48,9 @@ func nodeSessionHandler(borrow clients.Borrower) exec.TTYHandlerFunc {
 		ready, route := make(chan error, 1), *opts.Route
 		go func() {
 			started := false
-			err := borrow(ctx.Context, route, func(leased context.Context, native *clients.ClientSet) error {
-				return runNodeShell(leased, ctx, native, route.Connection, nodeName, tty, resize, func() { started = true; ready <- nil })
+			// The lease ends only with the connection: runNodeShell ends the shell with the session, and tells the two apart.
+			err := borrow(context.WithoutCancel(ctx.Context), route, func(generation context.Context, native *clients.ClientSet) error {
+				return runNodeShell(generation, ctx, native, route.Connection, nodeName, tty, resize, func() { started = true; ready <- nil })
 			})
 			if !started {
 				ready <- err
@@ -72,9 +73,13 @@ func nodeSessionHandler(borrow clients.Borrower) exec.TTYHandlerFunc {
 }
 
 // runNodeShell creates a privileged debug pod on the target node, execs into it, and deletes it when the shell ends or fails to start.
+// generation ends when the connection's clients are retired, as a quit does; the shell ends then, and when its session does.
 // It calls started once its input is checked, so the handler has returned before anything else can fail: a start that fails after that
 // is one label in the terminal and a clean end of the session, and not an error that the host shows as "could not start".
-func runNodeShell(leased context.Context, ctx *types.PluginContext, native *clients.ClientSet, connection, nodeName string, tty *os.File, resize <-chan exec.SessionResizeInput, started func()) (result error) {
+func runNodeShell(generation context.Context, ctx *types.PluginContext, native *clients.ClientSet, connection, nodeName string, tty *os.File, resize <-chan exec.SessionResizeInput, started func()) (result error) {
+	leased, cancel := context.WithCancel(generation)
+	defer cancel()
+	defer context.AfterFunc(ctx.Context, cancel)()
 	image, namespace := nodeShellConfig(ctx, connection)
 	switch { // what the settings' validators or the DNS rules refuse never reaches the API
 	case !validNode(nodeName):
@@ -85,6 +90,12 @@ func runNodeShell(leased context.Context, ctx *types.PluginContext, native *clie
 		return resourcev2.NewError("INVALID_REQUEST", "Invalid namespace")
 	}
 	pods := native.KubeClient.CoreV1().Pods(namespace)
+	// The delete at the end of the shell is often what the end of the connection causes, so it goes through the clients of the
+	// same connection whose requests that end does not cancel.
+	detached := pods
+	if native.StreamingClientset != nil {
+		detached = native.StreamingClientset.CoreV1().Pods(namespace)
+	}
 	sizes, attached := latestSize(leased, resize)
 	started()
 	select { // the host attaches before the tab's first resize: nothing is told to a terminal that is not there yet
@@ -138,6 +149,9 @@ func runNodeShell(leased context.Context, ctx *types.PluginContext, native *clie
 			},
 		},
 	}
+	if owner := ownerID(); owner != "" {
+		pod.Labels[nodeShellOwnerLabel] = owner
+	}
 
 	// Create the debug pod.
 	log := execLogger(ctx)
@@ -161,23 +175,37 @@ func runNodeShell(leased context.Context, ctx *types.PluginContext, native *clie
 		return fail("Node not ready · " + nodeName)
 	}
 
-	// Delete the pod when the shell ends. The context is detached, so the delete succeeds even when the session's is done.
+	// Delete the pod when the shell ends, on a context of its own, so the delete succeeds even when the session's is done. A
+	// connection that stops is given 200 ms by the host at a quit, so it is not held for the delete: FinishNodeShells waits.
 	cleanup := func() {
-		liveShells.Delete(debugPodName)
-		cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(leased), 30*time.Second)
-		defer cleanupCancel()
-		delErr := pods.Delete(cleanupCtx, debugPodName, metav1.DeleteOptions{GracePeriodSeconds: &zero})
-		class := diag.ClassifyError(delErr, false)
-		span.AddEvent("debug_pod_cleanup", trace.WithAttributes(class.SpanAttrs()...))
-		switch {
-		case delErr == nil:
-			log.Debugw(baseCtx, "node debug pod deleted", "resource_id", debugPodName)
-		case apierrors.IsNotFound(delErr):
-			// Already gone: nothing left to clean up.
-			log.Debugw(baseCtx, "node debug pod already deleted", "resource_id", debugPodName)
-		default:
-			log.Debugw(baseCtx, "node debug pod cleanup failed", "resource_id", debugPodName)
-			log.Warnw(baseCtx, "node debug pod cleanup failed; pod may remain", class.LogFields()...)
+		deleted := make(chan error, 1)
+		go func() {
+			defer owedShells.Done()
+			defer liveShells.Delete(debugPodName)
+			cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(leased), 30*time.Second)
+			defer cleanupCancel()
+			delErr := detached.Delete(cleanupCtx, debugPodName, metav1.DeleteOptions{GracePeriodSeconds: &zero})
+			class := diag.ClassifyError(delErr, false)
+			span.AddEvent("debug_pod_cleanup", trace.WithAttributes(class.SpanAttrs()...))
+			switch {
+			case delErr == nil:
+				log.Debugw(baseCtx, "node debug pod deleted", "resource_id", debugPodName)
+			case apierrors.IsNotFound(delErr):
+				// Already gone: nothing left to clean up.
+				log.Debugw(baseCtx, "node debug pod already deleted", "resource_id", debugPodName)
+				delErr = nil
+			default:
+				log.Debugw(baseCtx, "node debug pod cleanup failed", "resource_id", debugPodName)
+				log.Warnw(baseCtx, "node debug pod cleanup failed; pod may remain", class.LogFields()...)
+			}
+			deleted <- delErr
+		}()
+		select {
+		case <-generation.Done():
+		case delErr := <-deleted:
+			if delErr == nil {
+				return
+			}
 			left := "Pod left running · " + debugPodName + " · " + namespace
 			if tell(left) != nil { // the terminal is closed: the end of the session tells it
 				result = &exec.ExecError{Err: errors.New(left), Title: "Pod left running", Message: left}
@@ -186,9 +214,14 @@ func runNodeShell(leased context.Context, ctx *types.PluginContext, native *clie
 	}
 
 	createStarted := time.Now()
+	owedShells.Add(1)
+	liveShells.Store(debugPodName, struct{}{}) // held from before it exists, so that no sweep takes it
 	created, err := pods.Create(leased, pod, metav1.CreateOptions{})
 	if err == nil || !refused(err) { // a refused Create stored nothing, and its name may be another's; any other end may have stored the Pod
 		defer cleanup()
+	} else {
+		liveShells.Delete(debugPodName)
+		owedShells.Done()
 	}
 	if err != nil {
 		class := diag.ClassifyError(err, false)
@@ -197,7 +230,6 @@ func runNodeShell(leased context.Context, ctx *types.PluginContext, native *clie
 		log.Warnw(baseCtx, "node debug pod create failed", class.LogFields()...)
 		return fail(createLabel(err, namespace, image))
 	}
-	liveShells.Store(debugPodName, struct{}{})
 	span.AddEvent("debug_pod_created", trace.WithAttributes(
 		attribute.Int64("create_ms", time.Since(createStarted).Milliseconds()),
 	))
@@ -243,18 +275,36 @@ func refused(err error) bool {
 	return errors.As(err, &status) && status.Status().Code/100 == 4
 }
 
-// sweepEnded deletes the Pods of Node shells that are over, by their name and labels: those that ended, and those created longer ago than olderThan
-// whatever their phase, since a Pod on a dead node is never ended by its deadline. The second test goes by the age and never by the phase, so a shell
-// that runs is not taken, of whichever window or app it is, and it spares the shells this process runs (one kept open past its deadline is ended by it anyway).
+const nodeShellSelector = "app.kubernetes.io/managed-by=omniview," + nodeShellLabel + "=true"
+
+// sweepEnded deletes the Pods of Node shells that are over, by their name and labels: those that ended, those that this installation left behind,
+// and those created longer ago than olderThan whatever their phase, since a Pod on a dead node is never ended by its deadline. The last test goes by
+// the age and never by the phase, so a shell that runs is not taken, of whichever window or app it is, and it spares the shells this process runs
+// (one kept open past its deadline is ended by it anyway).
 func sweepEnded(ctx context.Context, pods typedcorev1.PodInterface, olderThan time.Duration) error {
-	list, err := pods.List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/managed-by=omniview," + nodeShellLabel + "=true"})
+	return sweep(ctx, pods, nodeShellSelector, func(pod *corev1.Pod) bool {
+		_, ours := liveShells.Load(pod.Name)
+		return pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed || leftBehind(pod) ||
+			(!ours && time.Since(pod.CreationTimestamp.Time) > olderThan)
+	})
+}
+
+// sweepLeft deletes only what this installation left behind.
+func sweepLeft(ctx context.Context, pods typedcorev1.PodInterface) error {
+	own := ownerID()
+	if own == "" {
+		return nil
+	}
+	return sweep(ctx, pods, nodeShellSelector+","+nodeShellOwnerLabel+"="+own, leftBehind)
+}
+
+func sweep(ctx context.Context, pods typedcorev1.PodInterface, selector string, over func(*corev1.Pod) bool) error {
+	list, err := pods.List(ctx, metav1.ListOptions{LabelSelector: selector})
 	if err != nil {
 		return err
 	}
-	for _, pod := range list.Items {
-		_, ours := liveShells.Load(pod.Name)
-		over := pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed || (!ours && time.Since(pod.CreationTimestamp.Time) > olderThan)
-		if strings.HasPrefix(pod.Name, debugPodPrefix) && over {
+	for i := range list.Items {
+		if pod := &list.Items[i]; strings.HasPrefix(pod.Name, debugPodPrefix) && over(pod) {
 			if err := pods.Delete(ctx, pod.Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 				return err
 			}

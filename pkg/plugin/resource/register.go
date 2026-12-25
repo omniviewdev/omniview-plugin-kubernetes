@@ -15,8 +15,9 @@ import (
 // Register installs the single resource v2 boundary. Unrelated plugin services
 // retain their existing transport version and independent registrations. The
 // connections are started with the credential broker when its registry is on.
-func Register(plugin *sdk.Plugin, retireMetrics func(string), broker *credentials.Registry) (func(context.Context, resourcev2.AccessRoute, func(context.Context, *kubernetes.Clientset) error) error, clients.Borrower) {
-	provider, err := newKubernetesProvider(zap.S(), retireMetrics, withCredentials(broker))
+// connected is told of every connection that starts, with its clients and the plugin's settings.
+func Register(plugin *sdk.Plugin, retireMetrics func(string), broker *credentials.Registry, connected ConnectedHook) (func(context.Context, resourcev2.AccessRoute, func(context.Context, *kubernetes.Clientset) error) error, clients.Borrower) {
+	provider, err := newKubernetesProvider(zap.S(), retireMetrics, withCredentials(broker), withConnected(connected))
 	if err != nil {
 		panic(fmt.Sprintf("failed to build resource provider: %v", err))
 	}
