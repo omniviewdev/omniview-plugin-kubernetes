@@ -94,6 +94,13 @@ func TestTheMarksAreLookedAtBeforeEachWrite(t *testing.T) {
 		}
 		for op, make := range goesOn(t, func(lab) {}) {
 			l, plan, run := make()
+			before := l.color("a")
+			l.at("create secrets "+keyOf("web", 3), func() { l.put(objectsAt+"a", change) })
+			run(plan)
+			expect(t, []any{op, l.seen()["state"], outcomeOf(l.seen())["code"], l.color("a")}, []any{op, failed, "objectTaken", before})
+		}
+		for op, make := range goesOn(t, func(lab) {}) {
+			l, plan, run := make()
 			l.put(objectsAt+"new", change)
 			l.reset()
 			run(plan)
