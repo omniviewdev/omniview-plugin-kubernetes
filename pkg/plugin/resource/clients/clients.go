@@ -33,6 +33,17 @@ const DefaultResyncPeriod = 30 * time.Minute
 // until the callback returns. Retirement cancels the callback context.
 type Borrower func(context.Context, resourcev2.AccessRoute, func(context.Context, *ClientSet) error) error
 
+// RefuseMoved says why nothing that is built anew from the kubeconfig may be opened for the connection, and nil while it may. What is built now leads where
+// the file says now, which can be another cluster than the one that the connection's own clients read and a person sees.
+func (borrow Borrower) RefuseMoved(ctx context.Context, connection string) error {
+	if borrow == nil {
+		return resourcev2.NewError("UNAVAILABLE", "The connection is not available.")
+	}
+	return borrow(ctx, resourcev2.AccessRoute{Connection: connection}, func(_ context.Context, client *ClientSet) error {
+		return client.RefuseWrite()
+	})
+}
+
 // CredentialHold is what a ClientSet keeps of the credential broker: the generation's hold on its credential, which
 // ends with the generation.
 type CredentialHold interface {
@@ -57,6 +68,9 @@ type ClientSet struct {
 	// StreamingClientset borrows the same generation without finite resource budgets.
 	StreamingClientset  *kubernetes.Clientset
 	StreamingHTTPClient *http.Client
+	// WriteRefusal says why the clients may no longer write, and nil while they may. It is nil where nothing can take that away.
+	// The HTTPClient asks before each write of its own. A change that goes out another way asks RefuseWrite before it starts.
+	WriteRefusal func() error
 	// Credential is the generation's hold on the credential broker. It is nil while the broker is off. DestroyClient closes it.
 	Credential CredentialHold
 
@@ -68,6 +82,14 @@ type ClientSet struct {
 	informerStop chan struct{}
 	// counts are the count reads of this connection (CountReads); a shutdown drops them with the sources, so that nothing the old clients were answered outlives them.
 	counts *CountReads
+}
+
+// RefuseWrite says why these clients may not start a change, and nil while they may.
+func (c *ClientSet) RefuseWrite() error {
+	if c.WriteRefusal == nil {
+		return nil
+	}
+	return c.WriteRefusal()
 }
 
 // StreamContext returns the context of a stream that opens an upgraded connection (an exec, attach or shell session) with this

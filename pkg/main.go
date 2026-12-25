@@ -109,7 +109,7 @@ func main() {
 	if err := pluginsignals.Register(plugin, metricReader, borrowConnection, borrowLogClient); err != nil {
 		log.Fatalf("failed to register signals: %v", err)
 	}
-	networker.Register(plugin)
+	networker.Register(plugin, borrowConnection)
 	// Logs are contract v2 only (the capability log.v2). The SDK refuses a registration that cannot
 	// work; like the resource provider, that is a defect of the plugin, found at its start.
 	if err := pluginlogs.Register(plugin, borrowLogClient); err != nil {

@@ -7,17 +7,19 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/omniview/kubernetes/pkg/diag"
-	"github.com/omniview/kubernetes/pkg/utils"
-	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
-	"github.com/omniview/kubernetes/pkg/utils/loopback"
-	"github.com/omniview/kubernetes/pkg/utils/remoteerr"
-	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/portforward"
+
+	"github.com/omniview/kubernetes/pkg/diag"
+	resourceclients "github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/utils"
+	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
+	"github.com/omniview/kubernetes/pkg/utils/loopback"
+	"github.com/omniview/kubernetes/pkg/utils/remoteerr"
+	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 
 	logging "github.com/omniviewdev/plugin-sdk/log"
 	"github.com/omniviewdev/plugin-sdk/pkg/sdk"
@@ -30,10 +32,22 @@ import (
 // is to state.
 const localListenAddress = "localhost"
 
-func Register(plugin *sdk.Plugin) {
-	wf := &WorkloadResourceForwarder{}
-	portForwarders := map[string]networker.ResourceForwarder{
-		"k8s:/pods":                   &PodResourceForwarder{},
+// forwarders are the forwarders of each type that offers one. A forward is built from the kubeconfig as it is when it is opened, so each asks the connection
+// first.
+func forwarders(borrow resourceclients.Borrower) map[string]networker.ResourceForwarder {
+	guarded := func(next networker.ResourceForwarder) networker.ResourceForwarder {
+		return networker.ResourceForwarderFunc(func(ctx context.Context, pctx *types.PluginContext, opts networker.ResourcePortForwardHandlerOpts) (*networker.ForwarderResult, error) {
+			if pctx != nil && pctx.Connection != nil {
+				if err := borrow.RefuseMoved(ctx, pctx.Connection.ID); err != nil {
+					return nil, err
+				}
+			}
+			return next.ForwardResource(ctx, pctx, opts)
+		})
+	}
+	wf := guarded(&WorkloadResourceForwarder{})
+	return map[string]networker.ResourceForwarder{
+		"k8s:/pods":                   guarded(&PodResourceForwarder{}),
 		"k8s:/services":               wf,
 		"k8s:/replicationcontrollers": wf,
 		"k8s:apps/deployments":        wf,
@@ -42,10 +56,13 @@ func Register(plugin *sdk.Plugin) {
 		"k8s:apps/daemonsets":         wf,
 		"k8s:batch/jobs":              wf,
 	}
+}
+
+func Register(plugin *sdk.Plugin, borrow resourceclients.Borrower) {
 
 	// Register the capabilities
 	if err := networker.RegisterPlugin(plugin, networker.PluginOpts{
-		ResourceForwarders: portForwarders,
+		ResourceForwarders: forwarders(borrow),
 	}); err != nil {
 		panic(err)
 	}
