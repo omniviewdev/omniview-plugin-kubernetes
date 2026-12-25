@@ -93,6 +93,21 @@ func (f *nativeFlights) lead(ctx context.Context, key nativeFlightKey, call *nat
 	return call.page, call.err
 }
 
+// page reads one page of a list in full, up to one byte past limit, sharing the request with whoever asks the same at
+// the same time.
+func (p *nativeProvider) page(ctx context.Context, lane *nativeLane, direct nativeFetch, limit int64,
+	operation diag.ScanOperation, path, selector, continuation string) ([]byte, error) {
+	key := nativeFlightKey{lane: lane.key, path: path, selector: selector, continuation: continuation}
+	return p.flights.do(ctx, key, func(ctx context.Context) ([]byte, error) {
+		body, err := direct(ctx, operation, path, selector, continuation)
+		if err != nil {
+			return nil, err
+		}
+		defer body.Close()
+		return io.ReadAll(io.LimitReader(body, limit+1))
+	})
+}
+
 // fetcher lists through the lane's client. Identical requests in flight at the
 // same time are made once and the response is shared by the queries waiting for
 // it. A response is read in full, up to one byte more than the byte budget so
@@ -101,15 +116,7 @@ func (f *nativeFlights) lead(ctx context.Context, key nativeFlightKey, call *nat
 func (p *nativeProvider) fetcher(lane *nativeLane, client rest.Interface) nativeFetch {
 	direct := restFetch(client)
 	return func(ctx context.Context, operation diag.ScanOperation, path, selector, continuation string) (io.ReadCloser, error) {
-		key := nativeFlightKey{lane: lane.key, path: path, selector: selector, continuation: continuation}
-		page, err := p.flights.do(ctx, key, func(ctx context.Context) ([]byte, error) {
-			body, err := direct(ctx, operation, path, selector, continuation)
-			if err != nil {
-				return nil, err
-			}
-			defer body.Close()
-			return io.ReadAll(io.LimitReader(body, nativeMaxBytes+1))
-		})
+		page, err := p.page(ctx, lane, direct, nativeMaxBytes, operation, path, selector, continuation)
 		if err != nil {
 			return nil, err
 		}
