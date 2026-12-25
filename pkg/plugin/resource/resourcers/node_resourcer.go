@@ -104,10 +104,10 @@ func (n *NodeResourcer) GetActions(
 			},
 			ParamsSchema: &sdkaction.Schema{
 				Properties: map[string]sdkaction.SchemaProperty{
-					"gracePeriodSeconds": {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("-1"), Maximum: sdkaction.Number("9223372036854775807"), Description: "Default 30. -1 uses each pod's own grace period."},
-					"ignoreDaemonSets":   {Type: sdkaction.SchemaBoolean, Description: "Skips DaemonSet pods. Default: on."},
-					"deleteEmptyDirData": {Type: sdkaction.SchemaBoolean, Description: "If off, a pod with emptyDir stops the drain. Default: on."},
-					"force":              {Type: sdkaction.SchemaBoolean, Description: "Deletes pods that fail eviction at once, also against disruption budgets. Default: off."},
+					"gracePeriodSeconds": {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("-1"), Maximum: sdkaction.Number("9223372036854775807"), Default: json.RawMessage(`30`), Description: "-1 uses each pod's own grace period."},
+					"ignoreDaemonSets":   {Type: sdkaction.SchemaBoolean, Default: json.RawMessage(`true`), Description: "Skips DaemonSet pods."},
+					"deleteEmptyDirData": {Type: sdkaction.SchemaBoolean, Default: json.RawMessage(`true`), Description: "If off, a pod with emptyDir stops the drain."},
+					"force":              {Type: sdkaction.SchemaBoolean, Default: json.RawMessage(`false`), Description: "Deletes pods that fail eviction at once, also against disruption budgets."},
 				},
 				AdditionalProperties: new(false),
 			},
