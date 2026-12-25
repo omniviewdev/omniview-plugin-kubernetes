@@ -59,6 +59,10 @@ func scaleState(ctx context.Context, client *clients.ClientSet, input resource.A
 	field := resource.FieldState{Unit: "replicas"}
 	if replicas != nil {
 		field.Current = whole(*replicas)
+		// The window says the number and the unit together.
+		if *replicas == 1 {
+			field.Unit = "replica"
+		}
 	}
 	list, err := client.KubeClient.AutoscalingV2().HorizontalPodAutoscalers(namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {

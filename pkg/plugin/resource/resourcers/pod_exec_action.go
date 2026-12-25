@@ -2,6 +2,7 @@ package resourcers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -46,13 +47,15 @@ func podExecActionDescriptor() sdkaction.Descriptor {
 		},
 		ParamsSchema: &sdkaction.Schema{
 			Properties: map[string]sdkaction.SchemaProperty{
-				"command":   {Type: sdkaction.SchemaArray, Items: &sdkaction.SchemaProperty{Type: sdkaction.SchemaString}, Description: "Program and arguments; no shell is implied"},
-				"container": {Type: sdkaction.SchemaString, Description: "Container name; defaults to the pod's default container"},
+				"command":   {Type: sdkaction.SchemaArray, Items: &sdkaction.SchemaProperty{Type: sdkaction.SchemaString}, Description: "Program and arguments. No shell is implied."},
+				"container": {Type: sdkaction.SchemaString, Description: "The Pod's default container when none is named."},
 				"timeoutSeconds": {
 					Type:        sdkaction.SchemaInteger,
+					Title:       "Timeout (s)",
+					Default:     json.RawMessage(strconv.Itoa(podExecDefaultTimeoutSeconds)),
 					Minimum:     sdkaction.Number("1"),
 					Maximum:     sdkaction.Number(strconv.Itoa(podExecMaxTimeoutSeconds)),
-					Description: "Seconds before the stream is closed (default 30)",
+					Description: "Seconds before the stream is closed.",
 				},
 			},
 			Required:             []string{"command"},

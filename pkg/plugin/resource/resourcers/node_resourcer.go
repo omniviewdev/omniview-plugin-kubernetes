@@ -109,12 +109,12 @@ func (n *NodeResourcer) GetActions(
 			},
 			ParamsSchema: &sdkaction.Schema{
 				Properties: map[string]sdkaction.SchemaProperty{
-					"gracePeriodSeconds": {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("-1"), Maximum: sdkaction.Number("9223372036854775807"), Description: "Seconds that a pod has to stop. Default: each pod's own."},
-					"ignoreDaemonSets":   {Type: sdkaction.SchemaBoolean, Default: json.RawMessage(`true`), Description: "Skips DaemonSet pods."},
-					"deleteEmptyDirData": {Type: sdkaction.SchemaBoolean, Default: json.RawMessage(`true`), Description: "If off, a pod with emptyDir stops the drain."},
-					"force":              {Type: sdkaction.SchemaBoolean, Default: json.RawMessage(`false`), Description: "Deletes pods that fail eviction at once, also against disruption budgets. When a deletion is refused, the other pods still go."},
+					"gracePeriodSeconds": {Type: sdkaction.SchemaInteger, Title: "Grace period (s)", Minimum: sdkaction.Number("-1"), Maximum: sdkaction.Number("9223372036854775807"), Description: "Seconds that a pod has to stop. Default: each pod's own."},
+					"ignoreDaemonSets":   {Type: sdkaction.SchemaBoolean, Title: "Ignore DaemonSets", Default: json.RawMessage(`true`), Description: "Skips DaemonSet pods."},
+					"deleteEmptyDirData": {Type: sdkaction.SchemaBoolean, Title: "Delete emptyDir data", Default: json.RawMessage(`true`), Description: "If off, a pod with emptyDir stops the drain."},
+					"force":              {Type: sdkaction.SchemaBoolean, Title: "Force", Default: json.RawMessage(`false`), Description: "Deletes pods that fail eviction at once, also against disruption budgets. When a deletion is refused, the other pods still go."},
 					"evictUnowned":       {Type: sdkaction.SchemaBoolean, Title: evictUnownedTitle, Default: json.RawMessage(`false`), Description: "Nothing starts them again elsewhere. If off, such a pod stops the drain before anything is changed."},
-					"timeoutSeconds":     {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("1"), Maximum: sdkaction.Number(strconv.Itoa(drainLongest)), Default: json.RawMessage(strconv.Itoa(drainTimeout)), Description: "How long to wait for disruption budgets and for pods to stop."},
+					"timeoutSeconds":     {Type: sdkaction.SchemaInteger, Title: "Timeout (s)", Minimum: sdkaction.Number("1"), Maximum: sdkaction.Number(strconv.Itoa(drainLongest)), Default: json.RawMessage(strconv.Itoa(drainTimeout)), Description: "How long to wait for disruption budgets and for pods to stop."},
 				},
 				AdditionalProperties: new(false),
 			},
@@ -135,9 +135,9 @@ func (n *NodeResourcer) GetActions(
 			},
 			ParamsSchema: &sdkaction.Schema{
 				Properties: map[string]sdkaction.SchemaProperty{
-					"key":    {Type: sdkaction.SchemaString, MinLength: new(uint64(1)), Description: "Taint key"},
-					"value":  {Type: sdkaction.SchemaString, Description: "Taint value"},
-					"effect": {Type: sdkaction.SchemaString, Enum: []string{"NoSchedule", "PreferNoSchedule", "NoExecute"}, Description: "Taint effect"},
+					"key":    {Type: sdkaction.SchemaString, MinLength: new(uint64(1))},
+					"value":  {Type: sdkaction.SchemaString},
+					"effect": {Type: sdkaction.SchemaString, Enum: []string{"NoSchedule", "PreferNoSchedule", "NoExecute"}},
 				},
 				Required:             []string{"key", "effect"},
 				AdditionalProperties: new(false),
@@ -159,8 +159,8 @@ func (n *NodeResourcer) GetActions(
 			},
 			ParamsSchema: &sdkaction.Schema{
 				Properties: map[string]sdkaction.SchemaProperty{
-					"key":    {Type: sdkaction.SchemaString, MinLength: new(uint64(1)), Description: "Taint key to remove"},
-					"effect": {Type: sdkaction.SchemaString, Enum: []string{"NoSchedule", "PreferNoSchedule", "NoExecute"}, Description: "Taint effect to match (optional)"},
+					"key":    {Type: sdkaction.SchemaString, MinLength: new(uint64(1))},
+					"effect": {Type: sdkaction.SchemaString, Enum: []string{"NoSchedule", "PreferNoSchedule", "NoExecute"}},
 				},
 				Required:             []string{"key"},
 				AdditionalProperties: new(false),
