@@ -77,7 +77,7 @@ func TestNativeDeadlineWarnsForEveryNamespaceThatDidNotFinish(t *testing.T) {
 		api := newNativeFakeAPI(nativeAnswers)
 		provider := nativeTestProvider(t, api.RoundTrip)
 		pc := nativeSelectedPC()
-		query := nativeNamespaceQuery(pc, 6)
+		query := nativeNamespaceQuery(pc, 10)
 		// A first query shows that the API answers, so the next one reads
 		// namespaces in parallel.
 		if _, err := provider.query(pc, query); err != nil {
@@ -87,7 +87,7 @@ func TestNativeDeadlineWarnsForEveryNamespaceThatDidNotFinish(t *testing.T) {
 
 		// Now no list returns. Only as many as can be in flight are started; the
 		// rest never begin, and the deadline passes with nothing finished.
-		api.setServe(nativeHangsAt("ns-00", "ns-01", "ns-02", "ns-03", "ns-04", "ns-05"))
+		api.setServe(nativeHangsAt("ns-00", "ns-01", "ns-02", "ns-03", "ns-04", "ns-05", "ns-06", "ns-07", "ns-08", "ns-09"))
 		response, err := provider.query(pc, query)
 		if err != nil {
 			t.Fatal(err)
@@ -100,9 +100,9 @@ func TestNativeDeadlineWarnsForEveryNamespaceThatDidNotFinish(t *testing.T) {
 				t.Fatalf("statuses = %v", nativeStatuses(response))
 			}
 		}
-		want := []string{nativeDeadlineMessage, nativeDeadlineMessage, nativeDeadlineMessage, nativeDeadlineMessage, nativeDeadlineMessage, nativeDeadlineMessage}
+		want := slices.Repeat([]string{nativeDeadlineMessage}, 10)
 		if response.Complete || !slices.Equal(response.Warnings, want) {
-			t.Fatalf("complete=%v warnings=%v, want one warning for each of the 6 namespaces that did not finish", response.Complete, response.Warnings)
+			t.Fatalf("complete=%v warnings=%v, want one warning for each of the 10 namespaces that did not finish", response.Complete, response.Warnings)
 		}
 	})
 }

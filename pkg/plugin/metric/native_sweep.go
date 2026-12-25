@@ -9,8 +9,9 @@ import (
 	"github.com/omniview/kubernetes/pkg/diag"
 )
 
-// nativeParallelism is how many namespace lists one query keeps in flight.
-const nativeParallelism = 4
+// nativeParallelism is how many namespace lists one query keeps in flight. A connection's client makes 50 requests a
+// second, 100 at once, which eight in flight stay within unless each answers in under 160 ms.
+const nativeParallelism = 8
 
 // nativeNamespaceScan is one namespace's share of a query: the targets to join,
 // and what became of reading it.
