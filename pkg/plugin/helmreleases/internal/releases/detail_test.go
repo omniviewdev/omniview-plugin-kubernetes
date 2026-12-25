@@ -112,6 +112,7 @@ func TestDescribeBoundsHistory(t *testing.T) {
 }
 
 func TestDescribeStopsAtTheSharedBudget(t *testing.T) {
+	t.Parallel()
 	items := []v1.Secret{stored(t, 9, nil)}
 	for i := range 5 {
 		items = append(items, stored(t, i+1, map[string]any{"manifest": strings.Repeat("a", maxExpanded-4096)}))

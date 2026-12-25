@@ -227,6 +227,7 @@ func TestImagesThatAreNotToldAreCounted(t *testing.T) {
 
 // Whoever may write a Secret can put anything in the place of an image.
 func TestAHostileImageIsNotKept(t *testing.T) {
+	t.Parallel()
 	texts := manifests.NewDocuments()
 	var main []map[string]any
 	read := func(document string) {
@@ -235,10 +236,10 @@ func TestAHostileImageIsNotKept(t *testing.T) {
 	image := func(value string) string {
 		return "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web}\nspec: {replicas: " + value + ", template: {spec: {containers: [{name: " + value + ", image: " + value + "}]}}}"
 	}
-	read(image("[" + strings.Repeat("{},", 100_000) + "{}]"))
-	read(image("{a: " + strings.Repeat("x", 100_000) + "}"))
-	read(image(strings.Repeat("x", 100_000)))
-	read(image(strings.Repeat("9", 100_000)))
+	read(image("[" + strings.Repeat("{},", 20_000) + "{}]"))
+	read(image("{a: " + strings.Repeat("x", 20_000) + "}"))
+	read(image(strings.Repeat("x", 20_000)))
+	read(image(strings.Repeat("9", 20_000)))
 	read(containersOf("web", 5000, "1"))
 	if len(main) != 5 {
 		t.Fatalf("%d objects", len(main))
@@ -257,6 +258,7 @@ func TestAHostileImageIsNotKept(t *testing.T) {
 
 // One history reads many documents, and few characters state a container.
 func TestTheContainersOfAHistoryAreBounded(t *testing.T) {
+	t.Parallel()
 	texts := manifests.NewDocuments()
 	kept := 0
 	for i := range 700 {

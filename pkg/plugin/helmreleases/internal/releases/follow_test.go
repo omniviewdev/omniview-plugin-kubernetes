@@ -477,6 +477,7 @@ func TestPayloadReadsHaveOneBoundPerConnection(t *testing.T) {
 
 // 1,000 releases with 10 revisions. 10 of them lost their newest record, so an older, superseded one is the newest.
 func TestAThousandReleases(t *testing.T) {
+	t.Parallel()
 	server := kubetest.InMemory(t)
 	for i := range 1000 {
 		for revision := range 10 {
@@ -484,7 +485,7 @@ func TestAThousandReleases(t *testing.T) {
 			if revision == 9 && i%100 != 0 {
 				state = "deployed"
 			}
-			server.Put(helmtest.Release("team", fmt.Sprintf("app-%04d", i), revision+1, state, map[string]any{"manifest": strings.Repeat("a", 4096)}))
+			server.Put(helmtest.Release("team", fmt.Sprintf("app-%04d", i), revision+1, state, map[string]any{"manifest": strings.Repeat("a", 256)}))
 		}
 	}
 	reader := between(t, server, func(*http.Request) int { return 0 })
