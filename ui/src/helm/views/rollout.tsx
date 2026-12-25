@@ -49,10 +49,11 @@ function podFace(pod: RolloutPod): Face {
     case 'unknown': return face('stopped', 'Unknown');
   }
 }
-/** The Pod that a person looks for: one that fails, else one that runs and does not get ready. */
-const worstIn = ({ current, previous }: RolloutItem) => { const all = [...current.items, ...previous?.items ?? []]; return all.find(isBad) ?? all.find(({ word }) => word === 'notReady'); };
+/** The Pod that says why. While the run works, one that is not ready yet says nothing: nearly each Pod is that at first. Once the run ended because its workload did not get ready, it is the reason. */
+const worstIn = ({ id, current, previous }: RolloutItem, { outcome }: LiveRun) => { const all = [...current.items, ...previous?.items ?? []]; return all.find(isBad) ?? (outcome?.notReady.includes(id) ? all.find(({ word }) => word === 'notReady') : undefined); };
 const failingIn = ({ current, previous }: RolloutItem) => current.failing + (previous?.failing ?? 0);
-export const isFailing = (rollout: Rollout | undefined) => rollout?.items.some(item => failingIn(item) > 0) === true;
+/** The Pods say why the run fails, or failed. */
+export const explains = (run: LiveRun) => run.rollout?.items.some(item => failingIn(item) > 0 || worstIn(item, run)) === true;
 
 /** Each workload that is not ready, those that fail first: `Deployment web 140/200, 8 failing`. */
 export const notReadyIn = (rollout: Rollout | undefined): readonly string[] => (rollout?.items ?? []).filter(({ hook, current }) => !hook && current.ready < current.desired).sort((a, b) => Number(failingIn(b) > 0) - Number(failingIn(a) > 0))
@@ -159,7 +160,7 @@ function openNow(open: Open, item: RolloutItem | undefined): Open | undefined {
   if (sides.some(({ items, total }) => total > items.length) || open.went) return open;
   return open.byHand ? { ...open, went: true } : undefined;
 }
-/** Every workload that the run waits for, and every hook that made Pods. The first that fails is open, with its Pod, and stays open: a person reads it. */
+/** Every workload that the run waits for, and every hook that made Pods. Nothing opens by itself before a Pod fails. The first that does opens, with its workload, and stays: a person reads it. One that fails later only says so in its row. */
 export function RolloutView({ run, rollout: { at, items, needs, partial, more }, release, connection, now: moment, act }: Props) {
   const over = run.ended !== undefined, now = over ? at : moment;
   const [chosen, choose] = useState<Readonly<Record<string, boolean>>>({}), [unfolded, unfold] = useState<readonly string[]>([]);
@@ -167,12 +168,10 @@ export function RolloutView({ run, rollout: { at, items, needs, partial, more },
   const [held, hold] = useState<Readonly<Record<string, Open | null>>>({});
   const pods: Record<string, Open | null> = {};
   for (const [id, open] of Object.entries(held)) { const next = open && openNow(open, items.find(item => item.id === id)); if (next !== undefined) pods[id] = next; }
-  const bad = [...items].sort((a, b) => Number(failingIn(b) > 0) - Number(failingIn(a) > 0)), worst = Object.keys(pods).length ? undefined : bad.find(worstIn);
-  if (worst) pods[worst.id] = openOf(worstIn(worst)!, false);
+  const bad = [...items].sort((a, b) => Number(failingIn(b) > 0) - Number(failingIn(a) > 0)), worst = Object.keys(pods).length ? undefined : bad.find(item => worstIn(item, run));
+  if (worst) pods[worst.id] = openOf(worstIn(worst, run)!, false);
   if (Object.keys(pods).length !== Object.keys(held).length || Object.entries(pods).some(([id, open]) => open !== held[id])) hold(pods);
-  // Where nothing fails, what still moves is what a person looks for.
-  const first = worst ?? (unfolded.length ? undefined : bad.find(({ current }) => current.ready < current.desired));
-  if (first && !unfolded.includes(first.id)) unfold([...unfolded, first.id]);
+  if (worst && !unfolded.includes(worst.id)) unfold([...unfolded, worst.id]);
   const ordered = useKept(bad.map(({ id }) => id), Object.values(pods).some(Boolean)).map(id => items.find(item => item.id === id)!);
   return <div className={styles.rollout} role="group" aria-label="Rollout">
     {(over || partial) && <div className={styles.side}><span className={styles.facts}>{over && <Status role="stopped">{`As of ${clock(at, true)}`}</Status>}{needs ? <Status role="attention">{`Needs ${needs}`}</Status> : partial && <Status role="attention">Not all read</Status>}</span></div>}

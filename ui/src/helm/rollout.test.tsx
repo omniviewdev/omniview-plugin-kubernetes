@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render } from '@testing-library/react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import fromStart from './answers/crashing-from-start.json';
 import crashing from './answers/crashing.json';
 import * as answers from './answers/rollback';
 import * as upgrades from './answers/upgrade';
@@ -53,6 +54,47 @@ const other = (current: object) => ({ ...web(current), id: 'apps/Deployment//wor
 const click = (name: string) => { fireEvent.click([...document.querySelectorAll('tbody tr')].find(row => row.textContent.includes(name))!); };
 beforeEach(() => { told.evidence = {}; opened.length = 0; });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+describe('what opens by itself', () => {
+  it('is nothing until a Pod of a real run fails, then that one, and nothing else after it', () => {
+    const page = show(seen(fromStart[0]!.items));
+    let first: string | undefined;
+    for (const { items } of fromStart) {
+      page.rerender(pageOf(seen(items)));
+      first ??= items.flatMap(item => item.new.items).find(({ word }) => word === 'failing')?.name;
+      expect([...new Set(opened.map(name => name.replace(', previous', '')))]).toEqual(first ? [first] : []);
+      expect(parts().filter(part => part.startsWith('▾')).map(part => part.slice(2))).toEqual(first ? ['Deployment crash'] : []);
+    }
+    expect(first).toBeDefined();
+  });
+
+  it('is not a Pod that is not ready yet, and is the first that crashes also when the page was there before', () => {
+    const page = show(seen([other(side(0, 1, [pod('worker-a', 'notReady')])), web(side(0, 1, [pod('web-a', 'starting')]))]));
+    expect(opened).toEqual([]);
+    expect(parts().every(part => part.startsWith('▸'))).toBe(true);
+    page.rerender(pageOf(seen([other(side(1, 1, [pod('worker-a', 'ready')])), web(side(0, 1, [crash('web-a')]))])));
+    expect(opened).toEqual(['web-a, previous']);
+  });
+
+  it('is the Pod that never got ready where the run failed and none crashed', () => {
+    const items = [web(side(0, 1, [pod('web-a', 'notReady')]))], page = show(seen(items));
+    expect(opened).toEqual([]);
+    page.rerender(pageOf(seen(items), 'failed'));
+    expect(opened).toEqual(['web-a']);
+  });
+
+  it('is nothing where a person opened a Pod first, and a workload that fails says so in its row', () => {
+    const page = show(seen([web(side(1, 1, [pod('web-a', 'ready')])), other(side(0, 1, [pod('worker-a', 'starting')]))]));
+    fireEvent.click(view()!.querySelector('h3 button')!);
+    click('web-a');
+    const marked = () => view()!.querySelectorAll('[aria-label^="Pods of worker"] [data-ov-tone="error"]').length;
+    expect(marked()).toBe(0);
+    page.rerender(pageOf(seen([web(side(1, 1, [pod('web-a', 'ready')])), other(side(0, 1, [crash('worker-a')]))])));
+    expect(opened).toEqual(['web-a']);
+    expect(parts()).toEqual(['▾ Deployment web', '▸ Deployment worker']);
+    expect(marked()).toBe(1);
+  });
+});
 
 describe('the open Pod', () => {
   it('stays through two minutes of Pods that really crash in turn, and nothing above it moves', () => {
@@ -170,12 +212,12 @@ describe('the Pods of a run', () => {
 
   it('says that a probe failed only when an event says so', () => {
     const items = [web(side(0, 1, [pod('web-new', 'notReady', { container: 'app' })]))];
-    show(seen(items));
+    show(seen(items), 'failed');
     expect(said()).toContain('Not ready');
     expect(said()).not.toContain('Probe failed');
     cleanup();
     told.evidence = { events: [{ id: 'one', at: Date.parse(NOW), severity: 'warning', reason: 'Unhealthy', message: 'Readiness probe failed: connection refused', count: 25 }] };
-    show(seen(items));
+    show(seen(items), 'failed');
     expect(said()).toContain('Probe failed');
     expect(said()).toContain('connection refused');
     expect(said()).toContain('×25');
@@ -207,6 +249,7 @@ describe('the Pods of a run', () => {
 
   it('has one list where nobody can tell new from old', () => {
     show(seen([web(side(1, 2, [pod('web-a', 'ready'), pod('web-b', 'starting')]), null, { sided: false })]));
+    fireEvent.click(view()!.querySelector('h3 button')!);
     expect(podRows('Pods')).toHaveLength(2);
     expect(document.querySelector('[aria-label="New Pods"]')).toBeNull();
   });

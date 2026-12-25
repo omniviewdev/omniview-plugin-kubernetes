@@ -4,7 +4,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import type { Connection, ReleaseName } from './facts';
 import { glyphOf } from './objects';
 import { appliedIn, brief, focusOf, nameOfStep, nounOf, plannedWord, refIn, runFace, spent, stepFace, type LiveRun, type Phase, type RunStep, type StepState } from './operations';
-import { isFailing, RolloutView, type RolloutAct } from './rollout';
+import { explains, RolloutView, type RolloutAct } from './rollout';
 import styles from './views.module.css';
 import { clock, face, statusProps, type Face } from './words';
 
@@ -101,7 +101,7 @@ export function Explorer({ run, ...rest }: ExplorerProps) {
 function Steps({ run, release, connection, now, lost, act, aside }: ExplorerProps) {
   const rollout = run.rollout && (run.rollout.items.length > 0 || run.rollout.partial) ? run.rollout : undefined;
   // The Pods come first while something waits for them, and where one of them is why it failed.
-  const [picked, setMode] = useState<'rollout' | 'events' | 'timing'>(), sought = isFailing(rollout) || run.waiting !== undefined || run.steps.some(({ kind, state }) => state === 'active' && (kind === 'wait' || kind === 'hook')), mode = rollout ? picked ?? (sought ? 'rollout' : 'events') : picked === 'timing' ? 'timing' : 'events';
+  const [picked, setMode] = useState<'rollout' | 'events' | 'timing'>(), sought = explains(run) || run.waiting !== undefined || run.steps.some(({ kind, state }) => state === 'active' && (kind === 'wait' || kind === 'hook')), mode = rollout ? picked ?? (sought ? 'rollout' : 'events') : picked === 'timing' ? 'timing' : 'events';
   const [selected, setSelected] = useState<string>(), [query, setQuery] = useState('');
   const [folded, setFolded] = useState<readonly string[]>();
   const list = useMemo(() => stagesOf(run), [run]);
