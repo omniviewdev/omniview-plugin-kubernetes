@@ -289,6 +289,9 @@ func (m mirroring) Write(p []byte) (int, error) {
 func (m mirroring) Flush() { m.ResponseWriter.(http.Flusher).Flush() }
 
 func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Go sends a read again by itself when its connection was used before, and the loss of its answer is not seen. Which
+	// connection a request gets depends on the load, so each has one of its own.
+	w.Header().Set("Connection", "close")
 	path := strings.Trim(r.URL.Path, "/")
 	if at, ok := strings.CutPrefix(path, "apis/"+mirrored+"/"); ok && a.mirror {
 		body, _ := io.ReadAll(r.Body)

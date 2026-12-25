@@ -538,6 +538,30 @@ func TestAHistoryThatDoesNotGoIsTold(t *testing.T) {
 	expect(t, []any{l.goesAway(l.plansAway(awayOptions()))["state"], l.status(1), l.status(2)}, []any{succeeded, "none", "none"})
 }
 
+func TestAnUninstallThatCannotStoreItsEndOffersARecovery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l, given := hardAway(t, true)
+		next, ended := l.on, false
+		l.on = func(w http.ResponseWriter, r *http.Request, it call) bool {
+			ended = ended || it.String() == "delete configmaps b" && !it.dry
+			if ended && it.String() == "update secrets "+keyOf("web", 2) {
+				answer(w, 503, problem(503, "ServiceUnavailable", "PRIVATE"))
+				return true
+			}
+			return next(w, r, it)
+		}
+		_, _ = l.Uninstall(t.Context(), l.api, shop, given)
+		<-l.Run(shop).done
+		run := l.seen()
+		expect(t, []any{run["state"], outcomeOf(run)["code"], l.status(2), run["recovery"]}, []any{failed, "clusterLost", "uninstalling", map[string]any{"possible": true}})
+		l.on = nil
+		answer, err := l.PlanRecovery(t.Context(), l.api, shop, "")
+		if err != nil || answer["ready"] != true {
+			t.Fatal(answer["checks"], err)
+		}
+	})
+}
+
 func TestAHalfUninstalledReleaseCanBeRecovered(t *testing.T) {
 	l := lab{newAPI(t), New()}
 	l.record(1, common.StatusUninstalling, second)
