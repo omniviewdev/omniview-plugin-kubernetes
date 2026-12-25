@@ -438,7 +438,6 @@ func (l lab) nth(n int, do func(http.ResponseWriter, call)) *atomic.Value {
 // A run is stopped at each of its requests, and loses the answer of each. The loops share the processors, each case in a
 // bubble of its own: one loop alone waits for one goroutine most of the time.
 func TestEveryRequest(t *testing.T) {
-	patiently(t, 300*time.Millisecond)
 	for name, loop := range map[string]func(*testing.T){
 		"stop of a rollback": stopRollback, "stop of an upgrade": stopUpgrade, "stop of an install": stopInstall, "stop of an uninstall": stopUninstall,
 		"answers of a rollback": loseRollback, "answers of an upgrade": loseUpgrade, "answers of an install": loseInstall, "answers of an uninstall": loseUninstall,
