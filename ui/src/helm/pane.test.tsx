@@ -26,13 +26,13 @@ const header = (open: readonly string[]) => renderHook(() => helmPane.useHeader!
 beforeEach(() => { host.asked = []; host.pending = false; host.state = { phase: 'ready', coverage: 'complete' }; host.data = [release('a', 'failed'), release('b', 'failed'), release('c', 'pending-upgrade'), release('d', 'deployed')]; });
 afterEach(cleanup);
 
-const charts = { id: 'helm-charts-group', label: 'Charts', children: [{ label: 'Sources', page: 'helm-sources' }] };
-it('has the releases of the open cluster, and where no cluster is open only what belongs to none', () => {
-  const [cluster, ...others] = nodes('pods', ['helm-cluster']);
-  expect(others).toMatchObject([charts]);
+it('has the releases of the open cluster and the charts to choose from, and nothing where no cluster is open, because no page of it is read without one', () => {
+  const [cluster, charts, ...others] = nodes('pods', ['helm-cluster']);
+  expect(others).toEqual([]);
+  expect(charts).toMatchObject({ label: 'Charts', children: [{ label: 'Catalog', page: 'helm-charts' }, { label: 'Sources', page: 'helm-sources' }] });
   expect(cluster).toMatchObject({ label: 'This cluster', expanded: true });
   expect(cluster?.children?.map(({ label, count }) => [label, count])).toEqual([['Releases', 4], ['Needs attention', 2], ['Running', 1]]);
-  expect(tree('landing', [])).toMatchObject({ state: 'ready', nodes: [charts] });
+  expect(tree('landing', [])).toEqual({ state: 'ready', nodes: [] });
 });
 
 it('says why there is no tree, and never that there is nothing', () => {
@@ -43,10 +43,10 @@ it('says why there is no tree, and never that there is nothing', () => {
   host.state = { phase: 'failed' };
   expect(opened()).toEqual({ state: 'unavailable', reason: 'failed' });
   host.state = { phase: 'loading' };
-  expect(opened()).toMatchObject({ state: 'ready', nodes: [{ children: [{ label: 'Releases', count: null }] }, charts] });
+  expect(opened()).toMatchObject({ state: 'ready', nodes: [{ children: [{ label: 'Releases', count: null }] }, { label: 'Charts' }] });
   host.pending = true;
   expect(opened()).toEqual({ state: 'loading' });
-  expect(tree('landing', [])).toMatchObject({ state: 'ready', nodes: [charts] });
+  expect(tree('landing', [])).toEqual({ state: 'ready', nodes: [] });
 });
 
 it('keeps the releases of a read that failed after it answered', () => {

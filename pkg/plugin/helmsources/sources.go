@@ -247,6 +247,27 @@ func (m *Manager) Registries() []Registry {
 	return out
 }
 
+// Whole answers the address of a chart in a registry for one that begins with the id of a source, in which a part of the
+// path can be masked. The answer goes to no window and no agent. ok is false when no source has the id.
+func (m *Manager) Whole(reference string) (whole string, ok bool) {
+	if !strings.Contains(reference, mask) {
+		return reference, true
+	}
+	list, _, err := m.all()
+	if err != nil {
+		return "", false
+	}
+	for _, source := range list {
+		if source.kind != registryKind {
+			continue
+		}
+		if chart, found := strings.CutPrefix(reference, "oci://"+strings.TrimPrefix(source.id, "oci:")+"/"); found {
+			return "oci://" + source.place() + "/" + chart, true
+		}
+	}
+	return "", false
+}
+
 // Access is how a chart in a registry is fetched.
 type Access struct {
 	// Entry has the certificates of the closest source above it. It is nil when no source has it.

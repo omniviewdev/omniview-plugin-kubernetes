@@ -134,6 +134,7 @@ var allowed = map[string]map[string]string{
 		"plugin/helm/chart_search.go":              helmSettings,
 		"plugin/helm/source.go":                    helmSettings,
 		"plugin/helm/repo_resourcer.go":            helmSettings,
+		"plugin/helm/configured.go":                helmSettings,
 		"plugin/helmsources/actions.go":            helmSettings,
 		"plugin/helmsources/ask.go":                helmSettings,
 		"plugin/helmsources/follow.go":             helmSettings,

@@ -1,0 +1,91 @@
+import { EmptyState, Field, LoadingBody, PageHeader, RichSelect, Stack, TabPanel, Tabs, Text, TextInput, ViewFrame, WorkspaceToolbar } from '@omniviewdev/kit';
+import { useState, type ReactNode } from 'react';
+
+import { versionFault } from '../views/choice';
+import type { Params } from '../views/facts';
+import { age } from '../views/words';
+
+import type { Answer, Asking } from './ask';
+import styles from './charts.module.css';
+import { Files } from './files';
+import { Crds, Dependencies, Images } from './lists';
+import { isMasked, sourceLabel, stateWords, type ChartVersions, type Contents } from './model';
+import { Fault, KubeFit } from './parts';
+import { Readme } from './readme';
+import type { ChartTab } from './shows';
+import { Values } from './values';
+import { Versions } from './versions';
+
+export type ChartAct = {
+  readonly listAgain: () => void; readonly readAgain: () => void;
+  readonly choose: (version: string) => void;
+  /** The same tab with other parameters. */
+  readonly change: (next: Params) => void;
+  /** Another tab, with parameters of its own alone. */
+  readonly at: (next: Params) => void;
+  readonly openCatalog: (params?: Params) => void; readonly install?: (() => void) | undefined; readonly copyReference: () => Promise<void>;
+};
+type ViewProps = Pick<Asking, 'plugin' | 'charts' | 'chart' | 'version'> & {
+  readonly listing: Answer<ChartVersions> | undefined; readonly reading: Answer<Contents> | undefined; readonly now: string; readonly tab: ChartTab; readonly params: Params; readonly act: ChartAct;
+};
+
+/** An exact version, for a registry that does not say which it has. */
+function VersionField({ version, choose }: { readonly version: string; readonly choose: ChartAct['choose'] }) {
+  const [typed, type] = useState(version), next = typed.trim(), wrong = next ? versionFault(next) : undefined, go = () => { if (next && !wrong && next !== version) choose(next); };
+  return <div className={styles.version}>
+    <Field label="Version" layout="stacked" message={wrong ? { kind: 'error', text: wrong } : undefined}><TextInput width="fill" mono placeholder="1.0.0" value={typed} invalid={wrong !== undefined} onValueChange={type} onCommit={go} onBlur={go} /></Field>
+  </div>;
+}
+
+function VersionBar({ version, listing, reading, act }: Pick<ViewProps, 'version' | 'listing' | 'reading' | 'act'>) {
+  const versions = listing?.state === 'ready' ? listing.value : undefined, contents = reading?.state === 'ready' ? reading.value : undefined, own = versions?.items.find(item => item.version === version);
+  const known = contents ?? (own && { fits: own.fits, kube: own.kube, cluster: undefined });
+  return <WorkspaceToolbar label="Version" end={version && versions && versions.state !== 'ready' && <Text tone="muted">{`Versions: ${stateWords[versions.state].toLowerCase()}`}</Text>}>
+    {versions?.items.length ? <div className={styles.version}><RichSelect label="Version" value={version} onValueChange={act.choose} options={[
+      ...(own || !version ? [] : [{ value: version, label: version, description: 'Not listed' }]),
+      ...versions.items.map(item => ({ value: item.version, label: item.version, description: [item.app && `App ${item.app}`, item.installed > 0 && 'Installed', item.deprecated && 'Deprecated', item.fits === 'no' && `Needs ${item.kube}`].filter(Boolean).join(' · ') || undefined }))]} /></div>
+      : listing?.state === 'reading' ? <Text tone="muted">Reading versions</Text> : <VersionField key={version} version={version} choose={act.choose} />}
+    {known && version && <KubeFit fits={known.fits} kube={known.kube} cluster={known.cluster} />}
+  </WorkspaceToolbar>;
+}
+
+export function ChartView({ chart, version, listing, reading, now, tab, params, plugin, charts, act }: ViewProps) {
+  const contents = reading?.state === 'ready' ? reading.value : undefined, versions = listing?.state === 'ready' ? listing.value : undefined, own = versions?.items.find(item => item.version === version);
+  const [copied, say] = useState<{ readonly version: string; readonly word: string }>();
+  const { source, name } = chart, asking: Asking = { plugin, charts, chart, version, digest: contents?.digest, readAgain: act.readAgain };
+  const templates = contents?.files.filter(({ kind }) => kind === 'template' || kind === 'notes').length;
+  const strip = <Tabs id="chart" label={`Sections of ${name}`} selected={tab} onSelect={next => { act.at({ tab: next === 'readme' ? undefined : next }); }} tabs={[
+    { id: 'readme', label: 'Readme' }, { id: 'values', label: 'Values' }, { id: 'templates', label: 'Templates', count: templates }, { id: 'dependencies', label: 'Dependencies', count: contents?.dependencies.length },
+    { id: 'crds', label: 'CRDs', count: contents?.crds.length }, { id: 'images', label: 'Images', count: contents?.images.length }, { id: 'versions', label: 'Versions', count: versions?.state === 'ready' ? versions.total : undefined }]} />;
+  // What a registry or an index did not list can still be read by its exact version, so the two fail apart.
+  const body = (draw: (contents: Contents) => ReactNode) => contents ? draw(contents)
+    : reading?.state === 'failed' ? <Fault refused={reading.refused} source={source} retry={act.readAgain} />
+    : listing?.state === 'failed' && !version ? <Fault refused={listing.refused} source={source} retry={act.listAgain} />
+    : version || listing?.state === 'reading' ? <LoadingBody label="Chart" columns={2} />
+    : versions && versions.state !== 'ready' ? <EmptyState icon={versions.state === 'notListed' ? 'archive' : 'triangle-alert'} title={versions.state === 'notListed' ? 'Enter a version' : versions.state === 'notFound' ? 'Chart not found' : stateWords[versions.state]} action={versions.state === 'notListed' ? undefined : { label: 'Retry', icon: 'refresh', onSelect: act.listAgain }} />
+    : <EmptyState icon="archive" title="No versions" />;
+  const drawn = () => {
+    switch (tab) {
+      case 'values': return body(value => <Values asking={asking} contents={value} field={params.field} />);
+      case 'templates': return body(value => <Files asking={asking} contents={value} file={params.file} open={file => { act.change({ file }); }} />);
+      case 'dependencies': return body(value => <Dependencies contents={value} />);
+      case 'crds': return body(value => <Crds contents={value} chart={chart} version={version} />);
+      case 'images': return body(value => <Images contents={value} chart={chart} version={version} />);
+      case 'versions': return <Versions asking={asking} listing={listing} from={params.from} now={now} act={act} />;
+      default: return body(value => <Readme asking={asking} contents={value} versions={versions} published={own?.created} now={now} />);
+    }
+  };
+  if (!source || !name) return <EmptyState icon="archive" title="No chart chosen" action={{ label: 'Open catalog', onSelect: () => { act.openCatalog(); } }} />;
+  const library = contents?.library === true;
+  return <ViewFrame label={`Chart ${name}`} resetKey={tab} fill={tab === 'versions' ? !params.from && (versions?.items.length ?? 0) > 0 : (tab === 'values' || tab === 'templates') && contents !== undefined} tabs={strip} header={<Stack gap={12}>
+    <PageHeader title={name} subtitle={contents?.about} tile={{ icon: 'archive', tone: 'blue' }} path={[{ label: 'Chart catalog', onSelect: () => { act.openCatalog(); } }, { label: sourceLabel(source), onSelect: () => { act.openCatalog({ source }); } }, { label: name }]}
+      state={contents?.deprecated || own?.deprecated ? { role: 'attention', label: 'Deprecated' } : undefined}
+      facts={[{ text: sourceLabel(source), icon: 'database' }, ...(contents?.app ?? own?.app ? [{ text: `App ${contents?.app ?? own?.app}` }] : []), ...(library ? [{ text: 'Library' }] : []), ...(own?.created ? [{ text: `${age(own.created, now)} old`, icon: 'clock' as const }] : [])]}
+      commands={{ primary: { id: 'install', label: 'Install…', icon: 'plus', disabledReason: library ? 'Library chart' : !contents ? 'Chart not read' : act.install ? undefined : 'Not here', onSelect: () => { act.install?.(); } },
+        // The Helm client cannot use an address with a masked part.
+        secondary: version && !isMasked(source) ? [{ id: 'copy', label: copied?.version === version ? copied.word : 'Copy reference', icon: 'copy', onSelect: () => { act.copyReference().then(() => { say({ version, word: 'Copied' }); }, () => { say({ version, word: 'Copy failed' }); }); } }] : undefined }} />
+    <VersionBar version={version} listing={listing} reading={reading} act={act} />
+  </Stack>}>
+    <TabPanel id="chart" selected={tab}>{drawn()}</TabPanel>
+  </ViewFrame>;
+}

@@ -53,6 +53,10 @@ func Worker() bool {
 		switch m.Do {
 		case toRead:
 			m.read()
+		case toDescribe:
+			m.describe()
+		case toDiffer:
+			m.differ()
 		case toIndex, toNames:
 			m.index()
 		default:
@@ -76,7 +80,9 @@ type task struct {
 	// File is the index to read, on this machine.
 	File string
 	// Package is the fetched chart. Without one, the chart of Base is taken.
-	Package   []byte
+	Package []byte
+	// Former is another version of it, when two are compared.
+	Former    []byte
 	Source    Source
 	Base      formerRevision
 	Values    string
@@ -114,6 +120,9 @@ type made struct {
 	NotesTold string
 	// Contents is the answer when a chart is only read.
 	Contents Contents
+	// About and Difference are the answers when somebody looks into charts.
+	About      *Package
+	Difference *Difference
 	// Index and Names are the answers for an index, and Refused is why there is none.
 	Index   json.RawMessage
 	Names   []string

@@ -1,6 +1,7 @@
 import type { PaneContextV1, SidebarContextV1, SidebarNodeV1, SidebarPaneHeaderV1, SidebarPaneV1, TreeV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useLayoutEffect, useMemo, useSyncExternalStore } from 'react';
 
+import { CHARTS_PAGE } from './charts/model';
 import { ALL_NAMESPACES, homeIn, isLandingPage, useChosenConnection, useNamespaceScope } from './host';
 import { INSTALL_PAGE, RELEASE_PAGE, RELEASE_VISUAL, releasePages, RELEASES_PAGE } from './releases';
 import { clusterEntries, summaryOf, useHelm, useHelmClosed, type Told } from './sidebar';
@@ -20,16 +21,14 @@ const groups: readonly Group[] = [
     { id: 'helm-versions', label: 'Chart versions', icon: 'list-ordered', page: 'helm-versions' },
     { id: 'helm-updates', label: 'Updates', icon: 'refresh', page: 'helm-all-releases', params: { newer: 'elsewhere' } },
   ] },
-  { id: 'helm-charts-group', label: 'Charts', icon: 'archive', everywhere: true, entries: [
-    { id: 'helm-charts', label: 'Catalog', icon: 'archive', page: 'helm-charts' },
-    { id: 'helm-kept', label: 'Kept offline', icon: 'hard-drive-download', page: 'helm-charts', params: { kept: 'Yes' } },
-    { id: 'helm-sources', label: 'Sources', icon: 'database', page: 'helm-sources' },
+  // The host reads nothing for a page without a connection, so these stand in a cluster alone.
+  { id: 'helm-charts-group', label: 'Charts', icon: 'archive', entries: [
+    { id: CHARTS_PAGE, label: 'Catalog', icon: 'archive', page: CHARTS_PAGE },
+    { id: SOURCES_PAGE, label: 'Sources', icon: 'database', page: SOURCES_PAGE },
   ] },
   { id: 'helm-running', label: 'Running', icon: 'activity', everywhere: true, entries: [{ id: 'helm-runs', label: 'Operations', icon: 'activity', page: 'helm-runs' }] },
 ];
-const pages: ReadonlySet<string> = new Set([RELEASES_PAGE, RELEASE_PAGE, SOURCES_PAGE]);
-/** Whether the module has a page of this name yet. */
-export const hasPage = (page: string) => pages.has(page);
+const pages: ReadonlySet<string> = new Set([RELEASES_PAGE, RELEASE_PAGE, CHARTS_PAGE, SOURCES_PAGE]);
 
 const treeOf = (told: Told | undefined, inCluster: boolean, open?: ReleaseName): readonly SidebarNodeV1[] => groups.flatMap(({ entries, everywhere, ...group }) => {
   const drawn = inCluster || everywhere ? entries.filter(({ page }) => pages.has(page)) : [];

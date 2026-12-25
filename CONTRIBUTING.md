@@ -314,6 +314,9 @@ Streaming rollout diagnostics identify the failed operation without logging each
 Helm action diagnostics record admission and execution, including release configuration and run
 phases. Failures report safe classifications and recognized Kubernetes status reasons when available;
 they do not record raw errors, action parameters, commands, output, credentials or resource contents.
+The chart catalog searches the repository indexes that Helm keeps on this computer, without a request
+to a repository or to the cluster. An index above 32 MiB is not read. Charts are opened in a process of
+their own.
 Interactive Pod exec diagnostics cover setup and stream lifecycle; native terminal execution after
 handoff is outside the plugin's visibility.
 

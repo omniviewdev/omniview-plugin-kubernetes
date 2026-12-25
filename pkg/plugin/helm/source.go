@@ -46,7 +46,11 @@ func FetchChart(ctx context.Context, ref host.ChartRef) (host.Package, error) {
 		return host.Package{}, resource.NewError("UNAVAILABLE", "The list of repositories of the Helm client cannot be read.")
 	}
 	if ref.Reference != "" {
-		return fetchFromRegistry(ctx, file, nil, nil, ref.Reference, ref.Version, ref.Reference)
+		whole, ok := sourceList.Whole(ref.Reference)
+		if !ok {
+			return host.Package{}, chartRefusal("NOT_FOUND", "reference", "This registry is not in the list of chart sources any more.")
+		}
+		return fetchFromRegistry(ctx, file, nil, nil, whole, ref.Version, ref.Reference)
 	}
 	entry := file.Get(ref.Repository)
 	if entry == nil {
@@ -72,7 +76,12 @@ func FetchChart(ctx context.Context, ref host.ChartRef) (host.Package, error) {
 	if found == nil || len(found.URLs) == 0 {
 		return host.Package{}, chartRefusal("NOT_FOUND", "version", "The index of this repository has no such version of the chart. Refresh the repository.")
 	}
-	address, err := repo.ResolveReferenceURL(entry.URL, found.URLs[0])
+	return fetchIndexed(ctx, file, entry, ref, found.URLs[0], found.Digest)
+}
+
+// fetchIndexed gets a package that the index of a repository names, with the digest that the index states.
+func fetchIndexed(ctx context.Context, file *repo.File, entry *repo.Entry, ref host.ChartRef, url, digest string) (host.Package, error) {
+	address, err := repo.ResolveReferenceURL(entry.URL, url)
 	if err != nil {
 		return host.Package{}, resource.NewError("UNSUPPORTED", "The index gives no valid address for this chart.")
 	}
@@ -89,7 +98,7 @@ func FetchChart(ctx context.Context, ref host.ChartRef) (host.Package, error) {
 		return host.Package{}, err
 	}
 	out.Origin = ref.Repository
-	if digest := strings.TrimPrefix(strings.ToLower(found.Digest), "sha256:"); digest != "" {
+	if digest = strings.TrimPrefix(strings.ToLower(digest), "sha256:"); digest != "" {
 		out.Digest = "sha256:" + digest
 	}
 	return out, nil
@@ -462,45 +471,22 @@ func fetchFromRegistry(ctx context.Context, file *repo.File, entry *repo.Entry, 
 		return host.Package{}, chartRefusal("INVALID_INPUT", "reference", "This is no address of a chart in a registry.")
 	}
 	target.User = nil
-	if entry == nil {
-		for _, other := range file.Repositories {
-			if registry.IsOCI(other.URL) && strings.HasPrefix(reference+"/", strings.TrimSuffix(other.URL, "/")+"/") {
-				entry = other
-				break
-			}
-		}
-	}
-	access := sourceList.Access(reference)
-	if entry == nil {
-		entry = access.Entry
-	}
-	if entry == nil {
-		entry = &repo.Entry{}
-	}
-	if index == nil {
-		index = target
-	}
-	client, err := repositoryClient(entry, index)
+	way, err := wayToRegistry(ctx, file, entry, index, target)
 	if err != nil {
 		return host.Package{}, err
 	}
-	defer client.CloseIdleConnections()
-	bounded := &boundedTransport{base: client.Transport, ctx: ctx}
-	if !access.PlainHTTP {
-		bounded.base = helmsources.KeepScheme(client.Transport)
-	}
-	asking := &http.Client{Transport: bounded, CheckRedirect: client.CheckRedirect}
+	defer way.client.CloseIdleConnections()
 	options := []registry.ClientOption{
 		registry.ClientOptWriter(io.Discard), registry.ClientOptCredentialsFile(cli.New().RegistryConfig),
-		registry.ClientOptHTTPClient(asking),
+		registry.ClientOptHTTPClient(way.client),
 	}
 	switch {
-	case !access.Login:
-		options = append(options, registry.ClientOptAuthorizer(auth.Client{Client: asking}))
-	case entry.Username != "" && entry.Password != "":
-		options = append(options, registry.ClientOptBasicAuthForHost(target.Host, entry.Username, entry.Password))
+	case !way.login:
+		options = append(options, registry.ClientOptAuthorizer(auth.Client{Client: way.client}))
+	case way.entry.Username != "" && way.entry.Password != "":
+		options = append(options, registry.ClientOptBasicAuthForHost(target.Host, way.entry.Username, way.entry.Password))
 	}
-	if access.PlainHTTP {
+	if way.plainHTTP {
 		options = append(options, registry.ClientOptPlainHTTP())
 	}
 	pull, err := registry.NewClient(options...)
@@ -512,14 +498,57 @@ func fetchFromRegistry(ctx context.Context, file *repo.File, entry *repo.Entry, 
 		return pull.Pull(name, registry.PullOptWithChart(true), registry.PullOptWithProv(true), registry.PullOptIgnoreMissingProv(true))
 	}, func(*registry.PullResult) {})
 	if err != nil {
-		if bounded.tooLarge.Load() {
+		if way.bounded.tooLarge.Load() {
 			err = errPackageTooLarge
 		}
-		return host.Package{}, fetchFailure(ctx, err, int(bounded.code.Load()))
+		return host.Package{}, fetchFailure(ctx, err, int(way.bounded.code.Load()))
 	}
 	out := host.Package{Data: found.Chart.Data, Origin: origin, Address: publicURL(target.String()) + ":" + version, Digest: found.Chart.Digest, ManifestDigest: found.Manifest.Digest, Signature: "unsigned"}
 	if len(found.Prov.Data) != 0 {
 		out.Signature = "notVerified"
 	}
 	return out, nil
+}
+
+// registryWay is how a registry is asked for a chart or for its tags.
+type registryWay struct {
+	client  *http.Client
+	bounded *boundedTransport
+	// entry has the certificates, and a login of the configured repository.
+	entry *repo.Entry
+	// login says that a stored login may go along.
+	login, plainHTTP bool
+}
+
+// wayToRegistry follows the source that the target lies in. index is as in fetchFromRegistry.
+func wayToRegistry(ctx context.Context, file *repo.File, entry *repo.Entry, index, target *neturl.URL) (registryWay, error) {
+	reference := target.String()
+	access := sourceList.Access(reference)
+	for _, other := range []*repo.Entry{registryEntry(file, reference), access.Entry, {}} {
+		if entry == nil {
+			entry = other
+		}
+	}
+	if index == nil {
+		index = target
+	}
+	client, err := repositoryClient(entry, index)
+	if err != nil {
+		return registryWay{}, err
+	}
+	bounded := &boundedTransport{base: client.Transport, ctx: ctx}
+	if !access.PlainHTTP {
+		bounded.base = helmsources.KeepScheme(client.Transport)
+	}
+	return registryWay{client: &http.Client{Transport: bounded, CheckRedirect: client.CheckRedirect}, bounded: bounded, entry: entry, login: access.Login, plainHTTP: access.PlainHTTP}, nil
+}
+
+// registryEntry answers the configured repository that a reference lies in, or nil.
+func registryEntry(file *repo.File, reference string) *repo.Entry {
+	for _, entry := range file.Repositories {
+		if registry.IsOCI(entry.URL) && strings.HasPrefix(reference+"/", strings.TrimSuffix(entry.URL, "/")+"/") {
+			return entry
+		}
+	}
+	return nil
 }

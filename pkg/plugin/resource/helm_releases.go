@@ -47,6 +47,9 @@ func helmResourceDefinitions() map[string]resourcev2.ResourceDefinition {
 func (p *kubernetesProvider) helmRegistrations() []resourcev2.Registration[clients.ClientSet] {
 	registrations := p.helmAncillary.Registrations()
 	for i := range registrations {
+		if registrations[i].Type == helm.ChartType {
+			registrations[i] = p.chartCatalog(registrations[i])
+		}
 		if registrations[i].Type == helm.ReleaseType {
 			registrations[i] = helmreleases.Registration(registrations[i], p.helmClient)
 			registrations[i].Source = labelSource(untilInformersStop(registrations[i].Source))

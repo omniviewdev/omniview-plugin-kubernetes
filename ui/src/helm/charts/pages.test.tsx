@@ -1,0 +1,258 @@
+import type * as kit from '@omniviewdev/kit';
+import { LinkProvider, MenuHost } from '@omniviewdev/kit';
+import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
+import { callAction, jsonToValue, valueToJSON } from '@omniviewdev/runtime/ui/v2';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+
+import { chartPages } from '.';
+
+// What a person reads and can do on the two pages about charts. The host is a double: it keeps what it was asked, and a test tells it what to answer.
+
+vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
+  ...await original<typeof import('@omniviewdev/runtime/ui/v2')>(), callAction: vi.fn(),
+  useResolvedResourceTarget: () => resolved,
+}));
+const resolved = vi.hoisted(() => ({ data: { targetId: 'one', target: { route: { connection: 'work' }, provider: 'kubernetes', authority: 'a', type: 'helm:charts', scope: [], representation: '' } }, error: null }));
+vi.mock('@omniviewdev/kit', async original => ({
+  ...await original<typeof kit>(),
+  CodeEditor: ({ value, accessibleLabel, select }: kit.CodeEditorProps) => <textarea aria-label={accessibleLabel} readOnly value={value} data-select={select && value.slice(select.start, select.end)} />,
+  DiffEditor: ({ original: before, modified, accessibleLabel }: kit.DiffEditorProps) => <div aria-label={accessibleLabel}>{`${before} => ${modified}`}</div>,
+}));
+vi.mock('../host', async original => ({ ...await original<typeof import('../host')>(), useChosenConnection: () => ({ chosen: { id: 'work' }, named: 'work', pending: false }), useRecordOpen: () => undefined }));
+
+const call = vi.mocked(callAction);
+type Asked = { readonly action: string; readonly input: Record<string, unknown> };
+let asked: Asked[] = [];
+/** Answers by the action. An error is thrown, as the host does it. */
+function answer(answers: Readonly<Record<string, unknown>>) {
+  call.mockImplementation(async ({ request: { action, input } }) => {
+    const question = { action, input: valueToJSON(input!) as Record<string, unknown> };
+    asked.push(question);
+    const found: unknown = answers[action], value: unknown = typeof found === 'function' ? (found as (input: Asked['input']) => unknown)(question.input) : found;
+    if (value instanceof Error) throw value;
+    return jsonToValue(JSON.parse(JSON.stringify(value)) as Parameters<typeof jsonToValue>[0]);
+  });
+}
+const refusal = (code: string, field?: string) => Object.assign(new Error('Refused'), { code, title: 'Refused', message: 'Refused', detail: 'Refused', status: 409, type: 'omniview:x', ...(field ? { fields: { [field]: 'Refused' } } : {}) });
+const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(20); });
+
+async function show(page: keyof typeof chartPages, given: Record<string, string>) {
+  const opened: unknown[] = [], { Body } = chartPages[page];
+  let params: Readonly<Record<string, string>> = given;
+  const view = () => <LinkProvider handler={{ hrefOf: ({ page: to, params: more }) => `#${to}?${new URLSearchParams(more).toString()}`, onOpen: target => { opened.push(target); } }}><MenuHost><Body context={{ plugin: 'kubernetes', route: { page, connection: 'work', params }, openPage: (target: unknown) => { opened.push(target); }, setParams: (next: typeof params) => { params = next; drawn.rerender(view()); } } as unknown as CustomPageContextV1} /></MenuHost></LinkProvider>;
+  const drawn = render(view());
+  await settle();
+  return { opened, params: () => params };
+}
+const said = () => { const copy = document.body.cloneNode(true) as Element; for (const item of copy.querySelectorAll('[hidden], style')) item.remove(); return copy.textContent.replaceAll('\u00a0', ' '); };
+const button = (name: string) => [...document.querySelectorAll('button')].find(item => item.getAttribute('aria-label') === name || item.textContent.startsWith(name))!;
+const press = async (name: string) => { fireEvent.click(button(name)); await settle(); };
+const search = () => document.querySelector<HTMLInputElement>('input[type="search"]')!;
+
+const chart = (name: string, more: object = {}) => ({ source: 'repo:lab', name, version: '1.0.0', appVersion: '3', description: `About ${name}`, type: 'application', deprecated: false, created: '2026-12-20T00:00:00Z', versions: 2, installed: 0, update: false, ...more });
+const catalog = (charts: readonly object[], more: object = {}) => ({ charts, matched: charts.length, total: 10_000, snapshot: 's', installs: 'known', sources: [{ id: 'repo:lab', kind: 'repository', label: 'lab', state: 'ready', charts: 9, matched: charts.length, fetched: '2026-12-23T00:00:00Z' }], ...more });
+const versions = (more: object = {}) => ({ state: 'ready', total: 2, cluster: 'v1.35.0', installs: 'known', releases: [], versions: ['1.1.0', '1.0.0'].map(version => ({ version, appVersion: '3', created: '2026-12-20T00:00:00Z', deprecated: false, kubeVersion: '', fits: 'unstated', installed: 0 })), ...more });
+const contents = (more: object = {}) => ({
+  name: 'web', version: '1.1.0', appVersion: '3', description: 'Serves', type: 'application', deprecated: false, kubeVersion: '>=1.30.0', fits: 'yes', cluster: 'v1.35.0', home: 'https://web.test', sources: [], maintainers: [{ name: 'Ann' }], licence: { text: 'MIT' },
+  dependencies: [{ name: 'db', version: '1.x', locked: '1.4.0', repository: 'https://db.test', condition: 'db.on', included: true }], crds: [{ name: 'ws.x.test', kind: 'W', versions: ['v1'], path: 'crds/w.yaml' }], images: [{ image: 'org/web:1', path: 'image' }], imagesFrom: 'defaults',
+  fields: [{ path: 'image.tag', type: 'string', description: 'The tag', default: '"1"', required: true, line: 2, from: 'schema' }, { path: 'other', type: 'integer', line: 3, from: 'values' }], remoteSchema: false,
+  files: [{ path: 'README.md', kind: 'readme', size: 9, state: 'text' }, { path: 'templates/a.yaml', kind: 'template', size: 9, state: 'text' }, { path: 'values.yaml', kind: 'values', size: 9, state: 'text' }], more: {},
+  trust: { digest: `sha256:${'a'.repeat(64)}`, stated: 'matches', manifestDigest: '', provenance: 'unsigned' }, ...more,
+});
+const texts: Readonly<Record<string, string>> = { 'README.md': '# Web\n\n<script>alert(1)</script>\n\n![badge](https://spy.test/a.png) [docs](https://docs.test)', 'values.yaml': 'image:\n  tag: "1"\nother: 1\n', 'templates/a.yaml': 'kind: {{ .Values.kind }}' };
+const chartAnswers = { 'helm.charts.versions': versions(), 'helm.charts.read': contents(), 'helm.charts.file': ({ path }: Asked['input']) => ({ path, state: 'text', text: texts[path as string] }) };
+const web = { source: 'repo:lab', name: 'web' };
+
+beforeAll(() => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
+  HTMLDialogElement.prototype.showModal = function showModal() { this.open = true; };
+  Element.prototype.scrollIntoView = () => undefined;
+  Object.defineProperties(HTMLElement.prototype, { offsetHeight: { get: () => 600 }, offsetWidth: { get: () => 1200 }, clientHeight: { get: () => 600 }, clientWidth: { get: () => 1200 } });
+});
+beforeEach(() => { vi.useFakeTimers({ now: new Date('2026-12-25T00:00:00Z') }); asked = []; });
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+it('searches with each key, and keeps the charts in sight until the next answer', async () => {
+  answer({ 'helm.charts.search': ({ query }: Asked['input']) => catalog(query === 'red' ? [chart('redis', { installed: 2, update: true })] : [chart('web', { installed: 1 }), chart('old', { deprecated: true })]) });
+  const page = await show('helm-charts', {});
+  expect(said()).toContain('10,000 charts');
+  expect(said()).toMatch(/web.*Installed.*old.*Deprecated/);
+  act(() => { fireEvent.change(search(), { target: { value: 'red' } }); });
+  expect(said()).toContain('About web');
+  await settle();
+  expect(asked.at(-1)?.input).toMatchObject({ query: 'red', offset: 0, sources: [], installed: false });
+  expect(said()).toContain('Update');
+  expect(said()).not.toContain('About web');
+  fireEvent.keyDown(search(), { key: 'Enter' });
+  await settle();
+  expect(page.opened).toEqual([{ page: 'helm-chart', params: { source: 'repo:lab', name: 'redis' } }]);
+  expect(document.querySelectorAll('img')).toHaveLength(0);
+});
+
+it('goes from the search into the results and back with the arrow keys', async () => {
+  answer({ 'helm.charts.search': catalog([chart('a'), chart('b')]) });
+  await show('helm-charts', { view: 'list' });
+  search().focus();
+  const down = () => { fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' }); };
+  down();
+  expect(document.activeElement?.textContent).toBe('a');
+  fireEvent.keyDown(document.activeElement!, { key: 'ArrowUp' });
+  expect(document.activeElement).toBe(search());
+});
+
+it('reads further pages, and begins again when an index changed between two of them', async () => {
+  let snapshot = 'one';
+  answer({ 'helm.charts.search': ({ offset }: Asked['input']) => {
+    if (offset === 100 && asked.length === 2) snapshot = 'two';
+    return catalog(Array.from({ length: 100 }, (_, at) => chart(`${snapshot}-${Number(offset) + at}`)), { snapshot, matched: 300, ...(Number(offset) < 200 ? { next: Number(offset) + 100 } : {}) });
+  } });
+  await show('helm-charts', {});
+  await settle();
+  await settle();
+  expect(asked.map(({ input }) => input.offset)).toEqual([0, 100, 0, 100]);
+  expect(said()).not.toContain('one-0');
+  await press('Show more');
+  expect(asked.at(-1)?.input.offset).toBe(200);
+  expect(button('Show more')).toBeUndefined();
+});
+
+it('shows the charts of the sources that are read, and asks again for the others', async () => {
+  const sources = (state: string) => [{ id: 'repo:lab', label: 'lab', state: 'ready', charts: 1, matched: 1 }, { id: 'repo:bitnami', label: 'bitnami', state, charts: 0, matched: 0 }];
+  let state = 'reading';
+  answer({ 'helm.charts.search': () => catalog(state === 'ready' ? [chart('web'), chart('late')] : [chart('web')], { sources: sources(state), snapshot: state }) });
+  await show('helm-charts', {});
+  expect(said()).toContain('Reading bitnami');
+  expect(said()).toContain('About web');
+  state = 'ready';
+  await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+  expect(said()).toContain('About late');
+  expect(said()).not.toContain('Reading bitnami');
+  const before = asked.length;
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+  expect(asked).toHaveLength(before);
+});
+
+it('says of each source by its state why it has no charts, and opens a chart of a registry by its name', async () => {
+  const sources = [{ id: 'repo:lab', label: 'lab', state: 'notFetched', charts: 0, matched: 0 }, { id: 'oci:ghcr.test/org', label: 'ghcr.test/org', state: 'notListed', charts: 0, matched: 0 }];
+  answer({ 'helm.charts.search': catalog([], { sources, total: 0, installs: 'unknown' }) });
+  await show('helm-charts', {});
+  expect(said()).toContain('labNot fetched');
+  expect(said()).not.toContain('No listing');
+  cleanup();
+  const { opened } = await show('helm-charts', { source: 'repo:lab' });
+  await press('Open source');
+  expect(opened).toEqual([{ page: 'helm-sources', params: { source: 'repo:lab' } }]);
+  cleanup();
+  await show('helm-charts', { show: 'installed' });
+  expect(said()).toContain('Releases not read');
+  cleanup();
+  const page = await show('helm-charts', { source: 'oci:ghcr.test/org' });
+  const field = document.querySelector<HTMLInputElement>('input[type="text"]')!;
+  fireEvent.change(field, { target: { value: 'web' } });
+  fireEvent.keyDown(field, { key: 'Enter' });
+  await settle();
+  expect(page.opened).toEqual([{ page: 'helm-chart', params: { source: 'oci:ghcr.test/org', name: 'web' } }]);
+});
+
+it('draws a readme without its HTML and pictures, and what is known of the package without a verdict', async () => {
+  answer(chartAnswers);
+  const page = await show('helm-chart', web);
+  expect(asked.map(({ action, input }) => `${action} ${String(input.version ?? '')}`)).toEqual(['helm.charts.versions ', 'helm.charts.read 1.1.0', 'helm.charts.file 1.1.0']);
+  expect(document.querySelectorAll('img, script')).toHaveLength(0);
+  for (const text of ['Fits v1.35.0', 'Matches source', 'Not signed', 'Not installed', 'MIT', 'Ann']) expect(said()).toContain(text);
+  await press('Install…');
+  expect(page.opened).toEqual([{ page: 'helm-install', params: { repository: 'lab', chart: 'web', version: '1.1.0', digest: `sha256:${'a'.repeat(64)}` } }]);
+});
+
+it('shows where a link of a readme leads, whatever its author says, and copies that', async () => {
+  answer({ ...chartAnswers, 'helm.charts.file': { path: 'README.md', state: 'text', text: '[https://good.test](https://bad.test/x "https://good.test")' } });
+  const written = vi.fn(async (_text: string) => undefined);
+  vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText: written } } }));
+  await show('helm-chart', web);
+  await vi.waitFor(() => { expect(document.querySelector('a[href="https://bad.test/x"]')).not.toBeNull(); });
+  await settle();
+  const link = document.querySelector<HTMLAnchorElement>('a[href="https://bad.test/x"]')!;
+  expect(link.dataset.ovTip).toBe('https://bad.test/x');
+  expect(fireEvent.click(link)).toBe(false);
+  expect(fireEvent.contextMenu(link)).toBe(false);
+  await settle();
+  expect(written.mock.calls).toEqual([['https://bad.test/x']]);
+  expect(said()).toContain('Copied https://bad.test/x');
+});
+
+it('draws a long readme in parts, and says where it cuts one', async () => {
+  answer({ ...chartAnswers, 'helm.charts.file': { path: 'README.md', state: 'text', text: `[a](https://bad.test/x "https://good.test")\n\n|a|b|\n|-|-|\n${'|a|b|\n'.repeat(70_000)}` } });
+  await show('helm-chart', web);
+  await vi.waitFor(() => { expect(document.querySelectorAll('table').length).toBeGreaterThan(3); });
+  await press('Show all as text');
+  await press('Show formatted');
+  await vi.waitFor(() => { expect(document.querySelector<HTMLAnchorElement>('a[href="https://bad.test/x"]')?.dataset.ovTip).toBe('https://bad.test/x'); });
+  expect(fireEvent.click(document.querySelector('a[href="https://bad.test/x"]')!)).toBe(false);
+  await press('Show all as text');
+  expect((document.querySelector('[aria-label="Readme of web"]') as HTMLTextAreaElement).value).toMatch(/\|a\|b\|\n$/);
+});
+
+it('asks for each file of the package on screen, and reads the chart again when there is another one', async () => {
+  answer({ ...chartAnswers, 'helm.charts.file': refusal('CONFLICT', '/digest') });
+  await show('helm-chart', web);
+  expect(asked.at(-1)?.input).toMatchObject({ path: 'README.md', digest: `sha256:${'a'.repeat(64)}` });
+  asked = [];
+  await press('Retry');
+  expect(asked[0]?.action).toBe('helm.charts.read');
+});
+
+it('says where a chart is installed, and where only its name is the same', async () => {
+  answer({ ...chartAnswers, 'helm.charts.versions': versions({ releases: [{ namespace: 'b', name: 'stranger', version: '9.9.9', listed: false }, { namespace: 'shop', name: 'front', version: '1.0.0', listed: true }] }) });
+  const page = await show('helm-chart', web);
+  const rows = [...document.querySelectorAll('ul[aria-label="Installed in"] > li')];
+  expect(rows.map(row => row.textContent)).toEqual([expect.stringContaining('front'), expect.stringContaining('stranger')]);
+  expect(rows[1].querySelector('[aria-label^="Same name only"]')).not.toBeNull();
+  fireEvent.click(rows[0].querySelector('a')!);
+  expect(page.opened).toEqual([{ page: 'helm-release', params: { namespace: 'shop', name: 'front' } }]);
+  cleanup();
+  answer({ ...chartAnswers, 'helm.charts.versions': versions({ installs: 'unknown' }) });
+  await show('helm-chart', web);
+  expect(said()).not.toContain('Not installed');
+});
+
+it('shows the default values with what the schema says beside, and the line of a value', async () => {
+  answer(chartAnswers);
+  await show('helm-chart', { ...web, tab: 'values', field: 'image.tag' });
+  expect(said()).toContain('The tag');
+  expect(document.querySelector('[aria-label="Default values"]')?.getAttribute('data-select')).toBe('  tag: "1"');
+});
+
+it('compares a version with the one on screen, down to the text of a template', async () => {
+  const none = { items: [], more: 0 };
+  answer({ ...chartAnswers, 'helm.charts.compare': { values: { items: [{ path: 'image.tag', change: 'changed', before: '"1"', after: '"2"' }], more: 4 }, schema: none, images: none, dependencies: none, templates: { items: [{ path: 'templates/a.yaml', change: 'changed' }], more: 0 } } });
+  await show('helm-chart', { ...web, tab: 'versions' });
+  await press('Compare 1.0.0 with 1.1.0');
+  expect(asked.at(-1)).toEqual({ action: 'helm.charts.compare', input: { ...web, from: '1.0.0', to: '1.1.0' } });
+  expect(said()).toContain('image.tag');
+  expect(said()).not.toContain('Schema');
+  await press('templates/a.yaml');
+  expect(asked.slice(-2).map(({ input }) => input.version).sort()).toEqual(['1.0.0', '1.1.0']);
+  expect(said()).toContain('kind: {{ .Values.kind }} => kind: {{ .Values.kind }}');
+});
+
+it('refuses a package with another digest in words of its own, and offers no install', async () => {
+  answer({ ...chartAnswers, 'helm.charts.read': refusal('CONFLICT', '/digest') });
+  await show('helm-chart', web);
+  expect(said()).toContain('Digest does not match');
+  expect(button('Install…').getAttribute('aria-disabled')).toBe('true');
+});
+
+it('asks for an exact version where a registry lists none, and reads the chart then', async () => {
+  answer({ ...chartAnswers, 'helm.charts.versions': versions({ state: 'notListed', versions: [], total: 0 }) });
+  const page = await show('helm-chart', { source: 'oci:ghcr.test/org', name: 'web' });
+  expect(said()).toContain('Enter a version');
+  expect(asked).toHaveLength(1);
+  const field = document.querySelector<HTMLInputElement>('input[type="text"]')!;
+  fireEvent.change(field, { target: { value: '1.1.0' } });
+  fireEvent.keyDown(field, { key: 'Enter' });
+  await settle();
+  expect(page.params()).toMatchObject({ version: '1.1.0' });
+  expect(said()).toContain('Matches source');
+});

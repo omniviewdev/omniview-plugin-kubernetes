@@ -3,6 +3,7 @@ import { useResolvedResourceTarget, type Value } from '@omniviewdev/runtime/ui/v
 import { useCallback, useMemo, useState } from 'react';
 
 import { newTextOf, optionParams, optionsIn, useReview } from './change';
+import { choiceIn, withPicked } from './charts/model';
 import { draftOf, keepDraft } from './drafts';
 import { namespacesOf, useNamespaceScope, useRecordOpen } from './host';
 import { refusalOf, usePlan, type Subject } from './operate';
@@ -21,7 +22,7 @@ import { isActive, stopOf, type Options } from './views/operations';
 import { ChangeHeader, PlanNotices } from './views/planned';
 import { ValuesStep } from './views/values';
 import styles from './views/views.module.css';
-import { goesOn, namingLogin, nothingChosen, sourceOf, useWizard, versionIn, waysBack } from './wizard';
+import { goesOn, namingLogin, sourceOf, useWizard, versionIn, waysBack } from './wizard';
 
 /** How long a name rests before a plan is made for it. */
 const PAUSE = 400;
@@ -42,7 +43,8 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   const [draft] = useState(() => again ? draftOf(where, { namespace: given, name: again }) : undefined);
   const { id, label, home } = usePageConnection(context), { reach } = useReach(plugin, id, id !== undefined), clock = useNow();
   const connection = useMemo(() => ({ id: id ?? '', label, releaseVisual: RELEASE_VISUAL, objectVisual }), [id, label, objectVisual]);
-  const [picked, pick] = useState<Partial<Choice>>(draft?.choice ?? {}), choice: Choice = { ...nothingChosen, source: 'repository', repository: params.repository ?? '', chart: params.chart ?? '', version: params.version ?? '', ...picked };
+  // A draft is a whole choice, and its digest is that of its chart alone, as with an address.
+  const [picked, pick] = useState<Partial<Choice>>({}), choice = draft ? withPicked(draft.choice, picked) : choiceIn(params, picked);
   const sources = useSources(plugin, id, choice.repository, choice.chart), { target } = sources;
 
   // The one namespace that is chosen for the connection, else the one of its context, as with Helm.

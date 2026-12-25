@@ -28,6 +28,28 @@ func ReadChart(ctx context.Context, data []byte) (ChartContents, error) {
 	return operate.ReadChart(ctx, data)
 }
 
+// ChartPackage and ChartDifference are what a person reads of a chart before it is chosen.
+type (
+	ChartPackage    = operate.Package
+	ChartDifference = operate.Difference
+	ChartMaintainer = operate.Maintainer
+	ChartPart       = operate.Part
+	ChartDefinition = operate.BroughtDefinition
+	ChartImage      = operate.Image
+	ChartField      = operate.Field
+	ChartFile       = operate.File
+	ChartChanges    = operate.Changes
+	ChartChange     = operate.Change
+)
+
+// DescribeChart and CompareCharts open packages as ReadChart does.
+func DescribeChart(ctx context.Context, data []byte) (*ChartPackage, error) {
+	return operate.DescribeChart(ctx, data)
+}
+func CompareCharts(ctx context.Context, from, to []byte) (*ChartDifference, error) {
+	return operate.CompareCharts(ctx, from, to)
+}
+
 // What can be wrong with an index.
 var ErrNoIndex, ErrIndexLimit = operate.ErrNoIndex, operate.ErrIndexLimit
 

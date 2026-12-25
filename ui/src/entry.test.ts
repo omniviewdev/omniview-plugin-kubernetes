@@ -251,7 +251,7 @@ describe('the contribution', () => {
     expect(others).toEqual([]);
     expect(pane).toMatchObject({ id: 'helm', title: 'Helm' });
     expect(pane.nodes.map(({ label }) => label)).toEqual(['This cluster', 'Charts']);
-    expect(leaves(pane.nodes).map(({ label }) => label)).toEqual(['Releases', 'Sources']);
+    expect(leaves(pane.nodes).map(({ label }) => label)).toEqual(['Releases', 'Catalog', 'Sources']);
     const ids = (nodes: readonly SidebarNodeV1[]): readonly string[] => nodes.flatMap((node) => [node.id, ...ids(node.children ?? [])]);
     const all = ids(pane.nodes);
     expect(new Set(all).size).toBe(all.length);

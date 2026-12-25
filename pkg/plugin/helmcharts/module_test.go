@@ -1,0 +1,400 @@
+package helmcharts
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"github.com/stretchr/testify/require"
+	helmchart "helm.sh/helm/v3/pkg/chart"
+	"helm.sh/helm/v3/pkg/repo"
+
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
+)
+
+// The process that opens a chart runs from this binary.
+func TestMain(m *testing.M) {
+	if helmreleases.Worker() {
+		return
+	}
+	patience = time.Minute // A loaded machine can take long to begin a process.
+	os.Exit(m.Run())
+}
+
+type client struct{}
+
+// lab is a Helm client of its own with the module before nothing.
+type lab struct {
+	t        testing.TB
+	dir      string
+	file     *repo.File
+	installs Installs
+	cluster  string
+	more     []Registry
+	run      func(context.Context, *client, resource.ActionRequest) (resource.Value, error)
+}
+
+func newLab(t testing.TB) *lab {
+	l := &lab{t: t, dir: t.TempDir(), file: repo.NewFile(), cluster: "v1.35.0"}
+	for name, value := range map[string]string{
+		"HELM_REPOSITORY_CONFIG": filepath.Join(l.dir, "repositories.yaml"), "HELM_REPOSITORY_CACHE": l.dir, "HELM_REGISTRY_CONFIG": filepath.Join(l.dir, "registry.json"), "DOCKER_CONFIG": l.dir, "PATH": l.dir,
+	} {
+		t.Setenv(name, value)
+	}
+	l.run = Registration(resource.Registration[client]{}, Options[client]{
+		Registries: func() []Registry { return l.more },
+		Installs:   func(context.Context, *client, resource.AccessRoute) Installs { return l.installs },
+		Cluster:    func(context.Context, *client) string { return l.cluster },
+	}).Action
+	return l
+}
+
+func (l *lab) source(name, url string, charts ...*repo.ChartVersion) {
+	l.t.Helper()
+	l.file.Update(&repo.Entry{Name: name, URL: url})
+	require.NoError(l.t, l.file.WriteFile(filepath.Join(l.dir, "repositories.yaml"), 0o600))
+	if charts == nil {
+		return
+	}
+	index := repo.NewIndexFile()
+	for _, c := range charts {
+		c.APIVersion = "v2"
+		index.Entries[c.Name] = append(index.Entries[c.Name], c)
+	}
+	require.NoError(l.t, index.WriteFile(filepath.Join(l.dir, name+"-index.yaml"), 0o600))
+}
+
+func (l *lab) ask(action string, in map[string]any) (map[string]any, error) {
+	l.t.Helper()
+	input, err := resource.ValueFromNative(in)
+	require.NoError(l.t, err)
+	value, err := l.run(l.t.Context(), nil, resource.ActionRequest{TypeTarget: &resource.TypeActionTarget{Type: "helm:charts"}, Action: action, Input: input})
+	if err != nil {
+		return nil, err
+	}
+	native, err := resource.NativeFromValue(value)
+	require.NoError(l.t, err)
+	return native.(map[string]any), nil
+}
+
+func (l *lab) must(action string, in map[string]any) map[string]any {
+	l.t.Helper()
+	out, err := l.ask(action, in)
+	require.NoError(l.t, err)
+	return out
+}
+
+func column(list any, names ...string) []string {
+	out := []string{}
+	for _, item := range list.([]any) {
+		var texts []string
+		for _, name := range names {
+			texts = append(texts, fmt.Sprint(item.(map[string]any)[name]))
+		}
+		out = append(out, strings.Join(texts, " "))
+	}
+	return out
+}
+
+func meta(name, version string, more ...func(*helmchart.Metadata)) *repo.ChartVersion {
+	m := &helmchart.Metadata{Name: name, Version: version}
+	for _, change := range more {
+		change(m)
+	}
+	return &repo.ChartVersion{Metadata: m, URLs: []string{name + "-" + version + ".tgz"}, Created: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+}
+
+func about(text string, keywords ...string) func(*helmchart.Metadata) {
+	return func(m *helmchart.Metadata) { m.Description, m.Keywords = text, keywords }
+}
+
+func TestOneSearchFindsTheChartsOfAllSources(t *testing.T) {
+	l := newLab(t)
+	l.source("lab", "https://unused.invalid",
+		meta("redis", "2.0.0-rc.1"), meta("redis", "1.0.0"), meta("redis-cluster", "1.0.0"), meta("my-redis", "1.0.0"),
+		meta("cache", "1.0.0", about("Keeps things", "redis")), meta("proxy", "1.0.0", about("Stands before \u202eRedis\x1b[2J")),
+		meta("redis-old", "1.0.0", func(m *helmchart.Metadata) { m.Deprecated = true }), meta("common", "1.0.0", func(m *helmchart.Metadata) { m.Type = "library" }))
+	l.source("other", "https://unused.invalid", meta("redis", "9.0.0"))
+	l.source("bare", "https://unused.invalid")
+	l.source("team", "oci://Registry.Test:5000/charts/")
+	l.more = []Registry{{ID: "oci:registry.test:5000/charts", Address: "oci://registry.test:5000/charts"}, {ID: "oci:ghcr.test/org", Address: "oci://ghcr.test/org"}}
+
+	found := l.must(searchAction, map[string]any{"query": " Redis "})
+	require.Equal(t, []string{"repo:lab redis 1.0.0", "repo:other redis 9.0.0", "repo:lab redis-cluster 1.0.0", "repo:lab redis-old 1.0.0", "repo:lab my-redis 1.0.0", "repo:lab cache 1.0.0", "repo:lab proxy 1.0.0"}, column(found["charts"], "source", "name", "version"))
+	require.Equal(t, "Stands before Redis[2J", found["charts"].([]any)[6].(map[string]any)["description"])
+	require.Equal(t, []any{int64(7), int64(8)}, []any{found["matched"], found["total"]})
+	require.NotContains(t, found, "next")
+	require.Equal(t, []string{"repo:lab repository ready 7 6", "repo:other repository ready 1 1", "repo:bare repository notFetched 0 0", "oci:registry.test:5000/charts registry notListed 0 0", "oci:ghcr.test/org registry notListed 0 0"},
+		column(found["sources"], "id", "kind", "state", "charts", "matched"), "a registry has one id, and nobody can list its charts")
+
+	names := func(in map[string]any) []string { return column(l.must(searchAction, in)["charts"], "name") }
+	require.Equal(t, []string{"proxy"}, names(map[string]any{"query": "before redis"}))
+	require.Equal(t, []string{"redis"}, names(map[string]any{"query": "redis", "sources": []any{"repo:other"}}))
+	require.Equal(t, []string{"redis-old"}, names(map[string]any{"deprecated": "only"}))
+	require.NotContains(t, names(map[string]any{"deprecated": "no"}), "redis-old")
+	require.Empty(t, names(map[string]any{"query": "nothing"}))
+
+	first := l.must(searchAction, map[string]any{"sort": "name", "limit": 5})
+	second := l.must(searchAction, map[string]any{"sort": "name", "limit": 5, "offset": first["next"]})
+	require.Equal(t, []string{"cache", "common", "my-redis", "proxy", "redis", "redis", "redis-cluster", "redis-old"}, append(column(first["charts"], "name"), column(second["charts"], "name")...))
+	require.Equal(t, first["snapshot"], second["snapshot"])
+	l.source("other", "https://unused.invalid", meta("redis", "9.0.0"), meta("new", "1.0.0"))
+	require.NotEqual(t, first["snapshot"], l.must(searchAction, map[string]any{})["snapshot"], "a page of another index must be told from this one")
+
+	for _, in := range []map[string]any{{"query": strings.Repeat("a", 101)}, {"limit": 0}, {"limit": 201}, {"offset": -1}} {
+		_, err := l.ask(searchAction, in)
+		require.Equal(t, "INVALID_INPUT", resource.ErrorCode(err), in)
+	}
+}
+
+func TestADamagedIndexIsToldAndTheOthersAreSearched(t *testing.T) {
+	l := newLab(t)
+	l.source("good", "https://unused.invalid", meta("web", "1.0.0"))
+	l.source("text", "https://unused.invalid")
+	l.source("large", "https://unused.invalid")
+	l.source("mixed", "https://unused.invalid")
+	require.NoError(t, os.WriteFile(filepath.Join(l.dir, "text-index.yaml"), []byte("<html>"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(l.dir, "large-index.yaml"), nil, 0o600))
+	require.NoError(t, os.Truncate(filepath.Join(l.dir, "large-index.yaml"), 32<<20+1))
+	require.NoError(t, os.WriteFile(filepath.Join(l.dir, "mixed-index.yaml"), []byte(`
+apiVersion: v1
+entries:
+  web:
+  - {name: web, version: 1.10.0, appVersion: "1.5", urls: [a.tgz]}
+  - {name: other, version: 3.0.0}
+  - {name: web, version: "../../etc"}
+  - {name: web, version: 1.9.0}
+  -
+  ../up:
+  - {name: ../up, version: 1.0.0}
+  none: []
+`), 0o600))
+	found := l.must(searchAction, map[string]any{})
+	require.Equal(t, []string{"repo:good web 1.0.0  1", "repo:mixed web 1.10.0 1.5 2"}, column(found["charts"], "source", "name", "version", "appVersion", "versions"))
+	require.Equal(t, []string{"ready", "unreadable", "tooLarge", "ready"}, column(found["sources"], "state"))
+}
+
+func TestInstalledChartsAreMarkedFromWhatIsHeld(t *testing.T) {
+	l := newLab(t)
+	l.source("lab", "https://unused.invalid", meta("web", "2.1.0-rc.1"), meta("web", "2.0.0"), meta("web", "1.0.0", func(m *helmchart.Metadata) { m.KubeVersion = ">=1.99.0" }), meta("db", "1.0.0"), meta("early", "0.2.0-a"), meta("early", "0.1.0-a"))
+	l.source("mirror", "https://unused.invalid", meta("web", "5.0.0"))
+	unknown := l.must(searchAction, map[string]any{"installed": true})
+	require.Equal(t, []any{"unknown", int64(0)}, []any{unknown["installs"], unknown["matched"]})
+
+	l.installs = Installs{Known: true, Releases: []helmreleases.Installed{
+		{Namespace: "a", Name: "one", Chart: "web", Version: "1.0.0"}, {Namespace: "b", Name: "two", Chart: "web", Version: "2.0.0"}, {Namespace: "c", Name: "other", Chart: "web", Version: "7.7.7"},
+		{Namespace: "a", Name: "db", Chart: "db", Version: "1.0.0"}, {Namespace: "a", Name: "early", Chart: "early", Version: "0.1.0-a"},
+	}}
+	found := l.must(searchAction, map[string]any{"installed": true})
+	require.Equal(t, []string{"repo:lab db 1 false", "repo:lab early 1 false", "repo:lab web 2 true"}, column(found["charts"], "source", "name", "installed", "update"), "the same name alone is no installed chart, and a pre-release no update")
+	require.Equal(t, "partial", found["installs"])
+	l.installs.All = true
+	require.Equal(t, []string{"web"}, column(l.must(searchAction, map[string]any{"updates": true})["charts"], "name"))
+
+	versions := l.must(versionsAction, map[string]any{"source": "repo:lab", "name": "web"})
+	require.Equal(t, []string{"2.1.0-rc.1 0 unstated", "2.0.0 1 unstated", "1.0.0 1 no"}, column(versions["versions"], "version", "installed", "fits"))
+	require.Equal(t, []string{"one true", "two true", "other false"}, column(versions["releases"], "name", "listed"))
+	require.Equal(t, []any{"known", "ready"}, []any{versions["installs"], versions["state"]})
+	require.Equal(t, "notFound", l.must(versionsAction, map[string]any{"source": "repo:lab", "name": "gone"})["state"])
+	for _, id := range []string{"repo:gone", "lab", "oci:Upper.test/x", "oci:a.test/x/../y", "oci:user@a.test/x"} {
+		_, err := l.ask(versionsAction, map[string]any{"source": id, "name": "web"})
+		require.Contains(t, []string{"NOT_FOUND", "INVALID_INPUT"}, resource.ErrorCode(err), id)
+	}
+}
+
+func TestARegistryTellsTheVersionsOfOneChartOrWhyNot(t *testing.T) {
+	var mu sync.Mutex
+	code, asked := 200, 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if asked++; code != 200 {
+			w.WriteHeader(code)
+			return
+		}
+		tags := []string{"latest", "1.0.0", "v1.10.0", "1.2.0_build.1"}
+		if r.URL.Query().Get("last") == "" {
+			w.Header().Set("Link", `</v2/charts/web/tags/list?last=x>; rel="next"`)
+		} else {
+			tags = []string{"1.9.0", "sha256-aa.sig", "2.0"}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"name": "charts/web", "tags": tags})
+	}))
+	defer server.Close()
+	l := newLab(t)
+	l.file = repo.NewFile()
+	l.source("unused", "https://unused.invalid")
+	id := "oci:" + strings.TrimPrefix(server.URL, "http://") + "/charts"
+	in := func(name string) map[string]any { return map[string]any{"source": id, "name": name} }
+	found := l.must(versionsAction, in("web"))
+	require.Equal(t, []string{"v1.10.0 unknown ", "1.9.0 unknown ", "1.2.0+build.1 unknown ", "1.0.0 unknown "}, column(found["versions"], "version", "fits", "created"))
+	require.Equal(t, "ready", found["state"])
+	l.must(versionsAction, in("web"))
+	require.Equal(t, 2, asked, "a page that opens again asks no registry again")
+	for i, want := range []struct {
+		code  int
+		state string
+	}{{401, "denied"}, {403, "denied"}, {404, "notFound"}, {405, "notListed"}, {400, "notListed"}} {
+		mu.Lock()
+		code = want.code
+		mu.Unlock()
+		found := l.must(versionsAction, in(fmt.Sprintf("web%d", i)))
+		require.Equal(t, []any{want.state, []any{}}, []any{found["state"], found["versions"]}, want.code)
+	}
+	server.Close()
+	require.Equal(t, "unreachable", l.must(versionsAction, in("away"))["state"])
+}
+
+func TestAChartIsReadOnceForAllItsTabs(t *testing.T) {
+	const values = `# How many Pods answer.
+replicas: 1
+image:
+  registry: quay.test
+  # -- Where it comes from.
+  repository: org/web
+  tag: 1.27
+sidecar:
+  image: busybox:1.36
+command: "echo {{ .Release.Name }}"
+## @param limits.cpu [string] The most that it takes
+limits:
+  cpu: 100m
+sub:
+  image: {repository: org/sub, tag: ""}
+controller:
+  image:
+    # registry: other.test
+    image: org/controller
+    tag: v2
+`
+	schema := `{"type":"object","required":["replicas"],"properties":{"replicas":{"type":"integer","description":"Pods","default":1},"mode":{"enum":["a","b"]},"loop":{"$ref":"#/definitions/loop"},"away":{"$ref":"https://elsewhere.test/s.json"}},
+	"definitions":{"loop":{"type":"object","properties":{"again":{"$ref":"#/definitions/loop"}}}}}`
+	files := map[string]string{
+		"values.yaml": values, "values.schema.json": schema, "README.md": "# web\u202e", "LICENSE": "Apache License", "templates/NOTES.txt": "{{ fail \"no template runs\" }}", "templates/a.yaml": "{{ fail \"no template runs\" }}",
+		"crds/w.yaml": "apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata: {name: ws.x.test}\nspec: {names: {kind: W}, versions: [{name: v1}, {name: v1alpha1}]}\n",
+		"logo.png":    "\x89PNG\x00", "charts/sub/Chart.yaml": "apiVersion: v2\nname: sub\nversion: 1.0.0\n", "charts/sub/values.yaml": "image: {repository: org/ignored, tag: \"3\"}\n",
+	}
+	data := packed(t, "web", "1.0.0", "kubeVersion: '>=1.30.0'\nhome: javascript:alert(1)\nsources: ['https://code.test/web', 'https://a:b@code.test']\nmaintainers: [{name: Ann, url: 'https://ann.test'}]\ndependencies: [{name: sub, version: 1.x, repository: 'https://bob:hunter2@charts.test'}, {name: gone, version: 2.0.0, condition: gone.on}]\nannotations: {artifacthub.io/license: Apache-2.0}\n", files)
+	next := packed(t, "web", "1.1.0", "dependencies: [{name: sub, version: 2.x}]\n", map[string]string{
+		"values.yaml": strings.ReplaceAll(strings.ReplaceAll(values, "tag: 1.27", "tag: 1.28"), "replicas: 1", "replicas: 2\nadded: true"), "values.schema.json": strings.Replace(schema, `"integer"`, `"number"`, 1),
+		"templates/a.yaml": "changed", "templates/b.yaml": "new", "charts/sub/Chart.yaml": "apiVersion: v2\nname: sub\nversion: 2.0.0\n",
+	})
+	asked := []string{}
+	served := map[string][]byte{"/web-1.0.0.tgz": data, "/web-1.1.0.tgz": next, "/web-1.2.0.tgz": packed(t, "web", "1.2.0", "", map[string]string{}), "/web-1.3.0.tgz": data}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if served[r.URL.Path] == nil {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		asked = append(asked, r.URL.Path)
+		_, _ = w.Write(served[r.URL.Path])
+	}))
+	defer server.Close()
+	l := newLab(t)
+	good, wrong := meta("web", "1.0.0"), meta("web", "1.2.0")
+	good.Digest, wrong.Digest = digestOf(data), digestOf([]byte("another"))
+	l.source("lab", server.URL, wrong, meta("web", "1.3.0"), meta("web", "1.1.0"), good)
+	in := func(version string, more ...string) map[string]any {
+		out := map[string]any{"source": "repo:lab", "name": "web", "version": version}
+		for i := 0; i < len(more); i += 2 {
+			out[more[i]] = more[i+1]
+		}
+		return out
+	}
+
+	read := l.must(readAction, in("1.0.0"))
+	require.Equal(t, []any{"yes", "v1.35.0", "", []any{"https://code.test/web"}}, []any{read["fits"], read["cluster"], read["home"], read["sources"]})
+	require.Equal(t, map[string]any{"digest": digestOf(data), "stated": "matches", "manifestDigest": "", "provenance": "unsigned"}, read["trust"])
+	require.Equal(t, map[string]any{"text": "Apache-2.0", "path": "LICENSE"}, read["licence"])
+	require.Equal(t, []string{"sub https://charts.test true", "gone  false"}, column(read["dependencies"], "name", "repository", "included"))
+	require.Equal(t, []string{"ws.x.test W [v1 v1alpha1] crds/w.yaml"}, column(read["crds"], "name", "kind", "versions", "path"))
+	require.Equal(t, []string{"controller.image org/controller:v2", "image quay.test/org/web:1.27", "sidecar.image busybox:1.36", "sub.image org/sub"}, column(read["images"], "path", "image"), "a value of the chart comes before that of its subchart, and no tag is made up")
+	require.True(t, read["remoteSchema"].(bool))
+	fields := column(read["fields"], "path", "type", "line", "from", "required", "description")
+	for _, want := range []string{"replicas integer 2 schema true Pods", "image.repository string 6 values false Where it comes from.", "limits.cpu string 13 values false The most that it takes", "mode  0 schema false ", "loop.again object 0 schema false ", "controller.image.image string 19 values false "} {
+		require.Contains(t, fields, want)
+	}
+	require.NotContains(t, strings.Join(fields, "\n"), "again.again")
+	require.Equal(t, []string{"Chart.yaml chart text", "LICENSE licence text", "README.md readme text", "charts/sub/Chart.yaml subchart text", "charts/sub/values.yaml subchart text", "crds/w.yaml crd text", "logo.png other binary", "templates/NOTES.txt notes text", "templates/a.yaml template text", "values.schema.json schema text", "values.yaml values text"}, column(read["files"], "path", "kind", "state"))
+	require.Equal(t, values, l.must(fileAction, in("1.0.0", "path", "values.yaml"))["text"])
+	require.Equal(t, "# web", l.must(fileAction, in("1.0.0", "path", "README.md"))["text"])
+	require.Equal(t, map[string]any{"path": "logo.png", "state": "binary", "text": ""}, l.must(fileAction, in("1.0.0", "path", "logo.png")))
+	l.must(readAction, in("1.0.0", "digest", digestOf(data)))
+
+	changes := l.must(compareAction, map[string]any{"source": "repo:lab", "name": "web", "from": "1.0.0", "to": "1.1.0"})
+	part := func(name string) any { return changes[name].(map[string]any)["items"] }
+	require.Equal(t, []string{"added added  true", "image.tag changed 1.27 1.28", "replicas changed 1 2"}, column(part("values"), "path", "change", "before", "after"))
+	require.Equal(t, []string{"replicas changed integer, required number, required"}, column(part("schema"), "path", "change", "before", "after"))
+	require.Equal(t, []string{"crds/w.yaml removed", "templates/NOTES.txt removed", "templates/a.yaml changed", "templates/b.yaml added"}, column(part("templates"), "path", "change"))
+	require.Contains(t, column(part("images"), "path", "change", "before", "after"), "quay.test/org/web changed 1.27 1.28")
+	require.Equal(t, []string{"gone removed", "sub changed"}, column(part("dependencies"), "path", "change"))
+	require.Equal(t, []string{"/web-1.0.0.tgz", "/web-1.1.0.tgz"}, asked, "each package is fetched once")
+
+	for version, code := range map[string]string{"1.2.0": "CONFLICT", "1.3.0": "CONFLICT", "8.0.0": "NOT_FOUND", ">=1": "INVALID_INPUT"} {
+		_, err := l.ask(readAction, in(version))
+		require.Equal(t, code, resource.ErrorCode(err), version)
+	}
+	_, err := l.ask(readAction, in("1.0.0", "digest", digestOf([]byte("other"))))
+	require.Equal(t, "CONFLICT", resource.ErrorCode(err))
+	_, err = l.ask(fileAction, in("1.0.0", "path", "../values.yaml"))
+	require.Equal(t, "NOT_FOUND", resource.ErrorCode(err))
+}
+
+func TestPackagesAreHeldWithinABound(t *testing.T) {
+	var p packages
+	for i := range maxPackages + 5 {
+		s := p.slot(place{url: fmt.Sprint(i)})
+		s.opened = &opened{size: 1}
+	}
+	require.Len(t, p.opened, maxPackages)
+	p.slot(place{url: "big"}).opened = &opened{size: maxPackageBytes + 1}
+	p.trim()
+	require.Len(t, p.opened, 1, "the one in use stays, however large it is")
+	require.False(t, slices.ContainsFunc(p.opened, func(s *slot) bool { return s.is.url != "big" }))
+}
+
+// many is a source of ten thousand charts with ten versions each.
+func many(b testing.TB) *lab {
+	l := newLab(b)
+	charts := make([]*repo.ChartVersion, 0, 100_000)
+	for i := range 10_000 {
+		for v := range 10 {
+			charts = append(charts, meta(fmt.Sprintf("chart-%05d", i), fmt.Sprintf("1.%d.0", v), about("A service that answers requests of many clients and keeps what they say", "web", "service", "database")))
+		}
+	}
+	half := len(charts) / 2
+	for n, part := range [][]*repo.ChartVersion{charts[:half], charts[half:]} {
+		name := fmt.Sprintf("many%d", n)
+		l.source(name, "https://unused.invalid")
+		index := repo.NewIndexFile()
+		for _, c := range part {
+			index.Entries[c.Name] = append(index.Entries[c.Name], c)
+		}
+		body, err := json.Marshal(index)
+		require.NoError(b, err)
+		require.NoError(b, os.WriteFile(filepath.Join(l.dir, name+"-index.yaml"), body, 0o600))
+	}
+	return l
+}
+
+func BenchmarkSearchTenThousandCharts(b *testing.B) {
+	l := many(b)
+	require.Equal(b, int64(10_000), l.must(searchAction, map[string]any{})["total"])
+	for _, text := range []string{"", "chart-09", "database clients", "nothing"} {
+		b.Run("query="+text, func(b *testing.B) {
+			for b.Loop() {
+				l.must(searchAction, map[string]any{"query": text})
+			}
+		})
+	}
+}

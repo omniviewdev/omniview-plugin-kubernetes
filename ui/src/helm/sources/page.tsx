@@ -3,6 +3,7 @@ import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { typeVisualKey } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import { CHARTS_PAGE } from '../charts/model';
 import { PROVIDER, useRecordOpen } from '../host';
 import type { Subject } from '../operate';
 import { useNow, useReach } from '../source';
@@ -15,7 +16,7 @@ import { AddSource, EditSource, SignIn } from './dialogs';
 import { causeWord, DOMAIN, foundIn, suggestionsIn, takenIn, triedIn, type Suggestion } from './facts';
 import { SourceList } from './list';
 
-const VISUAL = typeVisualKey(PROVIDER, 'helm:repositories'), CATALOG_PAGE = 'helm-charts';
+const VISUAL = typeVisualKey(PROVIDER, 'helm:repositories');
 type Open = { readonly form: 'add' } | { readonly form: 'edit' | 'login'; readonly row: Row };
 const KEPT = 'Login kept', DECLINED = 'Login not stored', GONE: Fault = { text: 'Connection unavailable' };
 
@@ -23,8 +24,8 @@ const KEPT = 'Login kept', DECLINED = 'Login not stored', GONE: Fault = { text: 
 const made = ({ route, typeTarget: { provider, authority, type } }: Extract<Subject, { readonly typeTarget: unknown }>, id: string): About =>
   ({ route, reference: { address: { provider, authority, type, id, scope: [{ dimension: 'domain', value: DOMAIN }] } } });
 
-/** Where charts come from on this machine: the repositories of the Helm client, and registries. `catalog`: the window has a page that shows the charts of one. */
-export function Sources({ context, catalog }: { readonly context: CustomPageContextV1; readonly catalog: boolean }) {
+/** Where charts come from on this machine: the repositories of the Helm client, and registries. */
+export function Sources({ context }: { readonly context: CustomPageContextV1 }) {
   useRecordOpen(context);
   const { plugin, route: { params }, setParams, openPage } = context;
   const { id: connection, pending } = usePageConnection(context), { reach } = useReach(plugin, connection, connection !== undefined);
@@ -81,7 +82,7 @@ export function Sources({ context, catalog }: { readonly context: CustomPageCont
       logout: row => { void act(row, 'helm.source.logout'); }, remove: row => { void remove(row); },
       allow: row => { if (row.login.heldBack) void act(row, 'helm.source.login.allow', { address: row.login.heldBack }); },
       copy: text => { void copy(text).catch(() => { tell('Copy failed'); }); },
-      charts: catalog && openPage ? row => { openPage({ page: CATALOG_PAGE, params: { source: row.id } }); } : undefined,
+      charts: openPage ? row => { openPage({ page: CHARTS_PAGE, params: { source: row.id } }); } : undefined,
     }} />
     {adding && <AddSource suggestions={suggestions} close={close} open={source => { close(); move({ source }); }}
       look={async ({ address, name, options, username }, password) => {

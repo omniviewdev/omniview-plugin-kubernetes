@@ -1,0 +1,180 @@
+// Package helmcharts lets a person look for charts and into them before one is installed: one search over the indexes of
+// all sources, the versions of a chart, what is in its package, and what changed between two of them. It writes nothing.
+//
+// It comes before the charts of package helm: Registration takes its own actions and leaves the others. Every package is
+// opened in a process of its own, by package helmreleases. A chart of a registry has no record, so all actions are about
+// the type, and name the source, the chart and the version in their input.
+package helmcharts
+
+import (
+	"context"
+	"slices"
+	"strings"
+
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
+	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
+)
+
+type (
+	chartMaintainer = helmreleases.ChartMaintainer
+	chartPart       = helmreleases.ChartPart
+	chartDefinition = helmreleases.ChartDefinition
+	chartImage      = helmreleases.ChartImage
+	chartField      = helmreleases.ChartField
+	chartFile       = helmreleases.ChartFile
+	chartChanges    = helmreleases.ChartChanges
+	chartChange     = helmreleases.ChartChange
+)
+
+const (
+	searchAction   = "helm.charts.search"
+	versionsAction = "helm.charts.versions"
+	readAction     = "helm.charts.read"
+	fileAction     = "helm.charts.file"
+	compareAction  = "helm.charts.compare"
+)
+
+// IsAction says that this package answers an action of the type of charts.
+func IsAction(id string) bool { return strings.HasPrefix(id, "helm.charts.") }
+
+// Options is what the module gets of the plugin. T is the plugin's client of a connection.
+type Options[T any] struct {
+	// Registries lists the registries that the plugin keeps itself. It can be missing.
+	Registries func() []Registry
+	// Installs answers the releases that are held for a connection. It asks the cluster nothing.
+	Installs func(context.Context, *T, resource.AccessRoute) Installs
+	// Cluster answers the version of Kubernetes, or nothing.
+	Cluster func(context.Context, *T) string
+}
+
+// Module holds the parsed indexes and the packages that were opened last. All connections share it: charts are the same for each.
+type Module struct {
+	registries func() []Registry
+	indexes    indexes
+	tags       tags
+	packages   packages
+}
+
+// Registration puts the actions of the module before those of former.
+func Registration[T any](former resource.Registration[T], o Options[T]) resource.Registration[T] {
+	m := &Module{registries: o.Registries}
+	out := former
+	out.Actions = slices.Concat(former.Actions, descriptors())
+	out.Action = func(ctx context.Context, client *T, req resource.ActionRequest) (resource.Value, error) {
+		if !IsAction(req.Action) {
+			return former.Action(ctx, client, req)
+		}
+		answer, err := m.run(ctx, req, func() Installs { return o.Installs(ctx, client, req.Route) }, func() string { return o.Cluster(ctx, client) })
+		if err != nil {
+			return resource.Value{}, err
+		}
+		return resource.ValueFromNative(answer)
+	}
+	return out
+}
+
+func (m *Module) run(ctx context.Context, req resource.ActionRequest, installs func() Installs, cluster func() string) (map[string]any, error) {
+	if req.TypeTarget == nil {
+		return nil, resource.NewError("INVALID_REQUEST", "This action is about the charts of all sources.")
+	}
+	native, err := resource.NativeFromValue(req.Input)
+	if err != nil {
+		return nil, err
+	}
+	in, _ := native.(map[string]any)
+	text := func(name string) string { value, _ := in[name].(string); return value }
+	asked := ref{Source: text("source"), Name: text("name"), Version: text("version"), Digest: text("digest")}
+	switch req.Action {
+	case searchAction:
+		q, err := queryOf(in)
+		if err != nil {
+			return nil, err
+		}
+		return m.search(ctx, q, installs())
+	case versionsAction:
+		return m.versions(ctx, asked.Source, asked.Name, cluster(), installs())
+	case readAction:
+		found, err := m.open(ctx, asked)
+		if err != nil {
+			return nil, err
+		}
+		return found.answer(cluster()), nil
+	case fileAction:
+		found, err := m.open(ctx, asked)
+		if err != nil {
+			return nil, err
+		}
+		return found.file(text("path"))
+	case compareAction:
+		return m.compare(ctx, asked, text("from"), text("to"))
+	}
+	return nil, resource.NewError("UNSUPPORTED", "Charts have no such action.")
+}
+
+func queryOf(in map[string]any) (query, error) {
+	q := query{limit: number(in["limit"], defaultListed), offset: number(in["offset"], 0)}
+	text, _ := in["query"].(string)
+	if len(text) > maxQuery {
+		return q, refused("INVALID_INPUT", "query", "Search with at most 100 characters.")
+	}
+	q.words = strings.Fields(strings.ToLower(text))
+	q.text = strings.Join(q.words, " ")
+	if q.limit < 1 || q.limit > maxListed || q.offset < 0 {
+		return q, refused("INVALID_INPUT", "limit", "Ask for 1 to 200 charts.")
+	}
+	ids, _ := in["sources"].([]any)
+	for _, id := range ids {
+		if id, _ := id.(string); id != "" {
+			q.sources = append(q.sources, id)
+		}
+	}
+	q.deprecated, _ = in["deprecated"].(string)
+	q.sort, _ = in["sort"].(string)
+	q.installed, _ = in["installed"].(bool)
+	q.updates, _ = in["updates"].(bool)
+	return q, nil
+}
+
+func descriptors() []sdkaction.Descriptor {
+	never := false
+	text := func(description string) sdkaction.SchemaProperty {
+		return sdkaction.SchemaProperty{Type: sdkaction.SchemaString, Description: description}
+	}
+	yes := func(description string) sdkaction.SchemaProperty {
+		return sdkaction.SchemaProperty{Type: sdkaction.SchemaBoolean, Description: description}
+	}
+	one := text("The id of a source.")
+	named := func(more map[string]sdkaction.SchemaProperty) map[string]sdkaction.SchemaProperty {
+		more["source"], more["name"] = one, text("The name of the chart.")
+		return more
+	}
+	read := func(id, label, description string, order int32, network bool, required []string, properties map[string]sdkaction.SchemaProperty) sdkaction.Descriptor {
+		return sdkaction.Descriptor{
+			ID: id, Group: "inspection", Order: order, Label: label, Description: description, Scope: sdkaction.ScopeType, Effect: sdkaction.EffectRead, Idempotent: true, OpenWorld: network, DeadlineSeconds: 180,
+			Presentation: &sdkaction.Presentation{Agent: &never, Palette: &never},
+			ParamsSchema: sdkaction.Schema{Properties: properties, Required: required, AdditionalProperties: &never}.Ptr(),
+		}
+	}
+	return []sdkaction.Descriptor{
+		read(searchAction, "Search charts", "Search the indexes of all sources that are on this machine", 100, false, nil, map[string]sdkaction.SchemaProperty{
+			"query": text("Words that the name, the keywords or the description have."), "sources": {Type: sdkaction.SchemaArray, Items: &one, Description: "Only charts of these sources."},
+			"deprecated": {Type: sdkaction.SchemaString, Description: "Whether deprecated charts are listed.", Enum: []string{"any", "no", "only"}},
+			"installed":  yes("Only charts that a release has."), "updates": yes("Only charts that are newer than a release of them."),
+			"sort":   {Type: sdkaction.SchemaString, Description: "The order.", Enum: []string{"match", "name", "updated"}},
+			"offset": {Type: sdkaction.SchemaInteger, Description: "How many to leave out.", Minimum: sdkaction.Number("0")},
+			"limit":  {Type: sdkaction.SchemaInteger, Description: "How many to list.", Minimum: sdkaction.Number("1"), Maximum: sdkaction.Number("200")},
+		}),
+		read(versionsAction, "List versions", "List the versions of a chart, from the index on this machine or from its registry", 110, true, []string{"source", "name"}, named(map[string]sdkaction.SchemaProperty{})),
+		read(readAction, "Read a chart", "Read what is in one version of a chart", 120, true, []string{"source", "name", "version"}, named(map[string]sdkaction.SchemaProperty{
+			"version": text("One exact version."), "digest": text("The digest that the package has to have."),
+		})),
+		read(fileAction, "Read a file of a chart", "Read one file of one version of a chart", 130, true, []string{"source", "name", "version", "path"}, named(map[string]sdkaction.SchemaProperty{
+			"version": text("One exact version."), "digest": text("The digest that the package has to have."), "path": text("The path in the package."),
+		})),
+		read(compareAction, "Compare versions", "Say what changed between two versions of a chart", 140, true, []string{"source", "name", "from", "to"}, named(map[string]sdkaction.SchemaProperty{
+			"from": text("The version to compare with."), "to": text("The version that is looked at."),
+		})),
+	}
+}

@@ -22,7 +22,7 @@ export const goesOn = ({ state }: LiveRun) => state !== 'checking' && state !== 
 
 /** The chart as the plugin is asked for it. */
 export function sourceOf({ source, repository, chart, version, reference, tag, digest }: Choice): Readonly<Record<string, string>> {
-  return source === 'release' ? { source } : source === 'repository' ? { source, repository, chart, version } : { source, reference, version: tag, ...(digest ? { digest } : {}) };
+  return source === 'release' ? { source } : source === 'repository' ? { source, repository, chart, version, ...(digest ? { digest } : {}) } : { source, reference, version: tag, ...(digest ? { digest } : {}) };
 }
 export const nothingChosen: Omit<Choice, 'source'> = { repository: '', chart: '', version: '', reference: '', tag: '', digest: '' };
 export const versionIn = (choice: Choice | undefined) => choice?.source === 'repository' ? choice.version : choice?.source === 'oci' ? choice.tag : undefined;
