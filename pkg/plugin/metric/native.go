@@ -46,6 +46,10 @@ const (
 	nativeClusterBytes   = 128 << 20
 	nativeClusterObjects = 150_000
 	nativeClusterPages   = 256
+	// The list of all namespaces that has not answered by now is joined by the reads of each namespace.
+	nativeHedgeAfter = 3 * time.Second
+	// How long a list of all namespaces answers the next queries too.
+	nativeWholeFresh = 25 * time.Second
 	// A missing or unavailable metrics API and a refused caller stay that way
 	// until cluster configuration changes. Any other failure (a transport error,
 	// a truncated body or a server error) often clears by itself. Each failure is
@@ -72,6 +76,7 @@ type nativeProvider struct {
 	// clusterAbove and clusterObjects are nativeClusterAbove and nativeClusterObjects, which tests move.
 	clusterAbove   int
 	clusterObjects int
+	wholeLarge     int64
 	flights        nativeFlights
 }
 
