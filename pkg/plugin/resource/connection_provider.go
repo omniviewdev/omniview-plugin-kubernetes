@@ -2,9 +2,11 @@ package resource
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -328,6 +330,13 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 			result.Status = types.ConnectionStatusError
 			result.Error = "Error"
 			result.Details = fmt.Sprintf("Error checking connection: %v", err)
+		}
+		// A request that got no answer says which cluster: a window that learns of it by this check shows these words. A refused certificate and a login that
+		// could not be had are failures of another kind.
+		var sent *url.Error
+		var unverified *tls.CertificateVerificationError
+		if result.Status == types.ConnectionStatusError && errors.As(err, &sent) && !errors.As(err, &unverified) && !strings.Contains(err.Error(), "getting credentials") {
+			result.Error = conn.Name + " does not answer."
 		}
 		return result, cause, nil
 	}
