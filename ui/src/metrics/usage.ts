@@ -29,6 +29,8 @@ const HISTORY_WORDS: Readonly<Record<Exclude<SignalStatus, 'unsupported' | 'deni
 
 /** A chart that says it has no history from a source: the connection has none, or the one it has refused or did not answer. A host draws over it the way to add one, or the source's state; one that does not know the member draws it empty. */
 type ChartNeedingSource = Extract<DetailSection, { readonly kind: 'chart' }> & { readonly needsSource: 'metrics' };
+/** A chart whose readings are on their way: a host shows its loading placeholder in the plot's place; one that does not know the member draws the chart empty. */
+type ChartBeingRead = Extract<DetailSection, { readonly kind: 'chart' }> & { readonly loading: true };
 
 /** The one subject of a page: the host's own record of the object, never one rebuilt from its body. None without it, so nothing is asked. */
 function useSubjects(pluginID: string, record: HostRecord | undefined): readonly SignalSubjectRequest[] {
@@ -104,7 +106,8 @@ export function usePodHistory(pluginID: string, record: HostRecord | undefined):
     const sourceless = RESOURCES.every(({ signal }) => OF_THE_SOURCE.has(query.resultOf(subject, signal)?.status));
     // While neither is answered yet, as when a source was just shared, the card stands at its height and says nothing of either.
     if (query.phase !== 'ready' && query.phase !== 'error' && RESOURCES.every(({ signal }) => query.resultOf(subject, signal) === undefined)) {
-      return [{ ...chartOf(RESOURCES[0], []), id: 'history', title: 'Last hour' }];
+      const reading: ChartBeingRead = { ...chartOf(RESOURCES[0], []), id: 'history', title: 'Last hour', loading: true };
+      return [reading];
     }
 
     for (const resource of RESOURCES) {

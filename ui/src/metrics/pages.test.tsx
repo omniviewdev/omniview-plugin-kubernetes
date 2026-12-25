@@ -153,7 +153,8 @@ describe('CPU and memory on the Pod page', () => {
     host.phase = 'loading';
     const sections = podSections();
 
-    expect(charts(sections)).toEqual([expect.objectContaining({ id: 'history', title: 'Last hour' })]);
+    // The host shows its loading placeholder in the plot's place: "No data" would say what is not yet known.
+    expect(charts(sections)).toEqual([expect.objectContaining({ id: 'history', title: 'Last hour', loading: true })]);
     expect(charts(sections)[0]).toMatchObject({ series: [{ id: 'cpu', points: [] }] });
     expect(charts(sections)[0]).not.toHaveProperty('needsSource');
     expect(sections.filter(({ id, kind }) => id === 'history' && kind === 'kv')).toEqual([]);
