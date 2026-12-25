@@ -109,7 +109,7 @@ func (n *NodeResourcer) GetActions(
 					"gracePeriodSeconds": {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("-1"), Maximum: sdkaction.Number("9223372036854775807"), Default: json.RawMessage(`30`), Description: "-1 uses each pod's own grace period."},
 					"ignoreDaemonSets":   {Type: sdkaction.SchemaBoolean, Default: json.RawMessage(`true`), Description: "Skips DaemonSet pods."},
 					"deleteEmptyDirData": {Type: sdkaction.SchemaBoolean, Default: json.RawMessage(`true`), Description: "If off, a pod with emptyDir stops the drain."},
-					"force":              {Type: sdkaction.SchemaBoolean, Default: json.RawMessage(`false`), Description: "Deletes pods that fail eviction at once, also against disruption budgets."},
+					"force":              {Type: sdkaction.SchemaBoolean, Default: json.RawMessage(`false`), Description: "Deletes pods that fail eviction at once, also against disruption budgets. When a deletion is refused, the other pods still go."},
 					"timeoutSeconds":     {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("1"), Maximum: sdkaction.Number(strconv.Itoa(drainLongest)), Default: json.RawMessage(strconv.Itoa(drainTimeout)), Description: "How long to wait for disruption budgets and for pods to stop."},
 				},
 				AdditionalProperties: new(false),
@@ -437,12 +437,13 @@ func (n *NodeResourcer) executeDrain(
 	receipts := drainReceipts{stream: stream}
 	defer receipts.finish()
 	limit := time.Duration(timeout) * time.Second
-	deadline := time.Now().Add(limit)
+	deadline := drainDeadline(limit)
 	run := newDrainRun(input.Reference.Address, deadline)
 	// A request that got under way before the timeout may still be answered.
 	api, leave := context.WithDeadline(ctx, deadline.Add(drainLastAnswer))
 	defer leave()
-	progressLost := false
+	// quiet is until when nothing is reported after a send that stalled: each one costs the evictions its time.
+	var quiet time.Time
 	stage, operation = "cordoning", "emit_progress"
 	saidStage, said := "", ""
 	eventOf := func(eventType sdkaction.EventType, stage, message string, last bool) (nodeDrainEvent, error) {
@@ -473,7 +474,8 @@ func (n *NodeResourcer) executeDrain(
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if eventType == sdkaction.EventProgress && (progressLost || receipts.incomplete) {
+		if eventType == sdkaction.EventProgress && time.Now().Before(quiet) {
+			run.changed = true // It is told later.
 			return nil
 		}
 		event, err := eventOf(eventType, stage, message, eventType != sdkaction.EventProgress)
@@ -483,7 +485,9 @@ func (n *NodeResourcer) executeDrain(
 		if eventType == sdkaction.EventProgress {
 			// Even an enqueued receipt can stall the next progress send. Drop
 			// progress on timeout without blocking mutations or losing coverage.
-			progressLost = !offerDrainEvent(ctx, stream, event)
+			if !offerDrainEvent(ctx, stream, event) {
+				quiet, run.changed = time.Now().Add(drainEvery), true
+			}
 			return ctx.Err()
 		}
 		select {
@@ -496,11 +500,8 @@ func (n *NodeResourcer) executeDrain(
 	// The error that ends a drain says nothing of its Pods, so the last state of them goes before it.
 	endsRun := func(state resource.ActivityState, reason string) {
 		run.ends(state, reason)
-		if progressLost || receipts.incomplete {
-			return
-		}
 		if event, err := eventOf(sdkaction.EventProgress, saidStage, said, true); err == nil {
-			progressLost = !offerDrainEvent(context.Background(), stream, event)
+			offerDrainEvent(context.Background(), stream, event)
 		}
 	}
 	queue := &drainQueue{node: input.Reference.Address.ID}
@@ -528,7 +529,10 @@ func (n *NodeResourcer) executeDrain(
 		}
 		receipts.finish()
 		run.ends(state, word)
-		says += " " + queue.says(!errors.Is(resultErr, errDrainNodeGone) && !errors.Is(resultErr, errDrainNodeReplaced))
+		if unanswered := queue.unanswered(); unanswered != "" && says != unanswered {
+			says += " " + unanswered
+		}
+		says += " " + queue.says(!drainNodeEnded(resultErr))
 		event, err := eventOf(end, saidStage, says, true)
 		if err != nil {
 			return
@@ -551,23 +555,27 @@ func (n *NodeResourcer) executeDrain(
 		return fmt.Errorf("failed to cordon node %s: %w", input.Reference.Address.ID, err)
 	}
 	cordonKnown, cordoned = true, node.Spec.Unschedulable
-	checkNode := func() (lost bool, err error) {
+	checkNode := func() error {
 		operation = "get_node"
 		if err := ctx.Err(); err != nil {
-			return false, err
+			return err
 		}
 		current, err := client.KubeClient.CoreV1().Nodes().Get(api, node.Name, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
-			return false, fmt.Errorf("%w: %w", errDrainNodeGone, err)
+			return fmt.Errorf("%w: %w", errDrainNodeGone, err)
 		}
 		if err != nil {
-			return true, fmt.Errorf("failed to check drained node: %w", err)
+			return drainUnread{error: fmt.Errorf("failed to check drained node: %w", err)}
 		}
 		if current.UID != node.UID {
 			operation = "check_node_incarnation"
-			return false, errDrainNodeReplaced
+			return errDrainNodeReplaced
 		}
-		return false, nil
+		if !current.Spec.Unschedulable {
+			operation = "check_node_cordon"
+			return errDrainUncordoned
+		}
+		return nil
 	}
 	stage, operation = "selecting", "emit_progress"
 	run.begin(drainEvict)
@@ -627,11 +635,14 @@ func (n *NodeResourcer) executeDrain(
 		if !force {
 			return disposition, fmt.Errorf("failed to evict pod %s/%s: %w", pod.Namespace, pod.Name, evictErr)
 		}
-		if _, err := checkNode(); err != nil {
+		if err := checkNode(); err != nil {
 			return disposition, err
 		}
 		if err := ctx.Err(); err != nil {
 			return disposition, err
+		}
+		if !time.Now().Before(deadline) {
+			return disposition, errDrainTimeout
 		}
 		operation = "delete_pod"
 		zero := int64(0)
@@ -661,9 +672,7 @@ func (n *NodeResourcer) executeDrain(
 		case ctx.Err() != nil:
 			return ctx.Err() // The stop ended the request.
 		case err != nil:
-			failedPodName, failedPodNamespace = pod.Name, pod.Namespace
-			run.set(pod, resource.ActivityUnknown, "", "")
-			return fmt.Errorf("failed to observe pod %s/%s termination: %w", pod.Namespace, pod.Name, err)
+			return drainUnread{fmt.Errorf("failed to observe pod %s/%s termination: %w", pod.Namespace, pod.Name, err), pod}
 		case it.state != podWaits:
 		case current.Status.Phase == corev1.PodSucceeded || current.Status.Phase == corev1.PodFailed:
 			it.state = podEnded
@@ -685,11 +694,15 @@ func (n *NodeResourcer) executeDrain(
 			it.accepted(run, disposition != "")
 			return ctx.Err()
 		}
+		uncertain := disposition == sdkaction.DispositionUncertain
+		if uncertain {
+			it.state = podUnknown // Whatever ends the drain now.
+			run.refused(pod, err, true)
+		}
 		if ctx.Err() != nil {
-			run.set(pod, map[bool]resource.ActivityState{true: resource.ActivitySkipped, false: resource.ActivityUnknown}[disposition == ""], "", "")
 			return ctx.Err()
 		}
-		if errors.Is(err, errDrainNodeGone) || errors.Is(err, errDrainNodeReplaced) {
+		if unread := (drainUnread{}); drainNodeEnded(err) || errors.Is(err, errDrainTimeout) || !uncertain && errors.As(err, &unread) {
 			return err
 		}
 		if !force && apierrors.IsConflict(err) {
@@ -702,18 +715,20 @@ func (n *NodeResourcer) executeDrain(
 			run.waitsFor(pod, err)
 			return nil
 		}
-		it.state = podRefused
-		if disposition == sdkaction.DispositionUncertain {
-			it.state = podUnknown
+		if !uncertain {
+			it.state = podRefused
+			run.refused(pod, err, false)
 		}
-		run.refused(pod, err, it.state == podUnknown)
 		queue.fails(it, err, operation)
 		return nil
 	}
-	lost := func(err error) error {
-		if ctx.Err() != nil {
-			return ctx.Err()
+	// lost ends a drain that cannot see any more what became of its Pods.
+	lost := func(err drainUnread) error {
+		if err.pod != nil {
+			failedPodName, failedPodNamespace = err.pod.Name, err.pod.Namespace
+			run.set(err.pod, resource.ActivityUnknown, "", "")
 		}
+		receipts.finish()
 		endsRun(resource.ActivityUnknown, "")
 		if sendErr := sendUnknownActionOutcome(ctx, stream, "The node was cordoned, but pod removal could not be confirmed."); sendErr != nil {
 			return sendErr
@@ -721,19 +736,20 @@ func (n *NodeResourcer) executeDrain(
 		observationErr = err
 		return nil
 	}
+	// pass asks for every Pod whose turn it is, and looks at those that stop.
 	stage = "evicting"
 	evicting, saidDrained, saidWaiting := true, drained, 0
-	for {
+	pass := func() error {
 		for _, it := range queue.pods {
-			if it.state != podWaits || time.Now().Before(it.next) || !time.Now().Before(deadline) {
+			if it.state != podWaits || time.Now().Before(it.next) {
 				continue
 			}
-			if _, err := checkNode(); err != nil {
+			if err := checkNode(); err != nil {
 				return err
 			}
 			if it.tried {
 				if err := look(it); err != nil {
-					return lost(err)
+					return err
 				}
 				if it.state != podWaits {
 					continue
@@ -745,6 +761,9 @@ func (n *NodeResourcer) executeDrain(
 				if err := emit(sdkaction.EventProgress, "evicting", "Evicting selected pods"); err != nil {
 					return err
 				}
+			}
+			if !time.Now().Before(deadline) {
+				break
 			}
 			if err := evict(it); err != nil {
 				return err
@@ -765,26 +784,44 @@ func (n *NodeResourcer) executeDrain(
 				saidDrained = drained
 			}
 		}
-		if queue.count(podStops) != 0 {
-			if isLost, err := checkNode(); err != nil {
-				if isLost {
-					return lost(err)
-				}
-				return err
-			}
-			for _, it := range queue.pods {
-				if it.state == podStops {
-					if err := look(it); err != nil {
-						return lost(err)
-					}
+		if queue.count(podStops) == 0 {
+			return nil
+		}
+		if err := checkNode(); err != nil {
+			return err
+		}
+		for _, it := range queue.pods {
+			if it.state == podStops {
+				if err := look(it); err != nil {
+					return err
 				}
 			}
 		}
-		if waiting := queue.count(podWaits); drained != saidDrained || waiting != saidWaiting || run.waits() {
-			saidDrained, saidWaiting = drained, waiting
+		return nil
+	}
+	saidAway := false
+	for {
+		err := pass()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		var unread drainUnread
+		away := errors.As(err, &unread)
+		over := !time.Now().Before(deadline)
+		switch {
+		case away && queue.count(podStops) != 0 && (over || !unread.again()):
+			return lost(unread)
+		case away && !unread.again(), err != nil && !away:
+			return err
+		}
+		if waiting := queue.count(podWaits); drained != saidDrained || waiting != saidWaiting || away != saidAway || run.waits() {
+			saidDrained, saidWaiting, saidAway = drained, waiting, away
 			phase, says := "waiting", "Waiting for selected pods to terminate"
 			if waiting != 0 {
 				phase, says = "evicting", run.holdsSay()
+			}
+			if away {
+				says = "The API server does not answer. It is asked again."
 			}
 			operation = "emit_progress"
 			if err := emit(sdkaction.EventProgress, phase, says); err != nil {
@@ -800,8 +837,17 @@ func (n *NodeResourcer) executeDrain(
 			return errDrainTimeout
 		}
 		next := queue.next(now, deadline)
-		if tell := run.told.Add(drainRunEvery); run.changed && !progressLost && !receipts.incomplete && tell.Before(next) {
-			next = tell // What came too soon after the last report.
+		if away {
+			next = now.Add(min(drainEvery, deadline.Sub(now)))
+		}
+		if run.changed { // What came too soon after the last report.
+			tell := run.told.Add(drainRunEvery)
+			if quiet.After(tell) {
+				tell = quiet
+			}
+			if tell.Before(next) {
+				next = tell
+			}
 		}
 		pause := time.NewTimer(next.Sub(now))
 		select {

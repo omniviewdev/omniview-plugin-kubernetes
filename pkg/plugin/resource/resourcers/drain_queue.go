@@ -34,7 +34,30 @@ var (
 	errDrainTimeout      = fmt.Errorf("the drain took too long: %w", context.DeadlineExceeded)
 	errDrainNodeGone     = errors.New("the node was deleted during the drain")
 	errDrainNodeReplaced = errors.New("node incarnation changed during drain")
+	errDrainUncordoned   = errors.New("the node was uncordoned during the drain")
 )
+
+// drainDeadline is a time on the wall: the clock that Go measures with stands still while the computer sleeps, and
+// nothing is evicted hours after the time that was told.
+func drainDeadline(limit time.Duration) time.Time { return time.Now().Round(0).Add(limit) }
+
+// drainNodeEnded says that the node is not the one any more that was cordoned for this drain.
+func drainNodeEnded(err error) bool {
+	return errors.Is(err, errDrainNodeGone) || errors.Is(err, errDrainNodeReplaced) || errors.Is(err, errDrainUncordoned)
+}
+
+// drainUnread is a read that failed. The next one can work: an API server can be away for a while.
+type drainUnread struct {
+	error
+	pod *corev1.Pod // or the node
+}
+
+func (e drainUnread) Unwrap() error { return e.error }
+
+// again says that another try can help. A login without the right does not get it by waiting.
+func (e drainUnread) again() bool {
+	return !apierrors.IsForbidden(e.error) && !apierrors.IsUnauthorized(e.error)
+}
 
 type queuedState int
 
@@ -153,20 +176,30 @@ func (q *drainQueue) says(cordoned bool) string {
 	return out
 }
 
+// unanswered says how many evictions nobody knows the fate of.
+func (q *drainQueue) unanswered() string {
+	if n := q.count(podUnknown); n != 0 {
+		return "The eviction of " + podsSay(n) + " got no answer."
+	}
+	return ""
+}
+
 // whyEnded says why in our own words. The text of the API server is not repeated.
 func (q *drainQueue) whyEnded(err error) string {
-	refused, unknown := q.count(podRefused), q.count(podUnknown)
+	refused := q.count(podRefused)
 	switch {
 	case errors.Is(err, errDrainNodeGone):
 		return "Node " + q.node + " was deleted during the drain."
 	case errors.Is(err, errDrainNodeReplaced):
 		return "Another node has the name " + q.node + " now."
+	case errors.Is(err, errDrainUncordoned):
+		return "Somebody uncordoned node " + q.node + " during the drain."
 	case refused != 0 && drainEndWord(err) != "":
 		return "The eviction of " + podsSay(refused) + " was refused: " + drainEndWord(err) + "."
 	case refused != 0:
 		return "The eviction of " + podsSay(refused) + " was refused."
-	case unknown != 0:
-		return "The eviction of " + podsSay(unknown) + " got no answer."
+	case q.count(podUnknown) != 0:
+		return q.unanswered()
 	}
 	return "The drain could not go on."
 }

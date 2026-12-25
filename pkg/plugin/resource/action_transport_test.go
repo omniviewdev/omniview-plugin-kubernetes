@@ -575,6 +575,16 @@ func TestCallerOnlyEditorActionsThroughGRPC(t *testing.T) {
 
 // A stop ends the wait for a budget at once, and the last event still says how far the drain came.
 func TestNativeDrainStopThroughGRPC(t *testing.T) {
+	t.Run("while a budget holds the Pod", func(t *testing.T) {
+		stopsDrain(t, true, "Stopped. 0 of 1 Pod was evicted. Left: shop/db-0. Node worker stays cordoned.")
+	})
+	t.Run("while an eviction has no answer", func(t *testing.T) { // Nobody knows whether it was taken.
+		stopsDrain(t, false, "Stopped. The eviction of 1 Pod got no answer. 0 of 1 Pod was evicted. Left: shop/db-0. Node worker stays cordoned.")
+	})
+}
+
+func stopsDrain(t *testing.T, answers bool, says string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	asked := make(chan struct{}, 1)
@@ -586,6 +596,12 @@ func TestNativeDrainStopThroughGRPC(t *testing.T) {
 		case "/api/v1/pods":
 			_, _ = io.WriteString(w, `{"apiVersion":"v1","kind":"PodList","items":[{"metadata":{"name":"db-0","namespace":"shop","uid":"db-uid"},"spec":{"nodeName":"worker"},"status":{"phase":"Running"}}]}`)
 		case "/api/v1/namespaces/shop/pods/db-0/eviction":
+			if !answers {
+				_, _ = io.Copy(io.Discard, r.Body)
+				asked <- struct{}{}
+				<-r.Context().Done()
+				return true
+			}
 			w.WriteHeader(http.StatusTooManyRequests)
 			_, _ = io.WriteString(w, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"TooManyRequests","code":429,"details":{"causes":[{"reason":"DisruptionBudget","message":"The disruption budget db needs 1 healthy pods and has 1 currently"}]}}`)
 			asked <- struct{}{}
@@ -615,7 +631,7 @@ func TestNativeDrainStopThroughGRPC(t *testing.T) {
 		last = event
 	}
 	require.Equal(t, sdkaction.EventCancelled, last.Type)
-	require.Equal(t, "Stopped. 0 of 1 Pod was evicted. Left: shop/db-0. Node worker stays cordoned.", last.Activity.Message)
+	require.Equal(t, says, last.Activity.Message)
 	require.Equal(t, "Stopped", last.Activity.Run.Phases[1].Reason)
 }
 

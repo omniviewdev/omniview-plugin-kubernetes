@@ -45,6 +45,7 @@ type siege struct {
 	tries   []try
 	deletes []string
 	ctx     context.Context
+	reads   func(nodeDrainEvent) // is called before the next event is taken
 	drained
 }
 
@@ -90,6 +91,9 @@ func (s *siege) run() {
 	}()
 	for event := range stream {
 		s.events = append(s.events, event)
+		if s.reads != nil {
+			s.reads(event)
+		}
 		if event.Activity == nil {
 			continue
 		}
@@ -512,4 +516,137 @@ func TestDrainTellsSoonThatABudgetHoldsAPod(t *testing.T) {
 		require.LessOrEqual(t, s.at[held].Sub(s.start), drainRunEvery)
 		require.Len(t, s.tries, 3)
 	})
+}
+
+// The clock that Go measures with stands still while a computer sleeps. The one on the wall goes on.
+func TestDrainDeadlineIsOnTheWall(t *testing.T) {
+	require.NotContains(t, drainDeadline(time.Minute).String(), "m=")
+}
+
+// The limit can pass while the node is read. Nothing is evicted after it.
+func TestDrainEvictsNothingAfterItsTimeout(t *testing.T) {
+	siegeOf(t, func(t *testing.T) {
+		s := newSiege(t, map[string]any{"timeoutSeconds": int64(5)}, testPodOnNode("a", "shop", "worker"))
+		s.evict = func(string, int) error { return nil }
+		s.client.PrependReactor("get", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) {
+			time.Sleep(6 * time.Second)
+			return false, nil, nil
+		})
+		s.run()
+		require.ErrorIs(t, s.err, context.DeadlineExceeded)
+		require.Empty(t, s.tries)
+		require.Equal(t, "Timed out after 5 seconds. 0 of 1 Pod was evicted. Left: shop/a. Node worker stays cordoned.", s.last().Error.Message)
+	})
+}
+
+func TestDrainEndsWhenSomebodyUncordonsTheNode(t *testing.T) {
+	nodes := corev1.SchemeGroupVersion.WithResource("nodes")
+	for name, force := range map[string]bool{"while a budget holds a Pod": false, "before a forced deletion": true} {
+		t.Run(name, func(t *testing.T) {
+			siegeOf(t, func(t *testing.T) {
+				s := newSiege(t, map[string]any{"force": force}, testPodOnNode("db-0", "shop", "worker"))
+				uncordon := func() { require.NoError(t, s.client.Tracker().Update(nodes, testNode("worker"), "")) }
+				s.evict = func(string, int) error {
+					if force {
+						uncordon()
+					}
+					return refusedByBudget(dbNeeds)
+				}
+				if !force {
+					s.after(7*time.Second, uncordon)
+				}
+				s.run()
+				require.Error(t, s.err)
+				require.Empty(t, s.deletes)
+				require.Len(t, s.tries, map[bool]int{true: 1, false: 2}[force])
+				require.Equal(t, "Somebody uncordoned node worker during the drain. 0 of 1 Pod was evicted. Left: shop/db-0.", s.last().Error.Message)
+			})
+		})
+	}
+}
+
+// Who reads the events can be held up for a while. What comes later is told again, with the state of the Pods.
+func TestDrainTellsAgainAfterASendThatStalled(t *testing.T) {
+	siegeOf(t, func(t *testing.T) {
+		s := newSiege(t, map[string]any{"timeoutSeconds": int64(60)}, testPodOnNode("db-0", "shop", "worker"))
+		s.evict = func(string, int) error { return refusedByBudget(dbNeeds) }
+		stalled := false
+		s.reads = func(event nodeDrainEvent) {
+			if event.Activity != nil && !stalled {
+				stalled = true
+				time.Sleep(3 * time.Second)
+			}
+		}
+		s.run()
+		held := slices.IndexFunc(s.runs, func(run *resource.ActivityRun) bool { return stateOf(run) == resource.ActivityBlocked })
+		require.GreaterOrEqual(t, held, 0)
+		require.Less(t, s.at[held].Sub(s.start), 15*time.Second)
+	})
+}
+
+func unread() error { return apierrors.NewServiceUnavailable("canary") }
+
+// The API server can be away for a while, for an upgrade of its own.
+func TestDrainGoesOnAfterReadsThatFailed(t *testing.T) {
+	for _, what := range []string{"nodes", "pods"} {
+		t.Run(what, func(t *testing.T) {
+			siegeOf(t, func(t *testing.T) {
+				s := newSiege(t, nil, testPodOnNode("db-0", "shop", "worker"), testPodOnNode("slow", "shop", "worker"))
+				s.client.PrependReactor("create", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+					return action.(k8stesting.CreateAction).GetObject().(*policyv1.Eviction).Name == "slow", nil, nil
+				})
+				s.after(65*time.Second, func() { s.gone("shop", "slow") })
+				s.evict = func(string, int) error {
+					if time.Since(s.start) < 70*time.Second {
+						return refusedByBudget(dbNeeds)
+					}
+					return nil
+				}
+				s.client.PrependReactor("get", what, func(k8stesting.Action) (bool, runtime.Object, error) {
+					since := time.Since(s.start)
+					if since > 3*time.Second && since < 60*time.Second {
+						return true, nil, unread()
+					}
+					return false, nil, nil
+				})
+				s.run()
+				require.NoError(t, s.err)
+				require.Equal(t, []any{sdkaction.EventComplete, "2"}, []any{s.last().Type, s.last().Data.Map["drained"].Int})
+				require.True(t, slices.ContainsFunc(s.events, func(e nodeDrainEvent) bool {
+					return e.Activity != nil && e.Activity.Message == "The API server does not answer. It is asked again."
+				}))
+				for _, run := range s.runs {
+					require.NotContains(t, strings.Join(standsOf(run), "\n"), "unknown")
+				}
+			})
+		})
+	}
+}
+
+// When nobody can read until the end, nobody knows. The receipts end before the last events.
+func TestDrainThatCannotReadAnyMoreEndsAsUnknown(t *testing.T) {
+	for name, c := range map[string]struct {
+		err   error
+		after time.Duration
+	}{"away": {unread(), 30 * time.Second}, "without the right": {apierrors.NewForbidden(schema.GroupResource{Resource: "pods"}, "slow", errors.New("canary")), 4 * time.Second}} {
+		t.Run(name, func(t *testing.T) {
+			siegeOf(t, func(t *testing.T) {
+				s := newSiege(t, map[string]any{"timeoutSeconds": int64(30)}, testPodOnNode("db-0", "shop", "worker"), testPodOnNode("slow", "shop", "worker"))
+				s.client.PrependReactor("create", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+					return action.(k8stesting.CreateAction).GetObject().(*policyv1.Eviction).Name == "slow", nil, nil
+				})
+				s.evict = func(string, int) error { return refusedByBudget(dbNeeds) }
+				s.client.PrependReactor("get", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return time.Since(s.start) > 3*time.Second, nil, c.err
+				})
+				s.run()
+				require.NoError(t, s.err)
+				require.Equal(t, sdkaction.EventUnknown, s.last().Type)
+				require.InDelta(t, c.after.Seconds(), time.Since(s.start).Seconds(), 1)
+				final := slices.IndexFunc(s.events, func(e nodeDrainEvent) bool { return e.Affected != nil && e.Affected.Final })
+				require.GreaterOrEqual(t, final, 0)
+				require.Less(t, final, len(s.events)-1)
+			})
+		})
+	}
 }
