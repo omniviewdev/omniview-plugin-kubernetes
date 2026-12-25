@@ -183,7 +183,7 @@ func TestASweepThatFailsDoesNotBlockTheStart(t *testing.T) {
 	kube.PrependReactor("list", "pods", func(clienttesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewForbidden(corev1.Resource("pods"), "", errors.New("no"))
 	})
-	require.Error(t, startNeverRunning(t, kube, kube, nodeShellProvider(t, nil)))
+	require.NoError(t, startNeverRunning(t, kube, kube, nodeShellProvider(t, nil)))
 	assert.Equal(t, []string{"create kube-system", "delete kube-system"}, changes(kube))
 }
 
@@ -202,7 +202,7 @@ func TestRunNodeShellCreatesTheHardenedPodAndDeletesItWhenTheStartFails(t *testi
 	var done []error
 	provider := nodeShellProvider(t, map[string]any{nodeShellImageID: "alpine:3.22", nodeShellNamespaceID: "omniview-shell"})
 
-	require.Error(t, startNeverRunning(t, kube, deleteSpy{kube, &done}, provider))
+	require.NoError(t, startNeverRunning(t, kube, deleteSpy{kube, &done}, provider))
 
 	require.Regexp(t, "^omniview-node-shell-[0-9a-f]{8}$", sent.Name)
 	body, err := json.Marshal(sent)
@@ -221,7 +221,7 @@ func TestRunNodeShellCreatesTheHardenedPodAndDeletesItWhenTheStartFails(t *testi
 	assert.ElementsMatch(t, []string{running, elsewhere}, podNames(t, kube))
 	assert.Equal(t, []error{nil, nil}, done, "a delete ran on a context that was already done")
 	first := sent.Name
-	require.Error(t, startNeverRunning(t, kube, kube, provider)) // the next start, here or in another window
+	require.NoError(t, startNeverRunning(t, kube, kube, provider)) // the next start, here or in another window
 	assert.NotEqual(t, first, sent.Name, "a name that repeats would collide with the Pod of another shell")
 }
 
@@ -253,6 +253,65 @@ func TestACreateThatEndsAfterTheServerStoredThePodDeletesItUnlessTheServerRefuse
 			assert.Len(t, podNames(t, kube), tc.left)
 			assert.Len(t, done, 1-tc.left, "the Pod is deleted unless the server refused it")
 			assert.NotContains(t, done, context.Canceled, "the delete ran on a context that was already done")
+		})
+	}
+}
+
+// slowCreate stores the Pod and answers only once the create's context has ended, as a create that the end of the session or of
+// the connection catches on its way does.
+type slowCreate struct {
+	kubernetes.Interface
+	end func()
+}
+
+func (s slowCreate) CoreV1() typedcorev1.CoreV1Interface {
+	return slowCore{s.Interface.CoreV1(), s.end}
+}
+
+type slowCore struct {
+	typedcorev1.CoreV1Interface
+	end func()
+}
+
+func (s slowCore) Pods(namespace string) typedcorev1.PodInterface {
+	return slowPods{s.CoreV1Interface.Pods(namespace), s.end}
+}
+
+type slowPods struct {
+	typedcorev1.PodInterface
+	end func()
+}
+
+func (s slowPods) Create(ctx context.Context, pod *corev1.Pod, options metav1.CreateOptions) (*corev1.Pod, error) {
+	if _, err := s.PodInterface.Create(ctx, pod, options); err != nil {
+		return nil, err
+	}
+	s.end()
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// The order is forced: the create has ended with the lease when it answers. That is a clean end all the same, and the Pod that
+// the server stored is deleted.
+func TestAnEndWhileThePodIsCreatedIsACleanEndAndDeletesThePod(t *testing.T) {
+	for name, tabCloses := range map[string]bool{"the terminal closes": true, "the connection goes": false} {
+		t.Run(name, func(t *testing.T) {
+			records(t)
+			generation, retire := context.WithCancel(t.Context())
+			defer retire()
+			tab, closeTab := context.WithCancel(t.Context())
+			defer closeTab()
+			end := retire
+			if tabCloses {
+				end = closeTab
+			}
+			kube := fake.NewSimpleClientset(workerNode(corev1.ConditionTrue))
+			pc := &types.PluginContext{Context: tab, PluginConfig: nodeShellProvider(t, nil)}
+
+			require.NoError(t, runNodeShell(generation, pc, &clients.ClientSet{KubeClient: slowCreate{kube, end}}, "kind", "worker-1", nodeUID, approved(t, pc.PluginConfig), nil, attachedTab(), func() {}))
+
+			FinishNodeShells(t.Context()) // the end of a connection does not wait for the delete
+			assert.Empty(t, podNames(t, kube))
 		})
 	}
 }
@@ -632,7 +691,7 @@ func shellOf(t *testing.T, config settings.Provider, connection string) (namespa
 	if err = nodeSessionHandler(borrow)(pc, nodeShellOpts(connection, "a1"), nil, stop, attachedTab()); err == nil {
 		image, namespace := nodeShellConfig(pc, connection)
 		require.True(t, confirm(t.Context(), startKey(connection, "a1"), nodewait.Start{Image: image, Namespace: namespace}))
-		assert.ErrorIs(t, <-stop, context.Canceled, "the Pod never runs: the lease ends the wait")
+		assert.NoError(t, <-stop, "the Pod never runs: the lease ends the wait, which is a clean end")
 	}
 	for _, action := range kube.Actions() {
 		if create, ok := action.(clienttesting.CreateAction); ok {

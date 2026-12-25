@@ -67,9 +67,7 @@ type shellTerminal struct {
 // end waits for the session's end and returns what the terminal was shown after the lines already read.
 func (s *shellTerminal) end(t *testing.T) string {
 	t.Helper()
-	if err := <-s.stop; err != nil { // a session ends with no error, or because its tab closed
-		require.ErrorIs(t, err, context.Canceled)
-	}
+	require.NoError(t, <-s.stop)
 	require.NoError(t, s.write.Close())
 	rest, err := io.ReadAll(s.out)
 	require.NoError(t, err)
@@ -227,7 +225,7 @@ func TestAStopBetweenTheYesAndTheCreateMakesNoPod(t *testing.T) {
 	defer retire()
 	kube.PrependReactor("get", "nodes", func(clienttesting.Action) (bool, runtime.Object, error) { retire(); return false, nil, nil })
 	err := runNodeShell(generation, &types.PluginContext{Context: t.Context(), PluginConfig: config}, &clients.ClientSet{KubeClient: kube}, "kind", "worker-1", nodeUID, approved(t, config), nil, attachedTab(), func() {})
-	assert.ErrorIs(t, err, context.Canceled)
+	assert.NoError(t, err)
 	assert.Zero(t, creates(kube))
 }
 

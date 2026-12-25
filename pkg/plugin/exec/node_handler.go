@@ -66,8 +66,8 @@ func nodeSessionHandler(borrow clients.Borrower) exec.TTYHandlerFunc {
 			})
 			if !started {
 				ready <- err
-			} else if ctx.Context.Err() == nil && (errors.Is(err, context.Canceled) || resourcev2.ErrorCode(err) == "CANCELLED") {
-				err = nil // the connection ended, which the terminal was told in words (runNodeShell): the host has no error to print
+			} else if resourcev2.ErrorCode(err) == "CANCELLED" {
+				err = nil // the lease answers so for a connection that ended, whatever the use answered: runNodeShell said it
 			}
 			stopCh <- err
 		}()
@@ -114,10 +114,19 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 	}
 	sizes, attached := latestSize(leased, resize)
 	tell := func(line string) error { _, err := tty.WriteString(line + "\r\n"); return err }
-	opened := false // the person has the shell
-	defer func() {  // after the Pod's delete: the end of the connection, under the shell or the wait for it, is said in words
+	opened := false     // the person has the shell
+	leftBehind := false // result is a Pod left running, for a terminal that could not be told
+	// The one place for the end of the session or of its connection, at whatever step it came: the question, the Node read, the create,
+	// the wait or the shell. Whatever that step answered, it is a clean end, and a connection that ended is said in the terminal.
+	defer func() { // after the Pod's delete
+		if generation.Err() == nil && ctx.Context.Err() == nil {
+			return
+		}
+		if !leftBehind {
+			result = nil
+		}
 		switch {
-		case generation.Err() == nil || ctx.Context.Err() != nil:
+		case ctx.Context.Err() != nil: // the terminal is closed
 		case opened:
 			_ = tell("\r\nThe connection ended. The Node shell is closed.") // below the shell's prompt
 		default:
@@ -289,7 +298,7 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 			}
 			said := "Privileged Pod left running on " + nodeName + " · remove it with: " + removalCommand(namespace, debugPodName)
 			if tell(said) != nil { // the terminal is closed: the end of the session tells it
-				result = &exec.ExecError{Err: errors.New(said), Title: "Pod left running", Message: said}
+				result, leftBehind = &exec.ExecError{Err: errors.New(said), Title: "Pod left running", Message: said}, true
 			}
 		}
 	}
