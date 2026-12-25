@@ -16,6 +16,7 @@ const HOUR = { durationMs: 3_600_000, stepMs: 60_000 } as const;
 const PRIORITY = 12;
 
 const OFF = 'Live metrics are off.';
+const UNBOUNDED = 'No request or limit.';
 const HISTORY_NONE = 'No points in the last hour.';
 /** Why a signal has no history. */
 const HISTORY_WORDS: Readonly<Record<SignalStatus, string>> = {
@@ -58,13 +59,15 @@ export function useUsageNow(pluginID: string, record: HostRecord | undefined, re
 
     const items = RESOURCES.map(({ id, label, signal, unit }): MeterStripItem => {
       const item = { id, label, references: references(record, id), format: (value: number) => amount(value, unit) };
+      // With nothing to read it against the line under the bar says so, under a value; why there is no value takes its place.
+      const alone = item.references.length === 0 ? { note: UNBOUNDED } : {};
       const result = query.resultOf(subject, signal);
       if (result === undefined) {
-        return { ...item, ...(query.phase === 'ready' || query.phase === 'error' ? { note: UNREAD } : unanswered(query, subject, signal)) };
+        return { ...item, ...alone, ...(query.phase === 'ready' || query.phase === 'error' ? { note: UNREAD } : unanswered(query, subject, signal)) };
       }
 
       const read = currentRead(result);
-      return { ...item, ...(read.kind === 'none' ? { note: read.reason } : { value: read.kind === 'value' ? read.value : undefined }) };
+      return { ...item, ...alone, ...(read.kind === 'none' ? { note: read.reason } : { value: read.kind === 'value' ? read.value : undefined }) };
     });
     return [{ id: 'usage', kind: 'meters', title: 'Usage now', priority: PRIORITY, items }];
   }, [record, subjects, query, references]);

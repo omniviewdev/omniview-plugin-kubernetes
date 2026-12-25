@@ -77,6 +77,12 @@ function podSections(): readonly DetailSection[] {
     retry: async () => undefined,
     refresh: async () => undefined,
   } as never);
+  return overviewSections();
+}
+
+const BARE = hostRecord({ metadata: { name: 'web', namespace: 'shop' }, spec: { containers: [{ name: 'app', image: 'nginx' }] }, status: { phase: 'Running' } });
+
+function overviewSections(): readonly DetailSection[] {
   const context: ContextV1 = { plugin: 'kubernetes', route: { page: 'pod', connection: 'kind-test', params: { namespace: 'shop', name: 'web' } } };
   const { result } = renderHook(() => usePodPage(context));
   const overview = result.current.source.view?.tabs.overview;
@@ -120,6 +126,13 @@ describe('CPU and memory on the Pod page', () => {
       { label: 'CPU', value: '120 mCPU', against: ['Request 100 mCPU', 'Limit 500 mCPU'] },
       { label: 'Memory', value: '96 MiB', against: ['Request 64 MiB', 'Limit 128 MiB'] },
     ]);
+  });
+
+  it('says that a Pod has neither, in place of a share', () => {
+    host.current = { 'cpu.usage': series([0.001]), 'memory.working_set': series([2 * 1024 ** 2]) };
+    vi.mocked(read.usePod).mockReturnValue({ state: { kind: 'loaded' }, failure: undefined, pod: podDetail(BARE), record: BARE, currentRecord: BARE, deleted: false, live: true, refreshing: false, connect: async () => undefined, retry: async () => undefined, refresh: async () => undefined } as never);
+
+    expect(usage(overviewSections())).toMatchObject([{ value: '1 mCPU', note: 'No request or limit.' }, { value: '2 MiB', note: 'No request or limit.' }]);
   });
 
   it('a Pod with a shared data source draws both lines', () => {
