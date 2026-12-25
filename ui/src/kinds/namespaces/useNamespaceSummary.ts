@@ -18,7 +18,7 @@ export type LimitsRead =
   | { readonly kind: 'loading' }
   | { readonly kind: 'denied' }
   | { readonly kind: 'failed' }
-  | { readonly kind: 'ready'; readonly limits: NamespaceLimits };
+  | { readonly kind: 'ready'; readonly limits: NamespaceLimits; readonly asOf: number | undefined };
 
 /** What the read of what a Namespace holds is: on its way, refused to the person, failed, or answered. The quotas and the limit ranges are told by a read of their own, so that the summary can be answered without them and they are not read again with it. */
 export type SummaryRead =
@@ -47,6 +47,23 @@ function decoded<T>(data: Value | undefined, decode: (json: unknown) => T): T | 
   }
 }
 
+function timeOf(text: string | undefined): number | undefined {
+  const time = text === undefined ? Number.NaN : Date.parse(text);
+  return Number.isNaN(time) ? undefined : time;
+}
+
+/** When the oldest of what a Namespace page draws and nothing keeps current was read: its quotas and limit ranges, which nothing follows, and its counts where they are not followed. */
+export function namespaceReadAt(read: SummaryRead): number | undefined {
+  if (read.kind !== 'ready') {
+    return undefined;
+  }
+
+  const { standing, limits } = read;
+  const bounded = limits.kind === 'ready' && limits.limits.quotas.items.length + limits.limits.limitRanges.items.length > 0;
+  const times = [bounded ? limits.asOf : undefined, standing.following ? undefined : standing.asOf].filter((time) => time !== undefined);
+  return times.length === 0 ? undefined : Math.min(...times);
+}
+
 /**
  * What the host's state of the summary says of the answer it holds. An answer is drawn only while the state says it is ready: a failed run leaves the host holding the last answer, but a count that the cluster no longer confirms is not drawn as a
  * count, so a failure is the failure's words and Retry. A denial is the person's own refusal; an object that is gone or that another has replaced is no object to count in, and says it failed.
@@ -61,8 +78,7 @@ function readOf(summary: NamespaceSummary | undefined, { phase, freshness, cover
         return FAILED;
       }
 
-      const confirmed = asOf === undefined ? Number.NaN : Date.parse(asOf);
-      return { kind: 'ready', summary, standing: { following: freshness === 'live', asOf: Number.isNaN(confirmed) ? undefined : confirmed, exhaustive: coverage === 'complete' && truncated === undefined }, limits };
+      return { kind: 'ready', summary, standing: { following: freshness === 'live', asOf: timeOf(asOf), exhaustive: coverage === 'complete' && truncated === undefined }, limits };
     }
     case 'denied':
       return DENIED;
@@ -75,13 +91,13 @@ function readOf(summary: NamespaceSummary | undefined, { phase, freshness, cover
 }
 
 /** The same for the quotas and the limit ranges. Whether they are followed does not matter: nothing follows them. */
-function limitsOf(limits: NamespaceLimits | undefined, { phase }: DataState): LimitsRead {
+function limitsOf(limits: NamespaceLimits | undefined, { phase, asOf }: DataState): LimitsRead {
   switch (phase) {
     case 'idle':
     case 'loading':
       return { kind: 'loading' };
     case 'ready':
-      return limits === undefined ? { kind: 'failed' } : { kind: 'ready', limits };
+      return limits === undefined ? { kind: 'failed' } : { kind: 'ready', limits, asOf: timeOf(asOf) };
     case 'denied':
       return { kind: 'denied' };
     case 'failed':

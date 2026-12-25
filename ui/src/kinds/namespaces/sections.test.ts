@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { namespaceSections, pluralOf } from './sections';
 import type { FailingWorkload, KindCount, NamespaceLimits, NamespaceSummary } from './summary';
-import type { LimitsRead, SummaryRead, SummaryStanding } from './useNamespaceSummary';
+import { namespaceReadAt, type LimitsRead, type SummaryRead, type SummaryStanding } from './useNamespaceSummary';
 
 // What the page of a Namespace says of what it holds: the contents by kind, the workloads that need a look, a table for each quota and one for the limit ranges. What the backend could not read, or the person may not, is said in words and never as a zero.
 
@@ -22,7 +22,7 @@ function summary(over: Partial<NamespaceSummary> = {}): NamespaceSummary {
 }
 
 const NO_LIMITS: NamespaceLimits = { namespace: 'shop', quotas: { state: 'ok', items: [] }, limitRanges: { state: 'ok', items: [] } };
-const readLimits = (over: Partial<NamespaceLimits> = {}): LimitsRead => ({ kind: 'ready', limits: { ...NO_LIMITS, ...over } });
+const readLimits = (over: Partial<NamespaceLimits> = {}, asOf?: number): LimitsRead => ({ kind: 'ready', limits: { ...NO_LIMITS, ...over }, asOf });
 
 const retry = vi.fn();
 const sections = (read: SummaryRead): readonly DetailSection[] => namespaceSections({ read, namespace: 'shop', retry, resolve: ({ kind, name, namespace }) => ({ page: kind.toLowerCase(), params: { namespace: namespace ?? '', name } }) });
@@ -225,7 +225,7 @@ describe('the limit ranges', () => {
 });
 
 describe('the quotas and limit ranges, which are a read of their own', () => {
-  const limitsOf = (limits: LimitsRead) => ready({}, FOLLOWED, limits).filter((section) => section.id !== 'contents' && section.id !== 'attention' && section.id !== 'freshness');
+  const limitsOf = (limits: LimitsRead) => ready({}, FOLLOWED, limits).filter((section) => section.id !== 'contents' && section.id !== 'attention');
 
   it('draws the rest of the page while they are on its way, and nothing of them', () => {
     expect(limitsOf({ kind: 'loading' })).toEqual([]);
@@ -249,41 +249,11 @@ describe('the quotas and limit ranges, which are a read of their own', () => {
   });
 });
 
-describe('what is kept current', () => {
-  const freshness = (standing: SummaryStanding) => byId<DetailListSection>(ready({}, standing), 'freshness');
-
-  it('says which of the answer follows the Namespace and which is read once: the counts and the workloads follow, the quotas and the limit ranges are read when the page opens', () => {
-    expect(freshness(FOLLOWED)).toMatchObject({
-      kind: 'list',
-      title: 'Last read',
-      rows: [
-        { id: 'followed', title: { text: 'Counts and workloads' }, detail: 'Kept current as objects in this Namespace change.', meta: { kind: 'age', at: FOLLOWED.asOf } },
-        { id: 'read', title: { text: 'Quotas and limit ranges' }, detail: 'Read when this page opened. Refresh to read them again.' },
-      ],
-    });
-    expect(freshness(FOLLOWED)).not.toHaveProperty('count');
-  });
-
-  it('says that an answer the host does not keep current is the cluster\'s word as of its last read, and is never drawn as current', () => {
-    const [followed, read] = freshness({ ...FOLLOWED, following: false })?.rows ?? [];
-    expect(followed?.detail).toBe('Not kept current: this is what the cluster said at the last read. Refresh to read again.');
-    expect(read?.detail).toBe('Read when this page opened. Refresh to read them again.');
-  });
-
-  it('dates the read only when the host says when it last confirmed the answer', () => {
-    const [followed, read] = freshness({ ...FOLLOWED, asOf: undefined })?.rows ?? [];
-    expect(followed).not.toHaveProperty('meta');
-    expect(read).not.toHaveProperty('meta');
-  });
-
-  it('is drawn for an answer and for no placeholder: while the read is on its way, refused or failed, nothing is said to be current', () => {
-    for (const read of [{ kind: 'loading' }, { kind: 'denied' }, { kind: 'failed' }] as const) {
-      expect(byId(sections(read), 'freshness')).toBeUndefined();
-    }
-  });
+it('says nothing of what is kept current: an answer that is not followed has no card for it', () => {
+  expect(byId(ready({}, { ...FOLLOWED, following: false }), 'freshness')).toBeUndefined();
 });
 
-it('draws the sections in the order of the design: the contents, what needs attention, the quotas, the limit ranges and what was kept current', () => {
+it('draws the sections in the order of the design: the contents, what needs attention, the quotas and the limit ranges', () => {
   const list = ready(
     { workloads: { state: 'ok', evaluated: 1, truncated: false, omitted: 0, failing: [failing('api')] } },
     FOLLOWED,
@@ -292,5 +262,15 @@ it('draws the sections in the order of the design: the contents, what needs atte
       limitRanges: { state: 'ok', items: [{ name: 'l', limits: [{ type: 'Pod', max: { cpu: '1' } }] }] },
     }),
   );
-  expect(list.map((section) => [section.id, section.priority])).toEqual([['contents', 15], ['attention', 16], ['quota:q', 17], ['limitranges', 18], ['freshness', 19]]);
+  expect(list.map((section) => [section.id, section.priority])).toEqual([['contents', 15], ['attention', 16], ['quota:q', 17], ['limitranges', 18]]);
+});
+
+it('dates the page by the oldest of what nothing keeps current', () => {
+  const summaryRead = (standing: SummaryStanding, limits: LimitsRead = readLimits()): SummaryRead => ({ kind: 'ready', summary: summary(), standing, limits });
+  const bounded = readLimits({ quotas: { state: 'ok', items: [{ name: 'compute' } as never] } }, 3_000);
+  expect(namespaceReadAt(summaryRead({ ...FOLLOWED, asOf: 5_000 }))).toBeUndefined();
+  expect(namespaceReadAt(summaryRead({ ...FOLLOWED, following: false, asOf: 5_000 }))).toBe(5_000);
+  // Nothing follows the quotas, followed counts or not; without any there is nothing of theirs to date.
+  expect(namespaceReadAt(summaryRead({ ...FOLLOWED, asOf: 5_000 }, bounded))).toBe(3_000);
+  expect(namespaceReadAt(summaryRead({ ...FOLLOWED, following: false, asOf: 5_000 }, readLimits({}, 1_000)))).toBe(5_000);
 });

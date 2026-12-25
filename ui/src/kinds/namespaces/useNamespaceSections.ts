@@ -3,7 +3,7 @@ import { useMemo } from 'react';
 import type { KindSections, KindSectionsInput } from '../definition';
 
 import { namespaceSections } from './sections';
-import { useNamespaceSummary } from './useNamespaceSummary';
+import { namespaceReadAt, useNamespaceSummary } from './useNamespaceSummary';
 
 const NONE: KindSections = { sections: [] };
 
@@ -11,5 +11,5 @@ const NONE: KindSections = { sections: [] };
 export function useNamespaceSections({ pluginID, record, onRefresh, resolve }: KindSectionsInput): KindSections {
   const { read, retry } = useNamespaceSummary(pluginID, record, onRefresh);
   const namespace = record?.record.reference.address.id;
-  return useMemo(() => (namespace === undefined ? NONE : { sections: namespaceSections({ read, namespace, retry, resolve }) }), [read, namespace, retry, resolve]);
+  return useMemo(() => (namespace === undefined ? NONE : { sections: namespaceSections({ read, namespace, retry, resolve }), readAt: namespaceReadAt(read) }), [read, namespace, retry, resolve]);
 }
