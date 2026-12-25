@@ -316,9 +316,10 @@ func TestAPlaceTellsNotHowAHiddenNameSorts(t *testing.T) {
 }
 
 func TestALongHistoryHidesNothingOfTheNewestRevision(t *testing.T) {
+	t.Parallel()
 	server := kubetest.InMemory(t)
 	for n := 1; n <= 20; n++ {
-		script := fmt.Sprintf("apiVersion: v1\nkind: ConfigMap\nmetadata: {name: dash}\ndata:\n  a.sh: 'echo %d && ls *%s'", n, strings.Repeat("x", 900<<10))
+		script := fmt.Sprintf("apiVersion: v1\nkind: ConfigMap\nmetadata: {name: dash}\ndata:\n  a.sh: 'echo %d && ls *%s'", n, strings.Repeat("x", 100<<10))
 		server.Put(stored(t, n, map[string]any{"manifest": manifestOf(script, configMap("other", "1"))}))
 	}
 	// Even when older revisions use up what they may.

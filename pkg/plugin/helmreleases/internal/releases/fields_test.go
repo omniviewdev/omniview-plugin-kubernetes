@@ -246,6 +246,7 @@ func TestNoAnswerDependsOnWhatASecretHolds(t *testing.T) {
 }
 
 func TestARecordThatWasNotJudgedWholeTellsNoValue(t *testing.T) {
+	t.Parallel()
 	secret := "apiVersion: v1\nkind: Secret\nmetadata: {name: k}\nstringData: {p: hunter2x}"
 	web := fmt.Sprintf(webText, "web", "r/app:hunter2x")
 	for name, documents := range map[string][]string{
