@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 
 import { createGraphDouble } from '@omniviewdev/runtime/ui/testing';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -15,19 +15,11 @@ import { useRecording } from './useRecording';
 
 vi.unmock('@omniviewdev/runtime/ui/v2');
 
-// `useBinding` reads its plugin from a context of the host's, which no entry a test can load provides (the root entry needs peers that no plugin installs). So it is taken from the modules of the runtime that `ui/v2` is built on: every context of those is
-// given the plugin, of which the plugin context is the one a graph binding reads. They are found from what the package's manifest names for `ui/v2`, by what it imports: the names of the built files are the build's and change with it.
-const runtime = join(process.cwd(), 'node_modules/@omniviewdev/runtime');
-const { exports } = JSON.parse(readFileSync(join(runtime, 'package.json'), 'utf8')) as { readonly exports: Record<string, { readonly import: string }> };
-const modules = new Set([join(runtime, exports['./ui/v2']!.import)]);
-// A set that grows while it is walked is walked whole.
-for (const module of modules) {
-  for (const [, from] of readFileSync(module, 'utf8').matchAll(/\bfrom\s*["'](\.[^"']+)["']/g)) {
-    modules.add(join(dirname(module), from!));
-  }
-}
-const loaded = await Promise.all([...modules].map((module) => import(/* @vite-ignore */ module) as Promise<Record<string, unknown>>));
-const contexts = loaded.flatMap((module) => Object.values(module)).filter(
+// `useBinding` reads its plugin from a context of the host's, which no entry a test can load provides (the root entry needs peers that no plugin installs). So it is taken from the chunks of the runtime that `ui/v2` imports, whatever the
+// bundler called them: every context of theirs is given the plugin, of which the plugin context is the one a graph binding reads. A runtime that is built another way fails this file, and is looked at here.
+const entry = join(process.cwd(), 'node_modules/@omniviewdev/runtime/dist/ui');
+const chunks = [...readFileSync(join(entry, 'v2.js'), 'utf8').matchAll(/from\s*"(\.\.\/[^"]+\.js)"/g)].map(([, name]) => join(entry, name));
+const contexts = (await Promise.all(chunks.map(async (chunk) => Object.values((await import(/* @vite-ignore */ chunk)) as Record<string, unknown>)))).flat().filter(
   (value): value is Context<unknown> => typeof value === 'object' && value !== null && (value as { readonly $$typeof?: symbol }).$$typeof === Symbol.for('react.context'),
 );
 

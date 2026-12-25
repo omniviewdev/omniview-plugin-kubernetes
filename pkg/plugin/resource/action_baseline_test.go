@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
+	"github.com/omniview/kubernetes/pkg/plugin/helmcharts"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
 	"github.com/omniview/kubernetes/pkg/plugin/helmsources"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
@@ -92,6 +93,7 @@ func newActionBaselineProvider(t testing.TB) *kubernetesProvider {
 		helmTypes:     helmResourceTypes(),
 	}
 	provider.helmAncillary = helm.NewHelmAncillary(logger)
+	provider.helmCharts = helmcharts.New(chartRegistries)
 	return provider
 }
 
@@ -165,7 +167,7 @@ func TestActionBaselineKubernetesCatalogFixture(t *testing.T) {
 		"k8s:rbac.authorization.k8s.io/roles": 2, "k8s:rbac.authorization.k8s.io/clusterroles": 2,
 		"k8s:authentication.k8s.io/tokenreviews": 1, "k8s:certificates.k8s.io/certificatesigningrequests": 2,
 		"k8s:cert-manager.io/certificates": 2, "k8s:pkg.crossplane.io/providerrevisions": 3, "k8s:metrics.k8s.io/pods": 2,
-		helm.ReleaseType: 18, helmreleases.RunType: 2, helm.RepositoryType: 2, helmsources.Type: 15, helm.ChartType: 10, auditType: 0,
+		helm.ReleaseType: 18, helmreleases.RunType: 2, helm.RepositoryType: 2, helmsources.Type: 0, helm.ChartType: 10, auditType: 0,
 	}
 	gotCounts := make(map[string]int, len(fixture.Catalog.Types))
 	ids := map[string]struct{}{}
@@ -202,12 +204,12 @@ func TestActionBaselineKubernetesCatalogFixture(t *testing.T) {
 	walk(resourcev2.AccessRoute{}, "", fixture.PluginActions)
 	require.Len(t, fixture.Catalog.Types, len(wantCounts))
 	require.Equal(t, wantCounts, gotCounts)
-	require.Len(t, fixture.Actions, 21)
+	require.Len(t, fixture.Actions, 20)
 	require.Len(t, fixture.ConnectionActions, 4)
-	require.Empty(t, fixture.PluginActions)
-	require.Len(t, ids, 89)
-	require.Equal(t, map[sdkaction.Scope]int{sdkaction.ScopeInstance: 84, sdkaction.ScopeType: 36, sdkaction.ScopeConnection: 4}, scopes)
-	require.Equal(t, map[sdkaction.Effect]int{sdkaction.EffectRead: 80, sdkaction.EffectWrite: 33, sdkaction.EffectDestructive: 11}, effects)
+	require.Len(t, fixture.PluginActions, 22, "six about charts and sixteen about their sources")
+	require.Len(t, ids, 90)
+	require.Equal(t, map[sdkaction.Scope]int{sdkaction.ScopeInstance: 81, sdkaction.ScopeType: 24, sdkaction.ScopeConnection: 4, sdkaction.ScopePlugin: 22}, scopes)
+	require.Equal(t, map[sdkaction.Effect]int{sdkaction.EffectRead: 87, sdkaction.EffectWrite: 33, sdkaction.EffectDestructive: 11}, effects)
 	require.Equal(t, 8, streaming)
 
 	for id, types := range map[string][]string{

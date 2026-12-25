@@ -3,6 +3,6 @@
 
 export { reviewTarget } from './fleet/links';
 export { helmPages, type ObjectTarget, type ObjectVisual } from './contribution';
-export { helmPane, useHasPane, useOpenRelease } from './pane';
-export { isFleetPage, RELEASE_TYPE, releaseTarget, releasesNamed } from './releases';
+export { helmPane, isPluginPage, useHasPane, useOpenRelease } from './pane';
+export { RELEASE_TYPE, releaseTarget, releasesNamed } from './releases';
 export { HELM_GROUP, helmGroup, useHelm } from './sidebar';

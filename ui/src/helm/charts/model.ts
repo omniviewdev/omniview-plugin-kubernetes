@@ -11,7 +11,7 @@ export const CHARTS_PAGE = 'helm-charts', CHART_PAGE = 'helm-chart';
 export const CHART_TYPE = 'helm:charts';
 
 /** One chart everywhere. `source`: `repo:<name>` or `oci:<host>/<path>`. */
-export type ChartRef = { readonly source: string; /** Which address the repository has that is meant. */ readonly mark?: string | undefined; readonly name: string; readonly version?: string | undefined; readonly digest?: string | undefined };
+export type ChartRef = { readonly source: string; /** Which address the repository has that is meant. */ readonly mark?: string | undefined; readonly name: string; readonly version?: string | undefined; readonly digest?: string | undefined; /** The cluster that its page says something of, in a link to it. */ readonly cluster?: string | undefined };
 const REGISTRY = 'oci:';
 export const isRegistry = (source: string) => source.startsWith(REGISTRY);
 /** A part of the path of a registry can be a token. Then `***` stands for it, and a hash at the end of the id tells two apart that are shown alike. */
@@ -22,7 +22,7 @@ export const sourceLabel = (source: string) => placeOf(isMasked(source) ? source
 const filled = (params: Readonly<Record<string, string | undefined>>) => Object.fromEntries(Object.entries(params).filter((entry): entry is [string, string] => !!entry[1]));
 /** What a link says of the address of a source. A registry has it in its id. */
 export const markOf = (source: string, mark: string | undefined) => isRegistry(source) ? undefined : mark || undefined;
-export const chartTarget = ({ source, mark, name, version }: ChartRef, more: Params = {}) => ({ page: CHART_PAGE, params: filled({ source, mark, name, version, ...more }) });
+export const chartTarget = ({ source, mark, name, version, cluster }: ChartRef, more: Params = {}) => ({ page: CHART_PAGE, params: filled({ source, mark, name, version, cluster, ...more }) });
 const addressOf = ({ source, name }: ChartRef) => isRegistry(source) ? `oci://${placeOf(source)}/${name}` : `${placeOf(source)}/${name}`;
 /** The arguments of the Helm client for this chart. */
 export const helmArguments = (ref: ChartRef) => `${addressOf(ref)}${ref.version ? ` --version ${ref.version}` : ''}`;

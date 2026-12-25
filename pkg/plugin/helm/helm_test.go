@@ -17,6 +17,8 @@ import (
 	"helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/repo"
 	helmtime "helm.sh/helm/v3/pkg/time"
+
+	"github.com/omniview/kubernetes/pkg/plugin/helmsources"
 )
 
 // ---------------------------------------------------------------------------
@@ -443,7 +445,8 @@ func TestCanonicalHelmRegistrations(t *testing.T) {
 	for _, registration := range registrations {
 		require.NotNil(t, registration.Get)
 		require.NotNil(t, registration.Enumerate)
-		require.NotNil(t, registration.Action)
+		// What is done with a source is of the plugin itself (SourceActions).
+		assert.Equal(t, registration.Type != helmsources.Type, registration.Action != nil, registration.Type)
 		assert.Nil(t, registration.NativeQuery)
 		assert.Nil(t, registration.Mutate)
 	}

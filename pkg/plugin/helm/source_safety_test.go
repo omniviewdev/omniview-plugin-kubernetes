@@ -20,9 +20,6 @@ import (
 	"helm.sh/helm/v3/pkg/repo"
 
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
-
-	"github.com/omniview/kubernetes/pkg/plugin/helmsources"
-	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 )
 
 func TestALoginThatAnotherServerAnsweredWasNotTried(t *testing.T) {
@@ -129,9 +126,7 @@ func TestAChartAtAnotherAddressAsksThePerson(t *testing.T) {
 		maps.Copy(about, input)
 		value, err := resource.ValueFromNative(about)
 		require.NoError(t, err)
-		return helmsources.Registration[clients.ClientSet](sourceList).Action(t.Context(), nil, resource.ActionRequest{Action: action, Input: value, TypeTarget: &resource.TypeActionTarget{
-			Type: helmsources.Type, Scope: resource.QueryScope{{Dimension: "domain", Match: resource.ScopeAny}},
-		}})
+		return SourceActions().Action(t.Context(), resource.ActionRequest{Action: action, Input: value})
 	}
 	_, err := do("helm.source.login.allow", map[string]any{"address": server.URL})
 	require.Error(t, err, "nobody asked for this address")

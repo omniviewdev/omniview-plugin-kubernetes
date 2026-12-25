@@ -4,6 +4,6 @@
   "type": "module",
   "dependencies": {
     "@omniviewdev/kubernetes-extension-points": "2.0.0-feature-ui-next.268.1",
-    "@omniviewdev/runtime": "0.36.1-feature-ui-next.1383.1"
+    "@omniviewdev/runtime": "0.36.1-feature-ui-next.1386.1"
   }
 }

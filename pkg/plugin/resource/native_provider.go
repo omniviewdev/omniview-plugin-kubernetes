@@ -12,6 +12,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/internal/checktrace"
 	"github.com/omniview/kubernetes/pkg/plugin/credentials"
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
+	"github.com/omniview/kubernetes/pkg/plugin/helmcharts"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
@@ -97,6 +98,7 @@ type kubernetesProvider struct {
 	helmTypes        []resourcev2.ResourceType
 	helmDefinitions  map[string]resourcev2.ResourceDefinition
 	helmAncillary    *helm.HelmAncillary
+	helmCharts       *helmcharts.Module
 	helmClients      helmClients
 	catalogChanges   catalogChanges
 	logger           *zap.SugaredLogger
@@ -143,6 +145,7 @@ func newKubernetesProvider(logger *zap.SugaredLogger, retireMetrics func(string)
 		logger:          logger,
 	}
 	provider.helmAncillary = helm.NewHelmAncillary(logger)
+	provider.helmCharts = helmcharts.New(chartRegistries)
 	controller, err := resourcev2.NewController(resourcev2.Config[clients.ClientSet]{
 		DynamicSources:          true,
 		DynamicStreamingActions: true,
@@ -153,6 +156,7 @@ func newKubernetesProvider(logger *zap.SugaredLogger, retireMetrics func(string)
 		Registrations:       append(provider.helmRegistrations(), auditRegistration()),
 		ResolveRegistration: provider.registration,
 		ConnectionActions:   &editorConnectionActions,
+		PluginActions:       provider.helmPluginActions(),
 		ErrorClassifier:     &kubeErrorClassifier{},
 		ConnectionMetadata:  provider.connectionMetadataFacts,
 		Lifecycle: &resourcev2.Lifecycle[clients.ClientSet]{

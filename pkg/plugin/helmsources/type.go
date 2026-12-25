@@ -17,6 +17,7 @@ const (
 	Type   = "helm:sources"
 	domain = "helm-client"
 
+	listAction        = "helm.source.list"
 	probeAction       = "helm.source.probe"
 	suggestionsAction = "helm.source.suggestions"
 	progressAction    = "helm.source.progress"
@@ -46,7 +47,7 @@ func ResourceType() resource.ResourceType {
 		Type: Type, DisplayName: "Chart source", Description: "A chart repository or registry of the Helm client of this machine.", Keywords: []string{"helm", "repository", "registry"},
 		IdentityDimensions: dimensions, QueryDimensions: dimensions,
 		Representations: []resource.Representation{format}, DefaultRepresentation: format.ID,
-		Capabilities: []resource.Capability{{Operation: resource.OperationGet, Scope: scope}, {Operation: resource.OperationEnumerate, Scope: scope}, {Operation: resource.OperationAction, Scope: scope}, {Operation: resource.OperationSourceUpdates, Scope: scope, Guarantee: resource.ContinuityBestEffort}},
+		Capabilities: []resource.Capability{{Operation: resource.OperationGet, Scope: scope}, {Operation: resource.OperationEnumerate, Scope: scope}, {Operation: resource.OperationSourceUpdates, Scope: scope, Guarantee: resource.ContinuityBestEffort}},
 		History:      &resource.HistoryPolicy{Sensitive: true}, AgentValues: resource.AgentValuesReadable,
 	}
 }
@@ -58,6 +59,7 @@ func Definition() resource.ResourceDefinition {
 	}}
 }
 
+// actions are of the plugin itself. A source belongs to the machine, so no connection is needed for one, and no question about it names a connection.
 func actions() []sdkaction.Descriptor {
 	never := false
 	text := func(description string) sdkaction.SchemaProperty {
@@ -69,8 +71,8 @@ func actions() []sdkaction.Descriptor {
 	params := func(required []string, properties map[string]sdkaction.SchemaProperty) *sdkaction.Schema {
 		return sdkaction.Schema{Properties: properties, Required: required, AdditionalProperties: &never}.Ptr()
 	}
-	// What asks the person is an action of the type with its source as a parameter. The title of a question can name a
-	// parameter, and an object only by its id, which nobody knows a source by.
+	// What is about one source has its id as a parameter. The title of a question can name a parameter, so what asks the
+	// person has the name of the source too.
 	about := func(more map[string]sdkaction.SchemaProperty, required ...string) *sdkaction.Schema {
 		if more == nil {
 			more = map[string]sdkaction.SchemaProperty{}
@@ -91,76 +93,80 @@ func actions() []sdkaction.Descriptor {
 	page := &sdkaction.Presentation{Agent: &never, Palette: &never}
 	return []sdkaction.Descriptor{
 		{
+			ID: listAction, Group: "inspection", Order: 90, Label: "List sources", Description: "List the sources that are configured, as the files on this machine say.",
+			Scope: sdkaction.ScopePlugin, Effect: sdkaction.EffectRead, Idempotent: true, Hidden: true, DeadlineSeconds: 30, Presentation: page, ParamsSchema: params(nil, nil),
+		},
+		{
 			ID: probeAction, Group: "inspection", Order: 10, Label: "Look at an address", Description: "Say what is at an address, without storing it.",
-			Scope: sdkaction.ScopeType, Effect: sdkaction.EffectRead, OpenWorld: true, Hidden: true, DeadlineSeconds: 300, Presentation: page,
+			Scope: sdkaction.ScopePlugin, Effect: sdkaction.EffectRead, OpenWorld: true, Hidden: true, DeadlineSeconds: 300, Presentation: page,
 			ParamsSchema: params([]string{"address"}, options(map[string]sdkaction.SchemaProperty{"address": text("The address."), "name": text("The name that it would get."), "username": text("The user name."), "password": text("The password. It is stored only by the action that stores a login.")})),
 		},
 		{
 			ID: suggestionsAction, Group: "inspection", Order: 20, Label: "Well-known repositories", Description: "List public repositories that many people use.",
-			Scope: sdkaction.ScopeType, Effect: sdkaction.EffectRead, Idempotent: true, Hidden: true, DeadlineSeconds: 10, Presentation: page, ParamsSchema: params(nil, nil),
+			Scope: sdkaction.ScopePlugin, Effect: sdkaction.EffectRead, Idempotent: true, Hidden: true, DeadlineSeconds: 10, Presentation: page, ParamsSchema: params(nil, nil),
 		},
 		{
 			ID: progressAction, Group: "inspection", Order: 30, Label: "Progress of a refresh", Description: "Say how far the refresh of each source is.",
-			Scope: sdkaction.ScopeType, Effect: sdkaction.EffectRead, Idempotent: true, Hidden: true, DeadlineSeconds: 10, Presentation: page, ParamsSchema: params(nil, nil),
+			Scope: sdkaction.ScopePlugin, Effect: sdkaction.EffectRead, Idempotent: true, Hidden: true, DeadlineSeconds: 10, Presentation: page, ParamsSchema: params(nil, nil),
 		},
 		{
 			ID: addAction, Group: "helm", Order: 10, Label: "Add source", Description: "Add a chart repository or a registry.",
-			Scope: sdkaction.ScopeType, Effect: sdkaction.EffectWrite, OpenWorld: true, Hidden: true, DeadlineSeconds: 300, Presentation: page,
+			Scope: sdkaction.ScopePlugin, Effect: sdkaction.EffectWrite, OpenWorld: true, Hidden: true, DeadlineSeconds: 300, Presentation: page,
 			ParamsSchema: params([]string{"address", "name"}, options(map[string]sdkaction.SchemaProperty{"address": text("The address."), "place": text("What stands for an address that is masked."), "name": text("The name."), "untested": yes("Store it also when it does not answer.")})),
 		},
 		{
 			ID: refreshAction, Group: "helm", Order: 20, Label: "Refresh sources", Description: "Fetch the indexes of repositories again and ask registries.",
-			Scope: sdkaction.ScopeType, Effect: sdkaction.EffectWrite, OpenWorld: true, Idempotent: true, Hidden: true, DeadlineSeconds: 3600, Presentation: page,
+			Scope: sdkaction.ScopePlugin, Effect: sdkaction.EffectWrite, OpenWorld: true, Idempotent: true, Hidden: true, DeadlineSeconds: 3600, Presentation: page,
 			ParamsSchema: params(nil, map[string]sdkaction.SchemaProperty{"sources": {Type: sdkaction.SchemaArray, Description: "The sources. Every one when it is missing.", Items: &sdkaction.SchemaProperty{Type: sdkaction.SchemaString}}}),
 		},
 		{
 			ID: testAction, Group: "inspection", Order: 40, Label: "Test source", Description: "Ask the source, and keep the index as it is.",
-			Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectRead, OpenWorld: true, Hidden: true, DeadlineSeconds: 300, Presentation: page, ParamsSchema: params(nil, nil),
+			Scope: sdkaction.ScopePlugin, Effect: sdkaction.EffectRead, OpenWorld: true, Hidden: true, DeadlineSeconds: 300, Presentation: page, ParamsSchema: about(nil),
 		},
 		{
 			ID: editAction, Group: "helm", Order: 30, Label: "Edit source", Description: "Change the name, the address or the certificates.",
-			Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectWrite, Hidden: true, DeadlineSeconds: 60, Presentation: page,
-			ParamsSchema: params([]string{"revision"}, options(map[string]sdkaction.SchemaProperty{"revision": text("The revision that was read."), "address": text("The address."), "place": text("What stands for an address that is masked."), "name": text("The name."), "allHosts": yes("False: the Helm client no longer sends the login to every host that the index names.")})),
+			Scope: sdkaction.ScopePlugin, Effect: sdkaction.EffectWrite, Hidden: true, DeadlineSeconds: 60, Presentation: page,
+			ParamsSchema: about(options(map[string]sdkaction.SchemaProperty{"revision": text("The revision that was read."), "address": text("The address."), "place": text("What stands for an address that is masked."), "name": text("The name."), "allHosts": yes("False: the Helm client no longer sends the login to every host that the index names.")}), "revision"),
 		},
 		{
 			ID: removeAction, Group: "helm", Order: 40, Label: "Remove source", Description: "Remove the source from this machine.",
-			Scope: sdkaction.ScopeType, Effect: sdkaction.EffectWrite, Hidden: true, DeadlineSeconds: 60, Presentation: page, ParamsSchema: about(nil, "name"),
+			Scope: sdkaction.ScopePlugin, Effect: sdkaction.EffectWrite, Hidden: true, DeadlineSeconds: 60, Presentation: page, ParamsSchema: about(nil, "name"),
 			Confirmation: &sdkaction.Confirmation{Title: "Remove {params.name}?", Message: "Helm loses it too.", Label: "Remove"},
 		},
 		{
 			ID: checkAction, Group: "inspection", Order: 50, Label: "Check a login", Description: "Try a login against the source, without storing it.",
-			Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectRead, OpenWorld: true, Hidden: true, DeadlineSeconds: 300, Presentation: page,
-			ParamsSchema: params([]string{"username", "password"}, map[string]sdkaction.SchemaProperty{"username": text("The user name."), "password": text("The password or the token.")}),
+			Scope: sdkaction.ScopePlugin, Effect: sdkaction.EffectRead, OpenWorld: true, Hidden: true, DeadlineSeconds: 300, Presentation: page,
+			ParamsSchema: about(map[string]sdkaction.SchemaProperty{"username": text("The user name."), "password": text("The password or the token.")}, "username", "password"),
 		},
 		{
 			ID: forgetAction, Group: "inspection", Order: 60, Label: "Forget a checked login", Description: "Forget a login that was checked and is not stored.",
-			Scope: sdkaction.ScopeType, Effect: sdkaction.EffectRead, Idempotent: true, Hidden: true, DeadlineSeconds: 10, Presentation: page,
+			Scope: sdkaction.ScopePlugin, Effect: sdkaction.EffectRead, Idempotent: true, Hidden: true, DeadlineSeconds: 10, Presentation: page,
 			ParamsSchema: params([]string{"check"}, map[string]sdkaction.SchemaProperty{"check": text("What the check answered.")}),
 		},
 		{
 			ID: addressAction, Group: "inspection", Order: 70, Label: "Read an address", Description: "Answer an address as a change of a source takes it.",
-			Scope: sdkaction.ScopeType, Effect: sdkaction.EffectRead, Hidden: true, DeadlineSeconds: 10, Presentation: page,
+			Scope: sdkaction.ScopePlugin, Effect: sdkaction.EffectRead, Hidden: true, DeadlineSeconds: 10, Presentation: page,
 			ParamsSchema: params([]string{"address"}, map[string]sdkaction.SchemaProperty{"address": text("The address.")}),
 		},
 		{
 			ID: addressesAction, Group: "inspection", Order: 80, Label: "Masked addresses", Description: "Answer the addresses of which the records mask a part that only can be a token.",
-			Scope: sdkaction.ScopeType, Effect: sdkaction.EffectRead, Idempotent: true, Hidden: true, DeadlineSeconds: 10, Presentation: page, ParamsSchema: params(nil, nil),
+			Scope: sdkaction.ScopePlugin, Effect: sdkaction.EffectRead, Idempotent: true, Hidden: true, DeadlineSeconds: 10, Presentation: page, ParamsSchema: params(nil, nil),
 		},
 		{
 			ID: allowAction, Group: "helm", Order: 70, Label: "Send login to address", Description: "Let the login of the source go to one more address.",
-			Scope: sdkaction.ScopeType, Effect: sdkaction.EffectWrite, Hidden: true, DeadlineSeconds: 60, Presentation: page,
+			Scope: sdkaction.ScopePlugin, Effect: sdkaction.EffectWrite, Hidden: true, DeadlineSeconds: 60, Presentation: page,
 			ParamsSchema: about(map[string]sdkaction.SchemaProperty{"address": text("The address that asked for it.")}, "name", "address"),
 			Confirmation: &sdkaction.Confirmation{Title: "Send login of {params.name} to {params.address}?", Label: "Send login"},
 		},
 		{
 			ID: loginAction, Group: "helm", Order: 50, Label: "Log in", Description: "Store a login that was checked, where the Helm client keeps it.",
-			Scope: sdkaction.ScopeType, Effect: sdkaction.EffectWrite, OpenWorld: true, Hidden: true, DeadlineSeconds: 300, Presentation: page,
+			Scope: sdkaction.ScopePlugin, Effect: sdkaction.EffectWrite, OpenWorld: true, Hidden: true, DeadlineSeconds: 300, Presentation: page,
 			ParamsSchema: about(map[string]sdkaction.SchemaProperty{"check": text("What the check answered. It is not the login."), "address": text("The address of the source."), "store": text("Where the login goes.")}, "check", "address", "store"),
 			Confirmation: &sdkaction.Confirmation{Title: "Store login for {params.address}: {params.store}?", Label: "Store"},
 		},
 		{
 			ID: logoutAction, Group: "helm", Order: 60, Label: "Log out", Description: "Delete the stored login of the source.",
-			Scope: sdkaction.ScopeType, Effect: sdkaction.EffectWrite, Hidden: true, DeadlineSeconds: 120, Presentation: page, ParamsSchema: about(nil, "name"),
+			Scope: sdkaction.ScopePlugin, Effect: sdkaction.EffectWrite, Hidden: true, DeadlineSeconds: 120, Presentation: page, ParamsSchema: about(nil, "name"),
 			Confirmation: &sdkaction.Confirmation{Title: "Log out of {params.name}?", Message: "Every program with this login loses it.", Label: "Log out"},
 		},
 	}
@@ -169,7 +175,7 @@ func actions() []sdkaction.Descriptor {
 // Registration serves the type. T is the plugin's client of a connection. A source belongs to the machine, so it is not asked.
 func Registration[T any](m *Manager) resource.Registration[T] {
 	return resource.Registration[T]{
-		Type: Type, Actions: actions(),
+		Type: Type,
 		Get: func(_ context.Context, _ *T, request resource.GetRequest) (resource.Record, error) {
 			return m.get(request)
 		},
@@ -179,15 +185,19 @@ func Registration[T any](m *Manager) resource.Registration[T] {
 		Source: func(ctx context.Context, _ *T, request resource.SourceRequest, emit resource.SourceEmitter) error {
 			return m.follow(ctx, request, emit)
 		},
-		Action: func(ctx context.Context, _ *T, request resource.ActionRequest) (resource.Value, error) {
-			// The span has the name of the action, and nothing of its input.
-			ctx, span := diag.Tracer().Start(ctx, "kubernetes.helm.action")
-			span.SetAttributes(attribute.String("plugin", "kubernetes"), attribute.String("resource.type", Type))
-			value, err := m.act(ctx, request)
-			diag.EndSpan(span, err, false)
-			return value, err
-		},
 	}
+}
+
+// Actions serves what a person does with the sources.
+func (m *Manager) Actions() *resource.PluginActionRegistration {
+	return &resource.PluginActionRegistration{Actions: actions(), Action: func(ctx context.Context, request resource.ActionRequest) (resource.Value, error) {
+		// The span has the name of the action, and nothing of its input.
+		ctx, span := diag.Tracer().Start(ctx, "kubernetes.helm.action")
+		span.SetAttributes(attribute.String("action", request.Action), attribute.String("plugin", "kubernetes"), attribute.String("resource.type", Type))
+		value, err := m.act(ctx, request)
+		diag.EndSpan(span, err, false)
+		return value, err
+	}}
 }
 
 func inDomain(scope []resource.ScopeEntry) bool {
@@ -295,25 +305,16 @@ func (m *Manager) act(ctx context.Context, request resource.ActionRequest) (reso
 	if !found {
 		return none, resource.NewError("INVALID_REQUEST", "A source has no such action.")
 	}
-	if target := request.TypeTarget; target != nil {
-		if target.Type != Type || len(target.Scope) != 1 || target.Scope[0].Dimension != "domain" || target.Scope[0].Match != resource.ScopeAny &&
-			(target.Scope[0].Values == nil || len(*target.Scope[0].Values) != 1 || (*target.Scope[0].Values)[0] != domain) {
-			return none, resource.NewError("INVALID_REQUEST", "The action is about the domain of the Helm client.")
-		}
-	} else if request.Reference.Address.Type != Type || !inDomain(request.Reference.Address.Scope) {
-		return none, resource.NewError("INVALID_REQUEST", "The action is about one source.")
-	}
 	switch request.Action {
 	case addAction, refreshAction, testAction, editAction, removeAction, loginAction, logoutAction, allowAction:
 		defer m.tell()
 	}
-	in, id := given(request.Input.Map), request.Reference.Address.ID
-	if source := in.text("source"); source != "" {
-		id = source
-		if name := in.optional("name"); name != nil {
-			if err := m.isNamed(id, *name); err != nil {
-				return none, err
-			}
+	in := given(request.Input.Map)
+	id := in.text("source")
+	switch request.Action {
+	case removeAction, allowAction, logoutAction:
+		if err := m.isNamed(id, in.text("name")); err != nil {
+			return none, err
 		}
 	}
 	answer := func(body map[string]any, err error) (resource.Value, error) {
@@ -323,6 +324,8 @@ func (m *Manager) act(ctx context.Context, request resource.ActionRequest) (reso
 		return resource.ValueFromNative(body)
 	}
 	switch request.Action {
+	case listAction:
+		return answer(m.list())
 	case probeAction:
 		return answer(m.probe(ctx, in.text("address"), in.text("name"), in.certificates(), in.text("username"), in.text("password")))
 	case suggestionsAction:
@@ -388,6 +391,18 @@ func (m *Manager) act(ctx context.Context, request resource.ActionRequest) (reso
 		return answer(map[string]any{"cause": cause}, err)
 	}
 	return answer(map[string]any{}, m.logout(ctx, id))
+}
+
+func (m *Manager) list() (map[string]any, error) {
+	list, held, err := m.all()
+	if err != nil {
+		return nil, err
+	}
+	by, out := m.surrounding(list, held), make([]any, len(list))
+	for i, source := range list {
+		out[i] = m.facts(source, by)
+	}
+	return map[string]any{"sources": out}, nil
 }
 
 // isNamed says whether the question named the source that is changed.

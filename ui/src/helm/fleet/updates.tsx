@@ -12,7 +12,7 @@ import { age, amount, plural } from '../views/words';
 
 import type { Choices } from './choices';
 import type { Fleet } from './clusters';
-import { chartPageIn, releaseIn, reviewIn } from './links';
+import { releaseIn, reviewIn } from './links';
 import { countOf, groupLines, isNewer, refOf, updateRows, type Offer, type Source, type UpdateGroup, type UpdateLine, type UpdateRow, type Verdict } from './newer';
 import { emptyOf, factsOf, isWhole, useClusters } from './parts';
 import { clusterCell, clusterText, pressLink, releaseVisual, tile, type Columns } from './releases';
@@ -30,15 +30,16 @@ const unclear = ({ verdict }: UpdateRow) => verdict === 'Several sources' || ver
 const roles: Partial<Record<Verdict, 'attention' | 'info'>> = { Major: 'attention', Minor: 'info', Patch: 'info', 'Several sources': 'attention', 'Source?': 'attention' };
 const Step = ({ word }: { readonly word: Verdict }) => { const role = roles[word]; return role ? <Status role={role}>{word}</Status> : <Text tone="muted">{word}</Text>; };
 const sourcesOf = ({ from, offers }: UpdateRow) => (from ? [from] : offers).map(({ label }) => label).join(', ');
-/** A cluster that is connected, to read the pages about charts in. */
-const hereIn = (line: UpdateLine) => (line.group?.rows ?? [line]).find(({ since }) => !since)?.cluster;
-/** The chart in the source that a release is from, else a search for its name in all of them. */
-const chartPageOf = (plugin: string, line: UpdateLine, more: Params = {}) => { const { chart, from } = line, cluster = hereIn(line); return cluster && chart ? chartPageIn(plugin, cluster, from ? chartTarget({ source: from.source, mark: from.mark, name: chart, version: from.newest }, more) : { page: CHARTS_PAGE, params: { q: chart } }) : undefined; };
+/** The chart in the source that a release is from, else a search for its name in all of them. It says what the cluster of the release has of it, while that one is connected. */
+const chartPageOf = (line: UpdateLine, more: Params = {}) => {
+  const { chart, from } = line, cluster = (line.group?.rows ?? [line]).find(({ since }) => !since)?.cluster;
+  return chart ? from ? chartTarget({ source: from.source, mark: from.mark, name: chart, version: from.newest }, { ...more, cluster }) : { page: CHARTS_PAGE, params: { q: chart, ...(cluster ? { cluster } : {}) } } : undefined;
+};
 /** What changes from the installed version to the newest one. */
-const Versions = ({ plugin, line }: { readonly plugin: string; readonly line: UpdateLine }) => {
+const Versions = ({ line }: { readonly line: UpdateLine }) => {
   const { version, from, chart } = line;
   if (!version || !from || !isNewer(from)) return version;
-  const text = `${version} → ${from.newest ?? ''}`, to = from.has ? chartPageOf(plugin, line, { tab: 'versions', from: version }) : undefined;
+  const text = `${version} → ${from.newest ?? ''}`, to = from.has ? chartPageOf(line, { tab: 'versions', from: version }) : undefined;
   return to ? <Link to={to} label={`Compare ${chart ?? 'chart'} ${version} with ${from.newest ?? ''}`}>{text}</Link> : text;
 };
 const sizeOf = ({ rows, clusters }: UpdateGroup) => `${plural(rows.length, 'release')} · ${plural(clusters, 'cluster')}`;
@@ -56,7 +57,7 @@ function columnsOf(plugin: string, now: string, fetched: ReadonlyMap<string, str
     { id: 'name', header: 'Chart', fit: 'id', lead: 40, text: line => line.group ? line.chart ?? 'Unknown' : `${' '.repeat(5)}${line.name}`, cell: line => line.group
       ? <span className={styles.folded}><Button variant="ghost" size="row" icon={line.group.open ? 'chevron-down' : 'chevron-right'} aria-expanded={line.group.open} onClick={() => { toggle(line.key); }}>{line.chart ?? 'Unknown'}</Button>{line.deprecated && <Badge icon="triangle-alert" tone="warning" label="Deprecated" />}</span>
       : <span className={styles.unfolded}><IdentityCell name={line.name} to={releaseIn(plugin, line.cluster, line)} lead={<ResourceGlyph {...releaseVisual} visual={line.visual} size={20} tone="blue" />} /></span> },
-    { id: 'change', header: 'Version', fit: 'fixed', width: 112, cell: line => !line.version ? <MissingValue name="No version" reason={line.unread} /> : line.group ? <Versions plugin={plugin} line={line} /> : line.version },
+    { id: 'change', header: 'Version', fit: 'fixed', width: 112, cell: line => !line.version ? <MissingValue name="No version" reason={line.unread} /> : line.group ? <Versions line={line} /> : line.version },
     { id: 'cluster', header: 'Releases', fit: 'fixed', width: 144, required: true, text: line => line.group ? sizeOf(line.group) : clusterText(line, now), cell: line => line.group ? sizeOf(line.group) : clusterCell(line, now) },
     { id: 'step', header: 'Step', fit: 'fixed', width: 124, required: true, cell: line => line.group && <Step word={line.verdict} /> },
     { id: 'source', header: 'Source', fit: 'flex', text: sourcesOf, cell: line => !line.group ? null : line.offers.length ? sourcesOf(line) : <MissingValue name="No source" /> },
@@ -83,7 +84,7 @@ const keyOf = (row: UpdateLine) => row.key, searched = (row: UpdateRow) => row.s
 
 /** What each source has under the name of a chart. The person says which one these releases are from, and that is kept for each of them. */
 function OffersPanel({ plugin, rows, now, sources, fetched, choices, close }: { readonly plugin: string; readonly rows: readonly [UpdateRow, ...UpdateRow[]]; readonly now: string; readonly sources: readonly Source[]; readonly fetched: ReadonlyMap<string, string | undefined>; readonly choices: Choices; readonly close: () => void }) {
-  const [first] = rows, [fault, setFault] = useState<string>(), one = rows.length === 1, review = one ? reviewOf(plugin, first) : undefined, chart = chartPageOf(plugin, first);
+  const [first] = rows, [fault, setFault] = useState<string>(), one = rows.length === 1, review = one ? reviewOf(plugin, first) : undefined, chart = chartPageOf(first);
   const use = (source: Source | undefined) => { setFault(undefined); void choices.choose(rows, source).then(setFault); };
   const line = (offer: Offer): ListRow => {
     const at = fetched.get(offer.source), taken = rows.every(row => row.from === offer || (row.chosen && row.from?.source === offer.source));
@@ -122,7 +123,7 @@ function ReviewsPanel({ plugin, rows, close }: { readonly plugin: string; readon
 
 /** The releases with a newer chart in the sources of this machine, as their indexes on this machine say. */
 export function Updates({ plugin, fleet, rows: all, comparison, choices, params, setParams, layout }: UpdatesProps) {
-  const { now } = fleet, { sources, state, fetchAll, fetching, through, fault } = comparison, control = useClusters(fleet), { chosenFor } = choices;
+  const { now } = fleet, { sources, state, fetchAll, fetching, fault } = comparison, control = useClusters(fleet), { chosenFor } = choices;
   const [panel, setPanel] = useState<{ readonly offers: ReadonlySet<string> } | 'reviews'>(), [ticked, setTicked] = useState<ReadonlySet<string>>(() => new Set()), [turned, turn] = useState<ReadonlySet<string>>(() => new Set());
   const { rows, checking, current } = useMemo(() => updateRows(all, sources, chosenFor), [all, sources, chosenFor]);
   const fetched = useMemo(() => new Map(sources.map(source => [source.id, source.fetched])), [sources]);
@@ -144,7 +145,7 @@ export function Updates({ plugin, fleet, rows: all, comparison, choices, params,
   });
   const base = emptyOf(fleet, control, 'No Helm releases');
   const usable = sources.filter(source => source.state === 'ready'), silent = sources.filter(source => source.state === 'none' || source.state === 'failed').length;
-  const empty: DataViewState = !all.length || !through ? base : state === 'reading' || checking ? { kind: 'loading' } : state === 'failed' ? { kind: 'empty', title: 'Sources not read' }
+  const empty: DataViewState = !all.length || !control.connected ? base : state === 'reading' || checking ? { kind: 'loading' } : state === 'failed' ? { kind: 'empty', title: 'Sources not read' }
     : !sources.length ? { kind: 'empty', title: 'No chart sources' } : !usable.length ? { kind: 'empty', title: 'No index', action: fetchAll && { label: 'Refresh indexes', onSelect: fetchAll } } : { kind: 'empty', title: 'Up to date' };
   const looked = state === 'ready' && usable.length > 0, oldest = usable.map(source => source.fetched).filter(at => at !== undefined).sort()[0];
   const link = (conditions: Record<string, string>) => ({ page: UPDATES_PAGE, params: conditions });
@@ -156,7 +157,7 @@ export function Updates({ plugin, fleet, rows: all, comparison, choices, params,
     {fault !== undefined && <Notice tone="warning" live="status" title={fault} />}
     <WorkspaceToolbar label="Totals" end={<Stack direction="row" align="center" gap={8}>
       {control.button}
-      {sources.length > 0 && through && <span className={styles.mark}>{silent > 0 && <Badge icon="triangle-alert" tone="warning" label="Index missing" />}<Link to={chartPageIn(plugin, through, { page: SOURCES_PAGE })}>{silent ? `${silent} of ${plural(sources.length, 'source')} without index` : plural(sources.length, 'source')}</Link></span>}
+      {sources.length > 0 && <span className={styles.mark}>{silent > 0 && <Badge icon="triangle-alert" tone="warning" label="Index missing" />}<Link to={{ page: SOURCES_PAGE }}>{silent ? `${silent} of ${plural(sources.length, 'source')} without index` : plural(sources.length, 'source')}</Link></span>}
       {chosen.length > 0 && <Button size="compact" icon="arrow-up" onClick={() => { setPanel('reviews'); }}>{`Open ${plural(chosen.length, 'review')}…`}</Button>}
     </Stack>}>
       <Totals total={!looked ? '' : plural(updates, 'update')} items={looked ? [
