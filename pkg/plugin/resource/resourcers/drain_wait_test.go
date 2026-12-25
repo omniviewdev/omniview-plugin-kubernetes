@@ -670,7 +670,7 @@ func TestDrainRefusesPodsWithoutAnOwner(t *testing.T) {
 		require.Equal(t, "CONFLICT", resource.ErrorCode(s.err))
 		says := messageOf(t, s.err)
 		require.Contains(t, []string{"shop/debug, jobs/import", "jobs/import, shop/debug"}, strings.Split(says, " have no owner that starts them again. ")[0])
-		for _, part := range []string{"\"Evict Pods without an owner\" evicts such Pods. Nothing was changed."} {
+		for _, part := range []string{"\"Evict unowned Pods\" evicts such Pods. Nothing was changed."} {
 			require.Contains(t, says, part)
 		}
 		require.Empty(t, s.tries)
@@ -709,7 +709,7 @@ func TestDrainLooksForPodsWithoutAnOwnerAgain(t *testing.T) {
 			return false, nil, s.client.Tracker().Add(testPodOnNode("debug", "shop", "worker", alone))
 		})
 		s.run()
-		require.Equal(t, messageOf(t, s.err), "shop/debug has no owner that starts it again. \"Evict Pods without an owner\" evicts such Pods. No Pod was evicted. Node worker stays cordoned.")
+		require.Equal(t, messageOf(t, s.err), "shop/debug has no owner that starts it again. \"Evict unowned Pods\" evicts such Pods. No Pod was evicted. Node worker stays cordoned.")
 		require.Empty(t, s.tries)
 	})
 }
@@ -899,7 +899,7 @@ func TestDrainThatEndsEarlySaysWhy(t *testing.T) {
 	forbidden := func(resource string) error {
 		return apierrors.NewForbidden(schema.GroupResource{Resource: resource}, "worker", errors.New("canary"))
 	}
-	const owner = `shop/debug has no owner that starts it again. "Evict Pods without an owner" evicts such Pods. `
+	const owner = `shop/debug has no owner that starts it again. "Evict unowned Pods" evicts such Pods. `
 	for name, c := range map[string]struct {
 		pods       []*corev1.Pod
 		verb, what string
