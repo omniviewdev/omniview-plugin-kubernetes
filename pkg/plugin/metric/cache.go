@@ -47,6 +47,8 @@ func DefaultClientFactory(ctx context.Context, conn *types.Connection) (*kubeaut
 
 // ClientCache provides per-connection kube client caching with TTL-based eviction.
 type ClientCache struct {
+	// moved is told of a connection whose file leads elsewhere now, to close what was opened with its clients. It may be nil.
+	moved   func(connectionID string)
 	mu      sync.RWMutex
 	entries map[string]*clientEntry
 	ttl     time.Duration
@@ -99,7 +101,13 @@ func (c *ClientCache) Get(ctx context.Context, connectionID string, conn *types.
 	}
 	// Asked at every use, and after a build, which read the file.
 	if err := refuseMoved(ctx, conn.ID); err != nil {
-		c.Evict(connectionID)
+		// Only a connection that moved has nothing worth keeping: a caller that gave up says nothing of it.
+		if resourcev2.ErrorCode(err) == "CONFLICT" {
+			c.Evict(connectionID)
+			if c.moved != nil {
+				c.moved(connectionID)
+			}
+		}
 		return nil, err
 	}
 	return bundle, nil

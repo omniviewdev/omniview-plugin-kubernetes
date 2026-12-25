@@ -18,8 +18,12 @@ import (
 // numbers of the other cluster, and nothing built meanwhile is kept.
 func TestNoMetricsAreReadFromAFileThatLeadsElsewhere(t *testing.T) {
 	moved := true
+	var gaveUp error
 	RefuseMovedWith(func(ctx context.Context, route resourcev2.AccessRoute, use func(context.Context, *clients.ClientSet) error) error {
 		assert.NotEmpty(t, route.Connection)
+		if gaveUp != nil {
+			return gaveUp
+		}
 		return use(ctx, &clients.ClientSet{WriteRefusal: func() error {
 			if moved {
 				return resourcev2.NewError("CONFLICT", "This connection now points at another cluster. Reconnect.")
@@ -34,6 +38,8 @@ func TestNoMetricsAreReadFromAFileThatLeadsElsewhere(t *testing.T) {
 		return &kubeauth.KubeClientBundle{}, nil
 	}})
 	t.Cleanup(cache.Stop)
+	var tunnelsClosed []string
+	cache.moved = func(connectionID string) { tunnelsClosed = append(tunnelsClosed, connectionID) }
 	connection := connidtest.Connection(t, connidtest.Kubeconfig(t, "work"), "work")
 
 	bundle, err := cache.Get(t.Context(), connection.ID, connection)
@@ -44,6 +50,17 @@ func TestNoMetricsAreReadFromAFileThatLeadsElsewhere(t *testing.T) {
 	_, err = cache.Get(t.Context(), connection.ID, connection)
 	require.NoError(t, err)
 	assert.Equal(t, 2, built, "what was built while it led elsewhere is gone")
+	assert.Equal(t, []string{connection.ID}, tunnelsClosed, "and so is its tunnel")
+
+	// A caller that gives up while the connection is asked says nothing of where the file leads.
+	gaveUp = context.Canceled
+	_, err = cache.Get(t.Context(), connection.ID, connection)
+	require.ErrorIs(t, err, context.Canceled)
+	gaveUp = nil
+	_, err = cache.Get(t.Context(), connection.ID, connection)
+	require.NoError(t, err)
+	assert.Equal(t, 2, built, "what is cached stays")
+	assert.Len(t, tunnelsClosed, 1)
 
 	moved = true
 	_, err = getMetricsClient(&sdkmetric.QueryContext{Context: t.Context(), Connection: connection})

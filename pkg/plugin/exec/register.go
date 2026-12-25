@@ -92,6 +92,9 @@ func podHandlerWithProvider(
 	diagnostic.stage, diagnostic.operation = "execution", "client"
 	clients, err := provider(ctx)
 	if err != nil {
+		if refusedMoved(err) {
+			return err
+		}
 		return remoteerr.Sanitize("load kubernetes client", err)
 	}
 

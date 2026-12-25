@@ -104,7 +104,9 @@ func (f *PodResourceForwarder) ForwardResource(
 		if resultErr != nil {
 			log.Warnw(ctx, "pod port-forward: setup failed", class.LogFields()...)
 		}
-		resultErr = remoteerr.Sanitize("pod port-forward setup", resultErr)
+		if !resourceclients.Refused(resultErr) {
+			resultErr = remoteerr.Sanitize("pod port-forward setup", resultErr)
+		}
 	}()
 
 	log.Info(ctx, "pod port-forward: starting",
@@ -232,7 +234,9 @@ func (f *WorkloadResourceForwarder) ForwardResource(
 		if resultErr != nil {
 			log.Warnw(ctx, "workload port-forward: setup failed", class.LogFields()...)
 		}
-		resultErr = remoteerr.Sanitize("workload port-forward setup", resultErr)
+		if !resourceclients.Refused(resultErr) {
+			resultErr = remoteerr.Sanitize("workload port-forward setup", resultErr)
+		}
 	}()
 
 	log.Info(ctx, "workload port-forward: starting",

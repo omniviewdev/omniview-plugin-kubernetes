@@ -53,6 +53,7 @@ func TestNoForwardUsesClientsBuiltAsTheFileWasRepointed(t *testing.T) {
 			Resource: networker.PortForwardResourceConnection{PluginID: "another-provider", ResourceKey: resource, ConnectionID: connection.ID},
 		})
 
+		assert.ErrorContains(t, err, "This connection now points at another cluster. Reconnect.", resource)
 		assert.Equal(t, "CONFLICT", resourcev2.ErrorCode(err), "%s: %v", resource, err)
 		assert.Nil(t, result, resource)
 	}

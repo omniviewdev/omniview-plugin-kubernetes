@@ -2,11 +2,9 @@ package resource
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/url"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -331,12 +329,21 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 			result.Error = "Error"
 			result.Details = fmt.Sprintf("Error checking connection: %v", err)
 		}
-		// A request that got no answer says which cluster: a window that learns of it by this check shows these words. A refused certificate and a login that
-		// could not be had are failures of another kind.
-		var sent *url.Error
-		var unverified *tls.CertificateVerificationError
-		if result.Status == types.ConnectionStatusError && errors.As(err, &sent) && !errors.As(err, &unverified) && !strings.Contains(err.Error(), "getting credentials") {
-			result.Error = conn.Name + " does not answer."
+		if result.Status == types.ConnectionStatusError {
+			var answered k8serrors.APIStatus
+			failure, network := networkFailure(err)
+			switch {
+			case loginFault(err):
+				result.Status = types.ConnectionStatusUnauthorized
+				result.Error = signInAgain
+			case network && failure.Code == "TIMEOUT": // only a cluster that gave no answer is said not to answer: a window that learns of it by this check shows these words
+				result.Error = conn.Name + " does not answer."
+			case result.Error != "Error": // the reason has words of its own
+			case errors.As(err, &answered):
+				result.Error = fmt.Sprintf("The server answered with status %d.", answered.Status().Code)
+			case network:
+				result.Error = sentenceOf(failure)
+			}
 		}
 		return result, cause, nil
 	}

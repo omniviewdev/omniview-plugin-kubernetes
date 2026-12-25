@@ -46,6 +46,7 @@ func TestNoSessionIsBuiltFromAFileThatLeadsElsewhere(t *testing.T) {
 	delete(options.Params, "containerRestart")
 	err = podExecHandler(borrow).TTYHandler(pc, options, file, make(chan error, 1), nil)
 	assert.Equal(t, "CONFLICT", resourcev2.ErrorCode(err), "exec: %v", err)
+	assert.ErrorContains(t, err, "This connection now points at another cluster. Reconnect.")
 
 	command, err := podExecHandler(borrow).NativeCommandHandler(pc, podShellOptionsFixture())
 	assert.Equal(t, "CONFLICT", resourcev2.ErrorCode(err), "external terminal: %v", err)
@@ -84,6 +85,7 @@ func TestNoSessionUsesClientsBuiltAsTheFileWasRepointed(t *testing.T) {
 
 	err = podExecHandler(borrow).TTYHandler(pc, options, file, make(chan error, 1), nil)
 	assert.Equal(t, "CONFLICT", resourcev2.ErrorCode(err), "exec: %v", err)
+	assert.ErrorContains(t, err, "This connection now points at another cluster. Reconnect.")
 
 }
 

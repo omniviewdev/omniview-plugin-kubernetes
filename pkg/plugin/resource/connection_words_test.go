@@ -2,11 +2,17 @@ package resource
 
 import (
 	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,30 +21,103 @@ import (
 	"k8s.io/client-go/rest"
 )
 
-// A window that learns of a silent cluster by its own check shows the first words of the answer. They name the cluster, as the host's do; a server that did
-// answer, or whose certificate is refused, is not said to be silent.
-func TestACheckThatGetsNoAnswerSaysWhichClusterDoesNotAnswer(t *testing.T) {
+type failingTransport struct{ err error }
+
+func (f failingTransport) RoundTrip(*http.Request) (*http.Response, error) { return nil, f.err }
+
+// requestError is what a request to config fails with.
+func requestError(t *testing.T, config *rest.Config) error {
+	t.Helper()
+	_, err := discovery.NewDiscoveryClientForConfigOrDie(config).ServerGroups()
+	require.Error(t, err)
+	return err
+}
+
+// failures are the ways a connection gets no client, each as the request to it fails.
+func failures(t *testing.T) map[string]*rest.Config {
+	t.Helper()
 	refusing := httptest.NewServer(http.NotFoundHandler())
 	refusing.Close()
 	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "broken", http.StatusInternalServerError) }))
 	t.Cleanup(failing.Close)
 	untrusted := httptest.NewTLSServer(http.NotFoundHandler())
 	t.Cleanup(untrusted.Close)
+	// A server that wants a client certificate that is not offered says so with a TLS alert.
+	certified := httptest.NewUnstartedServer(http.NotFoundHandler())
+	certified.TLS = &tls.Config{ClientAuth: tls.RequireAnyClientCert}
+	certified.StartTLS()
+	t.Cleanup(certified.Close)
+	failWith := func(err error) *rest.Config {
+		return &rest.Config{Host: "http://cluster.invalid", Transport: failingTransport{err}}
+	}
+	timedOut := &net.OpError{Op: "dial", Net: "tcp", Err: os.ErrDeadlineExceeded}
+	return map[string]*rest.Config{
+		"refused":       {Host: refusing.URL},
+		"unknown host":  failWith(&net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "cluster.invalid", IsNotFound: true}}),
+		"silent":        failWith(timedOut),
+		"answers 500":   {Host: failing.URL},
+		"untrusted":     {Host: untrusted.URL},
+		"TLS alert":     {Host: certified.URL, TLSClientConfig: rest.TLSClientConfig{Insecure: true}},
+		"EKS token":     failWith(fmt.Errorf("failed to generate EKS token: %w", timedOut)),
+		"no credential": failWith(resourcev2.NewError("UNAUTHORIZED", "The credential of this connection is not available.")),
+	}
+}
 
-	for name, tc := range map[string]struct{ host, said string }{
-		"nothing listens":           {refusing.URL, "dead-east does not answer."},
-		"the server answers":        {failing.URL, "Error"},
-		"the certificate is unread": {untrusted.URL, "Unknown Authority"},
-	} {
+// A check shows the first words of its answer. Only a cluster that gave none is said not to answer, by name; a fault of the login asks the person to sign in,
+// and everything else keeps the words of its own reason.
+func TestACheckSaysWhatFailed(t *testing.T) {
+	want := map[string]struct {
+		status types.ConnectionStatusCode
+		said   string
+	}{
+		"refused":       {types.ConnectionStatusError, "Connection Refused"},
+		"unknown host":  {types.ConnectionStatusNotFound, "Not Found"},
+		"silent":        {types.ConnectionStatusError, "dead-east does not answer."},
+		"answers 500":   {types.ConnectionStatusError, "The server answered with status 500."},
+		"untrusted":     {types.ConnectionStatusError, "Unknown Authority"},
+		"TLS alert":     {types.ConnectionStatusUnauthorized, "The connection needs you to sign in."},
+		"EKS token":     {types.ConnectionStatusUnauthorized, "The connection needs you to sign in."},
+		"no credential": {types.ConnectionStatusUnauthorized, "The connection needs you to sign in."},
+	}
+	for name, config := range failures(t) {
 		t.Run(name, func(t *testing.T) {
-			config := &rest.Config{Host: tc.host}
 			client := &clients.ClientSet{DiscoveryClient: discovery.NewDiscoveryClientForConfigOrDie(config), DynamicClient: dynamic.NewForConfigOrDie(config)}
 
 			status, err := (&kubeConnectionProvider{}).CheckConnection(context.Background(), &types.Connection{ID: "id", Name: "dead-east"}, client)
 
 			require.NoError(t, err)
-			assert.Equal(t, types.ConnectionStatusError, status.Status)
-			assert.Equal(t, tc.said, status.Error)
+			assert.Equal(t, want[name].status, status.Status)
+			assert.Equal(t, want[name].said, status.Error)
+		})
+	}
+}
+
+// A start that fails says no words of its own but those of its error: the host shows them for a network failure, and reads the class by the code.
+func TestAFailedStartKeepsItsReason(t *testing.T) {
+	want := map[string]struct{ code, said string }{
+		"refused":       {"CONNECTION_ERROR", "Connection refused."},
+		"unknown host":  {"CONNECTION_ERROR", "Host lookup failed."},
+		"silent":        {"TIMEOUT", "Timed out."},
+		"TLS alert":     {"UNAUTHORIZED", "The connection needs you to sign in."},
+		"EKS token":     {"UNAUTHORIZED", "The connection needs you to sign in."},
+		"no credential": {"UNAUTHORIZED", "The connection needs you to sign in."},
+	}
+	for name, config := range failures(t) {
+		t.Run(name, func(t *testing.T) {
+			failed := requestError(t, config)
+
+			got := startFault(failed)
+
+			require.ErrorIs(t, got, failed)
+			expected, worded := want[name]
+			if !worded { // the server answered, or its certificate was refused: the error says it itself
+				assert.Equal(t, failed, got)
+				return
+			}
+			var said *resourcev2.ResourceOperationError
+			require.True(t, errors.As(got, &said))
+			assert.Equal(t, expected.code, said.Code)
+			assert.Equal(t, expected.said, said.Message)
 		})
 	}
 }

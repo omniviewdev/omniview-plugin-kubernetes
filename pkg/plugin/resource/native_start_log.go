@@ -19,7 +19,7 @@ func (p *kubernetesProvider) startNativeConnectionObserved(ctx context.Context, 
 	if err != nil {
 		logNativeStartFailure(ctx, connection.ID, time.Since(started), err)
 	}
-	return err
+	return startFault(err)
 }
 
 // logNativeStartFailure logs the closed class and the Go type of a failed start,
