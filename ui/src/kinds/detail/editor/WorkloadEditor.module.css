@@ -27,28 +27,19 @@
 }
 
 .footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  min-block-size: 40px;
-  gap: var(--ov-spacing-8);
   padding: var(--ov-spacing-4) var(--ov-spacing-8);
-  box-sizing: border-box;
   border-block-start: 1px solid var(--ov-border-subtle);
 }
 
-.outcome {
-  flex: 1 1 100%;
+.feedback {
+  display: inline-flex;
   min-inline-size: 0;
-  margin: 0;
-  color: var(--ov-fg);
-  font-size: var(--ov-fs-12);
-  overflow-wrap: anywhere;
 }
 
-.feedback {
-  flex: 1 1 auto;
-  min-inline-size: 0;
+@container workload-editor (max-width: 560px) {
+  .cue {
+    display: none;
+  }
 }
 
 .indicator {

@@ -1,4 +1,5 @@
 import type * as kit from '@omniviewdev/kit';
+import type { ReactNode } from 'react';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createElement } from 'react';
@@ -28,7 +29,7 @@ vi.mock('@omniviewdev/kit', async (importActual) => ({
   ...(await importActual<typeof kit>()),
   CodeEditor: () => null,
   DiffEditor: () => null,
-  EditorWorkspace: () => null,
+  EditorWorkspace: ({ actions }: { actions: ReactNode }) => actions,
 }));
 
 const READ_ACTIONS: readonly string[] = [
@@ -81,7 +82,7 @@ async function saveWorkload(): Promise<void> {
   draft.write({ baseline: record.record, original, text: original.replace('replicas: 1', 'replicas: 2') });
   const identity = { kind: 'Deployment', type: 'k8s:apps/deployments', name: 'web', namespace: 'shop' };
   render(createElement(WorkloadEditor, { pluginID: 'kubernetes', identity, draft, displayed: record.record, current: record, target: undefined }));
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save changes' })); });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })); });
   cleanup();
 }
 
