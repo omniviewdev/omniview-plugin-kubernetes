@@ -185,5 +185,8 @@ export function describeCron(expression: string): string | undefined {
   return undefined;
 }
 
-/** What a workload's Replicas row says instead of how many of its Pods are up to date while its status describes an older spec (`statusBehind` in `./object.ts`): the counts of that status are against the older template. */
-export const UPDATE_NOT_OBSERVED = 'update not observed yet';
+/**
+ * What a workload's Replicas row says instead of how many of its Pods are up to date while its status describes an older spec (`statusBehind` in `./object.ts`): the counts of that status are against the older
+ * template. It is so for a moment after every change, so it is no longer than `up to date`: a row that grew would wrap the card and move what is under it, twice per change.
+ */
+export const UPDATING = 'updating';
