@@ -31,7 +31,7 @@ vi.mock('../../../pod/data/usePod', () => ({ usePod: vi.fn() }));
 
 type Changed = (value: string, change: { readonly history: boolean }) => void;
 
-function SourceSurface({ uri, accessibleLabel, value, onChange, readOnly, schema, autoFocus, presentation }: kit.CodeEditorProps) {
+function SourceSurface({ uri, accessibleLabel, value, onChange, readOnly, schema, autoFocus, presentation, ...rest }: kit.CodeEditorProps & { readonly undoRestarts?: boolean }) {
   const model = useRef<{ uri: string; value: string; undo?: string }>({ uri, value });
   const input = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => { if (autoFocus) input.current?.focus(); }, [autoFocus]);
@@ -51,6 +51,8 @@ function SourceSurface({ uri, accessibleLabel, value, onChange, readOnly, schema
         aria-label={accessibleLabel}
         value={value}
         readOnly={readOnly}
+        data-ov-editor-input=""
+        data-undo-restarts={rest.undoRestarts}
         data-document={uri}
         data-schema={schema?.$id}
         data-folded={fold && lines?.slice(fold.startLineNumber, fold.endLineNumber).join('\n')}
@@ -856,7 +858,7 @@ it('saves a kept value over the one it was shown, and leaves the typed text alon
   present(record('remote:2', '18'));
   page.rerender(<Page />);
   save();
-  expect(printed('Changed underneath')).toHaveTextContent(/Compare with latest.*Keep my value/);
+  expect(printed('Changed underneath')).toHaveTextContent(/Open Changes.*Keep my value/);
   keepMine('/spec/containers');
   expect(sent()).toEqual([]);
   expect(source().value).toBe(typed);
@@ -1065,6 +1067,31 @@ it('stays in its one document through a discard, and Undo does not bring the dra
   await undo();
   expect(source().value).toContain('busybox:1');
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Clean');
+});
+
+it('has the editor begin undo at what is stored, while there is no draft', async () => {
+  const call = unansweredSave();
+  const page = await mountEditor(<Page />);
+  expect(source()).toHaveAttribute('data-undo-restarts', 'true');
+  editImage();
+  expect(source()).toHaveAttribute('data-undo-restarts', 'false');
+  save();
+  expect(source()).toHaveAttribute('data-undo-restarts', 'false');
+  await act(async () => { call.resolve({ status: 'ok', value: { kind: 'null' } }); });
+  present(record('busybox:2', '18'));
+  page.rerender(<Page />);
+  expect(source()).toHaveAttribute('data-undo-restarts', 'true');
+});
+
+it('gives the focus back to the editor after a save is cancelled', async () => {
+  unansweredSave();
+  await mountEditor(<Page />);
+  editImage();
+  save();
+  const cancel = command('Cancel save');
+  cancel.focus();
+  fireEvent.click(cancel);
+  expect(source()).toHaveFocus();
 });
 
 it('says a refused save in one short line, with the whole text behind More', async () => {

@@ -173,9 +173,9 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   }, [baseline, manifest, identity]);
   const baselineText = useMemo(() => draft?.original ?? (baselineBody === undefined ? '' : printSource(baselineBody)),
     [baselineBody, draft?.original]);
-  // The object keeps one document through a save and a discard, so that caret, scroll and folds stay. Undo in it can give an older revision's text back, or a draft that was
-  // sent or discarded. That is no edit of the person's: the current text is put back, after `undone` has shown the old one for one render, so that the editor sees its value
-  // change. `shown` holds the last clean and finished texts; a change that is put back is one Undo away from them.
+  // The object keeps one document through a save and a discard, so that caret, scroll and folds stay. Undo begins at what is stored (`undoRestarts`). A host that does not take
+  // that can give back from Undo an older revision's text, or a draft that was sent or discarded. That is no edit of the person's: the current text is put back, after `undone`
+  // has shown the old one for one render, so that the editor sees its value change. `shown` holds the last clean and finished texts.
   const [undone, setUndone] = useState<string>();
   const [shown] = useState(() => new Set<string>());
   // The second render comes after the commit that showed the old text: the editor's own effect has seen it by then, and a microtask queued here follows that commit.
@@ -214,6 +214,8 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const metadata = baselineBody?.kind === 'map' ? baselineBody.value.metadata : undefined;
   const foldSource = !presentationSupported || waiting !== undefined || metadata?.kind !== 'map' || !Object.hasOwn(metadata.value, 'managedFields')
     ? undefined : draft === undefined ? 'printed' : draft.text === openingDraftText ? 'draft' : undefined;
+  // While there is no draft, what is shown is stored: Undo does not go back past it, and a new one of it wipes no Redo. A host that predates this ignores it.
+  const restarts = { undoRestarts: draft === undefined };
   const ownership = useFieldOwnershipLens({
     active: view === 'source',
     baseline: ownershipBaseline,
@@ -298,7 +300,7 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const printed = (saveState?.kind === 'kept' ? outcome : undefined) ?? lockedNotice ?? failedCheck;
   const notice: Notice | undefined = outcome ?? printed ?? (
     displayed !== undefined && displayed.coverage.kind !== 'complete' ? { icon: 'status-info', label: 'Partial read', detail: `Only part of this ${kind} was read, so it cannot be saved.` } :
-    relation === 'changed' ? { icon: 'status-warning', label: reread === undefined ? `Live ${kind} changed` : `${kind} changed`, detail: 'Your draft is kept. Save applies your edits to the latest object, or compare first.' } :
+    relation === 'changed' ? { icon: 'status-warning', label: reread === undefined ? `Live ${kind} changed` : `${kind} changed`, detail: 'Your draft is kept. Save applies your edits to the latest object, or open Changes first.' } :
     relation === 'replaced' ? { icon: 'status-warning', label: `${kind} replaced`, detail: `Your draft belongs to the previous ${kind}.` } :
     relation === 'unavailable' ? { icon: 'status-warning', label: reread === undefined ? 'Live source unavailable' : 'Source unavailable', detail: 'Your draft is kept.' } :
     checked?.kind === 'valid' ? { icon: 'status-success', label: 'Local checks passed', detail: `YAML and ${kind} identity checked locally. Nothing was sent to the cluster.` } :
@@ -316,6 +318,13 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
     setAgainstLatest(!comparing && relation === 'changed');
   };
   const root = useRef<HTMLDivElement>(null);
+  // Cancel save is gone once it is pressed: the focus goes back to the editor, where Save's key is heard.
+  const refocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!refocus.current || saving) return;
+    refocus.current = false;
+    [...root.current!.querySelectorAll<HTMLElement>('[data-ov-editor-input]')].find((node) => node.closest('[hidden]') === null)?.focus();
+  }, [saving]);
   // A narrow editor has no room for every label.
   const [narrow, setNarrow] = useState(false);
   useLayoutEffect(() => {
@@ -362,7 +371,10 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
       {waiting === undefined ? null : (
         <IconButton variant="ghost" icon="eye" label="Show stored object" {...tip('Show stored object')} onClick={() => { store.writeSave({ ...waiting, revision: undefined }); }} />
       )}
-      {saveState?.kind === 'pending' ? <IconButton variant="ghost" icon="close" label="Cancel save" {...tip('Cancel save')} onClick={saveState.cancel} /> : null}
+      {saveState?.kind === 'pending' ? <IconButton variant="ghost" icon="close" label="Cancel save" {...tip('Cancel save')} onClick={() => {
+        refocus.current = true;
+        saveState.cancel();
+      }} /> : null}
       {ownership.picker}
       {narrow ? (
         <>
@@ -372,7 +384,7 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
       ) : (
         <>
           <Button icon="circle-check" disabledReason={checkReason} {...(checked?.kind === 'invalid' ? tip('Retry check') : {})} onClick={check}>Check</Button>
-          <Button icon="git-compare" pressed={comparing} disabledReason={changesReason} {...(relation === 'changed' ? tip('Compare with latest') : {})} onClick={showChanges}>Changes</Button>
+          <Button icon="git-compare" pressed={comparing} disabledReason={changesReason} onClick={showChanges}>Changes</Button>
         </>
       )}
       <Button
@@ -419,6 +431,7 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
       >
         <div className={styles.pane} hidden={view !== 'source'}>
           <CodeEditor
+            {...restarts}
             uri={sourceUri}
             language="yaml"
             value={text}

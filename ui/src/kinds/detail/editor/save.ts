@@ -82,7 +82,7 @@ function blockedBy(plan: Exclude<DraftPlan, { readonly kind: 'ready' }>, uid: st
       const more = plan.conflicts.length - conflicts.length;
       const named = `${conflicts.map(({ pointer }) => pointer).join(', ')}${more > 0 ? ` and ${String(more)} more` : ''}`;
       return {
-        ...kept(uid, 'Changed underneath', `The live ${kind} changed fields you edited: ${named}. Nothing was sent. Compare with latest, then Keep my value for a field, or undo your edit of it.`, 'status-warning', named),
+        ...kept(uid, 'Changed underneath', `The live ${kind} changed fields you edited: ${named}. Nothing was sent. Open Changes, then Keep my value for a field, or undo your edit of it.`, 'status-warning', named),
         conflicts,
       };
     }
