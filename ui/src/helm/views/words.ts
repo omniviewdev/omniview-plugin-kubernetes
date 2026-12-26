@@ -124,8 +124,10 @@ export const sawFail = (message: string | undefined) => message !== undefined &&
 
 /** What is said of a live object that has no state to show. */
 export const unseen = { denied: face('attention', 'No access'), absent: face('stopped', 'Not found'), missing: face('error', 'Missing'), unknown: face('stopped', 'Unknown') } as const;
+/** The word of what is being read for the first time. It asks for no look. */
+export const LOADING = 'Loading';
 /** Somebody asked for an object and got no usable answer. */
-export const unanswered = (word: string) => face('attention', word);
+export const unanswered = (word: string) => face(word === LOADING ? 'stopped' : 'attention', word);
 /** Of a release that left the list while somebody looked at it. */
 export const removedFace = face('stopped', 'Removed');
 export const lastSeen = (label: string) => face('attention', `Was ${label}`);

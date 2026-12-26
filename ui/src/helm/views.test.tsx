@@ -20,6 +20,8 @@ import { History } from './views/history';
 import { ManifestSheet } from './views/manifest';
 import { Overview } from './views/overview';
 import { reviewTarget } from './fleet/links';
+import { COMPARE_LIVE } from './operations';
+import { countReleases } from './views/listing';
 import { MissingRelease, ReleaseFrame } from './views/release';
 import { Resources } from './views/resources';
 import { Topology } from './views/topology';
@@ -28,7 +30,7 @@ import { clock, helmFace, helmStatuses } from './views/words';
 // What a person reads in each state. The answers are the ones that the plugin's own backend gave in a cluster.
 
 type Answer = { readonly state: Partial<DataState> & Pick<DataState, 'phase'>; readonly data?: readonly HostRecord[]; readonly generation?: number };
-const host = vi.hoisted(() => ({ answer: undefined as unknown as (binding: unknown) => Answer | undefined, asked: [] as unknown[], refreshed: [] as unknown[], called: [] as unknown[], newer: undefined as unknown, targets: {} as Record<string, unknown>, connection: 'connected', started: 0,
+const host = vi.hoisted(() => ({ answer: undefined as unknown as (binding: unknown) => Answer | undefined, asked: [] as unknown[], refreshed: [] as unknown[], called: [] as unknown[], newer: undefined as unknown, refused: '', targets: {} as Record<string, unknown>, connection: 'connected', started: 0,
   told: { by: undefined as unknown, answers: new Map<string, Answer | undefined>() } }));
 vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
   ...await original<typeof import('@omniviewdev/runtime/ui/v2')>(),
@@ -44,7 +46,7 @@ vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
   // One answer for each connection, as the host keeps it.
   useResolvedResourceTarget: ({ route, type }: { route: { connection: string }; type: string }) => host.targets[route.connection] ??= { data: { target: { route, type, provider: 'kubernetes', authority: 'a', scope: [] } } },
   // The plugin gives no answer to a question here, so a page that asks one is as it is while it waits.
-  callAction: ({ request }: { request: { readonly action: string } }) => { host.called.push(request); return host.newer && request.action === 'helm.charts.newer' ? Promise.resolve(host.newer) : new Promise(() => undefined); },
+  callAction: ({ request }: { request: { readonly action: string } }) => { host.called.push(request); if (host.refused === request.action) return Promise.reject(new Error('refused')); return host.newer && request.action === 'helm.charts.newer' ? Promise.resolve(host.newer) : new Promise(() => undefined); },
   useConnectionReadiness: () => ({ phase: host.connection, connect: async () => { host.started += 1; }, connection: { name: 'work', data: { namespace: 'shop' } }, retry: async () => undefined }),
 }));
 
@@ -476,6 +478,18 @@ describe('the list', () => {
     pageOf(releases, { read: 'shop,payments' });
     press('Partial coverage');
     expect(said()).toContain(clock('2026-12-23T19:10:00Z', true));
+  });
+
+  it('is known up to the moment that it was no longer followed, and not only up to the read that began it', () => {
+    vi.useFakeTimers({ now: Date.parse('2026-12-23T19:27:00Z'), toFake: ['Date'] });
+    try {
+      answers(() => ({ state: { phase: 'ready', freshness: 'live' }, data: rows }));
+      pageOf(releases, {});
+      expect(said()).toContain('Live');
+      answers(() => ({ state: { phase: 'ready', freshness: 'stale' }, data: rows }));
+      pageOf(releases, {});
+      expect(said()).toContain(clock('2026-12-23T19:27:00Z'));
+    } finally { vi.useRealTimers(); }
   });
 
   it('opens the history from the menu of a row, and shows no chart of a record that was not read', () => {
@@ -1134,4 +1148,75 @@ it('copies with the source that an upgrade would take, where nobody stored the o
   // The version that runs goes over, and not the newer one.
   for (const part of ['"repository","value":"lab"', `"chart","value":"${chart}"`, `"version","value":"${chartVersion}"`]) expect(way).toContain(part);
   expect(way).not.toContain('99.0.0');
+});
+
+describe('a release whose cluster is lost', () => {
+  beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }); });
+  afterEach(() => { vi.unstubAllGlobals(); });
+  const page = (tab: string, freshness: 'live' | 'stale') => {
+    host.answer = answeringOf(freshness);
+    return show(<release.Body key={`${tab} ${freshness}`} context={{ plugin: 'kubernetes', route: { connection: 'work', params: { namespace: 'shop', name: 'storefront', tab } }, setParams() {}, openPage() {} } as never} />);
+  };
+  const answeringOf = (freshness: 'live' | 'stale') => (binding: unknown): Answer => {
+    const { representation } = binding as ReleaseBinding;
+    return { state: { phase: 'ready', freshness }, data: representation === 'helm.release.detail' ? [stored('shop', 'storefront', storefront)] : representation === 'helm.release.live' ? [stored('shop', 'storefront', storefrontAnswer.live)] : [] };
+  };
+  const green = () => [...document.querySelectorAll('*')].some(item => [...item.attributes].some(({ value }) => value === 'healthy' || value === 'success'));
+  it.each(['overview', 'resources', 'topology', 'history'])('has nothing green on the tab %s, and says of no healthy object that it needs attention', tab => {
+    page(tab, 'live');
+    expect(green()).toBe(true);
+    const old = page(tab, 'stale');
+    expect(green()).toBe(false);
+    expect(old).toContain('Was Ready');
+    expect(old).not.toMatch(/needs? attention|All ready|no problems(?! when last seen)/);
+  });
+  it('counts what was wrong when it was last seen as that', () => {
+    const facts = factsFrom(storefront), bad: Member['live'] = { state: 'stale', since: now, value: { state: { role: 'error', label: 'Degraded' } } }, well: Member['live'] = { state: 'stale', since: now, value: { state: { role: 'healthy', label: 'Ready' } } };
+    const draw = (at: number) => show(<Resources facts={{ ...facts, members: facts.members.map((item, index) => ({ ...item, live: index === at ? bad : well })) }} act={way} params={{}} />);
+    expect(draw(0)).toContain('1 needed attention');
+    const first = () => document.querySelectorAll('tbody tr, [role="row"]')[0]?.textContent, before = first();
+    draw(facts.members.length);
+    expect(said()).not.toContain('needed attention');
+    expect(before).toBeDefined();
+  });
+  it('says the problem of a Pod that was in error when it was last seen, also where nothing told why', () => {
+    const old: Member['live'] = { state: 'stale', since: now, value: { state: { role: 'error', label: 'Error' } } }, facts = factsFrom(storefront);
+    const page = topology({ ...facts, pods: known(noPods), members: [...facts.members, { ...pod, live: old }] }, 'placement');
+    expect(page).toContain('Was Error');
+    expect(page).toContain('1 problem when last seen');
+  });
+  it('shows the Pods behind an address and the claims as they were', () => {
+    const ways = [{ id: '1', address: 'web:80', to: 'ClusterIP', state: { role: 'healthy' as const, label: '2/2' } }], items = [{ ref: { group: '', kind: 'PersistentVolumeClaim', name: 'data' }, state: { role: 'healthy' as const, label: 'Bound' } }];
+    const draw = (state: 'known' | 'stale') => show(<Overview facts={{ ...factsFrom(storefront), access: { state, value: { ways, more: 0 }, since: now }, volumes: { state, value: { items, more: 0, gaps: [] }, since: now } } as unknown as ReleaseFacts} act={way} params={{}} />);
+    draw('known');
+    expect(green()).toBe(true);
+    expect(draw('stale')).toMatch(/Was 2\/2.*Was Bound/);
+    expect(green()).toBe(false);
+  });
+});
+
+it('looks for changes from outside again with each comparison with the cluster', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  host.answer = binding => ({ state: { phase: 'ready' }, data: (binding as ReleaseBinding).representation === 'helm.release.detail' ? [stored('shop', 'storefront', storefront)] : [] });
+  host.refused = COMPARE_LIVE;
+  show(<release.Body context={{ plugin: 'kubernetes', route: { connection: 'work', params: { namespace: 'shop', name: 'storefront', tab: 'history' } }, setParams() {}, openPage() {} } as never} />);
+  const looks = () => host.refreshed.filter(binding => (binding as ReadBinding).action === 'helm.release.outside').length, before = looks();
+  await act(async () => { press('Compare r6 with live'); });
+  await act(async () => undefined);
+  await act(async () => { press('Compare again'); });
+  host.refused = '';
+  vi.unstubAllGlobals();
+  expect(looks()).toBeGreaterThan(before);
+});
+
+it('asks for no look at what is being read for the first time', () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  const page = show(<Resources facts={lived(factsFrom(storefront), { ...unknown('The state is not read yet'), word: 'Loading' })} act={way} params={{}} />);
+  expect(page).toContain('Loading');
+  expect(page).not.toContain('attention');
+  expect(document.querySelector('[data-ov-role="attention"], [data-ov-status="attention"]')).toBeNull();
+  const row = rowOf({ ...storefront, health: undefined }, { key: 'a' })!;
+  expect(countReleases([row]).unobserved).toBe(0);
+  expect(countReleases([{ ...row, health: unknown('No answer') }]).unobserved).toBe(1);
+  vi.unstubAllGlobals();
 });

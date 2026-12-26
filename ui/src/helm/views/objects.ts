@@ -55,10 +55,14 @@ export function stateOf(member: Member | Neighbour): Face {
 export const liveFace = (live: Known<LiveObject>) =>
   match<LiveObject, Face>(live, { known: value => value.state, stale: value => lastSeen(value.state.label), denied: () => unseen.denied, absent: ({ expected }) => expected ? unseen.missing : unseen.absent, unknown: (_, word) => word ? unanswered(word) : unseen.unknown });
 
+/** How bad it is. The last state that was seen counts as it was then: that nobody sees it now is no trouble of its own. */
+export const verdictOf = (member: Member) => (member.relation !== 'hook' && member.live.state === 'stale' ? member.live.value.state : stateOf(member)).role;
 /** A verdict that asks for a look. An object that could not be read is one: nobody knows how it is. */
-export const isIssue = (member: Member) => ['attention', 'error'].includes(stateOf(member).role);
+export const isIssue = (member: Member) => ['attention', 'error'].includes(verdictOf(member));
+/** Whether what is told of these objects is only the last that was seen. */
+export const isPast = (members: readonly Member[]) => members.some(({ live }) => live.state === 'stale');
 
-export const isFailing = (member: Member) => member.relation === 'hook' ? member.hook.status === 'Failed' : liveFace(member.live).role === 'error' || valueOf(member.live)?.problem !== undefined;
+export const isFailing = (member: Member) => member.relation === 'hook' ? member.hook.status === 'Failed' : verdictOf(member) === 'error' || valueOf(member.live)?.problem !== undefined;
 
 export function issueOf(member: Member, now: string): string | undefined {
   if (member.relation === 'hook') return member.hook.message ?? member.hook.reason;
@@ -96,7 +100,7 @@ export function podStatus(pod: Member): Face {
 }
 
 /** A column of states is wider while they are only the last that were seen, because each says so. */
-export const stateWidth = (members: readonly Member[], usual: number) => members.some(({ live }) => live.state === 'stale') ? usual + 44 : usual;
+export const stateWidth = (members: readonly Member[], usual: number) => isPast(members) ? usual + 44 : usual;
 
 /** The Helm revision whose Pod template a Pod has: its own, or that of the set that owns it. */
 export function templateOf(pod: Member, byId: ReadonlyMap<string, Member>) {

@@ -39,7 +39,7 @@ export function LifeCard({ life, facts, act }: { readonly life: Life; readonly f
   const { outside } = life, needs = outside.state === 'known' ? outside.value.needs : [];
   const meta = [ready && ['All ready', ready.since !== undefined && `since ${timeOf(ready.since)}`].filter(Boolean).join(' '),
     // An upgrade that writes the same field takes the trace of a change away, whatever others left.
-    outside.state === 'known' && (outside.value.writes.some(({ cluster }) => !cluster) ? trace.number > 1 ? 'Upgrades erase traces' : 'Last change per tool' : `No trace since ${rev(trace.number)}`), ...notesOf(life).slice(1), drawn.more > 0 && `+${amount(drawn.more)} workloads`].filter(Boolean).join(' · ');
+    outside.state === 'known' && (outside.value.writes.some(({ cluster }) => !cluster) ? trace.number > 1 ? 'Upgrades erase traces' : 'Last change per tool' : `No trace since ${rev(trace.number)}`), outside.state === 'known' && outside.value.read && `read ${clock(outside.value.read, true)}`, ...notesOf(life).slice(1), drawn.more > 0 && `+${amount(drawn.more)} workloads`].filter(Boolean).join(' · ');
   return <SectionCard title="Life" meta={meta || undefined} actions={<>
     {needs.length > 0 && <CopyRequest copy={act.copy} text={accessRequest(connection.label, needs.join(', '), `Without it nobody can say who changed ${release.name}.`)} />}
     <SegmentedControl label="Range" value={range} onValueChange={value => { pick(value); }} options={ranges.map(({ value, label }) => ({ value, label }))} />

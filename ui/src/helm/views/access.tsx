@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import { useWidth } from './collection';
 import { valueOf, whyNot, type Entry, type EntryAddress, type Member, type ReleaseAct, type ReleaseFacts, type Way } from './facts';
 import { CopyRequest, Unknown, Unread, Word } from './parts';
-import { accessRequest, amount } from './words';
+import { accessRequest, amount, lastSeen } from './words';
 
 /** Copies an address, and says that it did. */
 function CopyAddress({ address, copy }: { readonly address: string; readonly copy: ReleaseAct['copy'] }) {
@@ -34,7 +34,7 @@ function Ways({ ways, act, stale }: { readonly ways: readonly Way[]; readonly ac
   const columns = useMemo((): readonly DataTableColumn<Way>[] => [
     { id: 'address', header: 'Address', fit: 'id', text: way => way.address, cell: way => <Stack direction="row" align="center" gap={4}>{way.secure && <Badge icon="lock" label="TLS" />}<span>{way.address}</span>{roomy && way.paths && <Text tone="muted">{`${way.paths} paths`}</Text>}</Stack> },
     { id: 'to', header: 'Leads to', fit: 'fixed', width: roomy ? 120 : 94, text: way => way.to, cell: way => <MiddleEllipsis tail={6}>{way.to}</MiddleEllipsis> },
-    { id: 'ready', header: 'Pods', fit: 'fixed', width: ways.some(way => way.state && !/^\d/.test(way.state.label)) ? 108 : 64, cell: way => way.state ? <Word face={way.state} /> : way.unread ? <Unknown why={way.unread} /> : '' },
+    { id: 'ready', header: 'Pods', fit: 'fixed', width: ways.some(way => way.state && !/^\d/.test(way.state.label)) ? 108 + (stale ? 44 : 0) : stale ? 96 : 64, cell: way => way.state ? <Word face={stale ? lastSeen(way.state.label) : way.state} /> : way.unread ? <Unknown why={way.unread} /> : '' },
     ...(forward && ways.some(way => way.forward) ? [{ id: 'forward', header: 'Forward', hideHeader: true, fit: 'fixed', width: 40, cell: way => way.forward
       && <IconButton icon="cable" size="row" label={`Forward ${way.address}…`} disabledReason={stale ? 'Not live' : working && 'Not done yet'} onClick={() => { forward(way.forward!); }} /> } satisfies DataTableColumn<Way>] : []),
     { id: 'copy', header: 'Copy', hideHeader: true, fit: 'fixed', width: 40, cell: ({ address, copies, entry }) => copies ? <CopyAddress address={copies} copy={copy} />

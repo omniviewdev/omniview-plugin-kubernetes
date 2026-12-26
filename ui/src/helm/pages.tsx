@@ -222,7 +222,7 @@ export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks
   return <>{pressed && id && <ObjectTask plugin={plugin} connection={id} stranger={stranger} scope={facts.connection.label} panel={context.panel} {...pressed} done={done} />}
   <ReleaseFrame facts={facts} act={act} params={params} tab={tab} refreshing={refreshing} fault={fault === undefined ? undefined : { title: fault, dismiss: () => { setFault(undefined); } }} asked={asked} texts={{ before, after }}>
     {tab === 'overview' ? <Overview facts={facts} act={act} params={params} /> : tab === 'resources' ? <Resources facts={facts} act={act} params={params} looked={looked} />
-      : tab === 'topology' ? <Topology facts={facts} act={act} params={params} looked={looked} opened={opened} onOpened={setOpened} /> : <History facts={facts} act={act} params={params} compared={compared} arrived={arrived} live={live && { revision: inspected, diff: check.plan, making: check.making, refused: check.refused, again: check.again, first: live.first }} life={life} />}
+      : tab === 'topology' ? <Topology facts={facts} act={act} params={params} looked={looked} opened={opened} onOpened={setOpened} /> : <History facts={facts} act={act} params={params} compared={compared} arrived={arrived} live={live && { revision: inspected, diff: check.plan, making: check.making, refused: check.refused, again: () => { check.again(); life?.again(); }, first: live.first }} life={life} />}
     {listed && <Addresses items={listed} copy={copy} onClose={() => { list(undefined); }} />}
   </ReleaseFrame>{dialog}
   {copying && id && context.connections && <ClusterSheet title={`Copy ${name}`} connections={context.connections} close={() => { setCopying(false); }}

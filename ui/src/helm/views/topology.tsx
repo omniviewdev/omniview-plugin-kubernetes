@@ -5,7 +5,7 @@ import { hasState } from './contents';
 import { coverageLine, homeOf, isUnanswered, match, nameOf, valueOf, whyNot, type Edge, type Member, type Neighbour, type ReleaseAct, type ReleaseFacts, type ReleaseViewProps, type Unanswered } from './facts';
 import { edgeId, type Looked } from './looked';
 import { lostFace, MemberInspector, NeighbourInspector, ReleaseInspector } from './inspector';
-import { glyphOf, isFailing, isIssue, isPod, isWorkload, stateOf, rolloutOf, titleOf, podStatus, podTail, stateWidth, runsPod, releaseAmongOthers } from './objects';
+import { glyphOf, isFailing, isIssue, isPast, isPod, isWorkload, stateOf, rolloutOf, titleOf, podStatus, podTail, stateWidth, runsPod, releaseAmongOthers } from './objects';
 import { Age, CopyRequest, NoContents, PodName, Unknown, Word } from './parts';
 import { headFace } from './standing';
 import { isFold, LISTED_FROM, pathLine, pathOf, rootOf } from './path';
@@ -174,7 +174,7 @@ function EdgeInspector({ edge, lost, facts: { members, neighbours } }: { readonl
 // ---- The view ----
 
 /** What could not be read is not a problem, and it is not the absence of one. */
-const tally = (count: number, one: string, problems: number, unread: number, moving: number) => `${plural(count, one)}, ${problems > 0 ? plural(problems, 'problem') : unread > 0 ? `${unread} unknown` : moving > 0 ? `${moving} in progress` : 'no problems'}`;
+const tally = (count: number, one: string, problems: number, unread: number, moving: number, past: boolean) => `${plural(count, one)}, ${problems > 0 ? plural(problems, 'problem') : unread > 0 ? `${unread} unknown` : moving > 0 ? `${moving} in progress` : 'no problems'}${past ? ' when last seen' : ''}`;
 const moving = (members: readonly Member[]) => members.filter(item => item.relation !== 'hook' && valueOf(item.live)?.state.role === 'progress').length;
 /** The first thing to look at: what the health names, then a failed hook, then what runs the Pods. */
 function firstOf({ health, members }: ReleaseFacts): string {
@@ -225,7 +225,7 @@ export function Topology({ facts, act, params, looked, time, extra, opened, onOp
         options={[...lenses, ...(extra ? [{ value: extra.value, label: extra.label, icon: extra.icon }] : [])]} />
       {!onExtra && !stored && (lens === 'ownership' || (lens === 'placement' && pods.length > 0)) && <div className={styles.group}>
         <ToolbarToggle label="Only problems" icon="list-filter" pressed={problems} onPressedChange={pressed => { act.setParams({ problems: pressed ? '1' : undefined }); }} />
-        <Text>{lens === 'ownership' ? tally(members.length, 'resource', count, members.filter(item => item.relation !== 'hook' && (item.live.state === 'denied' || (item.live.state === 'unknown' && item.live.word !== undefined))).length, moving(members)) : tally(pods.length, 'Pod', pods.filter(isFailing).length, 0, moving(pods))}</Text>
+        <Text>{lens === 'ownership' ? tally(members.length, 'resource', count, members.filter(item => item.relation !== 'hook' && (item.live.state === 'denied' || (item.live.state === 'unknown' && item.live.word !== undefined))).length, moving(members), isPast(members)) : tally(pods.length, 'Pod', pods.filter(isFailing).length, 0, moving(pods), isPast(pods))}</Text>
       </div>}
       {stored && <><Text>{plural(members.length, 'resource')}</Text><Unknown word why={isUnanswered(health) ? whyNot(health) : undefined} /></>}
       <div className={styles.push}>
