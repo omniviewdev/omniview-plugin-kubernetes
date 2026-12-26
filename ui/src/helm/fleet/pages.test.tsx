@@ -337,7 +337,7 @@ it('tells an index that is not there from a chart that is nowhere', async () => 
   expect(lines()[0]).not.toContain('Not found');
 });
 
-it('counts what is refused, what is lost and what is not connected apart, and is live only when all of it is', () => {
+it('counts what is refused, what is lost and what is not connected apart, and is live only when all of it is', async () => {
   host.phase.us = { phase: 'denied' };
   const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected'), connection('dev', 'disconnected'));
   const list = open('helm-all-releases', connections.handle);
@@ -346,6 +346,7 @@ it('counts what is refused, what is lost and what is not connected apart, and is
   expect(said()).toContain('1 of 2 live');
   list.unmount();
   open('helm-versions', connections.handle);
+  await answers();
   expect(screen.getByRole('columnheader', { name: /us · No access/ })).toBeTruthy();
   connections.tell(connection('eu', 'connected'));
   expect(said()).toMatch(/1 cluster.{0,3}Live/);
@@ -458,6 +459,7 @@ it('stands the clusters in the way of their environments, and folds them into th
   // A header also holds an unseen sample of its longest cell, which is no part of its name.
   const heads = (...names: string[]) => names.map(name => screen.getAllByRole('columnheader').indexOf(screen.getByRole('columnheader', { name })));
   const page = open('helm-versions', connections.handle, { by: 'apps' });
+  await answers();
   expect(heads('Staging / us', 'Production / eu')).toEqual([1, 2]);
   page.with({ by: 'apps', place: '1' });
   expect(heads('Staging 1', 'Production 1')).toEqual([1, 2]);
@@ -537,6 +539,7 @@ it('calls an app not installed only in a cluster that was read whole', async () 
   host.rows = { eu: [release('checkout'), release('other')], us: [release('checkout')], ap: [release('checkout')] };
   host.phase.us = { coverage: 'partial' };
   open('helm-versions', connectionsOf(connection('ap', 'connected'), connection('eu', 'connected'), connection('us', 'connected')).handle, { by: 'apps' });
+  await answers();
   const cells = within(screen.getByRole('row', { name: /shop\/other/ })).getAllByRole('cell');
   expect(cells.map(cell => cell.getAttribute('data-ov-state'))).toEqual([null, null, 'not-applicable']);
   expect(within(cells[0]).getByLabelText('shop/other, ap: none')).toBeTruthy();
@@ -638,6 +641,7 @@ it('counts each release whose health is not known, also in a cluster that answer
 it('names the chart where an app has two', async () => {
   host.rows = { eu: [release('checkout')], us: [release('checkout', { chart: 'nginx' })] };
   open('helm-versions', connectionsOf(connection('eu', 'connected'), connection('us', 'connected')).handle, { by: 'apps' });
+  await answers();
   expect(cellAt('shop/checkout')).toEqual(['web 1.0.0', 'nginx 1.0.0']);
 });
 
