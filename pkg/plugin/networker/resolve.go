@@ -3,6 +3,7 @@ package networker
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"github.com/omniview/kubernetes/pkg/utils"
 	"github.com/omniview/kubernetes/pkg/utils/remoteerr"
@@ -56,6 +57,9 @@ func extractPodSelector(resourceKey string, resourceData *resourcev2.Value) (map
 	}
 }
 
+// errNoRunningPod is a workload that has no pod to forward to now.
+var errNoRunningPod = errors.New("no running pod")
+
 // resolveBackingPod lists pods matching the label selector and returns the name
 // of the first Running pod. Pods are sorted by readiness (ready first), then by
 // creation time (newest first) to prefer fresh pods during rollouts.
@@ -97,7 +101,7 @@ func resolveBackingPod(ctx context.Context, clientset kubernetes.Interface, name
 		trace.SpanFromContext(ctx).AddEvent("backing_pod_none_running", trace.WithAttributes(
 			attribute.Int("pods_listed", len(pods.Items)),
 		))
-		return "", resourcev2.NewError("UNAVAILABLE", fmt.Sprintf("no running pods found matching selector %q", labelSelector))
+		return "", fmt.Errorf("%w: %w", resourcev2.NewError("UNAVAILABLE", fmt.Sprintf("no running pods found matching selector %q", labelSelector)), errNoRunningPod)
 	}
 
 	slices.SortFunc(candidates, func(a, b candidate) int {

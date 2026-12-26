@@ -27,6 +27,9 @@ const (
 	healthyTunnelThreshold = 30 * time.Second
 
 	maxReconnectBackoff = 30 * time.Second
+
+	// longestBackoffAttempt is the first attempt that waits maxReconnectBackoff.
+	longestBackoffAttempt = 5
 )
 
 // reconnectClock is the time source of the reconnect loop.
@@ -121,6 +124,10 @@ func (l *reconnectLoop) run(ctx context.Context, podName string) error {
 			}
 
 			resolved, err := l.resolve(ctx)
+			if errors.Is(err, errNoRunningPod) {
+				// A workload that has no pod for a while (it starts a slow image, or is scaled to none) is waited for, at the longest pause.
+				attempt = min(attempt, longestBackoffAttempt-1)
+			}
 			if err != nil {
 				log.Warnw(ctx, "workload port-forward: failed to resolve backing pod on reconnect",
 					append([]any{"attempt", attempt + 1}, diag.ClassifyError(err, false).LogFields()...)...)
@@ -226,12 +233,25 @@ type lineCountWriter struct {
 	mu          sync.Mutex
 	lines       int
 	partialLine bool
+	// used holds a token once a connection was made to the local port since it was last taken.
+	used chan struct{}
 }
 
-// Write counts the lines in p and discards the content.
+func newLineCountWriter() *lineCountWriter { return &lineCountWriter{used: make(chan struct{}, 1)} }
+
+// connectionLine is how client-go starts the line it writes for each connection to the local port.
+var connectionLine = []byte("Handling connection for ")
+
+// Write counts the lines in p, tells of a connection and discards the content.
 func (w *lineCountWriter) Write(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
+	}
+	if bytes.HasPrefix(p, connectionLine) {
+		select {
+		case w.used <- struct{}{}:
+		default:
+		}
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
