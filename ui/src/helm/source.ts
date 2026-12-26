@@ -15,7 +15,28 @@ const storedElsewhere = 'Not supported: HELM_DRIVER=sql';
 const LOGIN_EXPIRED = 'Login expired';
 /** The cluster refused the login itself. No other right and no narrower read helps. */
 const isExpired = ({ phase, error }: DataState): boolean => phase === 'denied' && error?.code === 'UNAUTHORIZED';
-const withdrawn = ({ phase }: DataState): boolean => phase === 'denied' || phase === 'not-found' || phase === 'replaced';
+/** The person may not know it any more, or it was of something else. */
+export const withdrawn = ({ phase }: DataState): boolean => phase === 'denied' || phase === 'not-found' || phase === 'replaced';
+
+const NOT_RESPONDING = 'Not responding', NOT_RUNNING = 'Plugin not running';
+const faults: ReadonlyMap<string, string> = new Map([
+  ['UNAVAILABLE', NOT_RESPONDING], ['TIMEOUT', NOT_RESPONDING], ['CONNECTION_ERROR', NOT_RESPONDING], ['OWNER_UNAVAILABLE', NOT_RUNNING],
+  ['CERTIFICATE_ERROR', 'Certificate problem'], ['CONNECTION_NOT_STARTED', 'Not connected'], ['UNSUPPORTED', 'Not supported'],
+]);
+/** Why nobody vouches for what a read holds, in a word or two. Undefined: nothing is wrong, or it is a right that is missing. */
+export function faultOf(state: DataState): string | undefined {
+  if (isExpired(state)) return LOGIN_EXPIRED;
+  if (state.phase !== 'failed' && state.phase !== 'unavailable') return undefined;
+  return faults.get(state.error?.code ?? '') ?? 'Read failed';
+}
+/** The same as a sentence about `what`. The runtime has one for each reason that it knows, and one that names neither what nor why. */
+function whyOf(state: DataState, what: string): string {
+  const fault = faultOf(state);
+  if (fault === NOT_RESPONDING) return 'Cluster not responding';
+  if (fault === NOT_RUNNING) return fault;
+  const told = detailStateOf(state), message = 'message' in told ? told.message?.replace(/\.$/, '') : undefined;
+  return !message || message === 'This data could not be read' ? `${what} could not be read` : message;
+}
 
 // `rows` is what the host last answered, or undefined when it does not verify. Rows stay
 // on screen while the host reads again or after a read fails, and never after a denial.
@@ -36,8 +57,7 @@ export function snapshotOf(state: DataState, rows: readonly ReleaseRow[] | undef
     default: {
       // The host keeps the code of a failure and not its text. A list of releases has one reason for this code.
       if (state.error?.code === 'UNSUPPORTED') return { ...held, state: { kind: 'failed', message: storedElsewhere } };
-      const told = detailStateOf(state);
-      return { ...held, state: { kind: 'failed', message: ('message' in told && told.message) || 'Could not be read' } };
+      return { ...held, state: { kind: 'failed', message: whyOf(state, 'The releases') } };
     }
   }
 }
@@ -91,7 +111,7 @@ function useAnswer(binding: ReleaseBinding | undefined, fields: BindingProjectio
   const held = generation > 0 && !gone && (lost?.key !== key || generation > lost.generation);
   const answer = held ? data : undefined;
   if (gone ? last : binding && answer && state.phase === 'ready' && (last?.data !== answer || last.key !== key)) setLast(gone ? undefined : { key, data: answer! });
-  const waits = reach === 'away' || state.phase === 'loading' || state.phase === 'idle';
+  const waits = reach === 'away' || state.phase === 'loading' || state.phase === 'idle' || state.phase === 'failed' || state.phase === 'unavailable';
   return { records: waits && !answer?.length && !gone && last?.key === key ? last.data : answer, state, refresh };
 }
 
@@ -279,8 +299,7 @@ export function useLive(binding: ReleaseBinding | undefined, reach: Reach) {
   const broken = failed || reach !== 'there' || state.phase === 'failed' || state.phase === 'unavailable' || (wanted && state.phase === 'ready' && (state.freshness === 'stale' || resting));
   const lost = useLost(broken, state.phase === 'ready', key);
   const answer = useMemo((): Known<unknown> => {
-    const told = detailStateOf(state);
-    const why = ('message' in told && told.message ? told.message : 'The live state could not be read').replace(/\.$/, '');
+    const why = whyOf(state, 'The live state');
     if (rows?.length) { const { body } = records![0].record; return broken || lost ? { state: 'stale', value: body, since: lost ?? '' } : known(body); }
     if (isExpired(state)) return { ...unknown('The cluster did not accept the login'), word: LOGIN_EXPIRED };
     if (state.phase === 'denied') return denied('read access to the objects of the release');
@@ -322,9 +341,7 @@ export function useAskedAgain<T>(binding: ReadBinding | undefined, needs: string
       case 'not-found': return { state: 'absent', reason: 'Helm no longer stores it' };
       default: {
         const { code } = state.error ?? {};
-        const told = detailStateOf(state);
-        return unknown(code === 'UNSUPPORTED' ? 'The stored record cannot be read' : code === 'RESOURCE_LIMIT' ? 'The stored record is too large to look into'
-          : ('message' in told && told.message ? told.message : 'It could not be read').replace(/\.$/, ''));
+        return unknown(code === 'UNSUPPORTED' ? 'The stored record cannot be read' : code === 'RESOURCE_LIMIT' ? 'The stored record is too large to look into' : whyOf(state, 'The stored record'));
       }
     }
   }, [data, state, needs, read]);
@@ -347,8 +364,7 @@ export function useRun(binding: ReleaseBinding | undefined, reach: Reach) {
     if (isExpired(state)) return { state: 'lost', since, reason: LOGIN_EXPIRED };
     if (state.phase === 'denied') return { state: 'denied' };
     if (broken || since) {
-      const told = detailStateOf(state);
-      return { state: 'lost', since, reason: reach !== 'there' ? 'The connection is not open' : record && !read ? 'The answer about the run could not be verified' : 'message' in told && told.message ? told.message.replace(/\.$/, '') : 'The run is not followed now' };
+      return { state: 'lost', since, reason: reach !== 'there' ? 'The connection is not open' : record && !read ? 'The answer about the run could not be verified' : faultOf(state) ? whyOf(state, 'The run') : 'The run is not followed now' };
     }
     return { state: state.phase !== 'ready' && !read ? 'reading' : read ? 'live' : 'none' };
   }, [state, broken, since, reach, record, read]);
