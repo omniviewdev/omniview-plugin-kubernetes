@@ -22,6 +22,7 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
+	"github.com/omniview/kubernetes/pkg/plugin/helmsources"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	"github.com/omniview/kubernetes/pkg/pluginid"
@@ -53,7 +54,7 @@ const (
 
 var (
 	hubSource = regexp.MustCompile(`^hub:[a-z0-9][a-z0-9-]{0,99}$`)
-	// addressText are the signs of an address of a package, also in an index.
+	// addressText are the signs of an address of a package.
 	addressText  = regexp.MustCompile(`^[A-Za-z0-9:/._~%+@\[\]?&=#,!*()-]+$`)
 	plainAddress = regexp.MustCompile(`^[A-Za-z0-9:/._~%+@\[\]-]+$`)
 	hubDigest    = regexp.MustCompile(`^(sha256:)?[0-9a-f]{64}$`)
@@ -88,8 +89,21 @@ func newHub() *hub {
 	return &hub{site: hubSite, listed: helm.HubListed, client: helm.PublicClient, fetch: helm.FetchPublic, turn: make(chan struct{}, 1)}
 }
 
-// paused is what the hub answers with until a pause ends.
-const paused = "paused"
+const (
+	// paused is what the hub answers with until a pause ends.
+	paused = "paused"
+	// stale is what a question gets that wanted only what is held, when nothing is.
+	stale = "stale"
+)
+
+// want says where an answer may come from.
+type want int
+
+const (
+	anyway   want = iota // from what is held, or else from the hub
+	afresh               // from the hub alone
+	fromHeld             // from what is held alone
+)
 
 // hubFault says why the hub gave nothing: notFound, away, unreadable or paused.
 type hubFault struct {
@@ -116,12 +130,17 @@ func (f hubFault) refusal() error {
 var errHubRemoved = refused("NOT_FOUND", "source", "This source is not configured.")
 
 // ask answers one path of the API, from what is held or from the hub: one request at a time, and none during a pause.
-func (h *hub) ask(ctx context.Context, path string) (hubAnswer, error) {
+func (h *hub) ask(ctx context.Context, path string, from want) (hubAnswer, error) {
 	if !h.listed() {
 		return hubAnswer{}, errHubRemoved
 	}
-	if found, ok := h.held(path); ok {
-		return found, nil
+	if from != afresh {
+		if found, ok := h.held(path); ok {
+			return found, nil
+		}
+	}
+	if from == fromHeld {
+		return hubAnswer{}, hubFault{state: stale}
 	}
 	select {
 	case h.turn <- struct{}{}:
@@ -129,8 +148,10 @@ func (h *hub) ask(ctx context.Context, path string) (hubAnswer, error) {
 	case <-ctx.Done():
 		return hubAnswer{}, ctx.Err()
 	}
-	if found, ok := h.held(path); ok { // Who had the turn asked for the same.
-		return found, nil
+	if from != afresh {
+		if found, ok := h.held(path); ok { // Who had the turn asked for the same.
+			return found, nil
+		}
 	}
 	h.mu.Lock()
 	left := h.wait(time.Now())
@@ -330,6 +351,7 @@ type hubQuery struct {
 	category    int
 	official    bool
 	offset      int
+	from        want
 }
 
 func hubQueryOf(in map[string]any) (hubQuery, error) {
@@ -344,6 +366,12 @@ func hubQueryOf(in map[string]any) (hubQuery, error) {
 	q.words = strings.Join(strings.Fields(text), " ")
 	q.sort, _ = in["sort"].(string)
 	q.official, _ = in["official"].(bool)
+	switch {
+	case in["fresh"] == true:
+		q.from = afresh
+	case in["held"] == true:
+		q.from = fromHeld
+	}
 	return q, nil
 }
 
@@ -369,9 +397,9 @@ func (q hubQuery) path() string {
 
 // hubSearch asks Artifact Hub for charts. That it does not answer is an answer too: the sources of this machine go on.
 func (m *Module) hubSearch(ctx context.Context, q hubQuery) (map[string]any, error) {
-	answer, err := m.hub.ask(ctx, q.path())
+	answer, err := m.hub.ask(ctx, q.path(), q.from)
 	var from struct {
-		Packages []hubPackage `json:"packages"`
+		Packages []json.RawMessage `json:"packages"`
 	}
 	if err == nil && json.Unmarshal(answer.body, &from) != nil {
 		err = hubFault{state: unreadable}
@@ -392,7 +420,11 @@ func (m *Module) hubSearch(ctx context.Context, q hubQuery) (map[string]any, err
 	}
 	charts := make([]any, 0, len(from.Packages))
 	seen := make(map[string]bool, len(from.Packages))
-	for _, p := range from.Packages[:min(len(from.Packages), hubPage)] {
+	for _, body := range from.Packages[:min(len(from.Packages), hubPage)] {
+		var p hubPackage
+		if json.Unmarshal(body, &p) != nil {
+			continue // One that cannot be read leaves the others.
+		}
 		id := hubPrefix + p.Repository.Name
 		if !p.good() || seen[id+"/"+p.Name] {
 			continue
@@ -461,7 +493,7 @@ func (h *hub) chart(ctx context.Context, s source, name, version string) (hubPac
 		return p, nil
 	}
 	if version == "" {
-		answer, err := h.ask(ctx, base)
+		answer, err := h.ask(ctx, base, anyway)
 		if err != nil {
 			return hubPackage{}, err
 		}
@@ -472,7 +504,7 @@ func (h *hub) chart(ctx context.Context, s source, name, version string) (hubPac
 			return p, nil
 		}
 	}
-	answer, err := h.ask(ctx, base+"/"+url.PathEscape(version))
+	answer, err := h.ask(ctx, base+"/"+url.PathEscape(version), anyway)
 	if err != nil {
 		return hubPackage{}, err
 	}
@@ -514,8 +546,9 @@ func (m *Module) hubPlace(ctx context.Context, is place) (place, error) {
 	if strings.HasPrefix(p.Repository.URL, "oci://") {
 		is.url = p.Repository.URL
 	}
-	if hubDigest.MatchString(strings.ToLower(p.Digest)) {
-		is.digest = strings.TrimPrefix(strings.ToLower(p.Digest), "sha256:")
+	// It states the digest of a package or, of a registry, that of the manifest, or none.
+	if stated := strings.ToLower(p.Digest); hubDigest.MatchString(stated) || strings.HasPrefix(is.url, "oci://") {
+		is.digest = strings.TrimPrefix(stated, "sha256:")
 	}
 	if !packageAddress(is.url) {
 		return is, resource.NewError("UNSUPPORTED", "Artifact Hub names no address over https or oci for this package.")
@@ -541,6 +574,9 @@ func (m *Module) HubChart(ctx context.Context, r host.ChartRef) (host.Package, e
 	found, err := m.open(ctx, ref{Source: hubPrefix + r.Repository, Name: r.Chart, Version: r.Version})
 	if err != nil {
 		return host.Package{}, err
+	}
+	if helmsources.Keepable(found.Repository) != nil {
+		return host.Package{}, resource.NewError("UNSUPPORTED", "The address of this chart cannot be kept as a source, so nothing is installed from it.")
 	}
 	out := found.Package
 	out.Origin = r.Repository // The name that a publisher gives itself is none to trust, so its address is beside this one.

@@ -340,10 +340,18 @@ func TestAPlanGetsAChartOfArtifactHubWithTheAddressToKeep(t *testing.T) {
 	for name, address := range map[string]string{"web": "https://cdn.test/web", "db": charts["db"], "odd": charts["odd"]} {
 		l.pack[address+" 1.0.0"] = host.Package{Data: packed(t, name, "1.0.0", "", map[string]string{})}
 	}
-	for name, want := range map[string]string{"web": "https://charts.good.test", "db": "oci://ghcr.test/org", "odd": ""} {
+	for name, want := range map[string]string{"web": "https://charts.good.test", "db": "oci://ghcr.test/org"} {
 		found, err := l.module.HubChart(t.Context(), host.ChartRef{Repository: "org", Chart: name, Version: "1.0.0", Hub: true})
 		require.NoError(t, err)
 		require.Equal(t, want, found.Repository, name)
+	}
+	// Nothing can be kept of these, so no plan begins with them. A person can still read them.
+	charts["percent"] = "https://charts.good.test/a%20b"
+	l.pack["https://cdn.test/percent 1.0.0"] = host.Package{Data: packed(t, "percent", "1.0.0", "", map[string]string{})}
+	for _, name := range []string{"odd", "percent"} {
+		_, err := l.module.HubChart(t.Context(), host.ChartRef{Repository: "org", Chart: name, Version: "1.0.0", Hub: true})
+		require.Equal(t, "UNSUPPORTED", resource.ErrorCode(err), name)
+		l.must(readAction, map[string]any{"source": "hub:org", "name": name, "version": "1.0.0"})
 	}
 }
 
@@ -402,8 +410,24 @@ func TestNothingThatAShellReadsComesFromAStranger(t *testing.T) {
 	l.source("lab", "https://lab.test", &repo.ChartVersion{Metadata: &helmchart.Metadata{Name: "web", Version: "1.0.0"}, URLs: []string{"https://a.test/web.tgz;id"}}, &repo.ChartVersion{Metadata: &helmchart.Metadata{Name: "web", Version: "1.0.0;id"}, URLs: []string{"web.tgz"}},
 		&repo.ChartVersion{Metadata: &helmchart.Metadata{Name: "web", Version: "0.9.0"}, URLs: []string{"https://a.test/web.tgz?sig=a%2Fb&x=1"}})
 	require.Equal(t, []string{"1.0.0", "0.9.0"}, column(l.must(versionsAction, map[string]any{"source": "repo:lab", "name": "web"})["versions"], "version"))
-	_, err := l.ask(readAction, map[string]any{"source": "repo:lab", "name": "web", "version": "1.0.0"})
-	require.Equal(t, "NOT_FOUND", resource.ErrorCode(err), "its address is none")
+}
+
+// Who configured a source knows its addresses, and nobody copies the one of a package.
+func TestAnIndexOfAPersonCanHaveAnyAddress(t *testing.T) {
+	l := newHubLab(t)
+	urls := []string{"my charts/wéb 1.tgz", "it's;web.tgz", "https://a.test/web.tgz?sig=a%2Fb&x=1"}
+	charts := make([]*repo.ChartVersion, len(urls))
+	for i, url := range urls {
+		charts[i] = &repo.ChartVersion{Metadata: &helmchart.Metadata{Name: "web", Version: fmt.Sprintf("1.%d.0", i)}, URLs: []string{url}}
+	}
+	l.source("lab", "https://lab.test", charts...)
+	s, err := l.module.sourceOf("repo:lab", "")
+	require.NoError(t, err)
+	for i, url := range urls {
+		is, err := l.module.place(t.Context(), s, ref{Source: "repo:lab", Name: "web", Version: fmt.Sprintf("1.%d.0", i)})
+		require.NoError(t, err)
+		require.Equal(t, url, is.url)
+	}
 }
 
 // Whoever lists a repository calls the organization what he wants.
@@ -438,13 +462,19 @@ func TestTheDigestOfARegistryIsComparedToo(t *testing.T) {
 	data := packed(t, "db", "1.0.0", "", map[string]string{})
 	one, other := strings.Repeat("1", 64), strings.Repeat("2", 64)
 	l.pack["oci://ghcr.test/org/db 1.0.0"] = host.Package{Data: data, Digest: digestOf(data), ManifestDigest: "sha256:" + one}
-	for stated, want := range map[string]string{one: "", "sha256:" + strings.TrimPrefix(digestOf(data), "sha256:"): "", "": "", other: "CONFLICT"} {
+	// The hub states the digest of the manifest or that of the package, and for many registries none. Then nobody says that it matches.
+	for stated, want := range map[any]string{one: "matches", "sha256:" + one: "matches", digestOf(data): "matches", nil: "none", "": "none", other: "CONFLICT", "sha512:abc": "CONFLICT"} {
 		l.module.hub.kept, l.module.packages = nil, packages{}
 		l.answer = func(w http.ResponseWriter, _ *http.Request) {
 			_ = json.NewEncoder(w).Encode(hubChart("org", "oci://ghcr.test/org/db", "db", "1.0.0", map[string]any{"digest": stated}))
 		}
-		_, err := l.ask(readAction, map[string]any{"source": "hub:org", "name": "db", "version": "1.0.0"})
-		require.Equal(t, want, resource.ErrorCode(err), stated)
+		read, err := l.ask(readAction, map[string]any{"source": "hub:org", "name": "db", "version": "1.0.0"})
+		if want == "CONFLICT" {
+			require.Equal(t, want, resource.ErrorCode(err), stated)
+			continue
+		}
+		require.NoError(t, err)
+		require.Equal(t, []any{want, digestOf(data)}, []any{read["trust"].(map[string]any)["stated"], read["trust"].(map[string]any)["digest"]}, stated)
 	}
 }
 
@@ -457,4 +487,32 @@ func TestAGivenUpChartIsMarkedAndNotDescribedSo(t *testing.T) {
 	require.Equal(t, []string{"Chart for PostgreSQL true", "Old true", "Not deprecated yet false", "Deprecatedly so named false", "Plain true"}, column(l.find(map[string]any{})["charts"], "description", "deprecated"))
 	l.source("lab", "https://lab.test", meta("old", "1.0.0", func(m *helmchart.Metadata) { m.Description, m.Deprecated = "DEPRECATED: The old name", true }))
 	require.Equal(t, []string{"The old name true"}, column(l.must(searchAction, map[string]any{})["charts"], "description", "deprecated"))
+}
+
+func TestAResultIsAskedForAnewOrOnlyJoinedAnew(t *testing.T) {
+	l := newHubLab(t)
+	l.answer = answering(1, hubChart("good", "https://charts.good.test", "web", "1.0.0", nil))
+	joined := func() any {
+		return l.find(map[string]any{"query": "web", "held": true})["charts"].([]any)[0].(map[string]any)["own"]
+	}
+	require.Equal(t, map[string]any{"state": "stale"}, l.find(map[string]any{"query": "web", "held": true}), "nobody sent it")
+	require.Empty(t, l.requests())
+	l.find(map[string]any{"query": "web"})
+	require.Nil(t, joined())
+	l.source("kept", "https://charts.good.test", meta("web", "1.0.0"))
+	require.Equal(t, "repo:kept", joined().(map[string]any)["source"])
+	require.Len(t, l.requests(), 1)
+	l.find(map[string]any{"query": "web", "fresh": true})
+	require.Len(t, l.requests(), 2)
+	for len(l.module.hub.asked) < maxHubAsked {
+		l.module.hub.asked = append(l.module.hub.asked, time.Now())
+	}
+	require.Equal(t, "paused", l.find(map[string]any{"query": "web", "fresh": true})["state"])
+	require.Len(t, l.requests(), 2)
+}
+
+func TestOneUnreadableChartLeavesTheOthers(t *testing.T) {
+	l := newHubLab(t)
+	l.answer = answering(2, hubChart("good", "https://charts.good.test", "bad", "1.0.0", map[string]any{"stars": "many"}), hubChart("good", "https://charts.good.test", "web", "1.0.0", nil))
+	require.Equal(t, []string{"web"}, column(l.find(map[string]any{"query": "web"})["charts"], "name"))
 }

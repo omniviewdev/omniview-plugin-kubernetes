@@ -157,6 +157,17 @@ func TestArtifactHubIsListedUntilItIsRemoved(t *testing.T) {
 	require.False(t, w.m.Hub())
 }
 
+// Which addresses Artifact Hub named is in that file. Without it every one that no person listed can be such a one.
+func TestWithoutItsFileNoAddressIsTrusted(t *testing.T) {
+	w, _ := hubWorld(t)
+	_, err := w.m.Keep("org", "oci://ghcr.test/org")
+	require.NoError(t, err)
+	w.write(filepath.Join(w.own, storeName), `{"version":1,"registries":[{"name":"typed","address":"oci://typed.test/org"}],"checks":{}}`)
+	w.write(filepath.Join(w.own, hubStoreName), "{")
+	require.True(t, w.m.Access("oci://ghcr.test/org/web").Stranger)
+	require.False(t, w.m.Access("oci://typed.test/org/web").Stranger)
+}
+
 // A version of the plugin that knows nothing of Artifact Hub writes the list as it knows it.
 func TestAnOlderPluginForgetsNothing(t *testing.T) {
 	w, _ := hubWorld(t)

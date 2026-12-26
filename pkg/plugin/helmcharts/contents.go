@@ -35,8 +35,10 @@ type opened struct {
 	host.Package
 	sum  string
 	what *helmreleases.ChartPackage
-	size int
-	at   time.Time
+	// unstated says that the source names no digest. A registry always has one for what it gives, and that is no other word for it.
+	unstated bool
+	size     int
+	at       time.Time
 }
 
 // packages holds what was opened last. Everybody who asks for the same one waits for one fetch.
@@ -110,7 +112,7 @@ func (m *Module) open(ctx context.Context, r ref) (*opened, error) {
 		if err != nil {
 			return nil, err
 		}
-		held = &opened{Package: found, sum: digestOf(found.Data), at: time.Now()}
+		held = &opened{Package: found, sum: digestOf(found.Data), at: time.Now(), unstated: is.source.kind() == hubKind && is.digest == ""}
 		if found.Digest != "" && found.Digest != held.sum {
 			return nil, refused("CONFLICT", "digest", "The package is not the one that its source states: the digest differs. It was not opened.")
 		}
@@ -153,7 +155,7 @@ func (o *opened) answer(cluster string) map[string]any {
 		}
 	}
 	stated := "none"
-	if o.Digest != "" {
+	if o.Digest != "" && !o.unstated {
 		stated = "matches"
 	}
 	more := make(map[string]any)

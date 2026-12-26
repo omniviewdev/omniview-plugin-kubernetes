@@ -95,12 +95,27 @@ func (m *Manager) Title(entry *repo.Entry) string {
 
 func bare(address string) string { return strings.TrimSuffix(address, "/") }
 
+// keepable reads an address that Artifact Hub names, when it can be the one of a source.
+func keepable(address string) (target, error) {
+	place, wrong := readAddress(address)
+	if wrong != "" || !strings.HasPrefix(place.address, "https://") && place.kind != registryKind {
+		return target{}, resource.NewError("UNSUPPORTED", "The address of this source is not one over https or oci.")
+	}
+	return place, nil
+}
+
+// Keepable says why Keep would refuse an address.
+func Keepable(address string) error {
+	_, err := keepable(address)
+	return err
+}
+
 // Keep puts a source that Artifact Hub names into the plugin's own list, and never into Helm's file. It asks nobody. A
 // source with this address stays as it is. name is what the source is called when nobody has the name.
 func (m *Manager) Keep(name, address string) (id string, _ error) {
-	place, wrong := readAddress(address)
-	if wrong != "" || !strings.HasPrefix(place.address, "https://") && place.kind != registryKind {
-		return "", resource.NewError("UNSUPPORTED", "The address of this source is not one over https or oci.")
+	place, err := keepable(address)
+	if err != nil {
+		return "", err
 	}
 	next := fromTarget(place, "")
 	list, _, err := m.all()

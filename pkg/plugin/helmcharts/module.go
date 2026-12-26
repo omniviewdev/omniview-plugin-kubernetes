@@ -181,6 +181,8 @@ func hubDescriptors() []sdkaction.Descriptor {
 			"official": {Type: sdkaction.SchemaBoolean, Description: "Only charts of those who make the app."},
 			"sort":     {Type: sdkaction.SchemaString, Description: "The order.", Enum: []string{"match", "stars", "updated"}},
 			"offset":   {Type: sdkaction.SchemaInteger, Description: "How many to leave out.", Minimum: sdkaction.Number("0")},
+			"fresh":    {Type: sdkaction.SchemaBoolean, Description: "Ask, also for what is held."},
+			"held":     {Type: sdkaction.SchemaBoolean, Description: "Answer only from what is held, and ask nobody."},
 		}}.Ptr(),
 	}}
 }

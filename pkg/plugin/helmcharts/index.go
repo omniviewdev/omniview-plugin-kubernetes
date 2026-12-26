@@ -251,7 +251,7 @@ func parse(ctx context.Context, path string) (*index, error) {
 			}
 			seen[e.Version] = true
 			v := version{text: e.Version, app: once(e.AppVersion), kube: once(e.KubeVersion), deprecated: e.Deprecated}
-			if len(e.URLs) != 0 && len(e.URLs[0]) <= maxAddress && addressText.MatchString(e.URLs[0]) {
+			if len(e.URLs) != 0 && len(e.URLs[0]) <= maxAddress {
 				v.url = e.URLs[0]
 			}
 			if sum, err := hex.DecodeString(strings.TrimPrefix(strings.ToLower(e.Digest), "sha256:")); err == nil && len(sum) == len(v.digest) {

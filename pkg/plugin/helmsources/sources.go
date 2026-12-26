@@ -309,6 +309,10 @@ func (m *Manager) Access(reference string) Access {
 	here := onThisMachine(parsed.Hostname()) // As the Docker client does: a registry on this machine has no certificate.
 	out := Access{PlainHTTP: here, Login: true}
 	list, _, err := m.all()
+	// Without the plugin's own file nobody knows whether Artifact Hub named this address.
+	if _, unread := m.store.read(); unread != nil && !missingStore(m.options.Store) {
+		out.Stranger = true
+	}
 	if err != nil {
 		return out
 	}

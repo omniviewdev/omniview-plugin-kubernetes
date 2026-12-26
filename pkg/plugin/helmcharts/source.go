@@ -204,7 +204,8 @@ func (m *Module) fetch(ctx context.Context, p place) (host.Package, error) {
 	switch p.source.kind() {
 	case hubKind:
 		found, err := m.hub.fetch(ctx, p.url, p.Version, p.digest, hubLabel)
-		if err == nil && p.digest != "" && found.ManifestDigest != "" && found.ManifestDigest != "sha256:"+p.digest && found.Digest != "sha256:"+p.digest {
+		// Over https the package is compared when it is opened.
+		if err == nil && strings.HasPrefix(p.url, "oci://") && p.digest != "" && found.ManifestDigest != "sha256:"+p.digest && digestOf(found.Data) != "sha256:"+p.digest {
 			return found, refused("CONFLICT", "digest", "The registry has another package than the one that Artifact Hub states.")
 		}
 		found.Repository = p.home
