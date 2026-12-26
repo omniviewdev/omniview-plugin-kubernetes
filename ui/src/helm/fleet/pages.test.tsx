@@ -1,4 +1,4 @@
-import { LinkProvider, MenuHost, type LinkTarget } from '@omniviewdev/kit';
+import { LinkProvider, Matrix, MenuHost, type LinkTarget } from '@omniviewdev/kit';
 import type { ConnectionsHostV1, ConnectionsViewV1, ConnectionV1, CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { tellBody } from '@omniviewdev/runtime/ui/testing';
 import { jsonToValue, valueToJSON, type DataState } from '@omniviewdev/runtime/ui/v2';
@@ -504,6 +504,18 @@ it('reads a cluster that was lost during the check only at another press', async
   expect(said()).not.toContain('Checking');
 });
 
+it('names the environment with its cluster where the host draws no headings above columns', async () => {
+  host.held['identities.v1'] = { version: 1, entries: { eu: { environment: 'production' } } };
+  const had = Reflect.getOwnPropertyDescriptor(Matrix, 'supportsColumnGroups')!;
+  Reflect.deleteProperty(Matrix, 'supportsColumnGroups');
+  try {
+    open('helm-versions', connectionsOf(connection('eu', 'connected'), connection('us', 'connected')).handle, { by: 'apps' });
+    await answers();
+    expect(screen.getByRole('columnheader', { name: 'Production / eu' })).toBeTruthy();
+    expect(screen.queryByRole('columnheader', { name: 'No environment' })).toBeNull();
+  } finally { Reflect.defineProperty(Matrix, 'supportsColumnGroups', had); }
+});
+
 it('stands the clusters in the way of their environments, and folds them into those', async () => {
   host.held['identities.v1'] = { version: 1, entries: { eu: { environment: 'production' }, us: { environment: 'staging' } } };
   const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected'));
@@ -511,7 +523,9 @@ it('stands the clusters in the way of their environments, and folds them into th
   const heads = (...names: string[]) => names.map(name => screen.getAllByRole('columnheader').indexOf(screen.getByRole('columnheader', { name })));
   const page = open('helm-versions', connections.handle, { by: 'apps' });
   await answers();
-  expect(heads('Staging / us', 'Production / eu')).toEqual([1, 2]);
+  // The environments stand above their clusters.
+  const [staging, production, us, eu] = heads('Staging', 'Production', 'us', 'eu');
+  expect([staging! < production!, production! < us!, us! < eu!, staging! >= 0]).toEqual([true, true, true, true]);
   page.with({ by: 'apps', place: '1' });
   expect(heads('Staging 1', 'Production 1')).toEqual([1, 2]);
 });
