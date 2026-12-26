@@ -5,9 +5,18 @@ import { Word } from '../views/parts';
 import { age, face, plural, when, type Face } from '../views/words';
 
 import type { Fleet } from './clusters';
+import type { Holds } from './holds';
 import { standOf, type Cluster, type Stand } from './rows';
 
 // What the pages of all clusters share: which clusters are in them, and the way to connect the others.
+
+/** Why nobody can say what is held, or why the last press on Hold did nothing. */
+export function HoldNotice({ holds: { fault, retry }, refused }: { readonly holds: Holds; readonly refused: string | undefined }) {
+  return <>
+    {fault !== undefined && <Notice tone="warning" live="status" title={fault} actions={<Button size="compact" icon="refresh" onClick={retry}>Retry</Button>} />}
+    {refused !== undefined && <Notice tone="warning" live="status" title={refused} />}
+  </>;
+}
 
 const faces: Record<Stand, Face> = {
   live: face('healthy', 'Live'), reading: { role: 'progress', label: 'Reading', motion: 'auto' }, notLive: face('attention', 'Not live'), incomplete: face('attention', 'Incomplete'), noAccess: face('attention', 'No access'), signIn: face('attention', 'Needs sign-in'),

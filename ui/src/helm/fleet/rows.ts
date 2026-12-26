@@ -5,6 +5,7 @@ import type { ReleaseRow } from '../views/facts';
 import { chartOf, markStuck, standing } from '../views/listing';
 import { attentionRank, isPending, rev } from '../views/words';
 
+import type { HoldOf } from './holds';
 import { compareVersions, isPreRelease, versionOf } from './semver';
 
 // What several clusters have together. Everything here is made of rows that were read already.
@@ -21,12 +22,15 @@ export type Reading = {
   readonly only?: string | undefined;
   /** Not every release that was asked for is there. */
   readonly partial?: boolean | undefined;
+  /** What the cluster says that it is. */ readonly identity?: string | undefined;
+  /** Whether that was read from what the connection reaches now. Undefined: it is not known yet. */
+  readonly identified?: boolean | undefined;
 };
 /** `away`: nothing is read of it, because it is not connected. Its rows are the last ones that this window read. */
 export type Cluster = Omit<Reading, 'state'> & { readonly id: string; readonly label: string; readonly state: Reading['state'] | 'away'; readonly connection: ConnectionV1; /** Nobody vouches for the rows now. */ readonly old: boolean };
 
 /** The last rows of a cluster that this window read, and when. */
-export type Kept = { readonly rows: readonly ReleaseRow[]; readonly at: string };
+export type Kept = Pick<Reading, 'identity' | 'identified'> & { readonly rows: readonly ReleaseRow[]; readonly at: string };
 /** Whether the person may still see what was read before: not once the login or the right to it is gone. */
 export const mayKeep = ({ state }: Pick<ConnectionV1, 'state'>) => state !== 'unauthorized' && state !== 'forbidden';
 
@@ -52,7 +56,11 @@ export function standOf({ state, at, only, partial, connection }: Pick<Cluster, 
   return state === 'reading' ? state : only !== undefined || partial === true ? 'incomplete' : state === 'read' ? 'notLive' : 'live';
 }
 
-export type FleetRow = ReleaseRow & {
+/** Whether a cluster was read as a whole and nothing of it is old. Only then is a release that is not there not installed. */
+export const isKnown = ({ state, old, partial, only }: Pick<Cluster, 'state' | 'old' | 'partial' | 'only'>, namespace?: string) =>
+  !old && (state === 'live' || state === 'read') && !partial && (only === undefined || (namespace !== undefined && only.split(', ').includes(namespace)));
+
+export type FleetRow = ReleaseRow & Pick<Reading, 'identity' | 'identified'> & {
   /** The Kubernetes of its cluster. */
   readonly kube?: string | undefined;
   readonly cluster: string; readonly clusterLabel: string;
@@ -64,7 +72,7 @@ export type FleetRow = ReleaseRow & {
   readonly search: string; readonly rank: number; readonly time: number;
 };
 const rowIn = (row: ReleaseRow, cluster: Cluster, old: boolean): FleetRow => { const { id, label, at } = cluster; return {
-  ...row, key: `${id}/${row.key}`, cluster: id, clusterLabel: label, kube: cluster.kube, since: old ? at : undefined, lost: old && standOf(cluster) === 'lost',
+  ...row, key: `${id}/${row.key}`, cluster: id, clusterLabel: label, kube: cluster.kube, identity: cluster.identity, identified: cluster.identified, since: old ? at : undefined, lost: old && standOf(cluster) === 'lost',
   search: [row.name, row.namespace, row.installedIn, label, row.status, rev(row.revision), chartOf(row), row.app, row.note].join(' ').toLowerCase(),
   // Of two that need the same look, the one that is known to need it now comes first.
   rank: attentionRank(standing(row)) * 2 + (old ? 1 : 0), time: row.updated ? Date.parse(row.updated) : 0,
@@ -76,7 +84,7 @@ function rowsIn(cluster: Cluster, now: string): readonly FleetRow[] {
   // Only an operation without an end can become stuck as time passes.
   const pending = waits.get(cluster.rows) ?? cluster.rows.some(({ status }) => isPending(status));
   waits.set(cluster.rows, pending);
-  const marked = pending ? markStuck(cluster.rows, now) : cluster.rows, { old } = cluster, of = JSON.stringify([cluster.id, cluster.label, cluster.kube, old && cluster.at, old && standOf(cluster)]);
+  const marked = pending ? markStuck(cluster.rows, now) : cluster.rows, { old } = cluster, of = JSON.stringify([cluster.id, cluster.label, cluster.kube, cluster.identity, cluster.identified, old && cluster.at, old && standOf(cluster)]);
   const known = made.get(marked);
   if (known?.of === of) return known.rows;
   const rows = marked.map(row => rowIn(row, cluster, old)).sort(byNeed);
@@ -123,7 +131,7 @@ export function grouped(rows: readonly FleetRow[], by: Grouping): readonly Fleet
 
 // ---- One chart in all clusters ----
 
-export type ChartCell = { readonly version: string; /** The newest version of the same chart that runs, where that is a newer one. */ readonly behind: string | undefined; /** The releases that have it. */ readonly releases: readonly string[] };
+export type ChartCell = { readonly version: string; /** The newest version of the same chart that runs, where that is a newer one. */ readonly behind: string | undefined; /** A person holds these. */ readonly held?: boolean | undefined; /** The releases that have it. */ readonly releases: readonly string[] };
 export type ChartLine = {
   readonly chart: string;
   /** The key of the visual of one of its releases, which has the logo of the chart. */
@@ -135,7 +143,7 @@ export type ChartLine = {
 };
 /** The sources that a release can be from. Two releases of one name are of one chart only when a source has both. */
 export type Homes = (row: FleetRow) => readonly string[];
-type Running = { readonly version: string; readonly homes: readonly string[] };
+type Running = { readonly version: string; readonly homes: readonly string[]; readonly held?: ReturnType<HoldOf> };
 /** The newest version that a release could take: a release leads to a release, and a pre-release to either. Nobody can order a text that is no version. */
 function newerOf({ version, homes }: Running, all: readonly Running[]): string | undefined {
   if (!homes.length || !versionOf(version)) return undefined;
@@ -143,29 +151,54 @@ function newerOf({ version, homes }: Running, all: readonly Running[]): string |
     .map(other => other.version).sort(compareVersions).at(-1);
 }
 /** The charts with more than one version first, then by name. */
-export function chartLines(rows: readonly FleetRow[], homesOf: Homes): readonly ChartLine[] {
+export function chartLines(rows: readonly FleetRow[], homesOf: Homes, holdOf: HoldOf = () => undefined): readonly ChartLine[] {
   const charts = new Map<string, { readonly visual: string | undefined; readonly running: Map<string, Running>; readonly clusters: Map<string, Map<string, { readonly of: string; readonly releases: string[] }>> }>();
   for (const row of rows) {
     const { chart, version, cluster, namespace, name, status } = row;
     if (!chart || !version || status === 'Uninstalled') continue;
-    const line = charts.get(chart) ?? { visual: row.visual, running: new Map<string, Running>(), clusters: new Map<string, Map<string, { readonly of: string; readonly releases: string[] }>>() }, homes = homesOf(row), of = [version, ...homes].join(' ');
+    const line = charts.get(chart) ?? { visual: row.visual, running: new Map<string, Running>(), clusters: new Map<string, Map<string, { readonly of: string; readonly releases: string[] }>>() }, homes = homesOf(row), held = holdOf(row), of = [version, held ?? '', ...homes].join(' ');
     charts.set(chart, line);
-    if (!line.running.has(of)) line.running.set(of, { version, homes });
+    if (!line.running.has(of)) line.running.set(of, { version, homes, held });
     const cells = line.clusters.get(cluster) ?? new Map<string, { readonly of: string; readonly releases: string[] }>(), cell = cells.get(of) ?? { of, releases: [] };
     cell.releases.push(`${namespace}/${name}`);
     line.clusters.set(cluster, cells.set(of, cell));
   }
   return [...charts].map(([chart, { visual, running, clusters }]): ChartLine => {
-    const all = [...running.values()], newer = new Map([...running].map(([of, item]) => [of, newerOf(item, all)]));
+    const all = [...running.values()], newer = new Map([...running].map(([of, item]) => [of, item.held ? undefined : newerOf(item, all)]));
     return {
       chart, visual, differs: new Set(all.map(({ version }) => version.replace(/^v(?=\d)/, ''))).size > 1,
-      cells: new Map([...clusters].map(([cluster, cells]) => [cluster, [...cells.values()].map(({ of, releases }): ChartCell => ({ version: running.get(of)!.version, behind: newer.get(of), releases: releases.sort() })).sort((a, b) => compareVersions(a.version, b.version))])),
+      cells: new Map([...clusters].map(([cluster, cells]) => [cluster, [...cells.values()].map(({ of, releases }): ChartCell => ({ version: running.get(of)!.version, behind: newer.get(of), held: running.get(of)!.held === 'held' || undefined, releases: releases.sort() })).sort((a, b) => compareVersions(a.version, b.version))])),
     };
   }).sort((a, b) => Number(b.differs) - Number(a.differs) || compareText(a.chart, b.chart));
 }
+/** One app in all clusters: the release of one name in one namespace. */
+export type AppCell = { readonly row: FleetRow; readonly chart: string; readonly version: string; /** The newest version of its chart that the app has elsewhere, where that is a newer one and nobody holds this release. */ readonly behind: string | undefined; readonly held: boolean };
+/** `charts`: more than one where different charts have this name in different clusters. */
+export type AppLine = { readonly app: string; /** The key of the visual of one of its releases, which has the logo of the chart. */ readonly visual?: string | undefined; readonly charts: readonly string[]; readonly differs: boolean; readonly cells: ReadonlyMap<string, AppCell> };
+type AppRow = { readonly row: FleetRow; readonly running: Running; readonly of: string };
+/** The apps with more than one version first, then by name. */
+export function appsIn(rows: readonly FleetRow[], homesOf: Homes, holdOf: HoldOf): ReadonlyMap<string, AppLine> {
+  const apps = new Map<string, AppRow[]>();
+  for (const row of rows) {
+    if (!row.chart || !row.version || row.status === 'Uninstalled') continue;
+    const app = `${row.namespace}/${row.name}`, own = apps.get(app), homes = homesOf(row), one = { row, running: { version: row.version, homes, held: holdOf(row) }, of: [row.chart, row.version, ...homes].join(' ') };
+    if (own) own.push(one); else apps.set(app, [one]);
+  }
+  const lines = [...apps].map(([app, own]): AppLine => {
+    // What runs in many clusters is compared once.
+    const kinds = new Map(own.map(({ row, running, of }) => [of, { chart: row.chart!, running }])), all = [...kinds.values()];
+    const newer = new Map([...kinds].map(([of, { chart, running }]) => [of, newerOf(running, all.filter(other => other.chart === chart).map(other => other.running))]));
+    return {
+      app, visual: own[0].row.visual, charts: [...new Set(all.map(({ chart }) => chart))].sort(), differs: new Set(all.map(({ chart, running: { version } }) => `${chart} ${version.replace(/^v(?=\d)/, '')}`)).size > 1,
+      cells: new Map(own.map(({ row, running, of }): [string, AppCell] => [row.cluster, { row, chart: row.chart!, version: running.version, held: running.held === 'held', behind: running.held === undefined ? newer.get(of) : undefined }])),
+    };
+  }).sort((a, b) => Number(b.differs) - Number(a.differs) || compareText(a.app, b.app));
+  return new Map(lines.map(line => [line.app, line]));
+}
+
 /** What a page of the versions draws. */
-export function chartsIn(rows: readonly FleetRow[], homesOf: Homes) {
-  const lines = chartLines(rows, homesOf);
+export function chartsIn(rows: readonly FleetRow[], homesOf: Homes, holdOf?: HoldOf) {
+  const lines = chartLines(rows, homesOf, holdOf);
   return { lines, byChart: new Map(lines.map(line => [line.chart, line])), behind: behindIn(lines), differ: lines.filter(line => line.differs).length };
 }
 /** In how many charts each cluster has a version that is older than another one of the same chart that runs. */

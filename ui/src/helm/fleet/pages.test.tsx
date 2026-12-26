@@ -2,7 +2,8 @@ import { LinkProvider, MenuHost, type LinkTarget } from '@omniviewdev/kit';
 import type { ConnectionsHostV1, ConnectionsViewV1, ConnectionV1, CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { tellBody } from '@omniviewdev/runtime/ui/testing';
 import { jsonToValue, valueToJSON, type DataState } from '@omniviewdev/runtime/ui/v2';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within, renderHook } from '@testing-library/react';
+import { useSyncExternalStore } from 'react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 import { useHolding } from '../held';
@@ -10,19 +11,29 @@ import { listOf } from '../releases';
 
 import { forgetClusters } from './clusters';
 import { fleetPages } from './pages';
+import { useNewer, useOwnHolds } from './ownNewer';
 
 // What a person reads of all clusters, and above all what the pages do not do: connect one.
 
 type Row = Readonly<Record<string, unknown>>;
 type Asked = { readonly connection: string; readonly type: string; readonly representation: string };
 const host = vi.hoisted(() => ({
-  asked: [] as Asked[], calls: [] as { action: string; charts: unknown; connection: string }[], runs: [] as string[],
+  asked: [] as Asked[], calls: [] as { action: string; charts: unknown; connection: string }[], runs: [] as string[], health: {} as Record<string, unknown>, uids: {} as Record<string, string | null>, storePhase: {} as Record<string, string>,
+  /** What is saved under other keys than that of the sources. */ held: {} as Record<string, unknown>, stores: {} as Record<string, unknown>,
+  /** Who reads the rows, for an answer that comes while the page is open. */ readers: new Set<() => void>(),
   rows: {} as Record<string, Row[]>, phase: {} as Record<string, Partial<DataState>>, sources: [] as Row[], saved: undefined as unknown, revision: 0, store: undefined as unknown, snapshot: { phase: 'ready', value: undefined as unknown, revision: '0' }, kube: {} as Record<string, string>, savedBy: new Set<() => void>(), refreshing: false, records: new Map<string, unknown>(),
 }));
 const now = '2026-12-24T12:00:00.000Z';
+function heldStore(key: string) {
+  const listeners = new Set<() => void>();
+  let snapshot = { phase: host.storePhase[key] ?? 'ready', value: host.held[key], revision: '0' };
+  return { subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, getSnapshot: () => snapshot, refresh: async () => { snapshot = { ...snapshot, phase: 'ready', value: host.held[key] }; for (const listener of listeners) listener(); },
+    swap: async (_: string, value: unknown) => { host.held[key] = value; snapshot = { phase: 'ready', value, revision: `${Number(snapshot.revision) + 1}` }; for (const listener of listeners) listener(); return { kind: 'swapped' }; } };
+}
 vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
   ...await original<typeof import('@omniviewdev/runtime/ui/v2')>(),
   useBinding(binding: Asked | undefined) {
+    useSyncExternalStore(told => { host.readers.add(told); return () => { host.readers.delete(told); }; }, () => host.rows);
     if (!binding) return { data: undefined, generation: 0, state: { phase: 'idle' }, refresh: async () => undefined };
     host.asked.push(binding);
     const { connection, type } = binding, bodies = type === 'helm:releases' ? host.rows[connection] ?? [] : [], key = JSON.stringify([binding, bodies]);
@@ -34,13 +45,13 @@ vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
     return { data: host.records.get(key), generation: 1, refresh: async () => undefined, state: { phase: 'ready', coverage: 'complete', freshness: 'live', asOf: Date.parse(now), ...(type === 'helm:releases' ? host.phase[connection] : {}) } };
   },
   // The plugin's own saved data, as one window holds it.
-  pluginData: () => host.store ??= {
+  pluginData: ({ key }: { key: string }) => key !== 'helm-sources.v1' ? host.stores[key] ??= heldStore(key) : host.store ??= {
     subscribe: (listener: () => void) => { host.savedBy.add(listener); return () => { host.savedBy.delete(listener); }; }, getSnapshot: () => host.snapshot.value === host.saved ? host.snapshot : host.snapshot = { phase: 'ready', value: host.saved, revision: String(host.revision) },
     refresh: async () => undefined, swap: async (_: string, value: unknown) => { host.saved = value; host.revision += 1; for (const listener of host.savedBy) listener(); return { kind: 'swapped' }; },
   },
   useConnectionMetadata: ({ connectionID }: { connectionID?: string }) => {
-    const value = host.kube[connectionID ?? ''];
-    return { supported: true, transportAvailable: true, isLoading: false, error: undefined, snapshot: value ? { active: true, refreshing: false, entries: { 'kubernetes.server.version': { state: 'current', value } } } : undefined };
+    const value = host.kube[connectionID ?? ''], uid = host.uids[connectionID ?? ''] === undefined ? `uid-of-${connectionID}` : host.uids[connectionID ?? ''];
+    return { supported: true, transportAvailable: true, isLoading: false, error: undefined, snapshot: { active: true, refreshing: false, entries: { ...(value ? { 'kubernetes.server.version': { state: 'current', value } } : {}), ...(uid ? { 'kubernetes.cluster.uid': { state: 'current', value: uid } } : {}) } } };
   },
   useConnections: () => ({ connections: { data: [], isPending: false } }),
   useConnectionReadiness: () => { throw new Error('a page of all clusters watches no single connection'); },
@@ -49,15 +60,20 @@ vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
     if (!host.records.has(key)) host.records.set(key, { targetId: 'one', target: { route, provider: 'kubernetes', authority: 'a', type, scope: [], representation: '' } });
     return { data: enabled ? host.records.get(key) : undefined, error: null };
   },
-  callAction: async ({ request: { action, input, route } }: { request: { action: string; input: never; route: { connection: string } } }) => {
+  callAction: async ({ request: { action, input, route }, signal }: { signal?: AbortSignal; request: { action: string; input: never; route: { connection: string } } }) => {
     if (action === 'helm.source.progress') return jsonToValue({ running: false, total: 0, waiting: 0, sources: {} });
+    if (action === 'helm.releases.health') {
+      host.runs.push(`${action} ${route.connection}`);
+      signal?.addEventListener('abort', () => { host.runs.push(`stopped ${route.connection}`); });
+      return host.health[route.connection] === undefined ? new Promise(() => undefined) : jsonToValue(host.health[route.connection] as never);
+    }
     host.calls.push({ action, connection: route.connection, charts: (valueToJSON(input) as { charts: unknown }).charts });
     return jsonToValue({ sources: host.sources } as never);
   },
   runAction: async ({ request: { action, input } }: { request: { action: string; input: never } }) => { host.runs.push(`${action} ${JSON.stringify(valueToJSON(input))}`); return { status: 'ok', value: jsonToValue({}) }; },
 }));
 
-const release = (name: string, more: Row = {}): Row => ({ metadata: { name, namespace: 'shop' }, revision: 3, status: 'deployed', chart: 'web', chartVersion: '1.0.0', appVersion: '7', updated: '2026-12-24T10:00:00Z', payload: 'read', ...more });
+const release = (name: string, more: Row = {}): Row => ({ metadata: { name, namespace: 'shop' }, revision: 3, status: 'deployed', chart: 'web', chartVersion: '1.0.0', appVersion: '7', updated: '2026-12-24T10:00:00Z', firstDeployed: '2026-12-01T08:00:00Z', payload: 'read', ...more });
 const words = { connected: 'Connected', disconnected: 'Disconnected', unauthorized: 'Needs sign-in', unreachable: 'Not responding' } as const;
 const connection = (key: string, state: keyof typeof words): ConnectionV1 => ({ key, name: key, labels: {}, state, word: words[state], role: state === 'connected' ? 'healthy' : 'attention' });
 function connectionsOf(...first: readonly ConnectionV1[]) {
@@ -98,7 +114,7 @@ beforeAll(() => {
 beforeEach(() => {
   vi.useFakeTimers({ now: Date.parse(now), toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
   forgetClusters();
-  Object.assign(host, { kube: {}, saved: undefined, asked: [], calls: [], runs: [], phase: {}, sources: [], records: new Map(), rows: { eu: [release('checkout')], us: [release('checkout', { status: 'failed', chartVersion: '1.1.0' })], dev: [release('secret-of-dev')] } });
+  Object.assign(host, { health: {}, uids: {}, storePhase: {}, held: {}, stores: {}, kube: {}, saved: undefined, asked: [], calls: [], runs: [], phase: {}, sources: [], records: new Map(), rows: { eu: [release('checkout')], us: [release('checkout', { status: 'failed', chartVersion: '1.1.0' })], dev: [release('secret-of-dev')] } });
   followed.length = 0;
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
@@ -324,7 +340,7 @@ it('tells an index that is not there from a chart that is nowhere', async () => 
   expect(lines()[0]).not.toContain('Not found');
 });
 
-it('counts what is refused, what is lost and what is not connected apart, and is live only when all of it is', () => {
+it('counts what is refused, what is lost and what is not connected apart, and is live only when all of it is', async () => {
   host.phase.us = { phase: 'denied' };
   const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected'), connection('dev', 'disconnected'));
   const list = open('helm-all-releases', connections.handle);
@@ -333,6 +349,7 @@ it('counts what is refused, what is lost and what is not connected apart, and is
   expect(said()).toContain('1 of 2 live');
   list.unmount();
   open('helm-versions', connections.handle);
+  await answers();
   expect(screen.getByRole('columnheader', { name: /us · No access/ })).toBeTruthy();
   connections.tell(connection('eu', 'connected'));
   expect(said()).toMatch(/1 cluster.{0,3}Live/);
@@ -387,4 +404,337 @@ it('fetches every index when a person asks, and compares again with the sources 
   fireEvent.click(screen.getByRole('button', { name: 'Refresh indexes' }));
   await answers();
   expect(host.runs).toEqual(['helm.source.refresh {}']);
+});
+
+const both = { ...lab, installed: ['1.0.0', '1.1.0'].map((version, at) => ({ at, name: 'web', version, newest: '1.1.0', step: at ? 'current' : 'minor', deprecated: false, has: true, listed: true })) };
+const judged = (word: string, more: Row = {}) => ({ state: 'known', value: { word, ready: word === 'ready' ? 2 : 0, desired: 2, problem: word !== 'ready', failing: word === 'ready' ? [] : ['apps/Deployment//web'], ...more } });
+const checked = (...items: readonly { name: string; revision?: number; word: string }[]) => ({ at: '2026-12-24T11:58:00Z', missed: '', silent: [] as string[], releases: items.map(({ name, revision = 3, word }) => ({ namespace: 'shop', name, revision, health: judged(word) })) });
+const press = async () => { fireEvent.click(screen.getByRole('button', { name: 'Check health' })); await answers(); settle(); };
+const heldAt = (at: string, since = '2026-12-01T08:00:00.000Z', uid = 'uid-of-eu', revision = 3) => ({ version: 1, entries: { [uid]: { 'shop/checkout': { chart: 'web', at, revision, since, seen: '2026-12-24' } } } });
+const cellAt = (app: string) => within(screen.getByRole('row', { name: new RegExp(app) })).getAllByRole('cell').map(cell => cell.textContent);
+
+it('shows an app in all clusters, and reads its health only at a press, once for each connected cluster', async () => {
+  host.sources = [both];
+  const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected'), connection('dev', 'disconnected'));
+  const page = open('helm-versions', connections.handle, { by: 'apps' });
+  await answers();
+  expect(cellAt('shop/checkout')).toEqual(['1.0.0', '1.1.0']);
+  expect(host.runs).toEqual([]);
+  host.health.eu = checked({ name: 'checkout', word: 'degraded' });
+  await press();
+  expect(host.runs.filter(run => run.startsWith('helm'))).toEqual(['helm.releases.health eu', 'helm.releases.health us']);
+  expect(host.runs).not.toContain('stopped us');
+  expect(screen.getByLabelText('eu: shop/checkout Degraded 0/2')).toBeTruthy();
+  expect(said()).toContain('Checking 1');
+  // One that never answers is let go with the page.
+  page.unmount();
+  expect(host.runs.at(-1)).toBe('stopped us');
+});
+
+it('says nothing of a release that changed since it was checked, and names a cluster that did not answer', async () => {
+  host.health = { eu: checked({ name: 'checkout', revision: 2, word: 'degraded' }), us: { nonsense: true } };
+  open('helm-versions', connectionsOf(connection('eu', 'connected'), connection('us', 'connected')).handle, { by: 'apps' });
+  await press();
+  expect(screen.queryByLabelText(/Degraded/)).toBeNull();
+  expect(said()).toContain('Health 2 min ago');
+  expect(said()).toContain('us · Not checked');
+  expect(said()).toContain('2 not known');
+});
+
+it('reads a cluster that was lost during the check only at another press', async () => {
+  const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected'));
+  host.health.eu = checked({ name: 'checkout', word: 'ready' });
+  open('helm-versions', connections.handle, { by: 'apps' });
+  await press();
+  connections.tell(connection('eu', 'connected'), connection('us', 'disconnected'));
+  await answers();
+  expect(host.runs).toContain('stopped us');
+  connections.tell(connection('eu', 'connected'), connection('us', 'connected'));
+  await answers();
+  expect(host.runs.filter(run => run === 'helm.releases.health us')).toHaveLength(1);
+  expect(said()).toContain('1 not known');
+  expect(said()).not.toContain('Checking');
+});
+
+it('stands the clusters in the way of their environments, and folds them into those', async () => {
+  host.held['identities.v1'] = { version: 1, entries: { eu: { environment: 'production' }, us: { environment: 'staging' } } };
+  const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected'));
+  // A header also holds an unseen sample of its longest cell, which is no part of its name.
+  const heads = (...names: string[]) => names.map(name => screen.getAllByRole('columnheader').indexOf(screen.getByRole('columnheader', { name })));
+  const page = open('helm-versions', connections.handle, { by: 'apps' });
+  await answers();
+  expect(heads('Staging / us', 'Production / eu')).toEqual([1, 2]);
+  page.with({ by: 'apps', place: '1' });
+  expect(heads('Staging 1', 'Production 1')).toEqual([1, 2]);
+});
+
+it('offers nothing for a release that is held, marks it nowhere as behind, and lets it go again', async () => {
+  host.sources = [both];
+  const handle = connectionsOf(connection('eu', 'connected'), connection('us', 'connected')).handle;
+  const versions = (by?: string) => { const page = open('helm-versions', handle, by ? { by } : {}); return page; };
+  let page = versions('apps');
+  await answers();
+  expect(screen.getByLabelText('eu: shop/checkout 1.0.0, behind 1.1.0')).toBeTruthy();
+  page.unmount();
+  host.held['helm-holds.v1'] = heldAt('1.0.0');
+  host.stores = {};
+  for (const by of ['apps', undefined]) {
+    page = versions(by);
+    await answers();
+    expect(screen.queryByLabelText(/behind/)).toBeNull();
+    expect(screen.getByLabelText(/^eu: .* 1\.0\.0, held$/)).toBeTruthy();
+    page.unmount();
+  }
+  open('helm-updates', handle);
+  await answers();
+  expect(said()).toContain('0 updates');
+  expect(said()).toContain('Held');
+  unfold('web');
+  expect(screen.queryByRole('link', { name: /Review upgrade/ })).toBeNull();
+  expect(screen.queryByRole('checkbox')).toBeNull();
+});
+
+it('holds a release from the menu of its line, and offers it again when it is let go', async () => {
+  host.rows = { eu: [release('checkout')] };
+  host.sources = [{ ...lab, installed: found('1.1.0', 'minor') }];
+  host.held['helm-holds.v1'] = undefined;
+  open('helm-updates', connectionsOf(connection('eu', 'connected')).handle);
+  await answers();
+  const choose = async (label: string) => { fireEvent.contextMenu(screen.getByRole('row', { name: /1\.0\.0/ })); fireEvent.click(screen.getByRole('menuitem', { name: label })); await answers(); };
+  expect(said()).toContain('1 update');
+  await choose('Hold');
+  expect(host.held['helm-holds.v1']).toEqual(heldAt('1.0.0'));
+  expect(said()).toContain('0 updates');
+  expect(screen.queryByRole('link', { name: /Review upgrade/ })).toBeNull();
+  await choose('Release hold');
+  expect(host.held['helm-holds.v1']).toEqual({ version: 1, entries: {} });
+  expect(said()).toContain('1 update');
+});
+
+it('ends a hold with the version that it is of', async () => {
+  host.sources = [both];
+  host.held['helm-holds.v1'] = heldAt('0.9.0', undefined, undefined, 2);
+  open('helm-versions', connectionsOf(connection('eu', 'connected'), connection('us', 'connected')).handle, { by: 'apps' });
+  await answers();
+  expect(screen.queryByLabelText(/held/)).toBeNull();
+  expect(screen.getByLabelText('eu: shop/checkout 1.0.0, behind 1.1.0')).toBeTruthy();
+});
+
+it('says of a cluster that hangs, first that it is checked, then that it does not answer, and counts it nowhere as well', async () => {
+  host.health.eu = checked({ name: 'checkout', word: 'degraded' });
+  open('helm-versions', connectionsOf(connection('eu', 'connected'), connection('us', 'connected')).handle, { by: 'apps' });
+  await press();
+  expect(said()).toContain('us · Checking');
+  act(() => { vi.advanceTimersByTime(10_000); });
+  expect(said()).toContain('us · No answer');
+  expect(said()).toContain('Not healthy 1 · 1 not known');
+  expect(screen.queryByLabelText(/^us: .*(Ready|Unknown)/)).toBeNull();
+});
+
+it('does not call a cluster checked that kept something back', async () => {
+  host.health = { eu: checked({ name: 'checkout', word: 'ready' }), us: { ...checked({ name: 'checkout', word: 'ready' }), silent: ['deployments.apps'] } };
+  open('helm-versions', connectionsOf(connection('eu', 'connected'), connection('us', 'connected')).handle, { by: 'apps' });
+  await press();
+  expect(said()).toContain('us · Partly checked');
+});
+
+it('calls an app not installed only in a cluster that was read whole', async () => {
+  host.rows = { eu: [release('checkout'), release('other')], us: [release('checkout')], ap: [release('checkout')] };
+  host.phase.us = { coverage: 'partial' };
+  open('helm-versions', connectionsOf(connection('ap', 'connected'), connection('eu', 'connected'), connection('us', 'connected')).handle, { by: 'apps' });
+  await answers();
+  const cells = within(screen.getByRole('row', { name: /shop\/other/ })).getAllByRole('cell');
+  expect(cells.map(cell => cell.getAttribute('data-ov-state'))).toEqual([null, null, 'not-applicable']);
+  expect(within(cells[0]).getByLabelText('shop/other, ap: none')).toBeTruthy();
+});
+
+it('says in the head of an environment how many of its clusters it is about', async () => {
+  host.held['identities.v1'] = { version: 1, entries: { eu: { environment: 'production' }, us: { environment: 'production' } } };
+  host.phase.us = { coverage: 'partial' };
+  open('helm-versions', connectionsOf(connection('eu', 'connected'), connection('us', 'connected')).handle, { by: 'apps', place: '1' });
+  expect(said()).toContain('Production 1 of 2');
+  host.health.eu = checked({ name: 'checkout', word: 'ready' });
+  host.health.us = { nonsense: true };
+  await press();
+  expect(said()).toContain('Production 1 of 2 · 1 not checked');
+});
+
+it('says when the holds cannot be read, shows the updates all the same, and reads again at a press', async () => {
+  host.rows = { eu: [release('checkout')] };
+  host.sources = [{ ...lab, installed: found('1.1.0', 'minor') }];
+  host.storePhase['helm-holds.v1'] = 'error';
+  open('helm-updates', connectionsOf(connection('eu', 'connected')).handle);
+  await answers();
+  expect(said()).toContain('Holds not read');
+  expect(said()).toContain('1 update');
+  host.held['helm-holds.v1'] = heldAt('1.0.0');
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await answers();
+  expect(said()).not.toContain('Holds not read');
+  expect(said()).toContain('0 updates');
+});
+
+it.each([['another cluster under the same name', { uid: 'uid-of-another' }], ['a later installation', { since: '2026-11-20T08:00:00.000Z' }]] as const)('takes no hold over to %s, and forgets one that is over', async (_, { uid, since }: { uid?: string; since?: string }) => {
+  host.sources = [both];
+  if (uid) host.uids.eu = uid;
+  host.held['helm-holds.v1'] = heldAt('1.0.0', since);
+  open('helm-versions', connectionsOf(connection('eu', 'connected'), connection('us', 'connected')).handle, { by: 'apps' });
+  await answers();
+  expect(screen.getByLabelText('eu: shop/checkout 1.0.0, behind 1.1.0')).toBeTruthy();
+  // The hold in the cluster that is not reached now is nobody's to end.
+  expect(host.held['helm-holds.v1']).toEqual(uid ? heldAt('1.0.0') : { version: 1, entries: {} });
+});
+
+it.each([
+  ['an upgrade that goes on', [release('checkout', { revision: 4, status: 'pending-upgrade', chartVersion: '1.1.0' })], {}, true],
+  ['an upgrade that failed', [release('checkout', { revision: 4, status: 'failed', chartVersion: '1.1.0' })], {}, true],
+  ['a window that is behind', [release('checkout', { revision: 2, chartVersion: '0.9.0' })], {}, true],
+  ['a list that was cut', [release('other')], { truncated: 'records' }, false],
+  ['a part of an answer', [], { coverage: 'partial' }, false],
+  ['a whole answer without the release', [], {}, false],
+] as const)('ends no hold by %s', async (_, rows, phase, shown) => {
+  host.rows = { eu: [...rows], us: [release('checkout')] };
+  host.phase.eu = phase as Partial<DataState>;
+  host.held['helm-holds.v1'] = heldAt('1.0.0');
+  open('helm-versions', connectionsOf(connection('eu', 'connected'), connection('us', 'connected')).handle, { by: 'apps' });
+  await answers();
+  expect(host.held['helm-holds.v1']).toEqual(heldAt('1.0.0'));
+  expect(screen.queryByLabelText(/^eu: shop\/checkout .*, held$/) !== null).toBe(shown);
+});
+
+it('makes room for a hold only of those whose release nobody saw for 90 days', async () => {
+  host.rows = { eu: [release('checkout')] };
+  host.sources = [{ ...lab, installed: found('1.1.0', 'minor') }];
+  const many = (seen: string) => Object.fromEntries(Array.from({ length: 2_000 }, (_, at) => [`shop/app-${at}`, { chart: 'web', at: '1.0.0', revision: 1, seen: at === 7 ? seen : '2026-12-01' }]));
+  const names = () => Object.keys((host.held['helm-holds.v1'] as { entries: Record<string, object> }).entries['uid-of-gone'] ?? {});
+  for (const [seen, kept] of [['2026-10-01', true], ['2026-08-01', false]] as const) {
+    host.stores = {};
+    host.held['helm-holds.v1'] = { version: 1, entries: { 'uid-of-gone': many(seen) } };
+    const page = open('helm-updates', connectionsOf(connection('eu', 'connected')).handle);
+    await answers();
+    fireEvent.contextMenu(screen.getByRole('row', { name: /1\.0\.0/ }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Hold' }));
+    await answers();
+    expect(names().includes('shop/app-7')).toBe(kept);
+    expect(names()).toHaveLength(kept ? 2_000 : 1_999);
+    expect(said().includes('Too many holds')).toBe(kept);
+    page.unmount();
+  }
+});
+
+it('hatches an app that a cut list can have left out, and says that there can be more', async () => {
+  host.rows = { eu: [release('checkout'), release('other')], us: [release('checkout')] };
+  host.phase.us = { truncated: 'records' } as Partial<DataState>;
+  host.health = { eu: checked({ name: 'checkout', word: 'ready' }, { name: 'other', word: 'ready' }), us: checked({ name: 'checkout', word: 'ready' }) };
+  open('helm-versions', connectionsOf(connection('eu', 'connected'), connection('us', 'connected')).handle, { by: 'apps' });
+  expect(within(screen.getByRole('row', { name: /shop\/other/ })).getAllByRole('cell')[1].getAttribute('data-ov-state')).toBe('not-applicable');
+  await press();
+  expect(said()).toContain('Not healthy 0 · some not known');
+});
+
+it('counts each release whose health is not known, also in a cluster that answered', async () => {
+  const unknown = { namespace: 'shop', name: 'checkout', revision: 3, health: { state: 'unknown', reason: 'Not followed' } };
+  host.health = { eu: { ...checked(), releases: [unknown] }, us: checked({ name: 'checkout', revision: 2, word: 'ready' }) };
+  open('helm-versions', connectionsOf(connection('eu', 'connected'), connection('us', 'connected')).handle, { by: 'apps' });
+  await press();
+  expect(said()).toContain('Not healthy 0 · 2 not known');
+  expect(said()).toContain('eu · Partly checked');
+});
+
+it('names the chart where an app has two', async () => {
+  host.rows = { eu: [release('checkout')], us: [release('checkout', { chart: 'nginx' })] };
+  open('helm-versions', connectionsOf(connection('eu', 'connected'), connection('us', 'connected')).handle, { by: 'apps' });
+  await answers();
+  expect(cellAt('shop/checkout')).toEqual(['web 1.0.0', 'nginx 1.0.0']);
+});
+
+it('tells the page of a release and the list of nothing newer for one that is held', async () => {
+  host.kube = { eu: 'v1.34.0' };
+  host.sources = [{ ...lab, installed: found('1.1.0', 'minor') }];
+  const one = [{ namespace: 'shop', name: 'checkout', chart: 'web', version: '1.0.0', app: '7', revision: 3, status: 'Deployed' as const, firstDeployed: '2026-12-01T08:00:00.000Z' }];
+  const newerNow = async () => {
+    host.stores = {};
+    const { result, unmount } = renderHook(() => useNewer('kubernetes', 'eu', one));
+    await answers();
+    const told = result.current(one[0])?.version;
+    unmount();
+    return told;
+  };
+  expect(await newerNow()).toBe('1.1.0');
+  host.held['helm-holds.v1'] = heldAt('1.0.0');
+  expect(await newerNow()).toBeUndefined();
+  // While that is not known, nobody is told to upgrade.
+  host.storePhase['helm-holds.v1'] = 'loading';
+  expect(await newerNow()).toBeUndefined();
+  host.storePhase = {};
+  host.held['helm-holds.v1'] = heldAt('1.0.0', undefined, 'uid-of-another');
+  expect(await newerNow()).toBe('1.1.0');
+});
+
+it('keeps a hold through an upgrade that fails and is taken back while the page is open', async () => {
+  host.held['helm-holds.v1'] = heldAt('1.0.0');
+  open('helm-versions', connectionsOf(connection('eu', 'connected'), connection('us', 'connected')).handle, { by: 'apps' });
+  for (const [revision, status, chartVersion] of [[4, 'pending-upgrade', '1.1.0'], [4, 'failed', '1.1.0'], [5, 'pending-rollback', '1.0.0'], [5, 'deployed', '1.0.0']] as const) {
+    host.rows = { ...host.rows, eu: [release('checkout', { revision, status, chartVersion })] };
+    act(() => { for (const told of host.readers) told(); });
+    settle();
+    await answers();
+    expect(screen.getByLabelText(`eu: shop/checkout ${chartVersion}, held`)).toBeTruthy();
+    expect(host.held['helm-holds.v1']).toEqual(heldAt('1.0.0'));
+  }
+  host.rows = { ...host.rows, eu: [release('checkout', { revision: 6, chartVersion: '1.1.0' })] };
+  act(() => { for (const told of host.readers) told(); });
+  settle();
+  await answers();
+  expect(host.held['helm-holds.v1']).toEqual({ version: 1, entries: {} });
+});
+
+it('ends the reads of a check with the view that shows them', async () => {
+  const page = open('helm-versions', connectionsOf(connection('eu', 'connected')).handle, { by: 'apps' });
+  await press();
+  page.with({});
+  await answers();
+  expect(host.runs).toEqual(['helm.releases.health eu', 'stopped eu']);
+  page.with({ by: 'apps' });
+  await answers();
+  expect(host.runs.filter(run => run.startsWith('helm'))).toHaveLength(1);
+});
+
+it('counts a cluster that lets nobody in as not known', async () => {
+  host.phase.us = { phase: 'denied' };
+  host.health.eu = checked({ name: 'checkout', word: 'ready' });
+  open('helm-versions', connectionsOf(connection('eu', 'connected'), connection('us', 'connected'), connection('ap', 'unauthorized')).handle, { by: 'apps' });
+  await press();
+  expect(said()).toContain('Not healthy 0 · some not known');
+});
+
+const ownOf = (more: Partial<Holdable> = {}) => ({ namespace: 'shop', name: 'checkout', chart: 'web', version: '1.0.0', app: '7', revision: 3, status: 'Deployed', firstDeployed: '2026-12-01T08:00:00.000Z', ...more }) as Holdable & { app: string };
+async function ownHolds(release = ownOf(), deployed?: readonly ReturnType<typeof ownOf>[]) {
+  host.stores = {};
+  const { result, unmount } = renderHook(() => useOwnHolds('kubernetes', 'eu', deployed));
+  await answers();
+  const told = { free: result.current.isFree(release), line: result.current.holdLine(release) };
+  unmount();
+  return told;
+}
+
+it('says of one release that it is held, or that nobody can say so, and calls it free only where that is known', async () => {
+  expect(await ownHolds()).toEqual({ free: true, line: undefined });
+  host.held['helm-holds.v1'] = heldAt('1.0.0');
+  expect(await ownHolds()).toEqual({ free: false, line: 'Held at 1.0.0' });
+  // This login may not see which cluster it reaches.
+  host.uids.eu = null;
+  expect(await ownHolds()).toEqual({ free: false, line: 'Hold not known' });
+  expect(await ownHolds(ownOf({ name: 'orders' }))).toEqual({ free: true, line: undefined });
+  host.uids = {};
+  host.held['helm-holds.v1'] = 'not what was saved';
+  expect(await ownHolds()).toEqual({ free: false, line: 'Holds not read' });
+});
+
+it('ends a hold by the newest revision that is deployed, also where a failed one stands over it', async () => {
+  host.held['helm-holds.v1'] = heldAt('1.0.0');
+  // r4 deployed 1.1.0 and r5 failed while nobody looked. The page reads the history and hands over r4.
+  const r4 = [ownOf({ revision: 4, version: '1.1.0' })];
+  await ownHolds(r4[0], r4);
+  expect(host.held['helm-holds.v1']).toEqual({ version: 1, entries: {} });
 });

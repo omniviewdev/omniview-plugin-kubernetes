@@ -8,6 +8,7 @@ import { draftOf, dropDraft, keepDraft } from './drafts';
 import { usePlan } from './operate';
 import { PLAN_UPGRADE, upgradePlanOf } from './operations';
 import { chartIn } from './fleet/links';
+import { useOwnHolds } from './fleet/ownNewer';
 import type { ReleaseProps } from './pages';
 import { useSources } from './sources';
 import { useKept, useStored } from './useRelease';
@@ -47,6 +48,7 @@ export function Upgrade(props: ReleaseProps) {
   const { standing, ...own } = useReview({ plugin, planning, subject, facts, run, reach, clock, openRun: act.openRun, input, noted: params.note ?? '', about: step === 'review' ? `${release.namespace}/${release.name}` : undefined, follows: goesOn });
   const made = newTextOf(plan, params), asked = made?.asked ?? textOf(plan, params), object = useKept(asked?.chosen), before = useStored(plugin, subject, release, asked?.before, object);
   const affected = useAffected(plugin, subject, plan?.id);
+  const held = useOwnHolds(plugin, id).holdLine({ ...release, chart: base?.chart, version: base?.version, revision: base?.number ?? 0, status: base?.status ?? 'Unknown state', firstDeployed: facts?.record.firstDeployed });
   if (!facts || !base) return missing;
 
   const guarded = guard(standing.sent?.state === 'over' && standing.sent.outcome.status === 'ok'), change = (next: Params) => { act.setParams(next); };
@@ -63,7 +65,7 @@ export function Upgrade(props: ReleaseProps) {
   return <>
     <ViewFrame label={`Upgrade ${release.name}: ${step}`} resetKey={step} header={<><ChangeHeader title={`Upgrade ${release.name}`} crumb="Upgrade" icon="arrow-up" facts={facts} act={ways}
       state={never ? { role: 'attention', label: 'Cannot upgrade' } : step === 'values' && making ? { role: 'progress', label: 'Checking', motion: 'auto' } : stop && plan && text === checked && stop.face?.role === 'attention' ? stop.face : { role: 'stopped', label: 'Draft' }}
-      lines={[{ text: plan && step === 'values' && plan.chart ? `${plan.chart.name} ${plan.chart.version}` : `${base.chart ?? 'Chart'} ${base.version ?? ''}`.trim() }, ...(place ? [{ text: place, icon: 'database' as const }] : []), { text: rev(base.number) }]}
+      lines={[{ text: plan && step === 'values' && plan.chart ? `${plan.chart.name} ${plan.chart.version}` : `${base.chart ?? 'Chart'} ${base.version ?? ''}`.trim() }, ...(place ? [{ text: place, icon: 'database' as const }] : []), { text: rev(base.number) }, ...(held ? [{ text: held, icon: 'pin' as const }] : [])]}
       primary={step === 'chart' ? { id: 'next', label: 'Values', icon: 'arrow-right', disabledReason: lacks, onSelect: () => { open('values'); } } : { id: 'next', label: 'Review', icon: 'arrow-right', disabledReason: blocked, onSelect: () => { open('review'); } }}
       secondary={step === 'values' && text ? [{ id: 'discard', label: 'Discard', icon: 'rotate-ccw', onSelect: discard }] : undefined} />{line}</>}>
       <div className={styles.change}>{step === 'chart' ? <ChartStep now={facts.now} base={base} choice={choice} change={next => { pick(last => ({ ...last, ...next })); }} {...sources} />

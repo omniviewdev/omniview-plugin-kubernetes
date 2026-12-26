@@ -266,6 +266,8 @@ export type ReleaseFacts = {
   readonly rollback?: { readonly to: number } | undefined;
   /** A newer version of the same chart, from the source that is proven to be its own or that the person chose. */
   readonly newer?: Newer | undefined;
+  /** That a person keeps it at a version, or that nobody can say so. It stops no upgrade. */
+  readonly held?: string | undefined;
   /** Of a first install that failed: what was observed, oldest first. */
   readonly steps?: readonly { readonly at: string; readonly face: Face }[] | undefined;
   readonly record: {
@@ -325,6 +327,8 @@ export type ReleaseRow = ReleaseName & {
   readonly storage?: string | undefined; readonly also?: Twin | undefined;
   readonly key: string; readonly visual?: string | undefined;
   readonly revision: number; readonly status: HelmStatus; readonly note?: string | undefined; readonly updated?: string | undefined;
+  /** When this installation began. Another one under the same name has another time. */
+  readonly firstDeployed?: string | undefined;
   /** Set when the newest revision is not the deployed one and that is known. */
   readonly lastDeployed?: number | undefined;
   readonly chart?: string | undefined; readonly version?: string | undefined; readonly app?: string | undefined;

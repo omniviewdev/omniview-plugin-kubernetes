@@ -2,6 +2,7 @@ import { each, instant, members, textOf } from '../fields';
 
 import { isRegistry, markOf, sourceLabel } from '../charts/model';
 
+import { nobody, type HoldOf } from './holds';
 import type { ChartRef } from './links';
 import type { FleetRow, Homes } from './rows';
 
@@ -58,7 +59,7 @@ export function sourcesIn(body: unknown, asked: readonly Pair[]): readonly Sourc
 export const mergedSources = (one: readonly Source[], other: readonly Source[]): readonly Source[] =>
   one.flatMap(source => { const more = other.find(({ id }) => id === source.id); return more ? [{ ...more, offers: new Map([...source.offers, ...more.offers]) }] : []; });
 
-export const verdicts = ['Major', 'Minor', 'Patch', 'Several sources', 'Source?', 'Checking', 'Unknown', 'Only pre-releases', 'Does not fit', 'Not found', 'Up to date'] as const;
+export const verdicts = ['Major', 'Minor', 'Patch', 'Several sources', 'Source?', 'Checking', 'Unknown', 'Only pre-releases', 'Does not fit', 'Not found', 'Held', 'Up to date'] as const;
 export type Verdict = (typeof verdicts)[number];
 export type Update = {
   readonly verdict: Verdict;
@@ -154,14 +155,18 @@ export type UpdateRow = FleetRow & Update;
 /** The source that a person chose for a release, as `choiceId` names it. */
 export type ChosenFor = (row: Pick<FleetRow, 'cluster' | 'namespace' | 'name' | 'chart'>) => string | undefined;
 /** The releases that have something to say, the largest step first. */
-export function updateRows(rows: readonly FleetRow[], sources: readonly Source[], chosenFor: ChosenFor) {
+export function updateRows(rows: readonly FleetRow[], sources: readonly Source[], chosenFor: ChosenFor, holdOf: HoldOf = nobody) {
   const answers = new Map<string, Update>();
   const of = (row: FleetRow) => {
     const chosen = chosenFor(row), key = `${row.chart ?? ''} ${row.version ?? ''} ${row.app ?? ''} ${row.kube ?? ''} ${chosen ?? ''} ${String(row.awaited === true)}`, known = answers.get(key) ?? updateOf(row, sources, chosen);
     answers.set(key, known);
     return known;
   };
-  const all = rows.filter(({ status }) => status !== 'Uninstalled').map((row): UpdateRow => ({ ...row, ...of(row) }));
+  const all = rows.filter(({ status }) => status !== 'Uninstalled').map((row): UpdateRow => {
+    const update = of(row), hold = update.verdict === 'Up to date' ? undefined : holdOf(row);
+    // Nothing is offered for one that a person holds. It stays in sight, so that somebody can let it go.
+    return { ...row, ...update, verdict: hold === 'unsure' ? 'Checking' : hold && update.verdict !== 'Checking' ? 'Held' : update.verdict };
+  });
   const told = all.filter(({ verdict, deprecated }) => deprecated || (verdict !== 'Up to date' && verdict !== 'Checking'));
   const checking = all.reduce((sum, { verdict }) => sum + Number(verdict === 'Checking'), 0);
   return { rows: told, checking: checking > 0, current: all.length - told.length - checking, total: all.length };

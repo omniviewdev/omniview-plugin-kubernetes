@@ -153,6 +153,40 @@ func (c *moduleCluster) Get(ctx context.Context, ref cluster.Ref) (*unstructured
 	return &unstructured.Unstructured{Object: object}, nil
 }
 
+const (
+	moduleListPage = 500
+	// A list is read whole or not at all, so one without an end is refused.
+	moduleListPages = 60
+)
+
+func (c *moduleCluster) List(ctx context.Context, query cluster.Query, visit func(*unstructured.Unstructured) error) error {
+	gvr, _, err := c.served(query.Kind)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := withInformers(diag.ResourceRead(ctx, gvr, "list"), c.client)
+	defer cancel()
+	objects := c.client.DynamicClient.Resource(gvr).Namespace(query.Namespace)
+	options := metav1.ListOptions{Limit: moduleListPage}
+	for range moduleListPages {
+		page, err := objects.List(ctx, options)
+		if err != nil {
+			return err
+		}
+		for i := range page.Items {
+			if err := visit(&page.Items[i]); err != nil {
+				return err
+			}
+		}
+		if options.Continue = page.GetContinue(); options.Continue == "" {
+			return nil
+		}
+	}
+	return errListTooLong
+}
+
+var errListTooLong = resourcev2.NewError("RESOURCE_LIMIT", "The cluster has too many objects of this kind for one read.")
+
 // errWatchLost ends a follow whose cluster does not answer. The module asks again after a pause.
 var errWatchLost = resourcev2.NewError("UNAVAILABLE", "The Kubernetes API does not answer.")
 

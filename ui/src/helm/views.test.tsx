@@ -42,7 +42,8 @@ vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
   },
   // One answer for each connection, as the host keeps it.
   useResolvedResourceTarget: ({ route, type }: { route: { connection: string }; type: string }) => host.targets[route.connection] ??= { data: { target: { route, type, provider: 'kubernetes', authority: 'a', scope: [] } } },
-  callAction: async ({ request }: { request: unknown }) => { host.called.push(request); throw new Error('no plugin'); },
+  // The plugin gives no answer to a question here, so a page that asks one is as it is while it waits.
+  callAction: ({ request }: { request: unknown }) => { host.called.push(request); return new Promise(() => undefined); },
   useConnectionReadiness: () => ({ phase: host.connection, connect: async () => { host.started += 1; }, connection: { name: 'work', data: { namespace: 'shop' } }, retry: async () => undefined }),
 }));
 
