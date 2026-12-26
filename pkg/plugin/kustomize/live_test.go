@@ -475,3 +475,43 @@ func TestLabelsOfAReleaseAreHiddenInTheTableToo(t *testing.T) {
 		t.Error(text)
 	}
 }
+
+// What the list leaves out as a default is no change in the YAML beside it either.
+func TestTheYamlOfTheClusterLeavesOutWhatTheListDoes(t *testing.T) {
+	const pod = "{name: web, image: 'nginx:1', ports: [{containerPort: 80}]}"
+	files := map[string]string{"kustomization.yaml": "namespace: shop\nresources: [a.yaml]\n", "a.yaml": "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web}\nspec: {template: {spec: {containers: [" + pod + "]}}}\n---\napiVersion: v1\nkind: Pod\nmetadata: {name: one}\nspec: {containers: [" + pod + "]}\n"}
+	const live_ = "{name: web, image: 'nginx:1', imagePullPolicy: IfNotPresent, resources: {}, terminationMessagePath: /dev/termination-log, ports: [{containerPort: 80, protocol: TCP}]"
+	from := &fakeCluster{objects: map[string]string{
+		"Deployment/shop/web": "{apiVersion: apps/v1, kind: Deployment, metadata: {name: web, namespace: shop, annotations: {}}, spec: {replicas: 1, progressDeadlineSeconds: 600, paused: true, template: {spec: {dnsPolicy: ClusterFirst, serviceAccountName: x, serviceAccount: x, containers: [" + live_ + "}]}}}}",
+		"Pod/shop/one":        "{apiVersion: v1, kind: Pod, metadata: {name: one, namespace: shop}, spec: {volumes: [{name: kube-api-access-abcde, projected: {sources: [{serviceAccountToken: {path: token}}]}}], containers: [" + live_ + ", volumeMounts: [{name: kube-api-access-abcde, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}]}]}}",
+	}}
+	text := func(kind, version, name string) string {
+		out, _ := live(t, files, from, map[string]any{"apiVersion": version, "kind": kind, "namespace": "shop", "name": name})
+		if out.Object == nil || out.Object.Defaults == 0 {
+			t.Fatalf("%s: %+v", kind, out)
+		}
+		return out.Object.Text
+	}
+	want := `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: shop
+spec:
+  paused: true
+  template:
+    spec:
+      containers:
+      - image: nginx:1
+        name: web
+        ports:
+        - containerPort: 80
+      serviceAccountName: x
+`
+	if got := text("Deployment", "apps/v1", "web"); got != want {
+		t.Error(got)
+	}
+	if got := text("Pod", "v1", "one"); strings.Contains(got, "kube-api-access") || strings.Contains(got, "volume") || strings.Contains(got, "protocol") {
+		t.Error(got)
+	}
+}
