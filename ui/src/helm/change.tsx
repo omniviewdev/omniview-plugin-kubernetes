@@ -72,6 +72,14 @@ export function limitIn({ minutes }: Params): number {
   const limit = Math.round(Number(minutes) * 60);
   return limit >= 60 && limit <= 3600 ? limit : usual.timeout;
 }
+/** What a person types as the limit. It counts at once, as a note does. `least` and `most` are in the unit of the text: a limit that is no whole number of minutes stands in seconds. */
+function useLimit(kept: number) {
+  const size = kept % 60 ? 1 : 60, given = String(kept / size), least = 60 / size, most = 3600 / size;
+  const [{ from, text }, setText] = useState({ from: kept, text: given });
+  if (from !== kept) setText({ from: kept, text: given });
+  const right = text === given || (/^\d+$/.test(text) && Number(text) >= least && Number(text) <= most);
+  return { text, type: (next: string) => { setText({ from: kept, text: next }); }, unit: size === 1 ? 's' as const : 'min' as const, least, most, /** Undefined while it is wrong. */ seconds: right ? Number(text) * size : undefined };
+}
 /** The choices of a person for a failure and for waiting, which stand in the address. Each operation has its own word for what follows a failure. */
 export function optionsIn({ wait, minutes, fail, create, crds, history, hooks, note }: Params, operation: Operation): Options {
   const own = ({ rollback: 'removeCreated', upgrade: 'rollback', install: 'uninstall', uninstall: 'leave' } as const)[operation];
@@ -125,7 +133,7 @@ type Reviewing<T> = {
 };
 /** A plan as it stands on its page: what was sent, what changed since, and what a person accepted. The person who approved it goes with it to its run, once. */
 export function useReview<T extends ChangePlan>({ plugin, planning, subject, facts, run, reach, clock, openRun, input, timeout, noted, about, follows }: Reviewing<T>) {
-  const note = useNote(noted ?? '');
+  const note = useNote(noted ?? ''), limit = useLimit(timeout);
   const { plan, execute } = planning, sent = useSent(plan?.id);
   const news = useNews(planning.making ? undefined : plan, about, input, movedBetween);
   const [begun, begin] = useState<string>();
@@ -151,8 +159,9 @@ export function useReview<T extends ChangePlan>({ plugin, planning, subject, fac
   return {
     standing,
     note: noted === undefined ? undefined : note,
+    limit,
     openRun: () => { openRun(own && plan?.id); },
-    start: () => { if (subject && plan && execute) { begin(plan.id); send(plugin, subject, plan.id, withStart(execute, { timeoutSeconds: timeout, ...(noted !== undefined && note.line ? { note: note.line } : {}) })); } },
+    start: () => { if (subject && plan && execute && limit.seconds !== undefined) { begin(plan.id); send(plugin, subject, plan.id, withStart(execute, { timeoutSeconds: limit.seconds, ...(noted !== undefined && note.line ? { note: note.line } : {}) })); } },
     lift: ({ accept }: Check) => { if (accept) agree([...new Set([...given, accept])]); },
     withdraw: ({ accept }: Check) => { agree(given.filter(yes => yes !== accept)); },
   };

@@ -54,7 +54,7 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   const release = { name: typed.name ?? from?.name ?? proposedName(choice), namespace: typed.namespace ?? params.namespace ?? (from ? '' : only.length === 1 ? only[0] : home ?? 'default') };
   const wrong = nameFault(release.name) ?? namespaceFault(release.namespace), lacks = lacking(choice) ?? (sources.changed ? 'Source changed' : sources.removed ? 'Choose a repository' : undefined);
   const [named] = useState(() => lacking(choice) === undefined && mayAsk(choice));
-  const { step: wanted, open: goTo, chosen, waits, text, write, checked, blocked, discard, check, guard, line, question } = useWizard({ noun: 'install', icon: 'plus', params, setParams, choice, lacks, holds: wrong, draft, given: named, known: knownIn(choice, sources) });
+  const { step: wanted, open: goTo, chosen, waits, text, write, checked, blocked, discard, check, guard, line, unkept, question } = useWizard({ noun: 'install', icon: 'plus', params, setParams, choice, lacks, holds: wrong, draft, again: again !== undefined, given: named, known: knownIn(choice, sources) });
 
   // Each value that is left out waits for a decision, and there is no plan and no review before that.
   const source = useSource(context.connections, from), copying = useCopying(plugin, from, id, chosen, checked, text, draft?.copy, source?.away === true), lacksValues = copying?.holds, step = wanted === 'review' && copying && !copying.input && !copying.reading ? 'values' : wanted;
@@ -112,18 +112,18 @@ export function Install({ context, objectVisual }: ReleaseProps) {
       lines={[...(chosen && step === 'values' ? [{ text: `${chosen.source === 'oci' ? proposedName(chosen) : chosen.chart} ${version ?? ''}`.trim() }, ...(place ? [{ text: place, icon: 'database' as const }] : [])] : [])]}
       primary={step === 'chart' ? { id: 'next', label: 'Values', icon: 'arrow-right', disabledReason: lacks, onSelect: () => { open('values'); } } : { id: 'next', label: 'Review', icon: 'arrow-right', disabledReason: blocked ?? lacksValues, onSelect: () => { open('review'); } }}
       secondary={step === 'values' && text ? [{ id: 'discard', label: 'Discard', icon: 'rotate-ccw', onSelect: discard }] : undefined} />{line}</>}>
-      <div className={styles.change}>{step === 'chart'
+      <div className={styles.change}><Stack gap={16}>{unkept}{step === 'chart'
         ? <div className={readable && reading ? styles.beside : undefined}>
           <ChartStep now={clock} choice={choice} look={look} place={place} change={next => { pick(last => ({ ...last, ...next })); }} {...sources} about={readable && <ReadmeButton chart={choice.chart} open={() => { read(true); }} />} />
           {readable && reading && <Readme title={choice.chart} file={readme ?? { state: 'reading' }} copy={copy} close={() => { read(false); }} />}
         </div>
-        : <Stack gap={16}>
+        : <>
           {!wrong && !isActive(run) && (refused !== undefined || current) && <PlanNotices noun="install" facts={facts} act={act} standing={standing} instead={instead} told={['values', 'name', 'namespace']} />}
           <Names release={release} change={next => { rename(last => ({ ...last, ...next })); }} plan={settled && !making && (!from || taken) ? plan : undefined} options={options} choose={choose} openTaken={act.openTaken} recoverTaken={act.recoverTaken} />
           {copying && source && <CopiedValues {...copying} source={source} version={version} />}
           <ValuesStep release={release} standing={planning} text={text} write={write} current={checked === text} check={() => { check(planning.again); }} next={() => { open('review'); }} help={help}
             beside={beside && chosen && <Defaults file={beside} uri={`helm-chart:/${chosen.repository}/${chosen.chart}/${chosen.version}/values.yaml`} />} />
-        </Stack>}</div>
+        </>}</Stack></div>
     </ViewFrame>
     {question}
   </>;

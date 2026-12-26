@@ -41,7 +41,7 @@ export function Upgrade(props: ReleaseProps) {
   const sources = useSources(plugin, choice.source === 'repository' ? id : undefined, choice);
   const lacks = never ?? lacking(choice) ?? (sources.changed ? 'Source changed' : sources.removed ? 'Choose a repository' : undefined);
   const [named] = useState(() => mayAsk(choice));
-  const { step, open, chosen, waits, text, write, checked, blocked, discard, check, guard, line, question } = useWizard({ noun: 'upgrade', icon: 'arrow-up', params, setParams: props.context.setParams, choice, lacks, draft, given: named, known: facts ? knownIn(choice, sources) : 'reading' });
+  const { step, open, chosen, waits, text, write, checked, blocked, discard, check, guard, line, unkept, question } = useWizard({ noun: 'upgrade', icon: 'arrow-up', params, setParams: props.context.setParams, choice, lacks, draft, again: !anew, given: named, known: facts ? knownIn(choice, sources) : 'reading' });
   const help = useValueHelp(plugin, id, step === 'chart' ? undefined : chosen, release.namespace);
 
   const options = optionsIn(params, 'upgrade'), { wait, onFailure } = options, storage = facts && storageIn(facts);
@@ -73,12 +73,12 @@ export function Upgrade(props: ReleaseProps) {
       lines={[{ text: plan && step === 'values' && plan.chart ? `${plan.chart.name} ${plan.chart.version}` : `${base.chart ?? 'Chart'} ${base.version ?? ''}`.trim() }, ...(place ? [{ text: place, icon: 'database' as const }] : []), { text: rev(base.number) }, ...(held ? [{ text: held, icon: 'pin' as const }] : [])]}
       primary={step === 'chart' ? { id: 'next', label: 'Values', icon: 'arrow-right', disabledReason: lacks, onSelect: () => { open('values'); } } : { id: 'next', label: 'Review', icon: 'arrow-right', disabledReason: blocked, onSelect: () => { open('review'); } }}
       secondary={step === 'values' && text ? [{ id: 'discard', label: 'Discard', icon: 'rotate-ccw', onSelect: discard }] : undefined} />{line}</>}>
-      <div className={styles.change}>{step === 'chart' ? <ChartStep now={facts.now} base={base} choice={choice} change={next => { pick(last => ({ ...last, ...next })); }} {...sources} />
-        : <Stack gap={16}>
+      <div className={styles.change}><Stack gap={16}>{unkept}{step === 'chart' ? <ChartStep now={facts.now} base={base} choice={choice} change={next => { pick(last => ({ ...last, ...next })); }} {...sources} />
+        : <>
           {/* Another run is told in the review. What a plan says of another text than the one on screen helps nobody. What it refuses in the text stands under the text. */}
           {!isActive(run) && (refused !== undefined || checked === text) && <PlanNotices noun="upgrade" facts={facts} act={ways} standing={standing} instead={instead} told={['values']} />}
           <ValuesStep release={release} base={{ revision: base, stored: chosen?.source === 'release', strategy, choose }} standing={planning} text={text} write={write} current={checked === text} check={() => { check(planning.again); }} next={() => { open('review'); }} help={help} />
-        </Stack>}</div>
+        </>}</Stack></div>
     </ViewFrame>
     {question}
   </>;

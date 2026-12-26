@@ -1,5 +1,5 @@
 import { Badge, Button, EmptyState, Field, Icon, IconButton, ListRows, LoadingBody, Notice, NumberInput, SectionCard, SegmentedControl, Select, Sheet, Stack, Text, TextInput, ViewFrame, type SelectOption } from '@omniviewdev/kit';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 
 import { useBegun } from '../press';
 import { Affected } from './affected';
@@ -35,15 +35,11 @@ function Hooks({ plan, act, loss }: { readonly plan: ChangePlan; readonly act: R
   return <SectionCard title="Hooks" count={hooks.length + later.length}><ListRows label="Hooks" rows={[...hooks.map(hook => row(hook, false)), ...later.map(hook => row(hook, true))]} /></SectionCard>;
 }
 
-function OptionsCard({ options, note, failures, change, children }: { readonly note: NoteField | undefined; readonly options: Options; /** Absent for a change that waits for one thing alone, and that nothing takes back. */ readonly failures: readonly SelectOption[] | undefined; readonly change: (next: Partial<Options>) => void; readonly children?: ReactNode }) {
-  // A limit that is no whole number of minutes stands in seconds, and is right as it came.
-  const size = options.timeout % 60 ? 1 : 60, given = String(options.timeout / size), least = 60 / size, most = 3600 / size;
-  const [typed, setTyped] = useState(given);
-  const valid = typed === given || /^\d+$/.test(typed) && Number(typed) >= least && Number(typed) <= most;
-  const commit = () => { if (valid && typed !== given) change({ timeout: Number(typed) * size }); };
+function OptionsCard({ options, note, limit: { text, type, unit, least, most, seconds }, failures, change, children }: { readonly note: NoteField | undefined; readonly limit: LimitField; readonly options: Options; /** Absent for a change that waits for one thing alone, and that nothing takes back. */ readonly failures: readonly SelectOption[] | undefined; readonly change: (next: Partial<Options>) => void; readonly children?: ReactNode }) {
+  const commit = () => { if (seconds !== undefined && seconds !== options.timeout) change({ timeout: seconds }); };
   const write = () => { if (note && note.line !== (options.note ?? '')) change({ note: note.line }); };
-  const limit = <Field label="Timeout" layout="stacked" info="For each hook and for the wait" message={valid ? undefined : { kind: 'error', text: `${least} to ${most}` }}>
-    <NumberInput value={typed} min={Math.min(least, options.timeout / size)} max={most} unit={size === 1 ? 's' : 'min'} invalid={!valid} onValueChange={setTyped} onCommit={commit} onBlur={commit} /></Field>;
+  const limit = <Field label="Timeout" layout="stacked" info="For each hook and for the wait" message={seconds === undefined ? { kind: 'error', text: `${least} to ${most}` } : undefined}>
+    <NumberInput value={text} min={least} max={most} unit={unit} invalid={seconds === undefined} onValueChange={type} onCommit={commit} onBlur={commit} /></Field>;
   return <SectionCard title="Options" pad>
     <Stack gap={12}>
       {!failures ? limit : <><div className={styles.policy}>
@@ -61,7 +57,10 @@ function OptionsCard({ options, note, failures, change, children }: { readonly n
 
 /** The note as a person types it. `line`: what of it is stored. */
 type NoteField = { readonly text: string; readonly line: string; readonly type: (next: string) => void };
+/** The limit of each wait as a person types it. `seconds`: what is sent, and undefined while the text is wrong. */
+type LimitField = { readonly text: string; readonly type: (next: string) => void; readonly unit: 's' | 'min'; readonly least: number; readonly most: number; readonly seconds: number | undefined };
 export type ReviewAct = ChangeAct & TickAct & {
+  readonly limit: LimitField;
   /** Absent for a change that takes none. */
   readonly note?: NoteField | undefined;
   readonly change: (next: Partial<Options>) => void;
@@ -116,7 +115,7 @@ export function ChangeReview({ facts, options, standing, act, asked, texts = {},
   const pending = plan?.checks.some(({ id, state }) => id === 'pending' && state === 'fail');
   const { holds, field, later: afterwards } = useTypedName(standing, act);
   const begin = useBegun(plan?.id, act.start);
-  const start = { id: 'start', label: startOn(words.start, facts), icon: words.icon, disabledReason: mine ? 'Plan already used' : other ? 'Another run in progress' : stop?.reason ?? holds, onSelect: begin } as const;
+  const start = { id: 'start', label: startOn(words.start, facts), icon: words.icon, disabledReason: mine ? 'Plan already used' : other ? 'Another run in progress' : stop?.reason ?? holds ?? (act.limit.seconds === undefined ? 'Correct the timeout' : undefined), onSelect: begin } as const;
   const openRun = <Button size="compact" icon="activity" onClick={act.openRun}>Open run</Button>;
   return <>
     <ViewFrame label={title} header={<><ChangeHeader title={title} crumb={words.crumb} icon={words.icon} facts={facts} act={act} {...(deletes(noun) ? { danger: start } : { primary: start })}
@@ -136,7 +135,7 @@ export function ChangeReview({ facts, options, standing, act, asked, texts = {},
             {plan ? affected?.open && !bare ? <Affected plan={plan} facts={facts} answer={affected.answer} /> : <>{!bare && <Changes plan={plan} noun={noun} connection={facts.connection} loss={loss} fresh={fresh} openText={act.openText} openObject={act.openObject} step={words.between} />}<Hooks plan={plan} act={act} loss={loss} />{children}</> : !standing.refused && <LoadingBody label="Plan" columns={3} />}
           </div>
           <div className={styles.column}>
-            {!bare && <OptionsCard key={policy.timeout} options={{ ...policy, note: options.note }} note={act.note} failures={failures} change={act.change}>{more}</OptionsCard>}
+            {!bare && <OptionsCard limit={act.limit} options={{ ...policy, note: options.note }} note={act.note} failures={failures} change={act.change}>{more}</OptionsCard>}
             {/* The signature is a mark of the chart, and what the notice says is not said twice. */}
             {plan && <ChecksCard checks={plan.checks.filter(check => check.id !== 'signature' && check.id !== first?.id && !lifted.includes(check) && !(isTick(check) && check.blocks))} warnings={plan.warnings.filter(({ id }) => !drawn.has(id))} about={about} />}
             {plan && 'room' in plan && plan.room && <RoomCard room={plan.room} now={standing.now} />}

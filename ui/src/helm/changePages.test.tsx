@@ -731,6 +731,30 @@ describe('the review', () => {
     expect(said()).toContain('Planning');
   });
 
+  it.each([['', '7'], ['0', '7'], ['90', '7'], ['1.5', '7'], ['3601', '1.5']])('starts nothing while the limit is wrong: %s', async (wrong, minutes) => {
+    answerPlans(fresh(answers.plan()));
+    const page = await show('helm-rollback', { to: 'r3', minutes });
+    await limitTo(wrong);
+    expect([isOff('Roll back'), limitField().value, page.params().minutes]).toEqual([true, wrong, minutes]);
+    await press('Roll back');
+    expect(start).not.toHaveBeenCalled();
+    await limitTo('60');
+    expect([isOff('Roll back'), call.mock.calls.length]).toEqual([false, 1]);
+    question();
+    await press('Roll back');
+    expect(sentTo(start)[0]?.input).toMatchObject({ timeoutSeconds: minutes === '7' ? 3600 : 60 });
+  });
+
+  it('sends the limit that the field shows, also where the focus never left it', async () => {
+    answerPlans(fresh(answers.plan()));
+    await show('helm-rollback', { to: 'r3', minutes: '7' });
+    fireEvent.change(limitField(), { target: { value: '12' } });
+    await settle();
+    question();
+    await press('Roll back');
+    expect(sentTo(start)[0]?.input).toMatchObject({ timeoutSeconds: 720 });
+  });
+
   it('takes another time limit for the start, and makes no other plan for it', async () => {
     answerPlans(fresh(answers.plan()));
     await takesAnotherLimit(await show('helm-rollback', { to: 'r3', minutes: '7' }), 'Roll back');
@@ -983,7 +1007,7 @@ describe('the review', () => {
       expect(isOff('Roll back')).toBe(true);
       await accept();
       expect(isOff('Roll back')).toBe(false);
-      await limitTo('90');
+      await limitTo('12');
       expect(isOff('Roll back')).toBe(false);
       await waitFor('hooks');
       expect(asked()).toEqual([undefined, [YES], undefined, [YES], undefined]);
@@ -2576,6 +2600,20 @@ describe('an upgrade and an install', () => {
       await press('Plan again');
       await goTo('Values');
       expect(editor().value).toBe(TYPED);
+    });
+
+    it('says that the typed values are gone, until others are typed', async () => {
+      serve(fresh(stored()));
+      // An upgrade that is begun anew has nothing to lose, and leaves nothing behind.
+      await show('helm-upgrade');
+      expect(said()).not.toContain('Values not kept');
+      cleanup();
+      await show('helm-upgrade', { again: '1' });
+      expect(said()).toContain('Values not kept');
+      await press('Values');
+      expect(said()).toContain('Values not kept');
+      await type(TYPED);
+      expect(said()).not.toContain('Values not kept');
     });
 
     it('comes back from a run that failed with the chart, the version and the values of it', async () => {
