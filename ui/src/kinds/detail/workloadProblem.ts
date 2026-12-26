@@ -221,6 +221,16 @@ function useReads<T>(): readonly [ReadonlyMap<string, T>, (of: string, value: T)
   return [all, read];
 }
 
+/** A new object is not all there as it should be: within its first minute, and a Deployment for as long as its first progress deadline runs. */
+function beingMade(metadata: unknown, status: unknown, now: number): boolean {
+  if (now - Date.parse(text(member(metadata, 'creationTimestamp')) ?? '') < 60_000) {
+    return true;
+  }
+
+  const revision = text(member(member(metadata, 'annotations'), 'deployment.kubernetes.io/revision'));
+  return (revision === undefined || revision === '1') && objects(member(status, 'conditions'))?.some((condition) => condition.type === 'Progressing' && condition.status === 'True' && condition.reason !== 'NewReplicaSetAvailable') === true;
+}
+
 /** How many rows of Pods a workload whose state word is a fault will have, as far as its status says: none while some of its Pods are still of the template before. */
 function rowsToCome(role: KindStatus['role'] | undefined, wanted: number, status: unknown): number {
   const updated = count(member(status, 'updatedReplicas')) ?? count(member(status, 'updatedNumberScheduled')) ?? wanted;
@@ -244,7 +254,6 @@ export function workloadProblem({ kind, wanted, broken, faults, row }: WorkloadS
     const spec = member(body, 'spec');
     const status = member(body, 'status');
     const unwell = shown !== undefined && broken(spec, status);
-    const places = unwell ? rowsToCome(row(shown).status?.role, wanted(spec, status), status) : 0;
 
     const of = shown === undefined ? '' : JSON.stringify([shown.route.connection, namespace, name, uid]);
     const [answer, readPods] = useRead<Pods>(of);
@@ -305,6 +314,8 @@ export function workloadProblem({ kind, wanted, broken, faults, row }: WorkloadS
     const words = useCrashWords(pluginID, shownPods);
     const probes = useMemo(() => shownPods.filter((pod) => probed(pod.record, pod.found) !== undefined), [shownPods]);
     const [kubelet, readKubelet] = useReads<Problem | undefined>();
+
+    const places = unwell && !beingMade(metadata, status, now) ? rowsToCome(row(shown).status?.role, wanted(spec, status), status) : 0;
 
     // A Pod that was not made has no words of its own.
     const denied = unwell && answer === 'denied';

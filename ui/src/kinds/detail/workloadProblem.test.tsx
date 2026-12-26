@@ -43,9 +43,9 @@ vi.mock('../../pod/logs/target', async (importActual) => ({
 
 const resolve = (ref: { kind: string; name: string }) => ({ href: `${ref.kind}/${ref.name}` }) as never;
 
-type Workload = { readonly definition: { readonly detail?: KindDetail | undefined }; readonly type: string; readonly spec: object; readonly status: object };
-const sections = ({ definition, type, spec, status }: Workload) => {
-  const record = hostRecord({ metadata: { name: 'web', namespace: 'shop', uid: 'w1' }, spec, status }, undefined, type);
+type Workload = { readonly definition: { readonly detail?: KindDetail | undefined }; readonly type: string; readonly spec: object; readonly status: object; readonly metadata?: object };
+const sections = ({ definition, type, spec, status, metadata }: Workload) => {
+  const record = hostRecord({ metadata: { name: 'web', namespace: 'shop', uid: 'w1', ...metadata }, spec, status }, undefined, type);
   const result = { current: { sections: [] } as KindSections, show: (_: Workload) => undefined as void };
   // The page mounts what the sections give it, which is where they read.
   function Page({ shown }: { readonly shown: typeof record }) {
@@ -56,7 +56,7 @@ const sections = ({ definition, type, spec, status }: Workload) => {
   const page = render(<Page shown={record} />);
   // The object as it is after a change of its status.
   result.show = (next) => {
-    page.rerender(<Page shown={hostRecord({ metadata: { name: 'web', namespace: 'shop', uid: 'w1' }, spec: next.spec, status: next.status }, record.key, next.type)} />);
+    page.rerender(<Page shown={hostRecord({ metadata: { name: 'web', namespace: 'shop', uid: 'w1', ...next.metadata }, spec: next.spec, status: next.status }, record.key, next.type)} />);
   };
   return result;
 };
@@ -145,12 +145,45 @@ describe('a broken workload says why', () => {
     expect(problem(page)!.rows.map(({ subject }) => subject)).toEqual(['web-7d9-aaa', 'web-7d9-bbb']);
   });
 
-  it('holds them for one that crashes since it was made, though it still says that it progresses', () => {
+  // A Deployment being made is unavailable as it should be: a table that shows and goes is worse than rows that come a moment late.
+  const progressing = { replicas: 2, unavailableReplicas: 2, updatedReplicas: 2, conditions: [unavailable[0], { type: 'Progressing', status: 'True', reason: 'ReplicaSetUpdated' }] };
+  const revision = (number: number) => ({ metadata: { annotations: { 'deployment.kubernetes.io/revision': String(number) } } });
+
+  it('holds no place while the first progress deadline runs: the rows come when a failing Pod is known', () => {
+    read.pods = [pod('web-7d9-aaa')];
+    read.unread = true;
+    const made = { ...deployment(progressing), ...revision(1) };
+    const page = sections(made);
+
+    expect(problem(page)).toBeUndefined();
+
+    read.unread = false;
+    act(() => {
+      page.show(made);
+    });
+
+    expect(problem(page)!.rows.map(({ subject }) => subject)).toEqual(['web-7d9-aaa']);
+  });
+
+  it('holds them for one that crashes since a later rollout, though it still says that it progresses', () => {
     read.unread = true;
 
-    const page = sections(deployment({ replicas: 2, unavailableReplicas: 2, updatedReplicas: 2, conditions: [unavailable[0], { type: 'Progressing', status: 'True', reason: 'ReplicaSetUpdated' }] }));
+    const page = sections({ ...deployment(progressing), ...revision(2) });
 
     expect(problem(page)?.rows.map(({ word }) => word)).toEqual(['Reading', 'Reading']);
+  });
+
+  it.each([
+    ['none for an object made less than a minute ago', '2026-01-01T00:04:30Z', undefined],
+    ['them for one made before that', '2026-01-01T00:03:00Z', ['Reading', 'Reading']],
+  ])('holds %s', (_, creationTimestamp, rows) => {
+    vi.useFakeTimers({ now: new Date('2026-01-01T00:05:00Z') });
+    read.unread = true;
+
+    const page = sections({ ...deployment({ replicas: 2, unavailableReplicas: 2, updatedReplicas: 2, conditions: [] }), metadata: { creationTimestamp } });
+
+    expect(problem(page)?.rows.map(({ word }) => word)).toEqual(rows);
+    vi.useRealTimers();
   });
 
   // A container that runs a few seconds has counted its restart before it crashes: the run and its crash say the same count.
