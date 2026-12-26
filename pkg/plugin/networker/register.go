@@ -104,9 +104,7 @@ func (f *PodResourceForwarder) ForwardResource(
 		if resultErr != nil {
 			log.Warnw(ctx, "pod port-forward: setup failed", class.LogFields()...)
 		}
-		if !resourceclients.Refused(resultErr) {
-			resultErr = remoteerr.Sanitize("pod port-forward setup", resultErr)
-		}
+		resultErr = refused("pod port-forward setup", resultErr)
 	}()
 
 	log.Info(ctx, "pod port-forward: starting",
@@ -231,9 +229,7 @@ func (f *WorkloadResourceForwarder) ForwardResource(
 		if resultErr != nil {
 			log.Warnw(ctx, "workload port-forward: setup failed", class.LogFields()...)
 		}
-		if !resourceclients.Refused(resultErr) {
-			resultErr = remoteerr.Sanitize("workload port-forward setup", resultErr)
-		}
+		resultErr = refused("workload port-forward setup", resultErr)
 	}()
 
 	log.Info(ctx, "workload port-forward: starting",
@@ -279,7 +275,16 @@ func (f *WorkloadResourceForwarder) ForwardResource(
 	}
 
 	// Resolve the initial backing pod.
+	owner := workloadOf(clients.Dynamic, resourceKey, namespace, name, selector, opts.Options.RemotePort, opts.Resource.ResourceData)
 	podName, err := resolveBackingPod(ctx, clients.Clientset, namespace, selector)
+	if errors.Is(err, errNoRunningPod) {
+		// What the host kept can be old. The workload as it is now may have a pod, or says why it has none: it is scaled to 0, or gone.
+		again, now := owner.pod(ctx, clients.Clientset, namespace)
+		if errors.As(now, new(forwardEnd)) || errors.Is(now, errNoRunningPod) {
+			now = fmt.Errorf("%w: %w", now, err)
+		}
+		podName, target, err = again, owner.target, now
+	}
 	if err != nil {
 		log.Debugw(ctx, "workload port-forward: failed to resolve backing pod", "resource_namespace", namespace)
 		log.Errorw(ctx, "workload port-forward: failed to resolve backing pod", diag.ClassifyError(err, false).LogFields()...)
@@ -306,7 +311,6 @@ func (f *WorkloadResourceForwarder) ForwardResource(
 	}
 	ctx = session
 
-	owner := workloadOf(clients.Dynamic, resourceKey, namespace, name, selector, opts.Options.RemotePort, opts.Resource.ResourceData)
 	loop := workloadLoop(log, pctx.Connection, resourceKey, namespace,
 		func(ctx context.Context) (string, error) {
 			var podName string
