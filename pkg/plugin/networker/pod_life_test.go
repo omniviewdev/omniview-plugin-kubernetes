@@ -112,17 +112,24 @@ func follow(t *testing.T, reads ...read) (*fakeClock, int, error) {
 func TestAPodThatIsGoneEndsItsLife(t *testing.T) {
 	running := livePod("web", "one", corev1.PodRunning)
 	gone := apierrors.NewNotFound(pods, "web")
+	// Its containers end before the pod is gone.
+	stopped := livePod("web", "one", corev1.PodSucceeded)
+	stopped.DeletionTimestamp = &metav1.Time{Time: time.Unix(1, 0)}
+	killed := livePod("web", "one", corev1.PodFailed)
+	killed.DeletionTimestamp = stopped.DeletionTimestamp
 	for name, c := range map[string]struct {
 		reads []read
 		why   string
 	}{
-		"deleted while it is watched":    {[]read{{pod: running, watched: []watch.Event{{Type: watch.Modified, Object: running}, {Type: watch.Deleted, Object: running}}}}, "Pod deleted"},
-		"finished while it is watched":   {[]read{{pod: running, watched: []watch.Event{{Type: watch.Modified, Object: livePod("web", "one", corev1.PodSucceeded)}}}}, "Pod finished"},
-		"failed while it is watched":     {[]read{{pod: running, watched: []watch.Event{{Type: watch.Modified, Object: livePod("web", "one", corev1.PodFailed)}}}}, "Pod finished"},
-		"finished before it was watched": {[]read{{pod: livePod("web", "one", corev1.PodSucceeded)}}, "Pod finished"},
-		"deleted while the watch broke":  {[]read{{pod: running}, {err: gone}}, "Pod deleted"},
-		"replaced while the watch broke": {[]read{{pod: running}, {pod: livePod("web", "two", corev1.PodRunning)}}, "Pod deleted"},
-		"replaced while it is watched":   {[]read{{pod: running, watched: []watch.Event{{Type: watch.Added, Object: livePod("web", "two", corev1.PodRunning)}}}}, "Pod deleted"},
+		"deleted while it is watched":        {[]read{{pod: running, watched: []watch.Event{{Type: watch.Modified, Object: running}, {Type: watch.Deleted, Object: running}}}}, "Pod deleted"},
+		"finished while it is watched":       {[]read{{pod: running, watched: []watch.Event{{Type: watch.Modified, Object: livePod("web", "one", corev1.PodSucceeded)}}}}, "Pod finished"},
+		"failed while it is watched":         {[]read{{pod: running, watched: []watch.Event{{Type: watch.Modified, Object: livePod("web", "one", corev1.PodFailed)}}}}, "Pod finished"},
+		"finished before it was watched":     {[]read{{pod: livePod("web", "one", corev1.PodSucceeded)}}, "Pod finished"},
+		"deleted, and its containers ended":  {[]read{{pod: running, watched: []watch.Event{{Type: watch.Modified, Object: stopped}}}}, "Pod deleted"},
+		"deleted, and its containers failed": {[]read{{pod: killed}}, "Pod deleted"},
+		"deleted while the watch broke":      {[]read{{pod: running}, {err: gone}}, "Pod deleted"},
+		"replaced while the watch broke":     {[]read{{pod: running}, {pod: livePod("web", "two", corev1.PodRunning)}}, "Pod deleted"},
+		"replaced while it is watched":       {[]read{{pod: running, watched: []watch.Event{{Type: watch.Added, Object: livePod("web", "two", corev1.PodRunning)}}}}, "Pod deleted"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, _, err := follow(t, c.reads...)

@@ -190,12 +190,13 @@ func pathRefused(err error) bool {
 	return diag.ClassifyError(err, false).PathRefused || strings.HasPrefix(text, "error upgrading connection: ") && strings.HasSuffix(text, ": "+diag.PathRefused)
 }
 
-// goneBy says how the pod uid is gone, by what the API server has under its name.
+// goneBy says how the pod uid is gone, by what the API server has under its name. One that is deleted ends its containers first, and has not finished by itself.
 func goneBy(pod *corev1.Pod, uid types.UID) error {
+	ended := pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed
 	switch {
-	case pod.UID != uid:
+	case pod.UID != uid, ended && pod.DeletionTimestamp != nil:
 		return errPodDeleted
-	case pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed:
+	case ended:
 		return errPodFinished
 	default:
 		return nil
