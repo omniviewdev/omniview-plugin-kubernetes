@@ -111,8 +111,8 @@ function FolderView({ context, folder }: PageProps & { readonly folder: Folder }
 
 function Kustomize({ context }: PageProps) {
   const [added, setAdded] = useState(0), adding = useAdding(context, () => { setAdded(last => last + 1); });
-  const { plugin, route: { params: { folder: id } } } = context, { last: folders, fault, reading } = useAnswer(plugin, 'kustomize.folders', nowhere, foldersIn, `${useReturns()} ${added}`), folder = folders?.find(one => one.id === id);
-  useEffect(() => { if (folders) tellFolders(folders); }, [folders]);
+  const { plugin, route: { params: { folder: id } } } = context, { last: folders, fault, reading, from } = useAnswer(plugin, 'kustomize.folders', nowhere, foldersIn, `${useReturns()} ${added}`), folder = folders?.find(one => one.id === id);
+  useEffect(() => { if (folders) tellFolders(folders, from); }, [folders, from]);
   if (!id) return <Folders adding={adding} folders={folders} fault={fault} />;
   if (folder && !folder.problem) return <FolderView key={id} context={context} folder={folder} />;
   return <ViewFrame label="Kustomize" header={<PageHeader title={folder?.name ?? 'Kustomize'} tile={{ icon: 'layers', tone: 'blue' }} path={[{ label: 'Kustomize', onSelect: () => { context.openPage?.({ page: KUSTOMIZE_PAGE, params: {} }); } }, { label: folder?.name ?? 'Folder' }]} />}>
