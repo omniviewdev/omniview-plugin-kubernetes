@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -945,4 +946,60 @@ func TestAHookWithARandomNameIsNotNew(t *testing.T) {
 		again := l.plans(upgradeOptions(), ofRepository(""))["hooks"].([]any)[0].(map[string]any)
 		expect(t, []any{again["versus"], again["was"], again["name"] == before}, []any{want, before, false})
 	}
+}
+
+// originOf is the source that was remembered of a revision.
+func (a *api) originOf(revision int) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for key, home := range a.origins {
+		if number, uid, _ := strings.Cut(key, " "); number == strconv.Itoa(revision) && uid != "" {
+			return home.ID
+		}
+	}
+	return ""
+}
+
+// A release keeps the source of the revision that it has, and never that of one which it has no more.
+func TestARevisionHasTheSourceOfItsOwnChart(t *testing.T) {
+	mine := host.Home{ID: "repo:mine", Mark: "m"}
+	begins := func(t *testing.T, o Options, asked Upgrade) (*upgradeLab, map[string]any) {
+		l := newUpgradeLab(t, nil)
+		plan := l.plans(o, asked)
+		base := l.Operations.plans[len(l.Operations.plans)-1].base
+		l.TookFrom(base.revision, base.uid, mine)
+		return l, plan
+	}
+	t.Run("another source", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			l, plan := begins(t, upgradeOptions(), ofRepository(""))
+			expect(t, l.does(plan)["state"], succeeded)
+			expect(t, []string{l.originOf(2), l.originOf(3)}, []string{"repo:mine", "repo:lab"})
+		})
+	})
+	t.Run("the chart of the release", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			l, plan := begins(t, upgradeOptions(), Upgrade{Source: Source{Kind: FromRelease}})
+			expect(t, l.does(plan)["state"], succeeded)
+			expect(t, l.originOf(3), "repo:mine")
+		})
+	})
+	t.Run("no known source", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			l, plan := begins(t, upgradeOptions(), Upgrade{Source: Source{Kind: FromRegistry, ChartRef: host.ChartRef{Reference: "oci://ghcr.test/x/web", Version: "2.0.0"}}})
+			expect(t, l.does(plan)["state"], succeeded)
+			expect(t, l.originOf(3), "")
+		})
+	})
+	t.Run("a rollback after a failure", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			o := upgradeOptions()
+			o.OnFailure = RollBack
+			l, plan := begins(t, o, ofRepository("extra: true"))
+			broken(l)
+			run := l.does(plan)
+			expect(t, []any{run["state"], outcomeOf(run)["rolledBack"], l.status(4)}, []any{failed, "succeeded", "deployed"})
+			expect(t, l.originOf(4), "repo:mine")
+		})
+	})
 }

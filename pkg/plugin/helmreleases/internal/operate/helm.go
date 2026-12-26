@@ -25,6 +25,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/cli-runtime/pkg/resource"
 
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/releases"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/way"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
@@ -92,6 +93,23 @@ type execution struct {
 	who    map[string]*identity // and to which object it is, as the plan or this run left it
 }
 
+// origin is the source of the chart that a run stores. A chart of the release itself has that of the revision which it is
+// taken from.
+func (r *Run) origin(kept string) host.Home {
+	if r.charts == nil {
+		return host.Home{}
+	}
+	switch p := r.plan; {
+	case p.chart.asked != (host.ChartRef{}):
+		return r.charts.Home(p.chart.asked, kept)
+	case p.op == upgrades:
+		return r.charts.Origin(p.base.revision, p.base.uid)
+	case p.op == rollbacks:
+		return r.charts.Origin(p.target.revision, p.target.uid)
+	}
+	return host.Home{}
+}
+
 // work does the whole run. leased ends when the connection is being closed.
 func (r *Run) work(leased context.Context, access way.Changing) {
 	whole, end := context.WithCancel(context.Background())
@@ -147,13 +165,16 @@ func (r *Run) work(leased context.Context, access way.Changing) {
 		}
 		return
 	}
-	if from := r.plan.chart; from.home != "" {
+	from, kept := r.plan.chart, ""
+	if from.home != "" {
 		// The release needs its source for the next upgrade, whatever comes of this run.
-		if err := r.keep(from.keep, from.home, from.Name, from.Version); err != nil {
+		var err error
+		if kept, err = r.keep(from.keep, from.home, from.Name, from.Version); err != nil {
 			r.finish(refused, "sourceNotKept", "The source of the chart could not be kept. Nothing was changed.")
 			return
 		}
 	}
+	r.home = r.origin(kept)
 	r.end(atCheck, passed, "", "")
 	r.change(func() {
 		if r.why == nil {
@@ -490,6 +511,8 @@ func (d recorder) Create(key string, given releaser.Releaser) error {
 	}
 	x.made = true
 	x.change(func() { x.status, x.record = r.Info.Status.String(), x.seen.uids[key] })
+	// It counts only while this record says that it is deployed.
+	x.charts.TookFrom(r.Version, string(x.seen.uids[key]), x.home)
 	working.Store(x.record, true) // Another connection can lead to the same cluster.
 	x.end(atRecord, passed, "", "")
 	return nil

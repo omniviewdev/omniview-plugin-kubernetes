@@ -33,7 +33,7 @@ function usePairs(rows: readonly FleetRow[]): readonly Pair[] {
 }
 /** What the sources of this machine have of the charts in these rows. */
 function useSourcesOf(plugin: string, rows: readonly FleetRow[]) {
-  const choices = useChoices(plugin), comparison = useComparison(plugin, usePairs(rows));
+  const choices = useChoices(plugin, rows), comparison = useComparison(plugin, usePairs(rows));
   return { choices, comparison };
 }
 

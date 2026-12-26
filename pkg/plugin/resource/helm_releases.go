@@ -258,6 +258,18 @@ func (c *helmConnection) Chart(ctx context.Context, ref host.ChartRef) (host.Pac
 	return c.provider.helmCharts.Chart(ctx, ref)
 }
 
-func (c *helmConnection) KeepSource(name, address, chart, version string) error {
+func (c *helmConnection) KeepSource(name, address, chart, version string) (string, error) {
 	return helm.KeepSource(name, address, chart, version)
+}
+
+func (c *helmConnection) Home(ref host.ChartRef, kept string) host.Home {
+	return c.provider.helmCharts.Home(ref, kept)
+}
+
+func (c *helmConnection) TookFrom(revision int, uid string, home host.Home) {
+	c.provider.helmCharts.TookFrom(revision, uid, home)
+}
+
+func (c *helmConnection) Origin(revision int, uid string) host.Home {
+	return c.provider.helmCharts.Origin(revision, uid)
 }

@@ -101,6 +101,8 @@ type Release struct {
 	By string
 	// Storage is where Helm keeps it, as an answer says it.
 	Storage string
+	// From is the source of its chart, when Omniview deployed this revision.
+	From host.Home
 	// Also is another release of the same name and namespace, in the other storage. Helm sees only one of them at a time.
 	Also Twin
 }
@@ -123,6 +125,9 @@ func (r Release) Object() map[string]any {
 	if r.Payload == PayloadRead {
 		out["chart"], out["chartVersion"], out["appVersion"] = r.Chart, r.ChartVersion, r.AppVersion
 		out["updated"], out["firstDeployed"], out["description"] = r.Updated, r.FirstDeployed, r.Description
+		if r.From.ID != "" {
+			out["from"] = map[string]any{"source": r.From.ID, "mark": r.From.Mark}
+		}
 		if r.By != "" {
 			out["by"] = r.By
 		}

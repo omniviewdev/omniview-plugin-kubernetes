@@ -93,7 +93,7 @@ func newActionBaselineProvider(t testing.TB) *kubernetesProvider {
 		helmTypes:     helmResourceTypes(),
 	}
 	provider.helmAncillary = helm.NewHelmAncillary(logger)
-	provider.helmCharts = helmcharts.New(chartRegistries)
+	provider.helmCharts = helmcharts.New(chartRegistries, nil)
 	return provider
 }
 

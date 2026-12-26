@@ -291,7 +291,7 @@ it('offers no upgrade from a source that may have another chart of the name, unt
   expect(sources().textContent.replaceAll('\u00a0', ' ')).toContain('Does not have 1.0.0');
   fireEvent.click(within(sources()).getByRole('button', { name: 'Use two' }));
   await answers();
-  expect(host.saved).toEqual({ version: 1, entries: { eu: { 'shop/checkout': { chart: 'web', source: 'repo:two', mark: 'mark-of-two' } } } });
+  expect(host.saved).toEqual({ version: 1, entries: { eu: { 'shop/checkout': { chart: 'web', source: 'repo:two', mark: 'mark-of-two', at: 3, first: '2026-12-01T08:00:00.000Z' } } } });
   expect(JSON.stringify(host.saved)).not.toContain('two.test');
   expect(said()).toContain('1 update · 1 major · 1 source?');
   page.unmount();
@@ -315,6 +315,47 @@ it('offers no upgrade from a source that may have another chart of the name, unt
   fireEvent.click(screen.getByRole('button', { name: 'Forget choice' }));
   await answers();
   expect(host.saved).toEqual({ version: 1, entries: {} });
+});
+
+it('knows the source of what Omniview installed, and keeps no choice for a release that was made anew', async () => {
+  const at = { firstDeployed: '2026-12-20T08:00:00Z' }, connections = connectionsOf(connection('eu', 'connected'));
+  const one = { ...lab, id: 'repo:one', installed: found('1.1.0', 'minor') }, two = { ...lab, id: 'repo:two', mark: 'mark-of-two', installed: found('4.0.0', 'major', { listed: false }) };
+  const offered = async () => { open('helm-updates', connections.handle); await answers(); unfold('web'); const link = screen.queryByRole('link', { name: /Review upgrade of/ })?.getAttribute('aria-label') ?? undefined; return link?.split(' ').at(-1); };
+  host.sources = [one, two];
+  host.rows = { eu: [release('checkout', { ...at, from: { source: 'repo:two', mark: 'mark-of-two' } })] };
+  expect(await offered()).toBe('4.0.0');
+  cleanup();
+  // A failed attempt after it, or another client: the plugin says nothing of that revision.
+  host.rows = { eu: [release('checkout', at)] };
+  expect(await offered()).toBe('1.1.0');
+  cleanup();
+  host.saved = { version: 1, entries: { eu: { 'shop/checkout': { chart: 'web', source: 'repo:two', mark: 'mark-of-two', first: '2026-12-20T08:00:00.000Z' } } } };
+  expect(await offered()).toBe('4.0.0');
+  cleanup();
+  // It was upgraded from the other one since.
+  host.rows = { eu: [release('checkout', { ...at, from: { source: 'repo:one', mark: 'm' } })] };
+  expect(await offered()).toBe('1.1.0');
+  // Nobody knows for which revision that choice was, so it is passed over and stays.
+  expect(host.saved).toMatchObject({ entries: { eu: { 'shop/checkout': { source: 'repo:two' } } } });
+  cleanup();
+  const chosen = { version: 1, entries: { eu: { 'shop/checkout': { chart: 'web', source: 'repo:two', mark: 'mark-of-two', at: 5, first: '2026-12-20T08:00:00.000Z' } } } };
+  const from = { source: 'repo:one', mark: 'm' };
+  // A page that still shows an older revision ends no choice of a newer one, and neither does that revision itself.
+  for (const revision of [4, 5]) {
+    host.saved = chosen;
+    host.rows = { eu: [release('checkout', { ...at, revision, from })] };
+    expect(await offered()).toBe('4.0.0');
+    expect(host.saved).toBe(chosen);
+    cleanup();
+  }
+  // A later one ends it for good, also when the next one says nothing.
+  host.rows = { eu: [release('checkout', { ...at, revision: 6, from })] };
+  expect(await offered()).toBe('1.1.0');
+  expect(host.saved).toEqual({ version: 1, entries: {} });
+  cleanup();
+  host.saved = chosen;
+  host.rows = { eu: [release('checkout', { firstDeployed: '2026-12-23T08:00:00Z' })] };
+  expect(await offered()).toBe('1.1.0');
 });
 
 it('opens several reviews one by one', async () => {

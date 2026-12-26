@@ -6,8 +6,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
-	"time"
 
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 
@@ -102,12 +100,24 @@ func (m *Module) configured() ([]source, error) {
 		paths = append(paths, r.Index)
 		out = append(out, source{id: repositoryPrefix + r.Name, label: plain(r.Label, 253), name: r.Name, path: r.Index, address: r.Address, mark: r.Mark})
 	}
+	whole := true
 	if m.registries != nil {
-		for _, r := range m.registries() {
+		var own []Registry
+		own, whole = m.registries()
+		for _, r := range own {
 			registry(r.ID, r.Name, r.Address)
 		}
 	}
 	m.indexes.keep(paths)
+	registries := make([]string, 0, len(out))
+	for _, s := range out {
+		if s.registry() {
+			registries = append(registries, s.id)
+		}
+	}
+	if whole { // What cannot be read for a moment was not removed.
+		m.tags.only(registries)
+	}
 	return out, nil
 }
 
@@ -215,47 +225,4 @@ func (m *Module) fetch(ctx context.Context, p place) (host.Package, error) {
 		return helm.FetchChart(ctx, host.ChartRef{Reference: p.source.reference(p.Name), Version: p.Version})
 	}
 	return helm.FetchIndexed(ctx, host.ChartRef{Repository: p.source.name, Chart: p.Name, Version: p.Version, Mark: p.source.mark}, p.url, p.digest)
-}
-
-// tags holds what registries listed for a short time: a page asks again whenever it opens.
-type tags struct {
-	mu    sync.Mutex
-	known map[string]listed
-}
-
-type listed struct {
-	versions []string
-	partial  bool
-	until    time.Time
-}
-
-const (
-	tagsFor  = time.Minute
-	tagsKept = 6 * time.Hour // For what does not ask the registry.
-	maxKnown = 64
-)
-
-func (t *tags) of(ctx context.Context, reference string) (listed, error) {
-	now := time.Now()
-	t.mu.Lock()
-	found, ok := t.known[reference]
-	t.mu.Unlock()
-	if ok && now.Before(found.until) {
-		return found, nil
-	}
-	versions, partial, err := helm.RegistryVersions(ctx, reference)
-	if err != nil {
-		return listed{}, err
-	}
-	found = listed{versions, partial, now.Add(tagsFor)}
-	if partial { // The rest may come with the next question.
-		return found, nil
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.known == nil || len(t.known) >= maxKnown {
-		t.known = make(map[string]listed)
-	}
-	t.known[reference] = found
-	return found, nil
 }

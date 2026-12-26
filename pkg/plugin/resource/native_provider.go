@@ -13,6 +13,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/credentials"
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
 	"github.com/omniview/kubernetes/pkg/plugin/helmcharts"
+	"github.com/omniview/kubernetes/pkg/plugin/helmsources"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
@@ -145,7 +146,7 @@ func newKubernetesProvider(logger *zap.SugaredLogger, retireMetrics func(string)
 		logger:          logger,
 	}
 	provider.helmAncillary = helm.NewHelmAncillary(logger)
-	provider.helmCharts = helmcharts.New(chartRegistries)
+	provider.helmCharts = helmcharts.New(chartRegistries, helmsources.OpenStore)
 	helm.ListVersions(provider.helmCharts.ListVersions)
 	controller, err := resourcev2.NewController(resourcev2.Config[clients.ClientSet]{
 		DynamicSources:          true,

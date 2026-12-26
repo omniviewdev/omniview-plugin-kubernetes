@@ -15,7 +15,7 @@ import type { Choices } from './choices';
 import type { Fleet } from './clusters';
 import { holdRefusal, type Holds } from './holds';
 import { releaseIn, reviewIn } from './links';
-import { countOf, groupLines, isNewer, refOf, updateRows, type Offer, type Source, type UpdateGroup, type UpdateLine, type UpdateRow, type Verdict } from './newer';
+import { countOf, groupLines, isByHand, isNewer, refOf, updateRows, type Offer, type Source, type UpdateGroup, type UpdateLine, type UpdateRow, type Verdict } from './newer';
 import { HoldNotice, emptyOf, factsOf, isWhole, useClusters } from './parts';
 import { clusterCell, clusterText, pressLink, releaseVisual, tile, type Columns } from './releases';
 import type { FleetRow } from './rows';
@@ -102,7 +102,7 @@ function OffersPanel({ plugin, rows, now, sources, fetched, choices, close }: { 
       {fault !== undefined && <Notice tone="error" live="status" title={fault} />}
       <ListRows label="Sources" rows={first.offers.map(line)} />
       <Stack direction="row" align="center" gap={8}>
-        {rows.some(row => choices.chosenFor(row) !== undefined) && <Button size="compact" icon="undo" onClick={() => { use(undefined); }}>Forget choice</Button>}
+        {rows.some(row => isByHand(choices.chosenFor(row))) && <Button size="compact" icon="undo" onClick={() => { use(undefined); }}>Forget choice</Button>}
         {review && <Link to={review.to}>Review upgrade…</Link>}
         {chart && <Link to={chart}>Open chart</Link>}
       </Stack>

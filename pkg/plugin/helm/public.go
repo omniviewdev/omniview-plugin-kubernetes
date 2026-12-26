@@ -74,14 +74,14 @@ var keeping sync.WaitGroup
 
 // KeepSource puts a source that Artifact Hub names into the plugin's own list. When what is stored of it does not have the
 // chart in this version, its index is fetched, or its registry asked for the versions, behind the back of whoever waits
-// for an install.
-func KeepSource(name, address, chart, version string) error {
+// for an install. It answers the id of the source.
+func KeepSource(name, address, chart, version string) (string, error) {
 	if _, err := publicTarget(address); err != nil {
-		return err
+		return "", err
 	}
 	id, err := sourceList.Keep(strings.TrimSpace(name), address, chart)
 	if err != nil {
-		return err
+		return "", err
 	}
 	source, indexed := strings.CutPrefix(id, "repo:")
 	keeping.Go(func() {
@@ -93,5 +93,5 @@ func KeepSource(name, address, chart, version string) error {
 		}
 		_, _ = sourceList.Refresh(ctx, id) // It has a limit of its own, and the list says what came of it.
 	})
-	return nil
+	return id, nil
 }

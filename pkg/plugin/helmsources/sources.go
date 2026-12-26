@@ -75,16 +75,19 @@ type Manager struct {
 // noCredential asks with the login that is configured.
 var noCredential = auth.EmptyCredential
 
+// OpenStore opens the folder of the plugin's own files.
+func OpenStore() (*os.Root, error) {
+	root, err := state.OpenPluginRoot(pluginid.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	return state.OpenDirectory(root, "store", true)
+}
+
 func New(options Options) *Manager {
 	if options.Store == nil {
-		options.Store = func() (*os.Root, error) {
-			root, err := state.OpenPluginRoot(pluginid.ID)
-			if err != nil {
-				return nil, err
-			}
-			defer func() { _ = root.Close() }()
-			return state.OpenDirectory(root, "store", true)
-		}
+		options.Store = OpenStore
 	}
 	return &Manager{options: options, store: store{open: options.Store}, reading: make(chan struct{}, 1), progress: map[string]string{}, counts: map[string]counted{}, heldBack: map[string]allowance{}, changed: make(chan struct{})}
 }
@@ -258,19 +261,17 @@ func (m *Manager) find(id string) (configured, stored, error) {
 // Registry is a registry of the list. Its address is one to show.
 type Registry struct{ ID, Name, Address string }
 
-// Registries are those of both lists.
-func (m *Manager) Registries() []Registry {
+// Registries are those of both lists that could be read. whole says that these are all.
+func (m *Manager) Registries() (out []Registry, whole bool) {
 	list, _, err := m.all()
-	if err != nil {
-		return nil
-	}
-	out := []Registry{}
+	_, own := m.store.read()
+	whole = err == nil && (own == nil || missingStore(m.options.Store))
 	for _, source := range list {
 		if source.kind == registryKind {
 			out = append(out, Registry{source.id, source.entry.Name, source.shown()})
 		}
 	}
-	return out
+	return out, whole
 }
 
 // Whole answers the address of a chart in a registry for one that begins with the id of a source, in which a part of the

@@ -123,8 +123,11 @@ type Run struct {
 	// undo is the rollback that followed a failure. It never locks this run, so this one may ask it while it is locked.
 	undo *Run
 	// sees is the shared watches of the connection. rolls follows the Pods with them, and rollout is what it saw last.
-	sees    cluster.Connection
-	keep    func(name, address, chart, version string) error // host.Charts.KeepSource
+	sees cluster.Connection
+	keep func(name, address, chart, version string) (string, error) // host.Charts.KeepSource
+	// charts knows where charts come from. home is the source of the one that this run stores.
+	charts  host.Charts
+	home    host.Home
 	rolls   *rolls
 	rollout map[string]any
 	// logs are the last lines of what failed. Only Logs tells them. forgets says that no more are kept.

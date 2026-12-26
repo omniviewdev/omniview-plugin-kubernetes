@@ -11,13 +11,13 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 )
 
-func chartRegistries() []helmcharts.Registry {
-	known := helm.Registries()
+func chartRegistries() ([]helmcharts.Registry, bool) {
+	known, whole := helm.Registries()
 	out := make([]helmcharts.Registry, len(known))
 	for i, one := range known {
 		out[i] = helmcharts.Registry(one)
 	}
-	return out
+	return out, whole
 }
 
 // helmPluginActions are what a person does with charts and their sources with no connection. Both belong to this machine.

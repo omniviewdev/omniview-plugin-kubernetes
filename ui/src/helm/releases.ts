@@ -15,7 +15,7 @@ export const RELEASE_TYPE = 'helm:releases';
 const NAMES = 'helm.release.index', PLAIN = 'helm.release', HEALTH = 'helm.release.health', DETAIL = 'helm.release.detail', LIVE = 'helm.release.live';
 export const RELEASE_VISUAL = typeVisualKey(PROVIDER, RELEASE_TYPE);
 export const projection: BindingProjection = {
-  fields: ['/metadata/name', '/metadata/namespace', '/revision', '/status', '/payload', '/problem', '/description', '/note', '/chart', '/chartVersion', '/appVersion', '/updated', '/firstDeployed', '/health', '/installedIn', '/stale'],
+  fields: ['/metadata/name', '/metadata/namespace', '/revision', '/status', '/payload', '/problem', '/description', '/note', '/chart', '/chartVersion', '/appVersion', '/updated', '/firstDeployed', '/health', '/installedIn', '/stale', '/storage', '/also', '/from'],
 };
 
 const allNamespaces = { dimension: 'namespace', match: 'any' } as const;

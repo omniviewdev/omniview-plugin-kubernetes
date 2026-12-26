@@ -6,7 +6,7 @@ import { unknown, type ReleaseRow } from '../views/facts';
 import { nothingChosen } from '../wizard';
 
 import { chartIn, installIn, reviewIn, reviewTarget } from './links';
-import { choiceId, groupLines, homeOf, homesOf, newerIn, sourcesIn, updateOf, updateRows, type Offer, type Source } from './newer';
+import { choiceId, groupLines, homeOf, homesOf, newerIn, sourcesIn, tookId, updateOf, updateRows, type Offer, type Source } from './newer';
 import { behindIn, chartLines, clustersOf, fleetRows, grouped, type Cluster, type Reading } from './rows';
 import { compareVersions } from './semver';
 
@@ -108,6 +108,14 @@ it('never takes another source in the place of the chosen one', () => {
   const silent = source('gone', undefined, { state: 'failed', offers: new Map(), mark: 'm' });
   expect(updateOf(row('web'), [...only, silent], chosen)).toMatchObject({ verdict: 'Unknown', from: undefined });
 });
+it('takes the source that Omniview took the chart from, and lets the versions decide where that is gone', () => {
+  const took = tookId({ id: 'b', mark: '' }), foreign = { step: 'Major' as const, newest: '9.0.0', listed: false }, mine = source('a', offer('a'));
+  // Nobody has to choose, and nobody did.
+  expect(updateOf(row('web'), [mine, source('b', offer('b', foreign))], took)).toMatchObject({ verdict: 'Major', from: { source: 'b' }, chosen: false });
+  expect(updateOf(row('web'), [mine], took)).toMatchObject({ verdict: 'Minor', from: { source: 'a' } });
+  // It is there and cannot be read: no other one takes its place.
+  expect(updateOf(row('web'), [mine, source('b', undefined, { state: 'failed', offers: new Map() })], took)).toMatchObject({ verdict: 'Unknown', from: undefined });
+});
 it('counts a registry with the installed version among those that it could be', () => {
   const tagged = source('oci:r', offer('oci:r', { listed: false }), { state: 'registry' }), both = [source('a', offer('a')), tagged];
   expect(updateOf(row('web'), both)).toMatchObject({ verdict: 'Several sources', from: undefined });
@@ -164,6 +172,8 @@ it('offers what a registry has whose versions somebody looked at, and calls no c
   const tagged = registry(offer('oci:r', { listed: false }));
   expect(updateOf(row('web'), [source('a'), tagged])).toMatchObject({ verdict: 'Source?', from: undefined });
   expect(updateOf(row('web'), [source('a'), tagged], choiceId(tagged))).toMatchObject({ verdict: 'Minor', from: { source: 'oci:r' }, chosen: true });
+  // It has the version and nothing newer: it was found, and nobody knows whether it is from there.
+  expect(updateOf(row('web'), [source('a'), registry(offer('oci:r', { listed: false, step: 'Up to date', newest: '1.0.0' }))]).verdict).toBe('Unknown');
   expect(updateOf(row('web'), [source('a', offer('a')), registry()]).verdict).toBe('Minor');
 });
 

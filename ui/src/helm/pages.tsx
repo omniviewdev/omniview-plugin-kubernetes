@@ -106,8 +106,8 @@ export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks
   // Of this release alone: a read of all runs would take the place of the one that its other pages make.
   const { run } = useRun(useMemo(() => runOfRelease(plugin, id, { namespace, name }), [plugin, id, namespace, name]), reach), working = isActive(run);
   // An upgrade starts from what is deployed, whatever a failed attempt after it had.
-  const base = read?.head.status === 'Uninstalled' ? undefined : read && (read.deployed ?? read.head), chart = base?.chart, version = base?.version, app = base?.app, revision = base?.number, status = base?.status, firstDeployed = read?.record.firstDeployed;
-  const installed = useMemo(() => chart && version && revision && status ? [{ namespace, name, chart, version, app, revision, status, firstDeployed }] : nothing, [namespace, name, chart, version, app, revision, status, firstDeployed]);
+  const base = read?.head.status === 'Uninstalled' ? undefined : read && (read.deployed ?? read.head), chart = base?.chart, version = base?.version, app = base?.app, revision = base?.number, status = base?.status, firstDeployed = read?.record.firstDeployed, origin = base?.origin;
+  const installed = useMemo(() => chart && version && revision && status ? [{ namespace, name, chart, version, app, revision, status, firstDeployed, origin }] : nothing, [namespace, name, chart, version, app, revision, status, firstDeployed, origin?.id, origin?.mark]);
   const newerOf = useNewer(plugin, id, installed), newer = useMemo(() => installed[0] && newerOf(installed[0]), [newerOf, installed]);
   const { holdLine } = useOwnHolds(plugin, id, reading.state === 'live' && installed[0]?.status === 'Deployed' ? installed : undefined), held = installed[0] && holdLine(installed[0]);
   const usage = useUsage(plugin, subject, read, !given.tab || given.tab === 'overview');

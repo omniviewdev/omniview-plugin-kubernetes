@@ -10,6 +10,7 @@ package helmcharts
 
 import (
 	"context"
+	"os"
 	"slices"
 	"strings"
 
@@ -59,16 +60,20 @@ type Options[T any] struct {
 
 // Module holds the parsed indexes and the packages that were opened last. All connections share it: charts are the same for each.
 type Module struct {
-	registries func() []Registry
+	registries func() ([]Registry, bool)
 	indexes    indexes
-	tags       tags
+	tags       *tags
+	origins    *origins
 	packages   packages
 	hub        *hub
 	outlines   outlines
 }
 
-// New returns the module. registries lists the registries that the plugin keeps itself. It can be missing.
-func New(registries func() []Registry) *Module { return &Module{registries: registries, hub: newHub()} }
+// New returns the module. registries lists the registries that the plugin keeps itself and says whether these are all, and store opens the folder of its
+// files. Both can be missing.
+func New(registries func() ([]Registry, bool), store func() (*os.Root, error)) *Module {
+	return &Module{registries: registries, tags: newTags(store), origins: newOrigins(store), hub: newHub()}
+}
 
 // ListVersions asks a registry which versions of a chart it has, and holds them for what asks nobody.
 func (m *Module) ListVersions(ctx context.Context, reference string) {

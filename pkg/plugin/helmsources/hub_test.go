@@ -175,6 +175,9 @@ func TestWithoutItsFileNoAddressIsTrusted(t *testing.T) {
 	require.True(t, w.m.Access("oci://ghcr.test/org/web").Stranger)
 	require.False(t, w.m.Access("oci://typed.test/org/web").Stranger)
 	require.True(t, w.m.Access("oci://typed.test/org/web").Login)
+	registries, whole := w.m.Registries()
+	require.False(t, whole)
+	require.Equal(t, []Registry{{"oci:typed.test/org", "typed", "oci://typed.test/org"}}, registries)
 }
 
 // A registry does not say what it has. So a refresh asks for the versions of each chart that was installed from it.

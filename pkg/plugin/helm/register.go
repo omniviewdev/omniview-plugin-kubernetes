@@ -48,8 +48,8 @@ var listVersions atomic.Pointer[func(context.Context, string)]
 // ListVersions sets what lists the versions of a chart in a registry, when that is refreshed.
 func ListVersions(list func(ctx context.Context, reference string)) { listVersions.Store(&list) }
 
-// Registries are those of the list of chart sources, with an address to show.
-func Registries() []helmsources.Registry { return sourceList.Registries() }
+// Registries are those of the list of chart sources, with an address to show, and whether that list is whole.
+func Registries() ([]helmsources.Registry, bool) { return sourceList.Registries() }
 
 // SourceActions are what a person does with the list of chart sources. No connection is needed for them.
 func SourceActions() *resource.PluginActionRegistration { return sourceList.Actions() }
