@@ -17,6 +17,8 @@ import (
 	"time"
 )
 
+const some Work = "test"
+
 var kept [][]byte
 
 // work does what its input names.
@@ -70,11 +72,11 @@ func work(p *Process, input []byte) []byte {
 }
 
 func TestMain(m *testing.M) {
-	if Main(work) {
+	if some.Main(work) {
 		return
 	}
 	if len(os.Args) == 2 && os.Args[1] == "holder" { // A program that is killed while its process works.
-		_, _ = Run(context.Background(), small, []byte("endless"), func(_ context.Context, pid []byte) ([]byte, error) { fmt.Println(string(pid)); return nil, nil })
+		_, _ = some.Run(context.Background(), small, []byte("endless"), func(_ context.Context, pid []byte) ([]byte, error) { fmt.Println(string(pid)); return nil, nil })
 		return
 	}
 	if len(os.Args) == 2 && strings.HasPrefix(os.Args[1], "unwatched-") {
@@ -91,13 +93,13 @@ func nothing(context.Context, []byte) ([]byte, error) { return nil, nil }
 func TestAProcessHasNothingOfTheProgram(t *testing.T) {
 	t.Setenv("KUBECONFIG", "canary")
 	t.Setenv("OMNIVIEW_TOKEN", "canary")
-	out, err := Run(t.Context(), small, []byte("environment"), nothing)
+	out, err := some.Run(t.Context(), small, []byte("environment"), nothing)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for line := range strings.Lines(string(out)) {
 		switch name, _, _ := strings.Cut(strings.TrimSpace(line), "="); name {
-		case "GOTRACEBACK", "GOMAXPROCS", "GORACE", "SYSTEMROOT", argument:
+		case "GOTRACEBACK", "GOMAXPROCS", "GORACE", "SYSTEMROOT", some.argument():
 		default:
 			t.Errorf("the process has %s", line)
 		}
@@ -114,14 +116,14 @@ func TestALimitEndsTheProcessAlone(t *testing.T) {
 		"steps": {small, Memory}, "block": {small, Memory}, "deep": {small, Memory}, "output": {small, Output}, "asks": {small, Output}, "endless": {quick, Time}, "prints": {small, Crash},
 	} {
 		start := time.Now()
-		_, err := Run(t.Context(), c.limits, []byte(name), nothing)
+		_, err := some.Run(t.Context(), c.limits, []byte(name), nothing)
 		var ended *Ended
 		if !errors.As(err, &ended) || ended.Why != c.why || string(ended.Note) != name || strings.Contains(err.Error(), "canary") {
 			t.Errorf("%s: %v %+v", name, err, ended)
 		}
 		t.Log(name, time.Since(start).Round(time.Millisecond))
 	}
-	if out, err := Run(t.Context(), small, []byte("echo here"), nothing); err != nil || string(out) != "here" {
+	if out, err := some.Run(t.Context(), small, []byte("echo here"), nothing); err != nil || string(out) != "here" {
 		t.Errorf("%s %v", out, err)
 	}
 }
@@ -133,7 +135,7 @@ func TestNothingOfItIsPrinted(t *testing.T) {
 	}
 	stdout, stderr := os.Stdout, os.Stderr
 	os.Stdout, os.Stderr = w, w
-	_, err = Run(t.Context(), small, []byte("prints"), nothing)
+	_, err = some.Run(t.Context(), small, []byte("prints"), nothing)
 	os.Stdout, os.Stderr = stdout, stderr
 	_ = w.Close()
 	printed, _ := io.ReadAll(r)
@@ -147,7 +149,7 @@ func TestACancelEndsTheProcess(t *testing.T) {
 	defer cancel()
 	var pid int
 	start := time.Now()
-	_, err := Run(ctx, small, []byte("endless"), func(_ context.Context, body []byte) ([]byte, error) {
+	_, err := some.Run(ctx, small, []byte("endless"), func(_ context.Context, body []byte) ([]byte, error) {
 		pid, _ = strconv.Atoi(string(body))
 		time.AfterFunc(200*time.Millisecond, cancel)
 		return nil, nil
@@ -159,7 +161,7 @@ func TestACancelEndsTheProcess(t *testing.T) {
 
 func TestAnErrorOfAnAnswerEndsTheProcess(t *testing.T) {
 	mine := errors.New("mine")
-	if _, err := Run(t.Context(), small, []byte("pid"), func(context.Context, []byte) ([]byte, error) { return nil, mine }); !errors.Is(err, mine) {
+	if _, err := some.Run(t.Context(), small, []byte("pid"), func(context.Context, []byte) ([]byte, error) { return nil, mine }); !errors.Is(err, mine) {
 		t.Error(err)
 	}
 }
@@ -191,9 +193,7 @@ func TestAProcessEndsWithTheProgram(t *testing.T) {
 }
 
 func TestAProgramThatDoesNotCallMainStartsNothing(t *testing.T) {
-	ready.Store(false)
-	defer ready.Store(true)
-	if _, err := Run(t.Context(), small, nil, nothing); !errors.Is(err, ErrUnavailable) {
+	if _, err := Work("unknown").Run(t.Context(), small, nil, nothing); !errors.Is(err, ErrUnavailable) {
 		t.Error(err)
 	}
 }

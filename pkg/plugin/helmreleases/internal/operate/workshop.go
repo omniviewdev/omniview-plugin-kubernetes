@@ -20,13 +20,16 @@ import (
 	"k8s.io/client-go/discovery/cached/memory"
 	"k8s.io/client-go/rest"
 
-	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/confined"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/confined"
 )
 
 // Everything that a chart can make endless is done in a process of its own: unpacking it, merging and checking the
 // values, rendering, and reading what came out. The process has no login. It gets what the plan knows, asks for what
 // templates look up, and answers a revision that is ready to be compared.
+
+// chartWork is what Worker does.
+const chartWork confined.Work = "charts"
 
 // chartLimits are what one plan may take for its chart. The largest public charts take about 130 MiB
 // and half a second.
@@ -45,7 +48,7 @@ const (
 // Worker does the work of the process that a plan starts. It is the first call of the program, and answers false when
 // this is the program itself.
 func Worker() bool {
-	return confined.Main(func(p *confined.Process, input []byte) []byte { return makes(p, input) })
+	return chartWork.Main(func(p *confined.Process, input []byte) []byte { return makes(p, input) })
 }
 
 // program is what the process knows of the one that started it.
@@ -473,7 +476,7 @@ type end struct {
 }
 
 // runConfined starts the process. Most tests do its work without one.
-var runConfined = confined.Run
+var runConfined = chartWork.Run
 
 // confineTask has a process of its own do a task. It answers what that made with its size, or the limit that it reached.
 func confineTask(ctx context.Context, t *task, answers func(context.Context, []byte) ([]byte, error)) (*made, int, *end, error) {

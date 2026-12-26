@@ -78,7 +78,7 @@ func connectNativeActionTestProvider(t testing.TB, ctx context.Context, provider
 	t.Helper()
 	var ofPlugin *resourcev2.PluginActionRegistration
 	if provider.helmCharts != nil {
-		ofPlugin = provider.helmPluginActions()
+		ofPlugin = provider.pluginActions()
 	}
 	controller, err := resourcev2.NewController(resourcev2.Config[clients.ClientSet]{
 		Catalog:             provider.catalog,

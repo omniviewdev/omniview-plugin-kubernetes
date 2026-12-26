@@ -383,6 +383,22 @@
       ]
     },
     {
+      "name": "kubernetes.kustomize.action",
+      "files": [
+        "pkg/plugin/resource/kustomize.go"
+      ],
+      "attributes": [
+        "action",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "outcome",
+        "plugin"
+      ]
+    },
+    {
       "name": "kubernetes.logs.replay.count",
       "files": [
         "pkg/plugin/logs/kind.go"

@@ -591,6 +591,12 @@ spans:
     sampling: always_keep_errors
     sources: [plugin]
     attributes: [error.class, error.reason, error.type, k8s.reason, k8s.status_code, leases, omniview.resource.kind_class, outcome, trigger, wait_ms]
+  kubernetes.kustomize.action:
+    owner: kubernetes
+    expires: never
+    sampling: always_keep_errors
+    sources: [plugin]
+    attributes: [action, error.class, error.reason, error.type, k8s.reason, k8s.status_code, outcome, plugin]
   kubernetes.logs.replay.count:
     owner: kubernetes
     expires: never

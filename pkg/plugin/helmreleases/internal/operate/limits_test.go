@@ -17,8 +17,8 @@ import (
 	"helm.sh/helm/v4/pkg/release/common"
 	release "helm.sh/helm/v4/pkg/release/v1"
 
-	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/confined"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/releases"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/confined"
 )
 
 func limitedTo(t *testing.T, limits confined.Limits) {

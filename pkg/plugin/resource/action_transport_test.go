@@ -99,7 +99,7 @@ func TestActionCatalogScopesThroughGRPC(t *testing.T) {
 			require.NotEmpty(t, actions)
 			for _, action := range actions {
 				require.Equal(t, sdkaction.ScopePlugin, action.Scope, action.ID)
-				require.Regexp(t, `^helm\.(charts|source)\.`, action.ID, "only what is about this machine needs no connection")
+				require.Regexp(t, `^(helm\.(charts|source)|kustomize)\.`, action.ID, "only what is about this machine needs no connection")
 			}
 		}
 		for _, id := range []string{"kubernetes.server-info.v1", "helm.release.install"} {
