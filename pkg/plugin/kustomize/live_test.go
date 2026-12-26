@@ -74,13 +74,19 @@ func cmpErr(errs ...error) error {
 	return nil
 }
 
-func (f *fakeCluster) Lacks(_ context.Context, _, kind string) (func([]string) bool, error) {
+func (f *fakeCluster) Schema(_ context.Context, _, kind string) (KindSchema, error) {
 	known, ok := f.schemas[kind]
 	if !ok {
 		return nil, errors.New("no schema")
 	}
-	return func(path []string) bool { return !slices.Contains(known, strings.Join(path, ".")) }, nil
+	return namedFields(known), nil
 }
+
+// namedFields are those that a kind has.
+type namedFields []string
+
+func (n namedFields) Lacks(path []string) bool { return !slices.Contains(n, strings.Join(path, ".")) }
+func (namedFields) Fills([]string, any) bool   { return false }
 
 func (f *fakeCluster) Namespaces(context.Context) ([]string, error) {
 	if f.namespaces == nil {
@@ -313,7 +319,7 @@ spec:
   priority: 0
   preemptionPolicy: PreemptLowerPriority
   tolerations: [{key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 300}, {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 300}]
-  volumes: [{name: kube-api-access-x7k2p, projected: {defaultMode: 420}}, {name: extra, emptyDir: {}}]
+  volumes: [{name: kube-api-access-x7k2p, projected: {defaultMode: 420, sources: [{serviceAccountToken: {path: token, expirationSeconds: 3607}}]}}, {name: extra, emptyDir: {}}]
   containers:
   - {name: web, image: "nginx:1", imagePullPolicy: IfNotPresent, terminationMessagePath: /dev/termination-log, terminationMessagePolicy: File, resources: {}, env: [{name: A, value: a}, {name: B, value: SECRETTEXT}], ports: [{containerPort: 80, protocol: TCP}, {containerPort: 81, protocol: TCP}], volumeMounts: [{name: kube-api-access-x7k2p, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}]}
   - {name: miner, image: "evil:1"}

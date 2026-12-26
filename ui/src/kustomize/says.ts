@@ -56,7 +56,7 @@ export function standingsOf(read: readonly Kustomization[], outcomes = unopened)
 export function liveSaid({ change, hidden, to, by }: Pick<FieldChange, 'change' | 'hidden' | 'to' | 'by'>): string | undefined {
   switch (change) {
     case 'goes': return 'Removed by apply';
-    case 'kept': return `Kept · applied by ${by ?? 'others'}`;
+    case 'kept': return by ? `Kept · applied by ${by}` : 'Kept';
     case 'more': return 'Has more';
     case 'onlyLive': return hidden || to === undefined ? 'Only in the cluster' : `Only here: ${to}`;
     case 'unknown': return 'Unknown field';

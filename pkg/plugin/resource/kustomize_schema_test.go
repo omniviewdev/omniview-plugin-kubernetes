@@ -31,3 +31,17 @@ func TestOnlyASchemaThatNamesTheFieldsLacksOne(t *testing.T) {
 		require.Equal(t, want, v.lacks(map[string]any{"$ref": "#/components/schemas/Thing"}, strings.Split(path, "."), 0), path)
 	}
 }
+
+func TestADefaultOfASchemaIsKnownByItsPlaceAndValue(t *testing.T) {
+	const thing = `{"Thing": {"type": "object", "properties": {"spec": {"allOf": [{"$ref": "#/components/schemas/Spec"}], "default": {}}}},
+		"Spec": {"type": "object", "properties": {"color": {"type": "string", "default": "red"}, "name": {"type": "string"}, "parts": {"type": "array", "items": {"type": "object", "properties": {"size": {"type": "integer", "default": 3}}}}}}}`
+	v := &versionSchemas{decoded: map[string]map[string]any{}}
+	require.NoError(t, json.Unmarshal([]byte(thing), &v.components))
+	kind := kindSchema{v, map[string]any{"$ref": "#/components/schemas/Thing"}}
+	for path, value := range map[string]any{"spec": map[string]any{}, "spec.color": "red", "spec.parts.[].size": json.Number("3")} {
+		require.True(t, kind.Fills(strings.Split(path, "."), value), path)
+	}
+	for path, value := range map[string]any{"color": "red", "spec.color": "blue", "spec.name": "", "spec.parts.size": json.Number("3"), "spec.other": "red"} {
+		require.False(t, kind.Fills(strings.Split(path, "."), value), path)
+	}
+}

@@ -1,0 +1,169 @@
+package manifests
+
+import (
+	"bytes"
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+
+	"sigs.k8s.io/yaml"
+)
+
+func yamlOf(t *testing.T, text string) map[string]any {
+	t.Helper()
+	body, err := yaml.YAMLToJSON([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	var out map[string]any
+	if err := decoder.Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// named gives an object the name that every one has.
+func named(object map[string]any) map[string]any {
+	metadata, _ := object["metadata"].(map[string]any)
+	if metadata == nil {
+		metadata = map[string]any{}
+		object["metadata"] = metadata
+	}
+	metadata["name"] = "it"
+	return object
+}
+
+func moreIn(t *testing.T, object Object, stated, live, applied string, defaults Defaults) string {
+	t.Helper()
+	left := 100
+	list := NewThreeList(100, &left)
+	var before map[string]any
+	if applied != "" {
+		before = yamlOf(t, applied)
+	}
+	Masker{Labels: true}.CompareMore(&list, object, named(yamlOf(t, stated)), Own(named(yamlOf(t, live))), before, nil, defaults)
+	var out []string
+	for _, f := range list.Fields {
+		out = append(out, f.Path+" "+f.Change)
+	}
+	slices.Sort(out)
+	return strings.Join(out, "\n")
+}
+
+const oneContainer = "spec: {template: {spec: {containers: [{name: web, image: nginx}]}}}"
+
+// What a person changed by hand can look like what the server writes. Only the kind, the whole place and the value tell them apart.
+func TestWhatOnlyLooksLikeTheServerIsSaid(t *testing.T) {
+	for name, c := range map[string]struct {
+		object                      Object
+		stated, live, applied, want string
+	}{
+		"a container with the name of the token": {Object{APIVersion: "apps/v1", Kind: "Deployment"}, oneContainer,
+			"spec: {template: {spec: {containers: [{name: web, image: nginx}, {name: kube-api-access-other, image: other}]}}}", "", "spec.template.spec.containers[kube-api-access-other] onlyLive"},
+		"the disk of the node under that name": {Object{APIVersion: "v1", Kind: "Pod"}, "spec: {containers: [{name: web, image: nginx}]}",
+			"spec: {volumes: [{name: kube-api-access-other, hostPath: {path: /}}], containers: [{name: web, image: nginx, volumeMounts: [{name: kube-api-access-other, mountPath: /host}]}]}", "",
+			"spec.containers[web].volumeMounts[/host] onlyLive\nspec.volumes[kube-api-access-other] onlyLive"},
+		"the token in a template, where nobody writes it": {Object{APIVersion: "apps/v1", Kind: "Deployment"}, oneContainer,
+			"spec: {template: {spec: {volumes: [{name: kube-api-access-abcde, projected: {sources: [{serviceAccountToken: {path: token}}]}}], containers: [{name: web, image: nginx}]}}}", "", "spec.template.spec.volumes[kube-api-access-abcde] onlyLive"},
+		"a token for somebody else": {Object{APIVersion: "v1", Kind: "Pod"}, "spec: {containers: [{name: web, image: nginx}]}",
+			"spec: {volumes: [{name: kube-api-access-abcde, projected: {sources: [{serviceAccountToken: {path: token, audience: vault}}, {secret: {name: root}}]}}], containers: [{name: web, image: nginx}]}", "", "spec.volumes[kube-api-access-abcde] onlyLive"},
+		"the node of a template": {Object{APIVersion: "apps/v1", Kind: "Deployment"}, oneContainer,
+			"spec: {template: {spec: {nodeName: other-node, nodeSelector: {nodeName: a, storageClassName: b}, containers: [{name: web, image: nginx}]}}}", "",
+			"spec.template.spec.nodeName onlyLive\nspec.template.spec.nodeSelector.nodeName onlyLive\nspec.template.spec.nodeSelector.storageClassName onlyLive"},
+		"keys of a ConfigMap": {Object{APIVersion: "v1", Kind: "ConfigMap"}, "data: {a: b}", "data: {a: b, nodeName: x, storageClassName: x, clusterIP: x, finalizers: x, suspend: 'false', priority: '0', type: Opaque}", "",
+			"data.clusterIP onlyLive\ndata.finalizers onlyLive\ndata.nodeName onlyLive\ndata.priority onlyLive\ndata.storageClassName onlyLive\ndata.suspend onlyLive\ndata.type onlyLive"},
+		"one that goes":               {Object{APIVersion: "v1", Kind: "ConfigMap"}, "data: {a: b}", "data: {a: b, nodeName: x}", "data: {a: b, nodeName: x}", "data.nodeName goes"},
+		"labels":                      {Object{APIVersion: "v1", Kind: "ConfigMap"}, "data: {a: b}", "metadata: {labels: {job-name: x, controller-uid: x, kubernetes.io/metadata.name: x}}\ndata: {a: b}", "", "metadata.labels.controller-uid onlyLive\nmetadata.labels.job-name onlyLive\nmetadata.labels[kubernetes.io/metadata.name] onlyLive"},
+		"secrets of a ServiceAccount": {Object{APIVersion: "v1", Kind: "ServiceAccount", Name: "sa"}, "{}", "secrets: [{name: stolen}]", "", "secrets[stolen] onlyLive"},
+		"a port of the node": {Object{APIVersion: "v1", Kind: "Service"}, "spec: {selector: {a: b}, ports: [{port: 80}]}", "spec: {selector: {a: b, type: ClusterIP}, ports: [{port: 80, protocol: TCP, nodePort: 30080}]}", "",
+			"spec.ports[80/TCP].nodePort onlyLive\nspec.selector.type onlyLive"},
+		"a port of the node that the files gave up": {Object{APIVersion: "v1", Kind: "Service"}, "spec: {type: NodePort, ports: [{port: 80}]}", "spec: {type: NodePort, ports: [{port: 80, protocol: TCP, nodePort: 30080}]}", "spec: {type: NodePort, ports: [{port: 80, nodePort: 30080}]}",
+			"spec.ports[80/TCP].nodePort goes"},
+		"a finalizer of somebody else": {Object{APIVersion: "v1", Kind: "ConfigMap"}, "{}", "metadata: {finalizers: [kubernetes.io/pvc-protection]}", "", "metadata.finalizers onlyLive"},
+		"another value":                {Object{APIVersion: "apps/v1", Kind: "Deployment"}, oneContainer, "spec: {revisionHistoryLimit: 3, template: {spec: {hostNetwork: true, dnsPolicy: Default, containers: [{name: web, image: nginx, imagePullPolicy: Never, tty: true}]}}}", "", "spec.revisionHistoryLimit onlyLive\nspec.template.spec.containers[web].imagePullPolicy onlyLive\nspec.template.spec.containers[web].tty onlyLive\nspec.template.spec.dnsPolicy onlyLive\nspec.template.spec.hostNetwork onlyLive"},
+	} {
+		if got := moreIn(t, c.object, c.stated, c.live, c.applied, nil); got != c.want {
+			t.Errorf("%s:\n%s", name, got)
+		}
+	}
+}
+
+func TestWhatTheServerWritesIsNotSaid(t *testing.T) {
+	const uid, token = "1b4e28ba-2fa1-11d2-883f-0016d3cca427", "{name: kube-api-access-abcde, projected: {defaultMode: 420, sources: [{serviceAccountToken: {path: token, expirationSeconds: 3607}}, {configMap: {name: kube-root-ca.crt, items: [{key: ca.crt, path: ca.crt}]}}, {downwardAPI: {items: [{path: namespace, fieldRef: {apiVersion: v1, fieldPath: metadata.namespace}}]}}]}}"
+	const container = "{name: web, image: nginx, imagePullPolicy: Always, terminationMessagePath: /dev/termination-log, terminationMessagePolicy: File, resources: {limits: {cpu: '1', memory: 1Gi}, requests: {cpu: '1', memory: 1Gi}}, livenessProbe: {httpGet: {path: /, port: 80, scheme: HTTP}, timeoutSeconds: 1, periodSeconds: 10, successThreshold: 1, failureThreshold: 3}, env: [{name: A, valueFrom: {fieldRef: {apiVersion: v1, fieldPath: a}}}]"
+	const asked = "{name: web, image: nginx, resources: {limits: {cpu: '1', memory: 1Gi}, requests: {cpu: '1'}}, livenessProbe: {httpGet: {port: 80}}, env: [{name: A, valueFrom: {fieldRef: {fieldPath: a}}}]}"
+	const pod = "restartPolicy: Always, dnsPolicy: ClusterFirst, schedulerName: default-scheduler, terminationGracePeriodSeconds: 30, securityContext: {}, serviceAccountName: x, serviceAccount: x"
+	for name, c := range map[string]struct {
+		object       Object
+		stated, live string
+	}{
+		"Pod": {Object{APIVersion: "v1", Kind: "Pod"}, "spec: {serviceAccountName: x, containers: [" + asked + "]}",
+			"spec: {" + pod + ", nodeName: n, enableServiceLinks: true, priority: 0, preemptionPolicy: PreemptLowerPriority, tolerations: [{key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 300}], volumes: [" + token + "], containers: [" + container + ", volumeMounts: [{name: kube-api-access-abcde, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}]}]}"},
+		"Deployment": {Object{APIVersion: "apps/v1", Kind: "Deployment"}, "spec: {template: {spec: {serviceAccountName: x, volumes: [{name: c, configMap: {name: c}}], containers: [" + asked + "]}}}",
+			"spec: {replicas: 1, revisionHistoryLimit: 10, progressDeadlineSeconds: 600, strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 25%, maxUnavailable: 25%}}, template: {spec: {" + pod + ", volumes: [{name: c, configMap: {name: c, defaultMode: 420}}], containers: [" + container + "}]}}}"},
+		"CronJob": {Object{APIVersion: "batch/v1", Kind: "CronJob"}, "spec: {jobTemplate: {spec: {template: {spec: {serviceAccountName: x, containers: [" + asked + "]}}}}}",
+			"spec: {concurrencyPolicy: Allow, suspend: false, failedJobsHistoryLimit: 1, successfulJobsHistoryLimit: 3, jobTemplate: {spec: {template: {spec: {" + pod + ", containers: [" + container + "}]}}}}}"},
+		"Job": {Object{APIVersion: "batch/v1", Kind: "Job", Name: "j"}, "spec: {podFailurePolicy: {rules: [{action: Ignore, onPodConditions: [{type: DisruptionTarget}]}]}, template: {metadata: {labels: {a: b}}}}",
+			"metadata: {labels: {a: b, job-name: j}}\nspec: {backoffLimit: 6, completions: 1, parallelism: 1, completionMode: NonIndexed, suspend: false, manualSelector: false, podReplacementPolicy: Failed, selector: {matchLabels: {batch.kubernetes.io/controller-uid: " + uid + "}}, podFailurePolicy: {rules: [{action: Ignore, onPodConditions: [{type: DisruptionTarget, status: 'True'}]}]}, template: {metadata: {labels: {a: b, batch.kubernetes.io/controller-uid: " + uid + ", batch.kubernetes.io/job-name: j, controller-uid: " + uid + ", job-name: j}}}}"},
+		"HorizontalPodAutoscaler": {Object{APIVersion: "autoscaling/v2", Kind: "HorizontalPodAutoscaler"}, "spec: {maxReplicas: 3, behavior: {scaleDown: {stabilizationWindowSeconds: 5, policies: [{type: Pods, value: 1, periodSeconds: 5}]}}}",
+			"spec: {maxReplicas: 3, minReplicas: 1, metrics: [{type: Resource, resource: {name: cpu, target: {type: Utilization, averageUtilization: 80}}}], behavior: {scaleUp: {stabilizationWindowSeconds: 0, selectPolicy: Max, policies: [{type: Pods, value: 4, periodSeconds: 15}, {type: Percent, value: 100, periodSeconds: 15}]}, scaleDown: {selectPolicy: Max, stabilizationWindowSeconds: 5, policies: [{type: Pods, value: 1, periodSeconds: 5}]}}}"},
+		"HorizontalPodAutoscaler v1": {Object{APIVersion: "autoscaling/v1", Kind: "HorizontalPodAutoscaler"}, "spec: {maxReplicas: 3}", "metadata: {annotations: {autoscaling.alpha.kubernetes.io/conditions: x}}\nspec: {maxReplicas: 3, minReplicas: 1, targetCPUUtilizationPercentage: 80}"},
+		"ReplicationController":      {Object{APIVersion: "v1", Kind: "ReplicationController"}, "spec: {template: {metadata: {labels: {a: b}}}}", "metadata: {labels: {a: b}}\nspec: {replicas: 1, selector: {a: b}, template: {metadata: {labels: {a: b}}}}"},
+		"Service":                    {Object{APIVersion: "v1", Kind: "Service"}, "spec: {type: LoadBalancer, ports: [{port: 80}]}", "metadata: {finalizers: [service.kubernetes.io/load-balancer-cleanup]}\nspec: {type: LoadBalancer, clusterIP: 1.1.1.1, clusterIPs: [1.1.1.1], ipFamilies: [IPv4], ipFamilyPolicy: SingleStack, sessionAffinity: None, internalTrafficPolicy: Cluster, externalTrafficPolicy: Cluster, allocateLoadBalancerNodePorts: true, ports: [{port: 80, targetPort: 80, protocol: TCP, nodePort: 30000}]}"},
+		"Service without a selector": {Object{APIVersion: "v1", Kind: "Service"}, "spec: {clusterIP: None}", "spec: {type: ClusterIP, clusterIP: None, clusterIPs: [None], ipFamilies: [IPv4, IPv6], ipFamilyPolicy: RequireDualStack, sessionAffinity: None, internalTrafficPolicy: Cluster}"},
+		"Secret of an account": {Object{APIVersion: "v1", Kind: "Secret"}, "type: kubernetes.io/service-account-token\nmetadata: {annotations: {kubernetes.io/service-account.name: x}}",
+			"type: kubernetes.io/service-account-token\nmetadata: {annotations: {kubernetes.io/service-account.name: x, kubernetes.io/service-account.uid: " + uid + "}}\ndata: {token: a, namespace: b, ca.crt: c}"},
+		"Secret":                {Object{APIVersion: "v1", Kind: "Secret"}, "data: {a: YQ==}", "type: Opaque\ndata: {a: YQ==}"},
+		"Namespace":             {Object{APIVersion: "v1", Kind: "Namespace", Name: "ns"}, "{}", "metadata: {labels: {kubernetes.io/metadata.name: ns}}\nspec: {finalizers: [kubernetes]}"},
+		"PersistentVolume":      {Object{APIVersion: "v1", Kind: "PersistentVolume"}, "spec: {iscsi: {lun: 0}}", "metadata: {finalizers: [kubernetes.io/pv-protection]}\nspec: {persistentVolumeReclaimPolicy: Retain, volumeMode: Filesystem, iscsi: {lun: 0, iscsiInterface: default}}"},
+		"PersistentVolumeClaim": {Object{APIVersion: "v1", Kind: "PersistentVolumeClaim"}, "spec: {}", "metadata: {finalizers: [kubernetes.io/pvc-protection], annotations: {pv.kubernetes.io/bind-completed: 'yes', volume.kubernetes.io/storage-provisioner: x}}\nspec: {volumeMode: Filesystem, volumeName: v, storageClassName: s}"},
+		"StatefulSet": {Object{APIVersion: "apps/v1", Kind: "StatefulSet"}, "spec: {volumeClaimTemplates: [{metadata: {name: d}, spec: {}}]}",
+			"spec: {replicas: 1, revisionHistoryLimit: 10, podManagementPolicy: OrderedReady, persistentVolumeClaimRetentionPolicy: {whenDeleted: Retain, whenScaled: Retain}, updateStrategy: {type: RollingUpdate, rollingUpdate: {partition: 0}}, volumeClaimTemplates: [{apiVersion: v1, kind: PersistentVolumeClaim, metadata: {name: d}, spec: {volumeMode: Filesystem}, status: {phase: Pending}}]}"},
+		"CSIDriver":                 {Object{APIVersion: "storage.k8s.io/v1", Kind: "CSIDriver"}, "spec: {}", "spec: {attachRequired: true, fsGroupPolicy: ReadWriteOnceWithFSType, podInfoOnMount: false, requiresRepublish: false, seLinuxMount: false, storageCapacity: false, volumeLifecycleModes: [Persistent]}"},
+		"ValidatingAdmissionPolicy": {Object{APIVersion: "admissionregistration.k8s.io/v1", Kind: "ValidatingAdmissionPolicy"}, "spec: {matchConstraints: {resourceRules: [{resources: [pods]}]}}", "spec: {failurePolicy: Fail, matchConstraints: {matchPolicy: Equivalent, namespaceSelector: {}, objectSelector: {}, resourceRules: [{resources: [pods], scope: '*'}]}}"},
+		"ResourceClaimTemplate":     {Object{APIVersion: "resource.k8s.io/v1", Kind: "ResourceClaimTemplate"}, "spec: {spec: {devices: {requests: [{name: a, exactly: {deviceClassName: x}}]}}}", "spec: {spec: {devices: {requests: [{name: a, exactly: {deviceClassName: x, allocationMode: ExactCount, count: 1}}]}}}"},
+		"CustomResourceDefinition":  {Object{APIVersion: "apiextensions.k8s.io/v1", Kind: "CustomResourceDefinition"}, "spec: {names: {kind: Thing, plural: things}}", "spec: {conversion: {strategy: None}, names: {kind: Thing, plural: things, listKind: ThingList, singular: thing}}"},
+		"marks of a tool":           {Object{APIVersion: "v1", Kind: "ConfigMap"}, "{}", "metadata: {labels: {kustomize.toolkit.fluxcd.io/name: a, kustomize.toolkit.fluxcd.io/namespace: b}, annotations: {argocd.argoproj.io/tracking-id: x}}"},
+	} {
+		if got := moreIn(t, c.object, c.stated, c.live, "", nil); got != "" {
+			t.Errorf("%s:\n%s", name, got)
+		}
+	}
+}
+
+func TestADefaultOfAnOwnKindIsKnownByItsSchema(t *testing.T) {
+	thing := Object{APIVersion: "x.test/v1", Kind: "Thing"}
+	defaults := func(path []string, value any) bool {
+		return map[string]string{"spec.color": "red", "spec.parts.[].size": "3"}[strings.Join(path, ".")] == plainText(value)
+	}
+	const stated = "spec: {parts: [{name: a}]}"
+	if got := moreIn(t, thing, stated, "spec: {color: red, parts: [{name: a, size: 3}]}", "", defaults); got != "" {
+		t.Error(got)
+	}
+	if got := moreIn(t, thing, stated, "spec: {color: blue, parts: [{name: a}]}", "", defaults); got != "spec more" {
+		t.Error(got)
+	}
+	if got := moreIn(t, thing, stated, "spec: {color: red, parts: [{name: a}]}", "", nil); got != "spec more" {
+		t.Error(got)
+	}
+}
+
+// kubectl takes a key out of stringData, which the server does not keep. The key in data stays.
+func TestAKeyOfStringDataStays(t *testing.T) {
+	applied := LastApplied(map[string]any{"metadata": map[string]any{"annotations": map[string]any{
+		"kubectl.kubernetes.io/last-applied-configuration": `{"apiVersion":"v1","kind":"Secret","stringData":{"y":"a","z":"a"},"data":{"x":"YQ==","z":"YQ=="}}`,
+	}}})
+	left := 10
+	list := NewThreeList(10, &left)
+	Masker{}.CompareMore(&list, Object{APIVersion: "v1", Kind: "Secret"}, map[string]any{}, map[string]any{"data": map[string]any{"x": "YQ==", "y": "YQ==", "z": "YQ=="}}, applied, nil, nil)
+	var got []string
+	for _, f := range list.Fields {
+		got = append(got, f.Path+" "+f.Change)
+	}
+	if strings.Join(got, ", ") != "data.x goes, data.y kept, data.z goes" {
+		t.Error(got)
+	}
+}

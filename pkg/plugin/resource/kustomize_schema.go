@@ -3,11 +3,15 @@ package resource
 import (
 	"context"
 	"encoding/json"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+
+	"github.com/omniview/kubernetes/pkg/plugin/kustomize"
 )
 
 // kindSchemas reads the schemas of the kinds that one comparison asks about, each API version once. They are kept for as long as the
@@ -27,8 +31,8 @@ type versionSchemas struct {
 	decoded    map[string]map[string]any
 }
 
-// Lacks answers whether a kind has no field at a path, by the OpenAPI of the cluster.
-func (c kustomizeCluster) Lacks(ctx context.Context, apiVersion, kind string) (func(path []string) bool, error) {
+// Schema reads the OpenAPI of the cluster.
+func (c kustomizeCluster) Schema(ctx context.Context, apiVersion, kind string) (kustomize.KindSchema, error) {
 	gv, err := schema.ParseGroupVersion(apiVersion)
 	if err != nil {
 		return nil, err
@@ -48,7 +52,36 @@ func (c kustomizeCluster) Lacks(ctx context.Context, apiVersion, kind string) (f
 	if root == "" {
 		return nil, resourcev2.NewError("NOT_FOUND", "The cluster has no schema of this kind.")
 	}
-	return func(path []string) bool { return version.lacks(map[string]any{"$ref": root}, path, 0) }, nil
+	return kindSchema{version, map[string]any{"$ref": root}}, nil
+}
+
+type kindSchema struct {
+	of   *versionSchemas
+	root map[string]any
+}
+
+func (k kindSchema) Lacks(path []string) bool { return k.of.lacks(k.root, path, 0) }
+
+// Fills looks for the default on the place itself. A server writes it as it is there.
+func (k kindSchema) Fills(path []string, value any) bool {
+	at, steps := []map[string]any{k.root}, 0
+	for _, name := range path {
+		var next []map[string]any
+		for _, one := range at {
+			declared, _ := k.of.member(one, name, &steps)
+			next = append(next, declared...)
+		}
+		at = next
+	}
+	body, err := json.Marshal(value)
+	var plain any
+	if err != nil || json.Unmarshal(body, &plain) != nil {
+		return false
+	}
+	return slices.ContainsFunc(at, func(one map[string]any) bool {
+		standard, ok := one["default"]
+		return ok && standard != nil && reflect.DeepEqual(standard, plain)
+	})
 }
 
 func (v *versionSchemas) fetch(ctx context.Context, c kustomizeCluster, gv schema.GroupVersion) error {
