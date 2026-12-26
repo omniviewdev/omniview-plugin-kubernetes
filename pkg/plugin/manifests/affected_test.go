@@ -132,14 +132,14 @@ func TestWhatAChangeTouches(t *testing.T) {
 	answer := a.Answer(listed, noOwner)
 	if got, want := effectsIn(answer), []string{
 		"target Deployment/stranger 1 containers[app].envFrom", "target Ingress/theirs 1 spec.rules[1]",
-		"old Deployment/reader 1 containers[app].env[X]", "old Deployment/stranger 1 containers[app].envFrom",
+		"old Deployment/optional 1 containers[app].envFrom", "old Deployment/reader 1 containers[app].env[X]", "old Deployment/stranger 1 containers[app].envFrom",
 		"restart Deployment/web 2 spec.template from=2 to=4 down=1", "scale Deployment/web 1 spec.scaleTargetRef least=2 most=8",
 	}; !slices.Equal(got, want) {
 		t.Errorf("%s", strings.Join(got, "\n"))
 	}
 	raw, _ := json.Marshal(answer)
 	for _, want := range []string{
-		`"totals":{"old":2,"restart":2,"scale":1,"target":2}`, `"by":["Service/old"]`, `"by":["Secret/login","Service/old"]`, `"claimedBy":"edge/gateway"`, `"unreadObjects":["ServiceAccount/hidden"]`,
+		`"totals":{"old":3,"restart":2,"scale":1,"target":2}`, `"by":["Service/old"]`, `"by":["Secret/login","Service/old"]`, `"claimedBy":"edge/gateway"`, `"unreadObjects":["ServiceAccount/hidden"]`,
 		`"unread":[{"kind":"CronJob","namespace":"shop","needs":"list cronjobs.batch in shop","state":"denied"}]`,
 		`{"field":"spec.selector","object":{"apiVersion":"v1","id":"Service/web","kind":"Service","name":"web","namespace":"shop"},"of":"Deployment/web"}`,
 		`"field":"spec.rules[0]","object":{"apiVersion":"networking.k8s.io/v1","id":"Ingress/web"`, `"field":"spec.rules[1]","object":{"apiVersion":"networking.k8s.io/v1","claimedBy":"edge/gateway"`,

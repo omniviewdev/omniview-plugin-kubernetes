@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { affectedIn } from '../affected';
-import { mapOf, totalsOf, wordOf, type Affected } from './affecting';
+import { mapOf, reasonOf, totalsOf, wordOf, type Affected, type Effect, type EffectKind } from './affecting';
 import { valueOf } from './facts';
 import type { ChangePlan, PlannedAction } from './operations';
 
@@ -21,6 +21,12 @@ const plan = { operation: 'upgrade', objects: [planned('web', 'change'), planned
 const draw = (found: Affected) => mapOf(found, plan, 'shop/web');
 
 describe('what a plan touches', () => {
+  it('has a word of at most four for each effect, and says which field no rule knows', () => {
+    const effect = (kind: EffectKind): Effect => ({ kind, object: { id: 'web', ref: { group: '', version: 'v1', kind: 'Service', name: 'web', namespace: 'shop' } }, by: ['web'], count: 1, field: 'spec.selector' });
+    expect((['leads', 'port', 'host', 'unreached', 'unscaled', 'idle'] as const).map(kind => wordOf(effect(kind)))).toEqual(['Leads to other Pods', 'Other port', 'Loses a host', 'No longer reached', 'No longer scales', 'No longer runs']);
+    expect(reasonOf({ id: 'web', why: 'rule', field: 'spec.ports', more: 2 })).toBe('No rule · spec.ports +2');
+  });
+
   it('is taken only for the plan that was asked about, and only in kinds that the page knows', () => {
     expect(affectedIn(body(), 'another')).toBeUndefined();
     expect(affectedIn({ plan: 'P' }, 'P')).toBeUndefined();

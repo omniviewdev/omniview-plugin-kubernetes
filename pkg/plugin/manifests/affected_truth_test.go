@@ -134,7 +134,7 @@ func TestWhatIsSaidIsWhatTheClusterDid(t *testing.T) {
 			"Deployment": {reads(kube{kind: "Deployment", name: "caller", replicas: 1}, `,"env":[{"name":"API_HOST","value":"old"}]`, "").json()},
 		}, did: happened{lost: 2}},
 		"settings go that another release reads":  {change: []Touched{touch(t, "ConfigMap", "conf", `{"data":{"A":"1"}}`, "")}, live: map[string][]string{"Deployment": {reads(kube{kind: "Deployment", name: "theirs", replicas: 1}, byVariable, "").json()}}, did: happened{lost: 1}},
-		"the label of the Pods, not the selector": {change: []Touched{front, step(deployment, func(k *kube) { k.label = "site" })}, pods: []kube{deployment}, did: happened{replaced: 1, empty: true}},
+		"the label of the Pods, not the selector": {change: []Touched{front, step(deployment, func(k *kube) { k.label = "site" })}, pods: []kube{deployment}, did: happened{replaced: 1, empty: true, open: true}},
 		"a selector that matches nobody":          {change: []Touched{touch(t, "Service", "web", service, strings.Replace(service, `"web"`, `"wep"`, 1)), same(deployment)}, pods: []kube{deployment}, did: happened{empty: true}},
 		"a StatefulSet with 1 replica":            {change: []Touched{step(set, image)}, did: happened{replaced: 1, gap: true}},
 		"a StatefulSet, partition 1 of 2":         {change: []Touched{step(set.with(func(k *kube) { k.replicas, k.spec = 2, `,"updateStrategy":{"rollingUpdate":{"partition":1}}` }), image)}, did: happened{replaced: 1, held: 1}},
@@ -148,7 +148,7 @@ func TestWhatIsSaidIsWhatTheClusterDid(t *testing.T) {
 			live: map[string][]string{"Deployment": {reads(kube{kind: "Deployment", name: "theirs", replicas: 1}, byVariable, "").json()}}, did: happened{stopped: 2, kept: 1, lost: 1}},
 		"an uninstall with a Job that is over": {change: []Touched{touch(t, "Job", "once", `{"spec":{"template":{}},"status":{"succeeded":1,"completionTime":"2026-01-01T00:00:00Z","conditions":[{"type":"Complete","status":"True"}]}}`, "")}, did: happened{}},
 		// The second round: Pods made by hand, labels of a real admission webhook, and requests to each Service.
-		"a hand-made Pod stays, relabelled workload":     {change: []Touched{front, step(deployment, func(k *kube) { k.label = "site" })}, pods: []kube{deployment}, more: []string{byHandPod}, did: happened{replaced: 1}},
+		"a hand-made Pod stays, relabelled workload":     {change: []Touched{front, step(deployment, func(k *kube) { k.label = "site" })}, pods: []kube{deployment}, more: []string{byHandPod}, did: happened{replaced: 1, open: true}},
 		"a hand-made Pod stays, workload at 0":           {change: []Touched{front, step(deployment, func(k *kube) { k.replicas = 0 })}, pods: []kube{deployment}, more: []string{byHandPod}, did: happened{stopped: 1}},
 		"a hand-made Pod stays, workload goes":           {change: []Touched{front, gone(deployment)}, pods: []kube{deployment}, more: []string{byHandPod}, did: happened{stopped: 1}},
 		"a Service moves to a hand-made Pod":             {change: []Touched{touch(t, "Service", "web", strings.Replace(service, `"web"`, `"db"`, 1), service)}, more: []string{byHandPod, strings.Replace(byHandPod, `"web"`, `"db"`, 1)}, did: happened{}},

@@ -1,6 +1,7 @@
 package manifests
 
 import (
+	"cmp"
 	"encoding/json"
 	"maps"
 	"reflect"
@@ -80,8 +81,9 @@ func (l ledger) lacks(id, part string) {
 
 // felt says that an object has an effect. What a list or another namespace could add to it is told beside it, and does
 // not make it less judged. A part without a rule stays.
-func (l ledger) felt(id string) {
-	maps.DeleteFunc(l[id], func(_, why string) bool { return why == byList || why == byBeyond || why == byTrial })
+// That nobody tried it goes only where the effect says so itself.
+func (l ledger) felt(id string, unsure bool) {
+	maps.DeleteFunc(l[id], func(_, why string) bool { return why == byList || why == byBeyond || unsure && why == byTrial })
 	if len(l[id]) == 0 {
 		delete(l, id)
 	}
@@ -155,8 +157,9 @@ var ownMarks = []string{
 	"annotations/meta.helm.sh/release-name", "annotations/meta.helm.sh/release-namespace", "annotations/kubectl.kubernetes.io/last-applied-configuration", "annotations/deployment.kubernetes.io/revision",
 }
 
-// begins puts every part of a change on the list, and takes off what the rules for one object alone look at. What a
-// Service, a reader or a route decides is taken off where that is looked at.
+// begins puts every part of a change on the list, and takes off what a rule about this one object follows to its end.
+// Where another object decides, as with a Service, a reader or a route, the part stays until somebody has followed it to
+// a named end: an effect, or the same as before.
 func (l ledger) begins(t *Touched) {
 	switch {
 	case !t.Changes || t.Unread:
@@ -177,14 +180,13 @@ func (l ledger) begins(t *Touched) {
 	switch {
 	case t.lasts(): // Its Pods are looked at, and whether they are replaced.
 		l.settle(t.ID, partNew, partGone, "spec/replicas", "spec/template", "spec/paused", "spec/strategy", "spec/updateStrategy", "spec/minReadySeconds", "spec/progressDeadlineSeconds", "spec/revisionHistoryLimit")
-	case t.is("batch", "Job"), t.is("", "Pod"):
-		l.settle(t.ID, partNew, partGone)
+	case t.is("batch", "Job"), t.is("", "Pod"): // One that comes runs a program, and that can do anything, as a hook can.
+		l.settle(t.ID, partGone)
 	case t.is("batch", "CronJob"): // The next run is made from what is there then.
 		l.settle(t.ID, partNew, "spec/jobTemplate", "spec/schedule", "spec/successfulJobsHistoryLimit", "spec/failedJobsHistoryLimit")
 	case t.is("policy", "PodDisruptionBudget"): // A rollout does not ask it.
 		l.settle(t.ID, partNew, partGone, "spec/minAvailable", "spec/maxUnavailable", "spec/selector")
 	case t.is("", "Service"):
-		l.settle(t.ID, "spec/selector", "spec/ports")
 		if t.Before == nil && kindOfService(t.After) == "ClusterIP" && len(fieldsAt(t.After, "metadata", "annotations")) == countOwn(t.After) {
 			l.settle(t.ID, partNew) // A new name, that nobody outside of the cluster can reach.
 		}
@@ -213,6 +215,7 @@ func countOwn(body map[string]any) (n int) {
 func (a *Affects) readers(change []Touched) {
 	kinds := []string{"ConfigMap", "Secret", "ServiceAccount", "PersistentVolumeClaim"}
 	before, after := make(map[usedKey]bool), make(map[usedKey]bool)
+	var own []*Touched // The workloads whose Pods go on.
 	for i := range change {
 		t := &change[i]
 		if !t.runsPods() || t.Unread {
@@ -229,6 +232,9 @@ func (a *Affects) readers(change []Touched) {
 		if t.After != nil && (t.Kind == "CronJob" || t.lasts() && a.starts(t)) {
 			a.reads(told{Object: t.Object, id: t.ID}, t.After)
 		}
+		if t.Before != nil && t.After != nil && t.lasts() && !a.starts(t) {
+			own = append(own, t)
+		}
 	}
 	for i := range change {
 		t := &change[i]
@@ -236,6 +242,9 @@ func (a *Affects) readers(change []Touched) {
 			continue
 		}
 		k := keyOf(t.Object)
+		if t.Before == nil || t.After == nil {
+			a.ends[k] = t.ID
+		}
 		if t.Before == nil && after[k] {
 			a.open.settle(t.ID, partNew) // Who names it comes with it.
 		}
@@ -253,6 +262,9 @@ func (a *Affects) readers(change []Touched) {
 				}
 			}
 		}
+	}
+	for _, t := range own {
+		a.optional(told{Object: t.Object, id: t.ID}, t.After, replicasIn(t.Object, t.Before))
 	}
 	// The certificate that an Ingress shows is another one, and visitors see it.
 	for i := range change {
@@ -294,12 +306,67 @@ func (a *Affects) reads(object told, body map[string]any) {
 	}
 }
 
+// optional notes a workload that goes on, and that can do without an object which comes or goes. Its Pods of now keep the
+// variables that they have, and each next one starts with others.
+func (a *Affects) optional(object told, body map[string]any, now int64) {
+	if len(a.ends) == 0 || now == 0 {
+		return
+	}
+	t := templateIn(Key{object.Namespace, object.Name}, body, podIn(object.Kind, body))
+	for _, use := range t.items {
+		id, ok := a.ends[usedKey{use.Kind, use.Namespace, use.Name}]
+		if !ok || !use.Optional {
+			continue
+		}
+		a.open.settle(id, partGone) // Who names it is found.
+		e := effect{kind: Renews, object: object, by: []string{id}, count: 1, field: use.Field}
+		if slices.ContainsFunc(t.variables, func(v variable) bool { return v.kind == use.Kind && v.name == use.Name }) {
+			e.kind = KeepsOld
+		}
+		if !slices.ContainsFunc(a.effects, func(o effect) bool { return o.kind == e.kind && o.object == e.object && slices.Equal(o.by, e.by) }) {
+			a.effects = append(a.effects, e)
+		}
+	}
+}
+
+// placed is what a template says about the nodes that its Pods can be on.
+func placed(pod map[string]any) []any {
+	spec := fieldsAt(pod, "spec")
+	return []any{spec["nodeSelector"], spec["affinity"], spec["tolerations"], spec["nodeName"]}
+}
+
 // ---- Who can be reached from outside ----
 
 // way is one way in: a host, a path and the Service that it leads to.
 type way struct {
 	host, match string
 	service     Key
+	// deep says that `*.` in the host stands for any number of labels, as in an HTTPRoute, and not for one alone.
+	deep bool
+}
+
+// covers says that a way takes the requests for a host.
+func (w way) covers(host string) bool {
+	if w.host == "" || w.host == host {
+		return true
+	}
+	end, wild := strings.CutPrefix(w.host, "*")
+	label, ok := strings.CutSuffix(host, end)
+	return wild && ok && label != "" && (w.deep || !strings.Contains(label, "."))
+}
+
+// still says how a host leads to its Service after the change: as before, in another way, or not at all.
+func (c closing) still(others map[way]bool) (same, other bool) {
+	for w := range others {
+		if w.host == c.host && w.service != c.service && w.host != "" {
+			// Its own rule goes before a wider one.
+			return false, slices.ContainsFunc(slices.Collect(maps.Keys(others)), func(w way) bool { return w.service == c.service && w.covers(c.host) })
+		}
+		if w.service == c.service && w.covers(c.host) {
+			same, other = same || w.match == c.match, true
+		}
+	}
+	return same, other
 }
 
 func waysOf(o Object, body map[string]any) map[way]string {
@@ -342,7 +409,7 @@ func waysOf(o Object, body map[string]any) map[way]string {
 		each(rule, func(path map[string]any) { match += textAt(path, "pathType") + textAt(path, "path") + "\n" }, "http", "paths")
 		eachBackend(o, one, func(service Key, _ int64, _, _ string) {
 			for _, host := range hosts {
-				out[way{host, match, service}] = "spec.rules[" + strconv.Itoa(i) + "]"
+				out[way{host, match, service, o.isRoute()}] = "spec.rules[" + strconv.Itoa(i) + "]"
 			}
 		})
 	}
@@ -355,55 +422,132 @@ type closing struct {
 	by, field string
 }
 
-// routes looks at the ways in of an Ingress or an HTTPRoute that goes or changes. A path that is moved is no way less,
-// and what it does no rule knows.
+// routes looks at the ways in of an Ingress or an HTTPRoute that goes or changes. What it does is known only where each
+// rule leads to Services: a rule that is gone ends at them, and one that stays differs in nothing but a port that is the
+// same one under another name. Anything else stays as it is, as no rule knows it.
 func (a *Affects) routes(t *Touched) {
 	before, after := waysOf(t.Object, t.Before), waysOf(t.Object, t.After)
-	leads := func(ways map[way]string, host string, service Key) bool {
-		for w := range ways {
-			if w.host == host && w.service == service {
-				return true
-			}
-		}
-		return false
-	}
-	same := true
 	for w, field := range before {
 		if _, ok := after[w]; ok {
 			continue
 		}
-		if leads(after, w.host, w.service) {
-			same = false
-			continue
-		}
-		if c := (closing{w, t.ID, field}); !slices.ContainsFunc(a.closings, func(o closing) bool { return o.by == c.by && o.host == c.host && o.service == c.service }) {
+		if c := (closing{w, t.ID, field}); !slices.ContainsFunc(a.closings, func(o closing) bool { return o.by == c.by && o.way == c.way }) {
 			a.closings = append(a.closings, c)
 		}
 	}
-	for w := range after {
-		if _, ok := before[w]; !ok {
-			same = false
+	slices.SortStableFunc(a.closings, func(a, b closing) int {
+		return cmp.Or(cmp.Compare(a.by, b.by), cmp.Compare(a.field, b.field), cmp.Compare(a.host, b.host))
+	})
+	followed := true
+	left := a.rulesOf(t.Object, t.After)
+	for _, rule := range a.rulesOf(t.Object, t.Before) {
+		if i := slices.IndexFunc(left, func(o routeRule) bool { return reflect.DeepEqual(o.body, rule.body) }); i >= 0 {
+			left = slices.Delete(left, i, i+1)
+		} else {
+			followed = followed && rule.clear
 		}
 	}
-	switch {
-	case t.After == nil:
-		a.open.settle(t.ID, partGone)
-	case same:
-		a.open.settle(t.ID, "spec/rules", "spec/hostnames") // Ways that stay, and ports that are looked at with the Services.
+	followed = followed && len(left) == 0
+	if names := listAt(t.After, "spec", "hostnames"); t.isRoute() && t.After != nil && !reflect.DeepEqual(names, listAt(t.Before, "spec", "hostnames")) {
+		// A host less is a way less. A new one, or none at all, opens a way.
+		followed = followed && len(names) != 0 && !slices.ContainsFunc(names, func(name any) bool { return !slices.Contains(listAt(t.Before, "spec", "hostnames"), name) })
 	}
-	a.depends[t.ID] = append(a.depends[t.ID], partGone, "spec/rules", "spec/hostnames")
+	for part := range a.open[t.ID] {
+		if part == partGone || part == "spec/rules" || part == "spec/hostnames" || strings.HasPrefix(part, "spec/defaultBackend") {
+			a.depends[t.ID] = append(a.depends[t.ID], part)
+		}
+	}
+	if followed {
+		a.parts[t.ID] = a.depends[t.ID]
+	}
 }
 
-// reach tells the Services that nobody reaches any more by a host that led to them. others are the ways of everybody
-// after the change.
+// routeRule is one rule, with the port of each Service as its number. clear says that it leads to Services only.
+type routeRule struct {
+	body  any
+	clear bool
+}
+
+func (a *Affects) rulesOf(o Object, body map[string]any) (out []routeRule) {
+	port := func(service Key, port map[string]any) any {
+		if name := textAt(port, "name"); name != "" {
+			if n, ok := a.numbers[service][name]; ok {
+				return n
+			}
+			return name
+		}
+		n, _ := numberIn(port, "number")
+		return n
+	}
+	add := func(rule map[string]any) {
+		next := routeRule{clear: true}
+		rule, _ = plainCopy(rule).(map[string]any)
+		lead := func(backend map[string]any) {
+			service := fieldsAt(backend, "service")
+			if name := textAt(service, "name"); name != "" {
+				service["port"] = port(Key{o.Namespace, name}, fieldsAt(service, "port"))
+			} else {
+				next.clear = false
+			}
+		}
+		if backend := fieldsAt(rule, "backend"); backend != nil {
+			lead(backend)
+		}
+		each(rule, func(path map[string]any) { lead(fieldsAt(path, "backend")) }, "http", "paths")
+		if o.isRoute() {
+			refs := listAt(rule, "backendRefs")
+			next.clear = len(refs) != 0 && !slices.ContainsFunc(refs, func(ref any) bool {
+				to, _ := ref.(map[string]any)
+				return textAt(to, "group") != "" || cmp.Or(textAt(to, "kind"), "Service") != "Service"
+			})
+		}
+		next.body = rule
+		out = append(out, next)
+	}
+	if backend := fieldsAt(body, "spec", "defaultBackend"); backend != nil && !o.isRoute() {
+		add(map[string]any{"backend": backend})
+	}
+	each(body, add, "spec", "rules")
+	return out
+}
+
+// plainCopy copies maps and lists, whatever the numbers in them are.
+func plainCopy(value any) any {
+	switch v := value.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for name, item := range v {
+			out[name] = plainCopy(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = plainCopy(item)
+		}
+		return out
+	}
+	return value
+}
+
+// reach follows each way that is gone to its end: the Service that nobody reaches any more by that host, somebody else
+// who still leads to it, or a Service that goes too. others are the ways of everybody after the change.
 func (a *Affects) reach(others map[way]bool, blind map[string]bool) {
 	told := make(map[Key]int)
+	loose := make(map[string]bool)
 	for _, c := range a.closings {
+		if _, goes := a.gone[usedKey{"Service", c.service.Namespace, c.service.Name}]; goes {
+			continue
+		}
 		object, stays := a.stay[c.service]
 		if !stays || blind[c.service.Namespace] {
-			continue // It goes too, or nobody knows who else leads to it.
+			loose[c.by] = true // Nobody looked at the Service, or at who else leads to it.
+			continue
 		}
-		if slices.ContainsFunc(slices.Collect(maps.Keys(others)), func(w way) bool { return w.host == c.host && w.service == c.service }) {
+		if same, other := c.still(others); other {
+			if !same {
+				loose[c.by] = true // By other paths, or behind a rule of its own.
+			}
 			continue
 		}
 		if i, ok := told[c.service]; ok {
@@ -413,13 +557,25 @@ func (a *Affects) reach(others map[way]bool, blind map[string]bool) {
 			continue
 		}
 		told[c.service] = len(a.effects)
-		a.effects = append(a.effects, effect{kind: Unreached, object: object, by: []string{c.by}, count: 1, field: c.field})
+		kind := Unreached
+		if slices.ContainsFunc(slices.Collect(maps.Keys(others)), func(w way) bool { return w.service == c.service }) {
+			kind = LosesHost
+		}
+		a.effects = append(a.effects, effect{kind: kind, object: object, by: []string{c.by}, count: 1, field: c.field})
+	}
+	for id, parts := range a.parts {
+		if !loose[id] {
+			a.open.settle(id, parts...)
+		}
 	}
 }
 
 // clockwork looks at a CronJob and an autoscaler that work no more.
 func (a *Affects) clockwork(t *Touched) {
 	object := told{Object: t.Object, id: t.ID}
+	if t.After != nil && t.is("autoscaling", "HorizontalPodAutoscaler") {
+		a.scalers[targetOf(t.Namespace, t.After)] = true
+	}
 	switch {
 	case t.Before == nil:
 	case t.is("batch", "CronJob"):
@@ -436,14 +592,28 @@ func (a *Affects) clockwork(t *Touched) {
 		}
 	case t.After == nil && t.is("autoscaling", "HorizontalPodAutoscaler"):
 		a.open.settle(t.ID, partGone)
-		target := fieldsAt(t.Before, "spec", "scaleTargetRef")
-		k := usedKey{textAt(target, "kind"), t.Namespace, textAt(target, "name")}
+		target, k := fieldsAt(t.Before, "spec", "scaleTargetRef"), targetOf(t.Namespace, t.Before)
 		if _, goes := a.gone[k]; !goes && k.name != "" {
 			of, own := a.workloads[k]
 			if !own {
 				of = told{Object: Object{APIVersion: textAt(target, "apiVersion"), Kind: k.kind, Namespace: k.namespace, Name: k.name}}
 			}
-			a.effects = append(a.effects, effect{kind: Unscaled, object: of, by: []string{t.ID}, count: 1, field: "spec.scaleTargetRef"})
+			a.unscaled = append(a.unscaled, effect{kind: Unscaled, object: of, by: []string{t.ID}, count: 1, field: "spec.scaleTargetRef"})
+			a.depends[t.ID] = append(a.depends[t.ID], partGone)
+		}
+	}
+}
+
+func targetOf(namespace string, body map[string]any) usedKey {
+	target := fieldsAt(body, "spec", "scaleTargetRef")
+	return usedKey{textAt(target, "kind"), namespace, textAt(target, "name")}
+}
+
+// rescales tells the workloads that no other autoscaler sets. blind are the namespaces whose autoscalers nobody listed.
+func (a *Affects) rescales(scalers map[usedKey]bool, blind map[string]bool) {
+	for _, e := range a.unscaled {
+		if !scalers[keyOf(e.object.Object)] && !blind[e.object.Namespace] {
+			a.effects = append(a.effects, e)
 		}
 	}
 }
@@ -454,8 +624,9 @@ func (a *Affects) clockwork(t *Touched) {
 // requests, and nobody knows whether that is meant.
 func (a *Affects) joins(s *fronting) {
 	for i := range a.backings {
-		if b := &a.backings[i]; b.comes && b.namespace == s.object.Namespace && b.after.meets(s.before) {
-			a.open.leave(b.id, partNew, byRule)
+		// One that is there already is meant to be behind the Services of its own release.
+		if b := &a.backings[i]; b.comes && (b.new || s.object.id == "") && b.namespace == s.object.Namespace && b.after.meets(s.before) {
+			a.open.leave(b.id, b.part(), byRule)
 		}
 	}
 }
@@ -491,8 +662,13 @@ func (a *Affects) relabels(change []Touched) {
 		}
 		for _, labels := range []map[string]string{b.before.labels, b.after.labels} {
 			for name := range labels {
-				if b.before.labels[name] != b.after.labels[name] && !slices.Contains(b.renamed, name) {
-					b.renamed = append(b.renamed, name)
+				if b.before.labels[name] == b.after.labels[name] || slices.Contains(b.renamed, name) {
+					continue
+				}
+				b.renamed = append(b.renamed, name)
+				// Whoever chose the Pods by it, as a monitor of another release, loses them. Marks of the chart change each time.
+				if _, had := b.before.labels[name]; had && !slices.Contains(ownMarks, "labels/"+name) {
+					a.open.leave(b.id, "spec/template/labels/"+name, byRule)
 				}
 			}
 		}

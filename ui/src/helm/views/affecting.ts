@@ -15,8 +15,11 @@ const kinds = {
   unreached: { label: count => `${amount(count)} no longer reached`, tone: 'error' },
   target: { label: count => `${amount(count)} ${count === 1 ? 'loses its target' : 'lose their target'}`, tone: 'error' },
   spare: { label: count => `${amount(count)} without a spare Pod`, tone: 'warning' },
+  host: { label: count => `${amount(count)} ${count === 1 ? 'loses' : 'lose'} a host`, tone: 'warning' },
   unscaled: { label: count => `${amount(count)} no longer ${count === 1 ? 'scales' : 'scale'}`, tone: 'warning' },
   idle: { label: count => `${amount(count)} no longer ${count === 1 ? 'runs' : 'run'}`, tone: 'warning' },
+  leads: { label: count => `${amount(count)} ${count === 1 ? 'leads' : 'lead'} to other Pods`, tone: 'neutral' },
+  port: { label: count => `${amount(count)} with another port`, tone: 'neutral' },
   old: { label: count => `${amount(count)} ${count === 1 ? 'keeps' : 'keep'} old config`, tone: 'warning' },
   may: { label: count => `${amount(count)} may restart`, tone: 'neutral' },
   waits: { label: count => `${plural(count, 'Pod')} ${count === 1 ? 'waits' : 'wait'}`, tone: 'warning' },
@@ -69,6 +72,9 @@ export function wordOf({ kind, count, replicas, range, field }: Effect): string 
     case 'pods': return field === 'spec.selector' ? 'Loses its Pods' : 'Port without Pods';
     case 'target': return 'Loses its target';
     case 'unreached': return 'No longer reached';
+    case 'host': return 'Loses a host';
+    case 'leads': return 'Leads to other Pods';
+    case 'port': return 'Other port';
     case 'unscaled': return 'No longer scales';
     case 'idle': return 'No longer runs';
     case 'may': return 'May restart';

@@ -66,15 +66,15 @@ func TestAServiceThatLosesItsPodsIsTold(t *testing.T) {
 	}{
 		"its selector names nobody":                           {serviceOf("web", same), serviceOf("wep", same), web, web, pods, lost("Service/web", "spec.selector"), ""},
 		"its selector goes to a Pod of others":                {serviceOf("web", same), serviceOf("db", same), web, web, append([]string{podNamed("db-1", "db", "http")}, pods...), nil, ""},
-		"the Pods get other labels":                           {serviceOf("web", same), serviceOf("web", same), web, runs(`"app":"site"`, "http", 2), pods, lost("Deployment/web", "spec.selector"), ""},
-		"both get the same other labels":                      {serviceOf("web", same), serviceOf("site", same), web, runs(`"app":"site"`, "http", 2), pods, nil, ""},
+		"the Pods get other labels":                           {serviceOf("web", same), serviceOf("web", same), web, runs(`"app":"site"`, "http", 2), pods, lost("Deployment/web", "spec.selector"), "Deployment/web rule"},
+		"both get the same other labels":                      {serviceOf("web", same), serviceOf("site", same), web, runs(`"app":"site"`, "http", 2), pods, nil, "Deployment/web rule"},
 		"the workload goes":                                   {serviceOf("web", same), serviceOf("web", same), web, "", pods, lost("Deployment/web", "spec.selector"), ""},
 		"the workload goes to zero":                           {serviceOf("web", same), serviceOf("web", same), web, runs(`"app":"web"`, "http", 0), pods, lost("Deployment/web", "spec.selector"), ""},
-		"it had none before":                                  {serviceOf("none", same), serviceOf("nobody", same), web, web, pods, nil, ""},
+		"it had none before":                                  {serviceOf("none", same), serviceOf("nobody", same), web, web, pods, nil, "Service/web rule"},
 		"the container calls its port otherwise":              {serviceOf("web", same), serviceOf("web", same), web, runs(`"app":"web"`, "web", 2), pods, lost("Deployment/web", "spec.ports[http].targetPort"), ""},
 		"both call the port otherwise":                        {serviceOf("web", same), serviceOf("web", `"port":80,"targetPort":"web"`), web, runs(`"app":"web"`, "web", 2), pods, nil, ""},
 		"it asks for a port that nobody has":                  {serviceOf("web", same), serviceOf("web", `"port":80,"targetPort":"htpp"`), web, web, pods, lost("Service/web", "spec.ports[http].targetPort"), ""},
-		"it asks for a port that somebody puts into the Pods": {serviceOf("web", same), serviceOf("web", `"port":80,"targetPort":"proxy"`), web, web, []string{podNamed("web-1", "web", "proxy")}, nil, ""},
+		"it asks for a port that somebody puts into the Pods": {serviceOf("web", same), serviceOf("web", `"port":80,"targetPort":"proxy"`), web, web, []string{podNamed("web-1", "web", "proxy")}, nil, "Service/web rule"},
 		"it goes to a number that a container names":          {serviceOf("web", `"port":80,"targetPort":9`), serviceOf("web", `"port":80,"targetPort":8080`), web, web, pods, nil, ""},
 		"it goes to a number that nobody names":               {serviceOf("web", same), serviceOf("web", `"port":80,"targetPort":9090`), web, web, pods, nil, "Service/web rule"},
 		"nobody may list the Pods":                            {serviceOf("web", same), serviceOf("wep", same), web, web, []string{}, nil, "Service/web list"},
@@ -330,9 +330,9 @@ func TestWhatStopsWorkingIsTold(t *testing.T) {
 		open   string
 	}{
 		"the only Ingress goes":            {[]Touched{front, touch(t, "Ingress", "web", ingress("a.example"), "")}, nil, []string{"unreached Service/web 1 spec.rules[0] by=Ingress/web"}, ""},
-		"one of its hosts goes":            {[]Touched{front, touch(t, "Ingress", "web", ingress("a.example", "b.example"), ingress("a.example"))}, nil, []string{"unreached Service/web 1 spec.rules[1] by=Ingress/web"}, ""},
+		"one of its hosts goes":            {[]Touched{front, touch(t, "Ingress", "web", ingress("a.example", "b.example"), ingress("a.example"))}, nil, []string{"host Service/web 1 spec.rules[1] by=Ingress/web"}, ""},
 		"another Ingress has the host":     {[]Touched{front, touch(t, "Ingress", "web", ingress("a.example"), "")}, map[string][]string{"Ingress": {ingress("a.example")}}, nil, ""},
-		"another Ingress has another host": {[]Touched{front, touch(t, "Ingress", "web", ingress("a.example"), "")}, map[string][]string{"Ingress": {ingress("b.example")}}, []string{"unreached Service/web 1 spec.rules[0] by=Ingress/web"}, ""},
+		"another Ingress has another host": {[]Touched{front, touch(t, "Ingress", "web", ingress("a.example"), "")}, map[string][]string{"Ingress": {ingress("b.example")}}, []string{"host Service/web 1 spec.rules[0] by=Ingress/web"}, ""},
 		"nobody may list the others":       {[]Touched{front, touch(t, "Ingress", "web", ingress("a.example"), "")}, map[string][]string{"Ingress": {}}, nil, "Ingress/web list"},
 		"its Service goes too":             {[]Touched{touch(t, "Ingress", "web", ingress("a.example"), ""), touch(t, "Service", "web", service, "")}, nil, nil, "Service/web beyond"},
 		"the only HTTPRoute goes":          {[]Touched{front, routes}, nil, []string{"unreached Service/web 1 spec.rules[0] by=HTTPRoute/web"}, ""},
@@ -387,7 +387,7 @@ func TestAPodIsOneOfAWorkloadByItsOwner(t *testing.T) {
 		want, open                 string
 	}{
 		"the Service selects a label that a webhook adds, and the workload goes": {mesh("80"), mesh("80"), "", []string{marked}, "pods", ""},
-		"the Service begins to select it":                                        {plain, mesh("80"), other, []string{marked}, "", ""},
+		"the Service begins to select it":                                        {plain, mesh("80"), other, []string{marked}, "", "Service/web rule"},
 		"and the Pods get other labels":                                          {mesh("80"), mesh("80"), strings.Replace(other, `{"app":"web"}}`, `{"app":"web","new":"1"}}`, 1), []string{marked}, "", "Deployment/web rule"},
 		"a Pod made by hand stays":                                               {plain, plain, "", []string{podNamed("web-1", "web", "http"), alone}, "", ""},
 	} {
@@ -452,6 +452,127 @@ func TestTheLabelOfAChartCountsWhereASelectorNamesIt(t *testing.T) {
 			}
 			if said != c.want || strings.Join(open, ",") != c.open {
 				t.Errorf("%q, want %q, not judged %q", got, c.want, open)
+			}
+		})
+	}
+}
+
+// Where a Service, a route or a workload leads is followed to its end: something is said about it, or it is not judged.
+// Nothing is said only where it ends at the same place as before.
+func TestAWayIsFollowedToItsEnd(t *testing.T) {
+	const p80 = `{"port":80,"targetPort":8080}`
+	service := func(app, ports string) string {
+		return `{"spec":{"selector":{"app":"` + app + `"},"ports":[` + ports + `]}}`
+	}
+	deployment := func(app string, replicas int, container string) string {
+		return fmt.Sprintf(`{"spec":{"replicas":%d,"template":{"metadata":{"labels":{"app":%q}},"spec":{"containers":[{"name":"a","image":"x"%s}]}}}}`, replicas, app, container)
+	}
+	const two = `,"ports":[{"name":"http","containerPort":8080},{"containerPort":9090}]`
+	same := func(kind, name, body string) Touched { return touch(t, kind, name, body, body) }
+	route := func(version, kind, before, after string) Touched {
+		x := touch(t, kind, "in", before, after)
+		x.APIVersion = version
+		return x
+	}
+	ingress := func(before, after string) Touched { return route("networking.k8s.io/v1", "Ingress", before, after) }
+	gateway := func(before, after string) Touched {
+		return route("gateway.networking.k8s.io/v1", "HTTPRoute", before, after)
+	}
+	leads := func(service, port string) string {
+		return `{"spec":{"rules":[{"host":"shop.test","http":{"paths":[{"path":"/","backend":{"service":{"name":"` + service + `","port":{` + port + `}}}}]}}]}}`
+	}
+	bucket := func(name string) string {
+		return `{"spec":{"rules":[{"http":{"paths":[{"backend":{"resource":{"kind":"Bucket","name":"` + name + `"}}}]}}]}}`
+	}
+	hosts := func(service string, names ...string) string {
+		rules := make([]string, len(names))
+		for i, name := range names {
+			rules[i] = `{"host":"` + name + `","http":{"paths":[{"path":"/","backend":{"service":{"name":"` + service + `","port":{"number":80}}}}]}}`
+		}
+		return `{"spec":{"rules":[` + strings.Join(rules, ",") + `]}}`
+	}
+	scaler := func(name string, goes bool) Touched {
+		body := `{"spec":{"maxReplicas":3,"scaleTargetRef":{"kind":"Deployment","name":"web"}}}`
+		x := touch(t, "HorizontalPodAutoscaler", name, ``, body)
+		if goes {
+			x = touch(t, "HorizontalPodAutoscaler", name, body, ``)
+		}
+		x.APIVersion = "autoscaling/v2"
+		return x
+	}
+	redirect := func(to string) string {
+		return `{"spec":{"hostnames":["shop.test"],"rules":[{"filters":[{"requestRedirect":{"hostname":"` + to + `"}}]}]}}`
+	}
+	web, admin := same("Deployment", "web", deployment("web", 2, two)), same("Deployment", "admin", deployment("admin", 2, two))
+	named := `{"spec":{"selector":{"app":"web"},"ports":[{"name":"http","port":80,"targetPort":8080}]}}`
+	front, front2 := same("Service", "web", service("web", p80)), same("Service", "web", named)
+	optional := deployment("web", 2, `,"envFrom":[{"configMapRef":{"name":"c","optional":true}}]`)
+	untried := touch(t, "ConfigMap", "c", `{"data":{"a":"1"}}`, `{"data":{"a":"2"}}`)
+	untried.Sure = false
+	job := touch(t, "Job", "j", ``, deployment("j", 1, ""))
+	job.APIVersion = "batch/v1"
+	nodes := func(disk string) string {
+		return `{"spec":{"template":{"spec":{"nodeSelector":{"disk":"` + disk + `"},"containers":[]}}},"status":{"desiredNumberScheduled":0}}`
+	}
+	pods := []string{podNamed("web-1", "web", "http"), podNamed("admin-1", "admin", "http")}
+	for name, c := range map[string]struct {
+		change []Touched
+		live   map[string][]string
+		want   string
+		open   string
+	}{
+		"to the Pods of another workload": {[]Touched{web, admin, touch(t, "Service", "web", service("web", p80), service("admin", p80))}, nil, "leads Service/web", ""},
+		"to Pods that are not ready":      {[]Touched{web, admin, touch(t, "Service", "web", service("web", p80), service("admin", p80))}, map[string][]string{"Pod": {podNamed("web-1", "web", "http"), strings.Replace(podNamed("admin-1", "admin", "http"), `"phase"`, `"conditions":[{"type":"Ready","status":"False"}],"phase"`, 1)}}, "spare Service/web,leads Service/web", ""},
+		"to the same Pods by another label": {[]Touched{same("Deployment", "web", `{"spec":{"template":{"metadata":{"labels":{"app":"web","x":"1"}},"spec":{"containers":[]}}}}`), touch(t, "Service", "web", service("web", p80), `{"spec":{"selector":{"x":"1"},"ports":[`+p80+`]}}`)},
+			map[string][]string{"Pod": {strings.Replace(podNamed("web-1", "web", "http"), `"app":"web"`, `"app":"web","x":"1"`, 1)}}, "", ""},
+		"by a label that somebody gives its Pods, which restart": {[]Touched{touch(t, "Service", "web", service("web", p80), `{"spec":{"selector":{"mesh":"on"},"ports":[`+p80+`]}}`), touch(t, "Deployment", "web", deployment("web", 2, ""), deployment("web", 2, two))},
+			map[string][]string{"Pod": {strings.Replace(podNamed("web-1", "web", "http"), `"app":"web"`, `"app":"web","mesh":"on"`, 1)}}, "restart Deployment/web", "Service/web rule"},
+		"to another port that is named":         {[]Touched{web, touch(t, "Service", "web", service("web", p80), service("web", `{"port":80,"targetPort":9090}`))}, nil, "port Service/web", ""},
+		"to the same port by its name":          {[]Touched{web, touch(t, "Service", "web", service("web", p80), service("web", `{"port":80,"targetPort":"http"}`))}, nil, "", ""},
+		"to a port of Pods that nobody reads":   {[]Touched{touch(t, "Service", "web", service("web", p80), service("web", `{"port":80,"targetPort":9090}`))}, nil, "", "Service/web rule"},
+		"by another port of the node":           {[]Touched{web, touch(t, "Service", "web", service("web", `{"port":80,"targetPort":8080,"nodePort":30080}`), service("web", `{"port":80,"targetPort":8080,"nodePort":30090}`))}, nil, "port Service/web", ""},
+		"by UDP":                                {[]Touched{web, touch(t, "Service", "web", service("web", p80), service("web", `{"port":80,"targetPort":8080,"protocol":"UDP"}`))}, nil, "port Service/web", ""},
+		"by another protocol of the app":        {[]Touched{web, touch(t, "Service", "web", service("web", p80), service("web", `{"port":80,"targetPort":8080,"appProtocol":"h2c"}`))}, nil, "", "Service/web rule"},
+		"one port more":                         {[]Touched{web, touch(t, "Service", "web", service("web", p80), service("web", p80+`,{"port":81}`))}, nil, "", ""},
+		"an Ingress by the name of the port":    {[]Touched{web, front2, ingress(leads("web", `"number":80`), leads("web", `"name":"http"`))}, nil, "", ""},
+		"an Ingress to a port that is not":      {[]Touched{web, front, ingress(leads("web", `"number":80`), leads("web", `"number":81`))}, nil, "", "Ingress/in rule"},
+		"an Ingress of a Service of others":     {[]Touched{ingress(leads("theirs", `"number":80`), ``)}, nil, "", "Ingress/in rule"},
+		"a host of a Service of others":         {[]Touched{ingress(leads("theirs", `"number":80`), `{"spec":{"rules":[]}}`)}, nil, "", "Ingress/in rule"},
+		"an Ingress that goes":                  {[]Touched{web, front, ingress(leads("web", `"number":80`), ``)}, nil, "unreached Service/web", ""},
+		"an Ingress that goes with its Service": {[]Touched{touch(t, "Service", "web", service("web", p80), ``), ingress(leads("web", `"number":80`), ``)}, nil, "", "Service/web beyond"},
+		"one host of two":                       {[]Touched{web, front, ingress(hosts("web", "a.test", "b.test"), hosts("web", "b.test"))}, nil, "host Service/web", ""},
+		"a host that a wildcard has too":        {[]Touched{web, front, ingress(hosts("web", "a.test", "*.test"), hosts("web", "*.test"))}, nil, "", ""},
+		"a host that a rule without one has":    {[]Touched{web, front, ingress(hosts("web", "a.test"), ``)}, map[string][]string{"Ingress": {`{"metadata":{"name":"all"},` + hosts("web", "")[1:]}}, "", ""},
+		"another path of a host":                {[]Touched{web, front, ingress(leads("web", `"number":80`), strings.Replace(leads("web", `"number":80`), `"path":"/"`, `"path":"/b"`, 1))}, nil, "", "Ingress/in rule"},
+		"a host that goes to another one, beside a wildcard": {[]Touched{web, admin, front, touch(t, "Service", "admin", service("admin", p80), service("admin", p80)), ingress(hosts("web", "a.test", "*.test"), hosts("web", "*.test"))},
+			map[string][]string{"Ingress": {`{"metadata":{"name":"other"},` + hosts("admin", "a.test")[1:]}}, "", "Ingress/in rule"},
+		"an autoscaler with another name":     {[]Touched{web, scaler("old", true), scaler("new", false)}, nil, "scale Deployment/web", ""},
+		"an autoscaler, and others have one":  {[]Touched{web, scaler("old", true)}, map[string][]string{"HorizontalPodAutoscaler": {`{"metadata":{"name":"theirs"},"spec":{"scaleTargetRef":{"kind":"Deployment","name":"web"}}}`}}, "", ""},
+		"an autoscaler":                       {[]Touched{web, scaler("old", true)}, nil, "unscaled Deployment/web", ""},
+		"an Ingress to a bucket":              {[]Touched{ingress(bucket("a"), bucket("b"))}, nil, "", "Ingress/in rule"},
+		"a redirect to somewhere else":        {[]Touched{gateway(redirect("a.test"), redirect("b.test"))}, nil, "", "HTTPRoute/in rule"},
+		"a redirect that goes":                {[]Touched{gateway(redirect("a.test"), ``)}, nil, "", "HTTPRoute/in rule"},
+		"optional settings that go":           {[]Touched{same("Deployment", "web", optional), touch(t, "ConfigMap", "c", `{"data":{"a":"1"}}`, ``)}, nil, "old Deployment/web", ""},
+		"optional settings that come":         {[]Touched{same("Deployment", "web", optional), touch(t, "ConfigMap", "c", ``, `{"data":{"a":"1"}}`)}, nil, "old Deployment/web", ""},
+		"settings that nobody tried":          {[]Touched{same("Deployment", "web", strings.Replace(optional, `,"optional":true`, ``, 1)), untried}, nil, "old Deployment/web", "ConfigMap/c tried"},
+		"the first Pods, a Service of others": {[]Touched{touch(t, "Deployment", "web", deployment("web", 0, ""), deployment("web", 3, ""))}, map[string][]string{"Service": {`{"metadata":{"name":"theirs"},` + service("web", p80)[1:]}}, "", "Deployment/web rule"},
+		"the first Pods, its own Service":     {[]Touched{front, touch(t, "Deployment", "web", deployment("web", 0, ""), deployment("web", 3, ""))}, map[string][]string{"Pod": {}}, "", ""},
+		"other nodes, and none has one":       {[]Touched{touch(t, "DaemonSet", "d", nodes("x"), nodes("y"))}, nil, "", "DaemonSet/d rule"},
+		"a Job that comes":                    {[]Touched{job}, nil, "", "Job/j rule"},
+		"a label that a monitor can choose":   {[]Touched{touch(t, "Deployment", "web", deployment("web", 2, ""), strings.Replace(deployment("web", 2, ""), `"app":"web"`, `"app":"shop"`, 1))}, nil, "restart Deployment/web", "Deployment/web rule"},
+		"one label more":                      {[]Touched{touch(t, "Deployment", "web", deployment("web", 2, ""), strings.Replace(deployment("web", 2, ""), `"app":"web"`, `"app":"web","x":"1"`, 1))}, nil, "restart Deployment/web", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			live := map[string][]string{"Pod": pods}
+			for kind, items := range c.live {
+				live[kind] = items
+			}
+			got, open := toldOf(t, live, c.change...)
+			for i := range got {
+				got[i] = strings.Join(strings.Fields(got[i])[:2], " ")
+			}
+			if strings.Join(got, ",") != c.want || strings.Join(open, ",") != c.open {
+				t.Errorf("%q, want %q; not judged %q, want %q", got, c.want, open, c.open)
 			}
 		})
 	}
