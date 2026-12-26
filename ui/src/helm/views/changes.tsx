@@ -1,5 +1,5 @@
 import { DataTable, IconButton, Stack, Text, type DataTableColumn } from '@omniviewdev/kit';
-import { Fragment, useMemo } from 'react';
+import { Fragment, useEffect, useMemo, useRef } from 'react';
 
 import { isSame } from './compared';
 import { fieldColumn, sideColumn, word, type Side } from './contents';
@@ -7,9 +7,10 @@ import { changeParts } from './differences';
 import { valueOf, type ChangedObject, type ChangeSet, type Known, type Place, type ReleaseAct } from './facts';
 import { namedIn, titleOf, unnamedWord } from './objects';
 import { Unknown } from './parts';
+import styles from './views.module.css';
 import { amount, differences, rev } from './words';
 
-type Row = { readonly id: string; readonly object?: ChangedObject | undefined; readonly label: string; readonly path: string; readonly from: Side; readonly to: Side; /** The line above the rows of a group. */ readonly heads?: true | undefined };
+type Row = { readonly id: string; readonly object?: ChangedObject | undefined; readonly label: string; /** The kind of an object that has another name on each side, and both names. */ readonly pair?: readonly [string, string, string] | undefined; readonly path: string; readonly from: Side; readonly to: Side; /** The line above the rows of a group. */ readonly heads?: true | undefined };
 
 const isCovered = ({ from, to }: Place) => from?.masked === true || to?.masked === true;
 const sides = ({ change, from, to }: Place): Pick<Row, 'from' | 'to'> => change === 'order' ? { from: word(''), to: word('Reordered') } : { from, to };
@@ -21,10 +22,11 @@ function rowsOf({ values, objects }: ChangeSet, both = false): readonly Row[] {
   return [
     ...listed.flatMap((object, index): Row[] => {
       const { change, more = 0, hook } = object, { named: places, unnamed } = namedIn(object.places ?? [], isCovered);
-      const label = `${both && object.was && object.was !== object.ref.name ? `${titleOf({ ...object.ref, name: object.was })} / ${object.ref.name}` : titleOf(object.ref)}${hook ? ' (hook)' : ''}`;
+      const { was, ref } = object, end = hook ? ' (hook)' : '', pair = both && was && was !== ref.name ? [ref.kind, was, `${ref.name}${end}`] as const : undefined;
+      const label = pair ? `${titleOf({ ...ref, name: pair[1] })} / ${pair[2]}` : `${titleOf(ref)}${end}`;
       const at = (part: number | string) => `${index}:${part}`;
-      if (!places.length && !unnamed && !more) return [{ id: at(''), object, label, path: '', from: word(''), to: word(differences[change]) }];
-      return [...places.map((place, part): Row => ({ id: at(part), object, label, path: place.path, ...sides(place) })), ...(unnamed ? [{ id: at('unnamed'), object, label, path: unnamedWord(unnamed), from: word(''), to: word('') }] : []), ...(more ? [{ id: at('more'), object, label, path: `+${more}`, from: word(''), to: word('') }] : [])];
+      if (!places.length && !unnamed && !more) return [{ id: at(''), object, label, pair, path: '', from: word(''), to: word(differences[change]) }];
+      return [...places.map((place, part): Row => ({ id: at(part), object, label, pair, path: place.path, ...sides(place) })), ...(unnamed ? [{ id: at('unnamed'), object, label, pair, path: unnamedWord(unnamed), from: word(''), to: word('') }] : []), ...(more ? [{ id: at('more'), object, label, pair, path: `+${more}`, from: word(''), to: word('') }] : [])];
     }),
     ...places.map((place, index): Row => ({ id: `values:${index}`, label: 'Value', path: place.path, ...sides(place) })),
     ...(unnamed > 0 ? [{ id: 'values:unnamed', label: 'Values', path: unnamedWord(unnamed), from: word(''), to: word('') }] : []),
@@ -51,13 +53,30 @@ const OWN = 'own';
 function withOwn(rows: readonly Row[], own: OwnNames | undefined, columns: readonly DataTableColumn<Row>[]) {
   if (!own?.count) return { rows, columns };
   const more = rowsOf(own.change, true).map((row): Row => ({ ...row, id: `${OWN}:${row.id}` })), all = [...rows, ...more];
-  const shown: readonly Row[] = own.open ? [...rows, { id: OWN, label: `Own names ${amount(own.count)}`, path: '', from: word(''), to: word(''), heads: true }, ...more] : rows, first = shown[0]?.id;
+  const shown: readonly Row[] = own.open ? [...rows, { id: OWN, label: `Own names ${amount(own.count)}`, path: '', from: word(''), to: word(''), heads: true }, ...more] : rows;
   return { rows: shown, columns: columns.map((column): DataTableColumn<Row> => {
     const { text, cell } = column;
     if (!text) return column;
     const longest = all.reduce((last: string, row) => { const next = text(row); return typeof next === 'string' && next.length > last.length ? next : last; }, '');
-    return { ...column, text: row => row.id === first ? longest : text(row), cell: row => row.heads ? column.id === 'field' && <Text tone="muted">{row.label}</Text> : cell(row) };
+    return { ...column, text: () => longest, cell: row => row.heads ? column.id === 'field' && <span tabIndex={-1} data-group={OWN}><Text tone="muted">{row.label}</Text></span> : cell(row) };
   }) };
+}
+/** Brings the line above the own names into view once they open, and gives it the focus. A long table draws only the rows in sight, so its place is counted. */
+function useArrival(open: boolean, before: number) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const region = open ? box.current?.querySelector<HTMLElement>('[role="region"]') : undefined;
+    if (!region) return;
+    const arrive = () => { const line = region.querySelector<HTMLElement>(`[data-group="${OWN}"]`); line?.focus({ preventScroll: true }); line?.scrollIntoView({ block: 'nearest' }); return line !== null; };
+    const height = region.querySelector('tbody tr[data-index], tbody tr')?.getBoundingClientRect().height ?? 0;
+    // One row of the own names is in sight too, or the line comes to the top.
+    if ((before + 3) * height > region.clientHeight) region.scrollTop = before * height;
+    if (arrive()) return;
+    const drawn = new MutationObserver(() => { if (arrive()) drawn.disconnect(); });
+    drawn.observe(region, { childList: true, subtree: true });
+    return () => { drawn.disconnect(); };
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  return box;
 }
 type PlaceTableProps = { readonly change: ChangeSet; readonly own?: OwnNames | undefined } & ({ readonly to: number; readonly act: ReleaseAct; readonly titles?: undefined } | { /** Two releases, and not two revisions of one. */ readonly titles: readonly [string, string]; readonly to?: undefined; readonly act?: undefined });
 /** Every place that differs, of every object, in one list. */
@@ -72,8 +91,10 @@ export function PlaceTable({ change, to, act, titles, own }: PlaceTableProps) {
     ];
   }, [before, after, openManifest]);
   const { rows, columns } = useMemo(() => withOwn(places, own, sided), [places, sided, own?.count, own?.change, own?.open]); // eslint-disable-line react-hooks/exhaustive-deps
+  const box = useArrival(own?.open === true && own.count > 0, places.length);
   // Only a whole comparison says that nothing differs.
   if (!rows.length) return isSame(change) ? <Stack pad={12}><Text tone="muted">No changes</Text></Stack> : null;
-  return <DataTable label={`Places that differ, ${before} and ${after}`} rows={rows} columns={columns} getRowKey={row => row.id} groupStart={row => row.heads === true} lines={2} maxHeight={titles ? 520 : 320}
+  const table = <DataTable label={`Places that differ, ${before} and ${after}`} rows={rows} columns={columns} getRowKey={row => row.id} groupStart={row => row.heads === true} lines={2} maxHeight={titles ? 520 : 320}
     onRowActivate={({ object }) => { if (object) openManifest?.(object.id, true); }} />;
+  return own ? <div ref={box} className={own.count > 0 ? styles.opens : undefined}>{table}</div> : table;
 }

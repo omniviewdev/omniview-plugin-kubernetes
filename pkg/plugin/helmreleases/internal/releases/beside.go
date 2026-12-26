@@ -123,6 +123,16 @@ func counterpartsOf(left, right *opened, one, other Key) counterparts {
 			free[as] = free[as][1:]
 		}
 	}
+	// A hook can have a drawn name. It is known by its place in the chart, as in two revisions of one release.
+	taken := make(map[part]bool, len(out.objects))
+	for _, to := range out.objects {
+		taken[to] = true
+	}
+	ours, ourParts := left.hooksWithout(func(p part) bool { _, paired := out.objects[p]; return paired })
+	theirs, theirParts := right.hooksWithout(func(p part) bool { return taken[p] })
+	for place, former := range manifests.Renamed(ours, theirs) {
+		out.objects[ourParts[former]] = theirParts[place]
+	}
 	// A pair is given up where its new name is that of an object of the first release that has no pair: one of the two would be lost.
 	for lost := true; lost; {
 		lost = false
@@ -137,6 +147,16 @@ func counterpartsOf(left, right *opened, one, other Key) counterparts {
 		out.named[pairName{p.Kind, p.Name, to.Name}] = true
 	}
 	return out
+}
+
+// hooksWithout are the hooks that have no pair yet, and what each of them is.
+func (o *opened) hooksWithout(paired func(part) bool) (hooks []manifests.Hook, parts []part) {
+	for i, p := range o.hookParts {
+		if !paired(p) {
+			hooks, parts = append(hooks, o.hooks[i]), append(parts, p)
+		}
+	}
+	return hooks, parts
 }
 
 // rename puts each object of the first release under the name that it has in the second, to be compared with it. What a person
@@ -154,6 +174,11 @@ func (c *counterparts) rename(left *opened) {
 		for j := range entries {
 			if with := c.from[to]; j < len(with) {
 				if fields, ok := c.align(ownPlaces(p.Object), entries[j].Fields, with[j].Fields).(map[string]any); ok {
+					if hasNull(fields) || hasNull(with[j].Fields) {
+						of, theirs := typeOf(p.Object), with[j].Fields
+						with[j].Fields, _ = withoutNulls(of, theirs, fields).(map[string]any)
+						fields, _ = withoutNulls(of, fields, theirs).(map[string]any)
+					}
 					entries[j].Fields, entries[j].Said = fields, entries[j].Fields
 					if reflect.DeepEqual(fields, with[j].Fields) {
 						entries[j].Body = with[j].Body
@@ -163,11 +188,6 @@ func (c *counterparts) rename(left *opened) {
 		}
 		if order[i], documents[to] = to, entries; p.Name != to.Name {
 			c.was[to] = p.Name
-		}
-	}
-	for i, p := range left.hookParts {
-		if to, found := c.objects[p]; found {
-			left.hookParts[i] = to
 		}
 	}
 	left.order, left.documents = order, documents

@@ -2,7 +2,6 @@ package releases
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -264,13 +263,15 @@ func objectsOf(objects []ObjectFields) []any {
 
 func (c *Comparison) compareManifests(ctx context.Context, m manifests.Masker, older, newer *opened, left *int) {
 	parts, was, renamed := slices.Clone(newer.order), make(map[part]part), make(map[part]bool)
-	for place, former := range manifests.Renamed(older.hooks, newer.hooks) {
-		p, old := newer.hookParts[place], older.hookParts[former]
-		if renamed[old] = true; newer.hooks[place].Body == older.hooks[former].Body {
-			parts = slices.DeleteFunc(parts, func(other part) bool { return other == p })
-			continue
+	if c.Own == nil { // The pairs of two releases are made already.
+		for place, former := range manifests.Renamed(older.hooks, newer.hooks) {
+			p, old := newer.hookParts[place], older.hookParts[former]
+			if renamed[old] = true; newer.hooks[place].Body == older.hooks[former].Body {
+				parts = slices.DeleteFunc(parts, func(other part) bool { return other == p })
+				continue
+			}
+			was[p] = old
 		}
-		was[p] = old
 	}
 	for _, p := range older.order {
 		if newer.documents[p] == nil && !renamed[p] {
@@ -304,7 +305,7 @@ func (c *Comparison) compareManifests(ctx context.Context, m manifests.Masker, o
 			if c.Own == nil {
 				m.Compare(&item.FieldList, p.Object, before, after)
 			} else {
-				item.Was = cmp.Or(item.Was, c.Own.was[p]) // A hook that was renamed has its first name already.
+				item.Was = c.Own.was[p]
 				c.Own.add(m, p, &item.FieldList, before, after)
 			}
 		}

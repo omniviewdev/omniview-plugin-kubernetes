@@ -820,5 +820,31 @@
     display: grid;
     block-size: 60vh;
   }
+
+  /* What becomes of a value, and beside it the press that changes it. */
+  .decision {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--ov-spacing-8);
+  }
+
+  /* Two names in one line: each is cut in its own middle. */
+  .pair {
+    display: flex;
+    min-width: 0;
+  }
+
+  .pair > * {
+    min-width: 0;
+  }
+
+  .pair > span:not([data-ov-clip]) {
+    flex: none;
+    white-space: pre;
+  }
+
+  .opens [role='region'] {
+    overflow-y: scroll !important; /* The Kit's own is `auto`: rows that come later would bring the scroll bar, and move the columns. */
+  }
 }
-.decision { display: flex; align-items: center; justify-content: space-between; gap: var(--ov-spacing-8); }
