@@ -775,7 +775,7 @@ func TestNativeRestartAdmissionAndCancellationThroughGRPC(t *testing.T) {
 	testNativeRestartTerminationThroughGRPC(t, false)
 }
 
-func TestNativeRestartWatchClosureReportsUnknownThroughGRPC(t *testing.T) {
+func TestNativeRestartOfAnObjectThatMayNotBeReadReportsUnknownThroughGRPC(t *testing.T) {
 	testNativeRestartTerminationThroughGRPC(t, true)
 }
 
@@ -796,6 +796,15 @@ func testNativeRestartTerminationThroughGRPC(t *testing.T, closeWatch bool) {
 				assert.Equal(t, "web-uid", string(patch.UID))
 				assert.NotEmpty(t, patch.Spec.Template.Annotations["kubectl.kubernetes.io/restartedAt"])
 				patches.Add(1)
+			}
+			if r.Method == http.MethodGet {
+				select {
+				case <-releaseWatch:
+					w.WriteHeader(http.StatusForbidden)
+					_, _ = io.WriteString(w, `{"apiVersion":"v1","kind":"Status","status":"Failure","reason":"Forbidden","code":403}`)
+					return true
+				default:
+				}
 			}
 			// Status has not caught up with the generation; polling cannot complete this rollout.
 			_, _ = io.WriteString(w, `{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"web","namespace":"default","uid":"web-uid","resourceVersion":"3","generation":3},"spec":{"replicas":1}}`)

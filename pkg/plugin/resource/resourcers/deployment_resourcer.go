@@ -57,7 +57,10 @@ func (d *DeploymentResourcer) GetActions(
 			Presentation: &sdkaction.Presentation{Primary: true, Palette: new(true), Agent: nil},
 			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 			Streaming:    true,
-			Confirmation: rolloutRestartConfirmation(),
+			// It says itself when it can follow no longer.
+			DeadlineSeconds: sdkaction.MaxDeadlineSeconds,
+			Cancellation:    sdkaction.CancellationDetach,
+			Confirmation:    rolloutRestartConfirmation(),
 		},
 		{
 			ID:           "rollout-restart",
@@ -247,14 +250,17 @@ func (d *DeploymentResourcer) streamRestart(
 	}
 	defer watcher.Stop()
 
-	ctx, cancel := context.WithTimeoutCause(ctx, rolloutObservationWindow, errRolloutObservationDeadline)
+	ctx, cancel := context.WithTimeoutCause(ctx, deploymentObservationWindow, errRolloutObservationDeadline)
 	defer cancel()
 	diagnostic.operation = "observe"
-	observations, stopObserving := rolloutObservations(ctx, watcher, time.Second, func(ctx context.Context) (*appsv1.Deployment, error) {
-		return workloads.Get(ctx, input.Reference.Address.ID, metav1.GetOptions{})
-	})
+	observations, stopObserving := rolloutObservations(ctx, workloads, input.Reference.Address.ID, watcher, time.Second, diagnostic.again)
 	defer stopObserving()
-	var lastProgress [6]int32
+	type progressed struct {
+		counts          [6]int32
+		state           resource.ActivityState
+		reason, message string
+	}
+	var lastProgress progressed
 	progressEmitted := false
 	for {
 		select {
@@ -264,6 +270,9 @@ func (d *DeploymentResourcer) streamRestart(
 		case observation, ok := <-observations:
 			dep, err, lost := observedRolloutWorkload(observation, ok, patched)
 			if err != nil {
+				if lost && diagnostic.goesOn(ctx, stream, err) {
+					continue
+				}
 				if lost {
 					return diagnostic.observationLost(ctx, stream, err)
 				}
@@ -273,6 +282,7 @@ func (d *DeploymentResourcer) streamRestart(
 				continue
 			}
 			if dep.Generation < patched.Generation || dep.Status.ObservedGeneration < patched.Generation || dep.Status.ObservedGeneration < dep.Generation {
+				progressEmitted = progressEmitted && !diagnostic.heard()
 				continue
 			}
 
@@ -280,14 +290,26 @@ func (d *DeploymentResourcer) streamRestart(
 			if dep.Spec.Replicas != nil {
 				desired = *dep.Spec.Replicas
 			}
+			complete := dep.Status.UpdatedReplicas == desired &&
+				dep.Status.AvailableReplicas == desired &&
+				dep.Status.Replicas == desired
+			if diagnostic.unchanged(dep, complete) {
+				continue
+			}
 			diagnostic.operation = "list_ready_pods"
 			readyPods, err := rolloutReadyPods(ctx, client.KubeClient, "Deployment", patched, patched.Spec.Template.Annotations["kubectl.kubernetes.io/restartedAt"])
 			if err != nil {
+				if diagnostic.goesOn(ctx, stream, err) {
+					continue
+				}
 				return diagnostic.observationLost(ctx, stream, err)
 			}
 			diagnostic.operation = "observe"
+			progressEmitted = progressEmitted && !diagnostic.heard()
+			diagnostic.read = dep.ResourceVersion
 
-			snapshot := [6]int32{desired, readyPods, dep.Status.UpdatedReplicas, dep.Status.ReadyReplicas, dep.Status.Replicas, dep.Status.AvailableReplicas}
+			state, reason, message := deploymentStands(dep)
+			snapshot := progressed{[6]int32{desired, readyPods, dep.Status.UpdatedReplicas, dep.Status.ReadyReplicas, dep.Status.Replicas, dep.Status.AvailableReplicas}, state, reason, message}
 			if !progressEmitted || snapshot != lastProgress {
 				diagnostic.operation = "emit_progress"
 				progress, err := nativeActionEventValue(map[string]interface{}{
@@ -299,8 +321,10 @@ func (d *DeploymentResourcer) streamRestart(
 				if err != nil {
 					return diagnostic.observationLost(ctx, stream, err)
 				}
+				told := deploymentActivity(input.Reference, dep, desired, readyPods, state, reason, message)
 				select {
-				case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventProgress, Data: progress, Activity: rolloutActivity("Deployment", input.Reference.Address.ID, dep.Status.UpdatedReplicas, dep.Status.ReadyReplicas, dep.Status.Replicas, desired, readyPods, "replicas", false)}:
+				case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventProgress, Data: progress, Activity: told}:
+					diagnostic.told = told
 					lastProgress, progressEmitted = snapshot, true
 				case <-ctx.Done():
 					return diagnostic.observationLost(ctx, stream, ctx.Err())
@@ -308,19 +332,16 @@ func (d *DeploymentResourcer) streamRestart(
 			}
 			diagnostic.operation = "observe"
 
-			if dep.Generation >= patched.Generation && dep.Status.ObservedGeneration >= patched.Generation &&
-				dep.Status.ObservedGeneration >= dep.Generation && dep.Status.UpdatedReplicas == desired &&
-				dep.Status.AvailableReplicas == desired &&
-				dep.Status.Replicas == desired && readyPods == desired {
+			if complete && readyPods == desired {
 				diagnostic.operation = "emit_complete"
-				complete, err := nativeActionEventValue(map[string]interface{}{
+				result, err := nativeActionEventValue(map[string]interface{}{
 					"message": fmt.Sprintf("Deployment %s successfully restarted", input.Reference.Address.ID),
 				})
 				if err != nil {
 					return diagnostic.observationLost(ctx, stream, err)
 				}
 				select {
-				case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventComplete, Data: complete, Activity: rolloutActivity("Deployment", input.Reference.Address.ID, dep.Status.UpdatedReplicas, dep.Status.ReadyReplicas, dep.Status.Replicas, desired, readyPods, "replicas", true)}:
+				case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventComplete, Data: result, Activity: deploymentActivity(input.Reference, dep, desired, readyPods, resource.ActivityDone, "", "")}:
 				case <-ctx.Done():
 					return diagnostic.observationLost(ctx, stream, ctx.Err())
 				}

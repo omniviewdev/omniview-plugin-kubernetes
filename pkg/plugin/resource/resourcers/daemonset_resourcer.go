@@ -10,7 +10,6 @@ import (
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.uber.org/zap"
 	appsv1 "k8s.io/api/apps/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	k8stypes "k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
 )
@@ -179,9 +178,7 @@ func (d *DaemonSetResourcer) streamRestart(
 	ctx, cancel := context.WithTimeoutCause(ctx, rolloutObservationWindow, errRolloutObservationDeadline)
 	defer cancel()
 	diagnostic.operation = "observe"
-	observations, stopObserving := rolloutObservations(ctx, watcher, time.Second, func(ctx context.Context) (*appsv1.DaemonSet, error) {
-		return workloads.Get(ctx, input.Reference.Address.ID, metav1.GetOptions{})
-	})
+	observations, stopObserving := rolloutObservations(ctx, workloads, input.Reference.Address.ID, watcher, time.Second, diagnostic.again)
 	defer stopObserving()
 	var lastProgress [5]int32
 	progressEmitted := false
@@ -193,6 +190,9 @@ func (d *DaemonSetResourcer) streamRestart(
 		case observation, ok := <-observations:
 			ds, err, lost := observedRolloutWorkload(observation, ok, patched)
 			if err != nil {
+				if lost && diagnostic.goesOn(ctx, stream, err) {
+					continue
+				}
 				if lost {
 					return diagnostic.observationLost(ctx, stream, err)
 				}
@@ -202,16 +202,29 @@ func (d *DaemonSetResourcer) streamRestart(
 				continue
 			}
 			if ds.Generation < patched.Generation || ds.Status.ObservedGeneration < patched.Generation || ds.Status.ObservedGeneration < ds.Generation {
+				progressEmitted = progressEmitted && !diagnostic.heard()
 				continue
 			}
 
 			desired := ds.Status.DesiredNumberScheduled
+			complete := ds.Status.UpdatedNumberScheduled == desired &&
+				ds.Status.CurrentNumberScheduled == desired &&
+				ds.Status.NumberReady == desired &&
+				ds.Status.NumberAvailable == desired
+			if diagnostic.unchanged(ds, complete) {
+				continue
+			}
 			diagnostic.operation = "list_ready_pods"
 			readyPods, err := rolloutReadyPods(ctx, client.KubeClient, "DaemonSet", patched, patched.Spec.Template.Annotations["kubectl.kubernetes.io/restartedAt"])
 			if err != nil {
+				if diagnostic.goesOn(ctx, stream, err) {
+					continue
+				}
 				return diagnostic.observationLost(ctx, stream, err)
 			}
 			diagnostic.operation = "observe"
+			progressEmitted = progressEmitted && !diagnostic.heard()
+			diagnostic.read = ds.ResourceVersion
 
 			snapshot := [5]int32{desired, readyPods, ds.Status.UpdatedNumberScheduled, ds.Status.NumberReady, ds.Status.CurrentNumberScheduled}
 			if !progressEmitted || snapshot != lastProgress {
@@ -225,8 +238,10 @@ func (d *DaemonSetResourcer) streamRestart(
 				if err != nil {
 					return diagnostic.observationLost(ctx, stream, err)
 				}
+				told := rolloutActivity("DaemonSet", input.Reference.Address.ID, ds.Status.UpdatedNumberScheduled, ds.Status.NumberReady, ds.Status.CurrentNumberScheduled, desired, readyPods, "nodes", false)
 				select {
-				case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventProgress, Data: progress, Activity: rolloutActivity("DaemonSet", input.Reference.Address.ID, ds.Status.UpdatedNumberScheduled, ds.Status.NumberReady, ds.Status.CurrentNumberScheduled, desired, readyPods, "nodes", false)}:
+				case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventProgress, Data: progress, Activity: told}:
+					diagnostic.told = told
 					lastProgress, progressEmitted = snapshot, true
 				case <-ctx.Done():
 					return diagnostic.observationLost(ctx, stream, ctx.Err())
@@ -234,20 +249,16 @@ func (d *DaemonSetResourcer) streamRestart(
 			}
 			diagnostic.operation = "observe"
 
-			if ds.Generation >= patched.Generation && ds.Status.ObservedGeneration >= patched.Generation &&
-				ds.Status.ObservedGeneration >= ds.Generation && ds.Status.UpdatedNumberScheduled == desired &&
-				ds.Status.CurrentNumberScheduled == desired &&
-				ds.Status.NumberReady == desired &&
-				ds.Status.NumberAvailable == desired && readyPods == desired {
+			if complete && readyPods == desired {
 				diagnostic.operation = "emit_complete"
-				complete, err := nativeActionEventValue(map[string]interface{}{
+				result, err := nativeActionEventValue(map[string]interface{}{
 					"message": fmt.Sprintf("DaemonSet %s successfully restarted", input.Reference.Address.ID),
 				})
 				if err != nil {
 					return diagnostic.observationLost(ctx, stream, err)
 				}
 				select {
-				case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventComplete, Data: complete, Activity: rolloutActivity("DaemonSet", input.Reference.Address.ID, ds.Status.UpdatedNumberScheduled, ds.Status.NumberReady, ds.Status.CurrentNumberScheduled, desired, readyPods, "nodes", true)}:
+				case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventComplete, Data: result, Activity: rolloutActivity("DaemonSet", input.Reference.Address.ID, ds.Status.UpdatedNumberScheduled, ds.Status.NumberReady, ds.Status.CurrentNumberScheduled, desired, readyPods, "nodes", true)}:
 				case <-ctx.Done():
 					return diagnostic.observationLost(ctx, stream, ctx.Err())
 				}
