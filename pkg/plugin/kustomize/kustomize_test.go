@@ -306,7 +306,7 @@ func TestTwoOverlaysAreComparedByWhatTheyAreMadeFrom(t *testing.T) {
 			t.Errorf("no %s in %s", want, text)
 		}
 	}
-	if same, _ := do(t, folderOf(t, shop()), request{Do: askCompare, Path: "base", To: "base"}); !same.Change.empty() || same.Change.Same != 3 {
+	if same, _ := do(t, folderOf(t, shop()), request{Do: askCompare, Path: "base", To: "base"}); !same.Change.empty() || same.Change.Same != 3 || same.Change.SamePlaced != 0 {
 		t.Errorf("%+v", same.Change)
 	}
 }

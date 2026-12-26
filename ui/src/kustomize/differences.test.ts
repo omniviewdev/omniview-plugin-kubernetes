@@ -7,7 +7,7 @@ const field = (path: string, from?: string, to?: string): FieldChange => ({ path
 const moves = field('metadata.namespace', 'staging', 'production');
 const one = (name: string, fields: readonly FieldChange[], more: Partial<ChangedObject> = {}): ChangedObject =>
   ({ apiVersion: 'v1', kind: 'Service', name, namespace: 'production', generated: false, fields, more: 0, renamed: false, was: { apiVersion: 'v1', kind: 'Service', name, namespace: 'staging', generated: false }, ...more });
-const change = (changed: readonly ChangedObject[], more: Partial<Change> = {}): Change => ({ added: [], removed: [], unknown: [], order: false, more: 0, same: 0, changed, ...more });
+const change = (changed: readonly ChangedObject[], more: Partial<Change> = {}): Change => ({ added: [], removed: [], unknown: [], order: false, more: 0, same: 0, samePlaced: 0, changed, ...more });
 const lines = (given: Change) => told(given).rows.map(({ object, field: of }) => `${object.name} ${of?.path ?? ''}`.trim());
 
 describe('one namespace for another one', () => {
@@ -23,7 +23,8 @@ describe('one namespace for another one', () => {
   it.each<[string, Change]>([
     ['one goes elsewhere', change([one('web', [moves]), one('redis', [field('metadata.namespace', 'staging', 'cache')])])],
     ['one stays', change([one('web', [moves]), one('redis', [field('spec.replicas', '1', '5')])])],
-    ['one is the same', change([one('web', [moves]), one('redis', [moves])], { same: 1 })],
+    ['one is the same', change([one('web', [moves]), one('redis', [moves])], { same: 3, samePlaced: 1 })],
+    ['only one side names one', change([one('web', [field('metadata.namespace', undefined, 'production')]), one('redis', [field('metadata.namespace', undefined, 'production')])])],
     ['one is not in the list', change([one('web', [moves]), one('redis', [moves])], { more: 1 })],
     ['nobody is told which', change([one('web', [field('metadata.namespace')]), one('redis', [field('metadata.namespace')])])],
     ['there is only one', change([one('web', [moves])])],
@@ -43,5 +44,6 @@ describe('one namespace for another one', () => {
   it('asks nothing of an object that has none', () => {
     const role = one('role', [field('rules', 'a', 'b')], { namespace: undefined, was: undefined });
     expect(told(change([one('web', [moves]), one('redis', [moves]), role]))).toMatchObject({ moved: { count: 2 }, alike: 2 });
+    expect(told(change([one('web', [moves]), one('redis', [moves])], { same: 4 }))).toMatchObject({ moved: { count: 2 }, change: { same: 4 } });
   });
 });

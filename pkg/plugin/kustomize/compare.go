@@ -47,6 +47,8 @@ type Change struct {
 	// More counts the objects that the lists leave out, and Same those without a difference.
 	More int `json:"more,omitempty"`
 	Same int `json:"same"`
+	// SamePlaced are those of them that name a namespace.
+	SamePlaced int `json:"samePlaced,omitempty"`
 }
 
 func (c *Change) empty() bool {
@@ -98,7 +100,9 @@ func compare(before, after []built, left *int) Change {
 		last = at
 		a := before[at]
 		if bytes.Equal(a.Raw, b.Raw) {
-			out.Same++
+			if out.Same++; b.Namespace != "" {
+				out.SamePlaced++
+			}
 			continue
 		}
 		c := Changed{Object: b.Object, Renamed: true}
