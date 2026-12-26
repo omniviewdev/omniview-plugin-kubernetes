@@ -61,6 +61,12 @@ const silent = <TRow extends KindRow>({ failure, state }: KindView<TRow>): boole
 const USAGE = 'usage';
 const WARNINGS = 'warnings\n';
 
+/** How far the page's time may be from the header's and be the same to a person: it then says none of its own. */
+const SAME_TIME_MS = 2 * 60_000;
+
+/** What the page says where nothing of a silent cluster was ever read. */
+const NOTHING_READ = 'The cluster does not answer, and nothing of it has been read yet.';
+
 /** How many of the Nodes are ready. */
 const readyOf = (rows: readonly NodeRow[]): number => rows.filter(nodeIsReady).length;
 const nothingElse = (): undefined => undefined;
@@ -82,10 +88,9 @@ function useKept(live: boolean, connection: string, login: string, thing: string
 type Held<T> = { readonly key: string; readonly value: T } | undefined;
 
 /**
- * The connection a thing is read of, and its login: what is held of another is nothing. `unanswered`: a read's server does not answer; `outage`: and no read of the page is answered; `told`: a read holds rows of a
- * server that does not answer, for which the host says since when in the header.
+ * The connection a thing is read of, and its login: what is held of another is nothing. `unanswered`: the cluster does not answer a read; `outage`: and no read of the page is answered.
  */
-type Of = { readonly connection: string; readonly login: string; readonly unanswered: boolean; readonly outage: boolean; readonly told: boolean };
+type Of = { readonly connection: string; readonly login: string; readonly unanswered: boolean; readonly outage: boolean };
 
 /** What is kept of one kind: its counts and what fails, and what else the page says of its rows. */
 type LastRead<X> = { readonly loaded: number; readonly failing: Observation['failing']; readonly extra: X };
@@ -113,7 +118,7 @@ function useArrived(key: string, value: unknown): boolean {
  * is said to be not read yet, never as a part of itself, and a refusal takes all back.
  */
 function useObservation<TRow extends KindRow, X>(
-  kind: KindWords, view: KindView<TRow>, rule: Rule<TRow> | undefined, now: number, { connection, login, unanswered, outage, told }: Of, scope: string, summary: (rows: readonly TRow[]) => X,
+  kind: KindWords, view: KindView<TRow>, rule: Rule<TRow> | undefined, now: number, { connection, login, unanswered, outage }: Of, scope: string, summary: (rows: readonly TRow[]) => X,
 ): Said<X> {
   const { rows } = view;
   const failing = useMemo(() => failingOf(rows, rule, now), [rows, rule, now]);
@@ -149,8 +154,7 @@ function useObservation<TRow extends KindRow, X>(
   const stored = unanswered ? recall<LastRead<X>>(connection, login, thing) : undefined;
   const last = mine ?? stored?.value;
   if (last !== undefined) {
-    // Of what this page read itself the header says since when, where it can.
-    return { ...observed, ...last, complete: true, problem: undefined, at: mine !== undefined && told ? undefined : stored?.at };
+    return { ...observed, ...last, complete: true, problem: undefined, at: stored?.at };
   }
 
   // Of a cluster that does not answer, a part of a set says nothing of the set. One kind that cannot be read of a cluster that answers is a kind that failed.
@@ -166,7 +170,7 @@ type Usage = { readonly rows: readonly ClusterRow[]; readonly at?: number | unde
  * The CPU and memory rows as they were last answered, until they are answered again: while the server does not answer, and while the Nodes or their usage are read again. An answer is a total, or why there is none,
  * of all the Nodes: never the words of a read that failed. A person who may no longer read one of the two is shown nothing of what was.
  */
-function useLastUsage(usage: readonly ClusterRow[], nodes: KindView<NodeRow>, { connection, login, unanswered, outage, told }: Of): Usage {
+function useLastUsage(usage: readonly ClusterRow[], nodes: KindView<NodeRow>, { connection, login, unanswered, outage }: Of): Usage {
   const answer = nodes.complete && usage.length > 0 && usage.every(({ value }) => value.kind === 'ratio' || value.kind === 'words' && value.text !== UNREAD) ? JSON.stringify(usage) : undefined;
   const refused = nodes.state.kind === 'denied' || nodes.failure?.kind === 'denied' || usage.some(({ value }) => value.kind === 'words' && value.text === CURRENT_WORDS.denied);
   const arrived = useArrived(connection === '' ? '' : `${connection}\n${login}`, answer);
@@ -189,7 +193,7 @@ function useLastUsage(usage: readonly ClusterRow[], nodes: KindView<NodeRow>, { 
   const mine = held?.key === key ? held.value : undefined;
   const stored = unanswered ? recall<string>(connection, login, USAGE) : undefined;
   const last = !waiting || refused || answer !== undefined ? undefined : mine ?? stored?.value;
-  const at = last === undefined || (mine !== undefined && told) ? undefined : stored?.at;
+  const at = last === undefined ? undefined : stored?.at;
   const rows = useMemo(() => {
     if (last !== undefined) {
       return JSON.parse(last) as readonly ClusterRow[];
@@ -258,9 +262,19 @@ export function useOverviewPage({ plugin, route, scope: selection }: ContextV1):
   // What is held of a kind is of its connection and login, and of the namespaces chosen where it lives in one.
   const chosen = scopeKey(narrowed ?? ALL_NAMESPACES);
   const views = [pods, deployments, statefulSets, daemonSets, jobs, cronJobs, claims, nodes, namespaces];
-  const unanswered = views.some(silent);
-  const told = views.some((view) => silent(view) && view.rows.length > 0);
-  const of = { connection: connectionID ?? '', login: loginOf(connection.chosen), unanswered, outage: unanswered && !views.some(({ complete }) => complete), told };
+  // The server answered a read: a whole set, or a refusal.
+  const answered = views.some(({ complete, state, failure }) => complete || state.kind === 'denied' || failure?.kind === 'denied');
+  const silentNow = views.some(silent);
+  // A retry reads again, and while it does nothing says that the cluster is silent. It is until it answers, so that the page does not turn to Loading and back at each retry.
+  const [lost, setLost] = useState<string>();
+  if (connected && silentNow && !answered && lost !== connectionID) {
+    setLost(connectionID);
+  } else if ((!connected || answered) && lost !== undefined) {
+    setLost(undefined);
+  }
+
+  const unanswered = silentNow || (lost !== undefined && lost === connectionID && !answered);
+  const of = { connection: connectionID ?? '', login: loginOf(connection.chosen), unanswered, outage: unanswered && !views.some(({ complete }) => complete) };
   useForgetWhenStopped(connectionID, phase);
   const podsSaid = useObservation(podDefinition, pods, podRule, now, of, chosen, stateCounts);
   const nodesSaid = useObservation(nodeDefinition, nodes, nodeRule, now, of, '', readyOf);
@@ -292,16 +306,11 @@ export function useOverviewPage({ plugin, route, scope: selection }: ContextV1):
   const podStates = podStatesOf(inputs.pods, podsSaid.extra);
   const recent = useRecentWarnings(plugin, connectionID, connected, narrowed);
   const warnings = { ...useLastWarnings(recent, of, chosen), hold: recent.hold };
-  // The page is as old as the oldest thing on it that it has to date itself.
+  // The header says since when for the reads that hold rows of a silent server. The page says its own time only where what it kept is not of that one, and says what it dates.
+  const header = Math.min(...views.filter((view) => silent(view) && view.rows.length > 0).map((view) => Date.parse(view.asOf ?? '')).filter((at) => !Number.isNaN(at)));
   const dates = [...Object.values(inputs).map(({ at }) => at), usage.at, warnings.at].filter((at) => at !== undefined);
-  const asOf = unanswered && dates.length > 0 ? `As of ${readWhen(Math.min(...dates)).replace(/^at /, '')}` : undefined;
-
-  // The state is the connection's: a connection that is not ready replaces the body, and a read that failed is a row of Needs attention, because one kind that cannot be listed is not a page that cannot be drawn.
-  const retryConnection = () => {
-    void settled(retry);
-  };
-  const nothing: DetailState = connection.unchosen === undefined ? NO_CONNECTIONS : { kind: 'failed', message: connection.unchosen };
-  const state = connection.chosen === undefined ? (connection.pending ? WAITING : nothing) : (pageState(phase, message, retryConnection) ?? READY);
+  const oldest = Math.min(...dates);
+  const asOf = unanswered && dates.length > 0 && !(Math.abs(header - oldest) <= SAME_TIME_MS) ? `Figures as of ${readWhen(oldest).replace(/^at /, '')}` : undefined;
 
   // Refresh re-reads every source the page holds. A read that failed is asked again from where it failed (the catalog, the target or the collection); the others refresh their collection.
   const reads = [
@@ -315,6 +324,21 @@ export function useOverviewPage({ plugin, route, scope: selection }: ContextV1):
     { view: nodes, observation: inputs.nodes },
     { view: namespaces, observation: inputs.namespaces },
   ];
+  // The state is the connection's: a connection that is not ready replaces the body, and a read that failed is a row of Needs attention, because one kind that cannot be listed is not a page that cannot be drawn.
+  const retryConnection = () => {
+    void settled(retry);
+  };
+  const nothing: DetailState = connection.unchosen === undefined ? NO_CONNECTIONS : { kind: 'failed', message: connection.unchosen };
+  // Of a silent cluster of which nothing was read, the page says that once, and not in every card.
+  const nothingRead = of.outage && Object.values(inputs).every(({ complete }) => !complete) && usage.at === undefined && warnings.at === undefined;
+  const readAgain = () => {
+    for (const { view } of reads) {
+      void settled(view.retry);
+    }
+  };
+  const body: DetailState = nothingRead ? { kind: 'failed', message: NOTHING_READ, retry: readAgain } : READY;
+  const state = connection.chosen === undefined ? (connection.pending ? WAITING : nothing) : (pageState(phase, message, retryConnection) ?? body);
+
   const { snapshot, transportAvailable, supported, isLoading, error } = metadata;
   // What the page gives the cards of other plugins (`kubernetes/cluster-overview`): for the connection it reads, with the current facts of its cluster and the count of its Nodes when the page has the whole of it. The compiler keeps the value until a fact changes.
   const nodeCount = nodeCountOf(inputs.nodes);
