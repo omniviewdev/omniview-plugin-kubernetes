@@ -45,6 +45,8 @@ export function factsOf(plugin: string, { route, addressKey, record: { reference
   return read;
 }
 
+const row = (id: string, label: string, words: string): Extract<DetailSection, { readonly kind: 'kv' }>['rows'][number] => ({ id, label, cell: { kind: 'text', text: words } });
+
 /** The facts on the request's page, in rows that stand while they are read. */
 export function useRequestFacts({ pluginID, shown }: KindSectionsInput): KindSections {
   const [read, setRead] = useState<{ readonly of: string; readonly facts: Facts | undefined }>();
@@ -73,8 +75,8 @@ export function useRequestFacts({ pluginID, shown }: KindSectionsInput): KindSec
     title: 'Certificate asked for',
     priority: 10,
     rows: [
-      ...(warnings.length === 0 ? ['None'] : warnings).map((words, at) => ({ id: WARNINGS[at]!, label: 'Warning', cell: { kind: 'text', text: words } })),
-      ...ROWS.map(([id, label]) => ({ id, label, cell: { kind: 'text', text: facts?.[id] ?? missing } })),
+      ...(warnings.length === 0 ? ['None'] : warnings).map((words, at) => row(WARNINGS[at], 'Warning', words)),
+      ...ROWS.map(([id, label]) => row(id, label, facts?.[id] ?? missing)),
     ],
   };
   return { sections: [section] };
