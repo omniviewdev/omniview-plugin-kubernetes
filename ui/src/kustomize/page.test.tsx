@@ -371,3 +371,13 @@ it('tells no difference from another order, and stops when a person says so', as
   await press('Retry');
   expect(said()).toContain('No differences');
 });
+
+it('says a namespace that all have in common once, and never calls those the same', async () => {
+  const moved = (kind: string, fields: object[] = []) => ({ ...object(kind, 'web'), was: { ...object(kind, 'web'), namespace: 'stage' }, fields: [{ path: 'metadata.namespace', change: 'changed', hidden: false, from: 'stage', to: 'shop' }, ...fields] });
+  answers['kustomize.compare'] = { problems: [], change: { same: 0, changed: [moved('Service'), moved('Deployment')] } };
+  await show(compare);
+  expect(said()).toContain('Namespacestage→shop· 2 objects');
+  expect(said()).toContain('2 same but for namespace');
+  expect(said()).toContain('0 same');
+  expect(said()).not.toMatch(/No differences|metadata\.namespace/);
+});
