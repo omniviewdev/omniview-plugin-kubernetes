@@ -227,12 +227,15 @@ export function certificateRowMenu<TRow extends KindRow>(kind: KindDefinition<TR
     return [];
   }
 
+  const { holder, name } = row;
   return [APPROVE, DENY].map((item): MenuItem => ({
     kind: 'action',
     ...item,
     onSelect: () => {
       row.act((latest) => {
-        decide(row.holder.page.plugin, latest, item.id);
+        void decide(holder.page.plugin, latest, item.id).then((words) => {
+          if (words !== undefined) holder.ask?.({ kind: 'said', title: name, text: words });
+        });
       });
     },
   }));

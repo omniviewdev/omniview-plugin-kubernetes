@@ -1,5 +1,5 @@
 import { callAction, jsonToValue, runAction, valueToJSON, type HostRecord } from '@omniviewdev/runtime/ui/v2';
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 
 import type { KindSessionInput, KindSessions } from '../definition';
 import { member, text } from '../object';
@@ -51,10 +51,26 @@ export function mayDecide(plugin: string, record: HostRecord): boolean {
   return answers.get(key)!.allowed;
 }
 
-/** Runs the decision on the request as the person saw it. The host asks first, and says in its own notice how a run failed. */
-export function decide(plugin: string, { route, record: { reference, body } }: HostRecord, verb: 'approve' | 'deny'): void {
-  const resourceVersion = text(member(member(body, 'metadata'), 'resourceVersion')) ?? '';
-  void runAction({ pluginID: plugin, request: { route, reference, action: ACTIONS[verb], input: jsonToValue({ resourceVersion }) } });
+const ALREADY = 'Omniview is already asking about this request. Answer that question first.';
+/** The requests that a question of this window is up for. */
+const asking = new Set<string>();
+
+/** Runs the decision on the request as the person saw it, one question at a time: the host asks first. Answers what the person is told where something went wrong; a No is nothing gone wrong. */
+export async function decide(plugin: string, record: HostRecord, verb: 'approve' | 'deny'): Promise<string | undefined> {
+  const { route, record: { reference, body } } = record;
+  const at = `${route.connection}\n${record.addressKey}`;
+  if (asking.has(at)) {
+    return ALREADY;
+  }
+
+  asking.add(at);
+  try {
+    const resourceVersion = text(member(member(body, 'metadata'), 'resourceVersion')) ?? '';
+    const outcome = await runAction({ pluginID: plugin, request: { route, reference, action: ACTIONS[verb], input: jsonToValue({ resourceVersion }) } });
+    return outcome.status === 'error' ? `Not ${verb === 'approve' ? 'approved' : 'denied'}: ${outcome.message.replace(/\.$/, '')}` : undefined;
+  } finally {
+    asking.delete(at);
+  }
 }
 
 /** The commands of a certificate request's page. */
@@ -66,13 +82,20 @@ export function useCertificateDecision({ plugin, record }: KindSessionInput): Ki
       mayDecide(plugin, pending);
     }
   }, [plugin, pending]);
-  if (pending === undefined || !allowed) {
-    return {};
-  }
-
-  return {
-    commands: {
-      secondary: [APPROVE, DENY].map(({ id, label }) => ({ id, label, onSelect: () => { decide(plugin, pending, id); } })),
+  const [said, setSaid] = useState<{ readonly of: string | undefined; readonly title: string; readonly words: string }>();
+  const press = ({ id, label }: typeof APPROVE | typeof DENY) => ({
+    id,
+    label,
+    onSelect: () => {
+      setSaid(undefined);
+      // An answer to the question takes back the word that it was open.
+      void decide(plugin, pending!, id).then((words) => {
+        setSaid(words === undefined ? undefined : { of: pending!.record.reference.incarnation, title: label, words });
+      });
     },
+  });
+  return {
+    ...(pending === undefined || !allowed ? {} : { commands: { secondary: [press(APPROVE), press(DENY)] } }),
+    operation: said === undefined || (record !== undefined && record.record.reference.incarnation !== said.of) ? undefined : { state: 'failed', title: said.title, text: said.words, onDismiss: () => { setSaid(undefined); } },
   };
 }

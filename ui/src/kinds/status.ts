@@ -13,7 +13,7 @@ export type KindStatus = {
 const WORDS: Readonly<Record<StatusRole, readonly string[]>> = {
   healthy: ['Issued', 'Succeeded', 'Completed', 'Available', 'Complete', 'Ready', 'Active', 'Bound', 'Scaling active', 'Healthy'],
   running: ['Running'],
-  progress: ['Approved', 'Pending', 'ContainerCreating', 'PodInitializing', 'Terminating', 'Progressing'],
+  progress: ['Pending', 'ContainerCreating', 'PodInitializing', 'Terminating', 'Progressing'],
   attention: ['Unknown', 'Partially ready', 'Released', 'Limited'],
   error: [
     'CrashLoopBackOff', 'Error', 'Failed', 'ImagePullBackOff', 'ErrImagePull', 'ErrImageNeverPull', 'OOMKilled', 'Evicted', 'NotReady',
@@ -21,7 +21,8 @@ const WORDS: Readonly<Record<StatusRole, readonly string[]>> = {
     'Lost', 'Unable to scale', 'Unhealthy',
   ],
   stopped: ['Denied', 'Terminated', 'Suspended', 'Scaled to zero', 'Paused', 'Scheduling disabled'],
-  info: [],
+  // Approved and not yet signed is a fact and not work under way: its signer may never come.
+  info: ['Approved'],
 };
 
 const ROLE_OF = new Map<string, StatusRole>(Object.entries(WORDS).flatMap(([role, words]) => words.map((word): [string, StatusRole] => [word, role as StatusRole])));

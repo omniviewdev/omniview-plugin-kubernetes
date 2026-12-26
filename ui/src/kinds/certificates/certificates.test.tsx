@@ -1,10 +1,11 @@
 import * as runtime from '@omniviewdev/runtime/ui/v2';
-import { act, renderHook } from '@testing-library/react';
+import { act, render, renderHook, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { customResources } from '../../sidebar/customResources';
 import { KIND_PALETTE } from '../index';
 import { useRowActions } from '../rowActions';
+import { statusOf } from '../status';
 import { hostRecord } from '../testing';
 
 import { useCertificateDecision } from './approval';
@@ -94,5 +95,48 @@ describe('a certificate request', () => {
     expect(items(denied)).toEqual([]);
     expect(items(waiting)).toEqual(['Approve', 'Deny']);
     expect(certificateRequestDefinition.list.rowActions!.map(({ label }) => label)).toEqual(['Approve', 'Deny']);
+  });
+
+  it('asks one question of a request at a time: a second press, of either button, queues nothing and says so', async () => {
+    let answer: (outcome: unknown) => void = () => undefined;
+    run.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve as never; }));
+    const page = decision(signing('twice'));
+    await settle();
+
+    await act(async () => {
+      page.result.current.commands!.secondary![0]!.onSelect();
+      page.result.current.commands!.secondary![1]!.onSelect();
+    });
+
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(page.result.current.operation).toMatchObject({ state: 'failed', title: 'Deny', text: 'Omniview is already asking about this request. Answer that question first.' });
+
+    await act(async () => { answer({ status: 'denied' }); });
+    await act(async () => { page.result.current.commands!.secondary![1]!.onSelect(); });
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it('says a decision that failed, on the page and after a press in the row menu', async () => {
+    run.mockResolvedValue({ status: 'error', message: 'The connection did not answer.' } as never);
+    const page = decision(signing('silent'));
+    await settle();
+    await act(async () => { page.result.current.commands!.secondary![0]!.onSelect(); });
+    expect(page.result.current.operation).toMatchObject({ state: 'failed', title: 'Approve', text: 'Not approved: The connection did not answer' });
+
+    const waiting = signing('silent-row');
+    const { model, list, type } = certificateSigningRequestDefinition;
+    const row = model.row(waiting);
+    function List() {
+      const { layer } = useRowActions(type, { plugin: 'kubernetes', connection: waiting.route.connection, scope: '', panel: undefined, settings: undefined, current: () => ({ record: waiting }) });
+      return <>{layer}</>;
+    }
+    render(<List />);
+    const deny = list.rowMenu!(row).find((item) => 'label' in item && item.label === 'Deny')!;
+    await act(async () => { (deny as { onSelect: () => void }).onSelect(); });
+    expect(screen.getByText('Not denied: The connection did not answer')).toBeTruthy();
+  });
+
+  it('shows an approved request that has no certificate yet as a fact, with no spinner', () => {
+    expect(statusOf('Approved')?.role).toBe('info');
   });
 });
