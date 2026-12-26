@@ -21,9 +21,9 @@ func nodeShellStartDescriptor() sdkaction.Descriptor {
 		Icon: "square-terminal", Group: "maintenance", Order: 20, Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectWrite, Hidden: true,
 		// A write with a question is a yes or a no: the Pod is deleted with the shell, so nobody types the node's name.
 		Confirmation: &sdkaction.Confirmation{
-			Title:   "Open a privileged root shell on node {name}?",
-			Message: "The shell is root on the node: it reads and changes everything there, including its Pods’ Secrets. Its privileged Pod ends with the shell, after 4 hours at the latest.",
-			Label:   "Open Shell",
+			Title:   "Open a shell on node {name}?",
+			Message: "Runs as root on the node.",
+			Label:   "Open shell",
 		},
 		Presentation:    &sdkaction.Presentation{Agent: new(false)},
 		DeadlineSeconds: 30,

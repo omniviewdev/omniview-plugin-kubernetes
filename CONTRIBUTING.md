@@ -296,8 +296,8 @@ Node `cordon` and `uncordon` remain finite actions. Node `drain` requires stream
 and publishes typed activity stages and removed, remaining, and skipped pod counts.
 Drain cordons first and completes only after the selected pod incarnations disappear, not when
 evictions are accepted. Mirror pods, completed pods, and optionally DaemonSet pods are skipped.
-The Node drain confirmation warns that evicting pods permanently deletes their emptyDir data.
-Setting `deleteEmptyDirData` to false refuses selected pods with emptyDir volumes.
+A drain refuses selected pods with emptyDir volumes, and names them, unless `deleteEmptyDirData` is true (it is
+false by default, as in `kubectl drain`); the confirmation says that the data is then lost.
 Grace defaults to 30 seconds; -1 preserves each pod's native termination grace period.
 Eviction rejection fails the activity unless explicit force deletion succeeds. Drain does not
 retry PDB rejection. Cancellation and observation errors fail without uncordoning or rollback.
@@ -458,8 +458,8 @@ so these controls remain visible and interactive inside the browser's top layer.
 ### Detail YAML editor
 
 The **Editor** tab on the detail page of each listed kind offers
-YAML, a diff, and **Save changes**. Omniview tries the change with a dry run and
-asks before it writes. Each open detail tab owns its draft; switching tabs keeps
+YAML, a diff, and **Save**. Save writes at once: Omniview tries the change with a
+dry run first. Each open detail tab owns its draft; switching tabs keeps
 it, but closing the detail tab or reloading discards it.
 
 The YAML and the **Data** tab follow one rule. Both are read-only, with the reason
@@ -467,7 +467,7 @@ on screen, for a Node, ComponentStatus, CSINode, CSIStorageCapacity or VolumeAtt
 Endpoints of a Service; the objects Kubernetes keeps for itself (`system:` roles,
 the default roles, `system-` PriorityClasses); and when the cluster does not let
 you update the object. For an object that Helm, Argo CD or Flux manages, or one in
-`kube-system` or `kube-node-lease`, a warning is shown and repeated before a save.
+`kube-system` or `kube-node-lease`, a warning is shown above the editor.
 
 If an object is deleted and made again while you edit it, the tab offers your
 draft to copy and to discard.

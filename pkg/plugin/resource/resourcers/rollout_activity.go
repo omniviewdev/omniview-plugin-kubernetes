@@ -8,12 +8,9 @@ import (
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 )
 
-func rolloutRestartConfirmation(kind string) *sdkaction.Confirmation {
-	return &sdkaction.Confirmation{
-		Title:   "Restart " + kind + " {name}?",
-		Message: "This starts a rolling replacement of its pods and may interrupt workloads.",
-		Label:   "Restart Pods",
-	}
+func rolloutRestartConfirmation() *sdkaction.Confirmation {
+	// One line under the title: a person sees it in the small dialog, and an agent's question says the same.
+	return &sdkaction.Confirmation{Title: "Restart {name}?", Message: "Replaces its Pods.", Label: "Restart"}
 }
 
 // rolloutActivity keeps notification presentation separate from action business data.

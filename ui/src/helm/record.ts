@@ -1,6 +1,6 @@
 import { count, each, instant, members, sentence, textOf, type Fields } from './fields';
-import { healthIn, liveOf } from './live';
-import { absent, apiVersionOf, idOf, isUnanswered, known, masked, text as shown, unknown, valueOf, type ChangedObject, type ChangeSet, type Connection, type FieldChange, type HookMember, type Known, type LiveObject, type Member, type Neighbour, type ObjectId, type ObjectRef, type Place, type Reading, type ReleaseFacts, type ReleaseName, type ReleaseRow, type Revision, type StoredObject, type StoredText, type Twin } from './views/facts';
+import { healthIn, liveOf, managerIn } from './live';
+import { absent, apiVersionOf, idOf, isUnanswered, known, masked, text as shown, unknown, valueOf, type ChangeSet, type ChangedObject, type Connection, type FieldChange, type HookMember, type Known, type LiveObject, type Member, type Neighbour, type ObjectId, type ObjectRef, type Place, type Reading, type ReleaseFacts, type ReleaseName, type ReleaseRow, type Revision, type StoredObject, type StoredText, type Twin } from './views/facts';
 import { helmStatusOf, hookStatusOf, isPending, isStuck, quietAt, sawFail } from './views/words';
 
 // The one way from a record of the backend to what the views may know. It copies display fields
@@ -13,7 +13,7 @@ const notRead = {
   live: unknown('Its state is not read yet'), logs: unknown('Its logs are not read here'), change: unknown('What it changed is not read yet'),
 } as const;
 
-type Stored = Pick<Revision, 'number' | 'status' | 'at' | 'chart' | 'version' | 'app' | 'note' | 'unread'>;
+type Stored = Pick<Revision, 'number' | 'status' | 'at' | 'chart' | 'version' | 'app' | 'note' | 'unread' | 'by'>;
 /** Why the record behind a label was not read. An answer from before there was such a word holds read records only. */
 function unreadOf({ payload, problem }: Fields): string | undefined {
   if (payload === undefined || payload === 'read' || payload === 'unreadable') return undefined;
@@ -30,7 +30,7 @@ function storedOf(fields: Fields): Stored | undefined {
   const unread = status === 'Not read' ? 'The record is not read yet' : unreadOf(fields);
   if (unread) return { number: revision, status, unread };
   const said = textOf(fields.description), note = said === 'Details withheld.' ? 'Withheld' : said;
-  return { number: revision, status, at: instant(fields.updated), chart: textOf(fields.chart), version: textOf(fields.chartVersion), app: textOf(fields.appVersion), note };
+  return { number: revision, status, at: instant(fields.updated), chart: textOf(fields.chart), version: textOf(fields.chartVersion), app: textOf(fields.appVersion), note, by: textOf(fields.by) };
 }
 const storageOf = (word: unknown) => word === 'configmap' ? 'ConfigMaps' : 'Secrets';
 function alsoOf(value: unknown): Twin | undefined {
@@ -43,7 +43,7 @@ export function rowOf(body: unknown, { key, visual }: { readonly key: string; re
   const stored = fields && storedOf(fields);
   if (!name || !namespace || !stored) return undefined;
   const { number, status, at, chart, version, app, note, unread } = stored;
-  return { key, visual, name, namespace, revision: number, status, updated: at, chart, version, app, note, unread, installedIn: textOf(fields.installedIn), storage: storageOf(fields.storage), also: alsoOf(fields.also), quiet: instant(fields.stale), awaited: fields.payload === 'pending' || undefined, health: status === 'Uninstalled' ? absent : fields.health === undefined ? notRead.health : healthIn(fields.health), manager: notRead.manager };
+  return { key, visual, name, namespace, revision: number, status, updated: at, chart, version, app, note, unread, installedIn: textOf(fields.installedIn), storage: storageOf(fields.storage), also: alsoOf(fields.also), quiet: instant(fields.stale), awaited: fields.payload === 'pending' || undefined, health: status === 'Uninstalled' ? absent : fields.health === undefined ? notRead.health : healthIn(fields.health), manager: managerIn(fields.health) };
 }
 
 function refOf(item: Fields): ObjectRef | undefined {
@@ -215,7 +215,7 @@ export function factsOf(row: ReleaseRow, body: unknown, { connection, now, readi
     connection, release, visual: row.visual, now, reading, observedAt: followed ? undefined : live?.at, head, deployed,
     revisions: { items: all, missing: missingRevisions(items.map(({ number }) => number), omitted), omitted },
     // Nothing of a release that was uninstalled is expected to run.
-    health: !live ? why : row.status === 'Uninstalled' ? absent : dated(live.health), manager: notRead.manager, drift: [],
+    health: !live ? why : row.status === 'Uninstalled' ? absent : dated(live.health), manager: live ? dated(live.manager) : notRead.manager, drift: [],
     pods: live ? dated(live.pods) : answer === notRead.health ? notRead.pods : why, traffic: live ? dated(live.traffic) : answer === notRead.health ? notRead.traffic : why, routes: live?.routes ?? [], services: live?.services ?? [], neighbours: live?.neighbours.map((item): Neighbour => ({ ...item, live: dated(item.live) })) ?? [],
     members: [...listed, ...(live?.made.map((item): Member => ({ ...item, live: dated(item.live) })) ?? []), ...distinct(hooks)],
     coverage: { revision: row.revision, manifest: objects.length + moreObjects, observed: live ? listed.filter(({ live }) => valueOf(live)).length : undefined, denied: listed.filter(({ live }) => live.state === 'denied').map(({ id }) => id), moreObjects, moreHooks: count(fields.moreHooks), unidentified: count(fields.skipped), cut: fields.manifestCut === true },

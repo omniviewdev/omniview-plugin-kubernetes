@@ -1,6 +1,6 @@
 import { Button, Chip, EmptyState, ErrorBody, FileButton, Notice, SearchField } from '@omniviewdev/kit';
 import { ErrorTypes, parseAppError, type HostRecord } from '@omniviewdev/runtime/ui/v2';
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { InspectedSheet } from '../../certs/InspectedSheet';
 import { secretReader } from '../../podspec/reveal';
@@ -14,12 +14,10 @@ import { detect, type PemBlock } from './detect';
 import {
   addKey,
   beginDraft,
-  changesOf,
   isChanged,
   isDirty,
   itemsOf,
   keepMine,
-  markConflicts,
   openKey,
   problemsOf,
   removeKey,
@@ -29,6 +27,7 @@ import {
   setLanguage,
   setValue,
   standingOf,
+  withoutWritten,
   type Draft,
   type Problem,
 } from './draft';
@@ -37,7 +36,7 @@ import { EntryCard, type Inspect, type Ops, type Row, type SecretLink } from './
 import { readFiles, saveContent, savingFiles } from './files';
 import { reviewOf } from './review';
 import { ReviewSheet } from './ReviewSheet';
-import { dataActions, failureOf, type Failure } from './save';
+import { dataActions, saveData } from './save';
 import type { DataSpec } from './spec';
 import type { DraftStore } from './store';
 import { useAccess } from './useAccess';
@@ -53,12 +52,6 @@ export type DataTabProps = {
 };
 
 const FILTER_FROM = 8;
-
-type Outcome =
-  | { readonly kind: 'saved' }
-  | { readonly kind: 'conflict'; readonly keys: number }
-  | { readonly kind: 'failed'; readonly failure: Failure }
-  | { readonly kind: 'unread'; readonly why: string };
 
 /**
  * What a key that reads as PEM is opened as, in the words of the control that opens it, from what the page holds: the armour of the value when the record holds it (a ConfigMap's), else the name of the key (a Secret's record holds no value). The
@@ -125,8 +118,11 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
   const [reading, setReading] = useState<ReadonlySet<string>>(() => new Set());
   const [refused, setRefused] = useState<ReadonlySet<string>>(() => new Set());
   const [reviewing, setReviewing] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [outcome, setOutcome] = useState<Outcome>();
+  // A save and what came of it are the store's: a save that is out goes on when the tab is left.
+  const came = useSyncExternalStore(store.subscribe, store.readSave);
+  const saving = came?.kind === 'saving';
+  /** Why a read of a key for the person did not come, in a few words. */
+  const [unread, setUnread] = useState<string>();
   const [filter, setFilter] = useState('');
   // A key that reads as PEM, from its name or from the value the record holds, can be opened in the viewer. That is known here and asks the backend for nothing: the viewer reads what the keys hold (`InspectedSheet`) while a person has it open, and lets go
   // of the read when it closes. What a key holds is never read by this page: a Secret's record holds no value.
@@ -135,7 +131,7 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
     [data],
   );
   const [viewing, setViewing] = useState<string>();
-  // What is out when the tab goes: a read or a save that has not come back is cancelled, and delivers nothing to a tab that is gone.
+  // What is out when the tab goes: a read that has not come back is cancelled, and delivers nothing to a tab that is gone.
   const lifetime = useRef(new AbortController());
   useEffect(() => {
     const controller = lifetime.current;
@@ -145,12 +141,25 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
     };
   }, []);
 
+  // A save whose answer did not say may have been written: what the record shows as it was sent is saved.
+  useLayoutEffect(() => {
+    // Not while a save is out: its answer says what became of what it sent.
+    if (saving || draft === undefined || data === undefined) return;
+    const rest = withoutWritten(draft, data);
+    if (rest === draft) return;
+    store.write(rest);
+    if (!isDirty(rest)) {
+      store.writeSave({ kind: 'saved' });
+    }
+  }, [saving, draft, data, store]);
+
   const entries = data?.entries;
   const rows = useMemo(
     () => (data === undefined ? [] : rowsOf(data.entries, draft, (key) => data.entries.find((entry) => entry.key === key))),
     [data, draft],
   );
-  const problems = useMemo(() => (draft === undefined || data === undefined ? [] : problemsOf(draft, data)), [draft, data]);
+  // While a save is out the record may already show it: the draft is not judged against it.
+  const problems = useMemo(() => (draft === undefined || data === undefined || saving ? [] : problemsOf(draft, data)), [draft, data, saving]);
   const replaced = draft !== undefined && incarnation !== undefined && draft.incarnation !== incarnation;
   // What stops a save: the draft's own problems, and an object that was replaced under its name. A review sheet that was open when it happened would otherwise send the old edits to the new object.
   const stops = useMemo<readonly Problem[]>(() => {
@@ -174,6 +183,13 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
 
   const begin = (): Draft => draft ?? beginDraft(data.version ?? '', incarnation ?? '');
   const give = (next: Draft | undefined) => { store.write(next !== undefined && next.items.size === 0 ? undefined : next); };
+  /** Takes down what was said of the last read and the last save. A save that is out stays. */
+  const unsaid = () => {
+    setUnread(undefined);
+    if (store.readSave()?.kind !== 'saving') {
+      store.writeSave(undefined);
+    }
+  };
 
   /** The value of a Secret's key, read for the person who asked: a press is a call, and the value is held by whoever asked and by nothing else. */
   const readKey = async (key: string): Promise<Content | undefined> => {
@@ -198,7 +214,7 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
 
       const why = unreadOf(error);
       if (why !== undefined) {
-        setOutcome({ kind: 'unread', why });
+        setUnread(why);
       }
 
       return undefined;
@@ -222,7 +238,7 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
         return;
       }
 
-      setOutcome(undefined);
+      unsaid();
       void (async () => {
         const held = row.item?.value ?? storedContent(entry.stored);
         const seen = held ?? (covered ? await reads(row.id, entry.key) : undefined);
@@ -239,7 +255,7 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
         return;
       }
 
-      setOutcome(undefined);
+      unsaid();
       store.write(openKey(begin(), row.entry.key, undefined));
       setEditing((now) => withId(now, row.id));
     },
@@ -254,7 +270,7 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
     change: (id, value, file) => { give(setValue(begin(), id, value, file)); },
     language: (id, type) => { give(setLanguage(begin(), id, type)); },
     remove: (row) => {
-      setOutcome(undefined);
+      unsaid();
       const { entry } = row;
       if (entry === undefined) {
         give(revertKey(begin(), row.id));
@@ -286,7 +302,7 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
         }
 
         if ('refused' in picked) {
-          setOutcome({ kind: 'unread', why: picked.refused === 'large' ? 'Over 1 MiB' : 'Not read' });
+          setUnread(picked.refused === 'large' ? 'Over 1 MiB' : 'Not read');
           return;
         }
 
@@ -301,7 +317,7 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
       const ids: string[] = [];
       for (const one of picked) {
         if ('refused' in one) {
-          setOutcome({ kind: 'unread', why: one.refused === 'large' ? 'Over 1 MiB' : 'Not read' });
+          setUnread(one.refused === 'large' ? 'Over 1 MiB' : 'Not read');
           continue;
         }
 
@@ -320,7 +336,7 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
   const discard = () => {
     store.write(undefined);
     setEditing(new Set());
-    setOutcome(undefined);
+    unsaid();
   };
 
   const save = () => {
@@ -328,43 +344,13 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
       return;
     }
 
-    setSaving(true);
-    setOutcome(undefined);
-    void actions
-      .update(draft.version, changesOf(draft, data), lifetime.current.signal)
-      .then(
-        (result) => {
-          // Unlock in the same update that exposes the conflict actions.
-          setSaving(false);
-          switch (result.status) {
-            case 'saved':
-              store.write(undefined);
-              setEditing(new Set());
-              setReviewing(false);
-              setOutcome({ kind: 'saved' });
-              break;
-            case 'conflict':
-              store.write(markConflicts(draft, result.keys, result.version));
-              setReviewing(false);
-              setOutcome({ kind: 'conflict', keys: result.keys.length });
-              break;
-            case 'failed':
-              // Not approved, refused or failed: the draft is kept, and nothing here asks again.
-              setOutcome({ kind: 'failed', failure: result.failure });
-              break;
-            case 'cancelled':
-              // The host stopped the call: nothing changed, the draft is kept and the person may save again.
-              break;
-          }
-        },
-        (error: unknown) => {
-          setSaving(false);
-          const failure = failureOf(error);
-          if (failure.kind !== 'cancelled') {
-            setOutcome({ kind: 'failed', failure });
-          }
-        },
-      );
+    setUnread(undefined);
+    void saveData(store, actions.update, draft, data).then((written) => {
+      // A card with something typed since stays open.
+      if (written && store.read() === undefined) {
+        setEditing(new Set());
+      }
+    });
   };
 
   const total = entries.reduce((sum, entry) => sum + entry.size, 0);
@@ -378,7 +364,6 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
     return key === undefined || label === undefined ? undefined : { label, open: () => { setViewing(key); } };
   };
   const target = { instance, object: { kind: spec.noun, namespace: reference.address.scope.find((entry) => entry.dimension === 'namespace')?.value ?? '', name: reference.address.id } };
-  const saved = outcome?.kind === 'saved';
 
   return (
     <div className={styles.tab}>
@@ -410,28 +395,30 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
             Edits are for the old one
           </Notice>
         ) : null}
-        {saved ? <Notice tone="success" live="status" title="Saved" dismiss={{ label: 'Dismiss', onDismiss: () => { setOutcome(undefined); } }} /> : null}
-        {outcome?.kind === 'conflict' ? (
-          <Notice tone="warning" live="alert" title="Changed in the cluster" description="Some keys hold other values than the ones you saw. They are marked. Keep yours or use the cluster's." dismiss={{ label: 'Dismiss', onDismiss: () => { setOutcome(undefined); } }}>
-            {`${String(outcome.keys)} ${outcome.keys === 1 ? 'key' : 'keys'} marked`}
+        {came?.kind === 'saved' ? <Notice tone="success" live="status" title="Saved" dismiss={{ label: 'Dismiss', onDismiss: unsaid }} /> : null}
+        {came?.kind === 'conflict' ? (
+          <Notice tone="warning" live="alert" title="Changed in the cluster" description="Some keys hold other values than the ones you saw. They are marked. Keep yours or use the cluster's." dismiss={{ label: 'Dismiss', onDismiss: unsaid }}>
+            {`${String(came.keys)} ${came.keys === 1 ? 'key' : 'keys'} marked`}
           </Notice>
         ) : null}
-        {outcome?.kind === 'failed' ? <Notice tone="error" live="alert" title={outcome.failure.message} dismiss={{ label: 'Dismiss', onDismiss: () => { setOutcome(undefined); } }} /> : null}
-        {outcome?.kind === 'unread' ? <Notice tone="warning" live="alert" title={outcome.why} dismiss={{ label: 'Dismiss', onDismiss: () => { setOutcome(undefined); } }} /> : null}
+        {came?.kind === 'retired' ? <Notice tone="warning" live="alert" title="Your edit was for the old object and is gone." dismiss={{ label: 'Dismiss', onDismiss: unsaid }} /> : null}
+        {came?.kind === 'failed' ? <Notice tone={came.failure.kind === 'unconfirmed' ? 'warning' : 'error'} live="alert" title={came.failure.message} dismiss={{ label: 'Dismiss', onDismiss: unsaid }} /> : null}
+        {unread === undefined ? null : <Notice tone="warning" live="alert" title={unread} dismiss={{ label: 'Dismiss', onDismiss: () => { setUnread(undefined); } }} />}
       </div>
       {shown.length === 0 ? (
         <EmptyState icon="database" title={filter === '' ? 'No keys' : 'No matching keys'} compact />
       ) : (
-        <ul className={styles.list} aria-label="Keys">
+        <ul className={styles.list} aria-label="Keys" inert={saving}>
           {shown.map((row) => (
             <EntryCard
               key={row.id}
               row={row}
-              standing={row.item === undefined || draft === undefined ? 'clean' : standingOf(row.item, draft, data, incarnation)}
+              standing={saving || row.item === undefined || draft === undefined ? 'clean' : standingOf(row.item, draft, data, incarnation)}
               problems={problems}
-              editing={editing.has(row.id)}
+              editing={row.item !== undefined && editing.has(row.id)}
               busy={reading.has(row.id)}
               locked={locked}
+              saving={saving}
               covered={covered}
               secret={link}
               target={target}
@@ -446,22 +433,13 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
         <div className={styles.changes} role="group" aria-label="Unsaved changes">
           <span data-ov-prose="data">{`${String(changed)} unsaved ${changed === 1 ? 'change' : 'changes'}`}</span>
           <Button variant="ghost" disabledReason={saving ? 'Saving' : undefined} onClick={discard}>Discard</Button>
-          <Button variant="primary" icon="git-compare" disabledReason={replaced ? 'Object replaced' : undefined} onClick={() => { setReviewing(true); }}>Review changes</Button>
+          <Button variant="ghost" icon="git-compare" disabledReason={saving ? 'Saving' : undefined} onClick={() => { setReviewing(true); }}>Changes</Button>
+          <Button variant="primary" icon="check" busy={saving} disabledReason={stops[0]?.message} onClick={save}>Save</Button>
         </div>
       ) : null}
       {viewing !== undefined ? <InspectedSheet pluginID={pluginID} record={record} sourceKey={viewing} object={reference.address.id} onClose={() => { setViewing(undefined); }} /> : null}
       {reviewing && draft !== undefined ? (
-        <ReviewSheet
-          noun={spec.noun}
-          items={reviewOf(draft, data)}
-          problems={stops}
-          covered={covered}
-          warning={rule.warning}
-          saving={saving}
-          error={outcome?.kind === 'failed' ? outcome.failure.message : undefined}
-          onSave={save}
-          onClose={() => { setReviewing(false); }}
-        />
+        <ReviewSheet noun={spec.noun} items={reviewOf(draft, data)} covered={covered} secret={link} onClose={() => { setReviewing(false); }} />
       ) : null}
     </div>
   );

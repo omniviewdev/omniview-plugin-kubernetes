@@ -5,7 +5,7 @@ import { hasState } from './contents';
 import { coverageLine, homeOf, isUnanswered, match, nameOf, valueOf, whyNot, type Edge, type Member, type Neighbour, type ReleaseAct, type ReleaseFacts, type ReleaseViewProps, type Unanswered } from './facts';
 import { edgeId, type Looked } from './looked';
 import { lostFace, MemberInspector, NeighbourInspector, ReleaseInspector } from './inspector';
-import { glyphOf, isFailing, isIssue, isPod, isWorkload, releaseGlyph, stateOf, rolloutOf, titleOf, podStatus, podTail, stateWidth, runsPod } from './objects';
+import { glyphOf, isFailing, isIssue, isPod, isWorkload, stateOf, rolloutOf, titleOf, podStatus, podTail, stateWidth, runsPod, releaseAmongOthers } from './objects';
 import { Age, CopyRequest, NoContents, PodName, Unknown, Word } from './parts';
 import { headFace } from './standing';
 import styles from './views.module.css';
@@ -82,7 +82,7 @@ function ownership(facts: ReleaseFacts, problems: boolean): readonly Owned[] {
   if (!tree.length) return [];
   const status = deployed === undefined || deployed === head ? rev(head.number) : `${rev(deployed.number)} deployed · ${rev(head.number)} ${attemptWord(head.status)}`;
   const own = headFace(facts);
-  return [{ id: RELEASE, label: `Release ${release.name}`, face: own, spoken: own.label, detail: status, visual: releaseGlyph(connection, visual), emphasis: 'strong', children: tree }];
+  return [{ id: RELEASE, label: `Release ${release.name}`, face: own, spoken: own.label, detail: status, visual: releaseAmongOthers(connection, visual), emphasis: 'strong', children: tree }];
 }
 const templateOf = (member: Member) => member.relation === 'controller' ? member.template?.[1] ?? 0 : 0;
 const branches = (rows: readonly Owned[]): Owned[] => rows.flatMap(row => row.children ? [row, ...branches(row.children)] : []);

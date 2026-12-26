@@ -56,7 +56,7 @@ func (s *StatefulSetResourcer) GetActions(
 			Presentation: &sdkaction.Presentation{Primary: true},
 			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 			Streaming:    true,
-			Confirmation: rolloutRestartConfirmation("StatefulSet"),
+			Confirmation: rolloutRestartConfirmation(),
 		},
 		{
 			ID:           "rollout-restart",
@@ -69,7 +69,7 @@ func (s *StatefulSetResourcer) GetActions(
 			Group:        "rollout",
 			Order:        20,
 			Presentation: &sdkaction.Presentation{Primary: false, Palette: new(false), Agent: nil},
-			Confirmation: rolloutRestartConfirmation("StatefulSet"),
+			Confirmation: rolloutRestartConfirmation(),
 			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 			Preview:      sdkaction.PreviewDryRun,
 		},

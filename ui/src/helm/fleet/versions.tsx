@@ -1,6 +1,7 @@
 import { EmptyState, LoadingBody, Matrix, PageHeader, SearchField, SegmentedControl, Stack, Text, WorkspaceToolbar, type DataViewState, type MatrixHeader, type MatrixMark } from '@omniviewdev/kit';
 import { useCallback, useMemo } from 'react';
 
+import { CHART_VISUAL } from '../look';
 import { ALL_RELEASES_PAGE, VERSIONS_PAGE } from '../releases';
 import { conditionOf } from '../views/conditions';
 import type { Params } from '../views/facts';
@@ -36,7 +37,7 @@ function Grid({ fleet: { clusters, now }, rows, homes, params, setParams, empty 
   const names = useMemo(() => new Map(columns.map(({ id, label }) => [id, label])), [columns]);
   const heads = useMemo((): readonly MatrixHeader[] => [
     ...(behind.size && !needle ? [{ id: BEHIND, label: 'Charts behind' }] : []),
-    ...shown.map(({ chart }) => ({ id: chart, label: chart, to: { page: ALL_RELEASES_PAGE, params: { chart: conditionOf(chart)! } }})),
+    ...shown.map(({ chart, visual }) => ({ id: chart, label: chart, visual: { visual, type: CHART_VISUAL, fallback: 'archive' as const }, to: { page: ALL_RELEASES_PAGE, params: { chart: conditionOf(chart)! } }})),
   ], [shown, behind, needle]);
   const cell = useCallback((chart: string, cluster: string): readonly MatrixMark[] | MatrixMark | 'not-applicable' | null => {
     if (silent.has(cluster)) return 'not-applicable';

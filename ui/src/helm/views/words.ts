@@ -60,6 +60,8 @@ export function isStuck({ status, health, traces }: { readonly status: HelmStatu
 export const standingFace = (status: HelmStatus, stuck: boolean): Face => { const work = workOf(status); return !work ? helmFace(status) : stuck ? face('attention', status) : { role: 'progress', label: work.doing, motion: 'auto' }; };
 /** An attempt that did not deploy, in half a line beside the revision that did: `r43 pending`. */
 export const attemptWord = (status: HelmStatus) => status.startsWith('Pending') ? 'pending' : status.toLowerCase();
+/** The client that stored a revision, by the name that it gave itself. Those that everybody knows have their own. */
+export const makerWord = (manager: string) => ({ 'helm-controller': 'Flux', helm: 'Helm' } as Partial<Record<string, string>>)[manager] ?? manager;
 /** `r42`, everywhere. */
 export const rev = (number: number) => `r${number}`;
 /** `r41`, or `r41 to r42` when several revisions have the same template. */
@@ -127,7 +129,7 @@ export const unanswered = (word: string) => face('attention', word);
 /** Of a release that left the list while somebody looked at it. */
 export const removedFace = face('stopped', 'Removed');
 export const lastSeen = (label: string) => face('attention', `Was ${label}`);
-export const managers = { flux: 'Flux', 'none-found': 'None found', unread: 'Unknown' } as const;
+export const managers = { flux: 'Flux', argo: 'Argo CD' } as const;
 export const differences = { added: 'Added', removed: 'Removed', differs: 'Differs' } as const;
 
 export const relations = { manifest: 'In manifest', controller: 'Controller', hook: 'Hook' } as const;

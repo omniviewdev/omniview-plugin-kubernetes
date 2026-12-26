@@ -21,6 +21,8 @@ func Tracer() trace.Tracer { return otel.Tracer(TracerName) }
 type Classification struct {
 	Outcome, Class, Reason string
 	StatusCode             int
+	// Rule is true for a refusal whose message is a rule's and no missing right's (RuleRefusal). It carries nothing of the message.
+	Rule bool
 	// ErrorType is the Go type of the innermost wrapped error, such as
 	// "*net.OpError" or "syscall.Errno". It names a compile-time type and
 	// carries nothing from the error text, so it is safe in logs and spans.
@@ -60,7 +62,7 @@ func classifyError(err error, inValidation bool) Classification {
 			metav1.StatusReasonMethodNotAllowed, metav1.StatusReasonGone, metav1.StatusReasonExpired:
 			reason = string(s.Reason)
 		}
-		return Classification{Outcome: "failure", Class: "kubernetes", Reason: reason, StatusCode: int(s.Code)}
+		return Classification{Outcome: "failure", Class: "kubernetes", Reason: reason, StatusCode: int(s.Code), Rule: s.Code == 403 && RuleRefusal(s.Message)}
 	}
 	if transport, ok := ClassifyTransport(err); ok {
 		return Classification{Outcome: "failure", Class: transport.Class, Reason: transport.Reason}

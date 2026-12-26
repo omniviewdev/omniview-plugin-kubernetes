@@ -84,16 +84,16 @@ describe('why a save did not happen', () => {
     ['RESOURCE_LIMIT', runtime.ErrorTypes.RESOURCE_LIMIT, 429, 'limit'],
     ['INVALID_REQUEST', runtime.ErrorTypes.VALIDATION, 400, 'invalid'],
     ['DECLINED', runtime.ErrorTypes.ACTION_DECLINED, 499, 'declined'],
-    ['UNAVAILABLE', runtime.ErrorTypes.CONNECTION_FAILED, 503, 'unavailable'],
-    ['TIMEOUT', runtime.ErrorTypes.RESOURCE_TIMEOUT, 408, 'unavailable'],
+    ['UNAVAILABLE', runtime.ErrorTypes.CONNECTION_FAILED, 503, 'unconfirmed'],
+    ['TIMEOUT', runtime.ErrorTypes.RESOURCE_TIMEOUT, 408, 'unconfirmed'],
   ])('%s is %s', (code, type, status, kind) => {
     expect(failureOf(refusal(code, type, status)).kind).toBe(kind);
   });
 
-  it('says a cancelled call was cancelled, and a failure that has no class in words of its own that it did not save', () => {
-    expect(failureOf(Object.assign(new Error('x'), { name: 'AbortError' })).kind).toBe('cancelled');
-    expect(failureOf(new Error('boom')).kind).toBe('unavailable');
-    expect(failureOf('nonsense').kind).toBe('unavailable');
+  it('says the save is not confirmed for a cancelled call and for a failure that has no class', () => {
+    expect(failureOf(Object.assign(new Error('x'), { name: 'AbortError' })).kind).toBe('unconfirmed');
+    expect(failureOf(new Error('boom')).kind).toBe('unconfirmed');
+    expect(failureOf('nonsense').kind).toBe('unconfirmed');
   });
 
   it('never carries the words the host or the cluster sent', () => {
@@ -135,9 +135,9 @@ describe('the calls', () => {
     expect(run).toHaveBeenCalledTimes(1);
   });
 
-  it('answers that nothing changed when the host says the call was cancelled', async () => {
+  it('answers that the save is not confirmed when the host says the call was cancelled', async () => {
     run.mockResolvedValue({ status: 'cancelled' });
-    await expect(dataActions('kubernetes', ROUTE, REFERENCE).update('7', NONE, undefined)).resolves.toEqual({ status: 'cancelled' });
+    await expect(dataActions('kubernetes', ROUTE, REFERENCE).update('7', NONE, undefined)).resolves.toEqual({ status: 'failed', failure: { kind: 'unconfirmed', message: 'Save not confirmed. It may have been saved.' } });
   });
 
   it.each([
@@ -152,9 +152,9 @@ describe('the calls', () => {
   });
 
   it('shows the host\'s public sentence as it was given for a class the page has no words for, and "Not saved" when there is none', async () => {
-    run.mockResolvedValue({ status: 'error', code: 'TIMEOUT', message: 'The cluster did not answer in time.' });
-    await expect(dataActions('kubernetes', ROUTE, REFERENCE).update('7', NONE, undefined)).resolves.toEqual({ status: 'failed', failure: { kind: 'unavailable', message: 'The cluster did not answer in time.' } });
-    run.mockResolvedValue({ status: 'error', code: 'TIMEOUT', message: '' });
+    run.mockResolvedValue({ status: 'error', code: 'UNAUTHORIZED', message: 'Sign in again.' });
+    await expect(dataActions('kubernetes', ROUTE, REFERENCE).update('7', NONE, undefined)).resolves.toEqual({ status: 'failed', failure: { kind: 'unavailable', message: 'Sign in again.' } });
+    run.mockResolvedValue({ status: 'error', code: 'UNAUTHORIZED', message: '' });
     await expect(dataActions('kubernetes', ROUTE, REFERENCE).update('7', NONE, undefined)).resolves.toEqual({ status: 'failed', failure: { kind: 'unavailable', message: 'Not saved' } });
   });
 

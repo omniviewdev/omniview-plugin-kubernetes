@@ -7,6 +7,7 @@ import { choiceIn, withPicked } from './charts/model';
 import { useCarried } from './connected';
 import { draftOf, keepDraft } from './drafts';
 import { namespacesOf, useNamespaceScope, useRecordOpen } from './host';
+import { lookOf, useChartVisual } from './look';
 import { refusalOf, usePlan, type Subject } from './operate';
 import { installPlanOf, PLAN_INSTALL, runOfRelease } from './operations';
 import type { ReleaseProps } from './pages';
@@ -16,7 +17,7 @@ import { useChartFile, useSettled, useSources } from './sources';
 import { copy, listTarget, written } from './useRelease';
 import { ChartStep } from './views/chart';
 import { Defaults, Readme, ReadmeButton } from './views/charts';
-import { lacking, nameFault, namespaceFault, proposedName, type Choice } from './views/choice';
+import { lacking, nameFault, namespaceFault, placeOf, proposedName, type Choice } from './views/choice';
 import type { Params, ReleaseName } from './views/facts';
 import { InstallReview, Names } from './views/install';
 import { isActive, stopOf, type Options } from './views/operations';
@@ -68,11 +69,13 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   const openRun = (planned?: string) => { openPage?.({ page: RUN_PAGE, params: written({ ...about, plan: planned }) }); };
   const { standing, ...own } = useReview({ plugin, planning, subject, facts: undefined, run, reach, clock, openRun, follows: goesOn });
 
+  // Nothing here reads a chart of a registry, so it says nothing of its logo.
+  const visual = useChartVisual(choice.source === 'repository' ? lookOf(choice.chart, sources.versions?.state === 'ready' ? sources.versions : undefined) : undefined);
   const [reading, read] = useState(false), readme = useChartFile(plugin, reading && step === 'chart' ? target : undefined, choice.version || (sources.versions?.state === 'ready' ? sources.versions.items[0]?.version ?? '' : ''), 'readme');
   const defaults = useChartFile(plugin, step === 'values' && chosen?.source === 'repository' ? target : undefined, chosen?.version ?? '', 'values');
 
   const guarded = guard(standing.sent?.state === 'over' && standing.sent.outcome.status === 'ok'), change = (next: Params) => { setParams(written({ ...params, ...next })); };
-  const choose = (next: Partial<Options>) => { change(optionParams({ ...options, ...next })); }, facts = { release, connection };
+  const choose = (next: Partial<Options>) => { change(optionParams({ ...options, ...next })); }, facts = { release, connection, visual };
   const act = {
     ...own, start: () => { if (chosen) keepDraft(where, about, { choice: chosen, text: checked }); own.start(); }, copy, setParams: change, openReleases: guarded(() => { openPage?.(listTarget(id)); }), openRun: guarded(own.openRun),
     openTaken: guarded(() => { openPage?.({ page: RELEASE_PAGE, params: about }); }), recoverTaken: guarded(() => { openPage?.({ page: RECOVERY_PAGE, params: about }); }),
@@ -90,7 +93,7 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   return <>
     <ViewFrame label={`${title}: ${step}`} resetKey={step} header={<><ChangeHeader title={title} crumb="Install" icon="plus" facts={facts} act={act}
       state={step === 'values' && !wrong && making ? { role: 'progress', label: 'Checking', motion: 'auto' } : stop && plan && current && stop.face.role === 'attention' ? stop.face : { role: 'stopped', label: 'Draft' }}
-      lines={chosen && step === 'values' ? [{ text: `${chosen.source === 'oci' ? proposedName(chosen) : chosen.chart} ${version ?? ''}`.trim() }] : []}
+      lines={chosen && step === 'values' ? [{ text: `${chosen.source === 'oci' ? proposedName(chosen) : chosen.chart} ${version ?? ''}`.trim() }, ...(placeOf(chosen) ? [{ text: placeOf(chosen)!, icon: 'database' as const }] : [])] : []}
       primary={step === 'chart' ? { id: 'next', label: 'Values', icon: 'arrow-right', disabledReason: lacks, onSelect: () => { open('values'); } } : { id: 'next', label: 'Review', icon: 'arrow-right', disabledReason: blocked, onSelect: () => { open('review'); } }}
       secondary={step === 'values' && text ? [{ id: 'discard', label: 'Discard', icon: 'rotate-ccw', onSelect: discard }] : undefined} />{line}</>}>
       <div className={styles.change}>{step === 'chart'

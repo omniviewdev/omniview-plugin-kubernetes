@@ -276,7 +276,7 @@ func TestScopeValuesWatchOfAClusterThatRefusesTheListEndsWithTheErrorOfScopeValu
 	f := newScopeWatchFixture(t, "default")
 	f.api.forbidden["v1/namespaces"] = true
 	f.kube.PrependReactor("list", "namespaces", func(clienttesting.Action) (bool, runtime.Object, error) {
-		return true, nil, k8serrors.NewForbidden(schema.GroupResource{Resource: "namespaces"}, "", errors.New("RBAC"))
+		return true, nil, k8serrors.NewForbidden(schema.GroupResource{Resource: "namespaces"}, "", errors.New(`User "dev" cannot list resource "namespaces" in API group "" at the cluster scope`))
 	})
 	_, read := f.provider.ScopeValues(context.Background(), scopeWatchRoute, "namespace")
 	require.Error(t, read)

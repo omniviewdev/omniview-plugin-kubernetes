@@ -114,5 +114,5 @@ func TestAConnectionWithALongContextNameStillGetsItsCatalog(t *testing.T) {
 	require.True(t, ok)
 	index := slices.IndexFunc(actions, func(d sdkaction.Descriptor) bool { return d.ID == "node-shell-start" })
 	require.GreaterOrEqual(t, index, 0)
-	assert.Equal(t, "Open a privileged root shell on node {name}?", actions[index].Confirmation.Title)
+	assert.Equal(t, "Open a shell on node {name}?", actions[index].Confirmation.Title)
 }
