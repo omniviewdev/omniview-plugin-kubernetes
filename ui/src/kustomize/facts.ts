@@ -31,9 +31,9 @@ const entryIn = (item: Fields): Entry | undefined => { const field = textOf(item
 export type Entries = { readonly items: readonly Entry[]; readonly problems: readonly Problem[] };
 export const entriesIn = (body: unknown): Entries | undefined => { const fields = members(body); return fields && { items: each(fields.entries, entryIn), problems: problemsIn(fields) }; };
 
-export type KubeObject = { readonly apiVersion: string; readonly kind: string; readonly namespace?: string | undefined; readonly name: string; /** Kustomize puts a digest behind the name, which nobody is told. */ readonly generated: boolean; readonly file?: string | undefined };
-export const objectKey = ({ apiVersion, kind, namespace = '', name, file = '' }: KubeObject) => [apiVersion, kind, namespace, name, file].join(' ');
-export const objectIn = (item: Fields): KubeObject | undefined => { const kind = textOf(item.kind), name = textOf(item.name); return kind && name ? { apiVersion: textOf(item.apiVersion) ?? '', kind, name, namespace: textOf(item.namespace), generated: item.generated === true, file: textOf(item.file) } : undefined; };
+export type KubeObject = { readonly apiVersion: string; readonly kind: string; readonly namespace?: string | undefined; readonly name: string; /** Kustomize puts a digest behind the name, which nobody is told. */ readonly generated: boolean; readonly file?: string | undefined; /** Which one it is of those that the file has under this name. */ readonly at?: number | undefined };
+export const objectKey = ({ apiVersion, kind, namespace = '', name, file = '', at }: KubeObject) => [apiVersion, kind, namespace, name, file, ...(at ? [at] : [])].join(' ');
+export const objectIn = (item: Fields): KubeObject | undefined => { const kind = textOf(item.kind), name = textOf(item.name); return kind && name ? { apiVersion: textOf(item.apiVersion) ?? '', kind, name, namespace: textOf(item.namespace), generated: item.generated === true, file: textOf(item.file), at: count(item.at) || undefined } : undefined; };
 export type Objects = { readonly items: readonly KubeObject[]; readonly problems: readonly Problem[] };
 export const objectsIn = (body: unknown): Objects | undefined => { const fields = members(body); return fields && { items: each(fields.objects, objectIn), problems: problemsIn(fields) }; };
 export type ObjectText = { readonly text?: string | undefined; readonly hidden: number; readonly cut: boolean; readonly problems: readonly Problem[] };

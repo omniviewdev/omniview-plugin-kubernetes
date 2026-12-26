@@ -20,7 +20,7 @@ const (
 // Changed is an object that differs. A value is there only where manifests tells it.
 type Changed struct {
 	Object
-	// Was is the object before, when it had another name, namespace or version.
+	// Was is the object before, when it had another name, namespace or version, or when more have its name.
 	Was    *Object `json:"was,omitempty"`
 	Fields []any   `json:"fields"`
 	More   int     `json:"more,omitempty"`
@@ -104,6 +104,8 @@ func compare(before, after []built, left *int) Change {
 		c := Changed{Object: b.Object, Renamed: true}
 		if a.id() != b.id() || a.Generated != b.Generated {
 			c.Was, c.Renamed = &a.Object, false
+		} else if a.At+b.At != 0 {
+			c.Was = &a.Object
 		}
 		fields := manifests.NewFieldList(maxObjectFields, left)
 		if was, is := []manifests.Entry{a.entry()}, []manifests.Entry{b.entry()}; !reflect.DeepEqual(a.Fields, b.Fields) {

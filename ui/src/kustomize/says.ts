@@ -37,6 +37,8 @@ export function factsOf(items: readonly Kustomization[], cut: boolean, unread: n
   const standings = [...standingsOf(items).values()], of = (standing: Standing, word: string) => { const amount = standings.filter(one => one === standing).length; return amount ? [`${amount} ${word}`] : []; };
   return [cut ? `${items.length.toLocaleString('en-US')}+ kustomizations` : many(items.length, 'kustomization'), ...of('broken', 'broken'), ...of('unrendered', 'not rendered'), ...of('unknown', 'unknown'), ...(unread ? [`${many(unread, 'folder')} not read`] : [])];
 }
+/** One that the list does not have. Where a part of the folder was not read, it can still be there. */
+export const absentWord = (whole: boolean) => whole ? 'Not in this folder' : 'Not seen';
 /** Who uses it. Where a part of the folder was not read, nobody knows that nothing does. */
 export const usersWord = ({ usedBy }: Pick<Kustomization, 'usedBy'>, whole: boolean) => usedBy.length ? `Used by ${usedBy.length.toLocaleString('en-US')}` : whole ? 'Not used' : 'Users unknown';
 

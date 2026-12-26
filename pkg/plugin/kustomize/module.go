@@ -75,10 +75,14 @@ func act(ctx context.Context, added []string, req resource.ActionRequest) (map[s
 		}
 		step = &Entry{Field: field, Index: index}
 	}
+	which, err := strconv.Atoi(cmp.Or(req.Input.Map["at"].Int, "0"))
+	if err != nil {
+		return nil, resource.NewError("INVALID_REQUEST", "This is no number of an object.")
+	}
 	return run(ctx, places[at].path, request{
 		Step: step,
 		Do:   asked, Path: text("path"), To: text("to"),
-		Object: Object{APIVersion: text("apiVersion"), Kind: text("kind"), Namespace: text("namespace"), Name: text("name"), File: text("file")},
+		Object: Object{APIVersion: text("apiVersion"), Kind: text("kind"), Namespace: text("namespace"), Name: text("name"), File: text("file"), At: which},
 	})
 }
 
@@ -171,6 +175,7 @@ func descriptors() []sdkaction.Descriptor {
 		read(resultAction, "Render a kustomization", "List the objects that a kustomization renders", 240, in(map[string]sdkaction.SchemaProperty{"path": one}), "folder", "path"),
 		read(objectAction, "Read a rendered object", "Read one rendered object without its secrets", 250, in(map[string]sdkaction.SchemaProperty{
 			"path": one, "apiVersion": text("The version of the object."), "kind": text("Its kind."), "namespace": text("Its namespace."), "name": text("Its name."), "file": text("The file that it comes from, for two of the same name."),
+			"at": {Type: sdkaction.SchemaInteger, Description: "Which one of those with this name in the file, from 1.", Minimum: sdkaction.Number("1")},
 		}), "folder", "path", "apiVersion", "kind", "name"),
 		read(compareAction, "Compare kustomizations", "Say how the result of one kustomization differs from that of another", 260, in(map[string]sdkaction.SchemaProperty{
 			"path": text("The path of the one to compare with."), "to": text("The path of the one that is looked at."),

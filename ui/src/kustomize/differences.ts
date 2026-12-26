@@ -40,7 +40,7 @@ function differencesOf({ added, removed, changed, unknown }: Change, apart: bool
       const { was, more, renamed } = object, fields = apart ? object.fields.filter(({ path }) => path !== NAMESPACE) : object.fields, key = `~${objectKey(object)}`, here = apart || was?.namespace === object.namespace;
       const moved = was && (here ? was.name !== object.name : placeOf(was) !== placeOf(object)) && !fields.some(({ path }) => path === 'metadata.name' || path === NAMESPACE);
       // Its file can be another one there, and nobody says which.
-      const of = { sign: 'changed', object, before: was ?? { ...object, file: undefined }, after: object } as const;
+      const of = { sign: 'changed', object, before: was ?? { ...object, file: undefined, at: undefined }, after: object } as const;
       const lines: readonly Pick<Difference, 'field' | 'renamed' | 'more'>[] = [
         ...(renamed ? [{ renamed }] : []), ...(moved ? [{ field: { path: here ? 'metadata.name' : 'metadata', change: 'changed', hidden: false, from: here ? was.name : placeOf(was), to: here ? object.name : placeOf(object) } }] : []),
         ...fields.map(field => ({ field })), ...(more > 0 ? [{ more }] : []),

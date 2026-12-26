@@ -7,16 +7,17 @@ import { Masked, Unknown } from '../helm';
 import { useAnswer } from './ask';
 import { textOf, told, type Difference } from './differences';
 import { Counts, ObjectName, Sign, Value } from './entries';
-import { comparisonIn, KUSTOMIZE_PAGE, type Folder, type Kustomization } from './facts';
+import { comparisonIn, KUSTOMIZE_PAGE, type Folder, type Kustomization, type Problem } from './facts';
 import styles from './kustomize.module.css';
 import { YamlOfBoth } from './objects';
 import { Problems } from './problems';
+import { absentWord } from './says';
 import { choicesOf, namesOf } from './words';
 
 const unsaid = <Text tone="muted">–</Text>;
 /** What one of the two has. */
 function Side({ of: { sign, field, before, after }, side }: { readonly of: Difference; readonly side: 'from' | 'to' }) {
-  if (sign === 'unknown') return (side === 'from' ? before : after) ? <Unknown word why="Nobody can say whether the other one has it" /> : unsaid;
+  if (sign === 'unknown') return (side === 'from' ? before : after) ? <Text>Here</Text> : <Unknown word why="Nobody can say whether it is here" />;
   if (sign !== 'changed') return (side === 'from' ? before : after) ? <Text>Only here</Text> : unsaid;
   if (!field) return null;
   return field.hidden ? <span className={styles.line}><Masked label="Hidden" /><Text tone="muted">Hidden</Text></span> : field.change === 'order' ? <Text tone="muted">Other order</Text> : <span className={styles.clipped} {...tip(field[side] ?? '')}><Value value={field[side]} /></span>;
@@ -37,21 +38,31 @@ function Differences({ plugin, folder, turn, found: { rows, change, moved }, fro
   if (!rows.length) return change.more || moved ? null : <EmptyState icon="check" title={change.order ? 'Other order' : 'No differences'} />;
   return <div className={styles.objects} data-open={open !== undefined || undefined}>
     <div className={styles.table}><DataTable label="Differences" rows={rows} columns={columns} getRowKey={({ key }) => key} rowsAreImmutable onRowActivate={({ key }) => { choose(key); }} /></div>
-    {open && <aside className={styles.side} aria-label={textOf(open)}><YamlOfBoth plugin={plugin} folder={folder} turn={turn} from={from} to={to} before={open.before} after={open.after} close={() => { choose(undefined); }} /></aside>}
+    {open && <aside className={styles.side} aria-label={textOf(open)}><YamlOfBoth plugin={plugin} folder={folder} turn={turn} from={from} to={to} before={open.before} after={open.after} differs={rows.some(({ object, field }) => object === open.object && field?.hidden)} close={() => { choose(undefined); }} /></aside>}
   </div>;
 }
 
-type Props = { readonly context: CustomPageContextV1; readonly folder: Folder; readonly items: readonly Kustomization[]; readonly turn: number; readonly refresh: () => void };
+/** Whether a kustomization is the one of this file, or uses it. */
+function reaches(items: readonly Kustomization[], path: string, file: string): boolean {
+  const seen = new Set([path]);
+  for (const at of seen) { const item = items.find(one => one.path === at); if (item?.file === file) return true; for (const use of item?.uses ?? []) seen.add(use.path); }
+  return false;
+}
+
+type Props = { readonly context: CustomPageContextV1; readonly folder: Folder; readonly items: readonly Kustomization[]; /** Those that have a result of their own. */ readonly comparable: readonly Kustomization[]; readonly whole: boolean; readonly turn: number; readonly refresh: () => void };
 /** What another kustomization of the folder makes otherwise: `path` is the one to compare with, `to` the one that is looked at. */
-export function Compare({ context: { plugin, route: { params }, setParams, openPage }, folder: { id: folder, name: top }, items, turn, refresh }: Props) {
-  const there = (path: string | undefined) => items.some(item => item.path === path) ? path : undefined, from = there(params.path), to = params.to === from ? undefined : there(params.to), both = from !== undefined && to !== undefined;
+export function Compare({ context: { plugin, route: { params }, setParams, openPage }, folder: { id: folder, name: top }, items, comparable, whole, turn, refresh }: Props) {
+  const there = (path: string | undefined) => comparable.some(item => item.path === path) ? path : undefined, from = there(params.path), to = params.to === from ? undefined : there(params.to), both = from !== undefined && to !== undefined;
   const pair = `${from} ${to}`, [stopped, stop] = useState<string>(), held = stopped === `${turn} ${pair}`;
-  const { value, fault, reading } = useAnswer(plugin, 'kustomize.compare', both && !held ? { folder, path: from, to } : undefined, comparisonIn, turn), change = held ? undefined : value?.change, problems = held ? [] : value?.problems ?? [];
+  const { value, fault, reading } = useAnswer(plugin, 'kustomize.compare', both ? { folder, path: from, to } : undefined, comparisonIn, turn, held), change = value?.change;
+  // Both can stand on one broken base, and then each of them says so.
+  const problems = [...new Map(value?.problems.map(problem => [JSON.stringify(problem), problem])).values()];
   const found = useMemo(() => change && told(change), [change]), moved = found?.moved;
   const names = namesOf(items.map(({ path }) => path), top), nameOf = (path: string) => names.get(path)?.name ?? path;
   const go = (path: string | undefined, other: string | undefined) => { setParams({ folder, view: 'compare', ...(path ? { path } : {}), ...(other ? { to: other } : {}) }, { history: 'push' }); };
   const one = (path: string) => { setParams({ folder, path }, { history: 'push' }); };
-  const pick = (label: string, own: string | undefined, other: string | undefined, onPick: (path: string) => void) => <Select label={label} value={own ?? ''} onValueChange={onPick} options={[...(own ? [] : [{ value: '', label: 'Choose…', disabled: true }]), ...choicesOf(items, top).map(choice => ({ ...choice, disabled: choice.value === other }))]} />;
+  const pick = (label: string, own: string | undefined, other: string | undefined, onPick: (path: string) => void) => <Select label={label} value={own ?? ''} onValueChange={onPick} options={[...(own ? [] : [{ value: '', label: 'Choose…', disabled: true }]), ...choicesOf(comparable, top).map(choice => ({ ...choice, disabled: choice.value === other }))]} />;
+  const sidesOf = ({ file }: Problem) => [from, to].filter(path => path !== undefined).filter(path => reaches(items, path, file)), sideOf = (problem: Problem) => sidesOf(problem).map(nameOf).join(', ') || undefined;
   const again = <Button size="compact" icon="refresh" onClick={refresh}>Retry</Button>;
   return <ViewFrame label="Compare" fill resetKey={folder} header={<PageHeader title="Compare" tile={{ icon: 'git-compare', tone: 'blue' }} path={[{ label: 'Kustomize', onSelect: () => { openPage?.({ page: KUSTOMIZE_PAGE, params: {} }); } }, { label: top, onSelect: () => { const path = to ?? from; setParams({ folder, ...(path ? { path } : {}) }, { history: 'push' }); } }, { label: 'Compare' }]}
     commands={{ secondary: [{ id: 'refresh', label: 'Refresh', icon: 'refresh', busy: reading && value !== undefined, onSelect: refresh }] }} />}>
@@ -59,11 +70,12 @@ export function Compare({ context: { plugin, route: { params }, setParams, openP
       <div className={styles.object}>
         {pick('Compare', from, to, path => { go(path, to); })}<IconButton icon="git-compare" label="Swap" disabledReason={both ? undefined : 'Choose two overlays'} onClick={() => { go(to, from); }} />{pick('With', to, from, path => { go(from, path); })}
         {found && <><Counts change={found.change} />{found.alike > 0 && <Text tone="muted">{`${found.alike.toLocaleString('en-US')} same but for namespace`}</Text>}<Text tone="muted">{`${found.change.same.toLocaleString('en-US')} same`}</Text></>}
-        {both && !held && reading && !value && <Button size="compact" icon="square" onClick={() => { stop(`${turn} ${pair}`); }}>Stop</Button>}
+        {held && value && <Text tone="muted">Stopped</Text>}
+        {both && reading && <Button size="compact" icon="square" onClick={() => { stop(`${turn} ${pair}`); }}>Stop</Button>}
       </div>
       {moved && <div className={styles.line}><Text tone="muted">Namespace</Text><Value value={moved.from} /><Text tone="muted">→</Text><Value value={moved.to} /><Text tone="muted">{`· ${moved.count.toLocaleString('en-US')} objects`}</Text></div>}
-      {problems.length > 0 && <><div className={styles.line}><Unknown word why="It needs two whole results" /></div><div className={styles.problems}><Problems problems={problems} own="" label="Open" retry={refresh} show={({ file }) => { const item = items.find(({ path, file: own }) => own === file && (path === from || path === to)); return item && (() => { one(item.path); }); }} /></div></>}
-      {!both ? <EmptyState icon="git-compare" title={(params.path && !from) || (params.to && !there(params.to)) ? 'Not in this folder' : 'Choose two overlays'} /> : held ? <EmptyState icon="square" title="Stopped" action={{ label: 'Retry', icon: 'refresh', onSelect: refresh }} />
+      {problems.length > 0 && <><div className={styles.line}><Unknown word why="It needs two whole results" /></div><div className={styles.problems}><Problems problems={problems} own="" of={sideOf} label="Open" retry={refresh} show={problem => { const sides = sidesOf(problem); return sides.length === 1 ? () => { one(sides[0]); } : undefined; }} /></div></>}
+      {!both ? <EmptyState icon="git-compare" title={[params.path, params.to].some(path => path && !items.some(item => item.path === path)) ? absentWord(whole) : 'Choose two overlays'} /> : held && !value ? <EmptyState icon="square" title="Stopped" action={{ label: 'Retry', icon: 'refresh', onSelect: refresh }} />
         : fault ? <Notice tone="warning" live="status" title={fault} actions={again} /> : problems.length ? null : !found ? <LoadingBody label="Differences" columns={4} /> : <Differences key={pair} plugin={plugin} folder={folder} turn={turn} found={found} from={from} to={to} title={nameOf(from)} other={nameOf(to)} />}
     </div>
   </ViewFrame>;

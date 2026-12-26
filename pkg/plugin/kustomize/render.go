@@ -32,6 +32,8 @@ type Object struct {
 	Generated  bool   `json:"generated,omitempty"`
 	// File is where the object comes from: its own file, or the kustomization with its generator.
 	File string `json:"file,omitempty"`
+	// At is which one it is, from 1, of those that one file has under this name. A name that is hidden can be the one of more.
+	At int `json:"at,omitempty"`
 }
 
 // built is one object with its content. It goes from one process of a task to the next, and to nobody else.
@@ -94,7 +96,28 @@ func (w *work) build(dir string, marks []marked) ([]built, error) {
 	}
 	assign(out, marks)
 	hideDigests(out)
+	number(out)
 	return out, nil
+}
+
+// number tells the objects apart that have one name for the page and come from one file.
+func number(objects []built) {
+	type said struct {
+		manifests.Object
+		file string
+	}
+	of := map[said][]int{}
+	for i, b := range objects {
+		key := said{b.id(), b.File}
+		of[key] = append(of[key], i)
+	}
+	for _, those := range of {
+		for n, i := range those {
+			if len(those) > 1 {
+				objects[i].At = n + 1
+			}
+		}
+	}
 }
 
 // digested is a name with a digest at its end as Kustomize makes them.
