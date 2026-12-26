@@ -201,8 +201,40 @@ describe('CPU and memory on the page of a workload', () => {
     }
     host.pods = Array.from({ length: 81 }, (_, index) => pod(`p${index}`, 'web-new'));
 
-    expect(section(sections().get(), 'history')).toMatchObject({ kind: 'kv', rows: [{ cell: { text: 'Needs kube-state-metrics.' } }] });
+    expect(section(sections().get(), 'history')).toMatchObject({ kind: 'kv', rows: [{ cell: { text: 'Needs kube-state-metrics, or this cluster’s name in Data sources.' } }] });
     expect((host.asked as SignalQueryOptions[]).filter((options) => options.window !== undefined).every((options) => options.subjects.length <= 1)).toBe(true);
+  });
+
+  it('shows no sum that holds more Pods than the cluster has: another cluster may be in it', () => {
+    for (const signal of WHOLE) {
+      hour('web', signal, series([[t(-50), 1.6], [t(9), 1.6], [t(10), 1.6]]));
+    }
+    // Five Pods are the Deployment's here, the finished one among them: the source counts as many.
+    hour('web', 'pods.deployment_count', series([[t(-50), 4], [t(9), 4], [t(10), 4]]));
+    expect(section(sections().get(), 'history-cpu')).toBeDefined();
+    cleanup();
+
+    // Twice as many at the last two moments: not all of them are this cluster's.
+    hour('web', 'pods.deployment_count', series([[t(-50), 8], [t(9), 8], [t(10), 8]]));
+    const found = sections().get();
+    expect(section(found, 'history-cpu')).toBeUndefined();
+    expect(section(found, 'history')).toMatchObject({ rows: [{ cell: { text: 'More Pods than this cluster has: another cluster may be in it.' } }] });
+    cleanup();
+
+    // One moment behind a scale-down is not two clusters.
+    hour('web', 'pods.deployment_count', series([[t(-50), 8], [t(9), 8], [t(10), 4]]));
+    expect(section(sections().get(), 'history-cpu')).toBeDefined();
+  });
+
+  it('says where to name the cluster where the source gives nothing at all', () => {
+    for (const signal of WHOLE) {
+      hour('web', signal, series([]));
+    }
+    host.pods = [pod('a', 'web-new')];
+    hour('a', 'cpu.usage', without('missing'));
+    hour('a', 'memory.working_set', without('missing'));
+
+    expect(section(sections().get(), 'history')).toMatchObject({ rows: [{ cell: { text: 'No points. Where the source labels clusters, name this one in Data sources.' } }] });
   });
 
   it('asks the source for one where there is none, once for both', () => {

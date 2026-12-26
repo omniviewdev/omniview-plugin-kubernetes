@@ -25,6 +25,18 @@ export const forgetMissingMetrics = (): void => {
 };
 
 export const HISTORY_NONE = 'No points in the last hour.';
+/** Nothing at all of the object: a source that labels clusters answers so until this one's name is said, on the source's page. */
+const HISTORY_NOTHING = 'No points. Where the source labels clusters, name this one in Data sources.';
+
+/** The rows that stand in place of the charts that cannot be drawn: one where CPU and memory have the same reason. */
+export function historyRows(without: ReadonlyArray<{ readonly label: string; readonly words: string }>): ReadonlyArray<{ readonly label: string; readonly words: string }> {
+  const [first] = without;
+  if (first === undefined || without.length < RESOURCES.length || !without.every(({ words }) => words === first.words)) {
+    return without;
+  }
+
+  return [{ label: 'History', words: first.words === HISTORY_NONE ? HISTORY_NOTHING : first.words }];
+}
 /** The statuses of a history that are the source's: none reads it, or the one that does refused or did not answer. They are not said in words: the chart says that it needs a source, and the host says what it knows of one. */
 export const OF_THE_SOURCE: ReadonlySet<SignalStatus | undefined> = new Set(['unsupported', 'denied', 'failed']);
 /** Why a signal has no history, otherwise. */
@@ -183,8 +195,7 @@ export function usePodHistory(pluginID: string, record: HostRecord | undefined):
       return charts;
     }
 
-    // One line where CPU and memory have the same reason.
-    const rows = without.length === RESOURCES.length && without.every(({ words }) => words === first.words) ? [{ label: 'History', words: first.words }] : without;
+    const rows = historyRows(without);
     return [
       ...charts,
       {

@@ -7,7 +7,7 @@ import type { WorkloadKind } from '../kinds/detail/rollout';
 import { member, text } from '../kinds/object';
 
 import { podAmount, podUnbounded } from './bounds';
-import { HISTORY_NONE, HISTORY_PRIORITY, HISTORY_WORDS, historyChart, HOUR, OF_THE_SOURCE, USAGE_PRIORITY, type ChartBeingRead, type ChartNeedingSource } from './usage';
+import { HISTORY_NONE, HISTORY_PRIORITY, HISTORY_WORDS, historyChart, historyRows, HOUR, OF_THE_SOURCE, USAGE_PRIORITY, type ChartBeingRead, type ChartNeedingSource } from './usage';
 import { amount, CURRENT_WORDS, currentRead, NOW_INTERVAL_MS, OFF, RESOURCES, SIGNALS, UNREAD } from './words';
 
 // The CPU and memory of a workload. Now: what its running Pods use between them, against what the same Pods ask for, with how many of them answered; a Pod that did not answer is in neither side. The last hour: what a source summed for the workload
@@ -181,8 +181,7 @@ const charted = (charts: readonly DetailSection[], without: ReadonlyArray<{ read
     return charts;
   }
 
-  // One line where CPU and memory have the same reason.
-  const rows = without.length === RESOURCES.length && without.every(({ words }) => words === first.words) ? [{ label: 'History', words: first.words }] : without;
+  const rows = historyRows(without);
   return [...charts, { id: 'history', kind: 'kv', title: 'Last hour', priority: HISTORY_PRIORITY, rows: rows.map(({ label, words }) => ({ id: label, label, cell: { kind: 'text', text: words } })) }];
 };
 
@@ -217,13 +216,13 @@ function history(whole: Whole, ofWorkload: ReadonlyArray<SignalResult | undefine
 
   // The source knows nothing of the workload.
   if (pods === null || pods?.length === 0) {
-    return said(HISTORY_NONE);
+    return said(historyRows(RESOURCES.map(({ label }) => ({ label, words: HISTORY_NONE })))[0]!.words);
   }
   if (pods === undefined) {
     return reading();
   }
   if (pods.length > MAX_PODS_OF_NOW) {
-    return said('Needs kube-state-metrics.');
+    return said('Needs kube-state-metrics, or this cluster’s name in Data sources.');
   }
 
   const results = SIGNALS.map((signal) => pods.map((_, at) => alone.result(at, signal)));
@@ -251,12 +250,20 @@ function history(whole: Whole, ofWorkload: ReadonlyArray<SignalResult | undefine
   return charted(charts, without);
 }
 
-/** The signals that a source sums for a workload of a kind (`pkg/plugin/signals/recipes.go`). */
+/** The signals that a source sums for a workload of a kind (`pkg/plugin/signals/recipes.go`): CPU, memory, and the number of Pods in them. */
 const WHOLE_SIGNALS: Readonly<Record<WorkloadKind, readonly string[]>> = {
-  Deployment: ['cpu.deployment_usage', 'memory.deployment_working_set'],
-  StatefulSet: ['cpu.statefulset_usage', 'memory.statefulset_working_set'],
-  DaemonSet: ['cpu.daemonset_usage', 'memory.daemonset_working_set'],
+  Deployment: ['cpu.deployment_usage', 'memory.deployment_working_set', 'pods.deployment_count'],
+  StatefulSet: ['cpu.statefulset_usage', 'memory.statefulset_working_set', 'pods.statefulset_count'],
+  DaemonSet: ['cpu.daemonset_usage', 'memory.daemonset_working_set', 'pods.daemonset_count'],
 };
+
+/**
+ * Whether the source sums more Pods than the cluster has of the workload: another cluster, told apart by a label the sum does not ask for, is in it. Said of the last two moments, so that a scale-down the source has not yet heard of is not taken for it.
+ */
+function foreign(count: SignalResult | undefined, has: number | undefined): boolean {
+  const last = [...(hourOf(count)?.values() ?? [])].slice(-2);
+  return has !== undefined && last.length > 0 && last.every((value) => value !== null && value > has);
+}
 
 const subjectOf = (pluginID: string, record: HostRecord): SignalSubjectRequest => ({ pluginId: pluginID, route: record.route, reference: record.record.reference });
 const NONE: readonly SignalSubjectRequest[] = [];
@@ -279,7 +286,7 @@ const sameSections = (a: readonly DetailSection[], b: readonly DetailSection[]):
 /**
  * What a workload's Pods use, now and over the last hour. `pods` are its running ones: nothing while they are read, null where they cannot be told, and then `untold` says why.
  */
-export function useWorkloadUsage(pluginID: string, kind: WorkloadKind, workload: HostRecord | undefined, pods: readonly HostRecord[] | undefined | null, untold = ''): readonly DetailSection[] {
+export function useWorkloadUsage(pluginID: string, kind: WorkloadKind, workload: HostRecord | undefined, pods: readonly HostRecord[] | undefined | null, untold = '', has?: number): readonly DetailSection[] {
   const tooMany = pods !== undefined && pods !== null && pods.length > MAX_PODS;
   const ofPods = useMemo(() => (pods === undefined || pods === null || tooMany ? NONE : pods.map((pod) => subjectOf(pluginID, pod))), [pluginID, pods, tooMany]);
   const itself = useMemo(() => (workload === undefined ? NONE : [subjectOf(pluginID, workload)]), [pluginID, workload]);
@@ -287,7 +294,8 @@ export function useWorkloadUsage(pluginID: string, kind: WorkloadKind, workload:
   const signals = WHOLE_SIGNALS[kind];
   const range = useSignalQuery({ subjects: itself, signals, window: { range: HOUR }, intervalMs: HOUR.stepMs, enabled: itself.length > 0 });
   const [subject] = itself;
-  const ofWorkload = signals.map((signal) => (subject === undefined ? undefined : range.resultOf(subject, signal)));
+  const answers = signals.map((signal) => (subject === undefined ? undefined : range.resultOf(subject, signal)));
+  const ofWorkload = answers.slice(0, RESOURCES.length);
   const whole = wholeOf(ofWorkload, range.phase !== 'ready' && range.phase !== 'error');
   // The Pods are asked for their hours only where the source sums nothing for the workload.
   const alone = useAsked(whole === 'unknown' && ofPods.length <= MAX_PODS_OF_NOW ? ofPods : NONE, SIGNALS, HOUR, HOUR.stepMs);
@@ -300,10 +308,12 @@ export function useWorkloadUsage(pluginID: string, kind: WorkloadKind, workload:
     : usageNow(pods, current);
   const shown = useHeld<DetailSection | undefined>(of, now, now === undefined || !waitingOnly(now), (a, b) => sameSections(a === undefined ? [] : [a], b === undefined ? [] : [b]));
   const off = range.off || current.off;
-  const hour = workload === undefined ? [] : history(whole, ofWorkload, pods, alone, off);
+  const tooFull = whole === 'summed' && foreign(answers[RESOURCES.length], has);
+  const hour = workload === undefined ? [] : tooFull ? said('More Pods than this cluster has: another cluster may be in it.') : history(whole, ofWorkload, pods, alone, off);
   // Switched off, or while the Pods of now are asked again, the page keeps the hour it drew.
   const drawn = hour.some((section) => section.kind === 'chart' && section.series.some(({ points }) => points.length > 0));
-  const kept = useHeld(of, hour, drawn && !off, sameSections);
+  // A sum that cannot be trusted takes the place of the hour that was drawn.
+  const kept = useHeld(of, hour, (drawn && !off) || tooFull, sameSections);
 
   return [...(shown === undefined ? [] : [shown]), ...(drawn && !off ? hour : kept.map((section) => (off && !section.title.endsWith('off') ? { ...section, title: `${section.title} · live metrics off` } : section)))];
 }

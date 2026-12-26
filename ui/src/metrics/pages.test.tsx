@@ -197,6 +197,11 @@ describe('CPU and memory on the Pod page', () => {
     host.history = { 'cpu.usage': series([null, null]), 'memory.working_set': refused('ambiguous') };
     expect(charts(podSections())).toEqual([]);
     expect(section(podSections(), 'history')).toMatchObject({ rows: [{ label: 'CPU', cell: { text: 'No points in the last hour.' } }, { label: 'Memory', cell: { text: 'Could not be read.' } }] });
+
+    // Nothing at all of the Pod: a source that labels clusters needs this one's name.
+    host.history = both(refused('missing'));
+    cleanup();
+    expect(section(podSections(), 'history')).toMatchObject({ rows: [{ label: 'History', cell: { text: 'No points. Where the source labels clusters, name this one in Data sources.' } }] });
     cleanup();
 
   });

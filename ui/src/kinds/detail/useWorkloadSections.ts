@@ -28,14 +28,16 @@ export function useWorkloadSections(kind: WorkloadKind, { pluginID, shown, resol
 
     const sets = read.sets.filter((set) => controllerOf(set) === uid);
     const owners = new Set(kind === 'Deployment' ? sets.map((set) => uidOf(set)) : [uid]);
-    const pods = read.pods.filter((pod) => {
+    const all = read.pods.filter((pod) => {
       const by = controllerOf(pod);
-      return by !== undefined && owners.has(by) && lives(pod.record.body);
+      return by !== undefined && owners.has(by);
     });
-    return { sets, pods, running: pods.filter((pod) => runs(pod.record.body)) };
+    const pods = all.filter((pod) => lives(pod.record.body));
+    // A finished Pod is still one that a source counts.
+    return { sets, pods, running: pods.filter((pod) => runs(pod.record.body)), has: all.length };
   }, [kind, read.phase, read.pods, read.sets, uid]);
   const untold = read.untold === undefined ? undefined : read.phase === 'denied' ? `You may not list the ${read.untold}.` : `The ${read.untold} could not be read.`;
-  const usage = useWorkloadUsage(pluginID, kind, shown, untold === undefined ? owned?.running : null, untold);
+  const usage = useWorkloadUsage(pluginID, kind, shown, untold === undefined ? owned?.running : null, untold, owned?.has);
   const [all, setAll] = useState(false);
   if (shown === undefined) {
     return { sections: [] };
