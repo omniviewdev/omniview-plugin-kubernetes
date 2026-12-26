@@ -62,11 +62,9 @@ describe('a certificate request', () => {
     expect(labels(page)).toEqual(['Approve', 'Deny']);
     expect(call.mock.calls[0]![0].request.action).toBe('kubernetes.certificate-request-access.v1');
 
-    run.mockResolvedValueOnce({ status: 'error', message: 'Certificate request changed.' } as never);
-    await act(async () => { page.result.current.commands!.secondary![1]!.onSelect(); });
+    act(() => { page.result.current.commands!.secondary![1]!.onSelect(); });
 
-    expect(run.mock.calls[0]![0].request).toMatchObject({ action: 'kubernetes.certificate-request-deny.v1', input: runtime.jsonToValue({ resourceVersion: '7' }) });
-    expect(page.result.current.operation).toMatchObject({ state: 'failed', title: 'Deny', text: 'Not denied: Certificate request changed' });
+    expect(run.mock.calls.map(([asked]) => asked.request)).toMatchObject([{ action: 'kubernetes.certificate-request-deny.v1', input: runtime.jsonToValue({ resourceVersion: '7' }) }]);
   });
 
   it('offers neither once it is decided, or where the cluster says the person may not, and both where that is not known', async () => {

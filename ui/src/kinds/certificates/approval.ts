@@ -1,5 +1,5 @@
 import { callAction, jsonToValue, runAction, valueToJSON, type HostRecord } from '@omniviewdev/runtime/ui/v2';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 
 import type { KindSessionInput, KindSessions } from '../definition';
 import { member, text } from '../object';
@@ -51,11 +51,10 @@ export function mayDecide(plugin: string, record: HostRecord): boolean {
   return answers.get(key)!.allowed;
 }
 
-/** Runs the decision on the request as the person saw it. It answers what went wrong, if something did; a no to the host's question is nothing gone wrong. */
-export async function decide(plugin: string, { route, record: { reference, body } }: HostRecord, verb: 'approve' | 'deny'): Promise<string | undefined> {
+/** Runs the decision on the request as the person saw it. The host asks first, and says in its own notice how a run failed. */
+export function decide(plugin: string, { route, record: { reference, body } }: HostRecord, verb: 'approve' | 'deny'): void {
   const resourceVersion = text(member(member(body, 'metadata'), 'resourceVersion')) ?? '';
-  const outcome = await runAction({ pluginID: plugin, request: { route, reference, action: ACTIONS[verb], input: jsonToValue({ resourceVersion }) } });
-  return outcome.status === 'error' ? `Not ${verb === 'approve' ? 'approved' : 'denied'}: ${outcome.message.replace(/\.$/, '')}` : undefined;
+  void runAction({ pluginID: plugin, request: { route, reference, action: ACTIONS[verb], input: jsonToValue({ resourceVersion }) } });
 }
 
 /** The commands of a certificate request's page. */
@@ -67,19 +66,13 @@ export function useCertificateDecision({ plugin, record }: KindSessionInput): Ki
       mayDecide(plugin, pending);
     }
   }, [plugin, pending]);
-  const [failed, setFailed] = useState<{ readonly of: string | undefined; readonly title: string; readonly words: string }>();
-  const press = ({ label, id }: typeof APPROVE | typeof DENY) => ({
-    id,
-    label,
-    onSelect: () => {
-      setFailed(undefined);
-      void decide(plugin, pending!, id).then((words) => {
-        setFailed(words === undefined ? undefined : { of: pending!.record.reference.incarnation, title: label, words });
-      });
-    },
-  });
+  if (pending === undefined || !allowed) {
+    return {};
+  }
+
   return {
-    ...(pending === undefined || !allowed ? {} : { commands: { secondary: [press(APPROVE), press(DENY)] } }),
-    operation: failed === undefined || (record !== undefined && record.record.reference.incarnation !== failed.of) ? undefined : { state: 'failed', title: failed.title, text: failed.words, onDismiss: () => { setFailed(undefined); } },
+    commands: {
+      secondary: [APPROVE, DENY].map(({ id, label }) => ({ id, label, onSelect: () => { decide(plugin, pending, id); } })),
+    },
   };
 }
