@@ -6,6 +6,7 @@ import { amount } from '../views/words';
 
 import { useAnswer, useFile, type Answer, type Asking } from './ask';
 import type { ChartAct } from './chart';
+import { WhatChanges } from './changes';
 import styles from './charts.module.css';
 import { byName, chartTarget, comparisonOf, isOlder, stateWords, type Change, type Changes, type ChartVersion, type ChartVersions } from './model';
 import { ChangeMark, ChartChips, Fault, Leading } from './parts';
@@ -46,9 +47,11 @@ function Comparison({ asking, from }: { readonly asking: Asking; readonly from: 
   </div>;
 }
 
+/** The releases of this source that have a version. */
+const releasesAt = ({ releases }: ChartVersions, version: string, origin: ChartAct['origin']) => releases.filter(release => release.version === version && origin.standing(release) === 'ours');
 /** The upgrade of a release from the one version to the other. With several the person says which. */
 function UpgradeTo({ version, from, versions, act: { upgrade, origin } }: { readonly version: string; readonly from: string; readonly versions: ChartVersions; readonly act: ChartAct }) {
-  const releases = upgrade ? versions.releases.filter(release => release.version === from && origin.standing(release) === 'ours' && isOlder(release, version)).sort(byName) : [];
+  const releases = upgrade ? releasesAt(versions, from, origin).filter(release => isOlder(release, version)).sort(byName) : [];
   const [choosing, choose] = useState(false);
   if (!releases.length || !upgrade) return null;
   return releases.length === 1 ? <Link to={upgrade(releases[0])}>{`Upgrade ${releases[0].name}…`}</Link> : <>
@@ -75,10 +78,12 @@ export function Versions({ asking, listing, from, now, act }: VersionsProps) {
   if (listing?.state === 'failed') return <Fault refused={listing.refused} source={chart.source} retry={act.listAgain} />;
   if (!versions) return <LoadingBody label="Versions" columns={3} />;
   if (versions.state !== 'ready') return <EmptyState icon={versions.state === 'notListed' ? 'archive' : 'triangle-alert'} title={versions.state === 'notListed' ? 'Versions not listed' : stateWords[versions.state]} action={versions.state === 'notListed' ? undefined : { label: 'Retry', icon: 'refresh', onSelect: act.listAgain }} />;
+  const known = from ? releasesAt(versions, from, act.origin) : [];
   if (from && version && from !== version) return <Stack gap={16}>
     <Stack direction="row" align="center" gap={8}><Select label="Compare with" value={from} options={items.filter(item => item.version !== version).map(item => ({ value: item.version, label: item.version }))} onValueChange={next => { act.change({ from: next }); }} />
       <Text>{`→ ${version}`}</Text><Button size="compact" variant="ghost" icon="list" onClick={() => { act.change({ from: undefined }); }}>All versions</Button>
       <UpgradeTo version={version} from={from} versions={versions} act={act} /></Stack>
+    <WhatChanges key={`${chart.name} ${from} ${version}`} asking={asking} from={from} release={known.length === 1 ? known[0] : undefined} />
     <Comparison key={`${from} ${version}`} asking={asking} from={from} />
   </Stack>;
   return <div className={styles.whole}>

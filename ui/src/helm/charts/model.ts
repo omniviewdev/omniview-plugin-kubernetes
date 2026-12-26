@@ -204,6 +204,7 @@ export type DataPlace = (typeof dataPlaces)[number];
 /** What a chart makes with its own values, rendered for a version of Kubernetes. */
 export type Outline = {
   readonly state: 'ready' | 'needsValues' | 'failed'; /** The template that did not render. */ readonly where?: string | undefined; /** Why nobody tried to the end. Time can also be the fault of a busy machine. */ readonly limit?: 'size' | 'time' | undefined; /** The values that the chart asks for. */ readonly needs: readonly string[];
+  readonly app?: string | undefined; /** The versions of Kubernetes that the chart allows. */ readonly allows?: string | undefined;
   readonly kube: string; readonly objects: number; readonly kinds: readonly OutlineKind[]; readonly images: readonly string[];
   /** `places`: all where the app has data. `unknown`: also where nobody can say it. */
   readonly data: { readonly places: readonly DataPlace[]; readonly claims: number; readonly bytes: number; readonly unsized: number; readonly kept: number };
@@ -211,12 +212,41 @@ export type Outline = {
   readonly requests: { readonly cpu: number; readonly memory: number; readonly nodeCpu: number; readonly nodeMemory: number; readonly containers: number; readonly bare: number; /** There are Pods that end. */ readonly jobs: boolean };
   /** How many objects are in no namespace, which other ones the chart names, what the rights open, whether a role is named that the chart does not bring, and the kinds of which nobody knows where they reach. */
   readonly cluster: number; readonly others: readonly { readonly name: string; readonly count: number }[]; readonly strange: readonly string[]; readonly grants: readonly Grant[]; readonly unknown: boolean;
+  /** Its templates look something up in the cluster, so what they make can differ there. */ readonly looks: boolean;
+  /** What an upgrade to it does, where that was asked. */ readonly change?: UpgradeChange | undefined;
 };
+export type Loss = { readonly kind: string; readonly name: string; /** So many claims of a StatefulSet. 0: all. */ readonly claims: number; /** The templates look it up in the cluster. Without a name: all of the kind. */ readonly asks?: boolean };
+export type Losses = { readonly count: number; readonly items: readonly Loss[] };
+export type KindChange = { readonly kind: string; readonly group: string; readonly file: string; readonly added: number; readonly gone: number; readonly names: readonly string[] };
+/** What an upgrade from one version to another does. `partial`: there are too many objects to say it. `same`: the facts that are known and the same as a whole. */
+export type UpgradeChange = {
+  readonly partial: boolean; readonly kinds: readonly KindChange[]; /** Objects that both have, and that say something else. */ readonly changed: number; readonly same: readonly string[];
+  /** What goes with its data, what goes and nobody knows whether data goes with it, and what stays without the release. */ readonly deleted: Losses; readonly unknown: Losses; readonly left: Losses;
+  /** An upgrade fails at them, because nobody can change these parts. `loses`: its claims go when somebody deletes it. */ readonly fixed: { readonly count: number; readonly items: readonly { readonly kind: string; readonly name: string; readonly parts: readonly string[]; readonly loses: boolean }[] };
+  /** Definitions outside of the templates, which an upgrade does not touch. */ readonly notInstalled: number; readonly notUpdated: number;
+  /** The templates look something up that nobody knows here. */ readonly asks: boolean;
+  /** What it does to a release called like the chart, where that is something else. */ readonly own?: { readonly name: string; readonly change: UpgradeChange } | undefined;
+  /** What the version before does not give. */ readonly rights: readonly { readonly grant: Grant; readonly where: string; readonly who: string }[];
+};
+function upgradeChangeOf(body: unknown): UpgradeChange | undefined {
+  const fields = members(body);
+  if (!fields) return undefined;
+  const lossOf = (item: Readonly<Record<string, unknown>>): Loss | undefined => { const kind = textOf(item.kind), name = textOf(item.name); return (kind && name) ?? item.asks ? { kind: kind ?? '', name: name ?? '', claims: count(item.claims), asks: yes(item.asks) } : undefined; };
+  const losses = (value: unknown): Losses => { const told = members(value); return { count: count(told?.count), items: each(told?.items, lossOf) }; };
+  const own = members(fields.own), ownName = textOf(own?.name), ownChange = ownName ? upgradeChangeOf(own?.change) : undefined;
+  return {
+    notInstalled: count(fields.notInstalled), notUpdated: count(fields.notUpdated), asks: yes(fields.asks), own: ownName && ownChange ? { name: ownName, change: ownChange } : undefined,
+    partial: yes(fields.partial), changed: count(fields.changed), same: texts(fields.same), deleted: losses(fields.deleted), unknown: losses(fields.unknown), left: losses(fields.left),
+    kinds: each(fields.kinds, item => { const kind = textOf(item.kind), file = textOf(item.file); return kind && file ? { kind, file, group: textOf(item.group) ?? '', added: count(item.added), gone: count(item.gone), names: texts(item.names) } : undefined; }),
+    fixed: { count: count(fields.fixedCount), items: each(fields.fixed, item => { const loss = lossOf(item); return loss ? { kind: loss.kind, name: loss.name, parts: texts(item.parts), loses: yes(item.loses) } : undefined; }) },
+    rights: each(fields.rights, item => { const grant = textOf(item.grant); return grant ? { grant: grantIds.find(id => id === grant) ?? 'other', where: textOf(item.where) ?? '', who: textOf(item.who) ?? '' } : undefined; }),
+  };
+}
 export function outlineOf(body: unknown): Outline | undefined {
   const fields = members(body), state = oneOf(fields?.state, 'ready', 'needsValues', 'failed'), data = members(fields?.data) ?? {}, requests = members(fields?.requests) ?? {};
   if (!fields || !state) return undefined;
   return {
-    state, where: textOf(fields.where), limit: oneOf(fields.limit, 'size', 'time'), needs: texts(fields.needs), kube: textOf(fields.kube) ?? '', objects: count(fields.objects), images: texts(fields.images), cluster: count(fields.cluster), unknown: yes(fields.unknown), strange: texts(fields.strange), others: each(fields.others, item => { const name = textOf(item.name); return name ? { name, count: count(item.count) } : undefined; }),
+    state, change: upgradeChangeOf(fields.change), app: textOf(fields.appVersion), allows: textOf(fields.kubeVersion), where: textOf(fields.where), limit: oneOf(fields.limit, 'size', 'time'), needs: texts(fields.needs), kube: textOf(fields.kube) ?? '', objects: count(fields.objects), images: texts(fields.images), cluster: count(fields.cluster), unknown: yes(fields.unknown), looks: yes(fields.looks), strange: texts(fields.strange), others: each(fields.others, item => { const name = textOf(item.name); return name ? { name, count: count(item.count) } : undefined; }),
     kinds: each(fields.kinds, item => { const kind = textOf(item.kind), file = textOf(item.file); return kind && file ? { kind, file, group: textOf(item.group) ?? '', count: count(item.count) } : undefined; }),
     data: { places: Array.isArray(data.places) ? [...new Set(texts(data.places).map(place => oneOf(place, ...dataPlaces) ?? 'unknown'))] : ['unknown'], claims: count(data.claims), bytes: count(data.bytes), unsized: count(data.unsized), kept: count(data.kept) },
     requests: { cpu: count(requests.cpu), memory: count(requests.memory), nodeCpu: count(requests.nodeCpu), nodeMemory: count(requests.nodeMemory), containers: count(requests.containers), bare: count(requests.bare), jobs: yes(requests.jobs) },

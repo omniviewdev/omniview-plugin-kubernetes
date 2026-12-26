@@ -506,10 +506,36 @@ func TestAChartSaysWhatItMakes(t *testing.T) {
 	require.EqualValues(t, 1, asked.Load(), "the page and its card share one package")
 }
 
+// With the version that a release has, a chart is rendered as an upgrade does it, and the answer says what that does.
+func TestAChartSaysWhatAnUpgradeToItDoes(t *testing.T) {
+	const claim = "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: data}\n"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		text := claim
+		if strings.Contains(r.URL.Path, "2.0.0") {
+			text = "{{ if .Release.IsInstall }}\n" + claim + "{{ end }}"
+		}
+		version := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/web-"), ".tgz")
+		_, _ = w.Write(packed(t, "web", version, "", map[string]string{"templates/a.yaml": text}))
+	}))
+	defer server.Close()
+	l := newLab(t)
+	l.source("lab", server.URL, meta("web", "1.0.0"), meta("web", "2.0.0"))
+	to := map[string]any{"source": "repo:lab", "name": "web", "version": "2.0.0"}
+	alone := l.must(renderAction, to)
+	require.EqualValues(t, 1, alone["objects"])
+	require.NotContains(t, alone, "change")
+	to["from"] = "1.0.0"
+	after := l.must(renderAction, to)
+	require.EqualValues(t, 0, after["objects"])
+	change, _ := after["change"].(map[string]any)
+	deleted, _ := change["deleted"].(map[string]any)
+	require.Equal(t, []string{"PersistentVolumeClaim data"}, column(deleted["items"], "kind", "name"))
+}
+
 func TestOnlyWhatStaysTrueIsHeldOfAnOutline(t *testing.T) {
 	for limit, held := range map[string]int{"size": 1, "time": 0, "": 0} {
 		var o outlines
-		o.keep(outlineKey{}, &chartOutline{State: "failed", Limit: limit})
+		o.keep(heldOutline{chartOutline: &chartOutline{State: "failed", Limit: limit}})
 		require.Len(t, o.held, held, limit)
 	}
 }

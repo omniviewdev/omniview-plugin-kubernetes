@@ -396,6 +396,35 @@
     min-inline-size: 0;
   }
 
+  /* Two versions beside each other: the facts, and a column for each. */
+  .versus {
+    max-inline-size: 100%;
+    border-collapse: collapse;
+  }
+
+  .versus :is(th, td) {
+    max-inline-size: 520px;
+    padding: var(--ov-spacing-4) var(--ov-spacing-24) var(--ov-spacing-4) 0;
+    text-align: start;
+    vertical-align: baseline;
+    overflow-wrap: anywhere;
+  }
+
+  .versus tr > :first-child {
+    inline-size: 104px;
+    color: var(--ov-fg-muted);
+    font-weight: normal;
+  }
+
+  .versus thead th {
+    font-weight: 600;
+  }
+
+  .alike {
+    margin-block-start: var(--ov-spacing-8);
+    color: var(--ov-fg-muted);
+  }
+
   /* What the chart makes. */
   .gets {
     display: grid;
