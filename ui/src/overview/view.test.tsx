@@ -92,9 +92,19 @@ describe('the page: the header and the sections', () => {
   });
 
   it('leaves out a section the model has none of: a section with nothing to say is not drawn', () => {
-    const { sections } = overview(overviewView(model({ attention: undefined, workloads: undefined })));
+    const { sections } = overview(overviewView(model({ workloads: undefined })));
 
-    expect(sections.map((candidate) => candidate.id)).toEqual(['cluster']);
+    expect(sections.map((candidate) => candidate.id)).toEqual(['attention', 'cluster']);
+  });
+
+  it.each([
+    ['none', 'healthy', 'Nothing needs attention'],
+    ['reading', 'progress', 'Looking for problems'],
+    ['so-far', 'progress', 'Nothing needs attention so far'],
+  ] as const)('keeps the place of Needs attention with one row when it lists nothing (%s)', (quiet, role, title) => {
+    const view = overviewView(model({ attention: { rows: [], count: undefined, retry: undefined, quiet } }));
+
+    expect(listOf(view).rows).toMatchObject([{ lead: { role }, title: { text: title } }]);
   });
 
   it('places the cards of other plugins after its own sections when the page gives a placement, and places nothing without one', () => {

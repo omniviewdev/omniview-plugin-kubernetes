@@ -467,7 +467,7 @@ describe('what the page says of a cluster', () => {
     expect(clusterRow(result.current, 'api-server')).toBe('https://ABC.gr7.eu-west-1.eks.amazonaws.com');
   });
 
-  it('says Everything is running when nothing fails and every read is whole: no Needs attention section at all', () => {
+  it('says nothing needs attention, in the place of the list, when nothing fails and every read is whole', () => {
     const { result } = mount();
     facts();
     answer({
@@ -475,7 +475,7 @@ describe('what the page says of a cluster', () => {
       [nodeDefinition.type]: records(nodeDefinition.type, [node('node-1', 'True')]),
     });
 
-    expect(attention(result.current)).toBeUndefined();
+    expect(titles(result.current)).toEqual(['Nothing needs attention']);
   });
 
   it('says Checking, and does not say everything runs, while only the first page of a kind is here: the first 256 Pods say nothing of the rest', () => {
@@ -659,12 +659,12 @@ describe('time: a claim that waits turns into a failure with nothing changing in
     facts();
     answer({ [persistentVolumeClaimDefinition.type]: records(persistentVolumeClaimDefinition.type, [claim('data', 'Pending', 4 * MINUTE)]) });
 
-    expect(attention(result.current)).toBeUndefined();
+    expect(titles(result.current)).toEqual(['Nothing needs attention']);
 
     act(() => {
       vi.advanceTimersByTime(MINUTE - 1);
     });
-    expect(attention(result.current)).toBeUndefined();
+    expect(titles(result.current)).toEqual(['Nothing needs attention']);
 
     act(() => {
       vi.advanceTimersByTime(2);

@@ -87,8 +87,9 @@ describe('the header: the state of the connection, and who it is', () => {
 });
 
 describe('Needs attention: one row for the objects of a kind that fail in one way, as the mock\'s `attentionRow` words it', () => {
-  it('is not drawn when nothing fails and every read is whole: a section with nothing to say is not drawn', () => {
-    expect(model().attention).toBeUndefined();
+  // The section is drawn from the start and stays: one that came when the reads answered pushed the page down under the person.
+  it('keeps its place when nothing fails: it says so once every read is whole', () => {
+    expect(model().attention).toMatchObject({ rows: [], quiet: 'none' });
   });
 
   it('says how many objects of the kind fail and how: `3 Pods in CrashLoopBackOff`, `2 Deployments partially ready`, `1 Pod with an error`', () => {
@@ -180,11 +181,14 @@ describe('Needs attention: one row for the objects of a kind that fail in one wa
     expect(model({ pods }).attention?.rows.map((row) => row.id)).toEqual(['pods:CrashLoopBackOff', 'pods:Error']);
   });
 
-  it('says nothing of a kind that is not served, and nothing of one that is on its way', () => {
+  it('says nothing of a kind that is not served, and that one is still read while it is on its way', () => {
     const gone = observation(deploymentDefinition, { served: false, loaded: 0, failing: [] });
     const loading = observation(jobDefinition, { loaded: 0, complete: false });
 
-    expect(model({ deployments: gone, jobs: loading }).attention).toBeUndefined();
+    expect(model({ deployments: gone, jobs: loading }).attention).toMatchObject({ rows: [], quiet: 'reading' });
+    expect(model({ deployments: gone }).attention).toMatchObject({ quiet: 'none' });
+    // Only the head of a set is held, and nothing in it fails: what is not read may.
+    expect(model({ pods: observation(podDefinition, { loaded: 256, complete: false }) }).attention).toMatchObject({ quiet: 'so-far' });
   });
 
   // Objects that were seen to fail are not the objects that fail when the set is not whole: the first rows (256 of 5,025 Pods), a partial or unknown enumeration, and a read that failed after its rows were held leave objects that were not seen.
@@ -268,7 +272,7 @@ describe('Needs attention: a kind that cannot be listed', () => {
   it('says nothing of a kind that is not served, whatever it holds', () => {
     const pods = observation(podDefinition, { served: false, loaded: 0, complete: false, problem: problem('x') });
 
-    expect(model({ pods }).attention).toBeUndefined();
+    expect(model({ pods }).attention).toMatchObject({ rows: [], quiet: 'none' });
   });
 
   it('offers Retry when a read that failed can be asked again, and asks every one of them', () => {
@@ -331,7 +335,7 @@ describe('Needs attention: the API groups that did not answer', () => {
 
   it('is not a row when no group is unavailable, when the fact cannot be read, when it is on its way, or when its value is not one the backend writes', () => {
     for (const fact of [{ state: 'absent' }, { state: 'unreadable', code: undefined }, { state: 'loading' }, current({ count: 0 } as never), current('three' as never)] as Fact[]) {
-      expect(model({ facts: groups(fact) }).attention, JSON.stringify(fact)).toBeUndefined();
+      expect(model({ facts: groups(fact) }).attention.rows, JSON.stringify(fact)).toEqual([]);
     }
   });
 });

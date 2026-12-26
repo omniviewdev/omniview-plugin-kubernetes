@@ -133,8 +133,8 @@ describe('each state of the rule, as the Replicas row says it', () => {
   it.each([
     ['checkout/cart-api', 'Available', '3/3 ready · up to date'],
     ['states/scaled-zero', 'Scaled to zero', '0/0 ready · up to date'],
-    ['states/bad-image', 'Unavailable', '0/2 ready · 2 unavailable'],
-    ['states/half-ready', 'Partially ready', '1/2 ready · 1 unavailable'],
+    ['states/bad-image', 'Unavailable', '0/2 ready'],
+    ['states/half-ready', 'Partially ready', '1/2 ready'],
     ['states/paused', 'Paused', '1/1 ready · rollout paused'],
     // Three Pods while two are wanted: the surge of a rollout whose new Pod cannot start. kubectl says `1 unavailable`, as the API does (status.unavailableReplicas); the mock computes it from the counts.
     ['states/stuck-rollout', 'Progressing', '2/2 ready · 1 unavailable'],
@@ -240,10 +240,10 @@ describe('the strategy, the selector and the counts, against `kubectl describe`'
       expect(Number(desired)).toBe(object.spec.replicas);
       expect(Number(total)).toBe(object.status.replicas ?? 0);
       expect(Number(available)).toBe(object.status.availableReplicas ?? 0);
-      // The ready count is over what is wanted, and an unavailable Pod is said when the API says one.
+      // The ready count is over what is wanted, and an unavailable Pod that it does not show as missing is said when the API says one.
       expect(ready).toBe(`${object.status.readyReplicas ?? 0}/${desired ?? '?'} ready`);
       if (Number(unavailable) > 0 && object.spec.paused !== true) {
-        expect(note).toBe(`${unavailable ?? '?'} unavailable`);
+        expect(note).toBe(Number(unavailable) === Number(desired) - (object.status.readyReplicas ?? 0) ? undefined : `${unavailable ?? '?'} unavailable`);
       }
     });
 

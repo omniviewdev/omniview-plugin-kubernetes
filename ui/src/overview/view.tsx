@@ -35,7 +35,14 @@ const listRow = (row: AttentionRow): DetailListRow => {
   };
 };
 
-function attentionSection({ rows, count, retry }: Attention): DetailListSection {
+/** The one row of a section with nothing to list. The section keeps its place from the first read on, so that what stands below it does not move. */
+const QUIET_ROWS: Readonly<Record<NonNullable<Attention['quiet']>, DetailListRow>> = {
+  none: { id: 'quiet', lead: { kind: 'status', label: 'Healthy', role: 'healthy' }, title: { kind: 'text', text: 'Nothing needs attention' } },
+  reading: { id: 'quiet', lead: { kind: 'status', label: 'Reading', role: 'progress' }, title: { kind: 'text', text: 'Looking for problems' } },
+  'so-far': { id: 'quiet', lead: { kind: 'status', label: 'Reading', role: 'progress' }, title: { kind: 'text', text: 'Nothing needs attention so far' } },
+};
+
+function attentionSection({ rows, count, retry, quiet }: Attention): DetailListSection {
   return {
     id: 'attention',
     kind: 'list',
@@ -44,7 +51,7 @@ function attentionSection({ rows, count, retry }: Attention): DetailListSection 
     priority: 10,
     ...(count === undefined ? {} : { count }),
     ...(retry === undefined ? {} : { action: { label: 'Retry', icon: 'refresh' as const, onSelect: retry } }),
-    rows: rows.map(listRow),
+    rows: quiet === undefined ? rows.map(listRow) : [QUIET_ROWS[quiet]],
   };
 }
 
@@ -152,7 +159,7 @@ function warningsSection({ title, rows, note, retry }: Warnings): DetailListSect
  */
 export function overviewView({ state, facts, attention, workloads, cluster, podStates = [], warnings }: OverviewModel, placement?: ClusterPlacement): DetailView {
   const sections: ReadonlyArray<DetailSection | undefined> = [
-    attention === undefined ? undefined : attentionSection(attention),
+    attentionSection(attention),
     cluster.length === 0 ? undefined : clusterSection(cluster),
     workloads === undefined ? undefined : workloadsSection(workloads),
     podStates.length === 0 ? undefined : podStatesSection(podStates),

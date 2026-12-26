@@ -1,4 +1,4 @@
-import type { Cell, StatusRole } from '@omniviewdev/kit';
+import type { Cell, LinkTarget, StatusRole } from '@omniviewdev/kit';
 import type { DetailTableSection } from '@omniviewdev/runtime/ui/pages/v1';
 
 import { coveredText } from '../../podspec/command';
@@ -15,6 +15,8 @@ export type Problem = {
   readonly role: StatusRole;
   /** What has it: a container, a condition, the object. */
   readonly subject: string;
+  /** Where what has it has its own page. */
+  readonly to?: LinkTarget | undefined;
   /** One line under it: the last line a container wrote, a message. */
   readonly detail?: string | undefined;
   /** A short figure after it. */
@@ -48,7 +50,7 @@ function columns({ of, figure }: ProblemHeadings): DetailTableSection<Problem>['
   if (made === undefined) {
     made = [
       { id: 'reason', header: 'Reason', width: 200, cell: ({ word, role }) => ({ kind: 'status', label: word, role }) },
-      { id: 'of', header: of, width: 200, cell: ({ subject }) => ({ kind: 'text', text: subject }) },
+      { id: 'of', header: of, width: 200, cell: ({ subject, to }) => (to === undefined ? { kind: 'text', text: subject } : { kind: 'ref', text: subject, to }) },
       { id: 'message', header: 'Message', cell: ({ detail, note }) => ({ kind: 'text', text: detail ?? '', ...(note === undefined ? {} : { tip: note }) }) },
       { id: 'figure', header: figure, width: 180, align: 'end', cell: figureCell },
     ];
