@@ -7,6 +7,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/omniview/kubernetes/pkg/diag"
+	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	sdkresource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 )
 
@@ -58,6 +59,9 @@ func classifyResourceError(err error) error {
 					"Contact your cluster administrator for access",
 				},
 			}
+		case code == 401 && message == kubeauth.PathRefused:
+			// Not UNAUTHORIZED: a page would ask for a login that works.
+			return &sdkresource.ResourceOperationError{Err: err, Code: "FORBIDDEN", Title: "Access denied", Message: "The cluster takes the login and refuses this resource."}
 		case code == 401:
 			return &sdkresource.ResourceOperationError{
 				Err:     err,

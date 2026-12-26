@@ -588,9 +588,8 @@ func TestNoLoginIsMadeWhileTheClusterDoesNotAnswer(t *testing.T) {
 	server.answers(t, "one")
 	now = now.Add(loginLook)
 	c.gate.at(now)
-	require.NoError(t, list(t.Context(), c.pages.Clientset), "the one that finds it back; others do not wait for it")
 	for _, err := range c.all(t, 3) {
-		require.NoError(t, err)
+		require.NoError(t, err, "all wait for the one that finds it back")
 	}
 	require.Equal(t, 2, server.runs(t), "one run, once it answers")
 }

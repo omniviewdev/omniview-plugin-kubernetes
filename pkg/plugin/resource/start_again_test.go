@@ -135,7 +135,7 @@ echo '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","s
 	time.Sleep(time.Until(ends) + 5100*time.Millisecond)
 	status, err := f.provider.CheckConnection(ctx, "connection")
 	require.NoError(t, err)
-	require.Equal(t, types.ConnectionStatusUnavailable, status.Status, "it is not unauthorized: nobody has to sign in yet")
+	require.Equal(t, types.ConnectionStatusPending, status.Status, "nobody has to sign in yet, and the cluster is not away")
 	require.Equal(t, "Logging in", status.Error)
 }
 

@@ -29,8 +29,9 @@ var refusedPauses = []time.Duration{time.Second, 5 * time.Second, 30 * time.Seco
 const (
 	// loginQuestionTimeout bounds the one request that says whether the API server takes a login.
 	loginQuestionTimeout = 10 * time.Second
-	// loginLook is the pause between two looks for a cluster that does not answer. No login is made by itself before it does.
-	loginLook = 10 * time.Second
+	// loginLook is the pause between two looks for a cluster that does not answer. No login is made by itself before it does. It is short: whoever is told that the
+	// cluster is away waits longer each time before it asks again, and a look costs one connection without a login.
+	loginLook = 2 * time.Second
 	// loginFresh is how long a login is used without a question whether it lasts. A computer whose clock is ahead takes each new one for one that is over.
 	loginFresh = 5 * time.Second
 	// loginGrace is the least time between two logins that are made for starts. Every page that is open starts the connection by itself, and all of them wait for one.
@@ -79,7 +80,7 @@ type loginGate struct {
 
 	mu     sync.Mutex
 	belief loginBelief
-	// busy is closed when the login that is being made or looked at is settled. running says that it is being made.
+	// busy is closed when the login that is being made or looked at is settled. running says that nothing is sent before.
 	busy    chan struct{}
 	running bool
 	// settled counts the changes of the login. A request that began before the last one says nothing of it.
@@ -290,7 +291,7 @@ func (g *loginGate) pass(ctx context.Context, l *login, fresh time.Duration, pat
 			}
 			continue
 		}
-		g.busy, g.running = make(chan struct{}), b.cluster != clusterAway || makes // Others wait for a login, and not for a look at the cluster.
+		g.busy, g.running = make(chan struct{}), true
 		g.mu.Unlock()
 		done := make(chan error, 1)
 		// It goes on when the caller gives up: a person may be signing in.

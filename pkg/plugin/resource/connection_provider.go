@@ -279,7 +279,8 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 		return client.DiscoveryClient.RESTClient().Get().AbsPath("/apis").MaxRetries(0).Do(ctx)
 	})
 	if !sent {
-		result.Status, result.Error, result.Details = types.ConnectionStatusUnauthorized, loginPending+signInAgain, loginPending
+		// Neither unauthorized nor silent, after which the host asks no more or speaks of the cluster: a person may be signing in, and all goes on by itself then.
+		result.Status, result.Error, result.Details = types.ConnectionStatusPending, loginPending+signInAgain, loginPending
 		return result, "login_pending", nil
 	}
 	var decode trace.Span
@@ -297,8 +298,7 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 		cause := "other"
 		switch {
 		case errors.Is(err, kubeauth.ErrLoggingIn):
-			// Not unauthorized: the host asks nobody for a login while it is made by itself, and asks again.
-			result.Status, result.Error, result.Details = types.ConnectionStatusUnavailable, "Logging in", "Logging in"
+			result.Status, result.Error, result.Details = types.ConnectionStatusPending, "Logging in", "Logging in"
 			return result, "logging_in", nil
 		case k8serrors.IsUnauthorized(err):
 			cause = "unauthorized"
