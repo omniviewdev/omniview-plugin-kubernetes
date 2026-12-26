@@ -1509,6 +1509,11 @@ describe('an upgrade and an install', () => {
       expect(said()).not.toMatch(/digest|signature|unsigned|verified|trusted/i);
     });
 
+    it.each([['unsigned', 'Not signed'], ['notChecked', 'Signature not checked']])('says of a signature only what somebody looked at: %s', async (signature, word) => {
+      await review(upgrades.plan({ chart: upgrades.chart({ signature }) }));
+      expect(['Not signed', 'Unsigned', 'Signed, not verified', 'Signature not checked'].filter(text => said().includes(text))).toEqual([word]);
+    });
+
     it.each([['pass', 'Digest matches'], ['fail', 'Digest differs'], ['unknown', 'No digest in source']])('tells a digest that is %s for what it is', async (state, line) => {
       repositories(upgrades.repository('northstar'));
       serve(fresh(upgrades.plan({ checks: [upgrades.check('digest', state)], chart: upgrades.chart({ signature: 'notVerified', dependencies: [{ name: 'redis', version: '18.x', enabled: true, included: false }] }) })));
@@ -1519,7 +1524,7 @@ describe('an upgrade and an install', () => {
       await settle();
       await press('Values');
       await press('Review');
-      for (const text of [line, 'Signature not verified', '2.9.0 → 2.10.0', '1.20 → 1.21', 'Subcharts 1', 'r6 → r8']) expect(said()).toContain(text);
+      for (const text of [line, 'Signed, not verified', '2.9.0 → 2.10.0', '1.20 → 1.21', 'Subcharts 1', 'r6 → r8']) expect(said()).toContain(text);
       expect(buttons('Copy digest')).toHaveLength(1);
     });
 

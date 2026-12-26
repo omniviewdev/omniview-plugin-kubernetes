@@ -62,8 +62,9 @@ type Package struct {
 	// Digest is the one that the source states of the package (sha256:…), or empty when it states none. ManifestDigest is
 	// what names the version in a registry.
 	Digest, ManifestDigest string
-	// Signature is "unsigned" when the source has no provenance file of Helm, "notVerified" when it has one, and
-	// "notChecked" when nobody could look.
+	// Signature is "notVerified" when the source has a provenance file of Helm, "unsigned" when it has none and no other
+	// kind of signature can be there, and "notChecked" when nobody looked everywhere: a registry can hold signatures of
+	// Cosign and Notation too.
 	Signature string
 }
 

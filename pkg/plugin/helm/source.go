@@ -510,7 +510,9 @@ func fetchFromRegistry(ctx context.Context, file *repo.File, entry *repo.Entry, 
 		}
 		return host.Package{}, fetchFailure(ctx, err, int(way.bounded.code.Load()))
 	}
-	out := host.Package{Data: found.Chart.Data, Origin: origin, Address: publicURL(target.String()) + ":" + version, Digest: found.Chart.Digest, ManifestDigest: found.Manifest.Digest, Signature: "unsigned"}
+	out := host.Package{Data: found.Chart.Data, Origin: origin, Address: publicURL(target.String()) + ":" + version, Digest: found.Chart.Digest, ManifestDigest: found.Manifest.Digest}
+	// Without a provenance file there can still be a signature of Cosign or Notation beside the chart. Nobody looks for one.
+	out.Signature = "notChecked"
 	if len(found.Prov.Data) != 0 {
 		out.Signature = "notVerified"
 	}

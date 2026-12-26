@@ -196,10 +196,11 @@ func TestAChartOfARegistry(t *testing.T) {
 	server := registryServer(t, []byte("package"), false)
 	place := strings.Replace(server.URL, "http://", "oci://", 1) + "/team"
 	configured(t, &repo.Entry{Name: "lab", URL: place, Username: "bob", Password: "hunter2"}, &repo.ChartVersion{})
+	// A signature of Cosign or Notation is beside the chart, and nobody looks there.
 	for _, ref := range []host.ChartRef{{Reference: place + "/web", Version: "1.0.0"}, web} {
 		found, err := FetchChart(t.Context(), ref)
 		require.NoError(t, err)
-		require.Equal(t, []string{"package", place + "/web:1.0.0", digestOf([]byte("package")), "unsigned"}, []string{string(found.Data), found.Address, found.Digest, found.Signature})
+		require.Equal(t, []string{"package", place + "/web:1.0.0", digestOf([]byte("package")), "notChecked"}, []string{string(found.Data), found.Address, found.Digest, found.Signature})
 		require.NotEmpty(t, found.ManifestDigest)
 	}
 	_, err := FetchChart(t.Context(), host.ChartRef{Reference: place + "/web", Version: "2.0.0"})
