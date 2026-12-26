@@ -5,11 +5,13 @@ import (
 	"cmp"
 	"encoding/json"
 	"maps"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
+	"go.yaml.in/yaml/v3"
 	"helm.sh/helm/v4/pkg/chart/common/util"
 	chart "helm.sh/helm/v4/pkg/chart/v2"
 	"helm.sh/helm/v4/pkg/chart/v2/loader"
@@ -91,6 +93,44 @@ func (r *valuesTold) answer(strategy string) map[string]any {
 	}
 }
 
+// leftOut answers the first line that Helm leaves out without a word: a text ends for it at `...`, after a map in braces, and where a line is indented less than the first.
+func leftOut(text string) int {
+	decoder := yaml.NewDecoder(strings.NewReader(text))
+	for i := 0; ; i++ {
+		var doc yaml.Node
+		if err := decoder.Decode(&doc); err != nil {
+			if at := yamlLine.FindStringSubmatch(err.Error()); i != 0 && at != nil {
+				near, _ := strconv.Atoi(at[1])
+				return outdented(text, near)
+			}
+			return 0
+		}
+	}
+}
+
+// outdented finds the line that ends a document. The reader names one that can be some lines above it.
+func outdented(text string, near int) int {
+	first, next := -1, 0
+	for i, line := range strings.Split(text, "\n") {
+		it := strings.TrimLeft(line, " ")
+		indent := len(line) - len(it)
+		switch it = strings.TrimSpace(it); {
+		case strings.HasPrefix(line, "---"):
+			first = -1
+		case strings.HasPrefix(line, "..."):
+			first = math.MaxInt
+		case it == "" || it[0] == '#':
+		case first < 0:
+			first = indent
+		case i+1 >= near && indent < first:
+			return i + 1
+		case i+1 > near && next == 0:
+			next = i + 1
+		}
+	}
+	return cmp.Or(next, near)
+}
+
 var yamlLine = regexp.MustCompile(`line ([0-9]{1,7})`)
 
 // merge answers the values that the release will have of its own, as Helm merges them, and makes the chart ready for
@@ -139,6 +179,10 @@ func (m *maker) merge(made *chart.Chart) (map[string]any, bool) {
 			state.text = "The values are no valid YAML: look at line " + at[1] + "."
 		}
 		m.say(state)
+		return nil, false
+	}
+	if line := leftOut(m.task.Values); line != 0 {
+		m.say(check{id: "values", state: fail, line: line, text: "Helm reads nothing from line " + strconv.Itoa(line) + " on. Those values would be lost."})
 		return nil, false
 	}
 	config := r.of(m.Strategy)

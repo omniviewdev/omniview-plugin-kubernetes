@@ -361,6 +361,10 @@ func TestAPlanThatCannotBeMade(t *testing.T) {
 		check string
 		says  string
 	}{
+		"indent":       {text: " color: red\n# more\n\nsize: canary\nlast: 1\n", check: "values", says: "Helm reads nothing from line 4 on. Those values would be lost."},
+		"ended":        {text: "color: red\n...\n# more\nsize: canary\n", check: "values", says: "Helm reads nothing from line 4 on."},
+		"flow":         {text: "{color: red}\n\nsize: canary\n", check: "values", says: "Helm reads nothing from line 3 on."},
+		"indent once":  {text: "\n  color: red\n size: canary\n", check: "values", says: "Helm reads nothing from line 3 on"},
 		"yaml":         {text: "a: b\nc: canary: x\n", check: "values", says: "The values are no valid YAML: look at line 2."},
 		"schema":       {files: map[string]string{"web/values.schema.json": `{"properties":{"color":{"type":"integer"}},"required":["needed"]}`}, text: "color: canary", check: "values", says: "The schema of the chart refuses the values."},
 		"template":     {files: map[string]string{"web/templates/x.yaml": "\n{{ fail .Values.password }}"}, check: "render", says: "The chart refuses these values at web/templates/x.yaml:2:3."},
@@ -385,6 +389,15 @@ func TestAPlanThatCannotBeMade(t *testing.T) {
 			expect(t, l.wrote(), []string(nil))
 			expect(t, len(l.Operations.plans), 0)
 		})
+	}
+}
+
+// Helm takes the values of all documents that begin with `---`.
+func TestValuesOfMoreThanOneDocumentAreTaken(t *testing.T) {
+	for _, text := range []string{"---\ncolor: red\n", "color: red\n---\n", "color: red\n...\n# the end\n", "color: red\n---\nsize: 1\n", "color: red\n...\n---\nsize: 1\n"} {
+		l := newUpgradeLab(t, nil)
+		plan := l.plans(upgradeOptions(), ofRepository(text))
+		expect(t, []any{text, plan["ready"], stateOf(plan, "values")}, []any{text, true, pass})
 	}
 }
 
