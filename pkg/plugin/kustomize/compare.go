@@ -1,8 +1,10 @@
 package kustomize
 
 import (
+	"bytes"
+	"reflect"
 	"slices"
-	"strconv"
+	"strings"
 
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 )
@@ -26,6 +28,13 @@ type Changed struct {
 	Renamed bool `json:"renamed,omitempty"`
 }
 
+// Unknown is an object without a known partner.
+type Unknown struct {
+	Object
+	// Side is before or after.
+	Side string `json:"side"`
+}
+
 // Change is how one result differs from another.
 type Change struct {
 	Added   []Object  `json:"added,omitempty"`
@@ -33,45 +42,62 @@ type Change struct {
 	Changed []Changed `json:"changed,omitempty"`
 	// Order says that the objects are the same and come in another order.
 	Order bool `json:"order,omitempty"`
+	// Unknown are the objects of which nobody can say which one of the other result they are.
+	Unknown []Unknown `json:"unknown,omitempty"`
 	// More counts the objects that the lists leave out, and Same those without a difference.
 	More int `json:"more,omitempty"`
 	Same int `json:"same"`
 }
 
 func (c *Change) empty() bool {
-	return len(c.Added)+len(c.Removed)+len(c.Changed)+c.More == 0 && !c.Order
+	return len(c.Added)+len(c.Removed)+len(c.Changed)+len(c.Unknown)+c.More == 0 && !c.Order
 }
 
 func (o Object) id() manifests.Object {
 	return manifests.Object{APIVersion: o.APIVersion, Kind: o.Kind, Namespace: o.Namespace, Name: o.Name}
 }
 
-type pair struct{ before, after int }
+// partner is the place of the same object in the other result, or one of these.
+type partner int
 
-// compare says how after differs from before. In place says that the objects of both are the same ones in the same order,
-// as after a transformer, which can rename them all.
-func compare(before, after []built, inPlace bool, left *int) Change {
-	pairs := pairsOf(before, after, inPlace)
+const (
+	alone   partner = -1
+	unclear partner = -2
+)
+
+func (c *Change) unknown(o Object, side string) {
+	if len(c.Unknown) < maxListed {
+		c.Unknown = append(c.Unknown, Unknown{o, side})
+	} else {
+		c.More++
+	}
+}
+
+// compare says how after differs from before.
+func compare(before, after []built, left *int) Change {
+	ofBefore, ofAfter := partners(before, after)
 	var out Change
-	matched := make([]bool, len(before))
 	ordered := true
-	last := -1
-	for _, p := range pairs {
+	last := alone
+	for i, b := range after {
+		at := ofAfter[i]
 		switch {
-		case p.before < 0:
+		case at == unclear:
+			out.unknown(b.Object, "after")
+			continue
+		case at == alone:
 			if len(out.Added) < maxListed {
-				out.Added = append(out.Added, after[p.after].Object)
+				out.Added = append(out.Added, b.Object)
 			} else {
 				out.More++
 			}
 			continue
-		case p.before < last:
+		case at < last:
 			ordered = false
 		}
-		last = p.before
-		matched[p.before] = true
-		a, b := before[p.before], after[p.after]
-		if a.raw == b.raw {
+		last = at
+		a := before[at]
+		if bytes.Equal(a.Raw, b.Raw) {
 			out.Same++
 			continue
 		}
@@ -80,8 +106,8 @@ func compare(before, after []built, inPlace bool, left *int) Change {
 			c.Was, c.Renamed = &a.Object, false
 		}
 		fields := manifests.NewFieldList(maxObjectFields, left)
-		if !manifests.Same([]manifests.Entry{a.entry}, []manifests.Entry{b.entry}) {
-			manifests.Masker{}.Compare(&fields, b.id(), []manifests.Entry{a.entry}, []manifests.Entry{b.entry})
+		if was, is := []manifests.Entry{a.entry()}, []manifests.Entry{b.entry()}; !reflect.DeepEqual(a.Fields, b.Fields) {
+			manifests.Masker{}.Compare(&fields, b.id(), was, is)
 			c.Renamed = false
 		}
 		c.Fields, c.More = fields.List(), fields.More
@@ -91,67 +117,126 @@ func compare(before, after []built, inPlace bool, left *int) Change {
 			out.More++
 		}
 	}
-	for i := range before {
-		if !matched[i] {
-			if len(out.Removed) < maxListed {
-				out.Removed = append(out.Removed, before[i].Object)
-			} else {
-				out.More++
-			}
+	for i, b := range before {
+		switch {
+		case ofBefore[i] == unclear:
+			out.unknown(b.Object, "before")
+		case ofBefore[i] == alone && len(out.Removed) < maxListed:
+			out.Removed = append(out.Removed, b.Object)
+		case ofBefore[i] == alone:
+			out.More++
 		}
 	}
-	out.Order = !ordered && len(before) == len(after) && len(out.Added) == 0 && len(out.Removed) == 0
+	out.Order = !ordered && out.Same+len(out.Changed) == len(before) && len(before) == len(after)
 	return out
 }
 
-// pairsOf finds the object of before for each of after: by its place, its name, or the file that it comes from.
-func pairsOf(before, after []built, inPlace bool) []pair {
-	out := make([]pair, len(after))
-	for i := range after {
-		out[i] = pair{-1, i}
-	}
-	if inPlace && slices.EqualFunc(before, after, func(a, b built) bool { return a.Kind == b.Kind && a.APIVersion == b.APIVersion }) {
-		for i := range out {
-			out[i].before = i
+// identities are what tells objects apart, each for those that are the same by all before it: what they are called in their
+// files, the file, and the kustomizations that it came through. Neither a place in the result nor a rendered name counts.
+var identities = []func(*mark) string{
+	func(m *mark) string { return strings.Join([]string{m.Group, m.Kind, m.Namespace, m.Name}, "\x00") },
+	func(m *mark) string { return m.File },
+	func(m *mark) string { return strings.Join(m.Route, "\x00") },
+}
+
+// partners finds for each object of two results the same one of the other.
+func partners(before, after []built) (ofBefore, ofAfter []partner) {
+	ofBefore, ofAfter = slices.Repeat([]partner{alone}, len(before)), slices.Repeat([]partner{alone}, len(after))
+	marked := func(objects []built) (out []int) {
+		for i, b := range objects {
+			if b.Mark != nil {
+				out = append(out, i)
+			}
 		}
 		return out
 	}
-	used := make([]bool, len(before))
-	for _, keys := range []func([]built) []string{names, sources} {
-		at := make(map[string]int, len(before))
-		for i, key := range keys(before) {
-			if _, twice := at[key]; key != "" && !used[i] && !twice {
-				at[key] = i
+	var pair func(a, b []int, level int)
+	pair = func(a, b []int, level int) {
+		groups, order := map[string][2][]int{}, []string{}
+		for side, list := range [][]int{a, b} {
+			for _, i := range list {
+				key := identities[level]([][]built{before, after}[side][i].Mark)
+				group, known := groups[key]
+				if !known {
+					order = append(order, key)
+				}
+				group[side] = append(group[side], i)
+				groups[key] = group
 			}
 		}
-		for i, key := range keys(after) {
-			if found, ok := at[key]; ok && out[i].before < 0 {
-				out[i].before, used[found] = found, true
-				delete(at, key)
+		var restA, restB []int
+		for _, key := range order {
+			switch x, y := groups[key][0], groups[key][1]; {
+			case len(x) == 0 || len(y) == 0:
+				restA, restB = append(restA, x...), append(restB, y...)
+			case len(x) == 1 && len(y) == 1:
+				ofBefore[x[0]], ofAfter[y[0]] = partner(y[0]), partner(x[0])
+			case level+1 < len(identities):
+				pair(x, y, level+1)
+			default:
+				doubt(ofBefore, x)
+				doubt(ofAfter, y)
 			}
 		}
-	}
-	return out
-}
-
-func names(objects []built) []string {
-	out := make([]string, len(objects))
-	for i, o := range objects {
-		out[i] = o.Kind + "\x00" + o.APIVersion + "\x00" + o.Namespace + "\x00" + o.Name
-	}
-	return out
-}
-
-// sources tells objects apart by their file, their kind and which one of that kind they are in it. Two overlays give the
-// same object of a base two names.
-func sources(objects []built) []string {
-	out, seen := make([]string, len(objects)), map[string]int{}
-	for i, o := range objects {
-		if o.File != "" {
-			key := o.File + "\x00" + o.Kind
-			out[i] = key + "\x00" + strconv.Itoa(seen[key])
-			seen[key]++
+		// Those with another name are other objects. Those with the same name and another source can be either.
+		if level != 0 && len(restA) != 0 && len(restB) != 0 {
+			doubt(ofBefore, restA)
+			doubt(ofAfter, restB)
 		}
 	}
-	return out
+	pair(marked(before), marked(after), 0)
+	doubtUnmarked(before, after, ofBefore, ofAfter)
+	// What is the same to the last letter differs in nothing, whichever it is.
+	at := map[string][]int{}
+	for i, p := range ofBefore {
+		if p == unclear {
+			at[string(before[i].Raw)] = append(at[string(before[i].Raw)], i)
+		}
+	}
+	for i, p := range ofAfter {
+		if equal := at[string(after[i].Raw)]; p == unclear && len(equal) != 0 {
+			ofAfter[i], ofBefore[equal[0]] = partner(equal[0]), partner(i)
+			at[string(after[i].Raw)] = equal[1:]
+		}
+	}
+	return ofBefore, ofAfter
+}
+
+func doubt(of []partner, which []int) {
+	for _, i := range which {
+		of[i] = unclear
+	}
+}
+
+// doubtUnmarked takes back that an object is alone when one that nobody knows can be the same.
+func doubtUnmarked(before, after []built, ofBefore, ofAfter []partner) {
+	left, unmarked := map[string][2][]int{}, map[string]bool{}
+	for side, objects := range [][]built{before, after} {
+		for i, b := range objects {
+			if [][]partner{ofBefore, ofAfter}[side][i] >= 0 {
+				continue
+			}
+			key := kindOf(b)
+			lists := left[key]
+			lists[side] = append(lists[side], i)
+			left[key] = lists
+			unmarked[key] = unmarked[key] || b.Mark == nil
+		}
+	}
+	for key, lists := range left {
+		if unmarked[key] && len(lists[0]) != 0 && len(lists[1]) != 0 {
+			doubt(ofBefore, lists[0])
+			doubt(ofAfter, lists[1])
+		}
+	}
+}
+
+func kindOf(b built) string { return groupOf(b.APIVersion) + "\x00" + b.Kind }
+
+func groupOf(apiVersion string) string {
+	group, _, ok := strings.Cut(apiVersion, "/")
+	if !ok {
+		return ""
+	}
+	return group
 }

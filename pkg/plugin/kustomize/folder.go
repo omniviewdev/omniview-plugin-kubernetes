@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"sigs.k8s.io/kustomize/api/konfig"
 )
@@ -50,6 +51,9 @@ type answer struct {
 type folder struct {
 	root        *os.Root
 	read, names int
+	mu          sync.Mutex
+	// said are the answers so far. All renders of a task have the same files, also when somebody edits one meanwhile.
+	said map[question][]byte
 }
 
 // refusal is why something cannot be read or rendered. The page has a text for each.
@@ -89,7 +93,7 @@ func openFolder(ctx context.Context, name string) (*folder, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &folder{root: root}, nil
+	return &folder{root: root, said: map[question][]byte{}}, nil
 }
 
 // answer answers one question of the process.
@@ -99,11 +103,18 @@ func (f *folder) answer(ctx context.Context, body []byte) ([]byte, error) {
 		return nil, err
 	}
 	return within(ctx, func() ([]byte, error) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if known := f.said[q]; known != nil {
+			return known, nil
+		}
 		out, err := f.find(q)
 		if err != nil {
 			out = answer{Refused: whyNot(err)}
 		}
-		return json.Marshal(out)
+		body, err := json.Marshal(out)
+		f.said[q] = body
+		return body, err
 	})
 }
 

@@ -4,11 +4,8 @@ import (
 	"encoding/json"
 	"path"
 	"path/filepath"
-	"time"
 
 	"sigs.k8s.io/kustomize/api/types"
-
-	"github.com/omniview/kubernetes/pkg/plugin/manifests/confined"
 )
 
 // Step is one entry of a kustomization and what the result gets from it.
@@ -27,7 +24,8 @@ type Step struct {
 const (
 	stepChanges = "changes"
 	stepNothing = "nothing"
-	// stepUnknown is an entry that cannot be rendered without a later one, or for which no time was left.
+	// stepUnknown is an entry that cannot be rendered without a later one, for which no time was left, or of which nobody
+	// knows which objects it changed.
 	stepUnknown = "unknown"
 	stepFailed  = "failed"
 )
@@ -38,12 +36,6 @@ var order = []string{
 	"patchesStrategicMerge", "patches", "namespace", "namePrefix", "nameSuffix", "labels", "commonLabels", "commonAnnotations", "patchesJson6902", "replicas", "images", "imageTags", "replacements",
 	"transformers", "validators", "vars", "configurations", "crds", "openapi", "sortOptions", "buildMetadata",
 }
-
-// brings are the fields that add objects. The others keep the objects and their order.
-var brings = map[string]bool{"resources": true, "bases": true, "configMapGenerator": true, "secretGenerator": true, "generators": true, "components": true}
-
-// outOfTime is the word of the process that is ended at its limit too.
-const outOfTime refusal = confined.Time
 
 type entry struct {
 	field string
@@ -90,51 +82,6 @@ func entriesOf(spec types.Kustomization) ([]entry, error) {
 		}
 	}
 	return out, nil
-}
-
-// steps renders a kustomization once for each entry, with those before it. until ends the work early.
-func (w *work) steps(k *kustomization, until time.Time) ([]Step, refusal) {
-	entries, err := entriesOf(k.spec)
-	if err != nil {
-		return nil, failedBuild
-	}
-	out := make([]Step, 0, len(entries))
-	left := maxFields
-	var last []built
-	waiting := 0
-	var failed refusal
-	for _, e := range entries {
-		step := Step{Field: e.field, Index: e.index, Name: k.nameOf(e.field, e.index), State: stepUnknown}
-		var now []built
-		var err error = outOfTime
-		if time.Now().Before(until) {
-			var undo func()
-			if undo, err = w.replace(k, e.until); err == nil {
-				now, err = w.build(k.dir)
-				undo()
-			}
-		}
-		if err != nil {
-			if waiting++; waiting == 1 {
-				failed = whyNot(err)
-			}
-			out = append(out, step)
-			continue
-		}
-		step.Before = waiting != 0
-		waiting, failed = 0, ""
-		step.Change = compare(last, now, !brings[e.field], &left)
-		if step.State = stepChanges; step.empty() {
-			step.State = stepNothing
-		}
-		last = now
-		out = append(out, step)
-	}
-	// The whole kustomization does not render, and the first of the last ones that failed is why.
-	if waiting != 0 && failed != outOfTime {
-		out[len(out)-waiting].State = stepFailed
-	}
-	return out, failed
 }
 
 // nameOf is what an entry names, when that can be told.
@@ -199,28 +146,4 @@ func (k *kustomization) nameOf(field string, index int) string {
 		return named(s.Vars[index].Name)
 	}
 	return ""
-}
-
-// culprit finds the entry that makes a build fail, in the lowest kustomization that fails by itself.
-func (w *work) culprit(k *kustomization, why refusal, until time.Time) Problem {
-	if why == outOfTime || why == manyObjects || why == largeOutput { // It is no single entry.
-		return Problem{Code: why, File: k.file}
-	}
-	for _, use := range k.uses {
-		below := w.open(use.Path)
-		if below.kind == types.ComponentKind || use.Field != "resources" && use.Field != "bases" || !time.Now().Before(until) {
-			continue
-		}
-		if _, err := w.build(below.dir); err != nil {
-			return w.culprit(below, whyNot(err), until)
-		}
-	}
-	out := Problem{Code: why, File: k.file}
-	steps, _ := w.steps(k, until)
-	for _, step := range steps {
-		if step.State == stepFailed {
-			out.Field, out.Index, out.Name = step.Field, step.Index, step.Name
-		}
-	}
-	return out
 }

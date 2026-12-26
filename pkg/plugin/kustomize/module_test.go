@@ -78,6 +78,15 @@ func TestEqualNamesAreToldApart(t *testing.T) {
 	}
 }
 
+func TestTheHomeFolder(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	if got := placesOf([]string{"~", "~/x"}); len(got) != 2 || got[0].path != home || got[1].path != filepath.Join(home, "x") {
+		t.Errorf("%+v", got)
+	}
+}
+
 func TestNoAgentGetsAnAction(t *testing.T) {
 	for _, d := range descriptors() {
 		if d.Effect != sdkaction.EffectRead || d.Presentation == nil || d.Presentation.Agent == nil || *d.Presentation.Agent || *d.Presentation.Palette || !IsAction(d.ID) {
@@ -90,12 +99,15 @@ func TestNoAgentGetsAnAction(t *testing.T) {
 func TestTheModuleStandsAlone(t *testing.T) {
 	const plugin, shared = "github.com/omniview/", "github.com/omniview/kubernetes/pkg/plugin/manifests"
 	files, _ := filepath.Glob("*.go")
-	others, _ := filepath.Glob("../helm*/*.go")
-	deeper, _ := filepath.Glob("../helm*/*/*/*.go")
-	if len(files) < 8 || len(others) < 8 || len(deeper) < 8 {
-		t.Fatal(len(files), len(others), len(deeper))
+	mine := len(files)
+	for _, depth := range []string{"", "*/", "*/*/"} {
+		others, _ := filepath.Glob("../helm*/" + depth + "*.go")
+		files = append(files, others...)
 	}
-	for _, name := range append(append(files, others...), deeper...) {
+	if mine < 8 || len(files) < mine+100 {
+		t.Fatal(mine, len(files))
+	}
+	for _, name := range files {
 		file, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.ImportsOnly)
 		if err != nil {
 			t.Fatal(err)

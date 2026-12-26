@@ -2,9 +2,7 @@ package kustomize
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"path"
 	"slices"
@@ -13,18 +11,20 @@ import (
 	"sigs.k8s.io/kustomize/api/types"
 	kubeyaml "sigs.k8s.io/yaml"
 
-	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
-
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/confined"
 )
 
 const renders confined.Work = "kustomize"
 
-// limits are what one task may take, with every render of it.
-var limits = confined.Limits{Memory: 512 << 20, Time: 10 * time.Second, Output: 32 << 20}
+var (
+	// limits are what one process may take, which does one render.
+	limits = confined.Limits{Memory: 512 << 20, Time: 10 * time.Second, Output: 32 << 20}
+	// patience is how long the renders of one answer may take together.
+	patience = 30 * time.Second
+)
 
-// Worker does the work of the process that a task starts. The program calls it before anything else, and it answers false
+// Worker does the work of a process that a task starts. The program calls it before anything else, and it answers false
 // when this is the program itself.
 func Worker() bool {
 	return renders.Main(func(p *confined.Process, input []byte) []byte { seal(); return does(p, input) })
@@ -39,23 +39,54 @@ func seal() {
 	}
 }
 
-// task is what the process gets. It never has the path of the folder.
+// task is what a process gets. It never has the path of the folder.
 type task struct {
 	Do   string
 	Path string
-	// To is the second one of a comparison.
-	To string
+	// Upto is how many entries of the kustomization are rendered. Without it that is the file as it is.
+	Upto int
+	// Marks say which object is which.
+	Marks []marked
+	// Before is another result, to compare this one with. Left is how many fields the answer has room for.
+	Before []built
+	Left   int
+	// Differ, List and Keep say what is wanted of the result.
+	Differ, List, Keep bool
 	// Object is the one to answer the text of.
-	Object Object
+	Object *Object
 }
 
 const (
-	doScan    = "scan"
-	doSteps   = "steps"
-	doResult  = "result"
-	doObject  = "object"
-	doCompare = "compare"
+	doScan   = "scan"
+	doOpen   = "open"
+	doMark   = "mark"
+	doRender = "render"
 )
+
+// came is what a process answers. Only Answer goes to the page.
+type came struct {
+	Answer made
+	// Failed is why the render failed.
+	Failed refusal
+	Marks  []marked
+	Kept   []built
+	Left   int
+	Opened opened
+}
+
+// opened is a kustomization without its content.
+type opened struct {
+	Dir, File string
+	// Bases are those that render alone.
+	Bases   []string
+	Entries []entryName
+}
+
+type entryName struct {
+	Field string
+	Index int
+	Name  string
+}
 
 // Kustomization is one of a folder.
 type Kustomization struct {
@@ -94,40 +125,17 @@ type made struct {
 func does(p program, input []byte) []byte {
 	p.Note([]byte("began"))
 	var t task
-	if json.Unmarshal(input, &t) != nil {
+	decoder := json.NewDecoder(bytes.NewReader(input))
+	decoder.UseNumber() // As the results have them that are compared.
+	if decoder.Decode(&t) != nil {
 		panic("no task")
 	}
 	w := &work{files: newFiles(p), known: map[string]*kustomization{}}
-	until := time.Now().Add(limits.Time / 2)
-	out := made{Problems: []Problem{}}
-	switch t.Do {
-	case doScan:
-		w.scan(&out)
-	case doSteps:
-		if k := w.ready(t.Path, &out); k != nil {
-			var why refusal
-			if out.Steps, why = w.steps(k, until); why != "" {
-				out.Problems = append(out.Problems, w.culprit(k, why, until))
-			}
-		}
-	case doResult:
-		for _, b := range w.result(t.Path, &out, until) {
-			out.Objects = append(out.Objects, b.Object)
-		}
-	case doObject:
-		objects := w.result(t.Path, &out, until)
-		if i := slices.IndexFunc(objects, func(b built) bool { return b.id() == t.Object.id() }); i >= 0 {
-			out.Object = textOf(objects[i])
-		} else if len(out.Problems) == 0 {
-			out.Problems = append(out.Problems, Problem{Code: missing, File: named(t.Path)}) // The files changed since it was listed.
-		}
-	case doCompare:
-		from, to := w.result(t.Path, &out, until), w.result(t.To, &out, until)
-		if len(out.Problems) == 0 {
-			left := maxFields
-			change := compare(from, to, false, &left)
-			out.Change = &change
-		}
+	out := came{Answer: made{Problems: []Problem{}}}
+	if t.Do == doScan {
+		w.scan(&out.Answer)
+	} else if k := w.ready(t.Path, &out.Answer); k != nil {
+		w.one(k, &t, &out)
 	}
 	var body bytes.Buffer
 	encoder := json.NewEncoder(&body)
@@ -136,6 +144,87 @@ func does(p program, input []byte) []byte {
 		panic("no answer")
 	}
 	return body.Bytes()
+}
+
+// one does what is asked of one kustomization, with one render at most.
+func (w *work) one(k *kustomization, t *task, out *came) {
+	entries, err := entriesOf(k.spec)
+	if err != nil {
+		out.Failed = failedBuild
+		return
+	}
+	if t.Do == doOpen {
+		out.Opened = opened{Dir: k.dir, File: k.file}
+		for _, use := range k.uses {
+			if use.Field == "resources" || use.Field == "bases" {
+				out.Opened.Bases = append(out.Opened.Bases, use.Path)
+			}
+		}
+		for _, e := range entries {
+			out.Opened.Entries = append(out.Opened.Entries, entryName{e.field, e.index, k.nameOf(e.field, e.index)})
+		}
+		return
+	}
+	spec := k.spec
+	if t.Upto > 0 && t.Upto <= len(entries) {
+		until := entries[t.Upto-1].until
+		body, err := json.Marshal(until)
+		if err == nil {
+			spec = types.Kustomization{}
+			err = spec.Unmarshal(body)
+		}
+		if err == nil {
+			err = w.replace(k, until)
+		}
+		if err != nil {
+			out.Failed = failedBuild
+			return
+		}
+	}
+	if t.Do == doMark {
+		if out.Marks, err = w.marks(k, spec); err != nil {
+			out.Marks = nil // Then nobody knows which object is which.
+		}
+		return
+	}
+	objects, err := w.build(k.dir, t.Marks)
+	if err != nil {
+		out.Failed = whyNot(err)
+		return
+	}
+	if t.List {
+		for _, b := range objects {
+			out.Answer.Objects = append(out.Answer.Objects, b.Object)
+		}
+	}
+	if t.Object != nil {
+		w.pick(objects, *t.Object, k, &out.Answer)
+	}
+	if out.Left = t.Left; t.Differ {
+		change := compare(t.Before, objects, &out.Left)
+		out.Answer.Change = &change
+	}
+	if t.Keep {
+		out.Kept = objects
+	}
+}
+
+// pick answers the text of one object. Of two that cannot be told apart it answers none.
+func (w *work) pick(objects []built, wanted Object, k *kustomization, out *made) {
+	var found []built
+	for _, b := range objects {
+		if b.id() == wanted.id() && (wanted.File == "" || b.File == wanted.File) {
+			found = append(found, b)
+		}
+	}
+	switch len(found) {
+	case 0:
+		out.Problems = append(out.Problems, Problem{Code: missing, File: k.file}) // The files changed since it was listed.
+	case 1:
+		out.Object = textOf(found[0])
+	default:
+		out.Problems = append(out.Problems, Problem{Code: ambiguous, File: k.file})
+	}
 }
 
 // ready checks a kustomization with all that it uses. It answers nothing when that has a problem.
@@ -160,29 +249,11 @@ func (w *work) ready(name string, out *made) *kustomization {
 	return k
 }
 
-func (w *work) result(name string, out *made, until time.Time) []built {
-	k := w.ready(name, out)
-	if k == nil {
-		return nil
-	}
-	began := time.Now()
-	objects, err := w.build(k.dir)
-	if err != nil {
-		out.Problems = append(out.Problems, w.culprit(k, whyNot(err), until))
-		return nil
-	}
-	// The files are worth less than the result, so a slow one goes without them.
-	if now := time.Now(); now.Add(5 * now.Sub(began)).Before(until) {
-		w.origins(k, objects)
-	}
-	return objects
-}
-
 const maxText = 256 << 10
 
 func textOf(b built) *Text {
 	out := &Text{Object: b.Object}
-	body, err := kubeyaml.Marshal(manifests.Masker{}.Mask(b.id(), b.entry.Fields, &out.Hidden))
+	body, err := kubeyaml.Marshal(manifests.Masker{}.Mask(b.id(), b.Fields, &out.Hidden))
 	if err != nil {
 		return nil
 	}
@@ -257,50 +328,4 @@ func roleOf(k *kustomization, used bool) string {
 		return "base"
 	}
 	return "overlay"
-}
-
-// runConfined starts the process. Most tests do its work without one.
-var runConfined = renders.Run
-
-// run has a process do a task in a folder.
-func run(ctx context.Context, name string, t task) (map[string]any, error) {
-	input, err := json.Marshal(t)
-	if err != nil {
-		return nil, err
-	}
-	opening, cancel := context.WithTimeout(ctx, limits.Time)
-	defer cancel()
-	at, err := openFolder(opening, name)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return refused(whyNot(err)), nil
-	}
-	defer func() { _ = at.root.Close() }()
-	body, err := runConfined(ctx, limits, input, at.answer)
-	var ended *confined.Ended
-	switch {
-	case errors.As(err, &ended):
-		return refused(refusal(ended.Why)), nil
-	case errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil:
-		return refused(confined.Time), nil
-	case errors.Is(err, confined.ErrReplaced):
-		return nil, resource.NewError("UNAVAILABLE", "The plugin was updated on the disk. Restart Omniview, and try again.")
-	case errors.Is(err, confined.ErrUnavailable):
-		return nil, resource.NewError("UNAVAILABLE", "Omniview cannot start the separate process that renders a kustomization.")
-	case err != nil:
-		return nil, err
-	}
-	var out map[string]any
-	decoder := json.NewDecoder(bytes.NewReader(body))
-	decoder.UseNumber()
-	if decoder.Decode(&out) != nil {
-		return nil, resource.NewError("INTERNAL", "The separate process gave no answer.")
-	}
-	return out, nil
-}
-
-func refused(why refusal) map[string]any {
-	return map[string]any{"problems": []any{map[string]any{"code": string(why), "file": ".", "index": 0}}}
 }

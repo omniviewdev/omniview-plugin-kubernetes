@@ -97,7 +97,7 @@ func TestTheProcessGivesTheSameAnswers(t *testing.T) {
 	inProcess(t)
 	dir := folderOf(t, shop())
 	began := time.Now()
-	for _, asked := range []task{{Do: doScan}, {Do: doSteps, Path: "overlays/production"}, {Do: doCompare, Path: "overlays/staging", To: "overlays/eu"}} {
+	for _, asked := range []request{{Do: askScan}, {Do: askSteps, Path: "overlays/production"}, {Do: askCompare, Path: "overlays/staging", To: "overlays/eu"}} {
 		_, alone := do(t, dir, asked)
 		runConfined = withoutProcess
 		_, here := do(t, dir, asked)
@@ -107,6 +107,39 @@ func TestTheProcessGivesTheSameAnswers(t *testing.T) {
 		}
 	}
 	t.Log(time.Since(began))
+}
+
+// Kustomize keeps its schemas and the engine its reasons, so nothing of one render may be there for the next.
+func TestNothingOfOneRenderReachesTheNext(t *testing.T) {
+	inProcess(t)
+	schema := `{"definitions": {"com.example.v1.Thing": {"type": "object", "x-kubernetes-group-version-kind": [{"group": "example.com", "version": "v1", "kind": "Thing"}],
+		"properties": {"spec": {"type": "object", "properties": {"parts": {"type": "array", "x-kubernetes-patch-merge-key": "name", "x-kubernetes-patch-strategy": "merge",
+		"items": {"type": "object", "properties": {"name": {"type": "string"}, "size": {"type": "string"}}}}}}}}}}`
+	patch := "resources: [../base]\npatches: [{path: p.yaml}]\n"
+	thing := func(parts string) string {
+		return "apiVersion: example.com/v1\nkind: Thing\nmetadata: {name: x}\nspec: {parts: " + parts + "}\n"
+	}
+	dir := folderOf(t, map[string]string{
+		"base/kustomization.yaml": "resources: [x.yaml]", "base/x.yaml": thing("[{name: a, size: s}, {name: b, size: s}]"),
+		"a/kustomization.yaml": patch + "openapi: {path: s.json}\n", "a/s.json": schema, "a/p.yaml": thing("[{name: a, size: l}]"),
+		"b/kustomization.yaml": patch, "b/p.yaml": thing("[{name: a, size: l}]"),
+		"big/kustomization.yaml": "resources: [x.yaml]", "big/x.yaml": strings.Repeat("#", maxFile+1),
+		"bad/kustomization.yaml": "namespace: x\npatches: [{path: p.yaml}]", "bad/p.yaml": thing("[]"),
+	})
+	for _, r := range []request{{Path: "a", To: "b"}, {Path: "b", To: "a"}} {
+		r.Do = askCompare
+		if out, text := do(t, dir, r); out.Change == nil || len(out.Change.Changed) != 1 {
+			t.Errorf("%+v: %s", r, text)
+		}
+	}
+	// The schema is an entry too, and the ones before it do not have it.
+	if out, text := do(t, dir, request{Do: askSteps, Path: "a"}); len(out.Steps) != 3 || out.Steps[2].State != stepChanges {
+		t.Error(text)
+	}
+	out, _ := do(t, dir, request{Do: askCompare, Path: "big", To: "bad"})
+	if len(out.Problems) != 2 || out.Problems[0].Code != tooLarge || out.Problems[1].Code != noTarget {
+		t.Errorf("%+v", out.Problems)
+	}
 }
 
 func limitedTo(t *testing.T, to confined.Limits) {
@@ -143,7 +176,7 @@ func TestALimitEndsTheRender(t *testing.T) {
 			dir := folderOf(t, c.files)
 			limitedTo(t, c.limits)
 			began := time.Now()
-			out, _ := do(t, dir, task{Do: doResult, Path: "app"})
+			out, _ := do(t, dir, request{Do: askResult, Path: "app"})
 			if len(out.Problems) != 1 || out.Problems[0].Code != c.why {
 				t.Errorf("%+v", out.Problems)
 			}
@@ -172,13 +205,13 @@ func TestAResultHasALimit(t *testing.T) {
 		why           refusal
 	}{{3, 10_000, ""}, {2, 10_000, manyObjects}, {3, 500, largeOutput}} {
 		maxObjects, maxRendered = c.objects, c.size
-		out, _ := do(t, dir, task{Do: doResult, Path: "base"})
+		out, _ := do(t, dir, request{Do: askResult, Path: "base"})
 		if c.why == "" && len(out.Objects) != 3 || c.why != "" && (len(out.Problems) != 1 || out.Problems[0].Code != c.why || len(out.Objects) != 0) {
 			t.Errorf("%+v: %+v", c, out)
 		}
 	}
 	// What is read has one too.
-	if out, _ := do(t, folderOf(t, map[string]string{"app/kustomization.yaml": "resources: [x.yaml]", "app/x.yaml": strings.Repeat("#", maxFile+1)}), task{Do: doResult, Path: "app"}); len(out.Problems) != 1 || out.Problems[0].Code != tooLarge {
+	if out, _ := do(t, folderOf(t, map[string]string{"app/kustomization.yaml": "resources: [x.yaml]", "app/x.yaml": strings.Repeat("#", maxFile+1)}), request{Do: askResult, Path: "app"}); len(out.Problems) != 1 || out.Problems[0].Code != tooLarge {
 		t.Errorf("%+v", out.Problems)
 	}
 }

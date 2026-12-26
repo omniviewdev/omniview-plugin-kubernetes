@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+
+	"sigs.k8s.io/kustomize/kyaml/openapi"
 
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/confined"
 )
@@ -36,8 +39,13 @@ func (p insider) Ask(question []byte) []byte {
 
 // withoutProcess does the work of the process in this one, which is faster.
 func withoutProcess(ctx context.Context, _ confined.Limits, input []byte, answers func(context.Context, []byte) ([]byte, error)) ([]byte, error) {
+	one.Lock()
+	defer one.Unlock()
+	openapi.ResetOpenAPI() // A process has no other render before it.
 	return does(insider{ctx, answers}, input), nil
 }
+
+var one sync.Mutex
 
 func inProcess(t *testing.T) {
 	runConfined = renders.Run
@@ -61,7 +69,7 @@ func folderOf(t *testing.T, files map[string]string) string {
 }
 
 // do answers a task, and the text of the answer.
-func do(t *testing.T, dir string, asked task) (made, string) {
+func do(t *testing.T, dir string, asked request) (made, string) {
 	t.Helper()
 	native, err := run(t.Context(), dir, asked)
 	if err != nil {

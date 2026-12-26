@@ -3,8 +3,6 @@ package kustomize
 import (
 	"errors"
 	"net/http"
-	"path"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -36,14 +34,20 @@ type Object struct {
 	File string `json:"file,omitempty"`
 }
 
-// built is one object with its content, which stays in the process.
+// built is one object with its content. It goes from one process of a task to the next, and to nobody else.
 type built struct {
 	Object
-	entry manifests.Entry
-	raw   manifests.Digest
+	// Mark says which object it is in the files. Without one nobody knows.
+	Mark *mark
+	// Raw is a digest of the object as it was rendered.
+	Raw    []byte
+	Fields map[string]any
 }
 
-// render is one build. The options are fixed: files below their kustomization alone, no plugin and no Helm.
+func (b built) entry() manifests.Entry { return manifests.Entry{Object: b.id(), Fields: b.Fields} }
+
+// render is one build. A process does one and no more: Kustomize keeps its schemas for as long as the program runs, and
+// would use those of one kustomization for the next. The options are fixed: files below their kustomization alone, no plugin and no Helm.
 func (w *work) render(dir string) (resmap.ResMap, error) {
 	return krusty.MakeKustomizer(&krusty.Options{
 		Reorder:          krusty.ReorderOptionNone,
@@ -53,7 +57,7 @@ func (w *work) render(dir string) (resmap.ResMap, error) {
 }
 
 // build renders a kustomization and reads what came out.
-func (w *work) build(dir string) ([]built, error) {
+func (w *work) build(dir string, marks []marked) ([]built, error) {
 	rendered, err := w.render(dir)
 	if err != nil && w.files.failed != "" {
 		return nil, w.files.failed
@@ -66,7 +70,6 @@ func (w *work) build(dir string) ([]built, error) {
 		return nil, manyObjects
 	}
 	out := make([]built, 0, len(resources))
-	var made []string
 	size := 0
 	for _, r := range resources {
 		body, err := r.MarshalJSON()
@@ -84,36 +87,46 @@ func (w *work) build(dir string) ([]built, error) {
 		if skipped != 0 || len(entries) != 1 {
 			return nil, failedBuild // Kustomize lets no object without a kind and a name through.
 		}
-		b := built{entry: entries[0], raw: entries[0].Body}
-		b.APIVersion, b.Kind, b.Namespace, b.Name = b.entry.APIVersion, b.entry.Kind, b.entry.Namespace, b.entry.Name
-		if name, ok := withoutDigest(b.Kind, b.Name); ok {
-			made = append(made, b.Name, name)
-			b.Name, b.Generated = name, true
-		}
-		out = append(out, b)
+		e := entries[0]
+		out = append(out, built{Object: Object{APIVersion: e.APIVersion, Kind: e.Kind, Namespace: e.Namespace, Name: e.Name}, Raw: e.Body[:], Fields: e.Fields})
 	}
-	if len(made) != 0 {
-		names := strings.NewReplacer(longestFirst(made)...)
-		for i := range out {
-			out[i].entry.Fields, _ = renamed(names, out[i].entry.Fields).(map[string]any)
-			out[i].entry.Name = out[i].Name
-		}
-	}
+	assign(out, marks)
+	hideDigests(out)
 	return out, nil
 }
 
-// digested is a name with the digest that Kustomize puts at its end.
+// digested is a name with a digest at its end as Kustomize makes them.
 var digested = regexp.MustCompile(`^(.+)-([2456789bcdfghkmt]{10})$`)
 
-func withoutDigest(kind, name string) (string, bool) {
-	parts := digested.FindStringSubmatch(name)
-	if parts == nil {
-		return "", false
+// hideDigests takes the digests out of the names, and out of whatever names those objects.
+func hideDigests(objects []built) {
+	var pairs []string
+	for i := range objects {
+		b := &objects[i]
+		parts := digested.FindStringSubmatch(b.Name)
+		if parts == nil {
+			continue
+		}
+		holdsData := b.Kind == "Secret" || b.Kind == "ConfigMap"
+		name := parts[1]
+		switch {
+		case b.Mark != nil && !strings.Contains(b.Mark.Name, parts[2]):
+			b.Generated = true
+		case b.Kind == "Secret" || b.Mark == nil && holdsData: // Somebody wrote the name, or nobody knows who.
+			name += "-" + manifests.HiddenText
+		default:
+			continue
+		}
+		pairs = append(pairs, b.Name, name)
+		b.Name = name
 	}
-	if kind != "Secret" && kind != "ConfigMap" && (!strings.ContainsAny(parts[2], "2456789") || strings.Trim(parts[2], "2456789") == "") {
-		return "", false // Any kind can ask for a digest, and few do. A number is no digest.
+	if len(pairs) == 0 {
+		return
 	}
-	return parts[1], true
+	names := strings.NewReplacer(longestFirst(pairs)...)
+	for i := range objects {
+		objects[i].Fields, _ = renamed(names, objects[i].Fields).(map[string]any)
+	}
 }
 
 // longestFirst orders pairs of an old and a new name, so that none is replaced inside of a longer one.
@@ -139,60 +152,17 @@ func renamed(names *strings.Replacer, value any) any {
 	return value
 }
 
-// origins puts to each object the file that it comes from. Only a second build tells it, because the mark of Kustomize
-// is an annotation that a patch can see. Without an answer there is no file.
-func (w *work) origins(k *kustomization, objects []built) {
-	spec := k.spec
-	if !slices.Contains(spec.BuildMetadata, types.OriginAnnotations) {
-		spec.BuildMetadata = append(slices.Clip(spec.BuildMetadata), types.OriginAnnotations)
-	}
-	rendered, err := w.renderInstead(k, spec)
-	if err != nil || rendered.Size() != len(objects) {
-		return
-	}
-	files := make([]string, len(objects))
-	for i, r := range rendered.Resources() {
-		if r.GetKind() != objects[i].Kind || r.GetApiVersion() != objects[i].APIVersion {
-			return
-		}
-		from, err := r.GetOrigin()
-		if err != nil || from == nil {
-			continue
-		}
-		name := from.Path
-		if name == "" {
-			name = from.ConfiguredIn
-		}
-		if name = path.Join(k.dir, filepath.ToSlash(name)); name != ".." && !strings.HasPrefix(name, "../") {
-			files[i] = name
-		}
-	}
-	for i := range objects {
-		objects[i].File = files[i]
-	}
-}
-
-// renderInstead renders a kustomization with another content of its file.
-func (w *work) renderInstead(k *kustomization, spec any) (resmap.ResMap, error) {
-	undo, err := w.replace(k, spec)
-	if err != nil {
-		return nil, err
-	}
-	defer undo()
-	return w.render(k.dir)
-}
-
-func (w *work) replace(k *kustomization, spec any) (undo func(), err error) {
+// replace has a kustomization rendered with another content of its file.
+func (w *work) replace(k *kustomization, spec any) error {
 	body, err := kubeyaml.Marshal(spec)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	at, err := w.files.look(k.file)
-	if err != nil {
-		return nil, err
+	if err == nil {
+		w.files.instead[at.Path] = body
 	}
-	w.files.instead[at.Path] = body
-	return func() { delete(w.files.instead, at.Path) }, nil
+	return err
 }
 
 // errNoNetwork is what every request in the process gets.

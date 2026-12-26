@@ -13,7 +13,7 @@ import (
 func TestAFolderSaysWhichOverlayUsesWhich(t *testing.T) {
 	files := shop()
 	files["node_modules/x/kustomization.yaml"], files[".git/kustomization.yaml"] = "namespace: x\n", "namespace: x\n"
-	out, _ := do(t, folderOf(t, files), task{Do: doScan})
+	out, _ := do(t, folderOf(t, files), request{Do: askScan})
 	var got []string
 	for _, k := range out.Kustomizations {
 		line := k.Path + " " + k.Role
@@ -75,8 +75,13 @@ func TestWhatIsNotRenderedHasItsReasonAndItsPlace(t *testing.T) {
 		"container function":   {with(base("resources: [web.yaml]\ntransformers: [f.yaml]"), "app/f.yaml", function+"container: {image: example.com/x}\n"), Problem{Code: "function", Field: "transformers", Name: "Maker", Runs: "container"}},
 		"function in a folder": {with(base("resources: [web.yaml]\nvalidators: [../f]"), "f/kustomization.yaml", "resources: [f.yaml]", "f/f.yaml", function+"starlark: {path: x.star}\n"), Problem{Code: "function", Field: "validators", Name: "Maker", Runs: "starlark"}},
 		"plugin":               {with(base("generators: [f.yaml]"), "app/f.yaml", "apiVersion: example.com/v1\nkind: Maker\nmetadata: {name: x}\n"), Problem{Code: "function", Field: "generators", Name: "Maker", Runs: "plugin"}},
-		"missing file":         {base("configMapGenerator:\n- {name: a, files: [gone.txt]}"), Problem{Code: missing, Field: "configMapGenerator", Name: "gone.txt"}},
-		"value as file":        {base("secretGenerator:\n- {name: a, files: [password=canary]}"), Problem{Code: missing, Field: "secretGenerator", Name: "password"}},
+		"missing file":         {base("configMapGenerator:\n- {name: a, files: [gone.txt]}"), Problem{Code: missing, Field: "configMapGenerator", Name: "a"}},
+		"value as file":        {base("secretGenerator:\n- {name: a, files: [password=canary]}"), Problem{Code: missing, Field: "secretGenerator", Name: "a"}},
+		"value as env":         {base("secretGenerator:\n- {name: a, envs: [PASSWORD=canary]}"), Problem{Code: missing, Field: "secretGenerator", Name: "a"}},
+		"value as the old env": {base("configMapGenerator:\n- {name: a, env: 'https://canary@example.com'}"), Problem{Code: remote, Field: "configMapGenerator", Name: "a"}},
+		"value alone":          {base("secretGenerator:\n- {name: a, files: [canary]}"), Problem{Code: missing, Field: "secretGenerator", Name: "a"}},
+		"login with a slash":   {base("resources: ['https://me:pa/canary@example.com/x']"), Problem{Code: remote, Field: "resources"}},
+		"remote as a text":     {base("generators: [\"github.com/org/repo\\n\"]"), Problem{Code: remote, Field: "generators"}},
 		"unknown field":        {base("resources: [web.yaml]\nresourcez: [canary]"), Problem{Code: unknown, Name: "resourcez"}},
 		"bad yaml":             {base("namespace: x\nresources: [canary\n"), Problem{Code: malformed, Line: 2}},
 		"other version":        {base("apiVersion: v1\nkind: Kustomization\n"), Problem{Code: version}},
@@ -90,8 +95,8 @@ func TestWhatIsNotRenderedHasItsReasonAndItsPlace(t *testing.T) {
 			if c.want.File == "" {
 				c.want.File = "app/kustomization.yaml"
 			}
-			for _, what := range []string{doResult, doSteps} {
-				out, text := do(t, dir, task{Do: what, Path: "app"})
+			for _, what := range []string{askResult, askSteps} {
+				out, text := do(t, dir, request{Do: what, Path: "app"})
 				if len(out.Problems) != 1 || out.Problems[0] != c.want || len(out.Objects) != 0 {
 					t.Errorf("%s: %+v", what, out.Problems)
 				}
@@ -113,7 +118,7 @@ func TestALinkDoesNotLeaveTheFolder(t *testing.T) {
 			if err := os.Symlink(to, filepath.Join(dir, "out")); err != nil {
 				t.Skip(err)
 			}
-			out, _ := do(t, dir, task{Do: doResult, Path: "app"})
+			out, _ := do(t, dir, request{Do: askResult, Path: "app"})
 			if len(out.Problems) != 1 || out.Problems[0].Code != outside {
 				t.Errorf("%s %s: %+v", name, entry, out)
 			}
@@ -124,13 +129,13 @@ func TestALinkDoesNotLeaveTheFolder(t *testing.T) {
 	if os.Symlink(filepath.Join(away, "kustomization.yaml"), filepath.Join(dir, "kustomization.yaml")) != nil || os.Symlink("overlays/staging", filepath.Join(dir, "current")) != nil {
 		t.Fatal("no link")
 	}
-	if out, _ := do(t, dir, task{Do: doResult, Path: "."}); len(out.Problems) != 1 || out.Problems[0].Code != outside {
+	if out, _ := do(t, dir, request{Do: askResult, Path: "."}); len(out.Problems) != 1 || out.Problems[0].Code != outside {
 		t.Errorf("%+v", out)
 	}
-	if out, _ := do(t, dir, task{Do: doResult, Path: "current"}); len(out.Problems) != 0 || len(out.Objects) != 3 {
+	if out, _ := do(t, dir, request{Do: askResult, Path: "current"}); len(out.Problems) != 0 || len(out.Objects) != 3 {
 		t.Errorf("%+v", out)
 	}
-	if out, _ := do(t, dir, task{Do: doResult, Path: "../" + filepath.Base(away)}); len(out.Problems) != 1 || out.Problems[0].Code != outside {
+	if out, _ := do(t, dir, request{Do: askResult, Path: "../" + filepath.Base(away)}); len(out.Problems) != 1 || out.Problems[0].Code != outside {
 		t.Errorf("%+v", out)
 	}
 }
@@ -148,7 +153,7 @@ func objectsOf(list []Object) string {
 }
 
 func TestAResultNamesItsObjectsAndTheirFiles(t *testing.T) {
-	out, _ := do(t, folderOf(t, shop()), task{Do: doResult, Path: "overlays/eu"})
+	out, _ := do(t, folderOf(t, shop()), request{Do: askResult, Path: "overlays/eu"})
 	want := "Deployment/production/big-web-eu@base/deployment.yaml Service/production/big-web-eu@base/service.yaml Secret/production/big-login-eu*@base/kustomization.yaml Ingress/production/big-web-eu@overlays/production/ingress.yaml"
 	if got := objectsOf(out.Objects); got != want {
 		t.Errorf("got %s", got)
@@ -165,15 +170,15 @@ func TestNoSecretLeavesTheProcess(t *testing.T) {
 	files["overlays/plain/s.yaml"] = "apiVersion: v1\nkind: Secret\nmetadata: {name: login, annotations: {note: canary-note}}\nstringData: {password: canary-plain}\n"
 	dir := folderOf(t, files)
 	var all string
-	for _, asked := range []task{
-		{Do: doScan}, {Do: doResult, Path: "base"}, {Do: doSteps, Path: "base"}, {Do: doSteps, Path: "overlays/other"}, {Do: doSteps, Path: "overlays/plain"},
-		{Do: doCompare, Path: "base", To: "overlays/other"}, {Do: doCompare, Path: "overlays/plain", To: "overlays/other"},
-		{Do: doObject, Path: "base", Object: Object{APIVersion: "v1", Kind: "Secret", Name: "login"}},
-		{Do: doObject, Path: "base", Object: Object{APIVersion: "apps/v1", Kind: "Deployment", Name: "web"}},
-		{Do: doObject, Path: "overlays/plain", Object: Object{APIVersion: "v1", Kind: "Secret", Name: "login"}},
+	for _, asked := range []request{
+		{Do: askScan}, {Do: askResult, Path: "base"}, {Do: askSteps, Path: "base"}, {Do: askSteps, Path: "overlays/other"}, {Do: askSteps, Path: "overlays/plain"},
+		{Do: askCompare, Path: "base", To: "overlays/other"}, {Do: askCompare, Path: "overlays/plain", To: "overlays/other"},
+		{Do: askObject, Path: "base", Object: Object{APIVersion: "v1", Kind: "Secret", Name: "login"}},
+		{Do: askObject, Path: "base", Object: Object{APIVersion: "apps/v1", Kind: "Deployment", Name: "web"}},
+		{Do: askObject, Path: "overlays/plain", Object: Object{APIVersion: "v1", Kind: "Secret", Name: "login"}},
 	} {
 		out, text := do(t, dir, asked)
-		if len(out.Problems) != 0 || asked.Do == doObject && (out.Object == nil || !strings.Contains(out.Object.Text, "name: login")) {
+		if len(out.Problems) != 0 || asked.Do == askObject && (out.Object == nil || !strings.Contains(out.Object.Text, "name: login")) {
 			t.Fatalf("%+v: %s", asked, text)
 		}
 		all += text
@@ -193,7 +198,7 @@ func TestNoSecretLeavesTheProcess(t *testing.T) {
 
 func stepsOf(t *testing.T, dir, name string) string {
 	t.Helper()
-	out, _ := do(t, dir, task{Do: doSteps, Path: name})
+	out, _ := do(t, dir, request{Do: askSteps, Path: name})
 	var lines []string
 	for _, s := range out.Steps {
 		line := fmt.Sprintf("%s[%d] %s: %s", s.Field, s.Index, s.Name, s.State)
@@ -257,37 +262,32 @@ sortOptions[0] : changes`
 
 // The last step has to be the kustomization itself, whatever order the entries were taken in.
 func TestTheStepsEndAtTheResult(t *testing.T) {
-	dir := folderOf(t, shop())
-	at, err := openFolder(t.Context(), dir)
+	at, err := openFolder(t.Context(), folderOf(t, shop()))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = at.root.Close() }()
+	s := &session{at}
 	for _, name := range []string{"base", "overlays/staging", "overlays/production", "overlays/eu"} {
-		w := &work{files: newFiles(insider{t.Context(), at.answer}), known: map[string]*kustomization{}}
-		whole, err := w.build(name)
+		var out made
+		k, _, err := s.open(t.Context(), name, &out)
 		if err != nil {
 			t.Fatal(err)
 		}
-		entries, err := entriesOf(w.open(name).spec)
-		if err != nil {
-			t.Fatal(err)
+		whole, err := s.render(t.Context(), name, task{Keep: true}, &out)
+		if err != nil || len(whole.Kept) == 0 {
+			t.Fatal(whole, err)
 		}
-		undo, err := w.replace(w.open(name), entries[len(entries)-1].until)
-		if err != nil {
-			t.Fatal(err)
-		}
-		last, err := w.build(name)
-		undo()
-		left := maxFields
-		if change := compare(whole, last, false, &left); err != nil || !change.empty() || change.Same != len(whole) {
-			t.Errorf("%s: %+v %v", name, change, err)
+		marks, _ := s.process(t.Context(), task{Do: doMark, Path: name, Upto: len(k.Entries)})
+		last, err := s.process(t.Context(), task{Do: doRender, Path: name, Upto: len(k.Entries), Marks: marks.Marks, Differ: true, Before: whole.Kept, Left: maxFields})
+		if err != nil || !last.Answer.Change.empty() || last.Answer.Change.Same != len(whole.Kept) {
+			t.Errorf("%s: %+v %v", name, last, err)
 		}
 	}
 }
 
 func TestTwoOverlaysAreComparedByWhatTheyAreMadeFrom(t *testing.T) {
-	out, text := do(t, folderOf(t, shop()), task{Do: doCompare, Path: "overlays/staging", To: "overlays/production"})
+	out, text := do(t, folderOf(t, shop()), request{Do: askCompare, Path: "overlays/staging", To: "overlays/production"})
 	if out.Change == nil {
 		t.Fatal(text)
 	}
@@ -300,7 +300,7 @@ func TestTwoOverlaysAreComparedByWhatTheyAreMadeFrom(t *testing.T) {
 			t.Errorf("no %s in %s", want, text)
 		}
 	}
-	if same, _ := do(t, folderOf(t, shop()), task{Do: doCompare, Path: "base", To: "base"}); !same.Change.empty() || same.Change.Same != 3 {
+	if same, _ := do(t, folderOf(t, shop()), request{Do: askCompare, Path: "base", To: "base"}); !same.Change.empty() || same.Change.Same != 3 {
 		t.Errorf("%+v", same.Change)
 	}
 }
@@ -309,7 +309,7 @@ func TestOneBrokenKustomizationDoesNotHideTheOthers(t *testing.T) {
 	files := shop()
 	files["base/kustomization.yaml"] += "helmCharts:\n- {name: redis}\n"
 	files["other/kustomization.yaml"] = "namespace: x\n"
-	out, _ := do(t, folderOf(t, files), task{Do: doScan})
+	out, _ := do(t, folderOf(t, files), request{Do: askScan})
 	for _, k := range out.Kustomizations {
 		if broken := k.Path != "other" && k.Role != "component"; k.Broken != broken || (len(k.Problems) != 0) != (k.Path == "base") {
 			t.Errorf("%+v", k)
@@ -317,5 +317,147 @@ func TestOneBrokenKustomizationDoesNotHideTheOthers(t *testing.T) {
 	}
 	if len(out.Kustomizations) != 6 {
 		t.Errorf("%+v", out)
+	}
+}
+
+func deployments(names ...string) string {
+	var out strings.Builder
+	for i, name := range names {
+		fmt.Fprintf(&out, "---\napiVersion: apps/v1\nkind: Deployment\nmetadata: {name: %s}\nspec: {template: {spec: {containers: [{name: c, image: 'nginx:%d'}]}}}\n", name, i+1)
+	}
+	return out.String()
+}
+
+// told is a change in short.
+func told(c *Change) string {
+	if c == nil {
+		return "none"
+	}
+	out := fmt.Sprintf("same %d", c.Same)
+	for _, o := range c.Added {
+		out += " +" + o.Name
+	}
+	for _, o := range c.Removed {
+		out += " -" + o.Name
+	}
+	for _, o := range c.Changed {
+		out += " " + o.Name
+		if o.Was != nil {
+			out += "<" + o.Was.Name
+		}
+		out += fmt.Sprintf("(%d)", len(o.Fields))
+	}
+	for _, o := range c.Unknown {
+		out += " ?" + o.Name + ":" + o.Side
+	}
+	if c.Order {
+		out += " order"
+	}
+	return out
+}
+
+func TestAnObjectIsComparedWithItself(t *testing.T) {
+	patch := func(name string) string {
+		return "- patch: |\n    apiVersion: apps/v1\n    kind: Deployment\n    metadata: {name: " + name + "}\n    $patch: delete\n"
+	}
+	for name, c := range map[string]struct {
+		files map[string]string
+		want  string
+	}{
+		"one of a file is gone": {map[string]string{
+			"base/kustomization.yaml": "resources: [all.yaml]", "base/all.yaml": deployments("one", "two", "three"),
+			"a/kustomization.yaml": "resources: [../base]\nnamePrefix: dev-\n", "b/kustomization.yaml": "resources: [../base]\nnamePrefix: prod-\npatches:\n" + patch("one"),
+		}, "same 0 -dev-one prod-two<dev-two(1) prod-three<dev-three(1)"},
+		"a list": {map[string]string{
+			"base/kustomization.yaml": "resources: [all.yaml]", "base/all.yaml": "apiVersion: v1\nkind: List\nitems:\n- {apiVersion: v1, kind: Service, metadata: {name: one}}\n- {apiVersion: v1, kind: Service, metadata: {name: two}}\n",
+			"a/kustomization.yaml": "resources: [../base]\nnamePrefix: dev-\n", "b/kustomization.yaml": "resources: [../base]\n",
+		}, "same 0 one<dev-one(1) two<dev-two(1)"},
+		"names that change places": {map[string]string{
+			"base/kustomization.yaml": "resources: [all.yaml]", "base/all.yaml": deployments("one", "two"),
+			"a/kustomization.yaml": "resources: [../base]\n",
+			"b/kustomization.yaml": "resources: [../base]\npatches:\n- {target: {name: one}, options: {allowNameChange: true}, patch: '[{\"op\":\"replace\",\"path\":\"/metadata/name\",\"value\":\"old\"}]'}\n- {target: {name: two}, options: {allowNameChange: true}, patch: '[{\"op\":\"replace\",\"path\":\"/metadata/name\",\"value\":\"one\"}]'}\n",
+		}, "same 0 old<one(1) one<two(1)"},
+		"a base used twice": {map[string]string{
+			"base/kustomization.yaml": "resources: [web.yaml]", "base/web.yaml": deployments("web"),
+			"x/kustomization.yaml": "resources: [../base]\nnamePrefix: x-\n", "y/kustomization.yaml": "resources: [../base]\nnamePrefix: y-\n",
+			"a/kustomization.yaml": "resources: [../x, ../y]\n", "b/kustomization.yaml": "resources: [../y, ../x]\nnameSuffix: -b\n",
+		}, "same 0 y-web-b<y-web(1) x-web-b<x-web(1) order"},
+		"two files with one name": {map[string]string{
+			"one/kustomization.yaml": "resources: [web.yaml]\nnamePrefix: x-", "one/web.yaml": deployments("web"), "two/kustomization.yaml": "resources: [web.yaml]\nnamePrefix: y-", "two/web.yaml": deployments("web"),
+			"a/kustomization.yaml": "resources: [../one, ../two]\n", "b/kustomization.yaml": "resources: [../two]\nnameSuffix: -b\n",
+		}, "same 0 -x-web y-web-b<y-web(1)"},
+		"two files by another way": {map[string]string{
+			"one/kustomization.yaml": "resources: [web.yaml]\nnamePrefix: x-", "one/web.yaml": deployments("web"), "two/kustomization.yaml": "resources: [web.yaml]\nnamePrefix: y-", "two/web.yaml": deployments("web"),
+			"m/kustomization.yaml": "resources: [../one]\nnamePrefix: m-\n", "n/kustomization.yaml": "resources: [../one]\nnamePrefix: n-\n",
+			"a/kustomization.yaml": "resources: [../m, ../two]\n", "b/kustomization.yaml": "resources: [../two, ../n]\n",
+		}, "same 1 n-x-web<m-x-web(1) order"},
+		"a file that is a patch too": {map[string]string{
+			"base/kustomization.yaml": "resources: [one.yaml, two.yaml]", "base/one.yaml": deployments("one"), "base/two.yaml": deployments("two"),
+			"a/kustomization.yaml": "resources: [../base]\n", "b/kustomization.yaml": "resources: [../base]\nnamePrefix: b-\npatches:\n- {path: two.yaml, target: {name: one}}\n", "b/two.yaml": deployments("two"),
+		}, "same 0 b-one<one(1) b-two<two(1)"},
+		"nobody knows": {map[string]string{
+			"one/kustomization.yaml": "resources: [web.yaml]\nnamePrefix: x-", "one/web.yaml": deployments("web"), "two/kustomization.yaml": "resources: [web.yaml]\nnamePrefix: y-", "two/web.yaml": deployments("web"),
+			"three/kustomization.yaml": "resources: [web.yaml]\nnamePrefix: z-", "three/web.yaml": deployments("web"),
+			"a/kustomization.yaml": "resources: [../one, ../two]\n", "b/kustomization.yaml": "resources: [../three]\n",
+		}, "same 0 ?z-web:after ?x-web:before ?y-web:before"},
+		"a patch takes the mark": {map[string]string{
+			"base/kustomization.yaml": "resources: [all.yaml]", "base/all.yaml": deployments("one", "two"),
+			"a/kustomization.yaml": "resources: [../base]\n", "b/kustomization.yaml": "resources: [../base]\nnamePrefix: b-\npatches:\n- patch: |\n    apiVersion: apps/v1\n    kind: Deployment\n    metadata: {name: one, annotations: null}\n",
+		}, "same 0 b-two<two(1) ?b-one:after ?one:before"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if out, text := do(t, folderOf(t, c.files), request{Do: askCompare, Path: "a", To: "b"}); told(out.Change) != c.want {
+				t.Errorf("%s\n%s", told(out.Change), text)
+			}
+		})
+	}
+}
+
+func TestAnotherOrderIsNoOtherObject(t *testing.T) {
+	out, _ := do(t, folderOf(t, map[string]string{"kustomization.yaml": "resources: [all.yaml]\nsortOptions: {order: legacy}\n", "all.yaml": deployments("web", "api")}), request{Do: askSteps, Path: "."})
+	if len(out.Steps) != 2 || out.Steps[1].State != stepChanges || told(&out.Steps[1].Change) != "same 2 order" {
+		t.Errorf("%+v", out)
+	}
+}
+
+func TestANameThatLooksGeneratedIsItsOwn(t *testing.T) {
+	const written = "kb2dtgh5mk"
+	dir := folderOf(t, map[string]string{
+		"kustomization.yaml": "resources: [all.yaml, a.yaml, b.yaml]\nconfigMapGenerator:\n- {name: page, literals: [a=b]}\n", "all.yaml": deployments("web", "web-"+written),
+		"a.yaml": "apiVersion: v1\nkind: Secret\nmetadata: {name: login-" + written + "}\ndata: {one: YQ==}\n", "b.yaml": "apiVersion: v1\nkind: Secret\nmetadata: {name: login-2456789bcd}\ndata: {two: YQ==}\n",
+	})
+	out, text := do(t, dir, request{Do: askResult, Path: "."})
+	want := "Deployment//web@all.yaml Deployment//web-" + written + "@all.yaml Secret//login-<hidden>@a.yaml Secret//login-<hidden>@b.yaml ConfigMap//page*@kustomization.yaml"
+	if objectsOf(out.Objects) != want {
+		t.Errorf("%s\n%s", objectsOf(out.Objects), text)
+	}
+	open := func(o Object) (string, string) {
+		out, text := do(t, dir, request{Do: askObject, Path: ".", Object: o})
+		if out.Object == nil {
+			return "", string(out.Problems[0].Code)
+		}
+		return text, ""
+	}
+	if text, _ := open(Object{APIVersion: "apps/v1", Kind: "Deployment", Name: "web-" + written}); !strings.Contains(text, "nginx:2") {
+		t.Error(text)
+	}
+	secret := Object{APIVersion: "v1", Kind: "Secret", Name: "login-<hidden>"}
+	if _, why := open(secret); why != string(ambiguous) {
+		t.Error(why)
+	}
+	secret.File = "b.yaml"
+	if text, _ := open(secret); !strings.Contains(text, "two: ") {
+		t.Error(text)
+	}
+}
+
+// A mark that a patch carries would say that its target is another object.
+func TestAPatchCarriesNoMark(t *testing.T) {
+	dir := folderOf(t, map[string]string{
+		"kustomization.yaml": "resources: [one.yaml, two.yaml]\npatches:\n- {path: two.yaml, target: {name: one}}\n", "one.yaml": deployments("one"), "two.yaml": deployments("two"),
+	})
+	out, text := do(t, dir, request{Do: askResult, Path: "."})
+	if objectsOf(out.Objects) != "Deployment//one@one.yaml Deployment//two@" {
+		t.Errorf("%s\n%s", objectsOf(out.Objects), text)
 	}
 }

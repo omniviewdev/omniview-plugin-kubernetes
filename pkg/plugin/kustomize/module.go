@@ -2,9 +2,9 @@
 // one renders, what each entry of it changes, and how two differ. It asks no cluster, writes nothing and knows no other
 // module.
 //
-// A folder can come from anybody. It is read below its root alone, and rendered in a process of its own that opens no
-// file and no connection and starts no program. Secret data does not leave that process, and no path or name of a file
-// goes to a log.
+// A folder can come from anybody. It is read below its root alone, and rendered in processes that open no file and
+// no connection and start no program, one for each render. Secret data is masked there, and no path or name of a file goes
+// to a log.
 package kustomize
 
 import (
@@ -53,8 +53,7 @@ func act(ctx context.Context, added []string, req resource.ActionRequest) (map[s
 	if req.Action == foldersAction {
 		return map[string]any{"folders": listed(ctx, places)}, nil
 	}
-	tasks := map[string]string{readAction: doScan, stepsAction: doSteps, resultAction: doResult, objectAction: doObject, compareAction: doCompare}
-	do, known := tasks[req.Action]
+	asked, known := map[string]string{readAction: askScan, stepsAction: askSteps, resultAction: askResult, objectAction: askObject, compareAction: askCompare}[req.Action]
 	if !known {
 		return nil, resource.NewError("UNSUPPORTED", "Kustomize has no such action.")
 	}
@@ -62,9 +61,9 @@ func act(ctx context.Context, added []string, req resource.ActionRequest) (map[s
 	if at < 0 {
 		return nil, resource.NewError("NOT_FOUND", "This folder is not added.")
 	}
-	return run(ctx, places[at].path, task{
-		Do: do, Path: text("path"), To: text("to"),
-		Object: Object{APIVersion: text("apiVersion"), Kind: text("kind"), Namespace: text("namespace"), Name: text("name")},
+	return run(ctx, places[at].path, request{
+		Do: asked, Path: text("path"), To: text("to"),
+		Object: Object{APIVersion: text("apiVersion"), Kind: text("kind"), Namespace: text("namespace"), Name: text("name"), File: text("file")},
 	})
 }
 
@@ -74,9 +73,9 @@ type place struct{ id, name, path string }
 func placesOf(added []string) []place {
 	var out []place
 	for _, name := range added {
-		if rest, ok := strings.CutPrefix(filepath.ToSlash(name), "~/"); ok || name == "~" {
+		if name == "~" || strings.HasPrefix(filepath.ToSlash(name), "~/") {
 			if home, err := os.UserHomeDir(); err == nil {
-				name = filepath.Join(home, rest)
+				name = filepath.Join(home, name[1:])
 			}
 		}
 		name = filepath.Clean(name)
@@ -146,7 +145,7 @@ func descriptors() []sdkaction.Descriptor {
 		read(stepsAction, "Explain a kustomization", "Say what each entry of a kustomization changes", 220, in(map[string]sdkaction.SchemaProperty{"path": one}), "folder", "path"),
 		read(resultAction, "Render a kustomization", "List the objects that a kustomization renders", 230, in(map[string]sdkaction.SchemaProperty{"path": one}), "folder", "path"),
 		read(objectAction, "Read a rendered object", "Read one rendered object without its secrets", 240, in(map[string]sdkaction.SchemaProperty{
-			"path": one, "apiVersion": text("The version of the object."), "kind": text("Its kind."), "namespace": text("Its namespace."), "name": text("Its name."),
+			"path": one, "apiVersion": text("The version of the object."), "kind": text("Its kind."), "namespace": text("Its namespace."), "name": text("Its name."), "file": text("The file that it comes from, for two of the same name."),
 		}), "folder", "path", "apiVersion", "kind", "name"),
 		read(compareAction, "Compare kustomizations", "Say how the result of one kustomization differs from that of another", 250, in(map[string]sdkaction.SchemaProperty{
 			"path": text("The path of the one to compare with."), "to": text("The path of the one that is looked at."),

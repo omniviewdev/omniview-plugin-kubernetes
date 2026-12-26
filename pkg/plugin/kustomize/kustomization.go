@@ -191,10 +191,10 @@ func (w *work) checkEntries(k *kustomization) {
 		w.refer(k, "openapi", 0, name, aFile)
 	}
 	for i, g := range s.ConfigMapGenerator {
-		w.checkSources(k, "configMapGenerator", i, g.KvPairSources)
+		w.checkSources(k, "configMapGenerator", i, g.GeneratorArgs)
 	}
 	for i, g := range s.SecretGenerator {
-		w.checkSources(k, "secretGenerator", i, g.KvPairSources)
+		w.checkSources(k, "secretGenerator", i, g.GeneratorArgs)
 	}
 	for i, chart := range s.HelmCharts {
 		k.refuse(helmChart, "helmCharts", i, named(chart.Name))
@@ -216,32 +216,31 @@ func (w *work) checkEntries(k *kustomization) {
 	}
 }
 
-func (w *work) checkSources(k *kustomization, field string, index int, from types.KvPairSources) {
-	for _, source := range from.FileSources {
-		key, file, ok := strings.Cut(source, "=")
-		if !ok {
-			file = source
+// checkSources checks the files of a generator. An input can be a value that stands in the wrong list, and nothing proves
+// that it is none, so a problem has the name of the generator and never what the input says.
+func (w *work) checkSources(k *kustomization, field string, index int, args types.GeneratorArgs) {
+	files := slices.Clone(args.EnvSources)
+	for _, source := range args.FileSources {
+		if _, file, ok := strings.Cut(source, "="); ok {
+			source = file
 		}
-		if _, found := w.refer(k, field, index, file, aFile); !found && ok {
-			k.problems[len(k.problems)-1].Name = named(key) // The rest can be a value that belongs to the literals.
+		files = append(files, source)
+	}
+	if args.EnvSource != "" {
+		files = append(files, args.EnvSource)
+	}
+	for _, file := range files {
+		if _, ok := w.refer(k, field, index, file, aFile); !ok {
+			k.problems[len(k.problems)-1].Name = named(args.Name)
 		}
-	}
-	for _, source := range from.EnvSources {
-		w.refer(k, field, index, source, aFile)
-	}
-	if from.EnvSource != "" {
-		w.refer(k, field, index, from.EnvSource, aFile)
 	}
 }
 
 // inline says that a text is what a file could hold, and names none.
 func inline(text string) bool {
-	if strings.Contains(text, "\n") {
-		return true
-	}
 	var value any
 	if kubeyaml.Unmarshal([]byte(text), &value) != nil {
-		return false
+		return strings.Contains(text, "\n")
 	}
 	_, name := value.(string)
 	return !name
@@ -274,6 +273,9 @@ func address(text string) string {
 	host = host[strings.LastIndexByte(host, '@')+1:]
 	if ok {
 		host = scheme + "://" + host
+	}
+	if strings.Contains(below, "@") {
+		return "" // A login with a slash in it.
 	}
 	if slash {
 		host += "/" + below

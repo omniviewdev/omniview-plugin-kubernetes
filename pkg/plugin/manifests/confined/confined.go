@@ -60,7 +60,7 @@ var (
 )
 
 const (
-	together = 2 // processes of the whole program
+	together = 2 // processes of one kind of work
 	maxNoise = 16 << 10
 	memoryUp = 101 // the exit code of a process that ends itself at the limit of memory
 
@@ -80,8 +80,8 @@ type greeting struct {
 
 var (
 	// ready has the kinds of work that this program does when it is started for one.
+	// Each has its own room, so none waits for another kind.
 	ready sync.Map
-	room  = make(chan struct{}, together)
 )
 
 // build names what the binary was made from, so that a process of another one is noticed before it gets anything.
@@ -108,7 +108,7 @@ func (w Work) argument() string { return "omniview-confined-" + string(w) }
 // started for this kind it does the work and answers true, and the program ends. Elsewhere it answers false.
 func (w Work) Main(work func(*Process, []byte) []byte) bool {
 	if len(os.Args) != 2 || os.Args[1] != w.argument() {
-		ready.Store(w, true)
+		ready.Store(w, make(chan struct{}, together))
 		return false
 	}
 	p := &Process{out: os.Stdout, answers: make(chan []byte)}
@@ -228,9 +228,11 @@ func (n *noise) Write(p []byte) (int, error) {
 // Run has a new process do the work, and answers its result. The process is gone when it returns, however it ends.
 // answers gets what the work asks, and an error of it ends the work: then the result is the last note.
 func (w Work) Run(ctx context.Context, limits Limits, task []byte, answers func(context.Context, []byte) ([]byte, error)) ([]byte, error) {
-	if _, ok := ready.Load(w); !ok {
+	known, ok := ready.Load(w)
+	if !ok {
 		return nil, ErrUnavailable
 	}
+	room := known.(chan struct{})
 	select {
 	case room <- struct{}{}:
 		defer func() { <-room }()
