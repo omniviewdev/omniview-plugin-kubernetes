@@ -212,7 +212,7 @@ export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks
       if (tab !== 'history') setParams(at('history'), { history: 'push' });
     } : undefined,
     // What is followed comes by itself. The rest is asked for again.
-    refresh: reading.state === 'live' && !facts.observedAt ? undefined : () => { if (reading.state !== 'live') refresh?.(); if (facts.observedAt || !followed) readAgain(); },
+    refresh: reading.state === 'live' && !facts.observedAt && !facts.partRefused ? undefined : () => { if (reading.state !== 'live') refresh?.(); if (facts.observedAt || facts.partRefused || !followed) readAgain(); },
     // Helm does not say which source a chart is from, so its name leads to a search in all of them.
     link: { tab: (tab, more) => ({ page: RELEASE_PAGE, params: at(tab, more) }), object, chart: facts.head.chart ? () => catalogTarget({ here: true }, { q: facts.head.chart }) : undefined },
     openObject(member) { const target = object(member); if (target) openPage?.(target); },

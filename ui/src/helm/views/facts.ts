@@ -155,7 +155,7 @@ export type Edge = {
   readonly fault?: string | undefined;
 };
 /** A part that has no answer. `namespace` is set where others of its kind have one. */
-export type Gap = { readonly namespace?: string | undefined; readonly why: Unanswered };
+export type Gap = { readonly namespace?: string | undefined; readonly why: Unanswered; /** What nobody knows, where that is one kind. */ readonly kind?: string | undefined };
 /** An object that the release does not bring, and that leads to one of its own or is needed by one. */
 export type Neighbour = MemberBase & { readonly relation: 'neighbour'; /** The release that it belongs to, where its marks name one. */ readonly of?: string | undefined };
 
@@ -280,6 +280,8 @@ export type ReleaseFacts = {
   readonly now: string; readonly reading: Reading;
   /** When the live state of the objects was read, where that is not followed as the record is, or when a right to some of it was last refused. */
   readonly observedAt?: string | undefined;
+  /** A part of the live state is refused, and says so itself. The rest is of now. */
+  readonly partRefused?: boolean | undefined;
   /** The newest stored revision, and the last one that Helm records as deployed. They differ during and after a failed attempt. */
   readonly head: Revision; readonly deployed?: Revision | undefined;
   /** Newest first. `missing` are ranges that storage no longer holds, `omitted` counts older records that were not read. */
