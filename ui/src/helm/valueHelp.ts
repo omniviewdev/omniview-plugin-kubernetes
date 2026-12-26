@@ -20,7 +20,7 @@ export type Names = { readonly storageClasses: readonly string[]; readonly ingre
 /** The types that the editor and Helm read alike. Helm takes `yes` for a truth and `1_000` for a number, and the editor does not, so it says nothing of those. */
 const alike = new Set(['string', 'object', 'array']);
 /** An address with a login in it, whatever its name is, also when it was cut before its host, and a line of a file or an argument that sets a password. */
-const login = /:\/\/[^/\s]*@|:\/\/[^/\s@]*:(?!\d+[/?#])[^/\s@]*…|(?:pass(?:word|wd|phrase|code)?|pwd|token|secret|credentials?|api[-_]?key)["']?\s*[:=]\s*["']?[^\s"']|--?[\w-]*(?:pass(?:word|wd|phrase|code)?|pwd|token|secret)\s+[^\s-]/i;
+const login = /:\/\/[^/\s]*@|:\/\/[^/\s@]*:(?!\d+[/?#])[^/\s@]*…|(?:pass(?:word|wd|phrase|code)?|pwd|token|secret|credentials?|api[-_]?key)["']?\s*[:=]\s*["']?[^\s"']|--?[\w-]*(?:pass(?:word|wd|phrase|code)?|pwd|token|secret|credentials?|api[-_]?key)\s+[^\s-]/i;
 /** Whether a default is neither offered nor told. A truth and a number are no secret under any name, and nothing is hidden by hiding an empty text. */
 function isSecret(parts: readonly string[], value: unknown): boolean {
   // `--requirepass`, and then the password itself.
@@ -45,7 +45,7 @@ function namesFor(parts: readonly string[], names: Names | undefined): readonly 
 }
 
 function describe({ type, typed, only, about, value, choices, required }: ValueField, parts: readonly string[], names: Names | undefined): Schema {
-  const types = (type ?? '').split(' | '), known = value === undefined ? undefined : valueOf(value)?.value, 
+  const types = (type ?? '').split(' | '), known = value === undefined ? undefined : valueOf(value)?.value,
     // Nobody can look through a list or a group that was cut.
     secret = value !== undefined && known === undefined && /^[[{]/.test(value) || isSecret(parts, known ?? (value === 'null' ? null : value));
   const facts = [type && (typed ? `Type: ${type}` : `Default is of type ${type}`), value !== undefined && (secret ? 'Default set' : `Default: ${value}`), required && 'Required'].filter(Boolean).join(' · ');

@@ -1,5 +1,5 @@
 import type { CodeEditorMarker, CodeEditorSelection } from '@omniviewdev/kit';
-import { isMap, isNode, isScalar, isSeq, LineCounter, parseDocument } from 'yaml';
+import { isAlias, isMap, isNode, isScalar, isSeq, LineCounter, parseDocument } from 'yaml';
 
 import { brief, type Check } from './operations';
 
@@ -25,6 +25,31 @@ function rangeOf(text: string, wanted: string): readonly [number, number] | unde
   };
   walk(parseDocument(text).contents, '');
   return found;
+}
+/** What a person wrote at a place, or over all of it, as Helm reads it. It has no answer for a text that cannot be read. */
+export function writtenIn(text: string): ((path: string) => 'typed' | 'empty' | undefined) | undefined {
+  const document = parseDocument(text), wrote = new Map<string, 'typed' | 'empty' | undefined>();
+  if (document.errors.length || (document.contents && !isMap(document.contents) && !(isScalar(document.contents) && document.contents.value === null))) return undefined;
+  // What an alias stands for is not looked up here.
+  let borrows = false;
+  const walk = (node: unknown, path: string) => {
+    if (isAlias(node)) borrows = true;
+    if (!isMap(node)) return;
+    for (const { key, value } of node.items) {
+      // The table joins all names with dots.
+      const own = String(isScalar(key) ? key.value : key), name = path ? `${path}.${own}` : own;
+      if (own === '<<') borrows = true;
+      wrote.set(name, value === null || (isScalar(value) && value.value === null) ? 'empty' : isMap(value) ? undefined : 'typed');
+      walk(value, name);
+    }
+  };
+  walk(document.contents, '');
+  if (borrows) return undefined;
+  return path => {
+    if (wrote.has(path)) return wrote.get(path) ?? 'typed';
+    for (const [name, what] of wrote) if (what && path.startsWith(`${name}.`)) return what;
+    return undefined;
+  };
 }
 function faultAt(text: string, message: string, range: readonly [number, number] | undefined): Fault {
   if (!range) return { message };

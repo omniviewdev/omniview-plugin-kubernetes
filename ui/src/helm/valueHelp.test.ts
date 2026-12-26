@@ -34,7 +34,7 @@ describe('the schema of the values of a chart', () => {
     expect(told).not.toContain('changeme');
   });
 
-  it.each([['database.url', '"postgres://u:changeme@db/x"'], ['config', '{"auth":{"password":"changeme"}}'], ['urls', '["redis://:changeme@r"]'], ['password', '"changeme and more…'], ['url', '"postgres://admin:changeme-and-mo…'], ['config', '"server:\\n  password: changeme"'], ['env', '[{"name":"DB_PASSWORD","value":"changeme"}]'], ['args', '["--requirepass","changeme"]'], ['args', '["--password=changeme"]'], ['env', '[{"name":"DB_PASSWORD","value":"changeme"},{"na…'], ['settings', '{"a":"changeme","b…'], ['command', '["sh","-c","redis-server --requirepass changeme"]']])('tells no default of %s, which holds a login', (path, value) => {
+  it.each([['database.url', '"postgres://u:changeme@db/x"'], ['config', '{"auth":{"password":"changeme"}}'], ['urls', '["redis://:changeme@r"]'], ['password', '"changeme and more…'], ['url', '"postgres://admin:changeme-and-mo…'], ['config', '"server:\\n  password: changeme"'], ['env', '[{"name":"DB_PASSWORD","value":"changeme"}]'], ['args', '["--requirepass","changeme"]'], ['args', '["--password=changeme"]'], ['env', '[{"name":"DB_PASSWORD","value":"changeme"},{"na…'], ['settings', '{"a":"changeme","b…'], ['command', '["sh","-c","redis-server --requirepass changeme"]'], ['command', '"app --api-key changeme"']])('tells no default of %s, which holds a login', (path, value) => {
     const told = JSON.stringify(only(field(path, { value })));
     expect(told).toContain('Default set');
     expect(told).not.toContain('changeme');
