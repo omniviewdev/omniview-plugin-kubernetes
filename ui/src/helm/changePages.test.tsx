@@ -54,7 +54,7 @@ vi.mock('@omniviewdev/kit', async original => ({
 vi.mock('./host', async original => ({ ...await original<typeof import('./host')>(), useChosenConnection: () => fake.gone ? { chosen: undefined, named: undefined, unchosen: fake.gone, pending: false } : { chosen: { id: 'work' }, named: 'work', pending: false }, useRecordOpen: () => undefined }));
 
 const call = vi.mocked(callAction), start = vi.mocked(runAction);
-const pages = helmPages(({ kind, name }) => kind === 'Job' || kind === 'Deployment' ? { page: kind.toLowerCase(), params: { name } } : undefined, () => undefined, ({ draw }) => fake.pod ? draw({ state: fake.pod, warnings: [], eventsDenied: false }) : null);
+const pages = helmPages(({ kind, name }) => kind === 'Job' || kind === 'Deployment' ? { page: kind.toLowerCase(), params: { name } } : undefined, () => undefined, ({ draw }) => fake.pod ? draw({ state: fake.pod, warnings: [], eventsDenied: false }) : null, () => null);
 const DETAIL = 'helm.release.detail', RUN = 'helm.run';
 
 const record = (type: string, body: { readonly metadata: typeof answers.release }): HostRecord => ({

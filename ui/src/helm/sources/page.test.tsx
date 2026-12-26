@@ -18,7 +18,7 @@ const facts = (name: string, more: object = {}) => ({
   login: { state: 'none', plain: false, place: '', helper: '', store: 'Plain text in repositories.yaml', storePlain: true, shared: 0 }, tls: { insecure: false, plainHttp: false, ca: false, clientCertificate: false, allHosts: false }, imitates: '', revision: 'r1', ...more,
 });
 const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(20); });
-const { Body } = helmPages(() => undefined, () => undefined, () => null)['helm-sources'];
+const { Body } = helmPages(() => undefined, () => undefined, () => null, () => null)['helm-sources'];
 async function show(params: Record<string, string> = {}) {
   let now = params;
   const view = () => <LinkProvider handler={{ hrefOf: () => '#', onOpen: () => undefined }}><MenuHost><Body context={{ plugin: 'kubernetes', route: { page: 'helm-sources', params: now }, openPage: () => undefined, setParams: (next: typeof now) => { now = next; drawn.rerender(view()); } } as unknown as CustomPageContextV1} /></MenuHost></LinkProvider>;
