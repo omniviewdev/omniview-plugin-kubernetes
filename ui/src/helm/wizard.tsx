@@ -3,7 +3,7 @@ import { useState } from 'react';
 
 import type { Draft } from './drafts';
 import type { Planning } from './operate';
-import { loginRefused } from './sources';
+import { loginRefused, type Known } from './sources';
 import { written } from './useRelease';
 import type { Sources } from './views/chart';
 import type { Choice } from './views/choice';
@@ -39,24 +39,34 @@ type Wizard = {
   readonly holds?: string | undefined;
   /** What was typed for the run that the page comes back from. */
   readonly draft?: Draft | undefined;
+  /** The address names one version of a chart, and it may be asked for. Then the chart is no question any more. */
+  readonly given?: boolean | undefined;
+  /** What is known of the chart that the address names (`knownIn`). Until it is known to be there, nothing is asked with it. */
+  readonly known?: Known | undefined;
 };
-export function useWizard({ noun, icon, params, setParams, choice, lacks, holds, draft }: Wizard) {
-  const [chosen, setChosen] = useState(draft?.choice), [text, write] = useState(draft?.text ?? ''), [checked, setChecked] = useState(text);
+export function useWizard({ noun, icon, params, setParams, choice, lacks, holds, draft, given = false, known = 'ready' }: Wizard) {
+  const [first] = useState<Step>(given && !draft ? 'values' : 'chart'), [chosen, setChosen] = useState(draft?.choice ?? (first === 'values' ? choice : undefined)), [begun, begin] = useState(draft !== undefined), [sure, settle] = useState(begun), [text, write] = useState(draft?.text ?? ''), [checked, setChecked] = useState(text);
   const [leaving, leave] = useState<{ readonly go: () => void }>();
-  // A tab that comes back at a later step has no chart and no text any more, so it begins again.
-  const wanted = steps.find(({ id }) => id === params.step)?.id ?? 'chart', blocked = hiddenIn(text) ? 'Remove <hidden> first' : holds;
+  // A tab that comes back at a later step has no text any more, so it begins again: at the values where the address has the chart, and else at the chart.
+  const wanted = steps.find(({ id }) => id === params.step)?.id ?? first, blocked = hiddenIn(text) ? 'Remove <hidden> first' : holds;
   // The review is always about the text as it is, whichever way a person came to it. A text that cannot be sent has none.
-  const step: Step = !chosen ? 'chart' : wanted === 'review' && blocked ? 'values' : wanted;
+  const waits = !sure && chosen !== undefined && known === 'reading', doubts = !sure && !waits && (lacks !== undefined || known !== 'ready');
+  // Once it is, a later reading of the sources moves nobody away from what they type. The plan says what changed.
+  if (!sure && chosen !== undefined && !waits && !doubts) settle(true);
+  // A chart that is in doubt is let go, so that only the press on Values goes on, with what stands there then.
+  if (doubts && chosen !== undefined) setChosen(undefined);
+  const step: Step = !chosen || doubts ? 'chart' : wanted === 'review' && (blocked || !begun) ? 'values' : wanted;
   if (step === 'review' && checked !== text) setChecked(text);
   const open = (next: Step) => {
     if (next !== 'chart') {
       if (step === 'chart') { if (lacks) return; if (JSON.stringify(choice) !== JSON.stringify(chosen)) setChosen(choice); }
       if (next === 'review' && blocked) return;
+      begin(true); settle(true);
     }
-    setParams(written({ ...params, step: next === 'chart' ? '' : next, sheet: '', object: '', hook: '' }), { history: 'push' });
+    setParams(written({ ...params, step: next === first ? '' : next, sheet: '', object: '', hook: '' }), { history: 'push' });
   };
   return {
-    step, open, chosen, text, write, checked, blocked,
+    step, open, chosen: waits || doubts ? undefined : chosen, /** The chart of the address is not known to be the one that is meant yet. */ waits, text, write, checked, blocked,
     discard: () => { write(''); setChecked(''); },
     check: (again: () => void) => { if (checked === text) again(); else setChecked(text); },
     /** Asks before it goes away from a text that was not sent. */

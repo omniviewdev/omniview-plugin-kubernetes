@@ -15,19 +15,20 @@ import { ChartView, type Origin } from './chart';
 import { ClusterSheet } from './clusters';
 import { useCompared } from './compared';
 import { allowChart, useAllowed } from './hub';
-import { CHARTS_PAGE, contentsOf, helmArguments, HUB, installTarget, isHub, isKept, markOf, newestIn, publicArguments, sourceLabel, versionsOf, type InstalledRelease } from './model';
+import { pressChart } from './pressed';
+import { catalogTarget, contentsOf, helmArguments, HUB, installTarget, isHub, isKept, markOf, newestIn, publicArguments, sourceLabel, versionsOf, type InstalledRelease } from './model';
 import { tabIn } from './shows';
 
 /** One chart of one source, in one version. */
 export function Chart({ context, objectVisual }: { readonly context: CustomPageContextV1; readonly objectVisual: ObjectVisual }) {
   const { plugin, route: { params }, connections, setParams, openPage } = context, { source = '', name = '', mark } = params, of = useMemo(() => ({ source, name, ...(mark ? { mark } : {}) }), [source, name, mark]);
-  const compared = useCompared(context), { id } = compared, charts = useCharts(plugin, compared), now = useNow(), [installing, install] = useState(false), ofHub = isHub(source), allowed = useAllowed(source, name);
+  const compared = useCompared(context), { id, where } = compared, { here = false } = where, charts = useCharts(plugin, compared), now = useNow(), [installing, install] = useState(false), ofHub = isHub(source), allowed = useAllowed(source, name);
   const { answer: listing, again: listAgain } = useAnswer(plugin, charts, 'helm.charts.versions', useMemo(() => source && name && allowed ? of : undefined, [source, name, of, allowed]), versionsOf);
   const versions = readyIn(listing), version = params.version ?? (versions && newestIn(versions.items)) ?? '';
   const { answer: reading, again: readAgain, stop: stopReading } = useAnswer(plugin, charts, 'helm.charts.read', useMemo(() => version && allowed ? { ...of, version } : undefined, [of, version, allowed]), contentsOf);
   const contents = readyIn(reading), digest = contents && (contents.manifestDigest ?? contents.digest);
   const { chosenFor, choose } = useChoices(plugin, useMemo(() => id && versions ? versions.releases.map(({ name: release, ...rest }) => ({ ...rest, cluster: id, name: release, chart: name })) : [], [versions, id, name])), pairs = useMemo(() => versions?.releases.map(({ version: installed, app }) => ({ name, version: installed, app })) ?? [], [versions, name]);
-  const { sources } = useOffers(plugin, pairs.length ? pairs : undefined);
+  const { sources } = useOffers(plugin, pairs.length ? pairs : undefined, undefined, here ? charts.subject : undefined);
   const origin = useMemo((): Origin => {
     if (ofHub) return { isChosen: () => false, standing: () => undefined, choose: () => Promise.resolve(undefined) };
     const own = { id: source, address: versions?.address ?? '', mark: versions?.mark ?? '' }, rowOf = ({ namespace, name: release, revision, firstDeployed, origin }: InstalledRelease) => ({ cluster: id ?? '', namespace, name: release, chart: name, revision, firstDeployed, origin });
@@ -44,14 +45,15 @@ export function Chart({ context, objectVisual }: { readonly context: CustomPageC
   const from = { ...of, mark: mark ?? markOf(source, versions?.mark) };
   // Each tab has parameters of its own. Only the chart and its version go with them all.
   const at = (next: Params) => { setParams(written({ ...of, version: params.version, cluster: params.cluster, ...next })); };
-  return <><ChartView chart={{ ...of, cluster: params.cluster }} version={version} listing={listing} reading={reading} now={now} tab={tabIn(params.tab)} params={params} plugin={plugin} charts={charts} cluster={compared.name} objectVisual={objectVisual}
+  return <><ChartView chart={{ ...of, ...where }} version={version} listing={listing} reading={reading} now={now} tab={tabIn(params.tab)} params={params} plugin={plugin} charts={charts} cluster={compared.name} objectVisual={objectVisual}
     load={allowed ? undefined : () => { allowChart(source, name); }}
     act={{
       listAgain, readAgain, stopReading, at, origin,
       choose: next => { setParams(written({ ...params, version: next, from: undefined, file: undefined })); },
       change: next => { setParams(written({ ...params, ...next })); },
-      openCatalog: more => { openPage?.({ page: CHARTS_PAGE, params: written({ cluster: params.cluster, ...more, ...(more?.source && isHub(more.source) ? { source: HUB } : {}) }) }); },
-      install: () => { install(true); }, release: id === undefined ? undefined : release => releaseIn(plugin, id, release),
+      openCatalog: more => { openPage?.(catalogTarget(where, { ...more, ...(more?.source && isHub(more.source) ? { source: HUB } : {}) })); },
+      install: () => { pressChart({ source, name, version }); if (here) openPage?.(installTarget({ ...from, version, digest })); else install(true); },
+      elsewhere: here ? () => { pressChart({ source, name, version }); install(true); } : undefined, release: id === undefined ? undefined : release => releaseIn(plugin, id, release),
       upgrade: id !== undefined && digest && !ofHub ? release => reviewIn(plugin, id, release, { source, mark: from.mark, name, version, digest }) : undefined,
       copyReference: () => copy(ofHub || isKept(source) ? publicArguments(versions?.address ?? '', { source, name, version }) : helmArguments({ source, name, version })),
     }} />

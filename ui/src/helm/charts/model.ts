@@ -10,11 +10,15 @@ import { grantIds, type Grant } from '../views/operations';
 // A chart by its one identity, the pages about it, and what the plugin answers of it. An answer that is not what was asked for is none.
 
 export const CHARTS_PAGE = 'helm-charts', CHART_PAGE = 'helm-chart';
+/** The same pages in a cluster that a person has open. The host keeps the tab, the tree and the name of the cluster for them, and an install from there asks for none. */
+export const CLUSTER_CHARTS_PAGE = 'helm-cluster-charts', CLUSTER_CHART_PAGE = 'helm-cluster-chart';
+/** Where a page about charts stands. `here`: in the cluster of its tab. Else `cluster` is the one that it says something of. */
+export type Where = { readonly cluster?: string | undefined; readonly here?: boolean | undefined };
 /** The name that the plugin's catalog gives the type. */
 export const CHART_TYPE = 'helm:charts';
 
 /** One chart everywhere. `source`: `repo:<name>`, `oci:<host>/<path>`, or `hub:<name>` for a repository on Artifact Hub. */
-export type ChartRef = { readonly source: string; /** Which address the repository has that is meant. */ readonly mark?: string | undefined; readonly name: string; readonly version?: string | undefined; readonly digest?: string | undefined; /** The cluster that its page says something of, in a link to it. */ readonly cluster?: string | undefined };
+export type ChartRef = { readonly source: string; /** Which address the repository has that is meant. */ readonly mark?: string | undefined; readonly name: string; readonly version?: string | undefined; readonly digest?: string | undefined } & Where;
 const REGISTRY = 'oci:';
 export const isRegistry = (source: string) => source.startsWith(REGISTRY);
 /** Artifact Hub as one source, and what the id of each repository there begins with. */
@@ -31,7 +35,10 @@ export const sourceLabel = (source: string) => isHub(source) ? HUB_NAME : placeO
 const filled = (params: Readonly<Record<string, string | undefined>>) => Object.fromEntries(Object.entries(params).filter((entry): entry is [string, string] => !!entry[1]));
 /** What a link says of the address of a source. A registry has it in its id. */
 export const markOf = (source: string, mark: string | undefined) => isRegistry(source) || isHub(source) ? undefined : mark || undefined;
-export const chartTarget = ({ source, mark, name, version, cluster }: ChartRef, more: Params = {}) => ({ page: CHART_PAGE, params: filled({ source, mark, name, version, cluster, ...more }) });
+const placed = (page: string, own: string, { cluster, here }: Where, params: Params) => here ? { page: own, params: filled(params) } : { page, params: filled({ cluster, ...params }) };
+export const chartTarget = ({ source, mark, name, version, ...where }: ChartRef, more: Params = {}) => placed(CHART_PAGE, CLUSTER_CHART_PAGE, where, { source, mark, name, version, ...more });
+/** The catalog that a page about charts came from. */
+export const catalogTarget = (where: Where, params: Params = {}) => placed(CHARTS_PAGE, CLUSTER_CHARTS_PAGE, where, params);
 const addressOf = ({ source, name }: ChartRef) => isRegistry(source) ? `oci://${placeOf(source)}/${name}` : `${placeOf(source)}/${name}`;
 /** Words of a command as a person pastes them. Whatever a shell could take for something else is quoted. */
 const command = (...words: readonly string[]) => words.map(word => /^[A-Za-z0-9@%+=:,./_-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`).join(' ');

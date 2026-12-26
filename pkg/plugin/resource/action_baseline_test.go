@@ -167,7 +167,7 @@ func TestActionBaselineKubernetesCatalogFixture(t *testing.T) {
 		"k8s:rbac.authorization.k8s.io/roles": 2, "k8s:rbac.authorization.k8s.io/clusterroles": 2,
 		"k8s:authentication.k8s.io/tokenreviews": 1, "k8s:certificates.k8s.io/certificatesigningrequests": 2,
 		"k8s:cert-manager.io/certificates": 2, "k8s:pkg.crossplane.io/providerrevisions": 3, "k8s:metrics.k8s.io/pods": 2,
-		helm.ReleaseType: 21, helmreleases.RunType: 2, helm.RepositoryType: 2, helmsources.Type: 0, helm.ChartType: 11, auditType: 0,
+		helm.ReleaseType: 21, helmreleases.RunType: 2, helm.RepositoryType: 2, helmsources.Type: 0, helm.ChartType: 12, auditType: 0,
 	}
 	gotCounts := make(map[string]int, len(fixture.Catalog.Types))
 	ids := map[string]struct{}{}
@@ -208,8 +208,8 @@ func TestActionBaselineKubernetesCatalogFixture(t *testing.T) {
 	require.Len(t, fixture.ConnectionActions, 4)
 	require.Len(t, fixture.PluginActions, 31, "eight about charts, sixteen about their sources and seven about folders of Kustomize")
 	require.Len(t, ids, 103)
-	require.Equal(t, map[sdkaction.Scope]int{sdkaction.ScopeInstance: 84, sdkaction.ScopeType: 26, sdkaction.ScopeConnection: 4, sdkaction.ScopePlugin: 31}, scopes)
-	require.Equal(t, map[sdkaction.Effect]int{sdkaction.EffectRead: 101, sdkaction.EffectWrite: 33, sdkaction.EffectDestructive: 11}, effects)
+	require.Equal(t, map[sdkaction.Scope]int{sdkaction.ScopeInstance: 84, sdkaction.ScopeType: 27, sdkaction.ScopeConnection: 4, sdkaction.ScopePlugin: 31}, scopes)
+	require.Equal(t, map[sdkaction.Effect]int{sdkaction.EffectRead: 102, sdkaction.EffectWrite: 33, sdkaction.EffectDestructive: 11}, effects)
 	require.Equal(t, 8, streaming)
 
 	for id, types := range map[string][]string{

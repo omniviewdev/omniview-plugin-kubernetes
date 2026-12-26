@@ -1,4 +1,4 @@
-import { Stack, ViewFrame } from '@omniviewdev/kit';
+import { LoadingBody, Stack, ViewFrame } from '@omniviewdev/kit';
 import { useResolvedResourceTarget, type Value } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useMemo, useState } from 'react';
 
@@ -6,6 +6,7 @@ import { newTextOf, optionParams, optionsIn, useReview } from './change';
 import { readyIn, useAnswer, useCharts } from './charts/ask';
 import { useAllowed } from './charts/hub';
 import { choiceIn, contentsOf, fileTextOf, withPicked } from './charts/model';
+import { mayAsk } from './charts/pressed';
 import { useCarried } from './connected';
 import { draftOf, keepDraft } from './drafts';
 import { namespacesOf, useNamespaceScope, useRecordOpen } from './host';
@@ -15,7 +16,7 @@ import { installPlanOf, PLAN_INSTALL, runOfRelease } from './operations';
 import type { ReleaseProps } from './pages';
 import { RECOVERY_PAGE, RELEASE_PAGE, RELEASE_TYPE, RELEASE_VISUAL, RUN_PAGE } from './releases';
 import { useNow, useRun } from './source';
-import { useChartFile, useSettled, useSources } from './sources';
+import { knownIn, useChartFile, useSettled, useSources } from './sources';
 import { copy, listTarget, written } from './useRelease';
 import { ChartStep } from './views/chart';
 import { Defaults, Readme, ReadmeButton, type ChartFile } from './views/charts';
@@ -57,7 +58,8 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   const [typed, rename] = useState<Partial<ReleaseName>>(again ? { name: again } : {});
   const release = { name: typed.name ?? proposedName(choice), namespace: typed.namespace ?? params.namespace ?? (only.length === 1 ? only[0] : home ?? 'default') };
   const wrong = nameFault(release.name) ?? namespaceFault(release.namespace), lacks = lacking(choice) ?? (sources.changed ? 'Source changed' : sources.removed ? 'Choose a repository' : undefined);
-  const { step, open, chosen, text, write, checked, blocked, discard, check, guard, line, question } = useWizard({ noun: 'install', icon: 'plus', params, setParams, choice, lacks, holds: wrong, draft });
+  const [named] = useState(() => lacking(choice) === undefined && mayAsk(choice));
+  const { step, open, chosen, waits, text, write, checked, blocked, discard, check, guard, line, question } = useWizard({ noun: 'install', icon: 'plus', params, setParams, choice, lacks, holds: wrong, draft, given: named, known: knownIn(choice, sources) });
 
   // A name is asked about once a person stops typing it.
   const name = useSettled(release.name, PAUSE), namespace = useSettled(release.namespace, PAUSE), settled = name === release.name && namespace === release.namespace && !wrong;
@@ -90,7 +92,8 @@ export function Install({ context, objectVisual }: ReleaseProps) {
     openTaken: guarded(() => { openPage?.({ page: RELEASE_PAGE, params: about }); }), recoverTaken: guarded(() => { openPage?.({ page: RECOVERY_PAGE, params: about }); }),
   };
   const { fix, instead, toValues } = waysBack(planning, sources, open), planned = newTextOf(plan, params);
-  if (missing && step === 'chart' && sources.repositories.state !== 'ready') return missing;
+  if (missing && (step === 'chart' || waits) && sources.repositories.state !== 'ready') return missing;
+  if (waits) return <LoadingBody label="Chart" columns={2} />;
   if (step === 'review') return <>
     <InstallReview facts={facts} options={options} standing={standing} steps={line} instead={instead} fix={fix} toValues={toValues} asked={planned?.asked ?? (params.sheet === 'manifest' && plan ? { missing: 'Not in this plan' } : undefined)} texts={{ after: planned?.after }} act={{
       ...act, change: choose, openText: (object, hook) => { change({ sheet: 'manifest', object, hook: hook ? '1' : undefined }); },

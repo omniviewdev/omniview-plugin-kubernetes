@@ -1,8 +1,9 @@
 import { callAction, jsonToValue, valueToJSON } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
-import { OF_PLUGIN, refusalOf, requestFor } from '../operate';
+import { refusalOf, requestFor } from '../operate';
 
+import type { Charts } from './ask';
 import { hubPageOf, isHub, type CatalogChart } from './model';
 
 // Artifact Hub is asked only for what a person pressed: Enter, a category, Browse, or a chart. An address can name such a question too, as when a tab is opened again. It is no yes: `sent` lives five minutes or as long as somebody looks, and what it does not have is not asked.
@@ -49,10 +50,11 @@ const listOf = (charts: readonly CatalogChart[]) => ({ charts: [...new Map(chart
 const chartKey = (source: string, name: string) => `chart ${source}/${name}`;
 /** A person opened a chart, or pressed Load on its page. */
 export function allowChart(source: string, name: string) { sent.set(chartKey(source, name), Date.now()); changed(); }
+export const isAllowed = (source: string, name: string) => !isHub(source) || sent.has(chartKey(source, name));
 /** Whether a chart may be asked for. One of another source always may. */
 export function useAllowed(source: string, name: string) {
   useEnd(isHub(source) ? chartKey(source, name) : undefined);
-  return useSyncExternalStore(subscribe, () => !isHub(source) || sent.has(chartKey(source, name)));
+  return useSyncExternalStore(subscribe, () => isAllowed(source, name));
 }
 
 export type Hub = {
@@ -66,16 +68,16 @@ type Told = { readonly of: object; readonly fault: Fault; readonly until?: numbe
 type Wanted = { readonly key: string; readonly offset: number; readonly over?: Rows | undefined; readonly fresh?: boolean };
 
 /** The charts of Artifact Hub for one question. One that is asked while another is on its way takes its place. `beside`: the sources of this computer, undefined until they are known. */
-export function useHub(plugin: string, question: HubQuestion | undefined, sort: HubSort, beside: string | undefined): Hub {
+export function useHub(plugin: string, { subject }: Charts, question: HubQuestion | undefined, sort: HubSort, beside: string | undefined): Hub {
   const base = question && JSON.stringify(question), key = base && `${sort} ${base}`;
   useEnd(base);
   const [turn, setTurn] = useState(0), [last, want] = useState<Wanted>(), [told, tell] = useState<Told>(), wanted = last !== undefined && last.key === key ? last : undefined, offset = wanted?.offset ?? 0;
   const rows = useSyncExternalStore(subscribe, () => key === undefined ? undefined : kept.get(key)), allowed = useSyncExternalStore(subscribe, () => base !== undefined && sent.has(base));
-  const fresh = wanted?.fresh === true && (rows === undefined || rows === wanted.over), asks = allowed && (rows === undefined || fresh || (offset > 0 && rows.next === offset));
+  const fresh = wanted?.fresh === true && (rows === undefined || rows === wanted.over), asks = allowed && subject !== undefined && (rows === undefined || fresh || (offset > 0 && rows.next === offset));
   const asked = useMemo(() => asks && key && base ? { key, base, offset, fresh, turn } : undefined, [asks, key, base, offset, fresh, turn]);
   const failed = told !== undefined && told.of === asked ? told : undefined, stopped = failed !== undefined, sources = useRef(beside);
   useEffect(() => { sources.current = beside; }, [beside]);
-  const ask = useCallback(async (of: string, more: Readonly<Record<string, number | boolean>>, signal: AbortSignal) => hubPageOf(valueToJSON(await callAction({ ...requestFor(plugin, OF_PLUGIN, 'helm.charts.hub', jsonToValue({ ...JSON.parse(of) as HubQuestion, sort, ...more })), signal }))), [plugin, sort]);
+  const ask = useCallback(async (of: string, more: Readonly<Record<string, number | boolean>>, signal: AbortSignal) => subject && hubPageOf(valueToJSON(await callAction({ ...requestFor(plugin, subject, 'helm.charts.hub', jsonToValue({ ...JSON.parse(of) as HubQuestion, sort, ...more })), signal }))), [plugin, subject, sort]);
   useEffect(() => {
     if (!asked || stopped) return;
     const controller = new AbortController(), { signal } = controller, joined = sources.current, blame = (fault: Fault, until?: number) => { if (!signal.aborted) tell({ of: asked, fault, ...(until === undefined ? {} : { until }) }); };

@@ -1,8 +1,9 @@
-import { Stack, ViewFrame } from '@omniviewdev/kit';
+import { LoadingBody, Stack, ViewFrame } from '@omniviewdev/kit';
 import type { Value } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { newTextOf, optionParams, optionsIn, storageIn, textOf, useChange, useReview } from './change';
+import { mayAsk } from './charts/pressed';
 import { withPicked } from './charts/model';
 import { draftOf, dropDraft, keepDraft } from './drafts';
 import { usePlan } from './operate';
@@ -10,7 +11,7 @@ import { PLAN_UPGRADE, upgradePlanOf } from './operations';
 import { chartIn } from './fleet/links';
 import { useOwnHolds } from './fleet/ownNewer';
 import type { ReleaseProps } from './pages';
-import { useSources } from './sources';
+import { knownIn, useSources } from './sources';
 import { useKept, useStored } from './useRelease';
 import { ChartStep } from './views/chart';
 import { lacking, placeOf, type Choice } from './views/choice';
@@ -38,7 +39,8 @@ export function Upgrade(props: ReleaseProps) {
   const choice = withPicked(draft?.choice ?? { ...nothingChosen, source: 'release', chart: base?.chart ?? '', ...chartIn(params) }, picked);
   const sources = useSources(plugin, choice.source === 'repository' ? id : undefined, choice);
   const lacks = never ?? lacking(choice) ?? (sources.changed ? 'Source changed' : sources.removed ? 'Choose a repository' : undefined);
-  const { step, open, chosen, text, write, checked, blocked, discard, check, guard, line, question } = useWizard({ noun: 'upgrade', icon: 'arrow-up', params, setParams: props.context.setParams, choice, lacks, draft });
+  const [named] = useState(() => mayAsk(choice));
+  const { step, open, chosen, waits, text, write, checked, blocked, discard, check, guard, line, question } = useWizard({ noun: 'upgrade', icon: 'arrow-up', params, setParams: props.context.setParams, choice, lacks, draft, given: named, known: facts ? knownIn(choice, sources) : 'reading' });
 
   const options = optionsIn(params, 'upgrade'), { wait, timeout, onFailure } = options, storage = facts && storageIn(facts);
   const input = useMemo(() => storage && chosen ? { ...sourceOf(chosen), values: checked, strategy, wait, timeoutSeconds: timeout, onFailure, storage } : undefined, [storage, chosen, checked, strategy, wait, timeout, onFailure]);
@@ -50,6 +52,7 @@ export function Upgrade(props: ReleaseProps) {
   const affected = useAffected(plugin, subject, plan?.id);
   const held = useOwnHolds(plugin, id).holdLine({ ...release, chart: base?.chart, version: base?.version, revision: base?.number ?? 0, status: base?.status ?? 'Unknown state', firstDeployed: facts?.record.firstDeployed });
   if (!facts || !base) return missing;
+  if (waits) return <LoadingBody label="Chart" columns={2} />;
 
   const guarded = guard(standing.sent?.state === 'over' && standing.sent.outcome.status === 'ok'), change = (next: Params) => { act.setParams(next); };
   const start = () => { if (chosen) keepDraft(where, release, { choice: chosen, text: checked, strategy }); own.start(); };

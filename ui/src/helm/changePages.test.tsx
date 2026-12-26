@@ -14,6 +14,7 @@ import * as answers from './answers/rollback';
 import runs from './answers/runs.json';
 import * as upgrades from './answers/upgrade';
 import real from './answers/upgrades.json';
+import { pressChart } from './charts/pressed';
 import { helmPages } from './contribution';
 import { installPlanOf, recoveryPlanOf, rollbackPlanOf, runOf, uninstallPlanOf, upgradePlanOf } from './operations';
 import type { ReleaseBinding } from './releases';
@@ -79,13 +80,14 @@ const tell = (what: string, body: { readonly metadata: typeof answers.release } 
   fake.state[what] = state;
   deliver();
 });
+const told = { loaded: true, failed: false, connections: [{ key: 'work', name: 'work', labels: {}, state: 'connected', word: 'Connected', role: 'healthy' }] }, connections = { subscribe: () => () => undefined, getSnapshot: () => told };
 /** The page as it stands in a tab: its parameters change, and other pages are only asked for. */
 async function show(page: keyof typeof pages, more: Record<string, string> = {}) {
   own = page !== 'helm-release' && page !== 'helm-releases';
   const opened: { readonly page: string; readonly params?: Readonly<Record<string, string>> | undefined }[] = [];
   let params: Readonly<Record<string, string>> = { ...answers.release, ...more };
   const { Body } = pages[page];
-  const view = () => <VisualSourceProvider source={visuals}><LinkProvider handler={{ hrefOf: () => '#', onOpen: () => undefined }}><MenuHost><Body context={{ plugin: 'kubernetes', route: { page, connection: 'work', params }, openPage: (target: (typeof opened)[number]) => { opened.push(target); }, setParams: (next: typeof params) => { params = next; drawn?.rerender(view()); } } as unknown as CustomPageContextV1} /></MenuHost></LinkProvider></VisualSourceProvider>;
+  const view = () => <VisualSourceProvider source={visuals}><LinkProvider handler={{ hrefOf: () => '#', onOpen: () => undefined }}><MenuHost><Body context={{ plugin: 'kubernetes', connections, route: { page, connection: 'work', params }, openPage: (target: (typeof opened)[number]) => { opened.push(target); }, setParams: (next: typeof params) => { params = next; drawn?.rerender(view()); } } as unknown as CustomPageContextV1} /></MenuHost></LinkProvider></VisualSourceProvider>;
   let drawn: ReturnType<typeof render> | undefined = undefined;
   drawn = render(view());
   // A page can change its address as soon as it is drawn.
@@ -354,6 +356,14 @@ describe('the comparison with the cluster', () => {
     cleanup();
     expect(signal?.aborted).toBe(true);
   });
+});
+
+it('leads from a cluster that is not connected to the catalog without one, with what was searched for', async () => {
+  fake.connection = 'offline';
+  const { opened } = await show('helm-cluster-charts', { q: 'web' });
+  expect(buttons('Connect')).toHaveLength(1);
+  await press('Chart catalog');
+  expect(opened).toMatchObject([{ page: 'helm-charts', params: { q: 'web' } }]);
 });
 
 it.each(Object.entries(pages).filter(([, { scope }]) => scope !== 'plugin').map(([page]) => page as keyof typeof pages))('opens %s without a question to the plugin itself', async page => {
@@ -2098,8 +2108,8 @@ describe('an upgrade and an install', () => {
       await choose('Repository', 'northstar');
       expect(said()).not.toContain('Source changed');
       cleanup();
+      // The chart is chosen, so it begins at the values.
       await show('helm-upgrade', { ...link, mark });
-      await press('Values');
       expect(planned()).toMatchObject([{ repository: 'northstar', chart: 'checkout', version: '2.10.0', mark }]);
     });
 
@@ -2996,11 +3006,105 @@ describe('an upgrade and an install', () => {
 
     it('takes a chart from the address, so that a list of charts can lead here', async () => {
       serve(fresh(installs.plan()));
-      await show('helm-install', { repository: 'northstar', mark: 'mark-of-northstar', chart: 'checkout', version: '2.10.0' });
-      expect(isOff('Values')).toBe(false);
-      await press('Values');
+      const link = { repository: 'northstar', mark: 'mark-of-northstar', chart: 'checkout', version: '2.10.0' }, { params } = await show('helm-install', link);
       await rest();
       expect(inputs()[0]).toMatchObject({ repository: 'northstar', chart: 'checkout', version: '2.10.0' });
+      // It can still be another one, and the values are next again.
+      await press('Chart, done');
+      expect([params().step, isOff('Values')]).toEqual(['chart', false]);
+      await press('Values');
+      expect(params().step).toBeUndefined();
+      cleanup();
+      // What was typed is gone with the tab, so one that comes back at the review begins at the values.
+      await show('helm-install', { ...link, step: 'review' });
+      expect(buttons('Review')).toHaveLength(1);
+    });
+
+    const northstar = { repository: 'northstar', mark: 'mark-of-northstar', chart: 'checkout', version: '2.10.0' }, nothing = { repository: '', mark: '', chart: '', version: '' };
+
+    it('is about the chart that the address names now, in its title and in its plan', async () => {
+      serve(fresh(installs.plan()));
+      const page = await show('helm-install', northstar);
+      await rest();
+      await type('replicas: 2');
+      await page.rerun({ version: '2.9.0' });
+      await rest();
+      expect(inputs().at(-1)).toMatchObject({ version: '2.9.0', values: '' });
+      const count = inputs().length;
+      await page.rerun({ ...nothing, reference: 'oci://registry.example.com/charts/other', version: '3.0.0' });
+      await rest();
+      expect(said()).toContain('Install other');
+      expect(inputs()).toHaveLength(count);
+      cleanup();
+      fake.rows[DETAIL] = [record('helm:releases', answers.detail([8, 'deployed'], [7, 'superseded']))];
+      const upgrade = await show('helm-upgrade', { source: 'repo:northstar', ...northstar });
+      await upgrade.rerun({ version: '2.9.0' });
+      expect(planned().at(-1)).toMatchObject({ version: '2.9.0' });
+    });
+
+    it('asks a registry that an address names only after a press in this window', async () => {
+      fake.rows[DETAIL] = [record('helm:releases', answers.detail([8, 'deployed'], [7, 'superseded']))];
+      serve(fresh(installs.plan()));
+      const link = { reference: 'oci://registry.example.com/charts/other', version: '3.0.0' }, upgrade = { source: 'oci:registry.example.com/charts', chart: 'other', version: '3.0.0' };
+      for (const step of [{}, { step: 'values' }, { step: 'review' }]) {
+        for (const [page, params] of [['helm-install', link], ['helm-upgrade', upgrade]] as const) {
+          await show(page, { ...params, ...step });
+          await rest();
+          expect(isOff('Values')).toBe(false);
+          cleanup();
+        }
+      }
+      expect(call).not.toHaveBeenCalled();
+      pressChart({ source: 'oci:registry.example.com/charts', name: 'other', version: '3.0.0' });
+      await show('helm-install', link);
+      await rest();
+      expect(inputs()).toMatchObject([{ source: 'oci', reference: link.reference, version: '3.0.0' }]);
+      cleanup();
+      await show('helm-upgrade', upgrade);
+      expect(planned()).toHaveLength(1);
+      cleanup();
+      // Another version was not pressed.
+      await show('helm-install', { ...link, version: '3.0.1' });
+      await rest();
+      expect(inputs()).toHaveLength(1);
+    });
+
+    it('stays at the values while the repositories are read again', async () => {
+      serve(fresh(installs.plan()));
+      await show('helm-install', northstar);
+      await rest();
+      await type('replicas: 2');
+      for (const phase of ['loading', 'failed']) {
+        fake.state['helm-native-v1'] = { phase };
+        await act(async () => { deliver(); });
+        expect(editor().value).toBe('replicas: 2');
+      }
+    });
+
+    it('begins at the chart where the index has no such version any more, and plans nothing', async () => {
+      serve(fresh(installs.plan()));
+      await show('helm-install', { ...northstar, version: '0.0.9' });
+      await rest();
+      expect(buttons('Chart, done')).toHaveLength(0);
+      expect(buttons('Values')).toHaveLength(1);
+      expect(inputs()).toEqual([]);
+      cleanup();
+      fake.rows[DETAIL] = [record('helm:releases', answers.detail([8, 'deployed'], [7, 'superseded']))];
+      // What a person picks instead waits for their press, and it alone is planned.
+      for (const [page, link, asked] of [
+        ['helm-install', { ...northstar, version: '0.0.9' }, inputs], ['helm-install', { ...northstar, mark: 'mark-of-another' }, inputs], ['helm-upgrade', { ...northstar, source: 'repo:northstar', version: '0.0.9' }, planned],
+      ] as const) {
+        call.mockClear();
+        await show(page, link);
+        if (link.mark !== northstar.mark) await choose('Repository', 'northstar');
+        await row('Versions of checkout', '2.9.0');
+        await rest();
+        expect([buttons('Values').length, asked()]).toEqual([1, []]);
+        await press('Values');
+        await rest();
+        expect(asked()).toMatchObject([{ version: '2.9.0', mark: northstar.mark }]);
+        cleanup();
+      }
     });
 
     it('reads what a real cluster answered, and nothing that is about something else', () => {

@@ -34,7 +34,7 @@ export type ChartAct = {
   readonly change: (next: Params) => void;
   /** Another tab, with parameters of its own alone. */
   readonly at: (next: Params) => void;
-  readonly openCatalog: (params?: Params) => void; /** Asks for the cluster of an install. */ readonly install: () => void;
+  readonly openCatalog: (params?: Params) => void; /** Goes to the install, and asks for the cluster where the page has none. */ readonly install: () => void; /** Asks for another cluster than that of the page. */ readonly elsewhere?: (() => void) | undefined;
   /** The page of a release in its cluster. */ readonly release?: ((release: InstalledRelease) => LinkTarget) | undefined; /** The review of an upgrade of a release to the version on screen. */ readonly upgrade?: ((release: InstalledRelease) => LinkTarget) | undefined; readonly copyReference: () => Promise<void>;
 };
 type ViewProps = Pick<Asking, 'plugin' | 'charts' | 'chart' | 'version'> & {
@@ -99,12 +99,13 @@ export function ChartView({ chart, version, listing, reading, now, tab, params, 
     }
   };
   if (!source || !name) return <EmptyState icon="archive" title="No chart chosen" action={{ label: 'Open catalog', onSelect: () => { act.openCatalog(); } }} />;
-  const library = contents?.library === true;
+  const library = contents?.library === true, off = library ? 'Library chart' : !contents ? 'Chart not read' : undefined;
   return <ViewFrame label={`Chart ${name}`} resetKey={tab} fill={tab === 'versions' ? !params.from && (versions?.items.length ?? 0) > 0 : (tab === 'values' || tab === 'templates') && contents !== undefined} tabs={strip} header={<Stack gap={12}>
     <PageHeader title={name} tile={{ icon: 'archive', tone: 'blue', type: CHART_VISUAL, visual, marked: true }} path={[{ label: 'Chart catalog', onSelect: () => { act.openCatalog(); } }, { label, onSelect: () => { act.openCatalog({ source }); } }, { label: name }]}
       state={contents?.deprecated || own?.deprecated ? { role: 'attention', label: 'Deprecated' } : undefined}
-      facts={[...(versions?.hub ? [{ text: [versions.hub.publisher, versions.hub.official && 'Official'].filter(Boolean).join(' · '), icon: 'user' as const }, { text: [versions.hub.repository, versions.hub.host, versions.hub.verified && 'Verified publisher'].filter(Boolean).join(' · '), icon: versions.hub.verified ? 'badge-check' as const : 'globe' as const }] : [{ text: label, icon: isHub(source) ? 'globe' as const : 'database' as const }]), ...(contents?.app ?? own?.app ? [{ text: `App ${contents?.app ?? own?.app}` }] : []), ...(library ? [{ text: 'Library' }] : []), ...(own?.created ? [{ text: `${age(own.created, now)} old`, icon: 'clock' as const }] : [])]}
-      commands={{ primary: { id: 'install', label: 'Install…', icon: 'plus', disabledReason: library ? 'Library chart' : !contents ? 'Chart not read' : undefined, onSelect: act.install },
+      facts={[...(chart.here && cluster ? [{ text: cluster, icon: 'server' as const }] : []), ...(versions?.hub ? [{ text: [versions.hub.publisher, versions.hub.official && 'Official'].filter(Boolean).join(' · '), icon: 'user' as const }, { text: [versions.hub.repository, versions.hub.host, versions.hub.verified && 'Verified publisher'].filter(Boolean).join(' · '), icon: versions.hub.verified ? 'badge-check' as const : 'globe' as const }] : [{ text: label, icon: isHub(source) ? 'globe' as const : 'database' as const }]), ...(contents?.app ?? own?.app ? [{ text: `App ${contents?.app ?? own?.app}` }] : []), ...(library ? [{ text: 'Library' }] : []), ...(own?.created ? [{ text: `${age(own.created, now)} old`, icon: 'clock' as const }] : [])]}
+      commands={{ primary: { id: 'install', label: 'Install…', icon: 'plus', disabledReason: off, onSelect: act.install },
+        menu: act.elsewhere && [{ id: 'elsewhere', label: 'Install in another cluster…', icon: 'server', disabled: off, onSelect: act.elsewhere }],
         // The Helm client cannot use an address with a masked part.
         secondary: version && !isMasked(source) && (!isHub(source) || versions?.address) ? [{ id: 'copy', label: copied?.version === version ? copied.word : 'Copy reference', icon: 'copy', onSelect: () => { act.copyReference().then(() => { say({ version, word: 'Copied' }); }, () => { say({ version, word: 'Copy failed' }); }); } }] : undefined }} />
     {contents?.about && <div className={styles.summary} {...tip(contents.about)}>{contents.about}</div>}

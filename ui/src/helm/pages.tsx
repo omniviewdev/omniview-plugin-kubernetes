@@ -4,7 +4,8 @@ import type { Value } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
 import { storageIn, takenBy } from './change';
-import { CHARTS_PAGE } from './charts/model';
+import { catalogTarget } from './charts/model';
+import { pressChart } from './charts/pressed';
 import { addressesOf } from './access';
 import type { ObjectTarget, ObjectTasks, ObjectVisual, SecretReader } from './contribution';
 import { useNewer, useOwnHolds } from './fleet/ownNewer';
@@ -83,7 +84,7 @@ export function Releases(props: ReleaseProps) {
       const { page, params: name } = releaseTarget(release);
       openPage?.({ page, params: written({ ...name, tab }) });
     },
-    upgrade: openPage && (({ namespace, name, newer }) => { openPage({ page: UPGRADE_PAGE, params: upgradeParams({ namespace, name }, newer) }); }),
+    upgrade: openPage && (({ namespace, name, newer }) => { if (newer) pressChart(newer); openPage({ page: UPGRADE_PAGE, params: upgradeParams({ namespace, name }, newer) }); }),
     uninstall: openPage && (({ namespace, name }) => { ask({ namespace, name }); }),
     install: openPage && (() => { openPage({ page: INSTALL_PAGE }); }),
     where: conditions => ({ page: RELEASES_PAGE, params: written(conditions) }),
@@ -180,7 +181,7 @@ export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks
   const act: ReleaseAct = {
     ...(openPage ? {
       rollback: (to, repair) => { openPage({ page: ROLLBACK_PAGE, params: { ...release, to: rev(to), ...(repair ? { repair: '1' } : {}) } }); },
-      upgrade: to => { openPage({ page: UPGRADE_PAGE, params: upgradeParams(release, to) }); },
+      upgrade: to => { if (to) pressChart(to); openPage({ page: UPGRADE_PAGE, params: upgradeParams(release, to) }); },
       uninstall: () => { askUninstall(release); },
       openRun: shown ? () => { openPage({ page: RUN_PAGE, params: release }); } : undefined,
       recover: facts.pending?.stuck ? () => { openPage({ page: RECOVERY_PAGE, params: release }); } : undefined,
@@ -195,7 +196,7 @@ export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks
     // What is followed comes by itself. The rest is asked for again.
     refresh: reading.state === 'live' && followed ? undefined : () => { if (reading.state !== 'live') refresh?.(); if (!followed) readAgain(); },
     // Helm does not say which source a chart is from, so its name leads to a search in all of them.
-    link: { tab: (tab, more) => ({ page: RELEASE_PAGE, params: at(tab, more) }), object, chart: facts.head.chart ? () => ({ page: CHARTS_PAGE, params: written({ q: facts.head.chart, cluster: id }) }) : undefined },
+    link: { tab: (tab, more) => ({ page: RELEASE_PAGE, params: at(tab, more) }), object, chart: facts.head.chart ? () => catalogTarget({ here: true }, { q: facts.head.chart }) : undefined },
     openObject(member) { const target = object(member); if (target) openPage?.(target); },
     openTab: (tab, more) => { setParams(at(tab, more), { history: 'push' }); },
     setParams: change,

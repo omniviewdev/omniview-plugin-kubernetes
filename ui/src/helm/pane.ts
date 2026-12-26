@@ -1,7 +1,7 @@
 import type { PaneContextV1, SidebarContextV1, SidebarNodeV1, SidebarPaneHeaderV1, SidebarPaneV1, TreeV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useLayoutEffect, useMemo, useSyncExternalStore } from 'react';
 
-import { CHART_PAGE, CHARTS_PAGE } from './charts/model';
+import { CHART_PAGE, CHARTS_PAGE, CLUSTER_CHARTS_PAGE } from './charts/model';
 import { ALL_NAMESPACES, homeIn, isLandingPage, useChosenConnection, useNamespaceScope } from './host';
 import { ALL_RELEASES_PAGE, INSTALL_PAGE, RELEASE_PAGE, RELEASE_VISUAL, releasePages, RELEASES_PAGE, UPDATES_PAGE, VERSIONS_PAGE } from './releases';
 import { clusterEntries, summaryOf, useHelm, useHelmClosed, useLooks, type Looks, type Told } from './sidebar';
@@ -33,7 +33,8 @@ const pages: ReadonlySet<string> = new Set([RELEASES_PAGE, RELEASE_PAGE, ALL_REL
 export const isPluginPage = (page: string): boolean => [ALL_RELEASES_PAGE, VERSIONS_PAGE, UPDATES_PAGE, CHARTS_PAGE, CHART_PAGE, SOURCES_PAGE].includes(page);
 
 const treeOf = (told: Told | undefined, inCluster: boolean, open?: ReleaseName, looks?: Looks): readonly SidebarNodeV1[] => groups.flatMap(({ entries, everywhere, ...group }) => {
-  const drawn = inCluster || everywhere ? entries.filter(({ page }) => pages.has(page)) : [];
+  // The catalog of an open cluster stays in it.
+  const drawn = inCluster || everywhere ? entries.filter(({ page }) => pages.has(page)).map(entry => inCluster && entry.page === CHARTS_PAGE ? { ...entry, page: CLUSTER_CHARTS_PAGE } : entry) : [];
   return drawn.length ? [{ ...group, expanded: true, children: group.id === CLUSTER ? clusterEntries(told, open, looks) : drawn }] : [];
 });
 

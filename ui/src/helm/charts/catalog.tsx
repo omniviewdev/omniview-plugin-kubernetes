@@ -12,15 +12,13 @@ import { Cards, Heading, Known } from './cards';
 import styles from './charts.module.css';
 import type { Compared } from './compared';
 import { allowChart, type Hub } from './hub';
-import { chartTarget, HUB, HUB_NAME, isFault, isHub, isRegistry, sourceLabel, stateWords, type CatalogChart, type CatalogSource, type ChartRef, type SourceState } from './model';
+import { chartTarget, HUB, HUB_NAME, isFault, isHub, isRegistry, sourceLabel, stateWords, type CatalogChart, type CatalogSource, type ChartRef, type SourceState, type Where } from './model';
 import { Marks, Repository } from './parts';
 import { EVERYTHING, hubSorts, shelfIn, shelves, shows, sorts, type Show, type Sort } from './shows';
 
 type ViewProps = {
   readonly catalog: Catalog; readonly hub: Hub; /** The part of Artifact Hub that is browsed. */ readonly shelf: ReturnType<typeof shelfIn>; readonly view: 'cards' | 'list'; readonly show: Show; readonly sort: Sort; readonly text: string; readonly source: string; readonly now: string;
   readonly change: (next: Params) => void; readonly showMore: () => void; readonly open: (ref: ChartRef) => void;
-  /** The cluster that the address names. */
-  readonly cluster: string | undefined;
   /** The one that the marks of installed charts are of. */
   readonly compared: Compared;
   /** All sources, or one of them. */
@@ -45,8 +43,8 @@ function moveInResults(root: HTMLElement, event: KeyboardEvent) {
   else go(at - columns < 0 ? search : links[at - columns]);
 }
 
-const columnsOf = (matcher: Matcher | undefined, now: string, cluster: string | undefined): readonly DataTableColumn<CatalogChart>[] => [
-  { id: 'name', header: 'Chart', fit: 'id', lead: 28, required: true, text: ({ name }) => name, cell: chart => <IdentityCell name={chart.name} to={chartTarget({ source: chart.source, mark: chart.mark, name: chart.name, cluster })} lead={<ChartMark name={chart.name} chart={chart} />} /> },
+const columnsOf = (matcher: Matcher | undefined, now: string, where: Where): readonly DataTableColumn<CatalogChart>[] => [
+  { id: 'name', header: 'Chart', fit: 'id', lead: 28, required: true, text: ({ name }) => name, cell: chart => <IdentityCell name={chart.name} to={chartTarget({ source: chart.source, mark: chart.mark, name: chart.name, ...where })} lead={<ChartMark name={chart.name} chart={chart} />} /> },
   { id: 'about', header: 'Description', fit: 'flex', text: ({ about }) => about ?? '', cell: chart => <span className={styles.about}>
     <Marks chart={chart} />
     <span className={styles.clip}>{chart.about ? <Highlight text={chart.about} matcher={matcher} /> : <MissingValue name="No description" />}</span></span> },
@@ -92,10 +90,10 @@ function OpenByName({ source, label, open }: { readonly source: string; readonly
 const wordsOf = (state: SourceState) => state === 'ready' ? 'Ready' : stateWords[state];
 const described = ({ state, matched, fetched }: CatalogSource, now: string) => state === 'ready' ? [amount(matched), fetched && `${age(fetched, now)} old`].filter(Boolean).join(' · ') : stateWords[state];
 
-export function CatalogView({ catalog: { charts: own, page, searching, refused, again }, hub, shelf: asked, view, show, sort, text, source, cluster, now, compared, change, showMore, open, openSources, openReleases }: ViewProps) {
+export function CatalogView({ catalog: { charts: own, page, searching, refused, again }, hub, shelf: asked, view, show, sort, text, source, now, compared, compared: { where }, change, showMore, open, openSources, openReleases }: ViewProps) {
   const root = useRef<HTMLDivElement>(null), sources = page?.sources ?? [], chosen = sources.find(({ id }) => id === source), faults = sources.filter(({ state }) => isFault(state)), coming = sources.filter(({ state }) => state === 'reading');
   const term = text.trim(), matcher = useMemo(() => { const made = createMatcher(term); return term && !('error' in made) ? made : undefined; }, [term]);
-  const columns = useMemo(() => columnsOf(matcher, now, cluster), [matcher, now, cluster]);
+  const columns = useMemo(() => columnsOf(matcher, now, where), [matcher, now, where]);
   const unheld = page?.installs === 'unknown' ? 'Releases not read' : undefined, filtered = term !== '' || show !== 'all' || source !== '';
   useEffect(() => {
     const place = root.current;
@@ -136,7 +134,7 @@ export function CatalogView({ catalog: { charts: own, page, searching, refused, 
   const status = shelf || (listed && term && !unsent) ? <HubState hub={hub} retry={retry} /> : null;
   return <div ref={root} className={styles.page}>
     <PageHeader title={shelf ? shelf.label : 'Chart catalog'} tile={{ icon: shelf ? 'globe' : 'archive', tone: 'blue' }} path={shelf ? [{ label: 'Chart catalog', onSelect: clear }, { label: shelf.label }] : undefined}
-      facts={shelf ? [{ text: HUB_NAME, icon: 'globe' }, ...(found ? [{ text: plural(found.total, 'chart') }] : [])] : page ? [{ text: plural(page.total, 'chart') }, { text: plural(sources.length, 'source') }] : undefined}
+      facts={[...(where.here && compared.name ? [{ text: compared.name, icon: 'server' as const }] : []), ...(shelf ? [{ text: HUB_NAME, icon: 'globe' as const }, ...(found ? [{ text: plural(found.total, 'chart') }] : [])] : page ? [{ text: plural(page.total, 'chart') }, { text: plural(sources.length, 'source') }] : [])]}
       commands={{ secondary: [{ id: 'sources', label: 'Sources', icon: 'database', onSelect: () => { openSources(); } }], utility: { id: 'refresh', label: 'Read again', busy: searching || hub.asking, onSelect: () => { again(); hub.renew(); } } }} />
     {faults.length + coming.length > 0 && <div className={styles.faults}>{coming.slice(0, 3).map(({ id, label }) => <Status key={id} role="progress">{`Reading ${label}`}</Status>)}{coming.length > 3 && <Text tone="muted">{`+${coming.length - 3} more`}</Text>}
       {faults.slice(0, 3).map(({ id, label, state }) => <span key={id} className={styles.chips}><Chip size="small" tone="muted" icon="database">{label}</Chip><Status role="attention">{wordsOf(state)}</Status></span>)}
@@ -150,7 +148,7 @@ export function CatalogView({ catalog: { charts: own, page, searching, refused, 
         options={[{ value: 'all', label: 'All sources', description: page && amount(sources.reduce((sum, { matched: found }) => sum + found, 0)) }, ...sources.map(item => ({ value: item.id, label: item.label, description: described(item, now) })), ...(page?.hub ? [{ value: HUB, label: HUB_NAME }] : []), ...(source && page && !chosen && !(source === HUB && page.hub) ? [{ value: source, label: sourceLabel(source), description: 'Not configured' }] : [])]} /></div>
       <div className={styles.pick}><RichSelect label="Show" value={show} onValueChange={next => { change({ show: next === 'all' ? undefined : next }); }}
         options={Object.entries(shows).map(([value, label]) => ({ value, label, disabledReason: value === 'installed' || value === 'updates' ? unheld : undefined }))} /></div>
-      {compared.choices.length > 0 && <div className={styles.pick}><RichSelect label="Installed in" value={compared.id ?? ''} onValueChange={cluster => { change({ cluster: cluster || undefined }); }}
+      {!where.here && compared.choices.length > 0 && <div className={styles.pick}><RichSelect label="Installed in" value={compared.id ?? ''} onValueChange={cluster => { change({ cluster: cluster || undefined }); }}
         options={[...(compared.id === undefined ? [{ value: '', label: 'Choose cluster' }] : []), ...compared.choices.map(({ id, name }) => ({ value: id, label: name }))]} /></div>}
     </WorkspaceToolbar>
     {listed && (!term || shelf !== undefined) && <section className={styles.browse} aria-label="Artifact Hub">
@@ -162,11 +160,11 @@ export function CatalogView({ catalog: { charts: own, page, searching, refused, 
     <div className={styles.results} data-results aria-busy={searching} role="presentation" onClickCapture={({ target }) => { pressed(target); }} onAuxClickCapture={({ target }) => { pressed(target); }}>
       {(!page && !refused) || (!charts.length && hub.state === 'asking' && listed) ? <LoadingBody label="Charts" columns={3} />
         : !charts.length && (chosen ? chosen.state === 'reading' : coming.length > 0) ? <LoadingBody label="Charts" columns={3} />
-        : !charts.length ? searching && !only ? null : <div className={known.length && listed && !term && !shelf ? styles.cards : styles.message}>{empty}{known.length > 0 && listed && !term && !shelf && <Known charts={known} cluster={cluster} />}</div>
+        : !charts.length ? searching && !only ? null : <div className={known.length && listed && !term && !shelf ? styles.cards : styles.message}>{empty}{known.length > 0 && listed && !term && !shelf && <Known charts={known} where={where} />}</div>
         : view === 'cards' ? <div className={styles.cards} data-short={(listed && !shelf && term !== '' && !found) || undefined}>
-          {mine.length > 0 && <>{listed && <Heading count={amount(page?.matched ?? 0)}>My sources</Heading>}<Cards label={listed ? 'My sources' : 'Charts'} charts={mine} now={now} cluster={cluster} /></>}
-          {others.length > 0 && <>{!shelf && <Heading count={amount(beside)}>Artifact Hub</Heading>}<Cards label="Artifact Hub" charts={others} now={now} cluster={cluster} /></>}
-          {listed && !filtered && !shelf && mine.length === (page?.matched ?? 0) && known.length > 0 && <Known charts={known} cluster={cluster} />}
+          {mine.length > 0 && <>{listed && <Heading count={amount(page?.matched ?? 0)}>My sources</Heading>}<Cards label={listed ? 'My sources' : 'Charts'} charts={mine} now={now} where={where} /></>}
+          {others.length > 0 && <>{!shelf && <Heading count={amount(beside)}>Artifact Hub</Heading>}<Cards label="Artifact Hub" charts={others} now={now} where={where} /></>}
+          {listed && !filtered && !shelf && mine.length === (page?.matched ?? 0) && known.length > 0 && <Known charts={known} where={where} />}
         </div>
         : <div className={styles.table}><DataTable label="Charts" rows={charts} columns={columns} getRowKey={({ key }) => key} rowGlyph={20} rowsAreImmutable onRowActivate={({ source: of, mark, name }) => { if (isHub(of)) allowChart(of, name); open({ source: of, name, ...(isHub(of) || !others.length ? {} : { mark }) }); }} /></div>}
       {listed && !shelf && term !== '' && charts.length > 0 && (unsent || hub.state !== 'ready') && <div className={styles.hub}><Heading>Artifact Hub</Heading>{unsent ? entry : status}</div>}

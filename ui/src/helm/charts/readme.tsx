@@ -12,6 +12,7 @@ import { ReadmeText } from '../views/readme';
 import { useFile, type Asking } from './ask';
 import type { ChartAct, Origin } from './chart';
 import styles from './charts.module.css';
+import { Pressing } from './pressed';
 import { byName, chartTarget, HUB, isHub, isOlder, type ChartVersions, type Contents, type InstalledRelease } from './model';
 import { Copied, Fault } from './parts';
 
@@ -37,9 +38,9 @@ const Package = ({ contents: { digest, stated, manifestDigest, provenance }, sou
 ]} /></FactsCard>;
 
 const SHOWN = 5;
-type InstalledProps = { readonly versions: ChartVersions | undefined; readonly version: string; readonly name: string; readonly cluster: string | undefined; readonly origin: Origin; readonly release: ChartAct['release']; readonly upgrade?: ChartAct['upgrade'] };
+type InstalledProps = { readonly source: string; readonly versions: ChartVersions | undefined; readonly version: string; readonly name: string; readonly cluster: string | undefined; readonly origin: Origin; readonly release: ChartAct['release']; readonly upgrade?: ChartAct['upgrade'] };
 /** The releases that have the chart. One with an older version can take the one on screen, once it is known to be of this source. */
-export function InstalledIn({ versions, version, name, cluster, origin: { standing, isChosen, choose }, release: pageOf, upgrade }: InstalledProps) {
+export function InstalledIn({ source, versions, version, name, cluster, origin: { standing, isChosen, choose }, release: pageOf, upgrade }: InstalledProps) {
   const [fault, setFault] = useState<string>(), [all, showAll] = useState(false);
   if (!versions) return null;
   const { installs } = versions, releases = [...versions.releases].sort(byName), shown = all ? releases : releases.slice(0, SHOWN), list = <Link to={{ page: ALL_RELEASES_PAGE }}>Open releases</Link>;
@@ -51,7 +52,7 @@ export function InstalledIn({ versions, version, name, cluster, origin: { standi
       id: `${release.namespace}/${release.name}`, title: release.name, detail: release.namespace,
       aside: older || chosen ? <span className={styles.chips}>
         {chosen && <IconButton icon="undo" size="row" label="Forget choice" onClick={() => { keep(release, false); }} />}
-        {older && (ours ? <Link to={upgrade(release)} label={`Upgrade ${release.name}…`}>Upgrade…</Link> : <Button size="row" onClick={() => { keep(release, true); }}>Use source</Button>)}
+        {older && (ours ? <Pressing charts={[{ source, name, version }]}><Link to={upgrade(release)} label={`Upgrade ${release.name}…`}>Upgrade…</Link></Pressing> : <Button size="row" onClick={() => { keep(release, true); }}>Use source</Button>)}
       </span> : undefined,
       meta: <span className={styles.chips}>{chosen ? <Chip size="small" tone="info">Chosen</Chip> : word && <Badge icon="circle-help" label={word} focusable={false} />}{release.version === version ? <Text>{release.version}</Text> : release.version}</span>,
     };
@@ -72,6 +73,6 @@ export function Readme({ asking, label, contents, versions, published, now, act:
         : answer?.state === 'ready' ? <ReadmeText name={asking.chart.name} uri={`helm-chart:/${asking.chart.source}/${asking.chart.name}/${asking.version}/${readme.path}`} text={answer.value} copy={copy} />
         : answer?.state === 'failed' ? <Fault refused={answer.refused} source={asking.chart.source} retry={again} /> : <LoadingBody label="Readme" columns={1} />}
     </div>
-    <div className={styles.column}><InstalledIn versions={versions} version={asking.version} name={asking.chart.name} cluster={cluster} origin={origin} release={release} upgrade={upgrade} /><About asking={asking} contents={contents} published={published} now={now} /><Package contents={contents} source={asking.chart.source} label={label} /></div>
+    <div className={styles.column}><InstalledIn source={asking.chart.source} versions={versions} version={asking.version} name={asking.chart.name} cluster={cluster} origin={origin} release={release} upgrade={upgrade} /><About asking={asking} contents={contents} published={published} now={now} /><Package contents={contents} source={asking.chart.source} label={label} /></div>
   </div>;
 }
