@@ -512,6 +512,16 @@ it.each<[string, runtime.ActionOutcome, RegExp]>([
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
 });
 
+it('says the person may not update this when nobody was asked because permission was refused', async () => {
+  vi.mocked(runtime.runAction).mockResolvedValue({ status: 'denied', code: 'FORBIDDEN' } as unknown as runtime.ActionOutcome);
+  await mountEditor(<Page />);
+  editImage();
+  await act(async () => { save(); });
+  expect(feedback()).toHaveTextContent('You may not update this');
+  expect(feedback()).not.toHaveTextContent(/approved|declined/iu);
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
+});
+
 it('sends one apply while it waits, through repeated presses and a section switch, and holds the draft still', async () => {
   const { promise, resolve } = Promise.withResolvers<runtime.ActionOutcome>();
   hostSupport.runAction.mockReturnValue(promise);

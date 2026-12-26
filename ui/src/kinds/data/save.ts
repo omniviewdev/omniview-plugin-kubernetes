@@ -2,10 +2,13 @@ import * as host from '@omniviewdev/runtime/ui/v2';
 import { callAction, ErrorTypes, jsonToValue, parseAppError, valueToJSON, type AccessRoute, type ActionOutcome, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
 
 import { isObject } from '../object';
+import { lacksPermission, MAY_BE_SAVED, NOT_CONFIRMED, NOT_PERMITTED, saysNothingWritten } from '../saveOutcome';
 
 import { base64Of } from './bytes';
 import { bytesOfContent, textOfContent, type Content } from './content';
-import { encodingOf, type Change } from './draft';
+import { changesOf, encodingOf, markConflicts, type Change, type Draft } from './draft';
+import type { ObjectData } from './entries';
+import type { DraftStore } from './store';
 
 // What the page asks of the plugin's backend to change the data of an object, and what it hears back. The new UI's runtime entry has no write of the SDK's `update` operation, so a save is the plugin's own action,
 // `kubernetes.data-update.v1` (`pkg/plugin/resource/editor_data_update.go`), which reads the object itself and changes the keys it is told to, each against the value the person saw of it. The save is a write, so it runs through the host's
@@ -48,10 +51,8 @@ export const saveInput = (version: string, changes: readonly Change[]): Json => 
 export type SaveResult =
   | { readonly status: 'saved'; readonly version: string }
   | { readonly status: 'conflict'; readonly version: string; readonly keys: readonly string[] }
-  /** The save did not happen, or its outcome is not known to have happened, for this reason. The draft is kept. */
-  | { readonly status: 'failed'; readonly failure: Failure }
-  /** The host stopped the call, perhaps after the write: the draft is kept. */
-  | { readonly status: 'cancelled' };
+  /** The save did not happen, or whether it did is not known (`unconfirmed`), for this reason. The draft is kept. */
+  | { readonly status: 'failed'; readonly failure: Failure };
 
 /** The answer of the action as a result, or undefined for an answer that is not the one the action declares. */
 export function resultOf(answer: unknown): SaveResult | undefined {
@@ -80,14 +81,17 @@ export type Failure =
   | { readonly kind: 'invalid'; readonly message: string }
   | { readonly kind: 'gone'; readonly message: string }
   | { readonly kind: 'declined'; readonly message: string }
-  | { readonly kind: 'cancelled'; readonly message: string }
+  | { readonly kind: 'unconfirmed'; readonly message: string }
   | { readonly kind: 'unavailable'; readonly message: string };
+
+/** The write may have been made: the answer does not say. */
+const UNCONFIRMED: Failure = { kind: 'unconfirmed', message: `${NOT_CONFIRMED}. ${MAY_BE_SAVED}` };
 
 /** What a rejection of the host's call says: the class the host gave it, in this page's words. */
 export function failureOf(error: unknown): Failure {
   const { type, code, status } = parseAppError(error);
   if (type === ErrorTypes.CANCELLED) {
-    return { kind: 'cancelled', message: 'Cancelled' };
+    return UNCONFIRMED;
   }
 
   return failureOfClass(code, status);
@@ -112,7 +116,7 @@ function failureOfClass(code: string | undefined, status: number | undefined): F
     case 'DECLINED':
       return { kind: 'declined', message: 'Not approved' };
     case 'FORBIDDEN':
-      return { kind: 'forbidden', message: 'You may not update this' };
+      return { kind: 'forbidden', message: NOT_PERMITTED };
     case 'UNSUPPORTED':
       return { kind: 'immutable', message: 'This cannot be changed' };
     case 'NOT_FOUND':
@@ -124,8 +128,51 @@ function failureOfClass(code: string | undefined, status: number | undefined): F
     case 'INVALID_REQUEST':
       return { kind: 'invalid', message: 'The cluster refused it' };
     default:
-      return status === 403 ? { kind: 'forbidden', message: 'You may not update this' } : { kind: 'unavailable', message: 'Not saved' };
+      if (status === 403) {
+        return { kind: 'forbidden', message: NOT_PERMITTED };
+      }
+
+      return code !== undefined && saysNothingWritten(code) ? { kind: 'unavailable', message: 'Not saved' } : UNCONFIRMED;
   }
+}
+
+/**
+ * Sends the draft once and keeps what came of it in the store, above the tab. It is tied to nothing on screen: a tab that is left ends no save, and the person who comes back reads how it stands. A second call while one
+ * is out does nothing. Answers whether the draft was written.
+ */
+export async function saveData(store: DraftStore, update: DataActions['update'], draft: Draft, data: ObjectData): Promise<boolean> {
+  if (store.readSave()?.kind === 'saving') {
+    return false;
+  }
+
+  store.writeSave({ kind: 'saving' });
+  let result: SaveResult;
+  try {
+    result = await update(draft.version, changesOf(draft, data));
+  } catch (error) {
+    result = { status: 'failed', failure: failureOf(error) };
+  }
+
+  if (result.status === 'saved') {
+    store.write(undefined);
+    store.writeSave({ kind: 'saved' });
+    return true;
+  }
+
+  if (result.status === 'failed') {
+    // Not approved, refused, failed or unknown: the draft is kept, and nothing here asks again. A save over a write that did land is refused by the cluster.
+    store.writeSave({ kind: 'failed', failure: result.failure });
+    return false;
+  }
+
+  // A draft that was retired while the save was out (access lost, object gone) is not brought back.
+  const now = store.read();
+  if (now !== undefined) {
+    store.write(markConflicts(now, result.keys, result.version));
+  }
+
+  store.writeSave(now === undefined ? undefined : { kind: 'conflict', keys: result.keys.length });
+  return false;
 }
 
 /** What a page asks of the backend for one object: the host's one-shot call, which keeps nothing of the answer. */
@@ -149,10 +196,10 @@ export function dataActions(pluginID: string, route: AccessRoute, reference: Res
       const outcome = await host.runAction({ pluginID, ...(signal === undefined ? {} : { signal }), request: { route, reference, action: DATA_UPDATE_ACTION, input: jsonToValue(saveInput(version, changes)) } });
       switch (outcome.status) {
         case 'denied':
-          // The person did not approve it, or declined a moment ago: the same call answers so for a short time, and nothing here asks again.
-          return { status: 'failed', failure: { kind: 'declined', message: 'Not approved' } };
+          // Permission was refused, or the person did not approve it, or declined a moment ago: the same call answers so for a short time, and nothing here asks again.
+          return { status: 'failed', failure: lacksPermission(outcome) ? { kind: 'forbidden', message: NOT_PERMITTED } : { kind: 'declined', message: 'Not approved' } };
         case 'cancelled':
-          return { status: 'cancelled' };
+          return { status: 'failed', failure: UNCONFIRMED };
         case 'error':
           return { status: 'failed', failure: failureOfOutcome(outcome) };
         case 'ok': {

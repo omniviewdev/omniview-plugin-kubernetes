@@ -425,10 +425,49 @@ describe('the review and the save', () => {
 
   it('shows the host\'s own sentence for a class the page has no words for, and keeps the draft', async () => {
     const { store } = await edited();
-    run.mockResolvedValue({ status: 'error', code: 'UNAVAILABLE', message: 'The cluster did not answer.' });
+    run.mockResolvedValue({ status: 'error', code: 'UNAUTHORIZED', message: 'Sign in again.' });
     press('Save');
-    await waitFor(() => { expect(screen.getByRole('alert')).toHaveTextContent('The cluster did not answer.'); });
+    await waitFor(() => { expect(screen.getByRole('alert')).toHaveTextContent('Sign in again.'); });
     expect(store.dirty()).toBe(true);
+  });
+
+  it.each<[string, () => void]>([
+    ['an answer lost after the write', () => { run.mockResolvedValue({ status: 'error', code: 'PROVIDER_ERROR', message: 'Kubernetes rejected or could not complete this operation.' }); }],
+    ['a call that was rejected', () => { run.mockRejectedValue(new Error('private transport text')); }],
+  ])('says the save is not confirmed after %s', async (_what, answer) => {
+    const { store } = await edited();
+    answer();
+    press('Save');
+    await waitFor(() => { expect(screen.getByRole('alert')).toHaveTextContent('Save not confirmed. It may have been saved.'); });
+    expect(screen.queryByText(/rejected|transport/u)).not.toBeInTheDocument();
+    expect(store.dirty()).toBe(true);
+  });
+
+  it('says the person may not update this when nobody was asked because permission was refused', async () => {
+    await edited();
+    run.mockResolvedValue({ status: 'denied', code: 'FORBIDDEN' } as unknown as runtime.ActionOutcome);
+    press('Save');
+    await waitFor(() => { expect(screen.getByRole('alert')).toHaveTextContent('You may not update this'); });
+  });
+
+  it('lets a save that is out go on when the tab is left, and says what came of it to the person who comes back', async () => {
+    const answer = Promise.withResolvers<runtime.ActionOutcome>();
+    const first = await edited();
+    run.mockReturnValue(answer.promise);
+    press('Save');
+    await waitFor(() => { expect(updates()).toHaveLength(1); });
+    first.unmount();
+    expect(run.mock.calls[0]?.[0].signal?.aborted ?? false).toBe(false);
+    const back = open(undefined, first.store);
+    await settled();
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveAttribute('aria-busy', 'true');
+    // The record shows the person's own write before the answer is in: nothing says that somebody else changed the key.
+    back.again(configMapRecord({ data: { ...DATA, greeting: 'bonjour' }, binaryData: BINARY, version: '8' }));
+    expect(screen.queryByText('Changed in the cluster')).not.toBeInTheDocument();
+    await act(async () => { answer.resolve({ status: 'ok', value: runtime.jsonToValue({ status: 'saved', resourceVersion: '8' }) }); });
+    expect(first.store.dirty()).toBe(false);
+    expect(screen.getByText('Saved')).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Unsaved changes' })).not.toBeInTheDocument();
   });
 
   it('says "Not approved" when the person did not approve the save, keeps the draft, and does not ask again by itself', async () => {

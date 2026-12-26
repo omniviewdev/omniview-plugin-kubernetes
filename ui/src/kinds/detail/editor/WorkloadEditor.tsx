@@ -347,6 +347,14 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   // In the lane of the editor's commands. The state grows toward the start, so that no command moves when it changes.
   const commands = manifest !== undefined ? ownership.picker : (
     <>
+      {/* Commands that come and go stand before the state, which grows toward the start: neither it nor a command after it moves. */}
+      {waiting === undefined ? null : (
+        <IconButton variant="ghost" icon="eye" label="Show stored object" {...tip('Show stored object')} onClick={() => { store.writeSave({ ...waiting, revision: undefined }); }} />
+      )}
+      {saveState?.kind === 'pending' ? <IconButton variant="ghost" icon="close" label="Cancel save" {...tip('Cancel save')} onClick={() => {
+        refocus.current = true;
+        saveState.cancel();
+      }} /> : null}
       <div className={styles.feedback}>
         <span
           className={styles.indicator}
@@ -365,13 +373,6 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
           {notice === undefined ? stateLabel : `${feedbackLabel}. ${notice.detail}`}
         </span>
       </div>
-      {waiting === undefined ? null : (
-        <IconButton variant="ghost" icon="eye" label="Show stored object" {...tip('Show stored object')} onClick={() => { store.writeSave({ ...waiting, revision: undefined }); }} />
-      )}
-      {saveState?.kind === 'pending' ? <IconButton variant="ghost" icon="close" label="Cancel save" {...tip('Cancel save')} onClick={() => {
-        refocus.current = true;
-        saveState.cancel();
-      }} /> : null}
       {ownership.picker}
       {narrow ? (
         <>

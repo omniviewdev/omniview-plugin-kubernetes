@@ -2,6 +2,8 @@ import type { IconName } from '@omniviewdev/kit';
 import * as host from '@omniviewdev/runtime/ui/v2';
 import type { ActionOutcome, ExtensionRootV1, HostRecord } from '@omniviewdev/runtime/ui/v2';
 
+import { lacksPermission, MAY_BE_SAVED, NOT_CONFIRMED, NOT_PERMITTED, saysNothingWritten } from '../../saveOutcome';
+
 import type { DraftStore } from './draft';
 import { planDraft, type Conflict, type DraftPlan } from './rebase';
 import type { SourceIdentity } from './source';
@@ -39,8 +41,8 @@ export type SaveState = { readonly uid: string | undefined } & (
 const kept = (uid: string | undefined, label: string, detail: string, icon: IconName = 'status-warning', brief?: string) => ({ kind: 'kept' as const, uid, icon, label, detail, brief });
 
 /** For every end of a sent call that does not say what the cluster holds. */
-const MAYBE_SAVED = 'It may have been saved. Check the object.';
-const unconfirmed = (uid: string | undefined) => kept(uid, 'Save not confirmed', 'The change may have been saved. Check the live object before saving again.', 'status-warning', MAYBE_SAVED);
+const MAYBE_SAVED = `${MAY_BE_SAVED} Check the object.`;
+const unconfirmed = (uid: string | undefined) => kept(uid, NOT_CONFIRMED, 'The change may have been saved. Check the live object before saving again.', 'status-warning', MAYBE_SAVED);
 
 /** `outcome` is whatever the host answered, `undefined` for a call that was rejected. Only what says that nothing was written is read as such. */
 function keptBy(outcome: Exclude<ActionOutcome, { readonly status: 'ok' }> | null | undefined, uid: string | undefined, kind: string): SaveState {
@@ -50,20 +52,24 @@ function keptBy(outcome: Exclude<ActionOutcome, { readonly status: 'ok' }> | nul
       if ('withdrawn' in outcome && outcome.withdrawn === true) {
         return kept(uid, 'Not saved', 'The page changed before the change was sent, so nothing was saved. Your draft is kept.', 'status-warning', 'The page changed first. Nothing was saved.');
       }
+      if (lacksPermission(outcome)) {
+        return { ...kept(uid, 'Save failed', NOT_PERMITTED, 'status-error'), bare: true };
+      }
       return kept(uid, 'Not approved', 'Nothing was saved. The change was declined, or Omniview or the cluster did not allow it. After a decline, wait 30 seconds before saving again.', 'status-warning', 'Declined or not allowed. Nothing was saved.');
     case 'cancelled':
       return kept(uid, 'Save cancelled', 'The change may have been saved. Check the live object before saving again.', 'status-warning', MAYBE_SAVED);
     case 'error':
+      if (!saysNothingWritten(outcome.code)) {
+        return unconfirmed(uid);
+      }
       // `message` is the host's public sentence: it names what it refused, such as a field the server owns.
       switch (outcome.code) {
         case 'CONFLICT':
           return { ...kept(uid, `${kind} changed`, 'Changed by someone else. Not saved.'), bare: true, moved: true };
         case 'UNSUPPORTED':
           return kept(uid, 'Saving is not available here', `${outcome.message || 'The host gave no reason.'} Your draft is kept.`, 'status-info', outcome.message || 'The host gave no reason.');
-        case 'INVALID_REQUEST': case 'FORBIDDEN': case 'UNAUTHORIZED': case 'NOT_FOUND': case 'RESOURCE_LIMIT':
-          return { ...kept(uid, 'Save failed', outcome.message || 'Not saved.', 'status-error'), bare: true };
         default:
-          return unconfirmed(uid);
+          return { ...kept(uid, 'Save failed', outcome.message || 'Not saved.', 'status-error'), bare: true };
       }
     default:
       return unconfirmed(uid);
