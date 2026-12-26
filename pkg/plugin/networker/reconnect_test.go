@@ -10,6 +10,7 @@ import (
 	logging "github.com/omniviewdev/plugin-sdk/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/tools/portforward"
 )
 
@@ -263,4 +264,41 @@ func TestLineCountWriterRetainsNoContent(t *testing.T) {
 		require.NoError(t, err)
 	}
 	assert.Equal(t, 1, w.Lines())
+}
+
+func TestReconnectWaitsForAPodAsLongAsThereIsNone(t *testing.T) {
+	clock := &fakeClock{now: time.Unix(1000, 0)}
+	loop, calls := newTestLoop(clock, []tunnelStep{{uptime: time.Hour, err: lost()}, {uptime: time.Hour, err: lost()}})
+	resolves := 0
+	loop.resolve = func(ctx context.Context) (string, error) {
+		resolves++
+		if resolves <= 40 {
+			return resolveBackingPod(ctx, fake.NewClientset(), "ns", map[string]string{"app": "web"})
+		}
+		return "pod-b", nil
+	}
+	require.NoError(t, loop.run(context.Background(), "pod-a"))
+	require.Equal(t, 3, *calls)
+	waits := clock.Waits()
+	require.Equal(t, 2*time.Second, waits[0])
+	require.Equal(t, maxReconnectBackoff, waits[39])
+	require.Equal(t, 2*time.Second, waits[41], "a pod that ran starts over")
+}
+
+func TestReconnectGivesUpWhereItMayNotAskForAPod(t *testing.T) {
+	clock := &fakeClock{now: time.Unix(1000, 0)}
+	loop, _ := newTestLoop(clock, []tunnelStep{{err: lost()}})
+	loop.resolve = func(context.Context) (string, error) { return "", errors.New("getting credentials: exec: no login") }
+	require.ErrorContains(t, loop.run(context.Background(), "pod-a"), "exceeded")
+	require.Len(t, clock.Waits(), maxReconnectAttempts-1)
+}
+
+func TestLineCountWriterTellsOfEachUse(t *testing.T) {
+	w := newLineCountWriter()
+	_, _ = w.Write([]byte("Forwarding from 127.0.0.1:80 -> 80\n"))
+	require.Empty(t, w.used)
+	_, _ = w.Write([]byte("Handling connection for 80\n"))
+	_, _ = w.Write([]byte("Handling connection for 80\n"))
+	require.Len(t, w.used, 1)
+	require.Equal(t, 3, w.Lines())
 }
