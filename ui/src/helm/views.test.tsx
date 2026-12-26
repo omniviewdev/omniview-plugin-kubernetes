@@ -492,6 +492,32 @@ describe('the list', () => {
     } finally { vi.useRealTimers(); }
   });
 
+  // What the host says of an answer 401, before and after it ended the connection.
+  const expired: readonly [string, string, Answer][] = [
+    ['while the connection still stands', 'connected', { state: { phase: 'denied', error: { code: 'UNAUTHORIZED', class: 'denied', message: 'x' } }, data: rows }],
+    ['after the connection ended', 'unauthorized', { state: { phase: 'idle' }, data: [] }],
+  ];
+  it.each(expired)('says that the login expired and leads to a new one, %s', (_, phase, answer) => {
+    host.connection = phase;
+    host.answer = () => answer;
+    const page = pageOf(releases, { read: 'shop' });
+    expect(page).toContain('Login expiredSign in');
+    expect(page).not.toMatch(/No access|Needs list|\d+ releases?|storefront/);
+    press('Sign in');
+    expect(host.started).toBe(1);
+  });
+  it.each(expired)('says it on the page of a release too, %s', (_, phase, answer) => {
+    host.connection = phase;
+    host.answer = () => answer;
+    const page = pageOf(release, { namespace: 'shop', name: 'storefront' });
+    expect(page).toContain('Login expired');
+    expect(page).not.toMatch(/No access|Needs|not found/);
+    press('Sign in');
+    expect(host.started).toBe(1);
+    // A login that is gone is gone for a narrower read too.
+    expect(host.asked.filter(item => (item as ReleaseBinding).updates === 'none')).toEqual([]);
+  });
+
   it('opens the history from the menu of a row, and shows no chart of a record that was not read', () => {
     answers(() => ({ state: { phase: 'ready' }, data: [stored('shop', 'later', { payload: 'pending' })] }));
     pageOf(releases, {});
@@ -626,6 +652,22 @@ describe('the page of a release', () => {
     expect(page).toContain('Live');
     expect(page).toMatch(/Pods.{0,40}Unknown/);
     expect(document.querySelector('[aria-label="Refresh release"]')).toBeNull();
+  });
+
+  it('does not call an answer about a missing right live, and asks for it again at an opening and at a press', async () => {
+    const { live } = brokenAnswer, objects = live.objects as Record<string, unknown>[], old = '2026-12-23T19:00:00Z';
+    host.answer = answering({ ...brokenAnswer, live: { ...live, objects: [...objects, { apiVersion: 'v1', kind: 'Service', name: 'web', namespace: 'shop', id: '/Service//web', state: 'denied', needs: 'get services/web in shop', at: old }] } } as never);
+    const of = { namespace: 'shop', name: 'pull-broken' }, reads = (asked: readonly unknown[]) => asked.filter(item => (item as ReleaseBinding).representation === 'helm.release.live' && (item as ReleaseBinding).updates === 'none');
+    const page = pageOf(release, of);
+    expect(page).not.toContain('Live');
+    expect(page).toContain(clock(old));
+    // What is followed beside it is still of now.
+    expect(page).toContain('Degraded 0/1');
+    expect(page).not.toContain('Was Degraded');
+    expect(reads(host.asked).length).toBeGreaterThan(0);
+    host.refreshed = [];
+    await act(async () => { document.querySelector<HTMLElement>('[aria-label="Refresh release"]')!.click(); });
+    expect(reads(host.refreshed)).toHaveLength(1);
   });
 
   it('asks for the objects as it may ask for the record, and only for a release that is there', () => {
