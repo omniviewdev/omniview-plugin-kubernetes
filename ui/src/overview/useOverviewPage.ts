@@ -267,13 +267,13 @@ export function useOverviewPage({ plugin, route, scope: selection }: ContextV1):
   // What is held of a kind is of its connection and login, and of the namespaces chosen where it lives in one.
   const chosen = scopeKey(narrowed ?? ALL_NAMESPACES);
   const views = [pods, deployments, statefulSets, daemonSets, jobs, cronJobs, claims, nodes, namespaces];
-  // The server answered a read: a whole set, or a refusal or another error of its own.
-  const answered = views.some(({ complete, state, failure }) => complete || [state.kind, failure?.kind].some((kind) => kind === 'denied' || kind === 'failed'));
+  // The server answered a read: a whole set, a refusal, a demand to sign in or another error of its own.
+  const answered = views.some(({ complete, state, failure }) => complete || [state.kind, failure?.kind].some((kind) => kind === 'denied' || kind === 'needs-sign-in' || kind === 'failed'));
   // Which reads have ended unanswered since the cluster last answered one. A retry reads again, and takes none of that back: the page does not turn to Loading and back at each retry.
   const [quiet, setQuiet] = useState<Quiet>(NOT_QUIET);
   const held = quiet.connection === connectionID ? quiet.reads : NOT_QUIET.reads;
   const ended = views.map((view, index) => connected && !answered && (held[index] === true || silent(view)));
-  if (ended.some((is, index) => is !== (held[index] === true))) {
+  if (quiet.connection !== connectionID || ended.some((is, index) => is !== (held[index] === true))) {
     setQuiet({ connection: connectionID, reads: ended });
   }
 

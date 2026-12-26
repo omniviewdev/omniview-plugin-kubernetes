@@ -827,14 +827,32 @@ describe('a cluster that stops answering under the open page', () => {
     expect(nothingRead(result.current)).toBe(true);
   });
 
-  it('never says it where one read is refused, which is an answer, and the rest are unanswered', () => {
+  it.each([
+    ['refused', FORBIDDEN],
+    ['told to sign in', { code: 'UNAUTHORIZED', status: 401 }],
+    ['answered with an error', { code: 'INTERNAL', status: 500 }],
+  ])('never says it where one read is %s, which is an answer, and the rest are unanswered', (_name, answerOf) => {
     const { result } = mount();
     facts();
     end(UNAVAILABLE, (type) => type !== statefulSetDefinition.type);
-    end(FORBIDDEN, () => true);
+    end(answerOf, () => true);
 
     expect(result.current.source.state.kind).toBe('ready');
     expect(words(result.current)).not.toContain('does not answer');
+  });
+
+  it('does not say it of a connection for what another one did not answer in between', () => {
+    fake.set({ connections: [{ id: 'kind-a' }, { id: 'kind-b' }] });
+    const { result, rerender } = mount();
+    facts();
+    end(UNAVAILABLE, () => true);
+    expect(nothingRead(result.current)).toBe(true);
+
+    rerender({ ...CONTEXT, route: { ...CONTEXT.route, connection: 'kind-b' } });
+    answer(TROUBLE);
+    rerender(CONTEXT);
+
+    expect(nothingRead(result.current)).toBe(false);
   });
 
   it('says in one sentence that nothing was read yet to a page first opened while the cluster does not answer, and goes on saying it while it asks again', () => {
