@@ -195,7 +195,8 @@ describe('Node shell: the host asks, after the terminal is open', () => {
   });
 
   it.each([
-    ['No, or a question nobody answered', { status: 'denied' }, 'No Node shell was started: the request was not approved. After a No, wait 30 seconds before you ask again.'],
+    ['answers the host gives without asking', { status: 'denied', code: 'PAUSED', retryAfterSeconds: 21 }, 'No Node shell was started: Omniview did not ask, after your last answers. Try again in 21 seconds.'],
+    ['a refusal of the host\'s rules', { status: 'denied', code: 'FORBIDDEN' }, 'No Node shell was started: Omniview does not allow it here.'],
     ['a question the host withdrew', { status: 'cancelled' }, 'The request was stopped. If the terminal names no Pod, none was created.'],
     ['a terminal that is gone', { status: 'error', code: 'CONFLICT', message: 'private words' }, 'No Node shell was started: its terminal was closed, or the terminal says why.'],
     ['a source that is away, as an older host says of a question too', { status: 'error', code: 'UNAVAILABLE', message: 'The confirmation window is unavailable.' }, 'The Node shell may not have started. If the terminal names no Pod, none was created.'],
@@ -209,6 +210,16 @@ describe('Node shell: the host asks, after the terminal is open', () => {
     expect(cancels()).toEqual([['kubernetes.node-shell-cancel.v1', { terminal: terminalOf() }]]);
     press('Dismiss');
     expect(said()).toBeUndefined();
+  });
+
+  // A person who cancels the question they were just shown knows what they did; the next press asks again.
+  it('says nothing in the header after the person\'s own No, and tells the waiting terminal', async () => {
+    vi.mocked(runtime.runAction).mockResolvedValue({ status: 'denied' });
+    mount();
+    press();
+    await settle();
+    expect(said()).toBeUndefined();
+    expect(cancels()).toEqual([['kubernetes.node-shell-cancel.v1', { terminal: terminalOf() }]]);
   });
 
   it('adds nothing in the header when the terminal has said why no shell was started', async () => {
