@@ -198,7 +198,7 @@ it('leaves what the person copied meanwhile on the clipboard', async () => {
   board.owner += 1;
   await act(async () => { yes(); });
   expect(board.text).toBe('copied meanwhile');
-  expect(screen.getByText('Not copied: clipboard refused')).toBeTruthy();
+  expect(screen.getByText('Not copied: clipboard changed')).toBeTruthy();
   await press('Copy password');
   expect(board.text).toBe('the value');
 });
@@ -209,4 +209,13 @@ it('asks for a copy by the action whose question says that it copies, and for a 
   await press('Copy password');
   await press('Reveal password');
   expect(call.mock.calls.map(([{ request }]) => request.action)).toEqual(['kubernetes.secret-copy.v1', 'kubernetes.secret-value.v1']);
+});
+
+it('does not say that the clipboard changed when it refused the press itself', async () => {
+  vi.stubGlobal('ClipboardItem', class {});
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { write: async () => { throw new DOMException('', 'NotAllowedError'); } } });
+  shows('ready', secret());
+  render(keys());
+  await press('Copy password');
+  expect(screen.getByText('Not copied: clipboard refused')).toBeTruthy();
 });

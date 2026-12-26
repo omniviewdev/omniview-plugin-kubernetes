@@ -1,5 +1,6 @@
 import { amountOf, count, each, instant, members, sentence, textOf, texts, type Fields } from './fields';
-import { denied, homeOf, idOf, isUnanswered, known, unknown, valueOf, type CauseKind, type Edge, type Gap, type Health, type Known, type LiveObject, type Manager, type Member, type Neighbour, type ObjectId, type ObjectRef, type PodsRead, type ReleaseFacts, type ReleaseName, type Unanswered } from './views/facts';
+import { bytesText, quantityOf } from './host';
+import { denied, homeOf, idOf, isUnanswered, known, unknown, valueOf, type CauseKind, type Edge, type Gap, type Health, type Known, type LiveObject, type Manager, type Member, type Neighbour, type ObjectId, type ObjectRef, type PodsRead, type ReleaseFacts, type ReleaseName, type Unanswered, type Volume, type Volumes } from './views/facts';
 import { isWorkload } from './views/objects';
 import { face, healthFace, plural, type Face, type HealthWord } from './views/words';
 
@@ -144,7 +145,7 @@ export function managerIn(field: unknown): Known<Manager> {
 type Around = {
   /** ReplicaSets and Pods, each under what owns it by UID. */
   readonly made: readonly Member[]; readonly pods: Known<PodsRead>;
-  readonly path: Known<readonly Edge[]>; readonly routes: readonly Gap[]; readonly services: readonly Gap[]; readonly needs: readonly Gap[]; readonly neighbours: readonly Neighbour[];
+  readonly path: Known<readonly Edge[]>; readonly routes: readonly Gap[]; readonly services: readonly Gap[]; readonly needs: readonly Gap[]; readonly neighbours: readonly Neighbour[]; readonly volumes?: Known<Volumes> | undefined;
   /** What is known of an object of the manifest beside its own answer. */
   readonly more: ReadonlyMap<ObjectId, Partial<LiveObject>>;
 };
@@ -215,6 +216,13 @@ const portsOf = (field: unknown) => {
 };
 /** `spec.rules[0]`. The path is not in the answer: it can be a credential. */
 const ruleField = (rule: Fields | undefined) => typeof rule?.index === 'number' ? `spec.rules[${rule.index}]` : rule ? 'spec.defaultBackend' : 'spec.rules';
+function volumeOf(item: Fields): Volume | undefined {
+  const name = textOf(item.name), phase = textOf(item.phase), asked = textOf(item.size), bytes = quantityOf(asked);
+  return name === undefined ? undefined : {
+    ref: { group: '', version: 'v1', kind: 'PersistentVolumeClaim', namespace: textOf(item.namespace), name }, size: bytes === undefined ? asked : bytesText(bytes), storageClass: textOf(item.class), usedBy: textOf(item.usedBy),
+    state: item.deleting === true ? face('progress', 'Deleting') : phase === 'Bound' ? face('healthy', phase) : phase === 'Lost' || phase === 'Missing' ? face('error', phase) : face('attention', phase ?? 'No state'),
+  };
+}
 function around(body: Fields, objects: readonly Placed[], release: ReleaseName): Around {
   const workloads = objects.filter(({ fields }) => fields.pods !== undefined);
   const made = workloads.flatMap(item => madeBy(item, release));
@@ -287,6 +295,9 @@ function around(body: Fields, objects: readonly Placed[], release: ReleaseName):
       if (to ?? own) lead({ from: id, to: to ?? outside('Service', namespace, service, rule.there === false ? { state: 'absent', expected: true } : rule.there === true ? known({ state: face('info', 'Present') }) : unknown('Not read')), kind: 'routes', field: ruleField(rule), fault: rule.noPort === true ? `Port ${typeof rule.port === 'number' ? rule.port : textOf(rule.port) ?? ''} missing` : undefined });
     }
   }
+  const volumes = body.claims === undefined ? undefined : answered(body.claims, value => ({ items: each(value.items, volumeOf), more: count(value.more), gaps: Array.isArray(members(body.claims)?.gaps) ? gapsIn(body.claims) : [] }));
+  /** The claim of a Pod by its name: what a workload needs is as well known as its volumes. */
+  const claimed = new Map((volumes && valueOf(volumes))?.items.map(({ ref, state }) => [`${ref.namespace}/${ref.name}`, state]));
   let unlooked = 0, claims = 0, silent = 0;
   for (const { id, kind: runs, fields } of objects) {
     const uses = members(fields.uses), left = count(uses?.more);
@@ -298,7 +309,8 @@ function around(body: Fields, objects: readonly Placed[], release: ReleaseName):
     for (const use of each(uses?.items, use => use)) {
       const kind = textOf(use.kind), name = textOf(use.name), namespace = textOf(use.namespace) ?? '';
       if (!kind || !name) continue;
-      const to = find(kind, { name, namespace }) ?? outside(kind, namespace, name, use.missing === true ? { state: 'absent', expected: true } : unknown('Not read'));
+      const state = kind === 'PersistentVolumeClaim' ? claimed.get(`${namespace}/${name}`) : undefined;
+      const to = find(kind, { name, namespace }) ?? outside(kind, namespace, name, use.missing === true || state?.label === 'Missing' ? { state: 'absent', expected: true } : state ? known({ state }) : unknown('Not read'));
       lead({ from: id, to, kind: 'needs', field: textOf(use.field) ?? 'spec.template', named: use.named === true || undefined });
     }
   }
@@ -322,10 +334,15 @@ function around(body: Fields, objects: readonly Placed[], release: ReleaseName):
       if (scaled) add(scaled, { facts: [{ label: 'Autoscaler', value: `${textOf(item.name) ?? target}, ${range} (other release)` }] });
     }
   }
-  return { made, pods, path: known([...edges.values()]), routes: gapsIn(body.ingresses), services: unread, needs, neighbours: [...neighbours.values()], more };
+  for (const { ref, state } of (volumes && valueOf(volumes))?.items ?? []) {
+    const id = find(ref.kind, ref);
+    // One with the marks of another release says that, and not how it does.
+    if (id && objects.find(object => object.id === id)?.fields.owner !== 'other') add(id, { state });
+  }
+  return { made, volumes, pods, path: known([...edges.values()]), routes: gapsIn(body.ingresses), services: unread, needs, neighbours: [...neighbours.values()], more };
 }
 
-export type Live = Pick<ReleaseFacts, 'health' | 'manager' | 'pods' | 'path' | 'routes' | 'services' | 'needs' | 'neighbours'> & {
+export type Live = Pick<ReleaseFacts, 'health' | 'manager' | 'pods' | 'path' | 'routes' | 'services' | 'needs' | 'neighbours' | 'volumes'> & {
   readonly revision: number; readonly at: string;
   readonly objects: ReadonlyMap<ObjectId, Known<LiveObject>>; readonly made: readonly Member[];
 };

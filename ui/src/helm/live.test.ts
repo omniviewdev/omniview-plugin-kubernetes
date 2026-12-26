@@ -250,3 +250,42 @@ it('tells whose an object is by the marks of Helm', () => {
   expect(strangerIn(body('web', 'bank'), shop)).toBe('belongs to bank/web');
   expect(strangerIn({ metadata: {} }, shop)).toBe('has no mark of web');
 });
+
+describe('the volumes of a release', () => {
+  const claim = (name: string, more: Record<string, unknown> = {}) => ({ name, namespace: 'shop', phase: 'Bound', size: '8Gi', class: 'standard', usedBy: 'StatefulSet/db', manifest: false, deleting: false, ...more });
+
+  it('are the claims with what each one is, and nothing where nobody asked', () => {
+    expect(answer([]).volumes).toBeUndefined();
+    const read = answer([], { claims: listed(claim('data-db-0'), claim('data-db-1', { phase: 'Pending' }), claim('data-db-2', { deleting: true }), claim('data-db-3', { phase: '' })) }).volumes;
+    expect(valueOf(read!)!.items.map(({ ref, state, size, storageClass }) => [ref.name, state.role, state.label, size, storageClass])).toEqual([
+      ['data-db-0', 'healthy', 'Bound', '8 GiB', 'standard'], ['data-db-1', 'attention', 'Pending', '8 GiB', 'standard'], ['data-db-2', 'progress', 'Deleting', '8 GiB', 'standard'], ['data-db-3', 'attention', 'No state', '8 GiB', 'standard'],
+    ]);
+  });
+
+  it('give a claim of the manifest its state among the resources', () => {
+    const claimed = { id: '/PersistentVolumeClaim//exports', kind: 'PersistentVolumeClaim', name: 'exports', namespace: 'shop', state: 'observed' };
+    expect(valueOf(answer([claimed], { claims: listed(claim('exports', { phase: 'Pending', manifest: true })) }).objects.get(claimed.id)!)!.state.label).toBe('Pending');
+  });
+
+  it('say that a claim is not there, and leave one of another release its own word', () => {
+    const theirs = { id: '/PersistentVolumeClaim//data', kind: 'PersistentVolumeClaim', name: 'data', namespace: 'shop', state: 'observed', owner: 'other', claimedBy: 'bank/ledger' };
+    const live = answer([theirs], { claims: listed(claim('data', { manifest: true }), claim('uploads', { phase: 'Missing', size: '' })) });
+    expect(valueOf(live.objects.get(theirs.id)!)!.state.label).toBe('Other release');
+    expect(valueOf(live.volumes!)!.items[1]).toMatchObject({ state: { role: 'error', label: 'Missing' }, size: undefined });
+  });
+
+  it('are as well known on the path as in their own list', () => {
+    const uses = { items: ['data-db-0', 'data-db-1', 'cache'].map(name => ({ kind: 'PersistentVolumeClaim', name, namespace: 'shop', field: 'volumeClaimTemplates[data]' })), more: 0 };
+    const live = answer([workload('StatefulSet', 'db', known({ total: 0, ready: 0, more: 0, items: [] }), { uses })], { claims: listed(claim('data-db-0'), claim('data-db-1', { phase: 'Missing' })) });
+    expect(live.neighbours.map(({ ref, live: item }) => [ref.name, item.state, valueOf(item)?.state.label])).toEqual([['data-db-0', 'known', 'Bound'], ['data-db-1', 'absent', undefined], ['cache', 'unknown', undefined]]);
+  });
+
+  it('keep what is known beside a workload that nobody could read', () => {
+    const { volumes } = answer([], { claims: { ...listed(claim('data-db-0')), gaps: [{ state: 'denied', needs: 'get statefulsets in shop', namespace: 'shop' }] } });
+    expect(valueOf(volumes!)).toMatchObject({ items: [{ ref: { name: 'data-db-0' } }], gaps: [{ namespace: 'shop', why: { state: 'denied' } }] });
+  });
+
+  it('say which right is missing', () => {
+    expect(answer([], { claims: { state: 'denied', needs: 'list persistentvolumeclaims in shop' } }).volumes).toEqual({ state: 'denied', needs: 'list persistentvolumeclaims in shop' });
+  });
+});

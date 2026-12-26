@@ -14,6 +14,8 @@ import (
 // maxQueries is how many kinds and namespaces one reader follows. An object beyond it is read by name.
 const maxQueries = 48
 
+const claimsTimeout = 2 * time.Second
+
 // An object that only a read by name answers can come after the others, and nothing tells when. What was not there is
 // asked for again, less and less often.
 const (
@@ -34,6 +36,8 @@ type Session struct {
 	live   State
 	before map[string]LiveObject
 	opened map[cluster.Query]bool
+	// claims is where the objects keep data, as the last look at them said.
+	claims []cluster.Query
 	kinds  <-chan struct{}
 	read   templates
 	poke   func()
@@ -201,6 +205,7 @@ func (s *Session) Read(ctx context.Context, set Set, fresh bool) (State, error) 
 	before := s.before
 	s.before = remember(out.Objects)
 	if !s.rollout { // It follows nothing of that.
+		s.followClaims(ctx, out.Objects)
 		out.Around = s.board.around(out.Objects, s.read.of(out.Objects), set.Owner)
 		s.suspect(before, out.Objects)
 	}
@@ -208,10 +213,45 @@ func (s *Session) Read(ctx context.Context, set Set, fresh bool) (State, error) 
 	return out, nil
 }
 
+// followClaims opens the tables of the claims. Only the objects themselves, and no manifest, say what their Pods mount.
+func (s *Session) followClaims(ctx context.Context, objects []LiveObject) {
+	before, opened := s.claims, false
+	s.claims = claimQueries(objects)
+	if slices.ContainsFunc(objects, func(o LiveObject) bool { return o.hidesVolumes() }) {
+		// One that is not read just now can still keep data where it did.
+		for _, q := range before {
+			if !slices.Contains(s.claims, q) {
+				s.claims = append(s.claims, q)
+			}
+		}
+	}
+	for _, q := range before {
+		if !slices.Contains(s.claims, q) && s.opened[q] {
+			s.board.drop(q)
+			delete(s.opened, q)
+		}
+	}
+	for _, q := range s.claims {
+		if !s.opened[q] && len(s.opened) < maxQueries {
+			s.board.open(q)
+			s.opened[q], opened = true, true
+		}
+	}
+	if opened {
+		s.board.wait(ctx, claimsTimeout) // The health does not wait long for them. They come by themselves.
+	}
+}
+
 func (s *Session) follow() {
 	var want, last []cluster.Query
 	if !s.rollout {
-		want = aroundQueries(s.live.Objects)
+		// The claims come after what tells the health.
+		want, last = aroundQueries(s.live.Objects), slices.Clone(s.claims)
+		for _, q := range claimQueries(s.live.Objects) {
+			if !slices.Contains(last, q) {
+				last = append(last, q)
+			}
+		}
 	}
 	for i := range s.live.Objects {
 		o := &s.live.Objects[i]

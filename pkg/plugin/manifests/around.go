@@ -38,8 +38,8 @@ var (
 	scaledKinds = map[string]string{"Deployment": "apps", "StatefulSet": "apps", "ReplicaSet": "apps", "ReplicationController": ""}
 )
 
-// Around is what else serves the objects: what leads to their Pods, what may disturb them, and what scales them.
-type Around struct{ Services, Ingresses, Budgets, Autoscalers aspect }
+// Around is what else serves the objects: what leads to their Pods, what may disturb them, what scales them, and what holds their data.
+type Around struct{ Services, Ingresses, Budgets, Autoscalers, Claims aspect }
 
 // aspect is one kind of them: the items, and where nobody knows them. Each namespace stands for itself.
 type aspect struct {
@@ -92,9 +92,12 @@ func (p aspect) object() map[string]any {
 }
 
 func (a *Around) write(out map[string]any) {
-	if a == nil {
+	// Whether a release keeps data at all is known only where it is followed.
+	if a != nil {
+		out["claims"] = a.Claims.object()
+	} else {
 		none := aspect{gaps: []unread{{gap: gap{reason: "This read does not follow the cluster."}}}}
-		a = &Around{none, none, none, none}
+		a = &Around{Services: none, Ingresses: none, Budgets: none, Autoscalers: none}
 	}
 	out["services"], out["ingresses"] = a.Services.object(), a.Ingresses.object()
 	out["budgets"], out["autoscalers"] = a.Budgets.object(), a.Autoscalers.object()
@@ -201,6 +204,7 @@ func (b *board) around(objects []LiveObject, read []*template, owner Ownership) 
 			}
 		}
 	}
+	out.claims(b, objects)
 	return out
 }
 

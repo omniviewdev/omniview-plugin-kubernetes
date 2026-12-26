@@ -12,6 +12,7 @@ import { Age, CopyRequest, FactsCard, HookDetails, Needs, NoContents, PodName, U
 import { blockedBy, canWrite, chartLine, isRolling, isRunning, isUnfinished } from './standing';
 import { newIn, waysOut } from './wayOut';
 import { usageColumns, usageLine } from './usage';
+import { VolumesCard } from './volumes';
 import { accessRequest, age, amount, clock, hookFace, makerWord, rev, statusProps, when, writeRequest } from './words';
 
 /** Why a rollback and an upgrade cannot start now. Nothing where this place offers neither. `note`: what Helm itself says of the operation. */
@@ -170,6 +171,7 @@ export function Overview({ facts, act }: ReleaseViewProps) {
         </Stack></FactsCard>}
         {!stopped && <ChangeCard facts={facts} act={act} />}
         {!stopped && <CredentialsCard facts={facts} act={act} />}
+        {!stopped && <VolumesCard facts={facts} act={act} />}
         <RecordCard facts={facts} />
       </Stack> },
     ]} />
