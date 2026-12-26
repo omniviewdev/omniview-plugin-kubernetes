@@ -23,6 +23,7 @@ import { MAX_NAMESPACE_READS } from '../sidebar/scope';
 import { fake, hooks, type FakeRead } from '../sidebar/testing';
 
 import type { WorkloadRow } from './model';
+import { forgetAll } from './held';
 import { useOverviewPage } from './useOverviewPage';
 
 // The overview's one data hook (the contribution contract's `usePage` of an overview page): which connection it reads, the nine kinds it reads and the connection's facts, and the state it hands the host. The runtime is
@@ -83,6 +84,7 @@ beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
   fake.reset(KINDS);
   signals.warnings = [];
+  forgetAll();
 });
 
 afterEach(() => {
@@ -654,6 +656,69 @@ describe('a cluster that stops answering under the open page', () => {
     expect(result.current.source.view?.state).toBeUndefined();
   });
 
+  it('says plainly that nothing was read yet to a page first opened while the cluster does not answer, and no part of a set', () => {
+    const { result } = mount();
+    facts();
+    // The first rows came before it stopped answering.
+    act(() => {
+      for (const read of fake.pending()) {
+        fake.page(read, TROUBLE[read.type] ?? []);
+      }
+    });
+    unanswered();
+
+    expect(words(result.current)).not.toMatch(/\d\+|Read failed|Not available|can't be listed|of the first/);
+    expect(workloads(result.current)?.rows.find((row) => row.id === 'pods')).toMatchObject({ status: { label: 'Not read yet' }, total: { text: 'Not read yet' } });
+    expect(attention(result.current)?.rows[0]).toMatchObject({ title: { text: 'Not read yet' } });
+    expect(result.current.source.view?.state).toBeUndefined();
+  });
+
+  it('drops what it held of a connection that was stopped, and of one that signs in as another', () => {
+    const first = mount();
+    facts();
+    answer(TROUBLE);
+    first.unmount();
+    fake.set({ connections: [{ id: 'kind-a', name: 'prod', data: { user: 'another' } }] });
+    const { result } = mount();
+    unanswered();
+
+    expect(workloads(result.current)?.rows.find((row) => row.id === 'pods')).toMatchObject({ status: { label: 'Not read yet' } });
+  });
+
+  it.each([
+    ['was stopped', () => { fake.set({ phase: 'disconnected' }); }],
+    ['refused a kind', () => {
+      for (const read of fake.reads.filter((candidate) => candidate.collection && candidate.state === 'answered' && candidate.type === podDefinition.type)) {
+        fake.degrade(read, FORBIDDEN);
+      }
+    }],
+  ])('drops what it held where the connection %s', (_name, happens) => {
+    const first = mount();
+    facts();
+    answer(TROUBLE);
+    act(() => {
+      happens();
+    });
+    first.unmount();
+    act(() => {
+      fake.set({ phase: 'connected' });
+    });
+    const { result } = mount();
+    unanswered();
+
+    expect(workloads(result.current)?.rows.find((row) => row.id === 'pods')).toMatchObject({ status: { label: 'Not read yet' } });
+  });
+
+  it('keeps nothing of one page for another while the cluster answers: that one loads', () => {
+    const first = mount();
+    facts();
+    answer(TROUBLE);
+    first.unmount();
+    const { result } = mount();
+
+    expect(workloads(result.current)?.rows.find((row) => row.id === 'pods')).toMatchObject({ status: { label: 'Loading' } });
+  });
+
   it('says one thing with itself while another namespace is chosen and when the choice is given back', () => {
     const { result, rerender } = mount();
     facts();
@@ -671,6 +736,34 @@ describe('a cluster that stops answering under the open page', () => {
     expect(drawn()).toEqual(before);
   });
 
+  /** Every read that waits is told that the cluster does not answer. */
+  const unanswered = () => {
+    act(() => {
+      for (const read of fake.pending()) {
+        fake.answer(read, { error: UNAVAILABLE });
+      }
+    });
+  };
+  const words = (page: DetailPageViewV1) => JSON.stringify(overview(page).sections);
+
+  it('shows what was last read also to a page that is opened again while the cluster does not answer, with when', () => {
+    const first = mount();
+    facts();
+    answer(TROUBLE);
+    const rows = () => [clusterRow(result.current, 'nodes'), clusterRow(result.current, 'namespaces'), ...(workloads(result.current)?.rows ?? []).map((row) => `${row.id} ${row.status.label} ${say(row.total as never)}`)];
+    let result = first.result;
+    const before = rows();
+    stops();
+    first.unmount();
+
+    ({ result } = mount());
+    unanswered();
+
+    expect(rows()).toEqual(before);
+    expect(words(result.current)).not.toMatch(/\d\+|Read failed|Not available|can't be listed|of the first/);
+    expect(result.current.source.view?.facts?.map((fact) => fact.text)).toContainEqual(expect.stringMatching(/^As of \d\d:\d\d$/));
+  });
+
   it('keeps nothing of a kind that the person may no longer list', () => {
     const { result } = mount();
     facts();
@@ -684,10 +777,11 @@ describe('a cluster that stops answering under the open page', () => {
     expect(workloads(result.current)?.rows.find((row) => row.id === 'pods')).toMatchObject({ status: { label: 'Access denied' } });
   });
 
-  it('says of a kind that was never read what it says today', () => {
+  it('says of a kind that alone cannot be read of a cluster that answers what it says of one that failed', () => {
     const { result } = mount();
     facts();
     fail(statefulSetDefinition.type, UNAVAILABLE);
+    answer(TROUBLE);
 
     expect(workloads(result.current)?.rows.find((row) => row.id === 'statefulsets')).toMatchObject({ status: { label: 'Read failed' }, total: { kind: 'text', text: 'Not available' } });
     expect(result.current.source.view?.state).toBeUndefined();

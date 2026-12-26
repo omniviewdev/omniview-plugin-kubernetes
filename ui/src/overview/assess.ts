@@ -61,6 +61,8 @@ export type Observation = {
   readonly complete: boolean;
   /** The read that failed or was refused. The rows that were read stay beside it. */
   readonly problem: Problem | undefined;
+  /** Nothing of it was read before its server stopped answering: nothing is said of it but that. */
+  readonly unread?: boolean;
   /** The objects that fail, in the order of the rows. */
   readonly failing: readonly Failing[];
 };
