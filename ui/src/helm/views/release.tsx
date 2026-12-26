@@ -9,6 +9,7 @@ import { loggedKind, releaseTile, restarts, titleOf } from './objects';
 import { Clock, FactsCard, HookDetails, Masked, When } from './parts';
 import { cannotUpgrade, chartLine, headFace, isRunning, isStale, isStateOld, recoveryAt } from './standing';
 import styles from './views.module.css';
+import { waysOut } from './wayOut';
 import { absolute, amount, clock, face, isPending, makerWord, rev, runningWord, when, type Face } from './words';
 
 /** An operation that runs leads. Otherwise health does, as in the list. Where nobody read it, Helm's own state does, if it asks for attention at all. */
@@ -26,7 +27,7 @@ function choicesOf(workloads: readonly Member[], act: ReleaseAct, choose: (membe
     ...(workloads.length > NAMED ? [{ kind: 'separator', id: 'more' }, { kind: 'action', id: 'all', label: 'All resources', onSelect: () => { act.openTab('resources'); } }] as const : [])];
 }
 
-function commandsOf(facts: ReleaseFacts, act: ReleaseAct): PageHeaderCommands {
+function commandsOf(facts: ReleaseFacts, act: ReleaseAct, onOverview: boolean): PageHeaderCommands {
   const { head, deployed, health, rollback: back, newer, members, record, pending, manager } = facts;
   const sheet = (sheet: ReleaseSheet) => () => { act.setParams({ sheet, object: undefined, diff: undefined, at: undefined }); };
   const against = valueOf(head.change)?.against;
@@ -66,11 +67,14 @@ function commandsOf(facts: ReleaseFacts, act: ReleaseAct): PageHeaderCommands {
     menu: [...recovery, ...listed, ...restart, ...reads, ...(next ? [] : last)], utility,
   };
   const view: PageHeaderCommand | undefined = openRun && { id: 'rollout', icon: 'activity', label: 'View rollout', onSelect: openRun };
+  // The notice offers the way back where the newest revision is proven to be the cause. Where it is deployed and that is not proven, going back is no advice: it stays in the menu.
+  const ways = waysOut(facts, act), offered = ways.some(({ id }) => id === 'rollback'), aside = offered ? onOverview : ways.length > 0 && head === deployed;
+  const [shown, folded] = aside ? [[], rollback.map(({ id, icon, label, disabledReason, onSelect }): PageHeaderMenuItem => ({ id, icon, label, disabled: disabledReason, onSelect }))] : [rollback, []];
   // A release in trouble has no write as the strongest command.
   const word = valueOf(health)?.word;
   if (head !== deployed || (word !== undefined && word !== 'Ready')) return {
-    primary: view, secondary: [...rollback, ...seen, ...logs, ...compare], utility,
-    menu: [...recovery, ...listed, ...restart, ...reads, ...last],
+    primary: view, secondary: [...shown, ...seen, ...logs, ...compare], utility,
+    menu: [...recovery, ...folded, ...listed, ...restart, ...reads, ...last],
   };
   // The tool that works on it would undo an upgrade beside it, so that one is no button here.
   if (toolOf(manager)) return { primary: view, secondary: [...logs, ...compare], menu: [...upgradeItem, ...restart, ...rollback, ...reads, ...last], utility };
@@ -88,7 +92,7 @@ type FrameProps = { readonly facts: ReleaseFacts; readonly act: ReleaseAct; read
 export function ReleaseFrame({ facts, act, params, tab, refreshing, fault, asked, texts = {}, children }: FrameProps) {
   const { connection, release, visual, head, deployed, reading, observedAt, now } = facts;
   const stale = isStale(facts), chip = chipOf(facts), stored = headFace(facts), chart = chartLine(head);
-  const commands = commandsOf(facts, act);
+  const commands = commandsOf(facts, act, tab === 'overview');
   const last = useRef(tab);
   useLayoutEffect(() => {
     // The control that opened another tab goes away with its own. Its focus goes on to the tab that is open now.

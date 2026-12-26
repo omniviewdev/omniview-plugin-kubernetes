@@ -64,18 +64,19 @@ function movedOf(row: Stored, older: Stored): readonly FieldChange[] {
 /** The images and the numbers of replicas that moved, as the backend tells them of what runs Pods. What it masks is only said to have changed. */
 function mainOf(objects: readonly Fields[]): readonly FieldChange[] {
   const found = objects.flatMap(object => {
-    const name = textOf(object.name), of = name && `${name}${object.kind === 'Deployment' ? '' : ` (${textOf(object.kind)})`}`;
+    const name = textOf(object.name), ref = refOf(object), of = name && `${name}${object.kind === 'Deployment' ? '' : ` (${textOf(object.kind)})`}`;
     return each(object.fields, placeOf).flatMap(({ path, from = shown('not set'), to = shown('not set') }) => {
       const container = /\bcontainers\[(.*)\]\.image$|\binitContainers\[(.*)\]\.image$/.exec(path)?.slice(1).find(Boolean);
       const field = container ? 'image' as const : path === 'spec.replicas' ? 'replicas' as const : undefined;
-      return field ? [{ field, from, to, of: [of, container !== '*' && container].filter(Boolean).join('/') }] : [];
+      return field ? [{ field, from, to, id: ref && idOf(ref), of: [of, container !== '*' && container].filter(Boolean).join('/') }] : [];
     });
   });
   return (['image', 'replicas'] as const).flatMap(field => {
     const label = field === 'image' ? 'Image' : 'Replicas', all = found.filter(item => item.field === field);
     // One release often runs one image in several workloads. The same step is told once.
-    const steps = new Map(all.map(item => [item.from.masked || item.to.masked ? item.of : `${item.from.text} ${item.to.text}`, item]));
-    return [...steps.values()].map(({ from, to, of }) => ({ field, label: steps.size > 1 ? `${label} ${of}` : label, from, to }));
+    const steps = new Map<string, typeof all>();
+    for (const item of all) { const step = item.from.masked || item.to.masked ? item.of : `${item.from.text} ${item.to.text}`; steps.set(step, [...steps.get(step) ?? [], item]); }
+    return [...steps.values()].map(items => { const { from, to, of } = items.at(-1)!; return { field, label: steps.size > 1 ? `${label} ${of}` : label, from, to, in: items.flatMap(({ id }) => id ?? []) }; });
   });
 }
 function changedObject(object: Fields): ChangedObject | undefined {

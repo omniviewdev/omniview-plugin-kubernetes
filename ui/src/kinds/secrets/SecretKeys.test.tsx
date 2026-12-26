@@ -41,7 +41,7 @@ it('copies one value at a press and shows it nowhere', async () => {
   const { container } = render(keys());
   await press('Copy password');
   expect(call).toHaveBeenCalledTimes(1);
-  expect(call.mock.calls[0]![0].request).toMatchObject({ action: 'kubernetes.secret-copy.v1', input: runtime.jsonToValue({ key: 'password', resourceVersion: '7' }) });
+  expect(call.mock.calls[0]![0].request).toMatchObject({ action: 'kubernetes.secret-copy.v1', input: runtime.jsonToValue({ key: 'password', namespace: 'shop', resourceVersion: '7' }) });
   expect(writeText).toHaveBeenCalledExactlyOnceWith(VALUE);
   expect(container.innerHTML).not.toContain(VALUE);
   expect(screen.getByText('Copied').closest('[role=status]')).toBeTruthy();

@@ -28,11 +28,13 @@ const isAnswerTo = (answer: unknown, key: string): answer is { readonly value: s
  */
 export function secretReader(pluginID: string, action: typeof SECRET_VALUE_ACTION | typeof SECRET_COPY_ACTION = SECRET_VALUE_ACTION): ReadSecret {
   return async ({ route, reference, key, version }, signal) => {
+    // The question names it, since every environment can have a Secret of this name.
+    const namespace = reference.address.scope.find((entry) => entry.dimension === 'namespace')?.value ?? '';
     const answer = valueToJSON(
       await callAction({
         pluginID,
         signal,
-        request: { route, reference, action, input: jsonToValue(version === '' ? { key } : { key, resourceVersion: version }) },
+        request: { route, reference, action, input: jsonToValue(version === '' ? { key, namespace } : { key, namespace, resourceVersion: version }) },
       }),
     );
     if (!isAnswerTo(answer, key)) {

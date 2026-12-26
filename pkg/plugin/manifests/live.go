@@ -292,6 +292,9 @@ func causeFields(c health.Cause) map[string]any {
 	if c.Exited {
 		out["exitCode"] = c.ExitCode
 	}
+	if c.Starting {
+		out["neverReady"] = true
+	}
 	return out
 }
 

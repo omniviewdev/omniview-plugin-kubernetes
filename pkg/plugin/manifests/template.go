@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"hash/maphash"
 	"math/bits"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -207,6 +208,26 @@ func revisionOf(live Print, stored []StoredTemplate) (revision int) {
 
 // templateOf answers the Pod template of a workload in its fields.
 func templateOf(fields map[string]any) map[string]any { return fieldsAt(fields, "spec", "template") }
+
+// servedOnce says that the template that a workload has now was once fully available, by the record that Kubernetes keeps of
+// it. A DaemonSet has none, and neither has a workload whose status is of another generation.
+func (o *LiveObject) servedOnce(fields map[string]any) bool {
+	status := fieldsAt(fields, "status")
+	if numberAt(status, "observedGeneration") != numberAt(fields, "metadata", "generation") {
+		return false
+	}
+	switch o.served.Kind {
+	case deploymentKind:
+		return slices.ContainsFunc(listAt(status, "conditions"), func(value any) bool {
+			condition, _ := value.(map[string]any)
+			return textAt(condition, "type") == "Progressing" && textAt(condition, "reason") == "NewReplicaSetAvailable"
+		})
+	case statefulKind:
+		current := textAt(status, "currentRevision")
+		return current != "" && current == textAt(status, "updateRevision")
+	}
+	return false
+}
 
 // even says that every Pod of a workload is of the template that it has now. A Deployment says it by its ReplicaSets.
 func (o *LiveObject) even(fields map[string]any) bool {

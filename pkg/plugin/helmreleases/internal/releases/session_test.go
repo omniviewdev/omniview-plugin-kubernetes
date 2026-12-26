@@ -110,7 +110,7 @@ func anOpenReleaseFollows(t *testing.T) {
 	}
 	public := string(raw)
 	for _, want := range []string{
-		`"cause":{"container":"app","exitCode":2,"image":"x:1","init":false,"message":"The container ended with exit code 2.","pod":"web-2-a","problem":true,"reason":"CrashLoopBackOff","restarts":4,"since":"2026-12-23T19:01:10Z","workload":"apps/Deployment//web"}`,
+		`"cause":{"container":"app","exitCode":2,"image":"x:1","init":false,"message":"The container ended with exit code 2.","neverReady":true,"pod":"web-2-a","problem":true,"reason":"CrashLoopBackOff","restarts":4,"since":"2026-12-23T19:01:10Z","workload":"apps/Deployment//web"}`,
 		`"word":"degraded"`, `"endpoints":{"state":"known","value":{"notReady":1,"pods":[{"name":"web-a","ready":true},{"name":"web-b","ready":false}],"ready":1}}`, `"hosts":["web.example.com"]`, `"target":"Deployment/web"`, `"allowed":0`, `"newest":true`, `"ports":[{"name":"http","port":8443,"protocol":"TCP"}]`,
 	} {
 		if !strings.Contains(public, want) {
