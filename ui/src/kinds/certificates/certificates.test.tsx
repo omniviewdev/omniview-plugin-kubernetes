@@ -129,7 +129,9 @@ describe('a certificate request', () => {
     const page = decision(signing('silent'));
     await settle();
     await act(async () => { page.result.current.commands!.secondary![0]!.onSelect(); });
-    expect(page.result.current.operation).toMatchObject({ state: 'failed', title: 'Approve', text: 'No answer: The operation exceeded its deadline' });
+    expect(page.result.current.operation).toMatchObject({ state: 'unknown', title: 'Approve', text: 'No answer: The operation exceeded its deadline' });
+    page.rerender(signing('silent', condition('Approved')));
+    expect(page.result.current.operation).toBeUndefined();
 
     const waiting = signing('silent-row');
     const { model, list, type } = certificateSigningRequestDefinition;
