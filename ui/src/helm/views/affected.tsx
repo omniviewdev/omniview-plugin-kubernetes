@@ -50,7 +50,7 @@ function Found({ plan, facts: { connection, release }, found }: { readonly plan:
       {more > 0 && <Text tone="muted">{`+${amount(more)} not listed`}</Text>}
     </div></div>
     {map.nodes.size > 0 && (listed ? <EffectList effects={only ? effects.filter(({ kind }) => kind === only) : effects} unread={only ? [] : unread} /> : <div className={styles.affected}>
-      <Layers label="What the change affects" lanes={lanes} strands={map.strands} lines={map.lines} selected={card} strong={strong} nameOf={at => spoken(map.nodes.get(at)!)}
+      <Layers label="What the change affects" lanes={lanes} strands={map.strands} lines={map.lines} selected={card} choice={selected} strong={strong} nameOf={at => spoken(map.nodes.get(at)!)}
         onSelect={next => { setOnly(undefined); select(next === selected ? undefined : next); }}
         card={at => { const { ref, change, ...node } = map.nodes.get(at)!; return <LayerCard mark={<>{change && <Mark object={change} />}<ResourceGlyph {...glyphOf(connection, ref)} decorative /></>} title={node.title} lines={node.lines} tone={node.tone} state={node.state} of={node.of} />; }} />
     </div>)}
