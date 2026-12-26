@@ -596,7 +596,7 @@ func (l lookup) means(e manifests.Entry, key Key) bool {
 
 // stands is the object as a cluster gives it back.
 func (e present) stands(key Key) map[string]any {
-	out, _ := numbered(e.Fields).(map[string]any)
+	out, _ := asNumbers(e.Fields).(map[string]any)
 	part := func(name string) map[string]any {
 		metadata, _ := out["metadata"].(map[string]any)
 		if metadata == nil {
@@ -635,19 +635,19 @@ func (e present) stands(key Key) map[string]any {
 	return out
 }
 
-// numbered copies a value with its numbers as a cluster gives them.
-func numbered(value any) any {
+// asNumbers copies a value with its numbers as a cluster gives them.
+func asNumbers(value any) any {
 	switch v := value.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(v))
 		for name, one := range v {
-			out[name] = numbered(one)
+			out[name] = asNumbers(one)
 		}
 		return out
 	case []any:
 		out := make([]any, len(v))
 		for i, one := range v {
-			out[i] = numbered(one)
+			out[i] = asNumbers(one)
 		}
 		return out
 	case json.Number:
