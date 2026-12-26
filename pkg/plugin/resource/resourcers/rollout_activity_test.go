@@ -58,6 +58,13 @@ func requireRestartActionContract(t *testing.T, actions []sdkaction.Descriptor) 
 		extra := resource.Value{Kind: "map", Map: map[string]resource.Value{"unexpected": {Kind: "bool", Bool: true}}}
 		require.Equal(t, "INVALID_REQUEST", resource.ErrorCode(resource.ValidateActionInput(a, extra)), a.ID)
 	}
+	for _, action := range actions {
+		want := sdkaction.Cancellation("")
+		if action.ID == "restart" {
+			want = sdkaction.CancellationDetach
+		}
+		require.Equal(t, want, action.Cancellation, "%s: a stop ends only the watching of a rollout, and an action that watches nothing has none", action.ID)
+	}
 }
 
 func TestRolloutWaitsForPatchedGeneration(t *testing.T) {
@@ -492,4 +499,54 @@ func TestRolloutSuppressesUnchangedProgressButStillCompletes(t *testing.T) {
 	require.NoError(t, <-done)
 	require.Len(t, events, 1, "unchanged counters must not emit duplicate progress")
 	require.Equal(t, sdkaction.EventComplete, (<-events).Type, "completion must run even with unchanged progress counters")
+}
+
+// With this strategy the controller replaces no Pod until somebody deletes it.
+func TestARestartOnDeleteSaysWhatItWaitsFor(t *testing.T) {
+	at := metav1.ObjectMeta{Name: "work", Namespace: "default", UID: "workload", Generation: 2, ResourceVersion: "42"}
+	template := corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{"kubectl.kubernetes.io/restartedAt": "requested"}}}
+	set := func(strategy appsv1.StatefulSetUpdateStrategyType) runtime.Object {
+		return &appsv1.StatefulSet{ObjectMeta: at, Spec: appsv1.StatefulSetSpec{Template: template, UpdateStrategy: appsv1.StatefulSetUpdateStrategy{Type: strategy}},
+			Status: appsv1.StatefulSetStatus{ObservedGeneration: 2, ReadyReplicas: 1, Replicas: 1}}
+	}
+	daemon := func(strategy appsv1.DaemonSetUpdateStrategyType) runtime.Object {
+		return &appsv1.DaemonSet{ObjectMeta: at, Spec: appsv1.DaemonSetSpec{Template: template, UpdateStrategy: appsv1.DaemonSetUpdateStrategy{Type: strategy}},
+			Status: appsv1.DaemonSetStatus{ObservedGeneration: 2, DesiredNumberScheduled: 1, CurrentNumberScheduled: 1, NumberReady: 1}}
+	}
+	sets, daemons := NewStatefulSetResourcer(zap.NewNop().Sugar()).streamRestart, NewDaemonSetResourcer(zap.NewNop().Sugar()).streamRestart
+	const waits = "Waits for you to delete the Pods"
+	for name, tc := range map[string]struct {
+		object runtime.Object
+		run    func(context.Context, *clients.ClientSet, resource.ActionRequest, chan<- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]) error
+		says   string
+	}{
+		"StatefulSet, OnDelete":      {set(appsv1.OnDeleteStatefulSetStrategyType), sets, waits},
+		"StatefulSet, RollingUpdate": {set(appsv1.RollingUpdateStatefulSetStrategyType), sets, ""},
+		"DaemonSet, OnDelete":        {daemon(appsv1.OnDeleteDaemonSetStrategyType), daemons, waits},
+		"DaemonSet, RollingUpdate":   {daemon(appsv1.RollingUpdateDaemonSetStrategyType), daemons, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client := fake.NewSimpleClientset()
+			client.PrependReactor("patch", "*", func(ktesting.Action) (bool, runtime.Object, error) { return true, tc.object.DeepCopyObject(), nil })
+			watcher := watch.NewRaceFreeFake()
+			client.PrependWatchReactor("*", func(ktesting.Action) (bool, watch.Interface, error) { return true, watcher, nil })
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			events := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 10)
+			done := make(chan error, 1)
+			go func() {
+				done <- tc.run(ctx, &clients.ClientSet{KubeClient: client}, workloadActionRequest("restart", "work", "default", nil), events)
+			}()
+			watcher.Modify(tc.object.DeepCopyObject())
+			for event := range events {
+				if event.Type == sdkaction.EventProgress {
+					require.Equal(t, tc.says, event.Activity.Message)
+					break
+				}
+				require.Equal(t, sdkaction.EventReady, event.Type)
+			}
+			cancel()
+			require.Error(t, <-done, "its watching was ended")
+		})
+	}
 }
