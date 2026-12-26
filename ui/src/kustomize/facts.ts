@@ -39,12 +39,12 @@ export const objectsIn = (body: unknown): Objects | undefined => { const fields 
 export type ObjectText = { readonly text?: string | undefined; readonly hidden: number; readonly cut: boolean; readonly problems: readonly Problem[] };
 export const textIn = (body: unknown): ObjectText | undefined => { const fields = members(body), object = members(fields?.object); return fields && { text: typeof object?.text === 'string' ? object.text : undefined, hidden: count(object?.hidden), cut: object?.cut === true, problems: problemsIn(fields) }; };
 
-export type FieldChange = { readonly path: string; readonly change: string; readonly hidden: boolean; readonly from?: string | undefined; readonly to?: string | undefined };
+export type FieldChange = { readonly path: string; readonly change: string; readonly hidden: boolean; readonly from?: string | undefined; readonly to?: string | undefined; /** The program that wrote it last in a cluster, by the name it gives itself. */ readonly by?: string | undefined };
 export type ChangedObject = KubeObject & { readonly was?: KubeObject | undefined; readonly fields: readonly FieldChange[]; readonly more: number; /** Only a generated name in it is another one. */ readonly renamed: boolean };
 /** `unknown`: nobody can say whether these are among the others, so they are none of them. */
 export type Change = { readonly added: readonly KubeObject[]; readonly removed: readonly KubeObject[]; readonly changed: readonly ChangedObject[]; readonly unknown: readonly (KubeObject & { readonly after: boolean })[]; readonly order: boolean; readonly more: number; readonly same: number; /** Those of them that name a namespace. */ readonly samePlaced: number };
 const valueText = (value: unknown) => value === undefined ? undefined : typeof value === 'string' ? value : JSON.stringify(value);
-const fieldIn = (item: Fields): FieldChange | undefined => { const path = textOf(item.path), change = textOf(item.change); return path && change ? { path, change, hidden: item.hidden === true, from: valueText(item.from), to: valueText(item.to) } : undefined; };
+const fieldIn = (item: Fields): FieldChange | undefined => { const path = textOf(item.path), change = textOf(item.change); return path && change ? { path, change, hidden: item.hidden === true, from: valueText(item.from), to: valueText(item.to), by: textOf(item.by) } : undefined; };
 export const changeIn = (fields: Fields): Change => ({
   added: each(fields.added, objectIn), removed: each(fields.removed, objectIn), order: fields.order === true, more: count(fields.more), same: count(fields.same), samePlaced: count(fields.samePlaced),
   changed: each(fields.changed, item => { const object = objectIn(item), was = members(item.was); return object && { ...object, was: was && objectIn(was), fields: each(item.fields, fieldIn), more: count(item.more), renamed: item.renamed === true }; }),
@@ -55,9 +55,11 @@ export const changeIn = (fields: Fields): Change => ({
 export type Comparison = { readonly change?: Change | undefined; readonly problems: readonly Problem[] };
 export const comparisonIn = (body: unknown): Comparison | undefined => { const fields = members(body), change = members(fields?.change), problems = fields && problemsIn(fields); return problems && (change || problems.length) ? { problems, change: problems.length ? undefined : change && changeIn(change) } : undefined; };
 
+/** Whether only the cluster has this field, or something in it. */
+export const isMore = ({ change }: FieldChange) => change === 'onlyLive' || change === 'more';
 /** An object of the files, and how the cluster has it. A state that this page does not know is no difference and no match. */
 export type LiveObject = ChangedObject & { readonly state: string; readonly owner?: string | undefined };
-/** `matches`: so many have all that the files say. `more` were not looked at. `homeless` need a namespace that nobody named, and until then nothing was read. */
+/** `matches`: so many have all that the files say and no more. `more` were not looked at. `homeless` need a namespace that nobody named, and until then nothing was read. */
 export type Live = { readonly objects: readonly LiveObject[]; readonly matches: number; readonly more: number; readonly homeless: number; readonly namespaces: readonly string[]; readonly at: string };
 export type LiveAnswer = { readonly live?: Live | undefined; readonly problems: readonly Problem[] };
 export const liveIn = (body: unknown): LiveAnswer | undefined => {

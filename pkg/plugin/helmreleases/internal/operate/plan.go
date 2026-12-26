@@ -883,7 +883,7 @@ func (w *work) compare(former, target kube.ResourceList) error {
 		if c := o.beside; c != nil {
 			o.stays = manifests.NewThreeList(maxObjectFields, &left)
 			c.settle()
-			manifests.Masker{}.CompareAdded(&o.stays, &o.fields, o.Object, c.stated, c.after, c.alone, writersOf(o.is), c.byCluster)
+			manifests.Masker{}.CompareAdded(&o.stays, &o.fields, o.Object, c.stated, c.after, c.alone, manifests.WritersOf(o.is), c.byCluster)
 		}
 	}
 	if away {

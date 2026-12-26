@@ -11,6 +11,7 @@ import (
 	"sigs.k8s.io/kustomize/api/types"
 	kubeyaml "sigs.k8s.io/yaml"
 
+	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/confined"
 )
 
@@ -270,7 +271,9 @@ func (w *work) ready(name string, out *made) *kustomization {
 
 const maxText = 256 << 10
 
-func textOf(b built) *Text {
+func textOf(b built) *Text { return textIn(b, masker) }
+
+func textIn(b built, masker manifests.Masker) *Text {
 	out := &Text{Object: b.Object}
 	body, err := kubeyaml.Marshal(masker.Mask(b.id(), b.Fields, &out.Hidden))
 	if err != nil {
