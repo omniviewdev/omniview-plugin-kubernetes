@@ -116,7 +116,7 @@ func (c *Connection) Get(ctx context.Context, ref cluster.Ref) (*unstructured.Un
 	if held := c.Held(ref); held != nil {
 		return held, nil
 	}
-	if ref.Judged() {
+	if ref.Whole() {
 		return c.objects.Resource(c.version(ref.Kind)).Namespace(ref.Namespace).Get(ctx, ref.Name, metav1.GetOptions{})
 	}
 	found, err := c.metadata.Resource(c.version(ref.Kind)).Namespace(ref.Namespace).Get(ctx, ref.Name, metav1.GetOptions{})

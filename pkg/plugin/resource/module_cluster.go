@@ -139,7 +139,7 @@ func (c *moduleCluster) Get(ctx context.Context, ref cluster.Ref) (*unstructured
 		return object, nil
 	}
 	ctx = diag.ResourceRead(ctx, gvr, "get")
-	if ref.Judged() {
+	if ref.Whole() {
 		return c.client.DynamicClient.Resource(gvr).Namespace(ref.Namespace).Get(ctx, ref.Name, metav1.GetOptions{})
 	}
 	found, err := c.client.MetadataClient.Resource(gvr).Namespace(ref.Namespace).Get(ctx, ref.Name, metav1.GetOptions{})

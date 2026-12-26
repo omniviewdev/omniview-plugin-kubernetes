@@ -60,7 +60,8 @@ function liveObject(fields: Fields, gone: boolean): Known<LiveObject> {
   const created = instant(fields.created), verdict = members(fields.health), word = verdict && healthWords[String(verdict.word)];
   const other = fields.owner === 'other' ? textOf(fields.claimedBy) ?? 'another release' : undefined;
   const readAt = fields.followed === false ? instant(fields.at) : undefined;
-  const noted = [
+  const images = texts(fields.images), noted = [
+    ...(images.length ? [{ label: images.length > 1 ? 'Images' : 'Image', value: images.join(', '), mono: true }] : []),
     ...(fields.owner === 'unmarked' ? [{ label: 'Helm owner', value: 'Unmarked' }] : []),
   ];
   const facts = noted.length ? noted : undefined;
@@ -70,7 +71,7 @@ function liveObject(fields: Fields, gone: boolean): Known<LiveObject> {
   const ready = amountOf(verdict.ready), desired = amountOf(verdict.desired), problem = verdict.problem === true, cause = members(verdict.cause);
   const replicas = ready === undefined || desired === undefined ? undefined : { ready, desired };
   return known({
-    uid, state: healthFace({ word, ready, desired, problem }), readAt, created, facts, replicas,
+    uid, state: healthFace({ word, ready, desired, problem }), readAt, created, facts, replicas, images: images.length ? images : undefined,
     ...(problem || word === 'Degraded' ? { problem: { title: replicas && replicas.ready < replicas.desired ? readyOf(replicas.ready, replicas.desired) : textOf(verdict.reason) ?? (word === 'Progressing' ? 'Rollout stopped' : 'Failed'), message: cause ? because(cause) : told(verdict), since: instant(verdict.since) } } : {}),
   });
 }
@@ -201,10 +202,11 @@ function around(body: Fields, objects: readonly Placed[], release: ReleaseName):
   const services = items(body.services), ingresses = items(body.ingresses);
   const beside = (item: Neighbour) => { if (!neighbours.has(item.id)) neighbours.set(item.id, item); return item.id; };
   const outside = (kind: string, namespace: string, name: string, live: Known<LiveObject>, of?: string) => {
-    const ref = refIn(release, namespace, { group: kind === 'Ingress' ? 'networking.k8s.io' : '', kind, name });
+    const ref = refIn(release, namespace, { group: kind === 'Ingress' ? 'networking.k8s.io' : ['Deployment', 'StatefulSet', 'DaemonSet', 'ReplicaSet'].includes(kind) ? 'apps' : '', kind, name });
     return beside({ id: idOf(ref), ref, relation: 'neighbour', of, live });
   };
-  const lead = (edge: Edge) => { edges.set(`${edge.from}>${edge.to}`, edges.get(`${edge.from}>${edge.to}`) ?? edge); };
+  // Of several fields that say the same, the one that does not work.
+  const lead = (edge: Edge) => { const at = `${edge.from}>${edge.to}`, before = edges.get(at); if (!before || (edge.fault && !before.fault)) edges.set(at, edge); };
   for (const item of valueOf(services) ?? []) {
     const id = find('Service', item), name = textOf(item.name), type = textOf(item.type) ?? 'Service', elsewhere = textOf(item.externalName);
     if (!name || (!id && item.manifest !== false)) continue;
@@ -216,11 +218,18 @@ function around(body: Fields, objects: readonly Placed[], release: ReleaseName):
     const behind = answered(item.endpoints, value => ({ ready: count(value.ready), notReady: count(value.notReady), pods: each(value.pods, pod => textOf(pod.name)) }));
     if (id && isUnanswered(behind) && !unread.some(gap => gap.namespace === item.namespace)) unread.push({ namespace: textOf(item.namespace), why: behind });
     const seen = valueOf(behind);
-    const live = { state: face('info', seen ? `${type} · ${seen.ready + seen.notReady ? `${seen.ready}/${seen.ready + seen.notReady} ready` : 'no endpoints'}` : type), facts: portsOf(item.ports), ...(seen ? { endpoints: { ready: seen.ready, notReady: seen.notReady } } : {}) };
+    const live = { state: face('info', seen ? `${type} · ${seen.ready + seen.notReady ? `${seen.ready}/${seen.ready + seen.notReady} ready` : 'no endpoints'}` : type), facts: portsOf(item.ports), ...(seen ? { endpoints: { ready: seen.ready, notReady: seen.notReady }, others: each(item.others, ({ pods: all }) => count(all)).reduce((sum, all) => sum + all, 0) || undefined } : {}) };
     if (!id) { outside('Service', textOf(item.namespace) ?? '', name, known({ ...live, uid: textOf(item.uid) }), textOf(item.claimedBy)); continue; }
     add(id, live);
     const selected = texts(item.workloads);
-    for (const to of selected) lead({ from: id, to, kind: 'selects', field: 'spec.selector' });
+    const lost = new Map(each(item.noPort, value => value).map(({ workload, port }) => [textOf(workload), textOf(port)]));
+    for (const to of selected) lead({ from: id, to, kind: 'selects', field: 'spec.selector', fault: lost.has(to) ? `Port ${lost.get(to)} missing` : undefined });
+    for (const other of each(item.others, value => value)) {
+      const runs = textOf(other.kind), named = textOf(other.name), all = count(other.pods), serving = count(other.ready);
+      if (!runs || !named) continue;
+      const shown = serving < all ? face('attention', `${serving}/${all} ready here`) : face('info', `${plural(all, 'Pod')} here`);
+      lead({ from: id, to: outside(runs, textOf(item.namespace) ?? '', named, known({ state: shown, uid: textOf(other.uid) }), textOf(other.claimedBy)), kind: 'selects', field: 'spec.selector' });
+    }
     // One without a selector says in its endpoints alone where it leads.
     if (!selected.length) for (const name of seen?.pods ?? []) {
       const pod = made.find(({ ref }) => ref.kind === 'Pod' && ref.name === name && (ref.namespace ?? homeOf(release)) === item.namespace);
@@ -239,7 +248,7 @@ function around(body: Fields, objects: readonly Placed[], release: ReleaseName):
       if (!service) continue;
       const to = find('Service', { name: service, namespace });
       // Where the Ingress of somebody else leads to other things than ours is no matter of this release.
-      if (to ?? own) lead({ from: id, to: to ?? outside('Service', namespace, service, rule.there === false ? { state: 'absent', expected: true } : rule.there === true ? known({ state: face('info', 'Present') }) : unknown('Not read')), kind: 'routes', field: ruleField(rule) });
+      if (to ?? own) lead({ from: id, to: to ?? outside('Service', namespace, service, rule.there === false ? { state: 'absent', expected: true } : rule.there === true ? known({ state: face('info', 'Present') }) : unknown('Not read')), kind: 'routes', field: ruleField(rule), fault: rule.noPort === true ? `Port ${typeof rule.port === 'number' ? rule.port : textOf(rule.port) ?? ''} missing` : undefined });
     }
   }
   let unlooked = 0, claims = 0, silent = 0;
@@ -303,6 +312,9 @@ export function liveOf(body: unknown, release: ReleaseName, gone: boolean): Live
   };
   return { revision: fields.revision, at, objects, made, health: healthIn(fields.health, texts(fields.notJudged), podId), ...rest };
 }
+
+/** Since when nobody looked again at some object, of those that no watch tells about. */
+export const oldestRead = (body: unknown): string | undefined => [...each(members(body)?.objects, object => object.state === 'observed' && object.followed === false ? instant(object.at) : undefined)].sort()[0];
 
 /** The moments of an answer that a page tells an age of. */
 export function momentsOf(body: unknown): readonly (string | undefined)[] {

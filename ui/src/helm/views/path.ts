@@ -1,28 +1,37 @@
-import type { CanvasEdge, CanvasNode, GraphChip, GraphGroup, GraphKind, GraphLane, IconName } from '@omniviewdev/kit';
-
 import { homeOf, valueOf, type Edge, type Member, type Neighbour, type ObjectId, type ObjectRef, type ReleaseFacts } from './facts';
+import type { LayerLine, Strand } from './layers';
 import { edgeId } from './looked';
-import { glyphOf, isFailing, isPod, isWorkload, stateOf } from './objects';
-import { amount, plural, unseen } from './words';
+import { isFailing, isPod, isWorkload, stateOf } from './objects';
+import { age, amount, face, plural, unseen, type Face } from './words';
 
 // Who leads to what, from the entry of a request to what the app needs.
 
-const LANES = ['Entry', 'Services', 'Workloads', 'Needs'];
-const [ENTRY, SERVICE, WORKLOAD, NEED] = [0, 1, 2, 3];
-const kind = (label: string, glyph: IconName): GraphKind => ({ label, hue: 'gray', glyph });
-/** One hue for all of them: only trouble has a colour. */
-export const pathKinds: Readonly<Record<string, GraphKind>> = {
-  Ingress: kind('Ingress', 'globe'), Service: kind('Service', 'network'), Deployment: kind('Deployment', 'boxes'), StatefulSet: kind('StatefulSet', 'database'), DaemonSet: kind('DaemonSet', 'layers'), ReplicaSet: kind('ReplicaSet', 'layers'),
-  ReplicationController: kind('ReplicationController', 'layers'), Job: kind('Job', 'workflow'), CronJob: kind('CronJob', 'clock'), Pod: kind('Pod', 'box'),
-  ConfigMap: kind('ConfigMap', 'file-cog'), Secret: kind('Secret', 'key-round'), PersistentVolumeClaim: kind('PersistentVolumeClaim', 'hard-drive'), ServiceAccount: kind('ServiceAccount', 'user'),
-};
-/** From this many cards the list opens instead. */
-export const LISTED_FROM = 250;
-/** Needs of one kind that the same workloads have stand as one card from this many, and so do the parts that are well and that no entry leads to. */
-const NEEDS_AT = 2, QUIET_AT = 6;
-export const OTHERS = 'others';
+const lanes = ['entry', 'service', 'workload', 'need'] as const;
+export type PathLane = typeof lanes[number];
+export const laneNames: Readonly<Record<PathLane, string>> = { entry: 'Entry', service: 'Services', workload: 'Workloads', need: 'Needs' };
 
-type Path = { /** The cards that stand in the frame of the others. */ readonly others: ReadonlySet<string>; readonly nodes: readonly CanvasNode[]; readonly edges: readonly CanvasEdge[]; readonly groups: readonly GraphGroup[]; readonly lanes: readonly GraphLane[] };
+export type Tone = 'error' | 'attention' | 'unknown' | 'stale';
+export type Pip = { readonly id: ObjectId; readonly name: string; readonly state: Face };
+export type PathNode = {
+  readonly id: string; readonly lane: PathLane; readonly ref: ObjectRef; readonly title: string; readonly lines: readonly string[];
+  readonly tone?: Tone | undefined; /** What is wrong with it, or what is under way. */ readonly state?: Face | undefined;
+  /** The release that it belongs to, where that is another one. */
+  readonly of?: string | undefined;
+  readonly count?: string | undefined; /** Its Pods, the ones that fail first. */ readonly pods?: readonly Pip[] | undefined;
+  /** It stands for these. */
+  readonly fold?: readonly { readonly id: ObjectId; readonly ref: ObjectRef; readonly state: Face }[] | undefined;
+};
+/** How old a read may be before its card says so. */
+const OLD = 60_000;
+export type PathLine = LayerLine & { /** Absent where one line stands for several. */ readonly edge?: Edge | undefined };
+export type PathMap = { readonly nodes: ReadonlyMap<string, PathNode>; readonly lines: readonly PathLine[]; readonly strands: readonly Strand[]; readonly broken: number };
+
+/** From this many cards the list opens instead, and before that the parts that are well stand as one card for each kind. */
+export const LISTED_FROM = 30;
+/** So many needs of one kind that the same workloads have stand as one card, and so many parts that are well and that no entry leads to. */
+const NEEDS_AT = 3, QUIET_AT = 6;
+const FOLD = 'fold:';
+export const isFold = (id: string | undefined) => id?.startsWith(FOLD) ?? false;
 
 const isEntry = ({ kind, group }: ObjectRef) => kind === 'Ingress' && group === 'networking.k8s.io';
 const isService = ({ kind, group }: ObjectRef) => kind === 'Service' && group === '';
@@ -35,69 +44,119 @@ export function rootOf(id: ObjectId, members: ReadonlyMap<ObjectId, Member>): Ob
   while (at?.relation === 'controller' && members.has(at.owner)) at = members.get(at.owner);
   return at?.id ?? id;
 }
-
-/** The first Pod that fails, under each workload. */
-function troubles(members: readonly Member[]) {
-  const byId = new Map(members.map(item => [item.id, item])), out = new Map<ObjectId, Member>();
-  for (const pod of members) if (pod.relation === 'controller' && isPod(pod.ref) && isFailing(pod)) { const root = rootOf(pod.id, byId); if (!out.has(root)) out.set(root, pod); }
+function grouped<T>(items: readonly T[], key: (item: T) => string): Map<string, T[]> {
+  const out = new Map<string, T[]>();
+  for (const item of items) { const at = key(item), own = out.get(at); if (own) own.push(item); else out.set(at, [item]); }
   return out;
 }
-
-/** What is well and has no entry, with what only such parts need. A few of them stand on their own. */
-function quietOf(nodes: readonly CanvasNode[], edges: readonly Edge[], selected: string | undefined): ReadonlySet<string> {
-  const byId = new Map(nodes.map(node => [node.id, node])), above = new Map<string, string>();
-  const top = (id: string) => { let at = id; for (let next = above.get(at); next; next = above.get(at)) at = next; return at; };
-  for (const { from, to, kind } of edges) if (kind !== 'needs' && byId.has(from) && byId.has(to)) { const a = top(from), b = top(to); if (a !== b) above.set(b, a); }
-  const loud = new Set(nodes.flatMap(node => node.tier === ENTRY || (node.tier !== NEED && (node.status || node.state === 'unknown')) ? [top(node.id)] : []));
-  // What a person looks at comes out of the frame, with its way.
-  if (selected !== undefined && byId.has(selected)) for (const id of [selected, ...edges.flatMap(({ from, to, kind }) => kind === 'needs' && to === selected ? from : [])]) loud.add(top(id));
-  const quiet = nodes.filter(node => node.tier !== NEED && !loud.has(top(node.id)));
-  if (new Set(quiet.map(node => top(node.id))).size < QUIET_AT) return new Set();
-  const out = new Set(quiet.map(node => node.id)), users = new Map<string, boolean>();
-  for (const { from, to } of edges) if (byId.get(to)?.tier === NEED && byId.has(from)) users.set(to, (users.get(to) ?? true) && out.has(from));
-  for (const [id, only] of users) if (only && id !== selected && !byId.get(id)!.status) out.add(id);
+/** The Pods under each workload, the ones that fail first. */
+function podsOf(members: readonly Member[]) {
+  const byId = new Map(members.map(item => [item.id, item])), out = grouped(members.filter(item => item.relation === 'controller' && isPod(item.ref)), item => rootOf(item.id, byId));
+  for (const pods of out.values()) pods.sort((a, b) => Number(isFailing(b)) - Number(isFailing(a)));
   return out;
 }
+/** `web:1.2` of `registry.example.com/shop/web:1.2@sha256:…` */
+const imageName = (image: string) => image.slice(image.lastIndexOf('/') + 1).replace(/@.*/, '');
 
-/** The parts of the way that need a look come first, so that a list begins with them. */
-export function pathOf({ connection, release, members, neighbours, routes }: ReleaseFacts, edges: readonly Edge[], selected?: string): Path {
-  const failing = troubles(members), needed = new Set(edges.flatMap(edge => edge.kind === 'needs' ? edge.to : []));
-  const leads = new Set(edges.flatMap(edge => edge.kind === 'routes' ? edge.to : []));
-  const placed = [...members.filter(item => item.relation === 'manifest'), ...neighbours].filter(item => !isOver(item)).flatMap(item => {
-    const { ref } = item, own = item.relation === 'manifest';
-    const tier = isEntry(ref) ? ENTRY : isService(ref) ? own || leads.has(item.id) ? SERVICE : NEED : own && isWorkload(ref) ? WORKLOAD : needed.has(item.id) ? NEED : undefined;
-    return tier === undefined ? [] : [{ item, tier }];
-  });
-  const all = placed.map(({ item, tier }) => {
-    const { id, ref, live } = item, value = valueOf(live), pod = failing.get(id), shown = stateOf(item);
-    const unread = live.state === 'unknown' || live.state === 'denied', stale = live.state === 'stale', loud = pod ? stateOf(pod) : shown;
-    const trouble = !unread && !stale && ['attention', 'error', 'progress'].includes(loud.role) ? loud : undefined;
-    const count = value?.replicas ?? (value?.endpoints && { ready: value.endpoints.ready, desired: value.endpoints.ready + value.endpoints.notReady });
-    const chips: GraphChip[] = count ? [{ id: 'ready', text: count.desired ? `${amount(count.ready)}/${amount(count.desired)} ready` : tier === WORKLOAD ? 'Scaled to zero' : 'No endpoints', ...(tier !== WORKLOAD && !count.ready ? { tone: 'warning' as const } : {}) }] : value?.elsewhere ? [{ id: 'elsewhere', text: value.elsewhere }] : [];
+function nodesOf({ release, members, neighbours, routes, now }: ReleaseFacts, edges: readonly Edge[]): readonly PathNode[] {
+  const pods = podsOf(members), needed = new Set(edges.flatMap(edge => edge.kind === 'needs' ? edge.to : [])), leads = new Set(edges.flatMap(edge => edge.kind === 'routes' ? edge.to : []));
+  const faults = new Map(edges.flatMap(({ from, fault }) => fault ? [[from, fault] as const] : [])), runs = new Set(edges.flatMap(({ from, to, kind }) => kind === 'selects' ? [from, to] : []));
+  return [...members.filter(item => item.relation === 'manifest'), ...neighbours].filter(item => !isOver(item)).flatMap((item): PathNode | [] => {
+    const { id, ref, live } = item, own = item.relation === 'manifest', value = valueOf(live);
+    const lane = isEntry(ref) ? 'entry' : isService(ref) ? own || leads.has(id) ? 'service' : 'need' : isWorkload(ref) && (own || runs.has(id)) ? 'workload' : needed.has(id) ? 'need' : undefined;
+    if (!lane) return [];
+    const fault = faults.get(id);
+    const mine = lane === 'workload' ? pods.get(id) ?? [] : [], failing = mine.find(isFailing);
+    // A Service that picks nothing has no way on. One whose workload is scaled to zero has.
+    const idle = lane === 'service' && value?.endpoints && !value.endpoints.ready && !value.endpoints.notReady && !runs.has(id);
+    const shown = fault ? face('error', fault) : failing ? stateOf(failing) : idle ? face('attention', 'No endpoints') : stateOf(item);
+    const stale = live.state === 'stale', unread = live.state === 'denied' || (live.state === 'unknown' && live.word !== undefined);
+    const tone: Tone | undefined = unread ? 'unknown' : stale ? 'stale' : shown.role === 'error' || shown.role === 'attention' ? shown.role : undefined;
+    const loud = tone === 'error' || tone === 'attention' || (!unread && !stale && shown.role === 'progress'), ends = value?.endpoints, all = ends && ends.ready + ends.notReady;
     // Its hosts are known only where the Ingresses were read.
-    const label = tier === ENTRY && value && !routes.some(gap => !gap.namespace || gap.namespace === (ref.namespace ?? homeOf(release))) ? value.state.label : ref.name;
-    const node: CanvasNode = {
-      id, kind: ref.kind, label, tier, step: tier, visual: glyphOf(connection, ref), chips, live: true,
-      state: unread ? 'unknown' : stale ? 'last-seen' : 'present',
-      ...(tier === ENTRY && label !== ref.name ? { sublabel: ref.name } : {}),
-      ...(unread ? { stateLabel: shown.label } : stale ? { reason: `Last: ${value?.state.label ?? ''}` } : trouble ? { status: trouble, reason: trouble.label } : {}),
-      fold: { dock: false, stackAt: trouble || (unread && tier !== NEED) ? Number.MAX_SAFE_INTEGER : tier === NEED ? NEEDS_AT : 12 },
-      ...(item.relation === 'neighbour' && item.of ? { groupId: `${item.of}#${tier}` } : {}),
+    const hosts = lane === 'entry' && value && !routes.some(gap => !gap.namespace || gap.namespace === (ref.namespace ?? homeOf(release))) ? value.state.label.split(', ') : [];
+    const [image, ...others] = value?.images ?? [];
+    const lines = [
+      hosts.length > 0 && ref.name,
+      image && `${imageName(image)}${others.length ? ` +${others.length}` : ''}`,
+      lane === 'service' && (value?.elsewhere ?? (ends && (all ? `${amount(ends.ready)}/${amount(all)} ready` : !idle && 'No endpoints'))),
+      value?.others !== undefined && `+${plural(value.others, 'Pod')} of others`,
+      lane === 'need' && ref.kind,
+      value?.readAt && Date.parse(now) - Date.parse(value.readAt) >= OLD && `Read ${age(value.readAt, now)} ago`,
+      item.relation === 'neighbour' && lane === 'workload' && shown.role === 'info' && shown.label,
+      unread || loud ? shown.label : stale ? stateOf(item).label : lane === 'workload' && value?.replicas?.desired === 0 ? 'Scaled to zero' : undefined,
+    ].filter(line => typeof line === 'string');
+    return {
+      id, lane, ref, title: hosts.length ? `${hosts[0]}${hosts.length > 1 ? ` +${hosts.length - 1}` : ''}` : ref.name, lines, tone, state: loud ? shown : undefined,
+      of: item.relation === 'neighbour' ? item.of : undefined, count: value?.replicas?.desired ? `${amount(value.replicas.ready)}/${amount(value.replicas.desired)}` : undefined,
+      pods: mine.length ? mine.map(pod => ({ id: pod.id, name: pod.ref.name, state: stateOf(pod) })) : undefined,
     };
-    return { node, rank: trouble?.role === 'error' ? 0 : trouble ? 1 : unread ? 2 : 3 };
-  }).sort((a, b) => a.rank - b.rank).map(({ node }) => node);
-  const others = quietOf(all, edges, selected), nodes = all.map((node): CanvasNode => !others.has(node.id) ? node
-    // Kit gives a frame its name only where it knows all of its cards, so an unread one in it says so in its own words.
-    : { ...node, groupId: OTHERS, ...(node.state === 'unknown' ? { state: 'present', status: unseen.unknown, reason: unseen.unknown.label } : {}) });
-  const drawn = new Map(nodes.map(node => [node.id, node]));
-  const lines = edges.filter(({ from, to }) => drawn.has(from) && drawn.has(to)).map((edge): CanvasEdge => {
-    const from = drawn.get(edge.from)!, to = drawn.get(edge.to)!, broken = to.status?.role === 'error' && to.tier !== WORKLOAD;
-    return { id: edgeId(edge), from: edge.from, to: edge.to, label: { routes: 'routes to', selects: 'selects', needs: 'needs' }[edge.kind], state: to.state === 'last-seen' ? 'last-seen' : 'present',
-      // What leads back to an earlier lane says nothing of the order of the lanes.
-      role: (to.tier ?? 0) > (from.tier ?? 0) ? 'flow' : 'reference', strength: edge.named ? 'weak' : 'strong', ...(broken ? { status: { role: 'error' as const } } : {}) };
   });
-  const groups = [...new Set(nodes.flatMap(node => node.groupId ?? []))].map((id): GraphGroup => id === OTHERS ? { id, label: 'Others', kind: 'custom' } : ({ id, label: id.slice(id.startsWith(`${release.namespace}/`) ? release.namespace.length + 1 : 0, id.lastIndexOf('#')), kind: 'ownership' }));
-  return { others, nodes, edges: lines, groups, lanes: LANES.flatMap((label, tier) => nodes.some(node => node.tier === tier) ? [{ tier, label }] : []) };
+}
+
+const words: Readonly<Record<string, readonly [string, string?]>> = { Ingress: ['Ingress', 'Ingresses'], PersistentVolumeClaim: ['claim'] };
+/** The states of several, the most frequent first: `38 ready`, `2 scaled to zero`. */
+function tally(items: readonly PathNode[], states: ReadonlyMap<string, Face>) {
+  const said = [...grouped(items, ({ id }) => { const { role, label } = states.get(id)!; return role === 'healthy' ? 'ready' : label.toLowerCase(); })].sort(([, a], [, b]) => b.length - a.length);
+  return said.length === 1 ? [`All ${said[0][0]}`] : said.slice(0, 2).map(([word, { length }]) => `${amount(length)} ${word}`);
+}
+
+/** The strands of a path: what leads to one another stands in one, and the ones that need a look come first. `whole` folds nothing, for a list. */
+export function pathOf(facts: ReleaseFacts, edges: readonly Edge[], { selected, whole = false }: { readonly selected?: string | undefined; readonly whole?: boolean } = {}): PathMap {
+  const all = nodesOf(facts, edges), nodes = new Map(all.map(node => [node.id, node])), drawn = edges.filter(({ from, to }) => nodes.has(from) && nodes.has(to));
+  // ---- What stands together ----
+  const above = new Map<string, string>();
+  const top = (id: string) => { let at = id; for (let next = above.get(at); next; next = above.get(at)) at = next; return at; };
+  const join = (from: string, to: string) => { const a = top(from), b = top(to); if (a !== b) above.set(b, a); };
+  for (const { from, to, kind } of drawn) if (kind !== 'needs') join(from, to);
+  const rankOf = ({ tone, lane, state }: PathNode) => tone === 'error' ? lane === 'workload' ? 0 : 1 : tone === 'attention' || state ? 2 : tone === 'unknown' ? 3 : lane === 'entry' ? 4 : lane === 'workload' ? 5 : 6;
+  const users = grouped(drawn.filter(({ to }) => nodes.get(to)!.lane === 'need'), ({ to }) => to), ranks = new Map<string, number>();
+  const worsen = (id: string, rank: number) => { ranks.set(id, Math.min(ranks.get(id) ?? 9, rank)); };
+  for (const node of all) if (node.lane !== 'need') worsen(top(node.id), rankOf(node));
+  // What is missing makes everybody loud who needs it.
+  for (const node of all) if (node.lane === 'need' && node.tone === 'error') for (const { from } of users.get(node.id) ?? []) worsen(top(from), 1);
+  const looked = selected === undefined ? undefined : users.has(selected) ? top(users.get(selected)![0].from) : top(selected);
+  // A need stands beside the first who has it.
+  const places = new Map<string, string>();
+  for (const node of all) {
+    if (node.lane !== 'need') { places.set(node.id, top(node.id)); continue; }
+    places.set(node.id, (users.get(node.id) ?? []).map(({ from }) => top(from)).sort((a, b) => (ranks.get(a) ?? 9) - (ranks.get(b) ?? 9))[0] ?? node.id);
+  }
+
+  // ---- What folds ----
+  const states = new Map([...facts.members, ...facts.neighbours].map(item => [item.id, stateOf(item)])), into = new Map<string, string>();
+  const roots = [...new Set(places.values())], isCalm = (root: string, from: number) => { const rank = ranks.get(root) ?? 9; return rank >= from && rank !== 9 && root !== looked; };
+  const cards = (quiet: ReadonlySet<string>) => all.filter(({ id }) => !quiet.has(places.get(id)!)).length;
+  let quiet = new Set<string>();
+  if (!whole) {
+    const inner = roots.filter(root => isCalm(root, 5));
+    if (inner.length >= QUIET_AT) quiet = new Set(inner);
+    if (cards(quiet) > LISTED_FROM) quiet = new Set(roots.filter(root => isCalm(root, 4)));
+    if (quiet.size < 2) quiet = new Set();
+    for (const node of all) if (quiet.has(places.get(node.id)!)) into.set(node.id, `${FOLD}${node.lane}:${node.ref.kind}`);
+    // The needs of one kind that the same workloads have.
+    const beside = all.filter(({ id, lane, tone }) => lane === 'need' && !into.has(id) && id !== selected && tone !== 'error' && tone !== 'attention');
+    for (const some of grouped(beside, ({ id, ref }) => `${ref.kind}:${(users.get(id) ?? []).map(({ from }) => from).sort().join()}`).values()) if (some.length >= NEEDS_AT) for (const { id } of some) into.set(id, `${FOLD}${some[0].ref.kind}:${some[0].id}`);
+  }
+  const cardOf = (id: string) => into.get(id) ?? id, shown = new Map<string, PathNode>();
+  for (const [id, some] of grouped(all, node => cardOf(node.id))) {
+    const [first] = some;
+    if (!isFold(id)) { shown.set(id, first); continue; }
+    const [one, many] = words[first.ref.kind] ?? [first.ref.kind];
+    shown.set(id, { id, lane: first.lane, ref: first.ref, title: plural(some.length, one, many), lines: first.lane === 'workload' ? tally(some, states) : [], fold: some.map(({ id: item, ref }) => ({ id: item, ref, state: states.get(item) ?? unseen.unknown })) });
+  }
+
+  // ---- Lines and rows ----
+  const lines = new Map<string, PathLine>();
+  for (const edge of drawn) {
+    const from = cardOf(edge.from), to = cardOf(edge.to), id = `${from}>${to}`, before = lines.get(id), broken = edge.fault !== undefined || (nodes.get(edge.to)!.tone === 'error' && nodes.get(edge.to)!.lane !== 'workload' && nodes.get(edge.to)!.lines.includes(unseen.missing.label));
+    if (from === to) continue;
+    lines.set(id, before ? { ...before, edge: undefined, tone: before.tone === 'weak' && !edge.named ? undefined : before.tone } : { id: isFold(from) || isFold(to) ? id : edgeId(edge), from, to, edge, tone: broken ? 'broken' : edge.named ? 'weak' : undefined });
+  }
+  const strands = [...grouped([...shown.values()], node => isFold(node.id) && quiet.size && node.fold!.some(({ id }) => quiet.has(places.get(id)!)) ? FOLD : places.get(node.fold?.[0].id ?? node.id)!)]
+    .sort(([a], [b]) => (a === FOLD ? 10 : ranks.get(a) ?? 9) - (b === FOLD ? 10 : ranks.get(b) ?? 9))
+    .map(([id, some]): Strand => ({ id, cells: Object.fromEntries(lanes.map(lane => [lane, some.filter(node => node.lane === lane).sort((a, b) => rankOf(a) - rankOf(b)).map(node => node.id)])) }));
+  return { nodes: shown, lines: [...lines.values()], strands, broken: all.filter(({ tone }) => tone === 'error').length };
 }
 
 /** `3/4 ready · 2 Services · 1 without Pods · 1 missing` */

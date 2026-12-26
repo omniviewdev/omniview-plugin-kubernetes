@@ -180,5 +180,3 @@ export function interval(from: string, to: string, now = from) {
   const times = `${clock(from, true)} – ${clock(to, true)}`;
   return isSameDay(from, now) ? times : `${day.format(Date.parse(from))}, ${times}`;
 }
-
-export const nouns = { node: { noun: 'resource', plural: 'resources' }, edge: { noun: 'connection', plural: 'connections' } };

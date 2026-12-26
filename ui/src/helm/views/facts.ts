@@ -85,6 +85,8 @@ export type LiveObject = {
   readonly readAt?: string | undefined;
   readonly created?: string | undefined;
   readonly replicas?: { readonly ready: number; readonly desired: number } | undefined;
+  /** Of a workload: what its containers run. */
+  readonly images?: readonly string[] | undefined;
   readonly pod?: {
     readonly ready: boolean; readonly node?: string | undefined; readonly restarts?: number | undefined;
     /** Needs its own cluster-wide read of nodes, so it is often missing. */
@@ -94,6 +96,8 @@ export type LiveObject = {
   readonly endpoints?: { readonly ready: number; readonly notReady: number } | undefined;
   /** Of a Service that is a name in the DNS: where it leads. It has no endpoints. */
   readonly elsewhere?: string | undefined;
+  /** Of a Service: how many of its Pods the release did not bring. */
+  readonly others?: number | undefined;
   /** Of a disruption budget: how many Pods it keeps. */
   readonly keeps?: string | undefined;
   readonly facts?: readonly Fact[] | undefined;
@@ -128,6 +132,8 @@ export type Edge = {
   readonly named?: boolean | undefined;
   /** The field that says so: `spec.rules[0]`. */
   readonly field: string;
+  /** Why nothing gets through: `Port 8081 missing`. */
+  readonly fault?: string | undefined;
 };
 /** A part that has no answer. `namespace` is set where others of its kind have one. */
 export type Gap = { readonly namespace?: string | undefined; readonly why: Unanswered };

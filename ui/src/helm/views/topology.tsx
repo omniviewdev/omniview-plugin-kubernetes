@@ -1,5 +1,5 @@
-import { Button, DataTable, EmptyState, GraphCanvas, InspectorPanel, MiddleEllipsis, Notice, SegmentedControl, Text, TimeAxis, ToolbarToggle, Tree, tip, type DataTableColumn, type GraphView, type IconName, type TimeBand, type TimeInstant, type TreeNode } from '@omniviewdev/kit';
-import { Fragment, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Button, DataTable, EmptyState, InspectorPanel, MiddleEllipsis, Notice, SegmentedControl, Text, TimeAxis, ToolbarToggle, Tree, tip, type DataTableColumn, type IconName, type TimeBand, type TimeInstant, type TreeNode } from '@omniviewdev/kit';
+import { Fragment, useMemo, useState, type ReactNode } from 'react';
 
 import { hasState } from './contents';
 import { coverageLine, homeOf, isUnanswered, match, nameOf, valueOf, whyNot, type Edge, type Member, type Neighbour, type ReleaseAct, type ReleaseFacts, type ReleaseViewProps, type Unanswered } from './facts';
@@ -8,9 +8,10 @@ import { lostFace, MemberInspector, NeighbourInspector, ReleaseInspector } from 
 import { glyphOf, isFailing, isIssue, isPod, isWorkload, releaseGlyph, stateOf, rolloutOf, titleOf, podStatus, podTail, stateWidth, runsPod } from './objects';
 import { Age, CopyRequest, NoContents, PodName, Unknown, Word } from './parts';
 import { headFace } from './standing';
-import { LISTED_FROM, OTHERS, pathKinds, pathLine, pathOf, rootOf } from './path';
+import { isFold, LISTED_FROM, pathLine, pathOf, rootOf } from './path';
+import { Connections, FoldInspector, PathGraph, PathList } from './pathMap';
 import styles from './views.module.css';
-import { amount, accessRequest, attemptWord, nouns, plural, rev, revRange, type Face } from './words';
+import { amount, accessRequest, attemptWord, plural, rev, revRange, type Face } from './words';
 
 type Lens = 'ownership' | 'path' | 'placement';
 const lenses: readonly { readonly value: Lens; readonly label: string; readonly icon: IconName }[] = [
@@ -160,51 +161,14 @@ function placementLine({ members, pods: looked }: ReleaseFacts) {
 
 // ---- Path ----
 
-/** The least room, in pixels, in which the names on the cards of a lane can be read. */
-const LANE_WIDTH = 136, LEAST_HEIGHT = 320;
 /** Somebody looked, and there is nothing that runs or that leads anywhere. */
 const NoPath = () => <EmptyState icon="route" title="No workloads" />;
-function Path({ facts, act, edges, on, selected, select, animate }: { readonly facts: ReleaseFacts; readonly act: ReleaseAct; readonly edges: readonly Edge[]; readonly on: string | undefined; readonly selected: string | undefined; readonly select: (id: string | undefined) => void; readonly animate: boolean }) {
-  const { release, members, neighbours } = facts;
-  const drawn = useMemo(() => pathOf(facts, edges, selected), [facts, edges, selected]);
-  const [chosen, setView] = useState<GraphView>(), [folded, setFolded] = useState<Readonly<Record<string, boolean>>>({ [OTHERS]: true });
-  const { others, groups, ...graph } = drawn, closed = !!folded[OTHERS];
-  const pick = usePress(select);
-  // Kit fits a drawing into its pane. In a small one, as in a window at 200 %, nobody could read a name.
-  const pane = useRef<HTMLDivElement>(null), [small, setSmall] = useState(false), width = drawn.lanes.length * LANE_WIDTH;
-  useLayoutEffect(() => {
-    const element = pane.current;
-    if (!element) return undefined;
-    const measure = () => { setSmall(element.clientWidth > 0 && (element.clientWidth < width || element.clientHeight < LEAST_HEIGHT)); };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => { observer.disconnect(); };
-  }, [width]);
-  if (!drawn.nodes.length) return <NoPath />;
-  const line = edges.some(edge => edgeId(edge) === on) ? on : undefined;
-  return <div ref={pane} className={styles.pane}><GraphCanvas state="ready" label={`Path of ${release.name}`} layout="flow" direction="right" kinds={pathKinds} nouns={nouns} {...graph} groups={groups.map(group => ({ ...group, collapsed: !!folded[group.id] }))} onCollapse={(id, collapsed) => { setFolded({ ...folded, [id]: collapsed }); }} animate={animate}
-    view={chosen ?? (small || graph.nodes.length - (closed ? others.size : 0) > LISTED_FROM ? 'list' : 'graph')} onViewChange={setView}
-    // Kit keeps the camera while a graph changes. A new number of cards is a new drawing, so none of them lands outside it.
-    fit={`path:${graph.nodes.length}`} selectedId={selected} selectedEdgeId={line} onSelect={pick} onSelectEdge={pick} onActivate={id => { openIf([...members, ...neighbours].find(item => item.id === id), act); }} /></div>;
-}
 /** `Routes in team-b`, where the other namespaces have an answer. */
 const Gaps = ({ facts: { routes, services, needs } }: { readonly facts: ReleaseFacts }) => [...routes.map(gap => ({ kind: 'Routes', ...gap })), ...services.map(gap => ({ kind: 'Services', ...gap })), ...needs.map(gap => ({ kind: 'Needs', ...gap }))].map(({ kind, namespace, why }) =>
   <Fragment key={`${kind}/${namespace ?? ''}`}><Text tone="muted">{namespace ? `${kind} in ${namespace}` : kind}</Text><Unknown word why={whyNot(why)} /></Fragment>);
-/** Kit takes back the card when it gives a connection, and the other way round. Both have one address here, so one press is one change. */
-function usePress(select: (id: string | undefined) => void) {
-  const pressed = useRef<{ id?: string | undefined }>(undefined);
-  return (id: string | undefined) => {
-    if (!pressed.current) {
-      pressed.current = {};
-      queueMicrotask(() => { const last = pressed.current?.id; pressed.current = undefined; select(last); });
-    }
-    if (id !== undefined) pressed.current.id = id;
-  };
-}
 function EdgeInspector({ edge, lost, facts: { members, neighbours } }: { readonly edge: Edge; readonly lost?: Looked['lost']; readonly facts: ReleaseFacts }) {
   const end = (id: string) => { const member = [...members, ...neighbours].find(item => item.id === id); return member ? titleOf(member.ref) : id; };
-  return <InspectorPanel title="Connection" icon="link" status={lost && lostFace(lost)} meta={{ routes: 'Routes to', selects: 'Selects', needs: 'Needs' }[edge.kind]} rows={[{ label: 'From', value: end(edge.from) }, { label: 'To', value: end(edge.to) }, { label: 'Proof', value: edge.named ? 'Named' : 'Declared' }, { label: 'Field', value: edge.field, mono: true }]} />;
+  return <InspectorPanel title="Connection" icon="link" status={lost && lostFace(lost)} meta={{ routes: 'Routes to', selects: 'Selects', needs: 'Needs' }[edge.kind]} rows={[{ label: 'From', value: end(edge.from) }, { label: 'To', value: end(edge.to) }, { label: 'Proof', value: edge.named ? 'Named' : 'Declared' }, { label: 'Field', value: edge.field, mono: true }]} notice={edge.fault ? { tone: 'error', title: edge.fault, message: '' } : undefined} />;
 }
 
 // ---- The view ----
@@ -232,14 +196,23 @@ export function Topology({ facts, act, params, looked, time, extra, opened, onOp
   const count = failing.filter(item => isPod(item.ref) || item.relation === 'hook' || !failing.some(other => other.relation === 'controller' && isBelow(other, item, members))).length;
   const lost = looked?.lost, seen = lost && looked.object, seenHere = seen && (seen.relation !== 'neighbour' || lens === 'path') ? seen : undefined, seenLine = lost && lens === 'path' ? looked.edge : undefined;
   // Under the name of one that is gone there can be another. Nobody chose that one.
-  const chosen = !lost && on !== undefined && (on === RELEASE || on === HOOKS || on.startsWith('kind:') || members.some(item => item.id === on) || (lens === 'path' && neighbours.some(item => item.id === on))) ? on : undefined;
-  const focus = chosen ?? firstOf(facts);
+  const chosen = !lost && on !== undefined && (on === RELEASE || on === HOOKS || on.startsWith('kind:') || (lens === 'path' && isFold(on)) || members.some(item => item.id === on) || (lens === 'path' && neighbours.some(item => item.id === on))) ? on : undefined;
+  const byId = useMemo(() => new Map(members.map(item => [item.id, item])), [members]);
+  // A Pod stands on the card of what runs it.
+  const first = chosen ?? firstOf(facts), root = rootOf(first, byId);
+  const map = useMemo(() => lens === 'path' && edges ? pathOf(facts, edges, { selected: root }) : undefined, [lens, facts, edges, root]);
+  // Every workload can be well while its path is broken.
+  const placed = map && !chosen && !valueOf(health)?.failing.length ? map.strands.flatMap(({ cells }) => Object.values(cells).flat()) : [];
+  const broken = placed.find(id => map?.nodes.get(id)?.tone === 'error') ?? placed.find(id => map?.nodes.get(id)?.tone === 'attention');
+  const focus = broken ?? first, card = broken ?? root;
+  const [asList, setAsList] = useState<boolean>(), listed = asList ?? (map !== undefined && map.nodes.size > LISTED_FROM);
   const member = seenHere ? seenHere.relation === 'neighbour' ? undefined : seenHere : members.find(item => item.id === focus);
   const neighbour = seenHere?.relation === 'neighbour' ? seenHere : neighbours.find(item => item.id === focus);
   const line = seenLine ?? (lens === 'path' ? edges?.find(item => edgeId(item) === on) : undefined);
+  const open = (id: string) => { openIf([...members, ...neighbours].find(item => item.id === id), act); };
+  const near = lens === 'path' && edges && !lost ? <Connections key={card} facts={facts} edges={edges} id={card} select={select} /> : undefined;
+  const fold = map?.nodes.get(focus);
   const marked = lost ? undefined : focus;
-  // A Pod stands on the card of what runs it.
-  const inPath = chosen && rootOf(chosen, new Map(members.map(item => [item.id, item])));
   const past = time?.past !== undefined, gap = valueOf(facts.pods)?.gap;
   const [refused] = coverage.denied;
   const stored = members.length > 0 && isUnanswered(health) && health.state !== 'denied' && !hasState(members);
@@ -257,21 +230,23 @@ export function Topology({ facts, act, params, looked, time, extra, opened, onOp
       </div>
     </div>
     {time?.gap && <Notice tone="warning" title={time.gap.title}>{time.gap.text}</Notice>}
-    {onExtra ? onExtra.lane : lens === 'path' && edges ? <div className={styles.group}><Text>{pathLine(facts)}</Text><Gaps facts={facts} /></div>
+    {onExtra ? onExtra.lane : lens === 'path' && edges ? <div className={styles.group}><Text>{pathLine(facts)}</Text>{map && map.broken > 0 && <Word face={{ role: 'error', label: `${amount(map.broken)} broken` }} />}<Gaps facts={facts} />
+        {map && map.nodes.size > 0 && <div className={styles.push}><SegmentedControl label="View" value={listed ? 'list' : 'map'} onValueChange={next => { setAsList(next === 'list'); }} options={[{ value: 'map', label: 'Map', icon: 'waypoints' }, { value: 'list', label: 'List', icon: 'list' }]} /></div>}</div>
       : lens === 'placement' && pods.length ? <div className={styles.group}><Text>{placementLine(facts)}</Text>{gap && <Unknown word why={whyNot(gap)} />}</div> : null}
     <div className={styles.split}>
       <div className={styles.view}>
         {onExtra ? onExtra.view
           : lens === 'ownership' ? <Ownership facts={facts} act={act} problems={problems} selected={marked} select={select} opened={opened} onOpened={onOpened} />
           : lens === 'placement' ? <Placement facts={facts} act={act} problems={problems} selected={marked} select={select} />
-          : edges ? <Path facts={facts} act={act} edges={edges} on={on} selected={inPath} select={select} animate={!past} />
+          : edges && map ? !map.nodes.size ? <NoPath /> : listed ? <PathList facts={facts} edges={edges} select={select} open={open} /> : <PathGraph facts={facts} map={map} on={on} card={lost ? undefined : map.nodes.has(card) ? card : undefined} pod={marked} select={select} open={open} />
           : match(facts.path, { known: () => <NoPath />, stale: () => <NoPath />, absent: () => <NoPath />,
             denied: needs => <NotAnswered fact={{ state: 'denied', needs }} what="Path" facts={facts} act={act} />, unknown: reason => <NotAnswered fact={{ state: 'unknown', reason }} what="Path" facts={facts} act={act} /> })}
       </div>
       <aside className={styles.inspector} aria-label="Selected resource">
         {onExtra ? onExtra.inspector : line ? <EdgeInspector edge={line} lost={seenLine && lost} facts={facts} />
-          : member ? <MemberInspector key={member.id} member={member} lost={seenHere && lost} facts={facts} act={act} />
-          : neighbour ? <NeighbourInspector key={neighbour.id} neighbour={neighbour} lost={seenHere && lost} facts={facts} act={act} />
+          : member ? <MemberInspector key={member.id} member={member} lost={seenHere && lost} facts={facts} act={act} beside={near} />
+          : neighbour ? <NeighbourInspector key={neighbour.id} neighbour={neighbour} lost={seenHere && lost} facts={facts} act={act}>{near}</NeighbourInspector>
+          : fold?.fold ? <FoldInspector node={fold} connection={facts.connection} select={select} />
           : focus === HOOKS ? <InspectorPanel title="Hooks" icon="workflow" meta={rev(head.number)} rows={members.flatMap(item => item.relation === 'hook' ? [{ label: item.ref.name, value: item.hook.status }] : [])} />
           : <ReleaseInspector facts={facts} act={act} />}
       </aside>

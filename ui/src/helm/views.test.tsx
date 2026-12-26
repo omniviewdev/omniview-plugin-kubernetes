@@ -796,7 +796,7 @@ describe('what a revision changed', () => {
 
 describe('the objects of a release', () => {
   it('have the glyph that the window has for their kind, in the list, the tree and the graph', () => {
-    const facts = base(), service = facts.members.find(({ ref }) => ref.kind === 'Service')!;
+    const facts = base();
     const drawn: ReleaseFacts = { ...facts, connection: { ...connection, objectVisual: ({ kind }) => `type:${kind}` }, members: [...facts.members, pod], path: known([]) };
     const asked = new Set<string>();
     const source = { get(key: string) { asked.add(key); return undefined; }, subscribe: () => () => undefined };
@@ -819,6 +819,14 @@ describe('the objects of a release', () => {
     // Nothing of the release, so its lists do not have it.
     expect(at(id, 'resources')).toBe('');
     expect(at(id, 'ownership')).not.toContain('a.example');
+  });
+  it('of a path begin with what is broken in it, also where every workload is well', () => {
+    const facts = base(), service = facts.members.find(({ ref }) => ref.kind === 'Service')!, gone: Neighbour = { id: '/Service//gone', ref: { group: '', kind: 'Service', name: 'gone' }, relation: 'neighbour', live: { state: 'absent', expected: true } };
+    const front: Neighbour = { id: 'front', ref: { group: 'networking.k8s.io', kind: 'Ingress', name: 'front' }, relation: 'neighbour', live: known({ state: { role: 'info', label: 'a.example' } }) };
+    const well: ReleaseFacts = { ...facts, health: known({ word: 'Ready', failing: [] }) as unknown as ReleaseFacts['health'], neighbours: [front, gone], path: known([{ from: front.id, to: service.id, kind: 'routes', field: 'spec.rules[0]' }, { from: front.id, to: gone.id, kind: 'routes', field: 'spec.rules[1]' }]) };
+    topology(well, 'path');
+    expect(document.querySelector('[aria-label="Selected resource"]')?.textContent).toMatch(/^gone/);
+    expect(document.querySelector('[data-node] > [aria-pressed="true"]')?.getAttribute('aria-label')).toBe('Service, gone, Missing');
   });
   it('are listed with what runs Pods first where nothing is wrong', () => {
     const members = lived(base(), known({ state: { role: 'info', label: 'Present' } })).members;

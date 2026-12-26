@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
@@ -137,6 +138,16 @@ func anOpenReleaseFollows(t *testing.T) {
 	if counts, _ := server.Requests(); len(counts) != 0 {
 		t.Errorf("a change cost %v", counts)
 	}
+
+	// No watch tells that a ConfigMap is gone. Somebody who opens the release has it read again.
+	server.Object("/api/v1/namespaces/payments/configmaps/settings", nil)
+	time.Sleep(time.Minute)
+	reader.Touch("payments", "checkout")
+	eventually(t, "the ConfigMap is still there", func() bool {
+		<-poked
+		got, err = session.Read(t.Context(), false)
+		return err == nil && slices.ContainsFunc(got.State.Objects, func(o manifests.LiveObject) bool { return o.Kind == "ConfigMap" && o.State == manifests.Absent })
+	})
 	session.Close()
 	eventually(t, "a watch is left", func() bool { return server.Watches() == 0 })
 }

@@ -17,6 +17,8 @@ const maxQueries = 48
 const (
 	firstAgain = 2 * time.Second
 	lastAgain  = time.Minute
+	// recent is an answer that is not asked for again.
+	recent = 10 * time.Second
 )
 
 // Session follows the live state of one Set: its objects, their Pods, and what stands around them. It ends
@@ -37,6 +39,45 @@ type Session struct {
 	timer *time.Timer
 	due   time.Time
 	pause time.Duration
+	// doubt are the objects that are read by name again, because a workload that names them has a new problem. all says that everything is.
+	doubt map[usedKey]bool
+	all   bool
+}
+
+// Recheck has the next Read ask again for what no watch tells about, unless that is quite new. Somebody opened a page.
+func (s *Session) Recheck() { s.all = true }
+
+// again reads what no watch tells about and what can have changed.
+func (s *Session) again(ctx context.Context) {
+	var ask []*LiveObject
+	for i := range s.live.Objects {
+		o := &s.live.Objects[i]
+		if o.State == Observed && !s.follows(o) && (s.doubt[usedKey{o.Kind, o.Namespace, o.Name}] || s.all && time.Since(o.At) >= recent) {
+			ask = append(ask, o)
+		}
+	}
+	s.all, s.doubt = false, nil
+	readObjects(ctx, s.from, s.live.Set.Owner, ask)
+}
+
+// suspect notes what a workload names when it has a problem that it did not have before.
+func (s *Session) suspect(before map[string]LiveObject, objects []LiveObject) {
+	for i := range objects {
+		o := &objects[i]
+		last, known := before[o.ID]
+		if !known || o.Cause == nil || !o.Cause.Problem || last.Cause != nil && last.Cause.Reason == o.Cause.Reason && last.Cause.Pod == o.Cause.Pod {
+			continue
+		}
+		for _, use := range o.Uses {
+			if s.doubt == nil {
+				s.doubt = make(map[usedKey]bool)
+			}
+			s.doubt[usedKey{use.Kind, use.Namespace, use.Name}] = true
+		}
+	}
+	if s.doubt != nil {
+		s.poke()
+	}
 }
 
 // OpenSession calls poke when Read can answer something new. pause says how long to wait before a watch that
@@ -105,6 +146,7 @@ func (s *Session) Read(ctx context.Context, set Set, fresh bool) (State, error) 
 			return State{}, ctx.Err()
 		}
 	}
+	s.again(ctx)
 	if s.askAgain(ctx, fresh); ctx.Err() != nil {
 		s.live.Objects = nil
 		return State{}, ctx.Err()
@@ -126,9 +168,11 @@ func (s *Session) Read(ctx context.Context, set Set, fresh bool) (State, error) 
 			out.At = o.At
 		}
 	}
+	before := s.before
 	s.before = remember(out.Objects)
 	if !s.rollout { // It follows nothing of that.
 		out.Around = s.board.around(out.Objects, s.read.of(out.Objects), set.Owner)
+		s.suspect(before, out.Objects)
 	}
 	out.judge()
 	return out, nil

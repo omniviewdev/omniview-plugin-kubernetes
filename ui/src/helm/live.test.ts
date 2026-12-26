@@ -75,6 +75,16 @@ describe('the path of a release', () => {
     expect(pathOf(answer(objects, { services: listed(item(behind, { workloads: [] })) }))).toEqual([{ from: '/Service//web', to: web, kind: 'selects', field: 'endpoints[].targetRef' }]);
   });
 
+  it('says why a connection carries nothing, and what others run behind a Service', () => {
+    const live = answer(objects, {
+      services: listed(item(known({ ready: 1, notReady: 1, pods: [] }), { workloads: [web], noPort: [{ workload: web, port: 'metrics' }], others: [{ kind: 'Deployment', name: 'canary', uid: 'c', claimedBy: 'edge/canary', pods: 1, ready: 0 }] })),
+      ingresses: listed({ name: 'front', namespace: 'shop', claimedBy: 'shop/gateway', hosts: ['a.example'], services: ['web'], rules: [{ index: 0, service: 'web', port: 80, there: true }, { index: 1, service: 'web', port: 8081, there: true, noPort: true }], addresses: 1 }),
+    });
+    expect(pathOf(live)?.map(({ to, field, fault }) => [to, field, fault])).toEqual([[web, 'spec.selector', 'Port metrics missing'], ['apps/Deployment//canary', 'spec.selector', undefined], ['/Service//web', 'spec.rules[1]', 'Port 8081 missing']]);
+    expect(live.neighbours.find(({ ref }) => ref.name === 'canary')).toMatchObject({ of: 'edge/canary', live: { value: { state: { role: 'attention', label: '0/1 ready here' } } } });
+    expect(live.objects.get('/Service//web')).toMatchObject({ value: { others: 1 } });
+  });
+
   it('comes from an Ingress of another release, which is no object of this one', () => {
     const rules = [{ index: 0, host: 'a.example', paths: 2, service: 'web', there: true }, { index: 0, host: 'a.example', paths: 1, service: 'theirs', there: true }];
     const live = answer(objects, { ingresses: listed({ name: 'front', namespace: 'shop', claimedBy: 'shop/gateway', hosts: ['a.example'], services: ['web'], rules, addresses: 1 }) });
