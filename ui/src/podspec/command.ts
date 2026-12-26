@@ -87,9 +87,9 @@ const SHAPE = new RegExp(SHAPES.map(({ source }) => source).join('|'), 'i');
 const DATABASE = /(?<![^\s@])[^\s@]+(?=@(?:tcp|udp|unix)\()/;
 const DATABASES = new RegExp(DATABASE.source, 'g');
 const USER = /^.*?[^:/]:(?=.)/;
-/** And a name that is given something: `NAME=x`, `NAME: x`, `"name": "x"`, or `--name x`. What it is given begins with anything but `$`, which names a variable; the word after a flag is no long flag. The name is the rule of every name. */
+/** And a name that is given something: `NAME=x`, `NAME: x`, `"name": "x"` (also where that JSON stands in a JSON string, its quotes escaped), or `--name x`. What it is given begins with anything but `$`, which names a variable; the word after a flag is no long flag. The name is the rule of every name. */
 const NAMED = [
-  /(?<![\w./-])-{0,2}([A-Za-z_][\w.-]*)["']?\s*[=:]\s*(?=["']?[^\s"'$;&|,}])/g,
+  /(?<![\w./-])-{0,2}([A-Za-z_][\w.-]*)(?:\\*["'])?\s*[=:]\s*(?=(?:\\*["'])?(?!\\["'])[^\s"'$;&|,}])/g,
   /(?<!\S)--?([A-Za-z][\w.-]*)[ \t]+(?=["']?(?!--|-[A-Za-z](?![\w]))[^\s"'$;&|])/g,
 ];
 
@@ -97,7 +97,7 @@ const saysSecret = (text: string): boolean =>
   SHAPE.test(text) || USER.test(DATABASE.exec(text)?.[0] ?? '') || NAMED.some((named) => Array.from(text.matchAll(named)).some(([, name = '']) => holdsCredential(name)));
 
 /** What a name is given in a sentence: up to the next space, quote or separator. */
-const GIVEN = /(["']?)[^\s"'&;|,}]+/y;
+const GIVEN = /((?:\\*["'])?)(?:(?!\\["'])[^\s"'&;|,}])+/y;
 
 /** How much of a long text is read: what a termination message may be. */
 const READ = 4096;

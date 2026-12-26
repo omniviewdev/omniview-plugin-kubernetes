@@ -1,7 +1,7 @@
 import { useSignalEvents, type HostRecord, type SignalEventRow } from '@omniviewdev/runtime/ui/v2';
 import { createElement, Fragment, useEffect, useMemo, useState } from 'react';
 
-import { podDetail } from '../../pod/data/object';
+import { podDetail, type ContainerStatusDetail } from '../../pod/data/object';
 import { useCrashWords } from '../../pod/logs/lastLines';
 import { useMakingProblem } from '../../pod/overview/making';
 import { probed, useProbeWords } from '../../pod/overview/probes';
@@ -47,8 +47,10 @@ function owns(kind: WorkloadShape['kind'], name: string, uid: string | undefined
   return hash !== undefined && owners.some((owner) => owner.kind === 'ReplicaSet' && owner.name === `${name}-${hash}`);
 }
 
-/** How long what was wrong with a Pod stays on the page after its status stops saying it: a container that keeps crashing runs for a few seconds between, and the table does not come and go with it. */
+// What a crashed container left stays on the page while it runs again, so that the table does not come and go with a container that keeps crashing: for HOLD while the workload is still not all there, and for HOLD_WELL where
+// its own status says that it is, and then only for a container that has crashed more than once. Nothing else is held: the rest is over when the status says so.
 const HOLD = 60_000;
+const HOLD_WELL = 15_000;
 
 /** A Pod of the workload and what its own status says of it. */
 type Made = {
@@ -86,33 +88,37 @@ function podOf(record: HostRecord, rollout: string | undefined, now: number): Ma
 const tells = (a: Failing, b: Failing): number =>
   Number(a.over) - Number(b.over) || Number(b.current) - Number(a.current) || Number(b.problem.role === 'error') - Number(a.problem.role === 'error') || b.made - a.made || a.name.localeCompare(b.name);
 
-/** What was last wrong with a Pod, and since when its status has not said it. */
+/** What a crashed container left of a Pod, and since when its status has not said it. */
 type Seen = { readonly problem: Problem; readonly lost?: number | undefined };
 
 const NOTHING_SEEN: ReadonlyMap<string, Seen> = new Map();
 
-/** When the container of a remembered problem last stopped, or when it was last said to be wrong. */
-function stoppedAt({ record }: Made, container: string, lost: number): number {
-  const { containerStatuses = [] } = podDetail(record).status;
-  const at = Date.parse(containerStatuses.find(({ name }) => name === container)?.lastState?.terminated?.finishedAt ?? '');
-  return Number.isFinite(at) ? at : lost;
+function containerOf(record: HostRecord, container: string): ContainerStatusDetail | undefined {
+  const { containerStatuses = [], initContainerStatuses = [] } = podDetail(record).status;
+  return [...initContainerStatuses, ...containerStatuses].find(({ name }) => name === container);
 }
 
-/** What is wrong with each Pod now, and what was until a moment ago, of the Pods that are still there. Of a workload that is well again, what is over is history. The same map while nothing changed. */
+/** When a container last stopped. */
+function stoppedAt(record: HostRecord, container: string): number | undefined {
+  const status = containerOf(record, container);
+  const at = Date.parse((status?.state?.terminated ?? status?.lastState?.terminated)?.finishedAt ?? '');
+  return Number.isFinite(at) ? at : undefined;
+}
+
+/** Over for good, of a workload that is well: the Pod says so itself (one whose status is behind the workload's is not yet heard) and its container crashed no more than once. */
+const healed = (pod: Made, container: string, said: Problem | undefined): boolean => pod.over || (said === undefined && (containerOf(pod.record, container)?.restartCount ?? 0) < 2);
+
+/** What the crashed containers of each Pod left, of the Pods that are still there. The same map while nothing changed. */
 function held(before: ReadonlyMap<string, Seen>, pods: readonly (Made & { readonly problem: Problem | undefined })[], now: number, well: boolean): ReadonlyMap<string, Seen> {
   const next = new Map<string, Seen>();
   let same = true;
   for (const pod of pods) {
     const was = before.get(pod.uid);
-    if (well && pod.over) {
-      same &&= was === undefined;
-      continue;
-    }
-
-    if (pod.problem !== undefined) {
-      next.set(pod.uid, was !== undefined && was.lost === undefined && was.problem === pod.problem ? was : { problem: pod.problem });
-    } else if (was !== undefined && now - (was.lost ?? now) < HOLD) {
-      next.set(pod.uid, was.lost === undefined ? { problem: { ...was.problem, meta: undefined, at: stoppedAt(pod, was.problem.key, now) }, lost: now } : was);
+    const crashed = pod.problem !== undefined && pod.problem.key === pod.found.crashed ? pod.problem : undefined;
+    if (!well && crashed !== undefined) {
+      next.set(pod.uid, was !== undefined && was.lost === undefined && was.problem === crashed ? was : { problem: crashed });
+    } else if (was !== undefined && !(well && healed(pod, was.problem.key, crashed)) && now - (was.lost ?? now) < (well ? HOLD_WELL : HOLD)) {
+      next.set(pod.uid, was.lost === undefined ? { problem: was.problem, lost: now } : was);
     }
 
     same &&= next.get(pod.uid) === was;
@@ -131,10 +137,13 @@ function rest(failing: readonly Failing[]): Problem {
   return { key: 'more', word: `${failing.length.toLocaleString('en-US')} more`, role: 'info', subject: 'Pods', detail: [...words].map(([word, many]) => `${many.toLocaleString('en-US')} ${word}`).join(', ') };
 }
 
-const podRow = (name: string, problem: Problem, namespace: string, resolve: Resolve | undefined): Problem => {
+/** The last column of a row of a Pod is an age alone: how its container ended stands before the message. */
+function podRow({ name, record }: Made, { meta, detail, ...problem }: Problem, namespace: string, resolve: Resolve | undefined): Problem {
   const to = resolve?.({ kind: podDefinition.kind, name, namespace });
-  return { ...problem, key: `pod:${name}`, subject: name, ...(to === undefined ? {} : { to }) };
-};
+  const said = [meta, detail].filter((part) => part !== undefined).join(' \u00b7 ');
+  const at = stoppedAt(record, problem.key);
+  return { ...problem, key: `pod:${name}`, subject: name, ...(to === undefined ? {} : { to }), ...(said === '' ? {} : { detail: said }), ...(at === undefined ? {} : { at }) };
+}
 
 /** What the cluster refused, without the name of the object it would not make: the reason is at the end of the sentence, where a row cuts it off. The whole sentence is the row's note. */
 const refusal = (message: string | undefined): string | undefined => message?.slice(message.indexOf('is forbidden: ') < 0 ? 0 : message.indexOf('is forbidden: ') + 'is forbidden: '.length);
@@ -228,10 +237,11 @@ export function workloadProblem({ kind, wanted, broken, faults }: WorkloadShape)
     // Some problems are problems only once they have lasted, and a remembered one only for so long: one timer to the next such moment.
     const [waited, setWaited] = useState(0);
     const rollout = rolledOut(status);
-    const { pods, now } = useMemo(() => {
+    // The time is read again when the workload says otherwise of itself: what is held is held from then.
+    const { pods, now, well } = useMemo(() => {
       const at = Math.max(waited, Date.now());
-      return { pods: asking ? records?.filter((pod) => owns(kind, name, uid, pod)).map((record) => podOf(record, rollout, at)) : undefined, now: at };
-    }, [asking, records, name, uid, rollout, waited]);
+      return { pods: asking ? records?.filter((pod) => owns(kind, name, uid, pod)).map((record) => podOf(record, rollout, at)) : undefined, now: at, well: !unwell };
+    }, [asking, records, name, uid, rollout, waited, unwell]);
 
     // A Pod that is being made says nothing of itself: the cluster's warnings of it do.
     const making = useMemo(() => (pods ?? []).filter((pod) => pod.found.making !== undefined).slice(0, SHOWN), [pods]);
@@ -239,13 +249,13 @@ export function workloadProblem({ kind, wanted, broken, faults }: WorkloadShape)
     const said = useMemo(
       () =>
         (pods ?? []).map((pod) => {
-          // A container that stopped says most: its row stands for the Pod.
-          const own = pod.found.problems.find(({ key }) => key === pod.found.crashed) ?? pod.found.problems[0];
+          // Why the Pod itself was ended (evicted) goes before how its containers ended; else a container that stopped says most.
+          const own = pod.found.problems.find(({ key }) => key === 'pod') ?? pod.found.problems.find(({ key }) => key === pod.found.crashed) ?? pod.found.problems[0];
           return { ...pod, problem: own ?? (pod.found.making === undefined ? undefined : warned.get(pod.uid)) };
         }),
       [pods, warned],
     );
-    const remembered = pods === undefined ? before : held(before, said, now, !unwell);
+    const remembered = pods === undefined ? before : held(before, said, now, well);
     if (seen.of !== of || remembered !== seen.pods) {
       setSeen({ of, pods: remembered });
     }
@@ -255,18 +265,20 @@ export function workloadProblem({ kind, wanted, broken, faults }: WorkloadShape)
         said
           .filter((pod) => unwell || !pod.over)
           .flatMap((pod): Failing[] => {
-            const problem = pod.problem ?? remembered.get(pod.uid)?.problem;
+            // Of a workload that is well, only what is held is told: what its Pods still say of the past is for their own pages.
+            const kept = remembered.get(pod.uid)?.problem;
+            const problem = unwell ? pod.problem ?? kept : kept;
             // What the status no longer says is told as it was, with the log of the container it was said of.
-            const found = pod.problem === undefined && problem !== undefined ? { ...pod.found, problems: [problem], crashed: problem.key } : pod.found;
+            const found = problem !== undefined && problem !== pod.problem ? { ...pod.found, problems: [problem], crashed: problem.key } : pod.found;
             return problem === undefined ? [] : [{ ...pod, found, problem }];
           })
           .sort(tells),
       [said, remembered, unwell],
     );
     const due = useMemo(() => {
-      const moments = [...(pods ?? []).flatMap((pod) => pod.found.due ?? []), ...[...remembered.values()].flatMap(({ lost }) => (lost === undefined ? [] : [lost + HOLD]))];
+      const moments = [...(pods ?? []).flatMap((pod) => pod.found.due ?? []), ...[...remembered.values()].flatMap(({ lost }) => (lost === undefined ? [] : [lost + (unwell ? HOLD : HOLD_WELL)]))];
       return moments.length === 0 ? undefined : Math.min(...moments);
-    }, [pods, remembered]);
+    }, [pods, remembered, unwell]);
     useDue(due, setWaited);
 
     const shownPods = useMemo(() => failing.slice(0, SHOWN), [failing]);
@@ -286,7 +298,7 @@ export function workloadProblem({ kind, wanted, broken, faults }: WorkloadShape)
       const rest_ = failing.length > SHOWN ? [rest(failing.slice(SHOWN))] : [];
       const problems: Problem[] = [
         ...(denied ? [{ key: 'denied', word: 'Forbidden', role: 'attention' as const, subject: podDefinition.nouns.other, detail: 'You may not list Pods in this namespace.' }] : []),
-        ...shownPods.map(({ uid: of_, name: pod, problem }, at) => podRow(pod, kubelet.get(of_) ?? words[at]?.find(({ key }) => key === problem.key) ?? problem, namespace, resolve)),
+        ...shownPods.map((pod, at) => podRow(pod, kubelet.get(pod.uid) ?? words[at]?.find(({ key }) => key === pod.problem.key) ?? pod.problem, namespace, resolve)),
         ...rest_,
         ...(refused === undefined ? [] : [{ key: 'refused', word: refused.reason, role: 'error' as const, subject: kind, detail: refusal(refused.message), note: refused.message, at: refused.at }]),
         ...conditionProblems(conditionRows(explained ? conditions?.filter((condition) => !follows(condition)) : conditions)).map((problem) => (problem.word === 'FailedCreate' ? { ...problem, detail: refusal(problem.detail) } : problem)),

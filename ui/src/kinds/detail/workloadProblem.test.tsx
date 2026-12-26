@@ -90,7 +90,7 @@ describe('a broken workload says why', () => {
     const section = problem(sections(deployment()))!;
 
     expect(section.rows.map(({ word, subject, detail }) => ({ word, subject, detail }))).toEqual([
-      { word: 'CrashLoopBackOff', subject: 'web-7d9-aaa', detail: 'panic: no database url' },
+      { word: 'CrashLoopBackOff', subject: 'web-7d9-aaa', detail: 'Exit 1 \u00b7 5 restarts \u00b7 panic: no database url' },
       { word: 'ImagePullBackOff', subject: 'web-7d9-bbb', detail: 'Back-off pulling image "shop/web:missing"' },
     ]);
     expect(section.columns[1]).toMatchObject({ header: 'Pod' });
@@ -217,20 +217,20 @@ describe('a broken workload says why', () => {
     read.pods = [pod('web-7d9-aaa', { phase: 'Running', containerStatuses: [down] })];
     read.lines = { 'web-7d9-aaa': ['panic: no database url'] };
     const page = sections(deployment({ replicas: 1, unavailableReplicas: 1, conditions: [unavailable[0]] }));
-    expect(problem(page)!.rows).toMatchObject([{ word: 'CrashLoopBackOff', detail: 'panic: no database url' }]);
+    expect(problem(page)!.rows).toMatchObject([{ word: 'CrashLoopBackOff', detail: 'Exit 1 \u00b7 1 restart \u00b7 panic: no database url', at: Date.parse('2026-01-01T00:04:50Z') }]);
+    expect(problem(page)!.rows[0]).not.toHaveProperty('meta', expect.anything());
 
     // It runs: the Deployment says for a moment that all is well.
     read.pods = [pod('web-7d9-aaa', { phase: 'Running', containerStatuses: [{ ...running, restartCount: 2, state: { running: { startedAt: '2026-01-01T00:05:00Z' } }, lastState: stopped }] })];
     act(() => {
-      page.show(deployment({ replicas: 1, readyReplicas: 1, updatedReplicas: 1, conditions: [] }));
+      page.show(deployment({ replicas: 2, readyReplicas: 2, updatedReplicas: 2, conditions: [] }));
     });
 
-    expect(problem(page)!.rows).toMatchObject([{ word: 'CrashLoopBackOff', subject: 'web-7d9-aaa', detail: 'panic: no database url', at: Date.parse('2026-01-01T00:04:50Z') }]);
-    expect(problem(page)!.rows[0]).not.toHaveProperty('meta', expect.anything());
+    expect(problem(page)!.rows).toMatchObject([{ word: 'CrashLoopBackOff', subject: 'web-7d9-aaa', detail: 'Exit 1 \u00b7 1 restart \u00b7 panic: no database url', at: Date.parse('2026-01-01T00:04:50Z') }]);
 
     // It stays up: the trouble is over.
     act(() => {
-      vi.advanceTimersByTime(61_000);
+      vi.advanceTimersByTime(16_000);
     });
     expect(problem(page)).toBeUndefined();
     vi.useRealTimers();
@@ -255,7 +255,7 @@ describe('a broken workload says why', () => {
     read.denied.logs = true;
     read.pods = [pod('web-7d9-aaa')];
 
-    expect(problem(sections(deployment()))!.rows).toMatchObject([{ word: 'CrashLoopBackOff', detail: 'You may not read the logs of this Pod.' }]);
+    expect(problem(sections(deployment()))!.rows).toMatchObject([{ word: 'CrashLoopBackOff', detail: 'Exit 1 \u00b7 5 restarts \u00b7 You may not read the logs of this Pod.' }]);
   });
 
   it('shows no trouble of a Job that runs well after tries that failed', () => {
@@ -275,7 +275,7 @@ describe('a broken workload says why', () => {
     read.pods = [pod('web-7d9-bbb', { phase: 'Running', containerStatuses: [{ ...crashing, lastState: { terminated: { exitCode: 137, reason: 'Error' } } }] })];
     read.heard = [{ id: 'l', at: 3, severity: 'warning', reason: 'Unhealthy', message: 'Liveness probe failed: Get "http://10.0.0.1/healthz": context deadline exceeded' }];
     read.lines = { 'web-7d9-bbb': ['GET /shop 200'] };
-    expect(problem(sections(deployment()))!.rows).toMatchObject([{ word: 'CrashLoopBackOff', detail: 'Liveness probe failed: Get "http://10.0.0.1/healthz": context deadline exceeded' }]);
+    expect(problem(sections(deployment()))!.rows).toMatchObject([{ word: 'CrashLoopBackOff', detail: 'Exit 137 \u00b7 5 restarts \u00b7 Liveness probe failed: Get "http://10.0.0.1/healthz": context deadline exceeded' }]);
     vi.useRealTimers();
   });
 
@@ -291,5 +291,29 @@ describe('a broken workload says why', () => {
     });
 
     expect(vi.mocked(openPodExcerpt).mock.calls.map(([asked]) => asked.name)).toEqual(['web-7d9-a', 'web-7d9-b', 'web-7d9-b']);
+  });
+
+  it.each([
+    ['was not scheduled, as before a node was added', { phase: 'Pending', conditions: [{ type: 'PodScheduled', status: 'False', reason: 'Unschedulable', message: 'no node' }] }],
+    ['crashed once', { phase: 'Running', containerStatuses: [{ ...crashing, restartCount: 1, lastState: { terminated: { exitCode: 1, finishedAt: '2026-01-01T00:04:50Z' } } }] }],
+  ])('calls a workload that is well by its own status broken no longer, at once: its Pod %s', (_, before) => {
+    vi.useFakeTimers({ now: Date.parse('2026-01-01T00:05:00Z') });
+    read.pods = [pod('web-7d9-aaa', before)];
+    const page = sections(deployment({ replicas: 1, unavailableReplicas: 1, conditions: [unavailable[0]] }));
+    expect(problem(page)!.rows).toHaveLength(1);
+
+    read.pods = [pod('web-7d9-aaa', { phase: 'Running', containerStatuses: [{ ...running, restartCount: 1 }] })];
+    act(() => {
+      page.show(deployment({ replicas: 2, readyReplicas: 2, updatedReplicas: 2, conditions: [] }));
+    });
+
+    expect(problem(page)).toBeUndefined();
+    vi.useRealTimers();
+  });
+
+  it('says why an evicted Pod was evicted, not how its container ended', () => {
+    read.pods = [pod('web-7d9-aaa', { phase: 'Failed', reason: 'Evicted', message: 'Usage of EmptyDir volume "d" exceeds the limit "1Mi".', containerStatuses: [{ name: 'app', ready: false, state: { terminated: { exitCode: 137, reason: 'Error' } } }] })];
+
+    expect(problem(sections(deployment()))!.rows).toMatchObject([{ word: 'Evicted', subject: 'web-7d9-aaa', detail: 'Usage of EmptyDir volume "d" exceeds the limit "1Mi".' }]);
   });
 });

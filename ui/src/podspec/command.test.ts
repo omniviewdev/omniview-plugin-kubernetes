@@ -123,3 +123,12 @@ describe('covering a long line', () => {
     expect(coveredText('postgres://shop:s3cret@db/shop')).toBe(`postgres://shop:${mask}@db/shop`);
   });
 });
+
+describe('covering JSON that stands inside JSON', () => {
+  it('covers what a name is given behind escaped quotes, and keeps the rest', () => {
+    const mask = '\u2022'.repeat(8);
+
+    expect(coveredText('{"log":"{\\"user\\":\\"ann\\",\\"password\\":\\"hunter2\\",\\"ok\\":true}"}')).toBe(`{"log":"{\\"user\\":\\"ann\\",\\"password\\":\\"${mask}\\",\\"ok\\":true}"}`);
+    expect(coveredText('password=a\\b\\c done')).toBe(`password=${mask} done`);
+  });
+});
