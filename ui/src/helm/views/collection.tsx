@@ -154,7 +154,7 @@ export const Totals = ({ total, items }: { readonly total: string; readonly item
   <Text>{total}{items.filter(item => item.count > 0).map(({ count, label, to }) => <Fragment key={label}> · <Link to={to}>{`${amount(count)} ${label}`}</Link></Fragment>)}</Text>;
 
 /** The width of the list, once it is drawn. */
-function useWidth() {
+export function useWidth() {
   const frame = useRef<HTMLDivElement>(null), [width, setWidth] = useState<number>();
   useLayoutEffect(() => {
     const place = frame.current;
@@ -168,7 +168,7 @@ function useWidth() {
 }
 const NAME = 150, TEXT = 120;
 /** Which columns have to go before the others have room. */
-function givingWay<T>(columns: readonly DataTableColumn<T>[], yields: readonly string[], layout: DataTableLayout | undefined, width: number | undefined): readonly string[] {
+export function givingWay<T>(columns: readonly DataTableColumn<T>[], yields: readonly string[], layout: DataTableLayout | undefined, width: number | undefined): readonly string[] {
   if (width === undefined) return yields;
   const drawn = columns.filter(({ id, defaultHidden }) => !layout?.hidden?.includes(id) && (!defaultHidden || layout?.order?.includes(id)));
   let need = drawn.reduce((sum, column) => sum + (layout?.widths?.[column.id] ?? column.width ?? (column.fit === 'id' ? NAME : TEXT)), 0);

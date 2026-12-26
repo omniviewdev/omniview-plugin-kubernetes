@@ -14,6 +14,7 @@ import { compareOf, INSTALL_PAGE, listOf, projection, RECOVERY_PAGE, RELEASE_PAG
 import { strangerIn } from './live';
 import { listReading, missingOf, namespacesOf } from './snapshot';
 import { useAsked, useRows, useRun } from './source';
+import { useUsage } from './usage';
 import { copy, keepList, listTarget, useKept, usePageConnection, useRelease, useStored, written } from './useRelease';
 import { useUninstall } from './uninstallDialog';
 import { askedText, pairOf } from './views/compared';
@@ -105,7 +106,8 @@ export function Release(props: ReleaseProps & { readonly WorkloadTask: WorkloadT
   const installed = useMemo(() => chart && version && revision && status ? [{ namespace, name, chart, version, app, revision, status, firstDeployed }] : nothing, [namespace, name, chart, version, app, revision, status, firstDeployed]);
   const newerOf = useNewer(plugin, id, installed), newer = useMemo(() => installed[0] && newerOf(installed[0]), [newerOf, installed]);
   const { holdLine } = useOwnHolds(plugin, id, reading.state === 'live' && installed[0]?.status === 'Deployed' ? installed : undefined), held = installed[0] && holdLine(installed[0]);
-  const facts = useMemo(() => read && { ...read, newer, held, ...(read.pending && working ? { pending: { ...read.pending, stuck: false, run: { label: 'Omniview', seen: true } } } : {}) }, [read, working, newer, held]);
+  const usage = useUsage(plugin, subject, read, !given.tab || given.tab === 'overview');
+  const facts = useMemo(() => read && { ...read, newer, held, usage, ...(read.pending && working ? { pending: { ...read.pending, stuck: false, run: { label: 'Omniview', seen: true } } } : {}) }, [read, working, newer, held, usage]);
   const [opened, setOpened] = useState<Readonly<Record<string, boolean>>>({});
   const [last, setLast] = useState<Pick<Revision, 'number' | 'status'>>();
   if (facts && (last?.number !== facts.head.number || last.status !== facts.head.status)) setLast({ number: facts.head.number, status: facts.head.status });

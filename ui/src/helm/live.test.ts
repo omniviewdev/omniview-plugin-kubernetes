@@ -18,6 +18,11 @@ const answer = (objects: readonly unknown[], more: Record<string, unknown> = {})
 }, release, false)!;
 
 describe('the Pods of a release', () => {
+  it('keep the parts of a core that bound them', () => {
+    const live = answer([workload('Deployment', 'web', known({ total: 1, ready: 1, more: 0, items: [pod('a', { requests: { cpu: 0.25, memory: 268435456 }, limits: { cpu: 0.5 } })] }))]);
+    expect(valueOf(live.made[0]!.live)!.pod).toMatchObject({ requests: { cpu: 0.25, memory: 268435456 }, limits: { cpu: 0.5, memory: undefined } });
+  });
+
   const sets = known({ more: 0, items: [{ name: 'web-1', uid: 's', created: '2026-12-23T19:00:00Z', revision: 3, newest: true, ready: 1, desired: 1 }] });
 
   it('stand under the ReplicaSet that made them, and under the workload when none did', () => {

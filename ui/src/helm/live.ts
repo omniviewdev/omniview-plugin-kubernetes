@@ -152,12 +152,15 @@ type Around = {
 /** An object that is in the namespace of its release says none, as in the manifest. */
 const refIn = (release: ReleaseName, namespace: string, ref: Omit<ObjectRef, 'namespace'>): ObjectRef => ({ ...ref, version: 'v1', namespace: namespace === homeOf(release) ? undefined : namespace });
 
+/** Cores are parts of one, so these are no counts. */
+const boundOf = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
+const amountsOf = (field: unknown) => { const amounts = members(field); return amounts && { cpu: boundOf(amounts.cpu), memory: boundOf(amounts.memory) }; };
 function podState(fields: Fields): LiveObject {
   const cause = members(fields.cause), restarts = count(fields.restarts);
   const problem = cause?.problem === true, image = textOf(cause?.image);
   const state: Face = cause ? face(problem ? 'error' : 'progress', textOf(cause.reason) ?? 'Not ready') : face('healthy', 'Ready');
   return {
-    state, uid: textOf(fields.uid), created: instant(fields.created), pod: { ready: !cause, neverReady: cause?.neverReady === true || undefined, node: textOf(fields.node), restarts },
+    state, uid: textOf(fields.uid), created: instant(fields.created), pod: { ready: !cause, neverReady: cause?.neverReady === true || undefined, node: textOf(fields.node), restarts, requests: amountsOf(fields.requests), limits: amountsOf(fields.limits) },
     ...(cause && problem ? { problem: { ...reasonOf(cause), since: instant(cause.since) } } : {}),
     ...(image ? { facts: [{ label: 'Image', value: image, mono: true }] } : {}),
   };

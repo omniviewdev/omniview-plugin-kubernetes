@@ -11,6 +11,7 @@ export { useRecordOpen } from '../landing/organization/recent';
 export { bytesOf, readRecordDocument } from '../landing/organization/schema';
 export { changeIn, useStored, type Kind } from '../landing/organization/store';
 export type { SecretKeysProps } from '../kinds/secrets/SecretKeys';
+export { amount as usageText, currentRead, lastRead, OFF, RESOURCES, SIGNALS, UNREAD } from '../metrics/words';
 export type { WorkloadTaskProps } from '../kinds/workloadTask';
 export type { PodEvidenceOptions, PodEvidenceRead } from '../pod/logs/evidence';
 export { feedOf } from '../pod/logs/excerpt';
