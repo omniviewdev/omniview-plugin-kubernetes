@@ -228,7 +228,7 @@ func (a *Affects) suspect(s *fronting) bool {
 		return true
 	}
 	for i := range a.backings {
-		if b := &a.backings[i]; b.namespace == s.object.Namespace && b.moves && b.before.meets(s.before) {
+		if b := &a.backings[i]; b.namespace == s.object.Namespace && b.moves && (b.before.meets(s.before) || b.after.meets(s.after)) {
 			return true
 		}
 	}
@@ -319,7 +319,7 @@ func (a *Affects) stands(s *fronting, pods []livePod, whole bool) {
 			continue
 		}
 		has = has || b.after.meets(s.after)
-		if b.moves && (b.before.meets(s.before) || slices.ContainsFunc(pods, func(pod livePod) bool { return owner(pod) == b && before.Matches(pod.labels) })) {
+		if b.moves && (b.before.meets(s.before) || !had && b.after.meets(s.after) || slices.ContainsFunc(pods, func(pod livePod) bool { return owner(pod) == b && before.Matches(pod.labels) })) {
 			by = append(by, b.id)
 		}
 	}
@@ -328,6 +328,12 @@ func (a *Affects) stands(s *fronting, pods []livePod, whole bool) {
 			a.open.leave(id, "labels", byRule)
 		}
 		return
+	}
+	// Where the labels fitted already, its Pods are missing for another reason, and nobody knows whether they come.
+	fitted := slices.ContainsFunc(a.backings, func(b backing) bool { return b.namespace == namespace && b.before.meets(s.before) })
+	if !had && !fitted && has && whole && len(s.before) != 0 && len(by) != 0 {
+		a.effects = append(a.effects, effect{kind: GetsPods, object: s.object, by: by, count: 1, field: "spec.selector"})
+		a.settle(s, "spec/selector")
 	}
 	switch {
 	case had && len(s.after) == 0:

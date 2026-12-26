@@ -370,6 +370,16 @@ const (
 	endsHere                // it has the host no more
 )
 
+// elsewhere says that a wider host leads to another Service.
+func (c closing) elsewhere(others map[way]bool) bool {
+	for o := range others {
+		if o.service != c.service && o.class == c.class && o.match != "" && o.host != c.host && o.covers(c.host) {
+			return true
+		}
+	}
+	return false
+}
+
 // still says how a host leads to its Service after the change. opened are the ways that come with it.
 func (c closing) still(others, opened map[way]bool) goesOn {
 	out := endsHere
@@ -381,6 +391,8 @@ func (c closing) still(others, opened map[way]bool) goesOn {
 		switch {
 		case w.class != c.class:
 			next = notKnown // Nobody here knows who serves that class.
+		case w.match == "" && !w.deep && c.elsewhere(others):
+			next = notKnown // A wider host of another Service stands before the default backend.
 		case w.match == c.match || w.under(c.way, others):
 			switch next = asBefore; {
 			case w.port != c.port:
@@ -423,6 +435,9 @@ func (w way) under(gone way, others map[way]bool) bool {
 }
 
 func (w way) leadsFor(gone way) bool {
+	if w.match == "" && !w.deep {
+		return true // The default backend of an Ingress takes what no path takes.
+	}
 	kind, path, _ := strings.Cut(w.match, " ")
 	_, at, _ := strings.Cut(gone.match, " ")
 	path = strings.TrimSuffix(path, "/")
@@ -494,6 +509,35 @@ func waysOf(o Object, body map[string]any, numbers map[Key]map[string]int64) map
 	return out
 }
 
+// clashes answers the paths that a route leads to more than one Service, with these in their order: the first one can win.
+func (a *Affects) clashes(o Object, body map[string]any) map[string][]string {
+	led := make(map[string][]string)
+	visit := func(rule map[string]any) {
+		services := make(map[string][]string)
+		for w := range waysOf(o, map[string]any{"metadata": body["metadata"], "spec": map[string]any{"hostnames": fieldsAt(body, "spec")["hostnames"], "rules": []any{rule}}}, a.numbers) {
+			at := w.host + " " + w.match
+			services[at] = append(services[at], w.service.Namespace+"/"+w.service.Name)
+		}
+		for at, names := range services {
+			slices.Sort(names) // The backends of one rule share its requests, in any order.
+			led[at] = append(led[at], strings.Join(names, "+"))
+		}
+	}
+	each(body, func(rule map[string]any) {
+		if o.isRoute() {
+			visit(rule)
+			return
+		}
+		each(rule, func(path map[string]any) {
+			visit(map[string]any{"host": rule["host"], "http": map[string]any{"paths": []any{path}}})
+		}, "http", "paths")
+	}, "spec", "rules")
+	maps.DeleteFunc(led, func(_ string, names []string) bool {
+		return len(slices.Compact(slices.Sorted(slices.Values(names)))) < 2
+	})
+	return led
+}
+
 // closing is a way that an Ingress or an HTTPRoute of the change has no more.
 type closing struct {
 	way
@@ -533,6 +577,7 @@ func (a *Affects) routes(t *Touched) {
 		}
 	}
 	followed = followed && !slices.ContainsFunc(left, func(rule routeRule) bool { return !rule.clear })
+	followed = followed && (t.After == nil || reflect.DeepEqual(a.clashes(t.Object, t.Before), a.clashes(t.Object, t.After)))
 	if names := listAt(t.After, "spec", "hostnames"); t.isRoute() && t.After != nil && !reflect.DeepEqual(names, listAt(t.Before, "spec", "hostnames")) {
 		// A host less is a way less. A new one, or none at all, opens a way.
 		followed = followed && len(names) != 0 && !slices.ContainsFunc(names, func(name any) bool { return !slices.Contains(listAt(t.Before, "spec", "hostnames"), name) })
@@ -670,10 +715,19 @@ func (a *Affects) reach(others map[way]bool, blind map[string]bool) {
 		// A way that is new is followed where the Service that had it is told, or where it is told as the other entry of its
 		// own Service. Any other one takes requests from whoever had them, and nobody looked who that is.
 		news := slices.ContainsFunc(a.opened[id], func(w way) bool {
-			return !slices.ContainsFunc(a.closings, func(c closing) bool {
+			named := func(c closing) bool {
 				at, ok := told[c.service]
-				return ok && c.by == id && slices.Contains(a.effects[at].by, id) && c.host == w.host && (c.service == w.service || c.match == w.match && c.class == w.class)
-			})
+				return ok && c.by == id && slices.Contains(a.effects[at].by, id) && c.host == w.host
+			}
+			if slices.ContainsFunc(a.closings, func(c closing) bool { return named(c) && c.match == w.match && c.class == w.class }) {
+				return false
+			}
+			for o := range others { // It takes requests from a wider path of another Service, that nothing is said about.
+				if o.service != w.service && o.host == w.host && o.class == w.class && o.leadsFor(w) {
+					return true
+				}
+			}
+			return !slices.ContainsFunc(a.closings, func(c closing) bool { return named(c) && c.service == w.service })
 		})
 		if !loose[id] && !news {
 			a.open.settle(id, parts...)

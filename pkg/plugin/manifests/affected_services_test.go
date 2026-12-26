@@ -530,6 +530,12 @@ func TestAWayIsFollowedToItsEnd(t *testing.T) {
 	prefixed := func(body string) string { return strings.ReplaceAll(body, `{"path"`, `{"pathType":"Prefix","path"`) }
 	renamed := touch(t, "Ingress", "new", ``, paths("/=web", "/api=api"))
 	renamed.APIVersion = "networking.k8s.io/v1"
+	onHost := func(host, name string) string {
+		return `{"host":"` + host + `","http":{"paths":[{"path":"/","pathType":"Prefix","backend":{"service":{"name":"` + name + `","port":{"number":80}}}}]}}`
+	}
+	caught := func(body string) string {
+		return strings.Replace(body, `"spec":{`, `"spec":{"defaultBackend":{"service":{"name":"web","port":{"number":80}}},`, 1)
+	}
 	shares := func(all ...string) string {
 		list := make([]string, len(all))
 		for i, one := range all {
@@ -599,34 +605,42 @@ func TestAWayIsFollowedToItsEnd(t *testing.T) {
 		"another path of a host":                 {[]Touched{web, front, ingress(leads("web", `"number":80`), strings.Replace(leads("web", `"number":80`), `"path":"/"`, `"path":"/b"`, 1))}, nil, "entry Service/web", ""},
 		"a host that goes to another one, beside a wildcard": {[]Touched{web, admin, front, touch(t, "Service", "admin", service("admin", p80), service("admin", p80)), ingress(hosts("web", "a.test", "*.test"), hosts("web", "*.test"))},
 			map[string][]string{"Ingress": {`{"metadata":{"name":"other"},` + hosts("admin", "a.test")[1:]}}, "host Service/web", ""},
-		"an autoscaler with another name":     {[]Touched{web, scaler("old", true), scaler("new", false)}, nil, "scale Deployment/web", ""},
-		"an autoscaler, and others have one":  {[]Touched{web, scaler("old", true)}, map[string][]string{"HorizontalPodAutoscaler": {`{"metadata":{"name":"theirs"},"spec":{"scaleTargetRef":{"kind":"Deployment","name":"web"}}}`}}, "", ""},
-		"an autoscaler":                       {[]Touched{web, scaler("old", true)}, nil, "unscaled Deployment/web", ""},
-		"two paths change their Services":     {[]Touched{front, back, ingress(paths("/=web", "/api=api"), paths("/=api", "/api=web"))}, nil, "entry Service/api,entry Service/web", ""},
-		"two paths change their places":       {[]Touched{front, back, ingress(paths("/=web", "/api=api"), paths("/api=api", "/=web"))}, nil, "", ""},
-		"one path of two has another name":    {[]Touched{front, back, ingress(paths("/=web", "/api=api"), paths("/=web", "/v2=api"))}, nil, "entry Service/api", ""},
-		"one path more":                       {[]Touched{front, back, ingress(paths("/=web", "/api=api"), paths("/=web", "/api=api", "/docs=web"))}, nil, "", "Ingress/in rule"},
-		"one path less":                       {[]Touched{front, back, ingress(paths("/=web", "/api=api"), paths("/=web"))}, nil, "unreached Service/api", ""},
-		"one path of two to the other":        {[]Touched{front, back, ingress(paths("/=web", "/x=web", "/api=api"), paths("/=web", "/x=api", "/api=api"))}, nil, "path Service/web", ""},
-		"one path of two of a Service":        {[]Touched{front, back, ingress(paths("/a=web", "/x=web", "/api=api"), paths("/a=web", "/api=api"))}, nil, "path Service/web", ""},
-		"a path that a wider one has too":     {[]Touched{front, back, ingress(prefixed(paths("/=web", "/x=web", "/api=api")), prefixed(paths("/=web", "/api=api")))}, nil, "", ""},
-		"an Ingress with another name":        {[]Touched{front, back, ingress(paths("/=web", "/api=api"), ``), renamed}, nil, "", "Ingress/new rule"},
-		"a twin with all paths stays":         {[]Touched{front, back, ingress(paths("/=web", "/api=api"), ``)}, map[string][]string{"Ingress": {`{"metadata":{"name":"twin"},` + paths("/=web", "/api=api")[1:]}}, "", ""},
-		"a route by another path":             {[]Touched{front, back, gateway(shares("/=web:1", "/api=api:1"), shares("/=web:1", "/v2=api:1"))}, nil, "entry Service/api", ""},
-		"a route that changes its paths":      {[]Touched{front, back, gateway(shares("/=web:1", "/api=api:1"), shares("/=api:1", "/api=web:1"))}, nil, "entry Service/api,entry Service/web", ""},
-		"a route with other shares":           {[]Touched{front, back, gateway(shares("/=web:90+api:10"), shares("/=web:50+api:50"))}, nil, "", "HTTPRoute/in rule"},
-		"an Ingress to a bucket":              {[]Touched{ingress(bucket("a"), bucket("b"))}, nil, "", "Ingress/in rule"},
-		"a redirect to somewhere else":        {[]Touched{gateway(redirect("a.test"), redirect("b.test"))}, nil, "", "HTTPRoute/in rule"},
-		"a redirect that goes":                {[]Touched{gateway(redirect("a.test"), ``)}, nil, "", "HTTPRoute/in rule"},
-		"optional settings that go":           {[]Touched{same("Deployment", "web", optional), touch(t, "ConfigMap", "c", `{"data":{"a":"1"}}`, ``)}, nil, "old Deployment/web", ""},
-		"optional settings that come":         {[]Touched{same("Deployment", "web", optional), touch(t, "ConfigMap", "c", ``, `{"data":{"a":"1"}}`)}, nil, "old Deployment/web", ""},
-		"settings that nobody tried":          {[]Touched{same("Deployment", "web", strings.Replace(optional, `,"optional":true`, ``, 1)), untried}, nil, "old Deployment/web", "ConfigMap/c tried"},
-		"the first Pods, a Service of others": {[]Touched{touch(t, "Deployment", "web", deployment("web", 0, ""), deployment("web", 3, ""))}, map[string][]string{"Service": {`{"metadata":{"name":"theirs"},` + service("web", p80)[1:]}}, "", "Deployment/web rule"},
-		"the first Pods, its own Service":     {[]Touched{front, touch(t, "Deployment", "web", deployment("web", 0, ""), deployment("web", 3, ""))}, map[string][]string{"Pod": {}}, "", ""},
-		"other nodes, and none has one":       {[]Touched{touch(t, "DaemonSet", "d", nodes("x"), nodes("y"))}, nil, "", "DaemonSet/d rule"},
-		"a Job that comes":                    {[]Touched{job}, nil, "", "Job/j rule"},
-		"a label that a monitor can choose":   {[]Touched{touch(t, "Deployment", "web", deployment("web", 2, ""), strings.Replace(deployment("web", 2, ""), `"app":"web"`, `"app":"shop"`, 1))}, nil, "restart Deployment/web", "Deployment/web rule"},
-		"one label more":                      {[]Touched{touch(t, "Deployment", "web", deployment("web", 2, ""), strings.Replace(deployment("web", 2, ""), `"app":"web"`, `"app":"web","x":"1"`, 1))}, nil, "restart Deployment/web", ""},
+		"an autoscaler with another name":         {[]Touched{web, scaler("old", true), scaler("new", false)}, nil, "scale Deployment/web", ""},
+		"an autoscaler, and others have one":      {[]Touched{web, scaler("old", true)}, map[string][]string{"HorizontalPodAutoscaler": {`{"metadata":{"name":"theirs"},"spec":{"scaleTargetRef":{"kind":"Deployment","name":"web"}}}`}}, "", ""},
+		"an autoscaler":                           {[]Touched{web, scaler("old", true)}, nil, "unscaled Deployment/web", ""},
+		"two paths change their Services":         {[]Touched{front, back, ingress(paths("/=web", "/api=api"), paths("/=api", "/api=web"))}, nil, "entry Service/api,entry Service/web", ""},
+		"two paths change their places":           {[]Touched{front, back, ingress(paths("/=web", "/api=api"), paths("/api=api", "/=web"))}, nil, "", ""},
+		"one path of two has another name":        {[]Touched{front, back, ingress(paths("/=web", "/api=api"), paths("/=web", "/v2=api"))}, nil, "entry Service/api", ""},
+		"one path more":                           {[]Touched{front, back, ingress(paths("/=web", "/api=api"), paths("/=web", "/api=api", "/docs=web"))}, nil, "", "Ingress/in rule"},
+		"one path less":                           {[]Touched{front, back, ingress(paths("/=web", "/api=api"), paths("/=web"))}, nil, "unreached Service/api", ""},
+		"one path of two to the other":            {[]Touched{front, back, ingress(paths("/=web", "/x=web", "/api=api"), paths("/=web", "/x=api", "/api=api"))}, nil, "path Service/web", ""},
+		"one path of two of a Service":            {[]Touched{front, back, ingress(paths("/a=web", "/x=web", "/api=api"), paths("/a=web", "/api=api"))}, nil, "path Service/web", ""},
+		"a path that a wider one has too":         {[]Touched{front, back, ingress(prefixed(paths("/=web", "/x=web", "/api=api")), prefixed(paths("/=web", "/api=api")))}, nil, "", ""},
+		"an Ingress with another name":            {[]Touched{front, back, ingress(paths("/=web", "/api=api"), ``), renamed}, nil, "", "Ingress/new rule"},
+		"a new path under a wider one of others":  {[]Touched{front, back, ingress(prefixed(paths("/=web", "/api=api")), prefixed(paths("/=web", "/v2=api")))}, nil, "entry Service/api", "Ingress/in rule"},
+		"a path twice, in another order":          {[]Touched{front, back, ingress(paths("/=web", "/=api"), paths("/=api", "/=web"))}, nil, "", "Ingress/in rule"},
+		"a path twice, beside a change":           {[]Touched{front, back, ingress(paths("/=web", "/=api", "/x=web"), paths("/=web", "/=api"))}, nil, "path Service/web", ""},
+		"a path that the default backend has":     {[]Touched{web, front, ingress(caught(leads("web", `"number":80`)), caught(`{"spec":{"rules":[]}}`))}, nil, "", ""},
+		"a Service that gets Pods again":          {[]Touched{front, touch(t, "Deployment", "web", deployment("site", 2, two), deployment("web", 2, two))}, map[string][]string{"Pod": {strings.Replace(podNamed("web-1", "web", "http"), `"app":"web"`, `"app":"site"`, 1)}}, "back Service/web,restart Deployment/web", "Deployment/web rule"},
+		"no Pod is there for another reason":      {[]Touched{front, touch(t, "Deployment", "web", deployment("web", 2, two), strings.Replace(deployment("web", 2, two), `"app":"web"`, `"app":"web","version":"2"`, 1))}, nil, "restart Deployment/web", ""},
+		"a host that a wider one of others takes": {[]Touched{front, back, ingress(caught(`{"spec":{"rules":[`+onHost("a.t", "web")+","+onHost("*.t", "api")+`]}}`), caught(`{"spec":{"rules":[`+onHost("*.t", "api")+`]}}`))}, nil, "", "Ingress/in rule"},
+		"a selector that finds Pods again":        {[]Touched{web, touch(t, "Service", "web", service("wep", p80), service("web", p80))}, nil, "back Service/web", ""},
+		"a twin with all paths stays":             {[]Touched{front, back, ingress(paths("/=web", "/api=api"), ``)}, map[string][]string{"Ingress": {`{"metadata":{"name":"twin"},` + paths("/=web", "/api=api")[1:]}}, "", ""},
+		"a route by another path":                 {[]Touched{front, back, gateway(shares("/=web:1", "/api=api:1"), shares("/=web:1", "/v2=api:1"))}, nil, "entry Service/api", ""},
+		"a route that changes its paths":          {[]Touched{front, back, gateway(shares("/=web:1", "/api=api:1"), shares("/=api:1", "/api=web:1"))}, nil, "entry Service/api,entry Service/web", ""},
+		"a route with other shares":               {[]Touched{front, back, gateway(shares("/=web:90+api:10"), shares("/=web:50+api:50"))}, nil, "", "HTTPRoute/in rule"},
+		"an Ingress to a bucket":                  {[]Touched{ingress(bucket("a"), bucket("b"))}, nil, "", "Ingress/in rule"},
+		"a redirect to somewhere else":            {[]Touched{gateway(redirect("a.test"), redirect("b.test"))}, nil, "", "HTTPRoute/in rule"},
+		"a redirect that goes":                    {[]Touched{gateway(redirect("a.test"), ``)}, nil, "", "HTTPRoute/in rule"},
+		"optional settings that go":               {[]Touched{same("Deployment", "web", optional), touch(t, "ConfigMap", "c", `{"data":{"a":"1"}}`, ``)}, nil, "old Deployment/web", ""},
+		"optional settings that come":             {[]Touched{same("Deployment", "web", optional), touch(t, "ConfigMap", "c", ``, `{"data":{"a":"1"}}`)}, nil, "old Deployment/web", ""},
+		"settings that nobody tried":              {[]Touched{same("Deployment", "web", strings.Replace(optional, `,"optional":true`, ``, 1)), untried}, nil, "old Deployment/web", "ConfigMap/c tried"},
+		"the first Pods, a Service of others":     {[]Touched{touch(t, "Deployment", "web", deployment("web", 0, ""), deployment("web", 3, ""))}, map[string][]string{"Service": {`{"metadata":{"name":"theirs"},` + service("web", p80)[1:]}}, "", "Deployment/web rule"},
+		"the first Pods, its own Service":         {[]Touched{front, touch(t, "Deployment", "web", deployment("web", 0, ""), deployment("web", 3, ""))}, map[string][]string{"Pod": {}}, "", ""},
+		"other nodes, and none has one":           {[]Touched{touch(t, "DaemonSet", "d", nodes("x"), nodes("y"))}, nil, "", "DaemonSet/d rule"},
+		"a Job that comes":                        {[]Touched{job}, nil, "", "Job/j rule"},
+		"a label that a monitor can choose":       {[]Touched{touch(t, "Deployment", "web", deployment("web", 2, ""), strings.Replace(deployment("web", 2, ""), `"app":"web"`, `"app":"shop"`, 1))}, nil, "restart Deployment/web", "Deployment/web rule"},
+		"one label more":                          {[]Touched{touch(t, "Deployment", "web", deployment("web", 2, ""), strings.Replace(deployment("web", 2, ""), `"app":"web"`, `"app":"web","x":"1"`, 1))}, nil, "restart Deployment/web", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			live := map[string][]string{"Pod": pods}

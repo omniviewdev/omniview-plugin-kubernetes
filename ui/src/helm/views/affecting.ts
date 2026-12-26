@@ -21,6 +21,7 @@ const kinds = {
   idle: { label: count => `${amount(count)} no longer ${count === 1 ? 'runs' : 'run'}`, tone: 'warning' },
   leads: { label: count => `${amount(count)} ${count === 1 ? 'leads' : 'lead'} to other Pods`, tone: 'neutral' },
   fewer: { label: count => `${amount(count)} with fewer Pods`, tone: 'neutral' },
+  back: { label: count => `${amount(count)} ${count === 1 ? 'gets its' : 'get their'} Pods back`, tone: 'success' },
   entry: { label: count => `${amount(count)} with another entry`, tone: 'neutral' },
   port: { label: count => `${amount(count)} with another port`, tone: 'neutral' },
   old: { label: count => `${amount(count)} ${count === 1 ? 'keeps' : 'keep'} old config`, tone: 'warning' },
@@ -79,6 +80,7 @@ export function wordOf({ kind, count, replicas, range, field }: Effect): string 
     case 'path': return 'Loses a path';
     case 'leads': return 'Leads to other Pods';
     case 'fewer': return 'Leads to fewer Pods';
+    case 'back': return 'Gets its Pods back';
     case 'entry': return 'Other entry';
     case 'port': return 'Other port';
     case 'unscaled': return 'No longer scales';
