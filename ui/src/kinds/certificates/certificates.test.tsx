@@ -35,7 +35,7 @@ const settle = () => act(async () => {
 });
 
 /** What the plugin reads from a request (`editor_certificate_request.go`). */
-const FACTS = { subject: 'jane', groups: 'system:masters', names: 'None', usages: 'client auth', requestor: 'jane', duration: '1 day', alert: 'system:masters: full control of the cluster, which no role can take away' };
+const FACTS = { subject: 'jane', groups: 'system:masters', names: 'None', usages: 'client auth', requestor: 'jane', duration: '1 day', alert: '⚠ system:masters: full control', alert2: "⚠ A node's identity" };
 const asked = (mayDecide: boolean, facts: object = FACTS) => ((given: { readonly request: { readonly action: string } }) =>
   Promise.resolve(runtime.jsonToValue(given.request.action === 'kubernetes.certificate-request-facts.v1' ? facts : { approve: mayDecide }))) as never;
 
@@ -76,7 +76,7 @@ describe('a certificate request', () => {
     await settle();
 
     // The host's question lists what the action is given: whom the certificate is for, their groups, who asked, and the warning.
-    const { usages: _, duration: __, ...said } = FACTS;
+    const said = FACTS;
     expect(run.mock.calls.map(([asked]) => asked.request)).toMatchObject([{ action: 'kubernetes.certificate-request-deny.v1', input: runtime.jsonToValue({ resourceVersion: '7', ...said }) }]);
   });
 
@@ -88,17 +88,36 @@ describe('a certificate request', () => {
 
   it('says on its page whom the certificate would be for, in rows that stand from the first frame', async () => {
     const page = facts(signing('facts'));
-    const labelled = ['Subject (CN)', 'Groups (O)', 'Alternative names', 'Usages', 'Duration'];
+    const labelled = ['Warning', 'Subject (CN)', 'Groups (O)', 'Alternative names', 'Usages', 'Duration'];
     expect(rows(page)).toEqual(labelled.map((label) => [label, 'Reading…']));
     await settle();
 
     expect(rows(page)).toEqual([
-      ['Subject (CN)', `attention: jane · ${FACTS.alert}`],
+      // Each warning has a row of its own, before anything the requester chose the words of.
+      ['Warning', '⚠ system:masters: full control'],
+      ['Warning', "⚠ A node's identity"],
+      ['Subject (CN)', 'jane'],
       ['Groups (O)', 'system:masters'],
       ['Alternative names', 'None'],
       ['Usages', 'client auth'],
       ['Duration', '1 day'],
     ]);
+  });
+
+  it('does not ask to approve a request that cannot be read, and still asks to deny it', async () => {
+    call.mockImplementation(asked(true, { ...FACTS, subject: 'Cannot be read', alert: '⚠ The request cannot be read', unreadable: 'true' }));
+    const page = decision(signing('garbled'));
+    await settle();
+    await act(async () => { page.result.current.commands!.secondary![0]!.onSelect(); });
+    await settle();
+
+    expect(run).not.toHaveBeenCalled();
+    expect(page.result.current.operation).toMatchObject({ state: 'failed', title: 'Approve', text: 'Not approved: the request cannot be read' });
+
+    await act(async () => { page.result.current.commands!.secondary![1]!.onSelect(); });
+    await settle();
+    expect(run.mock.calls.map(([asked]) => asked.request.action)).toEqual(['kubernetes.certificate-request-deny.v1']);
+    expect(JSON.stringify(run.mock.calls[0]![0].request.input)).not.toContain('unreadable');
   });
 
   it('asks nothing where what the request asks for cannot be read, and says so', async () => {
@@ -113,7 +132,7 @@ describe('a certificate request', () => {
     expect(page.result.current.operation).toMatchObject({ state: 'failed', text: 'Not asked: what the request asks for could not be read' });
     const shown = facts(record);
     await settle();
-    expect(rows(shown)[0]).toEqual(['Subject (CN)', 'Not read']);
+    expect(rows(shown)[0]).toEqual(['Warning', 'Not read']);
   });
 
   it('takes back the word that a question is open when it is answered, one asked from the row menu too', async () => {

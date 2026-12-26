@@ -43,6 +43,8 @@ Secret values stay hidden until you reveal a key. The plugin changes something o
 - A **debug container** is added to the Pod you choose. Kubernetes cannot remove it again: it runs until its program ends or the Pod is deleted.
 - A **node shell** creates a Pod on the node, in `kube-system` unless you set another namespace. Omniview asks you before it creates the Pod. The Pod is privileged and shares the node's processes and network, so it has root on the node. The plugin deletes it when you close the shell or quit Omniview. If it cannot, for example because Omniview was killed or the cluster was out of reach, it deletes it the next time you connect to that cluster from the same computer. If the cluster does not allow you to delete it, Omniview tells you the Pod's name. A Pod in which no shell was opened ends itself after 5 minutes. Kubernetes ends every other after 4 hours, although a Pod that has ended stays listed until it is deleted.
 
+When you **approve a certificate request**, Omniview shows whom the certificate would be for and warns of the identities that Kubernetes itself defines as powerful. It does not read your role bindings: a group of your own that is bound to `cluster-admin` gets no warning.
+
 A **port forward** opens a port on your computer and creates nothing in the cluster.
 
 ## Get help

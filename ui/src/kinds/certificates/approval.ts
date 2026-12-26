@@ -85,9 +85,13 @@ export async function decide(plugin: string, record: HostRecord, verb: 'approve'
       return { state: 'failed', words: NOT_READ };
     }
 
-    const { subject, groups, names, requestor, alert } = facts;
+    const { unreadable, ...said } = facts;
+    if (verb === 'approve' && unreadable !== undefined) {
+      return { state: 'failed', words: 'Not approved: the request cannot be read' };
+    }
+
     const resourceVersion = text(member(member(body, 'metadata'), 'resourceVersion')) ?? '';
-    const input = jsonToValue({ resourceVersion, subject, groups, names, requestor, ...(alert === undefined ? {} : { alert }) });
+    const input = jsonToValue({ resourceVersion, ...said });
     const outcome = await runAction({ pluginID: plugin, request: { route, reference, action: ACTIONS[verb], input } });
     if (outcome.status !== 'error' || !UNANSWERED.has(outcome.code)) {
       return undefined;

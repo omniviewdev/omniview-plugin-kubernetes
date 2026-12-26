@@ -15,8 +15,11 @@ const ROWS = [
   ['usages', 'Usages'],
   ['duration', 'Duration'],
 ] as const;
+/** The parameters that hold the warnings, a few words each (`warningParams`). */
+const WARNINGS = ['alert', 'alert2', 'alert3', 'alert4', 'alert5', 'alert6'] as const;
 
-export type Facts = Readonly<Record<(typeof ROWS)[number][0] | 'requestor', string> & { alert?: string }>;
+/** What the plugin read, by the names a decision is given it under, with `unreadable` where the request is none. */
+export type Facts = Readonly<Record<string, string>>;
 
 /** A request does not change what it asks for, so each is read once while the window is open. */
 const reads = new Map<string, Promise<Facts>>();
@@ -27,9 +30,11 @@ export function factsOf(plugin: string, { route, addressKey, record: { reference
   if (read === undefined) {
     read = callAction({ pluginID: plugin, request: { route, reference, action: FACTS, input: jsonToValue({}) } }).then((value) => {
       const said = valueToJSON(value);
-      const of = (name: string) => text(member(said, name)) ?? '';
-      const alert = text(member(said, 'alert'));
-      return { subject: of('subject'), groups: of('groups'), names: of('names'), usages: of('usages'), duration: of('duration'), requestor: of('requestor'), ...(alert === undefined ? {} : { alert }) };
+      const names = [...ROWS.map(([name]) => name), ...WARNINGS, 'requestor', 'unreadable'];
+      return Object.fromEntries(names.flatMap((name) => {
+        const words = text(member(said, name));
+        return words === undefined ? [] : [[name, words]];
+      }));
     });
     reads.set(key, read);
     read.catch(() => {
@@ -59,17 +64,18 @@ export function useRequestFacts({ pluginID, shown }: KindSectionsInput): KindSec
 
   const answered = read?.of === shown.addressKey ? read : undefined;
   const missing = answered === undefined ? 'Reading…' : 'Not read';
-  const alert = answered?.facts?.alert;
+  const facts = answered?.facts;
+  // Each warning has a row to itself, first, and none shares one with words that the requester chose: those can push it out of a row or turn it about.
+  const warnings = facts === undefined ? [missing] : WARNINGS.flatMap((name) => facts[name] ?? []);
   const section: DetailSection = {
     id: 'asks',
     kind: 'kv',
     title: 'Certificate asked for',
     priority: 10,
-    rows: ROWS.map(([id, label]) => {
-      const value = answered?.facts?.[id] ?? missing;
-      // One mark, on whom it is for: an identity that rules the cluster or is part of it.
-      return { id, label, cell: id === 'subject' && alert !== undefined ? { kind: 'status', label: `${value} · ${alert}`, role: 'attention' } : { kind: 'text', text: value } };
-    }),
+    rows: [
+      ...(warnings.length === 0 ? ['None'] : warnings).map((words, at) => ({ id: WARNINGS[at]!, label: 'Warning', cell: { kind: 'text' as const, text: words } })),
+      ...ROWS.map(([id, label]) => ({ id, label, cell: { kind: 'text' as const, text: facts?.[id] ?? missing } })),
+    ],
   };
   return { sections: [section] };
 }
