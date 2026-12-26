@@ -32,6 +32,13 @@ const (
 	dimNode      = "node"
 )
 
+// labelWaiting is the label of a source whose container has not started, with what it waits for: a viewer that has no line
+// of it says so. It is no dimension of the sources: nothing is chosen or grouped by it.
+const labelWaiting = "waiting"
+
+// waitingPending is what a container waits for when the cluster says no word of it.
+const waitingPending = "Pending"
+
 // maxReasonBytes bounds the part of a termination reason that is passed on: the kubelet's reason
 // is a word or two, and what is longer is not one.
 const maxReasonBytes = 64
@@ -114,6 +121,9 @@ func containerSources(resource string, pod *corev1.Pod) []podSource {
 		if pod.Spec.NodeName != "" {
 			source.Labels[dimNode] = pod.Spec.NodeName
 		}
+		if reason, waits := waitsFor(pod, c.status); waits {
+			source.Labels[labelWaiting] = reason
+		}
 		if c.status != nil {
 			if opens {
 				source.Instance = c.status.ContainerID
@@ -124,6 +134,31 @@ func containerSources(resource string, pod *corev1.Pod) []podSource {
 		out = append(out, source)
 	}
 	return out
+}
+
+// waitsFor is what the container of a status waits for before it starts, as the word Kubernetes has for it (ImagePullBackOff,
+// CreateContainerConfigError, Unschedulable), and whether it waits. Only the word is passed on, never the message beside it.
+func waitsFor(pod *corev1.Pod, status *corev1.ContainerStatus) (string, bool) {
+	var word string
+	switch {
+	case terminal(pod):
+		return "", false
+	case status != nil:
+		if status.State.Waiting == nil {
+			return "", false
+		}
+		word = status.State.Waiting.Reason
+	default:
+		for _, condition := range pod.Status.Conditions {
+			if condition.Type == corev1.PodScheduled && condition.Status == corev1.ConditionFalse {
+				word = condition.Reason
+			}
+		}
+	}
+	if word == "" || len(word) > maxReasonBytes {
+		word = waitingPending
+	}
+	return word, true
 }
 
 // opensAfresh says whether a session on resource may open the containers of pod that it does not read yet.

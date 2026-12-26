@@ -196,7 +196,7 @@ describe.each(CASES)('the Logs command of a $kind\'s page', (kind) => {
 
   it.each(kind.none)('says the workload has no pods for %s, and asks the host for nothing', (_, body) => {
     const { logs, open } = mount(kind, body);
-    expect(logs?.disabledReason).toBe(`This ${kind.kind} has no pods, so it has no logs to read.`);
+    expect(logs?.disabledReason).toBe('No Pods');
     logs?.onSelect();
     expect(open).not.toHaveBeenCalled();
   });

@@ -266,6 +266,10 @@ func (k *logKind) failure(ctx context.Context, log logging.Logger, operation str
 		log.Debugw(ctx, "native log of the container is gone", "operation", operation)
 		return errLogGone, true
 	}
+	if code, ok := nodeFailure(err); ok {
+		_ = safeLogError(ctx, log, operation, err) // for the log: the class of the failure, never its words
+		return resourcev2.NewError(code, ""), false
+	}
 	message, refused := badRequest(err)
 	if !refused {
 		return safeLogError(ctx, log, operation, err), false
@@ -280,6 +284,32 @@ func (k *logKind) failure(ctx context.Context, log logging.Logger, operation str
 	}
 	_ = safeLogError(ctx, log, operation, err) // for the log: the class it gives is the one of a request that is wrong
 	return resourcev2.NewError("UNAVAILABLE", ""), false
+}
+
+// nodeFailures are the words of the API server for a log it could not have from the node of the Pod, and the code of the SDK's
+// closed set that each is told as. The words are matched and never passed on. The first that matches counts.
+var nodeFailures = []struct{ phrase, code string }{
+	{"x509:", "CERTIFICATE_ERROR"},
+	{"error dialing backend", "CONNECTION_ERROR"},
+	{"dial tcp", "CONNECTION_ERROR"},
+	{"no route to host", "CONNECTION_ERROR"},
+	{"TLS handshake timeout", "CONNECTION_ERROR"},
+}
+
+// nodeFailure is the code of a failure that is the API server's own (a status of 500 or more) and names the node it could not
+// reach.
+func nodeFailure(err error) (code string, ok bool) {
+	var status apierrors.APIStatus
+	if !errors.As(err, &status) || status.Status().Code < http.StatusInternalServerError {
+		return "", false
+	}
+	message := status.Status().Message
+	for _, failure := range nodeFailures {
+		if strings.Contains(message, failure.phrase) {
+			return failure.code, true
+		}
+	}
+	return "", false
 }
 
 // badRequest is what the cluster said of a request it refused as a Bad Request.
