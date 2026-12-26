@@ -116,12 +116,20 @@ describe('a certificate request', () => {
     expect(run).toHaveBeenCalledTimes(2);
   });
 
-  it('says a decision that failed, on the page and after a press in the row menu', async () => {
-    run.mockResolvedValue({ status: 'error', message: 'The connection did not answer.' } as never);
+  it('leaves a failure that the host says in its notice to that notice', async () => {
+    run.mockResolvedValue({ status: 'error', code: 'CONFLICT', message: 'Certificate request changed' } as never);
+    const page = decision(signing('noticed'));
+    await settle();
+    await act(async () => { page.result.current.commands!.secondary![0]!.onSelect(); });
+    expect(page.result.current.operation).toBeUndefined();
+  });
+
+  it('says a decision that got no answer, on the page and after a press in the row menu', async () => {
+    run.mockResolvedValue({ status: 'error', code: 'TIMEOUT', message: 'The operation exceeded its deadline.' } as never);
     const page = decision(signing('silent'));
     await settle();
     await act(async () => { page.result.current.commands!.secondary![0]!.onSelect(); });
-    expect(page.result.current.operation).toMatchObject({ state: 'failed', title: 'Approve', text: 'Not approved: The connection did not answer' });
+    expect(page.result.current.operation).toMatchObject({ state: 'failed', title: 'Approve', text: 'No answer: The operation exceeded its deadline' });
 
     const waiting = signing('silent-row');
     const { model, list, type } = certificateSigningRequestDefinition;
@@ -133,7 +141,7 @@ describe('a certificate request', () => {
     render(<List />);
     const deny = list.rowMenu!(row).find((item) => 'label' in item && item.label === 'Deny')!;
     await act(async () => { (deny as { onSelect: () => void }).onSelect(); });
-    expect(screen.getByText('Not denied: The connection did not answer')).toBeTruthy();
+    expect(screen.getByText('No answer: The operation exceeded its deadline')).toBeTruthy();
   });
 
   it('shows an approved request that has no certificate yet as a fact, with no spinner', () => {
