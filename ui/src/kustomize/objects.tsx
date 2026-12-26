@@ -49,7 +49,7 @@ export function YamlOfBoth({ from, to, before, after, differs, live, close, ...a
       <Told hidden={Math.max(...sides.map(({ value }) => value?.hidden ?? 0))} defaults={(after && now.value?.defaults) ?? 0} cut={sides.some(({ value }) => value?.cut)} />
       {differs && <Text tone="muted">Hidden value differs</Text>}
       {failed ? <NotRead value={failed.value} fault={failed.fault} /> : !ready ? <LoadingBody label="YAML" columns={1} />
-        : <div className={styles.editor}>{before && after ? <DiffEditor uri={uri} language="yaml" layout="inline" accessibleLabel={label} original={old.value!.text!} modified={now.value!.text!} /> : <CodeEditor uri={uri} language="yaml" readOnly wrap value={sides[0].value!.text!} accessibleLabel={label} />}</div>}
+        : <div className={styles.editor}>{before && after ? <DiffEditor uri={uri} language="yaml" layout="inline" accessibleLabel={label} original={now.value!.files ?? old.value!.text!} modified={now.value!.text!} /> : <CodeEditor uri={uri} language="yaml" readOnly wrap value={sides[0].value!.text!} accessibleLabel={label} />}</div>}
     </div>
   </InspectorPanel>;
 }

@@ -348,7 +348,10 @@ var serverFills = map[string]places{
 			return reflect.DeepEqual(all, want)
 		}),
 	},
-	"networking.k8s.io/IngressClass":                                {"spec.parameters.scope": one("Cluster")},
+	"networking.k8s.io/IngressClass": {"spec.parameters.scope": one("Cluster")},
+	"rbac.authorization.k8s.io/ClusterRole": {"rules": picked(func(_ any, at around) bool {
+		return at.files["aggregationRule"] != nil // A controller gathers them, over whatever anybody writes there.
+	})},
 	"rbac.authorization.k8s.io/RoleBinding":                         bindingFills,
 	"rbac.authorization.k8s.io/ClusterRoleBinding":                  bindingFills,
 	"scheduling.k8s.io/PriorityClass":                               {"preemptionPolicy": one("PreemptLowerPriority")},

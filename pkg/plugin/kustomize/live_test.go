@@ -360,7 +360,7 @@ func TestNoDigestOfAFormerNameIsTold(t *testing.T) {
 	files := map[string]string{"kustomization.yaml": "namespace: shop\nresources: [web.yaml]\n", "web.yaml": strings.Replace(pod("new", "mine-2456789bcd"), ", namespace: shop", "", 1)}
 	from := &fakeCluster{objects: map[string]string{"Pod/shop/web": pod("old-bcdfgh2456", "mine-2456789bcd")}}
 	out, text := live(t, files, from, map[string]any{})
-	if got := statesOf(out.Live); got != "Pod/web differs spec.containers[web].envFrom[0].secretRef.name=hidden" || strings.Contains(text, "bcdfgh2456") {
+	if got := statesOf(out.Live); got != "Pod/web differs spec.containers[web].envFrom[0].secretRef.name" || strings.Contains(text, "bcdfgh2456") {
 		t.Errorf("%s\n%s", got, text)
 	}
 	if _, text = live(t, files, from, map[string]any{"apiVersion": "v1", "kind": "Pod", "namespace": "shop", "name": "web"}); strings.Contains(text, "bcdfgh2456") {

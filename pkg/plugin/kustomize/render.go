@@ -51,6 +51,8 @@ type built struct {
 	Fields map[string]any
 	// Full is the name with the digest that was cut from it. A cluster is asked for this one, and no page gets it.
 	Full string
+	// Whole are the fields with the digests, where a task asked for them and there are any. Only they are compared with a cluster.
+	Whole map[string]any `json:",omitempty"`
 }
 
 // is says whether the page means this object.
@@ -105,7 +107,7 @@ func (w *work) build(dir string, marks []marked) ([]built, error) {
 		out = append(out, built{Object: Object{APIVersion: e.APIVersion, Kind: e.Kind, Namespace: e.Namespace, Name: e.Name}, Raw: e.Body[:], Fields: e.Fields})
 	}
 	assign(out, marks)
-	hideDigests(out)
+	hideDigests(out, w.whole)
 	number(out)
 	return out, nil
 }
@@ -133,8 +135,8 @@ func number(objects []built) {
 // digested is a name with a digest at its end as Kustomize makes them.
 var digested = regexp.MustCompile(`^(.+)-([2456789bcdfghkmt]{10})$`)
 
-// hideDigests takes the digests out of the names, and out of whatever names those objects.
-func hideDigests(objects []built) {
+// hideDigests takes the digests out of the names, and out of whatever names those objects. With whole the fields are kept as they were too.
+func hideDigests(objects []built, whole bool) {
 	var pairs []string
 	for i := range objects {
 		b := &objects[i]
@@ -160,6 +162,9 @@ func hideDigests(objects []built) {
 	}
 	names := strings.NewReplacer(longestFirst(pairs)...)
 	for i := range objects {
+		if whole {
+			objects[i].Whole = objects[i].Fields
+		}
 		objects[i].Fields, _ = renamed(names, objects[i].Fields).(map[string]any)
 	}
 }
@@ -171,18 +176,23 @@ func longestFirst(pairs []string) []string {
 	return slices.Concat(chunks...)
 }
 
+// renamed answers a copy with other names.
 func renamed(names *strings.Replacer, value any) any {
 	switch v := value.(type) {
 	case string:
 		return names.Replace(v)
 	case []any:
+		out := make([]any, len(v))
 		for i := range v {
-			v[i] = renamed(names, v[i])
+			out[i] = renamed(names, v[i])
 		}
+		return out
 	case map[string]any:
+		out := make(map[string]any, len(v))
 		for name := range v {
-			v[name] = renamed(names, v[name])
+			out[name] = renamed(names, v[name])
 		}
+		return out
 	}
 	return value
 }

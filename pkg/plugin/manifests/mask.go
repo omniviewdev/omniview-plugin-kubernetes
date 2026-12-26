@@ -26,7 +26,10 @@ import (
 //  5. When a document could not be judged, no value of what it came with is told.
 const (
 	HiddenText = "<hidden>"
-	Withheld   = "Details withheld."
+	// ByContent is the end of a name that a tool made of the content of its object, and ByOther that of one that is made of another content.
+	// A digest is never told, since a guess can be tried against it. No name of Kubernetes has such an end.
+	ByContent, ByOther = "-<digest>", "-<other digest>"
+	Withheld           = "Details withheld."
 
 	maxName = 253
 )
@@ -101,6 +104,11 @@ func (m Masker) show(r *rule, value any) (string, bool) {
 	}
 	if r == nil || m.Closed {
 		return "", false
+	}
+	if text, ok := value.(string); ok && strings.HasSuffix(text, "digest>") {
+		name := strings.TrimSuffix(strings.TrimSuffix(text, ByContent), ByOther)
+		_, ok = m.show(r, name)
+		return text, ok && name != text
 	}
 	if r.show != nil {
 		return r.show(value)

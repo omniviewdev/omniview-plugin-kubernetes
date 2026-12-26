@@ -94,7 +94,8 @@ func alike(object Object, name string, stated, rest any) bool {
 	case []any:
 		have, ok := rest.([]any)
 		if !ok {
-			return false
+			// An API of Kubernetes leaves out an empty list, or writes a null for it.
+			return len(want) == 0 && object.ofKubernetes() && (rest == nil || rest == any(missing{}))
 		}
 		if len(want) != len(have) {
 			return false
@@ -194,6 +195,9 @@ func (w moreWalk) maps(path string, r *rule, stated, is map[string]any, by []aut
 			}
 		}
 		value, known := stated[name]
+		if items, ok := value.([]any); ok && len(items) == 0 && w.object.ofKubernetes() && next.written(is[name], is, stated) != somebody {
+			known = false // The files say nothing there, and the server fills it.
+		}
 		if !known || value == nil {
 			switch next.written(is[name], is, stated) {
 			case itsChoice:
@@ -306,7 +310,8 @@ func (w moreWalk) add(path string, r *rule, value any, by []authored, depth int)
 	inside := func() bool { return len(w.out.Fields)+w.out.More != found || w.anchor != "" && w.out.told[w.anchor] }
 	switch v := value.(type) {
 	case map[string]any:
-		if len(v) != 0 && (r != nil && r.free || slices.Contains([]string{"labels", "annotations", "matchLabels", "nodeSelector"}, w.words[len(w.words)-1])) {
+		if len(v) != 0 && (r != nil && (r.free || r == rightsRule.items) || // What a new right allows is said in full.
+			slices.Contains([]string{"labels", "annotations", "matchLabels", "nodeSelector"}, w.words[len(w.words)-1])) {
 			if w.maps(path, r, nil, v, by, depth); inside() {
 				return
 			}
