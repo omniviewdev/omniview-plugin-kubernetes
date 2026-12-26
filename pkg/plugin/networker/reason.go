@@ -37,7 +37,7 @@ func reasonOf(err error) networker.Reason {
 		return networker.ReasonTargetDeleted
 	case loginFailed(err):
 		return networker.ReasonLoginFailed
-	case apierrors.IsForbidden(err) || strings.Contains(err.Error(), `cannot create resource "pods/portforward"`):
+	case apierrors.IsForbidden(err) || pathRefused(err) || strings.Contains(err.Error(), `cannot create resource "pods/portforward"`):
 		// client-go hands on the text alone of a tunnel that was refused.
 		return networker.ReasonAccessDenied
 	case errors.Is(err, portforward.ErrLostConnectionToPod):

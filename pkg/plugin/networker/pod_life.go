@@ -3,6 +3,7 @@ package networker
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -91,7 +92,7 @@ func (l podLife) end(ctx context.Context) error {
 		if errors.As(err, new(*podGoneError)) {
 			return err
 		}
-		if ctx.Err() != nil || apierrors.IsForbidden(err) {
+		if ctx.Err() != nil || apierrors.IsForbidden(err) || pathRefused(err) {
 			return nil
 		}
 		if loginFailed(err) {
@@ -174,9 +175,19 @@ func (l podLife) follow(ctx context.Context, uid *types.UID) error {
 	return nil
 }
 
-// loginFailed says that a request had no login, or one that was refused.
+// loginFailed says that a request had no login, or one that was refused. A good login that one path refuses is no such failure.
 func loginFailed(err error) bool {
-	return err != nil && (apierrors.IsUnauthorized(err) || diag.LoginFailed(err))
+	return err != nil && !pathRefused(err) && (apierrors.IsUnauthorized(err) || diag.LoginFailed(err))
+}
+
+// pathRefused says that the cluster takes the login, and refuses it what was asked for: as a missing right does, though the answer is 401. client-go hands on
+// the text alone of a tunnel that was refused, with its address before the refusal.
+func pathRefused(err error) bool {
+	if err == nil {
+		return false
+	}
+	text := err.Error()
+	return diag.ClassifyError(err, false).PathRefused || strings.HasPrefix(text, "error upgrading connection: ") && strings.HasSuffix(text, ": "+diag.PathRefused)
 }
 
 // missing says whether the API server answered that it has no such object. A proxy in front of it answers 404 too, for a path or a cluster it does not know.

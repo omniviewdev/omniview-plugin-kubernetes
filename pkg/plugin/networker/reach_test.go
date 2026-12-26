@@ -147,6 +147,13 @@ func TestForwardsOfAConnectionShareALoginThatFailed(t *testing.T) {
 	require.Equal(t, refused, gate.pass(t.Context(), "a", clock.Now, func() error { return refused }), "what is no login is told as it is")
 }
 
+func TestAPathThatIsRefusedIsNoFailedLoginOfTheOthers(t *testing.T) {
+	gate := &loginGate{asking: map[string]chan struct{}{}, failed: map[string]time.Time{}}
+	refused := apierrors.NewUnauthorized(kubeauth.PathRefused)
+	require.Equal(t, error(refused), gate.pass(t.Context(), "a", time.Now, func() error { return refused }))
+	require.NoError(t, gate.pass(t.Context(), "a", time.Now, func() error { return nil }), "another forward of the connection goes on")
+}
+
 // withLogin gives the cluster a login command that prints the token in a file and counts its runs. Without the file it fails.
 func (c *cluster) withLogin(t *testing.T, token string, expires time.Duration) (file string, runs func() int) {
 	t.Helper()
