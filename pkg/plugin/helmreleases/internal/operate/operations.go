@@ -4,12 +4,15 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"maps"
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	sdk "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"helm.sh/helm/v4/pkg/release/common"
@@ -17,6 +20,7 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/way"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/limit"
 )
 
@@ -30,6 +34,9 @@ const (
 
 	// Runs that ended and can still be read, for one connection.
 	maxRuns = 64
+
+	// The most characters that Helm takes as a note.
+	maxNote = 256
 
 	// Changes of this process at once, over all connections. Each holds requests and memory of its own.
 	maxTogether = 8
@@ -108,9 +115,19 @@ func (o *Operations) running(key Key) bool {
 }
 
 // approve takes the plan that an input names, once, and holds its release for one change. An input that says
-// anything else than the plan is refused, because a person was asked about the input.
+// anything else than the plan is refused, because a person was asked about the input. Only a note comes with the start:
+// it changes nothing that a plan says.
 func (o *Operations) approve(key Key, input map[string]any, op *operation) (*plan, error) {
 	id, _ := input["plan"].(string)
+	note := ""
+	if given, ok := input["note"]; ok && op != uninstalls && op != recoveries {
+		text, _ := given.(string)
+		if note = strings.TrimSpace(text); utf8.RuneCountInString(note) > maxNote || strings.ContainsAny(note, "\n\t") || manifests.Plain(note) != note {
+			return nil, invalid("note", "The note has to be one line of at most 256 characters. Nothing was changed.")
+		}
+		input = maps.Clone(input)
+		delete(input, "note")
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	var found *plan
@@ -134,6 +151,7 @@ func (o *Operations) approve(key Key, input map[string]any, op *operation) (*pla
 	}
 	o.plans = slices.Delete(o.plans, at, at+1)
 	o.busy[key] = true
+	found.options.Note = note
 	return found, nil
 }
 

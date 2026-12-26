@@ -23,7 +23,11 @@ export type Options = {
   readonly keepHistory?: boolean | undefined; readonly skipHooks?: boolean | undefined;
   /** The checks that a person accepted, for that one plan. */
   readonly accept?: readonly string[] | undefined;
+  /** What the new revision says of itself. It is stored in the release. */
+  readonly note?: string | undefined;
 };
+/** The most characters that Helm stores as a note. */
+export const NOTE_LIMIT = 256;
 export const usual: Options = { wait: 'workloads', timeout: 300, onFailure: 'leave' };
 /** `unknown` can block too: `blocks` says whether it is in the way. */
 export type Check = {

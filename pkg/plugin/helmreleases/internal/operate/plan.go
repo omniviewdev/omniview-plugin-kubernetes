@@ -68,6 +68,9 @@ type Options struct {
 	// Accept are the yeses of the person, as the checks of a plan ask for them. Each names what it was for: the objects by
 	// their uids, and the data that goes. It holds for nothing else.
 	Accept []string
+	// Note is what the new revision says of itself once it is deployed, in place of Helm's own sentence. Everybody who
+	// can read the record can read it. It comes with the start, so no plan has one.
+	Note string
 	// Strategy is what an upgrade does with the values of the release.
 	Strategy string
 	// New is set for an install.
@@ -83,6 +86,9 @@ func (o Options) answer() map[string]any {
 	out := map[string]any{"wait": o.Wait, "timeoutSeconds": int64(o.Timeout / time.Second), "onFailure": o.OnFailure, "accept": manifests.List(o.Accept)}
 	if o.Strategy != "" {
 		out["strategy"] = o.Strategy
+	}
+	if o.Note != "" {
+		out["note"] = o.Note
 	}
 	if o.New != nil {
 		out["createNamespace"], out["skipCrds"] = o.New.CreateNamespace, o.New.SkipDefinitions

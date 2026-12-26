@@ -27,7 +27,7 @@ function optionsOf(value: unknown): Options {
   const fields = members(value);
   return { wait: oneOf(fields?.wait, 'hooks', 'workloads') ?? usual.wait, timeout: amountOf(fields?.timeoutSeconds) ?? usual.timeout, onFailure: oneOf(fields?.onFailure, 'leave', 'removeCreated', 'rollback', 'uninstall') ?? usual.onFailure, deletesData: fields?.deletesData === true,
     ...(fields?.createNamespace === true ? { createNamespace: true } : {}), ...(fields?.skipCrds === true ? { skipCrds: true } : {}),
-    ...(fields?.keepHistory === true ? { keepHistory: true } : {}), ...(fields?.skipHooks === true ? { skipHooks: true } : {}), ...(texts(fields?.accept).length ? { accept: texts(fields?.accept) } : {}) };
+    ...(fields?.keepHistory === true ? { keepHistory: true } : {}), ...(fields?.skipHooks === true ? { skipHooks: true } : {}), ...(texts(fields?.accept).length ? { accept: texts(fields?.accept) } : {}), ...(textOf(fields?.note) ? { note: textOf(fields?.note) } : {}) };
 }
 function checkOf(fields: Fields): Check | undefined {
   const id = textOf(fields.id), text = textOf(fields.text);
@@ -75,6 +75,8 @@ function executeOf(answer: Value, action: string): Execute | undefined {
   const { action: named, input } = execute.value;
   return named?.kind === 'string' && named.value === action && input ? { action, input } : undefined;
 }
+/** The start that a plan names, with a note beside what the plan says. */
+export const withNote = ({ action, input }: Execute, note: string): Execute => ({ action, input: input.kind === 'map' ? { ...input, value: { ...input.value, note: { kind: 'string', value: note } } } : input });
 export type Startable<T> = { readonly plan: T; readonly execute: Execute | undefined };
 
 function planned(answer: Value, operation: string, action: string, { namespace, name }: ReleaseName) {

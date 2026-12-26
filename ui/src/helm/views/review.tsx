@@ -1,4 +1,4 @@
-import { Badge, Button, EmptyState, Field, Icon, IconButton, ListRows, LoadingBody, Notice, NumberInput, SectionCard, Select, Sheet, Stack, Text, ViewFrame, type SelectOption } from '@omniviewdev/kit';
+import { Badge, Button, EmptyState, Field, Icon, IconButton, ListRows, LoadingBody, Notice, NumberInput, SectionCard, Select, Sheet, Stack, Text, TextInput, ViewFrame, type SelectOption } from '@omniviewdev/kit';
 import { useMemo, useState, type ReactNode } from 'react';
 
 import { useBegun } from '../press';
@@ -7,7 +7,7 @@ import type { AskedText } from './compared';
 import type { ChangeFacts } from './facts';
 import { ManifestSheet, type Texts } from './manifest';
 import { titleOf } from './objects';
-import { acceptedIn, blockers, capital, isActive, leftIn, LOSS, lossIn, newIn, revStep, some, stopOf, titleIn, undoOf, waitWords, type ChangePlan, type Loss, type Operation, type Options, type PlannedHook, type RollbackPlan, type Standing } from './operations';
+import { acceptedIn, blockers, capital, isActive, leftIn, LOSS, lossIn, newIn, NOTE_LIMIT, revStep, some, stopOf, titleIn, undoOf, waitWords, type ChangePlan, type Loss, type Operation, type Options, type PlannedHook, type RollbackPlan, type Standing } from './operations';
 import { ChangeHeader, ChecksCard, PlanNotices, RoomCard, startOn, type ChangeAct } from './planned';
 import { Reach, reachIndex } from './reach';
 import { chartLine } from './standing';
@@ -33,12 +33,13 @@ function Hooks({ plan, act, loss }: { readonly plan: ChangePlan; readonly act: R
   return <SectionCard title="Hooks" count={hooks.length + later.length}><ListRows label="Hooks" rows={[...hooks.map(hook => row(hook, false)), ...later.map(hook => row(hook, true))]} /></SectionCard>;
 }
 
-function OptionsCard({ options, failures, change, children }: { readonly options: Options; /** Absent for a change that waits for one thing alone, and that nothing takes back. */ readonly failures: readonly SelectOption[] | undefined; readonly change: (next: Partial<Options>) => void; readonly children?: ReactNode }) {
+function OptionsCard({ options, note, failures, change, children }: { readonly note: NoteField | undefined; readonly options: Options; /** Absent for a change that waits for one thing alone, and that nothing takes back. */ readonly failures: readonly SelectOption[] | undefined; readonly change: (next: Partial<Options>) => void; readonly children?: ReactNode }) {
   // A limit of the plan that is no whole number of minutes stands in seconds, and is right as it came.
   const size = options.timeout % 60 ? 1 : 60, given = String(options.timeout / size), least = 60 / size, most = 3600 / size;
   const [typed, setTyped] = useState(given);
   const valid = typed === given || /^\d+$/.test(typed) && Number(typed) >= least && Number(typed) <= most;
   const commit = () => { if (valid && typed !== given) change({ timeout: Number(typed) * size }); };
+  const write = () => { if (note && note.line !== (options.note ?? '')) change({ note: note.line }); };
   const limit = <Field label="Timeout" layout="stacked" info="For each hook and for the wait" message={valid ? undefined : { kind: 'error', text: `${least} to ${most}` }}>
     <NumberInput value={typed} min={Math.min(least, options.timeout / size)} max={most} unit={size === 1 ? 's' : 'min'} invalid={!valid} onValueChange={setTyped} onCommit={commit} onBlur={commit} /></Field>;
   return <SectionCard title="Options" pad>
@@ -47,7 +48,8 @@ function OptionsCard({ options, failures, change, children }: { readonly options
         <Field label="Wait for" layout="stacked"><Select width="fill" value={options.wait} onValueChange={wait => { change({ wait: wait as Options['wait'] }); }} options={Object.entries(waitWords).map(([value, label]) => ({ value, label }))} /></Field>
         {limit}
       </div>
-      <Field label="On failure" layout="stacked"><Select width="fill" value={options.onFailure} onValueChange={value => { change({ onFailure: value as Options['onFailure'] }); }} options={failures} /></Field></>}
+      <Field label="On failure" layout="stacked"><Select width="fill" value={options.onFailure} onValueChange={value => { change({ onFailure: value as Options['onFailure'] }); }} options={failures} /></Field>
+      {note && <Field label="Note" layout="stacked" info="Stored in the release, for everybody who can read it"><TextInput width="fill" value={note.text} maxLength={NOTE_LIMIT} onValueChange={note.type} onCommit={write} onBlur={write} /></Field>}</>}
       {children}
     </Stack>
   </SectionCard>;
@@ -55,7 +57,11 @@ function OptionsCard({ options, failures, change, children }: { readonly options
 
 // ---- The page ----
 
+/** The note as a person types it. `line`: what of it is stored. */
+type NoteField = { readonly text: string; readonly line: string; readonly type: (next: string) => void };
 export type ReviewAct = ChangeAct & TickAct & {
+  /** Absent for a change that takes none. */
+  readonly note?: NoteField | undefined;
   readonly change: (next: Partial<Options>) => void;
   /** Shows the stored text of an object in the newest and in the target revision, or that of a hook. */
   readonly openText: (id: string, hook?: boolean) => void;
@@ -119,7 +125,7 @@ export function ChangeReview({ facts, options, standing, act, asked, texts = {},
             {plan ? <>{!bare && <Changes plan={plan} noun={noun} connection={facts.connection} loss={loss} fresh={fresh} openText={act.openText} />}<Hooks plan={plan} act={act} loss={loss} />{children}</> : !standing.refused && <LoadingBody label="Plan" columns={3} />}
           </div>
           <div className={styles.column}>
-            {!bare && <OptionsCard key={policy.timeout} options={policy} failures={failures} change={act.change}>{more}</OptionsCard>}
+            {!bare && <OptionsCard key={policy.timeout} options={{ ...policy, note: options.note }} note={act.note} failures={failures} change={act.change}>{more}</OptionsCard>}
             {/* The signature is a mark of the chart, and what the notice says is not said twice. */}
             {plan && <ChecksCard checks={plan.checks.filter(check => check.id !== 'signature' && check.id !== first?.id && !lifted.includes(check) && !(isTick(check) && check.blocks))} warnings={plan.warnings.filter(({ id }) => !drawn.has(id))} about={about} />}
             {plan && 'room' in plan && plan.room && <RoomCard room={plan.room} now={standing.now} />}

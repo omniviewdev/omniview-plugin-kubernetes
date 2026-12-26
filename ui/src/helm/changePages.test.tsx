@@ -374,6 +374,53 @@ describe('the review', () => {
     expect(said()).toContain('60 to 3600');
   });
 
+  describe('a note', () => {
+    const note = () => [...document.querySelectorAll('label')].find(item => item.textContent.startsWith('Note'))!.control as HTMLInputElement;
+    const type = async (value: string) => { fireEvent.change(note(), { target: { value } }); await settle(); };
+    it('makes no other plan, and goes with the start of the one on screen', async () => {
+      answerPlans(fresh(answers.plan({ basis: 'one' })));
+      const page = await show('helm-rollback', { to: 'r3' }), planned = valueToJSON(((await call.mock.results[0]!.value) as { value: { execute: { value: { input: Value } } } }).value.execute.value.input);
+      await type(' Fix  the rounding\u202e ');
+      expect([page.params().note, isOff('Roll back')]).toEqual([undefined, false]);
+      fireEvent.blur(note());
+      await settle();
+      expect([page.params().note, note().value, note().maxLength]).toEqual(['Fix the rounding', 'Fix the rounding', 256]);
+      expect([call.mock.calls.length, isOff('Roll back'), said().includes('Plan changed')]).toEqual([1, false, false]);
+      question();
+      await press('Roll back');
+      expect(call).toHaveBeenCalledTimes(1);
+      expect(sentTo(start)).toEqual([expect.objectContaining({ input: { ...planned as object, note: 'Fix the rounding' } })]);
+      expect(start.mock.calls[0]![0]).toMatchObject({ reviewed: true });
+    });
+    it('keeps what was typed while a plan is made again, and asks nothing more', async () => {
+      answerPlans(fresh(answers.plan({ basis: 'one' })), fresh(answers.plan({ basis: 'one', digest: 'two', expires: '2026-12-23T19:45:00Z' })));
+      await show('helm-rollback', { to: 'r3' });
+      await type('Half a sen');
+      await act(async () => { await vi.advanceTimersByTimeAsync(15 * 60_000 + 30_000); });
+      expect([call.mock.calls.length, note().value, said().includes('Plan changed'), isOff('Roll back')]).toEqual([2, 'Half a sen', false, false]);
+      question();
+      await press('Roll back');
+      expect(sentTo(start)).toEqual([expect.objectContaining({ input: expect.objectContaining({ note: 'Half a sen' }) as object })]);
+    });
+    it('comes back with the address, and is left out where there is none', async () => {
+      answerPlans(fresh(answers.plan({ basis: 'one' })));
+      await show('helm-rollback', { to: 'r3', note: 'Fix the rounding' });
+      expect(note().value).toBe('Fix the rounding');
+      await type('   ');
+      question();
+      await press('Roll back');
+      expect(sentTo(start)[0]?.input).not.toHaveProperty('note');
+    });
+  });
+
+  it.each([['overview', 'Installed as r8|Changed in r8'], ['history', 'r8']])('shows the note of a revision on %s', async (tab, card) => {
+    const body = answers.detail([8, 'deployed'], [7, 'superseded']), told = { note: 'Fix the rounding', description: 'Rollback to 3' };
+    fake.rows[DETAIL] = [record('helm:releases', { ...body, ...told, history: body.history.map((row: object, index: number) => index ? row : { ...row, ...told }) })];
+    await show('helm-release', { tab });
+    expect(said()).toMatch(new RegExp(`(${card}).*NoteFix the rounding`));
+    if (tab === 'history') expect(said()).toContain('NoteFix the roundingMessageRollback to 3');
+  });
+
   it('makes another plan for another choice, and never starts the old one', async () => {
     answerPlans(fresh(answers.plan()), new Promise(() => undefined));
     const page = await show('helm-rollback', { to: 'r3', wait: 'hooks', minutes: '7', fail: 'removeCreated' });
@@ -2019,6 +2066,20 @@ describe('an upgrade and an install', () => {
       expect(upgradePlanOf(jsonToValue(answers.plan()), answers.release, undefined)).toBeUndefined();
     });
 
+    it('takes a note for the start', async () => {
+      const plan = fresh(stored()) as unknown as { readonly execute: { readonly input: object } };
+      serve(plan);
+      question();
+      await show('helm-upgrade');
+      await press('Values');
+      await press('Review');
+      const asked = planned().length;
+      await field('Note', 'Fix the rounding');
+      await press('Upgrade');
+      expect(planned()).toHaveLength(asked);
+      expect(sentTo(start).map(({ input }) => input)).toEqual([{ ...plan.execute.input, note: 'Fix the rounding' }]);
+    });
+
     it('gives the plan back as it came, and goes to its run once that began', async () => {
       const plan = fresh(stored());
       serve(plan);
@@ -2535,6 +2596,17 @@ describe('an upgrade and an install', () => {
       expect(valueToJSON(start.mock.calls[0]![0].request.input!)).toEqual(plan.execute.input);
       await tell(RUN, { ...installed.waiting, metadata: answers.release, plan: plan.plan });
       expect(opened).toEqual([{ page: 'helm-run', params: { ...answers.release, plan: plan.plan } }]);
+    });
+
+    it('takes a note for the start', async () => {
+      const plan = fresh(installs.plan()) as ReturnType<typeof installs.plan>;
+      await review(plan);
+      const asked = call.mock.calls.length;
+      await field('Note', 'Fix the rounding');
+      question();
+      await press('Install');
+      expect(call.mock.calls).toHaveLength(asked);
+      expect(sentTo(start).map(({ input }) => input)).toEqual([{ ...plan.execute.input, note: 'Fix the rounding' }]);
     });
 
     it('asks before it leaves typed values, and writes none of them anywhere', async () => {

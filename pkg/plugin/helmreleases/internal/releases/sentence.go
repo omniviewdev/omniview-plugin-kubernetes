@@ -2,7 +2,9 @@ package releases
 
 import (
 	"cmp"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"path"
 	"regexp"
@@ -30,6 +32,30 @@ var (
 		"values don't meet the specifications of the schema", "execution error at", "release: not found",
 	}
 )
+
+// NoteLabel stands on the record of a revision that a person gave a note in Omniview, with the NoteMark of it. Helm copies the
+// labels of a record to the next one, so the label alone says nothing of the text beside it.
+const NoteLabel = "omniview.dev/note"
+
+// NoteMark binds the label to one text.
+func NoteMark(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:16])
+}
+
+var rolledBack = regexp.MustCompile(`(?s)^(Rollback to [0-9]{1,9}): (.*)$`)
+
+// noteIn answers the note of a revision and the sentence of Helm. Whatever else stands there, such as the message of a commit
+// that a pipeline passed, can hold a login, and is not told.
+func noteIn(text, mark, release string) (note, said string) {
+	if mark == "" || NoteMark(text) != mark {
+		return "", sentence(text, release)
+	}
+	if parts := rolledBack.FindStringSubmatch(text); parts != nil {
+		said, text = parts[1], parts[2]
+	}
+	return manifests.Clip(manifests.Plain(text), maxDescription), said
+}
 
 func sentence(text string, release string) string {
 	text = strings.TrimSpace(text)

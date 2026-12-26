@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"io"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,6 +25,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/cli-runtime/pkg/resource"
 
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/releases"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/way"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 )
@@ -513,8 +515,26 @@ func (d recorder) Update(key string, given releaser.Releaser) (err error) {
 	}
 	if r.Version == x.plan.result() && r.Info.Status == common.StatusDeployed {
 		x.begin(atResult, atResult)
+		x.notes(r)
 	}
 	return x.put(r)
+}
+
+// notes puts the note of the person into the record that says that the change worked. That of a rollback still says where it went.
+func (x *execution) notes(r *release.Release) {
+	text := x.plan.options.Note
+	if text == "" {
+		return
+	}
+	if x.plan.options.To != 0 {
+		text = r.Info.Description + ": " + text
+	}
+	r.Info.Description = text
+	r.Labels = maps.Clone(r.Labels)
+	if r.Labels == nil {
+		r.Labels = make(map[string]string, 1)
+	}
+	r.Labels[releases.NoteLabel] = releases.NoteMark(text)
 }
 
 // put stores a record while the release still is the one of this run.
