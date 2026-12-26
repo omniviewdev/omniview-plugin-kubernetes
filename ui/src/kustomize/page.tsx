@@ -3,14 +3,16 @@ import type { CustomPageContextV1, CustomPageV1 } from '@omniviewdev/runtime/ui/
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 
 import { useAnswer, useReturns } from './ask';
+import { Compare } from './compare';
 import { EntryList } from './entries';
-import { entriesIn, entryKey, foldersIn, KUSTOMIZE_PAGE, objectsIn, treeIn, type Entry, type Folder, type Kustomization, type Problem } from './facts';
+import { entriesIn, entryKey, foldersIn, KUSTOMIZE_PAGE, objectsIn, treeIn, type Entry, type Folder, type Kustomization } from './facts';
 import styles from './kustomize.module.css';
 import { ObjectList } from './objects';
+import { Problems } from './problems';
 import { useSteps } from './steps';
 import { between, groupId, nodesOf, placeOf } from './tree';
 import { factsOf, usersWord, verdictOf } from './says';
-import { choicesOf, problemPlace, roleWords } from './words';
+import { choicesOf, roleWords } from './words';
 
 type Params = Readonly<Record<string, string | undefined>>;
 const written = (params: Params) => Object.fromEntries(Object.entries(params).filter((item): item is [string, string] => !!item[1]));
@@ -29,14 +31,6 @@ function Folders({ context, folders, fault }: PageProps & { readonly folders: re
   </ViewFrame>;
 }
 
-/** What is wrong, with the way to it. What only this page does not render is no error. */
-const Problems = ({ problems, own, show, retry }: { readonly problems: readonly Problem[]; readonly own: string; readonly show: (problem: Problem) => (() => void) | undefined; readonly retry: () => void }) => <>{problems.slice(0, 3).map((problem, at) => {
-  const { code, name } = problem, { word, role, retry: canRetry } = verdictOf(code), open = show(problem);
-  return <Notice key={`${at} ${code}`} tone={role === 'error' ? 'error' : 'warning'} live="status" title={[word, problemPlace(problem, own)].filter(Boolean).join(' · ')}
-    actions={<span className={styles.line}>{name && <span className={styles.address}><MiddleEllipsis path>{name}</MiddleEllipsis></span>}
-      {open ? <Button size="compact" onClick={open}>Show entry</Button> : canRetry && <Button size="compact" icon="refresh" onClick={retry}>Retry</Button>}</span>} />;
-})}{problems.length > 3 && <Text tone="muted">{`+${problems.length - 3} problems`}</Text>}</>;
-
 const Head = ({ item: { path, role, file }, top, children }: { readonly item: Kustomization; readonly top: string; readonly children?: ReactNode }) => <div className={styles.head}><span className={styles.title}><MiddleEllipsis path>{path === '.' ? top : path}</MiddleEllipsis></span><Chip size="small" tone="muted">{roleWords[role]}</Chip><Text tone="muted">{file}</Text>{children}</div>;
 
 type DetailProps = PageProps & { readonly folder: Folder; readonly item: Kustomization; /** The whole folder was read. */ readonly whole: boolean; readonly turn: number; readonly refresh: () => void; readonly change: (next: Params) => void };
@@ -51,7 +45,7 @@ function Detail({ context: { plugin, route: { params } }, folder: { id: folder, 
   const problems = objects.value?.problems.length ? objects.value.problems : own, fault = objects.fault ?? entries.fault;
   // A component is a part of what uses it, and has no result of its own.
   if (role === 'component') return <section className={styles.detail} aria-label={path}><Head item={item} top={top} />
-    {own.length > 0 && <div className={styles.problems}><Problems problems={own} own={file} retry={refresh} show={() => undefined} /></div>}
+    {own.length > 0 && <div className={styles.problems}><Problems problems={own} label="" own={file} retry={refresh} show={() => undefined} /></div>}
     <Text tone="muted">{usersWord(item, whole)}</Text>
     <ul className={styles.folders}>{item.usedBy.map(user => <li key={user}><Link to={{ page: KUSTOMIZE_PAGE, params: { folder, path: user } }}>{user === '.' ? top : user}</Link></li>)}</ul>
   </section>;
@@ -60,7 +54,7 @@ function Detail({ context: { plugin, route: { params } }, folder: { id: folder, 
     <div className={styles.strip}><Tabs id="kustomization" label={`Sections of ${path}`} selected={tab} onSelect={next => { change({ tab: next === 'entries' ? undefined : next, object: undefined }); }}
       tabs={[{ id: 'entries', label: 'Entries', count: listed?.length }, { id: 'objects', label: 'Objects', count: objects.value && !objects.value.problems.length ? objects.value.items.length : undefined }]} />
       {tab === 'entries' && explained.fault && <Status role="attention">{explained.fault}</Status>}{tab === 'entries' && listed && listed.length > 0 && (explained.all ? <Button size="compact" icon="square" onClick={explained.stop}>Stop</Button> : <Button size="compact" onClick={explained.explainAll}>Explain all</Button>)}</div>
-    {(problems.length > 0 || fault) && <div className={styles.problems}>{problems.length ? <Problems problems={problems} own={file} retry={refresh} show={({ file: at, field, index }) => { const key = field && at === file ? entryKey({ field, index }) : undefined; return key && listed?.some(entry => entryKey(entry) === key) ? () => { change({ tab: undefined, object: undefined }); toggle(key, true); } : undefined; }} /> : <Notice tone="warning" live="status" title={fault ?? ''} actions={<Button size="compact" icon="refresh" onClick={refresh}>Retry</Button>} />}</div>}
+    {(problems.length > 0 || fault) && <div className={styles.problems}>{problems.length ? <Problems problems={problems} label="Show entry" own={file} retry={refresh} show={({ file: at, field, index }) => { const key = field && at === file ? entryKey({ field, index }) : undefined; return key && listed?.some(entry => entryKey(entry) === key) ? () => { change({ tab: undefined, object: undefined }); toggle(key, true); } : undefined; }} /> : <Notice tone="warning" live="status" title={fault ?? ''} actions={<Button size="compact" icon="refresh" onClick={refresh}>Retry</Button>} />}</div>}
     <div className={styles.body}><TabPanel id="kustomization" selected={tab}>{tab === 'entries' ? !listed && !entries.reading ? null : <EntryList entries={listed} explained={explained} problems={problems} file={file} open={open} toggle={toggle} refresh={refresh} />
       : problems.length && !objects.reading ? null : <ObjectList plugin={plugin} folder={folder} path={path} turn={turn} items={objects.value?.items} chosen={params.object} choose={object => { change({ object }); }} />}</TabPanel></div>
   </section>;
@@ -75,9 +69,11 @@ function FolderView({ context, folder }: PageProps & { readonly folder: Folder }
   // The same one can stand in more places. The one that was pressed is it for as long as it is there.
   const selected = item && (place?.endsWith(between + item.path) && !words.trim() ? place : placeOf(item));
   const change = (next: Params) => { setParams(written({ ...params, ...next })); }, choose = (path: string) => { change({ path, tab: params.tab, object: undefined }); };
+  const comparable = items?.filter(({ role }) => role !== 'component') ?? [];
+  if (params.view === 'compare' && items?.length) return <Compare context={context} folder={folder} items={comparable} turn={turn} refresh={refresh} />;
   const problems = tree?.problems ?? [], facts = tree && factsOf(tree.items, tree.cut, problems.length).map(text => ({ text }));
   return <ViewFrame label={folder.name} fill resetKey={folder.id} header={<PageHeader title={folder.name} tile={{ icon: 'layers', tone: 'blue' }} path={[{ label: 'Kustomize', onSelect: () => { context.openPage?.({ page: KUSTOMIZE_PAGE, params: {} }); } }, { label: folder.name }]} facts={facts}
-    commands={{ secondary: [{ id: 'refresh', label: 'Refresh', icon: 'refresh', busy: reading && items !== undefined, onSelect: refresh }] }} />}>
+    commands={{ secondary: [...(comparable.length > 1 ? [{ id: 'compare', label: 'Compare…', icon: 'git-compare' as const, onSelect: () => { setParams(written({ folder: folder.id, view: 'compare', path: item && item.role !== 'component' ? item.path : undefined }), { history: 'push' }); } }] : []), { id: 'refresh', label: 'Refresh', icon: 'refresh', busy: reading && items !== undefined, onSelect: refresh }] }} />}>
     {problems.length > 0 && !items?.length ? <EmptyState icon="triangle-alert" title={verdictOf(problems[0].code).word} action={{ label: 'Retry', icon: 'refresh', onSelect: refresh }} />
       : !items ? fault ? <EmptyState icon="triangle-alert" title={fault} action={{ label: 'Retry', icon: 'refresh', onSelect: refresh }} /> : <LoadingBody label="Kustomizations" columns={2} />
       : !items.length ? <EmptyState icon="layers" title="No kustomizations" action={{ label: 'Refresh', icon: 'refresh', onSelect: refresh }} />

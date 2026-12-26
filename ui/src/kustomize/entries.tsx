@@ -11,11 +11,11 @@ import { endOf, titleOf } from './words';
 
 /** Where an object is said: its kind and name, and its namespace. */
 export const ObjectName = ({ object }: { readonly object: KubeObject }) => <span className={styles.line}><Text>{titleOf(object)}</Text>{object.namespace && <Text tone="muted">{object.namespace}</Text>}{object.generated && <Chip size="small" tone="muted">Generated</Chip>}</span>;
-const Value = ({ value }: { readonly value: string | undefined }) => value === undefined ? <Text tone="muted">–</Text> : <code className={styles.value}>{value || '""'}</code>;
+export const Value = ({ value }: { readonly value: string | undefined }) => value === undefined ? <Text tone="muted">–</Text> : <code className={styles.value}>{value || '""'}</code>;
 const Field = ({ field: { path, change, hidden, from, to } }: { readonly field: FieldChange }) => <li className={styles.field}><code className={styles.path} {...tip(path)}>{endOf(path, 40, '.')}</code>
   <span className={styles.sides}>{hidden ? <><Masked label="Hidden" /><Text tone="muted">Hidden</Text></> : change === 'order' ? <Text tone="muted">Other order</Text> : <><Value value={from} /><Text tone="muted">→</Text><Value value={to} /></>}</span></li>;
 const signs = { added: { icon: 'plus', tone: 'success', label: 'Added' }, removed: { icon: 'minus', tone: 'error', label: 'Removed' }, changed: { icon: 'pencil', tone: 'info', label: 'Changed' } } as const;
-const Sign = ({ of, count }: { readonly of: keyof typeof signs; readonly count?: number }) => <Badge {...signs[of]} count={count} focusable={false} />;
+export const Sign = ({ of, count }: { readonly of: keyof typeof signs; readonly count?: number }) => <Badge {...signs[of]} count={count} focusable={false} />;
 
 /** How many objects it touches, and how many of them nobody knows. */
 export const Counts = ({ change: { added, changed, removed, unknown, order, more } }: { readonly change: Change }) => <>{([['added', added], ['changed', changed], ['removed', removed]] as const).map(([of, { length }]) => length > 0 && <Sign key={of} of={of} count={length} />)}

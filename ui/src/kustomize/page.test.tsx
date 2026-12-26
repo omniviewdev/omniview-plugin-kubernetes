@@ -10,7 +10,8 @@ import { kustomizePages } from '.';
 // What a person reads and can do on the page of a folder. The host is a double that keeps what it was asked.
 
 vi.mock('@omniviewdev/runtime/ui/v2', async original => ({ ...await original<typeof import('@omniviewdev/runtime/ui/v2')>(), callAction: vi.fn() }));
-vi.mock('@omniviewdev/kit', async original => ({ ...await original<typeof kit>(), CodeEditor: ({ value, accessibleLabel }: kit.CodeEditorProps) => <textarea aria-label={accessibleLabel} readOnly value={value} /> }));
+vi.mock('@omniviewdev/kit', async original => ({ ...await original<typeof kit>(), CodeEditor: ({ value, accessibleLabel }: kit.CodeEditorProps) => <textarea aria-label={accessibleLabel} readOnly value={value} />,
+  DiffEditor: ({ original, modified, accessibleLabel }: kit.DiffEditorProps) => <textarea aria-label={accessibleLabel} readOnly value={`${original}=>${modified}`} /> }));
 const call = vi.mocked(callAction), { Body } = kustomizePages.kustomize;
 
 type Input = Readonly<Record<string, unknown>>;
@@ -278,4 +279,95 @@ it('keeps the page when a later look at the folders fails', async () => {
   window.dispatchEvent(new Event('focus'));
   await settle();
   expect(said()).toContain('500m');
+});
+
+const differs = { added: [object('Ingress', 'web')], removed: [], same: 9, unknown: [{ ...object('Job', 'seed'), side: 'before' }],
+  changed: [{ ...object('Deployment', 'web'), was: { ...object('Deployment', 'web'), namespace: 'stage' }, fields: [{ path: 'spec.replicas', change: 'changed', hidden: false, from: 1, to: 5 }, { path: 'data.password', change: 'changed', hidden: true }] }, { ...object('StatefulSet', 'db'), renamed: true, fields: [] }] };
+const compare = { folder: 'f1', view: 'compare', path: 'base', to: 'prod' };
+const row = (words: string) => [...document.querySelectorAll('tr')].find(item => item.textContent.includes(words))!;
+
+it('compares two only when both are chosen, and can swap them', async () => {
+  answers['kustomize.compare'] = { problems: [], change: differs };
+  const page = await show();
+  await press('Compare…');
+  expect(page.params()).toEqual({ folder: 'f1', view: 'compare', path: 'prod' });
+  expect(said()).toContain('Choose two overlays');
+  expect(of('kustomize.compare')).toEqual([]);
+  fireEvent.change(document.querySelector('select[aria-label="With"]')!, { target: { value: 'base' } });
+  await settle();
+  expect(of('kustomize.compare')).toEqual([{ folder: 'f1', path: 'prod', to: 'base' }]);
+  await press('Swap');
+  expect(page.params()).toEqual({ folder: 'f1', view: 'compare', path: 'base', to: 'prod' });
+  expect(of('kustomize.compare').at(-1)).toEqual({ folder: 'f1', path: 'base', to: 'prod' });
+  cleanup();
+  // One with itself is no comparison, and one that is gone is not chosen.
+  for (const [to, word] of [['base', 'Choose two overlays'], ['gone', 'Not in this folder']]) { await show({ ...compare, to }); expect(said()).toContain(word); cleanup(); }
+  expect(of('kustomize.compare')).toHaveLength(2);
+});
+
+it('says each field with both values, and an object that nobody knows apart', async () => {
+  answers['kustomize.compare'] = { problems: [], change: differs };
+  await show(compare);
+  expect(said()).toContain('9 same');
+  expect(row('spec.replicas').textContent).toMatch(/spec\.replicas1\s*5/);
+  expect(row('data.password').textContent).toMatch(/Hidden.*Hidden/);
+  expect(row('Deployment/web').textContent).toContain('stage/web');
+  expect(row('StatefulSet/db').textContent).toContain('New name');
+  expect(row('Ingress/web').textContent).toMatch(/–Only here$/);
+  const seed = row('Job/seed');
+  expect(seed.querySelector('[aria-label="Added"], [aria-label="Removed"]')).toBeNull();
+  expect(seed.textContent).toMatch(/Unknown–$/);
+});
+
+it('opens the YAML of an object in both, each under the name it has there', async () => {
+  answers['kustomize.compare'] = { problems: [], change: differs };
+  answers['kustomize.object'] = ({ path }: Input) => ({ problems: [], object: { text: `${path as string}\n`, hidden: 0, cut: false } });
+  await show(compare);
+  fireEvent.click(row('spec.replicas').querySelector('td')!);
+  await settle();
+  expect(of('kustomize.object').map(({ path, namespace }) => [path, namespace])).toEqual([['base', 'stage'], ['prod', 'shop']]);
+  expect(document.querySelector('textarea')?.value).toBe('base\n=>prod\n');
+  fireEvent.click(row('Ingress/web').querySelector('td')!);
+  await settle();
+  expect(of('kustomize.object')).toHaveLength(3);
+  expect(document.querySelector('textarea')?.value).toBe('prod\n');
+});
+
+it('claims no difference and no sameness when one of the two has no result', async () => {
+  answers['kustomize.compare'] = { problems: [{ code: 'remote', file, field: 'resources', index: 0, name: 'https://git.test/base' }], change: { same: 4 } };
+  const page = await show(compare);
+  expect(said()).toContain('Unknown');
+  expect(said()).toContain('Remote base');
+  expect(said()).not.toMatch(/No differences|\d same/);
+  await press('Open');
+  expect(page.params()).toEqual({ folder: 'f1', path: 'prod' });
+  cleanup();
+  answers['kustomize.compare'] = { problems: [] };
+  await show(compare);
+  expect(said()).toContain('Answer not verified');
+  expect(said()).not.toContain('No differences');
+});
+
+it('tells no difference from another order, and stops when a person says so', async () => {
+  answers['kustomize.compare'] = { problems: [], change: { same: 3 } };
+  await show(compare);
+  expect(said()).toContain('No differences');
+  cleanup();
+  answers['kustomize.compare'] = { problems: [], change: { same: 3, order: true } };
+  await show(compare);
+  expect(said()).toContain('Other order');
+  expect(said()).not.toContain('No differences');
+  cleanup();
+  answers['kustomize.compare'] = { problems: [], change: { same: 0, unknown: [{ ...object('Job', 'seed'), side: 'after' }] } };
+  await show(compare);
+  expect(said()).not.toContain('No differences');
+  cleanup();
+  answers['kustomize.compare'] = () => new Promise(() => undefined);
+  await show(compare);
+  await press('Stop');
+  expect(asked.at(-1)?.signal?.aborted).toBe(true);
+  expect(said()).toContain('Stopped');
+  answers['kustomize.compare'] = { problems: [], change: { same: 3 } };
+  await press('Retry');
+  expect(said()).toContain('No differences');
 });
