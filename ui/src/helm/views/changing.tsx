@@ -50,7 +50,7 @@ function groupsOf(objects: readonly PlannedObject[], grown: Grown, folded: Reado
 }
 
 /** The mark that leads an object. What stays has none. With a count it stands for a group. */
-function Mark({ object: { action, reason }, count }: { readonly object: Pick<PlannedObject, 'action' | 'reason'>; readonly count?: number }) {
+export function Mark({ object: { action, reason }, count }: { readonly object: Pick<PlannedObject, 'action' | 'reason'>; readonly count?: number }) {
   switch (action) {
     case 'create': return <Badge icon="plus" tone="success" label="Created" count={count} focusable={false} />;
     case 'change': return <Badge icon="pencil" tone="info" label="Changed" count={count} focusable={false} />;

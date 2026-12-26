@@ -68,6 +68,7 @@ type Operations struct {
 
 	mu       sync.Mutex
 	plans    []*plan
+	touches  []*touching
 	runs     []*Run // the newest last, one for each release
 	busy     map[Key]bool
 	watching map[chan struct{}]bool

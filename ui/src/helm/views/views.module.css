@@ -143,6 +143,17 @@
     }
   }
 
+  /* A map in a card has a height of its own. */
+  .affected {
+    block-size: clamp(320px, 60vh, 640px);
+    overflow: hidden;
+    border-block: 1px solid var(--ov-border-subtle);
+  }
+
+  .effects {
+    padding: var(--ov-spacing-8) var(--ov-spacing-12);
+  }
+
   /* Every state starts on one line, so the column can be scanned down. */
   .state {
     display: block;

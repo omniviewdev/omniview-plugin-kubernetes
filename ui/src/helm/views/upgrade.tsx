@@ -2,9 +2,10 @@ import { Badge, Chip, DataTable, Disclosure, IconButton, ListRows, SectionCard, 
 import { useMemo, type ReactNode } from 'react';
 
 import { fieldColumn, sideColumn, word, type Side } from './contents';
-import { isCompared, some, signatureWords, type ChangePlan, type Charted, type Definition, type UpgradePlan } from './operations';
+import { isCompared, some, signatureWords, type ChangePlan, type Charted, type Definition, type PlannedChart, type UpgradePlan } from './operations';
 import { Unknown } from './parts';
 import { ChangeReview, type ReviewAct, type ReviewProps } from './review';
+import { chartLine } from './standing';
 import styles from './views.module.css';
 import { rev } from './words';
 
@@ -21,12 +22,14 @@ function Package({ plan: { chart, checks }, copy }: { readonly plan: ChartedPlan
 }
 const step = (from: string | undefined, to: string) => from === undefined || from === to ? to : `${from} → ${to}`;
 /** The chart: what it is, and under that what is known of it. */
+/** `web 2.8.1 → 2.9.0`, or both names where another chart takes the place of the first. */
+const chartStep = ({ name, version, from }: PlannedChart) => from && from.name !== name ? `${from.name} ${from.version} → ${name} ${version}` : `${name} ${step(from?.version, version)}`;
 export function ChartLine({ plan, copy }: { readonly plan: ChartedPlan; readonly copy: ReviewAct['copy'] }) {
   const { chart, values, warnings } = plan;
   if (!chart) return <SectionCard title="Chart" actions={<Unknown word why="The package could not be opened" />} />;
-  const { from, dependencies } = chart, other = from !== undefined && from.name !== chart.name;
+  const { from, dependencies } = chart;
   return <SectionCard title="Chart" pad><Stack gap={8}><div className={styles.facts}>
-    <Text>{other ? `${from.name} ${from.version} → ${chart.name} ${chart.version}` : `${chart.name} ${step(from?.version, chart.version)}`}</Text>
+    <Text>{chartStep(chart)}</Text>
     {chart.app && <Text tone="muted">{`App ${step(from?.app, chart.app)}`}</Text>}
     <Text tone="muted">{chart.source === 'release' ? 'Stored' : chart.origin ?? 'Registry'}</Text>
   </div><div className={styles.facts}>
@@ -64,9 +67,11 @@ const issues: Readonly<Record<string, string>> = { valuesDropped: 'dropped', val
 export const valuesAbout = (id: string, { values }: Charted) => issues[id] && values ? some(values.issues.filter(issue => issue.id === issues[id]).map(({ path }) => path)) || undefined : undefined;
 /** The last step of an upgrade. It is the review of a rollback with what an upgrade has besides: a chart, its definitions, and a rollback of its own. */
 export function UpgradeReview(given: UpgradeProps) {
-  const { facts: { release }, last, options: asked, standing: { plan, making }, act } = given;
+  const { facts: { release, head }, last, options: asked, standing: { plan, making }, act } = given;
   const options = plan && !making ? plan.options : asked, deployed = plan ? plan.deployed?.revision : last;
-  return <ChangeReview {...given} words={{ noun: 'upgrade', title: `Upgrade ${release.name}`, crumb: 'Upgrade', icon: 'arrow-up', start: 'Upgrade' }}
+  // The package could be closed to us. What is deployed is known then, and not what comes.
+  const charts = plan?.chart ? chartStep(plan.chart) : head && chartLine(head);
+  return <ChangeReview {...given} charts={charts} words={{ noun: 'upgrade', title: `Upgrade ${release.name}`, crumb: 'Upgrade', icon: 'arrow-up', start: 'Upgrade' }}
     failures={[{ value: 'leave', label: 'Keep as is' }, { value: 'rollback', label: deployed === undefined ? 'Roll back' : `Roll back to ${rev(deployed)} if changed`, disabled: deployed === undefined && options.onFailure !== 'rollback' }]}
     about={id => plan && valuesAbout(id, plan)}>
     {plan && <><ChartLine plan={plan} copy={act.copy} /><Definitions crds={plan.crds} meta="not applied by Helm" /></>}

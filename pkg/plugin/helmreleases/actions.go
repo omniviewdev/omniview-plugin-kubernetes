@@ -20,7 +20,9 @@ const (
 )
 
 // IsAction says that the module answers an action, and not the code that it replaces.
-func IsAction(id string) bool { return id == compareAction || id == manifestAction || isChange(id) }
+func IsAction(id string) bool {
+	return id == compareAction || id == manifestAction || id == affectedAction || isChange(id)
+}
 
 // readActions answer questions that need more than an address: which revisions, and which object.
 // A stored revision does not change what it holds, so neither declares anything to follow.
@@ -55,7 +57,7 @@ func readActions() []sdkaction.Descriptor {
 			Required:             []string{"revision", "apiVersion", "kind", "name"},
 			AdditionalProperties: &never,
 		}.Ptr(),
-	}}
+	}, affectedDescriptor()}
 }
 
 // namespaceOf answers the one namespace that a type action names.
@@ -164,6 +166,11 @@ func runAction(ctx context.Context, c *Client, req resource.ActionRequest) (reso
 			return resource.Value{}, err
 		}
 		answer = masked.Fields()
+	case affectedAction:
+		var err error
+		if answer, err = c.operations.Affected(ctx, c.from, k, req.Input.Map["plan"].String); err != nil {
+			return resource.Value{}, err
+		}
 	default:
 		return resource.Value{}, resource.NewError("UNSUPPORTED", "Helm has no such action.")
 	}
