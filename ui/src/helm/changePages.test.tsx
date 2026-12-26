@@ -22,7 +22,7 @@ import { clock } from './views/words';
 
 // What a person reads and can do in each state of a rollback, an upgrade, an install, an uninstall, a run and a recovery. The host is a double: what it was asked is kept, and it answers what a test tells it to.
 
-const fake = vi.hoisted(() => ({ rows: {} as Record<string, unknown>, state: {} as Record<string, unknown>, connection: 'connected', cluster: 0, version: 1, unreached: undefined as Error | undefined, /** What the open Pod of a run says of itself. */ pod: undefined as 'there' | 'gone' | undefined, /** The route names a connection that the list does not hold. */ gone: undefined as string | undefined, listeners: new Set<() => void>() }));
+const fake = vi.hoisted(() => ({ rows: {} as Record<string, unknown>, state: {} as Record<string, unknown>, connection: 'connected', cluster: 0, version: 1, unreached: undefined as Error | undefined, /** What the open Pod of a run says of itself. */ pod: undefined as 'there' | 'gone' | undefined, /** The route names a connection that the list does not hold. */ gone: undefined as string | undefined, /** What a page asked of the reach of its plan, and the answer. */ asked: [] as unknown[], affected: undefined as unknown, listeners: new Set<() => void>() }));
 vi.mock('@omniviewdev/runtime/ui/v2', async original => {
   const { useMemo, useSyncExternalStore } = await import('react');
   const follow = (listener: () => void) => { fake.listeners.add(listener); return () => { fake.listeners.delete(listener); }; };
@@ -37,6 +37,8 @@ vi.mock('@omniviewdev/runtime/ui/v2', async original => {
     useBinding(binding: ReleaseBinding | undefined) {
       useSyncExternalStore(follow, () => fake.version);
       if (!binding) return { data: undefined, generation: 0, state: { phase: 'idle' }, refresh: async () => undefined };
+      const asks = (binding as unknown as { readonly action?: string; readonly params?: unknown }).action;
+      if (asks === 'helm.release.affected') { fake.asked.push(binding); return { data: fake.affected, generation: 1, refresh: async () => undefined, state: { phase: fake.affected ? 'ready' : 'loading' } }; }
       const { representation: format = '', type } = binding, representation = type === 'helm:charts' ? 'charts' : format;
       return { data: fake.rows[representation], generation: fake.version, refresh: async () => undefined, state: { phase: 'ready', coverage: 'complete', freshness: 'live', source: { owner: 'kubernetes', key: representation }, asOf: Date.now(), ...fake.state[representation] as Partial<DataState> } };
     },
@@ -264,6 +266,29 @@ describe('the review', () => {
     answerPlans(answers.plan());
     await show('helm-rollback', { to: 'r3' });
     expect(sentTo(call as unknown as typeof start)).toEqual([{ action: 'helm.release.rollback.plan', type: 'helm:releases', input: { to: 3, wait: 'workloads', timeoutSeconds: 300, onFailure: 'leave', storage: 'secret' } }]);
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it('says what the change touches only when a person asks, and waits for nothing of it', async () => {
+    const plan = answers.plan();
+    answerPlans(plan);
+    fake.asked = []; fake.affected = undefined;
+    await show('helm-rollback', { to: 'r3' });
+    const off = isOff('Roll back…');
+    expect(fake.asked).toEqual([]);
+    fireEvent.click([...document.querySelectorAll('[role="radio"]')].find(item => item.textContent === 'Affected')!);
+    await settle();
+    // The cluster has not answered yet, and the change can start as before.
+    expect(isOff('Roll back…')).toBe(off);
+    expect(fake.asked.at(-1)).toMatchObject({ action: 'helm.release.affected', params: jsonToValue({ plan: plan.plan }) });
+    fake.affected = jsonToValue({ plan: plan.plan, totals: {}, effects: [], followers: [], unread: [], unreadObjects: [], moreEffects: 0, moreFollowers: 0 });
+    await act(async () => { deliver(); });
+    expect(said()).toContain('Nothing else affected');
+    // An answer about another plan is none.
+    fake.affected = jsonToValue({ plan: 'another', totals: {} });
+    await act(async () => { deliver(); });
+    expect(said()).toContain('Affected unknown');
+    expect(isOff('Roll back…')).toBe(off);
     expect(start).not.toHaveBeenCalled();
   });
 

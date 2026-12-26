@@ -1346,6 +1346,7 @@ func (o *Operations) keep(w *work) (*plan, map[string]any) {
 			objects[i].(map[string]any)["renders"] = "once"
 		}
 	}
+	o.affects(w, p)
 	tally := make(map[string]any, len(counts))
 	for name, n := range counts {
 		tally[name] = int64(n)

@@ -1,6 +1,7 @@
 import { jsonToValue, type Value } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
+import { useAffected } from './useAffected';
 import { awayFor, optionParams, optionsIn, storageIn, textOf, useChange, useMoved, useReview } from './change';
 import type { PodReader } from './contribution';
 import { dropDraft } from './drafts';
@@ -31,9 +32,10 @@ export function RollbackReview(props: ReleaseProps) {
   const { standing, ...own } = useReview({ plugin, planning, subject, facts, run, reach, clock, openRun: act.openRun });
   const asked = textOf(planning.plan, params), chosen = useKept(asked?.chosen);
   const texts = { before: useStored(plugin, subject, release, asked?.before, chosen), after: useStored(plugin, subject, release, asked?.after, chosen) };
+  const affected = useAffected(plugin, subject, planning.plan?.id);
   if (!facts) return missing;
   if (!to) return <NoTarget openHistory={() => { props.context.openPage?.({ page: RELEASE_PAGE, params: { ...release, tab: 'history' } }); }} />;
-  return <Review facts={facts} to={to} options={options} standing={standing} asked={asked} texts={texts} act={{
+  return <Review facts={facts} to={to} options={options} standing={standing} affected={affected} asked={asked} texts={texts} act={{
     ...act, ...own, change: next => { act.setParams(optionParams({ ...options, ...next })); },
     openText: (object, hook) => { act.setParams({ sheet: 'manifest', object, hook: hook ? '1' : undefined }); },
   }} />;
@@ -48,8 +50,9 @@ export function Uninstall(props: ReleaseProps) {
   const planning = usePlan(plugin, subject, PLAN_UNINSTALL, input, useCallback((answer: Value) => uninstallPlanOf(answer, release), [release]));
   const { standing, ...own } = useReview({ plugin, planning, subject, facts, run, reach, clock, openRun: act.openRun });
   const asked = textOf(planning.plan, params), chosen = useKept(asked?.chosen), before = useStored(plugin, subject, release, asked?.before, chosen);
+  const affected = useAffected(plugin, subject, planning.plan?.id);
   if (!facts) return missing;
-  return <UninstallReview facts={facts} options={options} standing={standing} asked={asked} texts={{ before }} act={{
+  return <UninstallReview facts={facts} options={options} standing={standing} affected={affected} asked={asked} texts={{ before }} act={{
     ...act, ...own, change: next => { act.setParams(optionParams({ ...options, ...next })); },
     openText: (object, hook) => { act.setParams({ sheet: 'manifest', object, hook: hook ? '1' : undefined }); },
   }} />;

@@ -60,7 +60,8 @@ type template struct {
 	addresses          []placedAddress
 	unlooked           int // variables and addresses that nobody looked at
 	// led are the Services that a text led to while somebody looked. One of them that goes away is missing, and no word like any other.
-	led map[Key]bool
+	led       map[Key]bool
+	variables []variable
 	// Claims that each Pod has of its own: the name of the one of a StatefulSet begins, and that of an ephemeral volume ends, with the volume.
 	claims, ephemeral []placedClaim
 }
@@ -71,6 +72,11 @@ type placedAddress struct {
 }
 
 type placedClaim struct{ name, field string }
+
+// variable is what a container reads once, when it starts: one item of a ConfigMap or a Secret, or all of them.
+type variable struct {
+	kind, name, item, field string
+}
 
 func (t *template) add(next Use) {
 	if next.Name == "" || next.Kind == "ConfigMap" && next.Name == "kube-root-ca.crt" { // Every namespace has that one.
@@ -96,6 +102,13 @@ func (t *template) add(next Use) {
 // from adds the object that a reference names.
 func (t *template) from(kind string, reference map[string]any, name, field string) {
 	t.add(Use{Kind: kind, Name: textAt(reference, name), Field: field, Optional: reference["optional"] == true})
+}
+
+// starts notes a variable that a reference fills.
+func (t *template) starts(kind string, reference map[string]any, field string) {
+	if name := textAt(reference, "name"); name != "" && len(t.variables) < maxNamed {
+		t.variables = append(t.variables, variable{kind, name, textAt(reference, "key"), field})
+	}
 }
 
 func each(fields map[string]any, visit func(map[string]any), path ...string) {
@@ -133,8 +146,12 @@ func podIn(kind string, body map[string]any) map[string]any {
 
 // templateOf reads the Pod template of a workload.
 func templateOf(o *LiveObject) *template {
-	t := &template{name: o.Name, uid: o.UID, version: textAt(o.body, "metadata", "resourceVersion"), namespace: o.Namespace, known: make(map[usedKey]int), led: make(map[Key]bool)}
-	pod := podIn(o.Kind, o.body)
+	return templateIn(Key{o.Namespace, o.Name}, o.body, podIn(o.Kind, o.body))
+}
+
+func templateIn(k Key, body, pod map[string]any) *template {
+	metadata := fieldsAt(body, "metadata")
+	t := &template{name: k.Name, uid: textAt(metadata, "uid"), version: textAt(metadata, "resourceVersion"), namespace: k.Namespace, known: make(map[usedKey]int), led: make(map[Key]bool)}
 	spec := fieldsAt(pod, "spec")
 	t.labels = textSet(fieldsAt(pod, "metadata", "labels"))
 	if account := cmp.Or(textAt(spec, "serviceAccountName"), textAt(spec, "serviceAccount")); account != "default" {
@@ -145,7 +162,7 @@ func templateOf(o *LiveObject) *template {
 	for _, list := range []string{"initContainers", "containers", "ephemeralContainers"} {
 		each(spec, func(c map[string]any) { t.container(place(list, c), c) }, list)
 	}
-	each(o.body, func(claim map[string]any) {
+	each(body, func(claim map[string]any) {
 		metadata := fieldsAt(claim, "metadata")
 		t.claims = append(t.claims, placedClaim{textAt(metadata, "name"), place("volumeClaimTemplates", metadata)})
 	}, "spec", "volumeClaimTemplates")
@@ -177,6 +194,8 @@ func (t *template) container(container string, c map[string]any) {
 	each(c, func(v map[string]any) {
 		t.from("ConfigMap", fieldsAt(v, "configMapRef"), "name", container+".envFrom")
 		t.from("Secret", fieldsAt(v, "secretRef"), "name", container+".envFrom")
+		t.starts("ConfigMap", fieldsAt(v, "configMapRef"), container+".envFrom")
+		t.starts("Secret", fieldsAt(v, "secretRef"), container+".envFrom")
 	}, "envFrom")
 	plain := make(map[string]string) // Of two variables with one name the last one counts.
 	var order []map[string]any
@@ -185,6 +204,8 @@ func (t *template) container(container string, c map[string]any) {
 			at := container + "." + place("env", v)
 			t.from("ConfigMap", fieldsAt(source, "configMapKeyRef"), "name", at)
 			t.from("Secret", fieldsAt(source, "secretKeyRef"), "name", at)
+			t.starts("ConfigMap", fieldsAt(source, "configMapKeyRef"), at)
+			t.starts("Secret", fieldsAt(source, "secretKeyRef"), at)
 		}
 		name := textAt(v, "name")
 		if _, twice := plain[name]; !twice {

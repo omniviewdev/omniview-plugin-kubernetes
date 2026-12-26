@@ -1,18 +1,16 @@
 import { Badge, Button, DataTable, IdentityCell, InspectorPanel, ListRows, ResourceGlyph, Stack, Text, tip, type DataTableColumn } from '@omniviewdev/kit';
-import { Fragment, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 
 import type { Edge, ObjectRef, ReleaseFacts } from './facts';
+import { LayerCard } from './layerCard';
 import { Layers, reachOf, type Lane } from './layers';
 import { glyphOf } from './objects';
 import { Word } from './parts';
 import { laneNames, pathOf, type PathLane, type PathMap, type PathNode, type Pip } from './path';
 import styles from './layers.module.css';
-import { statusProps } from './words';
 
 // ---- Cards ----
 
-/** A long name breaks after a dot, a dash or a slash, and a word of Kubernetes where it has a capital. It is never cut. */
-const Name = ({ children }: { readonly children: string }) => <>{children.split(/(?<=[-./:@_])/).flatMap(part => part.length > 11 ? part.split(/(?<=[a-z])(?=[A-Z])/) : [part]).map((part, index) => <Fragment key={index}>{index > 0 && <wbr />}{part}</Fragment>)}</>;
 const spoken = ({ ref, title, of, count, lines }: PathNode) => [ref.kind, title, of && `of ${of}`, count && `${count} ready`, ...lines].filter(Boolean).join(', ');
 /** So many Pods stand on a card. The count beside them is whole. */
 const PIPS = 12;
@@ -20,16 +18,10 @@ const Pips = ({ pods, count, selected, onSelect }: { readonly pods: readonly Pip
   {pods.slice(0, PIPS).map(({ id, name, state }) => <button key={id} type="button" tabIndex={-1} className={styles.pip} data-role={state.role} data-on={id === selected || undefined} aria-label={`Pod ${name}, ${state.label}`} aria-pressed={id === selected} {...tip(`${name} · ${state.label}`)} onClick={() => { onSelect(id); }} />)}
   {count && <span className={styles.count}>{count}</span>}
 </div>;
-function Card({ node: { ref, title, lines, tone, state, of, pods, count }, facts: { connection }, selected, onSelect }: { readonly node: PathNode; readonly facts: ReleaseFacts; readonly selected: string | undefined; readonly onSelect: (id: string) => void }) {
-  return <div className={styles.card} data-tone={tone}>
-    {of && <div className={styles.of} {...tip(of)}>{of}</div>}
-    <div className={styles.top}>
-      <ResourceGlyph {...glyphOf(connection, ref)} decorative />
-      <div className={styles.text}><div className={styles.title}><span><Name>{title}</Name></span>{state && <Badge status={statusProps(state).role} label={state.label} focusable={false} />}</div>{lines.map(line => <div key={line} className={styles.small}><Name>{line}</Name></div>)}</div>
-    </div>
+const Card = ({ node: { ref, pods, count, ...node }, facts: { connection }, selected, onSelect }: { readonly node: PathNode; readonly facts: ReleaseFacts; readonly selected: string | undefined; readonly onSelect: (id: string) => void }) =>
+  <LayerCard mark={<ResourceGlyph {...glyphOf(connection, ref)} decorative />} title={node.title} lines={node.lines} tone={node.tone} state={node.state} of={node.of}>
     {(pods || count) && <Pips pods={pods ?? []} count={count} selected={selected} onSelect={onSelect} />}
-  </div>;
-}
+  </LayerCard>;
 
 type PathViewProps = { readonly facts: ReleaseFacts; readonly map: PathMap; readonly on: string | undefined; /** The card that the inspector is about, or that has the Pod on it. */ readonly card: string | undefined; readonly pod: string | undefined; readonly select: (id: string | undefined) => void; readonly open: (id: string) => void };
 export function PathGraph({ facts, map, on, card, pod, select, open }: PathViewProps) {

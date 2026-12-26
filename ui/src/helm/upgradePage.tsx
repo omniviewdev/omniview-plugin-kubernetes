@@ -17,6 +17,7 @@ import type { Params, ReleaseFacts } from './views/facts';
 import { isActive, stopOf, type Strategy } from './views/operations';
 import { ChangeHeader, PlanNotices } from './views/planned';
 import { cannotUpgrade } from './views/standing';
+import { useAffected } from './useAffected';
 import { UpgradeReview } from './views/upgrade';
 import { ValuesStep } from './views/values';
 import styles from './views/views.module.css';
@@ -45,6 +46,7 @@ export function Upgrade(props: ReleaseProps) {
   const { plan, refused, making } = planning;
   const { standing, ...own } = useReview({ plugin, planning, subject, facts, run, reach, clock, openRun: act.openRun, follows: goesOn });
   const made = newTextOf(plan, params), asked = made?.asked ?? textOf(plan, params), object = useKept(asked?.chosen), before = useStored(plugin, subject, release, asked?.before, object);
+  const affected = useAffected(plugin, subject, plan?.id);
   if (!facts || !base) return missing;
 
   const guarded = guard(standing.sent?.state === 'over' && standing.sent.outcome.status === 'ok'), change = (next: Params) => { act.setParams(next); };
@@ -52,7 +54,7 @@ export function Upgrade(props: ReleaseProps) {
   const ways = { ...act, ...own, start, openReleases: guarded(act.openReleases), openRelease: guarded(act.openRelease), openRun: guarded(own.openRun), recover: act.recover && guarded(act.recover) };
   const { fix, instead } = waysBack(planning, sources, open);
   if (step === 'review') return <>
-    <UpgradeReview facts={facts} last={facts.deployed?.number} options={options} standing={standing} steps={line} instead={instead} fix={fix} asked={asked} texts={{ before, after: made?.after }} act={{
+    <UpgradeReview facts={facts} last={facts.deployed?.number} options={options} standing={standing} affected={affected} steps={line} instead={instead} fix={fix} asked={asked} texts={{ before, after: made?.after }} act={{
       ...ways, change: next => { change(optionParams({ ...options, ...next })); }, openText: (object, hook) => { change({ sheet: 'manifest', object, hook: hook ? '1' : undefined }); },
     }} />
     {question}
