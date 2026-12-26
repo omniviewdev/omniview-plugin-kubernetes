@@ -4,7 +4,7 @@ import type { HostRecord, SignalQuery, SignalQueryOptions } from '@omniviewdev/r
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react';
 import { Activity } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from 'vitest';
 
 import { KINDS, detailTarget } from '../kinds';
 import { cronJobDefinition } from '../kinds/cronjobs/definition';
@@ -792,6 +792,51 @@ describe('a cluster that stops answering under the open page', () => {
     expect(say(section.rows[0]?.title)).toContain('new');
   });
 
+  /** Ends every pending read of the types that `error` names, with it. */
+  const end = (error: unknown, types: (type: string) => boolean) => {
+    act(() => {
+      for (const read of fake.pending()) {
+        if (read.collection && types(read.type)) {
+          fake.answer(read, { error });
+        }
+      }
+    });
+  };
+
+  it('does not say that a cluster does not answer while a read of it may still be answered: one kind fails first, the others answer later', () => {
+    const { result } = mount();
+    facts();
+    end(UNAVAILABLE, (type) => type === statefulSetDefinition.type);
+
+    expect(result.current.source.state).toEqual({ kind: 'loading' });
+    answer(TROUBLE);
+    expect(result.current.source.state.kind).toBe('ready');
+    expect(workloads(result.current)?.rows.find((row) => row.id === 'statefulsets')?.status).toEqual({ role: 'error', label: 'Read failed' });
+  });
+
+  it('says it once the reads have all ended unanswered, one after another, and not before the last', () => {
+    const { result } = mount();
+    facts();
+    const types = [...new Set(fake.pending().filter((read) => read.collection).map((read) => read.type))];
+    for (const last of types.slice(0, -1)) {
+      end(UNAVAILABLE, (type) => type === last);
+      expect(result.current.source.state).toEqual({ kind: 'loading' });
+    }
+
+    end(UNAVAILABLE, () => true);
+    expect(nothingRead(result.current)).toBe(true);
+  });
+
+  it('never says it where one read is refused, which is an answer, and the rest are unanswered', () => {
+    const { result } = mount();
+    facts();
+    end(UNAVAILABLE, (type) => type !== statefulSetDefinition.type);
+    end(FORBIDDEN, () => true);
+
+    expect(result.current.source.state.kind).toBe('ready');
+    expect(words(result.current)).not.toContain('does not answer');
+  });
+
   it('says in one sentence that nothing was read yet to a page first opened while the cluster does not answer, and goes on saying it while it asks again', () => {
     const { result } = mount();
     facts();
@@ -804,18 +849,22 @@ describe('a cluster that stops answering under the open page', () => {
     unanswered();
 
     expect(nothingRead(result.current)).toBe(true);
-    act(() => {
-      (result.current.source.state as { readonly retry: () => void }).retry();
-    });
-    expect(fake.refetch).toHaveBeenCalled();
-    // The retry is under way: the reads wait again, and none says that the cluster is silent.
-    act(() => {
+    // What a failed binding's refresh does: the view is read again, and until it ends it says nothing of the cluster.
+    fake.refetch.mockImplementation(() => {
       for (const read of fake.reads.filter((candidate) => candidate.collection && candidate.state === 'failed')) {
         read.state = 'pending';
         read.error = undefined;
       }
       fake.set({});
+      return Promise.resolve();
     });
+    onTestFinished(() => {
+      fake.refetch.mockImplementation(() => Promise.resolve());
+    });
+    act(() => {
+      (result.current.source.state as { readonly retry: () => void }).retry();
+    });
+    expect(fake.pending().length).toBeGreaterThan(0);
     expect(nothingRead(result.current)).toBe(true);
     answer(TROUBLE);
     expect(result.current.source.state.kind).toBe('ready');
