@@ -458,10 +458,9 @@ type cutter struct {
 	stems map[string]int
 	// own are the names in the files that look like one with a digest, and are what somebody wrote.
 	own map[string]bool
+	// inside is one of the stems with a digest anywhere in a text, such as an address. It is nil without stems.
+	inside *regexp.Regexp
 }
-
-// inText is each name in a text, such as one in an address.
-var inText = regexp.MustCompile(`[a-z0-9.-]+`)
 
 func newCutter(objects []built) cutter {
 	digests := map[string][]string{}
@@ -483,12 +482,23 @@ func newCutter(objects []built) cutter {
 		}
 	}
 	c.names = strings.NewReplacer(longestFirst(pairs)...)
+	if len(digests) != 0 {
+		stems := slices.SortedFunc(maps.Keys(digests), func(a, b string) int { return cmp.Or(len(b)-len(a), strings.Compare(a, b)) })
+		for i := range stems {
+			stems[i] = regexp.QuoteMeta(stems[i])
+		}
+		c.inside = regexp.MustCompile(`(` + strings.Join(stems, "|") + `)-[2456789bcdfghkmt]{10}\b`)
+	}
 	var walk func(any)
 	walk = func(value any) {
 		switch v := value.(type) {
 		case string:
-			for _, name := range inText.FindAllString(c.names.Replace(v), -1) {
-				if digested.MatchString(name) {
+			text := c.names.Replace(v)
+			if digested.MatchString(text) {
+				c.own[text] = true
+			}
+			if c.inside != nil {
+				for _, name := range c.inside.FindAllString(text, -1) {
 					c.own[name] = true
 				}
 			}
@@ -525,22 +535,27 @@ func (c cutter) cut(fields map[string]any, apart bool) (map[string]any, bool) {
 	walk = func(value any) any {
 		switch v := value.(type) {
 		case string:
-			return inText.ReplaceAllStringFunc(c.names.Replace(v), func(name string) string {
-				parts := digested.FindStringSubmatch(name)
-				if parts == nil || c.own[name] {
-					return name
+			text := c.names.Replace(v)
+			if c.own[text] {
+				return text
+			}
+			if parts := digested.FindStringSubmatch(text); parts != nil && c.stems[parts[1]] == 1 {
+				if other = true; !apart {
+					return parts[1] + manifests.ByContent
 				}
-				digests := c.stems[parts[1]]
-				switch {
-				case digests == 0 && name != v:
-					return name // A part of a text that is about none of these objects.
-				case digests == 1:
-					if other = true; !apart {
-						return parts[1] + manifests.ByContent
+			}
+			if c.inside != nil {
+				text = c.inside.ReplaceAllStringFunc(text, func(name string) string {
+					if c.own[name] {
+						return name
 					}
-				}
+					return name[:len(name)-11] + manifests.ByOther
+				})
+			}
+			if parts := digested.FindStringSubmatch(text); parts != nil { // Of a generator that the files do not have.
 				return parts[1] + manifests.ByOther
-			})
+			}
+			return text
 		case []any:
 			out := make([]any, len(v))
 			for i := range v {
