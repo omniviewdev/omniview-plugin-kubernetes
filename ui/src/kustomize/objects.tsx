@@ -1,4 +1,4 @@
-import { CodeEditor, DataTable, EmptyState, InspectorPanel, LoadingBody, Notice, Text, type DataTableColumn } from '@omniviewdev/kit';
+import { CodeEditor, DataTable, DiffEditor, EmptyState, InspectorPanel, LoadingBody, Notice, Text, type DataTableColumn } from '@omniviewdev/kit';
 import { useMemo } from 'react';
 
 import { Masked } from '../helm';
@@ -17,15 +17,35 @@ const columns: readonly DataTableColumn<KubeObject>[] = [
 ];
 type Props = { readonly plugin: string; readonly folder: string; readonly path: string; readonly turn: number; readonly items: readonly KubeObject[] | undefined; readonly chosen: string | undefined; readonly choose: (key: string | undefined) => void };
 
+type At = Pick<Props, 'plugin' | 'folder' | 'path' | 'turn'>;
 /** The YAML of one object as it is rendered. It is rendered again for this, because nobody keeps a rendered Secret. */
-function Yaml({ plugin, folder, path, turn, object, close }: Pick<Props, 'plugin' | 'folder' | 'path' | 'turn'> & { readonly object: KubeObject; readonly close: () => void }) {
-  const { apiVersion, kind, namespace, name, file } = object;
-  const { value, fault, reading } = useAnswer(plugin, 'kustomize.object', { folder, path, apiVersion, kind, name, ...(namespace ? { namespace } : {}), ...(file ? { file } : {}) }, textIn, turn), problem = value?.problems[0];
+function useYaml({ plugin, folder, path, turn }: At, object: KubeObject | undefined) {
+  const { apiVersion = '', kind = '', namespace, name = '', file } = object ?? {};
+  return useAnswer(plugin, 'kustomize.object', object && { folder, path, apiVersion, kind, name, ...(namespace ? { namespace } : {}), ...(file ? { file } : {}) }, textIn, turn);
+}
+const Told = ({ hidden, cut }: { readonly hidden: number; readonly cut: boolean }) => (hidden > 0 || cut) && <span className={styles.line}>{hidden > 0 && <><Masked label="Hidden values" count={hidden} /><Text tone="muted">{`${hidden} hidden`}</Text></>}{cut && <Text tone="muted">Cut</Text>}</span>;
+const NotRead = ({ value, fault }: Pick<ReturnType<typeof useYaml>, 'value' | 'fault'>) => <Notice tone="warning" live="status" title={value?.problems[0] ? verdictOf(value.problems[0].code).word : fault ?? 'Not read'} />;
+
+function Yaml({ object, close, ...at }: At & { readonly object: KubeObject; readonly close: () => void }) {
+  const { value, fault, reading } = useYaml(at, object), { kind, namespace, name } = object;
   return <InspectorPanel title={name} icon="file-code" meta={[kind, namespace].filter(Boolean).join(' · ')} onClose={close}>
     <div className={styles.yaml}>
-      {value !== undefined && (value.hidden > 0 || value.cut) && <span className={styles.line}>{value.hidden > 0 && <><Masked label="Hidden values" count={value.hidden} /><Text tone="muted">{`${value.hidden} hidden`}</Text></>}{value.cut && <Text tone="muted">Cut</Text>}</span>}
-      {value?.text !== undefined ? <div className={styles.editor}><CodeEditor uri={`kustomize:/${folder}/${path}/${objectKey(object)}`} language="yaml" readOnly wrap value={value.text} accessibleLabel={`YAML of ${titleOf(object)}`} /></div>
-        : reading ? <LoadingBody label="YAML" columns={1} /> : <Notice tone="warning" live="status" title={problem ? verdictOf(problem.code).word : fault ?? 'Not read'} />}
+      {value && <Told {...value} />}
+      {value?.text !== undefined ? <div className={styles.editor}><CodeEditor uri={`kustomize:/${at.folder}/${at.path}/${objectKey(object)}`} language="yaml" readOnly wrap value={value.text} accessibleLabel={`YAML of ${titleOf(object)}`} /></div>
+        : reading ? <LoadingBody label="YAML" columns={1} /> : <NotRead value={value} fault={fault} />}
+    </div>
+  </InspectorPanel>;
+}
+
+/** One object of two results. A side is left out where the object is not in that one. */
+export function YamlOfBoth({ from, to, before, after, close, ...at }: Omit<At, 'path'> & { readonly from: string; readonly to: string; readonly before?: KubeObject | undefined; readonly after?: KubeObject | undefined; readonly close: () => void }) {
+  const old = useYaml({ ...at, path: from }, before), now = useYaml({ ...at, path: to }, after), sides = [...(before ? [old] : []), ...(after ? [now] : [])], failed = sides.find(side => !side.reading && side.value?.text === undefined);
+  const object = (after ?? before)!, label = `YAML of ${titleOf(object)}`, uri = `kustomize:/${at.folder}/${from}/${to}/${objectKey(object)}`, ready = sides.every(({ value }) => value?.text !== undefined);
+  return <InspectorPanel title={object.name} icon="file-code" meta={[object.kind, object.namespace].filter(Boolean).join(' · ')} onClose={close}>
+    <div className={styles.yaml}>
+      <Told hidden={Math.max(...sides.map(({ value }) => value?.hidden ?? 0))} cut={sides.some(({ value }) => value?.cut)} />
+      {failed ? <NotRead value={failed.value} fault={failed.fault} /> : !ready ? <LoadingBody label="YAML" columns={1} />
+        : <div className={styles.editor}>{before && after ? <DiffEditor uri={uri} language="yaml" layout="inline" accessibleLabel={label} original={old.value!.text!} modified={now.value!.text!} /> : <CodeEditor uri={uri} language="yaml" readOnly wrap value={sides[0].value!.text!} accessibleLabel={label} />}</div>}
     </div>
   </InspectorPanel>;
 }

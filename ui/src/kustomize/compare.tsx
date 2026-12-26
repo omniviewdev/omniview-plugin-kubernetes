@@ -1,0 +1,68 @@
+import { Button, Chip, DataTable, EmptyState, IconButton, LoadingBody, Notice, PageHeader, Select, Text, tip, ViewFrame, type DataTableColumn } from '@omniviewdev/kit';
+import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
+import { useMemo, useState } from 'react';
+
+import { Masked, Unknown } from '../helm';
+
+import { useAnswer } from './ask';
+import { differencesOf, textOf, type Difference } from './differences';
+import { Counts, ObjectName, Sign, Value } from './entries';
+import { comparisonIn, KUSTOMIZE_PAGE, type Change, type Folder, type Kustomization } from './facts';
+import styles from './kustomize.module.css';
+import { YamlOfBoth } from './objects';
+import { Problems } from './problems';
+import { choicesOf, namesOf } from './words';
+
+const unsaid = <Text tone="muted">–</Text>;
+/** What one of the two has. */
+function Side({ of: { sign, field, before, after }, side }: { readonly of: Difference; readonly side: 'from' | 'to' }) {
+  if (sign === 'unknown') return (side === 'from' ? before : after) ? <Unknown word why="Nobody can say whether the other one has it" /> : unsaid;
+  if (sign !== 'changed') return (side === 'from' ? before : after) ? <Text>Only here</Text> : unsaid;
+  if (!field) return null;
+  return field.hidden ? <span className={styles.line}><Masked label="Hidden" /><Text tone="muted">Hidden</Text></span> : field.change === 'order' ? <Text tone="muted">Other order</Text> : <span className={styles.clipped} {...tip(field[side] ?? '')}><Value value={field[side]} /></span>;
+}
+const short = (path: string) => path.replace(/^spec\.template\.spec\./, '…');
+/** What the cell of a side shows, for its width. The start of a long value is enough: the rest is in its tip and in the YAML. */
+const widthOf = ({ sign, field }: Difference, side: 'from' | 'to') => sign !== 'changed' ? 'Only here' : field?.hidden ? [{ text: 'Hidden', extra: 30 }] : [{ text: (field?.[side] ?? '').slice(0, 32), font: 'mono' as const }];
+const columnsOf = (from: string, to: string): readonly DataTableColumn<Difference>[] => [
+  { id: 'object', header: 'Object', fit: 'flex', required: true, text: textOf, cell: ({ first, sign, object }) => first && <span className={styles.line}>{sign === 'unknown' ? <Unknown why="Nobody can say whether the other one has it" /> : <Sign of={sign} />}<ObjectName object={object} /></span> },
+  { id: 'field', header: 'Field', fit: 'flex', text: ({ field }) => [{ text: short(field?.path ?? ''), font: 'mono' }], cell: ({ field, renamed, more }) => field ? <code className={`${styles.path} ${styles.clipped}`} {...tip(field.path)}>{short(field.path)}</code> : renamed ? <Chip size="small" tone="muted">New name</Chip> : more ? <Text tone="muted">{`+${more} fields`}</Text> : null },
+  { id: 'from', header: from, fit: 'id', text: row => widthOf(row, 'from'), cell: row => <Side of={row} side="from" /> },
+  { id: 'to', header: to, fit: 'id', text: row => widthOf(row, 'to'), cell: row => <Side of={row} side="to" /> },
+];
+
+type DifferencesProps = { readonly plugin: string; readonly folder: string; readonly turn: number; readonly change: Change; readonly from: string; readonly to: string; /** What the two are called. */ readonly title: string; readonly other: string };
+function Differences({ plugin, folder, turn, change, from, to, title, other }: DifferencesProps) {
+  const [chosen, choose] = useState<string>(), rows = useMemo(() => differencesOf(change), [change]), columns = useMemo(() => columnsOf(title, other), [title, other]), open = rows.find(({ key }) => key === chosen);
+  if (!rows.length) return change.more ? null : <EmptyState icon="check" title={change.order ? 'Other order' : 'No differences'} />;
+  return <div className={styles.objects} data-open={open !== undefined || undefined}>
+    <div className={styles.table}><DataTable label="Differences" rows={rows} columns={columns} getRowKey={({ key }) => key} rowsAreImmutable onRowActivate={({ key }) => { choose(key); }} /></div>
+    {open && <aside className={styles.side} aria-label={textOf(open)}><YamlOfBoth plugin={plugin} folder={folder} turn={turn} from={from} to={to} before={open.before} after={open.after} close={() => { choose(undefined); }} /></aside>}
+  </div>;
+}
+
+type Props = { readonly context: CustomPageContextV1; readonly folder: Folder; readonly items: readonly Kustomization[]; readonly turn: number; readonly refresh: () => void };
+/** What another kustomization of the folder makes otherwise: `path` is the one to compare with, `to` the one that is looked at. */
+export function Compare({ context: { plugin, route: { params }, setParams, openPage }, folder: { id: folder, name: top }, items, turn, refresh }: Props) {
+  const there = (path: string | undefined) => items.some(item => item.path === path) ? path : undefined, from = there(params.path), to = params.to === from ? undefined : there(params.to), both = from !== undefined && to !== undefined;
+  const pair = `${from} ${to}`, [stopped, stop] = useState<string>(), held = stopped === `${turn} ${pair}`;
+  const { value, fault, reading } = useAnswer(plugin, 'kustomize.compare', both && !held ? { folder, path: from, to } : undefined, comparisonIn, turn), change = held ? undefined : value?.change, problems = held ? [] : value?.problems ?? [];
+  const names = namesOf(items.map(({ path }) => path), top), nameOf = (path: string) => names.get(path)?.name ?? path;
+  const go = (path: string | undefined, other: string | undefined) => { setParams({ folder, view: 'compare', ...(path ? { path } : {}), ...(other ? { to: other } : {}) }, { history: 'push' }); };
+  const one = (path: string) => { setParams({ folder, path }, { history: 'push' }); };
+  const pick = (label: string, own: string | undefined, other: string | undefined, onPick: (path: string) => void) => <Select label={label} value={own ?? ''} onValueChange={onPick} options={[...(own ? [] : [{ value: '', label: 'Choose…', disabled: true }]), ...choicesOf(items, top).map(choice => ({ ...choice, disabled: choice.value === other }))]} />;
+  const again = <Button size="compact" icon="refresh" onClick={refresh}>Retry</Button>;
+  return <ViewFrame label="Compare" fill resetKey={folder} header={<PageHeader title="Compare" tile={{ icon: 'git-compare', tone: 'blue' }} path={[{ label: 'Kustomize', onSelect: () => { openPage?.({ page: KUSTOMIZE_PAGE, params: {} }); } }, { label: top, onSelect: () => { const path = to ?? from; setParams({ folder, ...(path ? { path } : {}) }, { history: 'push' }); } }, { label: 'Compare' }]}
+    commands={{ secondary: [{ id: 'refresh', label: 'Refresh', icon: 'refresh', busy: reading && value !== undefined, onSelect: refresh }] }} />}>
+    <div className={styles.compare}>
+      <div className={styles.object}>
+        {pick('Compare', from, to, path => { go(path, to); })}<IconButton icon="git-compare" label="Swap" disabledReason={both ? undefined : 'Choose two overlays'} onClick={() => { go(to, from); }} />{pick('With', to, from, path => { go(from, path); })}
+        {change && <><Counts change={change} /><Text tone="muted">{`${change.same.toLocaleString('en-US')} same`}</Text></>}
+        {both && !held && reading && !value && <Button size="compact" icon="square" onClick={() => { stop(`${turn} ${pair}`); }}>Stop</Button>}
+      </div>
+      {problems.length > 0 && <><div className={styles.line}><Unknown word why="It needs two whole results" /></div><div className={styles.problems}><Problems problems={problems} own="" label="Open" retry={refresh} show={({ file }) => { const item = items.find(({ path, file: own }) => own === file && (path === from || path === to)); return item && (() => { one(item.path); }); }} /></div></>}
+      {!both ? <EmptyState icon="git-compare" title={(params.path && !from) || (params.to && !there(params.to)) ? 'Not in this folder' : 'Choose two overlays'} /> : held ? <EmptyState icon="square" title="Stopped" action={{ label: 'Retry', icon: 'refresh', onSelect: refresh }} />
+        : fault ? <Notice tone="warning" live="status" title={fault} actions={again} /> : problems.length ? null : !change ? <LoadingBody label="Differences" columns={4} /> : <Differences key={pair} plugin={plugin} folder={folder} turn={turn} change={change} from={from} to={to} title={nameOf(from)} other={nameOf(to)} />}
+    </div>
+  </ViewFrame>;
+}
