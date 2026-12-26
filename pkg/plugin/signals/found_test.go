@@ -198,7 +198,7 @@ func TestAServiceThatARuleOfNoHostOrADefaultBackendLeadsToIsNotSaidToBeInside(t 
 
 func TestOneNamespaceOrTypeDoesNotPushTheOthersOut(t *testing.T) {
 	objects := []runtime.Object{service("quiet", "prometheus", nil), service("quiet", "grafana", nil)}
-	for i := range 100 {
+	for i := range sdksignals.MaxFoundSourcesSent + 1 {
 		objects = append(objects, service("loud", fmt.Sprintf("x%03d-grafana", i), nil))
 	}
 	p, _ := holding(t, []schema.GroupVersionResource{servicesGVR, ingressesGVR}, objects...)
@@ -209,7 +209,7 @@ func TestOneNamespaceOrTypeDoesNotPushTheOthersOut(t *testing.T) {
 	kept := found.Cleaned()
 	assert.True(t, kept.More)
 	said := map[string]bool{}
-	for _, one := range kept.Sources {
+	for _, one := range kept.Sources[:sdksignals.MaxFoundSources] { // What a host shows of them.
 		said[one.Where] = true
 	}
 	assert.True(t, said["Service quiet/prometheus"] && said["Service quiet/grafana"], "a namespace full of one kind pushed the others out")
