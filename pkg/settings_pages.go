@@ -7,6 +7,7 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/plugin/exec"
 	"github.com/omniview/kubernetes/pkg/plugin/klogconfig"
+	"github.com/omniview/kubernetes/pkg/plugin/kustomize"
 )
 
 // settingsPages declares the plugin's single settings page. Setting IDs are the
@@ -98,11 +99,27 @@ func settingsPages() []settings.Category {
 			Default:     9090,
 			Group:       "prometheus",
 		},
+		settings.Setting{
+			ID:          kustomize.FoldersSetting,
+			Label:       "Kustomize folders",
+			Description: "Folders with kustomizations. They are only read.",
+			Type:        settings.Text,
+			Default:     []string{},
+			Group:       "kustomize",
+			Display:     settings.DisplayList,
+			Keywords:    []string{"kustomize", "overlays", "folders"},
+			FileSelection: &settings.SettingFileSelection{
+				Enabled:      true,
+				AllowFolders: true,
+				Multiple:     true,
+			},
+		},
 		klog,
 	)
 	page.Description = "Clusters, terminal, views and metrics for Kubernetes connections."
 	page.Groups = []settings.Group{
 		{ID: "clusters", Label: "Clusters"},
+		{ID: "kustomize", Label: "Kustomize"},
 		{ID: "terminal", Label: "Terminal"},
 		{ID: "views", Label: "Views"},
 		{ID: "metrics", Label: "Metrics"},

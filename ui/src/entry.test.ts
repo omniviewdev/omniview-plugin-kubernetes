@@ -258,7 +258,7 @@ describe('the contribution', () => {
   // The host refuses an id that a tree has twice, and an entry without a page.
   it('has a tree of Helm under the tree of the resources, whose entries open pages of the contribution and have ids of their own', () => {
     const [pane, ...others] = contributionV1.sidebar.panes;
-    expect(others).toEqual([]);
+    expect(others.map(({ id }) => id)).toEqual(['kustomize']);
     expect(pane).toMatchObject({ id: 'helm', title: 'Helm' });
     expect(pane.nodes.map(({ label }) => label)).toEqual(['This cluster', 'Across clusters', 'Charts']);
     expect(leaves(pane.nodes).map(({ label }) => label)).toEqual(['Releases', 'All releases', 'Chart versions', 'Updates', 'Catalog', 'Sources']);

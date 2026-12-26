@@ -1,0 +1,211 @@
+import type * as kit from '@omniviewdev/kit';
+import { LinkProvider, MenuHost } from '@omniviewdev/kit';
+import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
+import { callAction, jsonToValue, valueToJSON } from '@omniviewdev/runtime/ui/v2';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+
+import { kustomizePages } from '.';
+
+// What a person reads and can do on the page of a folder. The host is a double that keeps what it was asked.
+
+vi.mock('@omniviewdev/runtime/ui/v2', async original => ({ ...await original<typeof import('@omniviewdev/runtime/ui/v2')>(), callAction: vi.fn() }));
+vi.mock('@omniviewdev/kit', async original => ({ ...await original<typeof kit>(), CodeEditor: ({ value, accessibleLabel }: kit.CodeEditorProps) => <textarea aria-label={accessibleLabel} readOnly value={value} /> }));
+const call = vi.mocked(callAction), { Body } = kustomizePages.kustomize;
+
+type Input = Readonly<Record<string, unknown>>;
+let asked: { readonly action: string; readonly input: Input; readonly signal?: AbortSignal | undefined }[] = [];
+const file = 'prod/kustomization.yaml', object = (kind: string, name: string, more: object = {}) => ({ apiVersion: 'v1', kind, name, namespace: 'shop', ...more });
+const entries = [{ field: 'resources', index: 0, name: '../base' }, { field: 'patches', index: 0, name: 'cpu.yaml' }, { field: 'images', index: 0, name: 'redis' }];
+const cpu = { field: 'patches', index: 0, name: 'cpu.yaml', state: 'changes', changed: [{ ...object('Deployment', 'web'), fields: [{ path: 'spec.template.spec.containers[web].resources.limits.cpu', change: 'changed', hidden: false, from: '500m', to: 1 }, { path: 'data.password', change: 'changed', hidden: true }] }], unknown: [{ ...object('Job', 'seed'), side: 'after' }] };
+const usual = (): Record<string, unknown> => ({
+  'kustomize.folders': { folders: [{ id: 'f1', name: 'shop', problem: '' }, { id: 'f2', name: 'gone', problem: 'missing' }, { id: 'f3', name: '', problem: 'wide' }] },
+  'kustomize.read': { problems: [], kustomizations: [
+    { path: 'prod', file, role: 'overlay', uses: [{ path: 'base' }], usedBy: [], broken: false, problems: [] }, { path: 'far', file: 'far/kustomization.yaml', role: 'overlay', uses: [], usedBy: [], broken: true, problems: [{ code: 'remote', file: 'far/kustomization.yaml', field: 'resources', index: 0, name: 'https://git.test/base' }] },
+    { path: 'base', file: 'base/kustomization.yaml', role: 'base', uses: [], usedBy: ['prod'], broken: false, problems: [] }] },
+  'kustomize.entries': { problems: [], entries },
+  'kustomize.result': { problems: [], objects: [object('Deployment', 'web', { file: 'base/web.yaml' }), object('Secret', 'login', { generated: true })] },
+  'kustomize.steps': ({ field }: Input) => ({ problems: [], steps: [{ field: 'resources', index: 0, name: '../base', state: 'changes', added: [object('Deployment', 'web')] }, cpu, { field: 'images', index: 0, name: 'redis', state: 'nothing' }].filter(step => !field || step.field === field) }),
+  'kustomize.object': { problems: [], object: { text: 'kind: Secret\ndata: {password: <hidden>}\n', hidden: 1, cut: false } },
+});
+let answers = usual();
+const settle = (time = 20) => act(async () => { await vi.advanceTimersByTimeAsync(time); });
+const open = vi.fn();
+async function show(given: Record<string, string> = { folder: 'f1', path: 'prod' }) {
+  const opened: unknown[] = [];
+  let params = given;
+  const view = () => <LinkProvider handler={{ hrefOf: () => '#', onOpen: target => { opened.push(target); } }}><MenuHost><Body context={{ plugin: 'kubernetes', settings: { open }, route: { page: 'kustomize', params }, openPage: (target: unknown) => { opened.push(target); }, setParams: (next: typeof params) => { params = next; drawn.rerender(view()); } } as unknown as CustomPageContextV1} /></MenuHost></LinkProvider>;
+  const drawn = render(view());
+  await settle();
+  return { opened, params: () => params };
+}
+const said = () => { const copy = document.body.cloneNode(true) as Element; for (const item of copy.querySelectorAll('[hidden], style')) item.remove(); return copy.textContent.replaceAll('\u00a0', ' '); };
+const button = (name: string) => [...document.querySelectorAll('button')].find(item => (item.getAttribute('aria-label') ?? item.textContent).startsWith(name));
+const press = async (name: string) => { fireEvent.click(button(name)!); await settle(); };
+const of = (action: string) => asked.filter(item => item.action === action).map(({ input }) => input);
+
+beforeAll(() => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
+  Element.prototype.scrollIntoView = () => undefined;
+  Object.defineProperties(HTMLElement.prototype, { offsetHeight: { get: () => 600 }, offsetWidth: { get: () => 1200 }, clientHeight: { get: () => 600 }, clientWidth: { get: () => 1200 } });
+});
+beforeEach(() => {
+  vi.useFakeTimers(); asked = []; answers = usual(); open.mockClear();
+  call.mockImplementation(async ({ request: { action, input, route }, signal }) => {
+    expect(route.connection).toBe('');
+    const given = valueToJSON(input!) as Input;
+    asked.push({ action, input: given, signal });
+    const found = answers[action], value: unknown = typeof found === 'function' ? await (found as (input: Input) => unknown)(given) : found;
+    if (value instanceof Error) throw value;
+    return jsonToValue(JSON.parse(JSON.stringify(value)) as Parameters<typeof jsonToValue>[0]);
+  });
+});
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+it('lists the folders, opens none that is too wide or gone, and leads to the setting', async () => {
+  const page = await show({});
+  expect(said()).toMatch(/shop.*gone.*Missing.*\/.*Too wide/);
+  expect([...document.querySelectorAll('a')].map(item => item.textContent)).toEqual(['shop']);
+  fireEvent.click(document.querySelector('a')!);
+  expect(page.opened).toEqual([{ page: 'kustomize', params: { folder: 'f1' } }]);
+  await press('Add folder…');
+  expect(open).toHaveBeenCalledOnce();
+  cleanup();
+  answers['kustomize.folders'] = { folders: [] };
+  await show({});
+  expect(said()).toContain('No folders');
+  // The setting is in another window.
+  answers['kustomize.folders'] = usual()['kustomize.folders'];
+  window.dispatchEvent(new Event('focus'));
+  await settle();
+  expect(said()).toContain('shop');
+});
+
+it('counts what Kustomize refuses apart from what only this page does not render', async () => {
+  await show();
+  expect(said()).toContain('3 kustomizations');
+  expect(said()).toContain('1 not rendered');
+  expect(said()).not.toContain('broken');
+});
+
+it('explains an entry when it is opened, and no other one', async () => {
+  await show();
+  expect(of('kustomize.steps')).toEqual([]);
+  await press('cpu.yaml');
+  expect(of('kustomize.steps')).toEqual([{ folder: 'f1', path: 'prod', field: 'patches', index: 0 }]);
+  expect(said()).toContain('…containers[web].resources.limits.cpu500m→1');
+  expect(said()).toContain('data.password');
+  expect(said()).toContain('Hidden');
+  // Nobody can say what became of it, so it is not among those that were added.
+  const seed = [...document.querySelectorAll('li')].find(item => item.textContent.includes('Job/seed'))!;
+  expect(seed.textContent).toContain('After');
+  expect(seed.querySelector('[aria-label*="Unknown"]')).not.toBeNull();
+  expect(document.querySelector('[aria-label="Added"]')).toBeNull();
+  expect(said()).not.toContain('Changes nothing');
+  await press('redis');
+  expect(said()).toContain('Changes nothing');
+});
+
+it('explains all of them, and stops when a person says so', async () => {
+  let go: (() => void) | undefined;
+  const steps = answers['kustomize.steps'] as (input: Input) => unknown;
+  answers['kustomize.steps'] = async (input: Input) => { await new Promise<void>(done => { go = done; }); return steps(input); };
+  await show();
+  await press('Explain all');
+  expect(said()).toContain('Explaining');
+  await press('Stop');
+  expect(asked.at(-1)?.signal?.aborted).toBe(true);
+  expect(said()).not.toContain('Explaining');
+  await press('Explain all');
+  go!();
+  await settle();
+  expect(said()).toContain('Changes nothing');
+  expect(button('Explain all')).toBeDefined();
+});
+
+it('says a state that it does not know as unknown, and never as no change', async () => {
+  answers['kustomize.steps'] = { problems: [], steps: [{ field: 'images', index: 0, name: 'redis', state: 'later-word' }] };
+  await show();
+  await press('redis');
+  expect(said()).toContain('Unknown');
+  expect(said()).not.toContain('Changes nothing');
+});
+
+it('keeps the place, the entries that are open and the object on a refresh', async () => {
+  const page = await show();
+  await press('cpu.yaml');
+  await press('Refresh');
+  expect(button('cpu.yaml')?.getAttribute('aria-expanded')).toBe('true');
+  expect(of('kustomize.steps')).toHaveLength(2);
+  expect(of('kustomize.read')).toHaveLength(2);
+  expect(page.params()).toEqual({ folder: 'f1', path: 'prod' });
+});
+
+it('sees that the files changed between the list and the answer', async () => {
+  answers['kustomize.steps'] = { problems: [], steps: [{ ...cpu, name: 'memory.yaml' }] };
+  await show();
+  await press('cpu.yaml');
+  expect(said()).toContain('Files changed');
+  expect(said()).not.toContain('500m');
+});
+
+it('shows the YAML of an object, with how much of it is hidden', async () => {
+  const page = await show({ folder: 'f1', path: 'prod', tab: 'objects' });
+  const row = [...document.querySelectorAll('tr')].find(item => item.textContent.includes('login'))!;
+  fireEvent.click(row.querySelector('td')!);
+  await settle();
+  expect(of('kustomize.object')).toEqual([{ folder: 'f1', path: 'prod', apiVersion: 'v1', kind: 'Secret', name: 'login', namespace: 'shop' }]);
+  expect(document.querySelector('textarea')?.value).toContain('<hidden>');
+  expect(said()).toContain('1 hidden');
+  await press('Close');
+  expect(page.params()).toEqual({ folder: 'f1', path: 'prod', tab: 'objects' });
+});
+
+it('says what it does not render, claims no number, and offers no entry that it cannot show', async () => {
+  const problem = { code: 'remote', file: 'far/kustomization.yaml', field: 'resources', index: 0, name: 'https://git.test/base' };
+  Object.assign(answers, { 'kustomize.entries': { problems: [problem] }, 'kustomize.result': { problems: [problem] } });
+  await show({ folder: 'f1', path: 'far' });
+  expect(said()).toContain('Remote base · resources 1');
+  expect(said().match(/far\/kustomization\.yaml/g)).toHaveLength(1);
+  expect(button('Show entry')).toBeUndefined();
+  expect(said()).not.toContain('No entries');
+  expect([...document.querySelectorAll('[role="tab"]')].map(item => item.textContent)).toEqual(['Entries', 'Objects']);
+});
+
+it('waits while others are before it, and asks for nothing that nobody looks at', async () => {
+  let busy = true;
+  answers['kustomize.result'] = () => busy ? { problems: [{ code: 'busy', file: '.', index: 0 }] } : (usual()['kustomize.result']);
+  await show({ folder: 'f1', path: 'prod', tab: 'objects' });
+  await settle(4000);
+  expect(said()).not.toContain('Unknown');
+  expect(of('kustomize.result').length).toBeGreaterThan(2);
+  busy = false;
+  await settle(2000);
+  expect(said()).toContain('login');
+  const before = of('kustomize.result').length;
+  cleanup();
+  await settle(10_000);
+  expect(of('kustomize.result')).toHaveLength(before);
+});
+
+it('says why a folder cannot be read, and where the list was cut', async () => {
+  answers['kustomize.read'] = { problems: [{ code: 'time', file: '.', index: 0 }] };
+  await show();
+  expect(said()).toContain('Took too long');
+  answers['kustomize.read'] = { ...usual()['kustomize.read'] as object, cut: true };
+  await press('Retry');
+  expect(said()).toContain('First 3');
+  expect(said()).toContain('3+ kustomizations');
+  cleanup();
+  answers['kustomize.read'] = { problems: [] };
+  await show();
+  expect(said()).toContain('No kustomizations');
+  cleanup();
+  await show({ folder: 'f2' });
+  expect(said()).toContain('Missing');
+  expect(of('kustomize.read').some(({ folder }) => folder === 'f2')).toBe(false);
+  cleanup();
+  await show({ folder: 'f9' });
+  expect(said()).toContain('Folder removed');
+});

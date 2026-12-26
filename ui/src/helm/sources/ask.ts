@@ -11,7 +11,7 @@ import { addressesIn, progressIn, sourcesIn, type Progress, type Source } from '
 // How the page asks for the sources and changes them. A typed login goes through `ask` alone, the quiet call whose input the host neither records nor shows. What is recorded or asked about has a word that stands for it.
 // A source belongs to this machine, so everything is asked of the plugin itself, and no question of the host names a cluster.
 
-type Input = Readonly<Record<string, string | boolean | readonly string[]>>;
+type Input = Readonly<Record<string, string | number | boolean | readonly string[]>>;
 /** Why something did not work, with the field that is wrong. */
 export type Fault = { readonly text: string; readonly field?: string | undefined };
 export type Said<T> = { readonly value: T; readonly fault?: undefined; readonly declined?: undefined } | { readonly fault: Fault; readonly value?: undefined; readonly declined?: undefined } | { readonly fault?: undefined; readonly value?: undefined; /** The person said no. */ readonly declined?: boolean };
