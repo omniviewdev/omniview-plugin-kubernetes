@@ -26,7 +26,7 @@ const groups: readonly Group[] = [
     { id: CHARTS_PAGE, label: 'Catalog', icon: 'archive', page: CHARTS_PAGE },
     { id: SOURCES_PAGE, label: 'Sources', icon: 'database', page: SOURCES_PAGE },
   ] },
-  { id: 'helm-running', label: 'Running', icon: 'activity', everywhere: true, entries: [{ id: 'helm-runs', label: 'Operations', icon: 'activity', page: 'helm-runs' }] },
+  { id: 'helm-running', label: 'Running', icon: 'activity', everywhere: true, entries: [{ id: 'helm-runs', label: 'Activity', icon: 'activity', page: 'helm-runs' }] },
 ];
 const pages: ReadonlySet<string> = new Set([RELEASES_PAGE, RELEASE_PAGE, ALL_RELEASES_PAGE, VERSIONS_PAGE, UPDATES_PAGE, CHARTS_PAGE, SOURCES_PAGE]);
 
