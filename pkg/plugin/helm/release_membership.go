@@ -1,10 +1,10 @@
 package helm
 
 import (
-	"net/url"
 	"strings"
 
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 
 	"github.com/Masterminds/semver/v3"
 	"helm.sh/helm/v3/pkg/chart"
@@ -16,7 +16,6 @@ const (
 	// members are read; a release with more proves no membership.
 	membershipManifestObjects = 4096
 	membershipChartLimit      = 256
-	membershipChartSources    = 8
 )
 
 type manifestMember struct {
@@ -129,28 +128,6 @@ func templateChart(header, root string) string {
 	return chartPath
 }
 
-// chartLocation keeps public-shaped chart coordinates without authentication
-// or query data.
-func chartLocation(raw string) bool {
-	if len(raw) > 256 || strings.ContainsAny(raw, "?#%\\") {
-		return false
-	}
-	location, err := url.Parse(raw)
-	return err == nil && location.User == nil && location.Host != "" && (location.Scheme == "https" || location.Scheme == "oci")
-}
-
-// chartIcon returns the icon URL a chart declares when it is a public HTTPS
-// location; the host decides whether and from where it fetches artwork.
-func chartIcon(raw string) (string, bool) {
-	if !chartLocation(raw) {
-		return "", false
-	}
-	if location, _ := url.Parse(raw); location.Scheme != "https" {
-		return "", false
-	}
-	return raw, true
-}
-
 func collectCharts(charts map[string]*releaseChart, path string, installed *chart.Chart) {
 	meta := installed.Metadata
 	if meta == nil || !chartSegment(meta.Name) || len(meta.Version) > 128 {
@@ -159,7 +136,7 @@ func collectCharts(charts map[string]*releaseChart, path string, installed *char
 	if _, err := semver.StrictNewVersion(meta.Version); err != nil {
 		return
 	}
-	charts[path] = &releaseChart{name: meta.Name, version: meta.Version, sources: chartSources(meta.Sources)}
+	charts[path] = &releaseChart{name: meta.Name, version: meta.Version, sources: facts.SourceLocations(meta.Sources)}
 
 	// Release storage serializes metadata and lock, not Chart.Dependencies().
 	// A locked version or an exact bundled dependency pin can corroborate a
@@ -204,7 +181,7 @@ func collectCharts(charts map[string]*releaseChart, path string, installed *char
 			continue
 		}
 		dependency := &releaseChart{name: dep.Name, version: version}
-		if chartLocation(dep.Repository) {
+		if facts.ChartLocation(dep.Repository) {
 			dependency.repository = dep.Repository
 		}
 		charts[key] = dependency

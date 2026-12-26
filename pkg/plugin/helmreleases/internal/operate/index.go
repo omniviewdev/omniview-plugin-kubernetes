@@ -121,6 +121,7 @@ type indexVersion struct {
 	Icon        string           `json:"icon,omitempty"`
 	Home        string           `json:"home,omitempty"`
 	Keywords    []string         `json:"keywords,omitempty"`
+	Sources     []string         `json:"sources,omitempty"`
 	Maintainers []indexMaintains `json:"maintainers,omitempty"`
 }
 
@@ -170,6 +171,11 @@ func (out *indexVersion) describe(v *repository.ChartVersion) {
 	out.Description, out.Icon, out.Home = about, address(v.Icon), address(v.Home)
 	for _, word := range v.Keywords[:min(len(v.Keywords), maxKeywords)] {
 		out.Keywords = append(out.Keywords, clipped(word, maxShortText))
+	}
+	for _, source := range v.Sources[:min(len(v.Sources), maxKeywords)] {
+		if len(source) <= maxShortText {
+			out.Sources = append(out.Sources, source)
+		}
 	}
 	for _, person := range v.Maintainers[:min(len(v.Maintainers), maxMaintainers)] {
 		if person != nil {

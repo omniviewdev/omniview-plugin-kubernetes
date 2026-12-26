@@ -45,15 +45,15 @@ const (
 
 // Package is what a chart says of itself, and what is in it.
 type Package struct {
-	Name, Version, AppVersion, KubeVersion, Description, Type, Home string
-	Deprecated                                                      bool
-	Sources, Keywords                                               []string
-	Maintainers                                                     []Maintainer
-	Licence                                                         Licence
-	Dependencies                                                    []Part
-	CRDs                                                            []BroughtDefinition
-	Images                                                          []Image
-	Fields                                                          []Field
+	Name, Version, AppVersion, KubeVersion, Description, Type, Home, Icon string
+	Deprecated                                                            bool
+	Sources, Keywords                                                     []string
+	Maintainers                                                           []Maintainer
+	Licence                                                               Licence
+	Dependencies                                                          []Part
+	CRDs                                                                  []BroughtDefinition
+	Images                                                                []Image
+	Fields                                                                []Field
 	// RemoteSchema says that the schema refers to another file or address, which nobody followed.
 	RemoteSchema bool
 	Files        []File
@@ -137,6 +137,7 @@ func (m *maker) describe() {
 	about := c.Metadata
 	p.Name, p.Version, p.AppVersion, p.KubeVersion = line(about.Name), line(about.Version), line(about.AppVersion), line(about.KubeVersion)
 	p.Description, p.Type, p.Deprecated, p.Home = manifests.Clip(manifests.Plain(about.Description), 4096), cmp.Or(line(about.Type), "application"), about.Deprecated, line(about.Home)
+	p.Icon = line(about.Icon)
 	p.Sources, p.Keywords = lines(about.Sources), lines(about.Keywords)
 	for _, one := range about.Maintainers {
 		if one != nil && len(p.Maintainers) < maxOthers {

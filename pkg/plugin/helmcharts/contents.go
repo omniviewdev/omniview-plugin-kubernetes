@@ -13,6 +13,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 )
 
 const (
@@ -163,7 +164,7 @@ func (o *opened) answer(cluster string) map[string]any {
 	}
 	return map[string]any{
 		"name": p.Name, "version": p.Version, "appVersion": p.AppVersion, "description": p.Description, "type": p.Type, "deprecated": p.Deprecated,
-		"kubeVersion": p.KubeVersion, "fits": fits(p.KubeVersion, cluster, true), "cluster": cluster, "home": address(p.Home), "sources": manifests.List(sources), "keywords": manifests.List(p.Keywords),
+		"kubeVersion": p.KubeVersion, "fits": fits(p.KubeVersion, cluster, true), "cluster": cluster, "home": address(p.Home), "icon": facts.IconAddress(p.Icon), "sources": manifests.List(sources), "keywords": manifests.List(p.Keywords),
 		"maintainers": each(p.Maintainers, func(m chartMaintainer) map[string]any {
 			return map[string]any{"name": m.Name, "email": m.Email, "url": address(m.URL)}
 		}),

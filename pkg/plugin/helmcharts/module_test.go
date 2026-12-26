@@ -120,6 +120,21 @@ func about(text string, keywords ...string) func(*helmchart.Metadata) {
 	return func(m *helmchart.Metadata) { m.Description, m.Keywords = text, keywords }
 }
 
+func TestAChartSaysWhichIconItHas(t *testing.T) {
+	l := newLab(t)
+	look := func(icon string, sources ...string) func(*helmchart.Metadata) {
+		return func(m *helmchart.Metadata) { m.Icon, m.Sources = icon, sources }
+	}
+	l.source("lab", "https://unused.invalid",
+		meta("web", "2.0.0", look("https://icons.dev/new.svg", "https://github.com/a/b", "http://github.com/a/b")), meta("web", "1.0.0", look("https://icons.dev/old.svg")),
+		meta("odd", "1.0.0", look("https://user:word@icons.dev/a.svg")), meta("plain", "1.0.0"))
+	found := l.must("helm.charts.search", map[string]any{})
+	require.Equal(t, []string{"odd  []", "plain  []", "web https://icons.dev/new.svg [https://github.com/a/b]"}, column(found["charts"], "name", "icon", "sources"))
+	listed := l.must("helm.charts.versions", map[string]any{"source": "repo:lab", "name": "web"})
+	require.Equal(t, "https://icons.dev/new.svg", listed["icon"])
+	require.Equal(t, []any{"https://github.com/a/b"}, listed["sources"])
+}
+
 func TestOneSearchFindsTheChartsOfAllSources(t *testing.T) {
 	l := newLab(t)
 	l.source("lab", "https://unused.invalid",
