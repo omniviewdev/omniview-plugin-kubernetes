@@ -23,6 +23,8 @@ const (
 	lastAgain  = time.Minute
 	// recent is an answer that is not asked for again.
 	recent = 10 * time.Second
+	// refusedNow is the same for a refusal: a person who was just given a right presses at once.
+	refusedNow = time.Second
 	// doubted is the same for one that a Pod says it misses.
 	doubted = 30 * time.Second
 )
@@ -53,7 +55,8 @@ type Session struct {
 	all    bool
 }
 
-// Recheck has the next Read ask again for what no watch tells about, unless that is quite new. Somebody opened a page.
+// Recheck has the next Read ask again for what no watch tells about and for what was refused, unless that is quite new.
+// Somebody opened a page.
 func (s *Session) Recheck() { s.all = true }
 
 // again reads what no watch tells about and what can have changed.
@@ -63,9 +66,10 @@ func (s *Session) again(ctx context.Context) {
 	for i := range s.live.Objects {
 		o := &s.live.Objects[i]
 		k, age := usedKey{o.Kind, o.Namespace, o.Name}, time.Since(o.At)
+		refused := (o.State == Denied || o.State == Unauthenticated) && o.served.Kind != (cluster.Kind{})
 		switch {
-		case o.State != Observed || s.follows(o):
-		case s.all && age >= recent, s.doubt[k] && age >= doubted:
+		case o.State != Observed && (!refused || !s.all) || s.follows(o):
+		case s.all && (age >= recent || refused && age >= refusedNow), s.doubt[k] && age >= doubted:
 			ask = append(ask, o)
 		case s.doubt[k]:
 			due = max(due, doubted-age)
@@ -163,6 +167,9 @@ func (s *Session) askAgain(ctx context.Context, fresh bool) {
 // Read answers the live state now. For a fresh Set, which is another one than before, it waits for the first
 // answer of what it has to follow, and asks for what it cannot.
 func (s *Session) Read(ctx context.Context, set Set, fresh bool) (State, error) {
+	if s.all {
+		s.board.retry(refusedNow)
+	}
 	_, turned := s.board.take()
 	select {
 	case <-s.kinds: // An object that the cluster did not serve can be there now.
