@@ -18,7 +18,7 @@ import (
 	repository "helm.sh/helm/v4/pkg/repo/v1"
 	"sigs.k8s.io/yaml"
 
-	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/confined"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/confined"
 )
 
 // An index is the text of a stranger too. A text that is named once and repeated by aliases can take gigabytes out of a

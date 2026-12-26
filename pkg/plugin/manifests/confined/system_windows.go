@@ -46,3 +46,6 @@ func start(cmd *exec.Cmd, limits Limits) (release func(), err error) {
 
 // confine has nothing left to do: the job has the limits.
 func confine(greeting) error { return nil }
+
+// Seal has nothing to do here. The job starts no other process. Files and connections are not refused by the system.
+func Seal() error { return nil }

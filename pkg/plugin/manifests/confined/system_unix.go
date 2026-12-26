@@ -22,3 +22,7 @@ func confine(limits greeting) error {
 	}
 	return confineMemory(limits.Memory + reserve)
 }
+
+// Seal has the system refuse this process every file, connection and program from now on: each needs a new descriptor.
+// What is open stays open.
+func Seal() error { return unix.Setrlimit(unix.RLIMIT_NOFILE, &unix.Rlimit{}) }

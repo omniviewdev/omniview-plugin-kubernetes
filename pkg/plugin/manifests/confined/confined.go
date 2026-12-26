@@ -22,7 +22,7 @@ import (
 	"runtime/metrics"
 	"slices"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"time"
 )
 
@@ -60,7 +60,6 @@ var (
 )
 
 const (
-	argument = "omniview-confined-work"
 	together = 2 // processes of the whole program
 	maxNoise = 16 << 10
 	memoryUp = 101 // the exit code of a process that ends itself at the limit of memory
@@ -80,7 +79,8 @@ type greeting struct {
 }
 
 var (
-	ready atomic.Bool
+	// ready has the kinds of work that this program does when it is started for one.
+	ready sync.Map
 	room  = make(chan struct{}, together)
 )
 
@@ -99,11 +99,16 @@ func build() string {
 	return out
 }
 
-// Main has to be the first call of a program that uses Run. In a process that Run started it does the work and
-// answers true, and the program ends. Elsewhere it answers false.
-func Main(work func(*Process, []byte) []byte) bool {
-	if len(os.Args) != 2 || os.Args[1] != argument {
-		ready.Store(true)
+// Work names one kind of work. A program can have more than one, and each has a Main.
+type Work string
+
+func (w Work) argument() string { return "omniview-confined-" + string(w) }
+
+// Main has to be called for each kind of work before anything else in a program that uses Run. In a process that Run
+// started for this kind it does the work and answers true, and the program ends. Elsewhere it answers false.
+func (w Work) Main(work func(*Process, []byte) []byte) bool {
+	if len(os.Args) != 2 || os.Args[1] != w.argument() {
+		ready.Store(w, true)
 		return false
 	}
 	p := &Process{out: os.Stdout, answers: make(chan []byte)}
@@ -222,8 +227,8 @@ func (n *noise) Write(p []byte) (int, error) {
 
 // Run has a new process do the work, and answers its result. The process is gone when it returns, however it ends.
 // answers gets what the work asks, and an error of it ends the work: then the result is the last note.
-func Run(ctx context.Context, limits Limits, task []byte, answers func(context.Context, []byte) ([]byte, error)) ([]byte, error) {
-	if !ready.Load() {
+func (w Work) Run(ctx context.Context, limits Limits, task []byte, answers func(context.Context, []byte) ([]byte, error)) ([]byte, error) {
+	if _, ok := ready.Load(w); !ok {
 		return nil, ErrUnavailable
 	}
 	select {
@@ -238,7 +243,7 @@ func Run(ctx context.Context, limits Limits, task []byte, answers func(context.C
 	}
 	within, cancel := context.WithTimeout(ctx, limits.Time)
 	defer cancel()
-	cmd := exec.CommandContext(within, itself(self), argument)
+	cmd := exec.CommandContext(within, itself(self), w.argument())
 	cmd.Dir = filepath.Dir(self)
 	cmd.Env = environment // Not nil, which would be the environment of the program.
 	cmd.WaitDelay = 5 * time.Second

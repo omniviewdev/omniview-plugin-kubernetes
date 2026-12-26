@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/confined"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/confined"
 )
 
 // The process that a plan starts for the chart runs from this binary.
@@ -67,6 +67,6 @@ func (p *insider) Ask(question []byte) []byte {
 
 // inProcesses has every chart of a test opened as the plugin does it.
 func inProcesses(t *testing.T) {
-	runConfined = confined.Run
+	runConfined = chartWork.Run
 	t.Cleanup(func() { runConfined = withoutProcess })
 }

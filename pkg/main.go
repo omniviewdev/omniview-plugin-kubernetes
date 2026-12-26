@@ -13,6 +13,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/exec"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
 	"github.com/omniview/kubernetes/pkg/plugin/klogconfig"
+	"github.com/omniview/kubernetes/pkg/plugin/kustomize"
 	"github.com/omniview/kubernetes/pkg/plugin/logbridge"
 	pluginlogs "github.com/omniview/kubernetes/pkg/plugin/logs"
 	pluginmetric "github.com/omniview/kubernetes/pkg/plugin/metric"
@@ -64,8 +65,9 @@ func init() {
 }
 
 func main() {
-	// In a process that opens charts this does that, without anything else of the plugin. It comes first.
-	if helmreleases.Worker() {
+	// In a process that opens charts or renders a kustomization this does that, without anything else of the plugin. It
+	// comes first.
+	if helmreleases.Worker() || kustomize.Worker() {
 		return
 	}
 	defer klog.Flush()

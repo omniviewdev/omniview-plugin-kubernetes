@@ -1,0 +1,195 @@
+package kustomize
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/confined"
+)
+
+// unchecked renders without the checks that refuse an entry by name, so a test reaches what is behind them.
+const unchecked confined.Work = "unchecked"
+
+func uncheckedWork(p *confined.Process, input []byte) []byte {
+	seal()
+	p.Note([]byte("began"))
+	if where, ok := strings.CutPrefix(string(input), "probe "); ok {
+		var out []string
+		_, err := net.DialTimeout("tcp", where, time.Second)
+		out = append(out, fmt.Sprint("dial ", err == nil))
+		_, err = (&http.Client{}).Get("http://" + where) //nolint:bodyclose,noctx // It has no answer.
+		out = append(out, fmt.Sprint("get ", err == nil))
+		self, _ := os.Executable()
+		out = append(out, fmt.Sprint("run ", exec.Command(self, "-test.run=^$").Run() == nil)) //nolint:gosec // This test.
+		_, err = os.ReadFile(self)
+		out = append(out, fmt.Sprint("read ", err == nil))
+		_, err = os.Create(filepath.Join(filepath.Dir(self), "canary"))
+		out = append(out, fmt.Sprint("write ", err == nil))
+		return []byte(strings.Join(out, ", "))
+	}
+	_, err := (&work{files: newFiles(p), known: map[string]*kustomization{}}).render(string(input))
+	return fmt.Append(nil, err)
+}
+
+func TestARenderHasNoNetworkNoProgramAndNoFile(t *testing.T) {
+	var asked atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked.Add(1) }))
+	defer server.Close()
+	ran := filepath.Join(t.TempDir(), "ran")
+	if runtime.GOOS != "windows" { // Every program that a build could look for says that it ran.
+		programs := t.TempDir()
+		for _, name := range []string{"git", "helm", "docker", "sh"} {
+			if err := os.WriteFile(filepath.Join(programs, name), []byte("#!/bin/sh\necho ran >> '"+ran+"'\n"), 0o700); err != nil { //nolint:gosec // It has to run.
+				t.Fatal(err)
+			}
+		}
+		t.Setenv("PATH", programs)
+		if exec.Command("git").Run() != nil || os.Remove(ran) != nil {
+			t.Fatal("the programs of the test do not run")
+		}
+	}
+	function := "apiVersion: example.com/v1\nkind: Maker\nmetadata:\n  name: x\n  annotations:\n    config.kubernetes.io/function: |\n      "
+	dir := folderOf(t, map[string]string{
+		"file/kustomization.yaml":  "resources: ['" + server.URL + "/a.yaml']",
+		"clone/kustomization.yaml": "resources: ['" + server.URL + "/a/b.git//c']",
+		"patch/kustomization.yaml": "resources: [web.yaml]\npatches: [{path: '" + server.URL + "/p.yaml'}]", "patch/web.yaml": deployment,
+		"chart/kustomization.yaml": "helmCharts:\n- {name: redis, repo: '" + server.URL + "'}",
+		"exec/kustomization.yaml":  "generators: [f.yaml]", "exec/f.yaml": function + "exec: {path: git}\n",
+		"container/kustomization.yaml": "generators: [f.yaml]", "container/f.yaml": function + "container: {image: x, network: true}\n",
+	})
+	at, err := openFolder(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = at.root.Close() }()
+	for name, why := range map[string]refusal{"file": remote, "clone": remote, "patch": remote, "chart": helmChart, "exec": function_, "container": function_} {
+		out, err := unchecked.Run(t.Context(), limits, []byte(name), at.answer)
+		if err != nil || whyFailed(errors.New(string(out))) != why {
+			t.Errorf("%s: %s %v", name, out, err)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		out, err := unchecked.Run(t.Context(), limits, []byte("probe "+strings.TrimPrefix(server.URL, "http://")), at.answer)
+		if string(out) != "dial false, get false, run false, read false, write false" {
+			t.Errorf("%s %v", out, err)
+		}
+	}
+	if _, err := os.Stat(ran); err == nil || asked.Load() != 0 {
+		t.Errorf("a program ran: %v, requests: %d", err == nil, asked.Load())
+	}
+}
+
+const function_ = function
+
+func TestTheProcessGivesTheSameAnswers(t *testing.T) {
+	inProcess(t)
+	dir := folderOf(t, shop())
+	began := time.Now()
+	for _, asked := range []task{{Do: doScan}, {Do: doSteps, Path: "overlays/production"}, {Do: doCompare, Path: "overlays/staging", To: "overlays/eu"}} {
+		_, alone := do(t, dir, asked)
+		runConfined = withoutProcess
+		_, here := do(t, dir, asked)
+		runConfined = renders.Run
+		if alone != here || strings.Contains(here, `"code"`) {
+			t.Errorf("%s\n%s", alone, here)
+		}
+	}
+	t.Log(time.Since(began))
+}
+
+func limitedTo(t *testing.T, to confined.Limits) {
+	former := limits
+	limits = to
+	t.Cleanup(func() { limits = former })
+}
+
+// diamonds are folders that each use the two below, so a build doubles its work at each level.
+func diamonds(levels int) map[string]string {
+	files := map[string]string{"y/kustomization.yaml": "namePrefix: y-\nresources: [web.yaml]\n", "y/web.yaml": service, "z/kustomization.yaml": "resources: [web.yaml]\n", "z/web.yaml": service}
+	below := []string{"../y", "../z"}
+	for i := range levels {
+		for _, side := range []string{"a", "b"} {
+			files[fmt.Sprintf("%s%d/kustomization.yaml", side, i)] = fmt.Sprintf("namePrefix: %s-\nresources: [%s, %s]\n", side, below[0], below[1])
+		}
+		below = []string{fmt.Sprintf("../a%d", i), fmt.Sprintf("../b%d", i)}
+	}
+	files["app/kustomization.yaml"] = "resources: [" + below[0] + "]\n"
+	return files
+}
+
+func TestALimitEndsTheRender(t *testing.T) {
+	inProcess(t)
+	for name, c := range map[string]struct {
+		files  map[string]string
+		limits confined.Limits
+		why    refusal
+	}{
+		"a hang":          {diamonds(40), confined.Limits{Memory: 4 << 30, Time: 2 * time.Second, Output: 32 << 20}, "time"},
+		"too much memory": {huge(), confined.Limits{Memory: 100 << 20, Time: time.Minute, Output: 32 << 20}, "memory"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := folderOf(t, c.files)
+			limitedTo(t, c.limits)
+			began := time.Now()
+			out, _ := do(t, dir, task{Do: doResult, Path: "app"})
+			if len(out.Problems) != 1 || out.Problems[0].Code != c.why {
+				t.Errorf("%+v", out.Problems)
+			}
+			t.Log(time.Since(began))
+		})
+	}
+}
+
+func huge() map[string]string {
+	files := map[string]string{}
+	text := "configMapGenerator:\n"
+	for i := range 6 {
+		files[fmt.Sprintf("app/%d.txt", i)] = strings.Repeat("x", 6<<20)
+		text += fmt.Sprintf("- {name: c%d, files: [%d.txt]}\n", i, i)
+	}
+	files["app/kustomization.yaml"] = text
+	return files
+}
+
+func TestAResultHasALimit(t *testing.T) {
+	objects, rendered := maxObjects, maxRendered
+	t.Cleanup(func() { maxObjects, maxRendered = objects, rendered })
+	dir := folderOf(t, shop())
+	for _, c := range []struct {
+		objects, size int
+		why           refusal
+	}{{3, 10_000, ""}, {2, 10_000, manyObjects}, {3, 500, largeOutput}} {
+		maxObjects, maxRendered = c.objects, c.size
+		out, _ := do(t, dir, task{Do: doResult, Path: "base"})
+		if c.why == "" && len(out.Objects) != 3 || c.why != "" && (len(out.Problems) != 1 || out.Problems[0].Code != c.why || len(out.Objects) != 0) {
+			t.Errorf("%+v: %+v", c, out)
+		}
+	}
+	// What is read has one too.
+	if out, _ := do(t, folderOf(t, map[string]string{"app/kustomization.yaml": "resources: [x.yaml]", "app/x.yaml": strings.Repeat("#", maxFile+1)}), task{Do: doResult, Path: "app"}); len(out.Problems) != 1 || out.Problems[0].Code != tooLarge {
+		t.Errorf("%+v", out.Problems)
+	}
+}
+
+// A disk that does not answer cannot be interrupted, and the person can stop waiting.
+func TestAFolderThatDoesNotAnswerIsLeft(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	end := make(chan struct{})
+	defer close(end)
+	if _, err := within(ctx, func() (int, error) { <-end; return 1, nil }); !errors.Is(err, context.DeadlineExceeded) {
+		t.Error(err)
+	}
+}
