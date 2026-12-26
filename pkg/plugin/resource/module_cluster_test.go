@@ -14,6 +14,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/cluster"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/kubetest"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
@@ -272,4 +273,9 @@ func TestARefusedListIsAnErrorInItsSpan(t *testing.T) {
 	require.Len(t, spans, 1)
 	require.Equal(t, "failure", spanAttributes(spans[0])["outcome"])
 	require.NotContains(t, fmt.Sprint(spans[0].Attributes, spans[0].Status, spans[0].Events), "hunter2")
+}
+
+// The module may not import the login gate, so that both word it alike is asked here.
+func TestTheModuleKnowsAPathThatTheLoginGateRefused(t *testing.T) {
+	require.Equal(t, kubeauth.PathRefused, cluster.PathRefusedMessage)
 }

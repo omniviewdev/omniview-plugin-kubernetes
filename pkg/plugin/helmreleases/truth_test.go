@@ -466,6 +466,21 @@ func TestALoginThatNobodyCouldMakeIsRefused(t *testing.T) {
 	}
 }
 
+// A proxy can refuse one path with a login that is good. A new login does not help there.
+func TestAPathThatIsRefusedAsksForNoLogin(t *testing.T) {
+	server := kubetest.Local(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = fmt.Fprint(w, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Unauthorized","code":401,"message":"Login not accepted"}`)
+	}))
+	p := testProviderOn(t, server)
+	ctx, target := start(t, p)
+	target.Scope = resource.QueryScope{{Dimension: "namespace", Match: "any"}, {Dimension: "name", Match: "any"}}
+	if _, err := p.Enumerate(ctx, resource.EnumerateRequest{Target: target}); resource.ErrorCode(err) != "UNAVAILABLE" {
+		t.Errorf("a list says %v", err)
+	}
+}
+
 // Who asks once gets what is there now, also a moment after the page read it, and with nobody left to read it.
 func TestOneReadIsOfNow(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

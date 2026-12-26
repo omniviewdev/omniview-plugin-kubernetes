@@ -65,6 +65,15 @@ func LoginRefused(err error) bool {
 	return apierrors.IsUnauthorized(err) || err != nil && (strings.Contains(err.Error(), "getting credentials") || strings.Contains(err.Error(), "failed to generate EKS token"))
 }
 
+// PathRefusedMessage is how the connection words a path that was refused although the cluster takes the login, as by a proxy.
+const PathRefusedMessage = "Login not accepted"
+
+// PathRefused says that an error is that.
+func PathRefused(err error) bool {
+	var status apierrors.APIStatus
+	return apierrors.IsUnauthorized(err) && errors.As(err, &status) && status.Status().Message == PathRefusedMessage
+}
+
 // Reader reads live objects through what the connection holds already.
 type Reader interface {
 	// Get answers from a held watch, else with one named read. NotFound and Forbidden keep their
