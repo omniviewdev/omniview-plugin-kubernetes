@@ -483,3 +483,11 @@ it('opens the YAML of a row from the keyboard', async () => {
   await press('Ingress/web');
   expect(of('kustomize.object').at(-1)).toMatchObject({ kind: 'Ingress' });
 });
+
+it('says a hidden value only on the side that has one', async () => {
+  answers['kustomize.compare'] = { problems: [], change: { same: 0, changed: [{ ...object('Service', 'web'), fields: [{ path: 'metadata.annotations.owner', change: 'added', hidden: true }, { path: 'metadata.annotations.note', change: 'removed', hidden: true }] }] } };
+  await show(compare);
+  const cells = (words: string) => [...row(words).querySelectorAll('td')].slice(-2).map(cell => cell.textContent);
+  expect(cells('annotations.owner')).toEqual(['–', 'Hidden']);
+  expect(cells('annotations.note')).toEqual(['Hidden', '–']);
+});
