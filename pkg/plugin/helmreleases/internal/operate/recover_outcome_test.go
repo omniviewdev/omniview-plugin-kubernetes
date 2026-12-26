@@ -154,8 +154,8 @@ func TestWhatFollowsAnUnansweredWriteDoesNotSayNothingWritten(t *testing.T) {
 			r := &revisions{seen: map[string]string{}, patient: true, ends: t.Context()}
 			api := &lostThen{held: other}
 			_, err := createRecord(t.Context(), r, api, &v1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "r"}}, secretBody)
-			if !errors.Is(err, errUnsure) || apierrors.IsAlreadyExists(err) {
-				t.Errorf("err = %v, want nobody to know", err)
+			if !errors.Is(err, errUnsure) || !errors.Is(err, errOtherRecord) || apierrors.IsAlreadyExists(err) {
+				t.Errorf("err = %v, want nobody to know, of a record that was read", err)
 			}
 		})
 	})

@@ -42,7 +42,10 @@ func budget(name, app string, allowed int32) *policyv1.PodDisruptionBudget {
 	}
 }
 
-type said struct{ value, detail, tone string }
+type said struct {
+	value, detail, tone string
+	unknown             bool
+}
 
 // drainFacts runs the read that fills the form of drain and holds its answer to what the two actions declare.
 func drainFacts(t *testing.T, client *fake.Clientset) map[string]said {
@@ -70,8 +73,9 @@ func drainFacts(t *testing.T, client *fake.Clientset) map[string]said {
 	_, err = resource.ParseFormState(result, *drain.ParamsSchema)
 	require.NoError(t, err)
 	facts := map[string]said{}
-	for key, fact := range result.Map["facts"].Map {
-		facts[key] = said{fact.Map["value"].String, fact.Map["detail"].String, fact.Map["tone"].String}
+	// As a host reads them: the declared lines, each answered.
+	for _, reading := range resource.ParseFormFacts(result, *state.OutputSchema) {
+		facts[reading.Line.Key] = said{reading.Fact.Value, reading.Fact.Detail, string(reading.Fact.Tone), reading.Fact.Unknown}
 	}
 	return facts
 }
@@ -122,7 +126,8 @@ func TestDrainStateSaysNotKnownForBudgetsItMayNotRead(t *testing.T) {
 		return true, nil, errors.New("forbidden")
 	})
 
-	assert.Equal(t, said{value: "Not known"}, drainFacts(t, client)["budgets"])
+	// A line that could not be read is unknown, and never a value of none.
+	assert.Equal(t, said{unknown: true}, drainFacts(t, client)["budgets"])
 }
 
 func TestDrainStateCountsThePodsBeyondWhatABudgetAllows(t *testing.T) {

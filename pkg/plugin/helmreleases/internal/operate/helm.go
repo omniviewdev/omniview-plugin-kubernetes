@@ -500,6 +500,9 @@ func (d recorder) Create(key string, given releaser.Releaser) error {
 	x.last = r
 	x.change(func() { x.marker = r.Info.LastDeployed })
 	switch err := d.Driver.Create(key, r); {
+	case errors.Is(err, errOtherRecord):
+		x.end(atRecord, unknown, "", "The answer of the API server was lost, and the record of this name holds something else.")
+		return err
 	case errors.Is(err, errUnsure):
 		x.end(atRecord, unknown, "", "The answer of the API server was lost, and the record could not be read.")
 		return err

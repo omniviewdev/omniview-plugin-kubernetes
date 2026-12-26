@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/internal/checktrace"
@@ -255,6 +256,20 @@ func nativeDeletesContents(group, resource string) bool {
 	return group == "" && resource == "namespaces" || group == "apiextensions.k8s.io" && resource == "customresourcedefinitions"
 }
 
+// nativePlural is more than one of the kind, as the resource name that the cluster serves says it, in the kind's own letters: "NetworkPolicy" served as "networkpolicies" is "NetworkPolicies". A name that
+// is not the kind's own ("nodes" of "NodeMetrics") says nothing, and a host then words the count by its own rule.
+func nativePlural(kind, served string) string {
+	same := 0
+	for same < len(kind) && same < len(served) && unicode.ToLower(rune(kind[same])) == rune(served[same]) {
+		same++
+	}
+	// An ending changes at most two letters of the kind: "Policy", "Index".
+	if same < max(len(kind)-2, 2) {
+		return ""
+	}
+	return kind[:same] + served[same:]
+}
+
 // buildNativeTypes turns what discovery read into the kinds of a catalog.
 func buildNativeTypes(ctx context.Context, read nativeDiscovery) (map[string]nativeType, error) {
 	groups, lists := read.groups, read.lists
@@ -338,6 +353,7 @@ func buildNativeTypes(ctx context.Context, read nativeDiscovery) (map[string]nat
 				Descriptor: resourcev2.ResourceType{
 					Type:               token,
 					DisplayName:        api.Kind,
+					Plural:             nativePlural(api.Kind, api.Name),
 					IdentityDimensions: dimensions,
 					QueryDimensions:    queryDimensions,
 					Representations:    []resourcev2.Representation{},

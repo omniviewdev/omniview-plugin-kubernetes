@@ -170,7 +170,8 @@ func (p *PodResourcer) ExecuteAction(ctx context.Context, client *clients.Client
 		if status, ok := err.(apierrors.APIStatus); ok {
 			code := status.Status().Code
 			if code >= 400 && code < 500 && code != 408 {
-				return resource.Value{}, err
+				// The only tries before this one were refused as conflicts.
+				return resource.Value{}, writeoutcome.Mark(err, err)
 			}
 		}
 		reconcileCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
