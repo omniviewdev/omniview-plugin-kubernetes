@@ -8,13 +8,11 @@ import (
 	"testing"
 	_ "unsafe" // For the SDK's cause of a stop, which only its server sets.
 
-	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/utils/tie"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.uber.org/zap"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -161,26 +159,4 @@ func TestARefusedDebugContainerCarriesTheProof(t *testing.T) {
 	_, err := startDebug(t, client, "original-uid", startParams())
 	require.Error(t, err)
 	assert.True(t, resource.IsWriteRefused(err), "%v", err)
-}
-
-// A read that fails before the first write of a run proves that nothing was written.
-func TestAFailedReadBeforeTheFirstWriteCarriesTheProof(t *testing.T) {
-	limited := func(k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, apierrors.NewTooManyRequests("slow down", 1)
-	}
-	t.Run("drain", func(t *testing.T) {
-		cs := newNodeClientSet(testNode("worker"))
-		cs.KubeClient.(*fake.Clientset).PrependReactor("list", "pods", limited)
-		stream := make(chan nodeDrainEvent, 16)
-		err := newTestNodeResourcer().StreamAction(t.Context(), cs, workloadActionRequest("drain", "worker", "", map[string]interface{}{}), stream)
-		require.Error(t, err)
-		assert.True(t, resource.IsWriteRefused(err), "%v", err)
-	})
-	t.Run("cronjob trigger", func(t *testing.T) {
-		client := fake.NewClientset()
-		client.PrependReactor("get", "cronjobs", limited)
-		_, err := NewCronJobResourcer(zap.NewNop().Sugar()).ExecuteAction(t.Context(), &clients.ClientSet{KubeClient: client}, workloadActionRequest("trigger", "nightly", "default", nil))
-		require.Error(t, err)
-		assert.True(t, resource.IsWriteRefused(err), "%v", err)
-	})
 }

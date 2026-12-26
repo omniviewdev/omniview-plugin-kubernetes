@@ -4,19 +4,15 @@
 package way
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
-	"slices"
-	"strings"
 
 	sdk "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"k8s.io/client-go/rest"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 )
 
 // ErrWrites is the answer to a request that would change something, or run something, on the way of a plan.
@@ -77,7 +73,35 @@ func (h *hears) RoundTrip(req *http.Request) (*http.Response, error) {
 
 // Change calls f with the way that writes. Only what a person started and confirmed may ask for it.
 func Change(ctx context.Context, from host.Operator, f func(context.Context, Changing) error) error {
-	return lease(ctx, from, f)
+	return lease(ctx, from, func(leased context.Context, access Changing) error {
+		access.transport = &tells{access.transport, ctx}
+		return f(leased, access)
+	})
+}
+
+// tells has the run of an action know what it sent. Helm hands its requests out without the context of the run.
+type tells struct {
+	base http.RoundTripper
+	run  context.Context
+}
+
+func (t *tells) RoundTrip(req *http.Request) (*http.Response, error) {
+	harmless, err := writeoutcome.Harmless(req)
+	back := func() {}
+	if err == nil && !harmless {
+		back, err = writeoutcome.Sending(t.run)
+	}
+	if err != nil {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, err
+	}
+	answer, err := t.base.RoundTrip(req)
+	if err != nil && writeoutcome.Refused(err) {
+		back()
+	}
+	return answer, err
 }
 
 func lease(ctx context.Context, from host.Operator, f func(context.Context, Changing) error) error {
@@ -103,7 +127,7 @@ func lease(ctx context.Context, from host.Operator, f func(context.Context, Chan
 type looks struct{ base http.RoundTripper }
 
 func (l *looks) RoundTrip(req *http.Request) (*http.Response, error) {
-	harmless, err := harmless(req)
+	harmless, err := writeoutcome.Harmless(req)
 	if err != nil || !harmless {
 		if req.Body != nil {
 			_ = req.Body.Close()
@@ -114,55 +138,4 @@ func (l *looks) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	return l.base.RoundTrip(req)
-}
-
-// harmless says that the API server keeps nothing of a request. A dry run has to say so itself: nothing is added here.
-func harmless(req *http.Request) (bool, error) {
-	if reaches(req.URL.Path) || req.Header.Get("Upgrade") != "" {
-		return false, nil // Even a GET can run something there.
-	}
-	switch req.Method {
-	case http.MethodGet, http.MethodHead:
-		return true, nil
-	case http.MethodPost:
-		for _, question := range []string{"/apis/authentication.k8s.io/v1/selfsubjectreviews", "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews"} {
-			if strings.HasSuffix(req.URL.Path, question) {
-				return true, nil
-			}
-		}
-	case http.MethodPut, http.MethodPatch:
-	case http.MethodDelete:
-		// The options in the body are the ones that count, and those of the address do not then.
-		if req.Body == nil {
-			return false, nil
-		}
-		body, err := io.ReadAll(req.Body)
-		_ = req.Body.Close()
-		if err != nil {
-			return false, err
-		}
-		req.Body = io.NopCloser(bytes.NewReader(body))
-		var options struct {
-			DryRun []string `json:"dryRun"`
-		}
-		return json.Unmarshal(body, &options) == nil && slices.Equal(options.DryRun, all), nil
-	default:
-		return false, nil
-	}
-	return slices.Equal(req.URL.Query()["dryRun"], all), nil
-}
-
-var all = []string{"All"}
-
-// reaches says that a path leads through the API server into a Pod, a Service or a node.
-func reaches(path string) bool {
-	_, rest, core := strings.Cut(path, "/api/v1/")
-	if !core {
-		return false
-	}
-	parts := strings.Split(rest, "/")
-	if parts[0] == "namespaces" && len(parts) > 3 {
-		parts = parts[2:]
-	}
-	return len(parts) > 2 && slices.Contains([]string{"pods", "services", "nodes"}, parts[0]) && slices.Contains([]string{"exec", "attach", "portforward", "proxy"}, parts[2])
 }

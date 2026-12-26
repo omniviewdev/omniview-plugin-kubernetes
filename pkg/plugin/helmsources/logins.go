@@ -21,6 +21,7 @@ import (
 	"oras.land/oras-go/v2/registry/remote/auth"
 	"oras.land/oras-go/v2/registry/remote/credentials"
 
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 )
 
@@ -319,6 +320,7 @@ func storeLogin(ctx context.Context, host, username, password, helper string) er
 		return changeLogins(ctx, func(_, auths map[string]json.RawMessage) { auths[server] = held })
 	}
 	err := viaHelper(ctx, helper, func(ctx context.Context, store credentials.Store) error {
+		writeoutcome.Elsewhere() // A helper that fails can have done it.
 		return store.Put(ctx, server, auth.Credential{Username: username, Password: password})
 	})
 	if err != nil {
@@ -352,6 +354,7 @@ func dropLogin(ctx context.Context, host string) error {
 			if held, err := store.Get(ctx, server); err != nil || held == auth.EmptyCredential {
 				return err
 			}
+			writeoutcome.Elsewhere()
 			return store.Delete(ctx, server)
 		})
 	}

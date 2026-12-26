@@ -24,7 +24,7 @@ func kustomizeFolders(ctx context.Context) []string {
 // pluginActions are what a person does with no connection: with charts and their sources, and with folders of Kustomize.
 func (p *kubernetesProvider) pluginActions() *resourcev2.PluginActionRegistration {
 	ofHelm, ofKustomize := p.helmPluginActions(), kustomize.PluginActions(kustomizeFolders)
-	return &resourcev2.PluginActionRegistration{
+	return provenPluginActions(&resourcev2.PluginActionRegistration{
 		Actions: slices.Concat(ofHelm.Actions, ofKustomize.Actions),
 		Action: func(ctx context.Context, request resourcev2.ActionRequest) (resourcev2.Value, error) {
 			if !kustomize.IsAction(request.Action) {
@@ -37,5 +37,5 @@ func (p *kubernetesProvider) pluginActions() *resourcev2.PluginActionRegistratio
 			diag.EndSpan(span, err, false)
 			return value, err
 		},
-	}
+	})
 }

@@ -27,7 +27,10 @@ var editorConnectionActions = resourcev2.ConnectionActionRegistration[clients.Cl
 		{ID: editorAdapterMetricsProtocol, Label: "Query adapter metrics", Scope: sdkaction.ScopeConnection, Effect: sdkaction.EffectRead, Hidden: true, Group: "editor", Order: 30},
 		{ID: tigeraEvidenceProtocol, Label: "Read Tigera operator evidence", Scope: sdkaction.ScopeConnection, Effect: sdkaction.EffectRead, Hidden: true, Group: "editor", Order: 40},
 	},
-	Action: editorQueryAction,
+	Action: func(ctx context.Context, client *clients.ClientSet, request resourcev2.ActionRequest) (resourcev2.Value, error) {
+		// They are reads, all of them.
+		return provenRun(ctx, true, func(ctx context.Context) (resourcev2.Value, error) { return editorQueryAction(ctx, client, request) })
+	},
 }
 func editorQueryAction(ctx context.Context, client *clients.ClientSet, request resourcev2.ActionRequest) (resourcev2.Value, error) {
 	if client == nil {
