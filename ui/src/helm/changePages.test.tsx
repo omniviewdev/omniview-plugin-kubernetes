@@ -872,15 +872,16 @@ describe('the review', () => {
       expect(isOff('Roll back')).toBe(true);
     });
 
-    it('is not started by another option or a tick that changed more than was chosen, and keeps the button where only the choice is new', async () => {
+    it('is no news where a person chose something else themselves', async () => {
       const choose = async (value: string) => { const limit = document.querySelector<HTMLInputElement>('input[inputmode="numeric"], input[role="spinbutton"], input[type="number"]')!; fireEvent.change(limit, { target: { value } }); fireEvent.blur(limit); await settle(); };
       const options = (timeoutSeconds: number) => ({ options: { ...first.options, timeoutSeconds } });
-      answerPlans(fresh({ ...first, basis: 'one' }), fresh(answers.plan({ basis: 'one', digest: 'a', ...options(600) })), fresh(answers.plan({ ...other, ...options(900) })));
+      answerPlans(fresh({ ...first, basis: 'one' }), fresh(answers.plan({ ...other, expires: '2026-12-23T19:45:00Z', ...options(600) })), fresh(answers.plan({ ...other, basis: 'three', digest: 'three', objects: first.objects, ...options(600) })));
       await show('helm-rollback', { to: 'r3' });
       await choose('10');
       expect([call.mock.calls.length, isOff('Roll back'), said().includes('Plan changed')]).toEqual([2, false, false]);
-      await choose('15');
-      expect([call.mock.calls.length, isOff('Roll back'), said().includes('Plan changed: ConfigMap x and 2 more')]).toEqual([3, true, true]);
+      // The next one is made without them.
+      await later(40 * 60_000);
+      expect([call.mock.calls.length, isOff('Roll back'), said().includes('Plan changed')]).toEqual([3, true, true]);
     });
 
     it('takes no look that was meant for the plan before it', async () => {
@@ -897,13 +898,26 @@ describe('the review', () => {
       expect(isOff('Roll back')).toBe(false);
     });
 
-    it('needs no look where a person comes to the review anew', async () => {
-      answerPlans(fresh(upgrades.plan({ basis: 'one' })), fresh(upgrades.plan({ basis: 'two', digest: 'two' })));
+    it('is compared only with a plan that was on this review: not with one of the values, of an earlier text or of an earlier visit', async () => {
+      const plan = (basis: string, tag: string, more: object = {}) => upgrades.plan({ basis, digest: basis, expires: '2026-12-23T23:45:00Z', objects: [...upgrades.plan().objects, { ...upgrades.plan().objects[0]!, id: `/ConfigMap//${tag}`, kind: 'ConfigMap', name: tag }], ...more });
+      answerPlans(fresh(plan('empty', 'a')), fresh(plan('typed', 'b')), fresh(plan('retyped', 'c', { expires: '2026-12-23T19:45:00Z' })), fresh(plan('cluster', 'd')));
+      const type = async (text: string) => { fireEvent.change(document.querySelector('textarea[aria-label="Your values"]')!, { target: { value: text } }); await settle(); };
+      const plans = () => call.mock.calls.filter(([{ request }]) => request.action === 'helm.release.upgrade.plan').length, stands = () => [plans(), isOff('Upgrade'), said().includes('Plan changed')];
       await show('helm-upgrade');
       await press('Values');
+      expect(plans()).toBe(1);
+      // Typed, and to the review at once: the plan of the values without it is still there as the page opens.
+      await type('tag: one');
       await press('Review');
-      expect(isOff('Upgrade')).toBe(false);
-      expect(said()).not.toContain('Plan changed');
+      expect(stands()).toEqual([2, false, false]);
+      fireEvent.click([...document.querySelectorAll('[aria-label="Upgrade steps"] button')].find(item => item.textContent.includes('Values'))!);
+      await settle();
+      await type('tag: two');
+      await press('Review');
+      expect(stands()).toEqual([3, false, false]);
+      await later(40 * 60_000);
+      expect(stands()).toEqual([4, true, true]);
+      expect(said()).toContain('Plan changed: ConfigMap');
     });
   });
 

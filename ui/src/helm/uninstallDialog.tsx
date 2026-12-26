@@ -16,7 +16,7 @@ function Asked({ close, ...props }: ReleaseProps & { readonly close: () => void 
   const input = useMemo(() => storage ? { keepHistory: false, skipHooks: false, timeoutSeconds: timeout, storage } : undefined, [timeout, storage]);
   const planning = usePlan(plugin, subject, PLAN_UNINSTALL, input, useCallback((answer: Parameters<typeof uninstallPlanOf>[0]) => uninstallPlanOf(answer, release), [release]));
   const leave = (go: () => void) => () => { close(); go(); }, openRun = (plan?: string) => { leave(() => { act.openRun(plan); })(); };
-  const { standing, start, ...own } = useReview({ plugin, planning, subject, facts, run, reach, clock, openRun, about: `${release.namespace}/${release.name}` });
+  const { standing, start, ...own } = useReview({ plugin, planning, subject, facts, run, reach, clock, openRun, input, about: `${release.namespace}/${release.name}` });
   const begin = useBegun(planning.plan?.id, start);
   return <Uninstalling facts={facts ?? { release, connection }} standing={standing} act={{ ...act, ...own, start: begin, close, recover: act.recover && leave(act.recover), openDetails: leave(() => { props.context.openPage?.({ page: UNINSTALL_PAGE, params: { ...release } }); }) }} />;
 }

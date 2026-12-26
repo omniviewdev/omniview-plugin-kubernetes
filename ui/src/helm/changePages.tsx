@@ -30,7 +30,7 @@ export function RollbackReview(props: ReleaseProps) {
   const options = optionsIn(params, 'rollback'), { wait, timeout, onFailure } = options, storage = facts && storageIn(facts);
   const input = useMemo(() => storage && to ? { to, wait, timeoutSeconds: timeout, onFailure, storage } : undefined, [to, wait, timeout, onFailure, storage]);
   const planning = usePlan(plugin, subject, PLAN_ROLLBACK, input, useCallback((answer: Value) => rollbackPlanOf(answer, release, to), [release, to]));
-  const { standing, ...own } = useReview({ plugin, planning, subject, facts, run, reach, clock, openRun: act.openRun, about: `${release.namespace}/${release.name} ${to}` });
+  const { standing, ...own } = useReview({ plugin, planning, subject, facts, run, reach, clock, openRun: act.openRun, input, about: `${release.namespace}/${release.name}` });
   const asked = textOf(planning.plan, params), chosen = useKept(asked?.chosen);
   const texts = { before: useStored(plugin, subject, release, asked?.before, chosen), after: useStored(plugin, subject, release, asked?.after, chosen) };
   if (!facts) return missing;
@@ -48,7 +48,7 @@ export function Uninstall(props: ReleaseProps) {
   const keepHistory = options.keepHistory === true && facts?.head.status !== 'Uninstalled';
   const input = useMemo(() => storage ? { keepHistory, skipHooks: skipHooks === true, timeoutSeconds: timeout, storage } : undefined, [keepHistory, skipHooks, timeout, storage]);
   const planning = usePlan(plugin, subject, PLAN_UNINSTALL, input, useCallback((answer: Value) => uninstallPlanOf(answer, release), [release]));
-  const { standing, ...own } = useReview({ plugin, planning, subject, facts, run, reach, clock, openRun: act.openRun, about: `${release.namespace}/${release.name}` });
+  const { standing, ...own } = useReview({ plugin, planning, subject, facts, run, reach, clock, openRun: act.openRun, input, about: `${release.namespace}/${release.name}` });
   const asked = textOf(planning.plan, params), chosen = useKept(asked?.chosen), before = useStored(plugin, subject, release, asked?.before, chosen);
   if (!facts) return missing;
   return <UninstallReview facts={facts} options={options} standing={standing} asked={asked} texts={{ before }} act={{
@@ -106,9 +106,9 @@ export function Rollout({ PodEvidence, ...props }: ReleaseProps & { readonly Pod
 export function RecoveryReview(props: ReleaseProps) {
   const { plugin, release, act, missing, facts, subject, reach, now: clock, run } = useChange(props);
   const storage = facts && storageIn(facts);
-  const planning = usePlan(plugin, subject, PLAN_RECOVERY, useMemo(() => storage && { storage }, [storage]), useCallback((answer: Value) => recoveryPlanOf(answer, release), [release]));
+  const input = useMemo(() => storage && { storage }, [storage]), planning = usePlan(plugin, subject, PLAN_RECOVERY, input, useCallback((answer: Value) => recoveryPlanOf(answer, release), [release]));
   const { plan, execute } = planning, sent = useSent(plan?.id);
-  const now = useNow(clock, sent?.state === 'over' && sent.outcome.status === 'denied'), moved = useMoved(facts, plan, plan?.record), news = useNews(planning.making ? undefined : plan, `${release.namespace}/${release.name}`, movedRecord);
+  const now = useNow(clock, sent?.state === 'over' && sent.outcome.status === 'denied'), moved = useMoved(facts, plan, plan?.record), news = useNews(planning.making ? undefined : plan, `${release.namespace}/${release.name}`, input, movedRecord);
   useFresh(planning, moved, now, sent !== undefined || awayFor(reach, facts) !== undefined);
   const { ask, dialog } = useUninstall(props);
   if (!facts) return missing;
