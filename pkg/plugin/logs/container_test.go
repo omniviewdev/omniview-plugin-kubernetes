@@ -67,6 +67,27 @@ func TestASourceSaysWhatItsContainerWaitsFor(t *testing.T) {
 	assert.Empty(t, waiting(), "a container that runs waits for nothing")
 }
 
+// The status calls a container that exited "terminated" for a while before it calls it "waiting": one that will be started again waits for that from its end.
+func TestAnEndedContainerThatWillBeStartedAgainSaysThatItWaits(t *testing.T) {
+	waiting := func(policy corev1.RestartPolicy, code int32) string {
+		pod := testPod("web-1", withContainers(nil, []string{"app"}, nil), func(pod *corev1.Pod) {
+			pod.Spec.RestartPolicy = policy
+			pod.Status.ContainerStatuses[0].State = corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: code, Reason: "Error"}}
+		})
+		return sourcesOf(containerSources(resourcePods, pod))[0].Labels["waiting"]
+	}
+
+	assert.Equal(t, "Restarting", waiting(corev1.RestartPolicyAlways, 0))
+	assert.Equal(t, "Restarting", waiting(corev1.RestartPolicyOnFailure, 137))
+	assert.Empty(t, waiting(corev1.RestartPolicyOnFailure, 0), "a Job's container that finished waits for nothing")
+	assert.Empty(t, waiting(corev1.RestartPolicyNever, 1), "nothing starts it again")
+
+	initDone := testPod("web-1", withContainers([]string{"setup"}, []string{"app"}, nil), func(pod *corev1.Pod) {
+		pod.Status.InitContainerStatuses[0].State = corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0}}
+	})
+	assert.Empty(t, sourcesOf(containerSources(resourcePods, initDone))[0].Labels["waiting"], "an init container that completed is done")
+}
+
 func TestAContainerHasNoInstanceUntilItHasAContainer(t *testing.T) {
 	// A pod that is not on a node yet: its containers have no container, and the pod has no node.
 	unscheduled := testPod("web-1", withContainers(nil, []string{"app", "side"}, nil), pending)

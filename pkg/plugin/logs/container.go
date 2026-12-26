@@ -36,8 +36,12 @@ const (
 // of it says so. It is no dimension of the sources: nothing is chosen or grouped by it.
 const labelWaiting = "waiting"
 
-// waitingPending is what a container waits for when the cluster says no word of it.
-const waitingPending = "Pending"
+// waitingPending is what a container waits for when the cluster says no word of it, and waitingRestart what one that exited
+// and will be started again waits for while the status still calls it terminated.
+const (
+	waitingPending = "Pending"
+	waitingRestart = "Restarting"
+)
 
 // maxReasonBytes bounds the part of a termination reason that is passed on: the kubelet's reason
 // is a word or two, and what is longer is not one.
@@ -130,6 +134,10 @@ func containerSources(resource string, pod *corev1.Pod) []podSource {
 				source.restart = restartReason(c.status)
 			}
 			source.fate = c.fate(pod)
+			// The status calls an ended container "terminated" for a while before it calls it "waiting".
+			if c.status.State.Terminated != nil && source.fate.restarts {
+				source.Labels[labelWaiting] = waitingRestart
+			}
 		}
 		out = append(out, source)
 	}
