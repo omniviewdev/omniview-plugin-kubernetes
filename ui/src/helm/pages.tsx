@@ -171,8 +171,8 @@ export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks
     return <MissingRelease release={namespace ? release : { namespace, name: '' }} state={missingOf(snapshot, needs)} last={last} openReleases={openReleases} retry={refresh}
       search={() => { openPage?.(releasesNamed(name)); }} uninstall={takenBy(run, () => { openPage?.({ page: RUN_PAGE, params: release }); })} />;
   }
-  // Each tab has parameters of its own. Only the release and the object that a person looks at go with them all.
-  const at = (tab: ReleaseTab, more: Params = {}) => written({ ...release, on: given.on, tab: tab === 'overview' ? undefined : tab, ...more });
+  // Each tab has parameters of its own. Only the release, the object that a person looks at and the question of the map go with them all.
+  const at = (tab: ReleaseTab, more: Params = {}) => written({ ...release, on: given.on, lens: given.lens, tab: tab === 'overview' ? undefined : tab, ...more });
   // To look at something is to look at what is there now, also under the name of one that is gone.
   const change = (next: Params) => { if ('on' in next) setKept(undefined); setParams(written({ ...given, ...next })); };
   // A run that ended is the last thing that happened here only while its revision is the newest.

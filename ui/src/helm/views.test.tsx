@@ -572,6 +572,15 @@ describe('the page of a release', () => {
     expect(selected()).toContain('Deployment');
   });
 
+  it('keeps the question of the map while a person goes through the tabs', () => {
+    host.answer = answering(checkoutAnswer);
+    pageOf(release, { namespace: 'shop', name: 'checkout', tab: 'topology', lens: 'path' });
+    const go = (name: string) => { act(() => { [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find(tab => tab.textContent === name)!.click(); }); return address; };
+    expect(go('Resources')).toMatchObject({ tab: 'resources', lens: 'path' });
+    pageOf(release, address);
+    expect(go('Topology')).toMatchObject({ tab: 'topology', lens: 'path' });
+  });
+
   it('keeps the object that a person looks at when the cluster takes it away, until they look at another', () => {
     const { detail, live } = checkoutAnswer, objects = live.objects as { id: string; kind: string; name: string }[], web = objects.find(({ kind }) => kind === 'Deployment')!;
     const told = (change: Record<string, unknown>) => { host.answer = answering({ ...checkoutAnswer, live: { ...live, objects: objects.map(item => item === web ? { ...item, ...change } : item) } } as never); };
