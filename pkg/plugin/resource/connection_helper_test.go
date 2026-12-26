@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"github.com/stretchr/testify/assert"
@@ -81,6 +82,7 @@ func TestAHungLoginCommandIsNotASilentCluster(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Equal(t, types.ConnectionStatusPending, status.Status)
+		assert.Equal(t, types.ConnectionWaitsForLogin, status.WaitsFor)
 		assert.Equal(t, "The login command has not finished. The connection needs you to sign in.", status.Error)
 		assert.Equal(t, "Logging in", status.Details, "the host reads it")
 	})
@@ -99,6 +101,7 @@ func TestAHungLoginCommandIsNotASilentCluster(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Equal(t, types.ConnectionStatusPending, status.Status)
+		assert.Equal(t, types.ConnectionWaitsForLogin, status.WaitsFor)
 		assert.Equal(t, "Logging in", status.Details)
 	})
 	t.Run("start", func(t *testing.T) {
@@ -140,4 +143,79 @@ func TestACheckWithoutALimitSaysThatTheClusterIsSilent(t *testing.T) {
 	cancel()
 	_, err = new(kubeConnectionProvider).CheckConnection(gone, &types.Connection{ID: "id", Name: "dev"}, client)
 	require.ErrorIs(t, err, context.Canceled, "a caller who gave up is told nothing of the cluster")
+}
+
+// A person closed the window that the login program waits for, and signs in again: the host stops the connection and starts it.
+func TestAStopGetsPastALoginProgramThatNeverEnds(t *testing.T) {
+	for name, started := range map[string]bool{"at the first start": false, "when the login is renewed": true} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			waits, program := filepath.Join(dir, "waits"), filepath.Join(dir, "login")
+			writes := func(lines string) {
+				require.NoError(t, os.WriteFile(program+".new", []byte("#!/bin/sh\n"+lines+"\n"), 0o700))
+				require.NoError(t, os.Rename(program+".new", program))
+			}
+			answers := func(token string) string {
+				return `echo '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"` + token + `"}}'`
+			}
+			hangs := "echo x > " + waits + "; exec sleep 100000"
+			f := newStartAgainFixture(t, &clientcmdapi.AuthInfo{Exec: &clientcmdapi.ExecConfig{APIVersion: "client.authentication.k8s.io/v1", Command: program, InteractiveMode: clientcmdapi.NeverExecInteractiveMode}})
+			ctx := t.Context()
+			require.NoError(t, syscall.Mkfifo(waits, 0o600))
+			pipe, err := os.OpenFile(waits, os.O_RDWR, 0)
+			require.NoError(t, err)
+			defer func() { _ = pipe.Close() }()
+			runs := make(chan error, 1)
+			go func() { _, err := pipe.Read(make([]byte, 1)); runs <- err }()
+			held := make(chan error, 1)
+			if started {
+				writes(answers("one"))
+				require.NoError(t, f.start(ctx))
+				require.NoError(t, f.list(ctx))
+				// In this order: a request of the plugin itself would else be refused, and make the old login once more.
+				writes(hangs)
+				f.takes.Store("two")
+				go func() { held <- f.list(ctx) }()
+			} else {
+				f.takes.Store("two")
+				writes(hangs)
+				go func() { held <- f.start(ctx) }()
+			}
+			select {
+			case err := <-runs:
+				require.NoError(t, err)
+			case err := <-held:
+				t.Fatalf("it did not wait for the login program: %v", err)
+			}
+			writes(answers("two"))
+
+			signedIn := make(chan error, 1)
+			go func() {
+				_, err := f.provider.StopConnection(ctx, "connection")
+				if err == nil {
+					err = f.start(ctx)
+				}
+				if err == nil {
+					err = f.list(ctx)
+				}
+				signedIn <- err
+			}()
+			late := time.After(2 * time.Minute)
+			for _, waited := range []struct {
+				what string
+				ends <-chan error
+				err  bool
+			}{{"the stop and the start after it", signedIn, false}, {"the request that waited for the login", held, true}} {
+				select {
+				case err := <-waited.ends:
+					if !waited.err { // Whoever waited is told something.
+						require.NoError(t, err)
+					}
+				case <-late:
+					kubeauth.EndLogin(f.path, "context") // Or the end of the test would wait for it too.
+					t.Fatalf("the stop did not end the login program: %s still waits", waited.what)
+				}
+			}
+		})
+	}
 }

@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -138,6 +137,7 @@ echo '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","s
 	status, err := f.provider.CheckConnection(ctx, "connection")
 	require.NoError(t, err)
 	require.Equal(t, types.ConnectionStatusPending, status.Status, "nobody has to sign in yet, and the cluster is not away")
+	require.Equal(t, types.ConnectionWaitsForLogin, status.WaitsFor)
 	require.Equal(t, "Logging in", status.Error)
 	require.Equal(t, "Logging in", status.Details, "the host reads it")
 }
@@ -158,52 +158,6 @@ func TestAnotherLoginInTheKubeconfigSaysWhatHelps(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, f.start(ctx))
 	require.NoError(t, f.list(ctx))
-}
-
-// A person closed the window that the login program waits for, and signs in again: the host stops the connection and starts it.
-func TestAStopGetsPastALoginProgramThatNeverEnds(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the login program is a shell script")
-	}
-	for name, started := range map[string]bool{"at the first start": false, "when the login is renewed": true} {
-		t.Run(name, func(t *testing.T) {
-			dir := t.TempDir()
-			waits, program := filepath.Join(dir, "waits"), filepath.Join(dir, "login")
-			writes := func(lines string) {
-				require.NoError(t, os.WriteFile(program+".new", []byte("#!/bin/sh\n"+lines+"\n"), 0o700))
-				require.NoError(t, os.Rename(program+".new", program))
-			}
-			answers := func(token string) string {
-				return `echo '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"` + token + `"}}'`
-			}
-			hangs := "echo x > " + waits + "; exec sleep 120"
-			f := newStartAgainFixture(t, &clientcmdapi.AuthInfo{Exec: &clientcmdapi.ExecConfig{APIVersion: "client.authentication.k8s.io/v1", Command: program, InteractiveMode: clientcmdapi.NeverExecInteractiveMode}})
-			ctx := t.Context()
-			var held sync.WaitGroup
-			if started {
-				writes(answers("one"))
-				require.NoError(t, f.start(ctx))
-				require.NoError(t, f.list(ctx))
-				f.takes.Store("two")
-				writes(hangs)
-				held.Go(func() { _ = f.list(ctx) })
-			} else {
-				f.takes.Store("two")
-				writes(hangs)
-				held.Go(func() { _ = f.start(ctx) })
-			}
-			require.Eventually(t, func() bool { _, err := os.Stat(waits); return err == nil }, 20*time.Second, 10*time.Millisecond)
-			writes(answers("two"))
-
-			began := time.Now()
-			_, err := f.provider.StopConnection(ctx, "connection")
-			require.NoError(t, err)
-			require.NoError(t, f.start(ctx))
-			require.NoError(t, f.list(ctx))
-			require.Less(t, time.Since(began), 30*time.Second)
-			held.Wait() // Whoever waited is told something, and does not wait for good.
-		})
-	}
 }
 
 // A check whose request was refused waits for the login that is made then, and does not call the cluster silent.
@@ -229,6 +183,7 @@ func TestACheckThatMeetsTheEndOfALoginSaysThatOneIsMade(t *testing.T) {
 	status, err := f.provider.CheckConnection(context.WithoutCancel(ctx), "connection")
 	require.NoError(t, err)
 	require.Equal(t, types.ConnectionStatusPending, status.Status, status.Error)
+	require.Equal(t, types.ConnectionWaitsForLogin, status.WaitsFor)
 	require.Equal(t, "Logging in", status.Details)
 	_, err = f.provider.StopConnection(ctx, "connection")
 	require.NoError(t, err)
