@@ -300,8 +300,13 @@ export function useOverviewPage({ plugin, route, scope: selection }: ContextV1):
         void settled(view.retry);
       }
     });
+    // Every read has got over it: one that fails from here on fails alone.
+    if (views.every((view) => !silent(view) && view.state.kind !== 'loading')) {
+      recovery.current = undefined;
+    }
   });
-  const [retrying, setRetrying] = useState(false);
+  // The connection whose reads the sentence's Retry is asking for.
+  const [retrying, setRetrying] = useState<string>();
   const of = { connection: connectionID ?? '', login: loginOf(connection.chosen), unanswered, deaf, waiting: unanswered && !answered && !deaf };
   useForgetWhenStopped(connectionID, phase);
   const podsSaid = useObservation(podDefinition, pods, podRule, now, of, chosen, stateCounts);
@@ -360,15 +365,16 @@ export function useOverviewPage({ plugin, route, scope: selection }: ContextV1):
   // Where nothing was read of a cluster that answers no read, the page says one thing, and not one in every card: that it does not answer, once every read has ended so, and until then that it is loading.
   const nothingRead = (deaf || of.waiting) && Object.values(inputs).every(({ complete }) => !complete) && usage.at === undefined && warnings.at === undefined;
   const readAgain = () => {
-    setRetrying(true);
+    const asked = of.connection;
+    setRetrying(asked);
     void Promise.allSettled(reads.map(({ view }) => settled(view.retry))).then(() => {
-      setRetrying(false);
+      setRetrying((held) => (held === asked ? undefined : held));
     });
   };
   const unreadBody: DetailState = deaf ? { kind: 'failed', message: NOTHING_READ, retry: readAgain } : WAITING;
   const body = nothingRead ? unreadBody : READY;
   // The Retry of the sentence says that it is working while what it asked for is under way.
-  const reading = deaf && nothingRead && (retrying || views.some((view) => view.state.kind === 'loading'));
+  const reading = deaf && nothingRead && (retrying === of.connection || views.some((view) => view.state.kind === 'loading'));
   const state = connection.chosen === undefined ? (connection.pending ? WAITING : nothing) : (pageState(phase, message, retryConnection) ?? body);
 
   const { snapshot, transportAvailable, supported, isLoading, error } = metadata;
