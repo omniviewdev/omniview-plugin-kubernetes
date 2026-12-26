@@ -445,12 +445,12 @@ func TestReorderedItemsAreAnOrderAndNotAChangeOfFields(t *testing.T) {
 	}
 }
 
-func TestACustomResourceSaysOnlyThatItChanged(t *testing.T) {
+func TestACustomResourceSaysWhatChangedAndNoSecret(t *testing.T) {
 	document := func(level int) string {
-		return fmt.Sprintf("apiVersion: example.com/v1\nkind: Door\nmetadata: {name: d}\nspec: {codes: [{name: opensesame, level: %d}]}", level)
+		return fmt.Sprintf("apiVersion: example.com/v1\nkind: Door\nmetadata: {name: d}\nspec: {size: %d, password: p%d, parts: [{name: dbPassword, text: t%d}]}", level, level, level)
 	}
 	got := compared(t, map[string]any{"manifest": manifestOf(document(1))}, map[string]any{"manifest": manifestOf(document(2))})
-	if words := fieldWords(got.Objects[0].FieldList); words != "* differs hidden" {
+	if words := fieldWords(got.Objects[0].FieldList); words != "spec.parts[*].text differs hidden\nspec.password differs hidden\nspec.size differs 1>2" {
 		t.Error(words)
 	}
 }

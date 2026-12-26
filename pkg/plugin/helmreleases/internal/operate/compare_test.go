@@ -364,7 +364,11 @@ func TestAnEmptyValueIsAChange(t *testing.T) {
 				})
 				l.reset()
 				answer, got := l.beside(1)
-				expect(t, []any{got, answer["counts"].(map[string]any)[asStored]}, []any{"Database/one differs; * hidden", int64(0)})
+				said := "<nil> > " + form
+				if !comes {
+					said = form + " > <nil>"
+				}
+				expect(t, []any{got, answer["counts"].(map[string]any)[asStored]}, []any{"Database/one differs; spec.all " + said, int64(0)})
 				o := options()
 				o.To = 1
 				p, err := l.Plan(t.Context(), l.api, shop, o)

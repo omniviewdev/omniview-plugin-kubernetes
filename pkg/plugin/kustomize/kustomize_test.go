@@ -513,9 +513,9 @@ vars:
 resources[1] web.yaml: changes +1 -0
 configurations[0] unused.yaml: nothing
 configurations[1] c.yaml: with images[0]
-images[0] nginx: changes Thing/x *:<nil>><nil>
+images[0] nginx: changes Thing/x spec.picture:<nil>><nil>
 images[1] gone: nothing
-vars[0] HOST: changes Thing/x *:<nil>><nil>`
+vars[0] HOST: changes Thing/x spec.host:<nil>><nil>`
 	if got := stepsOf(t, dir, "."); got != want {
 		t.Errorf("got\n%s", got)
 	}

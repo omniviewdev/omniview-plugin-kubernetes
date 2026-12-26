@@ -123,6 +123,7 @@ func (w manifestWalk) compare(path string, r *rule, before, said, after any, dep
 		b, alsoMap := asMap(after)
 		if isMap && alsoMap && len(a)+len(b) != 0 && (r.fields != nil || r.free) {
 			told, _ := asMap(said)
+			r = w.inside(r, a, b, told)
 			for _, name := range hiddenLast(unionNames(a, b), r.names) {
 				label := name
 				if !r.names(name) {
@@ -134,7 +135,7 @@ func (w manifestWalk) compare(path string, r *rule, before, said, after any, dep
 		}
 		c, isList := asList(before)
 		d, alsoList := asList(after)
-		if isList && alsoList && r.items != nil && r.items.show == nil && (slices.ContainsFunc(c, isObject) || slices.ContainsFunc(d, isObject)) {
+		if isList && alsoList && r.hasGroups() && (slices.ContainsFunc(c, isObject) || slices.ContainsFunc(d, isObject)) {
 			told, _ := asList(said)
 			w.compareItems(path, r, c, told, d, depth)
 			return

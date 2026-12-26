@@ -14,8 +14,10 @@ import (
 //
 //  1. A value is told only from a typed field of a built-in kind (rules.go), and only when it has
 //     the shape of that field: an image, a count, a port, a quantity, a word of the Kubernetes API.
+//     Of a kind that is not listed there only numbers, switches and empty values are told, and which object a reference means. The
+//     labels of the object itself are told where Masker.Labels says so.
 //  2. Everything else says only that it changed: Secret data, ConfigMap data, environment values,
-//     arguments, annotations, everything of a custom resource, and every value without a type.
+//     arguments, annotations, and every value without a type.
 //  3. The name of a field that a template or a person chose is told where Kubernetes makes names public
 //     (keys of data, labels and annotations, variables), and not when it looks random.
 //  4. No value is compared with a known secret. A field that is hidden because it equals one would
@@ -45,10 +47,38 @@ var anyLabel = &rule{show: func(value any) (string, bool) {
 
 // field is the rule of a named place.
 func (m Masker) field(r *rule, name string) *rule {
-	if own := r.field(name); own != nil || !m.Labels || r != labelsRule || SecretName(name) {
+	own := r.field(name)
+	if own == nil && r != nil && r.rest != nil {
+		if refName.MatchString(name) {
+			return refRule
+		}
+		if SecretName(name) || slices.Contains(closedNames, PlainName(name)) {
+			return untold
+		}
+		if name == "labels" || name == "matchLabels" || name == "nodeSelector" {
+			return innerLabels
+		}
+		return r.rest
+	}
+	if own != nil || !m.Labels || r != labelsRule && r != ownLabels || SecretName(name) {
 		return own
 	}
 	return anyLabel
+}
+
+// inside is the rule of a group, which its own name can narrow: a text beside `name: password` is one.
+func (m Masker) inside(r *rule, groups ...map[string]any) *rule {
+	if r != openRule {
+		return r
+	}
+	for _, group := range groups {
+		for _, by := range []string{"name", "key", "id", "field", "property"} {
+			if name, _ := group[by].(string); name != "" && SecretName(name) {
+				return besideSecret
+			}
+		}
+	}
+	return r
 }
 
 var plainName = regexp.MustCompile(`^[/._]{0,2}[A-Za-z0-9]([A-Za-z0-9._/-]*[A-Za-z0-9])?$`)
@@ -108,6 +138,7 @@ func (m Masker) mask(r *rule, value any, hidden *int) any {
 	switch v := value.(type) {
 	case map[string]any:
 		if len(v) != 0 && r != nil && (r.fields != nil || r.free) {
+			r = m.inside(r, v)
 			out := make(map[string]any, len(v))
 			unnamed := 0
 			for _, name := range SortedNames(v) {

@@ -53,7 +53,7 @@ func TestThreeStatesTellWhatDiffersAndNoValue(t *testing.T) {
 		},
 		"what no rule knows": {
 			"Widget", `{"spec":{"a":"canary"}}`, `{"spec":{"a":"other","b":1}}`, `{"spec":{"a":"canary"}}`,
-			[]string{"changes * hidden"}, true,
+			[]string{"changes spec.a hidden", "changes spec.b 1"}, true,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -29,7 +29,7 @@ func Written(object Object, by Writer) (places []string, more int) {
 				}
 				inside = true
 				if at := join(path, label); depth < maxDepth && !skipped(path, name) {
-					walk(at, r.field(name), next, depth+1)
+					walk(at, Masker{}.field(r, name), next, depth+1)
 				}
 			case kind == "k": // An item of a list, by what tells it from the others.
 				inside = true
