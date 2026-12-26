@@ -295,7 +295,7 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 		return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes client is unavailable")
 	}
 	switch request.Action {
-	case editorReview, "kubernetes.service-account-token.v1", certificateApproveAction, certificateDenyAction, certificateAccessAction, "kubernetes.pod-eviction.v1", secretValueAction, secretCopyAction, dataUpdateAction, dataAccessAction, dataInspectAction, serviceEndpointsAction, debugAccessAction:
+	case editorReview, "kubernetes.service-account-token.v1", certificateApproveAction, certificateDenyAction, certificateAccessAction, certificateFactsAction, "kubernetes.pod-eviction.v1", secretValueAction, secretCopyAction, dataUpdateAction, dataAccessAction, dataInspectAction, serviceEndpointsAction, debugAccessAction:
 		if client.KubeClient == nil {
 			return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes typed client is unavailable")
 		}
@@ -344,7 +344,7 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 		return serviceEndpoints(ctx, client, request, namespace)
 	case debugAccessAction:
 		return debugAccess(ctx, client, request, namespace)
-	case certificateApproveAction, certificateDenyAction, certificateAccessAction:
+	case certificateApproveAction, certificateDenyAction, certificateAccessAction, certificateFactsAction:
 		return editorCertificateDecision(ctx, client, binding, request, namespace)
 	case "kubernetes.cert-manager.v1":
 		return editorCertManager(ctx, client, binding, request, namespace)
