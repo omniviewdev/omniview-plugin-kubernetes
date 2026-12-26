@@ -20,6 +20,7 @@ function Side({ of: { sign, field, before, after }, side }: { readonly of: Diffe
   if (sign === 'unknown') return (side === 'from' ? before : after) ? <Text>Here</Text> : <Unknown word why="Nobody can say whether it is here" />;
   if (sign !== 'changed') return (side === 'from' ? before : after) ? <Text>Only here</Text> : unsaid;
   if (!field) return null;
+  if (field.change === (side === 'from' ? 'added' : 'removed')) return unsaid; // Also where the value of the other side is not told.
   return field.hidden ? <span className={styles.line}><Masked label="Hidden" /><Text tone="muted">Hidden</Text></span> : field.change === 'order' ? <Text tone="muted">Other order</Text> : <span className={styles.clipped} {...tip(field[side] ?? '')}><Value value={field[side]} /></span>;
 }
 const short = (path: string) => path.replace(/^spec\.template\.spec\./, '…');
