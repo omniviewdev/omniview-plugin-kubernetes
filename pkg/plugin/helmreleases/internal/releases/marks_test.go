@@ -37,15 +37,21 @@ func TestWhoManagesAReleaseIsWhatItsOwnObjectsSay(t *testing.T) {
 	}
 	others := marked("keys", "labels", flux)
 	others["metadata"].(map[string]any)["annotations"] = map[string]any{"meta.helm.sh/release-name": "another", "meta.helm.sh/release-namespace": "shop"}
+	ownKeys := marked("keys", "labels", flux)
+	delete(ownKeys, "status")
+	ownKeys["kind"], ownKeys["apiVersion"] = "ConfigMap", "v1"
 	for name, c := range map[string]struct {
 		objects map[string]map[string]any
 		want    string
 	}{
-		"flux":             {map[string]map[string]any{web: marked("web", "labels", flux)}, `{"items":[{"kind":"HelmRelease","name":"checkout","namespace":"apps","tool":"flux"}],"more":0}`},
-		"argo":             {map[string]map[string]any{web: marked("web", "annotations", map[string]any{"argocd.argoproj.io/tracking-id": "shop:apps/Deployment:payments/web"})}, `{"items":[{"kind":"Application","name":"shop","tool":"argo"}],"more":0}`},
-		"nobody":           {map[string]map[string]any{web: running("web")}, `{"items":[],"more":0}`},
+		"flux":               {map[string]map[string]any{web: marked("web", "labels", flux)}, `{"items":[{"kind":"HelmRelease","name":"checkout","namespace":"apps","objects":1,"tool":"flux"}],"more":0,"of":1}`},
+		"argo":               {map[string]map[string]any{web: marked("web", "annotations", map[string]any{"argocd.argoproj.io/tracking-id": "shop:apps/Deployment:payments/web"})}, `{"items":[{"kind":"Application","name":"shop","objects":1,"tool":"argo"}],"more":0,"of":1}`},
+		"both on one object": {map[string]map[string]any{web: marked("web", "labels", map[string]any{"helm.toolkit.fluxcd.io/name": "checkout", "argocd.argoproj.io/instance": "shop"})}, `{"items":[{"kind":"HelmRelease","name":"checkout","objects":1,"tool":"flux"},{"kind":"Application","name":"shop","objects":1,"tool":"argo"}],"more":0,"of":1}`},
+		// A label on a ConfigMap says nothing of the workloads.
+		"a stray label":    {map[string]map[string]any{web: running("web"), keys: ownKeys}, `{"items":[],"more":0,"of":1}`},
+		"nobody":           {map[string]map[string]any{web: running("web")}, `{"items":[],"more":0,"of":1}`},
 		"nothing was seen": {nil, `null`},
-		"another release":  {map[string]map[string]any{web: running("web"), keys: others}, `{"items":[],"more":0}`},
+		"another release":  {map[string]map[string]any{web: running("web"), keys: others}, `{"items":[],"more":0,"of":1}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			reader, server := liveServer(t, manifestOf("apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web}", "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: keys}"))

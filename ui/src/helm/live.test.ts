@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { liveOf, managerIn } from './live';
-import { managerLine, valueOf } from './views/facts';
+import { managerLine, managerWord, strayLine, toolOf, valueOf } from './views/facts';
 
 // The answer of the followed read, as the backend writes it: what the workloads made, what is behind the Services, and which part gave no answer.
 
@@ -130,19 +130,30 @@ describe('what the answer says of its own edges', () => {
 });
 
 describe('who manages a release', () => {
-  const by = (...items: unknown[]) => managerIn({ state: 'known', manager: { items, more: 0 } });
-  const flux = { tool: 'flux', kind: 'HelmRelease', namespace: 'apps', name: 'checkout' };
+  const by = (...items: unknown[]) => managerIn({ state: 'known', manager: { items, more: 0, of: 10 } });
+  const flux = { tool: 'flux', kind: 'HelmRelease', namespace: 'apps', name: 'checkout', objects: 9 };
 
-  it('is what its objects name, with how many name another one', () => {
-    expect(by(flux, { tool: 'argo', kind: 'Application', name: 'shop' })).toEqual({ state: 'known', value: { kind: 'flux', object: { kind: 'HelmRelease', namespace: 'apps', name: 'checkout' }, others: 1 } });
+  it('is the tool that marked most of them, and both where two did', () => {
+    const argo = { tool: 'argo', kind: 'Application', name: 'shop', objects: 10 };
     expect(managerLine(by(flux))).toBe('Flux apps/checkout');
-    expect(managerLine(by({ tool: 'argo', kind: 'Application', name: 'shop' }))).toBe('Argo CD shop');
+    expect(toolOf(by(flux))?.object.kind).toBe('HelmRelease');
+    expect(managerLine(by(argo, flux))).toBe('Argo CD shop and Flux apps/checkout');
+    // Nobody can say which of the two takes a change back, so nothing is decided on it.
+    expect(toolOf(by(argo, flux))).toBeUndefined();
+  });
+
+  it('is nobody where one stray label names a tool, and the label is told with how many have it', () => {
+    const stray = by({ tool: 'argo', kind: 'Application', name: 'copied', objects: 1 });
+    expect(managerLine(stray)).toBeUndefined();
+    expect(managerWord(stray)).toBe('None found');
+    expect(strayLine(stray)).toBe('Argo CD copied on 1 of 10 objects');
+    expect(managerLine(by({ ...flux, objects: 5 }))).toBeUndefined();
   });
 
   it('is nobody only where somebody looked', () => {
-    expect(by()).toEqual({ state: 'known', value: { kind: 'none-found' } });
+    expect(by()).toEqual({ state: 'known', value: { tools: [], stray: [], of: 10 } });
     expect(managerIn({ state: 'known' }).state).toBe('unknown');
     // A tool that this version does not know is not taken for one that it does.
-    expect(by({ ...flux, tool: 'other' })).toEqual({ state: 'known', value: { kind: 'none-found' } });
+    expect(by({ ...flux, tool: 'other' })).toEqual(by());
   });
 });

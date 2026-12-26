@@ -109,16 +109,17 @@ export function healthIn(field: unknown, notJudged: readonly ObjectId[] = [], po
   return known({ word, ready, desired, problem, title, detail: detail || undefined, gaps: gaps || undefined, since: instant(value.since), failing: opens ? [opens, ...failing] : failing });
 }
 
-/** Who the objects that were seen say manages them. It stands beside the health, because both come from one look at the same objects. */
+/** Which tools marked the objects that were seen. It stands beside the health, because both come from one look at the same objects. */
 export function managerIn(field: unknown): Known<Manager> {
   const told = members(members(field)?.manager);
   if (!told || !Array.isArray(told.items)) return unknown('What manages it is not read yet');
-  const found = each(told.items, ({ tool, kind, namespace, name }) => {
+  const found = each(told.items, ({ tool, kind, namespace, name, objects }) => {
     const of = textOf(kind), called = textOf(name);
-    return (tool === 'flux' || tool === 'argo') && of && called ? { kind: tool, object: { kind: of, namespace: textOf(namespace), name: called } } as const : undefined;
+    return (tool === 'flux' || tool === 'argo') && of && called ? { kind: tool, object: { kind: of, namespace: textOf(namespace), name: called }, objects: count(objects) } as const : undefined;
   });
-  const [first] = found;
-  return known(first ? { ...first, others: found.length - 1 + count(told.more) } : { kind: 'none-found' });
+  const of = count(told.of);
+  // Most of the objects say it, or it is a stray label.
+  return known({ tools: found.filter(({ objects }) => objects * 2 > of), stray: found.filter(({ objects }) => objects * 2 <= of), of });
 }
 
 // ---- What the workloads made, and what stands around them ----

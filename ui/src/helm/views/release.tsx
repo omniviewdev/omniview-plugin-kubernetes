@@ -149,7 +149,7 @@ function RecordSheet({ facts }: { readonly facts: ReleaseFacts }) {
     ...(description ? [{ label: 'Description', value: description }] : []),
     ...(record.deprecated ? [{ label: 'Deprecated', value: 'Yes' }] : []),
     { label: 'Revisions', value: [`${amount(items.filter(item => !item.unread).length)} read`, omitted > 0 && `${amount(omitted)} older not read`, missing.length > 0 && `not stored: ${missing.join(', ')}`].filter(Boolean).join(' · ') },
-    ...(valueOf(manager) ? [{ label: 'Managed by', value: managerLine(manager) ?? managerWord(manager) }] : []), ...(head.by ? [{ label: 'Stored by', value: makerWord(head.by) }] : []),
+    ...(valueOf(manager) ? [{ label: 'Marked by', value: managerLine(manager) ?? managerWord(manager) }] : []), ...(head.by ? [{ label: 'Stored by', value: makerWord(head.by) }] : []),
     ...(record.more ?? []), { label: 'Record', value: reading.state === 'stale' ? isStale(facts) : reading.state === 'live' ? 'Live' : [clock(reading.at, true), reading.needs && `live needs ${reading.needs}`].filter(Boolean).join(' · ') },
     ...(facts.observedAt ? [{ label: 'Live state', value: <Clock at={facts.observedAt} /> }] : []),
   ]} />;

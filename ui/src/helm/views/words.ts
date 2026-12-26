@@ -129,7 +129,7 @@ export const unanswered = (word: string) => face('attention', word);
 /** Of a release that left the list while somebody looked at it. */
 export const removedFace = face('stopped', 'Removed');
 export const lastSeen = (label: string) => face('attention', `Was ${label}`);
-export const managers = { flux: 'Flux', argo: 'Argo CD', 'none-found': 'None found', unread: 'Unknown' } as const;
+export const managers = { flux: 'Flux', argo: 'Argo CD' } as const;
 export const differences = { added: 'Added', removed: 'Removed', differs: 'Differs' } as const;
 
 export const relations = { manifest: 'In manifest', controller: 'Controller', hook: 'Hook' } as const;

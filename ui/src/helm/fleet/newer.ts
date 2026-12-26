@@ -140,8 +140,10 @@ export const refOf = (chart: string, { source, mark, newest, digest }: Offer): C
 
 /** The newer chart of each of these releases, from its own source alone. Nothing where nobody knows which one that is, and nothing without an index on this machine. */
 export function newerIn(sources: readonly Source[]) {
-  const known = new Map<string, ChartRef | undefined>();
+  const known = new Map<string, ChartRef | undefined>(), unread = sources.some(({ state }) => state === 'failed' || state === 'none');
   return (row: Asked, chosen: string | undefined): ChartRef | undefined => {
+    // It can have the installed version too, and then nobody but the person knows which one it is from.
+    if (unread && !chosen) return undefined;
     const key = `${row.chart ?? ''} ${row.version ?? ''} ${row.app ?? ''} ${row.kube ?? ''} ${chosen ?? ''}`;
     if (!known.has(key)) { const { from } = updateOf(row, sources, chosen); known.set(key, row.chart && from && isNewer(from) ? refOf(row.chart, from) : undefined); }
     return known.get(key);

@@ -102,7 +102,7 @@ type LiveObject struct {
 	served  cluster.Served
 	expires bool
 	labels  map[string]any // of its Pods
-	mark    Mark
+	marks   marks
 	// counted is the verdict without the one before it and without the Pods.
 	counted health.Verdict
 	gap     gap // why it is not followed
@@ -396,7 +396,7 @@ func (o *LiveObject) observe(found *unstructured.Unstructured, owner Ownership) 
 		o.Created = created.UTC().Format(time.RFC3339)
 	}
 	o.Owner, o.ClaimedBy = owner(found)
-	o.mark = markOf(found)
+	o.marks = marksOf(found)
 	if verdict, ok := health.Of(found); ok {
 		o.Health, o.counted = &verdict, verdict
 		o.labels = fieldsAt(found.Object, "spec", "template", "metadata", "labels")

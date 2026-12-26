@@ -212,4 +212,10 @@ it('names the newer chart of a release from its own source alone', () => {
   expect(newer([source('a', undefined, { state: 'none', offers: new Map() })])).toBeUndefined();
   expect(newer([source('a', offer('a')), source('b', undefined, { state: 'reading', offers: new Map() })])).toBeUndefined();
   expect(newer([])).toBeUndefined();
+  // One that could not be read can have the installed version too. The choice of a person stands.
+  for (const state of ['none', 'failed'] as const) {
+    const some = [source('a', offer('a')), source('b', undefined, { state, offers: new Map() })];
+    expect(newer(some)).toBeUndefined();
+    expect(newer(some, choiceId({ id: 'a', mark: '' }))).toMatchObject({ source: 'a' });
+  }
 });

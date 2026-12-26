@@ -26,7 +26,7 @@ import { clock, helmFace, helmStatuses } from './views/words';
 // What a person reads in each state. The answers are the ones that the plugin's own backend gave in a cluster.
 
 type Answer = { readonly state: Partial<DataState> & Pick<DataState, 'phase'>; readonly data?: readonly HostRecord[]; readonly generation?: number };
-const host = vi.hoisted(() => ({ answer: undefined as unknown as (binding: unknown) => Answer | undefined, asked: [] as unknown[], refreshed: [] as unknown[], connection: 'connected', started: 0,
+const host = vi.hoisted(() => ({ answer: undefined as unknown as (binding: unknown) => Answer | undefined, asked: [] as unknown[], refreshed: [] as unknown[], called: [] as unknown[], targets: {} as Record<string, unknown>, connection: 'connected', started: 0,
   told: { by: undefined as unknown, answers: new Map<string, Answer | undefined>() } }));
 vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
   ...await original<typeof import('@omniviewdev/runtime/ui/v2')>(),
@@ -39,6 +39,9 @@ vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
     const { state, data, generation = 1 } = answers.get(key) ?? { state: { phase: 'idle' } };
     return { data, generation, state: { coverage: 'complete', freshness: 'live', source: { owner: 'kubernetes', key: 'read' }, asOf: Date.parse(now), ...state }, refresh: async () => { host.refreshed.push(binding); } };
   },
+  // One answer for each connection, as the host keeps it.
+  useResolvedResourceTarget: ({ route, type }: { route: { connection: string }; type: string }) => host.targets[route.connection] ??= { data: { target: { route, type, provider: 'kubernetes', authority: 'a', scope: [] } } },
+  callAction: async ({ request }: { request: unknown }) => { host.called.push(request); throw new Error('no plugin'); },
   useConnectionReadiness: () => ({ phase: host.connection, connect: async () => { host.started += 1; }, connection: { name: 'work', data: { namespace: 'shop' } }, retry: async () => undefined }),
 }));
 
@@ -46,7 +49,7 @@ vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
 vi.mock('./host', async original => ({
   ...await original<typeof import('./host')>(),
   useChosenConnection: () => ({ chosen: { id: 'work' }, named: 'work', pending: false, unambiguous: true }),
-  useRecordOpen: () => undefined,
+  useRecordOpen: () => undefined, useServerVersion: () => 'v1.34.0',
 }));
 const { 'helm-releases': releases, 'helm-release': release } = helmPages(({ kind, name, namespace }) => kind === 'Deployment' || kind === 'Pod' ? { page: kind.toLowerCase(), params: { namespace: namespace!, name } } : undefined, () => undefined, () => null);
 
@@ -127,9 +130,13 @@ describe('a release', () => {
     shown({});
     press('Upgrade to 9.9.9…');
     expect(upgrade).toHaveBeenCalledWith(newer);
-    const page = shown({ manager: known({ kind: 'flux', object: { kind: 'HelmRelease', namespace: 'apps', name: 'checkout' }, others: 0 }) });
+    const flux = { kind: 'flux' as const, object: { kind: 'HelmRelease', namespace: 'apps', name: 'checkout' }, objects: 3 };
+    const page = shown({ manager: known({ tools: [flux], stray: [], of: 3 }) });
     expect(page).toContain('Flux apps/checkout');
     expect(page).not.toContain('Upgrade to');
+    // One stray label, or two tools at once, move nothing.
+    expect(shown({ manager: known({ tools: [], stray: [flux], of: 500 }) })).toContain('Upgrade to 9.9.9…');
+    expect(shown({ manager: known({ tools: [flux, { ...flux, kind: 'argo' }], stray: [], of: 3 }) })).toContain('Upgrade to 9.9.9…');
   });
 
   it('has the way back and then the upgrade of a failed release in sight, and an upgrade alone where nothing is to go back to', () => {
@@ -885,4 +892,18 @@ describe('a release that others were opened after', () => {
     await vi.waitFor(() => { expect(host.asked.filter(binding => !isRead(binding) && live(binding) && (binding as ReleaseBinding).updates === 'none').length).toBeGreaterThan(0); });
     vi.restoreAllMocks();
   });
+});
+
+it('asks for a newer chart by way of the connection of the page, once, and not of what was uninstalled', async () => {
+  const at = async (detail: typeof storefront) => {
+    host.called.length = 0;
+    host.answer = binding => ({ state: { phase: 'ready' }, data: (binding as ReleaseBinding).representation === 'helm.release.detail' ? [stored('shop', 'storefront', detail)] : [] });
+    show(<release.Body context={{ plugin: 'kubernetes', route: { connection: 'work', params: { namespace: 'shop', name: 'storefront' } }, setParams() {}, openPage() {} } as never} />);
+    await act(async () => undefined);
+  };
+  await at(storefront);
+  // The host refuses a question without a connection to a page that has one.
+  expect(host.called).toMatchObject([{ action: 'helm.charts.newer', route: { connection: 'work' }, typeTarget: { type: 'helm:charts' } }]);
+  await at({ ...storefront, status: 'uninstalled' });
+  expect(host.called).toEqual([]);
 });

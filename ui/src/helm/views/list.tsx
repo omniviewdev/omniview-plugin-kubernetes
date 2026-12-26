@@ -36,7 +36,7 @@ const releaseColumns = (connection: Connection, now: string, link: (row: Release
     cell: row => !row.chart ? missing(row, 'No chart') : row.newer ? <span className={styles.mark}><MiddleEllipsis tail={Math.min(chartOf(row).length, 20)}>{chartOf(row)}</MiddleEllipsis><Badge icon="arrow-up" tone="info" label={`Newer: ${row.newer.version}`} /></span> : chartOf(row) },
   { id: 'app', header: 'App version', fit: 'fixed', width: 102, defaultHidden: true, sortKey: row => row.app, cell: row => row.app ?? missing(row, 'No app version in the chart') },
   { id: 'note', header: 'Last message', fit: 'flex', defaultHidden: true, sortKey: row => row.note, text: row => row.note ?? '', cell: row => row.note ?? missing(row, 'No message') },
-  ...(read.manager ? [{ id: 'manager', header: 'Managed by', fit: 'flex', text: row => managerLine(row.manager) ?? managerWord(row.manager), sortKey: row => managerWord(row.manager), cell: row => { const manager = valueOf(row.manager); return manager?.kind === 'none-found' ? <MissingValue name="No manager found" /> : manager ? managerLine(row.manager) : <Unknown why={isUnanswered(row.manager) ? whyNot(row.manager) : undefined} />; } } satisfies DataTableColumn<ReleaseRow>] : []),
+  ...(read.manager ? [{ id: 'manager', header: 'Marked by', fit: 'flex', text: row => managerLine(row.manager) ?? managerWord(row.manager), sortKey: row => managerWord(row.manager), cell: row => { const manager = valueOf(row.manager); return manager && !manager.tools.length ? <MissingValue name="No marks" /> : manager ? managerLine(row.manager) : <Unknown why={isUnanswered(row.manager) ? whyNot(row.manager) : undefined} />; } } satisfies DataTableColumn<ReleaseRow>] : []),
 ];
 const text = (row: ReleaseRow) => [row.name, row.namespace, row.installedIn, row.status, rev(row.revision), chartOf(row), row.app, row.note].join(' ');
 
@@ -49,7 +49,7 @@ const facetsOf = ({ rows, namespaces }: ReleaseListFacts, read: Read): readonly 
     disabledReason: access === 'by-name' ? 'Open Partial coverage to look one up' : `Needs ${needs}` })) },
   ...(read.health ? [{ id: 'health', label: 'Health', read: (row: ReleaseRow) => healthOf(row.health).word }] : []),
   { id: 'status', label: 'Helm status', aliases: ['State', 'Phase'], read: row => row.status, known: helmStatuses.filter(word => word === 'Failed' || word === 'Deployed' || rows.some(row => row.status === word)) },
-  ...(read.manager ? [{ id: 'manager', label: 'Managed by', read: (row: ReleaseRow) => managerWord(row.manager), aliases: ['Flux', 'Argo CD', 'owner'] }] : []),
+  ...(read.manager ? [{ id: 'manager', label: 'Marked by', read: (row: ReleaseRow) => managerWord(row.manager), aliases: ['Flux', 'Argo CD', 'owner'] }] : []),
   { id: 'attention', label: 'Attention', read: row => needsLook(row) ? NEEDS_LOOK : isGoing(row) ? GOING : 'No known issue' },
   { id: 'chart', label: 'Chart', aliases: ['Package'], read: stored(row => row.chart) },
   { id: 'version', label: 'Chart version', read: stored(row => row.version) },
@@ -106,7 +106,7 @@ function ReleasePreview({ row, facts, read, menu, open, close }: { readonly row:
     ...(row.lastDeployed ? [{ label: 'Last deployed', value: rev(row.lastDeployed) }] : []),
     ...(row.unread ? [] : [{ label: 'Updated', value: row.updated && when(row.updated, now) }, { label: 'Chart', value: chartOf(row) }, { label: 'App version', value: row.app }]),
     ...(row.unread || (row.health.state !== 'absent' && isUnanswered(row.health)) ? [{ label: 'Unknown', value: row.unread ?? whyNot(row.health as Unanswered) }] : []),
-    ...(read.manager ? [{ label: 'Managed by', value: managerLine(row.manager) ?? managerWord(row.manager) }] : []),
+    ...(read.manager ? [{ label: 'Marked by', value: managerLine(row.manager) ?? managerWord(row.manager) }] : []),
   ];
   return <InspectorPanel title={row.name} visual={releaseGlyph(connection, row.visual)} meta={`${connection.label} / ${row.namespace}`} status={read.health ? healthIn(row, facts.reading?.state === 'stale') : faceOf(row)} notice={notice} onClose={close}
     primary={{ label: 'Open release', onSelect: open }} menu={{ id: menu, key: row.key }} rows={rows} />;

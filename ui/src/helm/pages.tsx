@@ -56,7 +56,8 @@ export function Releases({ context }: PageProps) {
   const { snapshot: whole, binding: answered, narrow, now, reading, refresh, refreshing, connection, needs } = useRows(plugin, connected, binding, asking);
   const snapshot = useMemo(() => many ? { ...whole, rows: whole.rows.filter(row => chosen.includes(row.namespace)) } : whole, [whole, many, chosen]);
   const { complete, state } = snapshot, newerOf = useNewer(plugin, id, snapshot.rows);
-  const rows = useMemo(() => markStuck(snapshot.rows, now).map(row => { const newer = newerOf(row); return newer ? { ...row, newer } : row; }), [snapshot.rows, now, newerOf]);
+  const rows = useMemo(() => markStuck(snapshot.rows, now).map(row => { // Only of what runs: a failed attempt can have another chart than the one before it.
+    const newer = row.status === 'Deployed' ? newerOf(row) : undefined; return newer ? { ...row, newer } : row; }), [snapshot.rows, now, newerOf]);
   useHolding(binding, state.kind === 'ready' ? answered : undefined);
   const { waiting, layout } = useLayout(context);
 
@@ -92,7 +93,7 @@ export function Release({ context, objectTarget, objectVisual }: ReleaseProps) {
   // Of this release alone: a read of all runs would take the place of the one that its other pages make.
   const { run } = useRun(useMemo(() => runOfRelease(plugin, id, { namespace, name }), [plugin, id, namespace, name]), reach), working = isActive(run);
   // An upgrade starts from what is deployed, whatever a failed attempt after it had.
-  const base = read && (read.deployed ?? read.head), chart = base?.chart, version = base?.version, app = base?.app;
+  const base = read?.head.status === 'Uninstalled' ? undefined : read && (read.deployed ?? read.head), chart = base?.chart, version = base?.version, app = base?.app;
   const installed = useMemo(() => chart && version ? [{ namespace, name, chart, version, app }] : nothing, [namespace, name, chart, version, app]);
   const newerOf = useNewer(plugin, id, installed), newer = useMemo(() => installed[0] && newerOf(installed[0]), [newerOf, installed]);
   const facts = useMemo(() => read && { ...read, newer, ...(read.pending && working ? { pending: { ...read.pending, stuck: false, run: { label: 'Omniview', seen: true } } } : {}) }, [read, working, newer]);

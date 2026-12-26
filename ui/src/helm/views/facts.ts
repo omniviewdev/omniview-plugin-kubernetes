@@ -181,8 +181,10 @@ export type Health = HealthFact & {
 };
 /** The Pods of a release. `more` were found and are not listed, `gap` says why those of some workloads are not known at all. */
 export type PodsRead = { /** Pods that ended and that Kubernetes still keeps, such as evicted ones. They are not in `total`. */ readonly ended?: number | undefined; readonly total: number; readonly ready: number; readonly more: number; readonly gap?: Unanswered | undefined };
-/** Who the objects of a release say manages them, by the marks that tools write. Anybody can write one, so it is a claim and is never called verified. */
-export type Manager = { readonly kind: 'flux' | 'argo'; /** The object of the tool. */ readonly object: { readonly kind: string; readonly namespace?: string | undefined; readonly name: string }; /** Other objects name another one. */ readonly others: number } | { readonly kind: 'none-found' };
+/** A tool that marked objects of a release, and how many. */
+export type MarkingTool = { readonly kind: 'flux' | 'argo'; /** The object of the tool. */ readonly object: { readonly kind: string; readonly namespace?: string | undefined; readonly name: string }; readonly objects: number };
+/** The marks that tools wrote on the objects of a release. Anybody can write one, so it is a claim and is never called verified. `tools` marked most of the `of` objects that count, and `stray` fewer. */
+export type Manager = { readonly tools: readonly MarkingTool[]; readonly stray: readonly MarkingTool[]; readonly of: number };
 /** One object of a stored manifest, by what the record calls it. */
 export type StoredObject = { readonly id: ObjectId; readonly ref: ObjectRef; readonly hook: boolean };
 /** The stored text of one object. `hidden` counts the places that are covered. `cut`: only its first part. */
@@ -358,14 +360,15 @@ export const healthFaceOf = (health: Known<HealthFact>): Face => match(health, {
 /** Why there is no value, as a sentence without its full stop. */
 export const whyNot = (fact: Unanswered) => match(fact, { known: () => '', stale: () => '', denied: needs => `Needs ${needs}`, absent: ({ reason }) => reason ?? 'None', unknown: reason => reason });
 export const isUnanswered = (fact: Known<unknown>): fact is Unanswered => fact.state !== 'known' && fact.state !== 'stale';
-export const managerWord = (manager: Known<Manager>) => managers[valueOf(manager)?.kind ?? 'unread'];
-/** The tool that works on a release by itself, or nothing where none was found or nobody looked. */
-export const toolOf = (manager: Known<Manager>) => { const value = valueOf(manager); return value && value.kind !== 'none-found' ? value : undefined; };
+/** `Flux`, `Flux and Argo CD`, for a filter. */
+export const managerWord = (manager: Known<Manager>) => { const value = valueOf(manager); return !value ? 'Unknown' : value.tools.map(({ kind }) => managers[kind]).join(' and ') || 'None found'; };
+/** The one tool that works on a release by itself, or nothing where none or several marked it, or nobody looked. */
+export const toolOf = (manager: Known<Manager>) => { const tools = valueOf(manager)?.tools; return tools?.length === 1 ? tools[0] : undefined; };
+const markLine = ({ kind, object }: MarkingTool) => `${managers[kind]} ${[object.namespace, object.name].filter(Boolean).join('/')}`;
 /** `Flux apps/checkout`. */
-export function managerLine(manager: Known<Manager>): string | undefined {
-  const tool = toolOf(manager);
-  return tool && `${managers[tool.kind]} ${[tool.object.namespace, tool.object.name].filter(Boolean).join('/')}${tool.others ? ` +${tool.others}` : ''}`;
-}
+export const managerLine = (manager: Known<Manager>): string | undefined => valueOf(manager)?.tools.map(markLine).join(' and ') || undefined;
+/** `Argo CD shop on 1 of 500 objects`: too few to say anything of the release. */
+export const strayLine = (manager: Known<Manager>): string | undefined => { const value = valueOf(manager); return value?.stray.map(mark => `${markLine(mark)} on ${mark.objects} of ${plural(value.of, 'object')}`).join(', ') || undefined; };
 /** The moment that the live state is from. */
 export const stateReadAt = ({ observedAt, reading }: ReleaseFacts) => observedAt ?? (reading.state === 'stale' ? reading.since : reading.at);
 export const noPods: PodsRead = { total: 0, ready: 0, more: 0 };

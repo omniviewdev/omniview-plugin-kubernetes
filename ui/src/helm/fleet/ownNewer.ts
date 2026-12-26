@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 
+import { useCharts } from '../charts/ask';
 import { useServerVersion } from '../host';
 import type { Newer } from '../views/facts';
 
@@ -16,7 +17,9 @@ export function useNewer(plugin: string, connection: string | undefined, release
   const found = useMemo(() => { const pairs = pairsOf(releases.map(release => ({ ...release, kube }))); return { pairs, key: pairs.map(pairKey).join('\n') }; }, [releases, kube]);
   const [{ pairs, key }, keep] = useState(found);
   if (key !== found.key) keep(found);
-  const { sources } = useOffers(plugin, connection && pairs.length ? pairs : undefined);
+  // A page of one connection may ask the plugin only by way of that one. The answer comes from the files of this machine all the same.
+  const { subject } = useCharts(plugin, { id: connection, pending: false });
+  const { sources } = useOffers(plugin, connection && kube && pairs.length && subject ? pairs : undefined, undefined, subject);
   const newer = useMemo(() => sources && newerIn(sources), [sources]);
-  return useCallback(release => newer && connection ? newer({ ...release, kube }, chosenFor({ ...release, cluster: connection })) : undefined, [newer, connection, kube, chosenFor]);
+  return useCallback(release => newer && connection && kube ? newer({ ...release, kube }, chosenFor({ ...release, cluster: connection })) : undefined, [newer, connection, kube, chosenFor]);
 }
