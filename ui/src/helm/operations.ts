@@ -60,7 +60,7 @@ function addedOf(fields: Fields): PlannedField | undefined {
 }
 function objectOf(fields: Fields): PlannedObject | undefined {
   const named = refOf(fields);
-  return named && { ...named, action: oneOf<PlannedAction>(fields.action, 'create', 'change', 'same', 'delete', 'keep', 'gone', 'exists', 'notOurs') ?? 'unknown', tried: fields.after === 'dryRun', fields: [...each(fields.fields, fieldOf), ...each(fields.stays, addedOf)], more: count(fields.moreFields) + count(fields.moreStays), reason: textOf(fields.reason), defines: textOf(fields.defines), unsteady: fields.renders === 'once', text: textOf(fields.text), revision: amountOf(fields.revision) };
+  return named && { ...named, action: oneOf<PlannedAction>(fields.action, 'create', 'change', 'same', 'delete', 'keep', 'gone', 'exists', 'notOurs') ?? 'unknown', tried: fields.after === 'dryRun', fields: [...each(fields.fields, field => { const own = fieldOf(field), scaled = oneOf(fields.scaled, 'sets', 'deleted'); return own && scaled && own.path === 'spec.replicas' && own.change === 'changes' ? { ...own, scaled } : own; }), ...each(fields.stays, addedOf)], more: count(fields.moreFields) + count(fields.moreStays), reason: textOf(fields.reason), defines: textOf(fields.defines), unsteady: fields.renders === 'once', text: textOf(fields.text), revision: amountOf(fields.revision) };
 }
 function hookOf(fields: Fields): PlannedHook | undefined {
   const named = refOf(fields), event = textOf(fields.event);
@@ -281,5 +281,5 @@ export function liveDiffOf(answer: Value, revision: number): Startable<LiveDiff>
     } : undefined;
   });
   return { execute: undefined, plan: { revision, at, counts: tally, objects, more: count(fields.moreObjects),
-    held: texts(fields.held), repair: oneOf(fields.repair, 'changes', 'nothing'), byCluster: count(fields.byCluster), cluster: each(fields.cluster, object => { const id = textOf(object.id); return id ? { id, places: placesOf(object.fields) } : undefined; }) } };
+    held: texts(fields.held), repair: oneOf(fields.repair, 'changes', 'nothing', 'scaled'), byCluster: count(fields.byCluster), cluster: each(fields.cluster, object => { const id = textOf(object.id); return id ? { id, places: placesOf(object.fields) } : undefined; }) } };
 }

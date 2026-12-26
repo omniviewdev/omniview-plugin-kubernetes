@@ -155,6 +155,13 @@ func TestKindCompareWithLive(t *testing.T) {
 			answer, got := l.beside()
 			require.Empty(t, got, "what a cluster does by itself is no difference")
 			require.Contains(t, mustJSON(t, answer["cluster"]), `"spec.replicas"`)
+			var scaled []any
+			for _, it := range l.rollbackLab.plan(1, nil)["objects"].([]any) {
+				if o := it.(map[string]any); o["scaled"] == "sets" {
+					scaled = append(scaled, o["name"])
+				}
+			}
+			require.Equal(t, []any{"full"}, scaled, "a rollback writes the number of the chart over the one of the autoscaler")
 
 			l.in("patch", "configmap", "text", "-p", `{"data":{"extra":"PRIVATE"}}`, "--field-manager=kube-controller-manager")
 			l.in("label", "ingress", "full", "team=shop")
