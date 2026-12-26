@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -178,18 +179,18 @@ func TestAStopGetsPastALoginProgramThatNeverEnds(t *testing.T) {
 			hangs := "echo x > " + waits + "; exec sleep 120"
 			f := newStartAgainFixture(t, &clientcmdapi.AuthInfo{Exec: &clientcmdapi.ExecConfig{APIVersion: "client.authentication.k8s.io/v1", Command: program, InteractiveMode: clientcmdapi.NeverExecInteractiveMode}})
 			ctx := t.Context()
-			held := make(chan error, 1)
+			var held sync.WaitGroup
 			if started {
 				writes(answers("one"))
 				require.NoError(t, f.start(ctx))
 				require.NoError(t, f.list(ctx))
 				f.takes.Store("two")
 				writes(hangs)
-				go func() { held <- f.list(ctx) }()
+				held.Go(func() { _ = f.list(ctx) })
 			} else {
 				f.takes.Store("two")
 				writes(hangs)
-				go func() { held <- f.start(ctx) }()
+				held.Go(func() { _ = f.start(ctx) })
 			}
 			require.Eventually(t, func() bool { _, err := os.Stat(waits); return err == nil }, 20*time.Second, 10*time.Millisecond)
 			writes(answers("two"))
@@ -200,7 +201,7 @@ func TestAStopGetsPastALoginProgramThatNeverEnds(t *testing.T) {
 			require.NoError(t, f.start(ctx))
 			require.NoError(t, f.list(ctx))
 			require.Less(t, time.Since(began), 30*time.Second)
-			_ = <-held // Whoever waited is told something, and does not wait for good.
+			held.Wait() // Whoever waited is told something, and does not wait for good.
 		})
 	}
 }
