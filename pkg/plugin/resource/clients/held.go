@@ -156,6 +156,45 @@ func (cs *ClientSet) tellWidened(source *informerSource) {
 // Unwatched is closed when the API server lets these clients list the resource and not watch it. client-go goes on listing then, which is no live state.
 func (l *InformerLease) Unwatched() <-chan struct{} { return l.source.watched.refusal() }
 
+// readState is the refusal that the running informer of a list met last: a LIST that the API server refused, or a WATCH it refused where it refuses the LIST too.
+type readState struct {
+	mu      sync.Mutex
+	err     error
+	refused chan struct{} // made when somebody asks, and closed by a refusal
+}
+
+func (r *readState) set(err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch {
+	case authorizationFailure(err):
+		if r.err == nil {
+			if r.refused == nil {
+				r.refused = make(chan struct{})
+			}
+			close(r.refused)
+		}
+		r.err = err
+	case err == nil && r.err != nil:
+		r.err, r.refused = nil, nil
+	}
+}
+
+func (r *readState) signal() <-chan struct{} {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.refused == nil {
+		r.refused = make(chan struct{})
+	}
+	return r.refused
+}
+
+func (r *readState) failure() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.err
+}
+
 // watchState is how the API server answered the last WATCH of a source.
 type watchState struct {
 	// heard is called after each WATCH that was accepted.

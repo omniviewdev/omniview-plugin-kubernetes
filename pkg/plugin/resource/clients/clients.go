@@ -148,6 +148,8 @@ type informerSource struct {
 	watched watchState
 	// answered says that the API server answered the last LIST or WATCH of the informer. A refusal or a lost connection clears it until the informer recovers.
 	answered atomic.Bool
+	// reads is the refusal that the running informer of a list met after it began.
+	reads readState
 }
 
 // listable says that a new reader needs no probe: these clients listed exactly this selection, and the API server has refused them nothing since. Point sources do not use it.
@@ -227,11 +229,20 @@ func (l *InformerLease) WaitForSync(ctx context.Context) bool {
 	}
 }
 
-// Failed is closed when the informer met a refusal it does not retry; Failure is that refusal.
-func (l *InformerLease) Failed() <-chan struct{} { return l.source.failed }
+// Failed is closed when the informer met a refusal that ends a follow; Failure is that refusal. A point informer does not retry it. The informer of a list goes on for who else
+// holds it, and a read that succeeds ends the refusal.
+func (l *InformerLease) Failed() <-chan struct{} {
+	if !l.key.point {
+		return l.source.reads.signal()
+	}
+	return l.source.failed
+}
 
 // Failure is the refusal that closed Failed, or nil.
 func (l *InformerLease) Failure() error {
+	if !l.key.point {
+		return l.source.reads.failure()
+	}
 	l.client.informersMu.Lock()
 	defer l.client.informersMu.Unlock()
 	return l.source.failure
@@ -390,7 +401,7 @@ func (cs *ClientSet) AcquireInformer(ctx context.Context, namespace string, gvr 
 		if source == nil {
 			source = &informerSource{key: key, stopCh: make(chan struct{}), done: make(chan struct{}), failed: make(chan struct{})}
 			source.watched.heard = func() { cs.tellWidened(source) }
-			source.informer = newSourceInformer(cs.DynamicClient, key, selector, initial, &source.answered, &source.watched, trace.SpanContextFromContext(ctx))
+			source.informer = newSourceInformer(cs.DynamicClient, key, selector, initial, &source.answered, &source.watched, &source.reads, trace.SpanContextFromContext(ctx))
 			// Setting a handler replaces the default one, which does the logging and the backoff: keep it, and count what it sees.
 			if err := source.informer.SetWatchErrorHandlerWithContext(func(ctx context.Context, r *cache.Reflector, err error) {
 				diag.WatchError(err)
@@ -442,7 +453,7 @@ type probedListWatch struct{ *cache.ListWatch }
 
 func (*probedListWatch) IsWatchListSemanticsUnSupported() bool { return true }
 
-func newSourceInformer(client dynamic.Interface, key informerKey, selector string, initial *unstructured.UnstructuredList, answered *atomic.Bool, watched *watchState, parent trace.SpanContext) cache.SharedIndexInformer {
+func newSourceInformer(client dynamic.Interface, key informerKey, selector string, initial *unstructured.UnstructuredList, answered *atomic.Bool, watched *watchState, reads *readState, parent trace.SpanContext) cache.SharedIndexInformer {
 	indexers := cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc}
 	if selector == "" || initial == nil || initial.GetContinue() != "" || initial.GetResourceVersion() == "" || initial.GetResourceVersion() == "0" {
 		initial = nil
@@ -464,6 +475,7 @@ func newSourceInformer(client dynamic.Interface, key informerKey, selector strin
 			options.FieldSelector = selector
 			list, err := native.List(read(ctx, "list"), options)
 			answered.Store(err == nil)
+			reads.set(err)
 			return list, err
 		},
 		WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
@@ -471,6 +483,14 @@ func newSourceInformer(client dynamic.Interface, key informerKey, selector strin
 			stream, err := native.Watch(read(ctx, "watch"), options)
 			answered.Store(err == nil)
 			watched.set(err)
+			switch {
+			case err == nil:
+				reads.set(nil)
+			case authorizationFailure(err):
+				// One who may list and not watch goes on reading by LIST: it is a refused LIST that ends a follow.
+				_, listed := native.List(read(ctx, "list"), metav1.ListOptions{Limit: 1, FieldSelector: selector})
+				reads.set(listed)
+			}
 			return stream, err
 		},
 	}
