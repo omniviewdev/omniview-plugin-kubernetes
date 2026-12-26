@@ -1,10 +1,10 @@
 import { sizeOfContent, textOfContent, type Content } from './content';
 import { diffLines, type LineStat } from './diff';
-import { isChanged, type Draft, type Working } from './draft';
-import type { ObjectData } from './entries';
+import { isChanged, standingOf, type Draft, type Working } from './draft';
+import { storedContent, type Entry, type ObjectData } from './entries';
 
 // What the review says of the draft, one line for each key that changed: what was done to it, how big it was and is, and, for text that the page holds both sides of, how many lines it adds and removes. The comparison
-// itself is the editor's; this is what stands beside it.
+// itself is the editor's; this is what stands beside it. What is compared with is what the cluster holds now, where the record says it.
 
 export type ReviewKind = 'added' | 'changed' | 'removed' | 'renamed';
 
@@ -21,9 +21,13 @@ export type ReviewItem = {
   readonly now: number | undefined;
   /** The lines added and removed, for text on both sides. */
   readonly lines: LineStat | undefined;
-  /** What the person saw and what they put there, for the comparison. Either is absent when the page does not hold it. */
+  /** What the draft would write over, and what the person put there, for the comparison. Either is absent when the page does not hold it. */
   readonly before: Content | undefined;
   readonly after: Content | undefined;
+  /** The cluster holds something else for the key than the person saw, or no longer holds it. */
+  readonly moved: 'changed' | 'removed' | undefined;
+  /** The cluster's key of a `changed` line, to reveal what it holds. */
+  readonly theirs: Entry | undefined;
 };
 
 const kindOf = (item: Working): ReviewKind => (item.removed ? 'removed' : item.origin === undefined ? 'added' : item.key !== item.origin ? 'renamed' : 'changed');
@@ -38,7 +42,13 @@ export function reviewOf(draft: Draft, data: ObjectData): readonly ReviewItem[] 
     }
 
     const kind = kindOf(item);
-    const before = kind === 'added' ? undefined : item.base;
+    const theirs = data.entries.find((entry) => entry.key === (item.origin ?? item.key));
+    const held = theirs === undefined ? undefined : storedContent(theirs.stored);
+    // A value the record holds says itself whether it is the one seen. A Secret's does not: the refusal of the key, and the answer to it, say that it is not.
+    const moved = standingOf({ ...item, forced: false }, draft, data, draft.incarnation) !== 'clean' || (held === undefined && (item.conflict || item.forced));
+    // A key the person added has nothing to have been removed.
+    const cluster = !moved ? undefined : theirs !== undefined ? 'changed' : item.origin === undefined ? undefined : 'removed';
+    const before = held ?? (cluster === undefined ? item.base : undefined);
     const after = kind === 'removed' ? undefined : item.value;
     const was = item.origin === undefined ? undefined : (before === undefined ? sizes.get(item.origin) : sizeOfContent(before));
     const text = { before: before === undefined ? undefined : textOfContent(before), after: after === undefined ? undefined : textOfContent(after) };
@@ -52,6 +62,8 @@ export function reviewOf(draft: Draft, data: ObjectData): readonly ReviewItem[] 
       lines: kind === 'changed' && text.before !== undefined && text.after !== undefined ? diffLines(text.before, text.after) : undefined,
       before,
       after,
+      moved: cluster,
+      theirs: cluster === 'changed' ? theirs : undefined,
     });
   }
 

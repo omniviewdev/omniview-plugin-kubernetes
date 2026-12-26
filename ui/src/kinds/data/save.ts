@@ -50,7 +50,7 @@ export type SaveResult =
   | { readonly status: 'conflict'; readonly version: string; readonly keys: readonly string[] }
   /** The save did not happen, or its outcome is not known to have happened, for this reason. The draft is kept. */
   | { readonly status: 'failed'; readonly failure: Failure }
-  /** The host stopped the call: nothing is said of it, and the draft is kept. */
+  /** The host stopped the call, perhaps after the write: the draft is kept. */
   | { readonly status: 'cancelled' };
 
 /** The answer of the action as a result, or undefined for an answer that is not the one the action declares. */

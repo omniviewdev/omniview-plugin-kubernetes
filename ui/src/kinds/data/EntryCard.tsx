@@ -86,6 +86,24 @@ export type EntryCardProps = {
 const NONE: ReadonlySet<string> = new Set();
 const ignore = (): void => undefined;
 
+/** A value the record does not hold: covered, with the size, and a press of Reveal where the page knows the Secret by its incarnation. */
+export function Covered({ entry, secret }: { readonly entry: Entry; readonly secret: SecretLink | undefined }) {
+  const masked: Extract<EnvValue, { readonly kind: 'masked' }> = secret === undefined
+    ? { kind: 'masked', size: entry.size }
+    : { kind: 'masked', size: entry.size, reveal: { kind: 'secret', route: secret.route, reference: secret.reference, key: entry.key, version: secret.version } };
+  return (
+    <CoveredValue
+      name={entry.key}
+      value={masked}
+      container="data"
+      readSecret={secret?.read}
+      overridden={false}
+      refused={secret?.refused ?? NONE}
+      onRefused={secret?.onRefused ?? ignore}
+    />
+  );
+}
+
 const STANDING_WORDS: Readonly<Record<Exclude<Standing, 'clean'>, string>> = {
   changed: 'Changed in the cluster',
   removed: 'Removed in the cluster',
@@ -169,15 +187,16 @@ export function EntryCard({ row, standing, problems, editing, busy, locked, cove
   const conflicted = standing !== 'clean' || item?.conflict === true;
   const state = removed ? 'removed' : conflicted ? 'conflict' : item === undefined || !changed ? undefined : item.origin === undefined ? 'new' : 'edited';
   const size = content === undefined ? (entry?.size ?? 0) : sizeOfContent(content);
-  // A value the record does not hold: covered, with the size, and a press of Reveal where the page knows the Secret by its incarnation.
-  const masked: Extract<EnvValue, { readonly kind: 'masked' }> | undefined =
-    covered && content === undefined && entry !== undefined
-      ? secret === undefined
-        ? { kind: 'masked', size: entry.size }
-        : { kind: 'masked', size: entry.size, reveal: { kind: 'secret', route: secret.route, reference: secret.reference, key: entry.key, version: secret.version } }
-      : undefined;
   const editable = locked === undefined && !removed;
-  const reasons = problems.filter((problem) => problem.id === id);
+  // A refused key is not said again in words: its mark and its two answers say it.
+  const reasons = problems.filter((problem) => problem.id === id && problem.kind !== 'conflict');
+  // Keep mine answers a refusal, which names the version it holds for. Before one, the person can only take the cluster's.
+  const answers = item === undefined || !conflicted ? null : (
+    <div className={styles.row}>
+      {item.conflict ? <Button size="compact" variant="secondary" disabledReason={locked} onClick={() => { ops.keepMine(id); }}>Keep mine</Button> : null}
+      <Button size="compact" variant="ghost" disabledReason={locked} onClick={() => { ops.revert(id); }}>Use cluster&apos;s</Button>
+    </div>
+  );
   // What stays covered until it is asked for, though the page holds it: a Secret's value that was read to be edited, and a private key wherever it is. The key that covers it again carries how often it changed and never the value.
   const guarded = content !== undefined && (covered || detection.blocks.some((block) => block.private));
   const guardedText = guarded ? (textOfContent(content) ?? base64Of(bytesOfContent(content))) : undefined;
@@ -246,17 +265,12 @@ export function EntryCard({ row, standing, problems, editing, busy, locked, cove
           )}
         </div>
       </div>
-      {removed ? null : (
+      {removed ? (item.conflict ? <div className={styles.body}>{answers}</div> : null) : (
         <div className={styles.body}>
           {reasons.map((reason) => (
             <span key={reason.kind} className={styles.problem} role="alert">{reason.message}</span>
           ))}
-          {conflicted && item !== undefined && !removed ? (
-            <div className={styles.row}>
-              <Button size="compact" variant="secondary" disabledReason={locked} onClick={() => { ops.keepMine(id); }}>Keep mine</Button>
-              <Button size="compact" variant="ghost" disabledReason={locked} onClick={() => { ops.revert(id); }}>Use cluster&apos;s</Button>
-            </div>
-          ) : null}
+          {answers}
           {editing && item !== undefined && editable ? (
             <EntryEditor
               item={item}
@@ -270,16 +284,8 @@ export function EntryCard({ row, standing, problems, editing, busy, locked, cove
                 <FileButton icon="arrow-up-from-line" onFiles={(files) => { ops.upload(id, files); }}>Replace with file</FileButton>
               }
             />
-          ) : masked !== undefined ? (
-            <CoveredValue
-              name={entry?.key ?? key}
-              value={masked}
-              container="data"
-              readSecret={secret?.read}
-              overridden={false}
-              refused={secret?.refused ?? NONE}
-              onRefused={secret?.onRefused ?? ignore}
-            />
+          ) : covered && content === undefined && entry !== undefined ? (
+            <Covered entry={entry} secret={secret} />
           ) : content !== undefined ? (
             guarded ? (
               <SensitiveValue

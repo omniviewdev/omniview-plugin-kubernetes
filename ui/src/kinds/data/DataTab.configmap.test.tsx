@@ -350,6 +350,50 @@ describe('the review and the save', () => {
     }));
   });
 
+  it('writes nothing on a second press of Save while a refused key is unanswered', async () => {
+    await edited();
+    served.update = { status: 'conflict', resourceVersion: '9', keys: ['greeting'] };
+    press('Save');
+    await waitFor(() => { expect(screen.getByText('1 key marked')).toBeInTheDocument(); });
+    const save = screen.getByRole('button', { name: 'Save' });
+    expect(save).toHaveAttribute('aria-disabled', 'true');
+    press('Save');
+    await act(async () => { await Promise.resolve(); });
+    expect(updates()).toHaveLength(1);
+  });
+
+  it('asks twice when two other writers get in one after the other', async () => {
+    const { store } = await edited();
+    served.update = { status: 'conflict', resourceVersion: '9', keys: ['greeting'] };
+    press('Save');
+    await waitFor(() => { expect(screen.getByText('1 key marked')).toBeInTheDocument(); });
+    press('Keep mine', card('greeting'));
+    served.update = { status: 'conflict', resourceVersion: '10', keys: ['greeting'] };
+    press('Save');
+    await waitFor(() => { expect(updates()).toHaveLength(2); });
+    await waitFor(() => { expect(store.read()?.version).toBe('10'); });
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveAttribute('aria-disabled', 'true');
+    press('Save');
+    served.update = { status: 'saved', resourceVersion: '11' };
+    press('Keep mine', card('greeting'));
+    press('Save');
+    await waitFor(() => { expect(updates()).toHaveLength(3); });
+    expect(updates()[2]?.input).toEqual(runtime.jsonToValue({
+      resourceVersion: '10',
+      changes: [{ op: 'set', key: 'greeting', encoding: 'text', value: 'bonjour', base: { encoding: 'text', value: 'hello' }, force: true }],
+    }));
+  });
+
+  it('compares with what the cluster holds now, after a key was refused', async () => {
+    const { again } = await edited();
+    served.update = { status: 'conflict', resourceVersion: '9', keys: ['greeting'] };
+    press('Save');
+    await waitFor(() => { expect(screen.getByText('1 key marked')).toBeInTheDocument(); });
+    again(configMapRecord({ data: { ...DATA, greeting: 'salut' }, binaryData: BINARY, version: '9' }));
+    press('Changes');
+    expect(within(screen.getByRole('dialog')).getByLabelText('Before').textContent).toBe('salut');
+  });
+
   it('gives the cluster\'s value back when the person chooses it over theirs', async () => {
     const { store } = await edited();
     served.update = { status: 'conflict', resourceVersion: '9', keys: ['greeting'] };
@@ -398,13 +442,11 @@ describe('the review and the save', () => {
     expect(screen.getByRole('button', { name: 'Save' })).not.toHaveAttribute('aria-disabled', 'true');
   });
 
-  it('says nothing, keeps the draft and lets it be saved again when the host cancelled the call', async () => {
+  it('says a cancelled save may have been written, keeps the draft and lets it be saved again', async () => {
     const { store } = await edited();
     run.mockResolvedValue({ status: 'cancelled' });
     press('Save');
-    await waitFor(() => { expect(updates()).toHaveLength(1); });
-    await act(async () => { await Promise.resolve(); });
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await waitFor(() => { expect(screen.getByRole('alert')).toHaveTextContent('It may have been saved.'); });
     expect(store.dirty()).toBe(true);
     expect(screen.getByRole('button', { name: 'Save' })).not.toHaveAttribute('aria-disabled', 'true');
   });

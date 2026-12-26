@@ -862,6 +862,7 @@ it('saves a kept value over the one it was shown, and leaves the typed text alon
   expect(printed('Changed underneath')).toHaveTextContent(/Open Changes.*Keep my value/);
   keepMine('/spec/containers');
   expect(sent()).toEqual([]);
+  fireEvent.click(screen.getByRole('button', { name: 'YAML' }));
   expect(source().value).toBe(typed);
   fireEvent.change(source(), { target: { value: `# mine\n${typed}` } });
   await act(async () => { save(); });
@@ -873,6 +874,18 @@ it('saves a kept value over the one it was shown, and leaves the typed text alon
     },
     expectedRevision: '18',
   }));
+});
+
+it('opens the comparison with the latest when a person keeps their value, so that the other one is seen', async () => {
+  const page = await mountEditor(<Page />);
+  editImage('local:2');
+  const typed = source().value;
+  present(record('remote:2', '18'));
+  page.rerender(<Page />);
+  save();
+  keepMine('/spec/containers');
+  expect(screen.getByLabelText('Original YAML')).toHaveTextContent('remote:2');
+  expect(screen.getByRole('textbox', { name: 'Latest Pod YAML comparison · cart-api' })).toHaveValue(typed);
 });
 
 it('asks again when a kept field changes once more', async () => {

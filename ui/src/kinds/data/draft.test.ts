@@ -234,8 +234,32 @@ describe('what the cluster has done meanwhile', () => {
     expect(standing(blind, data([covered('token', 5)], { version: '6' }), 'token')).toBe('changed');
   });
 
-  it('is clean for a key whose owner chose their value', () => {
-    expect(standing(keepMine(edited(), 'a'), data([text('a', 'ONE')], { version: '9' }))).toBe('clean');
+  it('is clean for a key whose owner chose their value, only while the cluster holds the version that answer named', () => {
+    const chosen = keepMine(markConflicts(edited(), ['a'], '9'), 'a');
+    expect(standing(chosen, data([text('a', 'ONE')], { version: '9' }))).toBe('clean');
+    expect(standing(chosen, data([text('a', 'two')], { version: '10' }))).toBe('changed');
+  });
+
+  it('asks again for a key that was forced and is refused once more', () => {
+    const chosen = keepMine(markConflicts(edited(), ['a'], '9'), 'a');
+    const refused = markConflicts(chosen, ['a'], '10');
+    expect(refused.items.get('a')).toMatchObject({ conflict: true, forced: false });
+  });
+
+  it('stops a save while a refused key is unanswered, and typing is no answer', () => {
+    const blind = setValue(openKey(begin(), 'token', undefined), 'token', textContent('new'));
+    const now = data([covered('token', 5)], { version: '9' });
+    const refused = markConflicts(blind, ['token'], '9');
+    expect(problemsOf(refused, now)).toMatchObject([{ id: 'token', kind: 'conflict' }]);
+    expect(problemsOf(setValue(refused, 'token', textContent('newer')), now)).toMatchObject([{ id: 'token', kind: 'conflict' }]);
+    expect(problemsOf(removeKey(refused, 'token', undefined), now)).toMatchObject([{ id: 'token', kind: 'conflict' }]);
+    expect(problemsOf(keepMine(refused, 'token'), now)).toEqual([]);
+  });
+
+  it('takes another name for a key the person added as their answer to a name that was taken', () => {
+    const { draft, id } = addKey(begin(), 'b', textContent('mine'));
+    const refused = markConflicts(draft, ['b'], '9');
+    expect(problemsOf(renameKey(refused, id, 'e'), CONFIG)).toEqual([]);
   });
 
   it('marks the keys the cluster refused, by the name they have in the cluster or the name they were given, and takes the version it holds', () => {

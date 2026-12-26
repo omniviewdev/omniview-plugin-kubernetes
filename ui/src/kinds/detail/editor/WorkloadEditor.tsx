@@ -464,7 +464,12 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
           <Button size="compact" disabledReason={saveReason} onClick={save}>Keep mine</Button>
         </>}
         {saveState.conflicts?.map((conflict) => (
-          <Button key={conflict.pointer} size="compact" onClick={() => { keepMine(store, conflict); }}>{`Keep my value: ${conflict.pointer}`}</Button>
+          <Button key={conflict.pointer} size="compact" onClick={() => {
+            keepMine(store, conflict);
+            // What is written over is seen: the comparison with the latest.
+            setView('review');
+            setAgainstLatest(true);
+          }}>{`Keep my value: ${conflict.pointer}`}</Button>
         ))}
         {saveState.offersStored !== true || live === undefined ? null : (
           <Button size="compact" onClick={() => {

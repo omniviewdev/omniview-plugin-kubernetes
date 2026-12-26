@@ -335,6 +335,39 @@ describe('editing a key', () => {
     }));
   });
 
+  it('writes nothing on a second press of Save over a key replaced without being read', async () => {
+    open();
+    await settled();
+    await press('Replace password without reading it', card('password'));
+    typeInto(within(card('password')).getByRole('textbox', { name: 'Value of password' }), 'typed-new-value');
+    served.update = { status: 'conflict', resourceVersion: '9', keys: ['password'] };
+    await press('Save');
+    await waitFor(() => { expect(screen.getByText('1 key marked')).toBeInTheDocument(); });
+    await press('Save');
+    expect(updates()).toHaveLength(1);
+  });
+
+  it('says in the changes that a refused key changed, offers to reveal it, and prints no value', async () => {
+    const { again } = open();
+    await settled();
+    await press('Edit password', card('password'));
+    fireEvent.change(within(card('password')).getByRole('textbox', { name: 'Value of password' }), { target: { value: 'rotated' } });
+    served.update = { status: 'conflict', resourceVersion: '9', keys: ['password'] };
+    await press('Save');
+    await waitFor(() => { expect(screen.getByText('1 key marked')).toBeInTheDocument(); });
+    again(secretRecord({ sizes: SIZES, version: '9' }));
+    await press('Changes');
+    const sheet = screen.getByRole('dialog');
+    expect(within(sheet).getByText('Changed in the cluster')).toBeInTheDocument();
+    expect(within(sheet).queryByRole('button', { name: 'Show values' })).not.toBeInTheDocument();
+    for (const value of [...sentinels, 'rotated']) {
+      expect(sheet.innerHTML).not.toContain(value);
+    }
+
+    await press(/^Reveal/u, sheet);
+    expect(reveals().at(-1)?.input).toEqual(runtime.jsonToValue({ key: 'password', resourceVersion: '9' }));
+  });
+
   it('says a key whose size is no longer the size that was read, and keeps the edit', async () => {
     const { again, store } = open();
     await settled();

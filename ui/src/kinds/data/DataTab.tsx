@@ -57,6 +57,8 @@ const FILTER_FROM = 8;
 type Outcome =
   | { readonly kind: 'saved' }
   | { readonly kind: 'conflict'; readonly keys: number }
+  /** The call was stopped, perhaps after it had reached the cluster. */
+  | { readonly kind: 'unconfirmed' }
   | { readonly kind: 'failed'; readonly failure: Failure }
   | { readonly kind: 'unread'; readonly why: string };
 
@@ -351,16 +353,15 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
               setOutcome({ kind: 'failed', failure: result.failure });
               break;
             case 'cancelled':
-              // The host stopped the call: nothing changed, the draft is kept and the person may save again.
+              // The draft is kept: a save over a write that did land is refused by the cluster.
+              setOutcome({ kind: 'unconfirmed' });
               break;
           }
         },
         (error: unknown) => {
           setSaving(false);
           const failure = failureOf(error);
-          if (failure.kind !== 'cancelled') {
-            setOutcome({ kind: 'failed', failure });
-          }
+          setOutcome(failure.kind === 'cancelled' ? { kind: 'unconfirmed' } : { kind: 'failed', failure });
         },
       );
   };
@@ -415,6 +416,7 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
           </Notice>
         ) : null}
         {outcome?.kind === 'failed' ? <Notice tone="error" live="alert" title={outcome.failure.message} dismiss={{ label: 'Dismiss', onDismiss: () => { setOutcome(undefined); } }} /> : null}
+        {outcome?.kind === 'unconfirmed' ? <Notice tone="warning" live="alert" title="It may have been saved." dismiss={{ label: 'Dismiss', onDismiss: () => { setOutcome(undefined); } }} /> : null}
         {outcome?.kind === 'unread' ? <Notice tone="warning" live="alert" title={outcome.why} dismiss={{ label: 'Dismiss', onDismiss: () => { setOutcome(undefined); } }} /> : null}
       </div>
       {shown.length === 0 ? (
@@ -450,7 +452,7 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
       ) : null}
       {viewing !== undefined ? <InspectedSheet pluginID={pluginID} record={record} sourceKey={viewing} object={reference.address.id} onClose={() => { setViewing(undefined); }} /> : null}
       {reviewing && draft !== undefined ? (
-        <ReviewSheet noun={spec.noun} items={reviewOf(draft, data)} covered={covered} onClose={() => { setReviewing(false); }} />
+        <ReviewSheet noun={spec.noun} items={reviewOf(draft, data)} covered={covered} secret={link} onClose={() => { setReviewing(false); }} />
       ) : null}
     </div>
   );
