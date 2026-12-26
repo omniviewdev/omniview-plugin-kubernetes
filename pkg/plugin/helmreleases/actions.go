@@ -24,7 +24,7 @@ const (
 
 // IsAction says that the module answers an action, and not the code that it replaces.
 func IsAction(id string) bool {
-	return id == compareAction || id == manifestAction || id == liveAction || id == affectedAction || id == healthAction || id == outsideAction || isChange(id)
+	return id == compareAction || id == manifestAction || id == liveAction || id == affectedAction || id == healthAction || id == outsideAction || id == lendAction || id == besideAction || isChange(id)
 }
 
 // readActions answer questions that need more than an address: which revisions, and which object.
@@ -38,7 +38,7 @@ func readActions() []sdkaction.Descriptor {
 	text := func(description string) sdkaction.SchemaProperty {
 		return sdkaction.SchemaProperty{Type: sdkaction.SchemaString, Description: description}
 	}
-	return []sdkaction.Descriptor{compareLive(), outsideWrites(), {
+	return append(besideDescriptors(), []sdkaction.Descriptor{compareLive(), outsideWrites(), {
 		ID: compareAction, Group: "inspection", Order: 90, Label: "Compare revisions", Description: "Compare two stored revisions field by field. Values that can be secret are hidden.",
 		Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectRead, Idempotent: true, DeadlineSeconds: 60,
 		Presentation: &sdkaction.Presentation{Agent: &never, Palette: &never},
@@ -65,7 +65,7 @@ func readActions() []sdkaction.Descriptor {
 		Scope: sdkaction.ScopeType, Effect: sdkaction.EffectRead, Idempotent: true, DeadlineSeconds: 60,
 		Presentation: &sdkaction.Presentation{Agent: &never, Palette: &never},
 		ParamsSchema: sdkaction.Schema{Properties: map[string]sdkaction.SchemaProperty{}, AdditionalProperties: &never}.Ptr(),
-	}}
+	}}...)
 }
 
 // checkHealth reads the workloads of the releases in a scope once, for a page of many clusters that follows none.
@@ -214,6 +214,16 @@ func runAction(ctx context.Context, c *Client, req resource.ActionRequest) (reso
 			return resource.Value{}, err
 		}
 		answer = masked.Fields()
+	case lendAction, besideAction:
+		var err error
+		if req.Action == lendAction {
+			answer, err = c.lend(ctx, req.Route.Connection, k, req.Input.Map)
+		} else {
+			answer, err = c.compareWith(ctx, req.Route.Connection, k, req.Input.Map["ticket"].String)
+		}
+		if err != nil {
+			return resource.Value{}, err
+		}
 	case affectedAction:
 		var err error
 		if answer, err = c.operations.Affected(ctx, c.from, k, req.Input.Map["plan"].String); err != nil {

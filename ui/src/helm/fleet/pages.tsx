@@ -1,15 +1,17 @@
 import { LoadingBody } from '@omniviewdev/kit';
-import type { CustomPageContextV1, CustomPageV1 } from '@omniviewdev/runtime/ui/pages/v1';
+import type { CustomPageContextV1, CustomPageV1, SetParamsOptionsV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useMemo } from 'react';
 
 import { isEnvironment, useIdentities } from '../host';
 import { useLayout } from '../pages';
-import { ALL_RELEASES_PAGE, UPDATES_PAGE, VERSIONS_PAGE } from '../releases';
+import { ALL_RELEASES_PAGE, COMPARE_PAGE, UPDATES_PAGE, VERSIONS_PAGE } from '../releases';
 import { written } from '../useRelease';
 import type { Params } from '../views/facts';
 
+import { placeIn } from './beside';
 import { useChoices } from './choices';
 import { useFleet } from './clusters';
+import { Compare } from './compare';
 import { useHealthCheck } from './health';
 import { useHolds } from './holds';
 import { homesIn, pairsOf, type Pair } from './newer';
@@ -23,7 +25,7 @@ type PageProps = { readonly context: CustomPageContextV1 };
 function usePage({ plugin, connections, route: { params }, setParams }: CustomPageContextV1) {
   const fleet = useFleet(plugin, connections), { clusters, now } = fleet;
   const rows = useMemo(() => fleetRows(clusters, now), [clusters, now]);
-  return { plugin, fleet, rows, params, setParams: (next: Params) => { setParams(written({ ...params, ...next })); } };
+  return { plugin, fleet, rows, params, setParams: (next: Params, options?: SetParamsOptionsV1) => { const all = written({ ...params, ...next }); if (options) setParams(all, options); else setParams(all); } };
 }
 
 /** The same charts are the same question, however often a cluster says something new. */
@@ -55,9 +57,23 @@ function UpdatesPage({ context }: PageProps) {
   return <>{page.fleet.readers}{!waiting && holds.waiting && <LoadingBody label="Chart updates" columns={2} />}{!waiting && !holds.waiting && <Updates {...page} {...sources} holds={holds} layout={layout} />}</>;
 }
 
+function ComparePage({ context }: PageProps) {
+  const page = usePage(context), { plugin, params, fleet: { clusters } } = page, key = JSON.stringify([placeIn(params, 'one'), placeIn(params, 'other')]);
+  // Only the two namespaces are asked how their releases are, and not two whole clusters.
+  const two = useMemo(() => (JSON.parse(key) as readonly (ReturnType<typeof placeIn> | null)[]).flatMap((place, _, all) => {
+    const cluster = place && clusters.find(({ id }) => id === place.cluster);
+    return cluster && place ? [{ ...cluster, only: [...new Set(all.flatMap(other => other?.cluster === place.cluster ? [other.namespace] : []))].join(', ') }] : [];
+  }).filter((cluster, at, all) => all.findIndex(({ id }) => id === cluster.id) === at), [clusters, key]);
+  const health = useHealthCheck(plugin, two, true);
+  return <>{page.fleet.readers}{health.readers}<Compare {...page} health={health} /></>;
+}
+
 /** The pages of all clusters by their ids. They are read in no connection, so that no cluster is chosen for the person and none is connected. */
 export const fleetPages = {
   [ALL_RELEASES_PAGE]: { kind: 'custom', scope: 'plugin', title: 'All Helm releases', icon: 'package', layout: 'pane', Body: AllReleasesPage },
   [VERSIONS_PAGE]: { kind: 'custom', scope: 'plugin', title: 'Chart versions', icon: 'list-ordered', layout: 'pane', Body: VersionsPage },
+  [COMPARE_PAGE]: { kind: 'custom', scope: 'plugin', title: 'Compare releases', icon: 'git-compare', layout: 'pane', Body: ComparePage,
+    // Two tabs of it are told apart by their pair, which the page keeps in its address.
+    definition: { kind: 'Comparison', tile: { icon: 'git-compare', tone: 'blue' }, identity: { name: 'pair' }, list: { page: ALL_RELEASES_PAGE, label: 'All Helm releases' } } },
   [UPDATES_PAGE]: { kind: 'custom', scope: 'plugin', title: 'Chart updates', icon: 'arrow-up', layout: 'pane', Body: UpdatesPage },
 } as const satisfies Readonly<Record<string, CustomPageV1>>;

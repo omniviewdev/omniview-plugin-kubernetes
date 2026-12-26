@@ -175,6 +175,20 @@ func TestAHelmChangeDoesNotStartOnClientsThatMayNotWrite(t *testing.T) {
 	assert.Equal(t, 1, changes)
 }
 
+// Another connection of the plugin reads a release through this one only while the login that lent it is the one that is open.
+func TestAHelmLeaseIsOfTheClientsThatAskedForIt(t *testing.T) {
+	f := newScopeWatchFixture(t)
+	var reads int
+	read := func(ctx context.Context) error { reads++; return ctx.Err() }
+	require.NoError(t, (&helmConnection{newModuleCluster(f.provider, f.client, scopeWatchRoute.Connection), "session"}).Lease(t.Context(), read))
+
+	require.Error(t, (&helmConnection{newModuleCluster(f.provider, newScopeWatchFixture(t).client, scopeWatchRoute.Connection), "session"}).Lease(t.Context(), read))
+	_, err := f.provider.StopConnection(t.Context(), scopeWatchRoute.Connection)
+	require.NoError(t, err)
+	require.Error(t, (&helmConnection{newModuleCluster(f.provider, f.client, scopeWatchRoute.Connection), "session"}).Lease(t.Context(), read))
+	assert.Equal(t, 1, reads)
+}
+
 // recordingAPI is an API server that records the requests it gets.
 type recordingAPI struct {
 	*httptest.Server

@@ -19,7 +19,7 @@ func installedCharts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := NewClient(from, NewOperations())
+	c := NewClient(from, NewOperations(), NewLoans())
 	held := func(all, known bool, count int) bool {
 		t.Helper()
 		synctest.Wait() // The requests of an open list have come.

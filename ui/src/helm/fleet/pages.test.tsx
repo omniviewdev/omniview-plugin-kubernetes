@@ -67,6 +67,13 @@ vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
       signal?.addEventListener('abort', () => { host.runs.push(`stopped ${route.connection}`); });
       return host.health[route.connection] === undefined ? new Promise(() => undefined) : jsonToValue(host.health[route.connection] as never);
     }
+    if (action === 'helm.release.lend' || action === 'helm.release.compare-with') {
+      const asked = `${action.split('.').at(-1)} ${route.connection} ${JSON.stringify(valueToJSON(input))}`;
+      host.runs.push(asked);
+      const answer = host.health[action];
+      if (answer instanceof Error) throw answer;
+      return answer === undefined ? new Promise(() => undefined) : jsonToValue(answer as never);
+    }
     host.calls.push({ action, connection: route.connection, charts: (valueToJSON(input) as { charts: unknown }).charts });
     return jsonToValue({ sources: host.sources } as never);
   },
@@ -778,4 +785,153 @@ it('ends a hold by the newest revision that is deployed, also where a failed one
   const r4 = [ownOf({ revision: 4, version: '1.1.0' })];
   await ownHolds(r4[0], r4);
   expect(host.held['helm-holds.v1']).toEqual({ version: 1, entries: {} });
+});
+
+const sides = { cluster: 'eu', namespace: 'shop', name: 'checkout', toCluster: 'us', toNamespace: 'shop', toName: 'checkout' };
+const compared = (more: Row = {}) => ({
+  metadata: { namespace: 'shop', name: 'checkout' }, with: { namespace: 'shop', name: 'checkout' }, ownNames: 12, withheld: '',
+  from: { revision: 3, status: 'deployed', chart: 'web', chartVersion: '1.0.0', appVersion: '7', updated: '2026-12-24T10:00:00Z' }, to: { revision: 2, status: 'deployed', chart: 'web', chartVersion: '0.9.0', appVersion: '6', updated: '2026-12-20T10:00:00Z' },
+  values: { state: 'known', value: { fields: [{ path: 'replicaCount', change: 'differs', hidden: true }], moreFields: 0 } },
+  manifest: { state: 'known', value: { added: 1, removed: 0, differs: 1, unidentified: false, moreObjects: 0, objects: [
+    { change: 'added', hook: false, apiVersion: 'v1', kind: 'Service', namespace: '', name: 'only', fields: [], moreFields: 0 },
+    { change: 'differs', hook: false, apiVersion: 'apps/v1', kind: 'Deployment', namespace: '', name: 'checkout', fields: [{ path: 'spec.replicas', change: 'differs', hidden: false, from: '2', to: '6' }], moreFields: 0 },
+  ] } }, ...more,
+});
+
+it('puts two releases of two clusters side by side, by a ticket that the first one gives', async () => {
+  const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected'));
+  host.rows.us = [release('checkout', { status: 'failed', revision: 3, chartVersion: '1.1.0' })];
+  Object.assign(host.health, { 'helm.release.lend': { ticket: 'T' }, 'helm.release.compare-with': compared() });
+  open('helm-compare', connections.handle, sides);
+  await answers(); settle(); await answers();
+  // The page hands on a ticket and nothing of the release.
+  expect(host.runs.filter(run => !run.startsWith('helm.'))).toEqual(['lend eu {"connection":"us","namespace":"shop","name":"checkout"}', 'compare-with us {"ticket":"T"}']);
+  // The versions are those of the revision that runs, and not of the one that failed.
+  expect(lines().slice(0, 2)).toEqual(['Chartweb 1.0.0web 0.9.0', 'App76']);
+  expect(said()).toMatch(/Service only.*Missing.*Present.*Deployment checkout.*spec\.replicas.*2.*6/);
+  expect(said()).toContain('Values 1 · Objects 2 · 12 own names');
+  expect(said()).not.toContain('Same');
+  expect(connections.connected).toEqual([]);
+});
+
+it('says Same only where all of both was compared', async () => {
+  const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected')), same = { values: { state: 'known', value: { fields: [], moreFields: 0 } }, manifest: { state: 'known', value: { added: 0, removed: 0, differs: 0, unidentified: false, objects: [], moreObjects: 0 } } };
+  const read = async (more: Row) => { cleanup(); Object.assign(host.health, { 'helm.release.lend': { ticket: 'T' }, 'helm.release.compare-with': compared({ to: { ...compared().to, revision: 3, chartVersion: '1.0.0', appVersion: '7' }, ...same, ...more }) }); open('helm-compare', connections.handle, sides); await answers(); settle(); await answers(); return said(); };
+  expect(await read({})).toContain('Same');
+  for (const more of [{ values: { state: 'unknown', reason: 'Too large.' } }, { manifest: { state: 'unknown', reason: 'Too large.' } }, { withheld: 'Part of it.' }, { manifest: { ...same.manifest, value: { ...same.manifest.value, unidentified: true } } }]) expect(await read(more)).not.toContain('Same');
+  // An answer about another release is none.
+  expect(await read({ with: { namespace: 'shop', name: 'other' } })).toContain('Answer not verified');
+});
+
+it('says which side is not read, and compares nothing with a cluster that is away', async () => {
+  const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'disconnected'));
+  open('helm-compare', connections.handle, sides);
+  await answers(); settle(); await answers();
+  expect(said()).toContain('us / shopNot connectedConnect');
+  expect(host.runs.filter(run => !run.startsWith('helm.'))).toEqual([]);
+  expect(connections.connected).toEqual([]);
+});
+
+it('asks for the other release, those of the same chart first', async () => {
+  const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected'));
+  host.rows = { eu: [release('checkout'), release('zeta', { chart: 'other' })], us: [release('alpha', { chart: 'other' }), release('web')] };
+  const page = open('helm-compare', connections.handle, { cluster: 'eu', namespace: 'shop', name: 'checkout' });
+  await answers();
+  expect(lines()).toHaveLength(3);
+  expect(lines()[0]).toContain('web');
+  fireEvent.click(screen.getByRole('button', { name: 'web' }));
+  expect(page.setParams).toHaveBeenCalledWith({ cluster: 'eu', namespace: 'shop', name: 'checkout', toCluster: 'us', toNamespace: 'shop', toName: 'web', pair: 'checkout / web' }, { history: 'push' });
+});
+
+it('names the tab by its pair, and makes the swap a step for Back', async () => {
+  const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected')), page = open('helm-compare', connections.handle, sides);
+  await answers();
+  expect(fleetPages['helm-compare'].definition.identity.name).toBe('pair');
+  expect(page.setParams.mock.calls).toEqual([[{ ...sides, pair: 'checkout: eu / us' }]]);
+  page.with({ ...sides, pair: 'checkout: eu / us' });
+  fireEvent.click(screen.getByRole('button', { name: 'Swap' }));
+  expect(page.setParams).toHaveBeenLastCalledWith({ cluster: 'us', namespace: 'shop', name: 'checkout', toCluster: 'eu', toNamespace: 'shop', toName: 'checkout', pair: 'checkout: us / eu' }, { history: 'push' });
+});
+
+it('says each reason why a release is not there by its own word', async () => {
+  const read = async (more: Record<string, string>, rows?: Row[]) => { cleanup(); if (rows) host.rows.us = rows; open('helm-compare', connectionsOf(connection('eu', 'connected'), connection('us', 'connected')).handle, { ...sides, ...more }); await answers(); settle(); return said(); };
+  expect(await read({ toCluster: 'gone' })).toContain('gone / shopUnknown connection');
+  expect(await read({ toName: 'nobody' })).toContain('us / shopNot found');
+  expect(host.runs.filter(run => !run.startsWith('helm.'))).toEqual([]);
+  host.phase.us = { truncated: true } as never;
+  expect(await read({ toName: 'nobody' })).toContain('us / shopNot read');
+});
+
+it('keeps the last result with its age when a cluster goes away, and says when a release was removed', async () => {
+  const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected'));
+  Object.assign(host.health, { 'helm.release.lend': { ticket: 'T' }, 'helm.release.compare-with': compared() });
+  open('helm-compare', connections.handle, sides);
+  await answers(); settle(); await answers();
+  expect(said()).toContain('Values 1 · Objects 2');
+  connections.tell(connection('eu', 'connected'), connection('us', 'disconnected'));
+  await answers(); settle();
+  expect(said()).toContain('us / shopNot connectedConnect');
+  expect(said()).toMatch(/ s ago · Values 1 · Objects 2/);
+  expect(screen.queryByRole('button', { name: 'Compare again' })).toBeNull();
+  expect(connections.connected).toEqual([]);
+  fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+  await answers();
+  expect(connections.connected).toEqual(['us']);
+  expect(said()).toContain('No route to host');
+  // It is back. Until it answers, the result is still the old one.
+  delete host.health['helm.release.compare-with'];
+  connections.tell(connection('eu', 'connected'), connection('us', 'connected'));
+  await answers(); settle(); await answers();
+  expect(said()).toMatch(/Comparing.* ago · Values 1|ago · Values 1.*Comparing/);
+  connections.tell(connection('eu', 'connected'), connection('us', 'disconnected'));
+  // It is back, and the release is not.
+  host.rows.us = [release('other')];
+  connections.tell(connection('eu', 'connected'), connection('us', 'connected'));
+  await answers(); settle(); await answers();
+  expect(said()).toContain('us / shopRemoved');
+  expect(said()).toContain('Values 1 · Objects 2');
+  // The login is gone, and with it what it read.
+  connections.tell(connection('eu', 'connected'), connection('us', 'unauthorized'));
+  await answers(); settle();
+  expect(said()).toContain('us / shopNeeds sign-in');
+  expect(said()).not.toContain('Values 1');
+});
+
+it('waits for no comparison without an end, and keeps the last one', async () => {
+  const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected'));
+  Object.assign(host.health, { 'helm.release.lend': { ticket: 'T' }, 'helm.release.compare-with': compared() });
+  open('helm-compare', connections.handle, sides);
+  await answers(); settle(); await answers();
+  delete host.health['helm.release.compare-with'];
+  fireEvent.click(screen.getByRole('button', { name: 'Compare again' }));
+  await answers();
+  expect(said()).toContain('Values 1 · Objects 2');
+  act(() => { vi.advanceTimersByTime(61_000); });
+  await answers();
+  expect(said()).toContain('No answerRetry');
+  expect(said()).toMatch(/(1 min|\d+ s) ago · Values 1 · Objects 2/);
+});
+
+it('reads the health again for another revision', async () => {
+  const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected'));
+  open('helm-compare', connections.handle, sides);
+  await answers(); settle(); await answers();
+  const checks = () => host.runs.filter(run => run === 'helm.releases.health us').length, before = checks();
+  expect(before).toBe(1);
+  host.rows = { ...host.rows, us: [release('checkout', { revision: 9 })] };
+  act(() => { for (const reader of host.readers) reader(); });
+  await answers(); settle(); await answers();
+  expect(checks()).toBe(2);
+});
+
+it('looks again at an upgrade that goes on, and not for ever', async () => {
+  const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected')), healthy = (word: string, revision: number) => ({ at: now, silent: [], missed: '', releases: [{ namespace: 'shop', name: 'checkout', revision, health: { state: 'known', value: { word } } }] });
+  host.rows.us = [release('checkout', { revision: 9 })];
+  Object.assign(host.health, { eu: healthy('ready', 3), us: healthy('progressing', 9) });
+  open('helm-compare', connections.handle, sides);
+  await answers(); settle(); await answers(); settle(); await answers();
+  const checks = () => host.runs.filter(run => run === 'helm.releases.health us').length;
+  expect(said()).toContain('Progressing');
+  for (let turn = 0; turn < 20; turn += 1) { act(() => { vi.advanceTimersByTime(10_000); }); await answers(); settle(); await answers(); settle(); }
+  expect(checks()).toBe(13);
 });

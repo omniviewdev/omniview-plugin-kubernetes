@@ -51,6 +51,8 @@ type Comparison struct {
 	MoreObjects                    int
 	Values                         manifests.FieldList
 	NotesDiffer                    bool
+	// OwnNames counts the places where each of two releases says its own name, which is no difference: see Beside.
+	OwnNames int
 }
 
 func (c Comparison) Object() map[string]any {
@@ -194,6 +196,10 @@ func (r *Reader) Compare(ctx context.Context, namespace, name string, from, to i
 	if err != nil {
 		return Comparison{}, err
 	}
+	return compareOpened(ctx, k, &older, &newer)
+}
+
+func compareOpened(ctx context.Context, k Key, older, newer *opened) (Comparison, error) {
 	m := manifests.Masker{Closed: older.unidentified || newer.unidentified}
 	left := maxCompareFields
 	out := Comparison{
@@ -215,7 +221,7 @@ func (r *Reader) Compare(ctx context.Context, namespace, name string, from, to i
 		manifests.CompareNames(&out.Values, ValueTold, older.values, newer.values)
 	}
 	if out.ManifestProblem == "" {
-		out.compareManifests(ctx, m, &older, &newer, &left)
+		out.compareManifests(ctx, m, older, newer, &left)
 	}
 	if ctx.Err() != nil {
 		return Comparison{}, ctx.Err()

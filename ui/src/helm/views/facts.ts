@@ -374,6 +374,8 @@ export type ReleaseAct = {
   readonly recover?: (() => void) | undefined;
   readonly install?: (() => void) | undefined;
   readonly uninstall?: (() => void) | undefined;
+  /** Puts another release beside this one. */
+  readonly compareWith?: (() => void) | undefined;
   /** Shows the stored text of one object of the newest manifest. With `changed`, of both revisions that the history compares. */
   readonly openManifest?: ((id: ObjectId, changed?: boolean) => void) | undefined;
 };

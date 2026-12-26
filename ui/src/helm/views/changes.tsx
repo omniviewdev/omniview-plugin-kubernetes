@@ -40,20 +40,23 @@ export function ChangeLine({ change }: { readonly change: Known<ChangeSet> }) {
   return parts.length ? parts.map(({ id, part }, index) => <Fragment key={id}>{index > 0 && ' · '}{part}</Fragment>) : <Text tone="muted">No changes</Text>;
 }
 
+/** An object that only one of two releases has. A revision after another one adds or removes it. */
+const present = (rows: readonly Row[]) => rows.map((row): Row => row.object && !row.path && row.object.change !== 'differs' ? { ...row, from: word(row.object.change === 'added' ? 'Missing' : 'Present'), to: word(row.object.change === 'added' ? 'Present' : 'Missing') } : row);
+
+type PlaceTableProps = { readonly change: ChangeSet } & ({ readonly to: number; readonly act: ReleaseAct; readonly titles?: undefined } | { /** Two releases, and not two revisions of one. */ readonly titles: readonly [string, string]; readonly to?: undefined; readonly act?: undefined });
 /** Every place that differs, of every object, in one list. */
-export function PlaceTable({ change, to, act }: { readonly change: ChangeSet; readonly to: number; readonly act: ReleaseAct }) {
-  const { against } = change;
-  const { openManifest } = act;
-  const rows = useMemo(() => rowsOf(change), [change]);
+export function PlaceTable({ change, to, act, titles }: PlaceTableProps) {
+  const [before, after] = titles ?? [rev(change.against), rev(to)], openManifest = act?.openManifest;
+  const rows = useMemo(() => titles ? present(rowsOf(change)) : rowsOf(change), [change, titles]);
   const columns = useMemo((): readonly DataTableColumn<Row>[] => {
     return [
-      fieldColumn(), sideColumn('from', rev(against), ({ from }) => from), sideColumn('to', rev(to), row => row.to, true),
+      fieldColumn(), sideColumn('from', before, ({ from }) => from), sideColumn('to', after, row => row.to, true),
       ...(openManifest ? [{ id: 'open', header: 'Stored text', hideHeader: true, fit: 'fixed', width: 40,
         cell: ({ object, label }: Row) => object && <IconButton icon="file-diff" size="row" label={`Stored text of ${label}`} onClick={() => { openManifest(object.id, true); }} /> } satisfies DataTableColumn<Row>] : []),
     ];
-  }, [against, to, openManifest]);
+  }, [before, after, openManifest]);
   // Only a whole comparison says that nothing differs.
   if (!rows.length) return isSame(change) ? <Stack pad={12}><Text tone="muted">No changes</Text></Stack> : null;
-  return <DataTable label={`Places that differ, ${rev(against)} and ${rev(to)}`} rows={rows} columns={columns} getRowKey={row => row.id} lines={2} maxHeight={320}
+  return <DataTable label={`Places that differ, ${before} and ${after}`} rows={rows} columns={columns} getRowKey={row => row.id} lines={2} maxHeight={titles ? 520 : 320}
     onRowActivate={({ object }) => { if (object) openManifest?.(object.id, true); }} />;
 }

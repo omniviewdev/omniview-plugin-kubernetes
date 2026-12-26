@@ -4,7 +4,7 @@ import { useLayoutEffect, useMemo, useSyncExternalStore } from 'react';
 import { CHART_PAGE, CHARTS_PAGE, CLUSTER_CHARTS_PAGE } from './charts/model';
 import { COMPARE_CHARTS_PAGE } from './charts/picks';
 import { ALL_NAMESPACES, homeIn, isLandingPage, useChosenConnection, useNamespaceScope } from './host';
-import { ALL_RELEASES_PAGE, INSTALL_PAGE, RELEASE_PAGE, RELEASE_VISUAL, releasePages, RELEASES_PAGE, UPDATES_PAGE, VERSIONS_PAGE } from './releases';
+import { ALL_RELEASES_PAGE, COMPARE_PAGE, INSTALL_PAGE, RELEASE_PAGE, RELEASE_VISUAL, releasePages, RELEASES_PAGE, UPDATES_PAGE, VERSIONS_PAGE } from './releases';
 import { clusterEntries, summaryOf, useHelm, useHelmClosed, useLooks, type Looks, type Told } from './sidebar';
 import { SOURCES_PAGE } from './sources/facts';
 import type { ReleaseName } from './views/facts';
@@ -31,7 +31,7 @@ const groups: readonly Group[] = [
 const pages: ReadonlySet<string> = new Set([RELEASES_PAGE, RELEASE_PAGE, ALL_RELEASES_PAGE, VERSIONS_PAGE, UPDATES_PAGE, CHARTS_PAGE, SOURCES_PAGE]);
 
 /** Whether a page of Helm is read in no connection. */
-export const isPluginPage = (page: string): boolean => [ALL_RELEASES_PAGE, VERSIONS_PAGE, UPDATES_PAGE, CHARTS_PAGE, CHART_PAGE, COMPARE_CHARTS_PAGE, SOURCES_PAGE].includes(page);
+export const isPluginPage = (page: string): boolean => [ALL_RELEASES_PAGE, VERSIONS_PAGE, COMPARE_PAGE, UPDATES_PAGE, CHARTS_PAGE, CHART_PAGE, COMPARE_CHARTS_PAGE, SOURCES_PAGE].includes(page);
 
 const treeOf = (told: Told | undefined, inCluster: boolean, open?: ReleaseName, looks?: Looks): readonly SidebarNodeV1[] => groups.flatMap(({ entries, everywhere, ...group }) => {
   // The catalog of an open cluster stays in it.

@@ -14,7 +14,7 @@ import { copyLater, MAX_NAMESPACE_READS, NoClipboard, namespacesOf as namesIn, u
 import { usePlan, type Subject } from './operate';
 import { COMPARE_LIVE, liveDiffOf, runOfRelease } from './operations';
 import { comparisonOf } from './record';
-import { compareOf, INSTALL_PAGE, listOf, projection, RECOVERY_PAGE, RELEASE_PAGE, RELEASE_VISUAL, RELEASES_PAGE, releasesNamed, releaseTarget, ROLLBACK_PAGE, RUN_PAGE, UPGRADE_PAGE } from './releases';
+import { compareOf, COMPARE_PAGE, INSTALL_PAGE, listOf, projection, RECOVERY_PAGE, RELEASE_PAGE, RELEASE_VISUAL, RELEASES_PAGE, releasesNamed, releaseTarget, ROLLBACK_PAGE, RUN_PAGE, UPGRADE_PAGE } from './releases';
 import { strangerIn } from './live';
 import { listReading, missingOf, namespacesOf } from './snapshot';
 import { useAsked, useRows, useRun } from './source';
@@ -192,7 +192,7 @@ export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks
     ...(openPage ? {
       rollback: (to, repair) => { openPage({ page: ROLLBACK_PAGE, params: { ...release, to: rev(to), ...(repair ? { repair: '1' } : {}) } }); },
       upgrade: to => { if (to) pressChart(to); openPage({ page: UPGRADE_PAGE, params: upgradeParams(release, to) }); },
-      uninstall: () => { askUninstall(release); },
+      uninstall: () => { askUninstall(release); }, compareWith: id ? () => { openPage({ page: COMPARE_PAGE, params: written({ cluster: id, ...release }) }); } : undefined,
       openRun: shown ? () => { openPage({ page: RUN_PAGE, params: release }); } : undefined,
       recover: facts.pending?.stuck ? () => { openPage({ page: RECOVERY_PAGE, params: release }); } : undefined,
     } : {}),

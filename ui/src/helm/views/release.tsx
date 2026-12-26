@@ -49,6 +49,7 @@ function commandsOf(facts: ReleaseFacts, act: ReleaseAct, onOverview: boolean): 
     ...(hooks ? [{ id: 'hooks', icon: 'workflow', label: 'Hooks', onSelect: sheet('hooks') } as const] : []),
     ...(act.openManifest ? [{ id: 'manifest', icon: 'file-code', label: 'Stored manifest', onSelect: sheet('manifest') } as const] : []),
     ...(deployed && compareLive ? [{ id: 'live', icon: 'file-diff', label: 'Compare with live', onSelect: () => { compareLive(); } } as const] : []),
+    ...(act.compareWith ? [{ id: 'other', icon: 'git-compare', label: 'Compare with…', onSelect: act.compareWith } as const] : []),
     { id: 'record', icon: 'database', label: 'Release record', onSelect: sheet('record') },
   ];
   const disabled = busy ?? (pending ? `${rev(head.number)} has no result` : undefined), noUpgrade = cannotUpgrade(head) ?? disabled;
