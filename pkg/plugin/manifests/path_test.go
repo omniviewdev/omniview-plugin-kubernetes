@@ -12,6 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/cluster"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/kubetest"
 )
 
@@ -29,6 +30,8 @@ type path struct {
 	news    chan struct{}
 	set     manifests.Set
 	fresh   bool
+	// namespaces are the ones of a list that somebody holds. Without it nobody knows them.
+	namespaces []string
 }
 
 func newPath(t testing.TB, deny string) *path {
@@ -82,6 +85,13 @@ func (p *path) open(ctx context.Context) {
 	from, err := kubetest.Connect(p.server.Config)
 	if err != nil {
 		p.Fatal(err)
+	}
+	if p.namespaces != nil {
+		var held []*unstructured.Unstructured
+		for _, name := range p.namespaces {
+			held = append(held, &unstructured.Unstructured{Object: fields{"metadata": fields{"name": name}}})
+		}
+		from.Share(cluster.Query{Kind: cluster.Kind{Resource: "namespaces"}}, held...)
 	}
 	p.session = manifests.OpenSession(ctx, from, func(int) time.Duration { return time.Millisecond }, func() {
 		select {
@@ -154,6 +164,7 @@ func TestThePathOfASet(t *testing.T) { synctest.Test(t, thePath) }
 func thePath(t *testing.T) {
 	p := newPath(t, "")
 	p.put("Deployment", "web", "", deployment("web", container(variable("API_URL", "http://user:"+canary+"@api/"+canary), variable("DB", "db.shop.svc:5432"), variable("GONE", "gone.shop.svc"), variable("FAR", "far.other.svc"), variable("NEAR", "near.other:80"), variable("PUBLIC", "http://example.com"), variable("ROLE", "db"), variable("API_TOKEN", "http://secretly"))))
+	p.namespaces = []string{"shop", "other"}
 	p.put("Deployment", "api", "", deployment("api", container(variable("WEB_HOST", "web:80")))) // Both name each other.
 	p.put("Service", "web", "", service("web"))
 	p.put("Service", "api", "", service("api"))
@@ -256,7 +267,8 @@ func TestAVariableThatIsCalledAHostNamesAService(t *testing.T) {
 func TestAHostWithItsNamespaceIsLookedForThere(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := newPath(t, "")
-		p.put("Deployment", "web", "", deployment("web", container(variable("DB_HOST", "db.data"), variable("GONE_HOST", "gone.data"), variable("FAR_HOST", "far.other"), variable("MAIL_HOST", "example.com"))))
+		p.put("Deployment", "web", "", deployment("web", container(variable("DB_HOST", "db.data"), variable("GONE_HOST", "gone.data"), variable("FAR_HOST", "far.prod"), variable("MAIL_HOST", "example.com"))))
+		p.namespaces = []string{"shop", "data", "prod"}
 		p.put("Service", "web", "", service("web"))
 		p.set.Objects = append(p.set.Objects, manifests.Planned{Object: manifests.Object{APIVersion: "v1", Kind: "Service", Namespace: "data", Name: "front"}})
 		for _, name := range []string{"front", "db"} {
@@ -267,6 +279,17 @@ func TestAHostWithItsNamespaceIsLookedForThere(t *testing.T) {
 		if got := p.says(t, `{"field":"containers[app].env[DB_HOST]","kind":"Service","name":"db","named":true,"namespace":"data"}`, `"unreadServices":1`); strings.Contains(got, `"gone"`) {
 			t.Error(got)
 		}
+	})
+}
+
+// Only the names of the namespaces tell `db.prod` from `example.com`. Without them nobody says that nothing is there.
+func TestAHostOfTwoPartsIsUnreadWhereNobodyKnowsTheNamespaces(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPath(t, "")
+		p.put("Deployment", "web", "", deployment("web", container(variable("DB_HOST", "db.prod"), variable("MAIL_HOST", "example.com"))))
+		p.open(t.Context())
+		defer p.session.Close()
+		p.says(t, `"unreadServices":2`)
 	})
 }
 

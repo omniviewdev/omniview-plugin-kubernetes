@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/net/publicsuffix"
 	"k8s.io/apimachinery/pkg/labels"
 
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/cluster"
@@ -349,10 +348,10 @@ func (a *address) at(names []string) bool {
 	return false
 }
 
-// public says that a name of two parts is more likely one of the internet, such as example.com.
-func (a address) public() bool {
-	_, listed := publicsuffix.PublicSuffix(a.name + "." + a.namespace)
-	return listed && !a.full && a.namespace != ""
+// elsewhere says that an address leads out of this cluster: `example.com` reads like `db.data`, and only the names of
+// the namespaces tell one from the other. Where nobody holds them it answers false.
+func (b *board) elsewhere(found address) bool {
+	return !found.full && found.namespace != "" && b.from.Holds(cluster.Query{Kind: namespaceKind}) && b.from.Held(cluster.Ref{Kind: namespaceKind, Name: found.namespace}) == nil
 }
 
 // service answers the Service that an address leads to. unread says that nobody can tell whether there is one.
@@ -362,7 +361,7 @@ func (b *board) service(found address, home string, own labels.Set) (_ Use, is, 
 	service, there, g := b.find(serviceKind, Key{out.Namespace, out.Name})
 	switch {
 	case !g.none():
-		return out, found.full, !found.full && !found.public()
+		return out, found.full, !found.full && !b.elsewhere(found)
 	case !there:
 		out.Missing = true
 		return out, found.full, false
