@@ -138,6 +138,7 @@ echo '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","s
 	require.NoError(t, err)
 	require.Equal(t, types.ConnectionStatusPending, status.Status, "nobody has to sign in yet, and the cluster is not away")
 	require.Equal(t, "Logging in", status.Error)
+	require.Equal(t, "Logging in", status.Details, "the host reads it")
 }
 
 func TestAnotherLoginInTheKubeconfigSaysWhatHelps(t *testing.T) {
@@ -199,7 +200,7 @@ func TestAStopGetsPastALoginProgramThatNeverEnds(t *testing.T) {
 			require.NoError(t, f.start(ctx))
 			require.NoError(t, f.list(ctx))
 			require.Less(t, time.Since(began), 30*time.Second)
-			<-held
+			_ = <-held // Whoever waited is told something, and does not wait for good.
 		})
 	}
 }

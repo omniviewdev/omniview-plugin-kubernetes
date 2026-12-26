@@ -78,6 +78,7 @@ func (w *loginWorld) login() *login {
 		return l
 	}
 	l.renew = w.run
+	l.end = func() {} // The run ends as the test says.
 	l.ready = func() (string, bool, error) {
 		if w.held == "" || w.over {
 			header, err := w.run()

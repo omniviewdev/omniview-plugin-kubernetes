@@ -3,6 +3,7 @@
 package kubeauth
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -104,6 +105,40 @@ func TestAStopWithoutAStartMakesNoOtherLogin(t *testing.T) {
 	EndLogin(path, "none")
 }
 
+func TestAStopWhileALoginIsRenewed(t *testing.T) {
+	for name, starts := range map[string]bool{"and a start": true, "alone": false} {
+		t.Run(name, func(t *testing.T) {
+			l := newLawful()
+			l.gate.start()
+			require.NoError(t, l.ask(http.MethodGet, "pods"))
+			ticks(time.Hour)(l)
+			l.takes, l.makes = "two", ""
+			var stopped time.Duration
+			l.during = func() {
+				stopped = l.clock
+				l.gate.end()
+				if starts {
+					l.gate.start()
+					l.makes = "two"
+				}
+			}
+			err := l.ask(http.MethodGet, "pods")
+			if starts {
+				require.NoError(t, err)
+				require.Equal(t, stopped, l.clock, "it does not wait")
+				require.Equal(t, 3, l.runs)
+				return
+			}
+			require.True(t, diag.LoginFailed(err), "%v", err)
+			for range 3 {
+				ticks(loginAgain)(l)
+				require.True(t, diag.LoginFailed(l.ask(http.MethodGet, "pods")))
+			}
+			require.Equal(t, 2, l.runs, "a person ended it, so it is not made once more by itself")
+		})
+	}
+}
+
 func TestAStopOfAnotherConnectionEndsNoLogin(t *testing.T) {
 	server := newSignedIn(t)
 	path := server.kubeconfig(t, server.byProgram(), "x", "y")
@@ -115,6 +150,10 @@ func TestAStopOfAnotherConnectionEndsNoLogin(t *testing.T) {
 	go func() { heard <- list(t.Context(), opened.pages.Clientset) }()
 	require.Eventually(t, func() bool { return len(pids()) == 1 }, 20*time.Second, 10*time.Millisecond)
 	EndLogin(path, "y")
+	// Nor does it while it asks something else of its login.
+	of, err := execLogin(other.pages.RestConfig)
+	require.NoError(t, err)
+	of.end()
 	time.Sleep(loginSeen)
 	require.True(t, alive(pids()[0]), "y does not wait for it")
 	EndLogin(path, "x")

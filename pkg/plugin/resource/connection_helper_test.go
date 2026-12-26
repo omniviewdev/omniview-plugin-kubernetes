@@ -81,6 +81,7 @@ func TestAHungLoginCommandIsNotASilentCluster(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, types.ConnectionStatusPending, status.Status)
 		assert.Equal(t, "The login command has not finished. The connection needs you to sign in.", status.Error)
+		assert.Equal(t, "Logging in", status.Details, "the host reads it")
 	})
 	t.Run("start", func(t *testing.T) {
 		client, provider := hungHelper(t)
