@@ -126,7 +126,7 @@ func classifyWatchError(err error) watchErrorClassification {
 		return watchErrorClassification{code: "UNAVAILABLE", message: "Logging in"}
 	}
 	code := watchErrorCode(err)
-	if code == "PROVIDER_ERROR" {
+	if code == "PROVIDER_ERROR" && status == nil { // A server that answered was reached.
 		if transient, ok := classifyTransientWatchError(err); ok {
 			return transient
 		}

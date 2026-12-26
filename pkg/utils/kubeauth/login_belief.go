@@ -11,6 +11,8 @@ package kubeauth
 //
 // A login that is made uses up the allowance (spare), and one that is seen to work gives it back.
 type loginBelief struct {
+	// fixed is a login that is in the kubeconfig: a token, a password or a certificate. None is ever made, so all that is said of that here is not for it (onFixed).
+	fixed   bool
 	login   loginIs
 	cluster clusterIs
 	// owed is a login that is to be made before the next request.
@@ -92,6 +94,9 @@ const (
 
 // on is the whole table: what is believed after event. path is that of the request that the event is about, if there is one.
 func (b loginBelief) on(event loginEvent, path string) loginBelief {
+	if b.fixed {
+		return b.onFixed(event)
+	}
 	closed := b.login == loginRefused || b.login == loginFailed || b.login == loginWaits || b.cluster == clusterAway
 	switch event {
 	case pressed:
@@ -153,6 +158,38 @@ func (b loginBelief) on(event loginEvent, path string) loginBelief {
 		b.login, b.cluster, b.clear, b.promised = loginGood, clusterAnswers, false, false
 		if mended {
 			b.spare, b.culprit = true, ""
+		}
+	}
+	return b
+}
+
+// onFixed is the column of the table for a login that is in the kubeconfig. A person who starts the connection, and a change outside, have the next request say
+// how it stands.
+func (b loginBelief) onFixed(event loginEvent) loginBelief {
+	away := b.cluster == clusterAway
+	switch event {
+	case pressed:
+		if b.login != loginGood || away {
+			return loginBelief{fixed: true}
+		}
+	case changed:
+		if b.login == loginRefused || away {
+			return loginBelief{fixed: true, cluster: b.cluster}
+		}
+	case clusterFound:
+		b.cluster = clusterAnswers
+	case clusterLost:
+		b.cluster = clusterAway
+	case saidYes:
+		return loginBelief{fixed: true, login: loginGood, cluster: clusterAnswers}
+	case saidNo, saidNothing, refusedNow:
+		if event == saidNothing && b.login == loginGood {
+			return b // Others work with it: it is refused for its path.
+		}
+		return loginBelief{fixed: true, login: loginRefused, cluster: clusterAnswers, clear: event == saidNo}
+	case worked:
+		if !away {
+			return loginBelief{fixed: true, login: loginGood, cluster: clusterAnswers}
 		}
 	}
 	return b

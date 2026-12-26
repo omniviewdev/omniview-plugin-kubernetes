@@ -259,11 +259,6 @@ func (g *loginGate) pass(ctx context.Context, l *login, fresh time.Duration, pat
 		g.lookOutsideLocked()
 		b, due := g.belief, !g.now().Before(g.next)
 		makes := b.owed != owedNothing && b.cluster != clusterAway
-		if makes && !l.makes() {
-			g.onLocked(loginMade, "") // There is nothing to make: a request says how it stands.
-			g.mu.Unlock()
-			continue
-		}
 		var wait <-chan time.Time
 		var do func(*login) error
 		switch {
@@ -551,11 +546,6 @@ func (g *loginGate) ask(l *login, settled uint64, request *http.Request, path st
 			return again, nil // The request says how the new login stands.
 		}
 		switch {
-		case !l.makes():
-			g.belief.spare = false // There is none to make.
-			if said == saidNo {
-				g.belief.login = loginUntested
-			}
 		case said == saidNothing && g.proven[what]:
 			delete(g.proven, what)
 			said = refusedNow
@@ -900,6 +890,7 @@ func gated(config *rest.Config, kubeconfigPath, kubeContext string, tokens *eksA
 		return nil, err
 	}
 	gate := loginGateOf(kubeconfigPath, kubeContext, config)
+	gate.fix(!signs.makes())
 	if started {
 		gate.start()
 	}
@@ -932,6 +923,13 @@ func startAgain(gate *loginGate, kubeconfigPath, kubeContext string, built *rest
 		gate.start()
 		return nil
 	}
+}
+
+// fix says whether the login is in the kubeconfig, which is so for as long as the gate lives.
+func (g *loginGate) fix(fixed bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.belief.fixed = fixed
 }
 
 func (g *loginGate) works() bool {

@@ -3,6 +3,7 @@ package kubeauth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"math/rand/v2"
 	"net/http"
@@ -17,6 +18,8 @@ import (
 
 // loginWorld is all that is outside of a gate: the program and the logins it makes, the API server and what stands before it, the kubeconfig and the computer.
 type loginWorld struct {
+	// fixed is a login that is in the kubeconfig: the token "one".
+	fixed        bool
 	clock, awake time.Duration
 	written      int
 
@@ -71,6 +74,9 @@ func (w *loginWorld) login() *login {
 		}
 		return w.up && w.seen
 	}}
+	if w.fixed {
+		return l
+	}
 	l.renew = w.run
 	l.ready = func() (string, bool, error) {
 		if w.held == "" || w.over {
@@ -96,7 +102,7 @@ func (w *loginWorld) send(request *http.Request) (*http.Response, error) {
 	if !w.up {
 		return nil, errors.New("connection refused")
 	}
-	good := request.Header.Get("Authorization") == "Bearer "+w.takes
+	good := request.Header.Get("Authorization") == "Bearer "+w.takes || w.fixed && w.takes == "one"
 	if strings.HasSuffix(request.URL.Path, "/selfsubjectreviews") {
 		switch {
 		case w.answer == 1:
@@ -132,10 +138,13 @@ type lawful struct {
 	joined bool
 }
 
-func newLawful() *lawful {
+func newLawful() *lawful { return newLawfulWith(false) }
+
+func newLawfulWith(fixed bool) *lawful {
 	w := newLoginWorld()
+	w.fixed = fixed
 	start := time.Unix(1_000_000, 0)
-	gate := &loginGate{belief: loginBelief{spare: true}, file: func() fileStamp { return fileStamp{size: int64(w.written)} }}
+	gate := &loginGate{belief: loginBelief{spare: true, fixed: fixed}, file: func() fileStamp { return fileStamp{size: int64(w.written)} }}
 	gate.now = func() time.Time { return start.Add(w.clock) }
 	gate.up = func() time.Duration { return w.awake }
 	gate.after = func(d time.Duration) <-chan time.Time {
@@ -145,6 +154,9 @@ func newLawful() *lawful {
 		return over
 	}
 	l := w.login()
+	if fixed {
+		return &lawful{loginWorld: w, gate: gate, send: &gatedTransport{base: l.base, gate: gate, login: l, first: true}}
+	}
 	below := &gatedTransport{base: l.base, gate: gate, login: l, below: true}
 	return &lawful{loginWorld: w, gate: gate, send: &gatedTransport{base: below, gate: gate, login: l, first: true, below: true}}
 }
@@ -180,7 +192,12 @@ var lawEvents = []lawEvent{
 	{"the login is over by the clock", true, func(l *lawful) { l.held = "" }},
 	{"the program breaks", true, func(l *lawful) { l.makes, l.took = "", 0 }},
 	{"a person takes long and gives up", true, func(l *lawful) { l.makes, l.took = "", time.Minute }},
-	{"the program works", true, func(l *lawful) { l.makes, l.took = l.takes, 0 }},
+	{"the login can be had again", true, func(l *lawful) {
+		if l.fixed {
+			l.takes = "one"
+		}
+		l.makes, l.took = l.takes, 0
+	}},
 	{"the cluster goes or comes", true, func(l *lawful) { l.up = !l.up }},
 	{"looks are wrong, or right again", true, func(l *lawful) { l.seen = !l.seen }},
 	{"the question is answered in another way", true, func(l *lawful) { l.answer = (l.answer + 1) % 6 }},
@@ -198,8 +215,8 @@ var lawEvents = []lawEvent{
 }
 
 // obeys drives a new gate through the events and says which law was broken.
-func obeys(events []int) (broken string) {
-	l := newLawful()
+func obeys(events []int, fixed bool) (broken string) {
+	l := newLawfulWith(fixed)
 	l.gate.start()
 	l.allowed = 1
 	for _, i := range events {
@@ -232,6 +249,9 @@ func obeys(events []int) (broken string) {
 			// The first law.
 			before, sent := l.runs, l.sent
 			healthy := l.up && l.makes == l.takes && l.during == nil
+			if fixed {
+				healthy = l.up && l.takes == "one"
+			}
 			err := l.ask(http.MethodGet, "pods")
 			switch {
 			case healthy && err != nil:
@@ -260,13 +280,30 @@ func obeys(events []int) (broken string) {
 	// What is refused for its path stops nothing else.
 	refused := l.secrets
 	l.secrets = true
-	if l.makes, l.took = l.takes, 0; l.ask(http.MethodGet, "secrets") == nil {
+	if !fixed {
+		l.makes, l.took = l.takes, 0
+	}
+	if l.ask(http.MethodGet, "secrets") == nil {
 		return "secrets are refused, and are answered"
 	}
 	if err := l.ask(http.MethodGet, "pods"); err != nil && !lost {
 		return "one path is refused, and nothing else goes on: " + err.Error()
 	}
 	if l.secrets = refused; lost {
+		return ""
+	}
+	if fixed {
+		l.takes = "another"
+		if err := l.ask(http.MethodGet, "pods"); err == nil || !strings.Contains(err.Error(), "Login expired") {
+			return fmt.Sprint("a login of the kubeconfig ended, and that is not said: ", err)
+		}
+		if l.runs != 0 {
+			return "a login of the kubeconfig was made"
+		}
+		l.takes = "one"
+		if ticks(time.Hour)(l); l.ask(http.MethodGet, "pods") != nil {
+			return "by itself: a login of the kubeconfig that is taken again is not used"
+		}
 		return ""
 	}
 	l.takes += "+"
@@ -279,13 +316,17 @@ func obeys(events []int) (broken string) {
 	if l.runs > runs+1 {
 		return "by itself: more than one login for one that ended"
 	}
+	l.takes += "+" // The program goes on answering the old one.
+	if err := l.ask(http.MethodGet, "pods"); err == nil || !strings.Contains(err.Error(), "Login expired") {
+		return fmt.Sprint("a login ended and no other can be had, and that is not said: ", err)
+	}
 	return ""
 }
 
 // told is the shortest order that is left of one that breaks a law.
-func told(events []int) string {
+func told(events []int, fixed bool) string {
 	for i := 0; i < len(events); i++ {
-		if fewer := slices.Delete(slices.Clone(events), i, i+1); obeys(fewer) != "" {
+		if fewer := slices.Delete(slices.Clone(events), i, i+1); obeys(fewer, fixed) != "" {
 			events, i = fewer, -1
 		}
 	}
@@ -301,6 +342,12 @@ var lawDepth, lawOrders = 4, 20_000
 
 // The laws of loginBelief, in every order of a few events and in many of a lot of them.
 func TestTheLawsOfTheGate(t *testing.T) {
+	t.Run("with a program", func(t *testing.T) { inEveryOrder(t, false) })
+	t.Run("with a login in the kubeconfig", func(t *testing.T) { inEveryOrder(t, true) })
+}
+
+func inEveryOrder(t *testing.T, fixed bool) {
+	t.Helper()
 	depth := lawDepth
 	events := make([]int, depth)
 	tried, broken := 0, 0
@@ -309,9 +356,9 @@ func TestTheLawsOfTheGate(t *testing.T) {
 		for _, end := range [][]int{{0}, {1, 2, 4, 1, 2, 3, 4, 1, 2}} {
 			order := append(append([]int(nil), events...), end...)
 			tried++
-			if why := obeys(order); why != "" {
+			if why := obeys(order, fixed); why != "" {
 				if broken++; broken < 6 {
-					t.Errorf("%s\n   after %s", why, told(order))
+					t.Errorf("%s\n   after %s", why, told(order, fixed))
 				}
 			}
 		}
@@ -333,9 +380,9 @@ func TestTheLawsOfTheGate(t *testing.T) {
 			order[i] = random.IntN(len(lawEvents))
 		}
 		tried++
-		if why := obeys(order); why != "" {
+		if why := obeys(order, fixed); why != "" {
 			if broken++; broken < 6 {
-				t.Errorf("%s\n   after %s", why, told(order))
+				t.Errorf("%s\n   after %s", why, told(order, fixed))
 			}
 		}
 	}

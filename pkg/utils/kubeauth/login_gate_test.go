@@ -1094,3 +1094,35 @@ func TestALoginThatEndsIsMadeAnewBehindAGatewayThatAllowsNobodyTheQuestion(t *te
 	require.ErrorContains(t, list(t.Context(), c.pages.Clientset), "Login expired")
 	require.Equal(t, before+1, server.runs(t))
 }
+
+func TestATokenOfTheKubeconfigThatEndedSaysSoWhateverAGatewayAnswers(t *testing.T) {
+	for name, words := range map[string]string{
+		"a page of its own": "<html>blocked", "a Status": `{"kind":"Status","apiVersion":"v1","status":"Failure","message":"selfsubjectreviews is forbidden","reason":"Forbidden","code":403}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := newSignedIn(t)
+			path := server.kubeconfig(t, map[string]any{"token": "one"}, "x")
+			c := start(t, path, "x")
+			server.blocks.Store(http.StatusForbidden)
+			server.words.Store(words)
+			server.refuses.Store("/api/v1/namespaces/ns/secrets")
+			secrets := func() error {
+				_, err := c.pages.Clientset.CoreV1().Secrets("ns").List(t.Context(), metav1.ListOptions{})
+				return err
+			}
+			require.NoError(t, list(t.Context(), c.pages.Clientset))
+			for range 3 {
+				require.ErrorContains(t, secrets(), PathRefused)
+				require.NoError(t, list(t.Context(), c.pages.Clientset))
+			}
+			server.takes.Store("two")
+			for range 2 {
+				for range 3 {
+					require.ErrorContains(t, list(t.Context(), c.pages.Clientset), "Login expired")
+					require.ErrorContains(t, secrets(), "Login expired")
+				}
+				c = start(t, path, "x") // A press does not make it another.
+			}
+		})
+	}
+}

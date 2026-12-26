@@ -56,6 +56,7 @@ func TestClassifyWatchError(t *testing.T) {
 		{"method not allowed", k8serrors.NewMethodNotSupported(podsResource, "list"), "UNSUPPORTED"},
 		{"bad request", k8serrors.NewBadRequest("bad selector"), "PROVIDER_ERROR"},
 		{"conflict", k8serrors.NewConflict(podsResource, "pods", errors.New("changed")), "PROVIDER_ERROR"},
+		{"conflict within a request", &url.Error{Op: "Get", URL: apiURL, Err: k8serrors.NewConflict(podsResource, "pods", errors.New("changed"))}, "PROVIDER_ERROR"},
 		// Throttling and server-side failures clear on their own.
 		{"too many requests", k8serrors.NewTooManyRequests("slow down", 1), "UNAVAILABLE"},
 		{"internal error", k8serrors.NewInternalError(errors.New("etcd timeout")), "UNAVAILABLE"},
