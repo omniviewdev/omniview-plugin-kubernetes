@@ -10,6 +10,14 @@ export const releaseAmongOthers = (connection: Connection, visual?: string) => (
 
 export const releaseTile = ({ releaseVisual: type }: Connection, visual?: string) => ({ type, icon: 'package' as const, tone: 'blue' as const, visual, marked: true });
 
+/** The name of such a place can be secret, so the answer has a star for it. Without a value it says nothing. */
+const isNameless = (path: string) => /(^|[.[])\*($|[\].])/.test(path);
+/** The places that can be named, and how many others there are. */
+export function namedIn<T extends { readonly path: string }>(places: readonly T[], covered: (place: T) => boolean) {
+  const named = places.filter(place => !isNameless(place.path) || !covered(place));
+  return { named, unnamed: places.length - named.length };
+}
+export const unnamedWord = (count: number) => `${count} ${count === 1 ? 'field' : 'fields'} hidden`;
 export const shownText = (value: Shown, instead = 'value hidden') => value.masked ? instead : value.text;
 
 // ---- Objects ----

@@ -621,6 +621,15 @@ describe('the review', () => {
     expect(said()).toContain('60 to 3600');
   });
 
+  it('says how many fields may not be named, at the end of their object, and draws no star', async () => {
+    const star = (path: string) => ({ path, change: 'changes', hidden: true, stored: '', live: '', after: '' });
+    answerPlans(fresh(answers.plan({ objects: answers.plan().objects.map((item, index) => index ? item : { ...item, action: 'change', fields: [star('*'), star('metadata.labels.*'), { path: 'spec.type', change: 'changes', hidden: false, stored: 'a', live: 'a', after: 'b' }], moreFields: 2 }) })));
+    await show('helm-rollback', { to: 'r3' });
+    const rows = [...document.querySelectorAll('tbody tr')].map(row => row.textContent), at = rows.findIndex(row => row.includes('spec.type'));
+    expect(rows.slice(at + 1, at + 3)).toEqual(['2 fields hidden', '+2 more']);
+    expect(rows.join()).not.toContain('*');
+  });
+
   describe('a note', () => {
     const note = () => [...document.querySelectorAll('label')].find(item => item.textContent.startsWith('Note'))!.control as HTMLInputElement;
     const type = async (value: string) => { fireEvent.change(note(), { target: { value } }); await settle(); };
@@ -979,12 +988,34 @@ describe('the review', () => {
     });
   });
 
-  it('says that it started when the call answers, and nothing of the end', async () => {
+  it.each([['a rollback', 'helm-rollback', 'Roll back'], ['an upgrade', 'helm-upgrade', 'Upgrade']])('says nothing new from the press on %s until the page of its run stands', async (_, page, verb) => {
+    const plan = fresh(page === 'helm-upgrade' ? upgrades.plan() : answers.plan());
+    answerPlans(plan);
+    const answer = question(), { opened } = await show(page, { to: 'r3', ...(page === 'helm-upgrade' ? { source: 'release', step: 'review' } : {}) }), body = () => document.querySelector('header')!.parentElement!.textContent.replace(document.querySelector('header')!.textContent, '').replace(/\d+ s ago/g, '');
+    if (page === 'helm-upgrade' && buttons('Values').length) { await press('Values'); await press('Review'); }
+    const before = body();
+    await press(verb);
+    expect([body(), said().includes('Starting')]).toEqual([before, true]);
+    await answer({ status: 'ok', value: jsonToValue(null), activityId: 'activity-1' } as ActionOutcome);
+    expect(body()).toBe(before);
+    await tell(DETAIL, answers.detail([8, 'pending-upgrade'], [7, 'failed'], [6, 'deployed'], [3, 'superseded']));
+    expect(body()).toBe(before);
+    await tell(RUN, { ...(page === 'helm-upgrade' ? upgrades : answers).run('checking'), plan: plan.plan });
+    expect(body()).toBe(before);
+    expect(said()).not.toMatch(/already used|Run in progress|(Upgrade|Rollback) started|out of date/i);
+    await tell(RUN, { ...(page === 'helm-upgrade' ? upgrades : answers).run('running'), plan: plan.plan });
+    expect(opened).toHaveLength(1);
+    expect(body()).toBe(before);
+  });
+
+  it('says that it started when the call answered and no run came, and nothing of the end', async () => {
     answerPlans(fresh(answers.plan()));
     const answer = question();
     await show('helm-rollback', { to: 'r3' });
     await press('Roll back');
     await answer({ status: 'ok', value: jsonToValue(null), activityId: 'activity-1' } as ActionOutcome);
+    expect(said()).not.toContain('Rollback started');
+    await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
     expect(said()).toContain('Rollback started');
     expect(said()).not.toMatch(/Rolled back|is deployed|rollback ended/);
     expect(isOff('Roll back')).toBe(true);
@@ -1453,10 +1484,61 @@ describe('the run', () => {
     for (const line of [...never, 'Failed']) expect(status()).not.toContain(line);
   });
 
+  it('keeps its view and its places from the start to the end, and an end that failed calls at the other view', async () => {
+    const { hookFailed: end } = runs, chosen = () => document.querySelector('[aria-label="Evidence"] [aria-checked="true"]')!.textContent, places = () => [...document.querySelector('[aria-label="Run status"]')!.parentElement!.children].map(item => item.getAttribute('aria-label')), lines = () => document.querySelector('[aria-label="Run status"]')!.childElementCount;
+    const queued = end.steps.map(step => ({ ...step, state: 'queued', result: '', text: '', started: '', ended: '' }));
+    await open({ ...end, state: 'checking', ended: '', outcome: null, steps: queued } as unknown as Told, pending);
+    const first = [chosen(), places(), lines()];
+    expect(first).toEqual(['Rollout', ['Run status', 'Run steps'], 2]);
+    await tell(RUN, runs.hookActive);
+    expect([chosen(), places(), lines()]).toEqual(first);
+    await tell(RUN, end);
+    expect([chosen(), places(), lines()]).toEqual(first);
+    expect([...document.querySelectorAll('[aria-label="Evidence"] [role="radio"]')].map(item => item.textContent)).toContain('Events1');
+  });
+
+  it('says that nothing changed only where no object, hook, data or revision came of the run', async () => {
+    const { internal, hookFailed } = runs, { outcome } = internal;
+    await open({ ...internal, record: null }, pending);
+    expect(status()).toContain('Nothing changed');
+    for (const more of [{ record: hookFailed.record }, { steps: hookFailed.steps }, { outcome: { ...outcome, lostData: ['PersistentVolumeClaim/a'] } }, { outcome: { ...outcome, left: ['Secret/a'] } }, { outcome: { ...outcome, stillRunning: ['batch/Job//a'] } }, { outcome: { ...outcome, applied: 1 } }]) {
+      await tell(RUN, { ...internal, record: null, ...more });
+      expect([JSON.stringify(more).slice(0, 60), status().includes('Nothing changed'), /\d\/\d/.test(status())]).toEqual([JSON.stringify(more).slice(0, 60), false, true]);
+    }
+  });
+
+  it.each([['stopped', 'Rollback stopped'], ['refused', 'Rollback refused'], ['unknown', 'Rollback result unknown'], ['failed', 'Rollback failed']])('says before everything else that the rollback %s', async (how, words) => {
+    const end = upgrades.rolledBack(how), { outcome } = end as unknown as { outcome: object };
+    await open(upgrades.run('running'), pending);
+    await tell(RUN, { ...end, outcome: { ...outcome, lostData: ['PersistentVolumeClaim/a'] } });
+    expect(status()).toMatch(new RegExp(`${words}.*Data deleted: .*r8 failed`));
+  });
+
+  it('says first what a person has to act on, and leads from a view without Pods to why', async () => {
+    const end = upgrades.rolledBack('failed'), { outcome } = end as unknown as { outcome: object };
+    await open(upgrades.run('running'), pending);
+    await tell(RUN, { ...end, outcome: { ...outcome, lostData: ['PersistentVolumeClaim/a', 'PersistentVolumeClaim/b'], stillRunning: ['batch/Job//migrate'], left: ['Secret/token'] } });
+    expect(status()).toMatch(/Rollback failed: .*Data deleted: PersistentVolumeClaim\/a and PersistentVolumeClaim\/b.*May still run: Job migrate.*1 left in cluster.*r8 failed.*r9 failed/);
+    expect(status()).not.toContain('Nothing changed');
+    await press('Show events');
+    expect(document.querySelector('[aria-label="Evidence"] [aria-checked="true"]')!.textContent).toMatch(/^Events/);
+  });
+
+  it('has a place for the rollback after a failure from the start, and goes there by no step', async () => {
+    const parts = () => [...document.querySelectorAll('[aria-label="Part of the run"] [role="radio"]')].map(item => `${item.getAttribute('aria-checked') === 'true' ? '*' : ''}${item.textContent.replace(/:.*|Only after a failure/, '')}`);
+    await open(upgrades.run('running', { options: { wait: 'workloads', timeoutSeconds: 300, onFailure: 'rollback' } }), pending);
+    expect(parts()).toEqual(['*Upgrade', 'Rollback']);
+    await tell(RUN, upgrades.rollingBack());
+    expect(parts()).toEqual(['*Upgrade', 'Rollback to r6']);
+    await tell(RUN, upgrades.rolledBack('succeeded'));
+    expect(parts()).toEqual(['*Upgrade', 'Rollback to r6']);
+  });
+
   it('calls a hook that a person stopped no problem', async () => {
     await open(runs.stopping, pending);
     expect(status()).toContain('Stop requested');
-    expect(document.querySelectorAll('[aria-label="Run status"] [role="status"]')).toHaveLength(0);
+    expect(document.querySelectorAll('[aria-label="Run status"] [data-ov-tone="error"], [aria-label="Run status"] [role="img"]')).toHaveLength(0);
+    expect(status()).toMatch(/0\/4$/);
   });
 
   it('says when a stop was declined, could not be asked for or came too late, and offers none while the result is written', async () => {
@@ -1481,7 +1563,8 @@ describe('the run', () => {
 
   it('says of a failed hook what is still deployed and what to look at, and leads there', async () => {
     const { opened } = await open(runs.hookFailed);
-    for (const fact of ['Hook web-hook failed', 'Nothing changed', 'r3 failed', 'r2 still deployed']) expect(status()).toContain(fact);
+    for (const fact of ['Hook web-hook failed', '0/4', 'r3 failed', 'r2 still deployed']) expect(status()).toContain(fact);
+    expect(status()).not.toContain('Nothing changed');
     await press('Open Job');
     await press('Review rollback to r2…');
     expect(opened.map(({ page }) => page)).toEqual(['job', 'helm-rollback']);
@@ -1500,11 +1583,15 @@ describe('the run', () => {
 
   it.each([['running', () => runs.applying, '23 of 153', pending], ['stopped', () => runs.stoppedInApply, '24 of 153', undefined], ['failed', () => runs.failedInApply, 'Failed, 77 of 153', undefined]] as const)('counts every object of a large run that is %s, in the stage as in the tree', async (_, run, count, newest) => {
     await open(run(), newest);
+    if (newest) await pick('Events');
     const told = stage('Apply');
     expect(told).toHaveLength(2);
     for (const text of told) expect(text).toContain(count);
     expect(marks('Objects not listed')).toEqual([undefined]);
   });
+
+  /** Chooses what of the run is on screen. */
+  const pick = async (name: string) => { fireEvent.click([...document.querySelectorAll('[role="radio"]')].find(item => item.textContent.startsWith(name))!); await settle(); };
 
   it('counts by the totals of the record where some steps are missing, and says that they are', async () => {
     const { stoppedInApply: run } = runs, kept = run.steps.filter(({ kind }, index) => kind !== 'object' || index < 8);
@@ -1517,6 +1604,7 @@ describe('the run', () => {
     const { hookActive: run } = runs, hook = run.steps.find(({ kind }) => kind === 'hook')!;
     const steps = run.steps.flatMap(step => step === hook ? [{ ...step, id: `${step.id}-first`, state: 'passed', result: 'succeeded', ended: step.started }, step] : [step]);
     await open({ ...run, steps }, pending);
+    await pick('Events');
     expect(stage('Pre-rollback')).toEqual([expect.stringContaining('1 of 2'), expect.stringContaining('1 of 2')]);
   });
 
@@ -2501,7 +2589,7 @@ describe('an upgrade and an install', () => {
 
     it.each([
       ['succeeded', real.succeeded, [[2, 'deployed'], [1, 'superseded']], ['Upgraded to web 2.0.0', 'r2 deployed', 'r1 superseded'], ['failed', 'Rollback']],
-      ['failed in a hook', real.hookFailed, [[2, 'failed'], [1, 'deployed']], ['Hook web-hook failed', 'Nothing changed', 'r1 still deployed', 'Rollback not needed'], ['Rolled back', '0/3']],
+      ['failed in a hook', real.hookFailed, [[2, 'failed'], [1, 'deployed']], ['Hook web-hook failed', '0/3', 'r1 still deployed', 'Rollback not needed'], ['Rolled back', 'Nothing changed']],
       ['was refused', real.refused, [[2, 'deployed'], [1, 'superseded']], ['ConfigMap/web-config changed since the plan was made', 'not stored'], ['Rolled back']],
       ['was rolled back', real.hookFailedBack, [[3, 'deployed'], [2, 'failed'], [1, 'superseded']], ['Hook web-hook failed', 'r2 failed', 'r3 deployed', 'Rolled back to r1'], ['is newer', 'Nothing changed']],
     ] as const)('tells what the plugin itself said of an upgrade that %s', async (_, run, newest, told, never) => {

@@ -758,6 +758,15 @@ describe('the text of one object', () => {
     expect(new Set(asked)).toEqual(new Set([to.revision]));
     expect(said()).toContain(`Only in r${to.revision}`);
   });
+  it('reads the older text of a hook under the name that it had there', () => {
+    const [comparison] = storefrontAnswer.compare as readonly Record<string, unknown>[], { manifest } = comparison as { manifest: { value: object } };
+    const { from, to } = comparison as { from: { revision: number }; to: { revision: number } };
+    const hook = { change: 'differs', hook: true, apiVersion: 'v1', kind: 'Pod', name: 'web-test-bbbbb', was: 'web-test-aaaaa', namespace: '', fields: [], moreFields: 0 };
+    host.answer = answering({ ...storefrontAnswer, compare: [{ ...comparison, manifest: { state: 'known', value: { ...manifest.value, objects: [hook] } } }] });
+    pageOf(release, sheet({ tab: 'history', from: `r${from.revision}`, to: `r${to.revision}`, diff: '1' }));
+    const asked = host.asked.filter(isRead).filter(item => (item as ReadBinding).action === 'helm.release.manifest').map(item => valueToJSON((item as ReadBinding).params!) as { revision: number; name: string });
+    expect(new Set(asked.map(({ revision, name }) => `r${revision} ${name}`))).toEqual(new Set([`r${from.revision} web-test-aaaaa`, `r${to.revision} web-test-bbbbb`]));
+  });
   it('stays the text of its revision when a newer one comes', () => {
     host.answer = answering(storefrontAnswer);
     pageOf(release, sheet({ object: '/ConfigMap//storefront-cfg', at: 'r4' }));

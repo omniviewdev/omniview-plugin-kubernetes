@@ -82,6 +82,50 @@ func TestChangeNamesWhatDiffersFromTheOlderStoredRevision(t *testing.T) {
 	}
 }
 
+// Many charts name their tests anew each time. Such a hook is no other one, and only what else differs in it is told.
+func TestAHookWithANewNameEachTimeIsTheSameHook(t *testing.T) {
+	hook := func(name, image string) []any {
+		return []any{map[string]any{"name": name, "kind": "Pod", "path": "web/templates/tests/grpc.yaml", "events": []any{"test"},
+			"manifest": "apiVersion: v1\nkind: Pod\nmetadata: {name: " + name + "}\nspec: {containers: [{name: c, image: " + image + "}]}"}}
+	}
+	same := manifestOf(configMap("same", "1"))
+	secrets := []v1.Secret{
+		stored(t, 1, map[string]any{"manifest": same, "hooks": hook("web-test-aaaaa", "one")}),
+		stored(t, 2, map[string]any{"manifest": same, "hooks": hook("web-test-bbbbb", "one")}),
+		stored(t, 3, map[string]any{"manifest": same, "hooks": hook("web-test-ccccc", "two")}),
+		stored(t, 4, map[string]any{"manifest": same, "hooks": hook("web-test-ddddd", "two, args: [web-test-ddddd]")}),
+		stored(t, 5, map[string]any{"manifest": same, "hooks": hook("web-test-eeeee", "two, args: [web-test-eeeee]")}),
+	}
+	got := changesOf(t, secrets...)
+	if words(got[0]) != "differs Pod/web-test-eeeee hook" {
+		t.Errorf("a name in its arguments is no difference: %+v", got[0])
+	}
+	got = got[2:]
+	if words(got[1]) != "" || got[1].Added+got[1].Removed+got[1].Differs != 0 {
+		t.Errorf("%+v", got[1])
+	}
+	if words(got[0]) != "differs Pod/web-test-ccccc hook" || got[0].Objects[0].Was != "web-test-bbbbb" || got[0].Differs != 1 {
+		t.Errorf("%+v", got[0])
+	}
+	reader := serve(t, secrets...)
+	for _, c := range []struct{ from, to, differs int }{{1, 2, 0}, {2, 3, 1}} {
+		compared, err := reader.Compare(t.Context(), "payments", "checkout", c.from, c.to)
+		if err != nil || compared.Added+compared.Removed != 0 || compared.Differs != c.differs || len(compared.Objects) != c.differs {
+			t.Fatalf("%d and %d: %+v, %v", c.from, c.to, compared, err)
+		}
+		for _, o := range compared.Objects {
+			for _, f := range o.Fields {
+				if f.Path == "metadata.name" {
+					t.Error("the name is told as a difference")
+				}
+			}
+			if o.Was != "web-test-bbbbb" || len(o.Fields) == 0 {
+				t.Errorf("%+v", o)
+			}
+		}
+	}
+}
+
 func TestChangeTellsNoValueNorAnythingToTestAGuessWith(t *testing.T) {
 	secret := func(password string) string {
 		return "apiVersion: v1\nkind: Secret\nmetadata: {name: keys}\nstringData: {password: " + password + "}"

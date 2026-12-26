@@ -190,6 +190,8 @@ type hook struct {
 	weight   int
 	policies []release.HookDeletePolicy
 	versus   string
+	// was is its name in the revision before, where its template gave it another one.
+	was      string
 	manifest string
 	// held is the uid of what had its name when the plan was made.
 	held string
@@ -1119,11 +1121,28 @@ func hooksFor(r *release.Release, event release.HookEvent) []*release.Hook {
 	return out
 }
 
+// hooksOf are the hooks of a revision as they are told apart, in their order.
+func hooksOf(r *release.Release) []manifests.Hook {
+	out := make([]manifests.Hook, len(r.Hooks))
+	for i, h := range r.Hooks {
+		events := make([]string, len(h.Events))
+		for at, event := range h.Events {
+			events[at] = event.String()
+		}
+		out[i] = manifests.NewHook(h.Kind, h.Name, h.Path, events, h.Manifest)
+	}
+	return out
+}
+
 func (w *work) plannedHooks() error {
 	state := check{id: "hooks", state: pass, blocks: true, text: "No hooks run."}
-	former := make(map[string]string)
+	former, renamed := make(map[string]string), make(map[*release.Hook]*release.Hook)
 	for _, h := range w.base.Hooks {
 		former[h.Kind+"/"+h.Name] = strings.TrimSpace(h.Manifest)
+	}
+	then, now := hooksOf(w.base), hooksOf(w.target)
+	for is, was := range manifests.Renamed(then, now) {
+		renamed[w.target.Hooks[is]] = w.base.Hooks[was]
 	}
 	untried := 0
 	for _, event := range []release.HookEvent{w.op.pre, w.op.post} {
@@ -1161,7 +1180,11 @@ func (w *work) plannedHooks() error {
 				w.hooks = append(w.hooks, it)
 				continue
 			}
-			if before, ok := former[h.Kind+"/"+h.Name]; !ok {
+			if was := renamed[h]; was != nil {
+				if it.was = was.Name; manifests.NewHook(h.Kind, h.Name, "", nil, h.Manifest).Body != manifests.NewHook(was.Kind, was.Name, "", nil, was.Manifest).Body {
+					it.versus = "changed"
+				}
+			} else if before, ok := former[h.Kind+"/"+h.Name]; !ok {
 				it.versus = "new"
 			} else if before != strings.TrimSpace(h.Manifest) {
 				it.versus = "changed"
@@ -1654,10 +1677,14 @@ func (h *hook) answer() map[string]any {
 	for i, policy := range h.policies {
 		policies[i] = policy.String()
 	}
-	return map[string]any{
+	out := map[string]any{
 		"id": h.id, "event": h.event.String(), "apiVersion": h.APIVersion, "kind": h.Kind, "name": h.Name, "namespace": h.Namespace, "weight": int64(h.weight),
 		"deletePolicies": manifests.List(policies), "versus": h.versus, "exists": h.exists,
 	}
+	if h.was != "" {
+		out["was"] = h.was
+	}
+	return out
 }
 
 // sum is a digest that only this process can make, so that nobody can test guesses of a value against it.

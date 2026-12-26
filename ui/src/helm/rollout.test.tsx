@@ -53,7 +53,7 @@ const log = () => { const feed = createPushLogFeed(); feed.push([{ seq: 1, sourc
 const parts = () => [...view()!.querySelectorAll('h3 button')].map(item => `${item.getAttribute('aria-expanded') === 'true' ? '▾' : '▸'} ${item.textContent}`);
 const other = (current: object) => ({ ...web(current), id: 'apps/Deployment//worker', name: 'worker' });
 const click = (name: string) => { fireEvent.click([...document.querySelectorAll('tbody tr')].find(row => row.textContent.includes(name))!); };
-beforeEach(() => { told.evidence = {}; opened.length = 0; });
+beforeEach(() => { told.evidence = {}; opened.length = 0; vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe('what opens by itself', () => {

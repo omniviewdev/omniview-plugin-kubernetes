@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 
 import type { AskedText } from './compared';
 import { isUnanswered, valueOf, whyNot, type Asked, type ChangedObject, type Place, type ReleaseAct, type StoredText, type Unanswered } from './facts';
-import { titleOf } from './objects';
+import { namedIn, titleOf, unnamedWord } from './objects';
 import { Masked, Moved } from './parts';
 import styles from './views.module.css';
 import { rev } from './words';
@@ -13,14 +13,14 @@ export type Texts = { readonly before?: Asked<StoredText> | undefined; readonly 
 
 /** The places that moved, above the text: a place that is covered shows no difference in it. */
 function Places({ object }: { readonly object: ChangedObject }) {
-  const { places = [], more = 0 } = object;
-  if (!places.length && !more) return null;
-  const covered = (place: Place) => place.from?.masked === true || place.to?.masked === true;
+  const { more = 0 } = object, covered = (place: Place) => place.from?.masked === true || place.to?.masked === true, { named: places, unnamed } = namedIn(object.places ?? [], covered);
+  if (!places.length && !unnamed && !more) return null;
   // The text below shows the others. A covered one is seen here or nowhere.
   const ordered = [...places.filter(covered), ...places.filter(place => !covered(place))].map((place, index) => ({ place, id: `${index}` }));
   const left = Math.max(0, places.length - 4) + more;
   return <div>{ordered.slice(0, 4).map(({ place, id }) => <div key={id} className={styles.moved}><span className={styles.path}>{place.path.replace('spec.template.spec.', '')}</span>
     <span className={styles.code}>{place.change === 'order' ? 'Reordered' : <Moved from={place.from} to={place.to} />}</span></div>)}
+    {unnamed > 0 && <Text variant="caption" tone="muted">{unnamedWord(unnamed)}</Text>}
     {left > 0 && <Text variant="caption" tone="muted">{`+${left}`}</Text>}</div>;
 }
 

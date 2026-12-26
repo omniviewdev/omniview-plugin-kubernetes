@@ -184,7 +184,7 @@ export type Difference = 'added' | 'removed' | 'differs';
 /** One place that differs between two stored revisions. A place that is masked says only that it changed. A side without a value is absent. */
 export type Place = { readonly path: string; readonly change: Difference | 'order'; readonly from?: Shown | undefined; readonly to?: Shown | undefined };
 /** An object whose stored manifests differ. `places` is known only of a comparison that looked into it, and `more` counts the ones it does not list. */
-export type ChangedObject = { readonly id: ObjectId; readonly ref: ObjectRef; readonly change: Difference; readonly hook: boolean; readonly places?: readonly Place[] | undefined; readonly more?: number | undefined };
+export type ChangedObject = { readonly id: ObjectId; readonly ref: ObjectRef; readonly change: Difference; readonly hook: boolean; readonly was?: string | undefined; readonly places?: readonly Place[] | undefined; readonly more?: number | undefined };
 /** One typed field that moved. Supplied values never come here: nothing says which of them are secret. */
 export type FieldChange = { readonly field: 'chart' | 'app' | 'image' | 'replicas' | 'port'; readonly label: string; readonly from: Shown; readonly to: Shown; /** The objects in which it moved so. */ readonly in?: readonly ObjectId[] | undefined };
 export type ChangeSet = {
@@ -248,7 +248,7 @@ export type MarkingTool = { readonly kind: 'flux' | 'argo'; /** The object of th
 /** The marks that tools wrote on the objects of a release. Anybody can write one, so it is a claim and is never called verified. `tools` marked most of the `of` objects that count, and `stray` fewer. */
 export type Manager = { readonly tools: readonly MarkingTool[]; readonly stray: readonly MarkingTool[]; readonly of: number };
 /** One object of a stored manifest, by what the record calls it. */
-export type StoredObject = { readonly id: ObjectId; readonly ref: ObjectRef; readonly hook: boolean };
+export type StoredObject = { readonly id: ObjectId; readonly ref: ObjectRef; readonly hook: boolean; /** The name of a hook in the older revision, where its template gave it another one. */ readonly was?: string | undefined };
 /** The stored text of one object. `hidden` counts the places that are covered. `cut`: only its first part. */
 export type StoredText = { readonly text: string; readonly hidden: number; readonly cut: boolean; readonly withheld?: string | undefined };
 export type Coverage = {

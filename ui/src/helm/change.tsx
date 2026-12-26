@@ -121,7 +121,8 @@ export function useReview<T extends ChangePlan>({ plugin, planning, subject, fac
   const note = useNote(noted ?? '');
   const { plan, execute } = planning, sent = useSent(plan?.id);
   const news = useNews(planning.making ? undefined : plan, about, input, movedBetween);
-  const asking = sent?.state === 'over' && sent.outcome.status === 'denied', now = useNow(clock, asking);
+  const [begun, begin] = useState<string>();
+  const asking = sent?.state === 'over' && (sent.outcome.status === 'denied' || (sent.outcome.status === 'ok' && begun === plan?.id)), now = useNow(clock, asking);
   const moved = useMoved(facts, plan, plan?.head);
   /** Plans again with these yeses alone. */
   const agree = (accept: readonly string[]) => { if (accept.length) planning.accept({ accept }); else planning.again(); };
@@ -136,17 +137,20 @@ export function useReview<T extends ChangePlan>({ plugin, planning, subject, fac
   const refused = own?.state === 'refused' && follows?.(own) === false ? own : undefined;
   const told: Sent | undefined = refused && sent && !(sent.state === 'over' && sent.outcome.status === 'error')
     ? { state: 'over', at: refused.ended ?? now, outcome: { status: 'error', code: 'CONFLICT', message: refused.outcome?.text ?? 'The plan does not hold' } } : sent;
-  const standing: Standing<T> = { ...planning, sent: told, run: refused ? undefined : run, moved, news, away: awayFor(reach, facts), now };
+  // From the press until the page of the run stands, nothing new appears here. An answer without a run is told after a while.
+  const failed = told?.state === 'over' && (told.outcome.status !== 'ok' || Date.parse(now) - Date.parse(told.at) > 10_000);
+  const leaving = begun !== undefined && begun === plan?.id && told !== undefined && !failed && (!own || isActive(own) || mine);
+  const standing: Standing<T> = { ...planning, sent: leaving ? { state: 'asked' } : told, run: refused || (leaving && own) ? undefined : run, moved, news, away: awayFor(reach, facts), now };
   return {
     standing,
     note: noted === undefined ? undefined : note,
     openRun: () => { openRun(own && plan?.id); },
-    start: () => { if (subject && plan && execute) send(plugin, subject, plan.id, noted !== undefined && note.line ? withNote(execute, note.line) : execute); },
+    start: () => { if (subject && plan && execute) { begin(plan.id); send(plugin, subject, plan.id, noted !== undefined && note.line ? withNote(execute, note.line) : execute); } },
     lift: ({ accept }: Check) => { if (accept) agree([...new Set([...given, accept])]); },
     withdraw: ({ accept }: Check) => { agree(given.filter(yes => yes !== accept)); },
   };
 }
-const asStored = (hook: boolean) => ({ id, ref }: PlannedObject | PlannedHook): StoredObject => ({ id, ref, hook });
+const asStored = (hook: boolean) => (item: PlannedObject | PlannedHook): StoredObject => ({ id: item.id, ref: item.ref, hook, was: 'was' in item ? item.was : undefined });
 const hidden = /<hidden(?: name)?>/g, LONGEST_TEXT = 16 * 1024;
 /** The text of a new object or hook, out of the plan itself. */
 export function newTextOf(plan: ChangePlan | undefined, { sheet, object, hook }: Params): { readonly asked: AskedText; readonly after: Asked<StoredText> } | undefined {

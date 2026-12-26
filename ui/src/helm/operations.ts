@@ -64,7 +64,7 @@ function objectOf(fields: Fields): PlannedObject | undefined {
 }
 function hookOf(fields: Fields): PlannedHook | undefined {
   const named = refOf(fields), event = textOf(fields.event);
-  return named && event ? { ...named, event, weight: typeof fields.weight === 'number' ? fields.weight : 0, policies: texts(fields.deletePolicies), versus: oneOf(fields.versus, 'new', 'changed', 'same'), exists: fields.exists === true, unsteady: fields.renders === 'once', text: textOf(fields.text) } : undefined;
+  return named && event ? { ...named, event, weight: typeof fields.weight === 'number' ? fields.weight : 0, policies: texts(fields.deletePolicies), versus: oneOf(fields.versus, 'new', 'changed', 'same'), was: textOf(fields.was), exists: fields.exists === true, unsteady: fields.renders === 'once', text: textOf(fields.text) } : undefined;
 }
 /** The answer names the definitions of the charts too. Helm makes them with an install and changes none afterwards, so a rollback leaves nothing of them undone. */
 function leftOf(fields: Fields): Left | undefined {

@@ -56,9 +56,10 @@ export function useRelease(context: CustomPageContextV1, objectVisual: ObjectVis
   return { id, connection, facts, subject: subject && subject.route.connection === id ? subject : undefined, snapshot, needs, reach, now, reading, followed, refresh, readAgain, refreshing: refreshing || readingAgain };
 }
 
-/** The stored text of one object of one revision. Nothing is asked until a person opens it. */
-export function useStored(plugin: string, record: Parameters<typeof manifestOf>[1] | undefined, release: { readonly namespace: string; readonly name: string }, revision: number | undefined, object: StoredObject | undefined) {
+/** The stored text of one object of one revision. Nothing is asked until a person opens it. `older`: a hook can have another name there. */
+export function useStored(plugin: string, record: Parameters<typeof manifestOf>[1] | undefined, release: { readonly namespace: string; readonly name: string }, revision: number | undefined, given: StoredObject | undefined, older = false) {
   const { namespace, name } = release;
+  const object = useMemo(() => older && given?.was ? { ...given, ref: { ...given.ref, name: given.was } } : given, [older, given]);
   const binding = useMemo(() => record && revision && object ? manifestOf(plugin, record, revision, object) : undefined, [plugin, record, revision, object]);
   const read = useCallback((body: unknown) => revision && object ? storedTextOf(body, { namespace, name }, revision, object) : undefined, [namespace, name, revision, object]);
   const answer = useAsked(binding, `list secrets in ${namespace}`, read);

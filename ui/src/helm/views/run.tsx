@@ -1,10 +1,10 @@
 import { Badge, Button, ConfirmDialog, EmptyState, ListRows, LoadingBody, Notice, ProgressBar, SectionCard, Status, Text, tip, ViewFrame, type PageHeaderCommand, type PageHeaderState } from '@omniviewdev/kit';
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 import { useBegun } from '../press';
 import { valueOf, type ChangeFacts } from './facts';
 import { isWorkload } from './objects';
-import { appliedIn, brief, focusOf, hasChanged, isActive, isOver, nameOfStep, nounOf, pastCause, pastFace, refIn, restOf, revStep, runFace, some, spent, stepFace, storedOf, titleIn, titleOfRun, undoneFace, unsentWhy, type LiveRun, type Mark, type Outcome, type PastRun, type Run, type RunStep, type Sent, type StoredRun } from './operations';
+import { appliedIn, brief, didNothing, focusOf, hasChanged, isActive, isOver, nameOfStep, nounOf, pastCause, pastFace, refIn, restOf, revStep, runFace, some, spent, stepFace, storedOf, titleIn, titleOfRun, undoneFace, unsentWhy, type LiveRun, type Mark, type Outcome, type PastRun, type Run, type RunStep, type Sent, type StoredRun } from './operations';
 import { Needs, Unknown } from './parts';
 import { ChangeHeader, type ChangeAct } from './planned';
 import { notReadyIn, triesIn, type RolloutAct } from './rollout';
@@ -45,9 +45,13 @@ export type RunFacts = {
 };
 
 const State = ({ face, children }: { readonly face: Face; readonly children: string }) => <Status {...statusProps(face)}>{children}</Status>;
+/** Why something went as it did, in one line. What is too long ends in dots, and a tip has all of it. */
+const Why = ({ face: { role, label }, text }: { readonly face: Face; readonly text: string }) => <span className={styles.why}><Badge status={role} label={label} focusable={false} /><span {...tip(text)} className={styles.clip}>{text}</span></span>;
+/** A word that nobody may miss. The kit keeps a status in one line, and this breaks where it is wider than the page. */
+const Told = ({ role, label, children }: { readonly role: Face['role']; readonly label: string; readonly children: string }) => <><Badge status={role} label={label} focusable={false} /><span>{children}</span></>;
 /** One line of what is so, with the next action at its end. */
 const Line = ({ children, actions, live }: { readonly children: ReactNode; readonly actions?: ReactNode; readonly live?: boolean }) => <div className={styles.row}>
-  <div className={styles.facts} role={live ? 'status' : undefined}>{children}</div>{actions && <div className={styles.actions}>{actions}</div>}
+  <div className={styles.facts} data-line role={live ? 'status' : undefined}>{children}</div>{actions && <div className={styles.actions}>{actions}</div>}
 </div>;
 /** A revision with the status that Helm stored of it. */
 const Stored = ({ revision, status, sure = true, still = false }: Pick<Mark, 'revision' | 'status'> & { readonly sure?: boolean; readonly still?: boolean }) => sure && status !== 'Unknown state' ? <State face={helmFace(status)}>{`${rev(revision)} ${still ? 'still ' : ''}${status.toLowerCase()}`}</State>
@@ -90,6 +94,11 @@ export function leftByStop(run: LiveRun): string | undefined {
   const done = `${applied} of ${plural(total, 'object')} ${away ? 'deleted' : 'applied'}`;
   return `${done}, and ${away ? 'they stay deleted' : run.rollback ? 'the rollback stays unfinished' : run.operation === 'install' ? 'nothing is uninstalled' : 'nothing is rolled back'}`;
 }
+/** How many of its objects are done. It stands in one place from the start of the run to its end. */
+function Applied({ run }: { readonly run: LiveRun }) {
+  const { applied, total } = appliedIn(run);
+  return <><span className={styles.bar}><ProgressBar label={run.operation === 'uninstall' ? 'Objects deleted' : 'Objects applied'} value={total ? applied / total * 100 : 0} valueText={`${applied} of ${total}`} /></span><span className={styles.time}>{`${applied}/${total}`}</span></>;
+}
 function Working({ run, facts: { sent, now }, act, connection, release }: { readonly run: LiveRun; readonly facts: RunFacts; readonly act: RunAct } & Pick<ChangeFacts, 'connection' | 'release'>) {
   const [asking, ask] = useState(false), leaves = leftByStop(run);
   const end = useBegun(asking ? run.id : undefined, () => { ask(false); act.stop(); });
@@ -104,7 +113,7 @@ function Working({ run, facts: { sent, now }, act, connection, release }: { read
       disabledReason={sent?.state === 'asked' ? 'Already requested' : stop.requested || ended ? 'Already requested' : !stop.possible ? 'Storing the result' : rest ? `Ask again in ${rest} s` : undefined} onClick={() => { if (leaves) ask(true); else act.stop(); }}>{leaves ? `Stop ${operation}…` : `Stop ${operation}`}</Button></>}>
       <State face={runFace(at)}>{`${run.rollback ? `${nounOf(run.rollback)}: ` : ''}${active ? nameOfStep(active, at) : runFace(at).label}`}</State>
       {active?.started && !at.waiting && <span className={styles.time}>{spent(active.started, now)}</span>}{tries && <Status role="attention">{tries}</Status>}<Waits run={at} now={now} /></Line>
-    {problem && <Line live><State face={problem.face}>{`${nameOfStep(problem.step, problem.part)}: ${brief(problem.step.text ?? problem.face.label)}`}</State>{problems.length > 1 && <Text tone="muted">{`+${problems.length - 1} more`}</Text>}</Line>}
+    <Line live><Applied run={at} />{problem && <><Why face={problem.face} text={`${nameOfStep(problem.step, problem.part)}: ${brief(problem.step.text ?? problem.face.label)}`} />{problems.length > 1 && <Text tone="muted">{`+${problems.length - 1} more`}</Text>}</>}</Line>
     {asking && leaves && stop.possible && !stop.requested && sent?.state !== 'asked' && <ConfirmDialog title={`Stop ${operation}`} icon="square" tone="danger" confirmLabel="Stop" subject={{ name: release.name, kind: 'Helm release', meta: `${connection.label} / ${release.namespace}` }} message={leaves}
       onCancel={() => { ask(false); }} onConfirm={end} />}
   </>;
@@ -117,11 +126,12 @@ function causeOf({ code, text }: Outcome, failed: RunStep | undefined): string {
   return own === 'Failed' || text.toLowerCase().includes(own.toLowerCase()) ? cause : `${cause}: ${own}`;
 }
 /** What an install that did not succeed made, or what another change did not delete, and what is still there. Each leads to its page, where the plugin has one. */
-function LeftOver({ run: { outcome, steps }, act }: { readonly run: LiveRun; readonly act: RunAct }) {
-  if (!outcome) return null;
-  const ids = new Map(steps.map(({ name, object }) => [name, object]));
+function leftOver({ outcome, steps }: LiveRun): readonly { readonly name: string; readonly meta?: string }[] {
   const spared = steps.filter(({ kind, result }) => kind === 'object' && (result === 'kept' || result === 'notOurs')).map(step => ({ name: step.name ?? step.id, meta: step.result === 'kept' ? 'Kept' : 'Not ours' }));
-  const left: readonly { readonly name: string; readonly meta?: string }[] = [...outcome.left.map(name => ({ name })), ...spared];
+  return outcome ? [...outcome.left.map(name => ({ name })), ...spared] : [];
+}
+function LeftOver({ run, act }: { readonly run: LiveRun; readonly act: RunAct }) {
+  const left = leftOver(run), ids = new Map(run.steps.map(({ name, object }) => [name, object]));
   if (!left.length) return null;
   return <SectionCard title="Left in cluster" count={left.length}><div className={styles.left}><ListRows label="Left in cluster" rows={left.map(({ name, meta }) => {
     const id = ids.get(name), openIt = id === undefined ? undefined : act.openObject(id), row = { id: name, title: name.replace('/', ' '), meta };
@@ -136,6 +146,25 @@ function Again({ run, act }: { readonly run: LiveRun; readonly act: RunAct }) {
   if (operation === 'uninstall') return <Button size="compact" icon="refresh" onClick={act.uninstall}>Plan again…</Button>;
   return <Button size="compact" icon="refresh" onClick={() => { if (to === undefined) act.again(run); else act.review(to); }}>Plan again…</Button>;
 }
+/** The facts of an end in one line. What a person has to act on comes first and is always there: only that can make the line taller. Of the others those that do not fit are a number, which opens them in place. */
+function Facts({ weighty, others }: { readonly weighty: readonly ReactNode[]; readonly others: readonly ReactNode[] }) {
+  const box = useRef<HTMLDivElement>(null), [fits, setFits] = useState(others.length), [open, setOpen] = useState(false), left = others.length - fits;
+  useLayoutEffect(() => {
+    const { current } = box;
+    if (!current) return;
+    // Those that do not fit are on a line below, which is out of sight.
+    const measure = () => { const items = [...current.children] as HTMLElement[], top = items[0]?.offsetTop, over = items.findIndex(item => item.offsetTop !== top || item.offsetLeft - current.offsetLeft + item.offsetWidth > current.clientWidth + 1); setFits(over < 0 ? items.length : over); };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(current);
+    return () => { observer.disconnect(); };
+  }, [others.length, open]);
+  return <div className={styles.ends} data-open={open || undefined}>
+    {weighty.length > 0 && <div className={styles.weighty}>{weighty.map((item, index) => <span key={index}>{item}</span>)}</div>}
+    <div ref={box} className={styles.others}>{others.map((item, index) => <span key={index} data-over={(!open && index >= fits) || undefined}>{item}</span>)}</div>
+    <span className={styles.rest} data-over={(!open && left === 0) || undefined}><Button size="row" variant="ghost" aria-expanded={open} onClick={() => { setOpen(last => !last); }}>{open ? 'Less' : `+${left}`}</Button></span>
+  </div>;
+}
 function Finished({ run, facts, act }: { readonly run: LiveRun; readonly facts: ChangeFacts; readonly act: RunAct }) {
   const { outcome, record, to, result, rollback, state } = run;
   if (!outcome) return null;
@@ -143,12 +172,31 @@ function Finished({ run, facts, act }: { readonly run: LiveRun; readonly facts: 
   const suspect = outcome.stillRunning[0] ?? (failed?.object && state === 'failed' ? failed.object : outcome.notReady[0]);
   // What was taken away again has no page any more.
   const away = run.operation === 'uninstall', gone = outcome.uninstalled === 'succeeded' || (away && state === 'succeeded'), openIt = suspect === undefined || gone ? undefined : act.openObject(suspect), previous = record?.previous;
-  const { head } = facts, { applied, total } = appliedIn(run), undone = undoneFace(run), noted = state === 'succeeded' && !away && head?.number === result && facts.record && valueOf(facts.record.notes) !== undefined, lostData = [...new Set([...outcome.lostData, ...(rollback?.outcome?.lostData ?? [])])];
+  const { head } = facts, undone = undoneFace(run), noted = state === 'succeeded' && !away && head?.number === result && facts.record && valueOf(facts.record.notes) !== undefined, lostData = [...new Set([...outcome.lostData, ...(rollback?.outcome?.lostData ?? [])])];
   // Of a rollback the target is known, so the other revision is another choice. Of an upgrade it is the way back.
   const back = previous && previous.revision !== to && state !== 'refused' && outcome.rolledBack !== 'succeeded' ? previous.revision : undefined;
   // Of an install and an uninstall it stands apart what they left.
   const untouched = state === 'failed' && (run.operation === 'upgrade' || run.operation === 'rollback') && !hasChanged(run);
   const unclear = run.steps.filter(({ kind, state }) => kind === 'object' && state === 'unknown').map(step => nameOfStep(step, run)), doubt = state === 'unknown' || outcome.code === 'internal';
+  const left = leftOver(run).length;
+  const shown = (items: readonly (ReactNode | false | null | undefined)[]) => items.filter(item => item !== false && item !== null && item !== undefined);
+  const undo = undone && <State key="undo" face={undone}>{undone.label}</State>, undoFailed = [outcome.rolledBack, outcome.uninstalled].some(how => how !== undefined && how !== 'no' && how !== 'succeeded');
+  const weighty = shown([
+    undoFailed && <Told key="undo" role={undone!.role} label={undone!.role === 'error' ? 'Failed' : 'Not done'}>{undone!.label}</Told>,
+    lostData.length > 0 && <Told key="lost" role="error" label="Deleted">{`Data deleted: ${some(lostData, 2)}`}</Told>,
+    outcome.stillRunning.length > 0 && <Told key="running" role="attention" label="Warning">{`May still run: ${some(outcome.stillRunning.map(titleIn), 2)}`}</Told>,
+    left > 0 && <Told key="left" role="attention" label="Warning">{`${left} left in cluster`}</Told>,
+  ]);
+  const others = shown([
+    untouched && didNothing(run) ? <Text key="done">Nothing changed</Text> : <span key="done" className={styles.facts}><Applied run={run} /></span>,
+    record ? <Stored key="record" {...record} sure={record.settled || state !== 'unknown'} /> : doubt ? <Stored key="record" revision={result} status="Unknown state" /> : !gone && !away && <Text key="record" tone="muted">{`${rev(result)} not stored`}</Text>,
+    rollback?.record && <Stored key="undone" {...rollback.record} sure={rollback.record.settled || rollback.state !== 'unknown'} />,
+    !undoFailed && undo,
+    outcome.unknown > 0 && <Badge key="unknown" icon="circle-help" label="Unknown" count={outcome.unknown} detail={some(unclear)} />,
+    outcome.code !== 'notReady' && outcome.notReady.length > 0 && <Status key="notReady" role="attention">{`Not ready: ${some(outcome.notReady.map(titleIn), 2)}`}</Status>,
+    previous && !rollback && <Stored key="previous" {...previous} still={untouched && previous.status === 'Deployed'} />,
+    head && head.number > (rollback?.result ?? result) && <Text key="newer" tone="muted">{`${rev(head.number)} is newer`}</Text>,
+  ]);
   return <>
     <Line live actions={<>
       {noted && <Button size="compact" icon="file-text" onClick={act.openNotes}>Release notes</Button>}
@@ -157,19 +205,8 @@ function Finished({ run, facts, act }: { readonly run: LiveRun; readonly facts: 
       {run.recoverable ? act.recover && <Button size="compact" onClick={act.recover}>Review recovery…</Button>
         : state !== 'succeeded' && state !== 'unknown' && outcome.code !== 'takenOver' && <>{back !== undefined && <Button size="compact" icon="undo" onClick={() => { act.review(back); }}>{`Review rollback to ${rev(back)}…`}</Button>}
           <Again run={run} act={act} /></>}
-    </>}><State face={runFace(run)}>{causeOf(outcome, failed)}</State></Line>
-    <Line>
-      {untouched ? <Text>Nothing changed</Text> : <><span className={styles.bar}><ProgressBar label={away ? 'Objects deleted' : 'Objects applied'} value={total ? applied / total * 100 : 0} valueText={`${applied} of ${total}`} /></span><span className={styles.time}>{`${applied}/${total}`}</span></>}
-      {outcome.unknown > 0 && <Badge icon="circle-help" label="Unknown" count={outcome.unknown} detail={some(unclear)} />}
-      {record ? <Stored {...record} sure={record.settled || state !== 'unknown'} /> : doubt ? <Stored revision={result} status="Unknown state" /> : !gone && !away && <Text tone="muted">{`${rev(result)} not stored`}</Text>}
-      {rollback?.record && <Stored {...rollback.record} sure={rollback.record.settled || rollback.state !== 'unknown'} />}
-      {previous && !rollback && <Stored {...previous} still={untouched && previous.status === 'Deployed'} />}
-      {head && head.number > (rollback?.result ?? result) && <Text tone="muted">{`${rev(head.number)} is newer`}</Text>}
-      {undone && <State face={undone}>{undone.label}</State>}
-      {lostData.length > 0 && <Status role="error">{`Data deleted: ${some(lostData, 2)}`}</Status>}
-      {outcome.code !== 'notReady' && outcome.notReady.length > 0 && <Status role="attention">{`Not ready: ${some(outcome.notReady.map(titleIn), 2)}`}</Status>}
-      {outcome.stillRunning.length > 0 && <Status role="attention">{`May still run: ${some(outcome.stillRunning.map(titleIn), 2)}`}</Status>}
-    </Line>
+    </>}><Why face={runFace(run)} text={causeOf(outcome, failed)} /></Line>
+    <div className={styles.row}><Facts weighty={weighty} others={others} /></div>
   </>;
 }
 
@@ -229,8 +266,8 @@ export function RunView({ facts, run: read, act }: { readonly facts: ChangeFacts
             : run?.source === 'storage' ? past ? <Kept run={run} past={past} facts={facts} seen={seen !== undefined} now={now} act={act} /> : <><OnlyStored run={run} facts={facts} now={now} act={act} />{!seen && <Line><Text tone="muted">{NOT_KEPT}</Text></Line>}</>
             : isActive(shown) ? <Working run={shown} facts={read} act={act} connection={connection} release={release} /> : shown && <Finished run={shown} facts={facts} act={act} />}
         </section>}
-      {shown && !blind && <LeftOver run={shown} act={act} />}
       {shown && <Explorer key={shown.id} run={shown} release={release} connection={connection} now={now} lost={blind} act={act} aside={unlisted > 0 && <Badge icon="circle-help" label="Objects not listed" count={unlisted} />} />}
+      {shown && !blind && <LeftOver run={shown} act={act} />}
     </div>
   </ViewFrame>;
 }

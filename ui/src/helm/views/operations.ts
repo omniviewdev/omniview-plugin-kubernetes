@@ -94,6 +94,8 @@ export type PlannedHook = {
   readonly id: ObjectId; readonly ref: ObjectRef; readonly event: string; readonly weight: number; readonly policies: readonly string[];
   /** Compared with the newest revision. */
   readonly versus?: 'new' | 'changed' | 'same' | undefined;
+  /** Its name in the revision before, where its template gave it another one. */
+  readonly was?: string | undefined;
   readonly exists: boolean;
   /** Its text is another one in each render. */
   readonly unsteady?: boolean | undefined;
@@ -542,6 +544,9 @@ export const titleOfRun = ({ operation, to, chart }: Pick<LiveRun, 'operation' |
 export const nounOf = ({ operation, to }: LiveRun) => operation === 'rollback' ? `Rollback to ${rev(to ?? 0)}` : capital(operation);
 /** Whether an object of the cluster is not what it was before the run, or may not be. What a hook did nobody knows. */
 export const hasChanged = ({ steps, outcome }: LiveRun) => (outcome?.unknown ?? 0) > 0 || steps.some(({ kind, result }) => (kind === 'object' || kind === 'definition' || kind === 'namespace') && ['created', 'changed', 'deleted', 'removed', 'unknown'].includes(result ?? ''));
+/** Whether a run left everything as it was: no object, no hook, no data and no revision. */
+export const didNothing = (run: LiveRun) => !hasChanged(run) && !run.record && !run.rollback?.record && run.steps.every(({ kind, started }) => kind !== 'hook' || !started)
+  && (!run.outcome || (run.outcome.applied === 0 && !run.outcome.lostData.length && !run.outcome.left.length && !run.outcome.stillRunning.length));
 /** How the uninstall after a failed install went, or the rollback after a failed upgrade. */
 export function undoneFace(run: LiveRun): Face | undefined {
   const { outcome, options, rollback, state } = run;

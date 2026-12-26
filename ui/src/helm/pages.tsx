@@ -139,7 +139,7 @@ export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks
   if (found?.chosen && (found.chosen.id !== open?.chosen?.id || found.before !== open.before || found.after !== open.after)) setOpen(found);
   const asked = found?.missing && open?.chosen && open.chosen.id === params.object && !params.diff ? open : found;
   const chosen = useKept(asked?.chosen);
-  const before = useStored(plugin, subject, release, asked?.before, chosen), after = useStored(plugin, subject, release, asked?.after, chosen);
+  const before = useStored(plugin, subject, release, asked?.before, chosen, true), after = useStored(plugin, subject, release, asked?.after, chosen);
 
   // The cluster is asked only when a person presses, and again only when one presses again: nothing here follows it.
   const [live, setLive] = useState<{ readonly subject: Subject; readonly input: { readonly revision: number; readonly storage: string } }>(), inspected = live?.input.revision ?? 0;
