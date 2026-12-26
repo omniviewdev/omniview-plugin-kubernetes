@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -13,6 +14,7 @@ import (
 
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 
+	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	sdkresource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 )
 
@@ -349,3 +351,12 @@ func TestClassifyResourceError_PublicTextExcludesNativeDiagnostics(t *testing.T)
 
 // A status with all of what a server says.
 func k8sStatus(status metav1.Status) error { return &k8serrors.StatusError{ErrStatus: status} }
+
+func TestAPathThatIsRefusedAsksForNoLogin(t *testing.T) {
+	refused := func(message string) string {
+		err := k8serrors.NewUnauthorized(message)
+		return sdkresource.ErrorCode(classifyResourceError(&url.Error{Op: "Get", URL: "https://api/api/v1/secrets", Err: err}))
+	}
+	assert.Equal(t, "FORBIDDEN", refused(kubeauth.PathRefused))
+	assert.Equal(t, "UNAUTHORIZED", refused("Login expired"))
+}

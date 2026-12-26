@@ -47,6 +47,9 @@ func (p *kubeConnectionProvider) ask(ctx context.Context, config *rest.Config, r
 	go func() { done <- request(traced) }()
 	select {
 	case result := <-done:
+		if own.Err() != nil && !sent.Load() && ctx.Err() == nil {
+			return rest.Result{}, false
+		}
 		return result, true
 	case <-own.Done():
 	}
