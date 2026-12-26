@@ -170,7 +170,7 @@ func TestCanaryPortForward(t *testing.T) {
 					return canary.Pod, nil
 				}, forward)
 			loop.clock = &fakeClock{now: time.Unix(1000, 0)}
-			result := loop.start(t.Context(), canary.Pod)
+			result := heard(t, loop.start(t.Context(), canary.Pod))
 			_ = drain(t, result.ErrCh)
 		})
 	}
