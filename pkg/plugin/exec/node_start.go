@@ -1,12 +1,15 @@
 package exec
 
 import (
+	"errors"
 	"strings"
 	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+
+	"github.com/omniview/kubernetes/pkg/diag"
 )
 
 // attachGrace is how long a start waits for the tab's first resize, which says that the host has attached: a caller that sends none is not waited for longer.
@@ -21,19 +24,30 @@ var (
 // channel that is closed when its Pod has been deleted or the delete has failed.
 var liveShells sync.Map
 
-// A start that fails shows one label, never a sentence. The label is read here from the server's own words and from the Pod's status:
-// remoteerr.Sanitize drops the words, and nothing else carries them on.
+// A start that fails shows one line: a label of this plugin's, or, where the API server refused the Pod, why, by the rule of every refusal (diag/sentence.go), which repeats
+// no free text of the server's. The line is made here from the server's answer and from the Pod's status: remoteerr.Sanitize drops the words, and nothing else carries
+// them on.
 
-// createLabel names why the API server did not take the Pod. A 403 is RBAC when the authorizer says it ("cannot create resource"),
-// and admission otherwise: PodSecurity, a webhook, a quota.
-func createLabel(err error, namespace, image string) string {
+// createLine says why the API server did not take the Pod. A 403 is a missing right when the authorizer says so, and a rule's refusal otherwise: PodSecurity, a webhook,
+// a quota.
+func createLine(err error, namespace, image string) string {
+	var status apierrors.APIStatus
+	if !errors.As(err, &status) {
+		return "Did not start · " + image
+	}
+	said := status.Status()
+	if denial, denied := diag.Refuser(said.Message); denied && (said.Code == 400 || said.Code == 403 || said.Code == 422) {
+		return denial
+	}
 	switch {
 	case apierrors.IsNotFound(err):
 		return "No namespace · " + namespace
-	case apierrors.IsForbidden(err) && strings.Contains(err.Error(), "cannot create resource"):
+	case said.Code == 422:
+		return diag.InvalidSentence(said.Details)
+	case said.Code == 403 && diag.RuleRefusal(said.Message):
+		return diag.OwnSentence(said.Message, diag.RefusedRequest, diag.KnownForbidden, diag.PodSecurityForm)
+	case said.Code == 403:
 		return "Not allowed · pods in " + namespace
-	case apierrors.IsForbidden(err):
-		return "Blocked by policy · " + namespace
 	}
 	return "Did not start · " + image
 }

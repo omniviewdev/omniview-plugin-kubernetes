@@ -9,6 +9,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+
+	"github.com/omniview/kubernetes/pkg/diag"
 )
 
 func said(t *testing.T, err error) *resourcev2.ResourceOperationError {
@@ -109,7 +111,7 @@ func TestAnInvalidObjectIsToldByItsPlaces(t *testing.T) {
 	for i := range 200 {
 		many = append(many, metav1.StatusCause{Type: metav1.CauseTypeFieldValueRequired, Field: "spec.containers[" + strings.Repeat("1", 1+i%9) + "].image"})
 	}
-	require.LessOrEqual(t, len(said(t, k8sStatus(invalidAt(many...))).Message), maxServerSentence)
+	require.LessOrEqual(t, len(said(t, k8sStatus(invalidAt(many...))).Message), diag.MaxServerSentence)
 }
 
 // What a webhook, a policy, a plugin of the API server or a proxy writes can quote what was sent, in forms that no list of words finds.

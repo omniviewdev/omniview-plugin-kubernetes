@@ -2,6 +2,7 @@ package resourcers
 
 import (
 	"context"
+	"errors"
 
 	"github.com/omniview/kubernetes/pkg/plugin/nodewait"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
@@ -11,6 +12,9 @@ import (
 // The yes of a Node shell. The terminal that waits for it (`nodewait`) is open by then, from the press on the page, and creates its
 // privileged Pod only when this runs, which the host lets happen only after its question to the person.
 const nodeShellStartAction = "node-shell-start"
+
+// nodeShellTold is the refusal of a start whose reason the terminal has said: the page adds nothing to it (`ui/src/kinds/nodes/shell.tsx`).
+const nodeShellTold = "No Node shell was started. The terminal says why."
 
 func nodeShellStartDescriptor() sdkaction.Descriptor {
 	text := func(description string) sdkaction.SchemaProperty {
@@ -52,6 +56,8 @@ func startNodeShell(ctx context.Context, input resource.ActionRequest) (resource
 	key := nodewait.Key{Connection: input.Route.Connection, Node: input.Reference.Address.ID, UID: *uid, Terminal: terminal}
 	// It answers when the terminal says what came of the yes: one that closed, or that could not make the Pod, started nothing.
 	switch started, err := nodewait.Confirm(ctx, key, nodewait.Start{Image: image, Namespace: namespace}); {
+	case errors.Is(err, nodewait.ErrTold):
+		return resource.Value{}, resource.NewError("CONFLICT", nodeShellTold)
 	case err != nil:
 		return resource.Value{}, err
 	case !started:

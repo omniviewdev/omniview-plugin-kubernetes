@@ -5,6 +5,7 @@ package nodewait
 
 import (
 	"context"
+	"errors"
 	"sync"
 )
 
@@ -36,6 +37,7 @@ type Wait struct {
 	done    chan struct{}
 	once    sync.Once
 	started bool
+	told    bool
 }
 
 var waiting sync.Map // Key -> *Wait
@@ -60,6 +62,17 @@ func (w *Wait) Report(started bool) {
 	})
 }
 
+// Refused says, once, that nothing was started and that the terminal has said why.
+func (w *Wait) Refused() {
+	w.once.Do(func() {
+		w.told = true
+		close(w.done)
+	})
+}
+
+// ErrTold is a yes that started nothing, for a reason that the terminal has said.
+var ErrTold = errors.New("the terminal has said why no shell was started")
+
 // Release ends the wait: a yes that nothing came of by now started nothing.
 func (w *Wait) Release() {
 	waiting.CompareAndDelete(w.key, w)
@@ -67,7 +80,7 @@ func (w *Wait) Release() {
 }
 
 // Confirm gives the approved start to the terminal that waits for key, once, and answers when that terminal says what came of
-// it. Nothing was started when none waits, or when it ended first. An error is a ctx that ended before the terminal said.
+// it. Nothing was started when none waits, or when it ended first. An error is ErrTold, or a ctx that ended before the terminal said.
 func Confirm(ctx context.Context, key Key, start Start) (started bool, err error) {
 	found, ok := waiting.LoadAndDelete(key)
 	if !ok {
@@ -77,6 +90,9 @@ func Confirm(ctx context.Context, key Key, start Start) (started bool, err error
 	w.answer <- Answer{Start: start, Approved: true, Asked: ctx}
 	select {
 	case <-w.done:
+		if w.told {
+			return false, ErrTold
+		}
 		return w.started, nil
 	case <-ctx.Done():
 		return false, ctx.Err()

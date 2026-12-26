@@ -1,0 +1,192 @@
+package diag
+
+import (
+	"regexp"
+	"slices"
+	"strings"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/omniview/kubernetes/pkg/safetext"
+)
+
+// ClusterRejected is the sentence of a request the cluster did not take.
+const ClusterRejected = "The cluster rejected the resource request."
+
+// RefusedRequest is the sentence of a refusal that is no matter of a right, and whose own is not repeated.
+const RefusedRequest = "The cluster refused this request."
+
+// What a refusal says of why. A cluster's message can quote what was sent, and a webhook, an admission policy or a proxy writes what it likes, so no text of another's
+// is repeated. A webhook and a policy are named; a refused object is told by the places and the kinds of its causes; and the API server's own sentence is repeated only
+// in a known form that holds names and amounts.
+
+const (
+	// MaxServerSentence keeps a sentence inside what a host shows of the reason of a refused delete (300 runes).
+	MaxServerSentence = 300
+	maxRefuserName    = 128
+	clusterSays       = "The cluster says: "
+	// invalidObject begins the sentence of a refusal that names places of the object.
+	invalidObject = "The cluster rejected the resource request: "
+)
+
+var (
+	// KnownForbidden is the API server's own rules of a 403 whose words are names and amounts: a protected or a closing namespace, a quota, a limit range.
+	KnownForbidden = regexp.MustCompile(`^[\w.-]+ "[\w.:-]*" is forbidden: (?:this namespace may not be deleted|unable to create new content in namespace [\w-]+ because it is being terminated|exceeded quota: [\w.-]+, requested: [\w.,=/-]+, used: [\w.,=/-]+, limited: [\w.,=/-]+|failed quota: [\w.-]+: must specify [\w.,;:/ -]+|\[?(?:minimum|maximum) [\w./-]+ usage per [A-Za-z]+ is [\w.,;:/ \[\]-]+)$`)
+	// PodSecurityForm is the level a Pod does not meet. What follows it quotes the Pod, so it is left out.
+	PodSecurityForm = regexp.MustCompile(`^[\w.-]+ "[\w.:-]*" is forbidden: violates PodSecurity "[a-z]+:[\w.]+"`)
+	// KnownConflict is the API server's own sentences of a 409.
+	KnownConflict = regexp.MustCompile(`^(?:Operation cannot be fulfilled on [\w.-]+ "[\w.:-]*": (?:the object has been modified; please apply your changes to the latest version and try again|[Tt]he system is ensuring all content is removed from this namespace\.\s+Upon completion, this namespace will automatically be purged by the system\.)|(?:object is being deleted: )?[\w.-]+ "[\w.:-]*" already exists)$`)
+	// secretMember is a member whose own members or keys may be secrets: the values of a map, or a name that says so.
+	secretMember = regexp.MustCompile(`^(?:data|stringData|binaryData)$|(?i:secret|token|password|credential|key)`)
+	// pathSegment is a member's name as a path can say it.
+	pathSegment = regexp.MustCompile(`^[\w./-]{1,63}$`)
+)
+
+// Refuser is the sentence that names the webhook or the policy that denied the request.
+func Refuser(message string) (string, bool) {
+	kind, name, ok := AdmissionRefusal(message)
+	if !ok {
+		return "", false
+	}
+	return "Admission " + kind + ` "` + safetext.Limit(safetext.Printable(name), maxRefuserName) + `" denied the request.`, true
+}
+
+// OwnSentence is the sentence of a refusal with this message: who denied it, or the API server's own words where known finds them, or fixed.
+func OwnSentence(message, fixed string, known ...*regexp.Regexp) string {
+	if said, ok := Refuser(message); ok {
+		return said
+	}
+	for _, form := range known {
+		if found := form.FindString(message); found != "" {
+			said := clusterSays + safetext.Printable(strings.Join(strings.Fields(found), " "))
+			if len(said) > MaxServerSentence {
+				return safetext.Limit(said, MaxServerSentence-len("…")) + "…"
+			}
+			return said
+		}
+	}
+	return fixed
+}
+
+// InvalidSentence says which places the server refused and what kind of refusal each is, in this plugin's words. No cause's message is read into it: it quotes the value.
+func InvalidSentence(details *metav1.StatusDetails) string {
+	var said []string
+	length := len(invalidObject)
+	if details != nil {
+		for _, cause := range details.Causes {
+			path := shownPath(cause.Field)
+			if path == "" {
+				continue
+			}
+			place := path + ": " + CauseReason(cause)
+			if slices.Contains(said, place) {
+				continue
+			}
+			if length+len(place)+len("; ") > MaxServerSentence {
+				break
+			}
+			length += len(place) + len("; ")
+			said = append(said, place)
+		}
+	}
+	if len(said) == 0 {
+		return ClusterRejected
+	}
+	return invalidObject + strings.Join(said, "; ") + "."
+}
+
+// shownPath is a cause's place as a sentence says it. Nothing is named under a map that holds values (a Secret's or a ConfigMap's data) or under a member named
+// for a secret: a key there can be as secret as its value. A segment that is no member's name ends the path before it.
+func shownPath(field string) string {
+	var said strings.Builder
+	for _, segment := range CausePath(field) {
+		if !pathSegment.MatchString(segment) {
+			break
+		}
+		switch {
+		case strings.Trim(segment, "0123456789") == "" || strings.ContainsAny(segment, "./"):
+			said.WriteString("[" + segment + "]")
+		default:
+			if said.Len() > 0 {
+				said.WriteByte('.')
+			}
+			said.WriteString(segment)
+		}
+		if secretMember.MatchString(segment) {
+			break
+		}
+	}
+	return said.String()
+}
+
+// Why the cluster refused a place of a patch. A host reads these words, one for each place of
+// ResourceOperationError.Fields, and shows no other text of the plugin's.
+const (
+	RefusedImmutable  = "cannot be changed after creation"
+	RefusedFrozen     = "cannot be changed while the object is marked immutable"
+	RefusedRequired   = "required"
+	RefusedNotAllowed = "not one of the allowed values"
+	RefusedNotValid   = "not valid"
+	RefusedTooLong    = "too long or too many"
+	RefusedDuplicate  = "duplicate"
+	RefusedByPolicy   = "forbidden by a policy"
+	RefusedUnsaid     = "refused"
+)
+
+// The server's words for a field of an object that its `immutable` member freezes.
+const saidFrozen = "field is immutable when `immutable` is set"
+
+// CausePath is the keys and indexes a cause's field names: "spec.ports[0].name" is spec, ports,
+// 0 and name, and the dots of "metadata.labels[app.kubernetes.io/name]" are its key's.
+func CausePath(field string) []string {
+	var path []string
+	for field != "" {
+		var segment string
+		if inner, bracketed := strings.CutPrefix(field, "["); bracketed {
+			segment, field, _ = strings.Cut(inner, "]")
+		} else if end := strings.IndexAny(field, ".["); end >= 0 {
+			segment, field = field[:end], field[end:]
+		} else {
+			segment, field = field, ""
+		}
+		path = append(path, segment)
+		field = strings.TrimPrefix(field, ".")
+	}
+	return path
+}
+
+// SaysImmutable reports whether a cause's message ends in the server's words for a field that
+// cannot change. A message quotes the refused value before what it says of it, so only its end
+// is read.
+func SaysImmutable(message string) bool {
+	return slices.ContainsFunc([]string{"field is immutable", saidFrozen, ": may not change once set"},
+		func(words string) bool { return strings.HasSuffix(message, words) })
+}
+
+// CauseReason is why a cause refuses its field. The message is read only to know the server's
+// words for what cannot change. A StatefulSet's are in the message of a forbidden field, which
+// quotes no value and so is read from its start.
+func CauseReason(cause metav1.StatusCause) string {
+	if strings.HasSuffix(cause.Message, saidFrozen) {
+		return RefusedFrozen
+	}
+	if SaysImmutable(cause.Message) || cause.Type == metav1.CauseTypeForbidden &&
+		strings.HasPrefix(cause.Message, "Forbidden: updates to statefulset spec for fields other than ") &&
+		strings.HasSuffix(cause.Message, " are forbidden") {
+		return RefusedImmutable
+	}
+	switch cause.Type {
+	case metav1.CauseTypeFieldValueRequired:
+		return RefusedRequired
+	case metav1.CauseTypeFieldValueNotSupported:
+		return RefusedNotAllowed
+	case metav1.CauseTypeFieldValueInvalid, metav1.CauseTypeTypeInvalid, metav1.CauseTypeForbidden:
+		return RefusedNotValid
+	case metav1.CauseTypeTooLong, metav1.CauseTypeTooMany:
+		return RefusedTooLong
+	case metav1.CauseTypeFieldValueDuplicate:
+		return RefusedDuplicate
+	default:
+		return RefusedUnsaid
+	}
+}

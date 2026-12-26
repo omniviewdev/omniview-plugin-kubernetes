@@ -211,6 +211,14 @@ describe('Node shell: the host asks, after the terminal is open', () => {
     expect(said()).toBeUndefined();
   });
 
+  it('adds nothing in the header when the terminal has said why no shell was started', async () => {
+    vi.mocked(runtime.runAction).mockResolvedValue({ status: 'error', code: 'CONFLICT', message: 'No Node shell was started. The terminal says why.' });
+    mount();
+    press();
+    await settle();
+    expect(said()).toBeUndefined();
+  });
+
   it.each([
     ['refused', () => Promise.resolve({ ok: false, reason: 'failed' } as const)],
     ['broken', () => Promise.reject(new Error('private words'))],

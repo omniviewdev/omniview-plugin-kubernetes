@@ -22,7 +22,9 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	k8stypes "k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation/field"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	typedcorev1 "k8s.io/client-go/kubernetes/typed/core/v1"
@@ -489,17 +491,21 @@ func TestAStartThatCannotRunIsToldInOneLabel(t *testing.T) {
 		"node may not be read": {nodeErr: apierrors.NewForbidden(corev1.Resource("nodes"), "worker-1", errors.New("no")), want: "Could not check the Node · worker-1"},
 		"node read fails":      {nodeErr: apierrors.NewInternalError(errors.New("boom")), want: "Could not check the Node · worker-1"},
 		"rbac":                 {create: apierrors.NewForbidden(corev1.Resource("pods"), "p", errors.New(`User "u" cannot create resource "pods" in API group "" in the namespace "omniview-shell"`)), want: "Not allowed · pods in omniview-shell"},
-		"policy":               {create: apierrors.NewForbidden(corev1.Resource("pods"), "p", errors.New(`violates PodSecurity "baseline:latest": host namespaces (hostNetwork=true, hostPID=true)`)), want: "Blocked by policy · omniview-shell"},
-		"no namespace":         {create: apierrors.NewNotFound(corev1.Resource("namespaces"), "omniview-shell"), want: "No namespace · omniview-shell"},
-		"create fails":         {create: apierrors.NewInternalError(errors.New("boom")), want: "Did not start · alpine:3.22"},
-		"image":                {pod: waiting("ErrImagePull"), want: "Image not pulled · alpine:3.22"},
-		"image backs off":      {pod: waiting("ImagePullBackOff"), want: "Image not pulled · alpine:3.22"},
-		"invalid image":        {pod: waiting("InvalidImageName"), want: "Image not pulled · alpine:3.22"},
-		"no bash":              {pod: ended(corev1.PodFailed, 127, "nsenter: can't execute '/bin/bash': No such file or directory\n"), want: "No /bin/bash on node"},
-		"127 another way":      {pod: ended(corev1.PodFailed, 127, `exec: "nsenter": executable file not found in $PATH`), want: "Did not start · alpine:3.22"},
-		"ended before phase":   {pod: ended(corev1.PodRunning, 1, ""), want: "Did not start · alpine:3.22"},
-		"evicted":              {pod: corev1.PodStatus{Phase: corev1.PodFailed}, want: "Did not start · alpine:3.22"},
-		"never runs":           {pod: waiting("ContainerCreating"), want: "Timed out"},
+		"policy":               {create: apierrors.NewForbidden(corev1.Resource("pods"), "p", errors.New(`violates PodSecurity "baseline:latest": host namespaces (hostNetwork=true, hostPID=true)`)), want: `The cluster says: pods "p" is forbidden: violates PodSecurity "baseline:latest"`},
+		"privileged refused": {create: apierrors.NewInvalid(schema.GroupKind{Kind: "Pod"}, "p", field.ErrorList{field.Forbidden(field.NewPath("spec", "containers").Index(0).Child("securityContext", "privileged"), "disallowed by cluster policy")}),
+			want: "The cluster rejected the resource request: spec.containers[0].securityContext.privileged: not valid."},
+		"webhook":            {create: &apierrors.StatusError{ErrStatus: metav1.Status{Code: 400, Message: `admission webhook "no-privileged.example.com" denied the request: privileged pods are not allowed`}}, want: `Admission webhook "no-privileged.example.com" denied the request.`},
+		"rule":               {create: apierrors.NewForbidden(corev1.Resource("pods"), "p", errors.New("privileged pods are not allowed")), want: "The cluster refused this request."},
+		"no namespace":       {create: apierrors.NewNotFound(corev1.Resource("namespaces"), "omniview-shell"), want: "No namespace · omniview-shell"},
+		"create fails":       {create: apierrors.NewInternalError(errors.New("boom")), want: "Did not start · alpine:3.22"},
+		"image":              {pod: waiting("ErrImagePull"), want: "Image not pulled · alpine:3.22"},
+		"image backs off":    {pod: waiting("ImagePullBackOff"), want: "Image not pulled · alpine:3.22"},
+		"invalid image":      {pod: waiting("InvalidImageName"), want: "Image not pulled · alpine:3.22"},
+		"no bash":            {pod: ended(corev1.PodFailed, 127, "nsenter: can't execute '/bin/bash': No such file or directory\n"), want: "No /bin/bash on node"},
+		"127 another way":    {pod: ended(corev1.PodFailed, 127, `exec: "nsenter": executable file not found in $PATH`), want: "Did not start · alpine:3.22"},
+		"ended before phase": {pod: ended(corev1.PodRunning, 1, ""), want: "Did not start · alpine:3.22"},
+		"evicted":            {pod: corev1.PodStatus{Phase: corev1.PodFailed}, want: "Did not start · alpine:3.22"},
+		"never runs":         {pod: waiting("ContainerCreating"), want: "Timed out"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if tc.nodes == nil {
