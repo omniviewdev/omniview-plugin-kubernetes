@@ -213,9 +213,7 @@ func (s *StatefulSetResourcer) streamRestart(
 	ctx, cancel := context.WithTimeoutCause(ctx, rolloutObservationWindow, errRolloutObservationDeadline)
 	defer cancel()
 	diagnostic.operation = "observe"
-	observations, stopObserving := rolloutObservations(ctx, watcher, time.Second, func(ctx context.Context) (*appsv1.StatefulSet, error) {
-		return workloads.Get(ctx, input.Reference.Address.ID, metav1.GetOptions{})
-	})
+	observations, stopObserving := rolloutObservations(ctx, workloads, input.Reference.Address.ID, watcher, time.Second, diagnostic.again)
 	defer stopObserving()
 	var lastProgress [5]int32
 	progressEmitted := false
@@ -247,6 +245,13 @@ func (s *StatefulSetResourcer) streamRestart(
 			if sts.Spec.Replicas != nil {
 				desired = *sts.Spec.Replicas
 			}
+			complete := (desired == 0 || (sts.Status.UpdateRevision != "" && sts.Status.CurrentRevision == sts.Status.UpdateRevision)) &&
+				sts.Status.UpdatedReplicas == desired &&
+				sts.Status.ReadyReplicas == desired &&
+				sts.Status.Replicas == desired
+			if diagnostic.unchanged(sts, complete) {
+				continue
+			}
 			diagnostic.operation = "list_ready_pods"
 			readyPods, err := rolloutReadyPods(ctx, client.KubeClient, "StatefulSet", patched, patched.Spec.Template.Annotations["kubectl.kubernetes.io/restartedAt"])
 			if err != nil {
@@ -257,6 +262,7 @@ func (s *StatefulSetResourcer) streamRestart(
 			}
 			diagnostic.operation = "observe"
 			progressEmitted = progressEmitted && !diagnostic.heard()
+			diagnostic.read = sts.ResourceVersion
 
 			snapshot := [5]int32{desired, readyPods, sts.Status.UpdatedReplicas, sts.Status.ReadyReplicas, sts.Status.Replicas}
 			if !progressEmitted || snapshot != lastProgress {
@@ -281,21 +287,16 @@ func (s *StatefulSetResourcer) streamRestart(
 			}
 			diagnostic.operation = "observe"
 
-			if sts.Generation >= patched.Generation && sts.Status.ObservedGeneration >= patched.Generation &&
-				sts.Status.ObservedGeneration >= sts.Generation &&
-				(desired == 0 || (sts.Status.UpdateRevision != "" && sts.Status.CurrentRevision == sts.Status.UpdateRevision)) &&
-				sts.Status.UpdatedReplicas == desired &&
-				sts.Status.ReadyReplicas == desired &&
-				sts.Status.Replicas == desired && readyPods == desired {
+			if complete && readyPods == desired {
 				diagnostic.operation = "emit_complete"
-				complete, err := nativeActionEventValue(map[string]interface{}{
+				result, err := nativeActionEventValue(map[string]interface{}{
 					"message": fmt.Sprintf("StatefulSet %s successfully restarted", input.Reference.Address.ID),
 				})
 				if err != nil {
 					return diagnostic.observationLost(ctx, stream, err)
 				}
 				select {
-				case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventComplete, Data: complete, Activity: rolloutActivity("StatefulSet", input.Reference.Address.ID, sts.Status.UpdatedReplicas, sts.Status.ReadyReplicas, sts.Status.Replicas, desired, readyPods, "replicas", true)}:
+				case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventComplete, Data: result, Activity: rolloutActivity("StatefulSet", input.Reference.Address.ID, sts.Status.UpdatedReplicas, sts.Status.ReadyReplicas, sts.Status.Replicas, desired, readyPods, "replicas", true)}:
 				case <-ctx.Done():
 					return diagnostic.observationLost(ctx, stream, ctx.Err())
 				}

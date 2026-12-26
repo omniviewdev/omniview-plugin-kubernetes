@@ -253,9 +253,7 @@ func (d *DeploymentResourcer) streamRestart(
 	ctx, cancel := context.WithTimeoutCause(ctx, deploymentObservationWindow, errRolloutObservationDeadline)
 	defer cancel()
 	diagnostic.operation = "observe"
-	observations, stopObserving := rolloutObservations(ctx, watcher, time.Second, func(ctx context.Context) (*appsv1.Deployment, error) {
-		return workloads.Get(ctx, input.Reference.Address.ID, metav1.GetOptions{})
-	})
+	observations, stopObserving := rolloutObservations(ctx, workloads, input.Reference.Address.ID, watcher, time.Second, diagnostic.again)
 	defer stopObserving()
 	type progressed struct {
 		counts          [6]int32
@@ -292,6 +290,12 @@ func (d *DeploymentResourcer) streamRestart(
 			if dep.Spec.Replicas != nil {
 				desired = *dep.Spec.Replicas
 			}
+			complete := dep.Status.UpdatedReplicas == desired &&
+				dep.Status.AvailableReplicas == desired &&
+				dep.Status.Replicas == desired
+			if diagnostic.unchanged(dep, complete) {
+				continue
+			}
 			diagnostic.operation = "list_ready_pods"
 			readyPods, err := rolloutReadyPods(ctx, client.KubeClient, "Deployment", patched, patched.Spec.Template.Annotations["kubectl.kubernetes.io/restartedAt"])
 			if err != nil {
@@ -302,6 +306,7 @@ func (d *DeploymentResourcer) streamRestart(
 			}
 			diagnostic.operation = "observe"
 			progressEmitted = progressEmitted && !diagnostic.heard()
+			diagnostic.read = dep.ResourceVersion
 
 			state, reason, message := deploymentStands(dep)
 			snapshot := progressed{[6]int32{desired, readyPods, dep.Status.UpdatedReplicas, dep.Status.ReadyReplicas, dep.Status.Replicas, dep.Status.AvailableReplicas}, state, reason, message}
@@ -327,19 +332,16 @@ func (d *DeploymentResourcer) streamRestart(
 			}
 			diagnostic.operation = "observe"
 
-			if dep.Generation >= patched.Generation && dep.Status.ObservedGeneration >= patched.Generation &&
-				dep.Status.ObservedGeneration >= dep.Generation && dep.Status.UpdatedReplicas == desired &&
-				dep.Status.AvailableReplicas == desired &&
-				dep.Status.Replicas == desired && readyPods == desired {
+			if complete && readyPods == desired {
 				diagnostic.operation = "emit_complete"
-				complete, err := nativeActionEventValue(map[string]interface{}{
+				result, err := nativeActionEventValue(map[string]interface{}{
 					"message": fmt.Sprintf("Deployment %s successfully restarted", input.Reference.Address.ID),
 				})
 				if err != nil {
 					return diagnostic.observationLost(ctx, stream, err)
 				}
 				select {
-				case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventComplete, Data: complete, Activity: deploymentActivity(input.Reference, dep, desired, readyPods, resource.ActivityDone, "", "")}:
+				case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventComplete, Data: result, Activity: deploymentActivity(input.Reference, dep, desired, readyPods, resource.ActivityDone, "", "")}:
 				case <-ctx.Done():
 					return diagnostic.observationLost(ctx, stream, ctx.Err())
 				}

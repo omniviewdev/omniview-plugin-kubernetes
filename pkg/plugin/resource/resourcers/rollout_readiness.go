@@ -95,7 +95,9 @@ const (
 	rolloutObservationWindow = 5 * time.Minute
 	// rolloutContactWindow is how long a rollout is followed while no read of it succeeds.
 	rolloutContactWindow = 5 * time.Minute
-	// rolloutSlowest is how many times longer than at first the pause between two reads gets while nothing changes.
+	// rolloutSlowCheck is the pause between two reads of a rollout while its watch lives, for what a watch can miss.
+	rolloutSlowCheck = time.Minute
+	// rolloutSlowest is how many times longer than at first the pause between two tries gets while there is no contact.
 	rolloutSlowest = 10
 )
 
@@ -135,39 +137,53 @@ func observedRolloutWorkload[T rolloutWorkload](o rolloutObservation, open bool,
 	return workload, nil, false
 }
 
-// rolloutObservations refreshes readiness even when pod transitions leave the
-// workload's aggregate status unchanged, so its workload watch emits no update.
-// They go on when the server ends the watch and when a read fails: whoever receives
-// them decides how long. They come less often while nothing changes.
-func rolloutObservations[T rolloutWorkload](ctx context.Context, watcher watch.Interface, interval time.Duration, refresh func(context.Context) (T, error)) (<-chan rolloutObservation, context.CancelFunc) {
+// rolloutObservations tells each change of the workload, from its watch. The watch is opened again when the server ends
+// it, after a read that says what was missed. A workload that is watched is read only each rolloutSlowCheck, and after
+// each pause that comes through again: whoever receives a failure decides whether and when to try again.
+func rolloutObservations[T rolloutWorkload](ctx context.Context, workloads rolloutRestartClient[T], name string, watcher watch.Interface, interval time.Duration, again <-chan time.Duration) (<-chan rolloutObservation, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(ctx)
 	observations := make(chan rolloutObservation)
 	go func() {
 		defer close(observations)
-		pause, version := interval, ""
-		timer := time.NewTimer(pause)
+		defer func() { watcher.Stop() }()
+		timer := time.NewTimer(interval)
 		defer timer.Stop()
-		changes := watcher.ResultChan()
+		changes, opened, reopen := watcher.ResultChan(), time.Now(), interval
 		for {
 			var observation rolloutObservation
 			select {
 			case <-ctx.Done():
 				return
+			case pause := <-again:
+				timer.Reset(pause)
+				continue
 			case event, ok := <-changes:
-				if !ok {
+				if !ok || event.Type == watch.Error {
 					changes = nil
-					continue
+					watcher.Stop()
+					// A server that ends each watch at once is not asked in a loop.
+					if reopen = min(2*reopen, rolloutSlowest*interval); time.Since(opened) >= rolloutSlowCheck {
+						reopen = interval
+					}
+					timer.Reset(reopen)
+					if !ok {
+						continue
+					}
 				}
 				observation.event = event
-				pause = interval
 			case <-timer.C:
-				object, err := refresh(ctx)
+				object, err := workloads.Get(ctx, name, metav1.GetOptions{})
 				observation = rolloutObservation{event: watch.Event{Type: watch.Modified, Object: object}, err: err}
-				pause = min(2*pause, rolloutSlowest*interval)
-				if err == nil {
-					if now := object.GetResourceVersion(); now != version {
-						pause, version = interval, now
+				if err == nil && changes == nil {
+					next, watchErr := workloads.Watch(ctx, metav1.ListOptions{FieldSelector: "metadata.name=" + name, ResourceVersion: object.GetResourceVersion()})
+					if watchErr == nil {
+						watcher, changes, opened = next, next.ResultChan(), time.Now()
 					}
+				}
+				if changes == nil {
+					timer.Reset(rolloutSlowest * interval)
+				} else {
+					timer.Reset(rolloutSlowCheck)
 				}
 			}
 			select {
@@ -175,7 +191,6 @@ func rolloutObservations[T rolloutWorkload](ctx context.Context, watcher watch.I
 			case <-ctx.Done():
 				return
 			}
-			timer.Reset(pause)
 		}
 	}()
 	return observations, cancel

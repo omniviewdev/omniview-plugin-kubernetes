@@ -2,6 +2,7 @@ package resourcers
 
 import (
 	"context"
+	"strconv"
 	"testing"
 	"time"
 
@@ -55,6 +56,9 @@ func whenStalled(t *testing.T, name string, test func(*stalledRestart)) {
 		r := &stalledRestart{t: t, dep: tc.object.DeepCopyObject().(*appsv1.Deployment), events: events, done: done}
 		r.says = func(change func(*appsv1.Deployment)) {
 			change(r.dep)
+			version, err := strconv.Atoi(r.dep.ResourceVersion)
+			require.NoError(t, err)
+			r.dep.ResourceVersion = strconv.Itoa(version + 1)
 			require.NoError(t, client.Tracker().Update(appsv1.SchemeGroupVersion.WithResource("deployments"), r.dep.DeepCopy(), "default"))
 			watcher.Modify(r.dep.DeepCopy())
 		}

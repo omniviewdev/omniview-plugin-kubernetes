@@ -30,6 +30,11 @@ type rolloutDiagnostic struct {
 	told      *resource.ActivityPresentation
 	noContact time.Time
 	silent    bool
+	// again tells the observations when to read next after a failure, and tries counts the failures.
+	again chan time.Duration
+	tries int
+	// read is the version of the workload whose Pods were read last.
+	read string
 }
 
 func startRolloutDiagnostic(ctx context.Context, log *zap.SugaredLogger, kind, action string, preview bool, input resource.ActionRequest) (context.Context, *rolloutDiagnostic) {
@@ -45,7 +50,7 @@ func startRolloutDiagnostic(ctx context.Context, log *zap.SugaredLogger, kind, a
 		resourceType, title = "k8s:apps/daemonsets", "DaemonSet"
 	}
 	return ctx, &rolloutDiagnostic{span: span, log: log, action: action, preview: preview, stage: "validation", operation: "validate",
-		connection: input.Route.Connection, resourceType: resourceType, resourceID: input.Reference.Address.ID, namespace: namespace, kind: title}
+		connection: input.Route.Connection, resourceType: resourceType, resourceID: input.Reference.Address.ID, namespace: namespace, kind: title, again: make(chan time.Duration, 1)}
 }
 
 func (d *rolloutDiagnostic) observationLost(ctx context.Context, stream chan<- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], cause error) error {
@@ -84,14 +89,14 @@ func (d *rolloutDiagnostic) goesOn(ctx context.Context, stream chan<- sdkaction.
 		apierrors.IsForbidden(err) || apierrors.IsNotFound(err) || ctx.Err() != nil {
 		return false
 	}
-	if d.noContact.IsZero() {
+	first := d.noContact.IsZero()
+	if first {
 		d.noContact = time.Now()
-		return true
 	}
 	if time.Since(d.noContact) >= rolloutContactWindow {
 		return false
 	}
-	if !d.silent && d.told != nil {
+	if !first && !d.silent && d.told != nil {
 		said := *d.told
 		said.Message = rolloutNoContactMessage
 		select {
@@ -101,13 +106,24 @@ func (d *rolloutDiagnostic) goesOn(ctx context.Context, stream chan<- sdkaction.
 			return false
 		}
 	}
+	d.tries++
+	select {
+	case d.again <- min(time.Second<<min(d.tries-1, 4), rolloutSlowest*time.Second):
+	default: // It is on its way already.
+	}
 	return true
+}
+
+// unchanged says that the Pods of a workload need no read: it is as it was when they were read, and not complete, so
+// that they alone cannot end the rollout.
+func (d *rolloutDiagnostic) unchanged(workload rolloutWorkload, complete bool) bool {
+	return !complete && d.noContact.IsZero() && d.read != "" && d.read == workload.GetResourceVersion()
 }
 
 // heard ends a silence, and says whether it was told, so that the progress has to be told again.
 func (d *rolloutDiagnostic) heard() bool {
 	told := d.silent
-	d.noContact, d.silent = time.Time{}, false
+	d.noContact, d.silent, d.tries = time.Time{}, false, 0
 	return told
 }
 

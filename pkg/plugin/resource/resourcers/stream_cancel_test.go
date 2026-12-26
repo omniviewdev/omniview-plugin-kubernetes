@@ -52,7 +52,7 @@ func restartStreamCases() []restartStreamCase {
 	}
 }
 
-// cluster is a fake cluster that holds the workload and its pods, as the real one does: the rollout asks it for the workload once a second (a refresh, for the case that pod
+// cluster is a fake cluster that holds the workload and its pods, as the real one does: the rollout asks it for the workload now and then (a refresh, for the case that pod
 // changes leave the workload's own status as it was), and a cluster without the workload would answer NotFound and end the stream with that, if a round were slow enough for the
 // refresh to come. The workload held is the incomplete one the patch returns, so that a refresh reports progress at most, never completion. refreshes counts the refreshes.
 func (tc restartStreamCase) cluster() (client *fake.Clientset, refreshes *atomic.Int32) {
@@ -133,7 +133,7 @@ func TestRestartStreamsReportTheContextErrorWhenTheContextEndsWithTheirObservati
 				watcher.Modify(tc.object.DeepCopyObject()) // the first observation is reported as progress
 				expectEvent(t, events, sdkaction.EventProgress)
 				armed.Store(true)
-				watcher.Modify(tc.object.DeepCopyObject()) // the next has nothing new to report: the stream goes back to its select
+				watcher.Modify(tc.changed()) // the next has nothing new to report: the stream goes back to its select
 				select {
 				case err := <-done:
 					require.ErrorIs(t, err, context.Canceled, "round %d: a cancelled restart must report its context's error, not that its watch closed; it reported %v", round, err)
@@ -163,6 +163,13 @@ func TestRestartObservationDeadlineLeavesOutcomeUnknown(t *testing.T) {
 			})
 		})
 	}
+}
+
+// changed is the workload of the case in another version that says the same.
+func (tc restartStreamCase) changed() runtime.Object {
+	object := tc.object.DeepCopyObject()
+	object.(metav1.Object).SetResourceVersion("43")
+	return object
 }
 
 // complete is the workload of the case once its restart is through.
