@@ -775,7 +775,7 @@ func TestAnOutageMarksOneRowOfAList(t *testing.T) {
 		ctx, target := start(t, p)
 		rows := &marks{rows: make(map[string]bool)}
 		follow(t, p, ctx, target, rows)
-		stale := func() (n int) {
+		stale := func(rows *marks) (n int) {
 			rows.mu.Lock()
 			defer rows.mu.Unlock()
 			for _, marked := range rows.rows {
@@ -786,18 +786,25 @@ func TestAnOutageMarksOneRowOfAList(t *testing.T) {
 			return n
 		}
 		time.Sleep(5 * time.Second)
-		if n := stale(); n != 0 {
+		if n := stale(rows); n != 0 {
 			t.Fatalf("%d rows are stale before the outage", n)
 		}
 		down.Store(true)
 		server.CloseWatches()
 		time.Sleep(5 * time.Second)
-		if n := stale(); n != 1 {
+		if n := stale(rows); n != 1 {
 			t.Fatalf("%d rows are stale in the outage", n)
+		}
+		// One that opens in the outage is told by a row too. Else no row tells it that the outage is over.
+		later := &marks{rows: make(map[string]bool)}
+		follow(t, p, ctx, target, later)
+		time.Sleep(time.Second)
+		if n := stale(later); n != 1 {
+			t.Errorf("%d rows are stale in a list that opened in the outage", n)
 		}
 		down.Store(false)
 		time.Sleep(time.Minute)
-		if n := stale(); n != 0 {
+		if n := stale(rows) + stale(later); n != 0 {
 			t.Fatalf("%d rows are stale after the outage", n)
 		}
 	})

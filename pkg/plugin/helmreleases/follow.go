@@ -87,6 +87,18 @@ func followReleases(ctx context.Context, c *Client, req resource.SourceRequest, 
 		return err
 	}
 	f.started = true
+	if !f.stale.IsZero() {
+		// A row says so from the start: when it is over, that row is another one, and only then does a host tell its window.
+		frame, err := f.beside(ctx, nil)
+		if err != nil {
+			return err
+		}
+		if len(frame) != 0 {
+			if err := emit.Changes(ctx, f.stamped(frame), nil); err != nil {
+				return err
+			}
+		}
+	}
 	return f.follow(ctx)
 }
 
