@@ -128,8 +128,8 @@ func TestAPlanThatNobodyHoldsTouchesNothing(t *testing.T) {
 	for range maxPlans {
 		l.planned(options())
 	}
-	if len(l.Operations.touches) != maxPlans {
-		t.Errorf("%d are held", len(l.Operations.touches))
+	if len(l.touches) != maxPlans {
+		t.Errorf("%d are held", len(l.touches))
 	}
 }
 

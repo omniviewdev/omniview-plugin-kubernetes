@@ -165,7 +165,7 @@ func users(ctx context.Context, from cluster.Reader, client dynamic.Interface, q
 	case apierrors.IsUnauthorized(err):
 		return manifests.Listed{Unread: "The cluster did not accept the login."}
 	case apierrors.IsNotFound(err):
-		return manifests.Listed{Unread: "The cluster does not serve " + q.Kind.String() + "."}
+		return manifests.Listed{Unread: "The cluster does not serve " + q.String() + "."}
 	case ctx.Err() != nil:
 		return manifests.Listed{Unread: "The cluster did not answer in time."}
 	}

@@ -18,7 +18,7 @@ func toldOf(t *testing.T, live map[string][]string, change ...Touched) (effects,
 	for i, q := range a.Queries() {
 		texts, some := live[kindNames[q.Kind]]
 		if some && len(texts) == 0 {
-			listed[i].Needs = "list " + q.Kind.String()
+			listed[i].Needs = "list " + q.String()
 		}
 		for _, text := range texts {
 			listed[i].Objects = append(listed[i].Objects, unstructured.Unstructured{Object: fieldsOf(t, text)})

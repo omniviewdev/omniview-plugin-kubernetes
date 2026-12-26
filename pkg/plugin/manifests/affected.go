@@ -800,7 +800,7 @@ func (a *Affects) asks() {
 		}
 	}
 	slices.SortFunc(a.queries, func(a, b cluster.Query) int {
-		return cmp.Or(cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Kind.String(), b.Kind.String()))
+		return cmp.Or(cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.String(), b.String()))
 	})
 }
 
