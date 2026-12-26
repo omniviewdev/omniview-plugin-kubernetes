@@ -537,7 +537,7 @@ func (r *Run) Object() map[string]any {
 		"from": int64(p.head.revision), "result": int64(p.result()), "options": p.options.answer(), "storage": p.storage,
 		"started": stamp(r.started), "ended": stamp(r.over_), "steps": steps, "waiting": nil, "outcome": nil,
 		"stop":   map[string]any{"possible": possible, "requested": stamp(r.asked), "reason": why},
-		"record": nil, "rollout": nil,
+		"record": nil, "rollout": nil, "look": p.about.look(),
 	}
 	if r.rollout != nil {
 		out["rollout"] = r.rollout

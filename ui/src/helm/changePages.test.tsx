@@ -1,5 +1,5 @@
 import type * as kit from '@omniviewdev/kit';
-import { LinkProvider, MenuHost } from '@omniviewdev/kit';
+import { LinkProvider, MenuHost, VisualSourceProvider } from '@omniviewdev/kit';
 import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { tellBody } from '@omniviewdev/runtime/ui/testing';
 import { callAction, jsonToValue, runAction, valueToJSON, type ActionOutcome, type DataState, type HostRecord, type Value } from '@omniviewdev/runtime/ui/v2';
@@ -25,6 +25,12 @@ import { clock } from './views/words';
 
 /** The visuals that a page asked the window to follow. */
 const looked = vi.hoisted((): string[] => []);
+/** The pictures of the window's store by key. A record has one under `res:`, which goes with it. */
+const logos = new Map<string, kit.TileVisual>();
+const visuals: kit.VisualSource = {
+  get: key => logos.get(key.startsWith('res:') ? (fake.rows[DETAIL] as readonly unknown[] | undefined)?.length ? 'res:' : '' : key),
+  subscribe: (_, listener) => { fake.listeners.add(listener); return () => { fake.listeners.delete(listener); }; },
+};
 const fake = vi.hoisted(() => ({ rows: {} as Record<string, unknown>, state: {} as Record<string, unknown>, connection: 'connected', cluster: 0, version: 1, unreached: undefined as Error | undefined, /** What the open Pod of a run says of itself. */ pod: undefined as 'there' | 'gone' | undefined, /** The route names a connection that the list does not hold. */ gone: undefined as string | undefined, /** What a page asked of the reach of its plan, and the answer. */ asked: [] as unknown[], affected: undefined as unknown, listeners: new Set<() => void>() }));
 vi.mock('@omniviewdev/runtime/ui/v2', async original => {
   const { useMemo, useSyncExternalStore } = await import('react');
@@ -79,7 +85,7 @@ async function show(page: keyof typeof pages, more: Record<string, string> = {})
   const opened: { readonly page: string; readonly params?: Readonly<Record<string, string>> | undefined }[] = [];
   let params: Readonly<Record<string, string>> = { ...answers.release, ...more };
   const { Body } = pages[page];
-  const view = () => <LinkProvider handler={{ hrefOf: () => '#', onOpen: () => undefined }}><MenuHost><Body context={{ plugin: 'kubernetes', route: { page, connection: 'work', params }, openPage: (target: (typeof opened)[number]) => { opened.push(target); }, setParams: (next: typeof params) => { params = next; drawn?.rerender(view()); } } as unknown as CustomPageContextV1} /></MenuHost></LinkProvider>;
+  const view = () => <VisualSourceProvider source={visuals}><LinkProvider handler={{ hrefOf: () => '#', onOpen: () => undefined }}><MenuHost><Body context={{ plugin: 'kubernetes', route: { page, connection: 'work', params }, openPage: (target: (typeof opened)[number]) => { opened.push(target); }, setParams: (next: typeof params) => { params = next; drawn?.rerender(view()); } } as unknown as CustomPageContextV1} /></MenuHost></LinkProvider></VisualSourceProvider>;
   let drawn: ReturnType<typeof render> | undefined = undefined;
   drawn = render(view());
   // A page can change its address as soon as it is drawn.
@@ -161,7 +167,7 @@ let serial = 0;
 const fresh = (body: { readonly execute?: unknown }) => { const plan = `PLAN-${++serial}`, execute = body.execute as { readonly action: string; readonly input: object } | undefined; return { ...body, plan, ...(execute ? { execute: { ...execute, input: { ...execute.input, plan } } } : {}) }; };
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date('2026-12-23T19:10:10Z') });
-  call.mockReset(); start.mockReset();
+  call.mockReset(); start.mockReset(); logos.clear();
   // The page keeps for a while what a person declined in a cluster, so each test has one of its own.
   fake.cluster += 1;
   fake.pod = undefined;
@@ -1428,15 +1434,24 @@ describe('the run', () => {
     expect(status()).not.toContain('Failed');
   });
 
-  it('keeps the logo of a release that is gone, and never asks by the name of its chart', async () => {
-    looked.length = 0;
-    const { metadata } = runs.takenOverGone;
-    await open({ ...runs.waiting, metadata }, pending);
-    const [own] = looked;
-    expect(own).toMatch(/^res:/);
+  // The window's store has the visual of a record for as long as the record is there. The run has said how its chart looks since it started.
+  it('draws the logo of an uninstall from its start to its end, and when the page is opened again', async () => {
+    const { metadata } = gone.uninstalled, look = { name: 'web', icon: 'https://icons.test/web.svg', sources: [] };
+    const icon = () => document.querySelector('[data-ov-header-tile] img')?.getAttribute('src');
+    logos.set('res:', { src: '/_visuals/record.png', mode: 'image' }).set('like:kubernetes/helm:releases?{"chart":"web","chartIcon":"https://icons.test/web.svg"}', { src: '/_visuals/run.png', mode: 'image' });
+    fake.rows[DETAIL] = [record('helm:releases', answers.detailOf(metadata, [1, 'uninstalling']))];
+    fake.rows[RUN] = [record('helm:runs', { ...gone.uninstalled, state: 'running', ended: '', outcome: null, look })];
+    const { unmount } = await show('helm-run', metadata);
+    expect(icon()).toBe('/_visuals/record.png');
+    fake.rows[DETAIL] = [];
     await tell(DETAIL, undefined);
-    await tell(RUN, runs.takenOverGone);
-    expect(new Set(looked)).toEqual(new Set([own]));
+    expect(icon()).toBe('/_visuals/run.png');
+    await tell(RUN, { ...gone.uninstalled, look } as Real);
+    expect(said()).toContain('Uninstalled');
+    expect(icon()).toBe('/_visuals/run.png');
+    unmount();
+    await show('helm-run', metadata);
+    expect(icon()).toBe('/_visuals/run.png');
   });
 
   it('names the object that somebody else has now', async () => {
@@ -2368,6 +2383,15 @@ describe('an upgrade and an install', () => {
     it('says where the chart comes from beside its name', async () => {
       await values(fresh(installs.plan()));
       expect(document.querySelector('header')?.textContent).toContain('northstar');
+
+      cleanup();
+      serve(fresh(installs.plan()));
+      await show('helm-install');
+      await pick('Registry');
+      await field('Reference', 'oci://ghcr.test/evil-corp/charts/cert-manager');
+      await field('Version', '1.0.0');
+      await press('Values');
+      expect(document.querySelector('header')?.textContent).toContain('ghcr.test/evil-corp/charts');
     });
 
     /** Goes to the values with a chart of the repository. */

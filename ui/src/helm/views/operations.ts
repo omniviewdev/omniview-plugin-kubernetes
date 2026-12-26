@@ -1,3 +1,4 @@
+import type { ChartLook } from '../look';
 import type { PageHeaderState, StatusRole } from '@omniviewdev/kit';
 
 import { idOf, type ObjectId, type ObjectRef, type Params, type ReleaseName, type Revision, type Shown } from './facts';
@@ -263,6 +264,8 @@ export type LiveRun = {
   readonly from?: number | undefined; readonly result: number; readonly options: Options; readonly started: string; readonly ended?: string | undefined;
   /** Of a rollback: the revision that it goes back to. */
   readonly to?: number | undefined;
+  /** How the chart looks, for when no record of the release is left. None from a plugin that is older. */
+  readonly look?: ChartLook | undefined;
   /** Of an upgrade: the revision that it starts from, its chart, and the rollback after its failure, which is a run of its own. Until that ends the upgrade is not over. */
   readonly base?: number | undefined; readonly chart?: { readonly name: string; readonly from?: string | undefined; readonly to: string; readonly origin?: string | undefined } | undefined; readonly rollback?: LiveRun | undefined;
   readonly waiting?: { readonly what: string; readonly objects: readonly ObjectId[]; readonly since: string; readonly until: string } | undefined;

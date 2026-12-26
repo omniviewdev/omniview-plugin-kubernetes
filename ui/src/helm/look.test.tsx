@@ -45,3 +45,10 @@ it('keeps what a page does as a mark on the logo, and draws it alone until there
   expect(tile().querySelector('img')?.getAttribute('src')).toBe('/_visuals/web.png');
   expect(tile().querySelectorAll('svg')).toHaveLength(1);
 });
+
+it.each([['trash', 'danger'], ['arrow-up', 'accent'], ['undo', 'accent']] as const)('sets the %s of a page on a plate in the colour %s', (icon, colour) => {
+  const facts = { release: { namespace: 'shop', name: 'web' }, connection: { id: 'work', label: 'work', releaseVisual: 'type:t' }, visual: 'res:plate' } as unknown as Parameters<typeof ChangeHeader>[0]['facts'];
+  held.set('res:plate', { src: '/_visuals/web.png', mode: 'image' });
+  render(<VisualSourceProvider source={source}><ChangeHeader title="Web" crumb="Web" icon={icon} facts={facts} act={{ openReleases: () => undefined }} state={{ role: 'stopped', label: 'Draft' }} lines={[]} /></VisualSourceProvider>);
+  expect(document.querySelector('[data-ov-header-tile] [data-ov-plate]')?.getAttribute('data-ov-plate')).toBe(colour);
+});

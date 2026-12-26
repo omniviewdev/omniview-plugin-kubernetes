@@ -30,6 +30,8 @@ type Facts interface {
 	Keep(record []byte, objects []manifests.Entry) any
 	// Derive answers the facts of a release from what was kept, with the kinds that the cluster serves now.
 	Derive(kept any, release resource.ResourceReference) *resource.DerivedFacts
+	// Look answers what may be told on of the icon and the sources that a chart declares: nothing that could hold a login.
+	Look(icon string, sources []string) (string, []string)
 }
 
 // Access is the login of the connection for work that outlives one request: its transport has no limit for a body or a time.

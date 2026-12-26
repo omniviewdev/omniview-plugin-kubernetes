@@ -182,6 +182,11 @@ func (a *api) Get(ctx context.Context, ref cluster.Ref) (*unstructured.Unstructu
 	return a.sees.Get(ctx, ref)
 }
 
+// Look lets the first source through, as the plugin lets through what holds no login.
+func (*api) Look(icon string, sources []string) (string, []string) {
+	return icon, sources[:min(1, len(sources))]
+}
+
 func (a *api) Chart(ctx context.Context, ref host.ChartRef) (host.Package, error) {
 	if a.charts == nil {
 		return host.Package{}, errors.New("no charts")

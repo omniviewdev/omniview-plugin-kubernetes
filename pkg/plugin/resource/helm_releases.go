@@ -16,6 +16,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.opentelemetry.io/otel/attribute"
@@ -246,6 +247,10 @@ func (c *helmConnection) Keep(record []byte, objects []manifests.Entry) any {
 func (c *helmConnection) Derive(kept any, release resourcev2.ResourceReference) *resourcev2.DerivedFacts {
 	facts, _ := kept.(*helm.KeptFacts)
 	return facts.Derive(release, c.provider.nativeKinds(c.connection))
+}
+
+func (*helmConnection) Look(icon string, sources []string) (string, []string) {
+	return facts.IconAddress(icon), facts.SourceLocations(sources)
 }
 
 // Chart answers a package as the Helm client of this machine would fetch it. The pages of charts share it.

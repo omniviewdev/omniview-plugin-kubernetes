@@ -114,9 +114,11 @@ type plan struct {
 	newNamespace bool
 	definitions  []*crd
 	// next is what an upgrade or an install stores.
-	next     *rendered
-	size     int // of next, in bytes
-	chart    chartFacts
+	next  *rendered
+	size  int // of next, in bytes
+	chart chartFacts
+	// about is the chart that the release has after this, and of an uninstall the one that goes.
+	about    described
 	content  [sha256.Size]byte
 	onServer bool
 	objects  []*object
@@ -400,7 +402,10 @@ func (o *Operations) plan(ctx context.Context, from host.Connection, w *work) (a
 			return err
 		}
 		var p *plan
-		if p, answer = o.keep(w); p.input != nil {
+		p, answer = o.keep(w)
+		p.about = w.about()
+		p.about.Icon, p.about.Sources = from.Look(p.about.Icon, p.about.Sources)
+		if p.input != nil {
 			o.remember(p)
 		}
 		return nil
@@ -1404,6 +1409,20 @@ func (w *work) summary(counts map[string]int) string {
 	}
 	text := strings.Join(does, ", ")
 	return out + strings.ToUpper(text[:1]) + text[1:] + "."
+}
+
+func (w *work) about() described {
+	of := w.head
+	switch w.op {
+	case installs, upgrades:
+		return w.upgrade.chart.described
+	case rollbacks:
+		of = w.target
+	}
+	if of == nil || of.Chart == nil || of.Chart.Metadata == nil {
+		return described{}
+	}
+	return describe(of.Chart)
 }
 
 // keep answers a plan and what a page is told of it. A plan that is not ready has no input.
