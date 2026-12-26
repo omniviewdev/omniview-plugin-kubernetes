@@ -3,6 +3,8 @@ package metric
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,6 +21,14 @@ var knownPrometheusServices = []string{
 	"prometheus",
 	"kube-prometheus-stack-prometheus",
 }
+
+// LooksLikePrometheus says whether a Service is named as an installed Prometheus is: by one of the well-known names, or by one of them after the name of a release.
+func LooksLikePrometheus(service string) bool {
+	return slices.Contains(knownPrometheusServices, service) ||
+		slices.ContainsFunc(releasedPrometheusSuffixes, func(suffix string) bool { return strings.HasSuffix(service, suffix) })
+}
+
+var releasedPrometheusSuffixes = []string{"-prometheus-server", "-kube-prometheus-prometheus", "-kube-prometheus-stack-prometheus"}
 
 // Well-known namespaces where Prometheus is commonly installed.
 var knownPrometheusNamespaces = []string{

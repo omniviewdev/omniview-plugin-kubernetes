@@ -16,13 +16,27 @@ import (
 // retain their existing transport version and independent registrations. The
 // connections are started with the credential broker when its registry is on.
 // connected is told of every connection that starts, with its clients.
-func Register(plugin *sdk.Plugin, retireMetrics func(string), broker *credentials.Registry, connected ConnectedHook) (func(context.Context, resourcev2.AccessRoute, func(context.Context, *kubernetes.Clientset) error) error, clients.Borrower) {
+func Register(plugin *sdk.Plugin, retireMetrics func(string), broker *credentials.Registry, connected ConnectedHook) (func(context.Context, resourcev2.AccessRoute, func(context.Context, *kubernetes.Clientset) error) error, clients.Borrower, ServedGroups) {
 	provider, err := newKubernetesProvider(zap.S(), retireMetrics, withCredentials(broker), withConnected(connected))
 	if err != nil {
 		panic(fmt.Sprintf("failed to build resource provider: %v", err))
 	}
 	sdk.RegisterResourcePlugin(plugin, provider)
-	return provider.withStreamingClient, provider.WithClient
+	return provider.withStreamingClient, provider.WithClient, provider.servedGroups
+}
+
+// ServedGroups are the API groups that a connection's cluster was found to serve, those that do not answer among them, by the discovery that was already read
+// of it; known is false where none was.
+type ServedGroups func(connection string) (groups []string, known bool)
+
+func (p *kubernetesProvider) servedGroups(connection string) ([]string, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	snapshot := p.catalogs[connection]
+	if snapshot == nil {
+		return nil, false
+	}
+	return snapshot.installedGroups(), true
 }
 
 // withStreamingClient retains the sole SDK connection-generation lease until

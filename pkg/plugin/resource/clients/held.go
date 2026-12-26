@@ -55,6 +55,31 @@ func (cs *ClientSet) HeldObject(namespace string, gvr schema.GroupVersionResourc
 	return object, true
 }
 
+// HeldObjects are the objects of the resource that the sources which run and answer hold: those of the source of every namespace, else of each namespace that one
+// holds. held says that there is such a source, so that no object is not taken for none. They are shared with every reader and are never modified.
+func (cs *ClientSet) HeldObjects(gvr schema.GroupVersionResource) (objects []*unstructured.Unstructured, held bool) {
+	cs.informersMu.Lock()
+	var sources []*informerSource
+	if everywhere := cs.coveringLocked("", gvr); everywhere != nil {
+		sources = []*informerSource{everywhere}
+	} else {
+		for key, source := range cs.informers {
+			if key.resource == gvr && key.name == "" && !source.retiring && source.listable() {
+				sources = append(sources, source)
+			}
+		}
+	}
+	cs.informersMu.Unlock()
+	for _, source := range sources {
+		for _, item := range source.informer.GetStore().List() {
+			if object, ok := item.(*unstructured.Unstructured); ok {
+				objects = append(objects, object)
+			}
+		}
+	}
+	return objects, len(sources) > 0
+}
+
 // InformerGuest hears a source that others hold. It is no lease: the source stops with the last lease, whoever listens.
 type InformerGuest struct {
 	registration cache.ResourceEventHandlerRegistration
