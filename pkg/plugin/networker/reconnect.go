@@ -34,6 +34,8 @@ const (
 	// maxNotRunning is how long it is waited for while no pod of it runs, though one may start: time for a large image. It is the only bound of a Job, which
 	// waits up to six minutes between two tries and has no pod meanwhile.
 	maxNotRunning = 10 * time.Minute
+	// maxNoneWanted is how long it is waited for once it is seen to be scaled to 0, where no pod can come. It may be a restart, which scales it up again.
+	maxNoneWanted = 10 * time.Second
 
 	// longestBackoffAttempt is the first attempt that waits maxReconnectBackoff.
 	longestBackoffAttempt = 5
@@ -112,6 +114,9 @@ func (l *reconnectLoop) run(ctx context.Context, podName string) error {
 	// The pauses since a pod was there last, and since one ran. They are added up and not read from the clock, so that a computer that slept adds nothing.
 	var withoutPod, notRunning time.Duration
 	job := l.resourceKey == "k8s:batch/jobs"
+	// Whether it was scaled to 0 at the last look, and the pauses since the first look of those that said so.
+	var noneWanted bool
+	var atZeroFor time.Duration
 
 	for attempt := 0; attempt < maxReconnectAttempts; attempt++ {
 		if err := ctx.Err(); err != nil {
@@ -123,6 +128,9 @@ func (l *reconnectLoop) run(ctx context.Context, podName string) error {
 		// On reconnect, re-resolve the backing pod.
 		if !firstAttempt {
 			backoff := min(time.Duration(1<<attempt)*time.Second, maxReconnectBackoff)
+			if noneWanted {
+				backoff = min(backoff, maxNoneWanted-atZeroFor)
+			}
 			log.Info(ctx, "workload port-forward: reconnecting",
 				logging.String("resource_key", l.resourceKey),
 				logging.Int("attempt", attempt+1),
@@ -147,6 +155,14 @@ func (l *reconnectLoop) run(ctx context.Context, podName string) error {
 			if errors.As(err, &end) {
 				log.Infow(ctx, "workload port-forward: no pod is looked for any more", "reason", end.Error())
 				return end
+			}
+			if !errors.Is(err, errNoneWanted) {
+				noneWanted, atZeroFor = false, 0
+			} else if !noneWanted {
+				noneWanted = true
+			} else if atZeroFor += backoff; atZeroFor >= maxNoneWanted {
+				log.Infow(ctx, "workload port-forward: no pod is looked for any more", "reason", errScaledToZero.Error())
+				return errScaledToZero
 			}
 			if errors.Is(err, errNoRunningPod) {
 				// A workload that has no pod for a while uses up no tries: it is looked at again at the longest pause.
