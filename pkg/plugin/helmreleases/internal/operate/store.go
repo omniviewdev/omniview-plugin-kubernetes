@@ -212,6 +212,9 @@ type revisions struct {
 // errUnsure says that nobody could find out whether a record was written.
 var errUnsure = errors.New("nobody knows whether the record was stored")
 
+// errOtherRecord says, beside errUnsure, that the record was read and holds something else than what was sent.
+var errOtherRecord = errors.New("the record under this name holds something else")
+
 func (r *revisions) saw(m metav1.Object) {
 	if _, known := r.seen[m.GetName()]; !known {
 		r.seen[m.GetName()] = m.GetResourceVersion()
@@ -328,7 +331,10 @@ func createRecord[T metav1.Object](ctx context.Context, r *revisions, api record
 				r.wrote(held)
 				return held, nil
 			}
-			return none, refusedAfter(unanswered, apierrors.NewAlreadyExists(schema.GroupResource{}, name))
+			if unanswered {
+				return none, fmt.Errorf("%w: %w", errUnsure, errOtherRecord)
+			}
+			return none, apierrors.NewAlreadyExists(schema.GroupResource{}, name)
 		}
 		if !r.pause(n) {
 			return none, fmt.Errorf("%w: %w", errUnsure, err)

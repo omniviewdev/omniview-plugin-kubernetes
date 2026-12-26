@@ -44,7 +44,7 @@ func ResourceType() resource.ResourceType {
 	dimensions := []resource.Dimension{{Name: "domain"}}
 	scope := resource.QueryScope{{Dimension: "domain", Match: resource.ScopeAny}}
 	return resource.ResourceType{
-		Type: Type, DisplayName: "Chart source", Description: "A chart repository or registry of the Helm client of this machine.", Keywords: []string{"helm", "repository", "registry"},
+		Type: Type, DisplayName: "Chart source", Plural: "Chart sources", Description: "A chart repository or registry of the Helm client of this machine.", Keywords: []string{"helm", "repository", "registry"},
 		IdentityDimensions: dimensions, QueryDimensions: dimensions,
 		Representations: []resource.Representation{format}, DefaultRepresentation: format.ID,
 		Capabilities: []resource.Capability{{Operation: resource.OperationGet, Scope: scope}, {Operation: resource.OperationEnumerate, Scope: scope}, {Operation: resource.OperationSourceUpdates, Scope: scope, Guarantee: resource.ContinuityBestEffort}},

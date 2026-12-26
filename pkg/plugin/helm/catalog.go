@@ -33,6 +33,7 @@ func HelmResourceTypes() []resource.ResourceType {
 		descriptor := resource.ResourceType{
 			Type:                  token,
 			DisplayName:           map[string]string{ReleaseType: "Release", RepositoryType: "Repository", ChartType: "Chart"}[token],
+			Plural:                map[string]string{ReleaseType: "Releases", RepositoryType: "Repositories", ChartType: "Charts"}[token],
 			IdentityDimensions:    dimensions,
 			QueryDimensions:       queryDimensions,
 			Representations:       []resource.Representation{helmRepresentationDescriptor()},

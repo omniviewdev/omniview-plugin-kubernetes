@@ -657,7 +657,8 @@ func (n *NodeResourcer) executeDrain(
 	stage, operation = "selecting", "list_pods"
 	pods, err := list(ctx)
 	if err != nil {
-		return err
+		// Nothing was written yet: the cordon comes after this.
+		return resource.WriteRefused(err)
 	}
 	operation = "select_pods"
 	if _, _, refusal, err := choose(pods); err != nil {
@@ -670,7 +671,8 @@ func (n *NodeResourcer) executeDrain(
 		k8stypes.StrategicMergePatchType, nativeActionPatch(input, `{"spec":{"unschedulable":true}}`), metav1.PatchOptions{})
 	changed = err == nil || !writeoutcome.Refused(err)
 	if err != nil {
-		return fmt.Errorf("failed to cordon node %s: %w", input.Reference.Address.ID, err)
+		// The first write of the drain: a refusal of it, and no later one, proves that nothing was written.
+		return fmt.Errorf("failed to cordon node %s: %w", input.Reference.Address.ID, writeoutcome.Mark(err, err))
 	}
 	cordonKnown, cordoned = true, node.Spec.Unschedulable
 	// stands says whether the node is still the one that was cordoned. The evictions ask it side by side.

@@ -43,15 +43,15 @@ func classifyKubeWriteError(attempt *kubeauth.ResourceWriteAttempt, err error, m
 	if attempt.NotSent() {
 		switch {
 		case errors.Is(err, context.Canceled):
-			return &resource.ResourceOperationError{Err: err, Code: "CANCELLED", Message: "The request was cancelled before reaching the cluster."}
+			return resource.WriteRefused(&resource.ResourceOperationError{Err: err, Code: "CANCELLED", Message: "The request was cancelled before reaching the cluster."})
 		case errors.Is(err, context.DeadlineExceeded):
-			return &resource.ResourceOperationError{Err: err, Code: "TIMEOUT", Message: "The request timed out before reaching the cluster."}
+			return resource.WriteRefused(&resource.ResourceOperationError{Err: err, Code: "TIMEOUT", Message: "The request timed out before reaching the cluster."})
 		default:
-			return err
+			return resource.WriteRefused(err)
 		}
 	}
 	if writeoutcome.Refused(err) {
-		return err
+		return writeoutcome.Mark(err, err)
 	}
 	return unknownNativeWriteOutcome(err, message)
 }

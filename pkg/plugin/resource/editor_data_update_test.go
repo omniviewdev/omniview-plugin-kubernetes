@@ -495,6 +495,7 @@ func TestDataUpdateRefusesDataThatTheAPIServerWouldRefuseForItsSize(t *testing.T
 	var failure *resourcev2.ResourceOperationError
 	require.ErrorAs(t, err, &failure)
 	assert.Equal(t, "RESOURCE_LIMIT", failure.Code)
+	assert.True(t, resourcev2.IsWriteRefused(err), "nothing was sent, whatever the class")
 	assert.Empty(t, updates(api, "configmaps"))
 }
 
@@ -517,6 +518,7 @@ func TestDataUpdateAnswersARefusalWithTheTextOfItsClassAndNeverWhatTheServerSaid
 			var failure *resourcev2.ResourceOperationError
 			require.ErrorAs(t, err, &failure)
 			assert.Equal(t, test.code, failure.Code)
+			assert.True(t, resourcev2.IsWriteRefused(err), "the cluster refused the only write")
 			assert.NotContains(t, err.Error(), sentinel)
 		})
 	}
