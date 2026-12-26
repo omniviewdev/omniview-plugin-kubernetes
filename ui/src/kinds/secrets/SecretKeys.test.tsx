@@ -1,6 +1,7 @@
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { Activity } from 'react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { hostRecord } from '../testing';
 
@@ -18,6 +19,7 @@ const answers = (value = VALUE) => { call.mockImplementation(async () => runtime
 const keys = (more: Partial<SecretKeysProps> = {}) => <SecretKeys plugin="kubernetes" connection="work" namespace="shop" name="checkout-db" {...more} />;
 const press = async (name: string) => { await act(async () => { fireEvent.click(screen.getByRole('button', { name })); }); };
 
+afterEach(() => { vi.useRealTimers(); });
 beforeEach(() => {
   vi.clearAllMocks();
   vi.stubGlobal('ClipboardItem', undefined);
@@ -42,16 +44,16 @@ it('copies one value at a press and shows it nowhere', async () => {
   expect(call.mock.calls[0]![0].request).toMatchObject({ action: 'kubernetes.secret-value.v1', input: runtime.jsonToValue({ key: 'password', resourceVersion: '7' }) });
   expect(writeText).toHaveBeenCalledExactlyOnceWith(VALUE);
   expect(container.innerHTML).not.toContain(VALUE);
-  expect(screen.getByRole('button', { name: 'password: Copied' })).toBeTruthy();
+  expect(screen.getByText('Copied').closest('[role=status]')).toBeTruthy();
 });
 
-it('says that a copy failed and never why, and reads the Secret again', async () => {
+it('says that a copy failed in words of its own, and reads a changed Secret again', async () => {
   shows('ready', secret());
-  call.mockRejectedValue(new Error(`conflict: ${VALUE}`));
+  call.mockRejectedValue({ type: 'omniview:resource/conflict', status: 409, code: 'CONFLICT', title: VALUE, detail: VALUE });
   const { container } = render(keys());
   await press('Copy password');
   expect(writeText).not.toHaveBeenCalled();
-  expect(screen.getByRole('button', { name: 'password: Not copied' })).toBeTruthy();
+  expect(screen.getByText('Not copied: Secret changed').closest('[role=status]')).toBeTruthy();
   expect(container.innerHTML).not.toContain(VALUE);
   expect(refresh).toHaveBeenCalledTimes(1);
 });
@@ -106,4 +108,75 @@ it('draws nothing of a Secret that the host took back, and leaves the rest of ma
   expect(screen.getByText('key-05')).toBeTruthy();
   expect(screen.queryByText('key-06')).toBeNull();
   expect(screen.getByText('34 more')).toBeTruthy();
+});
+
+it('copies anew after the tab was left while the host asked', async () => {
+  shows('ready', secret());
+  call.mockImplementationOnce(() => new Promise(() => undefined));
+  const view = (mode: 'visible' | 'hidden') => <Activity mode={mode}>{keys()}</Activity>, { rerender } = render(view('visible'));
+  await press('Copy password');
+  await act(async () => { rerender(view('hidden')); });
+  await act(async () => { rerender(view('visible')); });
+  await press('Copy password');
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(VALUE);
+});
+
+it.each([
+  ['a no', { type: 'omniview:action/declined', status: 409, title: 'No', detail: 'No' }, 'declined'],
+  ['a call that was never sent', { type: 'omniview:resource/forbidden', status: 403, code: 'FORBIDDEN', notDispatched: true, title: 'No', detail: 'No' }, 'no answer'],
+  ['a pause', { type: 'omniview:action/declined', status: 429, retryAfterSeconds: 20, title: 'No', detail: 'No' }, 'paused 20 s'],
+])('says after %s why there is no copy, and locks and reads nothing', async (_, error, why) => {
+  shows('ready', secret());
+  call.mockRejectedValueOnce(error);
+  render(keys());
+  await press('Copy password');
+  expect(screen.getByText(`Not copied: ${why}`)).toBeTruthy();
+  expect(refresh).not.toHaveBeenCalled();
+  await press('Copy password');
+  expect(screen.queryByText(/^Not copied/)).toBeNull();
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(VALUE);
+});
+
+it('says that the clipboard refused, and puts the value nowhere in the page', async () => {
+  shows('ready', secret());
+  writeText.mockRejectedValueOnce(new Error('NotAllowedError'));
+  const seen: string[] = [], watch = new MutationObserver(() => { seen.push(document.body.innerHTML); });
+  watch.observe(document.body, { childList: true, subtree: true });
+  render(keys());
+  await press('Copy password');
+  watch.disconnect();
+  expect(screen.getByText('Not copied: clipboard refused')).toBeTruthy();
+  expect(seen.join()).not.toContain(VALUE);
+});
+
+it('covers a shown value and reads the names again when the release has a new revision', async () => {
+  shows('ready', secret());
+  const { container, rerender } = render(keys({ revision: '2 Deployed' }));
+  await press('Reveal password');
+  expect(container.textContent).toContain(VALUE);
+  rerender(keys({ revision: '3 Pending upgrade' }));
+  expect(container.textContent).not.toContain(VALUE);
+  expect(refresh).toHaveBeenCalledTimes(1);
+});
+
+it('covers a shown value after a minute, and when the window goes to the background', async () => {
+  vi.useFakeTimers();
+  shows('ready', secret());
+  const { container } = render(keys()), hidden = vi.spyOn(document, 'hidden', 'get');
+  await press('Reveal password');
+  act(() => { vi.advanceTimersByTime(59_000); });
+  expect(container.textContent).toContain(VALUE);
+  act(() => { vi.advanceTimersByTime(1_000); });
+  expect(container.textContent).not.toContain(VALUE);
+  await press('Reveal password');
+  hidden.mockReturnValue(true);
+  act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(container.textContent).not.toContain(VALUE);
+  hidden.mockRestore();
+});
+
+it('puts what a person logs in with before the other names', () => {
+  shows('ready', secret('7', { 'app.conf': { size: 9 }, notes: { size: 1 }, 'db-password': { size: 20 } }));
+  const { container } = render(keys());
+  expect(container.textContent!.indexOf('db-password')).toBeLessThan(container.textContent!.indexOf('app.conf'));
 });

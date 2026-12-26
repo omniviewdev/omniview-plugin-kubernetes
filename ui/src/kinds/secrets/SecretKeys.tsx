@@ -4,8 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { EnvValue } from '../../podspec/env';
 import { secretReader, type ReadSecret, type SecretReveal } from '../../podspec/reveal';
-import { CoveredValue } from '../../podspec/tab/sections/CoveredValue';
-import { copyText } from '../../landing/clipboard';
+import { CoveredValue, isRefusal } from '../../podspec/tab/sections/CoveredValue';
 import { bytesOfBase64, textOf } from '../data/bytes';
 import { secretData, type Entry } from '../data/entries';
 import { typeOf } from '../definition';
@@ -28,66 +27,139 @@ export type SecretKeysProps = {
   readonly stranger?: ((body: unknown) => string | undefined) | undefined;
   /** The connection does not answer now: the names stay, and no value can be read. */
   readonly away?: boolean | undefined;
+  /** What the page has of its own object. With another one the Secret is read again, and a value that is shown is covered. */
+  readonly revision?: string | undefined;
 };
 
-/** Puts a text that is still read on the clipboard. The clipboard takes the press and not the moment when the text is there, so it is given the promise where it can hold one. */
-async function copyLater(text: Promise<string>): Promise<boolean> {
+/** Not every clipboard takes a text that is not there yet. */
+class NoClipboard extends Error {}
+
+/** Puts a text that is still read on the clipboard. The clipboard takes the press and not the moment when the text is there, so it is given the promise where it can hold one. A Secret goes no other way: it stands in no field of the page, not for a moment. */
+async function copyLater(text: Promise<string>): Promise<void> {
   if (typeof ClipboardItem === 'function' && typeof navigator.clipboard?.write === 'function') {
     try {
       await navigator.clipboard.write([new ClipboardItem({ 'text/plain': text.then((value) => new Blob([value], { type: 'text/plain' })) })]);
-      return true;
+      return;
     } catch {
       // Either there is no text, which the next line says, or this clipboard takes no promise.
     }
   }
 
-  return copyText(await text);
+  const value = await text;
+  try {
+    await navigator.clipboard.writeText(value);
+  } catch {
+    throw new NoClipboard();
+  }
 }
 
-/** Copies one value without showing it. It says that it did or that it did not, as after a no to the host's question, and never why: the cause could carry the value. */
+/** Why there was no copy, in words of this page alone: what a failure says of itself could carry the value. */
+function whyNot(error: unknown): string {
+  if (error instanceof NoClipboard) return 'clipboard refused';
+  const { type, code, status, retryAfterSeconds } = parseAppError(error);
+  if (retryAfterSeconds !== undefined) return `paused ${String(retryAfterSeconds)} s`;
+  if (type === ErrorTypes.ACTION_DECLINED) return 'declined';
+  if (code === 'CONFLICT') return 'Secret changed';
+  if (code === 'NOT_FOUND') return 'Secret is gone';
+  if (status === 401) return 'needs sign-in';
+  if (isRefusal(error)) return 'no access';
+  return code === 'CONFIRMATION_UNAVAILABLE' ? 'could not ask' : 'no answer';
+}
+
+/** How long `Copied` stands there, and how long a shown value stays shown. */
+const COPIED_MS = 2_000;
+const SHOWN_MS = 60_000;
+
+/** Copies one value without showing it. That it did not stays there until the next press, with the reason. */
 function CopyValue({ target, read, denied }: { readonly target: SecretReveal; readonly read: ReadSecret; readonly denied: boolean }) {
-  const [said, say] = useState<'Copied' | 'Not copied'>();
+  const [said, say] = useState<{ readonly copied: true } | { readonly copied: false; readonly why: string }>();
   const [busy, setBusy] = useState(false);
   const call = useRef<AbortController>(undefined);
-  useEffect(() => () => { call.current?.abort(); }, []);
+  // The press ends with its page, also when that is only hidden: a hidden page keeps its state, and a press that nobody ends would hold every other one.
+  useEffect(() => () => {
+    call.current?.abort();
+    call.current = undefined;
+    setBusy(false);
+    say(undefined);
+  }, []);
+  const copied = said?.copied === true;
+  useEffect(() => {
+    if (!copied) {
+      return undefined;
+    }
+
+    const timer = setTimeout(() => { say(undefined); }, COPIED_MS);
+    return () => { clearTimeout(timer); };
+  }, [copied]);
   const press = () => {
-    if (busy) {
+    if (call.current !== undefined) {
       return;
     }
 
     const controller = new AbortController();
     call.current = controller;
     setBusy(true);
+    say(undefined);
     const text = read(target, controller.signal).then((base64) => {
       const bytes = bytesOfBase64(base64);
       // As the shown value is copied: bytes that are no text as their base64.
       return bytes === undefined ? base64 : textOf(bytes) ?? base64;
     });
-    void copyLater(text).then((done) => (done ? 'Copied' : 'Not copied'), () => 'Not copied' as const).then((outcome) => {
+    void copyLater(text).then(() => ({ copied: true }) as const, (error: unknown) => ({ copied: false, why: whyNot(error) }) as const).then((outcome) => {
       if (!controller.signal.aborted) {
+        call.current = undefined;
         setBusy(false);
         say(outcome);
       }
     });
   };
 
-  return <IconButton icon={said === 'Copied' ? 'check' : 'copy'} size="row" label={said === undefined ? `Copy ${target.key}` : `${target.key}: ${said}`} disabledReason={denied ? 'No access' : undefined} onClick={press} />;
-}
-
-function Key({ entry, record, version, read, refused, refuse }: {
-  readonly entry: Entry; readonly record: HostRecord; readonly version: string; readonly read: ReadSecret | undefined; readonly refused: ReadonlySet<string>; readonly refuse: (secret: string) => void;
-}) {
-  const target = useMemo((): SecretReveal => ({ kind: 'secret', route: record.route, reference: record.record.reference, key: entry.key, version }), [record, entry.key, version]);
-  const value = useMemo((): Extract<EnvValue, { readonly kind: 'masked' }> => ({ kind: 'masked', size: entry.size, ...(read === undefined ? {} : { reveal: target }) }), [entry.size, read, target]);
-  return <Stack direction="row" align="center" justify="between" gap={4}>
-    <CoveredValue name={entry.key} value={value} container="data" readSecret={read} overridden={false} refused={refused} onRefused={refuse} />
-    {read !== undefined && <CopyValue key={`${version} ${entry.key}`} target={target} read={read} denied={refused.has(record.record.reference.address.id)} />}
+  return <Stack direction="row" align="center" gap={4}>
+    <span role="status">{said === undefined ? null : said.copied ? <Text tone="muted">Copied</Text> : <Status role="attention">{`Not copied: ${said.why}`}</Status>}</span>
+    <IconButton icon={copied ? 'check' : 'copy'} size="row" label={`Copy ${target.key}`} busy={busy} disabledReason={denied ? 'No access' : undefined} onClick={press} />
   </Stack>;
 }
 
+/** Covers a value a minute after it came to be shown, and when the window goes to the background. The number is a part of what the value is shown under. */
+function useCover(): { readonly turn: number; readonly onShownChange: (shown: boolean) => void } {
+  const [turn, setTurn] = useState(0);
+  const [shown, onShownChange] = useState(false);
+  useEffect(() => {
+    if (!shown) {
+      return undefined;
+    }
+
+    const cover = () => { setTurn((last) => last + 1); };
+    const hidden = () => { if (document.hidden) cover(); };
+    const timer = setTimeout(cover, SHOWN_MS);
+    document.addEventListener('visibilitychange', hidden);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', hidden);
+    };
+  }, [shown]);
+  return { turn, onShownChange };
+}
+
+function Key({ entry, record, version, revision, read, refused, refuse }: {
+  readonly entry: Entry; readonly record: HostRecord; readonly version: string; readonly revision: string; readonly read: ReadSecret | undefined; readonly refused: ReadonlySet<string>; readonly refuse: (secret: string) => void;
+}) {
+  const target = useMemo((): SecretReveal => ({ kind: 'secret', route: record.route, reference: record.record.reference, key: entry.key, version }), [record, entry.key, version]);
+  const value = useMemo((): Extract<EnvValue, { readonly kind: 'masked' }> => ({ kind: 'masked', size: entry.size, ...(read === undefined ? {} : { reveal: target }) }), [entry.size, read, target]);
+  const { turn, onShownChange } = useCover();
+  return <Stack direction="row" align="center" justify="between" gap={8}>
+    <CoveredValue name={entry.key} value={value} container={`data ${revision} ${String(turn)}`} readSecret={read} overridden={false} refused={refused} onRefused={refuse} onShownChange={onShownChange} />
+    {read !== undefined && <CopyValue target={target} read={read} denied={refused.has(record.record.reference.address.id)} />}
+  </Stack>;
+}
+
+/** What a person logs in with comes first, and then the names in their order. */
+const LOGIN = /user|login|pass|pwd|token|key|url|uri|dsn/i;
+const byUse = (left: Entry, right: Entry) => Number(LOGIN.test(right.key)) - Number(LOGIN.test(left.key));
+
 const NONE: ReadonlySet<string> = new Set();
 
-export function SecretKeys({ plugin, connection, namespace, name, to, stranger, away = false }: SecretKeysProps) {
+export function SecretKeys({ plugin, connection, namespace, name, to, stranger, away = false, revision = '' }: SecretKeysProps) {
   const binding = useMemo((): ResourcesBinding => ({
     source: 'resources', plugin, connection, type: SECRETS, updates: 'none',
     scope: [{ dimension: 'namespace', match: 'oneOf', values: [namespace] }, { dimension: 'name', match: 'oneOf', values: [name] }],
@@ -101,16 +173,23 @@ export function SecretKeys({ plugin, connection, namespace, name, to, stranger, 
     try {
       return await ask(target, signal);
     } catch (error) {
-      const { type, code } = parseAppError(error);
-      if (type !== ErrorTypes.CANCELLED && code === 'FORBIDDEN') {
+      const { code } = parseAppError(error);
+      if (isRefusal(error)) {
         refuse(target.reference.address.id);
-      } else if (!signal.aborted) {
+      } else if (code === 'CONFLICT' || code === 'NOT_FOUND') {
         again();
       }
 
       throw error;
     }
   }, [ask, refuse, again]);
+  const last = useRef(revision);
+  useEffect(() => {
+    if (last.current !== revision) {
+      last.current = revision;
+      again();
+    }
+  }, [revision, again]);
   // What the host took back is not drawn any more.
   const withdrawn = state.phase === 'denied' || state.phase === 'not-found' || state.phase === 'replaced';
   const record = withdrawn ? undefined : data?.find(({ record: { reference: { address } } }) => address.id === name && address.scope.some((entry) => entry.dimension === 'namespace' && entry.value === namespace));
@@ -127,7 +206,7 @@ export function SecretKeys({ plugin, connection, namespace, name, to, stranger, 
   if (held.entries.length === 0) return <Text tone="muted">No keys</Text>;
   const more = held.entries.length - SHOWN;
   return <Stack gap={4}>
-    <KeyValue rows={held.entries.slice(0, SHOWN).map((entry) => ({ id: entry.key, label: entry.key, value: <Key entry={entry} record={record} version={held.version ?? ''} read={away ? undefined : read} refused={refused} refuse={refuse} /> }))} />
+    <KeyValue rows={[...held.entries].sort(byUse).slice(0, SHOWN).map((entry) => ({ id: entry.key, label: entry.key, value: <Key entry={entry} record={record} version={held.version ?? ''} revision={revision} read={away ? undefined : read} refused={refused} refuse={refuse} /> }))} />
     {more > 0 && (to === undefined ? <Text tone="muted">{`${String(more)} more`}</Text> : <Link to={to}>{`${String(more)} more`}</Link>)}
   </Stack>;
 }

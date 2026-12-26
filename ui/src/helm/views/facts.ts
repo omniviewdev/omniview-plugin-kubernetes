@@ -115,7 +115,7 @@ type MemberBase = {
 /** An object of the release: rendered, made by a controller, or run as a hook. */
 export type Member = MemberBase & (
   /** `file` is the template that rendered it. */
-  | { readonly relation: 'manifest'; readonly file?: string | undefined }
+  | { readonly relation: 'manifest'; readonly file?: string | undefined; /** Of a Secret: it has keys that look like a login, or only machines read it, by its type and the names of its keys. */ readonly use?: 'login' | 'secret' | 'other' | undefined }
   /** `owner` is proven by UID. `template` names the one Helm revision whose stored Pod template it has. */
   | { readonly relation: 'controller'; readonly owner: ObjectId; readonly template?: number | undefined }
   /** For a hook, `live` says whether its object is still there. */
