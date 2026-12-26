@@ -13,6 +13,7 @@ import { workloadStateFilter, workloadStateLegacy } from '../workload';
 
 import { daemonSetOverview, daemonSetPodCounts } from './detail';
 import { daemonSetRecord, daemonSetRow, daemonSetRows, daemonSetSearchText, type DaemonSetRow } from './row';
+import { workloadSections } from '../detail/useWorkloadSections';
 
 // The DaemonSet definition, as the mock's `PRINTER.DaemonSet` has it (MOCK k8s-resource-definitions.js:750-753; ch17 K60.3): after the name, Status, Desired, Ready, Up-to-date and Age. The wide set
 // (Available, Current, Images) and the Columns chooser's (Node selector, ...) wait for the list page to have them. The mock keeps no tail on a DaemonSet's name: it is not generated.
@@ -114,12 +115,12 @@ export const daemonSetDefinition: KindDefinition<DaemonSetRow> = {
     // Logs reads the pods the DaemonSet controls, through the host's Logs tool: the page's own command, which a DaemonSet with no pod cannot press (`../../logs/workload`). Forward port forwards a port its Pod template declares to one of those pods
     // (`../../forward/workload`). A DaemonSet's status counts nodes and not pods, and none of its counts is of the pods that run: `numberReady` is of the ones that are ready, and the forwarder takes a pod that runs and is not ready too. So the pods it can
     // reach are the ones on the nodes that hold a pod of it, as Logs has them: the nodes it is meant to run on and the ones that run a pod it is not meant to have.
-    useSections: workloadProblem({
+    useSections: workloadSections('DaemonSet', workloadProblem({
       kind: 'DaemonSet',
       wanted: (_spec, status) => count(member(status, 'desiredNumberScheduled')) ?? 0,
       broken: (_spec, status) => (count(member(status, 'numberReady')) ?? 0) < (count(member(status, 'desiredNumberScheduled')) ?? 0) || (count(member(status, 'numberUnavailable')) ?? 0) > 0,
       faults: () => undefined,
-    }),
+    })),
     useSessions: workloadSessions({ kind: () => daemonSetDefinition, podCounts: daemonSetPodCounts, running: daemonSetPodCounts, template: readTemplate }),
   },
 };

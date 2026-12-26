@@ -8,16 +8,15 @@ import type { KindSections, KindSectionsInput } from '../kinds/definition';
 import { member, objects } from '../kinds/object';
 
 import { nodeReferences, podAmount } from './bounds';
-import { amount, CURRENT_WORDS, currentRead, lastRead, OFF, RESOURCES, SIGNALS, UNREAD, type Resource } from './words';
+import { amount, CURRENT_WORDS, currentRead, lastRead, NOW_INTERVAL_MS, OFF, RESOURCES, SIGNALS, UNREAD, type Resource } from './words';
 
 // The CPU and memory of ONE object's page: what it uses now and, for a Pod, the last hour of it. A value that is absent says why, and is never 0.
 
-const NOW_INTERVAL_MS = 15_000;
-const HOUR = { durationMs: 3_600_000, stepMs: 60_000 } as const;
+export const HOUR = { durationMs: 3_600_000, stepMs: 60_000 } as const;
 /** Where the usage cards stand: under the object's facts and conditions. */
-const PRIORITY = 12;
+export const USAGE_PRIORITY = 12;
 /** The history stands under the object's containers and volumes: it can take another height when it comes, and nothing above it moves. */
-const HISTORY_PRIORITY = 80;
+export const HISTORY_PRIORITY = 80;
 
 /** The connections this window has found no metrics server in: their pages say so from the first frame, not only once a read has answered. */
 const withoutMetrics = new Set<string>();
@@ -25,11 +24,23 @@ export const forgetMissingMetrics = (): void => {
   withoutMetrics.clear();
 };
 
-const HISTORY_NONE = 'No points in the last hour.';
+export const HISTORY_NONE = 'No points in the last hour.';
+/** Nothing at all of the object: a source that labels clusters answers so until this one's name is said, on the source's page. */
+const HISTORY_NOTHING = 'No points. Where the source labels clusters, name this one in Data sources.';
+
+/** The rows that stand in place of the charts that cannot be drawn: one where CPU and memory have the same reason. */
+export function historyRows(without: ReadonlyArray<{ readonly label: string; readonly words: string }>): ReadonlyArray<{ readonly label: string; readonly words: string }> {
+  const [first] = without;
+  if (first === undefined || without.length < RESOURCES.length || !without.every(({ words }) => words === first.words)) {
+    return without;
+  }
+
+  return [{ label: 'History', words: first.words === HISTORY_NONE ? HISTORY_NOTHING : first.words }];
+}
 /** The statuses of a history that are the source's: none reads it, or the one that does refused or did not answer. They are not said in words: the chart says that it needs a source, and the host says what it knows of one. */
-const OF_THE_SOURCE: ReadonlySet<SignalStatus | undefined> = new Set(['unsupported', 'denied', 'failed']);
+export const OF_THE_SOURCE: ReadonlySet<SignalStatus | undefined> = new Set(['unsupported', 'denied', 'failed']);
 /** Why a signal has no history, otherwise. */
-const HISTORY_WORDS: Readonly<Record<Exclude<SignalStatus, 'unsupported' | 'denied' | 'failed'>, string>> = {
+export const HISTORY_WORDS: Readonly<Record<Exclude<SignalStatus, 'unsupported' | 'denied' | 'failed'>, string>> = {
   ok: HISTORY_NONE,
   missing: HISTORY_NONE,
   invalid_context: UNREAD,
@@ -38,9 +49,9 @@ const HISTORY_WORDS: Readonly<Record<Exclude<SignalStatus, 'unsupported' | 'deni
 };
 
 /** A chart that says it has no history from a source: the connection has none, or the one it has refused or did not answer. A host draws over it the way to add one, or the source's state; one that does not know the member draws it empty. */
-type ChartNeedingSource = Extract<DetailSection, { readonly kind: 'chart' }> & { readonly needsSource: 'metrics' };
+export type ChartNeedingSource = Extract<DetailSection, { readonly kind: 'chart' }> & { readonly needsSource: 'metrics' };
 /** A chart whose readings are on their way: a host shows its loading placeholder in the plot's place; one that does not know the member draws the chart empty. */
-type ChartBeingRead = Extract<DetailSection, { readonly kind: 'chart' }> & { readonly loading: true };
+export type ChartBeingRead = Extract<DetailSection, { readonly kind: 'chart' }> & { readonly loading: true };
 
 /** The one subject of a page: the host's own record of the object, never one rebuilt from its body. None without it, so nothing is asked. */
 function useSubjects(pluginID: string, record: HostRecord | undefined): readonly SignalSubjectRequest[] {
@@ -87,7 +98,7 @@ export function useUsageNow(
       : answers.every((status) => status === undefined) && withoutMetrics.has(where) ? CURRENT_WORDS.unsupported
       : undefined;
     if (lasting !== undefined) {
-      return [{ id: 'usage', kind: 'kv', title: 'Usage now', priority: PRIORITY, rows: [{ id: 'usage', label: 'CPU and memory', cell: { kind: 'text', text: lasting } }] }];
+      return [{ id: 'usage', kind: 'kv', title: 'Usage now', priority: USAGE_PRIORITY, rows: [{ id: 'usage', label: 'CPU and memory', cell: { kind: 'text', text: lasting } }] }];
     }
 
     const items = RESOURCES.map(({ id, label, signal, unit }): MeterStripItem => {
@@ -102,8 +113,24 @@ export function useUsageNow(
       const read = currentRead(result);
       return { ...item, ...alone, ...(read.kind === 'none' ? { note: read.reason } : { value: read.kind === 'value' ? read.value : undefined }) };
     });
-    return [{ id: 'usage', kind: 'meters', title: 'Usage now', priority: PRIORITY, items }];
+    return [{ id: 'usage', kind: 'meters', title: 'Usage now', priority: USAGE_PRIORITY, items }];
   }, [record, subjects, query, references, unbounded, where]);
+}
+
+/** A chart of one resource's last hour with the request and the limit across it; `mark` follows the title. */
+export function historyChart({ id, label, unit }: (typeof RESOURCES)[number], points: LineChartSeries['points'], request: number | undefined, limit: number | undefined, mark: string) {
+  return {
+    id: `history-${id}`,
+    kind: 'chart' as const,
+    title: `${label}, last hour${mark}`,
+    priority: HISTORY_PRIORITY,
+    series: [{ id, label, tone: 'info' as const, area: true, points }],
+    thresholds: [
+      ...(request === undefined ? [] : [{ value: request, label: `Request ${amount(request, unit)}`, tone: 'muted' as const }]),
+      ...(limit === undefined ? [] : [{ value: limit, label: `Limit ${amount(limit, unit)}`, tone: 'error' as const }]),
+    ],
+    format: (value: number) => amount(value, unit),
+  };
 }
 
 /** The last hour of a Pod's CPU and memory with its request and limit across them, and in place of a chart that cannot be drawn, why. */
@@ -129,22 +156,8 @@ export function usePodHistory(pluginID: string, record: HostRecord | undefined):
     const without: Array<{ readonly label: string; readonly words: string }> = [];
     const mark = kept === undefined ? '' : ' · live metrics off';
     const resultOf = (signal: string) => (kept === undefined ? query.resultOf(subject, signal) : kept[SIGNALS.indexOf(signal)]);
-    const chartOf = ({ id, label, unit }: (typeof RESOURCES)[number], points: LineChartSeries['points']) => {
-      const request = podAmount(record, 'requests', id);
-      const limit = podAmount(record, 'limits', id);
-      return {
-        id: `history-${id}`,
-        kind: 'chart' as const,
-        title: `${label}, last hour${mark}`,
-        priority: HISTORY_PRIORITY,
-        series: [{ id, label, tone: 'info' as const, area: true, points }],
-        thresholds: [
-          ...(request === undefined ? [] : [{ value: request, label: `Request ${amount(request, unit)}`, tone: 'muted' as const }]),
-          ...(limit === undefined ? [] : [{ value: limit, label: `Limit ${amount(limit, unit)}`, tone: 'error' as const }]),
-        ],
-        format: (value: number) => amount(value, unit),
-      };
-    };
+    const chartOf = (resource: (typeof RESOURCES)[number], points: LineChartSeries['points']) =>
+      historyChart(resource, points, podAmount(record, 'requests', resource.id), podAmount(record, 'limits', resource.id), mark);
     // With nothing from a source for any of them the page says so in one place.
     const sourceless = RESOURCES.every(({ signal }) => OF_THE_SOURCE.has(resultOf(signal)?.status));
     // While neither is answered yet, as when a source was just shared, the card stands at its height and says nothing of either. Off, nothing is being read.
@@ -182,8 +195,7 @@ export function usePodHistory(pluginID: string, record: HostRecord | undefined):
       return charts;
     }
 
-    // One line where CPU and memory have the same reason.
-    const rows = without.length === RESOURCES.length && without.every(({ words }) => words === first.words) ? [{ label: 'History', words: first.words }] : without;
+    const rows = historyRows(without);
     return [
       ...charts,
       {

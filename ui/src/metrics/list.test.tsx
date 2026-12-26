@@ -215,7 +215,7 @@ describe('the CPU and Memory columns', () => {
     const rows = [pod('web', [{}]), pod('off-screen', [{}])];
     show(podDefinition, rows, rows.slice(0, 1));
 
-    expect(host.asked.at(-1)).toMatchObject({ ownerConnectionID: 'kind-a', resourceKey: 'k8s:/pods', signalIDs: ['cpu.usage', 'memory.working_set'], intervalMs: 30_000, enabled: true });
+    expect(host.asked.at(-1)).toMatchObject({ ownerConnectionID: 'kind-a', resourceKey: 'k8s:/pods', signalIDs: ['cpu.usage', 'memory.working_set'], intervalMs: 15_000, enabled: true });
     expect(host.asked.at(-1)).not.toHaveProperty('window');
     expect(new Set(register.mock.calls.map(([body]) => (body as KindRow).name))).toEqual(new Set(['web']));
   });

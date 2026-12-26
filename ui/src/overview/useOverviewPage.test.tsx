@@ -902,7 +902,7 @@ describe('the CPU and memory of the cluster', () => {
     const calls = asked().slice(-4);
     expect(calls.map(({ subjects, enabled }) => [subjects.length, enabled])).toEqual([[256, true], [44, true], [0, false], [0, false]]);
     for (const call of calls) {
-      expect(call).toMatchObject({ signals: ['cpu.usage', 'memory.working_set'], intervalMs: 30_000 });
+      expect(call).toMatchObject({ signals: ['cpu.usage', 'memory.working_set'], intervalMs: 15_000 });
       expect(call.window).toBeUndefined();
     }
   });

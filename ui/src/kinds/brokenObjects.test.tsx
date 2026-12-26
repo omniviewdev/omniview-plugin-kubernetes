@@ -12,6 +12,8 @@ import { hostRecord } from './testing';
 // The pages of a broken Deployment, Node and claim say what is wrong before anything else.
 
 const events = vi.hoisted(() => ({ asked: [] as unknown[], heard: [] as unknown[] }));
+// The page's own listing of a workload's Pods (usage, rollout) is not what is under test here.
+vi.mock('./detail/useWorkloadObjects', () => ({ useWorkloadObjects: () => ({ phase: 'reading', pods: [], sets: [] }) }));
 vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => ({
   ...(await importActual<typeof runtime>()),
   useSignalEvents: (options: unknown) => {

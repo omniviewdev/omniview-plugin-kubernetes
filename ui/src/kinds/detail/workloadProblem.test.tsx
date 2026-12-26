@@ -13,6 +13,8 @@ import { useKindSource } from '../useKindRows';
 import { hostRecord } from '../testing';
 
 const read = vi.hoisted(() => ({ none: [] as unknown[], pods: [] as unknown[], heard: [] as unknown[], lines: {} as Record<string, readonly string[]>, denied: { pods: false, logs: false } }));
+// The page's own listing of a workload's Pods (usage, rollout) is not what is under test here.
+vi.mock('./useWorkloadObjects', () => ({ useWorkloadObjects: () => ({ phase: 'reading', pods: [], sets: [] }) }));
 vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => ({
   ...(await importActual<typeof import('@omniviewdev/runtime/ui/v2')>()),
   useSignalEvents: ({ enabled }: { enabled: boolean }) => ({ events: enabled ? read.heard : [] }),
