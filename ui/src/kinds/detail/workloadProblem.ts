@@ -221,7 +221,7 @@ function useReads<T>(): readonly [ReadonlyMap<string, T>, (of: string, value: T)
   return [all, read];
 }
 
-/** How many rows of Pods a faulted workload will have, as far as its status says: none while a rollout only replaces its Pods, which its state word says too. */
+/** How many rows of Pods a workload whose state word is a fault will have, as far as its status says: none while some of its Pods are still of the template before. */
 function rowsToCome(role: KindStatus['role'] | undefined, wanted: number, status: unknown): number {
   const updated = count(member(status, 'updatedReplicas')) ?? count(member(status, 'updatedNumberScheduled')) ?? wanted;
   if ((role !== 'error' && role !== 'attention') || updated < wanted) {
@@ -244,9 +244,7 @@ export function workloadProblem({ kind, wanted, broken, faults, row }: WorkloadS
     const spec = member(body, 'spec');
     const status = member(body, 'status');
     const unwell = shown !== undefined && broken(spec, status);
-    // A Deployment whose rollout is under way says so in its conditions, and is not yet faulted by what is missing.
-    const rolling = objects(member(status, 'conditions'))?.some((condition) => condition.type === 'Progressing' && condition.status === 'True' && condition.reason !== 'NewReplicaSetAvailable') === true;
-    const places = unwell && !rolling ? rowsToCome(row(shown).status?.role, wanted(spec, status), status) : 0;
+    const places = unwell ? rowsToCome(row(shown).status?.role, wanted(spec, status), status) : 0;
 
     const of = shown === undefined ? '' : JSON.stringify([shown.route.connection, namespace, name, uid]);
     const [answer, readPods] = useRead<Pods>(of);

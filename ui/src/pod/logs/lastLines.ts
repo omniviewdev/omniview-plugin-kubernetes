@@ -16,8 +16,8 @@ import { openPodExcerpt } from './target';
 type LastLineSubject = {
   /** Names the container whose line it is. */
   readonly key: string;
-  /** Which end of it: after another the log is read again, and until it is, what was read before stands. */
-  readonly end: number | undefined;
+  /** Which run of it crashed: after another the log is read again, and until it is, what was read before stands. */
+  readonly end: string | number | undefined;
   readonly record: HostRecord;
   readonly name: string;
   readonly container: string;
@@ -46,7 +46,9 @@ function subjectOf({ record, found }: WrongPod): LastLineSubject | undefined {
   // Once it runs again, the run that crashed is the one before. Until then its log is the current one; not every cluster serves a previous log, and a node collects them.
   const previous = stopped.state?.running !== undefined;
   const instead = !previous && stopped.state?.terminated === undefined && stopped.lastState?.terminated !== undefined;
-  return { key: JSON.stringify([metadata.uid, container]), end: stopped.restartCount, record, name: metadata.name ?? '', container, previous, instead };
+  // Not the restart count: a run counts its restart when it starts, so it and its own crash say the same one.
+  const run = (stopped.state?.terminated ?? stopped.lastState?.terminated)?.finishedAt ?? stopped.restartCount;
+  return { key: JSON.stringify([metadata.uid, container]), end: run, record, name: metadata.name ?? '', container, previous, instead };
 }
 
 /** The problems of each Pod, with what its stopped container wrote last in that container's row once it is read. */

@@ -145,6 +145,41 @@ describe('a broken workload says why', () => {
     expect(problem(page)!.rows.map(({ subject }) => subject)).toEqual(['web-7d9-aaa', 'web-7d9-bbb']);
   });
 
+  it('holds them for one that crashes since it was made, though it still says that it progresses', () => {
+    read.unread = true;
+
+    const page = sections(deployment({ replicas: 2, unavailableReplicas: 2, updatedReplicas: 2, conditions: [unavailable[0], { type: 'Progressing', status: 'True', reason: 'ReplicaSetUpdated' }] }));
+
+    expect(problem(page)?.rows.map(({ word }) => word)).toEqual(['Reading', 'Reading']);
+  });
+
+  // A container that runs a few seconds has counted its restart before it crashes: the run and its crash say the same count.
+  it('reads the run that has just crashed, and does not read that run again when the next one starts', () => {
+    vi.useFakeTimers({ now: new Date('2026-01-01T00:05:00Z') });
+    const of = (restartCount: number, state: object, finishedAt: string) => [pod('web-7d9-aaa', { phase: 'Running', containerStatuses: [{ ...crashing, restartCount, state, lastState: { terminated: { exitCode: 1, finishedAt } } }] })];
+    const waiting = crashing.state;
+    const up = { running: { startedAt: '2026-01-01T00:04:55Z' } };
+    read.pods = of(5, up, '2026-01-01T00:04:50Z');
+    read.lines = { 'web-7d9-aaa': ['the run before'] };
+    const page = sections(deployment());
+    const becomes = (pods: unknown[], line: string) => {
+      read.pods = pods;
+      read.lines = { 'web-7d9-aaa': [line] };
+      act(() => {
+        page.show(deployment());
+      });
+    };
+
+    becomes(of(5, waiting, '2026-01-01T00:05:00Z'), 'the run that has just crashed');
+
+    expect(problem(page)!.rows[0]!.detail).toBe('Exit 1 \u00b7 5 restarts \u00b7 the run that has just crashed');
+
+    becomes(of(6, up, '2026-01-01T00:05:00Z'), 'a previous log, which not every cluster serves');
+
+    expect(vi.mocked(openPodExcerpt).mock.calls.map(([call]) => call.previous)).toEqual([true, false]);
+    vi.useRealTimers();
+  });
+
   it('holds no place while a rollout is under way: its Pods are only being replaced', () => {
     read.unread = true;
 
