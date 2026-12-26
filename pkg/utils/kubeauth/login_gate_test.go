@@ -1126,3 +1126,30 @@ func TestATokenOfTheKubeconfigThatEndedSaysSoWhateverAGatewayAnswers(t *testing.
 		})
 	}
 }
+
+func TestAChangeOutsideHasATokenOfTheKubeconfigAskedAtOnce(t *testing.T) {
+	for name, change := range map[string]func(*lawful){
+		"the computer slept":         func(l *lawful) { l.clock += loginNap },
+		"the kubeconfig was written": func(l *lawful) { l.written++; ticks(loginFileLook)(l) },
+		"neither":                    nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := newLawfulWith(true)
+			require.NoError(t, l.ask(http.MethodGet, "pods"))
+			l.takes = "another"
+			for range 5 {
+				require.Error(t, l.ask(http.MethodGet, "pods"))
+				ticks(time.Hour)(l)
+			}
+			require.Error(t, l.ask(http.MethodGet, "pods"), "the pause is at its longest now")
+			l.takes = "one"
+			if change == nil {
+				ticks(loginNap)(l)
+				require.Error(t, l.ask(http.MethodGet, "pods"))
+				return
+			}
+			change(l)
+			require.NoError(t, l.ask(http.MethodGet, "pods"))
+		})
+	}
+}
