@@ -3,6 +3,7 @@ import { useMemo } from 'react';
 
 import { Activity, drawsPods } from './activity';
 import { bySeverity, hasState, resourceColumn, stateColumn } from './contents';
+import { CredentialsCard } from './credentials';
 import { changeRows } from './differences';
 import { coverageLine, isUnanswered, managerLine, nameOf, valueOf, whyNot, type HookMember, type Member, type ReleaseAct, type ReleaseFacts, type ReleaseViewProps } from './facts';
 import { isWorkload, titleOf, podStatus, podTail, runsPod, stateWidth } from './objects';
@@ -162,6 +163,7 @@ export function Overview({ facts, act }: ReleaseViewProps) {
           {steps.map(({ at, face }) => <Status key={at} {...statusProps(face)}>{`${clock(at, true)} · ${face.label}`}</Status>)}
         </Stack></FactsCard>}
         {!stopped && <ChangeCard facts={facts} act={act} />}
+        {!stopped && <CredentialsCard facts={facts} act={act} />}
         <RecordCard facts={facts} />
       </Stack> },
     ]} />

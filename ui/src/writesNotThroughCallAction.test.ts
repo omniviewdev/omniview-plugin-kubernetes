@@ -11,7 +11,7 @@ import { printSource } from './kinds/detail/editor/source';
 import WorkloadEditor from './kinds/detail/editor/WorkloadEditor';
 import { hostRecord } from './kinds/testing';
 import { askNetwork, SERVICE_ENDPOINTS_ACTION } from './network/read';
-import { secretReader } from './podspec/reveal';
+import { SECRET_COPY_ACTION, secretReader } from './podspec/reveal';
 import { readPermissions } from './rbac/read';
 import { readWorkloadPermissions } from './rbac/workloadRead';
 
@@ -35,6 +35,7 @@ vi.mock('@omniviewdev/kit', async (importActual) => ({
 const READ_ACTIONS: readonly string[] = [
   'kubernetes.data-access.v1',
   'kubernetes.rbac-permissions.v1',
+  'kubernetes.secret-copy.v1',
   'kubernetes.secret-value.v1',
   'kubernetes.service-endpoints.v1',
   'kubernetes.workload-rbac-permissions.v1',
@@ -57,6 +58,7 @@ async function dispatchEverything(): Promise<void> {
   const ignore = (): undefined => undefined;
   const record = hostRecord({ apiVersion: 'v1', kind: 'Service', metadata: { name: 's', namespace: 'shop', uid: 'u' } }, 'row:s', 'k8s:/services');
   await askNetwork('kubernetes', record, SERVICE_ENDPOINTS_ACTION, signal).catch(ignore);
+  await secretReader('kubernetes', SECRET_COPY_ACTION)({ route, reference, key: 'k', version: '' }, signal).catch(ignore);
   await secretReader('kubernetes')({ route, reference, key: 'k', version: '' }, signal).catch(ignore);
   await readPermissions('kubernetes', route, reference, QUERY, '', [], signal).catch(ignore);
   await readWorkloadPermissions('kubernetes', route, reference, { ...QUERY, scope: 'all', sources: [] } as never, '', [], signal).catch(ignore);

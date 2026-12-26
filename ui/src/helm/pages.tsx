@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 
 import { takenBy } from './change';
 import { CHARTS_PAGE } from './charts/model';
-import type { ObjectTarget, ObjectVisual, WorkloadTasks } from './contribution';
+import type { ObjectTarget, ObjectVisual, SecretReader, WorkloadTasks } from './contribution';
 import { useNewer, useOwnHolds } from './fleet/ownNewer';
 import { useHolding } from './held';
 import { MAX_NAMESPACE_READS, namespacesOf as namesIn, useNamespaceScope, useRecordOpen } from './host';
@@ -92,8 +92,8 @@ const nothing: readonly never[] = [];
 export type ReleaseProps = PageProps & { readonly objectTarget: ObjectTarget; readonly objectVisual: ObjectVisual };
 /** One press on a workload that is not done yet. */
 type Pressed = { readonly task: 'logs' | 'restart'; readonly kind: LoggedKind; readonly namespace: string; readonly name: string };
-export function Release(props: ReleaseProps & { readonly WorkloadTask: WorkloadTasks }) {
-  const { context, objectTarget, objectVisual, WorkloadTask } = props, { ask: askUninstall, dialog } = useUninstall(props);
+export function Release(props: ReleaseProps & { readonly WorkloadTask: WorkloadTasks; readonly SecretKeys: SecretReader }) {
+  const { context, objectTarget, objectVisual, WorkloadTask, SecretKeys } = props, { ask: askUninstall, dialog } = useUninstall(props);
   useRecordOpen(context);
   const { plugin, route: { params: given }, setParams, openPage } = context;
   const { namespace = '', name = '' } = given;
@@ -163,6 +163,7 @@ export function Release(props: ReleaseProps & { readonly WorkloadTask: WorkloadT
       recover: facts.pending?.stuck ? () => { openPage({ page: RECOVERY_PAGE, params: release }); } : undefined,
     } : {}),
     ...(id ? { logs: context.panel && ask('logs'), restart: ask('restart'), working: pressed?.task } : {}),
+    ...(id ? { secret: member => <SecretKeys plugin={plugin} connection={id} namespace={member.ref.namespace ?? home} name={member.ref.name} to={object(member)} stranger={stranger} away={reach !== 'there'} revision={`${facts.head.number} ${facts.head.status}`} /> } : {}),
     copy, openReleases,
     // What is followed comes by itself. The rest is asked for again.
     refresh: reading.state === 'live' && followed ? undefined : () => { if (reading.state !== 'live') refresh?.(); if (!followed) readAgain(); },

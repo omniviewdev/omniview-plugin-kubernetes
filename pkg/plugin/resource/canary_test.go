@@ -246,6 +246,7 @@ func TestCanaryResourceLane(t *testing.T) {
 		input     any
 	}{
 		{"reveal", secretRef, secretValueAction, map[string]any{"key": canary.SecretKey}},
+		{"copy", secretRef, secretCopyAction, map[string]any{"key": canary.SecretKey}},
 		{"reveal missing key", secretRef, secretValueAction, map[string]any{"key": "missing-" + canary.SecretKey}},
 		{"inspect secret", secretRef, "kubernetes.data-inspect.v1", map[string]any{}},
 		{"inspect configmap", configRef, "kubernetes.data-inspect.v1", map[string]any{}},

@@ -1,4 +1,5 @@
 import type { LinkTarget } from '@omniviewdev/kit';
+import type { ReactNode } from 'react';
 
 import { amount, healthFace, lastSeen, managers, plural, type Face, type HealthFact, type HelmStatus, type HookStatus } from './words';
 
@@ -122,7 +123,7 @@ type MemberBase = {
 /** An object of the release: rendered, made by a controller, or run as a hook. */
 export type Member = MemberBase & (
   /** `file` is the template that rendered it. */
-  | { readonly relation: 'manifest'; readonly file?: string | undefined }
+  | { readonly relation: 'manifest'; readonly file?: string | undefined; /** Of a Secret: it has keys that look like a login, or only machines read it, by its type and the names of its keys. */ readonly use?: 'login' | 'secret' | 'other' | undefined }
   /** `owner` is proven by UID. `template` names the one Helm revision whose stored Pod template it has. */
   | { readonly relation: 'controller'; readonly owner: ObjectId; readonly template?: number | undefined }
   /** For a hook, `live` says whether its object is still there. */
@@ -306,6 +307,8 @@ export type ReleaseAct = {
   readonly logs?: ((member: Member) => void) | undefined;
   readonly restart?: ((member: Member) => void) | undefined;
   readonly working?: 'logs' | 'restart' | undefined;
+  /** Draws the keys of a Secret of the release. */
+  readonly secret?: ((member: Member) => ReactNode) | undefined;
   readonly compareLive?: (() => void) | undefined;
   /** Opens the review of an upgrade, with this version filled in. */
   readonly upgrade?: ((to?: Newer) => void) | undefined;
