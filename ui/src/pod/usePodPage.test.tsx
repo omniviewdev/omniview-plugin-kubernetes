@@ -928,3 +928,28 @@ describe('usePodPage: a route that names no connection, where there are several'
     expect(connect).not.toHaveBeenCalled();
   });
 });
+
+describe('the crash row of the Pod page', () => {
+  it('says the last line the stopped container wrote, as the page of its workload does', () => {
+    const crashing = { name: 'app', ready: false, restartCount: 4, state: { waiting: { reason: 'CrashLoopBackOff' } }, lastState: { terminated: { exitCode: 2 } } };
+    const record = { ...hostRecord({ ...object, status: { phase: 'Running', containerStatuses: [crashing] } }), route: { connection: idOf('kind-a') } };
+    let lines = ['panic: DATABASE_URL is not set', 'exit status 2'].map((text, seq) => ({ seq, text, source: '', origin: 'current' }));
+    openLogSession.mockReturnValue({
+      read: () => {
+        const taken = lines;
+        lines = [];
+        return { lines: taken, held: 0 };
+      },
+      subscribe: () => () => undefined,
+      close: async () => undefined,
+    } as never);
+    usePod.mockReturnValue(view({ pod: podDetail(record), record, currentRecord: record }));
+
+    const page = mount();
+
+    const overview = page.result.current.source.view?.tabs.overview;
+    const problem = (overview?.kind === 'overview' ? overview.sections.find((section) => section.id === 'problem') : undefined) as { rows: ReadonlyArray<{ readonly detail?: string }> };
+    expect(problem.rows).toMatchObject([{ word: 'CrashLoopBackOff', subject: 'app', detail: 'panic: DATABASE_URL is not set' }]);
+    expect(openLogSession.mock.calls.at(-1)![0]).toMatchObject({ follow: false, previous: true });
+  });
+});

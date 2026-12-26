@@ -1,13 +1,18 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useState } from 'react';
 
+import type { Problem } from '../../kinds/detail/problemSection';
+import { podDetail } from '../data/object';
+import type { PodProblems } from '../overview/problems';
+
 import { FRAME } from './excerpt';
 import { openPodExcerpt } from './target';
 
-// The last thing a stopped container said, one line of it, for a page that names several Pods. A trace ends in frames, so the last line that is no frame is taken. The sessions are read once and follow nothing; what is
-// read is drawn and not kept: a log can hold a secret.
+// The last thing a stopped container said, one line of it, in the row of its problem: the same words on the Pod's page and on the page of its workload. Where the Pod's status has words of its own (a termination
+// message), those are said and no log is read. A trace ends in frames, so the last line that is no frame is taken. The sessions are read once and follow nothing; what is read is drawn and not kept: a log can hold
+// a secret.
 
-export type LastLineSubject = {
+type LastLineSubject = {
   /** Names what was read: another end of the container has another. */
   readonly key: string;
   readonly record: HostRecord;
@@ -19,7 +24,34 @@ export type LastLineSubject = {
 const MOST = 1000;
 const NONE: ReadonlyMap<string, string> = new Map();
 
-export function useLastLines(plugin: string, subjects: readonly LastLineSubject[]): ReadonlyMap<string, string> {
+/** A Pod as a page holds it, and what is wrong with it (`podProblems`). */
+export type WrongPod = { readonly record: HostRecord; readonly found: PodProblems };
+
+/** The log that says why the container stopped, where its row has no words yet. */
+function subjectOf({ record, found }: WrongPod): LastLineSubject | undefined {
+  const { status, metadata } = podDetail(record);
+  const container = found.crashed;
+  const stopped = [...(status.initContainerStatuses ?? []), ...(status.containerStatuses ?? [])].find((each) => each.name === container);
+  if (container === undefined || stopped === undefined || found.problems.some(({ key, detail }) => key === container && detail !== undefined)) {
+    return undefined;
+  }
+
+  // While it waits to start again or runs again, what it wrote last is in the log of the run before.
+  const previous = stopped.state?.terminated === undefined && stopped.lastState?.terminated !== undefined;
+  return { key: JSON.stringify([metadata.uid, container, stopped.restartCount]), record, name: metadata.name ?? '', container, previous };
+}
+
+/** The problems of each Pod, with what its stopped container wrote last in that container's row once it is read. */
+export function useCrashWords(plugin: string, pods: readonly WrongPod[]): readonly (readonly Problem[])[] {
+  const lines = useLastLines(plugin, pods.flatMap((pod) => subjectOf(pod) ?? []));
+  return pods.map((pod) => {
+    const subject = subjectOf(pod);
+    const line = subject === undefined ? undefined : lines.get(subject.key);
+    return line === undefined ? pod.found.problems : pod.found.problems.map((problem) => (problem.key === subject!.container ? { ...problem, detail: line } : problem));
+  });
+}
+
+function useLastLines(plugin: string, subjects: readonly LastLineSubject[]): ReadonlyMap<string, string> {
   const wanted = subjects.map(({ key }) => key).join('\n');
   // The sessions are opened for another set of ends, and not for another version of the same Pods.
   const [asked, setAsked] = useState({ wanted, subjects });

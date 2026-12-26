@@ -159,7 +159,8 @@ const attention = (page: DetailPageViewV1) => overview(page).sections.find((sect
 const workloads = (page: DetailPageViewV1) => overview(page).sections.find((section) => section.id === 'workloads') as DetailTableSection<WorkloadRow> | undefined;
 const cluster = (page: DetailPageViewV1) => overview(page).sections.find((section) => section.id === 'cluster') as DetailKvSection;
 const clusterRow = (page: DetailPageViewV1, id: string) => say(cluster(page).rows.find((row) => row.id === id)?.cell);
-const titles = (page: DetailPageViewV1) => attention(page)?.rows.map((row) => say(row.title));
+/** The titles of the rows that say something: the section is filled up to its four places with empty lines. */
+const titles = (page: DetailPageViewV1) => attention(page)?.rows.filter((row) => !row.id.startsWith('blank-')).map((row) => say(row.title));
 
 const OBSERVED = '2026-11-25T11:56:00.000Z';
 const current = (value: unknown) => ({ state: 'current', value, observedAt: OBSERVED });
@@ -429,6 +430,11 @@ describe('what the page says of a cluster', () => {
     facts();
     answer(TROUBLE);
 
+    // Four have a place; the others are asked for.
+    expect(titles(result.current)).toHaveLength(4);
+    act(() => {
+      attention(result.current)!.action!.onSelect();
+    });
     expect(titles(result.current)).toEqual([
       '1 Pod in CrashLoopBackOff',
       '1 Job failed',
@@ -509,7 +515,7 @@ describe('what the page says of a cluster', () => {
     const { result } = mount();
     facts();
     fail(jobDefinition.type, UNAVAILABLE);
-    answer(TROUBLE);
+    answer();
 
     expect(titles(result.current)).toContain('Jobs can\'t be listed');
     const section = attention(result.current);
@@ -525,7 +531,7 @@ describe('what the page says of a cluster', () => {
     const { result } = mount();
     facts();
     fail(nodeDefinition.type, FORBIDDEN);
-    answer(TROUBLE);
+    answer();
 
     const row = attention(result.current)?.rows.find((candidate) => say(candidate.title) === 'Nodes can\'t be listed');
     expect(say(row?.detail)).toBe('You don\'t have permission to list Nodes.');

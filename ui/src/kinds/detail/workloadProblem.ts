@@ -2,7 +2,7 @@ import { useSignalEvents, type HostRecord, type SignalEventRow } from '@omniview
 import { createElement, Fragment, useEffect, useMemo, useState } from 'react';
 
 import { podDetail } from '../../pod/data/object';
-import { useLastLines, type LastLineSubject } from '../../pod/logs/lastLines';
+import { useCrashWords } from '../../pod/logs/lastLines';
 import { problemsNow, type PodProblems } from '../../pod/overview/problems';
 import { useDue } from '../../pod/overview/usePodProblems';
 import type { KindSections, KindSectionsInput, Resolve } from '../definition';
@@ -45,21 +45,7 @@ function owns(kind: WorkloadShape['kind'], name: string, uid: string | undefined
   return hash !== undefined && owners.some((owner) => owner.kind === 'ReplicaSet' && owner.name === `${name}-${hash}`);
 }
 
-type Failing = { readonly pod: HostRecord; readonly name: string; readonly found: PodProblems; readonly problem: Problem };
-
-/** The log that says why the container of a failing Pod stopped. */
-function logOf({ pod, name, found }: Failing): LastLineSubject | undefined {
-  const { status, metadata } = podDetail(pod);
-  const container = found.crashed;
-  const stopped = [...(status.initContainerStatuses ?? []), ...(status.containerStatuses ?? [])].find((each) => each.name === container);
-  if (container === undefined || stopped === undefined) {
-    return undefined;
-  }
-
-  // While it waits to start again or runs again, what it wrote last is in the log of the run before.
-  const previous = stopped.state?.terminated === undefined && stopped.lastState?.terminated !== undefined;
-  return { key: JSON.stringify([metadata.uid, container, stopped.restartCount]), record: pod, name, container, previous };
-}
+type Failing = { readonly record: HostRecord; readonly name: string; readonly found: PodProblems; readonly problem: Problem };
 
 /** What the cluster refused, without the name of the object it would not make: the reason is at the end of the sentence, where a row cuts it off. The whole sentence is the row's note. */
 const refusal = (message: string | undefined): string | undefined => message?.slice(message.indexOf('is forbidden: ') < 0 ? 0 : message.indexOf('is forbidden: ') + 'is forbidden: '.length);
@@ -74,9 +60,9 @@ function rest(failing: readonly Failing[]): Problem {
   return { key: 'more', word: `${failing.length.toLocaleString('en-US')} more`, role: 'info', subject: 'Pods', detail: [...words].map(([word, many]) => `${many.toLocaleString('en-US')} ${word}`).join(', ') };
 }
 
-const podRow = ({ name, problem }: Failing, namespace: string, detail: string | undefined, resolve: Resolve | undefined): Problem => {
+const podRow = (name: string, problem: Problem, namespace: string, resolve: Resolve | undefined): Problem => {
   const to = resolve?.({ kind: podDefinition.kind, name, namespace });
-  return { ...problem, key: `pod:${name}`, subject: name, ...(to === undefined ? {} : { to }), ...(detail === undefined ? {} : { detail }) };
+  return { ...problem, key: `pod:${name}`, subject: name, ...(to === undefined ? {} : { to }) };
 };
 
 // The reads are components the page mounts in its layer, so that a workload that is all there asks the host for nothing: not a hook of the page is another for it.
@@ -130,11 +116,15 @@ export function workloadProblem({ kind, wanted, broken, faults }: WorkloadShape)
     // Some problems are problems only once they have lasted: one timer to the next such moment.
     const [waited, setWaited] = useState(0);
     const { failing, due } = useMemo(() => {
-      const found = (own ?? []).map((pod) => ({ pod, name: text(member(member(pod.record.body, 'metadata'), 'name')) ?? '', found: problemsNow(podDetail(pod), waited) }));
+      const found = (own ?? []).map((record) => ({ record, name: text(member(member(record.record.body, 'metadata'), 'name')) ?? '', found: problemsNow(podDetail(record), waited) }));
       const moments = found.flatMap((each) => each.found.due ?? []);
       return {
         failing: found
-          .flatMap((each): Failing[] => (each.found.problems[0] === undefined ? [] : [{ ...each, problem: each.found.problems[0] }]))
+          .flatMap((each): Failing[] => {
+            // A container that stopped says most: its row stands for the Pod.
+            const problem = each.found.problems.find(({ key }) => key === each.found.crashed) ?? each.found.problems[0];
+            return problem === undefined ? [] : [{ ...each, problem }];
+          })
           .sort((a, b) => Number(b.problem.role === 'error') - Number(a.problem.role === 'error') || a.name.localeCompare(b.name)),
         due: moments.length === 0 ? undefined : Math.min(...moments),
       };
@@ -142,8 +132,7 @@ export function workloadProblem({ kind, wanted, broken, faults }: WorkloadShape)
     useDue(due, setWaited);
 
     const shownPods = useMemo(() => failing.slice(0, SHOWN), [failing]);
-    const logs = useMemo(() => shownPods.flatMap((each) => logOf(each) ?? []), [shownPods]);
-    const lines = useLastLines(pluginID, logs);
+    const words = useCrashWords(pluginID, shownPods);
 
     // A Pod that was not made has no words of its own.
     const missing = own !== undefined && failing.length === 0 && own.length < wanted(spec, status);
@@ -155,10 +144,7 @@ export function workloadProblem({ kind, wanted, broken, faults }: WorkloadShape)
       const explained = failing.length > 0 || refused !== undefined || conditions?.some(({ type, status: is }) => type === 'ReplicaFailure' && is === 'True') === true;
       const rest_ = failing.length > SHOWN ? [rest(failing.slice(SHOWN))] : [];
       const problems: Problem[] = [
-        ...shownPods.map((each) => {
-          const log = logOf(each);
-          return podRow(each, namespace, (log === undefined ? undefined : lines.get(log.key)) ?? each.problem.detail, resolve);
-        }),
+        ...shownPods.map(({ name: pod, problem }, at) => podRow(pod, words[at]?.find(({ key }) => key === problem.key) ?? problem, namespace, resolve)),
         ...rest_,
         ...(refused === undefined ? [] : [{ key: 'refused', word: refused.reason, role: 'error' as const, subject: kind, detail: refusal(refused.message), note: refused.message, at: refused.at }]),
         ...conditionProblems(conditionRows(explained ? conditions?.filter((condition) => !follows(condition)) : conditions)).map((problem) => (problem.word === 'FailedCreate' ? { ...problem, detail: refusal(problem.detail) } : problem)),
@@ -168,7 +154,7 @@ export function workloadProblem({ kind, wanted, broken, faults }: WorkloadShape)
         : refused === undefined ? CONDITION_HEADINGS : { of: 'Object', figure: 'Since' };
       const section = problemSection(problems, headings);
       return section === undefined ? [] : [section];
-    }, [missing, events, status, failing, shownPods, namespace, lines, resolve]);
+    }, [missing, events, status, failing, shownPods, namespace, words, resolve]);
     const layer = !unwell ? undefined : createElement(
       Fragment,
       null,
