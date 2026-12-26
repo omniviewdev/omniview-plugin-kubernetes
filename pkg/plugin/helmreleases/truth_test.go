@@ -283,6 +283,47 @@ func TestWhatIsNotFollowedIsNotToldAsLive(t *testing.T) {
 	workloads.until(t, `"word":"ready"`, "objects")
 }
 
+// A page that comes back reads its release once more, and the host still has the one from before open.
+func TestComingBackReadsEachObjectOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		server := kubetest.InMemory(t)
+		everyKind(server)
+		var manifest strings.Builder
+		const many = 5
+		for i := range many {
+			fmt.Fprintf(&manifest, "---\napiVersion: v1\nkind: ConfigMap\nmetadata: {name: c%d}\n", i)
+			server.Object(fmt.Sprintf("/api/v1/namespaces/payments/configmaps/c%d", i), ofCheckout("ConfigMap", "v1", fmt.Sprintf("c%d", i), nil))
+		}
+		server.Put(helmtest.Release("payments", "checkout", 1, "deployed", map[string]any{"manifest": manifest.String()}))
+		p := testProviderOn(t, server.Config)
+		ctx, target := start(t, p)
+		target.Scope = resource.QueryScope{oneOf("namespace", "payments"), oneOf("name", "checkout")}
+		target.Representation = liveFormat.ID
+		out := &page{}
+		follow(t, p, ctx, target, out)
+		out.until(t, "observed", "objects")
+		time.Sleep(time.Minute)
+		server.Requests()
+		server.Object("/api/v1/namespaces/payments/configmaps/c0", nil)
+		answer, err := p.Enumerate(ctx, resource.EnumerateRequest{Target: target})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Who asks once gets what is there now, and not what the open page had.
+		if body, _ := json.Marshal(answer.Records); len(answer.Records) != 1 || !strings.Contains(string(body), "absent") {
+			t.Errorf("answered %s", body)
+		}
+		out.until(t, "absent", "objects")
+		synctest.Wait()
+		counts, _ := server.Requests()
+		for i := range many {
+			if n := counts[fmt.Sprintf("get configmaps/c%d in payments metadata", i)]; n != 1 {
+				t.Errorf("c%d was read %d times: %v", i, n, counts)
+			}
+		}
+	})
+}
+
 func TestAnAutoscalerCanGoDownToNothing(t *testing.T) {
 	_, page := openPage(t, liveFormat.ID, oneDeployment, func(s *kubetest.Server) {
 		workload{s}.deployment("checkout", 1, 1, 0, 0, "NewReplicaSetAvailable")
