@@ -3,7 +3,8 @@ import type { LinkTarget, PageHeaderFact, PageHeaderState, StatusRole } from '@o
 import { detailTarget } from '../kinds';
 import { versionText } from '../kinds/fields';
 
-import type { Failing, Observation, Severity } from './assess';
+import type { Severity } from '../kinds/verdicts';
+import type { Failing, Observation } from './assess';
 import { distributionWords, groupsOf, platformWords, type Fact, type Facts } from './facts';
 import type { Warnings } from './warnings';
 
@@ -130,6 +131,9 @@ function phrase(word: string): string {
   return !/\s/.test(word) && /[a-z0-9][A-Z]|^[A-Z]{2}|:/.test(word) ? `in ${word}` : word.toLowerCase();
 }
 
+/** A kind's list narrowed to the rows with one of `values` in the list's filter `field`: the host shows the filter, and the person clears it (the route parameter `filter` of a filtered list). */
+export const narrowed = (page: string, field: string, values: readonly string[]): LinkTarget => ({ page, params: { filter: JSON.stringify({ [field]: values }) } });
+
 /** The first two names of `total` objects, and how many more: `api-1, api-2 and 3 more`. */
 function firstNames(names: readonly string[], total: number): string {
   const first = names.slice(0, 2);
@@ -163,9 +167,9 @@ function groupRow({ observation, word, items }: Group): AttentionRow {
   const detail = alone
     ? [first.name, first.namespace, first.extra].filter((part): part is string => part !== undefined && part !== '').join(' · ')
     : firstNames(items.map((item) => item.name), items.length);
-  // One object opens its own page, when the plugin has one, as the mock opens it; several open the kind's list, which has no filter a route can name, so it is the whole list.
+  // One object opens its own page, when the plugin has one, as the mock opens it; several open the kind's list narrowed to them.
   const own = alone ? detailTarget({ kind: kind.kind, name: first.name, namespace: first.namespace === '' ? undefined : first.namespace }) : undefined;
-  return { id: `${kind.page}:${word}`, severity: items[0]?.role ?? 'attention', title, detail: { text: detail }, to: own ?? { page: kind.page } };
+  return { id: `${kind.page}:${word}`, severity: items[0]?.role ?? 'attention', title, detail: { text: detail }, to: own ?? narrowed(kind.page, 'problem', [word]) };
 }
 
 /** The API groups that did not answer, as one row: what the backend says of the catalog, and when it was last read if that is not now. */
@@ -255,7 +259,7 @@ function failingFigure(observation: Observation): Figure {
   const whole = isWhole(observation);
   if (failing.length > 0) {
     // A count of an incomplete set, or of one that could not be refreshed, is at least that many: the objects that are not here, or that changed since, may fail too.
-    return { kind: 'link', text: whole ? grouped(failing.length) : `${grouped(failing.length)}+`, to: { page: observation.kind.page } };
+    return { kind: 'link', text: whole ? grouped(failing.length) : `${grouped(failing.length)}+`, to: narrowed(observation.kind.page, 'problem', [...new Set(failing.map((item) => item.word))]) };
   }
 
   if (whole) {

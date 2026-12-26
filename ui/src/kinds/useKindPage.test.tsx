@@ -399,6 +399,8 @@ describe('podsPage: what it contributes', () => {
       ['controlled-by', 'Controlled by'],
       ['qos', 'QoS class'],
       ['ip', 'Pod IP'],
+      ['problem', 'Problem'],
+      ['reason', 'Status reason'],
       ['labels', 'Labels'],
       ['annotations', 'Annotations'],
     ]);

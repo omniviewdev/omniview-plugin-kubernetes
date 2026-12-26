@@ -7,6 +7,7 @@ import { podReferences } from '../../metrics/bounds';
 import { column, typeOf, type KindDefinition, type KindDetail } from '../definition';
 import { ageCell, countCell, none, ratioCell, refCell, statusCell, textCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
+import { problemFilter, podRule } from '../verdicts';
 import { podRowMenu } from '../rowActions';
 import { POD_ROW_ACTIONS } from '../rowItems';
 
@@ -116,6 +117,9 @@ const filters = resourceFilters(
       paths: ['/status/podIP', '/status/podIPs'],
       read: (row) => row.ip,
     },
+    problemFilter<PodRow>(podRule, statePaths),
+    // The word the Pods by state of the overview counts a Pod under.
+    { id: 'reason', label: 'Status reason', aliases: ['Reason'], visual: { icon: 'activity', tone: 'purple' }, description: 'Match the exact status word of the Pod.', kind: 'string', suggest: 'observed', paths: statePaths, read: ({ status }) => status?.word ?? 'Unknown' },
   ],
   {
     primary: 'state',

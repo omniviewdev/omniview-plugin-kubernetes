@@ -1,6 +1,7 @@
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, quantityCell, statusCell, textCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
+import { problemFilter, claimRule } from '../verdicts';
 
 import { persistentVolumeClaimOverview } from './detail';
 import { useClaimProblem } from './problem';
@@ -56,6 +57,7 @@ const filters = resourceFilters(
       paths: ['/spec/storageClassName'],
       read: ({ storageClass }) => storageClass,
     },
+    problemFilter<PersistentVolumeClaimRow>(claimRule, ['/metadata/deletionTimestamp', '/status/phase', '/metadata/creationTimestamp']),
   ],
   {
     legacy: {
