@@ -111,9 +111,15 @@ export function markConflicts(draft: Draft, keys: readonly string[], version: st
   return { ...draft, version, items };
 }
 
-/** Marks what a save sent and did not hear of: the cluster may hold it already. */
-export function markSent(draft: Draft): Draft {
-  return { ...draft, items: new Map([...draft.items].map(([id, item]) => [id, isChanged(item) ? { ...item, sent: true } : item])) };
+/** Marks what a save of `sent` wrote or may have written: the changes of it that are still as they were sent. */
+export function markSent(draft: Draft, sent: Draft): Draft {
+  return { ...draft, items: new Map([...draft.items].map(([id, item]) => [id, item === sent.items.get(id) && isChanged(item) ? { ...item, sent: true } : item])) };
+}
+
+/** The draft without the keys that a save of `sent` wrote: what the person did since stays. None when nothing did. */
+export function sinceSent(draft: Draft, sent: Draft): Draft | undefined {
+  const items = [...draft.items].filter(([id, item]) => item !== sent.items.get(id));
+  return items.length === 0 ? undefined : { ...draft, items: new Map(items) };
 }
 
 /** Whether the record shows the change as made. A value the record does not hold (a Secret's) cannot be told; its removal can. */

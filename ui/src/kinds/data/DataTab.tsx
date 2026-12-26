@@ -143,14 +143,15 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
 
   // A save whose answer did not say may have been written: what the record shows as it was sent is saved.
   useLayoutEffect(() => {
-    if (draft === undefined || data === undefined) return;
+    // Not while a save is out: its answer says what became of what it sent.
+    if (saving || draft === undefined || data === undefined) return;
     const rest = withoutWritten(draft, data);
     if (rest === draft) return;
     store.write(rest);
     if (!isDirty(rest)) {
       store.writeSave({ kind: 'saved' });
     }
-  }, [draft, data, store]);
+  }, [saving, draft, data, store]);
 
   const entries = data?.entries;
   const rows = useMemo(
@@ -345,7 +346,8 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
 
     setUnread(undefined);
     void saveData(store, actions.update, draft, data).then((written) => {
-      if (written) {
+      // A card with something typed since stays open.
+      if (written && store.read() === undefined) {
         setEditing(new Set());
       }
     });

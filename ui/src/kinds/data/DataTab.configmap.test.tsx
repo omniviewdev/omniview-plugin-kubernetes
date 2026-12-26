@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { textContent } from './content';
 import { DataTab } from './DataTab';
+import { addKey } from './draft';
 import { configMapData } from './entries';
 import { configMapRecord } from './records';
 import type { DataSpec } from './spec';
@@ -453,6 +454,32 @@ describe('the review and the save', () => {
     expect(screen.queryByText('Changed in the cluster')).not.toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(store.dirty()).toBe(false);
+  });
+
+  it('does not judge the draft by the record while a second save is out', async () => {
+    const { store, again } = await edited();
+    run.mockResolvedValue({ status: 'error', code: 'PROVIDER_ERROR', message: 'lost' });
+    press('Save');
+    await waitFor(() => { expect(screen.getByRole('alert')).toHaveTextContent('Save not confirmed.'); });
+    run.mockReturnValue(Promise.withResolvers<runtime.ActionOutcome>().promise);
+    press('Save');
+    await waitFor(() => { expect(updates()).toHaveLength(2); });
+    again(configMapRecord({ data: { ...DATA, greeting: 'bonjour' }, binaryData: BINARY, version: '8' }));
+    expect(screen.queryByText('Saved')).not.toBeInTheDocument();
+    expect(store.dirty()).toBe(true);
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveAttribute('aria-busy', 'true');
+  });
+
+  it('clears what a save sent when it lands, and keeps what came into the draft since', async () => {
+    const answer = Promise.withResolvers<runtime.ActionOutcome>();
+    const { store } = await edited();
+    run.mockReturnValue(answer.promise);
+    press('Save');
+    await waitFor(() => { expect(updates()).toHaveLength(1); });
+    // As a file that was still being read comes in.
+    act(() => { store.write(addKey(store.read()!, 'late', textContent('since')).draft); });
+    await act(async () => { answer.resolve({ status: 'ok', value: runtime.jsonToValue({ status: 'saved', resourceVersion: '8' }) }); });
+    expect([...(store.read()?.items.values() ?? [])].map((item) => item.key)).toEqual(['late']);
   });
 
   it('says what the host says, and not that it may have been saved, when nobody could be asked', async () => {

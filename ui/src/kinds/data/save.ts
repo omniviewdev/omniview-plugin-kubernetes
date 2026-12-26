@@ -6,7 +6,7 @@ import { lacksPermission, MAY_BE_SAVED, NOT_CONFIRMED, NOT_PERMITTED, saysNothin
 
 import { base64Of } from './bytes';
 import { bytesOfContent, textOfContent, type Content } from './content';
-import { changesOf, encodingOf, markConflicts, markSent, type Change, type Draft } from './draft';
+import { changesOf, encodingOf, markConflicts, markSent, sinceSent, type Change, type Draft } from './draft';
 import type { ObjectData } from './entries';
 import type { DraftStore } from './store';
 
@@ -158,7 +158,7 @@ export async function saveData(store: DraftStore, update: DataActions['update'],
   const held = now?.incarnation === draft.incarnation ? now : undefined;
   if (result.status === 'saved') {
     if (held !== undefined) {
-      store.write(undefined);
+      store.write(sinceSent(held, draft));
     }
 
     store.writeSave({ kind: 'saved' });
@@ -168,7 +168,7 @@ export async function saveData(store: DraftStore, update: DataActions['update'],
   if (result.status === 'failed') {
     // Not approved, refused, failed or unknown: the draft is kept, and nothing here asks again. A save over a write that did land is refused by the cluster.
     if (held !== undefined && result.failure.kind === 'unconfirmed') {
-      store.write(markSent(held));
+      store.write(markSent(held, draft));
     }
 
     store.writeSave({ kind: 'failed', failure: result.failure });
