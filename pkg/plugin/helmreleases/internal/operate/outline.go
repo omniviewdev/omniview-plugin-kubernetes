@@ -358,6 +358,8 @@ var templateAt = regexp.MustCompile(`^template: ([A-Za-z0-9][A-Za-z0-9._/-]{0,25
 var valueName = regexp.MustCompile(`[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z][A-Za-z0-9_-]*)*`)
 
 // namedValues are the values of the chart that its refusal names. The rest of what it says is not told.
+// It is only for a chart with its own values. With those of a person a refusal can hold one, and a part of it can look like
+// a name.
 func namedValues(text string, c *chart.Chart, values common.Values) []string {
 	var out []string
 	for _, name := range valueName.FindAllString(text, 2000) {
@@ -365,11 +367,32 @@ func namedValues(text string, c *chart.Chart, values common.Values) []string {
 		way := strings.Split(name, ".")
 		_, stated := at(values, way)
 		// A single word can be one of the sentence.
-		if len(way) > 1 && (stated || knownTo(c, way)) && manifests.Tellable(name) && !slices.Contains(out, name) && len(out) < maxNeeds {
+		if len(way) > 1 && (stated || knownTo(c, way) || begun(values, way)) && manifests.Tellable(name) && !slices.Contains(out, name) && len(out) < maxNeeds {
 			out = append(out, name)
 		}
 	}
 	return out
+}
+
+// endings are those of a host or a file, which can begin like a value: web.com, web.yaml.
+var endings = []string{"com", "org", "net", "io", "dev", "sh", "yaml", "yml", "json", "tpl", "md", "tgz", "txt", "log", "svc", "local", "internal", "cluster"}
+
+// begun says that a chart has the beginning of a value and states nothing further there. It asks for such a one when no
+// default of it is good. A word after a period without a space is none: a value begins with a small letter.
+func begun(values common.Values, way []string) bool {
+	if slices.Contains(endings, way[len(way)-1]) {
+		return false
+	}
+	for i := len(way) - 1; i > 0; i-- {
+		if first := way[i][0]; first < 'a' || first > 'z' {
+			return false
+		}
+		if value, stated := at(values, way[:i]); stated {
+			_, open := value.(map[string]any)
+			return open || value == nil
+		}
+	}
+	return false
 }
 
 // clusterKinds are those of Kubernetes that are in no namespace.

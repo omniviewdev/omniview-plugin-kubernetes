@@ -185,6 +185,12 @@ func TestAnOutlineSaysWhatAChartNeeds(t *testing.T) {
 		{name: "a value that the schema asks for", state: OutlineNeeds, needs: "auth.password", files: map[string]string{
 			"values.yaml": "auth: {}\n", "templates/a.yaml": config(""), "values.schema.json": `{"type":"object","properties":{"auth":{"type":"object","required":["password"],"properties":{"password":{"type":"string"}}}}}`,
 		}},
+		{name: "a value whose place the chart only begins", state: OutlineNeeds, where: "templates/a.yaml", needs: "store.main.buckets.chunks", files: map[string]string{
+			"values.yaml": "store: {main: {kind: s3}}\nweb: {}\nname: a\n", "templates/a.yaml": config("data: {a: {{ fail \"Set store.main.buckets.chunks in web.yaml for web.Then see web.com, web.svc, web.local, web.internal, web.cluster, web.log, name.first or other.thing\" }}}\n"),
+		}},
+		{name: "a value that a subchart has no default for", state: OutlineNeeds, where: "templates/a.yaml", needs: "issuer.email", files: map[string]string{
+			"charts/issuer/Chart.yaml": "apiVersion: v2\nname: issuer\nversion: 1.0.0\n", "charts/issuer/values.yaml": "server: a\n", "templates/a.yaml": config("data: {a: {{ fail \"Please set issuer.email\" }}}\n"),
+		}},
 		{name: "a template that is wrong", state: OutlineFailed, where: "templates/a.yaml", files: map[string]string{"templates/a.yaml": config("data: {{ index .Values.none 3 }}\n")}},
 		{name: "no YAML", state: OutlineFailed, where: "templates/a.yaml", files: map[string]string{"templates/a.yaml": "kind: [\n"}},
 		{name: "another Kubernetes", state: OutlineReady, kube: "v1.24.0", chart: "kubeVersion: '<1.25.0-0'\n", files: map[string]string{"templates/a.yaml": config("")}},
