@@ -82,7 +82,7 @@ function mainOf(objects: readonly Fields[]): readonly FieldChange[] {
 function changedObject(object: Fields): ChangedObject | undefined {
   const ref = refOf(object);
   const { change } = object;
-  return ref && (change === 'added' || change === 'removed' || change === 'differs') ? { id: `${idOf(ref)}${object.hook === true ? '#hook' : ''}`, ref, change, hook: object.hook === true } : undefined;
+  return ref && (change === 'added' || change === 'removed' || change === 'differs') ? { id: `${idOf(ref)}${object.hook === true ? '#hook' : ''}`, ref, change, hook: object.hook === true, was: textOf(object.was) } : undefined;
 }
 function changeOf(row: Stored, older: Stored | undefined, item: unknown, omitted: number): Known<ChangeSet> {
   const fields = members(item);

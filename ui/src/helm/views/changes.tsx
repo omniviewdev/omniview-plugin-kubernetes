@@ -5,27 +5,28 @@ import { isSame } from './compared';
 import { fieldColumn, sideColumn, word, type Side } from './contents';
 import { changeParts } from './differences';
 import { valueOf, type ChangedObject, type ChangeSet, type Known, type Place, type ReleaseAct } from './facts';
-import { titleOf } from './objects';
+import { namedIn, titleOf, unnamedWord } from './objects';
 import { Unknown } from './parts';
 import { differences, rev } from './words';
 
 type Row = { readonly id: string; readonly object?: ChangedObject | undefined; readonly label: string; readonly path: string; readonly from: Side; readonly to: Side };
 
+const isCovered = ({ from, to }: Place) => from?.masked === true || to?.masked === true;
 const sides = ({ change, from, to }: Place): Pick<Row, 'from' | 'to'> => change === 'order' ? { from: word(''), to: word('Reordered') } : { from, to };
 
 function rowsOf({ values, objects }: ChangeSet): readonly Row[] {
-  const listed = (objects && valueOf(objects)?.listed) ?? [], supplied = valueOf(values), places = supplied?.places ?? [];
-  const unlisted = supplied?.places ? supplied.settings - places.length : 0;
+  const listed = (objects && valueOf(objects)?.listed) ?? [], supplied = valueOf(values), { named: places, unnamed } = namedIn(supplied?.places ?? [], isCovered);
+  const unlisted = supplied?.places ? supplied.settings - supplied.places.length : 0;
   return [
     ...listed.flatMap((object, index): Row[] => {
-      const { change, places = [], more = 0, hook } = object;
+      const { change, more = 0, hook } = object, { named: places, unnamed } = namedIn(object.places ?? [], isCovered);
       const label = `${titleOf(object.ref)}${hook ? ' (hook)' : ''}`;
       const at = (part: number | string) => `${index}:${part}`;
-      if (!places.length && !more) return [{ id: at(''), object, label, path: '', from: word(''), to: word(differences[change]) }];
-      // A name that is not told is a star, so two places can have one path.
-      return [...places.map((place, part): Row => ({ id: at(part), object, label, path: place.path, ...sides(place) })), ...(more ? [{ id: at('more'), object, label, path: `+${more}`, from: word(''), to: word('') }] : [])];
+      if (!places.length && !unnamed && !more) return [{ id: at(''), object, label, path: '', from: word(''), to: word(differences[change]) }];
+      return [...places.map((place, part): Row => ({ id: at(part), object, label, path: place.path, ...sides(place) })), ...(unnamed ? [{ id: at('unnamed'), object, label, path: unnamedWord(unnamed), from: word(''), to: word('') }] : []), ...(more ? [{ id: at('more'), object, label, path: `+${more}`, from: word(''), to: word('') }] : [])];
     }),
     ...places.map((place, index): Row => ({ id: `values:${index}`, label: 'Value', path: place.path, ...sides(place) })),
+    ...(unnamed > 0 ? [{ id: 'values:unnamed', label: 'Values', path: unnamedWord(unnamed), from: word(''), to: word('') }] : []),
     ...(unlisted > 0 ? [{ id: 'values:more', label: 'Values', path: `+${unlisted}`, from: word(''), to: word('') }] : []),
   ];
 }

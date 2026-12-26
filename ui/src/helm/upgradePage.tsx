@@ -46,7 +46,7 @@ export function Upgrade(props: ReleaseProps) {
   const planning = namingLogin(usePlan(plugin, subject, PLAN_UPGRADE, input, useCallback((answer: Value) => upgradePlanOf(answer, release, version), [release, version])), chosen);
   const { plan, refused, making } = planning;
   const { standing, ...own } = useReview({ plugin, planning, subject, facts, run, reach, clock, openRun: act.openRun, input, noted: params.note ?? '', about: step === 'review' ? `${release.namespace}/${release.name}` : undefined, follows: goesOn });
-  const made = newTextOf(plan, params), asked = made?.asked ?? textOf(plan, params), object = useKept(asked?.chosen), before = useStored(plugin, subject, release, asked?.before, object);
+  const made = newTextOf(plan, params), asked = made?.asked ?? textOf(plan, params), object = useKept(asked?.chosen), before = useStored(plugin, subject, release, asked?.before, object, true);
   const affected = useAffected(plugin, subject, plan?.id);
   const held = useOwnHolds(plugin, id).holdLine({ ...release, chart: base?.chart, version: base?.version, revision: base?.number ?? 0, status: base?.status ?? 'Unknown state', firstDeployed: facts?.record.firstDeployed });
   if (!facts || !base) return missing;

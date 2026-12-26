@@ -51,7 +51,7 @@ export function PlanNotices({ noun, facts, act, standing, instead, told = [], lo
   const retry = (label: string) => <Button size="compact" icon="refresh" disabledReason={making ? 'Planning' : away} onClick={again}>{label}</Button>, openRun = <Button size="compact" onClick={act.openRun}>Open run</Button>;
   const [first, ...others] = plan ? blockers(plan.checks) : [], needs = [...new Set([first, ...others].flatMap(check => check?.needs ?? []))];
   const expired = plan && Date.parse(now) >= Date.parse(plan.expires);
-  const used = isUsed(sent), said = first && (first.id === LOSS && loss && !first.anew ? { title: loss } : first.id === 'pending' && facts.head && isRunning(facts) ? { title: runningWord(facts.head.status) } : blockLine(first, needs, about?.(first.id)));
+  const used = isUsed(sent) || sent?.state === 'asked', said = first && (first.id === LOSS && loss && !first.anew ? { title: loss } : first.id === 'pending' && facts.head && isRunning(facts) ? { title: runningWord(facts.head.status) } : blockLine(first, needs, about?.(first.id)));
   return <>
     {over?.status === 'unsent' && <Notice tone="warning" live="alert" title={`Not started: ${unsentWhy(over.reason)}`} />}
     {over?.status === 'ok' && <Notice tone="info" live="status" title={`${capital(noun)} started`} actions={openRun} />}

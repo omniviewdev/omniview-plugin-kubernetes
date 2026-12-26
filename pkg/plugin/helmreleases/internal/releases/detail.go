@@ -407,10 +407,10 @@ type record struct {
 	Config   json.RawMessage
 	Manifest string
 	Hooks    []struct {
-		Name, Kind, Manifest string
-		Events               []string
-		Weight               int
-		LastRun              struct {
+		Name, Kind, Path, Manifest string
+		Events                     []string
+		Weight                     int
+		LastRun                    struct {
 			StartedAt   stamp `json:"started_at"`
 			CompletedAt stamp `json:"completed_at"`
 			Phase       string

@@ -2,7 +2,7 @@ import { Badge, Button, EmptyState, InspectorPanel, ListRows, Pipeline, Pipeline
 import { useMemo, useState, type ReactNode } from 'react';
 
 import type { Connection, ReleaseName } from './facts';
-import { glyphOf } from './objects';
+import { glyphOf, isWorkload } from './objects';
 import { appliedIn, brief, focusOf, nameOfStep, nounOf, plannedWord, refIn, runFace, spent, stepFace, type LiveRun, type Phase, type RunStep, type StepState } from './operations';
 import { Clock } from './parts';
 import { explains, RolloutView, type RolloutAct } from './rollout';
@@ -66,6 +66,12 @@ function eventsOf(run: LiveRun, scope: ReadonlySet<string> | undefined, query: s
 const Events = ({ events, empty }: { readonly events: readonly Event[]; readonly empty: string }) => <div className={styles.events}>{events.length ? <ListRows label="Events" rows={events.map(({ id, at, face: { role, label }, name, result, why }) => ({
   id, icon: <Badge status={role} label={label} focusable={false} />, title: <><span className={styles.moment}><Clock at={at} /></span>{name}</>, detail: why, meta: result }))} /> : <EmptyState compact icon="activity" title={empty} />}</div>;
 
+/** Pods come of a wait for workloads, and of a hook that is a Job or a Pod. An uninstall watches none. */
+const waitsForPods = ({ operation, options, steps }: LiveRun) => operation !== 'uninstall' && steps.some(({ kind, object, planned }) => {
+  const ref = object === undefined || planned === 'skip' ? undefined : refIn(object);
+  return ref !== undefined && (kind === 'hook' ? ref.kind === 'Job' || ref.kind === 'Pod' : kind === 'object' && options.wait === 'workloads' && isWorkload(ref));
+});
+
 const axes = [1, 2, 3, 4, 5, 10, 15, 30, 60];
 function Timing({ run, rows, now, selected, onSelect }: { readonly run: LiveRun; readonly rows: readonly PipelineTreeRow[]; readonly now: string; readonly selected: string; readonly onSelect: (id: string) => void }) {
   const at = (moment: string) => Math.max(0, Date.parse(moment) - Date.parse(run.started)) / 60_000;
@@ -90,19 +96,26 @@ type ExplorerProps = {
 };
 /** The steps of a run. An upgrade that failed and is rolled back has two parts, each with its own steps, and the later one is shown until a person chooses. */
 export function Explorer({ run, ...rest }: ExplorerProps) {
-  const [part, setPart] = useState<'upgrade' | 'rollback'>('rollback'), { rollback } = run;
+  // What a person looks at stays when the rollback begins. Its name in the choice says how it goes.
+  const { rollback } = run, [part, setPart] = useState<'upgrade' | 'rollback'>(rollback ? 'rollback' : 'upgrade');
   const shown = rollback && part === 'rollback' ? rollback : run;
+  // The place of the rollback is there from the start, where a failure leads to one.
+  const parts = rollback !== undefined || (run.operation === 'upgrade' && run.options.onFailure === 'rollback');
   // The upgrade itself ended when its rollback began, although its run goes on.
-  return <section className={styles.explorer} aria-label="Run steps" data-parts={rollback ? true : undefined}>
-    {rollback && <div className={styles.tools}><SegmentedControl<'upgrade' | 'rollback'> label="Part of the run" value={part} onValueChange={setPart} options={[
-      { value: 'upgrade', label: `Upgrade: ${(run.ended ? runFace(run).label : 'Failed').toLowerCase()}` }, { value: 'rollback', label: `${nounOf(rollback)}: ${runFace(rollback).label.toLowerCase()}` }]} /></div>}
+  return <section className={styles.explorer} aria-label="Run steps" data-parts={parts || undefined}>
+    {parts && <div className={styles.tools}><SegmentedControl<'upgrade' | 'rollback'> label="Part of the run" value={part} onValueChange={setPart} options={[
+      { value: 'upgrade', label: `Upgrade: ${(run.ended || !rollback ? runFace(run).label : 'Failed').toLowerCase()}` },
+      rollback ? { value: 'rollback', label: `${nounOf(rollback)}: ${runFace(rollback).label.toLowerCase()}` } : { value: 'rollback', label: 'Rollback', disabledReason: 'Only after a failure' }]} /></div>}
     <Steps key={shown.id} run={shown} {...rest} />
   </section>;
 }
 function Steps({ run, release, connection, now, lost, act, aside }: ExplorerProps) {
   const rollout = run.rollout && (run.rollout.items.length > 0 || run.rollout.partial) ? run.rollout : undefined;
-  // The Pods come first while something waits for them, and where one of them is why it failed.
-  const [picked, setMode] = useState<'rollout' | 'events' | 'timing'>(), sought = explains(run) || run.waiting !== undefined || run.steps.some(({ kind, state }) => state === 'active' && (kind === 'wait' || kind === 'hook')), mode = rollout ? picked ?? (sought ? 'rollout' : 'events') : picked === 'timing' ? 'timing' : 'events';
+  // The Pods come first in a run that waits for some, from its start to its end: what a person looks at changes by no step. Of a run that was over when they came they do where one of them is why it failed.
+  const [late] = useState(run.ended !== undefined), hasPods = rollout !== undefined || (!late && waitsForPods(run));
+  const [picked, setMode] = useState<'rollout' | 'events' | 'timing'>(), mode = picked === 'rollout' && !hasPods ? 'events' : picked ?? (hasPods && (!late || explains(run)) ? 'rollout' : 'events');
+  // The other view calls with a number. Its room is there from the start.
+  const wrong = run.steps.filter(step => ['error', 'attention'].includes(stepFace(step, run, lost).role)).length, failing = rollout?.items.reduce((sum, { current, previous }) => sum + current.failing + (previous?.failing ?? 0), 0) ?? 0;
   const [selected, setSelected] = useState<string>(), [query, setQuery] = useState('');
   const [folded, setFolded] = useState<readonly string[]>();
   const list = useMemo(() => stagesOf(run), [run]);
@@ -133,9 +146,9 @@ function Steps({ run, release, connection, now, lost, act, aside }: ExplorerProp
   return <>
     <div className={styles.stages}><Pipeline label="Stages" live={live} selectedId={stage?.id} onSelect={selectStage} columns={rows.map(row => [{ id: row.id, label: row.label, status: row.status, role: row.role, queued: row.queued, elapsed: row.elapsed }])} /></div>
     <div className={styles.tools}><Toolbar label="Run evidence" size="compact"
-      start={<SegmentedControl<'rollout' | 'events' | 'timing'> label="Evidence" value={mode} onValueChange={setMode} options={[...(rollout ? [{ value: 'rollout' as const, label: 'Rollout' }] : []), { value: 'events', label: 'Events' }, { value: 'timing', label: 'Timing' }]} />}
+      start={<SegmentedControl<'rollout' | 'events' | 'timing'> label="Evidence" value={mode} onValueChange={setMode} options={[...(hasPods ? [{ value: 'rollout' as const, label: 'Rollout', count: failing }] : []), { value: 'events', label: 'Events', count: wrong }, { value: 'timing', label: 'Timing' }]} />}
       end={mode === 'events' && <>{aside}{selected !== undefined && <Button size="row" variant="ghost" onClick={() => { setSelected(undefined); }}>All events</Button>}<SearchField label="Find in events" placeholder="Find in events" size="row" value={query} onValueChange={setQuery} /></>} /></div>
-    {mode === 'rollout' && rollout ? <RolloutView run={run} rollout={rollout} release={release} connection={connection} now={now} act={act} /> : mode === 'timing' ? <div className={styles.timing}><Timing run={run} rows={rows} now={now} selected={marked} onSelect={setSelected} /></div>
+    {mode === 'rollout' ? rollout ? <RolloutView run={run} rollout={rollout} release={release} connection={connection} now={now} act={act} /> : <div className={styles.rollout}><EmptyState compact icon="activity" title={run.ended ? 'No Pods' : 'No Pods yet'} action={run.ended && wrong > 0 ? { label: 'Show events', onSelect: () => { setMode('events'); } } : undefined} /></div> : mode === 'timing' ? <div className={styles.timing}><Timing run={run} rows={rows} now={now} selected={marked} onSelect={setSelected} /></div>
       : <div className={styles.steps}>
         <PipelineTree label="Steps" rows={rows} selectedId={marked} onSelect={setSelected} collapsedIds={collapsed} onCollapsedIdsChange={setFolded} live={live} />
         <div className={styles.evidence} data-step={step ? true : undefined}>

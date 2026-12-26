@@ -481,6 +481,118 @@
     column-gap: var(--ov-spacing-12);
   }
 
+  /* The two lines of a run have their place from its start. What is too long for a line ends in dots. */
+  .status {
+    align-content: start;
+    grid-auto-rows: minmax(30px, auto);
+    min-block-size: 60px;
+  }
+
+  .status > .row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding-block: 0;
+  }
+
+  .status .facts {
+    flex-wrap: nowrap;
+    overflow: hidden;
+  }
+
+  .status .facts > * {
+    flex-shrink: 0;
+  }
+
+  .status .facts > .why {
+    display: flex;
+    flex-shrink: 1;
+    align-items: center;
+    column-gap: var(--ov-spacing-4);
+    min-inline-size: 0;
+  }
+
+  .clip {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .status .actions {
+    flex-wrap: nowrap;
+  }
+
+  .ends {
+    display: flex;
+    grid-column: 1 / -1;
+    align-items: center;
+    column-gap: var(--ov-spacing-12);
+    min-inline-size: 0;
+  }
+
+  .weighty {
+    display: flex;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    column-gap: var(--ov-spacing-12);
+    min-inline-size: 0;
+  }
+
+  .weighty > * {
+    display: inline-flex;
+    align-items: baseline;
+    column-gap: var(--ov-spacing-4);
+    min-inline-size: 0;
+    min-block-size: 20px;
+  }
+
+  /* Never cut: a text that is wider than the page breaks, also inside of a name. */
+  .weighty > * > :last-child {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+
+  /* As tall as one line. What does not fit goes to a line below, out of sight. */
+  .others {
+    display: flex;
+    flex: 1 1 0;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: var(--ov-spacing-12);
+    min-inline-size: 0;
+    block-size: 20px;
+    overflow: hidden;
+  }
+
+  .others > * {
+    display: inline-flex;
+    align-items: center;
+    block-size: 20px;
+    white-space: nowrap;
+  }
+
+  .others > [data-over],
+  .rest[data-over] {
+    visibility: hidden;
+  }
+
+  .ends[data-open] {
+    flex-wrap: wrap;
+  }
+
+  .ends[data-open] > .weighty {
+    flex: 1 1 0;
+  }
+
+  .rest {
+    margin-inline-start: auto;
+  }
+
+  .ends[data-open] > .others {
+    flex-basis: 100%;
+    order: 1;
+    block-size: auto;
+  }
+
   .actions {
     display: flex;
     align-items: center;

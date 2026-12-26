@@ -931,3 +931,18 @@ func TestSubchartsOfAChart(t *testing.T) {
 	expect(t, l.does(plan)["state"], succeeded)
 	expect(t, []string{l.color("first"), l.color("two")}, []string{"typed", "none"})
 }
+
+// A hook with a random name is the one from before under a new name. Only another text makes it a changed one.
+func TestAHookWithARandomNameIsNotNew(t *testing.T) {
+	hook := func(value string) map[string]string {
+		return map[string]string{"web/templates/pre.yaml": "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: \"pre-{{ randAlphaNum 6 | lower }}\", annotations: {helm.sh/hook: pre-upgrade}}\ndata: {v: " + value + "}\n"}
+	}
+	l := newUpgradeLab(t, hook("one"))
+	expect(t, l.does(l.plans(upgradeOptions(), ofRepository("")))["state"], succeeded)
+	before := l.stored(3).Hooks[0].Name
+	for value, want := range map[string]string{"one": "same", "two": "changed"} {
+		l.serve(next(hook(value)))
+		again := l.plans(upgradeOptions(), ofRepository(""))["hooks"].([]any)[0].(map[string]any)
+		expect(t, []any{again["versus"], again["was"], again["name"] == before}, []any{want, before, false})
+	}
+}

@@ -3,7 +3,7 @@ import { useCallback, useMemo, useState } from 'react';
 
 import { ImageName, imagesOf, isImage, SideCell } from './contents';
 import type { Connection, Shown } from './facts';
-import { glyphOf, shownText, titleOf } from './objects';
+import { glyphOf, namedIn, shownText, titleOf, unnamedWord } from './objects';
 import { actionWord, blockers, isCompared, revStep, undoOf, type ChangePlan, type Loss, type Operation, type PlannedAction, type PlannedField, type PlannedObject } from './operations';
 import { Marks, Masked, Moved, Unknown } from './parts';
 import { hasRisk, isWeighty, Reach, reachIndex, risksIn, type Risk } from './reach';
@@ -15,7 +15,7 @@ import { plural } from './words';
 /** Objects of one kind that the plan does the same with. */
 type Group = { readonly id: string; readonly kind: string; readonly action: PlannedAction; readonly objects: readonly PlannedObject[]; readonly open: boolean };
 type Row = { readonly id: string; readonly group: Group; readonly object?: undefined; readonly inside?: undefined; readonly field?: undefined; readonly more?: undefined; readonly rights?: undefined }
-  | { readonly id: string; readonly group?: undefined; readonly object: PlannedObject; /** The row of its group says the kind. */ readonly inside?: boolean; /** Undefined: the row of the object itself. */ readonly field?: PlannedField | undefined; /** How many more fields there are that the plan does not name. */ readonly more?: number; /** The row of what its rights open besides. */ readonly rights?: boolean };
+  | { readonly id: string; readonly group?: undefined; readonly object: PlannedObject; /** The row of its group says the kind. */ readonly inside?: boolean; /** Undefined: the row of the object itself. */ readonly field?: PlannedField | undefined; /** What is said of the fields that the plan does not name. */ readonly more?: string; /** The row of what its rights open besides. */ readonly rights?: boolean };
 
 const order: readonly PlannedAction[] = ['exists', 'unknown', 'delete', 'change', 'create', 'keep', 'notOurs', 'gone', 'same'];
 /** Of an uninstall the page lists apart what stays. */
@@ -26,13 +26,13 @@ const weighty: ReadonlySet<PlannedAction> = new Set(['exists', 'unknown', 'delet
 const MANY = 12, LONG = 10;
 /** `grown`: whether an object gets a row of its own for what its rights open. */
 type Grown = (id: string) => boolean;
-const rowsOf = (objects: readonly PlannedObject[], grown: Grown, inside = false): readonly Row[] => objects.flatMap((object): Row[] => [
+const rowsOf = (objects: readonly PlannedObject[], grown: Grown, inside = false): readonly Row[] => objects.flatMap((object): Row[] => { const { named, unnamed } = namedIn(object.fields, ({ change, whole, stored, live, after }) => !whole && change !== 'stays' && (stored?.masked === true || live?.masked === true || after?.masked === true)); return [
   { id: object.id, object, inside },
   ...(grown(object.id) ? [{ id: `${object.id}:rights`, object, inside, rights: true }] : []),
   // What is changed stands before what is left, and what a person has to look after stands before both.
-  ...(['stays', 'changes', 'order', 'drift'] as const).flatMap(change => object.fields.filter(field => field.change === change)).map((field, index) => ({ id: `${object.id}:${index}`, object, inside, field })),
-  ...(object.more > 0 ? [{ id: `${object.id}:more`, object, inside, more: object.more }] : []),
-]);
+  ...(['stays', 'changes', 'order', 'drift'] as const).flatMap(change => named.filter(field => field.change === change)).map((field, index) => ({ id: `${object.id}:${index}`, object, inside, field })),
+  ...[unnamed > 0 && unnamedWord(unnamed), object.more > 0 && `+${object.more} more`].flatMap((more, index) => more ? [{ id: `${object.id}:more${index}`, object, inside, more }] : []),
+]; });
 
 function groupsOf(objects: readonly PlannedObject[], grown: Grown, folded: ReadonlyMap<string, boolean>): readonly Row[] {
   const groups = new Map<string, { readonly kind: string; readonly action: PlannedAction; readonly objects: PlannedObject[] }>();
@@ -132,10 +132,10 @@ export function Changes({ plan, noun, connection, loss, fresh, openText, openObj
   // The text of a new object is in the plan alone, and a large plan leaves some out.
   const readable = useMemo(() => new Set(objects.filter(({ action, text }) => operation === 'rollback' || operation === 'uninstall' || text !== undefined || (operation === 'upgrade' && action !== 'create')).map(({ id }) => id)), [objects, operation]);
   const columns = useMemo((): readonly DataTableColumn<Row>[] => [
-    { id: 'object', header: 'Object', fit: 'id', lead: 64, text: ({ group, object, field, more, rights }) => group ? group.kind : rights ? '' : field?.path ?? (more ? `+${more} more` : titleOf(object.ref)),
+    { id: 'object', header: 'Object', fit: 'id', lead: 64, text: ({ group, object, field, more, rights }) => group ? group.kind : rights ? '' : field?.path ?? more ?? titleOf(object.ref),
       cell: ({ group, object, inside, field, more, rights }) => group ? <span className={styles.object}>
         <Button size="row" variant="ghost" icon={group.open ? 'chevron-down' : 'chevron-right'} aria-expanded={group.open} onClick={() => { fold(group); }}>{group.kind}</Button><Mark object={group} count={group.objects.length} />
-      </span> : rights ? <span className={styles.field} data-inside={inside || undefined}><Reach reach={reach.of(object.id)!} grown={object.action !== 'create'} /></span> : field || more ? <span className={styles.field} data-inside={inside || undefined}>{field ? field.path === '*' ? 'Fields' : field.path.replace('spec.template.spec.', '') : `+${more} more`}</span> : <span className={styles.object} data-inside={inside || undefined}>
+      </span> : rights ? <span className={styles.field} data-inside={inside || undefined}><Reach reach={reach.of(object.id)!} grown={object.action !== 'create'} /></span> : field || more ? <span className={styles.field} data-inside={inside || undefined}>{field ? field.path === '*' ? 'Fields' : field.path.replace('spec.template.spec.', '') : <Text tone="muted">{more}</Text>}</span> : <span className={styles.object} data-inside={inside || undefined}>
         <Mark object={object} />{inside ? <MiddleEllipsis>{object.ref.name}</MiddleEllipsis> : <ResourceRef kind={object.ref.kind} name={object.ref.name} {...glyphOf(connection, object.ref)} />}
         {fresh.has(object.id) && <Chip size="small" tone="warning">New in plan</Chip>}
         {loss?.objects.includes(object.id) && <Badge status="error" label={loss.sure ? 'Deletes data' : 'May delete data'} />}

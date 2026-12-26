@@ -36,7 +36,7 @@ export function RollbackReview(props: ReleaseProps) {
   const planning = usePlan(plugin, subject, PLAN_ROLLBACK, input, useCallback((answer: Value) => rollbackPlanOf(answer, release, to), [release, to]));
   const { standing, ...own } = useReview({ plugin, planning, subject, facts, run, reach, clock, openRun: act.openRun, input, noted: params.note ?? '', about: `${release.namespace}/${release.name}` });
   const asked = textOf(planning.plan, params), chosen = useKept(asked?.chosen);
-  const texts = { before: useStored(plugin, subject, release, asked?.before, chosen), after: useStored(plugin, subject, release, asked?.after, chosen) };
+  const texts = { before: useStored(plugin, subject, release, asked?.before, chosen, true), after: useStored(plugin, subject, release, asked?.after, chosen) };
   const affected = useAffected(plugin, subject, planning.plan?.id);
   if (!facts) return missing;
   if (!to) return <NoTarget openHistory={() => { props.context.openPage?.({ page: RELEASE_PAGE, params: { ...release, tab: 'history' } }); }} />;
@@ -55,7 +55,7 @@ export function Uninstall(props: ReleaseProps) {
   const input = useMemo(() => storage ? { keepHistory, skipHooks: skipHooks === true, timeoutSeconds: timeout, storage } : undefined, [keepHistory, skipHooks, timeout, storage]);
   const planning = usePlan(plugin, subject, PLAN_UNINSTALL, input, useCallback((answer: Value) => uninstallPlanOf(answer, release), [release]));
   const { standing, ...own } = useReview({ plugin, planning, subject, facts, run, reach, clock, openRun: act.openRun, input, about: `${release.namespace}/${release.name}` });
-  const asked = textOf(planning.plan, params), chosen = useKept(asked?.chosen), before = useStored(plugin, subject, release, asked?.before, chosen);
+  const asked = textOf(planning.plan, params), chosen = useKept(asked?.chosen), before = useStored(plugin, subject, release, asked?.before, chosen, true);
   const affected = useAffected(plugin, subject, planning.plan?.id);
   if (!facts) return missing;
   return <UninstallReview facts={facts} options={options} standing={standing} affected={affected} asked={asked} texts={{ before }} act={{

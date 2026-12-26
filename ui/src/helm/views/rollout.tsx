@@ -202,9 +202,9 @@ export function RolloutView({ run, rollout: { items, needs, partial, more }, rel
   const unready = !free || worst || over ? [] : items.flatMap(({ id, ref, current }) => { const pod = current.items.find(({ word }) => word === 'notReady'); return pod ? [{ run: run.id, object: id, namespace: ref.namespace ?? homeOf(release), pod, previous: false, once: false, quiet: true }] : []; }).slice(0, WATCHED);
   if (Object.keys(pods).length !== Object.keys(held).length || Object.entries(pods).some(([id, open]) => open !== held[id])) hold(pods);
   if (worst && !unfolded.includes(worst.id)) unfold([...unfolded, worst.id]);
-  const ordered = useKept(bad.map(({ id }) => id), Object.values(pods).some(Boolean)).map(id => items.find(item => item.id === id)!);
+  const ordered = useKept(bad.map(({ id }) => id), true).map(id => items.find(item => item.id === id)!);
   return <div className={styles.rollout} role="group" aria-label="Rollout">
-    {(over || partial) && <div className={styles.side}><span className={styles.facts}>{over && <span {...tip(utc(now))}><Status role="stopped">{`Ended ${clock(now, true)}`}</Status></span>}{needs ? <Status role="attention">{`Needs ${needs}`}</Status> : partial && <Status role="attention">Not all read</Status>}</span></div>}
+    <div className={styles.side}><span className={styles.facts}>{!over ? <Status role="progress">Live</Status> : <span {...tip(utc(now))}><Status role="stopped">{`Ended ${clock(now, true)}`}</Status></span>}{needs ? <Status role="attention">{`Needs ${needs}`}</Status> : partial && <Status role="attention">Not all read</Status>}</span></div>
     {ordered.map(item => {
       const { id, ref, hook, sided, current, previous } = item, open = chosen[id] ?? unfolded.includes(id), all = [...current.items, ...previous?.items ?? []], nodes = new Set(all.flatMap(({ node }) => node ?? [])).size > 1;
       const own = pods[id] ?? undefined, shown = itemFace(item, run, over);
