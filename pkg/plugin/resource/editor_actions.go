@@ -232,7 +232,12 @@ func editorSafeError(err error) error {
 		}
 		return writeoutcome.Unknown(editorErrorText(err, unsure))
 	}
-	return editorErrorText(err, "Kubernetes rejected or could not complete this operation")
+	safe := editorErrorText(err, "Kubernetes rejected or could not complete this operation")
+	// The words change and the proof that nothing was written stays.
+	if resourcev2.IsWriteRefused(err) {
+		return resourcev2.WriteRefused(safe)
+	}
+	return safe
 }
 
 // editorErrorText is the error without what the server said: its class, and says where the plugin has no sentence.

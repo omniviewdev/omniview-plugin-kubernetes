@@ -12,7 +12,7 @@ const auditType = "audit:polaris"
 
 func auditResourceType() resourcev2.ResourceType {
 	return resourcev2.ResourceType{
-		Type: auditType, DisplayName: "ClusterBenchmark",
+		Type: auditType, DisplayName: "ClusterBenchmark", Plural: "ClusterBenchmarks",
 		IdentityDimensions: []resourcev2.Dimension{}, QueryDimensions: []resourcev2.Dimension{},
 		DefaultRepresentation: "kubernetes.polaris-audit.v1",
 		Representations:       []resourcev2.Representation{{ID: "kubernetes.polaris-audit.v1", Revision: "kubernetes.polaris-audit.v1"}},

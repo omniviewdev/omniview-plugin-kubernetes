@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -61,7 +62,7 @@ const unconfirmedWriteMessage = "The cluster may have accepted the change, but d
 // leaves the outcome unknown, which unconfirmed says (classifyKubeWriteError).
 func pinnedWriteError(input resource.ActionRequest, attempt *kubeauth.ResourceWriteAttempt, err error, unconfirmed string) error {
 	if input.ExpectedRevision != nil && apierrors.IsConflict(err) {
-		return &resource.ResourceOperationError{Code: "CONFLICT", Message: refusedAsConflict, Err: err}
+		return writeoutcome.Mark(err, &resource.ResourceOperationError{Code: "CONFLICT", Message: refusedAsConflict, Err: err})
 	}
 	return classifyKubeWriteError(attempt, err, unconfirmed)
 }
