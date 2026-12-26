@@ -9,13 +9,13 @@ import { plural } from '../views/words';
 import type { Answer, Asking } from './ask';
 import styles from './charts.module.css';
 import { Data, Reaches, Requests, useOutline, whyNot } from './gets';
-import { chartTarget, type ChartRef, type KindChange, type Loss, type Losses, type Outline, type UpgradeChange } from './model';
-import { called, looksSame, type Fact } from './outlines';
+import { chartTarget, type ChartRef, type Fits, type KindChange, type Loss, type Losses, type Outline, type UpgradeChange } from './model';
+import { called, isLoud, looksSame, type Fact } from './outlines';
 import { Fault } from './parts';
 
 // Versions of a chart beside each other, each with what it makes. Only what differs has a row.
 
-type Column = { readonly version: string; readonly chart: ChartRef; readonly answer: Answer<Outline> | undefined; readonly again: () => void };
+type Column = { readonly version: string; readonly chart: ChartRef; readonly fits: Fits | undefined; readonly answer: Answer<Outline> | undefined; readonly again: () => void };
 /** `draw`: the cell of a column. */
 type Row = { readonly label: string; readonly draw: (at: number) => ReactNode };
 const SHOWN = 8;
@@ -66,15 +66,17 @@ function rowsOf(columns: readonly Column[]): { readonly rows: readonly Row[]; re
   const outlines = columns.map(({ answer }) => answer?.state === 'ready' ? answer.value : undefined), told = outlines.filter(outline => outline !== undefined), rows: Row[] = [], same: string[] = [];
   // Whoever is not read yet is neither the same nor another one.
   const all = told.length === columns.length;
-  const stated = (label: string, text: (outline: Outline) => string | undefined, none: string) => {
-    if (all && told.every(outline => text(outline) === text(told[0]))) { if (text(told[0]) !== undefined || none === 'Any') same.push(label); return; }
-    if (told.length) rows.push({ label, draw: at => { const outline = outlines[at]; return outline && (text(outline) ?? <Text tone="muted">{none}</Text>); } });
+  const stated = (label: string, text: (outline: Outline) => string | undefined, none: string, unfit?: (at: number) => boolean) => {
+    if (all && !columns.some((_, at) => unfit?.(at)) && told.every(outline => text(outline) === text(told[0]))) { if (text(told[0]) !== undefined || none === 'Any') same.push(label); return; }
+    if (told.length) rows.push({ label, draw: at => { const outline = outlines[at]; return outline && (unfit?.(at) ? <Status role="error">{text(outline) ?? 'Does not fit'}</Status> : text(outline) ?? <Text tone="muted">{none}</Text>); } });
   };
-  stated('App', ({ app }) => app, 'Not stated'); stated('Kubernetes', ({ allows }) => allows, 'Any');
+  stated('App', ({ app }) => app, 'Not stated'); stated('Kubernetes', ({ allows }) => allows, 'Any', at => columns[at].fits === 'no');
   const rendered = told.filter(({ state }) => state === 'ready'), whole = rendered.length === columns.length;
   // The plugin compares each version with the one before it.
   const changes = columns.map((_, at) => whole && at > 0 ? outlines[at]?.change ?? silent : undefined), are = (label: string) => whole && changes.slice(1).every(change => change?.same.includes(label));
-  if (are('Objects')) same.push('Objects');
+  // What goes, stays behind or fails is of the objects too, and so is what the cluster decides.
+  const moved = (change: UpgradeChange): boolean => change.asks || change.partial || goes(change) + stays(change) + change.unknown.items.length + change.fixed.count + change.notInstalled + change.notUpdated > 0 || (change.own !== undefined && moved(change.own.change));
+  if (are('Objects') && !changes.some(change => change && moved(change))) same.push('Objects');
   else if (told.length) rows.push({ label: 'Objects', draw: at => {
     const outline = outlines[at], change = changes[at];
     return outline && (outline.state !== 'ready' ? <Stand outline={outline} again={columns[at].again} /> : <Cells>{outline.objects}{change?.partial && <Unknown word why={notCompared} />}{change && <Kinds kinds={change.kinds} from={columns[at - 1]} to={columns[at]} />}{change && change.changed > 0 && <Text tone="muted">{`${change.changed} changed`}</Text>}{change?.asks && <Text tone="muted">Asks the cluster</Text>}</Cells>);
@@ -92,17 +94,17 @@ function rowsOf(columns: readonly Column[]): { readonly rows: readonly Row[]; re
     Images: ({ images }, at) => { const before = rendered[at - 1]?.images, other = before ? images.filter(image => !before.includes(image)).length : 0; return <Cells>{images.length}{other > 0 && <Chip size="small" tone="muted">{`${other} changed`}</Chip>}</Cells>; },
   };
   for (const [label, draw] of Object.entries(drawn) as [Fact, (typeof drawn)[Fact]][]) {
-    if (are(label)) same.push(label);
+    if (are(label) && !rendered.some(isLoud[label])) same.push(label);
     // Two texts can be the same where what they stand for is not.
-    else rows.push({ label, draw: at => <Cells>{draw(rendered[at], at)}{at > 0 && looksSame(label, rendered[at - 1], rendered[at]) && !(label === 'Reach' && widened(rendered[at - 1], changes[at]?.rights).length) && <Text tone="muted">Changed</Text>}</Cells> });
+    else rows.push({ label, draw: at => <Cells>{draw(rendered[at], at)}{at > 0 && !are(label) && looksSame(label, rendered[at - 1], rendered[at]) && !(label === 'Reach' && widened(rendered[at - 1], changes[at]?.rights).length) && <Text tone="muted">Changed</Text>}</Cells> });
   }
   return { rows, same };
 }
 
 /** `release`: the one that has the version before, where it is known. Its name decides over the names of its objects. */
-export function WhatChanges({ asking, from, release }: { readonly asking: Asking; readonly from: string; readonly release?: ReleaseName | undefined }) {
+export function WhatChanges({ asking, from, fitsOf, release }: { readonly asking: Asking; readonly from: string; /** Whether the cluster is one that a version allows. */ readonly fitsOf: (version: string) => Fits | undefined; readonly release?: ReleaseName | undefined }) {
   const { chart, version } = asking, before = useOutline({ ...asking, version: from, digest: undefined }), after = useOutline(asking, from, release);
-  const columns: readonly Column[] = [{ version: from, chart, ...before }, { version, chart, ...after }], { rows, same } = rowsOf(columns);
+  const columns: readonly Column[] = [{ version: from, chart, fits: fitsOf(from), ...before }, { version, chart, fits: fitsOf(version), ...after }], { rows, same } = rowsOf(columns);
   const kubes = [...new Set(columns.flatMap(({ answer }) => answer?.state === 'ready' && answer.value.kube ? [answer.value.kube.replace(/^v/, '')] : []))];
   return <SectionCard title="What changes" meta={['Default values', ...(release ? [`Release ${release.name}`] : []), ...(kubes.length ? [`Kubernetes ${kubes.join(' → ')}`] : [])].join(' · ')} pad>
     <table className={styles.versus} aria-label="What changes">

@@ -4,37 +4,36 @@ import { useMemo, useState } from 'react';
 import type { ObjectVisual } from '../contribution';
 import { useChoices } from '../fleet/choices';
 import { installIn, releaseIn, reviewIn } from '../fleet/links';
-import { choiceId, homeAt, pairKey, taggedOffer } from '../fleet/newer';
+import { choiceId } from '../fleet/newer';
 import { useOffers } from '../fleet/sources';
 import { useNow } from '../source';
 import { copy, written } from '../useRelease';
 import type { Params } from '../views/facts';
 
+import { useMayAsk } from './allowed';
 import { readyIn, useAnswer, useCharts } from './ask';
 import { ChartView, type Origin } from './chart';
 import { ClusterSheet } from './clusters';
 import { useCompared } from './compared';
-import { allowChart, useAllowed } from './hub';
+import { homesFor, releaseRow } from './origin';
+import { allowChart } from './hub';
 import { pressChart } from './pressed';
-import { catalogTarget, contentsOf, helmArguments, HUB, installTarget, isHub, isKept, markOf, newestIn, publicArguments, sourceLabel, versionsOf, type InstalledRelease } from './model';
+import { catalogTarget, contentsOf, helmArguments, HUB, installTarget, isHub, isKept, markOf, newestIn, publicArguments, versionsOf, type InstalledRelease } from './model';
 import { tabIn } from './shows';
 
 /** One chart of one source, in one version. */
 export function Chart({ context, objectVisual }: { readonly context: CustomPageContextV1; readonly objectVisual: ObjectVisual }) {
   const { plugin, route: { params }, connections, setParams, openPage } = context, { source = '', name = '', mark } = params, of = useMemo(() => ({ source, name, ...(mark ? { mark } : {}) }), [source, name, mark]);
-  const compared = useCompared(context), { id, where } = compared, { here = false } = where, charts = useCharts(plugin, compared), now = useNow(), [installing, install] = useState(false), ofHub = isHub(source), allowed = useAllowed(source, name);
+  const compared = useCompared(context), { id, where } = compared, { here = false } = where, charts = useCharts(plugin, compared), now = useNow(), [installing, install] = useState(false), ofHub = isHub(source), [allowed] = useMayAsk(plugin, charts, useMemo(() => [{ source, name }], [source, name]));
   const { answer: listing, again: listAgain } = useAnswer(plugin, charts, 'helm.charts.versions', useMemo(() => source && name && allowed ? of : undefined, [source, name, of, allowed]), versionsOf);
   const versions = readyIn(listing), version = params.version ?? (versions && newestIn(versions.items)) ?? '';
   const { answer: reading, again: readAgain, stop: stopReading } = useAnswer(plugin, charts, 'helm.charts.read', useMemo(() => version && allowed ? { ...of, version } : undefined, [of, version, allowed]), contentsOf);
   const contents = readyIn(reading), digest = contents && (contents.manifestDigest ?? contents.digest);
-  const { chosenFor, choose } = useChoices(plugin, useMemo(() => id && versions ? versions.releases.map(({ name: release, ...rest }) => ({ ...rest, cluster: id, name: release, chart: name })) : [], [versions, id, name])), pairs = useMemo(() => versions?.releases.map(({ version: installed, app }) => ({ name, version: installed, app })) ?? [], [versions, name]);
+  const { chosenFor, choose } = useChoices(plugin, useMemo(() => id && versions ? versions.releases.map(release => releaseRow(id, name, release)) : [], [versions, id, name])), pairs = useMemo(() => versions?.releases.map(({ version: installed, app }) => ({ name, version: installed, app })) ?? [], [versions, name]);
   const { sources } = useOffers(plugin, pairs.length ? pairs : undefined, undefined, here ? charts.subject : undefined);
   const origin = useMemo((): Origin => {
     if (ofHub) return { isChosen: () => false, standing: () => undefined, choose: () => Promise.resolve(undefined) };
-    const own = { id: source, address: versions?.address ?? '', mark: versions?.mark ?? '' }, rowOf = ({ namespace, name: release, revision, firstDeployed, origin }: InstalledRelease) => ({ cluster: id ?? '', namespace, name: release, chart: name, revision, firstDeployed, origin });
-    // A chart can be opened from a registry that is no source. What it has is what this page read.
-    const all = sources && (sources.some(item => item.id === source) ? sources : [...sources, { ...own, label: sourceLabel(source), state: 'registry' as const, offers: new Map(pairs.map(pair => [pairKey(pair), taggedOffer(source, versions?.items.some(item => item.version === pair.version) === true)])) }]);
-    const homeFor = (release: InstalledRelease) => all && homeAt({ name, version: release.version, app: release.app }, all, chosenFor(rowOf(release)), source);
+    const own = { id: source, address: versions?.address ?? '', mark: versions?.mark ?? '' }, rowOf = (release: InstalledRelease) => releaseRow(id ?? '', name, release), homeFor = homesFor({ source, name }, versions, sources, chosenFor, id ?? '', true);
     return {
       isChosen: release => chosenFor(rowOf(release)) === choiceId(own),
       standing: release => { const home = homeFor(release); return home && (home.from?.source === source ? 'ours' : { word: home.why ?? `From ${home.from.label}` }); },
@@ -45,8 +44,8 @@ export function Chart({ context, objectVisual }: { readonly context: CustomPageC
   const from = { ...of, mark: mark ?? markOf(source, versions?.mark) };
   // Each tab has parameters of its own. Only the chart and its version go with them all.
   const at = (next: Params) => { setParams(written({ ...of, version: params.version, cluster: params.cluster, ...next })); };
-  return <><ChartView chart={{ ...of, ...where }} version={version} listing={listing} reading={reading} now={now} tab={tabIn(params.tab)} params={params} plugin={plugin} charts={charts} cluster={compared.name} objectVisual={objectVisual}
-    load={allowed ? undefined : () => { allowChart(source, name); }}
+  return <><ChartView chart={{ ...of, ...where }} version={version} listing={allowed === undefined ? { state: 'reading' } : listing} reading={reading} now={now} tab={tabIn(params.tab)} params={params} plugin={plugin} charts={charts} cluster={compared.name} objectVisual={objectVisual}
+    load={allowed !== false ? undefined : () => { allowChart(source, name); }}
     act={{
       listAgain, readAgain, stopReading, at, origin,
       choose: next => { setParams(written({ ...params, version: next, from: undefined, file: undefined })); },

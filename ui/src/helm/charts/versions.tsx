@@ -84,7 +84,7 @@ export function Versions({ asking, listing, from, now, act }: VersionsProps) {
     <Stack direction="row" align="center" gap={8}><Select label="Compare with" value={from} options={items.filter(item => item.version !== version).map(item => ({ value: item.version, label: item.version }))} onValueChange={next => { act.change({ from: next }); }} />
       <Text>{`→ ${version}`}</Text><Button size="compact" variant="ghost" icon="list" onClick={() => { act.change({ from: undefined }); }}>All versions</Button>
       <UpgradeTo chart={chart} version={version} from={from} versions={versions} act={act} /></Stack>
-    <WhatChanges key={`${chart.name} ${from} ${version}`} asking={asking} from={from} release={known.length === 1 ? known[0] : undefined} />
+    <WhatChanges key={`${chart.name} ${from} ${version}`} asking={asking} from={from} fitsOf={of => items.find(item => item.version === of)?.fits} release={known.length === 1 ? known[0] : undefined} />
     <Comparison key={`${from} ${version}`} asking={asking} from={from} />
   </Stack>;
   return <div className={styles.whole}>

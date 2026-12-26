@@ -366,6 +366,21 @@ it('leads from a cluster that is not connected to the catalog without one, with 
   expect(opened).toMatchObject([{ page: 'helm-charts', params: { q: 'web' } }]);
 });
 
+it('keeps the comparison of charts in the cluster of its tab, and installs there', async () => {
+  const digest = `sha256:${'a'.repeat(64)}`, bodies: Readonly<Record<string, object>> = {
+    'helm.charts.versions': { state: 'ready', mark: 'm', installs: 'known', releases: [], versions: [{ version: '2.0.0', fits: 'yes' }] },
+    'helm.charts.read': { name: 'web', version: '2.0.0', type: 'application', trust: { digest, stated: 'matches', provenance: 'unsigned' } },
+    'helm.charts.render': { state: 'needsValues', needs: [], kube: 'v1.35.0' },
+  };
+  call.mockImplementation(async ({ request: { action } }) => jsonToValue(JSON.parse(JSON.stringify(bodies[action]))));
+  const charts = 'repo%3Alab/web/2.0.0,repo%3Alab/other/2.0.0', { opened } = await show('helm-cluster-chart-comparison', { charts });
+  expect(buttons('Install…')).toHaveLength(2);
+  await press('Install…');
+  expect(opened).toMatchObject([{ page: 'helm-install', params: { repository: 'lab', mark: 'm', chart: 'web', version: '2.0.0', digest } }]);
+  await press('Add chart');
+  expect(opened[1]).toMatchObject({ page: 'helm-cluster-charts', params: { pick: charts } });
+});
+
 it.each(Object.entries(pages).filter(([, { scope }]) => scope !== 'plugin').map(([page]) => page as keyof typeof pages))('opens %s without a question to the plugin itself', async page => {
   call.mockRejectedValue(rejection('UNAVAILABLE', 'Not now.'));
   for (const step of [{}, { step: 'values' }, { step: 'review' }]) {
