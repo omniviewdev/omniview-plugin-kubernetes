@@ -110,7 +110,7 @@ func actLive(ctx context.Context, added []string, from Cluster, req resource.Act
 	began := time.Now()
 	var objects []built
 	out, err := inFolder(ctx, at.path, request{Do: askResult}, func(ctx context.Context, s *session, out *made) error {
-		found, err := s.render(ctx, text("path"), task{Keep: true}, out)
+		found, err := s.render(ctx, text("path"), task{Keep: true, Whole: true}, out)
 		if err != nil || len(out.Problems) != 0 {
 			return err
 		}
@@ -136,10 +136,13 @@ func actLive(ctx context.Context, added []string, from Cluster, req resource.Act
 	return answered(out, err)
 }
 
-func decoded(kept json.RawMessage) (out []built, err error) {
-	decoder := json.NewDecoder(bytes.NewReader(kept))
+func decoded(kept json.RawMessage) (out []built, err error) { return out, decodeNumbers(kept, &out) }
+
+// decodeNumbers keeps the numbers as they were written.
+func decodeNumbers(body []byte, into any) error {
+	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
-	return out, decoder.Decode(&out)
+	return decoder.Decode(into)
 }
 
 type looking struct {
@@ -263,6 +266,7 @@ func (l *looking) look(ctx context.Context, b built, ref liveRef) LiveObject {
 	}
 	out.Owner = ownerOf(found)
 	tells := maskerOf(found)
+	b.Fields, _ = l.names.cut(b.whole(), true)
 	stated, live := manifests.Normal(b.Fields), numbered(found.Object)
 	if live == nil {
 		out.State = unread
@@ -273,12 +277,13 @@ func (l *looking) look(ctx context.Context, b built, ref liveRef) LiveObject {
 	}
 	live = manifests.Own(live)
 	is, earlier := l.names.cut(live, false)
+	whole := is
 	list := differences(tells, b, stated, is)
 	out.Fields, out.More = list.fields, list.more
 	if earlier {
-		// An earlier name counts as another one here, and only where the files name the object.
-		other, _ := l.names.cut(live, true)
-		all := differences(tells, b, stated, other)
+		// Such a name counts as another one here, and only where the files name the object.
+		whole, _ = l.names.cut(live, true)
+		all := differences(tells, b, stated, whole)
 		out.Renamed = len(all.fields)+all.more > len(list.fields)+list.more
 	}
 	applied := manifests.LastApplied(found.Object)
@@ -287,7 +292,7 @@ func (l *looking) look(ctx context.Context, b built, ref liveRef) LiveObject {
 	}
 	extra := extras(tells, b, stated, is, applied, manifests.WritersOf(found.Object), l.defaultsOf(ctx, b))
 	slips, unlisted, checked := l.slips(ctx, b, stated, live)
-	if len(out.Fields)+out.More+len(extra.fields)+extra.more == 0 && !manifests.Explained(b.id(), stated, is, l.defaultsOf(ctx, b)) {
+	if len(out.Fields)+out.More+len(extra.fields)+extra.more == 0 && !out.Renamed && !manifests.Explained(b.id(), stated, whole, l.defaultsOf(ctx, b)) {
 		// Nobody can say what it is, so it is no match.
 		extra.fields = append(extra.fields, map[string]any{"path": "*", "change": manifests.HasMore, "hidden": true})
 	}
@@ -399,11 +404,12 @@ func (l *looking) one(ctx context.Context, objects []built, wanted Object, out *
 		out.fail(refusal(why), ".")
 		return
 	}
-	stated := manifests.Normal(b.Fields)
+	b.Fields, _ = l.names.cut(b.whole(), true)
+	stated, files := manifests.Normal(b.Fields), textIn(b, masker)
 	if ref.whole {
 		stated = homeless(stated)
 	}
-	fields, _ := l.names.cut(manifests.Own(numbered(live.Object)), false)
+	fields, _ := l.names.cut(manifests.Own(numbered(live.Object)), true)
 	if fields == nil {
 		out.fail(refusal(unread), ".")
 		return
@@ -411,7 +417,9 @@ func (l *looking) one(ctx context.Context, objects []built, wanted Object, out *
 	defaults := 0
 	b.Fields, defaults = manifests.WithoutDefaults(b.id(), stated, fields, l.defaultsOf(ctx, b))
 	if out.Object = textIn(b, maskerOf(live)); out.Object != nil {
-		out.Object.Defaults = defaults
+		if out.Object.Defaults = defaults; files != nil {
+			out.Object.Files = files.Text
+		}
 	}
 }
 
@@ -436,9 +444,11 @@ func ownerOf(object *unstructured.Unstructured) string {
 	return ""
 }
 
-// cutter takes the digests of generated names out of live objects, as hideDigests does out of the files.
+// cutter shortens the digests of generated names, in the files and in live objects alike. What is left says that there was one, so that
+// a name without a digest stays another name.
 type cutter struct {
 	names *strings.Replacer
+	// stems are the names of the files that have a digest, without it.
 	stems map[string]bool
 	// own are the texts of the files that look like a name with a digest, and are what somebody wrote.
 	own map[string]bool
@@ -446,19 +456,19 @@ type cutter struct {
 
 func newCutter(objects []built) cutter {
 	var pairs []string
-	stems := map[string]bool{}
+	stems, own := map[string]bool{}, map[string]bool{}
 	for _, b := range objects {
-		if b.Full != "" {
-			pairs = append(pairs, b.Full, b.Name)
-			stems[b.Name] = stems[b.Name] || b.Generated
+		if parts := digested.FindStringSubmatch(b.Full); parts != nil {
+			pairs = append(pairs, b.Full, parts[1]+manifests.ByContent)
+			stems[parts[1]] = true
 		}
 	}
-	own := map[string]bool{}
+	c := cutter{strings.NewReplacer(longestFirst(pairs)...), stems, own}
 	var walk func(any)
 	walk = func(value any) {
 		switch v := value.(type) {
 		case string:
-			if digested.MatchString(v) {
+			if digested.MatchString(v) && c.names.Replace(v) == v {
 				own[v] = true
 			}
 		case []any:
@@ -472,14 +482,24 @@ func newCutter(objects []built) cutter {
 		}
 	}
 	for _, b := range objects {
-		walk(b.Fields)
+		walk(b.whole())
 	}
-	return cutter{strings.NewReplacer(longestFirst(pairs)...), stems, own}
+	return c
 }
 
-// cut answers a copy, and whether it names an earlier content of a generated object. With apart that name stays another one.
+func (b built) whole() map[string]any {
+	if b.Whole != nil {
+		return b.Whole
+	}
+	return b.Fields
+}
+
+// cut answers a copy, and whether it names another content of an object of the files. Without apart that name counts as the one of the files.
 func (c cutter) cut(fields map[string]any, apart bool) (map[string]any, bool) {
-	earlier := false
+	if fields == nil {
+		return nil, false
+	}
+	other := false
 	var walk func(any) any
 	walk = func(value any) any {
 		switch v := value.(type) {
@@ -491,14 +511,11 @@ func (c cutter) cut(fields map[string]any, apart bool) (map[string]any, bool) {
 			if parts == nil || c.own[v] {
 				return value
 			}
-			// Also one of a generator that the files do not have any more.
-			if !c.stems[parts[1]] {
-				return parts[1] + "-" + manifests.HiddenText
+			known := c.stems[parts[1]]
+			if other = other || known; known && !apart {
+				return parts[1] + manifests.ByContent
 			}
-			if earlier = true; apart {
-				return parts[1] + "-" + manifests.HiddenText
-			}
-			return parts[1]
+			return parts[1] + manifests.ByOther
 		case []any:
 			out := make([]any, len(v))
 			for i := range v {
@@ -514,10 +531,7 @@ func (c cutter) cut(fields map[string]any, apart bool) (map[string]any, bool) {
 		}
 		return value
 	}
-	if fields == nil {
-		return nil, false
-	}
-	return walk(fields).(map[string]any), earlier
+	return walk(fields).(map[string]any), other
 }
 
 func numberIn(req resource.ActionRequest, name string) (int, error) {

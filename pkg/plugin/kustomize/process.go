@@ -57,6 +57,8 @@ type task struct {
 	Left   int
 	// Differ, List and Keep say what is wanted of the result.
 	Differ, List, Keep, Digests bool
+	// Whole keeps the digests of names beside the fields that have none.
+	Whole bool
 	// Object is the one to answer the text of.
 	Object *Object
 }
@@ -109,8 +111,10 @@ type Text struct {
 	Text   string `json:"text"`
 	Hidden int    `json:"hidden"`
 	// Defaults are the places of a live object that the server filled. They are left out.
-	Defaults int  `json:"defaults,omitempty"`
-	Cut      bool `json:"cut"`
+	Defaults int `json:"defaults,omitempty"`
+	// Files is the text of the files beside a live object, with the names that have a digest marked in both.
+	Files string `json:"files,omitempty"`
+	Cut   bool   `json:"cut"`
 }
 
 // made is what the process answers, and what the page gets.
@@ -134,7 +138,7 @@ func does(p program, input []byte) []byte {
 	if json.Unmarshal(input, &t) != nil {
 		panic("no task")
 	}
-	w := &work{files: newFiles(p), known: map[string]*kustomization{}}
+	w := &work{files: newFiles(p), known: map[string]*kustomization{}, whole: t.Whole}
 	out := came{Answer: made{Problems: []Problem{}}}
 	if t.Do == doScan {
 		w.scan(&out.Answer)
