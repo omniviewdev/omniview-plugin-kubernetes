@@ -2,6 +2,7 @@ import { Button, IconButton, KeyValue, Link, Stack, Status, Text, type LinkTarge
 import { ErrorTypes, parseAppError, useBinding, type HostRecord, type ResourcesBinding } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { copyLater, NoClipboard } from '../../clipboard';
 import type { EnvValue } from '../../podspec/env';
 import { SECRET_COPY_ACTION, secretReader, type ReadSecret, type SecretReveal } from '../../podspec/reveal';
 import { CoveredValue, isRefusal } from '../../podspec/tab/sections/CoveredValue';
@@ -30,29 +31,6 @@ export type SecretKeysProps = {
   /** What the page has of its own object. With another one the Secret is read again, and a value that is shown is covered. */
   readonly revision?: string | undefined;
 };
-
-/** The clipboard did not take the value. */
-class NoClipboard extends Error {
-  constructor(readonly why: 'clipboard changed' | 'clipboard refused') { super(why); }
-}
-
-/** Puts a text that is still read on the clipboard. The clipboard takes the press and not the moment when the text is there, so it is given the promise. It refuses that one when somebody copied something else meanwhile, and what they copied stays: there is no second write. Only a clipboard that knows no promise gets the text itself. A Secret goes no other way: it stands in no field of the page, not for a moment. */
-async function copyLater(text: Promise<string>): Promise<void> {
-  let came = false;
-  const holds = typeof ClipboardItem === 'function' && typeof navigator.clipboard?.write === 'function';
-  try {
-    await (holds
-      ? navigator.clipboard.write([new ClipboardItem({ 'text/plain': text.then((value) => { came = true; return new Blob([value], { type: 'text/plain' }); }) })])
-      : text.then((value) => navigator.clipboard.writeText(value)));
-  } catch (error) {
-    // A refusal before the text was there is of the press, for example without the focus.
-    const afterwards = came;
-    // Without a text its own reason is told.
-    await text;
-    // The press allowed the write. Then it is refused when something else was copied meanwhile.
-    throw new NoClipboard(afterwards && error instanceof DOMException && error.name === 'NotAllowedError' ? 'clipboard changed' : 'clipboard refused');
-  }
-}
 
 /** Why there was no copy, in words of this page alone: what a failure says of itself could carry the value. */
 function whyNot(error: unknown): string {

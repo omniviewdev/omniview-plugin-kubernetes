@@ -1,7 +1,7 @@
 import { LoadingBody, type LinkTarget } from '@omniviewdev/kit';
 import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import type { Value } from '@omniviewdev/runtime/ui/v2';
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { storageIn, takenBy } from './change';
 import { catalogTarget } from './charts/model';
@@ -10,7 +10,7 @@ import { addressesOf } from './access';
 import type { ObjectTarget, ObjectTasks, ObjectVisual, SecretReader } from './contribution';
 import { useNewer, useOwnHolds } from './fleet/ownNewer';
 import { useHolding } from './held';
-import { MAX_NAMESPACE_READS, namespacesOf as namesIn, useNamespaceScope, useRecordOpen } from './host';
+import { copyLater, MAX_NAMESPACE_READS, NoClipboard, namespacesOf as namesIn, useNamespaceScope, useRecordOpen } from './host';
 import { usePlan, type Subject } from './operate';
 import { COMPARE_LIVE, liveDiffOf, runOfRelease } from './operations';
 import { comparisonOf } from './record';
@@ -150,7 +150,8 @@ export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks
   const home = facts ? homeOf(facts.release) : namespace;
   const object = useCallback((member: Member | Neighbour) => targetOf(member, home, objectTarget), [home, objectTarget]);
   const openReleases = () => { openPage?.(listTarget(id)); };
-  const [pressed, press] = useState<Pressed>(), [fault, setFault] = useState<string>(), done = useCallback((why?: string) => { press(undefined); setFault(why); }, [press, setFault]);
+  const [pressed, press] = useState<Pressed>(), [fault, setFault] = useState<string>(), waits = useRef<() => void>(undefined), done = useCallback((why?: string) => { waits.current?.(); press(undefined); setFault(why); }, [press, setFault]);
+  useEffect(() => () => { waits.current?.(); }, []);
   // The marks can change between the menu and the press.
   const stranger = useCallback((body: unknown) => strangerIn(body, { namespace, name }), [namespace, name]);
   const ask = (task: 'logs' | 'restart') => ({ ref }: Member) => { const kind = loggedKind(ref); if (kind && !pressed) { setFault(undefined); press({ task, kind, namespace: ref.namespace ?? home, name: ref.name }); } };
@@ -160,12 +161,18 @@ export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks
     const { namespace, name, at, base } = entry;
     setFault(undefined);
     setCopied(undefined);
-    press({ task: 'paths', kind: 'Ingress', namespace, name, entry: at, found: paths => {
-      const [only, ...more] = addressesOf(base, paths);
-      // A window can refuse to copy so long after the press. The list then has a press of its own.
-      if (only?.whole && !more.length) void copy(only.address).then(() => { setCopied(entry); }, () => { list([only]); });
-      else list(addressesOf(base, paths));
-    } });
+    let all: readonly EntryAddress[] = [];
+    // The clipboard takes the press now, and the address when it is read. Of several a person chooses one, and nothing is copied.
+    const address = new Promise<string>((give, drop) => {
+      waits.current = () => { drop(new Error('No address')); };
+      press({ task: 'paths', kind: 'Ingress', namespace, name, entry: at, found: paths => {
+        all = addressesOf(base, paths);
+        const [only] = all;
+        if (only?.whole && all.length === 1) give(only.address); else list(all);
+      } });
+    });
+    // One that refuses it leaves the list, which has a press of its own.
+    void copyLater(address).then(() => { setCopied(entry); }, (error: unknown) => { if (error instanceof NoClipboard) list(all); });
   };
   if (!facts) {
     if (namespace && name && snapshot.state.kind === 'loading') return <LoadingBody label="Release" columns={2} />;

@@ -1,6 +1,7 @@
 // All that this module takes from the rest of the plugin: which connection a page reads and which Kubernetes it has, what the person chose of its namespaces, who serves the types, and what one Pod says of itself.
 // No other file of the module may import from outside it, and the rest of the plugin imports the module's index alone (boundary.test.ts).
 
+export { copyLater, NoClipboard } from '../clipboard';
 export { connectionName, homeIn, useChosenConnection } from '../connection';
 export { PROVIDER } from '../kinds/definition';
 export { bytesText } from '../kinds/fields';
