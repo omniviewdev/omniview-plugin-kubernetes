@@ -94,8 +94,20 @@ func TestWhatOnlyLooksLikeTheServerIsSaid(t *testing.T) {
 		"what makes a Pod dangerous": {Object{APIVersion: "apps/v1", Kind: "Deployment"}, oneContainer,
 			"spec: {template: {spec: {hostNetwork: true, automountServiceAccountToken: true, serviceAccountName: default, securityContext: {runAsUser: 0}, containers: [{name: web, image: nginx, securityContext: {privileged: true}}]}}}", "",
 			"spec.template.spec.automountServiceAccountToken onlyLive\nspec.template.spec.containers[web].securityContext onlyLive\nspec.template.spec.hostNetwork onlyLive\nspec.template.spec.securityContext onlyLive\nspec.template.spec.serviceAccountName onlyLive"},
-		"a webhook that lets all through": {Object{APIVersion: "admissionregistration.k8s.io/v1", Kind: "ValidatingWebhookConfiguration"}, "webhooks: [{name: a.test}]", "webhooks: [{name: a.test, failurePolicy: Ignore, matchPolicy: Exact}]", "", "webhooks[a.test].failurePolicy onlyLive\nwebhooks[a.test].matchPolicy onlyLive"},
-		"another value":                   {Object{APIVersion: "apps/v1", Kind: "Deployment"}, oneContainer, "spec: {revisionHistoryLimit: 3, template: {spec: {hostNetwork: true, dnsPolicy: Default, containers: [{name: web, image: nginx, imagePullPolicy: Never, tty: true}]}}}", "", "spec.revisionHistoryLimit onlyLive\nspec.template.spec.containers[web].imagePullPolicy onlyLive\nspec.template.spec.containers[web].tty onlyLive\nspec.template.spec.dnsPolicy onlyLive\nspec.template.spec.hostNetwork onlyLive"},
+		"a webhook that lets all through":    {Object{APIVersion: "admissionregistration.k8s.io/v1", Kind: "ValidatingWebhookConfiguration"}, "webhooks: [{name: a.test}]", "webhooks: [{name: a.test, failurePolicy: Ignore, matchPolicy: Exact}]", "", "webhooks[a.test].failurePolicy onlyLive\nwebhooks[a.test].matchPolicy onlyLive"},
+		"a policy opened to every namespace": {Object{APIVersion: "networking.k8s.io/v1", Kind: "NetworkPolicy"}, "spec: {ingress: [{from: [{podSelector: {matchLabels: {a: b}}}]}]}", "spec: {ingress: [{from: [{podSelector: {matchLabels: {a: b}}, namespaceSelector: {}}]}]}", "", "spec.ingress[0].from[0].namespaceSelector onlyLive"},
+		"a policy without its rules":         {Object{APIVersion: "networking.k8s.io/v1", Kind: "NetworkPolicy"}, "spec: {podSelector: {}}", "spec: {podSelector: {}, ingress: []}", "", "spec.ingress onlyLive"},
+		"empty texts": {Object{APIVersion: "v1", Kind: "ConfigMap"}, "metadata: {labels: {a: b}}\ndata: {a: b}", "metadata: {labels: {a: b, canary: ''}, annotations: {skip-me: ''}}\ndata: {a: b, DISABLED: ''}", "",
+			"data.DISABLED onlyLive\nmetadata.annotations.skip-me onlyLive\nmetadata.labels.canary onlyLive"},
+		"another kind of volume": {Object{APIVersion: "apps/v1", Kind: "Deployment"}, "spec: {template: {spec: {volumes: [{name: d, configMap: {name: c}}]}}}", "spec: {template: {spec: {volumes: [{name: d, emptyDir: {}}]}}}", "", "spec.template.spec.volumes[d].emptyDir onlyLive"},
+		"empty groups of a Pod": {Object{APIVersion: "apps/v1", Kind: "Deployment"}, oneContainer, "spec: {template: {spec: {nodeSelector: {}, tolerations: [], affinity: {}, containers: [{name: web, image: nginx, securityContext: {}, command: []}]}}}", "",
+			"spec.template.spec.affinity onlyLive\nspec.template.spec.containers[web].command onlyLive\nspec.template.spec.containers[web].securityContext onlyLive\nspec.template.spec.nodeSelector onlyLive\nspec.template.spec.tolerations onlyLive"},
+		"an empty group of an own kind":     {Object{APIVersion: "x.test/v1", Kind: "Thing"}, "spec: {a: 1}", "spec: {a: 1, selector: {}, peers: []}", "", "spec.peers onlyLive\nspec.selector onlyLive"},
+		"a volume given to somebody":        {Object{APIVersion: "v1", Kind: "PersistentVolume"}, "spec: {}", "spec: {claimRef: {namespace: other, name: x}}", "", "spec.claimRef.name onlyLive\nspec.claimRef.namespace onlyLive"},
+		"a Pod that stays on a lost node":   {Object{APIVersion: "v1", Kind: "Pod"}, "spec: {}", "spec: {tolerations: [{key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute}]}", "", "spec.tolerations onlyLive"},
+		"a secret with the name of a token": {Object{APIVersion: "v1", Kind: "ServiceAccount", Name: "sa"}, "{}", "secrets: [{name: sa-token-x}]", "", "secrets[sa-token-x] onlyLive"},
+		"a selector of nothing":             {Object{APIVersion: "v1", Kind: "ReplicationController"}, "spec: {template: {metadata: {labels: {a: b}}}}", "spec: {selector: {}, template: {metadata: {labels: {a: b}}}}", "", "spec.selector onlyLive"},
+		"another value":                     {Object{APIVersion: "apps/v1", Kind: "Deployment"}, oneContainer, "spec: {revisionHistoryLimit: 3, template: {spec: {hostNetwork: true, dnsPolicy: Default, containers: [{name: web, image: nginx, imagePullPolicy: Never, tty: true}]}}}", "", "spec.revisionHistoryLimit onlyLive\nspec.template.spec.containers[web].imagePullPolicy onlyLive\nspec.template.spec.containers[web].tty onlyLive\nspec.template.spec.dnsPolicy onlyLive\nspec.template.spec.hostNetwork onlyLive"},
 	} {
 		if got := moreIn(t, c.object, c.stated, c.live, c.applied, nil); got != c.want {
 			t.Errorf("%s:\n%s", name, got)
@@ -117,17 +129,20 @@ func TestWhatTheServerWritesIsNotSaid(t *testing.T) {
 		"Deployment": {Object{APIVersion: "apps/v1", Kind: "Deployment"}, "spec: {template: {spec: {serviceAccountName: x, volumes: [{name: c, configMap: {name: c}}], containers: [" + asked + "]}}}",
 			"spec: {replicas: 1, revisionHistoryLimit: 10, progressDeadlineSeconds: 600, strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 25%, maxUnavailable: 25%}}, template: {spec: {" + pod + ", volumes: [{name: c, configMap: {name: c, defaultMode: 420}}], containers: [" + container + "}]}}}"},
 		"CronJob": {Object{APIVersion: "batch/v1", Kind: "CronJob"}, "spec: {jobTemplate: {spec: {template: {spec: {serviceAccountName: x, containers: [" + asked + "]}}}}}",
-			"spec: {concurrencyPolicy: Allow, suspend: false, failedJobsHistoryLimit: 1, successfulJobsHistoryLimit: 3, jobTemplate: {spec: {template: {spec: {" + pod + ", containers: [" + container + "}]}}}}}"},
+			"spec: {concurrencyPolicy: Allow, suspend: false, failedJobsHistoryLimit: 1, successfulJobsHistoryLimit: 3, jobTemplate: {metadata: {}, spec: {template: {metadata: {}, spec: {" + pod + ", containers: [" + container + "}]}}}}}"},
 		"Job": {Object{APIVersion: "batch/v1", Kind: "Job", Name: "j"}, "spec: {podFailurePolicy: {rules: [{action: Ignore, onPodConditions: [{type: DisruptionTarget}]}]}, template: {metadata: {labels: {a: b}}}}",
 			"metadata: {labels: {a: b, job-name: j}}\nspec: {backoffLimit: 6, completions: 1, parallelism: 1, completionMode: NonIndexed, suspend: false, manualSelector: false, podReplacementPolicy: Failed, selector: {matchLabels: {batch.kubernetes.io/controller-uid: " + uid + "}}, podFailurePolicy: {rules: [{action: Ignore, onPodConditions: [{type: DisruptionTarget, status: 'True'}]}]}, template: {metadata: {labels: {a: b, batch.kubernetes.io/controller-uid: " + uid + ", batch.kubernetes.io/job-name: j, controller-uid: " + uid + ", job-name: j}}}}"},
 		"HorizontalPodAutoscaler": {Object{APIVersion: "autoscaling/v2", Kind: "HorizontalPodAutoscaler"}, "spec: {maxReplicas: 3, behavior: {scaleDown: {stabilizationWindowSeconds: 5, policies: [{type: Pods, value: 1, periodSeconds: 5}]}}}",
 			"spec: {maxReplicas: 3, minReplicas: 1, metrics: [{type: Resource, resource: {name: cpu, target: {type: Utilization, averageUtilization: 80}}}], behavior: {scaleUp: {stabilizationWindowSeconds: 0, selectPolicy: Max, policies: [{type: Pods, value: 4, periodSeconds: 15}, {type: Percent, value: 100, periodSeconds: 15}]}, scaleDown: {selectPolicy: Max, stabilizationWindowSeconds: 5, policies: [{type: Pods, value: 1, periodSeconds: 5}]}}}"},
-		"HorizontalPodAutoscaler v1":         {Object{APIVersion: "autoscaling/v1", Kind: "HorizontalPodAutoscaler"}, "spec: {maxReplicas: 3}", "metadata: {annotations: {autoscaling.alpha.kubernetes.io/conditions: x}}\nspec: {maxReplicas: 3, minReplicas: 1, targetCPUUtilizationPercentage: 80}"},
-		"ReplicationController":              {Object{APIVersion: "v1", Kind: "ReplicationController"}, "spec: {template: {metadata: {labels: {a: b}}}}", "metadata: {labels: {a: b}}\nspec: {replicas: 1, selector: {a: b}, template: {metadata: {labels: {a: b}}}}"},
-		"Service":                            {Object{APIVersion: "v1", Kind: "Service"}, "spec: {type: LoadBalancer, ports: [{port: 80}]}", "metadata: {finalizers: [service.kubernetes.io/load-balancer-cleanup]}\nspec: {type: LoadBalancer, clusterIP: 1.1.1.1, clusterIPs: [1.1.1.1], ipFamilies: [IPv4], ipFamilyPolicy: SingleStack, sessionAffinity: None, internalTrafficPolicy: Cluster, externalTrafficPolicy: Cluster, allocateLoadBalancerNodePorts: true, ports: [{port: 80, targetPort: 80, protocol: TCP, nodePort: 30000}]}"},
-		"NetworkPolicy":                      {Object{APIVersion: "networking.k8s.io/v1", Kind: "NetworkPolicy"}, "spec: {podSelector: {}}", "spec: {podSelector: {}, policyTypes: [Ingress]}"},
-		"NetworkPolicy out":                  {Object{APIVersion: "networking.k8s.io/v1", Kind: "NetworkPolicy"}, "spec: {egress: [{}]}", "spec: {egress: [{}], policyTypes: [Ingress, Egress]}"},
-		"a Pod in the network of its node":   {Object{APIVersion: "v1", Kind: "Pod"}, "spec: {hostNetwork: true, priorityClassName: high, containers: [{name: a, ports: [{containerPort: 80}]}]}", "spec: {hostNetwork: true, priorityClassName: high, priority: 1000, containers: [{name: a, ports: [{containerPort: 80, hostPort: 80, protocol: TCP}]}]}"},
+		"HorizontalPodAutoscaler v1":       {Object{APIVersion: "autoscaling/v1", Kind: "HorizontalPodAutoscaler"}, "spec: {maxReplicas: 3}", "metadata: {annotations: {autoscaling.alpha.kubernetes.io/conditions: x}}\nspec: {maxReplicas: 3, minReplicas: 1, targetCPUUtilizationPercentage: 80}"},
+		"ReplicationController":            {Object{APIVersion: "v1", Kind: "ReplicationController"}, "spec: {template: {metadata: {labels: {a: b}}}}", "metadata: {labels: {a: b}}\nspec: {replicas: 1, selector: {a: b}, template: {metadata: {labels: {a: b}}}}"},
+		"Service":                          {Object{APIVersion: "v1", Kind: "Service"}, "spec: {type: LoadBalancer, ports: [{port: 80}]}", "metadata: {finalizers: [service.kubernetes.io/load-balancer-cleanup]}\nspec: {type: LoadBalancer, clusterIP: 1.1.1.1, clusterIPs: [1.1.1.1], ipFamilies: [IPv4], ipFamilyPolicy: SingleStack, sessionAffinity: None, internalTrafficPolicy: Cluster, externalTrafficPolicy: Cluster, allocateLoadBalancerNodePorts: true, ports: [{port: 80, targetPort: 80, protocol: TCP, nodePort: 30000}]}"},
+		"NetworkPolicy":                    {Object{APIVersion: "networking.k8s.io/v1", Kind: "NetworkPolicy"}, "spec: {podSelector: {}}", "spec: {podSelector: {}, policyTypes: [Ingress]}"},
+		"NetworkPolicy out":                {Object{APIVersion: "networking.k8s.io/v1", Kind: "NetworkPolicy"}, "spec: {egress: [{}]}", "spec: {egress: [{}], policyTypes: [Ingress, Egress]}"},
+		"a Pod in the network of its node": {Object{APIVersion: "v1", Kind: "Pod"}, "spec: {hostNetwork: true, priorityClassName: high, containers: [{name: a, ports: [{containerPort: 80}]}]}", "spec: {hostNetwork: true, priorityClassName: high, priority: 1000, containers: [{name: a, ports: [{containerPort: 80, hostPort: 80, protocol: TCP}]}]}"},
+		"empty places": {Object{APIVersion: "apps/v1", Kind: "Deployment"}, "spec: {template: {spec: {volumes: [{name: h, hostPath: {path: /x}}], containers: [{name: a}]}}}",
+			"metadata: {annotations: {}}\nspec: {template: {metadata: {creationTimestamp: null}, spec: {securityContext: {}, volumes: [{name: h, hostPath: {path: /x, type: ''}}], containers: [{name: a, resources: {}}]}}}"},
+		"webhook":                            {Object{APIVersion: "admissionregistration.k8s.io/v1", Kind: "ValidatingWebhookConfiguration"}, "webhooks: [{name: a.test}]", "webhooks: [{name: a.test, failurePolicy: Fail, matchPolicy: Equivalent, timeoutSeconds: 10, namespaceSelector: {}, objectSelector: {}}]"},
 		"scaling down":                       {Object{APIVersion: "autoscaling/v2", Kind: "HorizontalPodAutoscaler"}, "spec: {behavior: {scaleDown: {selectPolicy: Max}}}", "spec: {behavior: {scaleDown: {selectPolicy: Max, policies: [{type: Percent, value: 100, periodSeconds: 15}]}}}"},
 		"VolumeAttributesClass":              {Object{APIVersion: "storage.k8s.io/v1", Kind: "VolumeAttributesClass"}, "driverName: x", "metadata: {finalizers: [kubernetes.io/vac-protection]}\ndriverName: x"},
 		"Service whose files gave a port up": {Object{APIVersion: "v1", Kind: "Service"}, "spec: {type: NodePort, ports: [{port: 80}]}", "spec: {type: NodePort, ports: [{port: 80, protocol: TCP, nodePort: 30080}]}"},
@@ -136,7 +151,7 @@ func TestWhatTheServerWritesIsNotSaid(t *testing.T) {
 			"type: kubernetes.io/service-account-token\nmetadata: {annotations: {kubernetes.io/service-account.name: x, kubernetes.io/service-account.uid: " + uid + "}}\ndata: {token: a, namespace: b, ca.crt: c}"},
 		"Secret":                {Object{APIVersion: "v1", Kind: "Secret"}, "data: {a: YQ==}", "type: Opaque\ndata: {a: YQ==}"},
 		"Namespace":             {Object{APIVersion: "v1", Kind: "Namespace", Name: "ns"}, "{}", "metadata: {labels: {kubernetes.io/metadata.name: ns}}\nspec: {finalizers: [kubernetes]}"},
-		"PersistentVolume":      {Object{APIVersion: "v1", Kind: "PersistentVolume"}, "spec: {iscsi: {lun: 0}}", "metadata: {finalizers: [kubernetes.io/pv-protection]}\nspec: {persistentVolumeReclaimPolicy: Retain, volumeMode: Filesystem, iscsi: {lun: 0, iscsiInterface: default}}"},
+		"PersistentVolume":      {Object{APIVersion: "v1", Kind: "PersistentVolume"}, "spec: {iscsi: {lun: 0}}", "metadata: {finalizers: [kubernetes.io/pv-protection], annotations: {pv.kubernetes.io/bound-by-controller: 'yes'}}\nspec: {claimRef: {name: x}, persistentVolumeReclaimPolicy: Retain, volumeMode: Filesystem, iscsi: {lun: 0, iscsiInterface: default}}"},
 		"PersistentVolumeClaim": {Object{APIVersion: "v1", Kind: "PersistentVolumeClaim"}, "spec: {}", "metadata: {finalizers: [kubernetes.io/pvc-protection], annotations: {pv.kubernetes.io/bind-completed: 'yes', volume.kubernetes.io/storage-provisioner: x}}\nspec: {volumeMode: Filesystem, volumeName: v, storageClassName: s}"},
 		"StatefulSet": {Object{APIVersion: "apps/v1", Kind: "StatefulSet"}, "spec: {volumeClaimTemplates: [{metadata: {name: d}, spec: {}}]}",
 			"spec: {replicas: 1, revisionHistoryLimit: 10, podManagementPolicy: OrderedReady, persistentVolumeClaimRetentionPolicy: {whenDeleted: Retain, whenScaled: Retain}, updateStrategy: {type: RollingUpdate, rollingUpdate: {partition: 0}}, volumeClaimTemplates: [{apiVersion: v1, kind: PersistentVolumeClaim, metadata: {name: d}, spec: {volumeMode: Filesystem}, status: {phase: Pending}}]}"},
@@ -149,9 +164,10 @@ func TestWhatTheServerWritesIsNotSaid(t *testing.T) {
 		if got := moreIn(t, c.object, c.stated, c.live, c.live, nil); got != "" {
 			t.Errorf("%s:\n%s", name, got)
 		}
-		// The text of the object without them is what the files say.
+		// The text of the object without its defaults is what the files say, but for what the server or a tool chose. That stays to be read.
 		stated := named(yamlOf(t, c.stated))
-		if got, left := WithoutDefaults(c.object, stated, Own(named(yamlOf(t, c.live))), nil); !reflect.DeepEqual(got, stated) || left == 0 {
+		got, left := WithoutDefaults(c.object, stated, Own(named(yamlOf(t, c.live))), nil)
+		if chosen := choices[name]; chosen == "" && (!reflect.DeepEqual(got, stated) || left == 0) || chosen != "" && !strings.Contains(asText(t, got), chosen) {
 			t.Errorf("%s, %d left out:\n%v\n%v", name, left, got, stated)
 		}
 	}
@@ -189,4 +205,10 @@ func TestAKeyOfStringDataStays(t *testing.T) {
 	if strings.Join(got, ", ") != "data.x goes, data.y kept, data.z goes" {
 		t.Error(got)
 	}
+}
+
+// choices are what stays in the text of those kinds where the server, a controller or a tool chose something.
+var choices = map[string]string{
+	"Pod": "nodeName", "Job": "controller-uid", "HorizontalPodAutoscaler v1": "conditions", "Service": "nodePort", "Service without a selector": "ipFamilies", "Service whose files gave a port up": "nodePort", "Secret of an account": "token",
+	"Namespace": "finalizers", "PersistentVolume": "claimRef", "PersistentVolumeClaim": "storageClassName", "StatefulSet": "Pending", "marks of a tool": "tracking-id", "VolumeAttributesClass": "vac-protection", "a Pod in the network of its node": "1000",
 }
