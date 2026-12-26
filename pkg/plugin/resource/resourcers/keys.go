@@ -29,7 +29,7 @@ func annotationPath(name string) string {
 //
 // Every row is a reference, held by the object that refers to what it names, under the relationship that reads from the object to the resource (resource.RelationshipType.HolderDirection: each relationship here is held by
 // its origin). A Node `runs_on` the instance its provider ID names, a PersistentVolume is `backed_by` the volume or the file system its driver serves, a ServiceAccount `authenticates_with` the role its annotation names,
-// a Pod, an Ingress, a Service, a TargetGroupBinding, an ENIConfig and a SecurityGroupPolicy `uses` what they name, a Service `exposes` the host an ExternalName names, and the objects of a controller that makes resources of
+// a Pod, an OCIRepository of Flux, an Ingress, a Service, a TargetGroupBinding, an ENIConfig and a SecurityGroupPolicy `uses` what they name, a Service `exposes` the host an ExternalName names, and the objects of a controller that makes resources of
 // AWS `manage` them (GroupKeys).
 //
 // A field is read only for an object it is about, which its condition says (link.KeyCondition): the provider ID of a Node that begins `aws://`, the volume handle of a PersistentVolume whose driver is the one of EBS or of EFS, and,
@@ -107,6 +107,13 @@ func KeyTable() map[string][]link.KeyField {
 		"k8s:/pods": {
 			{Kind: link.KindOCIRepository, Path: "spec.containers.#.image", Relationship: uses},
 			{Kind: link.KindOCIDigest, Path: "status.containerStatuses.#.imageID", Relationship: uses},
+		},
+
+		// ── k8s:source.toolkit.fluxcd.io/ocirepositories ───────────
+		// The revision of the artifact is `<tag>@<digest>` or the digest, of the manifest Flux pulled. status.artifact.digest is of the archive Flux stores, and is no key.
+		"k8s:source.toolkit.fluxcd.io/ocirepositories": {
+			{Kind: link.KindOCIRepository, Path: "spec.url", Relationship: uses},
+			{Kind: link.KindOCIDigest, Path: "status.artifact.revision", Relationship: uses},
 		},
 
 		// ── k8s:elbv2.k8s.aws/targetgroupbindings ──────────────────────────

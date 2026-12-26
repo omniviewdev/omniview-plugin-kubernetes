@@ -478,6 +478,21 @@ func TestAnInitContainersImageIsNotReadOfAPod(t *testing.T) {
 	assert.Empty(t, left)
 }
 
+// An OCIRepository of Flux uses the repository it names and the digest of the manifest its artifact was pulled from. The digest of the artifact is of the archive Flux stores, which nothing else holds.
+func TestAnOCIRepositoryOfFluxUsesItsRepositoryAndTheManifestItPulled(t *testing.T) {
+	const stored = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+	repository, digest := referenceKey("uses", link.KindOCIRepository, "ghcr.io/shop/manifests"), referenceKey("uses", link.KindOCIDigest, keyDigest)
+	for name, revision := range map[string]string{"by tag": "v1.2.3@" + keyDigest, "by digest": keyDigest} {
+		keys, left := readKeys(t, "k8s:source.toolkit.fluxcd.io/ocirepositories", []byte(`{"spec":{"url":"oci://ghcr.io/shop/manifests"},"status":{"artifact":{"revision":"`+revision+`","digest":"`+stored+`"}}}`))
+		assert.Equal(t, []link.Key{repository, digest}, keys, name)
+		assert.Empty(t, left, name)
+	}
+
+	keys, left := readKeys(t, "k8s:source.toolkit.fluxcd.io/ocirepositories", []byte(`{"spec":{"url":"oci://ghcr.io/shop/manifests"}}`))
+	assert.Equal(t, []link.Key{repository}, keys, "one that has pulled nothing")
+	assert.Empty(t, left)
+}
+
 func TestATargetGroupBindingUsesTheTargetGroupItNames(t *testing.T) {
 	binding := func(spec string) []byte {
 		return []byte(`{"apiVersion":"elbv2.k8s.aws/v1beta1","kind":"TargetGroupBinding","metadata":{"name":"web","namespace":"shop"},"spec":` + spec + `}`)
