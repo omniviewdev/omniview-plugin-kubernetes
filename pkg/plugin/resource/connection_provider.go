@@ -257,7 +257,9 @@ func (p *kubeConnectionProvider) checkInTime(ctx context.Context, conn *types.Co
 
 func loginIsMade(conn *types.Connection) types.ConnectionStatus {
 	// Neither unauthorized nor silent, after which the host asks no more or speaks of the cluster: a person may be signing in, and all goes on by itself then.
-	return types.ConnectionStatus{Connection: conn, Status: types.ConnectionStatusPending, Error: loginPending + signInAgain, Details: loggingIn}
+	return types.ConnectionStatus{
+		Connection: conn, Status: types.ConnectionStatusPending, Error: loginPending + signInAgain, Details: loggingIn, WaitsFor: types.ConnectionWaitsForLogin,
+	}
 }
 
 func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *types.Connection, client *clients.ClientSet) (types.ConnectionStatus, string, error) {
@@ -328,6 +330,7 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 		switch {
 		case errors.Is(err, kubeauth.ErrLoggingIn):
 			result.Status, result.Error, result.Details = types.ConnectionStatusPending, loggingIn, loggingIn
+			result.WaitsFor = types.ConnectionWaitsForLogin
 			return result, "logging_in", nil
 		case k8serrors.IsUnauthorized(err):
 			cause = "unauthorized"

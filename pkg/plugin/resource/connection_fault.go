@@ -20,7 +20,7 @@ import (
 const (
 	signInAgain  = "The connection needs you to sign in."
 	loginPending = "The login command has not finished. "
-	// loggingIn is the Details of a check that is PENDING for a login: the host tells it by this word from a connection that starts.
+	// loggingIn is the Details of a check that is PENDING for a login. A host that does not read WaitsFor tells it by this word from a connection that starts.
 	loggingIn = "Logging in"
 )
 

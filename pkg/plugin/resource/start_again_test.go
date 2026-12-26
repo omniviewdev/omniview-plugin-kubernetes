@@ -138,6 +138,7 @@ echo '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","s
 	status, err := f.provider.CheckConnection(ctx, "connection")
 	require.NoError(t, err)
 	require.Equal(t, types.ConnectionStatusPending, status.Status, "nobody has to sign in yet, and the cluster is not away")
+	require.Equal(t, types.ConnectionWaitsForLogin, status.WaitsFor)
 	require.Equal(t, "Logging in", status.Error)
 	require.Equal(t, "Logging in", status.Details, "the host reads it")
 }
@@ -229,6 +230,7 @@ func TestACheckThatMeetsTheEndOfALoginSaysThatOneIsMade(t *testing.T) {
 	status, err := f.provider.CheckConnection(context.WithoutCancel(ctx), "connection")
 	require.NoError(t, err)
 	require.Equal(t, types.ConnectionStatusPending, status.Status, status.Error)
+	require.Equal(t, types.ConnectionWaitsForLogin, status.WaitsFor)
 	require.Equal(t, "Logging in", status.Details)
 	_, err = f.provider.StopConnection(ctx, "connection")
 	require.NoError(t, err)
