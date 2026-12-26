@@ -24,7 +24,7 @@ const (
 
 // IsAction says that the module answers an action, and not the code that it replaces.
 func IsAction(id string) bool {
-	return id == compareAction || id == manifestAction || id == affectedAction || id == healthAction || isChange(id)
+	return id == compareAction || id == manifestAction || id == liveAction || id == affectedAction || id == healthAction || isChange(id)
 }
 
 // readActions answer questions that need more than an address: which revisions, and which object.
@@ -38,7 +38,7 @@ func readActions() []sdkaction.Descriptor {
 	text := func(description string) sdkaction.SchemaProperty {
 		return sdkaction.SchemaProperty{Type: sdkaction.SchemaString, Description: description}
 	}
-	return []sdkaction.Descriptor{{
+	return []sdkaction.Descriptor{compareLive(), {
 		ID: compareAction, Group: "inspection", Order: 90, Label: "Compare revisions", Description: "Compare two stored revisions field by field. Values that can be secret are hidden.",
 		Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectRead, Idempotent: true, DeadlineSeconds: 60,
 		Presentation: &sdkaction.Presentation{Agent: &never, Palette: &never},
@@ -198,6 +198,10 @@ func runAction(ctx context.Context, c *Client, req resource.ActionRequest) (reso
 			return resource.Value{}, err
 		}
 		answer = comparison.Object()
+	case liveAction:
+		if answer, err = c.operations.CompareLive(ctx, c.from, k, number("revision"), req.Input.Map["storage"].String); err != nil {
+			return resource.Value{}, err
+		}
 	case manifestAction:
 		in := req.Input.Map
 		object := manifests.Object{APIVersion: in["apiVersion"].String, Kind: in["kind"].String, Name: in["name"].String, Namespace: in["namespace"].String}

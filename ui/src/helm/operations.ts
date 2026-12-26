@@ -3,13 +3,14 @@ import { valueToJSON, type Value } from '@omniviewdev/runtime/ui/v2';
 import { amountOf, count, each, instant, members, textOf, texts, type Fields } from './fields';
 import { releaseOf, type ReleaseBinding } from './releases';
 import { masked, text as shown, type ObjectRef, type ReleaseName } from './views/facts';
+import type { LiveDiff, LiveObject, LivePlace } from './views/live';
 import { brief, grantIds, isOver, refIn, strategies, usual, type Charted, type Check, type Definition, type Fallback, type InstallPlan, type Left, type LiveRun, type Mark, type Options, type PlannedAction, type PlannedChart, type PlannedField, type PlannedHook, type PlannedObject, type PlannedValues, type Reached, type RecoveryPlan, type RollbackPlan, type Rollout, type RolloutItem, type RolloutPod, type Room, type RoomOf, type RolloutSide, type Run, type RunState, type RunStep, type Setter, type StepState, type UninstallPlan, type UpgradePlan, type Warning } from './views/operations';
 import { helmStatusOf } from './views/words';
 
 // The one way from an answer about a change of a release to what the views may know of it. An answer that is not what was asked for, or that has a word nobody knows, is no answer.
 
 export const RUN_TYPE = 'helm:runs';
-export const PLAN_ROLLBACK = 'helm.release.rollback.plan', ROLL_BACK = 'helm.release.rollback', PLAN_UPGRADE = 'helm.release.upgrade.plan', UPGRADE = 'helm.release.upgrade', PLAN_INSTALL = 'helm.release.install.plan', INSTALL = 'helm.release.install', PLAN_UNINSTALL = 'helm.release.uninstall.plan', UNINSTALL = 'helm.release.uninstall', PLAN_RECOVERY = 'helm.release.recovery.plan', RECOVER = 'helm.release.recover', STOP = 'helm.run.stop', READ_LOGS = 'helm.run.logs';
+export const PLAN_ROLLBACK = 'helm.release.rollback.plan', ROLL_BACK = 'helm.release.rollback', PLAN_UPGRADE = 'helm.release.upgrade.plan', UPGRADE = 'helm.release.upgrade', PLAN_INSTALL = 'helm.release.install.plan', INSTALL = 'helm.release.install', PLAN_UNINSTALL = 'helm.release.uninstall.plan', UNINSTALL = 'helm.release.uninstall', PLAN_RECOVERY = 'helm.release.recovery.plan', RECOVER = 'helm.release.recover', COMPARE_LIVE = 'helm.release.compare-live', STOP = 'helm.run.stop', READ_LOGS = 'helm.run.logs';
 
 /** The run of one release, or what its newest record says where no run is known. */
 export function runOfRelease(plugin: string, connection: string | undefined, { namespace, name }: ReleaseName): ReleaseBinding | undefined {
@@ -50,11 +51,16 @@ function fieldOf(fields: Fields): PlannedField | undefined {
   if (change === 'order') return { path, change };
   // Only an entry that says it is not hidden shows a text.
   const side = (value: unknown) => fields.hidden !== false ? masked : typeof value === 'string' ? shown(value) : undefined;
-  return { path, change, stored: side(fields.stored), live: side(fields.live), after: side(fields.after) };
+  return { path, change, whole: fields.whole === true, stored: side(fields.stored), live: side(fields.live), after: side(fields.after) };
+}
+/** What a repair leaves, because it was added and never stored. */
+function addedOf(fields: Fields): PlannedField | undefined {
+  const path = textOf(fields.path);
+  return path ? { path, change: 'stays', root: textOf(fields.root) ?? path, whole: fields.whole === true, live: fields.hidden !== false ? masked : typeof fields.live === 'string' ? shown(fields.live) : undefined } : undefined;
 }
 function objectOf(fields: Fields): PlannedObject | undefined {
   const named = refOf(fields);
-  return named && { ...named, action: oneOf<PlannedAction>(fields.action, 'create', 'change', 'same', 'delete', 'keep', 'gone', 'exists', 'notOurs') ?? 'unknown', tried: fields.after === 'dryRun', fields: each(fields.fields, fieldOf), more: count(fields.moreFields), reason: textOf(fields.reason), defines: textOf(fields.defines), unsteady: fields.renders === 'once', text: textOf(fields.text), revision: amountOf(fields.revision) };
+  return named && { ...named, action: oneOf<PlannedAction>(fields.action, 'create', 'change', 'same', 'delete', 'keep', 'gone', 'exists', 'notOurs') ?? 'unknown', tried: fields.after === 'dryRun', fields: [...each(fields.fields, fieldOf), ...each(fields.stays, addedOf)], more: count(fields.moreFields) + count(fields.moreStays), reason: textOf(fields.reason), defines: textOf(fields.defines), unsteady: fields.renders === 'once', text: textOf(fields.text), revision: amountOf(fields.revision) };
 }
 function hookOf(fields: Fields): PlannedHook | undefined {
   const named = refOf(fields), event = textOf(fields.event);
@@ -256,4 +262,24 @@ function liveRunOf(fields: Fields, outer?: { readonly id: string; readonly plan:
   };
   // An end without its outcome says nothing about how it ended.
   return isOver(run) && !run.outcome ? undefined : run;
+}
+
+/** What is not in the cluster as this revision states it. It changes nothing, so there is nothing to start. */
+export function liveDiffOf(answer: Value, revision: number): Startable<LiveDiff> | undefined {
+  const fields = members(valueToJSON(answer)), counts = members(fields?.counts), at = instant(fields?.at);
+  if (!fields || !counts || !at || fields.revision !== revision) return undefined;
+  const tally = { same: count(counts.same), differs: count(counts.differs), missing: count(counts.missing), taken: count(counts.taken), unknown: count(counts.unknown), unsure: count(counts.unsure), untried: count(counts.untried) };
+  const placesOf = (value: unknown) => each(value, (place): LivePlace | undefined => {
+    const path = textOf(place.path), side = (value: unknown) => place.hidden !== false ? masked : typeof value === 'string' ? shown(value) : undefined;
+    return path ? { path, change: oneOf(place.change, 'added', 'drift', 'order'), whole: place.whole === true, stored: side(place.stored), live: side(place.live), by: textOf(place.by), at: instant(place.at) } : undefined;
+  });
+  const objects = each(fields.objects, (object): LiveObject | undefined => {
+    const id = textOf(object.id);
+    return id ? {
+      id, state: oneOf(object.state, 'differs', 'missing', 'taken', 'unsure') ?? 'unknown', dry: oneOf(object.dry, 'tried', 'owned', 'refused', 'untried'), unexplained: object.unexplained === true, holder: textOf(object.holder), why: textOf(object.reason), needs: textOf(object.needs), more: count(object.moreFields),
+      places: placesOf(object.fields),
+    } : undefined;
+  });
+  return { execute: undefined, plan: { revision, at, counts: tally, objects, more: count(fields.moreObjects),
+    held: texts(fields.held), repair: oneOf(fields.repair, 'changes', 'nothing'), byCluster: count(fields.byCluster), cluster: each(fields.cluster, object => { const id = textOf(object.id); return id ? { id, places: placesOf(object.fields) } : undefined; }) } };
 }

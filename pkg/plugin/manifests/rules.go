@@ -234,15 +234,19 @@ var kinds = map[[2]string]fields{
 	{"networking.k8s.io", "Ingress"}:  {"spec": object(fields{"ingressClassName": nameRule}).also("rules tls defaultBackend")},
 }
 
+// Typed says whether the fields of an object are told one by one.
+func Typed(o Object) bool { _, ok := kinds[[2]string{o.group(), o.Kind}]; return ok }
+
 // ruleFor answers the rule of a whole object. Of a kind that is not built in only its identity is told.
 func ruleFor(o Object) *rule {
 	metadata := fields{"name": given, "namespace": given}
-	out := fields{"apiVersion": given, "kind": given, "metadata": object(metadata)}
+	out := fields{"apiVersion": given, "kind": given, "metadata": object(metadata).also("finalizers ownerReferences")}
 	if known, ok := kinds[[2]string{o.group(), o.Kind}]; ok {
 		metadata["labels"], metadata["annotations"] = metadataRule.fields["labels"], metadataRule.fields["annotations"]
 		for field, r := range known {
 			out[field] = r
 		}
+		return object(out)
 	}
 	return object(out)
 }

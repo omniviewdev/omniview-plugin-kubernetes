@@ -60,7 +60,9 @@ type Key = manifests.Key
 // Options is what a person decides about a change.
 type Options struct {
 	// To is the revision of a rollback.
-	To              int
+	To int
+	// Repair says that the rollback puts back what is deployed, so any other revision is refused.
+	Repair          bool
 	Wait, OnFailure string
 	Timeout         time.Duration
 	// Storage chooses a store when both hold a release of the name.
@@ -603,6 +605,8 @@ func (w *work) records(running bool) {
 	switch {
 	case w.target == nil:
 		target.state, target.text = fail, "The record of revision "+strconv.Itoa(w.To)+" cannot be read."
+	case w.Repair && w.targetMark.revision != w.deployedMark.revision:
+		target.state, target.text = fail, "Revision "+strconv.Itoa(w.To)+" is not deployed any more, so there is nothing to repair."
 	case w.targetMark.status != common.StatusDeployed.String() && w.targetMark.status != common.StatusSuperseded.String():
 		target.state, target.text = fail, "Revision "+strconv.Itoa(w.To)+" was never deployed. Its record says "+manifests.Clip(w.targetMark.status, 40)+"."
 	}
@@ -750,6 +754,7 @@ func (w *work) compare(former, target kube.ResourceList) error {
 		return takes
 	})
 	afters := make([]map[string]any, len(w.objects))
+	repairs, scalers := w.op == rollbacks && w.To == w.deployedMark.revision, &scalers{w: w}
 	refusals := make([]told, len(w.objects))
 	if err := each(w.ctx, len(w.objects), func(i int) {
 		o := w.objects[i]
@@ -759,6 +764,11 @@ func (w *work) compare(former, target kube.ResourceList) error {
 			o.action = unknown
 			return
 		}
+		kind := o.former
+		if o.target != nil {
+			kind = o.target
+		}
+		o.declared.status = o.declared.fields["status"] != nil && w.keepsStatus(kind.Mapping.GroupVersionKind)
 		o.is, o.exists, o.live, o.who = live, live != nil, o.declared.seen(live), identityOf(live)
 		if o.target == nil {
 			switch {
@@ -776,7 +786,7 @@ func (w *work) compare(former, target kube.ResourceList) error {
 		marked(o.target, w.key.Name, w.key.Namespace)
 		var before map[string]any
 		if o.former != nil {
-			before = normal(stated[o])
+			before = w.own(o.former, normal(stated[o]))
 		}
 		wanted, err := plain(o.target.Object)
 		if err != nil {
@@ -790,17 +800,25 @@ func (w *work) compare(former, target kube.ResourceList) error {
 		after, err := w.dry.try(from, o.target, updateOptions(w.onServer, w.takesFields()))
 		if o.tried = err == nil; !o.tried {
 			refusals[i] = explain(err, w.where(o))
-			after, _ = guess(own(live), before, normal(wanted)).(map[string]any)
+			after, _ = guess(w.own(o.target, live), before, w.own(o.target, normal(wanted))).(map[string]any)
 		}
-		afters[i] = own(after)
-		o.after = afters[i]
+		afters[i] = w.own(o.target, after)
+		o.after, o.before = afters[i], w.statable(o, before)
 		switch {
 		case live == nil:
 			o.action = create
-		case equal(own(live), afters[i]):
+		// A server that refuses because another program holds a field says by that that the field would change.
+		case equal(w.own(o.target, live), afters[i]) && !apierrors.HasStatusCause(err, metav1.CauseTypeFieldManagerConflict):
 			o.action = same
 		default:
 			o.action = change
+		}
+		switch {
+		case !repairs || live == nil:
+		case o.tried:
+			w.staysOf(o, will.of(o.target).fields, scalers)
+		default:
+			o.unseen = !equal(w.own(o.target, live), w.stated(o.target, will.of(o.target).fields))
 		}
 	}); err != nil {
 		return err
@@ -833,12 +851,15 @@ func (w *work) compare(former, target kube.ResourceList) error {
 		if o.is == nil || o.target == nil {
 			continue
 		}
-		var before map[string]any
-		if o.former != nil {
-			before = normal(stated[o])
-		}
 		o.fields = manifests.NewThreeList(maxObjectFields, &left)
-		manifests.Masker{}.CompareThree(&o.fields, o.Object, before, own(o.is), afters[i])
+		manifests.Masker{}.CompareThree(&o.fields, o.Object, o.before, w.own(o.target, o.is), afters[i])
+		// What storing the deployed revision again changes was changed in the cluster, also where it only had more.
+		o.fields.Drifted = o.fields.Drifted || repairs && o.action == change
+		if c := o.beside; c != nil {
+			o.stays = manifests.NewThreeList(maxObjectFields, &left)
+			c.settle()
+			manifests.Masker{}.CompareAdded(&o.stays, &o.fields, o.Object, c.stated, c.after, c.alone, writersOf(o.is), c.byCluster)
+		}
 	}
 	if away {
 		return sdk.NewError("UNAVAILABLE", "The cluster did not answer for every object of the release.")
@@ -849,6 +870,21 @@ func (w *work) compare(former, target kube.ResourceList) error {
 	}
 	w.say(reads)
 	return nil
+}
+
+// statable is what a manifest states without what the API server does not keep, such as a field that the definition of a kind does not
+// know: nobody took that away. Only of a kind that is not built in a manifest can hold such a thing here, and the server says it.
+func (w *work) statable(o *object, before map[string]any) map[string]any {
+	if before == nil || o.is == nil || compiledIn(o.former.Mapping.GroupVersionKind) || manifests.Holds(w.own(o.former, o.is), before) {
+		return before
+	}
+	c := &compared{Object: o.Object, info: o.former, stated: w.stated(o.former, before), is: o.is}
+	alone, err := w.alone(c, o.is)
+	if err != nil {
+		return before
+	}
+	out, _ := only(before, alone).(map[string]any)
+	return out
 }
 
 // earlyHooks are the places of the hooks that run before anything is applied, with the uid of what is there.
@@ -1216,6 +1252,12 @@ func (w *work) warn() {
 	if drifted := which(w.objects, func(o *object) bool { return o.fields.Drifted }); len(drifted) != 0 {
 		w.warnings = append(w.warnings, warning{"drift", list(names(drifted)) + " changed since revision " + strconv.Itoa(w.baseMark.revision), "The live object is not what Helm stored. Who changed it is not recorded.", idsFrom(drifted)})
 	}
+	if left := which(w.objects, (*object).leaves); len(left) != 0 {
+		w.warnings = append(w.warnings, warning{"added", "Leaves what others put into " + list(names(left)), "Helm did not store it, or it does not see the change, so a rollback leaves it. Edit the object to remove it.", idsFrom(left)})
+	}
+	if unsure := which(w.objects, func(o *object) bool { return o.stays.Unexplained || o.unseen }); len(unsure) != 0 {
+		w.warnings = append(w.warnings, warning{"additions", "Nobody knows what was added to " + list(names(unsure)), "The API server did not say what the stored object is alone. What was added stays.", idsFrom(unsure)})
+	}
 	if len(w.becomes) != 0 {
 		w.warnings = append(w.warnings, warning{"becomesHook", list(names(w.becomes)) + number(len(w.becomes), " becomes a hook", " become hooks"), "A hook replaces what is there before anything else changes. Helm does not look after it any more.", idsFrom(w.becomes)})
 	}
@@ -1449,6 +1491,9 @@ func (o *Operations) keep(w *work) (*plan, map[string]any) {
 		objects[i] = map[string]any{
 			"id": it.id, "apiVersion": it.APIVersion, "kind": it.Kind, "name": it.Name, "namespace": it.Namespace, "action": it.action, "after": after,
 			"drift": it.fields.Drifted, "fields": it.fields.List(), "moreFields": int64(it.fields.More), "reason": it.reason,
+		}
+		if len(it.stays.Fields)+it.stays.More != 0 {
+			objects[i].(map[string]any)["stays"], objects[i].(map[string]any)["moreStays"] = it.stays.Roots(), int64(it.stays.More)
 		}
 		if it.Kind == definition { // Every object of the kind goes with it.
 			from := it.is

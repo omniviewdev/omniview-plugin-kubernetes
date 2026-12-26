@@ -95,16 +95,16 @@ type call struct {
 func (c call) String() string { return strings.TrimSpace(c.verb + " " + c.resource + " " + c.name) }
 
 var served = map[string][]string{ // group version: kind resource
-	"v1":                   {"ConfigMap configmaps", "Secret secrets", "Pod pods", "Service services", "PersistentVolumeClaim persistentvolumeclaims", "PersistentVolume persistentvolumes", "Namespace namespaces", "ServiceAccount serviceaccounts", "Node nodes"},
-	"apps/v1":              {"Deployment deployments", "ReplicaSet replicasets", "StatefulSet statefulsets", "DaemonSet daemonsets"},
-	"networking.k8s.io/v1": {": {", "Ingress ingresses"},
-	"autoscaling/v2":       {"HorizontalPodAutoscaler horizontalpodautoscalers"},
-	"batch/v1":             {"Job jobs", "CronJob cronjobs"},
-	"db.test/v1":           {"Database databases"},
+	"v1":             {"ConfigMap configmaps", "Secret secrets", "Pod pods", "Service services", "PersistentVolumeClaim persistentvolumeclaims", "PersistentVolume persistentvolumes", "Namespace namespaces", "ServiceAccount serviceaccounts", "Node nodes"},
+	"apps/v1":        {"Deployment deployments", "DaemonSet daemonsets", "ReplicaSet replicasets", "StatefulSet statefulsets"},
+	"batch/v1":       {"Job jobs", "CronJob cronjobs"},
+	"db.test/v1":     {"Database databases", "Database databases/status", "Plain plains"},
+	"autoscaling/v2": {"HorizontalPodAutoscaler horizontalpodautoscalers"},
 
 	"admissionregistration.k8s.io/v1": {"ValidatingWebhookConfiguration validatingwebhookconfigurations"},
 
-	"storage.k8s.io/v1": {"StorageClass storageclasses"},
+	"storage.k8s.io/v1":    {"StorageClass storageclasses"},
+	"networking.k8s.io/v1": {"IngressClass ingressclasses", "Ingress ingresses", "NetworkPolicy networkpolicies"},
 
 	"apiextensions.k8s.io/v1":      {"CustomResourceDefinition customresourcedefinitions"},
 	"rbac.authorization.k8s.io/v1": {"ClusterRole clusterroles", "ClusterRoleBinding clusterrolebindings", "Role roles", "RoleBinding rolebindings"},
@@ -526,6 +526,9 @@ func (a *api) serve(w http.ResponseWriter, r *http.Request, it call, path string
 func defaults(object map[string]any) {
 	if object["kind"] == definition {
 		object["status"] = map[string]any{"conditions": []any{map[string]any{"type": "Established", "status": "True"}}}
+	}
+	if object["kind"] == "Secret" && object["type"] == nil {
+		object["type"] = "Opaque"
 	}
 	if object["kind"] == "Deployment" {
 		if spec, _ := object["spec"].(map[string]any); spec != nil && spec["progressDeadlineSeconds"] == nil {

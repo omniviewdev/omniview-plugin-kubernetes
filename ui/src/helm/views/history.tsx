@@ -8,6 +8,7 @@ import { changeRows, changeText } from './differences';
 import { isUnanswered, valueOf, whyNot, type Asked, type ChangedObject, type ChangeSet, type ReleaseAct, type ReleaseFacts, type ReleaseViewProps, type Revision } from './facts';
 import { shownText } from './objects';
 import { BlockedNotice } from './overview';
+import { LiveCard, type LiveReading } from './live';
 import { FactsCard, Masked, Unknown, When, Word } from './parts';
 import { chartLine, headFace, isRunning } from './standing';
 import { amount, differences, helmFace, helmRank, hookFace, makerWord, rev, runningWord, statusProps, when } from './words';
@@ -41,11 +42,13 @@ function revisionColumns(facts: ReleaseFacts, { link, rollback }: ReleaseAct, sh
 /** `compared` is what came of the comparison of those two. Without it only neighbours are compared. */
 type HistoryProps = ReleaseViewProps & {
   readonly compared?: Asked<ChangeSet> | undefined;
+  /** The comparison with the cluster, once a person asked for it. */
+  readonly live?: LiveReading | undefined;
   /** A revision that came while a person reads another pair. The page offers it, and never goes to it by itself. */
   readonly arrived?: { readonly number: number; readonly show: () => void } | undefined;
 };
 /** Every stored revision, and under them what the chosen one changed. */
-export function History({ facts, act, params, compared, arrived }: HistoryProps) {
+export function History({ facts, act, params, compared, arrived, live }: HistoryProps) {
   const { revisions: { items, missing, omitted }, head, deployed, now, release } = facts;
   const { link, rollback, setParams, compareLive } = act;
   const { shown, from } = pairOf(facts, params, compared !== undefined);
@@ -79,6 +82,7 @@ export function History({ facts, act, params, compared, arrived }: HistoryProps)
       <DataTable label={`Revisions of ${release.name}`} columns={columns} rows={items} getRowKey={row => rev(row.number)} maxHeight={256}
         sort={sortIn(params) ?? { column: 'revision', direction: 'descending' }} onSortChange={sort => { setParams(sortParam(sort)); }} onRowActivate={row => { setParams({ to: rev(row.number), from: undefined }); }} />
     </SectionCard>
+    {live && <LiveCard live={live} facts={facts} act={act} />}
     {parts({
       changes: <SectionCard title={from ? `${rev(from.number)} vs ${rev(shown.number)}` : `Changed in ${rev(shown.number)}`}
         meta={change ? gap : shown.change.state === 'absent' ? 'First revision' : undefined}

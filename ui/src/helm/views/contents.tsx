@@ -1,4 +1,4 @@
-import { MissingValue, ResourceRef, type DataTableColumn } from '@omniviewdev/kit';
+import { MiddleEllipsis, MissingValue, ResourceRef, type DataTableColumn } from '@omniviewdev/kit';
 
 import { valueOf, type Connection, type Member, type ObjectRef, type ReleaseAct, type Shown } from './facts';
 import { glyphOf, shownText, stateOf, stepOf, stateWidth, titleOf } from './objects';
@@ -46,6 +46,15 @@ export function SideCell({ side, strong }: { readonly side: Side; readonly stron
 }
 export const sideColumn = <T,>(id: string, header: string, read: (row: T) => Side, strong = false): DataTableColumn<T> =>
   ({ id, header, fit: 'flex', text: row => sideText(read(row)), cell: row => <SideCell side={read(row)} strong={strong} /> });
+
+/** The images on both sides of a step: of the same place in a registry only the names are said. */
+export function imagesOf<T extends string | undefined>(from: T, to: T): readonly [T, T] {
+  const at = (image: T) => image?.slice(0, image.lastIndexOf('/') + 1);
+  return from && to && at(from) === at(to) ? [from.slice(at(from)!.length) as T, to.slice(at(to)!.length) as T] : [from, to];
+}
+export const isImage = (path: string) => /(?:^|\.)image$/.test(path);
+/** An image is cut in front of its name, and its tag stays whole. */
+export const ImageName = ({ children }: { readonly children: string }) => <MiddleEllipsis tail={Math.min(children.length, Math.max(children.length - children.lastIndexOf('/') - 1, 12), 48)}>{children}</MiddleEllipsis>;
 
 /** Nothing is known of the present state of any member, so a column for it would hold one repeated word. */
 export const hasState = (members: readonly Member[]) => members.some(item => item.relation === 'hook' || item.live.state !== 'unknown' || item.live.word !== undefined);

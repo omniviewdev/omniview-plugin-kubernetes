@@ -1,14 +1,16 @@
 import { LoadingBody, type LinkTarget } from '@omniviewdev/kit';
 import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
+import type { Value } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
-import { takenBy } from './change';
+import { storageIn, takenBy } from './change';
 import { CHARTS_PAGE } from './charts/model';
 import type { ObjectTarget, ObjectVisual, SecretReader, WorkloadTasks } from './contribution';
 import { useNewer, useOwnHolds } from './fleet/ownNewer';
 import { useHolding } from './held';
 import { MAX_NAMESPACE_READS, namespacesOf as namesIn, useNamespaceScope, useRecordOpen } from './host';
-import { runOfRelease } from './operations';
+import { usePlan, type Subject } from './operate';
+import { COMPARE_LIVE, liveDiffOf, runOfRelease } from './operations';
 import { comparisonOf } from './record';
 import { compareOf, INSTALL_PAGE, listOf, projection, RECOVERY_PAGE, RELEASE_PAGE, RELEASE_VISUAL, RELEASES_PAGE, releasesNamed, releaseTarget, ROLLBACK_PAGE, RUN_PAGE, UPGRADE_PAGE } from './releases';
 import { strangerIn } from './live';
@@ -137,6 +139,10 @@ export function Release(props: ReleaseProps & { readonly WorkloadTask: WorkloadT
   const chosen = useKept(asked?.chosen);
   const before = useStored(plugin, subject, release, asked?.before, chosen), after = useStored(plugin, subject, release, asked?.after, chosen);
 
+  // The cluster is asked only when a person presses, and again only when one presses again: nothing here follows it.
+  const [live, setLive] = useState<{ readonly subject: Subject; readonly input: { readonly revision: number; readonly storage: string } }>(), inspected = live?.input.revision ?? 0;
+  const check = usePlan(plugin, live?.subject, COMPARE_LIVE, live?.input, useCallback((answer: Value) => liveDiffOf(answer, inspected), [inspected]));
+
   // An object of the release has its own page in the plugin, in the same connection.
   const home = facts ? homeOf(facts.release) : namespace;
   const object = useCallback((member: Member | Neighbour) => targetOf(member, home, objectTarget), [home, objectTarget]);
@@ -158,7 +164,7 @@ export function Release(props: ReleaseProps & { readonly WorkloadTask: WorkloadT
   const shown = run?.source === 'live' && (run.result === facts.head.number || run.state === 'unknown' || working);
   const act: ReleaseAct = {
     ...(openPage ? {
-      rollback: to => { openPage({ page: ROLLBACK_PAGE, params: { ...release, to: rev(to) } }); },
+      rollback: (to, repair) => { openPage({ page: ROLLBACK_PAGE, params: { ...release, to: rev(to), ...(repair ? { repair: '1' } : {}) } }); },
       upgrade: to => { openPage({ page: UPGRADE_PAGE, params: upgradeParams(release, to) }); },
       uninstall: () => { askUninstall(release); },
       openRun: shown ? () => { openPage({ page: RUN_PAGE, params: release }); } : undefined,
@@ -167,6 +173,10 @@ export function Release(props: ReleaseProps & { readonly WorkloadTask: WorkloadT
     ...(id ? { logs: context.panel && ask('logs'), restart: ask('restart'), working: pressed?.task } : {}),
     ...(id ? { secret: member => <SecretKeys plugin={plugin} connection={id} namespace={member.ref.namespace ?? home} name={member.ref.name} to={object(member)} stranger={stranger} away={reach !== 'there'} revision={`${facts.head.number} ${facts.head.status}`} /> } : {}),
     copy, openReleases,
+    compareLive: subject && facts.deployed ? () => {
+      setLive({ subject, input: { revision: facts.deployed!.number, storage: storageIn(facts) } });
+      if (tab !== 'history') setParams(at('history'), { history: 'push' });
+    } : undefined,
     // What is followed comes by itself. The rest is asked for again.
     refresh: reading.state === 'live' && followed ? undefined : () => { if (reading.state !== 'live') refresh?.(); if (!followed) readAgain(); },
     // Helm does not say which source a chart is from, so its name leads to a search in all of them.
@@ -179,7 +189,7 @@ export function Release(props: ReleaseProps & { readonly WorkloadTask: WorkloadT
   return <>{pressed && id && <WorkloadTask plugin={plugin} connection={id} stranger={stranger} scope={facts.connection.label} panel={context.panel} {...pressed} done={done} />}
   <ReleaseFrame facts={facts} act={act} params={params} tab={tab} refreshing={refreshing} fault={fault === undefined ? undefined : { title: fault, dismiss: () => { setFault(undefined); } }} asked={asked} texts={{ before, after }}>
     {tab === 'overview' ? <Overview facts={facts} act={act} params={params} /> : tab === 'resources' ? <Resources facts={facts} act={act} params={params} looked={looked} />
-      : tab === 'topology' ? <Topology facts={facts} act={act} params={params} looked={looked} opened={opened} onOpened={setOpened} /> : <History facts={facts} act={act} params={params} compared={compared} arrived={arrived} />}
+      : tab === 'topology' ? <Topology facts={facts} act={act} params={params} looked={looked} opened={opened} onOpened={setOpened} /> : <History facts={facts} act={act} params={params} compared={compared} arrived={arrived} live={live && { revision: inspected, diff: check.plan, making: check.making, refused: check.refused, again: check.again }} />}
   </ReleaseFrame>{dialog}</>;
 }
 /** The page of an object, unless the cluster said that it is not there. A hook names no API group, so nobody can say which kind it is. */

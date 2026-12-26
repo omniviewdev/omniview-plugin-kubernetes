@@ -9,7 +9,7 @@ import type { AskedText } from './compared';
 import type { ChangeFacts, Known } from './facts';
 import { ManifestSheet, type Texts } from './manifest';
 import { titleOf } from './objects';
-import { acceptedIn, blockers, capital, isActive, leftIn, LOSS, lossIn, newIn, NOTE_LIMIT, revStep, some, stopOf, titleIn, undoOf, waitWords, type ChangePlan, type Loss, type Operation, type Options, type PlannedHook, type RollbackPlan, type Standing } from './operations';
+import { acceptedIn, blockers, capital, isActive, leftBy, leftIn, LOSS, lossIn, newIn, NOTE_LIMIT, revStep, some, stopOf, titleIn, undoOf, waitWords, type ChangePlan, type Loss, type Operation, type Options, type PlannedHook, type RollbackPlan, type Standing } from './operations';
 import { ChangeHeader, ChecksCard, PlanNotices, RoomCard, startOn, type ChangeAct } from './planned';
 import { Reach, reachIndex } from './reach';
 import { chartLine } from './standing';
@@ -21,7 +21,7 @@ import { rev } from './words';
 /** A change that deletes stands among the header's dangerous commands. */
 const deletes = (noun: Operation) => noun === 'uninstall';
 /** The words of a review that differ between the changes. */
-type Words = { readonly noun: Operation; readonly title: string; readonly crumb: string; readonly icon: 'undo' | 'arrow-up' | 'plus' | 'trash'; readonly start: string };
+type Words = { readonly noun: Operation; readonly title: string; readonly crumb: string; readonly icon: 'undo' | 'arrow-up' | 'plus' | 'trash'; readonly start: string; /** The step in the header, and over the changes, where these are not from one revision to the next. */ readonly step?: string; readonly between?: string };
 
 // ---- Hooks and options ----
 
@@ -67,6 +67,7 @@ export type ReviewAct = ChangeAct & TickAct & {
   readonly change: (next: Partial<Options>) => void;
   /** Shows the stored text of an object in the newest and in the target revision, or that of a hook. */
   readonly openText: (id: string, hook?: boolean) => void;
+  readonly openObject?: ((id: string) => (() => void) | undefined) | undefined;
 };
 export type ReviewProps<T> = {
   readonly facts: ChangeFacts; readonly options: Options; readonly standing: Standing<T>; readonly act: ReviewAct;
@@ -117,7 +118,7 @@ export function ChangeReview({ facts, options, standing, act, asked, texts = {},
   return <>
     <ViewFrame label={title} header={<><ChangeHeader title={title} crumb={words.crumb} icon={words.icon} facts={facts} act={act} {...(deletes(noun) ? { danger: start } : { primary: start })}
       state={mine ? { role: 'info', label: 'Started' } : other ? { role: 'attention', label: 'Blocked' } : stop ? stop.face : { role: 'info', label: 'Ready' }}
-      lines={[...(charts ? [{ text: charts }] : []), ...(plan ? [{ text: revStep(plan.from?.revision, plan.result) }] : facts.head ? [{ text: rev(facts.head.number) }] : [])]} />{steps}</>}>
+      lines={[...(charts ? [{ text: charts }] : []), ...(plan ? [{ text: words.step ?? revStep(plan.from?.revision, plan.result) }] : facts.head ? [{ text: rev(facts.head.number) }] : [])]} />{steps}</>}>
       <div className={styles.change}><Stack gap={16}>
         {mine ? <Notice tone="info" live="status" title={run.state === 'unknown' ? 'Result unknown' : isActive(run) ? 'Run in progress' : 'Run ended'} actions={openRun} />
           : other ? <Notice tone="warning" live="status" title="Another run in progress" actions={openRun} />
@@ -128,7 +129,7 @@ export function ChangeReview({ facts, options, standing, act, asked, texts = {},
         {plan && !bare && affected && <Stack direction="row"><SegmentedControl label="View" value={affected.open ? 'affected' : 'changes'} onValueChange={next => { affected.show(next === 'affected'); }} options={[{ value: 'changes', label: 'Changes', icon: 'file-diff' }, { value: 'affected', label: 'Affected', icon: 'waypoints' }]} /></Stack>}
         <div className={styles.review} aria-busy={making || undefined}>
           <div className={styles.column}>
-            {plan ? affected?.open && !bare ? <Affected plan={plan} facts={facts} answer={affected.answer} /> : <>{!bare && <Changes plan={plan} noun={noun} connection={facts.connection} loss={loss} fresh={fresh} openText={act.openText} />}<Hooks plan={plan} act={act} loss={loss} />{children}</> : !standing.refused && <LoadingBody label="Plan" columns={3} />}
+            {plan ? affected?.open && !bare ? <Affected plan={plan} facts={facts} answer={affected.answer} /> : <>{!bare && <Changes plan={plan} noun={noun} connection={facts.connection} loss={loss} fresh={fresh} openText={act.openText} openObject={act.openObject} step={words.between} />}<Hooks plan={plan} act={act} loss={loss} />{children}</> : !standing.refused && <LoadingBody label="Plan" columns={3} />}
           </div>
           <div className={styles.column}>
             {!bare && <OptionsCard key={policy.timeout} options={{ ...policy, note: options.note }} note={act.note} failures={failures} change={act.change}>{more}</OptionsCard>}
@@ -146,10 +147,14 @@ export function ChangeReview({ facts, options, standing, act, asked, texts = {},
 }
 /** The review of a rollback. */
 export function Review({ to, ...given }: ReviewProps<RollbackPlan> & { readonly to: number }) {
-  const { facts: { release }, standing: { plan } } = given;
+  const { facts: { release, deployed }, standing: { plan } } = given;
+  // The way back to what is deployed already puts right what changed in the cluster.
+  const repairs = deployed?.number === to;
   const [older, newer] = plan ? [plan.head, plan.target].map(mark => chartLine({ ...mark, number: mark.revision, change: { state: 'absent' } })) : [];
   const stays = plan ? leftIn(plan) : [];
-  return <ChangeReview {...given} charts={older && newer && older !== newer ? `${older} → ${newer}` : older} words={{ noun: 'rollback', title: `Roll back ${release.name} to ${rev(to)}`, crumb: 'Rollback', icon: 'undo', start: 'Roll back' }}
+  const added = plan ? some(leftBy(plan), 3) : '';
+  return <ChangeReview {...given} about={id => id === 'added' ? added || undefined : undefined} charts={older && newer && older !== newer ? `${older} → ${newer}` : older} words={repairs ? { noun: 'rollback', title: `Repair ${release.name}`, crumb: 'Repair', icon: 'undo', start: 'Repair', between: `Live → ${rev(to)}`, ...(plan ? { step: `${rev(to)} again as ${rev(plan.result)}` } : {}) }
+    : { noun: 'rollback', title: `Roll back ${release.name} to ${rev(to)}`, crumb: 'Rollback', icon: 'undo', start: 'Roll back' }}
     failures={[{ value: 'leave', label: 'Keep as is' }, { value: 'removeCreated', label: 'Delete created objects' }]}>
     {plan && stays.length > 0 && <SectionCard title="Not rolled back" count={stays.length + plan.moreLeft}><ListRows label="Not rolled back" rows={[...stays.map((item, index) => ({ id: `${index}`, ...item })), ...(plan.moreLeft ? [{ id: 'more', title: <Text tone="muted">{`+${plan.moreLeft} more`}</Text> }] : [])]} /></SectionCard>}
   </ChangeReview>;
