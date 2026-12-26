@@ -326,9 +326,11 @@ func invalidDebugRequest(err error) *resource.ResourceOperationError {
 func debugActionResult(pod *corev1.Pod, name string, created bool) (resource.Value, error) {
 	data, err := runtime.DefaultUnstructuredConverter.ToUnstructured(pod)
 	if err != nil {
-		return resource.Value{}, &resource.ResourceOperationError{Code: "PROVIDER_ERROR", Title: "Debug result unavailable", Message: "The debug request may have succeeded, but its Pod result could not be encoded. Inspect the reserved container before retrying.", Err: err}
+		return resource.Value{}, writeoutcome.Unknown(&resource.ResourceOperationError{Code: "PROVIDER_ERROR", Title: "Debug result unavailable", Message: "The debug request may have succeeded, but its Pod result could not be encoded. Inspect the reserved container before retrying.", Err: err})
 	}
-	return resource.ValueFromNative(map[string]any{"success": true, "data": map[string]any{"pod": data, "podUID": string(pod.UID), "containerName": name, "created": created}})
+	value, err := resource.ValueFromNative(map[string]any{"success": true, "data": map[string]any{"pod": data, "podUID": string(pod.UID), "containerName": name, "created": created}})
+	// The container is on the Pod: an answer that cannot be worded does not say that nothing changed.
+	return value, writeoutcome.Unknown(err)
 }
 
 func decodeDebugRequest(params map[string]interface{}) (debugRequest, corev1.EphemeralContainer, error) {

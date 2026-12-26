@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net/http"
 	"slices"
 	"strconv"
 	"sync"
@@ -558,10 +557,10 @@ func (n *NodeResourcer) executeDrain(
 				offerDrainEvent(context.WithoutCancel(ctx), stream, event)
 			}
 			return
-		case !selectionKnown && cordonKnown && end == sdkaction.EventError:
-			// The node is cordoned: what stopped the drain is told as a part of it done, whatever it was.
+		case !selectionKnown && cordonKnown:
+			// The node is cordoned: what stopped the drain is told as a part of it done, whatever it was, and a stop as a stop.
 			reason := word
-			if refusal != nil && operation == "select_pods" {
+			if refusal != nil && operation == "select_pods" && end == sdkaction.EventError {
 				says, reason = refusal.Message, "Refused"
 			} else {
 				says = drainEarlySays(resultErr, word, queue.node, false, true)
@@ -569,7 +568,10 @@ func (n *NodeResourcer) executeDrain(
 			receipts.finish()
 			run.ends(state, reason)
 			if event, err := eventOf(end, saidStage, says, true); err == nil {
-				event.Data, event.Error = nil, &resource.ResourceOperationError{Code: "PARTIAL_RESULT", Message: says}
+				event.Data = nil
+				if end == sdkaction.EventError {
+					event.Error = &resource.ResourceOperationError{Code: "PARTIAL_RESULT", Message: says}
+				}
 				offerDrainEvent(context.WithoutCancel(ctx), stream, event)
 			}
 			return
@@ -976,17 +978,9 @@ func drainMutationDisposition(err error) string {
 	if err == nil {
 		return sdkaction.DispositionAccepted
 	}
-	if saysTwoBudgets(err) {
-		return "" // It is told as an internal error, and nothing happened.
-	}
-	var status apierrors.APIStatus
-	if errors.As(err, &status) {
-		s := status.Status()
-		// A client error rejects the request, except when it times out.
-		if s.Reason == metav1.StatusReasonNotFound ||
-			(s.Code >= http.StatusBadRequest && s.Code < http.StatusInternalServerError && s.Code != http.StatusRequestTimeout) {
-			return ""
-		}
+	// What was proven not made, and an object that is not there, are no new effect.
+	if writeoutcome.Refused(err) || apierrors.IsNotFound(err) {
+		return ""
 	}
 	return sdkaction.DispositionUncertain
 }

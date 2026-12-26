@@ -3,9 +3,12 @@ package resource
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/utils/tie"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
@@ -38,6 +41,9 @@ var brokenWrites = map[string]struct {
 	"a request timeout": {context.DeadlineExceeded, true},
 	"forbidden":         {apierrors.NewForbidden(schema.GroupResource{Resource: "pods"}, "native-name", errors.New("no")), false},
 	"too many requests": {apierrors.NewTooManyRequests("slow down", 1), false},
+	// What the plugin refused itself never left it: the cluster guard, and a login that is not there.
+	"refused by the cluster guard": {tie.RefuseRequest(httptest.NewRequest(http.MethodPost, "https://cluster", nil), errClusterChanged), false},
+	"refused for want of a login":  {tie.RefuseRequest(httptest.NewRequest(http.MethodPost, "https://cluster", nil), resourcev2.NewError("UNAUTHORIZED", "The credential of this connection is not available.")), false},
 }
 
 func TestAMutationSaysWhenItsOutcomeIsNotKnown(t *testing.T) {
@@ -147,4 +153,23 @@ func TestADataUpdateSaysWhenItsOutcomeIsNotKnown(t *testing.T) {
 			require.Equal(t, broken.unknown, unknownOutcome(err), "%v", err)
 		})
 	}
+}
+
+// A Pod with two disruption budgets is refused by the eviction with a 500: nothing was evicted.
+func TestAnEvictionRefusedForTwoBudgetsIsNotUnknown(t *testing.T) {
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "selected", UID: "uid-1", ResourceVersion: "3"}}
+	client := fake.NewSimpleClientset(pod)
+	client.PrependReactor("create", "pods", func(clienttesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewInternalError(errors.New("etcd"))
+	})
+	answer := &apierrors.StatusError{ErrStatus: metav1.Status{Status: metav1.StatusFailure, Code: http.StatusInternalServerError, Message: "This pod has more than one PodDisruptionBudget, which the eviction subresource does not support."}}
+	client.PrependReactor("create", "pods", func(clienttesting.Action) (bool, runtime.Object, error) { return true, nil, answer })
+	binding := editorTestBinding("", "v1", "pods", "Pod", true)
+	binding.Subresources = map[string]metav1.APIResource{"eviction": {Verbs: metav1.Verbs{"create"}}}
+	_, err := editorAction(context.Background(), &clients.ClientSet{KubeClient: client}, binding, resourcev2.ActionRequest{
+		Reference: resourcev2.ResourceReference{Address: resourcev2.ResourceAddress{ID: "web", Scope: []resourcev2.ScopeEntry{{Dimension: "namespace", Value: "selected"}}}},
+		Action:    "kubernetes.pod-eviction.v1", Input: editorTestValue(t, map[string]any{"metadata": map[string]any{"name": "web"}}),
+	})
+	require.Error(t, err)
+	require.False(t, unknownOutcome(err), "%v", err)
 }

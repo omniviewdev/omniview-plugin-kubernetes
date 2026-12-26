@@ -1,10 +1,16 @@
 package resourcers
 
 import (
+	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	_ "unsafe" // For the SDK's cause of a stop, which only its server sets.
 
+	"github.com/omniview/kubernetes/pkg/utils/tie"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
+	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -67,6 +73,9 @@ func TestADrainWhoseCordonAnswerIsLostIsUnknown(t *testing.T) {
 	}{
 		"lost":      {apierrors.NewInternalError(errors.New("etcd")), true},
 		"forbidden": {apierrors.NewForbidden(schema.GroupResource{Resource: "nodes"}, "worker", errors.New("no")), false},
+		// The cluster guard refused the cordon before it was sent: nothing changed, and the person is told to reconnect.
+		"refused before it was sent": {tie.RefuseRequest(httptest.NewRequest(http.MethodPatch, "https://cluster", nil),
+			resource.NewError("CONFLICT", "This connection now points at another cluster. Reconnect.")), false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cs := newNodeClientSet(testNode("worker"))
@@ -77,6 +86,12 @@ func TestADrainWhoseCordonAnswerIsLostIsUnknown(t *testing.T) {
 			err := newTestNodeResourcer().StreamAction(t.Context(), cs, workloadActionRequest("drain", "worker", "", map[string]interface{}{}), stream)
 			require.Error(t, err)
 			assert.Equal(t, test.unknown, drainUnknown(err), "%v", err)
+			if name == "refused before it was sent" {
+				events := readBufferedDrain(stream)
+				last := events[len(events)-1]
+				require.NotNil(t, last.Error)
+				assert.Equal(t, "This connection now points at another cluster. Reconnect.", last.Error.Message)
+			}
 		})
 	}
 }
@@ -90,4 +105,31 @@ func TestADebugContainerWhoseAnswerIsLostIsUnknown(t *testing.T) {
 	_, err := startDebug(t, client, "original-uid", startParams())
 	require.Error(t, err)
 	assert.True(t, drainUnknown(err), "%v", err)
+}
+
+//go:linkname errStopRequested github.com/omniviewdev/plugin-sdk/internal/actionoutcome.ErrStopRequested
+var errStopRequested error
+
+// A person who stops the drain after the cordon is told that it stopped, and that the node stays cordoned.
+func TestADrainStoppedAfterTheCordonSaysSo(t *testing.T) {
+	cs := newNodeClientSet(testNode("worker"))
+	client := cs.KubeClient.(*fake.Clientset)
+	ctx, stop := context.WithCancelCause(t.Context())
+	defer stop(nil)
+	lists := 0
+	client.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if lists++; lists == 1 {
+			return true, &corev1.PodList{}, nil
+		}
+		stop(errStopRequested)
+		return true, nil, context.Canceled
+	})
+	stream := make(chan nodeDrainEvent, 16)
+	err := newTestNodeResourcer().StreamAction(ctx, cs, workloadActionRequest("drain", "worker", "", map[string]interface{}{}), stream)
+	require.Error(t, err)
+	events := readBufferedDrain(stream)
+	last := events[len(events)-1]
+	assert.Equal(t, sdkaction.EventCancelled, last.Type)
+	require.NotNil(t, last.Activity)
+	assert.Equal(t, "Stopped. Node worker stays cordoned.", last.Activity.Message)
 }

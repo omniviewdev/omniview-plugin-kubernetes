@@ -8,6 +8,7 @@ package writeoutcome
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
@@ -25,15 +26,27 @@ func Unknown(err error) error {
 	return unknownError{err}
 }
 
-// Refused reports whether err holds the cluster's own answer that it did not make the write: a client error, other than a
-// request that timed out, which it may have served.
+// Refused reports whether err holds proof that the write was not made: the cluster's own answer, a client error other than
+// a request that timed out, which it may have served; or the plugin's own refusal of a request that it never sent.
 func Refused(err error) bool {
+	// What tie.RefuseRequest marks: a cluster guard, a login that is not there.
+	var unsent interface{ RequestRefused() bool }
+	if errors.As(err, &unsent) && unsent.RequestRefused() || TwoBudgets(err) {
+		return true
+	}
 	var status apierrors.APIStatus
 	if !errors.As(err, &status) {
 		return false
 	}
 	code := status.Status().Code
 	return code >= http.StatusBadRequest && code < http.StatusInternalServerError && code != http.StatusRequestTimeout
+}
+
+// TwoBudgets reports whether err is the eviction's answer for a Pod with more than one disruption budget: a refusal that
+// the API server words as a server error.
+func TwoBudgets(err error) bool {
+	var status apierrors.APIStatus
+	return errors.As(err, &status) && status.Status().Code == http.StatusInternalServerError && strings.HasPrefix(status.Status().Message, "This pod has more than one PodDisruptionBudget")
 }
 
 // Mark is the error that a write ended with, as err words it: it is marked as of an unknown outcome unless raw, what the

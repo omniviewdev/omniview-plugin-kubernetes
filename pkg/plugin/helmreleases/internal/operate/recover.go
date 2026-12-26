@@ -243,11 +243,12 @@ func (o *Operations) Recover(ctx context.Context, from host.Connection, key Key,
 			return err
 		}
 		if err := to.driver(seen).Update(p.head.name, r); err != nil {
-			if apierrors.IsConflict(err) || apierrors.IsNotFound(err) {
-				return changed
-			}
+			// Asked first: a later try can meet a conflict of the very write whose answer was lost.
 			if errors.Is(err, errUnsure) {
 				return writeoutcome.Unknown(sdk.NewError("UNAVAILABLE", "The answer to the write was lost. Nobody knows whether the record says failed now. Plan again to see it."))
+			}
+			if apierrors.IsConflict(err) || apierrors.IsNotFound(err) {
+				return changed
 			}
 			return writeoutcome.Mark(err, sdk.NewError("UNAVAILABLE", "The record could not be written. "+explain(err, in.resource()+" in "+key.Namespace).text))
 		}

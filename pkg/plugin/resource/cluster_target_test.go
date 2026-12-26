@@ -17,6 +17,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/omniview/kubernetes/pkg/utils/tie"
+
 	"github.com/omniview/kubernetes/pkg/connid"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -234,6 +236,7 @@ func TestClientsWriteNothingOnceTheirContextLeadsToAnotherCluster(t *testing.T) 
 	writtenKubeconfig(t, path, other.URL, "one")
 	err = configMaps.Delete(t.Context(), "c", metav1.DeleteOptions{})
 	assert.ErrorContains(t, err, "This connection now points at another cluster. Reconnect.")
+	assert.True(t, tie.RequestRefused(err), "it was refused before it was sent")
 	assert.Equal(t, "CONFLICT", resourcev2.ErrorCode(err))
 	_, err = configMaps.Get(t.Context(), "c", metav1.GetOptions{})
 	assert.NoError(t, err, "what is shown can still be read")
