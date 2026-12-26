@@ -945,7 +945,12 @@ func TestDrainThatEndsEarlySaysWhy(t *testing.T) {
 				}), standsOf(last.Run))
 				if c.reason == "Refused" {
 					require.Equal(t, sdkaction.EventError, s.last().Type)
-					require.Equal(t, []string{"CONFLICT", c.says}, []string{s.last().Error.Code, s.last().Error.Message})
+					// Once the node is cordoned no end is a refusal of the drain.
+					code := "CONFLICT"
+					if c.verb != "" {
+						code = "PARTIAL_RESULT"
+					}
+					require.Equal(t, []string{code, c.says}, []string{s.last().Error.Code, s.last().Error.Message})
 				}
 			})
 		})

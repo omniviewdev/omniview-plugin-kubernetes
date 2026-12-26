@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -195,11 +196,20 @@ func editorActionDescriptors(binding nativeType) []sdkaction.Descriptor {
 	return result
 }
 
-// Never return API diagnostic bodies: review and token input may contain credentials.
+// Never return API diagnostic bodies: review and token input may contain credentials. What says that the outcome of a
+// write is not known keeps saying it.
 func editorSafeError(err error) error {
 	if err == nil {
 		return nil
 	}
+	var unknown interface{ ActionOutcomeUnknown() bool }
+	if errors.As(err, &unknown) && unknown.ActionOutcomeUnknown() {
+		return writeoutcome.Unknown(editorErrorText(err))
+	}
+	return editorErrorText(err)
+}
+
+func editorErrorText(err error) error {
 	var safe *resourcev2.ResourceOperationError
 	if errors.As(err, &safe) {
 		return safe
@@ -228,6 +238,14 @@ func editorSafeError(err error) error {
 
 func editorAction(ctx context.Context, client *clients.ClientSet, binding nativeType, request resourcev2.ActionRequest) (result resourcev2.Value, err error) {
 	defer func() { err = editorSafeError(err) }()
+	// written is set once a write was accepted: what fails after it, in reading or wording its answer, does not say that
+	// nothing changed.
+	written := false
+	defer func() {
+		if written {
+			err = writeoutcome.Unknown(err)
+		}
+	}()
 	if err = ctx.Err(); err != nil {
 		return
 	}
@@ -375,8 +393,9 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 		body.Namespace = namespace
 		response, tokenErr := client.KubeClient.CoreV1().ServiceAccounts(namespace).CreateToken(ctx, name, &body, metav1.CreateOptions{})
 		if tokenErr != nil {
-			return result, tokenErr
+			return result, writeoutcome.Mark(tokenErr, tokenErr)
 		}
+		written = true
 		if bindingErr := validateReturnedServiceAccountToken(response, name, namespace, current.UID); bindingErr != nil {
 			if response != nil {
 				response.Status.Token = ""
@@ -416,6 +435,7 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 		}
 		current.Status.Conditions = append(current.Status.Conditions, condition)
 		output, err = client.KubeClient.CertificatesV1().CertificateSigningRequests().UpdateApproval(ctx, name, current, metav1.UpdateOptions{})
+		written, err = err == nil, writeoutcome.Mark(err, err)
 	case "kubernetes.pod-eviction.v1":
 		var body policyv1.Eviction
 		if err = json.Unmarshal(data, &body); err != nil {
@@ -437,7 +457,8 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 		}
 		body.DeleteOptions.Preconditions = &metav1.Preconditions{UID: &pod.UID, ResourceVersion: &pod.ResourceVersion}
 		err = client.KubeClient.PolicyV1().Evictions(namespace).Evict(ctx, &body)
-		output = map[string]any{"accepted": err == nil}
+		written, err = err == nil, writeoutcome.Mark(err, err)
+		output = map[string]any{"accepted": written}
 	case "kubernetes.metrics.v1":
 		if !strings.HasSuffix(binding.GVR.Group, "metrics.k8s.io") {
 			return result, resourcev2.NewError("INVALID_REQUEST", "Not a metrics API")
@@ -521,11 +542,13 @@ func editorScale(ctx context.Context, client *clients.ClientSet, binding nativeT
 	}
 	var scale *unstructured.Unstructured
 	if request.Action == editorScaleUpdate {
-		scale, err = resource.Update(ctx, body, metav1.UpdateOptions{}, "scale")
-	} else {
-		scale, err = resource.Get(ctx, name, metav1.GetOptions{}, "scale")
+		if scale, err = resource.Update(ctx, body, metav1.UpdateOptions{}, "scale"); err != nil {
+			return resourcev2.Value{}, writeoutcome.Mark(err, err)
+		}
+		value, err := resourcev2.ValueFromNative(scale.Object)
+		return value, writeoutcome.Unknown(err)
 	}
-	if err != nil {
+	if scale, err = resource.Get(ctx, name, metav1.GetOptions{}, "scale"); err != nil {
 		return resourcev2.Value{}, err
 	}
 	if request.Action == scaleReplicasAction {

@@ -17,6 +17,7 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/debugwait"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -182,7 +183,7 @@ func (p *PodResourcer) ExecuteAction(ctx context.Context, client *clients.Client
 				}
 			}
 		}
-		return resource.Value{}, &resource.ResourceOperationError{Code: "PROVIDER_ERROR", Title: "Debug creation outcome unknown", Message: "The debug container request may have succeeded. Inspect the reserved container before retrying.", Err: err}
+		return resource.Value{}, writeoutcome.Unknown(&resource.ResourceOperationError{Code: "PROVIDER_ERROR", Title: "Debug creation outcome unknown", Message: "The debug container request may have succeeded. Inspect the reserved container before retrying.", Err: err})
 	}
 	return resource.Value{}, &resource.ResourceOperationError{Code: "CONFLICT", Title: "Debug creation conflicted", Message: "Debug creation conflicted repeatedly; no new name was submitted."}
 }

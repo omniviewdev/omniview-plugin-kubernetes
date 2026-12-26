@@ -1,0 +1,93 @@
+package resourcers
+
+import (
+	"errors"
+	"testing"
+
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
+)
+
+func drainUnknown(err error) bool {
+	var unknown interface{ ActionOutcomeUnknown() bool }
+	return errors.As(err, &unknown) && unknown.ActionOutcomeUnknown()
+}
+
+// A drain that stops after it cordoned the node is never told as a refusal: the node is cordoned, and the words say so.
+func TestADrainThatStopsAfterTheCordonSaysThatTheNodeIsCordoned(t *testing.T) {
+	forbidden := apierrors.NewForbidden(schema.GroupResource{Resource: "pods"}, "", errors.New("no"))
+	for name, after := range map[string]func() (runtime.Object, error){
+		"the list is forbidden": func() (runtime.Object, error) { return nil, forbidden },
+		"a Pod without an owner came": func() (runtime.Object, error) {
+			return &corev1.PodList{Items: []corev1.Pod{*testPodOnNode("alone", "team-a", "worker", func(p *corev1.Pod) { p.OwnerReferences = nil })}}, nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cs := newNodeClientSet(testNode("worker"))
+			client := cs.KubeClient.(*fake.Clientset)
+			lists := 0
+			client.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+				if lists++; lists == 1 {
+					return true, &corev1.PodList{}, nil
+				}
+				object, err := after()
+				return true, object, err
+			})
+			stream := make(chan nodeDrainEvent, 16)
+			err := newTestNodeResourcer().StreamAction(t.Context(), cs, workloadActionRequest("drain", "worker", "", map[string]interface{}{}), stream)
+			require.Error(t, err)
+			assert.True(t, drainUnknown(err), "what the SDK ends the run with is not a refusal: %v", err)
+			events := readBufferedDrain(stream)
+			last := events[len(events)-1]
+			require.NotNil(t, last.Activity)
+			assert.Contains(t, last.Activity.Message, "cordoned")
+			for _, event := range events {
+				if event.Error != nil {
+					assert.Equal(t, "PARTIAL_RESULT", event.Error.Code)
+					assert.Contains(t, event.Error.Message, "cordoned")
+					assert.Equal(t, sdkaction.EventError, event.Type)
+				}
+			}
+		})
+	}
+}
+
+// A cordon whose answer is lost may have been made.
+func TestADrainWhoseCordonAnswerIsLostIsUnknown(t *testing.T) {
+	for name, test := range map[string]struct {
+		answer  error
+		unknown bool
+	}{
+		"lost":      {apierrors.NewInternalError(errors.New("etcd")), true},
+		"forbidden": {apierrors.NewForbidden(schema.GroupResource{Resource: "nodes"}, "worker", errors.New("no")), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cs := newNodeClientSet(testNode("worker"))
+			cs.KubeClient.(*fake.Clientset).PrependReactor("patch", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) {
+				return true, nil, test.answer
+			})
+			stream := make(chan nodeDrainEvent, 16)
+			err := newTestNodeResourcer().StreamAction(t.Context(), cs, workloadActionRequest("drain", "worker", "", map[string]interface{}{}), stream)
+			require.Error(t, err)
+			assert.Equal(t, test.unknown, drainUnknown(err), "%v", err)
+		})
+	}
+}
+
+// A debug container whose answer was lost, and that a read does not show, may have been added.
+func TestADebugContainerWhoseAnswerIsLostIsUnknown(t *testing.T) {
+	client := fake.NewSimpleClientset(debugPodFixture())
+	client.PrependReactor("update", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewInternalError(errors.New("etcd"))
+	})
+	_, err := startDebug(t, client, "original-uid", startParams())
+	require.Error(t, err)
+	assert.True(t, drainUnknown(err), "%v", err)
+}
