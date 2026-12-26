@@ -12,14 +12,17 @@ import { useWorkloadSections } from '../kinds/detail/useWorkloadSections';
 const host = vi.hoisted(() => ({
   pods: [] as unknown[],
   sets: [] as unknown[],
+  untold: undefined as string | undefined,
+  waiting: false,
   phase: 'ready' as string,
   asked: [] as unknown[],
+  off: false,
   current: new Map<string, unknown>(),
   history: new Map<string, unknown>(),
 }));
 
 vi.mock('../kinds/detail/useWorkloadObjects', () => ({
-  useWorkloadObjects: () => ({ phase: host.phase, pods: host.pods, sets: host.sets }),
+  useWorkloadObjects: () => ({ phase: host.phase, untold: host.untold, pods: host.pods, sets: host.sets }),
 }));
 vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => ({
   ...(await importActual<typeof runtime>()),
@@ -27,13 +30,14 @@ vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => ({
     host.asked.push(options);
     const held = options.window === undefined ? host.current : host.history;
     return {
-      phase: 'ready',
+      phase: host.waiting ? 'loading' : 'ready',
       error: undefined,
       stale: false,
-      off: false,
+      off: host.off,
       refresh: () => undefined,
       lastOf: () => undefined,
       resultOf: (subject: SignalSubjectRequest, signal: string) => held.get(`${(subject.reference as { address: { id: string } }).address.id} ${signal}`) as SignalResult | undefined,
+
     };
   },
 }));
@@ -98,6 +102,9 @@ const answers = (name: string, cpu: number, memory: number) => {
 describe('CPU and memory on the page of a workload', () => {
   beforeEach(() => {
     host.phase = 'ready';
+    host.untold = undefined;
+    host.waiting = false;
+    host.off = false;
     host.asked.length = 0;
     host.current.clear();
     host.history.clear();
@@ -145,27 +152,101 @@ describe('CPU and memory on the page of a workload', () => {
     expect(section(sections().get(), 'usage')).toMatchObject({ kind: 'kv', rows: [{ cell: { text: 'No metrics server in this cluster.' } }] });
   });
 
-  it('adds the last hour of the Pods point by point, with a gap where a Pod that ran then has none, and the request and limit across it', () => {
-    const t = (minutes: number) => NOW - (10 - minutes) * MINUTE;
-    host.pods = [pod('a', 'web-new'), pod('b', 'web-new', { created: t(3) })];
-    host.history.set('a cpu.usage', series([[t(0), 0.1], [t(1), 0.1], [t(2), 0.1], [t(3), 0.1], [t(4), 0.1], [t(5), null], [t(6), 0.1]]));
-    host.history.set('b cpu.usage', series([[t(4), 0.2], [t(5), 0.2], [t(6), 0.2]]));
-    host.history.set('a memory.working_set', without('missing'));
-    host.history.set('b memory.working_set', without('missing'));
+  const t = (minutes: number) => NOW - (10 - minutes) * MINUTE;
+  const minutes = (found: readonly DetailSection[], id: string) => {
+    const chart = section(found, id);
+    return chart?.kind === 'chart' ? chart.series[0]!.points.map(({ timeMs, value }) => [Math.round((timeMs - t(0)) / MINUTE), value === null ? null : Math.round(value * 1000)]) : undefined;
+  };
+  const hour = (of: string, signal: string, result: SignalResult) => host.history.set(`${of} ${signal}`, result);
+  const WHOLE = ['cpu.deployment_usage', 'memory.deployment_working_set'] as const;
+
+  it('draws the hour the source summed for the workload itself, the Pods that are gone among them, and asks no Pod', () => {
+    for (const signal of WHOLE) {
+      hour('web', signal, series([[t(-50), 0.8], [t(-20), 0.8], [t(10), 0.8]]));
+    }
 
     const found = sections().get();
-    const chart = section(found, 'history-cpu');
-    expect(chart).toMatchObject({ title: 'CPU, last hour · 2 Pods', thresholds: [{ value: 0.2, label: 'Request 200 mCPU' }, { value: 1, label: 'Limit 1 core' }] });
-    expect(chart?.kind === 'chart' && chart.series[0]!.points.map(({ timeMs, value }) => [Math.round((timeMs - t(0)) / MINUTE), value === null ? null : Math.round(value * 1000)])).toEqual([[0, 100], [1, 100], [2, 100], [3, 100], [4, 300], [5, null], [6, 300]]);
+    expect(minutes(found, 'history-cpu')).toEqual([[-50, 800], [-20, 800], [10, 800]]);
+    expect(section(found, 'history-cpu')).toMatchObject({ title: 'CPU, last hour', thresholds: [{ label: 'Request 300 mCPU' }, { label: 'Limit 1.5 cores' }] });
+    const ranged = (host.asked as SignalQueryOptions[]).filter((options) => options.window !== undefined && options.subjects.length > 0);
+    expect(ranged.every((options) => options.subjects.length === 1)).toBe(true);
+  });
+
+  it('says from when it knows, where the source knows less than the hour', () => {
+    for (const signal of WHOLE) {
+      hour('web', signal, series([[NOW - 20 * MINUTE, 0.1], [NOW, 0.1]]));
+    }
+
+    expect(section(sections().get(), 'history-cpu')?.title).toMatch(/^CPU, last hour · from \d\d:\d\d$/);
+  });
+
+  it('falls back to the Pods there are now where the source knows no owners, says so, and draws nothing before the oldest of them', () => {
+    for (const signal of WHOLE) {
+      hour('web', signal, series([]));
+    }
+    host.pods = [pod('a', 'web-new', { created: t(3) }), pod('b', 'web-new', { created: t(6) })];
+    hour('a', 'cpu.usage', series([[t(0), 0.7], [t(2), 0.7], [t(4), 0.1], [t(5), null], [t(7), 0.1], [t(9), 0.1]]));
+    hour('b', 'cpu.usage', series([[t(7), 0.2], [t(9), 0.2]]));
+    hour('a', 'memory.working_set', without('missing'));
+    hour('b', 'memory.working_set', without('missing'));
+
+    const found = sections().get();
+    expect(section(found, 'history-cpu')?.title).toBe('CPU, last hour · Pods of now');
+    expect(minutes(found, 'history-cpu')).toEqual([[4, 100], [5, null], [7, 300], [9, 300]]);
+  });
+
+  it('says that more than 80 Pods need kube-state-metrics, and asks none of them for the hour', () => {
+    for (const signal of WHOLE) {
+      hour('web', signal, series([]));
+    }
+    host.pods = Array.from({ length: 81 }, (_, index) => pod(`p${index}`, 'web-new'));
+
+    expect(section(sections().get(), 'history')).toMatchObject({ kind: 'kv', rows: [{ cell: { text: 'Needs kube-state-metrics.' } }] });
+    expect((host.asked as SignalQueryOptions[]).filter((options) => options.window !== undefined).every((options) => options.subjects.length <= 1)).toBe(true);
   });
 
   it('asks the source for one where there is none, once for both', () => {
-    for (const name of ['a', 'b', 'c']) {
-      host.history.set(`${name} cpu.usage`, without('unsupported'));
-      host.history.set(`${name} memory.working_set`, without('unsupported'));
+    for (const signal of WHOLE) {
+      hour('web', signal, without('unsupported'));
     }
 
     expect(section(sections().get(), 'history')).toMatchObject({ kind: 'chart', title: 'Last hour', needsSource: 'metrics' });
+  });
+
+  it('keeps the numbers it drew until those of the new Pods arrive', () => {
+    answers('a', 0.1, 40 * MIB);
+    answers('b', 0.2, 50 * MIB);
+    answers('c', 0.05, 30 * MIB);
+    const { result, rerender } = renderHook(() => useWorkloadSections('Deployment', { graph: undefined, pluginID: 'kubernetes', shown: DEPLOYMENT, record: DEPLOYMENT, target: undefined }));
+    host.current.clear();
+    host.waiting = true;
+    host.pods = [...host.pods as HostRecord[], pod('d', 'web-new')];
+    rerender();
+
+    expect(usage(result.current.sections)).toMatchObject({ title: 'Usage now · 3 Pods', items: [{ value: '350 mCPU' }, { value: '120 MiB' }] });
+  });
+
+  it('marks what it shows as not live while live metrics are off', () => {
+    answers('a', 0.1, 40 * MIB);
+    host.off = true;
+    expect(usage(sections().get())).toMatchObject({ title: 'Usage now · 1 of 3 Pods · live metrics off' });
+  });
+
+  it('says which of the two is missing: a request and a limit nowhere, or not everywhere', () => {
+    const bare = (name: string, containers: object[]) => hostRecord({ metadata: { name, namespace: 'shop', uid: uid(name), ownerReferences: owned('ReplicaSet', 'web-new') }, spec: { nodeName: 'worker', containers }, status: { phase: 'Running' } }, undefined, 'k8s:/pods');
+    host.pods = [bare('a', [{ name: 'app' }])];
+    answers('a', 0.1, 40 * MIB);
+    expect(usage(sections().get())).toMatchObject({ items: [{ note: 'No request or limit.' }, { note: 'No request or limit.' }] });
+    cleanup();
+    host.pods = [bare('a', [{ name: 'app', resources }, { name: 'log' }])];
+    expect(usage(sections().get())).toMatchObject({ items: [{ note: 'Not every container has a request or limit.' }, { note: 'Not every container has a request or limit.' }] });
+  });
+
+  it('says that the ReplicaSets may not be listed, without which no Pod is known to be the Deployment\'s', () => {
+    host.phase = 'denied';
+    host.untold = 'ReplicaSets';
+    host.sets = [];
+    expect(section(sections().get(), 'usage')).toMatchObject({ kind: 'kv', rows: [{ cell: { text: 'You may not list the ReplicaSets.' } }] });
   });
 
   it('asks the current values as often as the cluster renews them', () => {
@@ -176,6 +257,24 @@ describe('CPU and memory on the page of a workload', () => {
 });
 
 describe('the rollout on the page of a Deployment', () => {
+  it('counts no Pod that has failed or ended: it is not one that is not ready', () => {
+    host.phase = 'ready';
+    host.sets = [set('web-new', 4, 3)];
+    host.pods = [pod('a', 'web-new'), pod('b', 'web-new'), pod('c', 'web-new'), pod('evicted', 'web-new', { ready: false, phase: 'Failed' }), pod('done', 'web-new', { ready: false, phase: 'Succeeded' })];
+
+    expect(section(sections().get(), 'rollout')).toMatchObject({ parts: [{ label: 'Ready', value: 3 }], max: 3 });
+  });
+
+  it('gives no green tick to a current ReplicaSet whose Pods are not ready', () => {
+    host.sets = [{ ...set('web-new', 4, 0) }, set('web-old', 3, 1)];
+    host.pods = [];
+    const stuck = hostRecord({ metadata: { name: 'web-new', namespace: 'shop', uid: uid('web-new'), annotations: { 'deployment.kubernetes.io/revision': '4' }, ownerReferences: [{ kind: 'Deployment', name: 'web', uid: uid('web'), controller: true }] }, spec: { replicas: 1 }, status: { replicas: 1 } }, undefined, 'k8s:apps/replicasets');
+    host.sets = [stuck, set('web-old', 3, 1)];
+    const found = section(sections().get(), 'replicasets');
+
+    expect(found?.kind === 'table' && found.columns[2]!.cell(found.rows[0]!)).toEqual({ kind: 'status', label: 'Current', role: 'progress' });
+  });
+
   beforeEach(() => {
     host.phase = 'ready';
     host.current.clear();

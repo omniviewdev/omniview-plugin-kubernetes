@@ -9,11 +9,13 @@ import { useWorkloadObjects } from './useWorkloadObjects';
 
 // What the page of a workload says of its Pods: how the rollout stands, and what they use between them.
 
-/** A Pod that uses something: one that has a node and has neither succeeded nor failed. */
-function runs(body: unknown): boolean {
+/** A Pod that has neither succeeded nor failed: one that is, or is to be, at work. An evicted one is not a Pod that is not ready. */
+function lives(body: unknown): boolean {
   const phase = text(member(member(body, 'status'), 'phase'));
-  return phase !== 'Succeeded' && phase !== 'Failed' && text(member(member(body, 'spec'), 'nodeName')) !== undefined;
+  return phase !== 'Succeeded' && phase !== 'Failed';
 }
+/** A Pod that uses something: one at work that has a node. */
+const runs = (body: unknown): boolean => lives(body) && text(member(member(body, 'spec'), 'nodeName')) !== undefined;
 
 export function useWorkloadSections(kind: WorkloadKind, { pluginID, shown, resolve }: KindSectionsInput): KindSections {
   const namespace = text(member(member(shown?.record.body, 'metadata'), 'namespace'));
@@ -28,15 +30,18 @@ export function useWorkloadSections(kind: WorkloadKind, { pluginID, shown, resol
     const owners = new Set(kind === 'Deployment' ? sets.map((set) => uidOf(set)) : [uid]);
     const pods = read.pods.filter((pod) => {
       const by = controllerOf(pod);
-      return by !== undefined && owners.has(by);
+      return by !== undefined && owners.has(by) && lives(pod.record.body);
     });
     return { sets, pods, running: pods.filter((pod) => runs(pod.record.body)) };
   }, [kind, read.phase, read.pods, read.sets, uid]);
-  const usage = useWorkloadUsage(pluginID, owned?.running);
+  const untold = read.untold === undefined ? undefined : read.phase === 'denied' ? `You may not list the ${read.untold}.` : `The ${read.untold} could not be read.`;
+  const usage = useWorkloadUsage(pluginID, kind, shown, untold === undefined ? owned?.running : null, untold);
   const [all, setAll] = useState(false);
-  if (shown === undefined || read.phase === 'denied' || read.phase === 'failed') {
-    const words = read.phase === 'denied' ? 'You may not list the Pods.' : 'The Pods could not be read.';
-    return { sections: shown === undefined ? [] : [{ id: 'usage', kind: 'kv', title: 'Usage now', priority: 12, rows: [{ id: 'usage', label: 'CPU and memory', cell: { kind: 'text', text: words } }] }] };
+  if (shown === undefined) {
+    return { sections: [] };
+  }
+  if (untold !== undefined) {
+    return { sections: usage };
   }
 
   const rollout = rolloutSection(kind, shown, owned?.pods, owned?.sets ?? []);

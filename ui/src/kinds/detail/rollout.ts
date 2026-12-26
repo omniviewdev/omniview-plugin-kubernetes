@@ -73,12 +73,12 @@ export function rolloutSection(kind: WorkloadKind, workload: HostRecord, pods: r
   };
 }
 
-type SetRow = { readonly key: string; readonly revision: string; readonly name: string; readonly current: boolean; readonly ready: number; readonly replicas: number; readonly empty: boolean; readonly createdAt: number; readonly to: ReturnType<Resolve> | undefined };
+type SetRow = { readonly key: string; readonly revision: string; readonly name: string; readonly current: boolean; readonly whole: boolean; readonly ready: number; readonly replicas: number; readonly empty: boolean; readonly createdAt: number; readonly to: ReturnType<Resolve> | undefined };
 
 const columns = (): DetailTableSection<SetRow>['columns'] => [
   { id: 'revision', header: 'Revision', width: 90, cell: ({ revision }) => ({ kind: 'text', text: revision }) },
   { id: 'name', header: 'ReplicaSet', cell: ({ name, to }) => (to === undefined ? { kind: 'text', text: name } : { kind: 'ref', text: name, to }) },
-  { id: 'state', header: 'State', width: 120, cell: ({ current }) => (current ? { kind: 'status', label: 'Current', role: 'healthy' } : { kind: 'text', text: 'Old' }) },
+  { id: 'state', header: 'State', width: 120, cell: ({ current, whole }) => (current ? { kind: 'status', label: 'Current', role: whole ? 'healthy' : 'progress' } : { kind: 'text', text: 'Old' }) },
   { id: 'pods', header: 'Pods ready', width: 110, align: 'end', cell: ({ ready: up, replicas }) => ({ kind: 'text', text: replicas === 0 ? '0' : `${up}/${replicas}` }) },
   { id: 'age', header: 'Age', width: 80, align: 'end', cell: ({ createdAt }) => (Number.isFinite(createdAt) ? { kind: 'age', at: createdAt } : { kind: 'none' }) },
 ];
@@ -103,6 +103,8 @@ export function replicaSetsSection(workload: HostRecord, sets: readonly HostReco
         revision: annotation(set, REVISION) ?? '',
         name,
         current,
+        // Every Pod that it has, or is to have, is ready.
+        whole: count(member(status, 'readyReplicas')) >= Math.max(replicas, count(member(member(set.record.body, 'spec'), 'replicas'))),
         ready: count(member(status, 'readyReplicas')),
         replicas,
         empty: !current && replicas === 0 && count(member(member(set.record.body, 'spec'), 'replicas')) === 0,
