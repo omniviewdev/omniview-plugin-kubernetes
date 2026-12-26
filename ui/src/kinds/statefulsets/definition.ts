@@ -115,7 +115,7 @@ export const statefulSetDefinition: KindDefinition<StatefulSetRow> = {
     secondaryTab: workloadPermissionsTab,
     hostDelete: true,
     // Logs reads the pods the StatefulSet controls, through the host's Logs tool: the page's own command, which a StatefulSet with no pod cannot press (`../../logs/workload`). Forward port forwards a port its Pod template declares to one of those pods (`../../forward/workload`).
-    useSections: workloadSections('StatefulSet', workloadProblem({ kind: 'StatefulSet', wanted: replicasWanted, broken: (spec, status) => (count(member(status, 'readyReplicas')) ?? 0) < replicasWanted(spec), faults: () => undefined })),
+    useSections: workloadSections('StatefulSet', workloadProblem({ kind: 'StatefulSet', row: statefulSetRow, wanted: replicasWanted, broken: (spec, status) => (count(member(status, 'readyReplicas')) ?? 0) < replicasWanted(spec), faults: () => undefined })),
     useSessions: workloadSessions({ kind: () => statefulSetDefinition, podCounts: statefulSetPodCounts, running: statefulSetPodCounts, template: readTemplate }),
   },
 };

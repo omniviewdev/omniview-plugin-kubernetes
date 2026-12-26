@@ -174,6 +174,7 @@ export const jobDefinition: KindDefinition<JobRow> = {
     // (`../../forward/workload`): the pods a finished Job made have logs to read and nothing to forward to.
     useSections: workloadProblem({
       kind: 'Job',
+      row: jobRow,
       wanted: (spec) => count(member(spec, 'parallelism')) ?? 1,
       // A Job that completed is done, and one whose Pods run as they should is well, whatever failed on the way.
       broken: (_spec, status) => {

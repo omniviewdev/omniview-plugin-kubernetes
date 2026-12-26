@@ -127,6 +127,7 @@ export const deploymentDefinition: KindDefinition<DeploymentRow> = {
     // Logs reads the pods the Deployment controls, through the host's Logs tool: the page's own command, which a Deployment with no pod cannot press (`../../logs/workload`). Forward port forwards a port its Pod template declares to one of those pods (`../../forward/workload`).
     useSections: workloadSections('Deployment', workloadProblem({
       kind: 'Deployment',
+      row: deploymentRow,
       wanted: replicasWanted,
       // Also a rollout that is stuck beside old Pods that are ready.
       broken: (spec, status) => (count(member(status, 'readyReplicas')) ?? 0) < replicasWanted(spec) || (count(member(status, 'unavailableReplicas')) ?? 0) > 0,

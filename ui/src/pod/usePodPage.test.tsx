@@ -950,6 +950,8 @@ describe('the crash row of the Pod page', () => {
     const overview = page.result.current.source.view?.tabs.overview;
     const problem = (overview?.kind === 'overview' ? overview.sections.find((section) => section.id === 'problem') : undefined) as { rows: ReadonlyArray<{ readonly detail?: string }> };
     expect(problem.rows).toMatchObject([{ word: 'CrashLoopBackOff', subject: 'app', detail: 'panic: DATABASE_URL is not set' }]);
-    expect(openLogSession.mock.calls.at(-1)![0]).toMatchObject({ follow: false, previous: true });
+    // It waits to start again: the log under its name is that of the run that ended.
+    expect(openLogSession.mock.calls.at(-1)![0]).toMatchObject({ follow: false });
+    expect(openLogSession.mock.calls.at(-1)![0]).not.toMatchObject({ previous: true });
   });
 });
