@@ -65,6 +65,8 @@ function notAdded(outcome: ActionOutcome, mode: DebugMode): string | undefined {
     case 'denied':
       return 'The debug container was not added: it was not approved.';
     case 'error':
+      // A rule's refusal is told in the backend's sentence (`pod_debug.go`): who refused, and no missing right.
+      if (outcome.code === 'INVALID_INPUT') return outcome.message;
       return outcome.code === 'UNSUPPORTED' ? NOT_ALLOWED[mode] : NOT_ADDED[outcome.code ?? ''] ?? UNKNOWN_OUTCOME;
   }
 }

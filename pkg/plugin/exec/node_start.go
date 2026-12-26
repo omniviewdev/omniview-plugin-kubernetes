@@ -2,6 +2,7 @@ package exec
 
 import (
 	"errors"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -52,9 +53,16 @@ func createLine(err error, namespace, image string) string {
 	return "Did not start · " + image
 }
 
+// statusReason is a reason of a Pod's status that is a word, and not a text.
+var statusReason = regexp.MustCompile(`^[A-Za-z0-9.]{1,63}$`)
+
 // podStart reads what the Pod says about its start: a label once it cannot start, or the container once that runs. Exit 127 with nsenter
 // saying "/bin/bash" is a node without it; the message is the log's tail, which terminationMessagePolicy FallbackToLogsOnError puts there.
 func podStart(pod *corev1.Pod, image string) (label string, running *corev1.ContainerStatus) {
+	// A Pod that the node did not take, or took back, says why in one word of the kubelet's (OutOfcpu, NodeAffinity, Evicted). The message beside it is free text.
+	if pod.Status.Phase == corev1.PodFailed && statusReason.MatchString(pod.Status.Reason) {
+		return "Did not start · " + pod.Status.Reason, nil
+	}
 	for _, c := range pod.Status.ContainerStatuses {
 		switch t, w := c.State.Terminated, c.State.Waiting; {
 		case t != nil && t.ExitCode == 127 && strings.Contains(t.Message, "/bin/bash"):

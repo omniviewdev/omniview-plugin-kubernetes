@@ -15,6 +15,7 @@ import (
 
 	"github.com/distribution/reference"
 
+	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/debugwait"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
@@ -216,7 +217,8 @@ func debugStartDescriptor(action string) sdkaction.Descriptor {
 	text := func(description string) sdkaction.SchemaProperty {
 		return sdkaction.SchemaProperty{Type: sdkaction.SchemaString, MinLength: new(uint64(1)), Description: description}
 	}
-	// A write with a question is a yes or a no. A destructive action makes the person type the Pod's name, which is kept for root.
+	// The Pod page's form is the yes, so its run asks nothing more. A run that is asked about apart (an automation, a burst) has a yes or a no for a write; root is destructive,
+	// and has the Pod's name typed.
 	label, order, effect := "Debug container", int32(20), sdkaction.EffectWrite
 	title := "Add a debug container to pod {name}?"
 	message := "Access: Restricted. The image and the target container are listed with this question. The new container shares the Pod's network and sees the target's processes. It cannot be removed: it stays in the Pod until the Pod ends."
@@ -277,10 +279,17 @@ func (p *PodResourcer) startDebug(ctx context.Context, client *clients.ClientSet
 	return resource.Value{}, refusal
 }
 
-// debugStartRefusal says why a debug container was not added, in words of its own: the server's can name anything.
+// debugStartRefusal says why a debug container was not added, in words of its own: the server's can name anything. A refusal that is no matter of a right is told by the rule of
+// every refusal (diag/sentence.go), under INVALID_INPUT, whose sentence the page shows as it is.
 func debugStartRefusal(action string, err error) *resource.ResourceOperationError {
 	code, words := "PROVIDER_ERROR", "The debug container may not have been added. Check the Pod before you try again."
 	var known *resource.ResourceOperationError
+	var status apierrors.APIStatus
+	var said metav1.Status
+	if errors.As(err, &status) {
+		said = status.Status()
+	}
+	denial, denied := diag.Refuser(said.Message)
 	switch {
 	case errors.Is(err, errRootOnNodeProcesses):
 		code, words = "UNSUPPORTED", "This Pod shares the node's processes: root here would be root on the node."
@@ -295,6 +304,10 @@ func debugStartRefusal(action string, err error) *resource.ResourceOperationErro
 			refused = "a debug container in this Pod."
 		}
 		code, words = "UNSUPPORTED", fmt.Sprintf("This namespace enforces the %q Pod Security standard, which does not allow %s", level, refused)
+	case denied && (said.Code == 400 || said.Code == 403 || said.Code == 422):
+		code, words = "INVALID_INPUT", denial
+	case said.Code == 403 && diag.RuleRefusal(said.Message):
+		code, words = "INVALID_INPUT", diag.OwnSentence(said.Message, diag.RefusedRequest, diag.KnownForbidden, diag.PodSecurityForm)
 	case apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err):
 		code, words = "FORBIDDEN", "You may not add a debug container to this Pod. It needs update on pods/ephemeralcontainers, and the cluster's policy must allow it."
 	case apierrors.IsNotFound(err):
