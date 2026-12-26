@@ -139,6 +139,7 @@ func buildResourceKubeClients(ctx context.Context, kubeconfigPath, kubeContext s
 	}
 	apiServer.Path = strings.TrimSuffix(path.Join("/", apiServer.Path), "/")
 	streamingHTTP := *client
+	streamingHTTP.Transport = &seenTransport{base: client.Transport}
 	streamingClientset, err := kubernetes.NewForConfigAndClient(config, &streamingHTTP)
 	if err != nil {
 		return nil, err

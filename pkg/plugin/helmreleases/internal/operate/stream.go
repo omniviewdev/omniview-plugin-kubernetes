@@ -12,6 +12,7 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 )
 
 // Event is what the caller of a change is told: that it was taken, how far it is, and once how it ended.
@@ -213,6 +214,8 @@ func (r *Run) tellsLast(out chan<- Event, end Event) error {
 	case <-time.After(lastFor):
 	}
 	switch {
+	case end.Type == sdkaction.EventUnknown:
+		return writeoutcome.Unknown(end.Error)
 	case end.Error != nil:
 		return end.Error
 	case end.Type == sdkaction.EventCancelled:

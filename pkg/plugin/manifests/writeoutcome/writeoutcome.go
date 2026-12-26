@@ -1,7 +1,8 @@
 // Package writeoutcome says whether a write that ended in an error may have been made.
 //
 // A host tells a person that nothing changed where an error is the cluster's refusal, so only the cluster's own answer that
-// it did not make the write leaves an error unmarked. A mark that is forgotten costs a person a false "nothing changed".
+// it did not make the write proves it (plugin-sdk, WriteRefused), and all else that a write ends with is marked as of an
+// unknown outcome. A mark that is forgotten costs a person a false "nothing changed".
 // It is under manifests so that the Helm module, which imports nothing else of the plugin, says it the same way.
 package writeoutcome
 
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 
+	sdk "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
@@ -49,11 +51,15 @@ func TwoBudgets(err error) bool {
 	return errors.As(err, &status) && status.Status().Code == http.StatusInternalServerError && strings.HasPrefix(status.Status().Message, "This pod has more than one PodDisruptionBudget")
 }
 
-// Mark is the error that a write ended with, as err words it: it is marked as of an unknown outcome unless raw, what the
-// client answered the write with, is the cluster's refusal.
+// Mark is the error that a write ended with, as err words it, where the handler had written nothing before it: the refusal
+// of a second write proves nothing of the first. Where raw, what the client answered the write with, is the cluster's
+// refusal, the error carries the proof that nothing was written; else it is marked as of an unknown outcome.
 func Mark(raw, err error) error {
-	if err == nil || Refused(raw) {
-		return err
+	switch {
+	case err == nil:
+		return nil
+	case Refused(raw):
+		return sdk.WriteRefused(err)
 	}
 	return Unknown(err)
 }
