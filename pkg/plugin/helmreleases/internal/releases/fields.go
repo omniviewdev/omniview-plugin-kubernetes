@@ -82,7 +82,9 @@ func (c Comparison) Object() map[string]any {
 
 // opened is one stored revision with its bodies. It never leaves this package.
 type opened struct {
-	row       Release
+	row Release
+	// uid is that of the object that holds the record.
+	uid       string
 	record    record
 	documents map[part][]manifests.Entry
 	order     []part
@@ -105,7 +107,7 @@ func (r *Reader) openRevision(ctx context.Context, k Key, revision int) (opened,
 		return opened{}, fmt.Errorf("revision %d: %w", revision, ErrMissing)
 	}
 	row, body := project(s, maxExpanded)
-	out := opened{row: row, documents: make(map[part][]manifests.Entry)}
+	out := opened{row: row, uid: string(s.mark.uid), documents: make(map[part][]manifests.Entry)}
 	if row.Status == statusUnreadable || json.Unmarshal(body, &out.record) != nil {
 		problem := fmt.Sprintf("Revision %d could not be read.", revision)
 		out.row.Status, out.unidentified, out.manifestProblem, out.valuesProblem = statusUnreadable, true, problem, problem

@@ -34,7 +34,7 @@ type loan struct {
 	owner  *Client
 	// from is the connection that lends.
 	from string
-	// to is the one release, in the one connection, that may use it.
+	// to is the one release, in the one connection, that may use it. Without a release it is for a new one there.
 	to      borrower
 	expires limit.Limit
 }
@@ -110,9 +110,9 @@ func besideDescriptors() []sdkaction.Descriptor {
 		}
 	}
 	return []sdkaction.Descriptor{
-		read(lendAction, 190, "Lend a revision", "Let one other release be compared with the deployed revision of this one, for ten minutes. Answers a ticket and nothing of the release.",
-			[]string{"connection", "namespace", "name"}, map[string]sdkaction.SchemaProperty{
-				"connection": text("The connection of the other release."), "namespace": text("Its namespace."), "name": text("Its name."),
+		read(lendAction, 190, "Lend a revision", "Let one other release be compared with the deployed revision of this one, or a new one be made after it, for ten minutes. Answers a ticket and nothing of the release.",
+			[]string{"connection"}, map[string]sdkaction.SchemaProperty{
+				"connection": text("The connection of the other release."), "namespace": text("Its namespace. Left out for a new release."), "name": text("Its name. Left out for a new release."),
 			}),
 		read(besideAction, 200, "Compare with another release", "Compare the deployed revision with that of another release, field by field. Values that can be secret are hidden.",
 			[]string{"ticket"}, map[string]sdkaction.SchemaProperty{"ticket": text("What the other release answered when it was asked to lend.")}),
@@ -121,7 +121,8 @@ func besideDescriptors() []sdkaction.Descriptor {
 
 func (c *Client) lend(ctx context.Context, connection string, k releases.Key, input map[string]resource.Value) (map[string]any, error) {
 	to := borrower{input["connection"].String, releases.Key{Namespace: input["namespace"].String, Name: input["name"].String}}
-	if to.connection == "" || to.key.Namespace == "" || to.key.Name == "" {
+	// Without a release the ticket is for a new one, which has no name yet: see copyOf.
+	if to.connection == "" || (to.key.Namespace == "") != (to.key.Name == "") {
 		return nil, resource.NewError("INVALID_INPUT", "Choose the other release.")
 	}
 	what, err := c.reader.Running(ctx, k)
@@ -132,7 +133,28 @@ func (c *Client) lend(ctx context.Context, connection string, k releases.Key, in
 }
 
 func (c *Client) compareWith(ctx context.Context, connection string, k releases.Key, ticket string) (map[string]any, error) {
-	it, err := c.loans.of(ticket, borrower{connection, k})
+	var found releases.Comparison
+	it, err := c.borrow(ctx, borrower{connection, k}, ticket, func(theirs, own context.Context, one releases.One) error {
+		running, err := c.reader.Running(own, k)
+		if err == nil {
+			found, err = releases.Beside(theirs, own, one, running)
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	answer := found.Object()
+	delete(answer, "notesDiffer") // Notes name the release and its hosts.
+	answer["ownNames"] = found.Own.Answer()
+	answer["with"] = map[string]any{"namespace": it.what.Key.Namespace, "name": it.what.Key.Name}
+	return answer, nil
+}
+
+// borrow reads through the connection that lent a revision, and holds it until the answer is made. theirs is the context of that
+// connection, and own that of this one. Both end when either is closed.
+func (c *Client) borrow(ctx context.Context, to borrower, ticket string, read func(theirs, own context.Context, one releases.One) error) (*loan, error) {
+	it, err := c.loans.of(ticket, to)
 	if err != nil {
 		return nil, err
 	}
@@ -148,15 +170,10 @@ func (c *Client) compareWith(ctx context.Context, connection string, k releases.
 	defer context.AfterFunc(ctx, cancel)()
 	own, end := context.WithCancel(ctx)
 	defer end()
-	var found releases.Comparison
 	var ours error
-	// Until the answer is made both connections are held. If the first one is being closed, this ends, and there is no answer.
 	err = it.owner.from.Lease(theirs, func(theirs context.Context) error {
 		defer context.AfterFunc(theirs, end)()
-		running, err := c.reader.Running(own, k)
-		if err == nil {
-			found, err = releases.Beside(theirs, own, it.what, running)
-		}
+		err := read(theirs, own, it.what)
 		if theirs.Err() == nil {
 			ours = err
 		}
@@ -165,20 +182,15 @@ func (c *Client) compareWith(ctx context.Context, connection string, k releases.
 	var other *releases.OtherError
 	switch {
 	case err == nil:
+		return it, nil
 	case ctx.Err() != nil:
 		return nil, ctx.Err()
 	case errors.As(ours, &other):
 		return nil, ofOther(it.what.Key, other.Err)
 	case ours != nil:
 		return nil, ours
-	default: // The connection ended, or it is another one now.
-		return nil, errLoan
 	}
-	answer := found.Object()
-	delete(answer, "notesDiffer") // Notes name the release and its hosts.
-	answer["ownNames"] = found.Own.Answer()
-	answer["with"] = map[string]any{"namespace": it.what.Key.Namespace, "name": it.what.Key.Name}
-	return answer, nil
+	return nil, errLoan // The connection ended, or it is another one now.
 }
 
 // ofOther says why the first release was not read. The action is one of the second connection, so a refusal of the first one must

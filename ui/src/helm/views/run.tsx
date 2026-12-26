@@ -140,9 +140,9 @@ function LeftOver({ run, act }: { readonly run: LiveRun; readonly act: RunAct })
 }
 /** What to do after a change that did not succeed. An install that failed keeps its name: an uninstall frees it, and an upgrade goes on from there. */
 function Again({ run, act }: { readonly run: LiveRun; readonly act: RunAct }) {
-  const { operation, to, record } = run;
+  const { operation, to, record, options } = run;
   if (operation === 'install' && !record) return <Button size="compact" icon="plus" onClick={() => { act.again(run); }}>Install again…</Button>;
-  if (operation === 'install') return <><Button size="compact" icon="arrow-up" onClick={act.upgrade}>Upgrade…</Button><Button size="compact" icon="trash" tone="danger" onClick={act.uninstall}>Uninstall…</Button></>;
+  if (operation === 'install') return <>{options.copyOf && <Button size="compact" icon="copy" onClick={() => { act.again(run); }}>Copy again…</Button>}<Button size="compact" icon="arrow-up" onClick={act.upgrade}>Upgrade…</Button><Button size="compact" icon="trash" tone="danger" onClick={act.uninstall}>Uninstall…</Button></>;
   if (operation === 'uninstall') return <Button size="compact" icon="refresh" onClick={act.uninstall}>Plan again…</Button>;
   return <Button size="compact" icon="refresh" onClick={() => { if (to === undefined) act.again(run); else act.review(to); }}>Plan again…</Button>;
 }

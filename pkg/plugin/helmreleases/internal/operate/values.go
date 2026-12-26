@@ -108,19 +108,12 @@ func (m *maker) merge(made *chart.Chart) (map[string]any, bool) {
 			r.formerDefaults = nil
 		}
 	}
-	if r.defaults, err = util.CoalesceValues(made, nil); err != nil {
-		r.defaults = clones(made.Values)
-	}
+	r.defaults = defaultsOf(made)
 	for _, d := range made.Metadata.Dependencies {
 		if d != nil {
 			for path := range strings.SplitSeq(d.Condition, ",") {
 				r.switches = append(r.switches, strings.TrimSpace(path))
 			}
-		}
-		if d != nil && d.Alias != "" {
-			below, _ := r.defaults[d.Name].(map[string]any)
-			above, _ := r.defaults[d.Alias].(map[string]any)
-			r.defaults[d.Alias] = util.CoalesceTables(orEmpty(clones(above)), clones(below))
 		}
 	}
 	r.Edited = len(leavesOf(edit))
@@ -158,6 +151,22 @@ func (m *maker) merge(made *chart.Chart) (map[string]any, bool) {
 	}
 	r.config = config
 	return config, true
+}
+
+// defaultsOf are the values that a chart states, with those of its subcharts under the names that they have here.
+func defaultsOf(made *chart.Chart) map[string]any {
+	out, err := util.CoalesceValues(made, nil)
+	if err != nil {
+		out = clones(made.Values)
+	}
+	for _, d := range made.Metadata.Dependencies {
+		if d != nil && d.Alias != "" {
+			below, _ := out[d.Name].(map[string]any)
+			above, _ := out[d.Alias].(map[string]any)
+			out[d.Alias] = util.CoalesceTables(orEmpty(clones(above)), clones(below))
+		}
+	}
+	return out
 }
 
 func partsOf(c *chart.Chart) []string {

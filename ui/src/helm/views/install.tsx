@@ -1,5 +1,5 @@
 import { Button, Field, ListRows, SectionCard, TextInput, Toggle } from '@omniviewdev/kit';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 
 import { namespaceFault, nameFault } from './choice';
 import type { ReleaseName } from './facts';
@@ -28,32 +28,34 @@ type NamesProps = TakenAct & {
 };
 /** The name and the namespace. The plan says whether they are free and there. */
 export function Names({ release: { name, namespace }, change, plan, options, choose, ...act }: NamesProps) {
-  const wrongName = nameFault(name), wrongSpace = namespaceFault(namespace), { taken, space } = plan ?? {};
+  // A field says what is wrong with it once the person was in it. Until then the button says why it waits.
+  const [been, setBeen] = useState({ name: false, namespace: false }), wrongName = been.name ? nameFault(name) : undefined, faulty = namespaceFault(namespace), wrongSpace = been.namespace ? faulty : undefined, { taken, space } = plan ?? {};
   // A namespace that is missing stays a question until the person says that it is to be made, and the switch stays to take that back.
-  const asks = !wrongSpace && (space === 'missing' || (options.createNamespace === true && space === undefined));
+  const asks = !faulty && (space === 'missing' || (options.createNamespace === true && space === undefined));
   return <div className={styles.names}>
     <Field label="Name" layout="stacked" lane message={wrongName ? { kind: 'error', text: wrongName } : taken ? { kind: 'error', text: `Taken, ${takenWord(taken)}` } : undefined}
-    ><TextInput width="fill" mono value={name} invalid={wrongName !== undefined || taken !== undefined} onValueChange={next => { change({ name: next.trim() }); }} /></Field>
+    ><TextInput width="fill" mono value={name} invalid={wrongName !== undefined || taken !== undefined} onBlur={() => { setBeen(last => ({ ...last, name: true })); }} onValueChange={next => { setBeen(last => ({ ...last, name: true })); change({ name: next.trim() }); }} /></Field>
     <Field label="Namespace" layout="stacked" lane message={wrongSpace ? { kind: 'error', text: wrongSpace } : space === 'terminating' || (space === 'missing' && !options.createNamespace) ? { kind: 'error', text: spaces[space]! } : undefined}
-    ><TextInput width="fill" mono value={namespace} invalid={wrongSpace !== undefined || space === 'terminating' || (space === 'missing' && !options.createNamespace)} onValueChange={next => { change({ namespace: next.trim() }); }} /></Field>
+    ><TextInput width="fill" mono value={namespace} invalid={wrongSpace !== undefined || space === 'terminating' || (space === 'missing' && !options.createNamespace)} onBlur={() => { setBeen(last => ({ ...last, namespace: true })); }} onValueChange={next => { setBeen(last => ({ ...last, namespace: true })); change({ namespace: next.trim() }); }} /></Field>
     {(taken !== undefined || asks) && <><div>{taken && !wrongName && <TakenWay taken={taken} act={act} />}</div>
       {asks && <Field label="Create namespace" layout="line"><Toggle checked={options.createNamespace === true} onCheckedChange={createNamespace => { choose({ createNamespace }); }} /></Field>}</>}
   </div>;
 }
 
-type InstallProps = Omit<ReviewProps<InstallPlan>, 'act'> & { readonly act: ReviewProps<InstallPlan>['act'] & TakenAct; readonly steps: ReactNode; readonly instead?: ReactNode; readonly fix: (id: string) => ReactNode; readonly toValues: ReactNode };
+type InstallProps = Omit<ReviewProps<InstallPlan>, 'act'> & { readonly act: ReviewProps<InstallPlan>['act'] & TakenAct; readonly steps: ReactNode; readonly instead?: ReactNode; /** The values that came from another release. */ readonly copied?: ReactNode; /** What the page is called where it is about a copy. */ readonly title?: string | undefined; readonly fix: (id: string) => ReactNode; readonly toValues: ReactNode };
 /** The last step of an install. Everything in it is new, so it says how far that reaches. */
 export function InstallReview(given: InstallProps) {
-  const { facts: { release }, standing: { plan, making }, options: asked, act, fix, toValues } = given, options = plan && !making ? plan.options : asked;
+  const { facts: { release }, standing: { plan, making }, options: asked, act, fix, toValues, copied, title } = given, options = plan && !making ? plan.options : asked;
   const way = (id: string) => id === 'name' ? <>{plan?.taken && <TakenWay taken={plan.taken} act={act} />}{toValues}</>
     : id === 'namespace' ? plan?.space === 'missing' ? <Button size="compact" icon="plus" onClick={() => { act.change({ createNamespace: true }); }}>Create namespace</Button> : toValues : fix(id === 'crds' || id === 'served' ? 'chart' : id);
   const stays = plan?.fallback?.stays ?? [];
-  return <ChangeReview {...given} fix={way} about={aboutIn(plan)} words={{ noun: 'install', title: `Install ${release.name}`, crumb: 'Install', icon: 'plus', start: 'Install' }}
+  return <ChangeReview {...given} fix={way} about={aboutIn(plan)} words={{ noun: 'install', title: title ?? `Install ${release.name}`, crumb: title ? 'Copy' : 'Install', icon: title ? 'copy' : 'plus', start: 'Install' }}
     failures={[{ value: 'leave', label: 'Keep as is' }, { value: 'uninstall', label: 'Uninstall' }]}
     more={<>
       {(plan ? plan.space === 'missing' : options.createNamespace) && <Field label="Create namespace" layout="line"><Toggle checked={options.createNamespace === true} onCheckedChange={createNamespace => { act.change({ createNamespace }); }} /></Field>}
       {plan?.crds.some(({ state }) => state === 'missing') && <Field label="Install CRDs" layout="line"><Toggle checked={!options.skipCrds} onCheckedChange={install => { act.change({ skipCrds: !install }); }} /></Field>}
     </>}>
+    {copied}
     {plan && <><ChartLine plan={plan} copy={act.copy} /><Definitions crds={plan.crds} meta="Cluster-wide" />
       {stays.length > 0 && <SectionCard title="Kept on uninstall" count={stays.length}><ListRows label="Kept on uninstall" rows={stays.map(name => ({ id: name, title: name.replace('/', ' ') }))} /></SectionCard>}</>}
   </ChangeReview>;

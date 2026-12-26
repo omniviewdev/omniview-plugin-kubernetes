@@ -7,7 +7,7 @@ import { fleetPages } from './fleet/pages';
 import type { PodEvidenceOptions, PodEvidenceRead, ObjectTaskProps, SecretKeysProps } from './host';
 import { Install } from './installPage';
 import { Release, Releases, type ReleaseProps } from './pages';
-import { INSTALL_PAGE, RECOVERY_PAGE, RELEASE_PAGE, RELEASE_VISUAL, RELEASES_PAGE, ROLLBACK_PAGE, RUN_PAGE, UNINSTALL_PAGE, UPGRADE_PAGE } from './releases';
+import { COPY_PAGE, INSTALL_PAGE, RECOVERY_PAGE, RELEASE_PAGE, RELEASE_VISUAL, RELEASES_PAGE, ROLLBACK_PAGE, RUN_PAGE, UNINSTALL_PAGE, UPGRADE_PAGE } from './releases';
 import { SOURCES_PAGE } from './sources/facts';
 import { Sources } from './sources/page';
 import { Upgrade } from './upgradePage';
@@ -46,7 +46,9 @@ export function helmPages(objectTarget: ObjectTarget, objectVisual: ObjectVisual
     Body: ({ context }: { readonly context: CustomPageContextV1 }) => <Page key={keyOf(context, 'namespace', 'name', 'to', 'source', 'mark', 'chart', 'version', 'digest')} context={context} objectTarget={objectTarget} objectVisual={objectVisual} />,
   });
   // An install is about no release yet. What a person chose for it stays while the other parameters change. Another chart in the address is another install, so the title and the plan are always of the same one.
-  const install: CustomPageV1 = { kind: 'custom', scope: 'connection', title: 'Install chart', icon: 'plus', layout: 'frame', Body: ({ context }: { readonly context: CustomPageContextV1 }) => <Install key={keyOf(context, 'reference', 'repository', 'hub', 'mark', 'chart', 'version', 'digest', 'again')} context={context} objectTarget={objectTarget} objectVisual={objectVisual} /> };
+  const install: CustomPageV1 = { kind: 'custom', scope: 'connection', title: 'Install chart', icon: 'plus', layout: 'frame', Body: ({ context }: { readonly context: CustomPageContextV1 }) => <Install key={keyOf(context, 'reference', 'repository', 'hub', 'mark', 'chart', 'version', 'digest', 'again', 'fromCluster', 'fromNamespace', 'fromName')} context={context} objectTarget={objectTarget} objectVisual={objectVisual} /> };
+  // A copy is an install too. Its tab says of which release it is, as the address does.
+  const copy: CustomPageV1 = { ...install, title: 'Copy release', icon: 'copy', definition: { kind: 'Copy', tile: { icon: 'copy', tone: 'blue' }, identity: { name: 'copy' }, list: { page: RELEASES_PAGE, label: 'Helm releases' } } };
   const sources: CustomPageV1 = { kind: 'custom', scope: 'plugin', title: 'Chart sources', icon: 'database', layout: 'pane', Body: ({ context }: { readonly context: CustomPageContextV1 }) => <Sources context={context} /> };
-  return { ...fleetPages, ...chartPages(objectVisual), [SOURCES_PAGE]: sources, [INSTALL_PAGE]: install, [RELEASES_PAGE]: releases, [RELEASE_PAGE]: release, [ROLLBACK_PAGE]: about('Rollback', 'Helm rollback', 'undo', RollbackReview), [UPGRADE_PAGE]: about('Upgrade', 'Helm upgrade', 'arrow-up', Upgrade), [UNINSTALL_PAGE]: about('Uninstall', 'Helm uninstall', 'trash', Uninstall), [RUN_PAGE]: about('Rollout', 'Helm rollout', 'activity', props => <Rollout {...props} PodEvidence={PodEvidence} />), [RECOVERY_PAGE]: about('Recovery', 'Helm recovery', 'undo', RecoveryReview) } as const;
+  return { ...fleetPages, ...chartPages(objectVisual), [SOURCES_PAGE]: sources, [INSTALL_PAGE]: install, [COPY_PAGE]: copy, [RELEASES_PAGE]: releases, [RELEASE_PAGE]: release, [ROLLBACK_PAGE]: about('Rollback', 'Helm rollback', 'undo', RollbackReview), [UPGRADE_PAGE]: about('Upgrade', 'Helm upgrade', 'arrow-up', Upgrade), [UNINSTALL_PAGE]: about('Uninstall', 'Helm uninstall', 'trash', Uninstall), [RUN_PAGE]: about('Rollout', 'Helm rollout', 'activity', props => <Rollout {...props} PodEvidence={PodEvidence} />), [RECOVERY_PAGE]: about('Recovery', 'Helm recovery', 'undo', RecoveryReview) } as const;
 }

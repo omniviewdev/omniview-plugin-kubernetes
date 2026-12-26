@@ -1,7 +1,8 @@
 import type { LinkedAddress, LinkTarget, PageLinkTarget } from '@omniviewdev/kit';
 
 import { PROVIDER } from '../host';
-import { INSTALL_PAGE, RELEASE_TYPE, UPGRADE_PAGE } from '../releases';
+import { copyTitle } from '../copying';
+import { COPY_PAGE, INSTALL_PAGE, RELEASE_TYPE, UPGRADE_PAGE } from '../releases';
 import type { Choice } from '../views/choice';
 import type { Params, ReleaseName } from '../views/facts';
 
@@ -12,7 +13,7 @@ import type { Params, ReleaseName } from '../views/facts';
 export type ChartRef = { readonly source: string; /** Tells the address of a repository, because another one can take its name. */ readonly mark?: string | undefined; readonly digest?: string | undefined; readonly name: string; readonly version: string };
 
 const REVIEW = 'helm:upgrade-review', INSTALL = 'helm:install-review';
-const installParams: readonly string[] = ['reference', 'repository', 'hub', 'mark', 'chart', 'version', 'digest'];
+const installParams: readonly string[] = ['reference', 'repository', 'hub', 'mark', 'chart', 'version', 'digest', 'fromCluster', 'fromNamespace', 'fromName'];
 const at = (plugin: string, connection: string, type: string, name: string, scope: Readonly<Record<string, string>>): LinkTarget =>
   ({ resource: { plugin, connection, reference: { address: { provider: PROVIDER, type, scope: Object.entries(scope).map(([dimension, value]) => ({ dimension, value })), id: name } } } });
 
@@ -29,7 +30,7 @@ export const installIn = (plugin: string, connection: string, name: string, para
 export function reviewTarget({ type, id, scope }: Pick<LinkedAddress, 'type' | 'id' | 'scope'>): PageLinkTarget | undefined {
   if (!id || (type !== REVIEW && type !== INSTALL)) return undefined;
   const params = Object.fromEntries(scope.map(({ dimension, value }) => [dimension, value]));
-  if (type === INSTALL) return Object.keys(params).every(key => installParams.includes(key)) ? { page: INSTALL_PAGE, params } : undefined;
+  if (type === INSTALL) return !Object.keys(params).every(key => installParams.includes(key)) ? undefined : params.fromName ? { page: COPY_PAGE, params: { ...params, copy: copyTitle(params.fromName) } } : { page: INSTALL_PAGE, params };
   const { namespace, source, chart, version, mark, digest, ...rest } = params;
   return namespace && source && chart && version && Object.keys(rest).length === 0 ? { page: UPGRADE_PAGE, params: { namespace, name: id, source, chart, version, ...(mark ? { mark } : {}), ...(digest ? { digest } : {}) } } : undefined;
 }

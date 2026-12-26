@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 
 import { useAffected } from './useAffected';
 import { awayFor, optionParams, optionsIn, storageIn, textOf, useChange, useMoved, useReview, useFresh, useNews } from './change';
+import { copyParams, copyTitle } from './copying';
 import type { PodReader } from './contribution';
 import { dropDraft } from './drafts';
 import { feedOf } from './host';
@@ -10,7 +11,7 @@ import { lookOf, useChartVisual } from './look';
 import { send, useKeptLogs, usePlan, useSent, type Subject } from './operate';
 import { PLAN_RECOVERY, PLAN_ROLLBACK, PLAN_UNINSTALL, recoveryPlanOf, rollbackPlanOf, STOP, uninstallPlanOf } from './operations';
 import type { ReleaseProps } from './pages';
-import { INSTALL_PAGE, RECOVERY_PAGE, RELEASE_PAGE, UPGRADE_PAGE } from './releases';
+import { COPY_PAGE, INSTALL_PAGE, RECOVERY_PAGE, RELEASE_PAGE, UPGRADE_PAGE } from './releases';
 import { useNow } from './source';
 import { useUninstall } from './uninstallDialog';
 import { useKept, useStored, written } from './useRelease';
@@ -97,7 +98,7 @@ export function Rollout({ PodEvidence, ...props }: ReleaseProps & { readonly Pod
   const home = homeOf(facts.release);
   const again = ({ operation, options }: LiveRun) => {
     const with_ = { ...optionParams(options), step: 'values' };
-    openPage?.(operation === 'install' ? { page: INSTALL_PAGE, params: written({ ...with_, namespace: release.namespace, again: release.name }) } : { page: UPGRADE_PAGE, params: written({ ...with_, ...release, again: '1' }) });
+    openPage?.(operation === 'install' ? { page: options.copyOf ? COPY_PAGE : INSTALL_PAGE, params: written({ ...with_, namespace: release.namespace, again: release.name, ...(options.copyOf ? { ...copyParams(options.copyOf), copy: copyTitle(options.copyOf.name) } : {}) }) } : { page: UPGRADE_PAGE, params: written({ ...with_, ...release, again: '1' }) });
   };
   // Of a run that this page saw, Pods that still move say nothing: it is known not to run any more.
   const quiet = kept && read?.pending?.quietAt && Date.parse(now) >= Date.parse(read.pending.quietAt);

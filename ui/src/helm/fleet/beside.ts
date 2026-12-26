@@ -40,7 +40,7 @@ export function besideOf(body: unknown, one: ReleaseName, other: ReleaseName): C
   return change && own && lent?.namespace === one.namespace && lent.name === one.name ? { one: before, other: after, change, own: { count: count(names?.count), change: own } } : undefined;
 }
 
-function useSubject(plugin: string, place: Place | undefined): { readonly subject?: Subject | undefined; readonly why?: string | undefined } {
+export function useSubject(plugin: string, place: Place | undefined): { readonly subject?: Subject | undefined; readonly why?: string | undefined } {
   const { cluster = '', namespace = '', name = '' } = place ?? {};
   const { data, error } = useResolvedResourceTarget({ pluginID: plugin, route: { connection: cluster }, type: RELEASE_TYPE, scope: useMemo(() => [{ dimension: 'namespace', match: 'oneOf' as const, values: [namespace] }], [namespace]), enabled: !!place });
   return useMemo(() => {

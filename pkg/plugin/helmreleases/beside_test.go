@@ -13,9 +13,11 @@ import (
 
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
+	v1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/rest"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/helmtest"
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/releases"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/kubetest"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/limit"
@@ -95,6 +97,8 @@ func TestTwoClustersMeetByATicket(t *testing.T) {
 
 // lent is two connections of one plugin, as the SDK opens and closes them. The first one can be made to wait or to refuse.
 type lent struct {
+	// charts is what the second connection finds in its sources.
+	charts func(host.ChartRef) (host.Package, error)
 	*resource.Controller[helmtest.Connection]
 	t             *testing.T
 	wait          atomic.Bool
@@ -103,11 +107,11 @@ type lent struct {
 	answer        func()
 }
 
-func lending(t *testing.T) *lent {
+func lending(t *testing.T, more ...v1.Secret) *lent {
 	l := &lent{t: t, arrived: make(chan struct{}, 50), goOn: make(chan struct{})}
 	l.answer = sync.OnceFunc(func() { close(l.goOn) })
 	stg, prod := kubetest.InMemory(t), kubetest.InMemory(t)
-	stg.Put(deployed("pay", "stg", 1))
+	stg.Put(append(more, deployed("pay", "stg", 1))...)
 	prod.Put(deployed("shop", "prod", 1))
 	transport, err := rest.TransportFor(stg.Config)
 	if err != nil {
@@ -149,6 +153,7 @@ func lending(t *testing.T) *lent {
 				if err != nil {
 					return nil, err
 				}
+				from.Charts = func(ref host.ChartRef) (host.Package, error) { return l.charts(ref) }
 				from.Leases = func(ctx context.Context, work func(context.Context) error) error {
 					return l.WithClient(ctx, resource.AccessRoute{Connection: c.ID}, func(ctx context.Context, now *helmtest.Connection) error {
 						if now != from {
@@ -196,6 +201,10 @@ func (l *lent) ask(connection, namespace, name, action string, input map[string]
 		l.t.Fatal(err)
 	}
 	ctx := resource.WithCatalogRevisionForRoute(l.t.Context(), catalog.Provider, route, catalog.Revision)
+	if name == "" { // An action of the type, as an install is.
+		target := &resource.TypeActionTarget{Provider: "kubernetes", Authority: "test-host", Type: releaseType, Scope: resource.QueryScope{{Dimension: "namespace", Match: resource.ScopeOneOf, Values: &[]string{namespace}}, {Dimension: "name", Match: resource.ScopeAny}}}
+		return l.Action(ctx, resource.ActionRequest{Route: route, TypeTarget: target, Action: action, Input: value})
+	}
 	of := origin{"kubernetes", "test-host", releaseType}
 	return l.Action(ctx, resource.ActionRequest{Route: route, Reference: of.reference(releases.Key{Namespace: namespace, Name: name}), Action: action, Input: value})
 }

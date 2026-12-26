@@ -21,7 +21,7 @@ import { rev } from './words';
 /** A change that deletes stands among the header's dangerous commands. */
 const deletes = (noun: Operation) => noun === 'uninstall';
 /** The words of a review that differ between the changes. */
-type Words = { readonly noun: Operation; readonly title: string; readonly crumb: string; readonly icon: 'undo' | 'arrow-up' | 'plus' | 'trash'; readonly start: string; /** The step in the header, and over the changes, where these are not from one revision to the next. */ readonly step?: string; readonly between?: string };
+type Words = { readonly noun: Operation; readonly title: string; readonly crumb: string; readonly icon: 'undo' | 'arrow-up' | 'plus' | 'copy' | 'trash'; readonly start: string; /** The step in the header, and over the changes, where these are not from one revision to the next. */ readonly step?: string; readonly between?: string };
 
 // ---- Hooks and options ----
 

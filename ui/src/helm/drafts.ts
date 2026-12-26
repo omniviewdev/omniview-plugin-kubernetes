@@ -1,9 +1,10 @@
+import type { CopyDraft } from './copying';
 import type { Choice } from './views/choice';
 import type { ReleaseName } from './views/facts';
 import type { Strategy } from './views/operations';
 
 /** What a person chose and typed for an upgrade or an install that was started. */
-export type Draft = { readonly choice: Choice; readonly text: string; readonly strategy?: Strategy | undefined };
+export type Draft = { readonly choice: Choice; readonly text: string; readonly strategy?: Strategy | undefined; /** What an install takes from another release. */ readonly copy?: CopyDraft | undefined };
 
 // The run opens in the place of the page, and `Plan again` leads back to it. Values can hold what is secret, so this is the memory of the window alone:
 // one draft for each release, which ends when its run succeeds or when an upgrade is begun anew.
