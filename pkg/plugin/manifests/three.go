@@ -35,6 +35,8 @@ type ThreeField struct {
 	At time.Time
 	// Root is the whole item of a list that was added, or the place itself.
 	Root string
+	// Lacks says that nothing is live there.
+	Lacks bool
 	// Whole says that this is a group of fields of which nothing but the difference is told.
 	Whole bool
 }
@@ -414,7 +416,7 @@ func all[T any](v [sides]any, as func(any) (T, bool)) (out [sides]T, ok bool) {
 }
 
 func (w threeWalk) told(path string, r *rule, v [sides]any, changes bool, by Writer) ThreeField {
-	f := ThreeField{Path: path, Change: Drift, By: by.Name, At: by.At}
+	f := ThreeField{Path: path, Change: Drift, By: by.Name, At: by.At, Lacks: v[live] == any(missing{})}
 	if changes {
 		f.Change = Changes
 	}

@@ -606,3 +606,19 @@ it('asks for the namespace of objects that name none, and guesses none', async (
   expect(document.querySelector('textarea')?.value).toBe('files');
   expect(of('kustomize.live.object')).toHaveLength(1);
 });
+
+it('says a hidden value only on the side that has one', async () => {
+  answers['kustomize.compare'] = { problems: [], change: { same: 0, changed: [{ ...object('Service', 'web'), fields: [{ path: 'metadata.annotations.owner', change: 'added', hidden: true }, { path: 'metadata.annotations.note', change: 'removed', hidden: true }] }] } };
+  await show(compare);
+  const cells = (words: string) => [...row(words).querySelectorAll('td')].slice(-2).map(cell => cell.textContent);
+  expect(cells('annotations.owner')).toEqual(['–', 'Hidden']);
+  expect(cells('annotations.note')).toEqual(['Hidden', '–']);
+});
+
+it('gives the focus back to the row when the YAML is closed', async () => {
+  answers['kustomize.compare'] = { problems: [], change: differs };
+  await show(compare);
+  await press('Ingress/web');
+  await press('Close');
+  expect(document.activeElement?.textContent).toBe('Ingress/web');
+});

@@ -583,11 +583,11 @@ func TestAFolderHasOneName(t *testing.T) {
 
 func TestALabelIsToldUnlessItSpeaksOfASecret(t *testing.T) {
 	dir := folderOf(t, map[string]string{
-		"a/kustomization.yaml": "resources: [all.yaml]\ncommonLabels: {team: checkout, api-token: hunter, build: a1b2c3d4e5}\n", "a/all.yaml": deployments("web"),
+		"a/kustomization.yaml": "resources: [all.yaml]\ncommonLabels: {team: checkout, api-token: hunter, pin: '839201', build: a1b2c3d4e5}\n", "a/all.yaml": deployments("web"),
 		"b/kustomization.yaml": "resources: [../a]\ncommonLabels: {team: payments, api-token: other}\n",
 	})
 	_, text := do(t, dir, request{Do: askObject, Path: "a", Object: Object{APIVersion: "apps/v1", Kind: "Deployment", Name: "web"}})
-	if !strings.Contains(text, "team: checkout") || strings.Contains(text, "hunter") || strings.Contains(text, "a1b2c3d4e5") {
+	if !strings.Contains(text, "team: checkout") || strings.Contains(text, "hunter") || strings.Contains(text, "839201") || strings.Contains(text, "a1b2c3d4e5") {
 		t.Error(text)
 	}
 	if _, text = do(t, dir, request{Do: askCompare, Path: "a", To: "b"}); !strings.Contains(text, `"from":"checkout"`) || !strings.Contains(text, `"to":"payments"`) || strings.Contains(text, "hunter") {

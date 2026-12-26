@@ -1,5 +1,5 @@
 import { Badge, Button, Chip, Disclosure, IconButton, LoadingBody, Status, Text, tip } from '@omniviewdev/kit';
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 
 import { Masked, Unknown } from '../helm';
 
@@ -7,14 +7,27 @@ import { entryKey, objectKey, type Change, type Entry, type FieldChange, type Ku
 import styles from './kustomize.module.css';
 import type { Explained } from './steps';
 import { entrySaid, entryWord } from './says';
-import { endOf, titleOf } from './words';
+import { cutName, endOf, titleOf } from './words';
 
+/** A text that loses its front where there is no room: its end tells it from the others. */
+export const Front = ({ children }: { readonly children: string }) => <span className={styles.front}><bdi dir="ltr">{children}</bdi></span>;
+/** Gives the focus back to the name of the object that was open, once it is closed. */
+export function useWayBack(open: KubeObject | undefined) {
+  const within = useRef<HTMLDivElement>(null), last = useRef<string>(undefined), key = open && objectKey(open);
+  useEffect(() => {
+    if (key === undefined && last.current !== undefined) within.current?.querySelector<HTMLElement>(`[data-object=${CSS.escape(last.current)}] button`)?.focus();
+    last.current = key;
+  }, [key]);
+  return within;
+}
 /** Where an object is said: its kind and name, and its namespace. */
-export const ObjectName = ({ object, open }: { readonly object: KubeObject; /** In a row that opens something, it is what a keyboard reaches. */ readonly open?: (() => void) | undefined }) => <span className={styles.line}>{open ? <Button size="row" variant="ghost" onClick={open}>{titleOf(object)}</Button> : <Text>{titleOf(object)}</Text>}{object.namespace && <Text tone="muted">{object.namespace}</Text>}{object.generated && <Chip size="small" tone="muted">Generated</Chip>}</span>;
+export const ObjectName = ({ object, open, narrow = false }: { readonly object: KubeObject; /** In a row that opens something, it is what a keyboard reaches. */ readonly open?: (() => void) | undefined; /** Beside an open object there is room for the end of a name and no more. */ readonly narrow?: boolean }) => <span className={styles.line}>{open ? <span data-object={objectKey(object)} {...tip(titleOf(object))}><Button size="row" variant="ghost" onClick={open}>{narrow ? cutName(titleOf(object)) : titleOf(object)}</Button></span> : <Text>{titleOf(object)}</Text>}{!narrow && object.namespace && <Text tone="muted">{object.namespace}</Text>}{!narrow && object.generated && <Chip size="small" tone="muted">Generated</Chip>}</span>;
 export const Value = ({ value }: { readonly value: string | undefined }) => value === undefined ? <Text tone="muted">–</Text> : <code className={styles.value}>{value || '""'}</code>;
 type Of = 'from' | 'to';
+/** A side that does not have the field, also where the value of the other one is not told. */
+const isNone = ({ change }: FieldChange, side: Of) => change === (side === 'from' ? 'added' : 'removed');
 /** One side of a field, in a cell of its own. */
-export const FieldSide = ({ field, side }: { readonly field: FieldChange; readonly side: Of }) => field.hidden ? <span className={styles.line}><Masked label="Hidden" /><Text tone="muted">Hidden</Text></span> : field.change === 'order' ? <Text tone="muted">Other order</Text> : <span className={styles.clipped} {...tip(field[side] ?? '')}><Value value={field[side]} /></span>;
+export const FieldSide = ({ field, side }: { readonly field: FieldChange; readonly side: Of }) => isNone(field, side) ? <Text tone="muted">–</Text> : field.hidden ? <span className={styles.line}><Masked label="Hidden" /><Text tone="muted">Hidden</Text></span> : field.change === 'order' ? <Text tone="muted">Other order</Text> : <span className={styles.clipped} {...tip(field[side] ?? '')}><Value value={field[side]} /></span>;
 /** What it shows, for the width of its column. The start of a long value is enough: the rest is in its tip and in the YAML. */
 export const fieldWidth = (field: FieldChange, side: Of) => field.hidden ? [{ text: 'Hidden', extra: 30 }] : [{ text: (field[side] ?? '').slice(0, 32), font: 'mono' as const }];
 export const short = (path: string) => path.replace(/^spec\.template\.spec\./, '…');
