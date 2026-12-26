@@ -141,7 +141,7 @@ export type PlannedValues = {
   readonly partial: boolean;
 };
 export type Source = 'release' | 'repository' | 'oci';
-/** What is known of the signature of a package. None is verified. `unsigned`: every place where its source can hold one was looked at. */
+/** What is known of the signature of a package. None is verified. `unsigned`: a repository over HTTP has no provenance file of Helm. */
 export type Signature = 'unsigned' | 'notVerified' | 'notChecked';
 export const signatureWords: Readonly<Record<Signature, string>> = { unsigned: 'Not signed', notVerified: 'Signed, not verified', notChecked: 'Signature not checked' };
 export type PlannedChart = {
