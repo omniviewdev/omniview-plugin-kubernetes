@@ -5,9 +5,9 @@ import { useMemo, useState } from 'react';
 import { Masked, Unknown } from '../helm';
 
 import { useAnswer } from './ask';
-import { differencesOf, textOf, type Difference } from './differences';
+import { textOf, told, type Difference } from './differences';
 import { Counts, ObjectName, Sign, Value } from './entries';
-import { comparisonIn, KUSTOMIZE_PAGE, type Change, type Folder, type Kustomization } from './facts';
+import { comparisonIn, KUSTOMIZE_PAGE, type Folder, type Kustomization } from './facts';
 import styles from './kustomize.module.css';
 import { YamlOfBoth } from './objects';
 import { Problems } from './problems';
@@ -31,10 +31,10 @@ const columnsOf = (from: string, to: string): readonly DataTableColumn<Differenc
   { id: 'to', header: to, fit: 'id', text: row => widthOf(row, 'to'), cell: row => <Side of={row} side="to" /> },
 ];
 
-type DifferencesProps = { readonly plugin: string; readonly folder: string; readonly turn: number; readonly change: Change; readonly from: string; readonly to: string; /** What the two are called. */ readonly title: string; readonly other: string };
-function Differences({ plugin, folder, turn, change, from, to, title, other }: DifferencesProps) {
-  const [chosen, choose] = useState<string>(), rows = useMemo(() => differencesOf(change), [change]), columns = useMemo(() => columnsOf(title, other), [title, other]), open = rows.find(({ key }) => key === chosen);
-  if (!rows.length) return change.more ? null : <EmptyState icon="check" title={change.order ? 'Other order' : 'No differences'} />;
+type DifferencesProps = { readonly plugin: string; readonly folder: string; readonly turn: number; readonly found: ReturnType<typeof told>; readonly from: string; readonly to: string; /** What the two are called. */ readonly title: string; readonly other: string };
+function Differences({ plugin, folder, turn, found: { rows, change, moved }, from, to, title, other }: DifferencesProps) {
+  const [chosen, choose] = useState<string>(), columns = useMemo(() => columnsOf(title, other), [title, other]), open = rows.find(({ key }) => key === chosen);
+  if (!rows.length) return change.more || moved ? null : <EmptyState icon="check" title={change.order ? 'Other order' : 'No differences'} />;
   return <div className={styles.objects} data-open={open !== undefined || undefined}>
     <div className={styles.table}><DataTable label="Differences" rows={rows} columns={columns} getRowKey={({ key }) => key} rowsAreImmutable onRowActivate={({ key }) => { choose(key); }} /></div>
     {open && <aside className={styles.side} aria-label={textOf(open)}><YamlOfBoth plugin={plugin} folder={folder} turn={turn} from={from} to={to} before={open.before} after={open.after} close={() => { choose(undefined); }} /></aside>}
@@ -47,6 +47,7 @@ export function Compare({ context: { plugin, route: { params }, setParams, openP
   const there = (path: string | undefined) => items.some(item => item.path === path) ? path : undefined, from = there(params.path), to = params.to === from ? undefined : there(params.to), both = from !== undefined && to !== undefined;
   const pair = `${from} ${to}`, [stopped, stop] = useState<string>(), held = stopped === `${turn} ${pair}`;
   const { value, fault, reading } = useAnswer(plugin, 'kustomize.compare', both && !held ? { folder, path: from, to } : undefined, comparisonIn, turn), change = held ? undefined : value?.change, problems = held ? [] : value?.problems ?? [];
+  const found = useMemo(() => change && told(change), [change]), moved = found?.moved;
   const names = namesOf(items.map(({ path }) => path), top), nameOf = (path: string) => names.get(path)?.name ?? path;
   const go = (path: string | undefined, other: string | undefined) => { setParams({ folder, view: 'compare', ...(path ? { path } : {}), ...(other ? { to: other } : {}) }, { history: 'push' }); };
   const one = (path: string) => { setParams({ folder, path }, { history: 'push' }); };
@@ -57,12 +58,13 @@ export function Compare({ context: { plugin, route: { params }, setParams, openP
     <div className={styles.compare}>
       <div className={styles.object}>
         {pick('Compare', from, to, path => { go(path, to); })}<IconButton icon="git-compare" label="Swap" disabledReason={both ? undefined : 'Choose two overlays'} onClick={() => { go(to, from); }} />{pick('With', to, from, path => { go(from, path); })}
-        {change && <><Counts change={change} /><Text tone="muted">{`${change.same.toLocaleString('en-US')} same`}</Text></>}
+        {found && <><Counts change={found.change} />{found.alike > 0 && <Text tone="muted">{`${found.alike.toLocaleString('en-US')} same but for namespace`}</Text>}<Text tone="muted">{`${found.change.same.toLocaleString('en-US')} same`}</Text></>}
         {both && !held && reading && !value && <Button size="compact" icon="square" onClick={() => { stop(`${turn} ${pair}`); }}>Stop</Button>}
       </div>
+      {moved && <div className={styles.line}><Text tone="muted">Namespace</Text><Value value={moved.from} /><Text tone="muted">→</Text><Value value={moved.to} /><Text tone="muted">{`· ${moved.count.toLocaleString('en-US')} objects`}</Text></div>}
       {problems.length > 0 && <><div className={styles.line}><Unknown word why="It needs two whole results" /></div><div className={styles.problems}><Problems problems={problems} own="" label="Open" retry={refresh} show={({ file }) => { const item = items.find(({ path, file: own }) => own === file && (path === from || path === to)); return item && (() => { one(item.path); }); }} /></div></>}
       {!both ? <EmptyState icon="git-compare" title={(params.path && !from) || (params.to && !there(params.to)) ? 'Not in this folder' : 'Choose two overlays'} /> : held ? <EmptyState icon="square" title="Stopped" action={{ label: 'Retry', icon: 'refresh', onSelect: refresh }} />
-        : fault ? <Notice tone="warning" live="status" title={fault} actions={again} /> : problems.length ? null : !change ? <LoadingBody label="Differences" columns={4} /> : <Differences key={pair} plugin={plugin} folder={folder} turn={turn} change={change} from={from} to={to} title={nameOf(from)} other={nameOf(to)} />}
+        : fault ? <Notice tone="warning" live="status" title={fault} actions={again} /> : problems.length ? null : !found ? <LoadingBody label="Differences" columns={4} /> : <Differences key={pair} plugin={plugin} folder={folder} turn={turn} found={found} from={from} to={to} title={nameOf(from)} other={nameOf(to)} />}
     </div>
   </ViewFrame>;
 }
