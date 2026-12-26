@@ -158,6 +158,7 @@ func (p *kubeConnectionProvider) CreateClient(ctx context.Context) (*clients.Cli
 		StreamingClientset:  bundle.StreamingClientset,
 		StreamingHTTPClient: bundle.StreamingHTTPClient,
 		WriteRefusal:        bundle.WriteRefusal,
+		StartAgain:          bundle.StartAgain,
 	}
 	if generation != nil {
 		set.Credential = generation
@@ -278,7 +279,8 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 		return client.DiscoveryClient.RESTClient().Get().AbsPath("/apis").MaxRetries(0).Do(ctx)
 	})
 	if !sent {
-		result.Status, result.Error, result.Details = types.ConnectionStatusUnauthorized, loginPending+signInAgain, loginPending
+		// Neither unauthorized nor silent, after which the host asks no more or speaks of the cluster: a person may be signing in, and all goes on by itself then.
+		result.Status, result.Error, result.Details = types.ConnectionStatusPending, loginPending+signInAgain, loginPending
 		return result, "login_pending", nil
 	}
 	var decode trace.Span
@@ -295,6 +297,9 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 		}
 		cause := "other"
 		switch {
+		case errors.Is(err, kubeauth.ErrLoggingIn):
+			result.Status, result.Error, result.Details = types.ConnectionStatusPending, "Logging in", "Logging in"
+			return result, "logging_in", nil
 		case k8serrors.IsUnauthorized(err):
 			cause = "unauthorized"
 			result.Status = types.ConnectionStatusUnauthorized
@@ -346,7 +351,7 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 		switch {
 		case result.Status == types.ConnectionStatusForbidden || result.Status == types.ConnectionStatusNotFound:
 		case diag.LoginFailed(err):
-			result.Status, result.Error = types.ConnectionStatusUnauthorized, signInAgain
+			result.Status, result.Error, result.Details = types.ConnectionStatusUnauthorized, signInAgain, "Login failed"
 		case transport && failure.Class == diag.ClassCertificate: // a status has no word for it, and it may be another server than the one that was trusted
 			result.Status = types.ConnectionStatusError
 			return result, cause, &resource.ResourceOperationError{Code: failure.Code, Message: sentenceOf(failure), Err: err}

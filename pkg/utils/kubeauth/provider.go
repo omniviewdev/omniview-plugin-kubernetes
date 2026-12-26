@@ -99,6 +99,8 @@ type KubeClientBundle struct {
 	Metadata metadata.Interface
 	// WriteRefusal is what GuardWrites was given.
 	WriteRefusal func() error
+	// StartAgain has the clients of a resource bundle ask once more for a login that was refused. Nil: they have none to ask for.
+	StartAgain func(context.Context) error
 }
 
 // LoadKubeClients loads the various clients necessary to interact with the api, given a kubeconfig path and
@@ -143,14 +145,40 @@ func LoadKubeClients(ctx context.Context, kubeconfigPath string, kubeContext str
 		restConfig.RateLimiter = newConnectionRateLimiter()
 		restConfig.UserAgent = userAgent()
 		restConfig.Wrap(diag.Transport)
+		// own sends for clients that ignore the wrappers of the configuration.
+		var own *http.Client
 		if eks, ok := strategy.(*EKSAuthStrategy); ok && !eks.useDefault {
 			setEKSUserAgent(eks.httpClient)
+			gate, err := gated(restConfig, kubeconfigPath, kubeContext, eks.tokens, eks.httpClient.Transport, false)
+			if err != nil {
+				return nil, err
+			}
+			own = eks.httpClient
+			own.Transport = gate(own.Transport)
+		} else {
+			program := restConfig.ExecProvider != nil
+			gate, err := gated(restConfig, kubeconfigPath, kubeContext, nil, nil, false)
+			switch {
+			case err != nil:
+				return nil, err
+			case gate != nil && !program:
+				restConfig.Wrap(gate)
+			case gate != nil:
+				signed, err := rest.HTTPClientFor(restConfig)
+				if err != nil {
+					return nil, err
+				}
+				own = &http.Client{Transport: gate(signed.Transport), Timeout: signed.Timeout}
+				strategy = &clientStrategy{AuthStrategy: strategy, client: own, config: rest.CopyConfig(restConfig)}
+				// What is built from the configuration beside these clients cannot stand above client-go's login.
+				restConfig.RateLimiter = gatedLimiter{RateLimiter: restConfig.RateLimiter, gate: gate(nil).(*gatedTransport)}
+			}
 		}
+		// Last, so that nothing is sent, and no login is made, past the wrapper of the build.
 		if wrap := requestWrap(ctx); wrap != nil {
 			restConfig.Wrap(wrap)
-			if eks, ok := strategy.(*EKSAuthStrategy); ok && !eks.useDefault {
-				// The clients of EKS are built from this client, and ignore the wrappers of the configuration.
-				eks.httpClient.Transport = wrap(eks.httpClient.Transport)
+			if own != nil {
+				own.Transport = wrap(own.Transport)
 			}
 		}
 
@@ -196,4 +224,23 @@ func LoadKubeClients(ctx context.Context, kubeconfigPath string, kubeContext str
 	}
 	logger.Debugw(ctx, "kubernetes clients built", append(fields, "connection", connection)...)
 	return bundle, nil
+}
+
+// clientStrategy builds the clients of a bundle over one HTTP client, from the configuration that it was made for.
+type clientStrategy struct {
+	AuthStrategy
+	client *http.Client
+	config *rest.Config
+}
+
+func (s *clientStrategy) NewForConfig(*rest.Config) (*kubernetes.Clientset, error) {
+	return kubernetes.NewForConfigAndClient(s.config, s.client)
+}
+
+func (s *clientStrategy) NewDynamicForConfig(*rest.Config) (*dynamic.DynamicClient, error) {
+	return dynamic.NewForConfigAndClient(s.config, s.client)
+}
+
+func (s *clientStrategy) NewDiscoveryForConfig(*rest.Config) (*discovery.DiscoveryClient, error) {
+	return discovery.NewDiscoveryClientForConfigAndClient(s.config, s.client)
 }

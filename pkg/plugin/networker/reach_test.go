@@ -2,6 +2,7 @@ package networker
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -20,9 +21,34 @@ import (
 
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/rest"
+
+	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
+
+// tunnel is what a proxy does for CONNECT. It takes the connection over before it answers: whoever hears the answer sends at once, and the server would read of
+// that ahead.
+func tunnel(w http.ResponseWriter, host string) {
+	to, err := net.Dial("tcp", host)
+	if err != nil {
+		w.WriteHeader(http.StatusBadGateway)
+		return
+	}
+	defer func() { _ = to.Close() }()
+	from, read, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		return
+	}
+	defer func() { _ = from.Close() }()
+	_, _ = io.WriteString(from, "HTTP/1.1 200 OK\r\n\r\n")
+	go func() {
+		_, _ = io.Copy(to, read)
+		_ = to.Close()
+	}()
+	_, _ = io.Copy(from, to)
+}
 
 func TestAClusterIsReachedWithoutALogin(t *testing.T) {
 	var requests, tunnels atomic.Int32
@@ -35,15 +61,7 @@ func TestAClusterIsReachedWithoutALogin(t *testing.T) {
 			w.WriteHeader(http.StatusBadGateway)
 			return
 		}
-		to, err := net.Dial("tcp", r.Host)
-		if err != nil {
-			w.WriteHeader(http.StatusBadGateway)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-		from, _, _ := http.NewResponseController(w).Hijack()
-		go func() { _, _ = io.Copy(to, from); _ = to.Close() }()
-		_, _ = io.Copy(from, to)
+		tunnel(w, r.Host)
 	}))
 	t.Cleanup(proxy.Close)
 	by, err := url.Parse(proxy.URL)
@@ -53,15 +71,41 @@ func TestAClusterIsReachedWithoutALogin(t *testing.T) {
 
 	direct := func(*http.Request) (*url.URL, error) { return nil, nil }
 	proxied := http.ProxyURL(by)
-	require.True(t, reachable(t.Context(), &rest.Config{Host: api.URL, Proxy: direct}), "its certificate is not asked about")
-	require.True(t, reachable(t.Context(), &rest.Config{Host: strings.TrimPrefix(api.URL, "https://"), Proxy: direct}))
-	require.False(t, reachable(t.Context(), &rest.Config{Host: away.URL, Proxy: direct}))
-	require.True(t, reachable(t.Context(), &rest.Config{Host: api.URL, Proxy: proxied}))
-	require.False(t, reachable(t.Context(), &rest.Config{Host: away.URL, Proxy: proxied}), "the proxy answers, and the cluster does not")
+	require.True(t, kubeauth.Reachable(t.Context(), &rest.Config{Host: api.URL, Proxy: direct}), "its certificate is not asked about")
+	require.True(t, kubeauth.Reachable(t.Context(), &rest.Config{Host: strings.TrimPrefix(api.URL, "https://"), Proxy: direct}))
+	require.False(t, kubeauth.Reachable(t.Context(), &rest.Config{Host: away.URL, Proxy: direct}))
+	require.True(t, kubeauth.Reachable(t.Context(), &rest.Config{Host: api.URL, Proxy: proxied}))
+	require.False(t, kubeauth.Reachable(t.Context(), &rest.Config{Host: away.URL, Proxy: proxied}), "the proxy answers, and the cluster does not")
 	refusing = true
-	require.False(t, reachable(t.Context(), &rest.Config{Host: api.URL, Proxy: proxied}))
+	require.False(t, kubeauth.Reachable(t.Context(), &rest.Config{Host: api.URL, Proxy: proxied}))
 	require.EqualValues(t, 3, tunnels.Load())
 	require.Zero(t, requests.Load())
+}
+
+func TestABalancerBeforeAClusterThatIsAwayIsNoAnswer(t *testing.T) {
+	for name, takes := range map[string]func(net.Conn){
+		"it hangs up": func(conn net.Conn) { _ = conn.Close() },
+		"it reads and hangs up": func(conn net.Conn) {
+			_, _ = conn.Read(make([]byte, 1024))
+			_ = conn.Close()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			door, err := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = door.Close() })
+			go func() {
+				for {
+					conn, err := door.Accept()
+					if err != nil {
+						return
+					}
+					takes(conn)
+				}
+			}()
+			require.False(t, kubeauth.Reachable(t.Context(), &rest.Config{Host: "https://" + door.Addr().String()}))
+		})
+	}
 }
 
 func TestForwardsOfAConnectionShareALoginThatFailed(t *testing.T) {
@@ -115,7 +159,7 @@ func (c *cluster) withLogin(t *testing.T, token string, expires time.Duration) (
 	}
 	require.NoError(t, os.WriteFile(script, []byte(fmt.Sprintf(`#!/bin/sh
 echo run >> '%s'
-token=$(cat '%s') || exit 1
+token=$(cat '%s') || { sleep 3.2; exit 1; } # as one that asks a person, and is not run again
 echo '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"'"$token"'"%s}}'
 `, log, file, expiry)), 0o700))
 	c.token, c.login = token, &clientcmdapi.ExecConfig{APIVersion: "client.authentication.k8s.io/v1", Command: script, InteractiveMode: clientcmdapi.NeverExecInteractiveMode}
@@ -174,17 +218,7 @@ func TestAForwardGoesOnWithTheLoginThatFollowsARefusal(t *testing.T) {
 func TestTheProxyIsTrustedAsTheConnectionSays(t *testing.T) {
 	api := httptest.NewTLSServer(nil)
 	t.Cleanup(api.Close)
-	proxy := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		to, err := net.Dial("tcp", r.Host)
-		if err != nil {
-			w.WriteHeader(http.StatusBadGateway)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-		from, _, _ := http.NewResponseController(w).Hijack()
-		go func() { _, _ = io.Copy(to, from); _ = to.Close() }()
-		_, _ = io.Copy(from, to)
-	}))
+	proxy := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { tunnel(w, r.Host) }))
 	proxy.StartTLS()
 	t.Cleanup(proxy.Close)
 	by, err := url.Parse(proxy.URL)
@@ -206,7 +240,45 @@ func TestTheProxyIsTrustedAsTheConnectionSays(t *testing.T) {
 		"and the cluster is off": {rest.TLSClientConfig{Insecure: true}, away.URL, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			require.Equal(t, c.want, reachable(t.Context(), &rest.Config{Host: c.host, Proxy: http.ProxyURL(by), TLSClientConfig: c.trust}))
+			require.Equal(t, c.want, kubeauth.Reachable(t.Context(), &rest.Config{Host: c.host, Proxy: http.ProxyURL(by), TLSClientConfig: c.trust}))
 		})
 	}
+}
+
+// What a real request sends for its way, the look sends too: a router that goes by the name of the server hangs up at one that it does not know.
+func TestALookTakesTheWayOfARealRequest(t *testing.T) {
+	api := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"major":"1","minor":"33"}`)
+	}))
+	var known atomic.Int32
+	api.TLS = &tls.Config{GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+		if hello.ServerName != "example.com" {
+			_ = hello.Conn.Close()
+			return nil, errors.New("no such name")
+		}
+		known.Add(1)
+		return nil, nil
+	}}
+	api.StartTLS()
+	t.Cleanup(api.Close)
+	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: api.Certificate().Raw})
+	for name, want := range map[string]bool{"example.com": true, "": false} {
+		config := &rest.Config{Host: api.URL, TLSClientConfig: rest.TLSClientConfig{CAData: ca, ServerName: name}}
+		client, err := discovery.NewDiscoveryClientForConfig(config)
+		require.NoError(t, err)
+		_, err = client.ServerVersion()
+		require.Equal(t, want, err == nil, "a real request: %v", err)
+		require.Equal(t, want, kubeauth.Reachable(t.Context(), config), "the look")
+	}
+	require.EqualValues(t, 2, known.Load())
+
+	dialed := false
+	config := &rest.Config{Host: "https://nowhere.invalid", TLSClientConfig: rest.TLSClientConfig{CAData: ca, ServerName: "example.com"},
+		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			dialed = true
+			return new(net.Dialer).DialContext(ctx, network, api.Listener.Addr().String())
+		}}
+	require.True(t, kubeauth.Reachable(t.Context(), config))
+	require.True(t, dialed)
 }

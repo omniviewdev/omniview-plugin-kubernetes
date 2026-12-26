@@ -110,6 +110,9 @@ func TestResourceClientsDoNotReplayWrites(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls atomic.Int64
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/selfsubjectreviews") {
+					return // The question whether the login is taken, after a refusal.
+				}
 				first := calls.Add(1) == 1
 				if r.Header.Get("Authorization") != "Bearer boundary-secret" {
 					t.Error("resource request did not send authentication")

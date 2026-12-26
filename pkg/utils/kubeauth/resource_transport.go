@@ -115,13 +115,23 @@ func buildResourceKubeClients(ctx context.Context, kubeconfigPath, kubeContext s
 	config.AcceptContentTypes = "application/json"
 	config.ContentType = "application/json"
 	var client *http.Client
+	var gate func(http.RoundTripper) http.RoundTripper
 	if eks, ok := strategy.(*EKSAuthStrategy); ok && !eks.useDefault {
+		if gate, err = gated(config, kubeconfigPath, kubeContext, eks.tokens, eks.httpClient.Transport, true); err != nil {
+			return nil, err
+		}
 		// EKS builds its authenticated client before client-go constructors run.
 		// Preserve that exact transport, including TLS and token acquisition.
 		copy := *eks.httpClient
 		client = &copy
 		setEKSUserAgent(client)
 	} else {
+		// A leased login is the host's, which renews it.
+		if _, leased := strategy.(*boundAuthStrategy); !leased {
+			if gate, err = gated(config, kubeconfigPath, kubeContext, nil, nil, true); err != nil {
+				return nil, err
+			}
+		}
 		client, err = rest.HTTPClientFor(config)
 		if err != nil {
 			return nil, err
@@ -130,6 +140,11 @@ func buildResourceKubeClients(ctx context.Context, kubeconfigPath, kubeContext s
 		client = &copy
 	}
 	client.Transport = diag.Transport(client.Transport)
+	var again func(context.Context) error
+	if gate != nil {
+		gated := gate(client.Transport).(*gatedTransport)
+		client.Transport, again = gated, startAgain(gated.gate, kubeconfigPath, kubeContext, config)
+	}
 	// Construct once from the exact configured/authenticated transport, before
 	// installing resource-only response budgets.
 	progress.step("clientset")
@@ -172,7 +187,7 @@ func buildResourceKubeClients(ctx context.Context, kubeconfigPath, kubeContext s
 	progress.done("discovery")
 	progress.step("complete")
 	return &KubeClientBundle{Clientset: clientset, Dynamic: dyn, Discovery: disco,
-		RestConfig: config, HTTPClient: client,
+		RestConfig: config, HTTPClient: client, StartAgain: again,
 		StreamingClientset: streamingClientset, StreamingHTTPClient: &streamingHTTP, Metadata: meta}, nil
 }
 

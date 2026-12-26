@@ -79,7 +79,7 @@ func TestAHungLoginCommandIsNotASilentCluster(t *testing.T) {
 		status, err := provider.CheckConnection(t.Context(), &types.Connection{ID: "id", Name: "dev-login"}, client)
 
 		require.NoError(t, err)
-		assert.Equal(t, types.ConnectionStatusUnauthorized, status.Status)
+		assert.Equal(t, types.ConnectionStatusPending, status.Status)
 		assert.Equal(t, "The login command has not finished. The connection needs you to sign in.", status.Error)
 	})
 	t.Run("start", func(t *testing.T) {

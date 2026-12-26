@@ -20,6 +20,8 @@ type EKSAuthStrategy struct {
 	region      string
 
 	httpClient *http.Client
+	// tokens signs what httpClient sends.
+	tokens *eksAuthTransport
 	// if we have an issue
 	useDefault bool
 }
@@ -76,6 +78,7 @@ func (e *EKSAuthStrategy) BuildRestConfig(
 	// additional clients) would otherwise send unauthenticated requests. the http client below is
 	// built from the same config, so it carries this one layer and shares its token cache.
 	baseConfig.Wrap(tokens.wrapTransport)
+	e.tokens = tokens
 
 	configShallowCopy := *baseConfig
 

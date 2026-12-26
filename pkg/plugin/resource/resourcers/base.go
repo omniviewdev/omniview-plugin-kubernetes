@@ -19,6 +19,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
+	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -104,19 +105,28 @@ func watchErrorCode(err error) string {
 func classifyWatchError(err error) watchErrorClassification {
 	var status *k8serrors.StatusError
 	if errors.As(err, &status) {
-		switch status.ErrStatus.Code {
-		case 403:
+		switch code := diag.ClassifyError(status, false).ResourceCode(); {
+		case status.ErrStatus.Code == 403:
 			return watchErrorClassification{code: "FORBIDDEN", message: "Access denied"}
-		case 401:
-			return watchErrorClassification{code: "UNAUTHORIZED", message: "Authentication failed"}
-		case 404:
-			return watchErrorClassification{code: "NOT_FOUND", message: "Resource type not found"}
-		case 405:
-			return watchErrorClassification{code: "UNSUPPORTED", message: "Resource does not support this method"}
+		case code == "FORBIDDEN":
+			return watchErrorClassification{code: code, message: "The cluster takes the login and refuses this resource"}
+		case code == "UNAUTHORIZED":
+			return watchErrorClassification{code: code, message: "Authentication failed"}
+		case code == "NOT_FOUND":
+			return watchErrorClassification{code: code, message: "Resource type not found"}
+		case code == "UNSUPPORTED":
+			return watchErrorClassification{code: code, message: "Resource does not support this method"}
+		case code == "TIMEOUT":
+			return watchErrorClassification{code: code, message: "Kubernetes API server did not respond in time"}
+		case status.ErrStatus.Code == http.StatusTooManyRequests || status.ErrStatus.Code >= http.StatusInternalServerError:
+			return watchErrorClassification{code: "UNAVAILABLE", message: "Kubernetes API server is temporarily unavailable"}
 		}
 	}
+	if errors.Is(err, kubeauth.ErrLoggingIn) {
+		return watchErrorClassification{code: "UNAVAILABLE", message: "Logging in"}
+	}
 	code := watchErrorCode(err)
-	if code == "PROVIDER_ERROR" {
+	if code == "PROVIDER_ERROR" && status == nil { // A server that answered was reached.
 		if transient, ok := classifyTransientWatchError(err); ok {
 			return transient
 		}
@@ -124,21 +134,11 @@ func classifyWatchError(err error) watchErrorClassification {
 	return watchErrorClassification{code: code, message: err.Error()}
 }
 
-// classifyTransientWatchError maps API server and transport failures that clear
+// classifyTransientWatchError maps the transport failures that clear
 // without user action to the codes the host reopens a source on: UNAVAILABLE,
 // CONNECTION_ERROR and TIMEOUT. Any other code is terminal for the host.
 // Certificate failures do not clear by retrying and keep their own code.
 func classifyTransientWatchError(err error) (watchErrorClassification, bool) {
-	var status *k8serrors.StatusError
-	if errors.As(err, &status) {
-		switch code := status.ErrStatus.Code; {
-		case code == http.StatusRequestTimeout || code == http.StatusGatewayTimeout:
-			return watchErrorClassification{code: "TIMEOUT", message: "Kubernetes API server did not respond in time"}, true
-		case code == http.StatusTooManyRequests || code >= http.StatusInternalServerError:
-			return watchErrorClassification{code: "UNAVAILABLE", message: "Kubernetes API server is temporarily unavailable"}, true
-		}
-		return watchErrorClassification{}, false
-	}
 	var (
 		unknownAuthority x509.UnknownAuthorityError
 		invalid          x509.CertificateInvalidError
