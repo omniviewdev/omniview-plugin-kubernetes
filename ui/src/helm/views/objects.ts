@@ -96,3 +96,9 @@ export function templateOf(pod: Member, byId: ReadonlyMap<string, Member>) {
   const owner = byId.get(pod.owner);
   return pod.template ?? (owner?.relation === 'controller' ? owner.template : undefined);
 }
+/** What runs a Pod, from the object that the manifest names. */
+export function rootOf(member: Member, members: ReadonlyMap<string, Member>): Member {
+  let at = member;
+  while (at.relation === 'controller') { const above = members.get(at.owner); if (!above) return at; at = above; }
+  return at;
+}

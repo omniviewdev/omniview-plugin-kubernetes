@@ -6,7 +6,7 @@ import { bySeverity, hasState, resourceColumn, stateColumn } from './contents';
 import { CredentialsCard } from './credentials';
 import { changeRows } from './differences';
 import { coverageLine, isUnanswered, managerLine, nameOf, valueOf, whyNot, type HookMember, type Member, type ReleaseAct, type ReleaseFacts, type ReleaseViewProps } from './facts';
-import { isWorkload, templateOf, titleOf, podStatus, podTail, runsPod, stateWidth } from './objects';
+import { isWorkload, rootOf, templateOf, titleOf, podStatus, podTail, runsPod, stateWidth } from './objects';
 import { Age, CopyRequest, FactsCard, HookDetails, Needs, NoContents, PodName, Unknown, Unread, When, Word } from './parts';
 import { blockedBy, canWrite, chartLine, isRolling, isRunning, isUnfinished } from './standing';
 import { newIn, waysOut } from './wayOut';
@@ -54,12 +54,6 @@ function Notices({ facts, act }: { readonly facts: ReleaseFacts; readonly act: R
   </>;
 }
 
-/** What runs a Pod, from the object that the manifest names. */
-function rootOf(member: Member, members: ReadonlyMap<string, Member>): Member {
-  let at = member;
-  while (at.relation === 'controller') { const above = members.get(at.owner); if (!above) return at; at = above; }
-  return at;
-}
 /** The room of the longest state. The name of a Pod gives way before a column goes out of sight, so an unusual state is cut before that. */
 const podWidth = (pods: readonly Member[]) => Math.min(164, Math.max(100, ...pods.map(pod => 40 + 7 * podStatus(pod).label.length)));
 /** The Pods that were found, or what is known of there being none. While nobody looked, the resources that Helm stored stand alone. */

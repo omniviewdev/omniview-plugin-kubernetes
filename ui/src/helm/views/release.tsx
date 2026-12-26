@@ -27,7 +27,7 @@ function choicesOf(workloads: readonly Member[], act: ReleaseAct, choose: (membe
     ...(workloads.length > NAMED ? [{ kind: 'separator', id: 'more' }, { kind: 'action', id: 'all', label: 'All resources', onSelect: () => { act.openTab('resources'); } }] as const : [])];
 }
 
-function commandsOf(facts: ReleaseFacts, act: ReleaseAct): PageHeaderCommands {
+function commandsOf(facts: ReleaseFacts, act: ReleaseAct, onOverview: boolean): PageHeaderCommands {
   const { head, deployed, health, rollback: back, newer, members, record, pending, manager } = facts;
   const sheet = (sheet: ReleaseSheet) => () => { act.setParams({ sheet, object: undefined, diff: undefined, at: undefined }); };
   const against = valueOf(head.change)?.against;
@@ -68,7 +68,7 @@ function commandsOf(facts: ReleaseFacts, act: ReleaseAct): PageHeaderCommands {
   };
   const view: PageHeaderCommand | undefined = openRun && { id: 'rollout', icon: 'activity', label: 'View rollout', onSelect: openRun };
   // Where the notice offers the way back for its cause, the header has it in the menu.
-  const [shown, folded] = waysOut(facts, act).some(({ id }) => id === 'rollback') ? [[], rollback.map(({ id, icon, label, disabledReason, onSelect }): PageHeaderMenuItem => ({ id, icon, label, disabled: disabledReason, onSelect }))] : [rollback, []];
+  const [shown, folded] = onOverview && waysOut(facts, act).some(({ id }) => id === 'rollback') ? [[], rollback.map(({ id, icon, label, disabledReason, onSelect }): PageHeaderMenuItem => ({ id, icon, label, disabled: disabledReason, onSelect }))] : [rollback, []];
   // A release in trouble has no write as the strongest command.
   const word = valueOf(health)?.word;
   if (head !== deployed || (word !== undefined && word !== 'Ready')) return {
@@ -91,7 +91,7 @@ type FrameProps = { readonly facts: ReleaseFacts; readonly act: ReleaseAct; read
 export function ReleaseFrame({ facts, act, params, tab, refreshing, fault, asked, texts = {}, children }: FrameProps) {
   const { connection, release, visual, head, deployed, reading, observedAt, now } = facts;
   const stale = isStale(facts), chip = chipOf(facts), stored = headFace(facts), chart = chartLine(head);
-  const commands = commandsOf(facts, act);
+  const commands = commandsOf(facts, act, tab === 'overview');
   const last = useRef(tab);
   useLayoutEffect(() => {
     // The control that opened another tab goes away with its own. Its focus goes on to the tab that is open now.
