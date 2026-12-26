@@ -2602,17 +2602,39 @@ describe('an upgrade and an install', () => {
       expect(editor().value).toBe(TYPED);
     });
 
-    it('says that the typed values are gone, until others are typed', async () => {
-      serve(fresh(stored()));
-      // An upgrade that is begun anew has nothing to lose, and leaves nothing behind.
+    it.each([['typed values', TYPED, true], ['no typed values', '', false]])('says after four hours that %s are gone only where it knows it', async (_, text, says) => {
+      const plan = fresh(stored());
+      serve(...(text ? [fresh(stored()), plan] : [plan]));
+      question();
       await show('helm-upgrade');
+      await press('Values');
+      if (text) await type(text);
+      await press('Review');
+      await press('Upgrade');
+      cleanup();
+      vi.advanceTimersByTime(4 * 3_600_000);
+      fake.rows[DETAIL] = [record('helm:releases', answers.detail([8, 'failed'], [6, 'deployed']))];
+      fake.rows[RUN] = [record('helm:runs', { ...upgrades.rolledBack('succeeded', { run: 'RUN-GONE' }), plan: plan.plan, metadata: answers.release })];
+      const { opened } = await show('helm-run');
+      await press('Plan again…');
+      const { params } = opened.at(-1)!;
+      expect(JSON.stringify(params)).not.toContain('s3cret');
+      cleanup();
+      fake.rows[RUN] = [];
+      serve(fresh(stored()));
+      await show('helm-upgrade', params);
+      expect(said().includes('Values not kept')).toBe(says);
+      await press('Values');
+      expect(said().includes('Values not kept')).toBe(says);
+      await type(TYPED);
       expect(said()).not.toContain('Values not kept');
+    });
+
+    it('says nothing of typed values in a window that knows nothing of them', async () => {
+      serve(fresh(stored()));
+      await show('helm-upgrade');
       cleanup();
       await show('helm-upgrade', { again: '1' });
-      expect(said()).toContain('Values not kept');
-      await press('Values');
-      expect(said()).toContain('Values not kept');
-      await type(TYPED);
       expect(said()).not.toContain('Values not kept');
     });
 
