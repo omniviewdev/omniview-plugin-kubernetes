@@ -111,6 +111,21 @@ func TestAStopWithoutAStartMakesNoOtherLogin(t *testing.T) {
 	EndLogin(path, "none")
 }
 
+// A program can put away what it holds, such as its port, before it ends.
+func TestAStopAsksAProgramToEndFirst(t *testing.T) {
+	server := newSignedIn(t)
+	asked := filepath.Join(server.dir, "asked")
+	pids := server.waits(t, "trap 'echo x > "+asked+"; exit 0' TERM; echo $$ >> PIDS; while :; do sleep 0.05; done")
+	path := server.kubeconfig(t, server.byProgram(), "x")
+	c := start(t, path, "x")
+	heard := make(chan error, 1)
+	go func() { heard <- list(t.Context(), c.pages.Clientset) }()
+	require.Eventually(t, func() bool { return len(pids()) == 1 }, 20*time.Second, 10*time.Millisecond)
+	EndLogin(path, "x")
+	require.Error(t, <-heard)
+	require.FileExists(t, asked)
+}
+
 func TestAStopWhileALoginIsRenewed(t *testing.T) {
 	for name, starts := range map[string]bool{"and a start": true, "alone": false} {
 		t.Run(name, func(t *testing.T) {
@@ -156,8 +171,9 @@ func TestAStopEndsTheLoginOfItsConnectionAlone(t *testing.T) {
 	made := map[string]int{}
 	for i, name := range []string{"x", "y"} {
 		opened := start(t, path, name)
-		heard[name] = make(chan error, 1)
-		go func() { heard[name] <- list(t.Context(), opened.pages.Clientset) }()
+		answer := make(chan error, 1)
+		heard[name] = answer
+		go func() { answer <- list(t.Context(), opened.pages.Clientset) }()
 		require.Eventually(t, func() bool { return len(pids()) == i+1 }, 20*time.Second, 10*time.Millisecond)
 		made[name] = pids()[i]
 	}

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -82,6 +83,23 @@ func TestAHungLoginCommandIsNotASilentCluster(t *testing.T) {
 		assert.Equal(t, types.ConnectionStatusPending, status.Status)
 		assert.Equal(t, "The login command has not finished. The connection needs you to sign in.", status.Error)
 		assert.Equal(t, "Logging in", status.Details, "the host reads it")
+	})
+	t.Run("check without a limit, as of a page", func(t *testing.T) {
+		client, provider := hungHelper(t)
+		ran := provider.answerBy
+		provider.answerBy = func(ctx context.Context) (context.Context, context.CancelFunc) {
+			_, _ = ran(ctx)
+			return beforeTheCallerStops(ctx)
+		}
+		was := checkPatience
+		checkPatience = 1500 * time.Millisecond
+		defer func() { checkPatience = was }()
+
+		status, err := provider.CheckConnection(context.WithoutCancel(t.Context()), &types.Connection{ID: "id", Name: "dev-login"}, client)
+
+		require.NoError(t, err)
+		assert.Equal(t, types.ConnectionStatusPending, status.Status)
+		assert.Equal(t, "Logging in", status.Details)
 	})
 	t.Run("start", func(t *testing.T) {
 		client, provider := hungHelper(t)

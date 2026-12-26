@@ -212,7 +212,7 @@ func (p *kubeConnectionProvider) CheckConnection(ctx context.Context, conn *type
 	if conn != nil {
 		connectionID = conn.ID
 	}
-	result, cause, err := p.checkConnection(checktrace.WithOperation(ctx), conn, client)
+	result, cause, err := p.checkInTime(checktrace.WithOperation(ctx), conn, client)
 	if ctx.Err() == nil {
 		diag.ConnectionChecked(connectionID, result.Status)
 	}
@@ -227,6 +227,19 @@ func (p *kubeConnectionProvider) CheckConnection(ctx context.Context, conn *type
 		connectionLogger().Debugw(ctx, "connection checked", append(fields, "connection", connectionID)...)
 	}
 	return result, err
+}
+
+// checkPatience is how long a check takes at most whose caller sets no limit, as that of a page does: as long as one of the host. A login that waits for a person
+// would else be waited for until the request ran out of time, and read as a cluster that does not answer. Tests replace it.
+var checkPatience = 10 * time.Second
+
+func (p *kubeConnectionProvider) checkInTime(ctx context.Context, conn *types.Connection, client *clients.ClientSet) (types.ConnectionStatus, string, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, checkPatience)
+		defer cancel()
+	}
+	return p.checkConnection(ctx, conn, client)
 }
 
 func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *types.Connection, client *clients.ClientSet) (types.ConnectionStatus, string, error) {

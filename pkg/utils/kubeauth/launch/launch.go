@@ -31,7 +31,7 @@ const (
 	notRun   = 'r'
 )
 
-// The plugin starts with the libraries that it is made of, which take longer than most login programs. This package needs none of them, so it comes before.
+// It comes before main, and before most of the libraries that the plugin is made of, since this package needs few of them itself.
 func init() {
 	if len(os.Args) > 5 && os.Args[1] == marker {
 		os.Exit(run(os.Args[2], os.Args[3], os.Args[4], os.Args[5], os.Args[6:]))
