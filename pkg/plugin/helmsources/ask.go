@@ -189,7 +189,11 @@ func (m *Manager) client(source configured) (*http.Client, *neturl.URL, error) {
 			address.Scheme = "http"
 		}
 	}
-	client, err := m.options.Client(&source.entry, address)
+	chosen := address
+	if source.kind == repositoryKind && !source.helm {
+		chosen = new(neturl.URL) // Artifact Hub named it, and no person: it may lead to no private address.
+	}
+	client, err := m.options.Client(&source.entry, chosen)
 	return client, address, err
 }
 

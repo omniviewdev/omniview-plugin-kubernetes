@@ -43,6 +43,9 @@ func Registries() []helmsources.Registry { return sourceList.Registries() }
 // SourceActions are what a person does with the list of chart sources. No connection is needed for them.
 func SourceActions() *resource.PluginActionRegistration { return sourceList.Actions() }
 
+// HubListed says that a person did not remove Artifact Hub.
+func HubListed() bool { return sourceList.Hub() }
+
 type HelmAncillary struct {
 	release    *ReleaseResourcer
 	repository *RepoResourcerWithActions

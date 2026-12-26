@@ -432,7 +432,7 @@ func TestChartsAreReadWithNoConnection(t *testing.T) {
 	l.source("lab", "https://lab.test", &repo.ChartVersion{Metadata: &helmchart.Metadata{Name: "web", Version: "1.0.0", KubeVersion: ">=1.30.0"}})
 	own := l.module.PluginActions()
 	require.NoError(t, sdkaction.ValidateCatalog(own.Actions))
-	require.Len(t, own.Actions, len(descriptors(sdkaction.ScopeType)))
+	require.Len(t, own.Actions, len(descriptors(sdkaction.ScopeType))+len(hubDescriptors()))
 	l.run = func(ctx context.Context, _ *client, request resource.ActionRequest) (resource.Value, error) {
 		request.TypeTarget = nil
 		return own.Action(ctx, request)

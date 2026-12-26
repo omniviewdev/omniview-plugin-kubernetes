@@ -1,9 +1,10 @@
 // Package helmsources is the one list of where charts come from: the repositories of the Helm client of this machine,
-// and the registries that a person added. It reads and writes Helm's own files in Helm's format, so the client sees every
+// and the plugin's own: registries that a person added, and repositories of installed charts of Artifact Hub. It reads and writes Helm's own files in Helm's format, so the client sees every
 // change, and the reverse.
 //
 //   - files.go changes repositories.yaml, and logins.go the logins of registries.
-//   - ask.go asks a server, and store.go keeps what came of it and the registries, of which Helm has no list.
+//   - ask.go asks a server, and store.go keeps what came of it and the sources that are not in Helm's file.
+//   - hub.go lists Artifact Hub and keeps what is installed from it.
 //   - follow.go tells what changes, also by the client. actions.go and type.go are what the host sees. A login goes in and never comes out.
 package helmsources
 
@@ -43,7 +44,7 @@ const (
 // Options are what the rest of the plugin gives.
 type Options struct {
 	// Client is the HTTP client for an entry and the address that the person chose. It refuses private and link-local
-	// addresses that this address leads to, takes no login to another host, and has the certificates of the entry.
+	// addresses that this address leads to, and every one when it has no host, takes no login to another host, and has the certificates of the entry.
 	Client func(entry *repo.Entry, chosen *neturl.URL) (*http.Client, error)
 	// Refusal names what this client refused: private, linkLocal or redirect.
 	Refusal func(error) string
@@ -155,7 +156,7 @@ func fromEntry(entry repo.Entry) configured {
 	return configured{id: "repo:" + entry.Name, kind: repositoryKind, entry: entry, helm: true}
 }
 
-func fromOwn(held ownRegistry) configured {
+func fromOwn(held ownSource) configured {
 	out := fromEntry(repo.Entry{Name: held.Name, URL: held.Address, CAFile: held.CAFile, CertFile: held.CertFile, KeyFile: held.KeyFile, InsecureSkipTLSverify: held.Insecure})
 	out.helm, out.own, out.plainHTTP = false, true, held.PlainHTTP
 	return out
@@ -168,7 +169,7 @@ func plainByDefault(c configured) bool {
 	return err == nil && onThisMachine(parsed.Hostname()) && c.entry.CAFile == "" && c.entry.CertFile == "" && !c.entry.InsecureSkipTLSverify
 }
 
-// all reads both lists. A registry in both is one source, with the certificates and the name that Helm has.
+// all reads both lists. A source in both is one, with the certificates and the name that Helm has.
 func (m *Manager) all() ([]configured, stored, error) {
 	held, ownErr := m.store.read()
 	data, err := readFile(cli.New().RepositoryConfig)
@@ -197,6 +198,11 @@ func (m *Manager) all() ([]configured, stored, error) {
 	for _, held := range held.Registries {
 		add(fromOwn(held))
 	}
+	for _, entry := range ownBeside(held, file.Repositories) {
+		source := fromEntry(*entry)
+		source.helm, source.own = false, true
+		add(source)
+	}
 	slices.SortStableFunc(out, func(a, b configured) int {
 		return cmp.Or(strings.Compare(strings.ToLower(a.entry.Name), strings.ToLower(b.entry.Name)), strings.Compare(a.id, b.id))
 	})
@@ -217,7 +223,7 @@ func missingStore(open func() (*os.Root, error)) bool {
 }
 
 func (m *Manager) find(id string) (configured, stored, error) {
-	list, held, err := m.all()
+	list, held, err := m.listed()
 	if err != nil {
 		return configured{}, held, err
 	}

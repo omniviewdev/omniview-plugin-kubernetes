@@ -34,7 +34,17 @@ func repoFile() string {
 	return settings.RepositoryConfig
 }
 
+// loadRepoFile answers the repositories of the Helm client, and after them those of the plugin's own list. It is only read:
+// what is written into Helm's file is read by package helmsources.
 func loadRepoFile() (*repo.File, error) {
+	file, err := loadHelmFile()
+	if err == nil {
+		file.Repositories = append(file.Repositories, sourceList.Own(file.Repositories)...)
+	}
+	return file, err
+}
+
+func loadHelmFile() (*repo.File, error) {
 	path := repoFile()
 	info, err := os.Stat(path)
 	if os.IsNotExist(err) {

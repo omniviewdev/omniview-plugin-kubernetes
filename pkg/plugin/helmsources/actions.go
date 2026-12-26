@@ -169,6 +169,13 @@ func (m *Manager) probe(ctx context.Context, text, name string, options certific
 	if wrong != "" {
 		return nil, refuse("address", wrong)
 	}
+	if place.host == hubHost {
+		out := map[string]any{"kind": hubKind, "address": hubAddress, "clear": hubAddress, "id": hubID, "name": hubName, "cause": "", "exists": ""}
+		if m.Hub() {
+			out["exists"] = hubID
+		}
+		return out, nil
+	}
 	list, _, err := m.all()
 	if err != nil {
 		return nil, err
@@ -305,8 +312,8 @@ func freeAddress(list []configured, next configured, own string) error {
 	return nil
 }
 
-func ownOf(source configured) ownRegistry {
-	return ownRegistry{source.entry.Name, source.address(), source.entry.CAFile, source.entry.CertFile, source.entry.KeyFile, source.entry.InsecureSkipTLSverify, source.plainHTTP}
+func ownOf(source configured) ownSource {
+	return ownSource{source.entry.Name, source.address(), source.entry.CAFile, source.entry.CertFile, source.entry.KeyFile, source.entry.InsecureSkipTLSverify, source.plainHTTP}
 }
 
 // add stores a source that answers. untested stores it also when nobody asked it. word stands for an address that has a
@@ -319,6 +326,9 @@ func (m *Manager) add(ctx context.Context, text, word, name string, options cert
 	place, wrong := readAddress(text)
 	if wrong != "" {
 		return "", refuse("address", wrong)
+	}
+	if place.host == hubHost {
+		return hubID, m.listHub(true)
 	}
 	name = strings.TrimSpace(name)
 	next := fromTarget(place, name)
@@ -387,9 +397,9 @@ func sourcesOf(file *repo.File) []configured {
 
 // freeAmong looks once more, with the list of the plugin held.
 func freeAmong(next configured, held *stored) error {
-	list := make([]configured, 0, len(held.Registries))
-	for _, registry := range held.Registries {
-		list = append(list, fromOwn(registry))
+	list := make([]configured, 0, len(held.Registries)+len(held.Repositories))
+	for _, one := range slices.Concat(held.Registries, held.Repositories) {
+		list = append(list, fromOwn(one))
 	}
 	if err := freeName(list, next.entry.Name, ""); err != nil {
 		return err
@@ -504,13 +514,14 @@ func (m *Manager) edit(ctx context.Context, id, revision string, name, text *str
 	// Whether a registry has no encryption is nothing that Helm can keep, so the plugin does.
 	if source.own || source.kind == registryKind && next.plainHTTP != source.plainHTTP {
 		err = m.store.change(func(held *stored) error {
-			for i, registry := range held.Registries {
-				if fromOwn(registry).id == id {
-					held.Registries[i] = ownOf(next)
+			list := held.list(source.kind)
+			for i, one := range *list {
+				if fromOwn(one).id == id {
+					(*list)[i] = ownOf(next)
 					return nil
 				}
 			}
-			held.Registries = append(held.Registries, ownOf(next))
+			*list = append(*list, ownOf(next))
 			return nil
 		})
 		if err != nil {
@@ -554,19 +565,17 @@ func (m *Manager) remove(ctx context.Context, id string) (kept bool, _ error) {
 	if err != nil {
 		return false, err
 	}
+	if source.kind == hubKind {
+		return false, m.listHub(false)
+	}
 	if source.helm {
 		if err := m.changeSource(ctx, source, "", nil); err != nil {
 			return false, err
 		}
 	}
 	err = m.store.change(func(held *stored) error {
-		kept := held.Registries[:0]
-		for _, registry := range held.Registries {
-			if fromOwn(registry).id != id {
-				kept = append(kept, registry)
-			}
-		}
-		held.Registries = kept
+		list := held.list(source.kind)
+		*list = slices.DeleteFunc(*list, func(one ownSource) bool { return fromOwn(one).id == id })
 		delete(held.Checks, id)
 		delete(held.Allowed, id)
 		return nil
@@ -609,6 +618,9 @@ func (m *Manager) checkLogin(ctx context.Context, id, username, password string)
 	source, _, err := m.find(id)
 	if err != nil {
 		return nil, err
+	}
+	if source.kind == repositoryKind && !source.helm {
+		return nil, resource.NewError("UNSUPPORTED", "Only a repository of the Helm client has a login.")
 	}
 	if err := validLogin(source, username, password); err != nil {
 		return nil, err

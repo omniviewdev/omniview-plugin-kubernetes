@@ -97,6 +97,9 @@ func fetchIndexed(ctx context.Context, file *repo.File, entry *repo.Entry, ref h
 		if err != nil {
 			return host.Package{}, resource.NewError("UNSUPPORTED", "The address of this repository is not valid.")
 		}
+		if sourceList.Owns(entry) {
+			index = nobody
+		}
 		return fetchFromRegistry(ctx, file, nil, index, reference, ref.Version, ref.Repository)
 	}
 	if digest == "" && strings.HasPrefix(strings.ToLower(entry.URL), "https:") && strings.HasPrefix(strings.ToLower(address), "http:") {
@@ -137,10 +140,19 @@ func fetchPackage(ctx context.Context, entry *repo.Entry, address string) (host.
 	if err != nil {
 		return host.Package{}, resource.NewError("UNSUPPORTED", "The address of this repository is not valid.")
 	}
-	client, err := clientThat(entry, home, func(to *neturl.URL) bool { return sourceList.Carries(entry, to) })
+	chosen := home
+	if sourceList.Owns(entry) {
+		chosen = nobody
+	}
+	client, err := clientThat(entry, chosen, func(to *neturl.URL) bool { return sourceList.Carries(entry, to) })
 	if err != nil {
 		return host.Package{}, err
 	}
+	return fetchOver(ctx, client, entry, home, target)
+}
+
+// fetchOver gets a package and its provenance file with the client of a repository.
+func fetchOver(ctx context.Context, client *http.Client, entry *repo.Entry, home, target *neturl.URL) (host.Package, error) {
 	defer client.CloseIdleConnections()
 	username, password := entry.Username, entry.Password
 	if home.User != nil && username == "" {
@@ -186,7 +198,7 @@ func fetchPackage(ctx context.Context, entry *repo.Entry, address string) (host.
 	if err != nil || code != http.StatusOK {
 		return host.Package{}, fetchFailure(ctx, err, code)
 	}
-	out := host.Package{Data: data, Address: publicURL(address), Signature: "notChecked"}
+	out := host.Package{Data: data, Address: publicURL(target.String()), Signature: "notChecked"}
 	signature := *target
 	signature.Path += ".prov"
 	signature.RawPath = target.EscapedPath() + ".prov"
@@ -295,7 +307,7 @@ func linkLocal(name string) bool {
 // private address only when the one that the person configured has a private address too.
 type repositoryTransport struct {
 	home *neturl.URL
-	// configured is the host that the person chose.
+	// configured is the host that the person chose. It is empty when somebody else named the address: then none is private.
 	configured        string
 	own, rest, public *http.Transport
 }
@@ -326,12 +338,14 @@ func (t repositoryTransport) RoundTrip(request *http.Request) (*http.Response, e
 // mayLeadInside says whether a request may go to a private address.
 func (t repositoryTransport) mayLeadInside(request *http.Request) (bool, error) {
 	name := request.URL.Hostname()
-	if strings.EqualFold(name, t.configured) {
-		return true, nil
-	}
-	// Whoever owns the name of a source can give it one private address beside a public one, so all have to be private.
-	if _, private := leads(request.Context(), t.configured); private {
-		return true, nil
+	if t.configured != "" {
+		if strings.EqualFold(name, t.configured) {
+			return true, nil
+		}
+		// Whoever owns the name of a source can give it one private address beside a public one, so all have to be private.
+		if _, private := leads(request.Context(), t.configured); private {
+			return true, nil
+		}
 	}
 	proxy, err := http.ProxyFromEnvironment(request)
 	if err != nil || proxy == nil {
@@ -542,8 +556,18 @@ type registryWay struct {
 	login, plainHTTP bool
 }
 
-// wayToRegistry follows the source that the target lies in. index is as in fetchFromRegistry.
+// wayToRegistry follows the source that the target lies in. index is as in fetchFromRegistry. One without a host is that of
+// nobody: no source of the person, no login and no private address counts then.
 func wayToRegistry(ctx context.Context, file *repo.File, entry *repo.Entry, index, target *neturl.URL) (registryWay, error) {
+	if index != nil && index.Host == "" {
+		entry := new(repo.Entry)
+		client, err := repositoryClient(entry, index)
+		if err != nil {
+			return registryWay{}, err
+		}
+		bounded := &boundedTransport{base: helmsources.KeepScheme(client.Transport), ctx: ctx}
+		return registryWay{client: &http.Client{Transport: bounded, CheckRedirect: client.CheckRedirect}, bounded: bounded, entry: entry}, nil
+	}
 	reference := target.String()
 	access := sourceList.Access(reference)
 	for _, other := range []*repo.Entry{registryEntry(file, reference), access.Entry, {}} {

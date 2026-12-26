@@ -19,8 +19,9 @@ const (
 	storeVersion = 1
 )
 
-// ownRegistry is a registry that a person added. Helm keeps no list of them. A login is never in it.
-type ownRegistry struct {
+// ownSource is a source of the plugin alone: a registry that a person added, because Helm keeps no list of them, or a
+// repository that a chart of Artifact Hub came from. A login is never in it.
+type ownSource struct {
 	Name      string `json:"name"`
 	Address   string `json:"address"`
 	CAFile    string `json:"caFile,omitempty"`
@@ -42,13 +43,25 @@ type check struct {
 }
 
 type stored struct {
-	Version    int              `json:"version"`
-	Registries []ownRegistry    `json:"registries"`
+	Version    int         `json:"version"`
+	Registries []ownSource `json:"registries"`
+	// Repositories are those that are not in Helm's file.
+	Repositories []ownSource `json:"repositories,omitempty"`
+	// HubRemoved says that a person removed Artifact Hub.
+	HubRemoved bool             `json:"hubRemoved,omitempty"`
 	Checks     map[string]check `json:"checks"`
 	// Logins are those that Omniview put into Helm's file of logins, by their server.
 	Logins map[string]ownLogin `json:"logins,omitempty"`
 	// Allowed are the other addresses that get the login of a source, by its id.
 	Allowed map[string][]allowance `json:"allowed,omitempty"`
+}
+
+// list is that of a kind.
+func (s *stored) list(kind string) *[]ownSource {
+	if kind == registryKind {
+		return &s.Registries
+	}
+	return &s.Repositories
 }
 
 // allowance is the yes of a person to one more address for a login. It ends when the source has another address.
@@ -65,7 +78,7 @@ type store struct {
 	checks map[string]check
 }
 
-var errStore = resource.NewError("UNAVAILABLE", "Omniview's list of registries cannot be read or written.")
+var errStore = resource.NewError("UNAVAILABLE", "Omniview's list of sources cannot be read or written.")
 
 func (s *store) read() (stored, error) {
 	s.mu.Lock()

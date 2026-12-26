@@ -106,7 +106,7 @@ func (m *Module) open(ctx context.Context, r ref) (*opened, error) {
 	held := s.opened
 	m.packages.mu.Unlock()
 	if held == nil || time.Since(held.at) > packageFor {
-		found, err := is.fetch(ctx)
+		found, err := m.fetch(ctx, is)
 		if err != nil {
 			return nil, err
 		}

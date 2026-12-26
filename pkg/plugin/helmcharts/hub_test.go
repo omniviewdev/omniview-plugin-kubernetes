@@ -1,0 +1,382 @@
+package helmcharts
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
+	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
+)
+
+// hubLab is a module whose Artifact Hub is a server of the test. It remembers whatever reaches it.
+type hubLab struct {
+	*lab
+	mu      sync.Mutex
+	asked   []string
+	answer  func(http.ResponseWriter, *http.Request)
+	removed bool
+	kept    []string
+	pack    map[string]host.Package
+}
+
+func newHubLab(t *testing.T) *hubLab {
+	l := &hubLab{lab: newLab(t), pack: map[string]host.Package{}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		l.mu.Lock()
+		l.asked = append(l.asked, r.URL.RequestURI())
+		answer := l.answer
+		l.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		answer(w, r)
+	}))
+	t.Cleanup(server.Close)
+	l.module.hub.site = server.URL
+	l.module.hub.listed = func() bool { return !l.removed }
+	l.module.hub.client = func() (*http.Client, error) { return &http.Client{Transport: &http.Transport{}}, nil }
+	l.module.hub.keep = func(_ context.Context, name, address string) (string, string, error) {
+		l.kept = append(l.kept, name+" "+address)
+		return "repo:" + name, "m", nil
+	}
+	l.module.hub.fetch = func(_ context.Context, address, version, digest, origin string) (host.Package, error) {
+		found, ok := l.pack[address+" "+version]
+		if !ok {
+			return host.Package{}, resource.NewError("NOT_FOUND", "no package at "+address)
+		}
+		found.Origin = origin
+		if digest != "" {
+			found.Digest = "sha256:" + digest
+		}
+		return found, nil
+	}
+	return l
+}
+
+func (l *hubLab) requests() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string{}, l.asked...)
+}
+
+// plugin asks the action of the plugin itself, as a page without a connection does.
+func (l *hubLab) plugin(ctx context.Context, action string, in map[string]any) (map[string]any, error) {
+	l.t.Helper()
+	input, err := resource.ValueFromNative(in)
+	require.NoError(l.t, err)
+	value, err := l.module.PluginActions().Action(ctx, resource.ActionRequest{Action: action, Input: input})
+	if err != nil {
+		return nil, err
+	}
+	native, err := resource.NativeFromValue(value)
+	require.NoError(l.t, err)
+	return native.(map[string]any), nil
+}
+
+func (l *hubLab) find(in map[string]any) map[string]any {
+	l.t.Helper()
+	out, err := l.plugin(l.t.Context(), hubAction, in)
+	require.NoError(l.t, err)
+	return out
+}
+
+func hubChart(repository, address, name, version string, more map[string]any) map[string]any {
+	out := map[string]any{"name": name, "version": version, "description": "About " + name, "ts": 1790000000, "repository": map[string]any{"name": repository, "url": address, "organization_name": "org"}}
+	for key, value := range more {
+		out[key] = value
+	}
+	return out
+}
+
+func answering(total int, packages ...map[string]any) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Pagination-Total-Count", fmt.Sprint(total))
+		_ = json.NewEncoder(w).Encode(map[string]any{"packages": packages})
+	}
+}
+
+// Nothing but the action of Artifact Hub may ask it: not the search with each key, not the installed charts, not a page of
+// a chart that a source of this machine has.
+func TestOnlyASentSearchReachesArtifactHub(t *testing.T) {
+	l := newHubLab(t)
+	l.source("secret-source", "https://charts.corp.invalid", meta("secret-chart", "1.0.0"))
+	l.installs = Installs{Known: true, All: true, Releases: []helmreleases.Installed{{Namespace: "secret-namespace", Name: "secret-release", Chart: "secret-chart", Version: "1.0.0"}}}
+	l.answer = answering(0)
+	for _, query := range []string{"", "s", "secret-chart", "nothing has this"} {
+		found := l.must(searchAction, map[string]any{"query": query})
+		require.Equal(t, true, found["hub"])
+	}
+	l.must(versionsAction, map[string]any{"source": "repo:secret-source", "name": "secret-chart"})
+	_, _ = l.ask(readAction, map[string]any{"source": "repo:secret-source", "name": "secret-chart", "version": "1.0.0"})
+	_, _ = l.ask(readAction, map[string]any{"source": "repo:secret-source", "name": "gone", "version": "1.0.0"})
+	l.must(newerAction, map[string]any{"charts": []any{map[string]any{"name": "secret-chart", "version": "1.0.0"}}})
+	require.Empty(t, l.requests())
+
+	l.find(map[string]any{"query": " Post  gres ", "category": 2, "official": true})
+	require.Equal(t, []string{"/api/v1/packages/search?category=2&kind=0&limit=60&official=true&offset=0&sort=relevance&ts_query_web=Post+gres"}, l.requests())
+	require.NotContains(t, strings.Join(l.requests(), " "), "secret")
+}
+
+// A question to the hub is about no cluster, so no connection can come with it.
+func TestArtifactHubIsAskedWithNoConnection(t *testing.T) {
+	l := newHubLab(t)
+	for _, one := range descriptors(sdkaction.ScopeType) {
+		require.NotContains(t, []string{hubAction, hubKeepAction}, one.ID)
+	}
+	require.NoError(t, sdkaction.ValidateCatalog(l.module.PluginActions().Actions))
+	for _, action := range []string{hubAction, hubKeepAction} {
+		_, err := l.ask(action, map[string]any{})
+		require.Equal(t, "INVALID_REQUEST", resource.ErrorCode(err), action)
+	}
+	require.Empty(t, l.requests())
+}
+
+func TestWhatArtifactHubAnswersIsAStrangersText(t *testing.T) {
+	l := newHubLab(t)
+	const logo = "371d5e57-34c4-46ef-909e-658c1502ced8"
+	l.answer = answering(900,
+		hubChart("good", "https://charts.good.test", "web", "1.0.0", map[string]any{"description": "Serves \u202eevil\x1b[2J" + strings.Repeat("x", 4000), "stars": 12, "official": true, "signed": true, "logo_image_id": logo, "category": 2}),
+		hubChart("good", "https://charts.good.test", "web", "1.0.0", nil),
+		hubChart("logo", "https://charts.good.test", "logo", "1.0.0", map[string]any{"logo_image_id": "../../x", "stars": -5}),
+		hubChart("../x", "https://charts.good.test", "path", "1.0.0", nil), hubChart("a", "http://charts.good.test", "clear", "1.0.0", nil), hubChart("b", "file:///etc", "file", "1.0.0", nil),
+		hubChart("c", "https://me:pw@charts.good.test", "login", "1.0.0", nil), hubChart("d", "https://charts.good.test", "<b>", "1.0.0", nil), hubChart("e", "https://charts.good.test", "version", "1 0", nil))
+	found := l.find(map[string]any{"query": "web"})
+	require.Equal(t, []string{"hub:good web", "hub:logo logo"}, column(found["charts"], "source", "name"))
+	first := found["charts"].([]any)[0].(map[string]any)
+	require.Len(t, []rune(first["description"].(string)), maxDescription)
+	require.NotContains(t, first["description"], "\u202e")
+	require.NotContains(t, first["description"], "\x1b")
+	require.Equal(t, []any{"org", true, true, int64(12), "https://artifacthub.io/image/" + logo}, []any{first["publisher"], first["official"], first["signed"], first["stars"], first["icon"]})
+	require.Equal(t, []string{" 0"}, column(found["charts"].([]any)[1:], "icon", "stars"))
+	require.Equal(t, int64(900), found["total"])
+}
+
+func TestArtifactHubThatDoesNotAnswerIsAnAnswer(t *testing.T) {
+	l := newHubLab(t)
+	for state, answer := range map[string]func(http.ResponseWriter, *http.Request){
+		"unreachable": func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) },
+		"unreadable": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = w.Write([]byte("{}"))
+		},
+	} {
+		l.answer = answer
+		require.Equal(t, state, l.find(map[string]any{"query": state})["state"])
+	}
+	l.answer = func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"packages": 7}`)) }
+	require.Equal(t, "unreadable", l.find(map[string]any{"query": "shape"})["state"])
+	l.answer = func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"packages":[]}` + strings.Repeat(" ", maxHubBytes)))
+	}
+	require.Equal(t, "unreadable", l.find(map[string]any{"query": "large"})["state"])
+	l.module.hub.site = "http://127.0.0.1:1"
+	require.Equal(t, "unreachable", l.find(map[string]any{"query": "nobody"})["state"])
+}
+
+func TestArtifactHubSaysWhenToAskAgain(t *testing.T) {
+	l := newHubLab(t)
+	l.answer = answering(1, hubChart("good", "https://charts.good.test", "web", "1.0.0", nil))
+	l.find(map[string]any{"query": "web"})
+	l.answer = func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "1800")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}
+	for _, query := range []string{"one", "two"} {
+		found := l.find(map[string]any{"query": query})
+		require.Equal(t, "paused", found["state"])
+		require.InDelta(t, 1800, found["seconds"], 60)
+	}
+	require.Len(t, l.requests(), 2, "nobody asks during the pause")
+	require.Equal(t, "ready", l.find(map[string]any{"query": "web"})["state"], "what is held is still there")
+	versions := l.must(versionsAction, map[string]any{"source": "hub:good", "name": "web"})
+	require.Equal(t, "paused", versions["state"])
+
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for text, want := range map[string]time.Duration{"": hubPause, "nonsense": hubPause, "30": 30 * time.Second, "0": time.Second, "-9": time.Second, "99999999999": maxHubPause, now.Add(time.Minute).Format(http.TimeFormat): time.Minute, now.Add(-time.Minute).Format(http.TimeFormat): time.Second} {
+		require.Equal(t, want, pauseOf(text, now), text)
+	}
+}
+
+func TestOneRequestAtATime(t *testing.T) {
+	l := newHubLab(t)
+	reached, going := make(chan struct{}), make(chan struct{})
+	l.answer = func(w http.ResponseWriter, r *http.Request) {
+		reached <- struct{}{}
+		<-going
+		answering(0)(w, r)
+	}
+	first := make(chan error, 1)
+	go func() { _, err := l.plugin(t.Context(), hubAction, map[string]any{"query": "first"}); first <- err }()
+	<-reached
+	ctx, cancel := context.WithCancel(t.Context())
+	second := make(chan error, 1)
+	go func() { _, err := l.plugin(ctx, hubAction, map[string]any{"query": "second"}); second <- err }()
+	cancel()
+	require.ErrorIs(t, <-second, context.Canceled, "who leaves waits for nobody")
+	require.Len(t, l.requests(), 1)
+	close(going)
+	require.NoError(t, <-first)
+
+	// Who leaves ends the request too.
+	stopped := make(chan struct{})
+	l.mu.Lock()
+	l.answer = func(_ http.ResponseWriter, r *http.Request) { close(reached); <-r.Context().Done(); close(stopped) }
+	l.mu.Unlock()
+	ctx, cancel = context.WithCancel(t.Context())
+	go func() { _, err := l.plugin(ctx, hubAction, map[string]any{"query": "third"}); first <- err }()
+	<-reached
+	cancel()
+	require.ErrorIs(t, <-first, context.Canceled)
+	<-stopped
+}
+
+func TestSearchesOfManyWindowsDoNotMeet(t *testing.T) {
+	l := newHubLab(t)
+	var active, met atomic.Int64
+	l.answer = func(w http.ResponseWriter, r *http.Request) {
+		if active.Add(1) > 1 {
+			met.Add(1)
+		}
+		time.Sleep(5 * time.Millisecond) // Long enough for others to meet it. None may, however long it is.
+		active.Add(-1)
+		answering(0)(w, r)
+	}
+	var all sync.WaitGroup
+	for i := range 8 {
+		all.Go(func() {
+			_, err := l.plugin(t.Context(), hubAction, map[string]any{"query": fmt.Sprint("window ", i%6)})
+			assert.NoError(t, err)
+		})
+	}
+	all.Wait()
+	require.Zero(t, met.Load())
+	require.Len(t, l.requests(), 6, "who asks the same shares the answer")
+}
+
+func TestAnswersOfArtifactHubAreHeldWithinABound(t *testing.T) {
+	l := newHubLab(t)
+	l.answer = answering(0)
+	for i := range maxHubKept + 3 {
+		l.find(map[string]any{"query": fmt.Sprint("q", i)})
+	}
+	require.Len(t, l.module.hub.kept, maxHubKept)
+	before := len(l.requests())
+	l.find(map[string]any{"query": fmt.Sprint("q", maxHubKept)})
+	require.Len(t, l.requests(), before)
+}
+
+func TestAChartInBothPlacesIsOne(t *testing.T) {
+	l := newHubLab(t)
+	l.source("mine", "https://Charts.Good.test/stable", meta("web", "1.0.0"))
+	l.more = []Registry{{ID: "oci:ghcr.test/org", Name: "team", Address: "oci://ghcr.test/org"}}
+	l.answer = answering(4, hubChart("good", "https://charts.good.test/stable/", "web", "1.0.0", nil), hubChart("good", "https://charts.good.test/stable/", "new", "1.0.0", nil),
+		hubChart("other", "https://charts.other.test", "web", "1.0.0", nil), hubChart("org", "oci://ghcr.test/org/db", "db", "1.0.0", nil))
+	found := l.find(map[string]any{"query": "web"})
+	own := []string{}
+	for _, item := range found["charts"].([]any) {
+		source, _ := item.(map[string]any)["own"].(map[string]any)
+		own = append(own, fmt.Sprint(source["source"], " ", source["label"]))
+	}
+	require.Equal(t, []string{"repo:mine mine", "<nil> <nil>", "<nil> <nil>", "oci:ghcr.test/org team"}, own)
+}
+
+func TestAChartOfArtifactHubIsReadFromItsPublisher(t *testing.T) {
+	l := newHubLab(t)
+	data := packed(t, "web", "1.1.0", "", map[string]string{"values.yaml": "a: 1\n"})
+	list := []any{map[string]any{"version": "1.0.0", "ts": 1780000000}, map[string]any{"version": "1.1.0", "app_version": "3", "ts": 1790000000}, map[string]any{"version": "x"}, map[string]any{"version": "1.1.0"}}
+	detail := map[string]any{"content_url": "https://cdn.good.test/web-1.1.0.tgz", "digest": strings.TrimPrefix(digestOf(data), "sha256:"), "available_versions": list}
+	at := func(version string, more map[string]any) map[string]any {
+		out := hubChart("good", "https://charts.good.test", "web", version, detail)
+		for key, value := range more {
+			out[key] = value
+		}
+		return out
+	}
+	l.answer = func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/packages/helm/good/web":
+			_ = json.NewEncoder(w).Encode(at("1.1.0", nil))
+		case "/api/v1/packages/helm/good/web/1.0.0":
+			_ = json.NewEncoder(w).Encode(at("1.0.0", map[string]any{"content_url": "http://cdn.good.test/web-1.0.0.tgz"}))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}
+	l.pack["https://cdn.good.test/web-1.1.0.tgz 1.1.0"] = host.Package{Data: data}
+	web := map[string]any{"source": "hub:good", "name": "web"}
+	versions := l.must(versionsAction, web)
+	require.Equal(t, []string{"1.1.0 3", "1.0.0 "}, column(versions["versions"], "version", "appVersion"))
+	require.Equal(t, []any{"https://charts.good.test", "org"}, []any{versions["address"], versions["hub"].(map[string]any)["publisher"]})
+	read := l.must(readAction, map[string]any{"source": "hub:good", "name": "web", "version": "1.1.0"})
+	require.Equal(t, "matches", read["trust"].(map[string]any)["stated"])
+	require.Equal(t, []string{"/api/v1/packages/helm/good/web"}, l.requests(), "a page is one request")
+
+	_, err := l.ask(readAction, map[string]any{"source": "hub:good", "name": "web", "version": "1.0.0"})
+	require.Equal(t, "UNSUPPORTED", resource.ErrorCode(err), "over http")
+	_, err = l.ask(readAction, map[string]any{"source": "hub:good", "name": "web", "version": "9.0.0"})
+	require.Equal(t, "NOT_FOUND", resource.ErrorCode(err))
+	_, err = l.ask(readAction, map[string]any{"source": "hub:../x", "name": "web", "version": "1.0.0"})
+	require.Equal(t, "INVALID_INPUT", resource.ErrorCode(err))
+
+	// Another package than the one that the hub states.
+	l.module.packages, l.pack["https://cdn.good.test/web-1.1.0.tgz 1.1.0"] = packages{}, host.Package{Data: packed(t, "web", "1.1.0", "", map[string]string{"values.yaml": "a: 2\n"})}
+	_, err = l.ask(readAction, map[string]any{"source": "hub:good", "name": "web", "version": "1.1.0"})
+	require.Equal(t, "CONFLICT", resource.ErrorCode(err))
+}
+
+func TestAnInstallKeepsTheSourceOfItsPublisher(t *testing.T) {
+	l := newHubLab(t)
+	l.answer = func(w http.ResponseWriter, r *http.Request) {
+		chart := hubChart("good", "https://charts.good.test/", "web", "1.0.0", nil)
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/db/1.0.0"):
+			chart = hubChart("org", "oci://ghcr.test/org/db", "db", "1.0.0", nil)
+		case strings.HasSuffix(r.URL.Path, "/odd/1.0.0"):
+			chart = hubChart("org", "oci://ghcr.test/org/other", "odd", "1.0.0", nil)
+		}
+		_ = json.NewEncoder(w).Encode(chart)
+	}
+	keep := func(source, name string) (map[string]any, error) {
+		return l.plugin(t.Context(), hubKeepAction, map[string]any{"source": source, "name": name, "version": "1.0.0"})
+	}
+	out, err := keep("hub:good", "web")
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{"source": "repo:good", "mark": "m"}, out)
+	_, err = keep("hub:org", "db")
+	require.NoError(t, err)
+	require.Equal(t, []string{"good https://charts.good.test", "org oci://ghcr.test/org"}, l.kept)
+	_, err = keep("hub:org", "odd")
+	require.Equal(t, "UNSUPPORTED", resource.ErrorCode(err))
+	_, err = keep("repo:mine", "web")
+	require.Error(t, err)
+	require.Len(t, l.kept, 2)
+}
+
+func TestWithoutArtifactHubTheSourcesGoOn(t *testing.T) {
+	l := newHubLab(t)
+	l.source("lab", "https://unused.invalid", meta("web", "1.0.0"))
+	l.source("mine", "https://kubernetes.github.io/ingress-nginx/", meta("ingress-nginx", "1.0.0"))
+	found := l.must(searchAction, map[string]any{})
+	known := column(found["wellKnown"], "source", "name")
+	require.Contains(t, known, "hub:cert-manager cert-manager")
+	require.NotContains(t, known, "hub:ingress-nginx ingress-nginx", "a source of this machine has it")
+	l.removed = true
+	found = l.must(searchAction, map[string]any{})
+	require.Equal(t, []any{false, int64(2), nil}, []any{found["hub"], found["matched"], found["wellKnown"]})
+	_, err := l.plugin(t.Context(), hubAction, map[string]any{"query": "web"})
+	require.Equal(t, "NOT_FOUND", resource.ErrorCode(err))
+	_, err = l.ask(versionsAction, map[string]any{"source": "hub:good", "name": "web"})
+	require.Equal(t, "NOT_FOUND", resource.ErrorCode(err))
+	require.Empty(t, l.requests())
+}
