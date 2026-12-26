@@ -35,8 +35,22 @@ func (l Live) Object() map[string]any {
 	return out
 }
 
-// Live reads each object that the latest manifest of one release names, once and by name.
+// Live answers what the session of an open release reads next. Without one it reads each object that the latest manifest
+// names, once and by name.
 func (r *Reader) Live(ctx context.Context, namespace, name string) (Live, error) {
+	if next := r.next(Key{Namespace: namespace, Name: name}); next != nil {
+		late := time.NewTimer(sessionPatience)
+		defer late.Stop()
+		select {
+		case answer := <-next:
+			if !errors.Is(answer.err, ErrResting) {
+				return answer.live, answer.err
+			}
+		case <-late.C:
+		case <-ctx.Done():
+			return Live{}, ctx.Err()
+		}
+	}
 	detail, err := r.whole(ctx, namespace, name)
 	if err != nil {
 		return Live{}, err
@@ -109,6 +123,29 @@ func (r Row) Set() manifests.Set {
 // opened last. A host can keep a source open long after the person left its page, and nothing tells a plugin so.
 const maxOpened = 4
 
+// sessionPatience is how long one read waits for a session. A large release rests for some seconds between two answers.
+const sessionPatience = 10 * time.Second
+
+type answered struct {
+	live Live
+	err  error
+}
+
+// next has the session of an open release read it again, and answers where that comes. It is nil when there is none.
+func (r *Reader) next(k Key) <-chan answered {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, s := range r.sessions {
+		if s.key == k && s.read && s.rested.IsZero() {
+			next := make(chan answered, 1)
+			s.waiting = append(s.waiting, next)
+			go s.poke() // It takes Reader.mu.
+			return next
+		}
+	}
+	return nil
+}
+
 // OnlyLastOpened says why a release is not followed.
 var OnlyLastOpened = fmt.Sprintf("only the %d releases opened last are followed.", maxOpened)
 
@@ -130,6 +167,8 @@ type Session struct {
 	// Of Reader.mu. rested is when it was told to rest, and read says that it answered once.
 	rested time.Time
 	read   bool
+	// waiting hears the next read that begins.
+	waiting []chan answered
 }
 
 // OpenSession calls poke when Read can answer something new.
@@ -194,6 +233,8 @@ func (s *Session) Close() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.sessions = slices.DeleteFunc(r.sessions, func(other *Session) bool { return other == s })
+	tell(s.waiting, Live{}, ErrResting)
+	s.waiting = nil
 	if !slices.ContainsFunc(r.sessions, func(other *Session) bool { return other.key == s.key }) {
 		r.recent = slices.DeleteFunc(r.recent, func(k Key) bool { return k == s.key })
 		r.turnOver()
@@ -207,8 +248,24 @@ func (s *Session) stop() {
 	}
 }
 
+func tell(waiting []chan answered, live Live, err error) {
+	for _, next := range waiting {
+		next <- answered{live, err}
+	}
+}
+
 // Read answers the live state now, or ErrResting. Without record it does not look at the stored record again.
 func (s *Session) Read(ctx context.Context, record bool) (Live, error) {
+	s.reader.mu.Lock()
+	waiting := s.waiting
+	s.waiting = nil
+	s.reader.mu.Unlock()
+	live, err := s.now(ctx, record)
+	tell(waiting, live, err)
+	return live, err
+}
+
+func (s *Session) now(ctx context.Context, record bool) (Live, error) {
 	if !s.Rested().IsZero() {
 		s.stop()
 		return Live{}, ErrResting
