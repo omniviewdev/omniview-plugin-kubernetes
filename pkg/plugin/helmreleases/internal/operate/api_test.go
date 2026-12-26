@@ -73,6 +73,9 @@ type api struct {
 	sees cluster.Connection
 	// charts is the source of charts.
 	charts func(host.ChartRef) (host.Package, error)
+	// kept are the sources that were kept, and unkept has that fail.
+	kept   []string
+	unkept error
 
 	closed context.Context
 	close  context.CancelFunc
@@ -184,6 +187,13 @@ func (a *api) Chart(ctx context.Context, ref host.ChartRef) (host.Package, error
 		return host.Package{}, errors.New("no charts")
 	}
 	return a.charts(ref)
+}
+
+func (a *api) KeepSource(name, address, chart, version string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.kept = append(a.kept, name+" "+address+" "+chart+" "+version)
+	return a.unkept
 }
 
 func (a *api) Operate(ctx context.Context, work func(context.Context, host.Access)) error {

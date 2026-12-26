@@ -208,7 +208,7 @@ func (m *Manager) get(request resource.GetRequest) (resource.Record, error) {
 	if !inDomain(request.Reference.Address.Scope) || request.Representation != "" && request.Representation != format.ID {
 		return resource.Record{}, resource.NewError("INVALID_REQUEST", "A source is in the domain of the Helm client.")
 	}
-	list, held, err := m.all()
+	list, held, err := m.listed()
 	if err != nil {
 		return resource.Record{}, err
 	}
@@ -245,7 +245,7 @@ func (m *Manager) enumerate(ctx context.Context, request resource.EnumerateReque
 	if covered, err := covers(target.Scope); err != nil || !covered {
 		return page, err
 	}
-	list, held, err := m.all()
+	list, held, err := m.listed()
 	if err != nil {
 		return page, err
 	}
@@ -311,6 +311,9 @@ func (m *Manager) act(ctx context.Context, request resource.ActionRequest) (reso
 	}
 	in := given(request.Input.Map)
 	id := in.text("source")
+	if id == hubID && request.Action != removeAction {
+		return none, resource.NewError("UNSUPPORTED", "Artifact Hub has nothing to change.")
+	}
 	switch request.Action {
 	case removeAction, allowAction, logoutAction:
 		if err := m.isNamed(id, in.text("name")); err != nil {
@@ -329,9 +332,12 @@ func (m *Manager) act(ctx context.Context, request resource.ActionRequest) (reso
 	case probeAction:
 		return answer(m.probe(ctx, in.text("address"), in.text("name"), in.certificates(), in.text("username"), in.text("password")))
 	case suggestionsAction:
-		list := make([]any, len(suggestions))
-		for i, one := range suggestions {
-			list[i] = map[string]any{"name": one.Name, "address": one.Address, "about": one.About}
+		list := make([]any, 0, len(suggestions)+1)
+		if !m.Hub() {
+			list = append(list, map[string]any{"name": hubName, "address": hubAddress, "about": "Public charts"})
+		}
+		for _, one := range suggestions {
+			list = append(list, map[string]any{"name": one.Name, "address": one.Address, "about": one.About})
 		}
 		return answer(map[string]any{"suggestions": list}, nil)
 	case progressAction:
@@ -394,7 +400,7 @@ func (m *Manager) act(ctx context.Context, request resource.ActionRequest) (reso
 }
 
 func (m *Manager) list() (map[string]any, error) {
-	list, held, err := m.all()
+	list, held, err := m.listed()
 	if err != nil {
 		return nil, err
 	}
@@ -408,7 +414,7 @@ func (m *Manager) list() (map[string]any, error) {
 // isNamed says whether the question named the source that is changed.
 func (m *Manager) isNamed(id, name string) error {
 	source, _, err := m.find(id)
-	if err == nil && source.entry.Name != name {
+	if err == nil && source.title() != name {
 		err = resource.NewError("CONFLICT", "Another program changed this source. Open it again.")
 	}
 	return err

@@ -22,10 +22,10 @@ export const goesOn = ({ state }: LiveRun) => state !== 'checking' && state !== 
 
 /** The chart as the plugin is asked for it. */
 export function sourceOf({ source, repository, mark, chart, version, reference, tag, digest }: Choice): Readonly<Record<string, string>> {
-  return source === 'release' ? { source } : source === 'repository' ? { source, repository, mark, chart, version, ...(digest ? { digest } : {}) } : { source, reference, version: tag, ...(digest ? { digest } : {}) };
+  return source === 'release' ? { source } : source === 'hub' ? { source, repository, chart, version, ...(digest ? { digest } : {}) } : source === 'repository' ? { source, repository, mark, chart, version, ...(digest ? { digest } : {}) } : { source, reference, version: tag, ...(digest ? { digest } : {}) };
 }
 export const nothingChosen: Omit<Choice, 'source'> = { repository: '', mark: '', chart: '', version: '', reference: '', tag: '', digest: '' };
-export const versionIn = (choice: Choice | undefined) => choice?.source === 'repository' ? choice.version : choice?.source === 'oci' ? choice.tag : undefined;
+export const versionIn = (choice: Choice | undefined) => choice?.source === 'repository' || choice?.source === 'hub' ? choice.version : choice?.source === 'oci' ? choice.tag : undefined;
 /** The host has one sentence for a refused login. Here it is the source of the chart that refused it. */
 export const namingLogin = <T,>(planning: Planning<T>, choice: Choice | undefined): Planning<T> => planning.refused?.code === 'UNAUTHORIZED' && choice && choice.source !== 'release'
   ? { ...planning, refused: { ...planning.refused, message: loginRefused(choice.source === 'oci' ? 'registry' : 'repository') } } : planning;

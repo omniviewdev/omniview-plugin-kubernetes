@@ -35,6 +35,8 @@ const (
 type Configured struct {
 	// ID is that of the list of chart sources.
 	ID, Name string
+	// Label is the name that a person knows.
+	Label string
 	// Address is one to show.
 	Address string
 	// Mark tells the whole address from another one (helmsources.AddressMark).
@@ -55,7 +57,7 @@ func ConfiguredRepositories() ([]Configured, error) {
 		if entry == nil {
 			continue
 		}
-		one := Configured{ID: helmsources.IDOf(entry), Name: entry.Name, Address: publicURL(entry.URL), Mark: helmsources.AddressMark(entry.URL)}
+		one := Configured{ID: helmsources.IDOf(entry), Name: entry.Name, Label: sourceList.Title(entry), Address: publicURL(entry.URL), Mark: helmsources.AddressMark(entry.URL)}
 		if !registry.IsOCI(entry.URL) {
 			one.Index = filepath.Join(cache, helmpath.CacheIndexFile(entry.Name))
 		}

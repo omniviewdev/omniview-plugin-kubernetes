@@ -3,7 +3,9 @@ import { useResolvedResourceTarget, type Value } from '@omniviewdev/runtime/ui/v
 import { useCallback, useMemo, useState } from 'react';
 
 import { newTextOf, optionParams, optionsIn, useReview } from './change';
-import { choiceIn, withPicked } from './charts/model';
+import { readyIn, useAnswer, useCharts } from './charts/ask';
+import { useAllowed } from './charts/hub';
+import { choiceIn, contentsOf, fileTextOf, withPicked } from './charts/model';
 import { useCarried } from './connected';
 import { draftOf, keepDraft } from './drafts';
 import { namespacesOf, useNamespaceScope, useRecordOpen } from './host';
@@ -16,7 +18,7 @@ import { useNow, useRun } from './source';
 import { useChartFile, useSettled, useSources } from './sources';
 import { copy, listTarget, written } from './useRelease';
 import { ChartStep } from './views/chart';
-import { Defaults, Readme, ReadmeButton } from './views/charts';
+import { Defaults, Readme, ReadmeButton, type ChartFile } from './views/charts';
 import { lacking, nameFault, namespaceFault, placeOf, proposedName, type Choice } from './views/choice';
 import type { Params, ReleaseName } from './views/facts';
 import { InstallReview, Names } from './views/install';
@@ -26,6 +28,7 @@ import { ValuesStep } from './views/values';
 import styles from './views/views.module.css';
 import { goesOn, namingLogin, sourceOf, useWizard, versionIn, waysBack } from './wizard';
 
+const valuesOf = (body: unknown) => fileTextOf(body, 'values.yaml');
 /** How long a name rests before a plan is made for it. */
 const PAUSE = 400;
 /** The type of releases in one namespace, which is what an install is about: there is no release yet. */
@@ -47,7 +50,7 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   const connection = useMemo(() => ({ id: id ?? '', label, releaseVisual: RELEASE_VISUAL, objectVisual }), [id, label, objectVisual]);
   // A draft is a whole choice, and its digest is that of its chart alone, as with an address.
   const [picked, pick] = useState<Partial<Choice>>({}), choice = draft ? withPicked(draft.choice, picked) : choiceIn(params, picked);
-  const sources = useSources(plugin, id, choice), { target } = sources;
+  const sources = useSources(plugin, choice.source === 'hub' ? undefined : id, choice), { target } = sources;
 
   // The one namespace that is chosen for the connection, else the one of its context, as with Helm.
   const scope = useNamespaceScope(selection), only = scope ? namespacesOf(scope) : [];
@@ -69,10 +72,16 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   const openRun = (planned?: string) => { openPage?.({ page: RUN_PAGE, params: written({ ...about, plan: planned }) }); };
   const { standing, ...own } = useReview({ plugin, planning, subject, facts: undefined, run, reach, clock, openRun, input, noted: params.note ?? '', about: step === 'review' ? `${namespace}/${name}` : undefined, follows: goesOn });
 
+  // A page of a connection asks the plugin by way of it. The package of a chart that a person opened is held, so this fetches nothing, and a page that comes back asks for none.
+  const charts = useCharts(plugin, { id, pending: id === undefined }), hub = choice.source === 'hub' ? `hub:${choice.repository}` : '', allowed = useAllowed(hub, choice.chart);
+  const { answer: opened } = useAnswer(plugin, charts, 'helm.charts.read', useMemo(() => hub && allowed ? { source: hub, name: choice.chart, version: choice.version, ...(choice.digest ? { digest: choice.digest } : {}) } : undefined, [hub, allowed, choice.chart, choice.version, choice.digest]), contentsOf);
   // Nothing here reads a chart of a registry, so it says nothing of its logo.
-  const visual = useChartVisual(choice.source === 'repository' ? lookOf(choice.chart, sources.versions?.state === 'ready' ? sources.versions : undefined) : undefined);
+  const place = placeOf(choice, sources.repositories.state === 'ready' ? sources.repositories.items : [], readyIn(opened)?.host), look = lookOf(choice.chart, readyIn(opened)), visual = useChartVisual(choice.source === 'repository' ? lookOf(choice.chart, sources.versions?.state === 'ready' ? sources.versions : undefined) : look);
   const [reading, read] = useState(false), readme = useChartFile(plugin, reading && step === 'chart' ? target : undefined, choice.version || (sources.versions?.state === 'ready' ? sources.versions.items[0]?.version ?? '' : ''), 'readme');
   const defaults = useChartFile(plugin, step === 'values' && chosen?.source === 'repository' ? target : undefined, chosen?.version ?? '', 'values');
+  // No repository of Helm has a chart of Artifact Hub, so the plugin reads its package.
+  const ofHub = useAnswer(plugin, charts, 'helm.charts.file', useMemo(() => step === 'values' && chosen?.source === 'hub' ? { source: `hub:${chosen.repository}`, name: chosen.chart, version: chosen.version, ...(chosen.digest ? { digest: chosen.digest } : {}), path: 'values.yaml' } : undefined, [step, chosen]), valuesOf).answer;
+  const beside: ChartFile | undefined = ofHub ? ofHub.state === 'ready' ? { state: 'ready', text: ofHub.value } : ofHub.state === 'failed' ? { state: 'failed', reason: ofHub.refused.message } : ofHub : defaults;
 
   const guarded = guard(standing.sent?.state === 'over' && standing.sent.outcome.status === 'ok'), change = (next: Params) => { setParams(written({ ...params, ...next })); };
   const choose = (next: Partial<Options>) => { change(optionParams({ ...options, ...next })); }, facts = { release, connection, visual };
@@ -93,19 +102,19 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   return <>
     <ViewFrame label={`${title}: ${step}`} resetKey={step} header={<><ChangeHeader title={title} crumb="Install" icon="plus" facts={facts} act={act}
       state={step === 'values' && !wrong && making ? { role: 'progress', label: 'Checking', motion: 'auto' } : stop && plan && current && stop.face?.role === 'attention' ? stop.face : { role: 'stopped', label: 'Draft' }}
-      lines={chosen && step === 'values' ? [{ text: `${chosen.source === 'oci' ? proposedName(chosen) : chosen.chart} ${version ?? ''}`.trim() }, ...(placeOf(chosen) ? [{ text: placeOf(chosen)!, icon: 'database' as const }] : [])] : []}
+      lines={chosen && step === 'values' ? [{ text: `${chosen.source === 'oci' ? proposedName(chosen) : chosen.chart} ${version ?? ''}`.trim() }, ...(place ? [{ text: place, icon: 'database' as const }] : [])] : []}
       primary={step === 'chart' ? { id: 'next', label: 'Values', icon: 'arrow-right', disabledReason: lacks, onSelect: () => { open('values'); } } : { id: 'next', label: 'Review', icon: 'arrow-right', disabledReason: blocked, onSelect: () => { open('review'); } }}
       secondary={step === 'values' && text ? [{ id: 'discard', label: 'Discard', icon: 'rotate-ccw', onSelect: discard }] : undefined} />{line}</>}>
       <div className={styles.change}>{step === 'chart'
         ? <div className={readable && reading ? styles.beside : undefined}>
-          <ChartStep now={clock} choice={choice} change={next => { pick(last => ({ ...last, ...next })); }} {...sources} about={readable && <ReadmeButton chart={choice.chart} open={() => { read(true); }} />} />
+          <ChartStep now={clock} choice={choice} look={look} place={place} change={next => { pick(last => ({ ...last, ...next })); }} {...sources} about={readable && <ReadmeButton chart={choice.chart} open={() => { read(true); }} />} />
           {readable && reading && <Readme title={choice.chart} file={readme ?? { state: 'reading' }} copy={copy} close={() => { read(false); }} />}
         </div>
         : <Stack gap={16}>
           {!wrong && !isActive(run) && (refused !== undefined || current) && <PlanNotices noun="install" facts={facts} act={act} standing={standing} instead={instead} told={['values', 'name', 'namespace']} />}
           <Names release={release} change={next => { rename(last => ({ ...last, ...next })); }} plan={settled && !making ? plan : undefined} options={options} choose={choose} openTaken={act.openTaken} recoverTaken={act.recoverTaken} />
           <ValuesStep release={release} standing={planning} text={text} write={write} current={checked === text} check={() => { check(planning.again); }} next={() => { open('review'); }}
-            beside={defaults && chosen && <Defaults file={defaults} uri={`helm-chart:/${chosen.repository}/${chosen.chart}/${chosen.version}/values.yaml`} />} />
+            beside={beside && chosen && <Defaults file={beside} uri={`helm-chart:/${chosen.repository}/${chosen.chart}/${chosen.version}/values.yaml`} />} />
         </Stack>}</div>
     </ViewFrame>
     {question}

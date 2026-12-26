@@ -191,8 +191,19 @@ async function declined(open: () => Promise<unknown>, name: string) {
 let own = true;
 afterEach(() => {
   const found = own ? prose() : [];
+  // Only a page of the plugin may ask it without a connection. The window refuses that of every other page.
+  expect([...call.mock.calls, ...start.mock.calls].filter(([{ request }]) => !('typeTarget' in request) && !('reference' in request)).map(([{ request }]) => request.action)).toEqual([]);
   cleanup(); vi.useRealTimers();
   expect(found).toEqual([]);
+});
+
+it.each(Object.entries(pages).filter(([, { scope }]) => scope !== 'plugin').map(([page]) => page as keyof typeof pages))('opens %s without a question to the plugin itself', async page => {
+  call.mockRejectedValue(rejection('UNAVAILABLE', 'Not now.'));
+  for (const step of [{}, { step: 'values' }, { step: 'review' }]) {
+    await show(page, { hub: 'org', source: 'repo:lab', mark: 'm', chart: 'web', version: '2.0.0', to: 'r3', ...step });
+    cleanup();
+  }
+  own = false; // What it asked is looked at after each test. A refusal can be a whole sentence.
 });
 
 describe('the entries', () => {
@@ -2417,6 +2428,18 @@ describe('an upgrade and an install', () => {
       expect(opened).toEqual([{ page: 'helm-install' }]);
     });
 
+    it('goes on with a chart of Artifact Hub, whose repository is none of Helm', async () => {
+      serve(fresh(installs.plan()));
+      await show('helm-install', { hub: 'org', chart: 'web', version: '2.0.0' });
+      expect(said()).not.toContain('Choose a repository');
+      expect(isOff('Values')).toBe(false);
+      await press('Values');
+      await press('Chart, done');
+      await press('Repository');
+      expect(isOff('Values')).toBe(true);
+      expect(said()).not.toContain('org removed');
+    });
+
     it('finds a chart by a search in the index, and loads no picture that the index names', async () => {
       serve(fresh(installs.plan()));
       await show('helm-install');
@@ -2678,6 +2701,8 @@ describe('an upgrade and an install', () => {
         expect(read?.execute === undefined).toBe(!plan.ready);
         expect(installPlanOf(jsonToValue(plan), { ...plan.release, name: 'other' }, plan.chart.version)).toBeUndefined();
         expect(installPlanOf(jsonToValue(plan), plan.release, '9.9.9')).toBeUndefined();
+        // Artifact Hub lists v1.2.0 of a chart as 1.2.0, and the plugin takes the two for one.
+        expect(installPlanOf(jsonToValue({ ...plan, chart: { ...plan.chart, version: `v${plan.chart.version}` } }), plan.release, plan.chart.version)).toBeDefined();
       }
       // A name that something has is never shown as free.
       expect(installPlanOf(jsonToValue({ ...installed.planNameTaken, taken: { storage: 'secret' } }), installed.planNameTaken.release, '2.0.0')).toBeUndefined();

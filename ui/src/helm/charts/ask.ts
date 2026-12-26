@@ -2,6 +2,7 @@ import { callAction, jsonToValue, useResolvedResourceTarget, valueToJSON } from 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { OF_PLUGIN, refusalOf, requestFor, type Subject } from '../operate';
+import { onSources } from '../sources/ask';
 
 import type { Compared } from './compared';
 import { catalogOf, CHART_TYPE, fileTextOf, type CatalogChart, type CatalogPage, type ChartRef } from './model';
@@ -33,6 +34,10 @@ type Input = Readonly<Record<string, string | number | boolean | readonly string
 const ask = async (plugin: string, subject: Subject, action: string, input: Input, signal: AbortSignal) => valueToJSON(await callAction({ ...requestFor(plugin, subject, action, jsonToValue(input)), signal }));
 const unverified: Refused = { code: 'UNVERIFIED', message: 'Answer not verified' }, stopped: Refused = { code: 'STOPPED', message: 'Stopped' };
 
+/** The host hands the sentence of a refused read on, and not the field that it is about. The plugin has one sentence for each. */
+const fieldOf = (message: string) => message === 'Source changed' || /not configured|not in the list|index of this \w+ (?:is|was) not/i.test(message) ? '/source' : /no such chart|another chart/.test(message) ? '/name' : /version/.test(message) ? '/version' : undefined;
+const refusedOf = (error: unknown): Refused => { const refused = refusalOf(error); return refused.field ? refused : { ...refused, field: fieldOf(refused.message) }; };
+
 /** The answer to one question. Another question, or `again`, asks once more. Without an input nothing is asked. `read` stays the same function. */
 export function useAnswer<T>(plugin: string, { subject }: Charts, action: string, input: Input | undefined, read: (body: unknown) => T | undefined): { readonly answer: Answer<T> | undefined; readonly again: () => void; readonly stop: () => void } {
   const key = input && JSON.stringify(input), [turn, setTurn] = useState(0);
@@ -45,7 +50,7 @@ export function useAnswer<T>(plugin: string, { subject }: Charts, action: string
     const hold = (answer: Answer<T>) => { if (!signal.aborted) setHeld({ asked, answer }); };
     ask(plugin, asked.subject, action, JSON.parse(asked.key) as Input, signal).then(
       body => { const value = read(body); hold(value === undefined ? { state: 'failed', refused: unverified } : { state: 'ready', value }); },
-      (error: unknown) => { hold({ state: 'failed', refused: refusalOf(error) }); });
+      (error: unknown) => { hold({ state: 'failed', refused: refusedOf(error) }); });
     return () => { controller.abort(); };
   }, [plugin, action, asked, read]);
   const again = useCallback(() => { setTurn(last => last + 1); }, []), stop = useCallback(() => { if (!asked) return; going.current?.abort(); setHeld({ asked, answer: { state: 'failed', refused: stopped } }); }, [asked]);
@@ -90,6 +95,7 @@ export function useCatalog(plugin: string, { subject }: Charts, query: Query, wa
     return () => { controller.abort(); };
   }, [plugin, asked, next, failed]);
   const again = useCallback(() => { setTurn(last => last + 1); }, []);
+  useEffect(() => onSources(again), [again]);
   // The plugin answers with the indexes that it has read. The others come with a later question.
   const more = current && !failed && held.page.sources.some(({ state }) => state === 'reading');
   useEffect(() => {

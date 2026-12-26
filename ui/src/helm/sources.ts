@@ -69,7 +69,7 @@ export function useSources(plugin: string, connection: string | undefined, { rep
   const { data, state } = useBinding(useMemo(() => connection ? source(plugin, connection, 'helm:repositories') : undefined, [plugin, connection]));
   const repositories = useMemo((): Repositories => {
     const phase = phaseOf(state);
-    return phase === 'ready' ? { state: phase, items: (data ?? []).flatMap(({ record: { body } }) => { const fields = members(body), name = textOf(fields?.name); return name ? [{ name, address: textOf(fields?.url) ?? '', mark: textOf(fields?.mark) ?? '', registry: fields?.type === 'oci' }] : []; }) } : { state: phase };
+    return phase === 'ready' ? { state: phase, items: (data ?? []).flatMap(({ record: { body } }) => { const fields = members(body), name = textOf(fields?.name); return name ? [{ name, label: textOf(fields?.label) ?? name, address: textOf(fields?.url) ?? '', mark: textOf(fields?.mark) ?? '', registry: fields?.type === 'oci' }] : []; }) } : { state: phase };
   }, [data, state]);
   const place = repositories.state === 'ready' ? repositories.items.find(({ name }) => name === repository) : undefined, changed = place !== undefined && place.mark !== mark;
   const indexed = !changed && repositories.state === 'ready' && repositories.items.some(({ name, registry }) => name === repository && !registry);

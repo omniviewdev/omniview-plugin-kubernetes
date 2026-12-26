@@ -157,7 +157,8 @@ export type PlannedValues = {
   /** Helm does not store the defaults of subcharts, so what changes in them is not listed. */
   readonly partial: boolean;
 };
-export type Source = 'release' | 'repository' | 'oci';
+/** `hub`: a chart that Artifact Hub names. Its repository is a source once the install starts. */
+export type Source = 'release' | 'repository' | 'oci' | 'hub';
 /** What is known of the signature of a package. None is verified. `unsigned`: a repository over HTTP has no provenance file of Helm. */
 export type Signature = 'unsigned' | 'notVerified' | 'notChecked';
 export const signatureWords: Readonly<Record<Signature, string>> = { unsigned: 'Not signed', notVerified: 'Signed, not verified', notChecked: 'Signature not checked' };
@@ -263,7 +264,7 @@ export type LiveRun = {
   /** Of a rollback: the revision that it goes back to. */
   readonly to?: number | undefined;
   /** Of an upgrade: the revision that it starts from, its chart, and the rollback after its failure, which is a run of its own. Until that ends the upgrade is not over. */
-  readonly base?: number | undefined; readonly chart?: { readonly name: string; readonly from?: string | undefined; readonly to: string } | undefined; readonly rollback?: LiveRun | undefined;
+  readonly base?: number | undefined; readonly chart?: { readonly name: string; readonly from?: string | undefined; readonly to: string; readonly origin?: string | undefined } | undefined; readonly rollback?: LiveRun | undefined;
   readonly waiting?: { readonly what: string; readonly objects: readonly ObjectId[]; readonly since: string; readonly until: string } | undefined;
   readonly stop: { readonly possible: boolean; readonly requested?: string | undefined; readonly reason?: string | undefined };
   readonly steps: readonly RunStep[];

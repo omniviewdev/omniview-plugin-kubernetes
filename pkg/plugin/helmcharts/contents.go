@@ -1,6 +1,7 @@
 package helmcharts
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/omniview/kubernetes/pkg/plugin/helm"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
@@ -18,7 +20,9 @@ import (
 
 const (
 	// Packages are held so that each tab of a page does not fetch and open one again. A tag of a registry can move, so not for long.
-	packageFor      = 10 * time.Minute
+	packageFor = 10 * time.Minute
+	// unnamedFor is for one whose digest nobody names, not the source and not who asks.
+	unnamedFor      = time.Minute
 	maxPackages     = 16
 	maxPackageBytes = 64 << 20
 )
@@ -30,14 +34,19 @@ func digestOf(data []byte) string {
 	return "sha256:" + hexOf(sum[:])
 }
 
-// opened is a package with what is in it.
+// opened is a package, with what is in it once somebody looked.
 type opened struct {
 	host.Package
 	sum  string
 	what *helmreleases.ChartPackage
-	size int
-	at   time.Time
+	// unstated says that the source names no digest. A registry always has one for what it gives, and that is no other word for it.
+	unstated bool
+	size     int
+	at       time.Time
 }
+
+// other says that these are not the bytes that the source states. They are never held.
+func (o *opened) other() bool { return o.Digest != "" && o.Digest != o.sum }
 
 // packages holds what was opened last. Everybody who asks for the same one waits for one fetch.
 type packages struct {
@@ -47,7 +56,7 @@ type packages struct {
 
 type slot struct {
 	is   place
-	busy chan struct{} // holds one: who opens it
+	busy chan struct{} // holds one: who fetches or opens it
 	*opened
 }
 
@@ -80,21 +89,23 @@ func (p *packages) trim() {
 	p.opened = slices.Delete(p.opened, 0, from)
 }
 
-// open answers a package, whose digest is the one that its source and the caller state. It is opened in a process of its own.
-func (m *Module) open(ctx context.Context, r ref) (*opened, error) {
+// find answers where the package of a version is now.
+func (m *Module) find(ctx context.Context, r ref) (place, error) {
 	if err := r.check(); err != nil {
-		return nil, err
+		return place{}, err
 	}
 	from, err := m.sourceOf(r.Source, r.Mark)
 	if err != nil {
-		return nil, err
+		return place{}, err
 	}
-	stated := r.Digest
 	r.Digest, r.Mark = "", ""
-	is, err := m.place(ctx, from, r)
-	if err != nil {
-		return nil, err
-	}
+	return m.place(ctx, from, r)
+}
+
+// get answers a package that is held, or fetches it: once for the page of a chart, its values and the plans with it.
+// What the page needs besides is read in a process of its own, for one that describes. When neither the source nor digest names the
+// one that is held, another one can have the same version by now: a page takes it for a minute, and a plan not at all.
+func (m *Module) get(ctx context.Context, is place, describes, plans bool, digest string) (*opened, error) {
 	s := m.packages.slot(is)
 	select {
 	case s.busy <- struct{}{}:
@@ -105,34 +116,92 @@ func (m *Module) open(ctx context.Context, r ref) (*opened, error) {
 	m.packages.mu.Lock()
 	held := s.opened
 	m.packages.mu.Unlock()
-	if held == nil || time.Since(held.at) > packageFor {
-		found, err := is.fetch(ctx)
+	named := held != nil && (is.digest != "" || digest != "" && (digest == held.sum || digest == held.ManifestDigest))
+	usable := held != nil && (named && time.Since(held.at) <= packageFor || !named && !plans && time.Since(held.at) <= unnamedFor)
+	if usable && (held.what != nil || !describes) {
+		return held, nil
+	}
+	next := &opened{}
+	if usable {
+		*next = *held
+	} else {
+		found, err := m.fetch(ctx, is)
 		if err != nil {
 			return nil, err
 		}
-		held = &opened{Package: found, sum: digestOf(found.Data), at: time.Now()}
-		if found.Digest != "" && found.Digest != held.sum {
-			return nil, refused("CONFLICT", "digest", "The package is not the one that its source states: the digest differs. It was not opened.")
+		*next = opened{Package: found, sum: digestOf(found.Data), at: time.Now(), unstated: is.source.kind() == hubKind && is.digest == "", size: len(found.Data)}
+		if next.other() {
+			return next, nil
 		}
-		if held.what, err = helmreleases.DescribeChart(ctx, found.Data); err != nil {
-			return nil, err
-		}
-		if held.what.Name != r.Name || strings.TrimPrefix(held.what.Version, "v") != strings.TrimPrefix(r.Version, "v") {
-			return nil, refused("CONFLICT", "version", "The package says that it is another chart or version.")
-		}
-		held.size = len(found.Data)
-		for _, text := range held.what.Texts {
-			held.size += len(text)
-		}
-		m.packages.mu.Lock()
-		s.opened = held
-		m.packages.trim()
-		m.packages.mu.Unlock()
 	}
-	if stated != "" && stated != held.sum && stated != held.ManifestDigest {
+	var problem error
+	if describes {
+		problem = next.describe(ctx, is.ref)
+	}
+	m.packages.mu.Lock()
+	s.opened = next // One that cannot be described is as good for a plan, which says itself what is wrong with it.
+	m.packages.trim()
+	m.packages.mu.Unlock()
+	return next, problem
+}
+
+func (o *opened) describe(ctx context.Context, r ref) error {
+	what, err := helmreleases.DescribeChart(ctx, o.Data)
+	if err != nil {
+		return err
+	}
+	if what.Name != r.Name || strings.TrimPrefix(what.Version, "v") != strings.TrimPrefix(r.Version, "v") {
+		return refused("CONFLICT", "version", "The package says that it is another chart or version.")
+	}
+	o.what = what
+	for _, text := range what.Texts {
+		o.size += len(text)
+	}
+	return nil
+}
+
+// open answers a package with what is in it, whose digest is the one that its source and the caller state.
+func (m *Module) open(ctx context.Context, r ref) (*opened, error) {
+	is, err := m.find(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	held, err := m.get(ctx, is, true, false, r.Digest)
+	if err != nil {
+		return nil, err
+	}
+	if held.other() {
+		return nil, refused("CONFLICT", "digest", "The package is not the one that its source states: the digest differs. It was not opened.")
+	}
+	if r.Digest != "" && r.Digest != held.sum && r.Digest != held.ManifestDigest {
 		return nil, refused("CONFLICT", "digest", "The package does not have the digest that was asked for.")
 	}
 	return held, nil
+}
+
+// Chart answers a package for a plan, which compares the digests itself. It is the one that the page of the chart shows,
+// as long as that is held and the plan or the source names its digest.
+func (m *Module) Chart(ctx context.Context, r host.ChartRef) (host.Package, error) {
+	if r.Hub {
+		return m.hubChart(ctx, r)
+	}
+	of := ref{Source: repositoryPrefix + r.Repository, Mark: r.Mark, Name: r.Chart, Version: r.Version}
+	if at := strings.LastIndex(r.Reference, "/"); at >= 0 {
+		of = ref{Source: registryPrefix + strings.TrimPrefix(r.Reference[:at], "oci://"), Name: r.Reference[at+1:], Version: r.Version}
+	}
+	is, err := m.find(ctx, of)
+	if err != nil {
+		return helm.FetchChart(ctx, r) // It says why there is none in the words of a plan.
+	}
+	held, err := m.get(ctx, is, false, true, r.Digest)
+	if err != nil {
+		return host.Package{}, err
+	}
+	out := held.Package
+	if r.Reference != "" {
+		out.Origin = r.Reference
+	}
+	return out, nil
 }
 
 // address answers a web address that a person can be shown, or nothing.
@@ -153,7 +222,7 @@ func (o *opened) answer(cluster string) map[string]any {
 		}
 	}
 	stated := "none"
-	if o.Digest != "" {
+	if o.Digest != "" && !o.unstated {
 		stated = "matches"
 	}
 	more := make(map[string]any)
@@ -184,7 +253,7 @@ func (o *opened) answer(cluster string) map[string]any {
 		"files": each(p.Files, func(f chartFile) map[string]any {
 			return map[string]any{"path": f.Path, "kind": f.Kind, "size": int64(f.Size), "state": f.State}
 		}),
-		"more": more, "address": o.Address,
+		"more": more, "address": o.Address, "host": hostOf(cmp.Or(o.Repository, o.Address)),
 		"trust": map[string]any{"digest": o.sum, "stated": stated, "manifestDigest": o.ManifestDigest, "provenance": o.Signature},
 	}
 }

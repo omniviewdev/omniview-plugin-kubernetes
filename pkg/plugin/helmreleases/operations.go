@@ -172,7 +172,7 @@ func changeActions() []sdkaction.Descriptor {
 		},
 		ParamsSchema: schema([]string{"plan", "digest", "release", "from", "result", "chart", "summary"}, map[string]sdkaction.SchemaProperty{
 			"plan": text("The plan that was reviewed."), "digest": text("Its digest."), "release": text("Namespace and name."), "from": number("The newest revision now."),
-			"result": number("The revision that is stored."), "chart": text("The chart and its version."), "package": text("The digest of the package."), "summary": text("What the plan does."),
+			"result": number("The revision that is stored."), "chart": text("The chart and its version."), "source": text("Where the chart comes from."), "package": text("The digest of the package."), "summary": text("What the plan does."),
 			"deletesData": text("What holds data and is deleted."), "onFailure": text("What a rollback after a failure deletes."), "rights": text("What the release can do more than before."),
 			"accepted": accepted, "note": note,
 		}),
@@ -181,7 +181,7 @@ func changeActions() []sdkaction.Descriptor {
 		Scope: sdkaction.ScopeType, Effect: sdkaction.EffectRead, OpenWorld: true, DeadlineSeconds: 180, Presentation: hidden(false),
 		ParamsSchema: schema([]string{"name", "source", "version"}, map[string]sdkaction.SchemaProperty{
 			"name":       text("The name of the new release."),
-			"source":     choice("Where the chart comes from: a configured repository, or a registry.", operate.FromRepository, operate.FromRegistry),
+			"source":     choice("Where the chart comes from: a configured repository, a registry, or a repository on Artifact Hub.", operate.FromRepository, operate.FromRegistry, operate.FromHub),
 			"repository": text("The name of the configured repository."), "mark": text("Which address that repository has to have: a hash of it."), "chart": text("The name of the chart in it."), "reference": text("The chart in a registry: oci://host/path/chart."),
 			"version": text("One exact version."), "digest": text("The digest that the package must have: sha256:…"),
 			"values":          text("The values, as YAML. They are kept only as long as the plan."),
@@ -203,7 +203,7 @@ func changeActions() []sdkaction.Descriptor {
 		},
 		ParamsSchema: schema([]string{"plan", "digest", "release", "result", "chart", "package", "summary"}, map[string]sdkaction.SchemaProperty{
 			"plan": text("The plan that was reviewed."), "digest": text("Its digest."), "release": text("Namespace and name."), "result": number("The revision that is stored."),
-			"chart": text("The chart and its version."), "package": text("The digest of the package."), "summary": text("What the plan does."), "namespace": text("The namespace that is made."),
+			"chart": text("The chart and its version."), "source": text("Where the chart comes from."), "package": text("The digest of the package."), "summary": text("What the plan does."), "namespace": text("The namespace that is made."),
 			"clusterWide": text("What acts outside of the namespace."), "onFailure": text("What happens after a failure."), "accepted": accepted, "note": note,
 		}),
 	}, {
