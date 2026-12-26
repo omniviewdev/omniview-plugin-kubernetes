@@ -19,7 +19,7 @@ require (
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/mattn/go-colorable v0.1.16 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
-	github.com/omniviewdev/plugin-sdk v0.73.0 // indirect
+	github.com/omniviewdev/plugin-sdk v0.75.0 // indirect
 	github.com/spf13/cobra v1.10.2 // indirect
 	github.com/spf13/pflag v1.0.9 // indirect
 	github.com/tidwall/gjson v1.20.1 // indirect
@@ -42,6 +42,6 @@ require (
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
 
-replace google.golang.org/grpc => github.com/omniviewdev/grpc-go v1.85.1-0.20261221020036-f971715c210a
+replace google.golang.org/grpc => github.com/omniviewdev/grpc-go v1.85.2-0.20261226152344-6b9ef6035007
 
 replace cel.dev/cel-go => github.com/omniviewdev/cel-go v0.33.2-0.20261028172556-d7bb038d8c7b
