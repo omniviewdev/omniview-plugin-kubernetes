@@ -49,6 +49,20 @@ func likeBeside(name string) filling {
 	})
 }
 
+// justPolicies says that a list has just these policies of an autoscaler, each once.
+func justPolicies(want ...string) filling {
+	return func(value any, _ around) bool {
+		all, _ := value.([]any)
+		has := make([]string, len(all))
+		for i := range all {
+			policy, _ := all[i].(map[string]any)
+			has[i] = plainText(policy["type"]) + " " + plainText(policy["value"]) + " " + plainText(policy["periodSeconds"])
+		}
+		slices.Sort(has)
+		return slices.Equal(has, want)
+	}
+}
+
 var uidShape = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
 var (
@@ -80,7 +94,13 @@ var (
 	fieldFills = places{"fieldRef.apiVersion": one("v1"), "resourceFieldRef.divisor": one("0")}
 
 	containerFills = places{
-		"terminationMessagePath": one("/dev/termination-log"), "terminationMessagePolicy": one("File"), "ports.protocol": one("TCP"), "ports.hostPort": one("0"),
+		"terminationMessagePath": one("/dev/termination-log"), "terminationMessagePolicy": one("File"), "ports.protocol": one("TCP"),
+		"ports.hostPort": filling(func(value any, at around) bool {
+			// In the network of the node each port is one of the node.
+			return plainText(value) == "0" || reflect.DeepEqual(value, at.beside["containerPort"]) && slices.ContainsFunc([][]string{
+				{"spec"}, {"template", "spec"}, {"spec", "template", "spec"}, {"spec", "jobTemplate", "spec", "template", "spec"},
+			}, func(pod []string) bool { return valueAt(at.files, append(pod, "hostNetwork")...) == true })
+		}),
 		"imagePullPolicy": filling(func(value any, at around) bool {
 			return plainText(value) == pullPolicyOf(plainText(at.beside["image"]))
 		}),
@@ -111,7 +131,9 @@ var (
 		under("containers", containerFills).under("initContainers", containerFills).under("ephemeralContainers", containerFills)
 
 	barePodFills = with(podFills, places{
-		"enableServiceLinks": one("true"), "preemptionPolicy": one("PreemptLowerPriority"), "priority": one("0"), "serviceAccountName": one("default"), "nodeName": anything,
+		"enableServiceLinks": one("true"), "preemptionPolicy": one("PreemptLowerPriority"), "priority": filling(func(value any, at around) bool {
+			return plainText(value) == "0" || valueAt(at.files, "spec", "priorityClassName") != nil // The class says it.
+		}), "serviceAccountName": one("default"), "nodeName": anything,
 		"tolerations": filling(func(value any, _ around) bool {
 			all, _ := value.([]any)
 			return !slices.ContainsFunc(all, func(one any) bool {
@@ -126,7 +148,9 @@ var (
 		"backoffLimit": filling(func(value any, at around) bool {
 			return plainText(value) == "6" || plainText(value) == "2147483647" && at.beside["backoffLimitPerIndex"] != nil
 		}),
-		"completions": one("1"), "parallelism": one("1"), "completionMode": one("NonIndexed"), "suspend": one("false"), "manualSelector": one("false"),
+		"completions": filling(func(value any, at around) bool {
+			return plainText(value) == "1" && plainText(at.beside["parallelism"]) == "1"
+		}), "parallelism": one("1"), "completionMode": one("NonIndexed"), "suspend": one("false"), "manualSelector": one("false"),
 		"podReplacementPolicy": filling(func(value any, at around) bool {
 			if at.beside["podFailurePolicy"] != nil || plainText(at.beside["completionMode"]) == "Indexed" {
 				return slices.Contains([]string{"Failed", "TerminatingOrFailed"}, plainText(value))
@@ -163,15 +187,6 @@ var (
 			}
 		}
 		return true
-	})
-
-	scalePolicies = filling(func(value any, _ around) bool {
-		all, _ := value.([]any)
-		return !slices.ContainsFunc(all, func(one any) bool {
-			policy, _ := one.(map[string]any)
-			text := plainText(policy["type"]) + " " + plainText(policy["value"]) + " " + plainText(policy["periodSeconds"])
-			return text != "Pods 4 15" && text != "Percent 100 15"
-		})
 	})
 
 	ofAccount = filling(func(_ any, at around) bool {
@@ -225,19 +240,23 @@ var serverFills = map[string]places{
 			target, _ := valueAt(metric, "resource", "target").(map[string]any)
 			return plainText(metric["type"]) == "Resource" && plainText(valueAt(metric, "resource", "name")) == "cpu" && plainText(target["type"]) == "Utilization" && plainText(target["averageUtilization"]) == "80"
 		}),
-		"spec.behavior.scaleUp.stabilizationWindowSeconds": one("0"), "spec.behavior.scaleUp.selectPolicy": one("Max"), "spec.behavior.scaleUp.policies": scalePolicies,
-		"spec.behavior.scaleDown.selectPolicy": one("Max"), "spec.behavior.scaleDown.policies": scalePolicies,
+		"spec.behavior.scaleUp.stabilizationWindowSeconds": one("0"), "spec.behavior.scaleUp.selectPolicy": one("Max"), "spec.behavior.scaleUp.policies": justPolicies("Percent 100 15", "Pods 4 15"),
+		"spec.behavior.scaleDown.selectPolicy": one("Max"), "spec.behavior.scaleDown.policies": justPolicies("Percent 100 15"),
 		"metadata.annotations.autoscaling.alpha.kubernetes.io/conditions": anything, "metadata.annotations.autoscaling.alpha.kubernetes.io/current-metrics": anything,
 	},
 	"/Service": {
 		"metadata.finalizers": only("service.kubernetes.io/load-balancer-cleanup"),
-		"spec.type":           one("ClusterIP"), "spec.clusterIP": anything, "spec.clusterIPs": anything, "spec.ipFamilies": anything, "spec.sessionAffinity": one("None"), "spec.internalTrafficPolicy": one("Cluster"),
+		"spec.type":           one("ClusterIP"), "spec.clusterIP": filling(func(value any, _ around) bool { return plainText(value) != "None" }),
+		"spec.clusterIPs": filling(func(value any, at around) bool {
+			all, _ := value.([]any)
+			return !slices.ContainsFunc(all, func(one any) bool { return plainText(one) == "None" }) || plainText(valueAt(at.files, "spec", "clusterIP")) == "None"
+		}), "spec.ipFamilies": anything, "spec.sessionAffinity": one("None"), "spec.internalTrafficPolicy": one("Cluster"),
 		"spec.externalTrafficPolicy": one("Cluster"), "spec.allocateLoadBalancerNodePorts": one("true"), "spec.sessionAffinityConfig.clientIP.timeoutSeconds": one("10800"), "spec.ports.protocol": one("TCP"), "spec.ports.targetPort": likeBeside("port"),
 		"spec.ipFamilyPolicy": filling(func(value any, at around) bool {
 			return plainText(value) == "SingleStack" || plainText(value) == "RequireDualStack" && plainText(at.beside["clusterIP"]) == "None" && nothing(at.beside["selector"])
 		}),
 		"spec.ports.nodePort": func(_ any, at around) bool {
-			return slices.Contains([]string{"NodePort", "LoadBalancer"}, plainText(valueAt(at.files, "spec", "type")))
+			return slices.Contains([]string{"NodePort", "LoadBalancer"}, plainText(valueAt(at.files, "spec", "type"))) && valueAt(at.files, "spec", "allocateLoadBalancerNodePorts") != false
 		},
 		"spec.healthCheckNodePort": func(_ any, at around) bool {
 			return plainText(valueAt(at.files, "spec", "externalTrafficPolicy")) == "Local"
@@ -271,13 +290,18 @@ var serverFills = map[string]places{
 		"spec.ingress.ports.protocol": one("TCP"), "spec.egress.ports.protocol": one("TCP"),
 		"spec.policyTypes": filling(func(value any, at around) bool {
 			all, _ := value.([]any)
-			return len(all) == 1 && plainText(all[0]) == "Ingress" || len(all) == 2 && at.beside["egress"] != nil
+			want := []any{"Ingress"}
+			if out, _ := at.beside["egress"].([]any); len(out) != 0 {
+				want = append(want, "Egress")
+			}
+			return reflect.DeepEqual(all, want)
 		}),
 	},
 	"networking.k8s.io/IngressClass":                                {"spec.parameters.scope": one("Cluster")},
 	"rbac.authorization.k8s.io/RoleBinding":                         bindingFills,
 	"rbac.authorization.k8s.io/ClusterRoleBinding":                  bindingFills,
 	"scheduling.k8s.io/PriorityClass":                               {"preemptionPolicy": one("PreemptLowerPriority")},
+	"storage.k8s.io/VolumeAttributesClass":                          {"metadata.finalizers": only("kubernetes.io/vac-protection")},
 	"storage.k8s.io/StorageClass":                                   {"reclaimPolicy": one("Delete"), "volumeBindingMode": one("Immediate")},
 	"admissionregistration.k8s.io/MutatingWebhookConfiguration":     webhookFills,
 	"admissionregistration.k8s.io/ValidatingWebhookConfiguration":   webhookFills,
