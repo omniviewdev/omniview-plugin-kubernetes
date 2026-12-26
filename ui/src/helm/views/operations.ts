@@ -38,6 +38,12 @@ export type Check = {
   readonly needs: readonly string[];
   /** What it is about. */
   readonly objects: readonly ObjectId[];
+  /** What the cluster does not have. */
+  readonly missing?: readonly ObjectId[] | undefined;
+  /** It is about what the cluster has at the moment, which moves all the time: no two plans are compared by it. */
+  readonly live?: boolean | undefined;
+  /** Pods wait for it, as far as anybody can know. It stops nobody. */
+  readonly grave?: boolean | undefined;
   /** The values that the schema of a chart refuses, and why. */
   readonly places?: readonly { readonly path: string; readonly text: string }[] | undefined;
   /** Where the text of the values is no YAML, counted from 1. */
@@ -419,8 +425,8 @@ const actionWords: Record<PlannedAction, string> = { create: 'Created', change: 
 export const actionWord = (action: PlannedAction) => actionWords[action];
 export const plannedWord = (planned: string) => Object.hasOwn(actionWords, planned) ? actionWords[planned as PlannedAction] : planned === 'run' ? 'Runs' : planned === 'leave' ? 'Kept' : planned === 'skip' ? 'Skipped' : planned;
 
-export function checkFace({ state, blocks }: Check): Face {
-  return state === 'pass' ? face('healthy', 'Passed') : blocks ? face('error', 'Blocks') : state === 'unknown' ? face('stopped', 'Unknown') : face('attention', 'Warning');
+export function checkFace({ state, blocks, grave }: Check): Face {
+  return state === 'pass' ? face('healthy', 'Passed') : blocks ? face('error', 'Blocks') : grave ? face('error', 'Warning') : state === 'unknown' ? face('stopped', 'Unknown') : face('attention', 'Warning');
 }
 const roles: readonly StatusRole[] = ['error', 'attention', 'stopped', 'healthy'];
 /** What blocks first, then what a person decides, then what nobody knows. */
@@ -449,8 +455,9 @@ export function leftIn(plan: RollbackPlan): readonly { readonly title: string; r
 /** The checks that a person accepted in this plan. */
 export const acceptedIn = ({ checks, options }: Pick<Planned, 'checks'> & { readonly options: Options }) => checks.filter(({ accept }) => accept !== undefined && options.accept?.includes(accept));
 /** What a check is about, beside its title: its objects, its place, or the template that failed. */
-export function aboutOf({ id, objects, line, places = [], text, until }: Check): string | undefined {
+export function aboutOf({ id, objects, missing = [], line, places = [], text, until }: Check): string | undefined {
   if (until) return `until ${clock(until)}`;
+  if (missing.length) return some(missing.map(titleIn), 2);
   if (objects.length) return some(objects.map(titleIn), 2);
   if (id === 'values') return line ? `line ${line}` : places.length ? plural(places.length, 'problem') : undefined;
   return id === 'render' ? /[\w./-]+\.(?:ya?ml|tpl|txt)(?:(?:, line |:)\d+)?/.exec(text)?.[0] : id === 'kubeVersion' ? /[<>=~^]+ ?v?[\d.]+\S*/.exec(text)?.[0].replace(/,$/, '') : undefined;
@@ -507,7 +514,7 @@ export function movedBetween(old: ChangePlan, now: ChangePlan): readonly string[
     ...(old.operation === 'install' && now.operation === 'install' ? [old.space !== now.space && 'namespace'] : []),
     ...(old.operation !== 'uninstall' && now.operation !== 'uninstall' ? [!same(old.reach, now.reach) && 'rights'] : []),
     ...(old.operation === 'uninstall' && now.operation === 'uninstall' ? [old.revisions !== now.revisions && 'revisions'] : []),
-    ...now.checks.filter(check => other.includes(check) || (check.id !== LOSS && states.get(check.id) !== check.state && (check.accept === undefined || yeses.get(check.id) !== check.accept))).map(({ id, title }) => id === LOSS ? 'loss of data' : title.toLowerCase()),
+    ...now.checks.filter(check => !check.live && (other.includes(check) || (check.id !== LOSS && states.get(check.id) !== check.state && (check.accept === undefined || yeses.get(check.id) !== check.accept)))).map(({ id, title }) => id === LOSS ? 'loss of data' : title.toLowerCase()),
   ].filter(text => typeof text === 'string');
   return said.length ? said : ['a hidden value'];
 }

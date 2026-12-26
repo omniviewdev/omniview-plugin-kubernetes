@@ -219,9 +219,16 @@ type check struct {
 	line   int
 	// until is when it passes by itself.
 	until time.Time
+	// live says that this is about what the cluster has at the moment, which moves all the time. It makes no other plan.
+	live bool
+	// missing are the ids of what is not in the cluster. grave says that Pods wait for it.
+	missing []string
+	grave   bool
 }
 
-func (c check) stops() bool { return c.blocks && (c.state == fail || c.insists) }
+// stops says that nothing can start. What the cluster has at the moment never stops a change, whatever the check says: only
+// the cluster knows all that can still come.
+func (c check) stops() bool { return c.blocks && !c.live && (c.state == fail || c.insists) }
 
 const (
 	pass = "pass"
@@ -238,6 +245,9 @@ func (c check) answer() map[string]any {
 	}
 	if len(c.anew) != 0 {
 		out["anew"] = manifests.List(c.anew)
+	}
+	if c.live {
+		out["missing"], out["grave"] = manifests.List(c.missing), c.grave && c.state == fail
 	}
 	if len(c.places) != 0 {
 		out["places"] = c.places
@@ -522,6 +532,13 @@ func (w *work) look(running bool) error {
 		return err
 	}
 	w.judge()
+	var asked *starting
+	if w.op == upgrades {
+		if asked, err = w.asksWhatPodsNeed(); err != nil {
+			return err
+		}
+		defer asked.leaves()
+	}
 	if err := w.plannedHooks(); err != nil {
 		return err
 	}
@@ -540,7 +557,10 @@ func (w *work) look(running bool) error {
 	w.warn()
 	w.warnOfReach()
 	if w.op == upgrades {
-		return w.beside()
+		if err := w.beside(); err != nil {
+			return err
+		}
+		w.checks = append(w.checks, asked.tells()...)
 	}
 	return nil
 }

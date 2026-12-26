@@ -389,6 +389,32 @@ describe('the review', () => {
     expect(said()).toContain('Planning');
   });
 
+  it('names what the cluster lacks, the gravest first, and lets a person go on', async () => {
+    const live = (id: string, title: string, state: string, more: object) => answers.check(id, state, { title, ...more });
+    answerPlans(fresh(answers.plan({ checks: [
+      live('named', 'Secrets and ConfigMaps', 'fail', { objects: ['apps/Deployment//web'], missing: ['/Secret/shop/tls', '/Secret/shop/login', '/ConfigMap/shop/env'] }),
+      live('pods', 'Pod admission', 'unknown', { objects: ['apps/Deployment//web'], needs: ['create pods'] }), live('ingressClass', 'Ingress class', 'pass', { missing: [] }),
+      live('storageClass', 'Storage class', 'fail', { grave: true, objects: ['apps/StatefulSet//db'], missing: ['storage.k8s.io/StorageClass//fast'] }),
+    ] })));
+    await show('helm-rollback', { to: 'r3' });
+    expect(rowsIn('Checks to look at')).toEqual([expect.stringContaining('StorageClass fastMissing'), expect.stringContaining('Secret tls, Secret login and 1 moreMissing'), expect.stringContaining('create pods')]);
+    expect(rowsIn('Checks to look at')[2]).toContain('Unknown');
+    expect(isOff('Roll back')).toBe(false);
+    await press('1 passed');
+    expect(rowsIn('Checks that passed')).toEqual(['Ingress class']);
+  });
+
+  it('takes no change of what the cluster has for a changed plan, alone or beside one', async () => {
+    const lacks = (state: string) => answers.check('storageClass', state, { title: 'Storage class', grave: true, missing: state === 'fail' ? ['storage.k8s.io/StorageClass//fast'] : [] }), body = answers.plan();
+    answerPlans(fresh({ ...body, basis: 'one', checks: [lacks('pass')] }), fresh(answers.plan({ basis: 'one', digest: 'two', checks: [lacks('fail')], expires: '2026-12-23T19:45:00Z' })), fresh(answers.plan({ basis: 'three', digest: 'three', checks: [lacks('pass')], objects: body.objects.slice(1) })));
+    await show('helm-rollback', { to: 'r3' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(15 * 60_000 + 30_000); });
+    expect([call.mock.calls.length, isOff('Roll back'), said().includes('Plan changed'), said().includes('StorageClass fast')]).toEqual([2, false, false, true]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(20 * 60_000 + 30_000); });
+    expect(call).toHaveBeenCalledTimes(3);
+    expect(said()).toContain('Plan changed: Deployment checkoutLook');
+  });
+
   it('puts what blocks first, names the permission, and does not call a plan without a comparison unchanged', async () => {
     answerPlans(answers.blocked({}, { checks: [answers.check('dryRun', 'fail', { blocks: true, text: 'The API server refuses Deployment/checkout.' }), answers.check('access', 'fail', { blocks: true, text: 'This login may not patch deployments.apps in shop.', needs: ['patch deployments.apps in shop'] })] }));
     await show('helm-rollback', { to: 'r3' });

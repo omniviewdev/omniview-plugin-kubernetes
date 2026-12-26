@@ -31,7 +31,7 @@ function optionsOf(value: unknown): Options {
 }
 function checkOf(fields: Fields): Check | undefined {
   const id = textOf(fields.id), text = textOf(fields.text);
-  return id && text ? { id, title: textOf(fields.title) ?? brief(text), text, state: oneOf(fields.state, 'pass', 'fail') ?? 'unknown', blocks: fields.blocks === true, needs: texts(fields.needs), objects: texts(fields.objects),
+  return id && text ? { id, title: textOf(fields.title) ?? brief(text), text, state: oneOf(fields.state, 'pass', 'fail') ?? 'unknown', blocks: fields.blocks === true, needs: texts(fields.needs), objects: texts(fields.objects), missing: texts(fields.missing), grave: fields.grave === true, live: fields.missing !== undefined,
     places: each(fields.places, place => { const why = textOf(place.text); return why ? { path: textOf(place.path) ?? '', text: why } : undefined; }), line: amountOf(fields.line), accept: textOf(fields.accept), ...(texts(fields.anew).length ? { anew: texts(fields.anew) } : {}), until: instant(fields.until) } : undefined;
 }
 function warningOf(fields: Fields): Warning | undefined {

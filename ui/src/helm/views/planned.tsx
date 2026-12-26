@@ -71,7 +71,7 @@ export function PlanNotices({ noun, facts, act, standing, instead, told = [], lo
 /** What needs a look, one line each. What passed is a number until a person opens it. */
 export function ChecksCard({ checks, warnings = [], about }: { readonly checks: readonly Check[]; readonly warnings?: readonly Warning[]; /** What a warning is about, where the page knows more than its objects. */ readonly about?: ((id: string) => string | undefined) | undefined }) {
   const rows = byWeight(checks), open = rows.filter(({ state }) => state !== 'pass'), passed = rows.filter(({ state }) => state === 'pass');
-  const row = (check: Check) => { const { role, label } = checkFace(check); return { id: check.id, title: check.title, detail: check.needs.length ? some(check.needs, 2) : check.state === 'pass' ? undefined : aboutOf(check), meta: check.state === 'unknown' ? 'Unknown' : undefined, icon: <Badge status={role} label={label} focusable={false} />, tip: check.text }; };
+  const row = (check: Check) => { const { role, label } = checkFace(check); return { id: check.id, title: check.title, detail: check.needs.length ? some(check.needs, 2) : check.state === 'pass' ? undefined : aboutOf(check), meta: check.state === 'unknown' ? 'Unknown' : check.missing?.length ? 'Missing' : undefined, icon: <Badge status={role} label={label} focusable={false} />, tip: check.text }; };
   const notes = warnings.map(({ id, title, text, objects }) => ({ id: `warning:${id}`, title, detail: about?.(id) ?? (some(objects.map(titleIn), 2) || undefined), icon: <Badge status="attention" label="Warning" focusable={false} />, tip: text }));
   return <SectionCard title="Checks"><Stack>
     <ListRows label="Checks to look at" rows={[...open.map(row), ...notes]} />
