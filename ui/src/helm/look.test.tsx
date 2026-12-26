@@ -17,7 +17,7 @@ const picture = () => document.querySelector('img')?.getAttribute('src');
 beforeEach(() => { watched.length = 0; held.clear(); });
 afterEach(cleanup);
 
-const mark = (chart: ChartLook) => render(<VisualSourceProvider source={source}><ChartMark chart={chart} /></VisualSourceProvider>);
+const mark = (chart: ChartLook) => render(<VisualSourceProvider source={source}><ChartMark name={chart.name} chart={chart} /></VisualSourceProvider>);
 
 it('asks for a chart by what a release of it would say, and draws the logo when there is one', () => {
   mark({ name: 'redis', icon: 'https://icons.dev/redis.svg', sources: ['https://github.com/redis/redis', 'https://a.dev/'.padEnd(300, 'a')] });

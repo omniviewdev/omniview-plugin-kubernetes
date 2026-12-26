@@ -1,7 +1,7 @@
 import { EmptyState, Field, LoadingBody, PageHeader, RichSelect, Stack, TabPanel, Tabs, Text, TextInput, tip, ViewFrame, WorkspaceToolbar, type LinkTarget } from '@omniviewdev/kit';
 import { useState, type ReactNode } from 'react';
 
-import { CHART_VISUAL, useChartVisual } from '../look';
+import { CHART_VISUAL, lookOf, useChartVisual } from '../look';
 import { versionFault } from '../views/choice';
 import type { Params } from '../views/facts';
 import { age } from '../views/words';
@@ -10,7 +10,7 @@ import type { Answer, Asking } from './ask';
 import styles from './charts.module.css';
 import { Files } from './files';
 import { Crds, Dependencies, Images } from './lists';
-import { isMasked, sourceLabel, stateWords, type ChartVersions, type Contents, type InstalledRelease } from './model';
+import { isMasked, isRegistry, sourceLabel, stateWords, type ChartVersions, type Contents, type InstalledRelease } from './model';
 import { Fault, KubeFit, Waiting } from './parts';
 import { Readme } from './readme';
 import type { ChartTab } from './shows';
@@ -62,8 +62,8 @@ function VersionBar({ version, listing, reading, act }: Pick<ViewProps, 'version
 export function ChartView({ chart, version, listing, reading, now, tab, params, plugin, charts, cluster, act }: ViewProps) {
   const contents = reading?.state === 'ready' ? reading.value : undefined, versions = listing?.state === 'ready' ? listing.value : undefined, own = versions?.items.find(item => item.version === version);
   const [copied, say] = useState<{ readonly version: string; readonly word: string }>();
-  // A registry lists no icon, so there the package says it.
-  const visual = useChartVisual(versions?.state === 'ready' && versions.icon ? { name: chart.name, icon: versions.icon, sources: versions.sources } : contents ?? (listing?.state === 'reading' ? undefined : chart));
+  // A registry lists versions and says nothing of the chart, so there its package alone answers.
+  const visual = useChartVisual(lookOf(chart.name, versions?.state === 'ready' && !isRegistry(chart.source) ? versions : undefined, contents));
   const { source, name } = chart, asking: Asking = { plugin, charts, chart, version, digest: contents?.digest, readAgain: act.readAgain };
   const templates = contents?.files.filter(({ kind }) => kind === 'template' || kind === 'notes').length;
   const strip = <Tabs id="chart" label={`Sections of ${name}`} selected={tab} onSelect={next => { act.at({ tab: next === 'readme' ? undefined : next }); }} tabs={[

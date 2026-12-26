@@ -5,7 +5,7 @@ import { awayFor, optionParams, optionsIn, storageIn, textOf, useChange, useMove
 import type { PodReader } from './contribution';
 import { dropDraft } from './drafts';
 import { feedOf } from './host';
-import { useChartVisual } from './look';
+import { useLastVisual } from './look';
 import { send, useKeptLogs, usePlan, useSent, type Subject } from './operate';
 import { PLAN_RECOVERY, PLAN_ROLLBACK, PLAN_UNINSTALL, recoveryPlanOf, rollbackPlanOf, STOP, uninstallPlanOf } from './operations';
 import type { ReleaseProps } from './pages';
@@ -81,10 +81,7 @@ export function Rollout({ PodEvidence, ...props }: ReleaseProps & { readonly Pod
   const done = run?.source === 'live' && run.state === 'succeeded';
   useEffect(() => { if (done) dropDraft(where, release); }, [done, where, release]);
   // An uninstall takes the release away in the middle of a run. What the run did stays to be read.
-  // Before an install wrote its record, and once an uninstall took it away, the name of the chart is what is known.
-  const [chart, setChart] = useState<string>(), named = read?.head.chart ?? seen?.chart?.name;
-  if (named && named !== chart) setChart(named);
-  const visual = useChartVisual(!read && chart ? { name: chart } : undefined);
+  const visual = useLastVisual(read?.visual);
   const facts = read ?? (run?.source === 'live' || seen ? { release, connection, visual } : undefined);
   if (!facts) return missing;
   const home = homeOf(facts.release);

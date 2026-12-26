@@ -27,14 +27,14 @@ export function ChartList({ found, search, searchFor, choose, now, fetchAgain }:
       : found.state === 'failed' ? <Stack pad={12}><Notice tone="warning" title="Index not read" /></Stack>
       : !items.length ? <Stack pad={12}><EmptyState compact icon="search-x" title={search ? 'No matching chart' : 'No charts'} /></Stack>
       : <div className={styles.listed}><ListRows label="Charts" rows={items.map(({ name, icon, sources, version, description, deprecated }) => ({
-        id: name, icon: <ChartMark chart={{ name, icon, sources }} />, title: name, detail: description, onActivate: () => { choose(name, version ?? ''); },
+        id: name, icon: <ChartMark name={name} chart={{ name, icon, sources }} />, title: name, detail: description, onActivate: () => { choose(name, version ?? ''); },
         meta: <span className={styles.facts}>{deprecated && <Chip tone="warning">Deprecated</Chip>}{version}</span> }))} /></div>}
     {more > 0 && <div className={styles.inset}><Text tone="muted" variant="caption">{`+${amount(more)} more`}</Text></div>}
   </SectionCard>;
 }
 /** The chart that is chosen, and the way to another one. */
-export const ChosenChart = ({ chart, change, children }: { readonly chart: ChartLook; readonly change: () => void; /** What there is to read of it. */ readonly children?: ReactNode }) => <SectionCard title="Chart">
-  <ListRows label="Chosen chart" rows={[{ id: chart.name, icon: <ChartMark chart={chart} />, title: chart.name, aside: <>{children}<Button size="row" variant="ghost" onClick={change}>Change chart</Button></> }]} /></SectionCard>;
+export const ChosenChart = ({ name, chart, change, children }: { readonly name: string; /** None until its versions are listed. */ readonly chart: ChartLook | undefined; readonly change: () => void; /** What there is to read of it. */ readonly children?: ReactNode }) => <SectionCard title="Chart">
+  <ListRows label="Chosen chart" rows={[{ id: name, icon: <ChartMark name={name} chart={chart} />, title: name, aside: <>{children}<Button size="row" variant="ghost" onClick={change}>Change chart</Button></> }]} /></SectionCard>;
 
 /** The readme beside the choice of a version. */
 export const Readme = ({ title, file, copy, close }: { readonly title: string; readonly file: ChartFile; readonly copy: ReleaseAct['copy']; readonly close: () => void }) =>

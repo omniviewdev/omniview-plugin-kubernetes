@@ -43,7 +43,7 @@ function moveInResults(root: HTMLElement, event: KeyboardEvent) {
 }
 
 const columnsOf = (matcher: Matcher | undefined, now: string, cluster: string | undefined): readonly DataTableColumn<CatalogChart>[] => [
-  { id: 'name', header: 'Chart', fit: 'id', lead: 28, required: true, text: ({ name }) => name, cell: chart => <IdentityCell name={chart.name} to={chartTarget({ source: chart.source, mark: chart.mark, name: chart.name, cluster })} lead={<ChartMark chart={chart} />} /> },
+  { id: 'name', header: 'Chart', fit: 'id', lead: 28, required: true, text: ({ name }) => name, cell: chart => <IdentityCell name={chart.name} to={chartTarget({ source: chart.source, mark: chart.mark, name: chart.name, cluster })} lead={<ChartMark name={chart.name} chart={chart} />} /> },
   { id: 'about', header: 'Description', fit: 'flex', text: ({ about }) => about ?? '', cell: ({ about, library, deprecated, installed, update }) => <span className={styles.about}>
     <ChartChips library={library} deprecated={deprecated}><InstalledMark installed={installed} update={update} /></ChartChips>
     <span className={styles.clip}>{about ? <Highlight text={about} matcher={matcher} /> : <MissingValue name="No description" />}</span></span> },
@@ -54,7 +54,7 @@ const columnsOf = (matcher: Matcher | undefined, now: string, cluster: string | 
 ];
 
 function Cards({ charts, now, cluster }: { readonly charts: readonly CatalogChart[]; readonly now: string; readonly cluster: string | undefined }) {
-  return <CardGrid label="Charts" items={charts} getKey={({ key }) => key} renderCard={chart => <ResourceCard title={chart.name} to={chartTarget({ source: chart.source, mark: chart.mark, name: chart.name, cluster })} lead={<ChartMark chart={chart} size={24} />}
+  return <CardGrid label="Charts" items={charts} getKey={({ key }) => key} renderCard={chart => <ResourceCard title={chart.name} to={chartTarget({ source: chart.source, mark: chart.mark, name: chart.name, cluster })} lead={<ChartMark name={chart.name} chart={chart} size={24} />}
     status={<Text tone="muted" variant="caption">{chart.version}</Text>} meta={chart.about ?? 'No description'}
     actions={<span className={styles.foot}><span className={styles.clip}>{[chart.label, chart.created && age(chart.created, now)].filter(Boolean).join(' · ')}</span>
       <ChartChips library={chart.library} deprecated={chart.deprecated}><InstalledMark installed={chart.installed} update={chart.update} /></ChartChips></span>} />} />;

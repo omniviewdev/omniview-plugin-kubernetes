@@ -1,7 +1,7 @@
 import { Button, Chip, EmptyState, Field, Icon, IconButton, ListRows, LoadingBody, Notice, SearchField, SectionCard, SegmentedControl, Select, Stack, TextInput } from '@omniviewdev/kit';
 import { useState, type ReactNode } from 'react';
 
-import type { ChartLook } from '../look';
+import { lookOf, type ChartLook } from '../look';
 
 import { ChartList, ChosenChart, type Found } from './charts';
 import { digestFault, referenceFault, versionFault, type Choice } from './choice';
@@ -89,7 +89,7 @@ export function ChartStep(props: ChartProps) {
       </Stack>
       {charts && absent && <Notice tone="warning" title={`No ${choice.chart} here`} />}
       {found && <ChartList found={found} search={search} searchFor={searchFor} now={now} fetchAgain={fetchAgain} choose={(chart, version) => { change({ chart, version }); }} />}
-      {charts && !found && choice.chart && <ChosenChart chart={versions?.state === 'ready' ? { name: choice.chart, icon: versions.icon, sources: versions.sources } : { name: choice.chart }} change={() => { change({ chart: '', version: '' }); }}>{about}</ChosenChart>}
+      {charts && !found && choice.chart && <ChosenChart name={choice.chart} chart={lookOf(choice.chart, versions?.state === 'ready' ? versions : undefined)} change={() => { change({ chart: '', version: '' }); }}>{about}</ChosenChart>}
       {charts && !found && <VersionList key={`${choice.repository}/${choice.chart}`} now={now} base={base} choice={choice} change={change} versions={versions} />}
     </>)}
     {choice.source === 'oci' && <Stack gap={12}>
