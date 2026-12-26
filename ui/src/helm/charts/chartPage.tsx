@@ -1,6 +1,7 @@
 import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useMemo, useState } from 'react';
 
+import type { ObjectVisual } from '../contribution';
 import { useChoices } from '../fleet/choices';
 import { installIn, releaseIn, reviewIn } from '../fleet/links';
 import { choiceId, homeAt, pairKey, taggedOffer } from '../fleet/newer';
@@ -18,7 +19,7 @@ import { CHARTS_PAGE, contentsOf, helmArguments, HUB, installTarget, isHub, isKe
 import { tabIn } from './shows';
 
 /** One chart of one source, in one version. */
-export function Chart({ context }: { readonly context: CustomPageContextV1 }) {
+export function Chart({ context, objectVisual }: { readonly context: CustomPageContextV1; readonly objectVisual: ObjectVisual }) {
   const { plugin, route: { params }, connections, setParams, openPage } = context, { source = '', name = '', mark } = params, of = useMemo(() => ({ source, name, ...(mark ? { mark } : {}) }), [source, name, mark]);
   const compared = useCompared(context), { id } = compared, charts = useCharts(plugin, compared), now = useNow(), [installing, install] = useState(false), ofHub = isHub(source), allowed = useAllowed(source, name);
   const { answer: listing, again: listAgain } = useAnswer(plugin, charts, 'helm.charts.versions', useMemo(() => source && name && allowed ? of : undefined, [source, name, of, allowed]), versionsOf);
@@ -43,7 +44,7 @@ export function Chart({ context }: { readonly context: CustomPageContextV1 }) {
   const from = { ...of, mark: mark ?? markOf(source, versions?.mark) };
   // Each tab has parameters of its own. Only the chart and its version go with them all.
   const at = (next: Params) => { setParams(written({ ...of, version: params.version, cluster: params.cluster, ...next })); };
-  return <><ChartView chart={{ ...of, cluster: params.cluster }} version={version} listing={listing} reading={reading} now={now} tab={tabIn(params.tab)} params={params} plugin={plugin} charts={charts} cluster={compared.name}
+  return <><ChartView chart={{ ...of, cluster: params.cluster }} version={version} listing={listing} reading={reading} now={now} tab={tabIn(params.tab)} params={params} plugin={plugin} charts={charts} cluster={compared.name} objectVisual={objectVisual}
     load={allowed ? undefined : () => { allowChart(source, name); }}
     act={{
       listAgain, readAgain, stopReading, at, origin,

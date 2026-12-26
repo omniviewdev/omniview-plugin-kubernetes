@@ -20,7 +20,7 @@ const icons: Readonly<Record<string, IconName>> = {
 };
 
 /** The glyph of an object: that of its kind in the window, then one that needs no store. */
-export const glyphOf = ({ objectVisual }: Connection, ref: ObjectRef) => ({ type: objectVisual?.(ref), fallback: icons[ref.kind] ?? 'box' as const });
+export const glyphOf = ({ objectVisual }: Pick<Connection, 'objectVisual'>, ref: Pick<ObjectRef, 'group' | 'kind'>) => ({ type: objectVisual?.(ref), fallback: icons[ref.kind] ?? 'box' as const });
 
 export const titleOf = ({ kind, name }: ObjectRef) => `${kind} ${name}`;
 

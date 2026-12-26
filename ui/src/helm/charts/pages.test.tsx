@@ -5,7 +5,9 @@ import { callAction, jsonToValue, valueToJSON } from '@omniviewdev/runtime/ui/v2
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { chartPages } from '.';
+import { chartPages as pagesOf } from '.';
+
+const chartPages = pagesOf(() => undefined);
 
 // What a person reads and can do on the two pages about charts. The host is a double: it keeps what it was asked, and a test tells it what to answer.
 
@@ -95,7 +97,11 @@ const texts: Readonly<Record<string, string>> = { 'README.md': '# Web\n\n<script
 /** What the sources have of the charts that run: each by its id with the versions that it lists. */
 const newer = (sources: Readonly<Record<string, readonly string[]>>) => ({ charts }: Asked['input']) => ({ sources: Object.entries(sources).map(([id, listed]) => ({ id, label: id.replace(/^\w+:/, ''), mark: 'm', address: id === 'repo:lab' ? '' : 'oci://ghcr.test/org', state: id.startsWith('oci:') ? 'notListed' : 'ready',
   installed: (charts as readonly { readonly name: string; readonly version: string }[]).map(({ name, version }, at) => ({ at, name, version, newest: '1.1.0', step: 'minor', deprecated: false, has: listed.includes(version), listed: !id.startsWith('oci:') && listed.includes(version) })) })) });
-const chartAnswers = { 'helm.charts.versions': versions(), 'helm.charts.read': contents(), 'helm.charts.file': ({ path }: Asked['input']) => ({ path, state: 'text', text: texts[path as string] }) };
+const outline = (more: object = {}) => ({
+  state: 'ready', where: '', needs: [], kube: 'v1.35.0', objects: 5, kinds: [{ kind: 'Service', group: '', count: 2, cluster: false, file: 'templates/a.yaml' }, { kind: 'StatefulSet', group: 'apps', count: 1, cluster: false, file: 'templates/b.yaml' }],
+  data: { places: ['claims', 'temporary'], claims: 2, bytes: 9 * 1024 ** 3, unsized: 0, kept: 1 }, requests: { cpu: 250, memory: 512 * 1024 ** 2, nodeCpu: 0, nodeMemory: 0, containers: 3, bare: 1, jobs: false }, images: ['org/web:1'], cluster: 0, others: [], strange: [], grants: [], unknown: false, ...more,
+});
+const chartAnswers = { 'helm.charts.render': outline(), 'helm.charts.versions': versions(), 'helm.charts.read': contents(), 'helm.charts.file': ({ path }: Asked['input']) => ({ path, state: 'text', text: texts[path as string] }) };
 const web = { source: 'repo:lab', name: 'web' };
 
 beforeAll(() => {
@@ -193,7 +199,7 @@ it('says of each source by its state why it has no charts, and opens a chart of 
 it('draws a readme without its HTML and pictures, and what is known of the package without a verdict', async () => {
   answer(chartAnswers);
   const page = await show('helm-chart', web);
-  expect(asked.map(({ action, input }) => `${action} ${String(input.version ?? '')}`)).toEqual(['helm.charts.versions ', 'helm.charts.read 1.1.0', 'helm.charts.file 1.1.0']);
+  expect(asked.map(({ action, input }) => `${action} ${String(input.version ?? '')}`)).toEqual(['helm.charts.versions ', 'helm.charts.read 1.1.0', 'helm.charts.render 1.1.0', 'helm.charts.file 1.1.0']);
   expect(document.querySelectorAll('img, script')).toHaveLength(0);
   for (const text of ['Kubernetes: >=1.30.0', 'Matches source', 'Not signed', 'Not installed', 'MIT', 'Ann']) expect(said()).toContain(text);
   await press('Install…');
@@ -523,5 +529,42 @@ describe('the logo in the header of a chart', () => {
     answer({ 'helm.charts.versions': refusal('UNAVAILABLE'), 'helm.charts.read': refusal('UNAVAILABLE') });
     await show('helm-chart', { ...web, version: '1.1.0' });
     expect(looked).toEqual([]);
+  });
+});
+
+describe('what a chart makes', () => {
+  /** What stands from the title of the card to the readme. */
+  const card = () => said().split('What you get')[1]?.split('WebServes')[0] ?? '';
+  it('stands above the readme, for the package on screen, and leads to the file of a kind', async () => {
+    answer(chartAnswers);
+    const page = await show('helm-chart', web);
+    expect(asked.filter(({ action }) => action === 'helm.charts.render')).toEqual([{ action: 'helm.charts.render', input: { source: 'repo:lab', name: 'web', version: '1.1.0', digest: `sha256:${'a'.repeat(64)}` } }]);
+    for (const text of ['Kubernetes 1.35.0', '5 objects', 'Service2', '9 Gi', '1 deleted on uninstall', '250m CPU · 512 Mi', '1 of 3 not set', 'Own namespace', 'org/web:1']) expect(card()).toContain(text);
+    fireEvent.click([...document.querySelectorAll('ul[aria-label="Kinds"] a')][1]);
+    expect(page.opened).toEqual([{ page: 'helm-chart', params: { ...web, version: '1.1.0', tab: 'templates', file: 'templates/b.yaml' } }]);
+  });
+  it.each([
+    ['the values that it needs', outline({ state: 'needsValues', needs: ['auth.password'] }), ['Needs values', 'auth.password']],
+    ['the template that is wrong', outline({ state: 'failed', where: 'templates/a.yaml' }), ['Not rendered', 'templates/a.yaml']],
+    ['that an operator decides over the data, and rights that nobody can judge', outline({ data: { places: ['unknown'] }, cluster: 3, grants: ['secrets', 'later'], unknown: true, requests: { containers: 2, bare: 2 } }), ['Unknown', 'Cluster-wide', 'Not set']],
+    ['where objects and data are besides, and never that all is well', outline({ others: [{ name: 'kube-system', count: 2 }], strange: ['Application'], data: { places: ['node', 'later', 'temporary'] } }), ['+2 in kube-system', 'On the node', 'Unknown']],
+    ['that a chart has only Jobs', outline({ requests: { containers: 0, jobs: true } }), ['Only Jobs']],
+    ['that a limit was reached', outline({ state: 'failed', limited: true }), ['Too large to render']],
+    ['the first kinds of many', outline({ kinds: Array.from({ length: 30 }, (_, at) => ({ kind: `Kind${at}`, group: 'x', count: 1, file: 'a.yaml' })) }), ['+22 kinds']],
+  ])('says %s', async (_, value, texts) => {
+    answer({ ...chartAnswers, 'helm.charts.render': value });
+    await show('helm-chart', web);
+    for (const text of texts) expect(card()).toContain(text);
+  });
+  it('has no card for a library, and the readme does not wait for one', async () => {
+    answer({ ...chartAnswers, 'helm.charts.read': contents({ type: 'library' }) });
+    await show('helm-chart', web);
+    expect(card()).toBe('');
+    expect(asked.map(({ action }) => action)).not.toContain('helm.charts.render');
+    cleanup();
+    answer({ ...chartAnswers, 'helm.charts.render': refusal('UNAVAILABLE') });
+    await show('helm-chart', web);
+    expect(card()).toContain('Retry');
+    expect(said()).toContain('Web');
   });
 });

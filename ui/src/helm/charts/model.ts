@@ -4,6 +4,7 @@ import { INSTALL_PAGE } from '../releases';
 import { compareVersions } from '../fleet/semver';
 import type { Choice } from '../views/choice';
 import type { Params } from '../views/facts';
+import { grantIds, type Grant } from '../views/operations';
 
 // A chart by its one identity, the pages about it, and what the plugin answers of it. An answer that is not what was asked for is none.
 
@@ -193,4 +194,32 @@ function changesOf(field: unknown): Changes | undefined {
 export function comparisonOf(body: unknown): Comparison | undefined {
   const fields = members(body), values = changesOf(fields?.values), schema = changesOf(fields?.schema), templates = changesOf(fields?.templates), images = changesOf(fields?.images), dependencies = changesOf(fields?.dependencies);
   return values && schema && templates && images && dependencies ? { values, schema, templates, images, dependencies } : undefined;
+}
+
+// ---- What a chart makes ----
+
+export type OutlineKind = { readonly kind: string; readonly group: string; readonly count: number; /** The first file that makes one. */ readonly file: string };
+const dataPlaces = ['claims', 'existing', 'server', 'node', 'unknown', 'temporary'] as const;
+export type DataPlace = (typeof dataPlaces)[number];
+/** What a chart makes with its own values, rendered for a version of Kubernetes. */
+export type Outline = {
+  readonly state: 'ready' | 'needsValues' | 'failed'; /** The template that did not render. */ readonly where?: string | undefined; /** It failed at a limit of time, memory or size. */ readonly limited: boolean; /** The values that the chart asks for. */ readonly needs: readonly string[];
+  readonly kube: string; readonly objects: number; readonly kinds: readonly OutlineKind[]; readonly images: readonly string[];
+  /** `places`: all where the app has data. `unknown`: also where nobody can say it. */
+  readonly data: { readonly places: readonly DataPlace[]; readonly claims: number; readonly bytes: number; readonly unsized: number; readonly kept: number };
+  /** Of the Pods that keep running, in thousandths of a CPU and in bytes. `bare`: the containers that ask for nothing. */
+  readonly requests: { readonly cpu: number; readonly memory: number; readonly nodeCpu: number; readonly nodeMemory: number; readonly containers: number; readonly bare: number; /** There are Pods that end. */ readonly jobs: boolean };
+  /** How many objects are in no namespace, which other ones the chart names, what the rights open, whether a role is named that the chart does not bring, and the kinds of which nobody knows where they reach. */
+  readonly cluster: number; readonly others: readonly { readonly name: string; readonly count: number }[]; readonly strange: readonly string[]; readonly grants: readonly Grant[]; readonly unknown: boolean;
+};
+export function outlineOf(body: unknown): Outline | undefined {
+  const fields = members(body), state = oneOf(fields?.state, 'ready', 'needsValues', 'failed'), data = members(fields?.data) ?? {}, requests = members(fields?.requests) ?? {};
+  if (!fields || !state) return undefined;
+  return {
+    state, where: textOf(fields.where), limited: yes(fields.limited), needs: texts(fields.needs), kube: textOf(fields.kube) ?? '', objects: count(fields.objects), images: texts(fields.images), cluster: count(fields.cluster), unknown: yes(fields.unknown), strange: texts(fields.strange), others: each(fields.others, item => { const name = textOf(item.name); return name ? { name, count: count(item.count) } : undefined; }),
+    kinds: each(fields.kinds, item => { const kind = textOf(item.kind), file = textOf(item.file); return kind && file ? { kind, file, group: textOf(item.group) ?? '', count: count(item.count) } : undefined; }),
+    data: { places: Array.isArray(data.places) ? [...new Set(texts(data.places).map(place => oneOf(place, ...dataPlaces) ?? 'unknown'))] : ['unknown'], claims: count(data.claims), bytes: count(data.bytes), unsized: count(data.unsized), kept: count(data.kept) },
+    requests: { cpu: count(requests.cpu), memory: count(requests.memory), nodeCpu: count(requests.nodeCpu), nodeMemory: count(requests.nodeMemory), containers: count(requests.containers), bare: count(requests.bare), jobs: yes(requests.jobs) },
+    grants: grantIds.filter(grant => { const told = texts(fields.grants); return grant === 'other' ? told.some(word => !(grantIds as readonly string[]).includes(word)) : told.includes(grant); }),
+  };
 }

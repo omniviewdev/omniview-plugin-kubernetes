@@ -477,6 +477,35 @@ func TestAPlanGetsWhatTheSourceHasNow(t *testing.T) {
 	require.Equal(t, digestOf(first), l.must(readAction, in)["trust"].(map[string]any)["digest"])
 }
 
+func TestAChartSaysWhatItMakes(t *testing.T) {
+	data := packed(t, "web", "1.0.0", "", map[string]string{
+		"values.yaml": "word: canary-value\n", "templates/a.yaml": "apiVersion: v1\nkind: Secret\nmetadata: {name: a}\nstringData: {a: '{{ .Values.word }}', b: '{{ .Capabilities.KubeVersion }}'}\n",
+	})
+	var asked atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/web-1.0.0.tgz" {
+			asked.Add(1)
+			_, _ = w.Write(data)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer server.Close()
+	l := newLab(t)
+	l.source("lab", server.URL, meta("web", "1.0.0"))
+	in := map[string]any{"source": "repo:lab", "name": "web", "version": "1.0.0"}
+	l.must(readAction, in)
+	first := l.must(renderAction, in)
+	require.Equal(t, []any{"ready", "v1.35.0", int64(1)}, []any{first["state"], first["kube"], first["objects"]})
+	require.Equal(t, []string{"Secret 1 false templates/a.yaml"}, column(first["kinds"], "kind", "count", "cluster", "file"))
+	require.NotContains(t, fmt.Sprint(first), "canary")
+	require.Equal(t, first, l.must(renderAction, in))
+	require.Len(t, l.module.outlines.held, 1)
+	l.cluster = "v1.30.0"
+	require.Equal(t, "v1.30.0", l.must(renderAction, in)["kube"])
+	require.EqualValues(t, 1, asked.Load(), "the page and its card share one package")
+}
+
 func TestPackagesAreHeldWithinABound(t *testing.T) {
 	var p packages
 	for i := range maxPackages + 5 {

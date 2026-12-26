@@ -70,6 +70,8 @@ func makes(p program, input []byte) []byte {
 		m.describe()
 	case toDiffer:
 		m.differ()
+	case toOutline:
+		m.outline()
 	case toIndex, toNames:
 		m.index()
 	default:
@@ -134,6 +136,8 @@ type made struct {
 	NotesTold string
 	// Contents is the answer when a chart is only read.
 	Contents Contents
+	// Outline is what a chart makes with its own values.
+	Outline *Outline
 	// About and Difference are the answers when somebody looks into charts.
 	About      *Package
 	Difference *Difference
