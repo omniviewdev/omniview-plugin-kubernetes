@@ -425,11 +425,22 @@ func (a *Affects) settle(s *fronting, parts ...string) {
 	}
 }
 
-// sameBehind says that a Service chooses the same workloads and the same Pods of others as before.
+// sameBehind says that a Service chooses the same workloads and the same Pods of others as before. Where it asks for a
+// label that a template does not have, it can choose one Pod of the workload and not another one, so each counts.
 func (a *Affects) sameBehind(s *fronting, pods []livePod, owner func(livePod) *backing) bool {
 	was, is := make(map[string]bool), make(map[string]bool)
+	single := func(b *backing) bool {
+		for _, selector := range []labels.Set{s.before, s.after} {
+			for name, value := range selector {
+				if (b.before == nil || b.before.labels[name] != value) && (b.after == nil || b.after.labels[name] != value) {
+					return true
+				}
+			}
+		}
+		return false
+	}
 	for i := range a.backings {
-		if b := &a.backings[i]; b.namespace == s.object.Namespace {
+		if b := &a.backings[i]; b.namespace == s.object.Namespace && !single(b) {
 			if b.before.meets(s.before) {
 				was[b.id] = true
 			}
@@ -441,7 +452,7 @@ func (a *Affects) sameBehind(s *fronting, pods []livePod, owner func(livePod) *b
 	for _, pod := range pods {
 		name := "Pod/" + pod.name
 		of := owner(pod)
-		if of != nil {
+		if of != nil && !single(of) {
 			name = of.id
 		}
 		if labels.SelectorFromSet(s.before).Matches(pod.labels) {

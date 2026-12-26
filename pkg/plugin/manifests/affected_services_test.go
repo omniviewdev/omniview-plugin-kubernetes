@@ -500,6 +500,23 @@ func TestAWayIsFollowedToItsEnd(t *testing.T) {
 		x.APIVersion = "autoscaling/v2"
 		return x
 	}
+	classed := func(class, port string) string {
+		return strings.Replace(leads("web", `"number":`+port), `"spec":{`, `"spec":{"ingressClassName":"`+class+`",`, 1)
+	}
+	cron := touch(t, "CronJob", "c", ``, `{"spec":{"schedule":"* * * * *"}}`)
+	cron.APIVersion = "batch/v1"
+	// A set whose Pods have a name and a role that no template has.
+	one := same("StatefulSet", "web", deployment("web", 2, two))
+	onPod := func(name string) string {
+		return `{"spec":{"selector":{"statefulset.kubernetes.io/pod-name":"` + name + `"},"ports":[` + p80 + `]}}`
+	}
+	role := func(name string) string {
+		return `{"spec":{"selector":{"app":"web","role":"` + name + `"},"ports":[` + p80 + `]}}`
+	}
+	var set []string
+	for name, as := range map[string]string{"web-0": "primary", "web-1": "replica"} {
+		set = append(set, `{"metadata":{"name":"`+name+`","labels":{"app":"web","role":"`+as+`","statefulset.kubernetes.io/pod-name":"`+name+`"},"ownerReferences":[{"controller":true,"kind":"StatefulSet","name":"web"}]},"status":{"phase":"Running"}}`)
+	}
 	redirect := func(to string) string {
 		return `{"spec":{"hostnames":["shop.test"],"rules":[{"filters":[{"requestRedirect":{"hostname":"` + to + `"}}]}]}}`
 	}
@@ -521,8 +538,16 @@ func TestAWayIsFollowedToItsEnd(t *testing.T) {
 		want   string
 		open   string
 	}{
-		"to the Pods of another workload": {[]Touched{web, admin, touch(t, "Service", "web", service("web", p80), service("admin", p80))}, nil, "leads Service/web", ""},
-		"to Pods that are not ready":      {[]Touched{web, admin, touch(t, "Service", "web", service("web", p80), service("admin", p80))}, map[string][]string{"Pod": {podNamed("web-1", "web", "http"), strings.Replace(podNamed("admin-1", "admin", "http"), `"phase"`, `"conditions":[{"type":"Ready","status":"False"}],"phase"`, 1)}}, "spare Service/web,leads Service/web", ""},
+		"to the Pods of another workload":   {[]Touched{web, admin, touch(t, "Service", "web", service("web", p80), service("admin", p80))}, nil, "leads Service/web", ""},
+		"to another Pod of a set":           {[]Touched{one, touch(t, "Service", "web", onPod("web-0"), onPod("web-1"))}, map[string][]string{"Pod": set}, "leads Service/web", ""},
+		"to the Pods with another role":     {[]Touched{one, touch(t, "Service", "web", role("primary"), role("replica"))}, map[string][]string{"Pod": set}, "leads Service/web", ""},
+		"to one Pod of all":                 {[]Touched{one, touch(t, "Service", "web", service("web", p80), role("primary"))}, map[string][]string{"Pod": set}, "leads Service/web", ""},
+		"an Ingress of another class stays": {[]Touched{web, front, ingress(classed("public", "80"), ``)}, map[string][]string{"Ingress": {`{"metadata":{"name":"b"},` + classed("internal", "80")[1:]}}, "entry Service/web", ""},
+		"an Ingress to another port stays":  {[]Touched{web, front, ingress(classed("public", "80"), ``)}, map[string][]string{"Ingress": {`{"metadata":{"name":"b"},` + classed("public", "81")[1:]}}, "entry Service/web", ""},
+		"an Ingress as good stays":          {[]Touched{web, front, ingress(classed("public", "80"), ``)}, map[string][]string{"Ingress": {`{"metadata":{"name":"b"},` + classed("public", "80")[1:]}}, "", ""},
+		"a Service with a door of its own":  {[]Touched{web, same("Service", "web", `{"spec":{"type":"LoadBalancer","selector":{"app":"web"},"ports":[`+p80+`]}}`), ingress(classed("public", "80"), ``)}, nil, "host Service/web", ""},
+		"a schedule that comes":             {[]Touched{cron}, nil, "", "CronJob/c rule"},
+		"to Pods that are not ready":        {[]Touched{web, admin, touch(t, "Service", "web", service("web", p80), service("admin", p80))}, map[string][]string{"Pod": {podNamed("web-1", "web", "http"), strings.Replace(podNamed("admin-1", "admin", "http"), `"phase"`, `"conditions":[{"type":"Ready","status":"False"}],"phase"`, 1)}}, "spare Service/web,leads Service/web", ""},
 		"to the same Pods by another label": {[]Touched{same("Deployment", "web", `{"spec":{"template":{"metadata":{"labels":{"app":"web","x":"1"}},"spec":{"containers":[]}}}}`), touch(t, "Service", "web", service("web", p80), `{"spec":{"selector":{"x":"1"},"ports":[`+p80+`]}}`)},
 			map[string][]string{"Pod": {strings.Replace(podNamed("web-1", "web", "http"), `"app":"web"`, `"app":"web","x":"1"`, 1)}}, "", ""},
 		"by a label that somebody gives its Pods, which restart": {[]Touched{touch(t, "Service", "web", service("web", p80), `{"spec":{"selector":{"mesh":"on"},"ports":[`+p80+`]}}`), touch(t, "Deployment", "web", deployment("web", 2, ""), deployment("web", 2, two))},
@@ -535,7 +560,7 @@ func TestAWayIsFollowedToItsEnd(t *testing.T) {
 		"by another protocol of the app":        {[]Touched{web, touch(t, "Service", "web", service("web", p80), service("web", `{"port":80,"targetPort":8080,"appProtocol":"h2c"}`))}, nil, "", "Service/web rule"},
 		"one port more":                         {[]Touched{web, touch(t, "Service", "web", service("web", p80), service("web", p80+`,{"port":81}`))}, nil, "", ""},
 		"an Ingress by the name of the port":    {[]Touched{web, front2, ingress(leads("web", `"number":80`), leads("web", `"name":"http"`))}, nil, "", ""},
-		"an Ingress to a port that is not":      {[]Touched{web, front, ingress(leads("web", `"number":80`), leads("web", `"number":81`))}, nil, "", "Ingress/in rule"},
+		"an Ingress to a port that is not":      {[]Touched{web, front, ingress(leads("web", `"number":80`), leads("web", `"number":81`))}, nil, "entry Service/web", "Ingress/in rule"},
 		"an Ingress of a Service of others":     {[]Touched{ingress(leads("theirs", `"number":80`), ``)}, nil, "", "Ingress/in rule"},
 		"a host of a Service of others":         {[]Touched{ingress(leads("theirs", `"number":80`), `{"spec":{"rules":[]}}`)}, nil, "", "Ingress/in rule"},
 		"an Ingress that goes":                  {[]Touched{web, front, ingress(leads("web", `"number":80`), ``)}, nil, "unreached Service/web", ""},
@@ -543,9 +568,9 @@ func TestAWayIsFollowedToItsEnd(t *testing.T) {
 		"one host of two":                       {[]Touched{web, front, ingress(hosts("web", "a.test", "b.test"), hosts("web", "b.test"))}, nil, "host Service/web", ""},
 		"a host that a wildcard has too":        {[]Touched{web, front, ingress(hosts("web", "a.test", "*.test"), hosts("web", "*.test"))}, nil, "", ""},
 		"a host that a rule without one has":    {[]Touched{web, front, ingress(hosts("web", "a.test"), ``)}, map[string][]string{"Ingress": {`{"metadata":{"name":"all"},` + hosts("web", "")[1:]}}, "", ""},
-		"another path of a host":                {[]Touched{web, front, ingress(leads("web", `"number":80`), strings.Replace(leads("web", `"number":80`), `"path":"/"`, `"path":"/b"`, 1))}, nil, "", "Ingress/in rule"},
+		"another path of a host":                {[]Touched{web, front, ingress(leads("web", `"number":80`), strings.Replace(leads("web", `"number":80`), `"path":"/"`, `"path":"/b"`, 1))}, nil, "entry Service/web", ""},
 		"a host that goes to another one, beside a wildcard": {[]Touched{web, admin, front, touch(t, "Service", "admin", service("admin", p80), service("admin", p80)), ingress(hosts("web", "a.test", "*.test"), hosts("web", "*.test"))},
-			map[string][]string{"Ingress": {`{"metadata":{"name":"other"},` + hosts("admin", "a.test")[1:]}}, "", "Ingress/in rule"},
+			map[string][]string{"Ingress": {`{"metadata":{"name":"other"},` + hosts("admin", "a.test")[1:]}}, "host Service/web", ""},
 		"an autoscaler with another name":     {[]Touched{web, scaler("old", true), scaler("new", false)}, nil, "scale Deployment/web", ""},
 		"an autoscaler, and others have one":  {[]Touched{web, scaler("old", true)}, map[string][]string{"HorizontalPodAutoscaler": {`{"metadata":{"name":"theirs"},"spec":{"scaleTargetRef":{"kind":"Deployment","name":"web"}}}`}}, "", ""},
 		"an autoscaler":                       {[]Touched{web, scaler("old", true)}, nil, "unscaled Deployment/web", ""},

@@ -19,6 +19,7 @@ const kinds = {
   unscaled: { label: count => `${amount(count)} no longer ${count === 1 ? 'scales' : 'scale'}`, tone: 'warning' },
   idle: { label: count => `${amount(count)} no longer ${count === 1 ? 'runs' : 'run'}`, tone: 'warning' },
   leads: { label: count => `${amount(count)} ${count === 1 ? 'leads' : 'lead'} to other Pods`, tone: 'neutral' },
+  entry: { label: count => `${amount(count)} with another entry`, tone: 'neutral' },
   port: { label: count => `${amount(count)} with another port`, tone: 'neutral' },
   old: { label: count => `${amount(count)} ${count === 1 ? 'keeps' : 'keep'} old config`, tone: 'warning' },
   may: { label: count => `${amount(count)} may restart`, tone: 'neutral' },
@@ -74,6 +75,7 @@ export function wordOf({ kind, count, replicas, range, field }: Effect): string 
     case 'unreached': return 'No longer reached';
     case 'host': return 'Loses a host';
     case 'leads': return 'Leads to other Pods';
+    case 'entry': return 'Other entry';
     case 'port': return 'Other port';
     case 'unscaled': return 'No longer scales';
     case 'idle': return 'No longer runs';

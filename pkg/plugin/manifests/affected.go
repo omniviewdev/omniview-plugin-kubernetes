@@ -28,6 +28,7 @@ const (
 	LosesPods     EffectKind = "pods"      // a Service that leads to no Pod any more, or to none of a port
 	Unreached     EffectKind = "unreached" // the last way in by a host goes
 	LosesHost     EffectKind = "host"      // one way in goes, and another one stays
+	OtherEntry    EffectKind = "entry"     // a host leads to it by another path, port, class or Gateway
 	LosesTarget   EffectKind = "target"    // what it names goes
 	Unscaled      EffectKind = "unscaled"  // its autoscaler goes
 	Idle          EffectKind = "idle"      // a CronJob that makes no Job any more
@@ -44,7 +45,7 @@ const (
 	VolumesRemain EffectKind = "kept"      // claims that nobody deletes
 )
 
-var effectOrder = []EffectKind{LosesPods, Unreached, LosesTarget, NoSpare, LosesHost, Unscaled, Idle, Leads, OtherPort, KeepsOld, MayRestart, Waits, Restarts, Renews, Autoscaled, Stops, VolumesRemain}
+var effectOrder = []EffectKind{LosesPods, Unreached, LosesTarget, NoSpare, LosesHost, Unscaled, Idle, Leads, OtherEntry, OtherPort, KeepsOld, MayRestart, Waits, Restarts, Renews, Autoscaled, Stops, VolumesRemain}
 
 // Touched is one object of a change, before and after it. Before is nil for one that is not there, After for one that
 // goes.
@@ -142,9 +143,11 @@ type Affects struct {
 	workloads map[usedKey]told
 	closings  []closing
 	ways      map[way]bool             // of the change, after it
-	numbers   map[Key]map[string]int64 // of the Services that stay, the number of each named port
+	numbers   map[Key]map[string]int64 // of the Services that stay, the number of each port by its name and by itself
 	shown     map[string]bool          // Secrets that an Ingress shows
 	moving    map[string]bool          // workloads whose Pods restart or stop
+	// outside are the Services that open a door of their own.
+	outside map[Key]bool
 	// unscaled are the workloads whose autoscaler goes, and scalers what the autoscalers of the change set after it.
 	unscaled []effect
 	scalers  map[usedKey]bool
@@ -280,7 +283,7 @@ func downIn(o Object, body map[string]any, now, next int64) (int64, string) {
 
 // AffectsOf reads what follows from the objects of a change alone. The rest needs what Queries names.
 func AffectsOf(change []Touched) *Affects {
-	a := &Affects{scalers: make(map[usedKey]bool), numbers: make(map[Key]map[string]int64), ends: make(map[usedKey]string), parts: make(map[string][]string), open: make(ledger), depends: make(map[string][]string), stay: make(map[Key]told), workloads: make(map[usedKey]told), ways: make(map[way]bool), shown: make(map[string]bool), asked: make(map[cluster.Query][]string), closed: make(map[usedKey]closedPorts), own: make(map[usedKey]bool), ports: make(map[usedKey][]int64), gone: make(map[usedKey]string), changed: make(map[usedKey]changedItems), scaled: make(map[usedKey]scaling), served: make(map[usedKey][]string)}
+	a := &Affects{outside: make(map[Key]bool), scalers: make(map[usedKey]bool), numbers: make(map[Key]map[string]int64), ends: make(map[usedKey]string), parts: make(map[string][]string), open: make(ledger), depends: make(map[string][]string), stay: make(map[Key]told), workloads: make(map[usedKey]told), ways: make(map[way]bool), shown: make(map[string]bool), asked: make(map[cluster.Query][]string), closed: make(map[usedKey]closedPorts), own: make(map[usedKey]bool), ports: make(map[usedKey][]int64), gone: make(map[usedKey]string), changed: make(map[usedKey]changedItems), scaled: make(map[usedKey]scaling), served: make(map[usedKey][]string)}
 	for i := range change {
 		t := &change[i]
 		k := keyOf(t.Object)
@@ -290,20 +293,20 @@ func AffectsOf(change []Touched) *Affects {
 			switch object := (told{Object: t.Object, id: t.ID}); {
 			case t.is("", "Service"):
 				a.stay[Key{t.Namespace, t.Name}] = object
+				if kind := kindOfService(t.After); kind == "LoadBalancer" || kind == "NodePort" {
+					a.outside[Key{t.Namespace, t.Name}] = true
+				}
 				named := make(map[string]int64)
 				each(t.After, func(port map[string]any) {
+					n, _ := numberIn(port, "port")
+					named[strconv.FormatInt(n, 10)] = n
 					if name := textAt(port, "name"); name != "" {
-						named[name], _ = numberIn(port, "port")
+						named[name] = n
 					}
 				}, "spec", "ports")
 				a.numbers[Key{t.Namespace, t.Name}] = named
 			case t.runsPods():
 				a.workloads[k] = object
-			}
-			if t.is("networking.k8s.io", "Ingress") || t.isRoute() {
-				for w := range waysOf(t.Object, t.After) {
-					a.ways[w] = true
-				}
 			}
 		}
 		if t.runsPods() && t.Kind != "CronJob" && !t.Unread {
@@ -329,6 +332,13 @@ func AffectsOf(change []Touched) *Affects {
 		case t.Before != nil && t.After != nil && t.Changes && t.group() == "" && (t.Kind == "ConfigMap" || t.Kind == "Secret"):
 			if names := differing(t.Before, t.After); len(names) != 0 {
 				a.changed[k] = changedItems{t.ID, names}
+			}
+		}
+	}
+	for i := range change {
+		if t := &change[i]; t.After != nil && !t.Unread && (t.is("networking.k8s.io", "Ingress") || t.isRoute()) {
+			for w := range waysOf(t.Object, t.After, a.numbers) {
+				a.ways[w] = true
 			}
 		}
 	}
@@ -810,7 +820,7 @@ func (a *Affects) Answer(listed []Listed, owner Ownership) map[string]any {
 	all := &Affects{
 		effects: slices.Clone(a.effects), followers: slices.Clone(a.followers), own: a.own, gone: a.gone, ports: a.ports, changed: a.changed, scaled: a.scaled, served: a.served,
 		closed: a.closed, backings: a.backings, services: slices.Clone(a.services), open: a.open.clone(), beyond: a.beyond,
-		closings: a.closings, stay: a.stay, workloads: a.workloads, shown: a.shown, moving: a.moving, ends: a.ends, parts: a.parts, unscaled: a.unscaled,
+		closings: a.closings, stay: a.stay, workloads: a.workloads, shown: a.shown, moving: a.moving, ends: a.ends, parts: a.parts, outside: a.outside, unscaled: a.unscaled,
 	}
 	unread := []any{}
 	ways, blind := maps.Clone(a.ways), make(map[string]bool) // Namespaces where nobody knows every way in.
@@ -857,7 +867,7 @@ func (a *Affects) Answer(listed []Listed, owner Ownership) map[string]any {
 			switch {
 			case q.Kind == ingressKind, q.Kind == routeKind:
 				all.leads(other, item.Object)
-				for w := range waysOf(object, item.Object) {
+				for w := range waysOf(object, item.Object, a.numbers) {
 					ways[w] = true
 				}
 			case q.Kind == budgetKind, q.Kind == policyKind:
