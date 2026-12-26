@@ -175,6 +175,10 @@ describe('a release', () => {
     expect(shown({ ...base, rollback })).toEqual(['Review rollback to r1…', 'Upgrade…']);
     expect(shown({ ...base, rollback, deployed: undefined })).toEqual(['Review rollback to r1…', 'Upgrade…']);
     expect(shown({ ...base, rollback: undefined, deployed: undefined })).toEqual(expect.arrayContaining(['Upgrade…', 'Uninstall…']));
+    // A deployed revision that is not proven to be the cause: the way back waits in the menu.
+    const sick = lived(factsFrom(storefront), known({ state: { role: 'error', label: 'Degraded 0/1' }, owned: true })), web = sick.members.find(({ ref }) => ref.kind === 'Deployment')!;
+    const trouble = { ...sick, deployed: sick.head, rollback, health: known({ word: 'Degraded', title: 'It fails', cause: 'exit', failing: [web.id] }) } as unknown as ReleaseFacts;
+    expect(shown(trouble)).not.toContain('Review rollback to r1…');
     // Without a result it is recovered first.
     expect(shown({ ...factsFrom({ ...failed, status: 'pending-upgrade', history: [] }), rollback })).not.toContain('Upgrade…');
   });

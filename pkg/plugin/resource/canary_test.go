@@ -245,9 +245,9 @@ func TestCanaryResourceLane(t *testing.T) {
 		id        string
 		input     any
 	}{
-		{"reveal", secretRef, secretValueAction, map[string]any{"key": canary.SecretKey}},
-		{"copy", secretRef, secretCopyAction, map[string]any{"key": canary.SecretKey}},
-		{"reveal missing key", secretRef, secretValueAction, map[string]any{"key": "missing-" + canary.SecretKey}},
+		{"reveal", secretRef, secretValueAction, map[string]any{"namespace": canary.Namespace, "key": canary.SecretKey}},
+		{"copy", secretRef, secretCopyAction, map[string]any{"namespace": canary.Namespace, "key": canary.SecretKey}},
+		{"reveal missing key", secretRef, secretValueAction, map[string]any{"namespace": canary.Namespace, "key": "missing-" + canary.SecretKey}},
 		{"inspect secret", secretRef, "kubernetes.data-inspect.v1", map[string]any{}},
 		{"inspect configmap", configRef, "kubernetes.data-inspect.v1", map[string]any{}},
 		{"update secret", secretRef, "kubernetes.data-update.v1", map[string]any{"resourceVersion": "7", "changes": []any{map[string]any{"op": "set", "key": canary.SecretKey, "value": "bmV3LWNhbmFyeQ==", "encoding": "base64"}}}},

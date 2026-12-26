@@ -92,8 +92,10 @@ export type LiveObject = {
   readonly replicas?: { readonly ready: number; readonly desired: number } | undefined;
   /** Of a workload: what its containers run. */
   readonly images?: readonly string[] | undefined;
+  /** Of a workload: what it is made of now was fully there once, by the record of the cluster. */
+  readonly served?: boolean | undefined;
   readonly pod?: {
-    readonly ready: boolean; readonly node?: string | undefined; readonly restarts?: number | undefined;
+    readonly ready: boolean; /** It has not been ready once since it was made. */ readonly neverReady?: boolean | undefined; readonly node?: string | undefined; readonly restarts?: number | undefined;
     /** Needs its own cluster-wide read of nodes, so it is often missing. */
     readonly zone?: string | undefined;
   } | undefined;
@@ -151,7 +153,7 @@ export type Place = { readonly path: string; readonly change: Difference | 'orde
 /** An object whose stored manifests differ. `places` is known only of a comparison that looked into it, and `more` counts the ones it does not list. */
 export type ChangedObject = { readonly id: ObjectId; readonly ref: ObjectRef; readonly change: Difference; readonly hook: boolean; readonly places?: readonly Place[] | undefined; readonly more?: number | undefined };
 /** One typed field that moved. Supplied values never come here: nothing says which of them are secret. */
-export type FieldChange = { readonly field: 'chart' | 'app' | 'image' | 'replicas' | 'port'; readonly label: string; readonly from: Shown; readonly to: Shown };
+export type FieldChange = { readonly field: 'chart' | 'app' | 'image' | 'replicas' | 'port'; readonly label: string; readonly from: Shown; readonly to: Shown; /** The objects in which it moved so. */ readonly in?: readonly ObjectId[] | undefined };
 export type ChangeSet = {
   /** The older revision of the two. */
   readonly against: number;
@@ -191,12 +193,16 @@ export type Revision = {
   readonly by?: string | undefined;
 };
 
+/** An image that cannot be pulled, a container that ends, one that takes too much memory, a Secret, ConfigMap or key that is not there, and no node that fits. */
+export type CauseKind = 'image' | 'exit' | 'memory' | 'config' | 'place';
 export type Health = HealthFact & {
   /** The cause in a few words, else what is wrong: `Image not pulled: web:1`. */
   readonly title: string;
   /** The whole of it, for a description. */
   readonly detail?: string | undefined;
   readonly since?: string | undefined;
+  /** What kind of cause it is, where the cluster named one that leads somewhere. */
+  readonly cause?: CauseKind | undefined;
   /** What to open first. */
   readonly failing: readonly ObjectId[];
   /** What this judgment leaves out: `2 workloads unknown`. */

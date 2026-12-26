@@ -34,6 +34,8 @@ type Pods struct {
 	Items       []Pod
 	ReplicaSets []ReplicaSet
 	MoreSets    int
+	// Served says that the template that the workload has now was fully available once.
+	Served bool
 	// template is that of every Pod, where no ReplicaSet has its own.
 	template int
 }
@@ -82,7 +84,7 @@ func (p *Pods) fields() map[string]any {
 		writeTemplate(fields, p.template)
 		items[i] = fields
 	}
-	return map[string]any{"state": "known", "value": map[string]any{"total": p.Total, "ready": p.Ready, "ended": p.Ended, "more": p.Total - len(items), "items": items}}
+	return map[string]any{"state": "known", "value": map[string]any{"total": p.Total, "ready": p.Ready, "ended": p.Ended, "served": p.Served, "more": p.Total - len(items), "items": items}}
 }
 
 func (p *Pods) replicaSets() map[string]any {
@@ -111,7 +113,7 @@ func (o *LiveObject) explain(b *board) {
 		o.Pods = &Pods{gap: g}
 		return
 	}
-	pods := &Pods{}
+	pods := &Pods{Served: o.servedOnce(o.body)}
 	owners := []string{o.UID}
 	sets := make(map[string]string)
 	if o.served.Kind == deploymentKind {
