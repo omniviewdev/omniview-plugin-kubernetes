@@ -5,9 +5,12 @@ package cluster
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/health"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -56,6 +59,12 @@ var (
 	ErrNotServed = errors.New("the cluster does not serve this kind")
 )
 
+// LoginRefused says that a request failed for its login: the cluster refused it, or the program that makes one had none. The
+// second is no answer of the cluster, and only its text tells it from a cluster that is away.
+func LoginRefused(err error) bool {
+	return apierrors.IsUnauthorized(err) || err != nil && (strings.Contains(err.Error(), "getting credentials") || strings.Contains(err.Error(), "failed to generate EKS token"))
+}
+
 // Reader reads live objects through what the connection holds already.
 type Reader interface {
 	// Get answers from a held watch, else with one named read. NotFound and Forbidden keep their
@@ -68,6 +77,9 @@ type Reader interface {
 	// List reads the objects once, page by page, and leaves no watch behind. visit may keep an object, and nobody
 	// changes one.
 	List(ctx context.Context, query Query, visit func(*unstructured.Unstructured) error) error
+	// Heads reads the metadata of the objects of a query, without what is in them: one page, after what next was before.
+	// next is empty at the end.
+	Heads(ctx context.Context, query Query, after string) (page []metav1.PartialObjectMetadata, next string, _ error)
 	// Join is Follow of a watch that another reader holds. It answers ErrNotShared when there is none, and
 	// when the last of those readers leaves: it never keeps a watch open.
 	Join(ctx context.Context, query Query, emit func(Event) error) error
