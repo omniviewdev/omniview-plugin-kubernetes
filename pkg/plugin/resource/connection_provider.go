@@ -347,7 +347,7 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 		switch {
 		case result.Status == types.ConnectionStatusForbidden || result.Status == types.ConnectionStatusNotFound:
 		case diag.LoginFailed(err):
-			result.Status, result.Error = types.ConnectionStatusUnauthorized, signInAgain
+			result.Status, result.Error, result.Details = types.ConnectionStatusUnauthorized, signInAgain, "Login failed"
 		case transport && failure.Class == diag.ClassCertificate: // a status has no word for it, and it may be another server than the one that was trusted
 			result.Status = types.ConnectionStatusError
 			return result, cause, &resource.ResourceOperationError{Code: failure.Code, Message: sentenceOf(failure), Err: err}

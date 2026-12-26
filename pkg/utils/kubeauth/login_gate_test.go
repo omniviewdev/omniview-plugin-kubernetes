@@ -12,9 +12,9 @@ import (
 	"encoding/pem"
 	"io"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -42,6 +42,9 @@ type signedIn struct {
 	// refuses is a path that is refused with any login.
 	refuses atomic.Value
 	asked   atomic.Int64
+	behind  *http.Server
+	// mute has it drop the question who the login is, and anyone has it answer that to everyone.
+	mute, anyone atomic.Bool
 }
 
 func newSignedIn(t *testing.T) *signedIn {
@@ -52,8 +55,16 @@ func newSignedIn(t *testing.T) *signedIn {
 	s := &signedIn{dir: t.TempDir()}
 	s.takes.Store("one")
 	s.refuses.Store("none")
-	s.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s.Server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.asked.Add(1)
+		asks := strings.HasSuffix(r.URL.Path, "/selfsubjectreviews")
+		if asks && s.mute.Load() {
+			panic(http.ErrAbortHandler)
+		}
+		if asks && s.anyone.Load() {
+			_, _ = io.WriteString(w, `{"kind":"SelfSubjectReview","status":{"userInfo":{"username":"system:anonymous"}}}`)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		if r.Header.Get("Authorization") != "Bearer "+s.takes.Load().(string) || strings.HasPrefix(r.URL.Path, s.refuses.Load().(string)) {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -62,9 +73,36 @@ func newSignedIn(t *testing.T) *signedIn {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"kind": "PodList", "apiVersion": "v1", "metadata": map[string]any{}, "items": []any{}})
 	}))
-	t.Cleanup(s.Close)
+	s.StartTLS()
+	door, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	s.let(door)
+	s.URL = "https://" + door.Addr().String()
+	t.Cleanup(func() {
+		_ = s.behind.Close()
+		s.Close()
+	})
 	s.answers(t, "one")
 	return s
+}
+
+// away takes the server off the network until the answer is called: nothing listens at its address.
+func (s *signedIn) away(t *testing.T) (back func()) {
+	t.Helper()
+	address := strings.TrimPrefix(s.URL, "https://")
+	require.NoError(t, s.behind.Close())
+	return func() {
+		door, err := net.Listen("tcp", address)
+		require.NoError(t, err)
+		s.let(door)
+	}
+}
+
+// let serves what comes in by the door.
+func (s *signedIn) let(door net.Listener) {
+	server, secure := &http.Server{Handler: s.Config.Handler}, tls.NewListener(door, s.TLS.Clone())
+	s.behind = server
+	go func() { _ = server.Serve(secure) }()
 }
 
 // program has the login program do what the lines say, after it counted itself.
@@ -159,7 +197,7 @@ func (c *connection) all(t *testing.T, times int) []error {
 func (g *loginGate) at(now time.Time) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.now = func() time.Time { return now }
+	g.now, g.up = func() time.Time { return now }, func() time.Duration { return now.Sub(started) }
 }
 
 func TestARefusedLoginRunsItsProgramTwiceAtMostForEachStart(t *testing.T) {
@@ -406,6 +444,31 @@ func TestAnAPIThatRefusesByItselfClosesNothing(t *testing.T) {
 	require.Equal(t, 1, server.runs(t))
 }
 
+func TestAProxyThatRefusesOnePathClosesNothing(t *testing.T) {
+	for name, user := range map[string]func(*signedIn) map[string]any{
+		"with a program": (*signedIn).byProgram, "with a token": func(*signedIn) map[string]any { return map[string]any{"token": "one"} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := newSignedIn(t)
+			c := start(t, server.kubeconfig(t, user(server), "x"), "x")
+			server.refuses.Store("/api/v1/namespaces/ns/secrets")
+			require.NoError(t, list(t.Context(), c.pages.Clientset))
+			for range 5 {
+				asked := server.asked.Load()
+				_, err := c.pages.Clientset.CoreV1().Secrets("ns").List(t.Context(), metav1.ListOptions{})
+				require.True(t, apierrors.IsUnauthorized(err), "%v", err)
+				require.ErrorContains(t, err, "Login not accepted")
+				require.Equal(t, asked+2, server.asked.Load(), "itself, and whether it is the login")
+				require.NoError(t, list(t.Context(), c.pages.Clientset))
+			}
+			require.LessOrEqual(t, server.runs(t), 1, "the login is good, so none is made")
+			server.refuses.Store("none")
+			_, err := c.pages.Clientset.CoreV1().Secrets("ns").List(t.Context(), metav1.ListOptions{})
+			require.NoError(t, err)
+		})
+	}
+}
+
 func TestARefusedWriteIsNotSentTwice(t *testing.T) {
 	server := newSignedIn(t)
 	c := start(t, server.kubeconfig(t, server.byProgram(), "x"), "x")
@@ -430,8 +493,10 @@ func TestARefusedTokenOfTheKubeconfigIsNotAStormEither(t *testing.T) {
 		require.NoError(t, err)
 	}
 	server.takes.Store("two")
-	c.all(t, 1)
 	asked := server.asked.Load()
+	require.True(t, apierrors.IsUnauthorized(list(t.Context(), c.pages.Clientset)))
+	require.Equal(t, asked+2, server.asked.Load(), "the list, and whether it is the login")
+	asked += 2
 	for range 5 {
 		for _, err := range c.all(t, 5) {
 			require.True(t, apierrors.IsUnauthorized(err), "%v", err)
@@ -462,18 +527,164 @@ func TestANewTokenInTheKubeconfigIsNotHeldBackByTheOldOne(t *testing.T) {
 	require.NoError(t, list(t.Context(), beside.Clientset))
 }
 
-func TestWhatIsAskedToSeeWhetherALoginIsTaken(t *testing.T) {
-	for path, want := range map[string]string{
-		"/k8s/api/clusters/a/api/v1/pods":                     "/k8s/api/clusters/a/api/v1/pods",
-		"/k8s/api/clusters/a/api/v1/namespaces/ns/pods/p/log": "/k8s/api/clusters/a/api",
-		"/k8s/api/clusters/a/api/v1/nodes/n/proxy/stats":      "/k8s/api/clusters/a/api",
-		"/k8s/api/clusters/a/apis/apps/v1/deployments":        "/k8s/api/clusters/a/api",
-		"/k8s/api/clusters/a/version":                         "/k8s/api/clusters/a/api",
-	} {
-		request := httptest.NewRequest(http.MethodGet, "https://host"+path, nil)
-		server := *request.URL
-		server.Path = "/k8s/api/clusters/a"
-		require.Equal(t, want, (&login{server: &server}).probe(request), path)
+func TestNoLoginIsMadeWhileTheClusterDoesNotAnswer(t *testing.T) {
+	server := newSignedIn(t)
+	server.program(t, "exit 255")
+	c := start(t, server.kubeconfig(t, server.byProgram(), "x"), "x")
+	back := server.away(t)
+	now := time.Now()
+	c.gate.at(now)
+	for range 100 { // nearly an hour
+		for _, err := range c.all(t, 1) {
+			require.Error(t, err)
+		}
+		now = now.Add(30 * time.Second)
+		c.gate.at(now)
 	}
-	require.Equal(t, "/api", (&login{server: &url.URL{Host: "host"}}).probe(httptest.NewRequest(http.MethodPost, "https://host/api/v1/pods", nil)))
+	require.Equal(t, 1, server.runs(t), "the first run found out")
+	for _, err := range c.all(t, 1) {
+		require.False(t, diag.LoginFailed(err), "the login is not what is missing: %v", err)
+	}
+	back()
+	server.answers(t, "one")
+	now = now.Add(loginLook)
+	c.gate.at(now)
+	require.NoError(t, list(t.Context(), c.pages.Clientset), "the one that finds it back; others do not wait for it")
+	for _, err := range c.all(t, 3) {
+		require.NoError(t, err)
+	}
+	require.Equal(t, 2, server.runs(t), "one run, once it answers")
+}
+
+func TestAClusterThatIsAwayWhenItIsAskedClosesNothing(t *testing.T) {
+	for name, user := range map[string]func(*signedIn) map[string]any{
+		"with a program": (*signedIn).byProgram, "with a token": func(*signedIn) map[string]any { return map[string]any{"token": "one"} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := newSignedIn(t)
+			c := start(t, server.kubeconfig(t, user(server), "x"), "x")
+			now := time.Now()
+			c.gate.at(now)
+			require.NoError(t, list(t.Context(), c.pages.Clientset))
+			server.refuses.Store("/api/v1/namespaces/ns/pods")
+			server.mute.Store(true)
+			asked := time.Now()
+			err := list(t.Context(), c.pages.Clientset)
+			require.ErrorIs(t, err, errAway, "nobody said that the login is refused")
+			require.Less(t, time.Since(asked), 5*time.Second, "it is told at once")
+			server.refuses.Store("none")
+			server.mute.Store(false)
+			c.gate.at(now.Add(loginLook))
+			require.NoError(t, list(t.Context(), c.pages.Clientset))
+		})
+	}
+}
+
+func TestAComputerThatSleptTriesAFailedLoginOnceMore(t *testing.T) {
+	server := newSignedIn(t)
+	server.program(t, "exit 1")
+	c := start(t, server.kubeconfig(t, server.byProgram(), "x"), "x")
+	now, up := time.Now(), time.Hour
+	clock := func() {
+		c.gate.mu.Lock()
+		defer c.gate.mu.Unlock()
+		at, awake := now, up
+		c.gate.now, c.gate.up = func() time.Time { return at }, func() time.Duration { return awake }
+	}
+	clock()
+	c.all(t, 1)
+	for _, pause := range loginPauses {
+		now, up = now.Add(pause), up+pause
+		clock()
+		c.all(t, 1)
+	}
+	require.Equal(t, 5, server.runs(t))
+	now, up = now.Add(24*time.Hour), up+24*time.Hour
+	clock()
+	c.all(t, 3)
+	require.Equal(t, 5, server.runs(t), "it was awake all the time")
+	for night := 1; night <= 2; night++ {
+		now, up = now.Add(8*time.Hour), up+time.Second
+		clock()
+		c.all(t, 3)
+		now, up = now.Add(time.Hour), up+time.Hour
+		clock()
+		c.all(t, 3)
+		require.Equal(t, 5+night, server.runs(t))
+	}
+}
+
+func TestAWatchBesideThePagesRunsNoProgramOfItsOwn(t *testing.T) {
+	server := newSignedIn(t)
+	server.program(t, "exit 1")
+	c := start(t, server.kubeconfig(t, server.byProgram(), "x"), "x")
+	c.gate.at(time.Now())
+	for range 10 {
+		_, err := c.beside.Clientset.CoreV1().Pods("ns").Watch(t.Context(), metav1.ListOptions{})
+		require.True(t, diag.LoginFailed(err), "%v", err)
+	}
+	require.Equal(t, 1, server.runs(t))
+}
+
+func TestAComputerWhoseClockIsAheadDoesNotLogInForEachRequest(t *testing.T) {
+	server := newSignedIn(t)
+	server.program(t, `echo '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"one","expirationTimestamp":"2020-01-01T00:00:00Z"}}'`)
+	c := start(t, server.kubeconfig(t, server.byProgram(), "x"), "x")
+	c.gate.at(time.Now())
+	for range 10 {
+		require.NoError(t, list(t.Context(), c.pages.Clientset))
+		require.NoError(t, list(t.Context(), c.beside.Clientset))
+	}
+	require.Equal(t, 1, server.runs(t))
+}
+
+func TestAnAnonymousAnswerIsNoLogin(t *testing.T) {
+	server := newSignedIn(t)
+	c := start(t, server.kubeconfig(t, map[string]any{"token": "old"}, "x"), "x")
+	server.anyone.Store(true)
+	require.True(t, apierrors.IsUnauthorized(list(t.Context(), c.pages.Clientset)))
+	require.True(t, c.gate.isRefused())
+}
+
+func TestALoginThatRanOutAndCannotBeMadeSaysSo(t *testing.T) {
+	server := newSignedIn(t)
+	ends := time.Now().Add(2 * time.Second)
+	server.program(t, `echo '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"one","expirationTimestamp":"`+ends.UTC().Format(time.RFC3339Nano)+`"}}'`)
+	c := start(t, server.kubeconfig(t, server.byProgram(), "x"), "x")
+	c.gate.at(time.Now()) // The gate still takes the login for good.
+	require.NoError(t, list(t.Context(), c.pages.Clientset))
+	server.program(t, "exit 1")
+	server.takes.Store("two")
+	time.Sleep(time.Until(ends) + 10*time.Millisecond)
+	for range 5 {
+		err := list(t.Context(), c.pages.Clientset)
+		require.True(t, diag.LoginFailed(err), "%v", err)
+	}
+	require.Equal(t, 2, server.runs(t))
+}
+
+func TestAWriteAsksWhetherItsLoginLasts(t *testing.T) {
+	server := newSignedIn(t)
+	ends := time.Now().Add(2 * time.Second)
+	server.program(t, `echo '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"one","expirationTimestamp":"`+ends.UTC().Format(time.RFC3339Nano)+`"}}'`)
+	c := start(t, server.kubeconfig(t, server.byProgram(), "x"), "x")
+	require.NoError(t, list(t.Context(), c.pages.Clientset))
+	server.answers(t, "two")
+	server.takes.Store("two")
+	time.Sleep(time.Until(ends) + 10*time.Millisecond)
+	_, err := c.pages.Clientset.CoreV1().Pods("ns").Create(t.Context(), &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "p"}}, metav1.CreateOptions{})
+	require.NoError(t, err, "it is not sent twice, so it goes with a login that lasts")
+}
+
+func TestAnAnswerOfAProxyThatIsDownOpensNothing(t *testing.T) {
+	for code, opens := range map[int]bool{http.StatusOK: true, http.StatusForbidden: true, http.StatusServiceUnavailable: false, http.StatusBadGateway: false} {
+		gate := &loginGate{path: "none", now: time.Now, up: awake, refused: true, tries: 1}
+		request := httptest.NewRequest(http.MethodGet, "https://host/api/v1/pods", nil)
+		response, err := (&gatedTransport{gate: gate, login: &login{}, base: answering(func(*http.Request) *http.Response {
+			return &http.Response{StatusCode: code, Body: http.NoBody}
+		})}).RoundTrip(request)
+		require.NoError(t, err)
+		require.NoError(t, response.Body.Close())
+		require.Equal(t, opens, !gate.isRefused(), "%d", code)
+	}
 }

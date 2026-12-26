@@ -329,7 +329,7 @@ func (f *WorkloadResourceForwarder) ForwardResource(
 			}
 			return f.forwardToPod(ctx, log, clients, pctx.Connection, namespace, podName, opts.Options.LocalPort, remotePort, ready)
 		})
-	loop.reach = func(ctx context.Context) bool { return reachable(ctx, clients.RestConfig) }
+	loop.reach = func(ctx context.Context) bool { return kubeauth.Reachable(ctx, clients.RestConfig) }
 	// The pod was found, so the login works.
 	logins.worked(pctx.Connection.ID)
 	return loop.start(ctx, podName), nil

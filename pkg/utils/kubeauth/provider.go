@@ -161,6 +161,14 @@ func LoadKubeClients(ctx context.Context, kubeconfigPath string, kubeContext str
 			case gate != nil && !program:
 				restConfig.Wrap(gate)
 			case gate != nil:
+				own, err := rest.HTTPClientFor(restConfig)
+				if err != nil {
+					return nil, err
+				}
+				gatedOwn := *own
+				gatedOwn.Transport = gate(own.Transport)
+				strategy = &clientStrategy{AuthStrategy: strategy, client: &gatedOwn, config: rest.CopyConfig(restConfig)}
+				// What is built from the configuration beside these clients cannot stand above client-go's login.
 				restConfig.RateLimiter = gatedLimiter{RateLimiter: restConfig.RateLimiter, gate: gate(nil).(*gatedTransport)}
 			}
 		}
@@ -214,4 +222,23 @@ func LoadKubeClients(ctx context.Context, kubeconfigPath string, kubeContext str
 	}
 	logger.Debugw(ctx, "kubernetes clients built", append(fields, "connection", connection)...)
 	return bundle, nil
+}
+
+// clientStrategy builds the clients of a bundle over one HTTP client, from the configuration that it was made for.
+type clientStrategy struct {
+	AuthStrategy
+	client *http.Client
+	config *rest.Config
+}
+
+func (s *clientStrategy) NewForConfig(*rest.Config) (*kubernetes.Clientset, error) {
+	return kubernetes.NewForConfigAndClient(s.config, s.client)
+}
+
+func (s *clientStrategy) NewDynamicForConfig(*rest.Config) (*dynamic.DynamicClient, error) {
+	return dynamic.NewForConfigAndClient(s.config, s.client)
+}
+
+func (s *clientStrategy) NewDiscoveryForConfig(*rest.Config) (*discovery.DiscoveryClient, error) {
+	return discovery.NewDiscoveryClientForConfigAndClient(s.config, s.client)
 }

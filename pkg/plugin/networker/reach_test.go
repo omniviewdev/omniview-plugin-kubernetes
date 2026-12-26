@@ -21,6 +21,8 @@ import (
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/rest"
+
+	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
@@ -53,13 +55,13 @@ func TestAClusterIsReachedWithoutALogin(t *testing.T) {
 
 	direct := func(*http.Request) (*url.URL, error) { return nil, nil }
 	proxied := http.ProxyURL(by)
-	require.True(t, reachable(t.Context(), &rest.Config{Host: api.URL, Proxy: direct}), "its certificate is not asked about")
-	require.True(t, reachable(t.Context(), &rest.Config{Host: strings.TrimPrefix(api.URL, "https://"), Proxy: direct}))
-	require.False(t, reachable(t.Context(), &rest.Config{Host: away.URL, Proxy: direct}))
-	require.True(t, reachable(t.Context(), &rest.Config{Host: api.URL, Proxy: proxied}))
-	require.False(t, reachable(t.Context(), &rest.Config{Host: away.URL, Proxy: proxied}), "the proxy answers, and the cluster does not")
+	require.True(t, kubeauth.Reachable(t.Context(), &rest.Config{Host: api.URL, Proxy: direct}), "its certificate is not asked about")
+	require.True(t, kubeauth.Reachable(t.Context(), &rest.Config{Host: strings.TrimPrefix(api.URL, "https://"), Proxy: direct}))
+	require.False(t, kubeauth.Reachable(t.Context(), &rest.Config{Host: away.URL, Proxy: direct}))
+	require.True(t, kubeauth.Reachable(t.Context(), &rest.Config{Host: api.URL, Proxy: proxied}))
+	require.False(t, kubeauth.Reachable(t.Context(), &rest.Config{Host: away.URL, Proxy: proxied}), "the proxy answers, and the cluster does not")
 	refusing = true
-	require.False(t, reachable(t.Context(), &rest.Config{Host: api.URL, Proxy: proxied}))
+	require.False(t, kubeauth.Reachable(t.Context(), &rest.Config{Host: api.URL, Proxy: proxied}))
 	require.EqualValues(t, 3, tunnels.Load())
 	require.Zero(t, requests.Load())
 }
@@ -206,7 +208,7 @@ func TestTheProxyIsTrustedAsTheConnectionSays(t *testing.T) {
 		"and the cluster is off": {rest.TLSClientConfig{Insecure: true}, away.URL, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			require.Equal(t, c.want, reachable(t.Context(), &rest.Config{Host: c.host, Proxy: http.ProxyURL(by), TLSClientConfig: c.trust}))
+			require.Equal(t, c.want, kubeauth.Reachable(t.Context(), &rest.Config{Host: c.host, Proxy: http.ProxyURL(by), TLSClientConfig: c.trust}))
 		})
 	}
 }
