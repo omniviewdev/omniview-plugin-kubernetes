@@ -109,7 +109,7 @@ describe('a release', () => {
     expect(listed[0]).toContain('checkout-1');
     expect(page).toContain('web-test-x1 · Not run');
     expect(page).toContain('load · No record');
-    expect(topology(facts, 'traffic')).not.toContain('web-test-x1');
+    expect(topology({ ...facts, path: known([]) }, 'path')).not.toContain('web-test-x1');
   });
 
   it('has the upgrade of a healthy release in sight, also beside its last run', () => {
@@ -173,12 +173,12 @@ describe('a release', () => {
   });
 
   it.each<[string, Known<readonly never[]>, string]>([
-    ['nobody looked', unknown('Traffic is not read yet'), 'Traffic unknownTraffic is not read yet'],
-    ['nobody may look', denied('list endpointslices in shop'), 'No access to trafficNeeds list endpointslices in shop'],
-    ['somebody looked and found none', known([]), 'No traffic'],
-  ])('answers for traffic when %s, beside a Pod that is known', (_, traffic, answer) => {
+    ['nobody looked', unknown('The path is not read yet'), 'Path unknownThe path is not read yet'],
+    ['nobody may look', denied('list endpointslices in shop'), 'No access to pathNeeds list endpointslices in shop'],
+    ['somebody looked and found none', known([]), 'No workloads'],
+  ])('answers for the path when %s, beside a Pod that is known', (_, path, answer) => {
     const facts = factsFrom(storefront);
-    const page = topology({ ...facts, members: [...facts.members, pod], pods: known(noPods), traffic }, 'traffic');
+    const page = topology({ ...facts, members: [pod], pods: known(noPods), path }, 'path');
     expect(page).toContain(answer);
     expect(page).not.toContain('No Pods');
   });
@@ -797,26 +797,25 @@ describe('what a revision changed', () => {
 describe('the objects of a release', () => {
   it('have the glyph that the window has for their kind, in the list, the tree and the graph', () => {
     const facts = base(), service = facts.members.find(({ ref }) => ref.kind === 'Service')!;
-    const own = { ...pod, live: known({ state: { role: 'healthy' as const, label: 'Ready' }, pod: { ready: true } }) };
-    const drawn: ReleaseFacts = { ...facts, connection: { ...connection, objectVisual: ({ kind }) => `type:${kind}` }, members: [...facts.members, own], traffic: known([{ from: service.id, to: own.id, kind: 'selects', field: '' }]) };
+    const drawn: ReleaseFacts = { ...facts, connection: { ...connection, objectVisual: ({ kind }) => `type:${kind}` }, members: [...facts.members, pod], path: known([]) };
     const asked = new Set<string>();
     const source = { get(key: string) { asked.add(key); return undefined; }, subscribe: () => () => undefined };
     const keys = (view: ReactNode) => { asked.clear(); show(<VisualSourceProvider source={source}>{view}</VisualSourceProvider>); return [...asked]; };
     expect(keys(<Resources facts={drawn} act={way} params={{}} />)).toEqual(expect.arrayContaining(['type:Service', 'type:Deployment', 'type:Pod']));
     expect(keys(<Topology facts={drawn} act={way} params={{ lens: 'ownership' }} opened={{}} onOpened={() => undefined} />)).toEqual(expect.arrayContaining(['type:Service', 'type:Deployment', 'type:Pod']));
-    expect(keys(<Topology facts={drawn} act={way} params={{ lens: 'traffic' }} opened={{}} onOpened={() => undefined} />)).toEqual(expect.arrayContaining(['type:Service', 'type:Pod']));
+    expect(keys(<Topology facts={drawn} act={way} params={{ lens: 'path' }} opened={{}} onOpened={() => undefined} />)).toEqual(expect.arrayContaining(['type:Service', 'type:Deployment']));
   });
   it('stay the one that is looked at from tab to tab, and so does a connection with the field that says it', () => {
     const facts = base(), service = facts.members.find(({ ref }) => ref.kind === 'Service')!, id = 'networking.k8s.io/Ingress/edge/front';
     const front: Neighbour = { id, ref: { group: 'networking.k8s.io', kind: 'Ingress', namespace: 'edge', name: 'front' }, relation: 'neighbour', of: 'edge/gateway', live: known({ state: { role: 'info', label: 'a.example' } }) };
-    const led: ReleaseFacts = { ...facts, neighbours: [front], traffic: known([{ from: id, to: service.id, kind: 'routes', field: 'spec.rules[0]' }]) };
-    const at = (on: string, view: 'resources' | 'traffic' | 'ownership') => {
+    const led: ReleaseFacts = { ...facts, neighbours: [front], path: known([{ from: id, to: service.id, kind: 'routes', field: 'spec.rules[0]' }]) };
+    const at = (on: string, view: 'resources' | 'path' | 'ownership') => {
       show(view === 'resources' ? <Resources facts={led} act={way} params={{ on }} /> : <Topology facts={led} act={way} params={{ on, lens: view }} opened={{}} onOpened={() => undefined} />);
       return document.querySelector('[aria-label="Resource details"], [aria-label="Selected resource"]')?.textContent ?? '';
     };
-    for (const view of ['resources', 'traffic', 'ownership'] as const) expect(at(service.id, view)).toContain(service.ref.name);
-    expect(at(`${id}>${service.id}`, 'traffic')).toContain('spec.rules[0]');
-    expect(at(id, 'traffic')).toMatch(/front.*edge\/gateway/);
+    for (const view of ['resources', 'path', 'ownership'] as const) expect(at(service.id, view)).toContain(service.ref.name);
+    expect(at(`${id}>${service.id}`, 'path')).toContain('spec.rules[0]');
+    expect(at(id, 'path')).toMatch(/front.*edge\/gateway/);
     // Nothing of the release, so its lists do not have it.
     expect(at(id, 'resources')).toBe('');
     expect(at(id, 'ownership')).not.toContain('a.example');

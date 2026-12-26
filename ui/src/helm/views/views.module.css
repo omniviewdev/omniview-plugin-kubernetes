@@ -124,6 +124,11 @@
     border-inline-start: 1px solid var(--ov-border-subtle);
   }
 
+  .pane {
+    block-size: 100%;
+    min-block-size: 0;
+  }
+
   /* Every state starts on one line, so the column can be scanned down. */
   .state {
     display: block;
