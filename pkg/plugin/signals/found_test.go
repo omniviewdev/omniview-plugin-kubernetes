@@ -11,6 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/tools/cache"
 
@@ -140,7 +141,7 @@ func TestWhatIsNotHeldIsNotKnownAndNothingIsListedForIt(t *testing.T) {
 	found, err := find(t, p)
 	require.NoError(t, err)
 	require.Len(t, found.Sources, 1)
-	assert.Equal(t, sdksignals.FoundSource{Type: "prometheus", Name: "prometheus", Where: "Service monitoring/prometheus", Address: ""}, found.Sources[0])
+	assert.Equal(t, sdksignals.FoundSource{Type: "prometheus", Name: "prometheus", Where: "Service monitoring/prometheus", Address: "", ObjectKind: "Service"}, found.Sources[0])
 }
 
 func TestAServiceIsSaidToBeReachedOnlyInsideTheClusterOnlyWhereEveryWayInWasRead(t *testing.T) {
@@ -194,6 +195,61 @@ func TestAServiceThatARuleOfNoHostOrADefaultBackendLeadsToIsNotSaidToBeInside(t 
 		said[one.Where] = one.Address
 	}
 	assert.Equal(t, map[string]string{"Service a/grafana": "", "Service b/grafana": "", "Service c/grafana": "http://grafana.c.svc:80"}, said)
+}
+
+func withUID(object *unstructured.Unstructured, uid string) *unstructured.Unstructured {
+	object.SetUID(types.UID(uid))
+	return object
+}
+
+// Each source says the object that it was found as, by its uid and its kind, and where it is reached from where that is known.
+func TestEachSourceSaysWhatItWasFoundAsAndWhereItIsReachedFrom(t *testing.T) {
+	plain := map[string]any{"spec": map[string]any{"type": "ClusterIP", "ports": []any{map[string]any{"port": int64(9090)}}}}
+	nodes := map[string]any{"spec": map[string]any{"type": "NodePort", "ports": []any{map[string]any{"port": int64(9090)}}}}
+	p, _ := holding(t, []schema.GroupVersionResource{servicesGVR, ingressesGVR},
+		withUID(service("inside", "prometheus", plain), "s-inside"),
+		withUID(service("nodes", "prometheus", nodes), "s-nodes"),
+		withUID(balanced("outside", "grafana", "grafana.lb.example", 3000), "s-outside"),
+		withUID(ingress("web", "front", nil, rule("prometheus.acme.org", "/", "prometheus")), "i-front"),
+	)
+
+	found, err := find(t, p)
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"Service", "Ingress"}, found.ReadKinds)
+	said := map[string][3]string{}
+	for _, one := range found.Sources {
+		said[one.Where] = [3]string{one.ID, one.ObjectKind, string(one.Reach)}
+	}
+	assert.Equal(t, map[string][3]string{
+		"Service inside/prometheus": {"s-inside", "Service", "inside"},
+		"Service nodes/prometheus":  {"s-nodes", "Service", ""},
+		"Service outside/grafana":   {"s-outside", "Service", "outside"},
+		"Ingress web/front":         {"i-front", "Ingress", "outside"},
+	}, said)
+}
+
+// A kind is read where all of its objects are: a host keeps what it was told of a kind that an answer does not name.
+func TestAKindIsNamedAsReadOnlyWhereAllOfItIsHeld(t *testing.T) {
+	p, _ := holding(t, []schema.GroupVersionResource{servicesGVR},
+		service("monitoring", "prometheus", nil), ingress("web", "front", nil, rule("grafana.acme.org", "/", "grafana")))
+	require.NoError(t, p.sets(t.Context(), resourcev2.AccessRoute{}, func(ctx context.Context, set *clients.ClientSet) error {
+		lease, err := set.AcquireInformer(ctx, "web", ingressesGVR, cache.ResourceEventHandlerFuncs{})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = lease.Close() })
+		require.Eventually(t, func() bool { return set.Holds("web", ingressesGVR) }, 5*time.Second, time.Millisecond)
+		return nil
+	}))
+
+	found, err := find(t, p)
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"Service"}, found.ReadKinds)
+	said := map[string]string{}
+	for _, one := range found.Sources {
+		said[one.Where] = one.ObjectKind
+	}
+	assert.Equal(t, map[string]string{"Service monitoring/prometheus": "Service", "Ingress web/front": ""}, said)
 }
 
 func TestOneNamespaceOrTypeDoesNotPushTheOthersOut(t *testing.T) {

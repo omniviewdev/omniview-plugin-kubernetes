@@ -25,6 +25,12 @@ var (
 	ingressesGVR = schema.GroupVersionResource{Group: "networking.k8s.io", Version: "v1", Resource: "ingresses"}
 )
 
+// The kinds of object that sources are found as.
+const (
+	kindService = "Service"
+	kindIngress = "Ingress"
+)
+
 var _ sdksignals.SourceFinder = (*provider)(nil)
 
 // FindSources says which Services and Ingresses of the connection are named as a Prometheus or a Grafana is, from what the connection already reads: it lists
@@ -43,6 +49,19 @@ func (p *provider) FindSources(ctx context.Context, request sdksignals.FindSourc
 			return errors.New("neither the services nor the ingresses of the connection are read")
 		}
 		found = sourcesAmong(services, ingresses, func(namespace string) bool { return noOtherWay && set.Holds(namespace, ingressesGVR) })
+		// A host keeps what it was told of a kind that an answer does not name as read, so a kind of which only some namespaces are held is not named.
+		if set.Holds("", servicesGVR) {
+			found.ReadKinds = append(found.ReadKinds, kindService)
+		}
+		if set.Holds("", ingressesGVR) {
+			found.ReadKinds = append(found.ReadKinds, kindIngress)
+		}
+		// A source says its kind only where the kind is named.
+		for i := range found.Sources {
+			if !slices.Contains(found.ReadKinds, found.Sources[i].ObjectKind) {
+				found.Sources[i].ObjectKind = ""
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -108,6 +127,7 @@ func sourcesAmong(services, ingresses []*unstructured.Unstructured, read func(na
 					at, _ := path["path"].(string)
 					out = append(out, placed{ingress.GetNamespace(), sdksignals.FoundSource{
 						Type: kind, Name: service, Where: "Ingress " + ingress.GetNamespace() + "/" + ingress.GetName(), Address: ingressAddress(host, at, tls),
+						ID: string(ingress.GetUID()), Reach: sdksignals.ReachOutside, ObjectKind: kindIngress,
 					}})
 				}
 			}
@@ -124,11 +144,19 @@ func sourcesAmong(services, ingresses []*unstructured.Unstructured, read func(na
 		if kind == "" || led[namespace+"/"+name] || name == operated && prometheus[namespace] {
 			continue
 		}
-		address := balancerAddress(service)
-		if address == "" && !open[namespace+"/"+name] && read(namespace) {
-			address = insideAddress(service)
+		reach, address := sdksignals.ReachUnknown, balancerAddress(service)
+		switch {
+		case address != "":
+			reach = sdksignals.ReachOutside
+		case !open[namespace+"/"+name] && read(namespace):
+			// The address stays beside the reach: a host from before the reach knows by the name that it is of the inside.
+			if address = insideAddress(service); address != "" {
+				reach = sdksignals.ReachInside
+			}
 		}
-		out = append(out, placed{namespace, sdksignals.FoundSource{Type: kind, Name: name, Where: "Service " + namespace + "/" + name, Address: address}})
+		out = append(out, placed{namespace, sdksignals.FoundSource{
+			Type: kind, Name: name, Where: "Service " + namespace + "/" + name, Address: address, ID: string(service.GetUID()), Reach: reach, ObjectKind: kindService,
+		}})
 	}
 	return sdksignals.FoundSources{Sources: inTurns(out)}
 }
