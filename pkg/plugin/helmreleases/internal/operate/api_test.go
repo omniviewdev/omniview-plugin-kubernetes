@@ -697,7 +697,8 @@ func chosen(r *http.Request, object map[string]any) bool {
 		set[name], _ = value.(string)
 	}
 	name, _ := metadata["name"].(string)
-	return byLabel.Matches(set) && byField.Matches(fields.Set{"metadata.name": name})
+	kind, _ := object["type"].(string)
+	return byLabel.Matches(set) && byField.Matches(fields.Set{"metadata.name": name, "type": kind})
 }
 
 func (a *api) tell(kind, collection string, object map[string]any) {

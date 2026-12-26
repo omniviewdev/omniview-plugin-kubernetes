@@ -9,7 +9,7 @@ import type { AskedText } from './compared';
 import type { ChangeFacts, Known } from './facts';
 import { ManifestSheet, type Texts } from './manifest';
 import { titleOf } from './objects';
-import { acceptedIn, blockers, capital, isActive, leftBy, leftIn, LOSS, lossIn, newIn, NOTE_LIMIT, revStep, some, stopOf, titleIn, undoOf, waitWords, type ChangePlan, type Loss, type Operation, type Options, type PlannedHook, type RollbackPlan, type Standing } from './operations';
+import { acceptedIn, blockers, capital, emptyLine, isActive, isSecretName, leftBy, leftIn, LOSS, lossIn, newIn, NOTE_LIMIT, revStep, some, stopOf, titleIn, undoOf, waitWords, type ChangePlan, type Loss, type Operation, type Options, type PlannedHook, type RollbackPlan, type Standing } from './operations';
 import { ChangeHeader, ChecksCard, PlanNotices, RoomCard, startOn, type ChangeAct } from './planned';
 import { Reach, reachIndex } from './reach';
 import { chartLine } from './standing';
@@ -104,6 +104,8 @@ export function ChangeReview({ facts, options, standing, act, asked, texts = {},
   const { release } = facts;
   const loss = useMemo(() => plan && lossIn(plan), [plan]), lost = loss?.objects.map(titleIn) ?? [], later = [...new Set([...loss?.later.map(titleIn) ?? [], ...(plan && 'fallback' in plan && loss && !loss.sure ? plan.fallback?.open.map(name => name.replace('/', ' ')) ?? [] : [])])].filter(name => !lost.includes(name)), [first] = plan ? blockers(plan.checks) : [];
   const fresh = useMemo(() => new Set(news && plan ? newIn(news.from, plan).map(({ id }) => id) : []), [news, plan]);
+  // The text of a password is hidden in the changes, so nothing else says that it is not the person's.
+  const emptySecrets = plan && 'values' in plan ? plan.values?.issues.filter(({ id, path }) => id === 'empty' && isSecretName(path.split('.'))) ?? [] : [];
   const lifted = plan ? acceptedIn(plan) : [];
   const named = [...lost, ...later], undo = undoOf(noun), what = capital(later.length ? lost.length && noun !== undo ? `${noun} or ${undo}` : undo : noun);
   const losing = loss && `${what} ${loss.sure ? 'deletes' : 'may delete'} ${some(named, 1) || 'data'}`;
@@ -124,6 +126,7 @@ export function ChangeReview({ facts, options, standing, act, asked, texts = {},
           : other ? <Notice tone="warning" live="status" title="Another run in progress" actions={openRun} />
           : <PlanNotices noun={noun} facts={facts} act={act} standing={standing} instead={instead} told={plan?.checks.filter(isTick).map(({ id }) => id)} loss={losing} about={about}>
             {pending && act.recover ? <Button size="compact" onClick={act.recover}>Review recovery…</Button> : first && fix?.(first.anew ? 'values' : first.id)}</PlanNotices>}
+        {!mine && !other && emptySecrets.length > 0 && <Notice tone="warning" title={some(emptySecrets.map(emptyLine), 3)} />}
         {!mine && !other && <Ticks standing={standing} act={act} field={field} />}
         {!mine && !other && afterwards}
         {plan && !bare && affected && <Stack direction="row"><SegmentedControl label="View" value={affected.open ? 'affected' : 'changes'} onValueChange={next => { affected.show(next === 'affected'); }} options={[{ value: 'changes', label: 'Changes', icon: 'file-diff' }, { value: 'affected', label: 'Affected', icon: 'waypoints' }]} /></Stack>}

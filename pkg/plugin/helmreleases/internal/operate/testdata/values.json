@@ -1,0 +1,328 @@
+{
+ "truths": {
+  "schema": {
+   "properties": {
+    "on": {
+     "type": "boolean"
+    },
+    "either": {
+     "type": [
+      "boolean",
+      "string"
+     ]
+    }
+   }
+  },
+  "values": "on: false\n",
+  "texts": [
+   "on: yes\n",
+   "on: on\n",
+   "on: Off\n",
+   "on: n\n",
+   "on: true\n",
+   "on: \"yes\"\n",
+   "on: 1\n",
+   "on:\n",
+   "on: null\n",
+   "either: yes\n"
+  ]
+ },
+ "numbers": {
+  "schema": {
+   "properties": {
+    "n": {
+     "type": "integer"
+    },
+    "x": {
+     "type": "number"
+    },
+    "some": {
+     "enum": [
+      1000,
+      2
+     ]
+    },
+    "text": {
+     "type": "string"
+    }
+   }
+  },
+  "values": "n: 1\n",
+  "texts": [
+   "n: 1_000\n",
+   "n: 0755\n",
+   "n: 0x1F\n",
+   "n: 0b11\n",
+   "n: 1.0\n",
+   "n: 1e3\n",
+   "n: \"1\"\n",
+   "n: abc\n",
+   "x: .5\n",
+   "x: .inf\n",
+   "x: 1_0.5\n",
+   "some: 1_000\n",
+   "some: 3\n",
+   "text: 1\n",
+   "text: 1_000\n",
+   "text: 1:30\n",
+   "text: 2001-01-01\n",
+   "text: yes\n",
+   "text: 0o14\n",
+   "text: ~\n",
+   "text: !!str 1\n",
+   "text: |\n  a\n"
+  ]
+ },
+ "choices": {
+  "schema": {
+   "properties": {
+    "mode": {
+     "enum": [
+      "slow",
+      "fast"
+     ]
+    },
+    "gap": {
+     "enum": [
+      "a  b",
+      "c"
+     ]
+    },
+    "onoff": {
+     "enum": [
+      "on",
+      "off"
+     ]
+    },
+    "truth": {
+     "enum": [
+      true,
+      "auto"
+     ]
+    },
+    "one": {
+     "enum": [
+      "only"
+     ]
+    }
+   }
+  },
+  "values": "mode: slow\n",
+  "texts": [
+   "mode: fast\n",
+   "mode: other\n",
+   "mode: \"fast\"\n",
+   "gap: a  b\n",
+   "gap: a b\n",
+   "onoff: on\n",
+   "onoff: \"on\"\n",
+   "truth: yes\n",
+   "truth: auto\n",
+   "one: two\n",
+   "mode:\n"
+  ]
+ },
+ "closed": {
+  "schema": {
+   "additionalProperties": false,
+   "properties": {
+    "extra": true,
+    "never": false,
+    "a.b": {
+     "type": "string"
+    },
+    "a": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "x/y": {},
+      "z": {
+       "type": "string"
+      }
+     }
+    }
+   }
+  },
+  "values": "extra: 1\n",
+  "texts": [
+   "extra: {any: 1}\n",
+   "other: 1\n",
+   "never: 1\n",
+   "a.b: x\n",
+   "a: {b: x}\n",
+   "a: {x/y: 1, z: t}\n",
+   "a: {z: {}}\n",
+   "a: {nothing: 1}\n",
+   "global: {a: 1}\n"
+  ]
+ },
+ "brackets": {
+  "schema": {
+   "additionalProperties": false,
+   "properties": {
+    "x]y": {
+     "type": "string"
+    },
+    "": {
+     "type": "string"
+    },
+    "z": {
+     "type": "object"
+    }
+   }
+  },
+  "values": "",
+  "texts": [
+   "\"x]y\": z\n",
+   "\"\": z\n",
+   "z: {}\n",
+   "z: text\n"
+  ]
+ },
+ "references": {
+  "schema": {
+   "$schema": "http://json-schema.org/draft-07/schema#",
+   "definitions": {
+    "svc": {
+     "type": "object",
+     "properties": {
+      "name": {
+       "type": "string"
+      },
+      "port": {
+       "type": "integer"
+      }
+     }
+    },
+    "word": {
+     "type": "string"
+    }
+   },
+   "properties": {
+    "svc": {
+     "$ref": "#/definitions/svc",
+     "additionalProperties": false,
+     "properties": {
+      "name": {
+       "type": "integer"
+      }
+     }
+    },
+    "plain": {
+     "$ref": "#/definitions/word",
+     "description": "A word."
+    },
+    "enumed": {
+     "$ref": "#/definitions/word",
+     "enum": [
+      "a"
+     ]
+    }
+   }
+  },
+  "values": "",
+  "texts": [
+   "svc: {name: x}\n",
+   "svc: {name: x, more: 1}\n",
+   "plain: x\n",
+   "plain: {}\n",
+   "enumed: b\n"
+  ]
+ },
+ "newer": {
+  "schema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "$defs": {
+    "svc": {
+     "type": "object",
+     "properties": {
+      "name": {
+       "type": "string"
+      }
+     }
+    }
+   },
+   "properties": {
+    "svc": {
+     "$ref": "#/$defs/svc",
+     "unevaluatedProperties": false
+    },
+    "list": {
+     "type": "array",
+     "prefixItems": [
+      {
+       "type": "string"
+      }
+     ],
+     "items": {
+      "type": "integer"
+     }
+    }
+   }
+  },
+  "values": "",
+  "texts": [
+   "svc: {name: x}\n",
+   "svc: {name: x, more: 1}\n",
+   "list: [a, 1]\n",
+   "list: text\n"
+  ]
+ },
+ "shapes": {
+  "schema": {
+   "properties": {
+    "list": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "port": {
+        "type": "string"
+       }
+      }
+     }
+    },
+    "map": {
+     "type": "object"
+    },
+    "any": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "object"
+      }
+     ]
+    },
+    "all": {
+     "allOf": [
+      {
+       "type": "object",
+       "properties": {
+        "a": {
+         "type": "string"
+        }
+       }
+      }
+     ]
+    }
+   }
+  },
+  "values": "list: []\nmap: {}\n",
+  "texts": [
+   "list: [{port: a}]\n",
+   "list: [{port: {}}]\n",
+   "list: [null]\n",
+   "list:\n",
+   "list: a\n",
+   "map: []\n",
+   "any: 1\n",
+   "any: a\n",
+   "all: {a: x}\n",
+   "all: {a: {}}\n",
+   "one: &one {a: x}\nall:\n  <<: *one\n",
+   "map: *none\n"
+  ]
+ }
+}

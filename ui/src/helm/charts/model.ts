@@ -159,7 +159,7 @@ export const newestIn = (items: readonly ChartVersion[]) => (items.find(item => 
 export type Dependency = { readonly id: string; readonly name: string; readonly alias?: string | undefined; readonly version?: string | undefined; readonly locked?: string | undefined; readonly repository?: string | undefined; readonly condition?: string | undefined; readonly included: boolean };
 export type Definition = { readonly id: string; readonly name: string; readonly kind?: string | undefined; readonly versions: readonly string[]; readonly path: string };
 export type ChartImage = { readonly image: string; readonly path: string };
-export type ValueField = { readonly path: string; readonly type?: string | undefined; readonly about?: string | undefined; readonly value?: string | undefined; readonly choices: readonly string[]; readonly required: boolean; readonly line: number; /** The schema says so, and not the defaults alone. */ readonly schema: boolean };
+export type ValueField = { readonly path: string; readonly type?: string | undefined; readonly about?: string | undefined; readonly value?: string | undefined; readonly choices: readonly string[]; readonly required: boolean; readonly line: number; /** The schema says so, and not the defaults alone. */ readonly schema: boolean; /** Helm refuses every other type. */ readonly typed: boolean; /** Helm refuses every other value than the choices. */ readonly only: boolean };
 const kinds = ['chart', 'values', 'schema', 'readme', 'notes', 'template', 'crd', 'licence', 'subchart', 'other'] as const;
 export type FileKind = (typeof kinds)[number];
 export type PackageFile = { readonly path: string; readonly kind: FileKind; readonly size: number; readonly state: 'text' | 'binary' | 'large' };
@@ -167,7 +167,7 @@ export type Contents = {
   readonly name: string; readonly version: string; readonly app?: string | undefined; readonly about?: string | undefined; readonly library: boolean; readonly deprecated: boolean;
   readonly kube?: string | undefined; readonly fits: Fits; readonly cluster?: string | undefined; readonly home?: string | undefined; readonly icon?: string | undefined; readonly sources: readonly string[]; readonly maintainers: readonly { readonly name: string; readonly email?: string | undefined }[];
   readonly licence?: string | undefined; readonly licenceFile?: string | undefined;
-  readonly dependencies: readonly Dependency[]; readonly crds: readonly Definition[]; readonly images: readonly ChartImage[]; readonly fields: readonly ValueField[]; readonly remoteSchema: boolean; readonly files: readonly PackageFile[];
+  readonly dependencies: readonly Dependency[]; readonly crds: readonly Definition[]; readonly images: readonly ChartImage[]; readonly fields: readonly ValueField[]; /** The objects that take no other names than those of their fields; the empty path is all of the values. */ readonly closed: readonly string[]; readonly remoteSchema: boolean; readonly files: readonly PackageFile[];
   /** How many of a list were left out, by its name. */
   readonly more: Readonly<Record<string, number>>;
   /** The host of the source. */
@@ -184,7 +184,8 @@ export function contentsOf(body: unknown): Contents | undefined {
     dependencies: each(fields.dependencies, item => { const name = textOf(item.name), alias = textOf(item.alias); return name ? { id: alias ?? name, name, alias, version: textOf(item.version), locked: textOf(item.locked), repository: textOf(item.repository), condition: textOf(item.condition), included: yes(item.included) } : undefined; }),
     crds: each(fields.crds, item => { const name = textOf(item.name), path = textOf(item.path); return name && path ? { id: `${path}/${name}`, name, kind: textOf(item.kind), versions: texts(item.versions), path } : undefined; }),
     images: each(fields.images, item => { const image = textOf(item.image), path = textOf(item.path); return image && path ? { image, path } : undefined; }),
-    fields: each(fields.fields, item => { const path = textOf(item.path); return path ? { path, type: textOf(item.type), about: textOf(item.description), value: textOf(item.default), choices: texts(item.enum), required: yes(item.required), line: count(item.line), schema: item.from === 'schema' } : undefined; }),
+    fields: each(fields.fields, item => { const path = textOf(item.path); return path ? { path, type: textOf(item.type), about: textOf(item.description), value: textOf(item.default), choices: texts(item.enum), required: yes(item.required), line: count(item.line), schema: item.from === 'schema', typed: item.typed === true, only: item.only === true } : undefined; }),
+    closed: texts(fields.closed),
     remoteSchema: yes(fields.remoteSchema),
     files: each(fields.files, item => { const path = textOf(item.path), state = oneOf(item.state, 'text', 'binary', 'large'); return path && state ? { path, state, kind: oneOf(item.kind, ...kinds) ?? 'other', size: count(item.size) } : undefined; }),
     more: Object.fromEntries(Object.entries(more).map(([name, field]) => [name, count(field)])),

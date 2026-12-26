@@ -1,13 +1,13 @@
 import type { ConnectionsHostV1 } from '@omniviewdev/runtime/ui/pages/v1';
-import { callAction, jsonToValue, useResolvedResourceTarget, valueToJSON, type Value } from '@omniviewdev/runtime/ui/v2';
+import { callAction, jsonToValue, valueToJSON, type Value } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
+import { useTypeIn } from './connected';
 import { count, each, members, textOf } from './fields';
 import { useSubject, type Place } from './fleet/beside';
 import { connectionName } from './host';
-import { refusalOf, requestFor, usePlan, type Subject } from './operate';
+import { refusalOf, requestFor, usePlan } from './operate';
 import type { Startable } from './operations';
-import { RELEASE_TYPE } from './releases';
 import type { Choice } from './views/choice';
 import type { CopyTable, CopyWhy } from './views/copying';
 import type { Params } from './views/facts';
@@ -27,25 +27,17 @@ export const copyIn = ({ fromCluster: cluster, fromNamespace: namespace, fromNam
 /** What a person decided about a copy. It stays with the text that was typed. */
 export type CopyDraft = { readonly from: Place; readonly leave: readonly string[]; readonly unnamed: boolean; /** The stored revision that it was decided for. */ readonly record: string | undefined };
 
+/** An empty value takes the default of the chart away, so it is decided, and no value of the person. */
+const wroteAt = (decided: unknown) => ({ typed: decided === 'typed' || decided === 'empty', empty: decided === 'empty' });
 const reasons: readonly CopyWhy[] = ['secret', 'address', 'place', 'unknown'];
 export function copyTableOf(answer: Value, of: Place): Startable<CopyTable> | undefined {
   const fields = members(valueToJSON(answer)), from = members(fields?.from), name = textOf(from?.name), namespace = textOf(from?.namespace), revision = count(from?.revision), uid = textOf(from?.uid);
   // Nothing is planned with values of another release, or where one that is left out cannot be read.
   if (!fields || name !== of.name || namespace !== of.namespace || !revision || !uid || !Array.isArray(fields.left) || !Array.isArray(fields.copied)) return undefined;
-  const left = each(fields.left, item => { const path = textOf(item.path), why = reasons.find(word => word === item.why); return path && why ? { path, why, entries: count(item.entries), typed: item.decided === 'typed' } : undefined; });
-  const copied = each(fields.copied, item => { const path = textOf(item.path); return path ? { path, typed: item.decided === 'typed' } : undefined; });
+  const left = each(fields.left, item => { const path = textOf(item.path), why = reasons.find(word => word === item.why); return path && why ? { path, why, entries: count(item.entries), ...wroteAt(item.decided) } : undefined; });
+  const copied = each(fields.copied, item => { const path = textOf(item.path); return path ? { path, ...wroteAt(item.decided) } : undefined; });
   if (left.length !== fields.left.length || copied.length !== fields.copied.length) return undefined;
   return { execute: undefined, plan: { from: { name, namespace, revision, uid, chart: textOf(from?.chart), version: textOf(from?.chartVersion), status: helmStatusOf(textOf(from?.status) ?? '') }, left, copied, unnamed: count(fields.unnamed) } };
-}
-
-/** The type of releases in one namespace, which is what an install is about: there is no release yet. */
-export function useTypeIn(plugin: string, connection: string | undefined, namespace: string | undefined): { readonly subject?: Subject | undefined; readonly refused?: Refusal | undefined } {
-  const { data, error } = useResolvedResourceTarget({ pluginID: plugin, route: { connection: connection ?? '' }, type: RELEASE_TYPE, scope: useMemo(() => [{ dimension: 'namespace', match: 'oneOf' as const, values: [namespace ?? ''] }], [namespace]), enabled: connection !== undefined && namespace !== undefined });
-  return useMemo(() => {
-    if (!data) return { refused: error ? refusalOf(error) : undefined };
-    const { route, provider, authority, type, scope } = data.target;
-    return { subject: { route, typeTarget: { provider, authority, type, scope } } };
-  }, [data, error]);
 }
 
 type Lent = { readonly of: string; readonly at: number; readonly ticket?: string | undefined; readonly refused?: Refusal | undefined };

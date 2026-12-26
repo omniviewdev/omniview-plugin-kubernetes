@@ -560,7 +560,7 @@ func TestReadActionsAnswerMaskedAndOnlyToPeople(t *testing.T) {
 	}
 	_, p, ctx, target := clusterWith(t, helmtest.Release("payments", "checkout", 1, "superseded", manifest("1")), helmtest.Release("payments", "checkout", 2, "deployed", manifest("2")))
 	offered, err := p.GetActions(ctx, target.Route, releaseType)
-	if err != nil || len(offered) != 20 {
+	if err != nil || len(offered) != 21 {
 		t.Fatalf("%v %v", offered, err)
 	}
 	for _, action := range offered {

@@ -89,6 +89,16 @@ async function decide(path: string, label: string) {
 }
 const isOff = (name: string) => { const item = named('button', name); return item?.getAttribute('aria-disabled') === 'true' || (item as HTMLButtonElement | undefined)?.disabled === true; };
 
+it('says of a value that was left empty that it is none, and never calls it the value of the person', async () => {
+  const page = openCopy({ 'helm.release.copy.plan': () => ({ ...table, open: 0, unnamed: 0, copied: [{ ...table.copied[0], decided: 'empty' }], left: [{ ...table.left[0], decided: 'empty' }, { ...table.left[1], decided: 'typed' }] }) });
+  await settle();
+  expect(said()).toMatch(/db\.password\s*Secret\s*Empty · no value\s*ingress\.host\s*Not known\s*Your value/);
+  expect(said()).toMatch(/replicas\s*Empty · no value/);
+  // It is decided, so the review is open, and nothing is left to press beside it.
+  expect(page.of('helm.release.install.plan')).toHaveLength(1);
+  expect([...document.querySelectorAll('button')].map(item => item.textContent)).not.toContain('Leave out');
+});
+
 it('asks for no plan while a value waits, and then tells the plugin what a person decided', async () => {
   const page = openCopy();
   await settle();

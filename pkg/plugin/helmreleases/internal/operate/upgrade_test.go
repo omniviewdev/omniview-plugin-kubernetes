@@ -293,6 +293,39 @@ func TestStrategiesOfValues(t *testing.T) {
 	expect(t, l.Operations.plans[len(l.Operations.plans)-1].next.release.Config, map[string]any{})
 }
 
+// An empty value is null. What comes in its place hangs on what the release had, and on what is done with that.
+func TestAnEmptyValueIsSaidWithWhatComesInItsPlace(t *testing.T) {
+	const known, blank, unnamed = "password: changeme\n", "password: ''\n", ""
+	for _, c := range []struct{ defaults, strategy, values, want string }{
+		{known, ResetThenReuse, "password:", "password chart"}, // The release has one.
+		{known, ResetThenReuse, "color:", "color nothing"},     // The release has none, so the default goes.
+		{known, Reset, "password:", "password nothing"},
+		{known, Reuse, "password:", "password former"},
+		{blank, ResetThenReuse, "password:", "password nothing"},
+		{blank, Reset, "password:", "password nothing"},
+		{blank, Reuse, "password:", "password former"},
+		{unnamed, ResetThenReuse, "password:", "password nothing"},
+		{unnamed, Reuse, "password:", "password former"},
+		{known, ResetThenReuse, "blank:", ""},
+		{known, ResetThenReuse, "password: ''", ""},
+	} {
+		l := newUpgradeLab(t, map[string]string{"web/values.yaml": "color: green\nblank: ''\n" + c.defaults, "web/templates/config.yaml": configMap("web", "{{ .Values.color }}")})
+		o := upgradeOptions()
+		o.Strategy = c.strategy
+		plan := l.plans(o, ofRepository(c.values))
+		var got string
+		for _, it := range plan["values"].(map[string]any)["issues"].([]any) {
+			if issue := it.(map[string]any); issue["id"] == "empty" {
+				got += issue["path"].(string) + " " + issue["becomes"].(string)
+			}
+		}
+		expect(t, []any{c, got, slices.Contains(warned(plan), "valuesEmpty")}, []any{c, c.want, c.want != ""})
+		if strings.Contains(printed(plan), "changeme") {
+			t.Error("the plan tells a default")
+		}
+	}
+}
+
 func TestValuesAreNamedAndNeverTold(t *testing.T) {
 	inProcesses(t) // What Helm prints goes with the process.
 	l := newUpgradeLab(t, map[string]string{

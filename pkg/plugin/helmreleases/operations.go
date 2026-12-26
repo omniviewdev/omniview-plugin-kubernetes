@@ -293,6 +293,9 @@ func isInstall(id string) bool {
 	return id == planInstall || id == copyAction || id == operate.InstallAction
 }
 
+// isOfType says that an action is about a namespace, and names no release.
+func isOfType(id string) bool { return isInstall(id) || id == choicesAction }
+
 func planOfInstall(ctx context.Context, c *Client, connection, namespace, action string, input resource.Value) (map[string]any, error) {
 	given, err := inputOf(input)
 	if err != nil {
@@ -313,7 +316,7 @@ func planOfInstall(ctx context.Context, c *Client, connection, namespace, action
 		if err := of.decided(); err != nil {
 			return nil, err
 		}
-		made, asked.Values = &of, of.Merged
+		made, asked.Values, asked.Emptied = &of, of.Merged, of.Emptied
 	}
 	options.New = &operate.NewRelease{}
 	options.New.CreateNamespace, _ = given["createNamespace"].(bool)

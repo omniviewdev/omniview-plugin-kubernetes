@@ -33,6 +33,11 @@ function faultAt(text: string, message: string, range: readonly [number, number]
   const from = lines.linePos(range[0]), to = lines.linePos(range[1]);
   return { message, at: `Line ${from.line}`, selection: { start: range[0], end: range[1] }, marker: { severity: 'error', message, startLineNumber: from.line, startColumn: from.col, endLineNumber: to.line, endColumn: to.col } };
 }
+/** A remark at a value that is in the text. */
+export function noteAt(text: string, path: string, message: string): CodeEditorMarker | undefined {
+  const marker = faultAt(text, message, rangeOf(text, path)).marker;
+  return marker && { ...marker, severity: 'warning' };
+}
 /** The text holds what stands on a page for a hidden value. The plugin would refuse it, so it is never sent. */
 export function hiddenIn(text: string): Fault | undefined {
   const start = text.indexOf(HIDDEN);

@@ -1,10 +1,10 @@
-import { Badge, Button, ChoiceCards, CodeEditor, DataTable, EmptyState, ListRows, LoadingBody, ProblemList, SectionCard, Stack, Text, type CodeEditorSelection, type DataTableColumn } from '@omniviewdev/kit';
+import { Badge, Button, ChoiceCards, CodeEditor, DataTable, EmptyState, ListRows, LoadingBody, ProblemList, SectionCard, Stack, Text, type CodeEditorProps, type CodeEditorSelection, type DataTableColumn } from '@omniviewdev/kit';
 import { useMemo, useState, type ReactNode } from 'react';
 
 import type { ReleaseName, Revision } from './facts';
-import { isCompared, strategies, type ChangePlan, type Charted, type Setter, type Standing, type Strategy, type StrategyCost, type ValueChange, type ValueIssue } from './operations';
+import { emptyWord, isCompared, strategies, type ChangePlan, type Charted, type Setter, type Standing, type Strategy, type StrategyCost, type ValueChange, type ValueIssue } from './operations';
 import { Unknown } from './parts';
-import { faultsOf, hiddenIn } from './place';
+import { faultsOf, hiddenIn, noteAt } from './place';
 import styles from './views.module.css';
 import { rev } from './words';
 
@@ -28,7 +28,7 @@ function columnsFor(from: string | undefined, to: string, stored: boolean): read
     ] satisfies DataTableColumn<ValueChange>[]),
   ];
 }
-const issueWord = ({ id, is, wants }: ValueIssue) => id === 'dropped' ? 'Dropped' : id === 'type' ? `${is ?? 'Other type'}, not ${wants ?? 'as in chart'}` : 'Unknown to chart';
+const issueWord = (issue: ValueIssue) => { const { id, is, wants } = issue; return id === 'dropped' ? 'Dropped' : id === 'empty' ? emptyWord(issue) : id === 'type' ? `${is ?? 'Other type'}, not ${wants ?? 'as in chart'}` : 'Unknown to chart'; };
 
 type ValuesProps = {
   readonly release: ReleaseName; readonly standing: Pick<Standing<ChangePlan & Charted>, 'plan' | 'making' | 'refused'>;
@@ -40,14 +40,18 @@ type ValuesProps = {
   readonly base?: { readonly revision: Revision; readonly stored: boolean; readonly strategy: Strategy; readonly choose: (strategy: Strategy) => void } | undefined;
   /** What stands beside the text, before what the plan says of it. */
   readonly beside?: ReactNode;
+  /** What the editor offers and explains while a person types. */
+  readonly help?: CodeEditorProps['schema'];
 };
 /** The second step of an upgrade and of an install: what a person changes, and what the templates get for it. */
-export function ValuesStep({ release, base, beside, standing: { plan, making, refused }, text, write, current, check, next }: ValuesProps) {
+export function ValuesStep({ release, base, beside, help, standing: { plan, making, refused }, text, write, current, check, next }: ValuesProps) {
   const [selection, select] = useState<CodeEditorSelection>();
   const hidden = useMemo(() => hiddenIn(text), [text]);
   const failing = current && !making ? plan?.checks.find(({ id, state }) => id === 'values' && state === 'fail') : undefined;
   const faults = useMemo(() => hidden ? [hidden] : failing ? faultsOf(text, failing) : [], [hidden, failing, text]);
-  const markers = useMemo(() => faults.flatMap(({ marker }) => marker ?? []), [faults]), first = faults.find(fault => fault.selection)?.selection;
+  // An empty value stays as it was typed, and its place says what Helm makes of it.
+  const empties = current && !making ? plan?.values?.issues : undefined;
+  const markers = useMemo(() => [...faults.flatMap(({ marker }) => marker ?? []), ...(empties ?? []).flatMap(issue => issue.id === 'empty' ? noteAt(text, issue.path, emptyWord(issue)) ?? [] : [])], [faults, empties, text]), first = faults.find(fault => fault.selection)?.selection;
   const from = base && rev(plan?.from?.revision ?? base.revision.number), values = plan?.values;
   const costs = new Map(values?.choices.map(cost => [cost.strategy, cost]));
   const columns = columnsFor(from, plan ? rev(plan.result) : 'New', base?.stored === true);
@@ -58,7 +62,7 @@ export function ValuesStep({ release, base, beside, standing: { plan, making, re
     <div className={styles.stage}>
       {/* The editor draws its own name, so nothing stands above it. */}
       <div>
-        <div className={styles.typed}><div className={styles.editor}><CodeEditor uri={`helm-values:/${base ? `${release.namespace}/${release.name}` : 'install'}/values.yaml`} accessibleLabel="Your values" language="yaml" value={text} onChange={write} diagnostics markers={markers} select={selection} onRun={next} /></div></div>
+        <div className={styles.typed}><div className={styles.editor}><CodeEditor uri={`helm-values:/${base ? `${release.namespace}/${release.name}` : 'install'}/values.yaml`} accessibleLabel="Your values" language="yaml" suggestions="chosen" value={text} onChange={write} schema={help} diagnostics markers={markers} select={selection} onRun={next} /></div></div>
         <div className={styles.under}>
           {faults.length > 0 && <div role="status"><ProblemList label="Problems in your values" problems={faults.map(({ message, at }, index) => ({ id: `${index}:${message}`, severity: 'error', message, location: at }))} /></div>}
           <div className={styles.facts}>

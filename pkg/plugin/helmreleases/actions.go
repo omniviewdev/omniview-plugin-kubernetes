@@ -24,7 +24,7 @@ const (
 
 // IsAction says that the module answers an action, and not the code that it replaces.
 func IsAction(id string) bool {
-	return id == compareAction || id == manifestAction || id == liveAction || id == affectedAction || id == healthAction || id == outsideAction || id == lendAction || id == besideAction || isChange(id)
+	return id == compareAction || id == manifestAction || id == liveAction || id == choicesAction || id == affectedAction || id == healthAction || id == outsideAction || id == lendAction || id == besideAction || isChange(id)
 }
 
 // readActions answer questions that need more than an address: which revisions, and which object.
@@ -38,7 +38,7 @@ func readActions() []sdkaction.Descriptor {
 	text := func(description string) sdkaction.SchemaProperty {
 		return sdkaction.SchemaProperty{Type: sdkaction.SchemaString, Description: description}
 	}
-	return append(besideDescriptors(), []sdkaction.Descriptor{compareLive(), outsideWrites(), {
+	return append(besideDescriptors(), []sdkaction.Descriptor{choicesOf(), compareLive(), outsideWrites(), {
 		ID: compareAction, Group: "inspection", Order: 90, Label: "Compare revisions", Description: "Compare two stored revisions field by field. Values that can be secret are hidden.",
 		Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectRead, Idempotent: true, DeadlineSeconds: 60,
 		Presentation: &sdkaction.Presentation{Agent: &never, Palette: &never},
@@ -122,7 +122,7 @@ var errOneNamespace = resource.NewError("INVALID_REQUEST", "Choose one namespace
 
 // targetOf answers the release of an action, or for an install its namespace alone.
 func targetOf(req resource.ActionRequest) (releases.Key, error) {
-	if (req.TypeTarget != nil) != isInstall(req.Action) {
+	if (req.TypeTarget != nil) != isOfType(req.Action) {
 		return releases.Key{}, resource.NewError("INVALID_REQUEST", "This action has another target.")
 	}
 	if req.TypeTarget != nil {
@@ -162,6 +162,13 @@ func runAction(ctx context.Context, c *Client, req resource.ActionRequest) (reso
 		return resource.Value{}, err
 	}
 	namespace, address := k.Namespace, req.Reference.Address
+	if req.Action == choicesAction {
+		answer, err := c.operations.Choices(ctx, c.from, namespace)
+		if err != nil {
+			return resource.Value{}, err
+		}
+		return resource.ValueFromNative(answer)
+	}
 	if req.TypeTarget != nil {
 		answer, err := planOfInstall(ctx, c, req.Route.Connection, namespace, req.Action, req.Input)
 		if err != nil {

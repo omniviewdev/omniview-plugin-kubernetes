@@ -247,9 +247,9 @@ func (o *opened) answer(cluster string) map[string]any {
 		"images":     each(p.Images, func(i chartImage) map[string]any { return map[string]any{"image": i.Image, "path": i.Path} }),
 		"imagesFrom": "defaults",
 		"fields": each(p.Fields, func(f chartField) map[string]any {
-			return map[string]any{"path": f.Path, "type": f.Type, "description": f.Description, "required": f.Required, "default": f.Default, "enum": manifests.List(f.Enum), "line": int64(f.Line), "from": f.From}
+			return map[string]any{"path": f.Path, "type": f.Type, "typed": f.Typed, "only": f.Only, "description": f.Description, "required": f.Required, "default": f.Default, "enum": manifests.List(f.Enum), "line": int64(f.Line), "from": f.From}
 		}),
-		"remoteSchema": p.RemoteSchema,
+		"closed": manifests.List(p.Closed), "remoteSchema": p.RemoteSchema,
 		"files": each(p.Files, func(f chartFile) map[string]any {
 			return map[string]any{"path": f.Path, "kind": f.Kind, "size": int64(f.Size), "state": f.State}
 		}),

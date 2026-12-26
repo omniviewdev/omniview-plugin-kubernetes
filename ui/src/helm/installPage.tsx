@@ -7,8 +7,8 @@ import { readyIn, useAnswer, useCharts } from './charts/ask';
 import { useAllowed } from './charts/hub';
 import { choiceIn, contentsOf, fileTextOf, withPicked } from './charts/model';
 import { mayAsk } from './charts/pressed';
-import { useCarried } from './connected';
-import { copyIn, copyTitle, useCopying, useSource, useTypeIn } from './copying';
+import { useCarried, useTypeIn } from './connected';
+import { copyIn, copyTitle, useCopying, useSource } from './copying';
 import { draftOf, keepDraft } from './drafts';
 import { namespacesOf, useNamespaceScope, useRecordOpen } from './host';
 import { lookOf, useChartVisual } from './look';
@@ -19,6 +19,7 @@ import { RECOVERY_PAGE, RELEASE_PAGE, RELEASE_VISUAL, RUN_PAGE } from './release
 import { useNow, useRun } from './source';
 import { knownIn, useChartFile, useSettled, useSources } from './sources';
 import { copy, listTarget, written } from './useRelease';
+import { useValueHelp } from './valueHelp';
 import { ChartStep } from './views/chart';
 import { Defaults, Readme, ReadmeButton, type ChartFile } from './views/charts';
 import { CopiedValues } from './views/copying';
@@ -82,6 +83,7 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   const place = placeOf(choice, sources.repositories.state === 'ready' ? sources.repositories.items : [], readyIn(opened)?.host), look = lookOf(choice.chart, readyIn(opened)), visual = useChartVisual(choice.source === 'repository' ? lookOf(choice.chart, sources.versions?.state === 'ready' ? sources.versions : undefined) : look);
   const [reading, read] = useState(false), readme = useChartFile(plugin, reading && step === 'chart' ? target : undefined, choice.version || (sources.versions?.state === 'ready' ? sources.versions.items[0]?.version ?? '' : ''), 'readme');
   const defaults = useChartFile(plugin, step === 'values' && chosen?.source === 'repository' ? target : undefined, chosen?.version ?? '', 'values');
+  const help = useValueHelp(plugin, id, step === 'chart' ? undefined : chosen, namespace);
   // No repository of Helm has a chart of Artifact Hub, so the plugin reads its package.
   const ofHub = useAnswer(plugin, charts, 'helm.charts.file', useMemo(() => step === 'values' && chosen?.source === 'hub' ? { source: `hub:${chosen.repository}`, name: chosen.chart, version: chosen.version, ...(chosen.digest ? { digest: chosen.digest } : {}), path: 'values.yaml' } : undefined, [step, chosen]), valuesOf).answer;
   const beside: ChartFile | undefined = ofHub ? ofHub.state === 'ready' ? { state: 'ready', text: ofHub.value } : ofHub.state === 'failed' ? { state: 'failed', reason: ofHub.refused.message } : ofHub : defaults;
@@ -118,7 +120,7 @@ export function Install({ context, objectVisual }: ReleaseProps) {
           {!wrong && !isActive(run) && (refused !== undefined || current) && <PlanNotices noun="install" facts={facts} act={act} standing={standing} instead={instead} told={['values', 'name', 'namespace']} />}
           <Names release={release} change={next => { rename(last => ({ ...last, ...next })); }} plan={settled && !making && (!from || taken) ? plan : undefined} options={options} choose={choose} openTaken={act.openTaken} recoverTaken={act.recoverTaken} />
           {copying && source && <CopiedValues {...copying} source={source} version={version} />}
-          <ValuesStep release={release} standing={planning} text={text} write={write} current={checked === text} check={() => { check(planning.again); }} next={() => { open('review'); }}
+          <ValuesStep release={release} standing={planning} text={text} write={write} current={checked === text} check={() => { check(planning.again); }} next={() => { open('review'); }} help={help}
             beside={beside && chosen && <Defaults file={beside} uri={`helm-chart:/${chosen.repository}/${chosen.chart}/${chosen.version}/values.yaml`} />} />
         </Stack>}</div>
     </ViewFrame>

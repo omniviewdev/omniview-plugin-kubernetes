@@ -1,8 +1,10 @@
 import { Button, EmptyState, Stack } from '@omniviewdev/kit';
 import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
-import type { ReactNode } from 'react';
+import { useResolvedResourceTarget } from '@omniviewdev/runtime/ui/v2';
+import { useMemo, type ReactNode } from 'react';
 
-import { ALL_RELEASES_PAGE } from './releases';
+import { refusalOf, type Subject } from './operate';
+import { ALL_RELEASES_PAGE, RELEASE_TYPE } from './releases';
 import { useReach } from './source';
 import { usePageConnection } from './useRelease';
 import styles from './views/views.module.css';
@@ -17,4 +19,14 @@ export function useCarried(context: CustomPageContextV1, aside?: { readonly labe
       // What the page says without the cluster is not taken away with it.
       aside && <Stack align="center"><Button variant="ghost" onClick={leave}>{aside.label}</Button></Stack>);
   return { ...connection, reach, missing };
+}
+
+/** The type of releases in one namespace, which is what an install is about: there is no release yet. */
+export function useTypeIn(plugin: string, connection: string | undefined, namespace: string | undefined): { readonly subject?: Subject | undefined; readonly refused?: ReturnType<typeof refusalOf> | undefined } {
+  const { data, error } = useResolvedResourceTarget({ pluginID: plugin, route: { connection: connection ?? '' }, type: RELEASE_TYPE, scope: useMemo(() => [{ dimension: 'namespace', match: 'oneOf' as const, values: [namespace ?? ''] }], [namespace]), enabled: connection !== undefined && namespace !== undefined });
+  return useMemo(() => {
+    if (!data) return { refused: error ? refusalOf(error) : undefined };
+    const { route, provider, authority, type, scope } = data.target;
+    return { subject: { route, typeTarget: { provider, authority, type, scope } } };
+  }, [data, error]);
 }

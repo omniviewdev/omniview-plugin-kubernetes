@@ -143,7 +143,7 @@ function valuesOf(value: unknown): PlannedValues | undefined {
   return fields && {
     edited: count(fields.edited), kept: count(fields.kept), dropped: count(fields.dropped), moreFields: count(fields.moreFields), moreIssues: count(fields.moreIssues), partial: fields.partial === true,
     fields: each(fields.fields, item => { const path = textOf(item.path), change = oneOf(item.change, 'added', 'changes', 'removed'); return path && change ? { path, change, before: setterOf(item.before), after: setterOf(item.after), beforeType: textOf(item.beforeType), afterType: textOf(item.afterType) } : undefined; }),
-    issues: each(fields.issues, item => { const path = textOf(item.path), id = oneOf(item.id, 'dropped', 'type', 'unknown'); return path && id ? { id, path, is: textOf(item.is), wants: textOf(item.wants) } : undefined; }),
+    issues: each(fields.issues, item => { const path = textOf(item.path), id = oneOf(item.id, 'dropped', 'empty', 'type', 'unknown'); return path && id ? { id, path, becomes: oneOf(item.becomes, 'chart', 'former', 'nothing'), is: textOf(item.is), wants: textOf(item.wants) } : undefined; }),
     choices: each(fields.choices, item => { const strategy = oneOf(item.strategy, ...strategies); return strategy ? { strategy, flag: textOf(item.flag) ?? '', kept: amountOf(item.kept), dropped: amountOf(item.dropped), changes: amountOf(item.changes) } : undefined; }),
   };
 }
