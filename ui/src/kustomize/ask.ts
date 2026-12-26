@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
 import { askPlugin, members } from '../helm';
+
+import type { Folder } from './facts';
 
 type Input = Readonly<Record<string, string | number>>;
 /** What came of a question. `fault`: the plugin did not answer it. */
@@ -40,3 +42,14 @@ export function useReturns(): number {
   }, []);
   return turn;
 }
+
+let known: readonly Folder[] | undefined;
+const listeners = new Set<() => void>();
+const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
+/** The page and the pane tell each other the folders that they read. */
+export function tellFolders(folders: readonly Folder[]) {
+  if (folders === known) return;
+  known = folders;
+  for (const listener of listeners) listener();
+}
+export const useKnown = () => useSyncExternalStore(subscribe, () => known);
