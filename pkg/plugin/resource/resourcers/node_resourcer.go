@@ -575,6 +575,16 @@ func (n *NodeResourcer) executeDrain(
 				offerDrainEvent(context.WithoutCancel(ctx), stream, event)
 			}
 			return
+		case !selectionKnown && operation == "patch_node" && changed && end == sdkaction.EventError:
+			// The answer to the cordon was lost. The last event says so: the error alone has no such sentence.
+			says = drainEarlySays(resultErr, word, queue.node, true, false)
+			receipts.finish()
+			run.ends(state, word)
+			if event, err := eventOf(sdkaction.EventUnknown, saidStage, says, true); err == nil {
+				event.Data, event.Error = nil, &resource.ResourceOperationError{Code: "PARTIAL_RESULT", Message: says}
+				offerDrainEvent(context.WithoutCancel(ctx), stream, event)
+			}
+			return
 		case !selectionKnown: // The error has the code, and a host shows the last message.
 			endsRun(state, word, drainEarlySays(resultErr, word, queue.node, operation == "patch_node", cordonKnown))
 			return

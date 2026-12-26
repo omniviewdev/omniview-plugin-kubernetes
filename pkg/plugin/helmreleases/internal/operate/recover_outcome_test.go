@@ -1,12 +1,17 @@
 package operate
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"testing"
 	"testing/synctest"
 
 	"helm.sh/helm/v4/pkg/release/common"
+	v1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 // A recovery whose write failed says that its outcome is not known, unless the cluster refused it.
@@ -65,4 +70,51 @@ func TestARecoveryDoesNotSayNothingChangedAfterItsOwnUnansweredWrite(t *testing.
 			t.Errorf("after %d writes: err = %v, want an unknown outcome", writes, err)
 		}
 	})
+}
+
+// brokenRecords answers a write with no answer first and a refusal after, and no read at all.
+type brokenRecords struct{ writes int }
+
+func (b *brokenRecords) answer() error {
+	if b.writes++; b.writes == 1 {
+		return apierrors.NewInternalError(errors.New("etcd"))
+	}
+	return apierrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, "r", errors.New("no"))
+}
+
+func (b *brokenRecords) Create(context.Context, *v1.Secret, metav1.CreateOptions) (*v1.Secret, error) {
+	return nil, b.answer()
+}
+
+func (b *brokenRecords) Update(context.Context, *v1.Secret, metav1.UpdateOptions) (*v1.Secret, error) {
+	return nil, b.answer()
+}
+
+func (*brokenRecords) Get(context.Context, string, metav1.GetOptions) (*v1.Secret, error) {
+	return nil, apierrors.NewServiceUnavailable("away")
+}
+
+// Once a try ended without an answer, the refusal of a later one says nothing of whether the record was written.
+func TestARefusalAfterAnUnansweredWriteIsNotToldAsNothingWritten(t *testing.T) {
+	for name, write := range map[string]func(context.Context, *revisions, recordAPI[*v1.Secret], *v1.Secret) error{
+		"create": func(ctx context.Context, r *revisions, api recordAPI[*v1.Secret], o *v1.Secret) error {
+			_, err := createRecord(ctx, r, api, o, secretBody)
+			return err
+		},
+		"update": func(ctx context.Context, r *revisions, api recordAPI[*v1.Secret], o *v1.Secret) error {
+			_, err := updateRecord(ctx, r, api, o, secretBody)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := &revisions{seen: map[string]string{}, patient: true, ends: t.Context()}
+				api := &brokenRecords{}
+				err := write(t.Context(), r, api, &v1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "r"}})
+				if api.writes < 2 || !errors.Is(err, errUnsure) || apierrors.IsForbidden(err) {
+					t.Errorf("after %d writes: err = %v, want nobody to know", api.writes, err)
+				}
+			})
+		})
+	}
 }

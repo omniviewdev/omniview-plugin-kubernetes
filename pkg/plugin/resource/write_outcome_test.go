@@ -138,6 +138,10 @@ func TestAScaleAndADataUpdateSayWhenTheirOutcomeIsNotKnown(t *testing.T) {
 			_, err := editorScale(context.Background(), &clients.ClientSet{DynamicClient: backend}, editorTestBinding("apps", "v1", "deployments", "Deployment", true), request, "selected")
 			require.Error(t, err)
 			require.Equal(t, broken.unknown, unknownOutcome(editorSafeError(err)), "%v", err)
+			// What may have been done is not told as rejected.
+			if broken.unknown {
+				require.NotContains(t, editorSafeError(err).Error(), "rejected")
+			}
 		})
 	}
 }

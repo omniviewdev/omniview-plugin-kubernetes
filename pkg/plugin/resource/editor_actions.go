@@ -204,12 +204,13 @@ func editorSafeError(err error) error {
 	}
 	var unknown interface{ ActionOutcomeUnknown() bool }
 	if errors.As(err, &unknown) && unknown.ActionOutcomeUnknown() {
-		return writeoutcome.Unknown(editorErrorText(err))
+		return writeoutcome.Unknown(editorErrorText(err, "It is not known whether this was done. Check before you try again."))
 	}
-	return editorErrorText(err)
+	return editorErrorText(err, "Kubernetes rejected or could not complete this operation")
 }
 
-func editorErrorText(err error) error {
+// editorErrorText is the error without what the server said: its class, and says where the plugin has no sentence.
+func editorErrorText(err error, says string) error {
 	var safe *resourcev2.ResourceOperationError
 	if errors.As(err, &safe) {
 		return safe
@@ -233,7 +234,7 @@ func editorErrorText(err error) error {
 	if apierrors.IsInvalid(err) || apierrors.IsBadRequest(err) {
 		code = "INVALID_REQUEST"
 	}
-	return resourcev2.NewError(code, "Kubernetes rejected or could not complete this operation")
+	return resourcev2.NewError(code, says)
 }
 
 func editorAction(ctx context.Context, client *clients.ClientSet, binding nativeType, request resourcev2.ActionRequest) (result resourcev2.Value, err error) {

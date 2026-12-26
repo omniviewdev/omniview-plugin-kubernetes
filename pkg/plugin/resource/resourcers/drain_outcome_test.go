@@ -86,6 +86,14 @@ func TestADrainWhoseCordonAnswerIsLostIsUnknown(t *testing.T) {
 			err := newTestNodeResourcer().StreamAction(t.Context(), cs, workloadActionRequest("drain", "worker", "", map[string]interface{}{}), stream)
 			require.Error(t, err)
 			assert.Equal(t, test.unknown, drainUnknown(err), "%v", err)
+			if name == "lost" {
+				// The run ends as unknown, with what the plugin knows of the node.
+				events := readBufferedDrain(stream)
+				last := events[len(events)-1]
+				assert.Equal(t, sdkaction.EventUnknown, last.Type)
+				require.NotNil(t, last.Error)
+				assert.Contains(t, last.Error.Message, "may be cordoned")
+			}
 			if name == "refused before it was sent" {
 				events := readBufferedDrain(stream)
 				last := events[len(events)-1]
