@@ -553,7 +553,9 @@ func (n *NodeResourcer) executeDrain(
 			receipts.finish()
 			run.ends(state, "Refused")
 			if event, err := eventOf(end, saidStage, refusal.Message, true); err == nil {
-				event.Data, event.Error = nil, refusal
+				proven := *refusal
+				proven.Err = resource.WriteRefused(resultErr)
+				event.Data, event.Error = nil, &proven
 				offerDrainEvent(context.WithoutCancel(ctx), stream, event)
 			}
 			return
