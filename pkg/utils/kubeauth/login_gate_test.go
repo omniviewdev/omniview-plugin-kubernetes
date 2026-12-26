@@ -27,6 +27,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	authenticationv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -867,6 +868,7 @@ func TestAnAPIServerThatDoesNotKnowTheQuestionTookTheLogin(t *testing.T) {
 	server.blocks.Store(http.StatusNotFound)
 	server.words.Store(`{"kind":"Status","apiVersion":"v1","status":"Failure","message":"the server could not find the requested resource","reason":"NotFound","code":404}`)
 	server.refuses.Store("/api/v1/namespaces/ns/secrets")
+	require.NoError(t, list(t.Context(), c.pages.Clientset))
 	for range 3 {
 		_, err := c.pages.Clientset.CoreV1().Secrets("ns").List(t.Context(), metav1.ListOptions{})
 		require.ErrorContains(t, err, PathRefused)
@@ -1056,4 +1058,39 @@ func TestAGatewayThatRefusesALoginItselfRefusesItForEverything(t *testing.T) {
 		require.NoError(t, err)
 	}
 	require.Equal(t, 3, server.runs(t))
+}
+
+func TestALoginThatEndsIsMadeAnewBehindAGatewayThatAllowsNobodyTheQuestion(t *testing.T) {
+	server := newSignedIn(t)
+	path := server.kubeconfig(t, server.byProgram(), "x")
+	c := start(t, path, "x")
+	server.blocks.Store(http.StatusForbidden)
+	server.words.Store(`{"kind":"Status","apiVersion":"v1","status":"Failure","message":"selfsubjectreviews is forbidden","reason":"Forbidden","code":403}`)
+	server.refuses.Store("/api/v1/namespaces/ns/secrets")
+	refused := func(words string) {
+		_, err := c.pages.Clientset.CoreV1().Secrets("ns").List(t.Context(), metav1.ListOptions{})
+		require.ErrorContains(t, err, words)
+		// The facts of the connection ask it as well.
+		_, err = c.pages.Clientset.AuthenticationV1().SelfSubjectReviews().Create(t.Context(), &authenticationv1.SelfSubjectReview{}, metav1.CreateOptions{})
+		require.True(t, err != nil)
+	}
+	require.NoError(t, list(t.Context(), c.pages.Clientset))
+	refused(PathRefused)
+	for _, token := range []string{"two", "three"} {
+		before := server.runs(t)
+		server.answers(t, token)
+		server.takes.Store(token)
+		refused("Login")
+		require.NoError(t, list(t.Context(), c.pages.Clientset))
+		refused(PathRefused)
+		require.Equal(t, before+1, server.runs(t))
+	}
+	before := server.runs(t)
+	server.takes.Store("another")
+	for range 5 {
+		require.True(t, apierrors.IsUnauthorized(list(t.Context(), c.pages.Clientset)))
+		refused("Login")
+	}
+	require.ErrorContains(t, list(t.Context(), c.pages.Clientset), "Login expired")
+	require.Equal(t, before+1, server.runs(t))
 }

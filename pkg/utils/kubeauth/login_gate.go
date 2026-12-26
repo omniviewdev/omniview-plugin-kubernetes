@@ -22,6 +22,7 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/util/flowcontrol"
 
+	"github.com/omniview/kubernetes/pkg/diag"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 )
 
@@ -539,6 +540,11 @@ func (g *loginGate) ask(l *login, settled uint64, request *http.Request, path st
 			anew = true
 			_ = g.madeLocked(header, nil, false, false)
 		}
+		if said == saidKnown {
+			if said = saidNothing; g.belief.login == loginGood && !g.proven[what] {
+				said = saidYes
+			}
+		}
 		if said == saidNothing && anew {
 			g.endLocked()
 			g.mu.Unlock()
@@ -601,8 +607,8 @@ func provenAs(request *http.Request) string { return request.Method + " " + requ
 func (g *loginGate) answered(settled uint64, request *http.Request) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.settled != settled || g.busy != nil {
-		return
+	if g.settled != settled || g.busy != nil || strings.HasSuffix(request.URL.Path, questionPath) {
+		return // The question itself is answered by whatever stands in front, too.
 	}
 	path, alone := request.URL.Path, g.belief.culprit
 	g.onLocked(worked, path)
@@ -644,6 +650,9 @@ func (g *loginGate) count() uint64 {
 	return g.settled
 }
 
+// questionPath is where question is asked.
+const questionPath = "/apis/authentication.k8s.io/v1/selfsubjectreviews"
+
 // question asks the API server who the login is. Everyone who is signed in may ask it.
 const question = `{"apiVersion":"authentication.k8s.io/v1","kind":"SelfSubjectReview"}`
 
@@ -655,7 +664,7 @@ func (l *login) asked(made string, held bool) (header string, ran bool, said log
 	ctx, cancel := context.WithTimeout(context.Background(), loginQuestionTimeout)
 	defer cancel()
 	target := *l.server
-	target.Path += "/apis/authentication.k8s.io/v1/selfsubjectreviews"
+	target.Path += questionPath
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, target.String(), strings.NewReader(question))
 	if err != nil {
 		return "", false, saidNothing, err
@@ -708,17 +717,17 @@ func saidOf(response *http.Response) loginEvent {
 		}
 		return saidYes
 	case (code == http.StatusForbidden || code == http.StatusNotFound) && answer.Kind == "Status":
-		// An API server that does not know the question, or does not allow it, says so to those alone whom it knows.
+		// It does not know the question, or does not allow it.
 		if strings.Contains(answer.Message, anonymous) {
 			return saidNo
 		}
-		return saidYes
+		return saidKnown
 	}
 	return saidNothing
 }
 
 // PathRefused is the message of the answer 401 where the login is taken, and the path alone refuses it.
-const PathRefused = "Login not accepted"
+const PathRefused = diag.PathRefused
 
 // errLoginRefused is the answer 401 of a gate that is closed.
 func errLoginRefused() error { return unauthorized("Login expired") }

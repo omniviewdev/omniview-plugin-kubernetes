@@ -81,6 +81,9 @@ const (
 	saidYes
 	saidNo
 	saidNothing
+	// saidKnown is an answer that an API server gives to those alone whom it knows, and that something in front of it can give to everyone. The gate takes it for
+	// a yes where the login works for others and never worked for what is refused, and for nothing otherwise.
+	saidKnown
 	// refusedNow is saidNothing after a refusal of what this login worked for before.
 	refusedNow
 	// worked: a request for path was not refused.

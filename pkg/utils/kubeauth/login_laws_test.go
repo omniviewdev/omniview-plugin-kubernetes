@@ -40,7 +40,7 @@ type loginWorld struct {
 	up      bool
 	seen    bool // what a look for the cluster says while it is up
 	looking func()
-	answer  int // to the question: 0 the API server, 1 and 3 a gateway in its place, 2 nobody, 4 a gateway that knows the logins itself
+	answer  int // to the question: 0 the API server, 1 and 3 a gateway in its place, 2 nobody, 4 a gateway that knows the logins itself, 5 one that allows nobody the question
 }
 
 func newLoginWorld() *loginWorld {
@@ -103,6 +103,8 @@ func (w *loginWorld) send(request *http.Request) (*http.Response, error) {
 			return answer(http.StatusForbidden, "blocked")
 		case w.answer == 2:
 			return nil, errors.New("EOF")
+		case w.answer == 5:
+			return answer(http.StatusForbidden, `{"kind":"Status","code":403}`)
 		case w.answer == 3:
 			return answer(http.StatusUnauthorized, "<html>no such route")
 		case good:
@@ -181,7 +183,7 @@ var lawEvents = []lawEvent{
 	{"the program works", true, func(l *lawful) { l.makes, l.took = l.takes, 0 }},
 	{"the cluster goes or comes", true, func(l *lawful) { l.up = !l.up }},
 	{"looks are wrong, or right again", true, func(l *lawful) { l.seen = !l.seen }},
-	{"the question is answered in another way", true, func(l *lawful) { l.answer = (l.answer + 1) % 5 }},
+	{"the question is answered in another way", true, func(l *lawful) { l.answer = (l.answer + 1) % 6 }},
 	{"secrets are refused, or no more", true, func(l *lawful) { l.secrets = !l.secrets }},
 	{"the kubeconfig is written", true, func(l *lawful) { l.written++; ticks(2 * loginFileLook)(l) }},
 	{"a person puts it right and starts it while the program next runs", true, func(l *lawful) {
