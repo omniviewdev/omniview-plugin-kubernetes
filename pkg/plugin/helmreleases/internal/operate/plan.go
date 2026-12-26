@@ -38,8 +38,6 @@ import (
 const (
 	planLives = 15 * time.Minute
 	// Plans that nobody used yet, for one connection.
-	// maxObjects bounds what one change is about. Of 2,000 objects a run would tell half a megabyte at each step.
-	maxObjects      = 1000
 	maxPlans        = 16
 	maxHeld         = 128 << 20 // bytes of the charts in them
 	maxObjectFields = 100
@@ -507,10 +505,10 @@ func (w *work) fits(r *release.Release) error {
 
 // fits refuses what has too many objects. An object that both revisions have is one.
 func fits(what string, objects int) error {
-	if objects <= maxObjects {
+	if objects <= manifests.MaxObjects {
 		return nil
 	}
-	return sdk.NewError("RESOURCE_LIMIT", fmt.Sprintf("This %s has %d objects, and Omniview takes at most %d. Use the Helm client.", what, objects, maxObjects))
+	return sdk.NewError("RESOURCE_LIMIT", fmt.Sprintf("This %s has %d objects, and Omniview takes at most %d. Use the Helm client.", what, objects, manifests.MaxObjects))
 }
 
 func tooLong(info *resource.Info) bool { return len(info.Name) > 253 || len(info.Namespace) > 63 }

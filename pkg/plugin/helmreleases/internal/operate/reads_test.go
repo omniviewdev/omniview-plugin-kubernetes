@@ -16,6 +16,8 @@ import (
 
 	"helm.sh/helm/v4/pkg/release/common"
 	release "helm.sh/helm/v4/pkg/release/v1"
+
+	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 )
 
 // asks is how often f asked the API server for each thing.
@@ -151,7 +153,7 @@ func TestAPlanReadsEachObjectOnce(t *testing.T) {
 
 // An object that both revisions have is one object. What is still too much says how much it is.
 func TestAnObjectOfBothRevisionsCountsOnce(t *testing.T) {
-	const many = maxObjects/2 + 10
+	const many = manifests.MaxObjects/2 + 10
 	l, o := ofMany(t, many), options()
 	o.To = 3
 	expect(t, l.planned(o)["counts"].(map[string]any)[change], any(int64(many)))

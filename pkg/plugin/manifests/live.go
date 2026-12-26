@@ -18,8 +18,8 @@ import (
 const (
 	maxObjectReads = 8
 	objectTimeout  = 10 * time.Second
-	// MaxObjects bounds the objects of one Set.
-	MaxObjects = 500
+	// MaxObjects bounds the objects of one Set, and of one change. Of 2,000 a run would tell half a megabyte at each step.
+	MaxObjects = 1000
 )
 
 // Set is what somebody wants in a cluster: the objects of some manifests, and what is known of them beside the
