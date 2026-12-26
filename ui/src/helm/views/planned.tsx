@@ -29,9 +29,11 @@ export function startOn(verb: string, { connection: { label }, release: { namesp
 }
 
 type HeaderProps = { readonly title: string; readonly crumb: string; readonly icon: 'undo' | 'arrow-up' | 'plus' | 'copy' | 'trash' | 'activity'; readonly facts: ChangeFacts; readonly act: Pick<ChangeAct, 'openReleases' | 'openRelease'>; readonly state: PageHeaderState | undefined; readonly lines: readonly PageHeaderFact[];
+  /** Tells its tab from another of the same title. */
+  readonly qualifier?: string | undefined;
   readonly primary?: PageHeaderCommand | undefined; readonly danger?: PageHeaderCommand | undefined; readonly secondary?: readonly PageHeaderCommand[] | undefined };
-export const ChangeHeader = ({ title, crumb, icon, facts: { release, connection, visual }, act, state, lines, primary, danger, secondary }: HeaderProps) =>
-  <PageHeader title={title} tile={{ icon, tone: 'blue', visual, marked: icon === 'trash' ? 'danger' : 'accent' }} state={state} facts={[{ text: release.namespace ? `${connection.label} / ${release.namespace}` : connection.label }, ...lines]} commands={{ primary, danger, secondary }}
+export const ChangeHeader = ({ title, crumb, icon, facts: { release, connection, visual }, act, state, lines, qualifier, primary, danger, secondary }: HeaderProps) =>
+  <PageHeader title={title} qualifier={qualifier} tile={{ icon, tone: 'blue', visual, marked: icon === 'trash' ? 'danger' : 'accent' }} state={state} facts={[{ text: release.namespace ? `${connection.label} / ${release.namespace}` : connection.label }, ...lines]} commands={{ primary, danger, secondary }}
     path={[{ label: 'Helm releases', onSelect: act.openReleases }, ...(act.openRelease ? [{ label: release.name, onSelect: act.openRelease }] : []), { label: crumb }]} />;
 /** What stands in the way, what came of the last try, and what another plan says differently, each in one line. `noun`: `rollback`. */
 export function PlanNotices({ noun, facts, act, standing, instead, told = [], loss, about, children }: { readonly noun: string; readonly facts: ChangeFacts; readonly act: ChangeAct; readonly standing: Standing<{ readonly id: string; readonly basis: string; /** What a person chose. A plan that they had made with another choice is no news to them. */ readonly options?: object | undefined; readonly expires: string; readonly checks: readonly Check[] }>;

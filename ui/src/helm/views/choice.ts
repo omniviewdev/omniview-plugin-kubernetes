@@ -15,16 +15,23 @@ export const nameFault = (name: string) => !name ? 'Enter a name' : name.length 
 export const namespaceFault = (name: string) => !name ? 'Enter a namespace' : name.length > 63 ? '63 characters at most' : /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(name) ? undefined : 'Small letters, digits and -';
 /** A name for a release of this chart: the one of the chart, as far as Helm takes it. */
 export const proposedName = ({ source, chart, reference: text }: Choice) => (source === 'oci' ? text.split('/').at(-1) ?? '' : chart).toLowerCase().replace(/[^a-z0-9-]+/g, '-').slice(0, 53).replace(/^-+|-+$/g, '');
+/** An address without its login and without what follows its path, as `host` and `path`. None where nobody can say where the login ends: one can hold a sign that an address has too. */
+const cleaned = /^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[^\s/@?#]*@)?([^\s/@?#]+)(\/[^\s@?#]*)?(?:[?#][^@]*)?$/i;
 /** The host of an address. */
-export const hostOf = (address: string) => /^[a-z]+:\/\/([^\s/@?#]+)/i.exec(address)?.[1];
+export const hostOf = (address: string) => address.includes('://') ? cleaned.exec(address)?.[1] : undefined;
+/** The name of a source, which a link can make an address with a login, also without a scheme. */
+export function nameIn(text: string, address = text.includes('://')): string {
+  const [, host, path = ''] = (address && cleaned.exec(text)) || [];
+  return !address ? text.includes('@') && /[/:]/.test(text) ? '***' : text : host ? `${host}${path}` : '***';
+}
 /** A source by its name and its host, because anybody can choose a name. */
 export const originOf = (name: string, host: string | undefined) => host ? `${name} · ${host}` : name;
 /** Who offers this chart. A registry is named with the path that a person typed: one host has the charts of many. Of a repository only the host is, because its path can hold what is not to be shown. `hub`: the host of the publisher of a chart of Artifact Hub, once it is known. */
 export function placeOf({ source, repository, reference: text }: Choice, repositories: readonly { readonly name: string; readonly label: string; readonly address: string }[], hub?: string): string | undefined {
-  if (source === 'oci') return /^oci:\/\/([^\s@]+)\/[^/]*$/.exec(text)?.[1];
-  if (source === 'hub') return originOf(repository, hub);
+  if (source === 'oci') return /^oci:\/\/([^\s@?#]+)\/[^/?#]*$/.exec(text)?.[1];
+  if (source === 'hub') return originOf(nameIn(repository), hub);
   const own = source === 'repository' ? repositories.find(({ name }) => name === repository) : undefined;
-  return own ? originOf(own.label, hostOf(own.address)) : source === 'repository' ? repository || undefined : undefined;
+  return own ? originOf(own.label, hostOf(own.address)) : source === 'repository' && repository ? nameIn(repository) : undefined;
 }
 /** Why nothing can be planned with this choice yet. */
 export function lacking({ source, repository, chart, version, reference: text, tag, digest }: Choice): string | undefined {

@@ -1,4 +1,5 @@
 import { written } from '../useRelease';
+import { nameIn } from '../views/choice';
 
 import { isHub, sourceLabel, type ChartRef, type Where } from './model';
 
@@ -13,7 +14,7 @@ export const pickKey = ({ source, name }: Picked) => `${source}/${name}`;
 /** The same chart in another version, or at another address, is read anew. */
 export const readKey = ({ source, name, version = '', mark = '' }: Picked) => [source, name, version, mark].map(encodeURIComponent).join('/').replace(/\/+$/, '');
 /** Whose it is, by the name that nobody gives himself: that of the repository on Artifact Hub, else that of the source. */
-export const pickWords = ({ source, name }: Picked) => `${name} · ${isHub(source) ? source.slice('hub:'.length) : sourceLabel(source)}`;
+export const pickWords = ({ source, name }: Picked) => `${name} · ${isHub(source) ? nameIn(source.slice('hub:'.length)) : sourceLabel(source)}`;
 
 const decoded = (text: string) => { try { return decodeURIComponent(text); } catch { return ''; } };
 export function picksIn(text: string | undefined): readonly Picked[] {

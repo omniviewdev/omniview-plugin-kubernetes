@@ -11,7 +11,7 @@ import { useCarried, useTypeIn } from './connected';
 import { copyIn, copyTitle, useCopying, useSource } from './copying';
 import { draftOf, keepDraft } from './drafts';
 import { namespacesOf, useNamespaceScope, useRecordOpen } from './host';
-import { lookOf, useChartVisual } from './look';
+import { lookOf, useChartVisual, useTabWords } from './look';
 import { usePlan } from './operate';
 import { installPlanOf, PLAN_INSTALL, runOfRelease } from './operations';
 import type { ReleaseProps } from './pages';
@@ -81,6 +81,7 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   const { answer: opened } = useAnswer(plugin, charts, 'helm.charts.read', useMemo(() => hub && allowed ? { source: hub, name: choice.chart, version: choice.version, ...(choice.digest ? { digest: choice.digest } : {}) } : undefined, [hub, allowed, choice.chart, choice.version, choice.digest]), contentsOf);
   // Nothing here reads a chart of a registry, so it says nothing of its logo.
   const place = placeOf(choice, sources.repositories.state === 'ready' ? sources.repositories.items : [], readyIn(opened)?.host), look = lookOf(choice.chart, readyIn(opened)), visual = useChartVisual(choice.source === 'repository' ? lookOf(choice.chart, sources.versions?.state === 'ready' ? sources.versions : undefined) : look);
+  const words = useTabWords(`${choice.source}/${choice.repository}/${choice.reference}`, choice.source === 'oci' || (choice.source === 'hub' ? readyIn(opened)?.host : sources.repositories.state === 'ready') ? place : undefined);
   const [reading, read] = useState(false), readme = useChartFile(plugin, reading && step === 'chart' ? target : undefined, choice.version || (sources.versions?.state === 'ready' ? sources.versions.items[0]?.version ?? '' : ''), 'readme');
   const defaults = useChartFile(plugin, step === 'values' && chosen?.source === 'repository' ? target : undefined, chosen?.version ?? '', 'values');
   const help = useValueHelp(plugin, id, step === 'chart' ? undefined : chosen, namespace);
@@ -106,7 +107,7 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   const stop = step === 'values' ? stopOf(standing) : undefined, current = checked === text && settled, title = copyOf ?? (release.name ? `Install ${release.name}` : 'Install chart');
   const readable = choice.source === 'repository' && target !== undefined;
   return <>
-    <ViewFrame label={`${title}: ${step}`} resetKey={step} header={<><ChangeHeader title={title} crumb={copyOf ? 'Copy' : 'Install'} icon={copyOf ? 'copy' : 'plus'} facts={facts} act={act}
+    <ViewFrame label={`${title}: ${step}`} resetKey={step} header={<><ChangeHeader title={title} crumb={copyOf ? 'Copy' : 'Install'} icon={copyOf ? 'copy' : 'plus'} qualifier={words} facts={facts} act={act}
       state={step === 'values' && lacksValues && !copying.reading ? { role: 'attention', label: lacksValues } : step === 'values' && !wrong && making ? { role: 'progress', label: 'Checking', motion: 'auto' } : stop && plan && current && stop.face?.role === 'attention' ? stop.face : { role: 'stopped', label: 'Draft' }}
       lines={[...(chosen && step === 'values' ? [{ text: `${chosen.source === 'oci' ? proposedName(chosen) : chosen.chart} ${version ?? ''}`.trim() }, ...(place ? [{ text: place, icon: 'database' as const }] : [])] : [])]}
       primary={step === 'chart' ? { id: 'next', label: 'Values', icon: 'arrow-right', disabledReason: lacks, onSelect: () => { open('values'); } } : { id: 'next', label: 'Review', icon: 'arrow-right', disabledReason: blocked ?? lacksValues, onSelect: () => { open('review'); } }}

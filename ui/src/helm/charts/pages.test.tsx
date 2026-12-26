@@ -1,5 +1,5 @@
 import type * as kit from '@omniviewdev/kit';
-import { LinkProvider, Markdown, MenuHost } from '@omniviewdev/kit';
+import { LinkProvider, Markdown, MenuHost, PageTileProvider } from '@omniviewdev/kit';
 import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { callAction, jsonToValue, valueToJSON } from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
@@ -72,10 +72,12 @@ const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(20); })
 /** A long readme is drawn a part at a time, each after the one before, until no more comes. */
 const allParts = async () => { for (let drawn = -1; drawn !== document.querySelectorAll('section').length;) { drawn = document.querySelectorAll('section').length; await settle(); } };
 
+/** What the page says to tell its tab from another of the same title. */
+let tabSays: string | undefined;
 async function show(page: keyof typeof chartPages, given: Record<string, string>) {
   const opened: unknown[] = [], { Body } = chartPages[page];
   let params: Readonly<Record<string, string>> = given;
-  const view = () => <LinkProvider handler={{ hrefOf: ({ page: to, params: more }) => `#${to}?${new URLSearchParams(more).toString()}`, onOpen: target => { opened.push(target); }, resources: { hrefOf: () => '#', onOpen: target => { opened.push(target); } } }}><MenuHost><Body context={{ plugin: 'kubernetes', connections, route: { page, params }, openPage: (target: unknown) => { opened.push(target); }, setParams: (next: typeof params) => { params = next; drawn.rerender(view()); } } as unknown as CustomPageContextV1} /></MenuHost></LinkProvider>;
+  const view = () => <LinkProvider handler={{ hrefOf: ({ page: to, params: more }) => `#${to}?${new URLSearchParams(more).toString()}`, onOpen: target => { opened.push(target); }, resources: { hrefOf: () => '#', onOpen: target => { opened.push(target); } } }}><MenuHost><PageTileProvider tile={undefined} onQualifier={word => { tabSays = word; }}><Body context={{ plugin: 'kubernetes', connections, route: { page, params }, openPage: (target: unknown) => { opened.push(target); }, setParams: (next: typeof params) => { params = next; drawn.rerender(view()); } } as unknown as CustomPageContextV1} /></PageTileProvider></MenuHost></LinkProvider>;
   const drawn = render(view());
   await settle();
   return { opened, params: () => params, go: (next: Record<string, string>) => { params = next; drawn.rerender(view()); } };
@@ -815,6 +817,21 @@ describe('charts beside each other', () => {
     expect(said()).toContain('Same: Version, App, Published, Images, Kubernetes');
     // Default versions are the newest ones, and the package on screen is the one that is rendered.
     expect(asked.filter(({ action }) => action === 'helm.charts.render').map(({ input }) => [input.source, input.version, input.digest])).toEqual([['repo:lab', '1.1.0', `sha256:${'a'.repeat(64)}`], ['repo:other', '1.1.0', `sha256:${'a'.repeat(64)}`]]);
+  });
+
+  it('do not keep the host of another address of the same name on their tab', async () => {
+    answer({ ...chartAnswers, 'helm.charts.versions': ({ mark }: Asked['input']) => { if (mark === 'new') throw refusal('UNAVAILABLE'); return versions({ mark: 'old', label: 'lab', address: 'https://old.test' }); } });
+    const page = await show('helm-chart', { ...web, version: '1.1.0', mark: 'old' });
+    expect(tabSays).toBe('lab · old.test');
+    page.go({ ...web, version: '1.1.0', mark: 'new' });
+    await settle();
+    expect(tabSays).toBeUndefined();
+  });
+
+  it('tell their tab from another comparison by the charts and whose they are', async () => {
+    answer(chartAnswers);
+    await show('helm-chart-comparison', two);
+    expect(tabSays).toBe('web · lab, web · other');
   });
 
   it('are asked of one source one after the other, and one that fails leaves the others', async () => {

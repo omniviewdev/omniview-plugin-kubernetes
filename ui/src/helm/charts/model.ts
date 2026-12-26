@@ -2,7 +2,7 @@ import { count, each, instant, members, textOf, texts } from '../fields';
 import type { ChartLook } from '../look';
 import { INSTALL_PAGE } from '../releases';
 import { compareVersions } from '../fleet/semver';
-import type { Choice } from '../views/choice';
+import { nameIn, type Choice } from '../views/choice';
 import { originOf } from '../record';
 import type { Params, ReleaseRow } from '../views/facts';
 import { grantIds, type Grant } from '../views/operations';
@@ -31,7 +31,7 @@ const placeOf = (source: string) => source.replace(/^(repo|oci):/, '');
 /** A repository of the plugin's own list has a part of the mark of its address at the end of its name, because Helm can have the same name. */
 const kept = /^repo:.*~hub[0-9a-f]{12}$/;
 export const isKept = (source: string) => kept.test(source);
-export const sourceLabel = (source: string) => isHub(source) ? HUB_NAME : placeOf(isMasked(source) ? source.slice(0, -13) : isKept(source) ? source.slice(0, -16) : source);
+export const sourceLabel = (source: string) => isHub(source) ? HUB_NAME : nameIn(placeOf(isMasked(source) ? source.slice(0, -13) : isKept(source) ? source.slice(0, -16) : source), isRegistry(source) || undefined);
 const filled = (params: Readonly<Record<string, string | undefined>>) => Object.fromEntries(Object.entries(params).filter((entry): entry is [string, string] => !!entry[1]));
 /** What a link says of the address of a source. A registry has it in its id. */
 export const markOf = (source: string, mark: string | undefined) => isRegistry(source) || isHub(source) ? undefined : mark || undefined;

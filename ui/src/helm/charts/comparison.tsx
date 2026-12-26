@@ -27,7 +27,7 @@ import { homesFor, releaseRow } from './origin';
 import type { Fact } from './outlines';
 import { Fault, Repository } from './parts';
 import { pressChart } from './pressed';
-import { MOST, pickKey, picksIn, picksText, readKey, type Picked } from './picks';
+import { MOST, pickKey, picksIn, picksText, pickWords, readKey, type Picked } from './picks';
 
 // Different charts beside each other. What a person chooses by, and what warns, always has a row. The rest has one where it differs. Nothing says which chart is better.
 
@@ -94,7 +94,7 @@ export function ChartComparison({ context }: { readonly context: CustomPageConte
   const catalog = catalogTarget(where, { pick: picksText(picks) }), place = (next: readonly Picked[]) => { setParams(written({ ...params, charts: picksText(next) })); };
   const refOf = ({ pick, version, contents, versions }: Column) => ({ ...pick, mark: pick.mark ?? markOf(pick.source, versions?.mark), version, digest: contents && (contents.manifestDigest ?? contents.digest) });
   const kubes = [...new Set(columns.flatMap(({ outline }) => outline?.state === 'ready' ? [outline.kube.replace(/^v/, '')] : []))];
-  return <ViewFrame label="Compare charts" resetKey="compare" header={<PageHeader title="Compare charts" tile={{ icon: 'git-compare', tone: 'blue' }} path={[{ label: 'Chart catalog', onSelect: () => { openPage?.(catalog); } }, { label: 'Compare charts' }]}
+  return <ViewFrame label="Compare charts" resetKey="compare" header={<PageHeader title="Compare charts" qualifier={picks.map(pickWords).join(', ') || undefined} tile={{ icon: 'git-compare', tone: 'blue' }} path={[{ label: 'Chart catalog', onSelect: () => { openPage?.(catalog); } }, { label: 'Compare charts' }]}
     facts={kubes.length ? [{ text: 'Default values' }, { text: `Kubernetes ${kubes.join(', ')}` }] : undefined}
     commands={{ secondary: [{ id: 'add', label: 'Add chart', icon: 'plus', disabledReason: picks.length >= MOST ? `${MOST} at most` : undefined, onSelect: () => { openPage?.(catalog); } }] }} />}>
     {!picks.length ? <EmptyState icon="git-compare" title="No charts chosen" action={{ label: 'Open catalog', onSelect: () => { openPage?.(catalog); } }} /> : <div className={styles.beside}>
