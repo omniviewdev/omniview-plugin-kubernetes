@@ -5,9 +5,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 
 import { storageIn, takenBy } from './change';
 import { catalogTarget } from './charts/model';
+import { ClusterSheet } from './charts/clusters';
+import { installTarget } from './charts/model';
 import { pressChart } from './charts/pressed';
 import { addressesOf } from './access';
 import type { ObjectTarget, ObjectTasks, ObjectVisual, SecretReader } from './contribution';
+import { copyParams } from './copying';
+import { installIn } from './fleet/links';
 import { useNewer, useOwnHolds } from './fleet/ownNewer';
 import { useHolding } from './held';
 import { copyLater, MAX_NAMESPACE_READS, NoClipboard, namespacesOf as namesIn, useNamespaceScope, usePageGraph, useRecordOpen } from './host';
@@ -114,6 +118,8 @@ export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks
   const { holdLine } = useOwnHolds(plugin, id, reading.state === 'live' && installed[0]?.status === 'Deployed' ? installed : undefined), held = installed[0] && holdLine(installed[0]);
   const usage = useUsage(plugin, subject, read, !given.tab || given.tab === 'overview');
   const facts = useMemo(() => read && { ...read, newer, held, usage, ...(read.pending && working ? { pending: { ...read.pending, stuck: false, run: { label: 'Omniview', seen: true } } } : {}) }, [read, working, newer, held, usage]);
+  // A copy begins with the chart that this revision came from. Without one the person chooses it.
+  const [copying, setCopying] = useState(false), source = origin && chart && version ? { source: origin.id, mark: origin.mark, name: chart, version } : undefined;
   const [opened, setOpened] = useState<Readonly<Record<string, boolean>>>({});
   const [last, setLast] = useState<Pick<Revision, 'number' | 'status'>>();
   if (facts && (last?.number !== facts.head.number || last.status !== facts.head.status)) setLast({ number: facts.head.number, status: facts.head.status });
@@ -192,7 +198,8 @@ export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks
     ...(openPage ? {
       rollback: (to, repair) => { openPage({ page: ROLLBACK_PAGE, params: { ...release, to: rev(to), ...(repair ? { repair: '1' } : {}) } }); },
       upgrade: to => { if (to) pressChart(to); openPage({ page: UPGRADE_PAGE, params: upgradeParams(release, to) }); },
-      uninstall: () => { askUninstall(release); }, compareWith: id ? () => { openPage({ page: COMPARE_PAGE, params: written({ cluster: id, ...release }) }); } : undefined,
+      uninstall: () => { askUninstall(release); }, compareWith: id ? () => { openPage({ page: COMPARE_PAGE, params: written({ cluster: id, ...release, pair: release.name }) }); } : undefined,
+      copyTo: id && base && context.connections ? () => { if (source) pressChart(source); setCopying(true); } : undefined,
       openRun: shown ? () => { openPage({ page: RUN_PAGE, params: release }); } : undefined,
       recover: facts.pending?.stuck ? () => { openPage({ page: RECOVERY_PAGE, params: release }); } : undefined,
     } : {}),
@@ -217,7 +224,9 @@ export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks
     {tab === 'overview' ? <Overview facts={facts} act={act} params={params} /> : tab === 'resources' ? <Resources facts={facts} act={act} params={params} looked={looked} />
       : tab === 'topology' ? <Topology facts={facts} act={act} params={params} looked={looked} opened={opened} onOpened={setOpened} /> : <History facts={facts} act={act} params={params} compared={compared} arrived={arrived} live={live && { revision: inspected, diff: check.plan, making: check.making, refused: check.refused, again: check.again, first: live.first }} life={life} />}
     {listed && <Addresses items={listed} copy={copy} onClose={() => { list(undefined); }} />}
-  </ReleaseFrame>{dialog}</>;
+  </ReleaseFrame>{dialog}
+  {copying && id && context.connections && <ClusterSheet title={`Copy ${name}`} connections={context.connections} close={() => { setCopying(false); }}
+    to={cluster => installIn(plugin, cluster, name, written({ ...(source ? installTarget(source).params : {}), ...copyParams({ cluster: id, namespace, name })}))} />}</>;
 }
 /** The page of an object, unless the cluster said that it is not there. A hook names no API group, so nobody can say which kind it is. */
 function targetOf({ ref, relation, live }: Member | Neighbour, namespace: string, objectTarget: ObjectTarget) {

@@ -3168,6 +3168,28 @@ describe('an upgrade and an install', () => {
       expect(opened.at(-1)).toMatchObject({ page: 'helm-install', params: { namespace: installed.uninstalled.metadata.namespace, again: installed.uninstalled.metadata.name } });
     });
 
+    it('leads a failed copy that kept its record to a copy, and never to a plain install', async () => {
+      const { hookFailed } = installed, copied = { ...hookFailed, options: { ...hookFailed.options, copyOf: { connection: 'stage', namespace: 'pay', name: 'shop' } } };
+      const { opened } = await follow(copied);
+      expect(buttons('Install again…')).toHaveLength(0);
+      await press('Copy again…');
+      expect(opened.at(-1)).toMatchObject({ page: 'helm-copy', params: { again: hookFailed.metadata.name, fromCluster: 'stage', fromNamespace: 'pay', fromName: 'shop' } });
+      cleanup();
+      await follow(hookFailed);
+      expect([...buttons('Copy again…'), ...buttons('Install again…')]).toHaveLength(0);
+    });
+
+    it('begins a copy anew from its source, whichever window opened its run', async () => {
+      const { uninstalled } = installed, copied = { ...uninstalled, options: { ...uninstalled.options, copyOf: { connection: 'stage', namespace: 'pay', name: 'shop' } } };
+      const { opened } = await follow(copied);
+      await press('Install again…');
+      expect(opened.at(-1)).toMatchObject({ page: 'helm-copy', params: { again: uninstalled.metadata.name, fromCluster: 'stage', fromNamespace: 'pay', fromName: 'shop', copy: 'Copy shop' } });
+      cleanup();
+      const plain = await follow(uninstalled);
+      await press('Install again…');
+      expect(Object.keys(plain.opened.at(-1)!.params as object).filter(key => key.startsWith('from'))).toEqual([]);
+    });
+
     it('names what a failed install left, with the way to each, and goes on with an upgrade, because the name is taken', async () => {
       const { opened } = await follow(installed.hookFailedAfter, [1, 'failed']);
       expect(rowsIn('Left in cluster')).toEqual(['ConfigMap web-config', 'ConfigMap web-old', 'Deployment web', 'Job web-hook']);

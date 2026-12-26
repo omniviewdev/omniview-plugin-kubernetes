@@ -194,6 +194,9 @@ it('names the cluster, the release and the chart of a review in its link', () =>
   for (const params of [{}, { source: 'repo:lab', chart: 'web' }, { source: 'file:/etc', chart: 'web', version: '1.1.0' }]) expect(chartIn(params)).toEqual({});
   const params = { repository: 'lab', mark: 'm', chart: 'web', version: '1.0.0', digest: 'sha256:a' }, install = installIn('kubernetes', 'eu', 'web', params);
   expect('resource' in install && [install.resource.connection, reviewTarget(install.resource.reference.address)]).toEqual(['eu', { page: 'helm-install', params }]);
+  // A copy has a page of its own, whose tab says of which release it is.
+  const copy = installIn('kubernetes', 'eu', 'shop', { ...params, fromCluster: 'us', fromNamespace: 'pay', fromName: 'shop' });
+  expect('resource' in copy && reviewTarget(copy.resource.reference.address)).toEqual({ page: 'helm-copy', params: { ...params, fromCluster: 'us', fromNamespace: 'pay', fromName: 'shop', copy: 'Copy shop' } });
   expect(reviewTarget({ type: 'helm:install-review', id: 'web', scope: [{ dimension: 'step', value: 'review' }] })).toBeUndefined();
   expect(reviewTarget({ type: 'helm:releases', id: 'web', scope: [{ dimension: 'namespace', value: 'shop' }] })).toBeUndefined();
 });

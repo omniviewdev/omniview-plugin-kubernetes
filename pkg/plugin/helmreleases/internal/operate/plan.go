@@ -94,6 +94,9 @@ func (o Options) answer() map[string]any {
 	}
 	if o.New != nil {
 		out["createNamespace"], out["skipCrds"] = o.New.CreateNamespace, o.New.SkipDefinitions
+		if of := o.New.CopyOf; of != nil {
+			out["copyOf"] = map[string]any{"connection": of.Connection, "namespace": of.Namespace, "name": of.Name}
+		}
 	}
 	return out
 }

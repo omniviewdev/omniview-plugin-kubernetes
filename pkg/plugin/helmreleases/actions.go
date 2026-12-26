@@ -163,7 +163,7 @@ func runAction(ctx context.Context, c *Client, req resource.ActionRequest) (reso
 	}
 	namespace, address := k.Namespace, req.Reference.Address
 	if req.TypeTarget != nil {
-		answer, err := planOfInstall(ctx, c, namespace, req.Input)
+		answer, err := planOfInstall(ctx, c, req.Route.Connection, namespace, req.Action, req.Input)
 		if err != nil {
 			return resource.Value{}, err
 		}

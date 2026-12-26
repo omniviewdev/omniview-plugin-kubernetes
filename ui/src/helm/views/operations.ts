@@ -20,6 +20,8 @@ export type Mark = { readonly revision: number; readonly status: HelmStatus; rea
 export type Options = {
   readonly wait: 'hooks' | 'workloads'; readonly timeout: number; readonly onFailure: 'leave' | 'removeCreated' | 'rollback' | 'uninstall'; readonly deletesData?: boolean | undefined;
   readonly createNamespace?: boolean | undefined; readonly skipCrds?: boolean | undefined;
+  /** Of an install: the release that it is made after. */
+  readonly copyOf?: (ReleaseName & { readonly cluster: string }) | undefined;
   /** Of an uninstall. */
   readonly keepHistory?: boolean | undefined; readonly skipHooks?: boolean | undefined;
   /** The checks that a person accepted, for that one plan. */

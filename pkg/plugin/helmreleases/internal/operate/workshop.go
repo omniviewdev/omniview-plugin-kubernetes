@@ -72,6 +72,8 @@ func makes(p program, input []byte) []byte {
 		m.differ()
 	case toOutline:
 		m.outline()
+	case toCopy:
+		m.copies()
 	case toIndex, toNames:
 		m.index()
 	default:
@@ -111,6 +113,8 @@ type task struct {
 	// Install is set for a new release, which has no Base.
 	Install  bool
 	SkipCRDs bool
+	// Copy is a release that a new one is made after.
+	Copy *Copy
 	// Again renders the chart of an install as for a release that is there already.
 	Again bool
 }
@@ -145,6 +149,8 @@ type made struct {
 	// same for a release that has the name of the chart, where that differs.
 	Outline     *Outline
 	Change, Own *OutlineChange
+	// Arranged is what becomes of the values of Copy.
+	Arranged *Arranged
 	// About and Difference are the answers when somebody looks into charts.
 	About      *Package
 	Difference *Difference

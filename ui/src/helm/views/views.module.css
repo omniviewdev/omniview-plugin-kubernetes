@@ -821,3 +821,4 @@
     block-size: 60vh;
   }
 }
+.decision { display: flex; align-items: center; justify-content: space-between; gap: var(--ov-spacing-8); }

@@ -27,6 +27,8 @@ type Connection struct {
 	Origins func(revision int, uid string) host.Home
 	// Leases holds the connection for a read, where a test closes it. Without it nobody does.
 	Leases func(ctx context.Context, work func(context.Context) error) error
+	// Charts is a source of charts.
+	Charts func(host.ChartRef) (host.Package, error)
 }
 
 var _ host.Connection = (*Connection)(nil)
@@ -45,8 +47,11 @@ func (*Connection) Keep([]byte, []manifests.Entry) any { return nil }
 func (*Connection) Derive(any, resource.ResourceReference) *resource.DerivedFacts { return nil }
 func (*Connection) Look(icon string, sources []string) (string, []string)         { return icon, sources }
 
-// Chart has no source: what fetches charts is tested where it is.
-func (*Connection) Chart(context.Context, host.ChartRef) (host.Package, error) {
+// Chart asks Charts. What fetches charts is tested where it is.
+func (c *Connection) Chart(_ context.Context, ref host.ChartRef) (host.Package, error) {
+	if c.Charts != nil {
+		return c.Charts(ref)
+	}
 	return host.Package{}, resource.NewError("NOT_FOUND", "This test has no charts.")
 }
 

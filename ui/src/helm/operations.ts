@@ -25,8 +25,8 @@ function markOf(value: unknown): Mark | undefined {
   return fields && revision && status ? { revision, status: helmStatusOf(status), chart: textOf(fields.chart), version: textOf(fields.chartVersion), at: instant(fields.updated) } : undefined;
 }
 function optionsOf(value: unknown): Options {
-  const fields = members(value);
-  return { wait: oneOf(fields?.wait, 'hooks', 'workloads') ?? usual.wait, timeout: amountOf(fields?.timeoutSeconds) ?? usual.timeout, onFailure: oneOf(fields?.onFailure, 'leave', 'removeCreated', 'rollback', 'uninstall') ?? usual.onFailure, deletesData: fields?.deletesData === true,
+  const fields = members(value), of = members(fields?.copyOf), cluster = textOf(of?.connection), namespace = textOf(of?.namespace), name = textOf(of?.name);
+  return { ...(cluster && namespace && name ? { copyOf: { cluster, namespace, name } } : {}), wait: oneOf(fields?.wait, 'hooks', 'workloads') ?? usual.wait, timeout: amountOf(fields?.timeoutSeconds) ?? usual.timeout, onFailure: oneOf(fields?.onFailure, 'leave', 'removeCreated', 'rollback', 'uninstall') ?? usual.onFailure, deletesData: fields?.deletesData === true,
     ...(fields?.createNamespace === true ? { createNamespace: true } : {}), ...(fields?.skipCrds === true ? { skipCrds: true } : {}),
     ...(fields?.keepHistory === true ? { keepHistory: true } : {}), ...(fields?.skipHooks === true ? { skipHooks: true } : {}), ...(texts(fields?.accept).length ? { accept: texts(fields?.accept) } : {}), ...(textOf(fields?.note) ? { note: textOf(fields?.note) } : {}) };
 }

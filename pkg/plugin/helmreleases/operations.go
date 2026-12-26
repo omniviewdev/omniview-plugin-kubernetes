@@ -3,6 +3,7 @@ package helmreleases
 import (
 	"context"
 	"errors"
+	"maps"
 	"reflect"
 	"slices"
 	"strconv"
@@ -143,7 +144,31 @@ func changeActions() []sdkaction.Descriptor {
 	schema := func(required []string, properties map[string]sdkaction.SchemaProperty) *sdkaction.Schema {
 		return sdkaction.Schema{Properties: properties, Required: required, AdditionalProperties: &never}.Ptr()
 	}
+	// What names a chart, for an install and for the copy of a release.
+	chartFields := map[string]sdkaction.SchemaProperty{
+		"source":     choice("Where the chart comes from: a configured repository, a registry, or a repository on Artifact Hub.", operate.FromRepository, operate.FromRegistry, operate.FromHub),
+		"repository": text("The name of the configured repository."), "mark": text("Which address that repository has to have: a hash of it."), "chart": text("The name of the chart in it."), "reference": text("The chart in a registry: oci://host/path/chart."),
+		"version": text("One exact version."), "digest": text("The digest that the package must have: sha256:…"),
+		"values": text("The values, as YAML. They are kept only as long as the plan."),
+	}
+	place := text("A place in the values, as the plan of a copy names it.")
+	copyFields := map[string]sdkaction.SchemaProperty{
+		"copy":         text("What another release answered when it was asked to lend. Its values go into the new one, but for those that can be a secret, an address or a tie to its place."),
+		"leave":        {Type: sdkaction.SchemaArray, Items: &place, Description: "Places where the default of the chart applies."},
+		"leaveUnnamed": {Type: sdkaction.SchemaBoolean, Description: "Leave out the values whose names are not told."},
+	}
+	with := func(more ...map[string]sdkaction.SchemaProperty) map[string]sdkaction.SchemaProperty {
+		out := maps.Clone(chartFields)
+		for _, fields := range more {
+			maps.Copy(out, fields)
+		}
+		return out
+	}
 	return []sdkaction.Descriptor{{
+		ID: copyAction, Group: "inspection", Order: 210, Label: "Plan a copy", Description: "Fetch a chart, and say which values of another release go into a new one of it and which are left out. No value is told.",
+		Scope: sdkaction.ScopeType, Effect: sdkaction.EffectRead, OpenWorld: true, DeadlineSeconds: 180, Presentation: hidden(false),
+		ParamsSchema: schema([]string{"copy", "source", "version"}, with(copyFields)),
+	}, {
 		ID: planRollback, Group: "inspection", Order: 110, Label: "Plan a rollback", Description: "Say what a rollback would change. Nothing is changed, and values that can be secret are hidden.",
 		Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectRead, DeadlineSeconds: 180, Presentation: hidden(false),
 		ParamsSchema: schema([]string{"to"}, map[string]sdkaction.SchemaProperty{
@@ -196,12 +221,8 @@ func changeActions() []sdkaction.Descriptor {
 	}, {
 		ID: planInstall, Group: "inspection", Order: 140, Label: "Plan an install", Description: "Fetch a chart, render it once, and say what an install would make. Nothing is changed, and values that can be secret are hidden.",
 		Scope: sdkaction.ScopeType, Effect: sdkaction.EffectRead, OpenWorld: true, DeadlineSeconds: 180, Presentation: hidden(false),
-		ParamsSchema: schema([]string{"name", "source", "version"}, map[string]sdkaction.SchemaProperty{
-			"name":       text("The name of the new release."),
-			"source":     choice("Where the chart comes from: a configured repository, a registry, or a repository on Artifact Hub.", operate.FromRepository, operate.FromRegistry, operate.FromHub),
-			"repository": text("The name of the configured repository."), "mark": text("Which address that repository has to have: a hash of it."), "chart": text("The name of the chart in it."), "reference": text("The chart in a registry: oci://host/path/chart."),
-			"version": text("One exact version."), "digest": text("The digest that the package must have: sha256:…"),
-			"values":          text("The values, as YAML. They are kept only as long as the plan."),
+		ParamsSchema: schema([]string{"name", "source", "version"}, with(copyFields, map[string]sdkaction.SchemaProperty{
+			"name":            text("The name of the new release."),
 			"createNamespace": {Type: sdkaction.SchemaBoolean, Description: "Make the namespace when it is missing."},
 			"skipCrds":        {Type: sdkaction.SchemaBoolean, Description: "Do not make the definitions of the crds folder."},
 			"wait":            choice("What to wait for.", operate.WaitHooks, operate.WaitWorkloads),
@@ -209,7 +230,7 @@ func changeActions() []sdkaction.Descriptor {
 			"onFailure":       choice("What to do when the install fails.", operate.Leave, operate.Uninstall),
 			"storage":         choice("The store for the record.", "secret", "configmap"),
 			"accept":          accept,
-		}),
+		})),
 	}, {
 		ID: operate.InstallAction, Group: "helm", Order: 30, Label: "Install", Description: "Install a chart as a plan says. The run tells each step.", Icon: "package-plus",
 		Scope: sdkaction.ScopeType, Effect: sdkaction.EffectWrite, Streaming: true, Cancellation: sdkaction.CancellationStop, DeadlineSeconds: longest, Presentation: hidden(false),
@@ -268,9 +289,11 @@ func isChange(id string) bool {
 }
 
 // isInstall says that an action makes a release, so that its target is the type and not a release.
-func isInstall(id string) bool { return id == planInstall || id == operate.InstallAction }
+func isInstall(id string) bool {
+	return id == planInstall || id == copyAction || id == operate.InstallAction
+}
 
-func planOfInstall(ctx context.Context, c *Client, namespace string, input resource.Value) (map[string]any, error) {
+func planOfInstall(ctx context.Context, c *Client, connection, namespace, action string, input resource.Value) (map[string]any, error) {
 	given, err := inputOf(input)
 	if err != nil {
 		return nil, err
@@ -278,14 +301,36 @@ func planOfInstall(ctx context.Context, c *Client, namespace string, input resou
 	k := releases.Key{Namespace: namespace}
 	k.Name, _ = given["name"].(string)
 	options, asked := chosen(given)
+	var made *copied
+	if action == copyAction || asksCopy(given) {
+		of, err := c.copyOf(ctx, connection, given, asked)
+		if err != nil {
+			return nil, err
+		}
+		if action == copyAction {
+			return of.answer(), nil
+		}
+		if err := of.decided(); err != nil {
+			return nil, err
+		}
+		made, asked.Values = &of, of.Merged
+	}
 	options.New = &operate.NewRelease{}
 	options.New.CreateNamespace, _ = given["createNamespace"].(bool)
+	if made != nil {
+		options.New.CopyOf = &made.source
+	}
 	options.New.SkipDefinitions, _ = given["skipCrds"].(bool)
 	options.Strategy = ""
 	if options.Storage == "" {
 		options.Storage = c.storage
 	}
-	return c.operations.PlanInstall(ctx, c.from, k, options, asked)
+	plan, err := c.operations.PlanInstall(ctx, c.from, k, options, asked)
+	if err != nil || made == nil {
+		return plan, err
+	}
+	plan["copy"] = made.answer()
+	return plan, made.sameChart(plan)
 }
 
 // chosen reads what the plans of all changes ask for.
