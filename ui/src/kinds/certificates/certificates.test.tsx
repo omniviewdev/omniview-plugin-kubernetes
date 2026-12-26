@@ -8,7 +8,7 @@ import { useRowActions } from '../rowActions';
 import { statusOf } from '../status';
 import { hostRecord } from '../testing';
 
-import { useCertificateDecision } from './approval';
+import { decide, useCertificateDecision } from './approval';
 import { certificateRequestDefinition, certificateSigningRequestDefinition } from './definitions';
 import { requestState } from './status';
 
@@ -28,10 +28,19 @@ const signing = (signer: string, ...conditions: object[]) =>
 
 const decision = (first: ReturnType<typeof signing>) => renderHook((record: ReturnType<typeof signing>) => useCertificateDecision({ plugin: 'kubernetes', name: 'csr-1', panel: undefined, settings: undefined, record, route: { page: 'certificatesigningrequest', connection: record.route.connection, params: {} }, namespace: undefined, scope: '' }), { initialProps: first });
 const labels = (hook: ReturnType<typeof decision>) => hook.result.current.commands?.secondary?.map(({ label }) => label);
-const settle = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
+const settle = () => act(async () => {
+  for (let turn = 0; turn < 12; turn += 1) {
+    await Promise.resolve();
+  }
+});
+
+/** What the plugin reads from a request (`editor_certificate_request.go`). */
+const FACTS = { subject: 'jane', groups: 'system:masters', names: 'None', usages: 'client auth', requestor: 'jane', duration: '1 day', warning: 'system:masters: full control of the cluster, which no role can take away' };
+const asked = (mayDecide: boolean, facts: object = FACTS) => ((given: { readonly request: { readonly action: string } }) =>
+  Promise.resolve(runtime.jsonToValue(given.request.action === 'kubernetes.certificate-request-facts.v1' ? facts : { approve: mayDecide }))) as never;
 
 beforeEach(() => {
-  call.mockReset().mockResolvedValue(runtime.jsonToValue({ approve: true }));
+  call.mockReset().mockImplementation(asked(true));
   run.mockReset().mockResolvedValue({ status: 'ok' } as never);
 });
 
@@ -64,8 +73,63 @@ describe('a certificate request', () => {
     expect(call.mock.calls[0]![0].request.action).toBe('kubernetes.certificate-request-access.v1');
 
     act(() => { page.result.current.commands!.secondary![1]!.onSelect(); });
+    await settle();
 
-    expect(run.mock.calls.map(([asked]) => asked.request)).toMatchObject([{ action: 'kubernetes.certificate-request-deny.v1', input: runtime.jsonToValue({ resourceVersion: '7' }) }]);
+    // The host's question lists what the action is given: whom the certificate is for, their groups, who asked, and the warning.
+    const { usages: _, duration: __, ...said } = FACTS;
+    expect(run.mock.calls.map(([asked]) => asked.request)).toMatchObject([{ action: 'kubernetes.certificate-request-deny.v1', input: runtime.jsonToValue({ resourceVersion: '7', ...said }) }]);
+  });
+
+  const facts = (record: ReturnType<typeof signing>) => renderHook(() => certificateSigningRequestDefinition.detail!.useSections!({ graph: undefined, pluginID: 'kubernetes', shown: record, record, target: undefined }));
+  const rows = (hook: ReturnType<typeof facts>) => {
+    const section = hook.result.current.sections[0]!;
+    return section.kind === 'kv' ? section.rows.map(({ label, cell }) => [label, 'text' in cell ? cell.text : 'label' in cell ? `${cell.role}: ${cell.label}` : cell.kind]) : [];
+  };
+
+  it('says on its page whom the certificate would be for, in rows that stand from the first frame', async () => {
+    const page = facts(signing('facts'));
+    const labelled = ['Subject (CN)', 'Groups (O)', 'Alternative names', 'Usages', 'Duration'];
+    expect(rows(page)).toEqual(labelled.map((label) => [label, 'Reading…']));
+    await settle();
+
+    expect(rows(page)).toEqual([
+      ['Subject (CN)', `attention: jane · ${FACTS.warning}`],
+      ['Groups (O)', 'system:masters'],
+      ['Alternative names', 'None'],
+      ['Usages', 'client auth'],
+      ['Duration', '1 day'],
+    ]);
+  });
+
+  it('asks nothing where what the request asks for cannot be read, and says so', async () => {
+    call.mockRejectedValue(new Error('no answer'));
+    const record = signing('unread');
+    const page = decision(record);
+    await settle();
+    await act(async () => { page.result.current.commands!.secondary![0]!.onSelect(); });
+    await settle();
+
+    expect(run).not.toHaveBeenCalled();
+    expect(page.result.current.operation).toMatchObject({ state: 'failed', text: 'Not asked: what the request asks for could not be read' });
+    const shown = facts(record);
+    await settle();
+    expect(rows(shown)[0]).toEqual(['Subject (CN)', 'Not read']);
+  });
+
+  it('takes back the word that a question is open when it is answered, one asked from the row menu too', async () => {
+    let answer: (outcome: unknown) => void = () => undefined;
+    run.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve as never; }));
+    const record = signing('taken-back');
+    const page = decision(record);
+    await settle();
+    void decide('kubernetes', record, 'approve');
+    await act(async () => { page.result.current.commands!.secondary![0]!.onSelect(); });
+    await settle();
+    expect(page.result.current.operation).toMatchObject({ text: 'Omniview is already asking about this request. Answer that question first.' });
+
+    await act(async () => { answer({ status: 'denied' }); });
+    await settle();
+    expect(page.result.current.operation).toBeUndefined();
   });
 
   it('offers neither once it is decided, or where the cluster says the person may not, and both where that is not known', async () => {
@@ -155,6 +219,27 @@ describe('a certificate request', () => {
 
     page.rerender(signing('cut', condition('Approved')));
     expect(page.result.current.operation).toBeUndefined();
+  });
+
+  it('closes the dialog of a second press in the row menu once the question is answered', async () => {
+    let answer: (outcome: unknown) => void = () => undefined;
+    run.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve as never; }));
+    const record = signing('dialog-goes');
+    const { model, list, type } = certificateSigningRequestDefinition;
+    function List() {
+      const { layer } = useRowActions(type, { plugin: 'kubernetes', connection: record.route.connection, scope: '', panel: undefined, settings: undefined, current: () => ({ record }) });
+      return <>{layer}</>;
+    }
+    render(<List />);
+    const approve = () => act(async () => { (list.rowMenu!(model.row(record)).find((item) => 'label' in item && item.label === 'Approve') as { onSelect: () => void }).onSelect(); });
+    await approve();
+    await approve();
+    await settle();
+    expect(screen.getByText('Omniview is already asking about this request. Answer that question first.')).toBeTruthy();
+
+    await act(async () => { answer({ status: 'denied' }); });
+    await settle();
+    expect(screen.queryByText('Omniview is already asking about this request. Answer that question first.')).toBeNull();
   });
 
   it('shows an approved request that has no certificate yet as a fact, with no spinner', () => {

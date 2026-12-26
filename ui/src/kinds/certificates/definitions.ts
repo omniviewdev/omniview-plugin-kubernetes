@@ -13,6 +13,7 @@ import { certificateRowMenu } from '../rowActions';
 import { statusOf, type KindStatus } from '../status';
 
 import { APPROVE, DENY, useCertificateDecision } from './approval';
+import { useRequestFacts } from './facts';
 import { requestState, type RequestKind } from './status';
 
 // The two kinds of certificate request, each with the plugin's own list and page, where a pending one is approved or denied.
@@ -31,11 +32,6 @@ function signerOf(spec: unknown): string | undefined {
   const name = text(member(issuer, 'name'));
   return text(member(spec, 'signerName')) ?? (name === undefined ? undefined : `${text(member(issuer, 'kind')) ?? 'Issuer'}/${name}`);
 }
-
-const usagesOf = (spec: unknown): string | undefined => {
-  const usages = member(spec, 'usages');
-  return Array.isArray(usages) ? usages.filter((usage) => typeof usage === 'string').join(', ') || undefined : undefined;
-};
 
 function requestModel() {
   return rowModel(
@@ -56,7 +52,6 @@ function requestDefinition(kind: RequestKind, { group, version, resource }: { re
   const overview = overviewModel((host): KindOverview => {
     const row = model.row(host);
     const { body } = host.record;
-    const spec = member(body, 'spec');
     const meta = detailMeta(member(body, 'metadata'));
     return {
       state: row.status,
@@ -64,7 +59,6 @@ function requestDefinition(kind: RequestKind, { group, version, resource }: { re
       details: facts(
         textFact('signer', signerLabel, row.signer),
         textFact('requestor', 'Requested by', row.requestor),
-        textFact('usages', 'Usages', usagesOf(spec)),
       ),
       sections: [],
       conditions: conditionRows(conditionInputs(objects(member(member(body, 'status'), 'conditions')))),
@@ -108,6 +102,7 @@ function requestDefinition(kind: RequestKind, { group, version, resource }: { re
       identity: namespaced ? ['namespace', 'name'] : ['name'],
       overview,
       hostDelete: true,
+      useSections: useRequestFacts,
       useSessions: useCertificateDecision,
     },
   };

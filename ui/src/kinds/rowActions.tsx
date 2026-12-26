@@ -1,7 +1,7 @@
 import { FormActions, Sheet, Text, type MenuItem } from '@omniviewdev/kit';
 import type { ConnectionSettingsV1, PanelHostV1, RouteV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { extensionRootOf, type HostRecord } from '@omniviewdev/runtime/ui/v2';
-import { useLayoutEffect, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 
 import { NO_PANEL } from '../logs/command';
 import { cronJobLogsCommand, workloadLogsCommand } from '../logs/workload/command';
@@ -33,7 +33,7 @@ export type ListPage = {
   readonly current: (key: string) => { readonly record: HostRecord | undefined } | undefined;
 };
 
-type SaidAsk = { readonly kind: 'said'; readonly title: string; readonly text: string };
+type SaidAsk = { readonly kind: 'said'; readonly title: string; readonly text: string; readonly until?: Promise<void> | undefined };
 type DebugAsk = { readonly kind: 'debug'; readonly key: string; readonly name: string; readonly opened: HostRecord };
 type Ask = DebugAsk | SaidAsk;
 
@@ -234,7 +234,7 @@ export function certificateRowMenu<TRow extends KindRow>(kind: KindDefinition<TR
     onSelect: () => {
       row.act((latest) => {
         void decide(holder.page.plugin, latest, item.id).then((answer) => {
-          if (answer !== undefined) holder.ask?.({ kind: 'said', title: name, text: answer.words });
+          if (answer !== undefined) holder.ask?.({ kind: 'said', title: name, text: answer.words, until: answer.until });
         });
       });
     },
@@ -299,6 +299,14 @@ function RowDialogs({ holder, page }: { readonly holder: Holder; readonly page: 
       holder.listen(undefined);
     };
   }, [holder]);
+  // Words about a question that is open go with the question.
+  useEffect(() => {
+    if (asked?.of.kind === 'said') {
+      void asked.of.until?.then(() => {
+        setAsked((current) => (current === asked ? undefined : current));
+      });
+    }
+  }, [asked]);
   if (asked === undefined) {
     return null;
   }

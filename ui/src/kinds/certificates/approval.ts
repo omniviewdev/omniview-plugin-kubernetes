@@ -5,6 +5,7 @@ import type { KindSessionInput, KindSessions } from '../definition';
 import { member, text } from '../object';
 import { saysUnknown } from '../saveOutcome';
 
+import { factsOf } from './facts';
 import { requestState } from './status';
 
 // Approving and denying a certificate request (`pkg/plugin/resource/editor_certificate_approval.go`). The host asks the person, in its own window. A request that is decided offers neither, and nor does one the cluster says
@@ -53,25 +54,41 @@ export function mayDecide(plugin: string, record: HostRecord): boolean {
 }
 
 const ALREADY = 'Omniview is already asking about this request. Answer that question first.';
+const NOT_READ = 'Not asked: what the request asks for could not be read';
 /** The errors the host has no notice for: the source did not answer, so no question came. Every other it says itself. */
 const UNANSWERED: ReadonlySet<string> = new Set(['TIMEOUT', 'UNAVAILABLE', 'CONNECTION_ERROR']);
-/** The requests that a question of this window is up for. */
-const asking = new Set<string>();
+/** The requests that a question of this window is up for, each with its answer to come. */
+const asking = new Map<string, Promise<void>>();
 
-interface Said { readonly state: 'failed' | 'unknown'; readonly words: string }
+/** What a press tells the person. With `until` it holds only while the question it speaks of is open. */
+interface Said { readonly state: 'failed' | 'unknown'; readonly words: string; readonly until?: Promise<void> | undefined }
 
-/** Runs the decision on the request as the person saw it, one question at a time: the host asks first. Answers what the person is told where the host's notices tell nothing; a No is nothing gone wrong. */
+/**
+ * Runs the decision on the request as the person saw it, one question at a time: the host asks first, and lists whom the certificate is for, as it is given here. Answers what the person is told where the host's notices tell nothing; a No
+ * is nothing gone wrong.
+ */
 export async function decide(plugin: string, record: HostRecord, verb: 'approve' | 'deny'): Promise<Said | undefined> {
   const { route, record: { reference, body } } = record;
   const at = `${route.connection}\n${record.addressKey}`;
-  if (asking.has(at)) {
-    return { state: 'failed', words: ALREADY };
+  const open = asking.get(at);
+  if (open !== undefined) {
+    return { state: 'failed', words: ALREADY, until: open };
   }
 
-  asking.add(at);
+  let answered = () => undefined as void;
+  asking.set(at, new Promise((resolve) => {
+    answered = resolve;
+  }));
   try {
+    const facts = await factsOf(plugin, record).catch(() => undefined);
+    if (facts === undefined) {
+      return { state: 'failed', words: NOT_READ };
+    }
+
+    const { subject, groups, names, requestor, warning } = facts;
     const resourceVersion = text(member(member(body, 'metadata'), 'resourceVersion')) ?? '';
-    const outcome = await runAction({ pluginID: plugin, request: { route, reference, action: ACTIONS[verb], input: jsonToValue({ resourceVersion }) } });
+    const input = jsonToValue({ resourceVersion, subject, groups, names, requestor, ...(warning === undefined ? {} : { warning }) });
+    const outcome = await runAction({ pluginID: plugin, request: { route, reference, action: ACTIONS[verb], input } });
     if (outcome.status !== 'error' || !UNANSWERED.has(outcome.code)) {
       return undefined;
     }
@@ -81,6 +98,7 @@ export async function decide(plugin: string, record: HostRecord, verb: 'approve'
     return { state: 'unknown', words };
   } finally {
     asking.delete(at);
+    answered();
   }
 }
 
@@ -101,7 +119,11 @@ export function useCertificateDecision({ plugin, record }: KindSessionInput): Ki
       setSaid(undefined);
       // An answer to the question takes back the word that it was open.
       void decide(plugin, pending!, id).then((answer) => {
-        setSaid(answer === undefined ? undefined : { of: pending!.record.reference.incarnation, title: label, ...answer });
+        const next = answer && { of: pending!.record.reference.incarnation, title: label, ...answer };
+        setSaid(next);
+        void answer?.until?.then(() => {
+          setSaid((current) => (current === next ? undefined : current));
+        });
       });
     },
   });
