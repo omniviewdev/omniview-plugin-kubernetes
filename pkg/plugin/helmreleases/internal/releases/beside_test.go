@@ -76,10 +76,13 @@ func beside(t *testing.T, one, other Key, left, right map[string]any) Comparison
 func besides(t *testing.T, one, other Key, left, right map[string]any) string {
 	t.Helper()
 	got := beside(t, one, other, left, right)
-	ownNames = got.OwnNames
-	// Whatever a person reads in a column stands word for word in the manifest of its release.
+	ownNames = got.Own.Count
+	// Whatever a person reads in a column stands word for word in the manifest of its release, also of what is only a name.
 	texts := func(body map[string]any) string { text, _ := body["manifest"].(string); return text }
-	for _, o := range got.Objects {
+	for _, o := range slices.Concat(got.Objects, got.Own.Objects) {
+		if o.Was != "" && !strings.Contains(texts(left), o.Was) {
+			t.Errorf("%s was not called %s", o.Name, o.Was)
+		}
 		for _, f := range o.Fields {
 			if !f.Hidden && (!strings.Contains(texts(left), f.From) || !strings.Contains(texts(right), f.To)) {
 				t.Errorf("%s %s: %q and %q are not what the releases say", o.Name, f.Path, f.From, f.To)
@@ -155,7 +158,7 @@ func TestOnlyThePlacesOfAnOwnNameAreNoDifference(t *testing.T) {
 		fmt.Sprintf(pod, "containers: [{name: c, env: [{name: STAGE, value: %[1]s}]}]"):                       false,
 		fmt.Sprintf(pod, "serviceAccountName: %[1]s"):                                                         false,
 		"apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: p}\nspec: {storageClassName: %[1]s}\n": false,
-		"apiVersion: v1\nkind: Service\nmetadata: {name: p}\nspec: {selector: {app: %[1]s}}\n":                false,
+		"apiVersion: v1\nkind: Service\nmetadata: {name: p}\nspec: {selector: {app: %[1]s}}\n":                true, // A label, and only by the name of the release.
 		// Nobody knows this kind, or this field of a kind that is known.
 		"apiVersion: lab.test/v1\nkind: Invented\nmetadata: {name: p}\nspec: {instance: %[1]s, serviceAccountName: %[1]s}\n":                   false,
 		"apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: p}\nspec: {invented: %[1]s}\n":                                                false,
@@ -255,5 +258,108 @@ spec:
 	got = besides(t, a, b, app("production", "one", "web:1", "production-sec"), app("staging", "two", "web:1", "staging-sec"))
 	if !strings.Contains(got, "production-sec") || !strings.Contains(got, "staging-sec") {
 		t.Errorf("%q", got)
+	}
+}
+
+// Two releases of one chart have labels with their own names. These rows are told apart from what really differs, and lost nowhere.
+func TestALabelThatDiffersByTheNameOfItsReleaseAloneIsNoDifference(t *testing.T) {
+	app := func(name, namespace, version, tier string) map[string]any {
+		return map[string]any{
+			"manifest": fmt.Sprintf(`apiVersion: apps/v1
+kind: Deployment
+metadata: {name: %[1]s-podinfo, labels: {app.kubernetes.io/name: %[1]s-podinfo, app.kubernetes.io/version: "%[3]s", place: %[2]s, tier: %[4]s}}
+spec:
+  selector: {matchLabels: {app.kubernetes.io/name: %[1]s-podinfo}}
+  template: {metadata: {labels: {app.kubernetes.io/name: %[1]s-podinfo}}, spec: {containers: [{name: podinfo, image: "podinfo:%[3]s", envFrom: [{secretRef: {name: %[1]s-sec}}]}]}}
+`, name, namespace, version, tier),
+			"hooks": []any{map[string]any{"name": name + "-test", "kind": "Pod", "events": []any{"test"}, "manifest": "apiVersion: v1\nkind: Pod\nmetadata: {name: " + name + "-test, annotations: {helm.sh/hook: test}}\nspec: {containers: [{name: x, image: 'x:1'}]}\n"}},
+		}
+	}
+	a, b := Key{Namespace: "pay", Name: "ocitwo"}, Key{Namespace: "shop", Name: "ocithree"}
+	got := beside(t, a, b, app("ocitwo", "pay", "6.9.0", "ocitwosome"), app("ocithree", "shop", "7.1.0", "ocithreesome"))
+	if len(got.Objects) != 1 || got.Objects[0].Was != "ocitwo-podinfo" || got.Objects[0].Name != "ocithree-podinfo" {
+		t.Fatalf("%+v", got.Objects)
+	}
+	// The namespace of a label, a word that only begins like the name, and the Secret that no release makes are differences.
+	want := []string{"containers[podinfo].envFrom[0].secretRef.name", "containers[podinfo].image", "labels[app.kubernetes.io/version]", "labels.place", "labels.tier"}
+	words := fieldWords(got.Objects[0].FieldList)
+	for _, field := range want {
+		if !strings.Contains(words, field) {
+			t.Errorf("%s is missing in\n%s", field, words)
+		}
+	}
+	if len(got.Objects[0].Fields) != len(want) || strings.Contains(words, "kubernetes.io/name") {
+		t.Errorf("%s", words)
+	}
+	own := ""
+	for _, o := range got.Own.Objects {
+		own += o.Was + ">" + o.Name + "\n" + fieldWords(o.FieldList) + "\n"
+	}
+	for _, line := range []string{"ocitwo-podinfo>ocithree-podinfo", "matchLabels[app.kubernetes.io/name] differs ocitwo-podinfo>ocithree-podinfo", "template.metadata.labels[app.kubernetes.io/name] differs", "ocitwo-test>ocithree-test"} {
+		if !strings.Contains(own, line) {
+			t.Errorf("%s is missing in\n%s", line, own)
+		}
+	}
+	if got.Own.Count != 5 {
+		t.Errorf("%d own names:\n%s", got.Own.Count, own)
+	}
+	// Nothing of it is hidden: whoever opens the list reads both names.
+	for _, o := range got.Own.Objects {
+		for _, f := range o.Fields {
+			if f.Hidden || f.From == "" || f.To == "" {
+				t.Errorf("%s %+v", o.Name, f)
+			}
+		}
+	}
+	// The own names of one namespace are the texts of another one, and that is a difference in a label.
+	if words := besides(t, Key{Namespace: "staging", Name: "x"}, Key{Namespace: "production", Name: "x"}, app("x", "staging", "1", "x"), app("x", "production", "1", "x")); !strings.Contains(words, "labels.place") {
+		t.Errorf("%q", words)
+	}
+}
+
+// A label is a setting unless its name says that it is a name. `Same` must not hide one.
+func TestALabelThatChoosesSomethingIsADifference(t *testing.T) {
+	const object = `apiVersion: apps/v1
+kind: Deployment
+metadata: {name: x, labels: {%[2]s: %[1]s}}
+spec: {selector: {matchLabels: {a: b}}, template: {metadata: {labels: {a: b}}}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: other}
+spec: {selector: {matchLabels: {%[2]s: %[1]s}}, template: {metadata: {labels: {%[2]s: %[1]s}}}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: x}
+spec: {selector: {%[2]s: %[1]s}}
+`
+	of := func(name, label string) map[string]any {
+		return map[string]any{"manifest": fmt.Sprintf(object, name, label)}
+	}
+	for _, names := range [][2]string{{"blue", "green"}, {"staging", "production"}} {
+		a, b := Key{Namespace: "one", Name: names[0]}, Key{Namespace: "one", Name: names[1]}
+		for _, label := range []string{"color", "tier", "environment", "istio.io/rev", "frobnicate", "topology.kubernetes.io/zone", "app.kubernetes.io/component", "app.kubernetes.io/version", "apps", "Name"} {
+			if got := beside(t, a, b, of(names[0], label), of(names[1], label)); got.Differs != 3 || got.Own.Count != 0 {
+				t.Errorf("%s of %v: %d objects differ, %d own names", label, names, got.Differs, got.Own.Count)
+			}
+		}
+		for _, label := range []string{"app", "name", "instance", "release", "app.kubernetes.io/name", "app.kubernetes.io/instance"} {
+			if got := beside(t, a, b, of(names[0], label), of(names[1], label)); got.Differs != 0 || got.Own.Count != 4 {
+				t.Errorf("%s of %v: %d objects differ, %d own names", label, names, got.Differs, got.Own.Count)
+			}
+		}
+	}
+}
+
+// Some templates draw the name of a hook each time. It is one hook all the same, and has the name of its own release.
+func TestAHookWithADrawnNameKeepsItInItsColumn(t *testing.T) {
+	of := func(name, image string) map[string]any {
+		return map[string]any{"hooks": []any{map[string]any{"name": name, "kind": "Pod", "path": "web/templates/test.yaml", "events": []any{"test"},
+			"manifest": "apiVersion: v1\nkind: Pod\nmetadata: {name: " + name + ", annotations: {helm.sh/hook: test}}\nspec: {containers: [{name: x, image: '" + image + "'}]}\n"}}}
+	}
+	got := beside(t, Key{Namespace: "pay", Name: "web"}, Key{Namespace: "shop", Name: "web"}, of("web-test-bbbbb", "x:1"), of("web-test-ccccc", "x:2"))
+	if len(got.Objects) != 1 || got.Objects[0].Was != "web-test-bbbbb" || got.Objects[0].Name != "web-test-ccccc" || got.Differs != 1 {
+		t.Errorf("%+v", got.Objects)
 	}
 }

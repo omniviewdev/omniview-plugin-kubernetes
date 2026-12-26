@@ -17,6 +17,12 @@ type spot struct {
 	of func(one, other map[string]any) *spot
 }
 
+// stands is a text of the first release with the name of the second one in the place of its own, as a word between dashes.
+func (c *counterparts) stands(text string) string {
+	words := strings.Split("-"+text+"-", "-"+c.one.Name+"-")
+	return strings.Trim(strings.Join(words, "-"+c.other.Name+"-"), "-")
+}
+
 type spots = map[string]*spot
 
 func in(fields spots) *spot { return &spot{fields: fields} }
@@ -70,8 +76,10 @@ var ownKinds, ownMetadata = func() (map[[2]string]*spot, *spot) {
 			return found && other == c.other.Name+rest && (rest == "" || rest[0] == '-')
 		}}
 
-		// The labels that say of which release an object is. A chart chooses all others.
-		labels      = in(spots{"app.kubernetes.io/instance": release, "release": release})
+		// The labels that name an app, often with the name of its release in them. Any other one is a setting: `color: blue` can choose
+		// where something runs, also where a release is called blue.
+		names       = &spot{own: func(c *counterparts, one, other string) bool { return c.stands(one) == other }}
+		labels      = in(spots{"app.kubernetes.io/name": names, "app.kubernetes.io/instance": names, "app": names, "name": names, "instance": names, "release": names})
 		annotations = in(spots{"meta.helm.sh/release-name": release, "meta.helm.sh/release-namespace": namespace})
 		chosen      = under("matchLabels", labels)
 

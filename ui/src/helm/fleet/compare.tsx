@@ -115,7 +115,7 @@ function Pair({ plugin, fleet, rows, health, one, other }: CompareProps & { read
 
 type DifferencesProps = { readonly found: Beside; readonly titles: readonly [string, string]; readonly now: string; readonly gaps: readonly [Gap | 'reading' | undefined, Gap | 'reading' | undefined]; readonly connect: Fleet['connect']; readonly retry: () => void };
 function Differences({ found, titles, now, gaps, connect, retry }: DifferencesProps) {
-  const [refused, refuse] = useState<string>(), { last } = found, missing = gaps.flatMap((gap, at) => gap && gap !== 'reading' ? [{ ...gap, title: titles[at] }] : []);
+  const [refused, refuse] = useState<string>(), [names, showNames] = useState(false), { last } = found, missing = gaps.flatMap((gap, at) => gap && gap !== 'reading' ? [{ ...gap, title: titles[at] }] : []);
   const press = (id: string) => { refuse(undefined); void connect(id).then(answer => { if (!answer.ok && !answer.cancelled) refuse(answer.reason); }); };
   const lines = <>
     {missing.map(({ title, face: word, away }) => { const busy = !!away && (away.connection.busy !== undefined || away.connection.state === 'connecting');
@@ -124,17 +124,18 @@ function Differences({ found, titles, now, gaps, connect, retry }: DifferencesPr
     {missing.length === 0 && found.state === 'failed' && <Stack direction="row" align="center" gap={12}><Status role="error">{found.why}</Status><Button size="row" onClick={retry}>Retry</Button></Stack>}
   </>, told = missing.length > 0 || found.state === 'failed';
   if (!last) return <SectionCard title="Differences" pad={told}>{told ? <Stack gap={8}>{lines}</Stack> : <LoadingBody label="Differences" columns={3} />}</SectionCard>;
-  const { change, ownNames, at } = last, values = valueOf(change.values), objects = change.objects && valueOf(change.objects);
+  const { change, own, at } = last, values = valueOf(change.values), objects = change.objects && valueOf(change.objects);
   const partial = !values || !objects || objects.unidentified || change.withheld, old = found.state !== 'ready';
-  const meta = [old && `${age(at, now)} ago`, values && `Values ${amount(values.settings)}`, objects && `Objects ${amount(objects.added + objects.removed + objects.differs)}`, ownNames > 0 && plural(ownNames, 'own name')].filter(Boolean).join(' · ');
-  return <SectionCard title="Differences" meta={meta} actions={<>{found.state === 'reading' && <Status role="progress" motion="auto">Comparing</Status>}{missing.length === 0 && <IconButton size="row" icon="refresh" label="Compare again" onClick={retry} />}{objects && <Marks added={objects.added} changed={objects.differs} removed={objects.removed} />}</>}>
+  const meta = [old && `${age(at, now)} ago`, values && `Values ${amount(values.settings)}`, objects && `Objects ${amount(objects.added + objects.removed + objects.differs)}`].filter(Boolean).join(' · ');
+  return <SectionCard title="Differences" meta={meta} actions={<>{found.state === 'reading' && <Status role="progress" motion="auto">Comparing</Status>}{missing.length === 0 && <IconButton size="row" icon="refresh" label="Compare again" onClick={retry} />}{own.count > 0 && <Button size="row" variant="ghost" pressed={names} onClick={() => { showNames(!names); }}>{plural(own.count, 'own name')}</Button>}{objects && <Marks added={objects.added} changed={objects.differs} removed={objects.removed} />}</>}>
     {(told || partial) && <Stack pad={12} gap={8}>
       {lines}
       {!values && <Stack direction="row" gap={8}><Text>Values</Text><Unknown word why={change.values.state === 'unknown' ? change.values.reason : undefined} /></Stack>}
       {(!objects || objects.unidentified) && <Stack direction="row" gap={8}><Text>Objects</Text><Unknown word why={!objects && change.objects?.state === 'unknown' ? change.objects.reason : 'Some documents were not compared'} /></Stack>}
       {change.withheld && <Status role="attention">Values withheld</Status>}
     </Stack>}
-    {isSame(change) ? <Stack pad={12}><Status role="healthy">Same</Status></Stack> : <PlaceTable change={change} titles={titles} />}
+    {isSame(change) && <Stack pad={12}><Status role="healthy">Same</Status></Stack>}
+    {(!isSame(change) || names) && <PlaceTable change={change} titles={titles} own={{ ...own, open: names }} />}
   </SectionCard>;
 }
 
