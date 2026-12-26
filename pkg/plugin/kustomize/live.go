@@ -28,10 +28,18 @@ type Cluster interface {
 	Resolve(ctx context.Context, apiVersion, kind string) (cluster.Served, error)
 	// Body asks the cluster for one whole object, in this version of its kind.
 	Body(ctx context.Context, apiVersion string, ref cluster.Ref) (*unstructured.Unstructured, error)
-	// Lacks answers a function that says whether the kind has no such field, by the schema of the cluster. [] is an item of a list.
-	Lacks(ctx context.Context, apiVersion, kind string) (func(path []string) bool, error)
+	// Schema is what the cluster says of the fields of a kind.
+	Schema(ctx context.Context, apiVersion, kind string) (KindSchema, error)
 	// Namespaces are the names of all of them.
 	Namespaces(ctx context.Context) ([]string, error)
+}
+
+// KindSchema is the schema of one kind. [] is an item of a list.
+type KindSchema interface {
+	// Lacks says whether the kind has no such field.
+	Lacks(path []string) bool
+	// Fills says that the server writes this value where nobody gives one.
+	Fills(path []string, value any) bool
 }
 
 const (
@@ -274,11 +282,11 @@ func (l *looking) look(ctx context.Context, b built, ref liveRef) LiveObject {
 		all := differences(tells, b, stated, other)
 		out.Renamed = len(all.fields)+all.more > len(list.fields)+list.more
 	}
-	applied := lastApplied(found)
+	applied := manifests.LastApplied(found.Object)
 	if applied != nil {
 		applied, _ = l.names.cut(applied, false)
 	}
-	extra := extras(tells, b, stated, is, applied, manifests.WritersOf(found.Object))
+	extra := extras(tells, b, stated, is, applied, manifests.WritersOf(found.Object), l.defaultsOf(ctx, b))
 	slips, unlisted, checked := l.slips(ctx, b, stated, live)
 	switch {
 	case len(slips)+len(out.Fields)+out.More != 0 || out.Renamed || extra.goes:
@@ -310,10 +318,10 @@ func differences(masker manifests.Masker, b built, stated, is map[string]any) fi
 }
 
 // extras are what only the cluster has.
-func extras(masker manifests.Masker, b built, stated, is, applied map[string]any, writers []manifests.Writer) fieldsFound {
+func extras(masker manifests.Masker, b built, stated, is, applied map[string]any, writers []manifests.Writer, defaults manifests.Defaults) fieldsFound {
 	left := maxObjectFields
 	list := manifests.NewThreeList(maxObjectFields, &left)
-	masker.CompareMore(&list, b.id(), stated, is, applied, writers)
+	masker.CompareMore(&list, b.id(), stated, is, applied, writers, defaults)
 	return foundIn(list)
 }
 
@@ -514,16 +522,13 @@ func numberIn(req resource.ActionRequest, name string) (int, error) {
 	return number, nil
 }
 
-// lastApplied is what kubectl keeps in an annotation of what it applied. It holds the values of a Secret, and is only compared here.
-func lastApplied(object *unstructured.Unstructured) map[string]any {
-	var fields map[string]any
-	text := object.GetAnnotations()["kubectl.kubernetes.io/last-applied-configuration"]
-	decoder := json.NewDecoder(strings.NewReader(text))
-	decoder.UseNumber()
-	if text == "" || decoder.Decode(&fields) != nil || fields == nil {
-		return nil
+// defaultsOf reads the schema only when there is a field to ask about.
+func (l *looking) defaultsOf(ctx context.Context, b built) manifests.Defaults {
+	read := sync.OnceValues(func() (KindSchema, error) { return l.from.Schema(ctx, b.APIVersion, b.Kind) })
+	return func(path []string, value any) bool {
+		kind, err := read()
+		return err == nil && kind.Fills(path, value)
 	}
-	return manifests.Normal(fields)
 }
 
 // slip is a field of the files that the live object does not have at all.
@@ -547,13 +552,13 @@ func (l *looking) slips(ctx context.Context, b built, stated, live map[string]an
 	if len(found) == 0 {
 		return fields, 0, true
 	}
-	lacks, err := l.from.Lacks(ctx, b.APIVersion, b.Kind)
+	kind, err := l.from.Schema(ctx, b.APIVersion, b.Kind)
 	if err != nil {
 		return fields, 0, !slices.ContainsFunc(found, func(s slip) bool { return s.lost })
 	}
 	for _, s := range found {
 		switch {
-		case !lacks(s.path):
+		case !kind.Lacks(s.path):
 		case len(fields) == maxObjectFields:
 			more++
 		default:

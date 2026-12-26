@@ -82,6 +82,6 @@ describe('an entry', () => {
 });
 
 it.each([
-  [{ change: 'goes', hidden: true }, 'Removed by apply'], [{ change: 'kept', hidden: true, by: 'flux' }, 'Kept · applied by flux'], [{ change: 'goes', hidden: false, to: '3' }, 'Removed by apply'], [{ change: 'onlyLive', hidden: true }, 'Only in the cluster'], [{ change: 'onlyLive', hidden: false, to: 'x' }, 'Only here: x'],
+  [{ change: 'goes', hidden: true }, 'Removed by apply'], [{ change: 'kept', hidden: true, by: 'flux' }, 'Kept · applied by flux'], [{ change: 'kept', hidden: true }, 'Kept'], [{ change: 'goes', hidden: false, to: '3' }, 'Removed by apply'], [{ change: 'onlyLive', hidden: true }, 'Only in the cluster'], [{ change: 'onlyLive', hidden: false, to: 'x' }, 'Only here: x'],
   [{ change: 'more', hidden: true }, 'Has more'], [{ change: 'unknown', hidden: true }, 'Unknown field'], [{ change: 'changed', hidden: false, to: '3' }, undefined], [{ change: 'invented', hidden: true }, undefined],
 ])('a field %j of a cluster is %s', (field, word) => { expect(liveSaid(field)).toBe(word); });

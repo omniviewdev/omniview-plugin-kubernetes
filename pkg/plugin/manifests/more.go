@@ -15,19 +15,22 @@ const (
 	OnlyLive = "onlyLive"
 	// Goes is one that the files had before, so that an apply takes it away.
 	Goes = "goes"
-	// Kept is one that another tool applied, so that an apply of a person leaves it. By is that tool.
+	// Kept is one that an apply leaves: another tool applied it, which By names, or it came from the stringData of a Secret.
 	Kept = "kept"
 	// HasMore is a place of which only that is told: something in it is not in the files.
 	HasMore = "more"
 )
 
 // CompareMore adds what only the live object has, with who wrote it last. The defaults of the API server and what its controllers
-// write are none, as far as they are known here (server.go). Of a kind that is not built in nobody knows them, so all of it counts.
+// write are none, as far as they are known here (server.go). Those of a kind that is not of Kubernetes come from defaults, its schema.
 //
 // applied is what was applied last, as kubectl keeps it with the object, or nil. It says what goes. So do the owners of
 // a field, when kubectl applied it and nobody else owns it: the server keeps a field for as long as it has an owner. Without either nobody knows.
-func (m Masker) CompareMore(out *ThreeList, object Object, stated, is, applied map[string]any, writers []Writer) {
-	w := moreWalk{threeWalk: threeWalk{Masker: m, out: out}, builtin: object.builtin(), applied: missing{}}
+func (m Masker) CompareMore(out *ThreeList, object Object, stated, is, applied map[string]any, writers []Writer, defaults Defaults) {
+	w := moreWalk{threeWalk: threeWalk{Masker: m, out: out}, builtin: object.builtin(), applied: missing{}, object: object, files: stated, live: is}
+	if w.fills = serverFills[object.group()+"/"+object.Kind]; w.fills == nil && !object.ofKubernetes() {
+		w.defaults = defaults
+	}
 	if applied != nil {
 		w.applied = applied
 	}
@@ -38,6 +41,11 @@ func (m Masker) CompareMore(out *ThreeList, object Object, stated, is, applied m
 type moreWalk struct {
 	threeWalk
 	builtin bool
+	object  Object
+	// files and live are the whole objects, and above is the group that has the one of the walk.
+	files, live, above map[string]any
+	fills              places
+	defaults           Defaults
 	// applied is what was applied at this place, and traced says that somebody kept that for the object.
 	applied any
 	traced  bool
@@ -45,10 +53,12 @@ type moreWalk struct {
 	anchor string
 	// words are the names on the way from the top, without those of items.
 	words []string
+	// place is the same with [] for each item.
+	place []string
 }
 
 func (w moreWalk) into(name string) moreWalk {
-	w.words = append(slices.Clone(w.words), name)
+	w.words, w.place = append(slices.Clone(w.words), name), append(slices.Clone(w.place), name)
 	group, _ := w.applied.(map[string]any)
 	w.applied = member(group, name)
 	return w
@@ -57,6 +67,7 @@ func (w moreWalk) into(name string) moreWalk {
 func (w moreWalk) maps(path string, r *rule, stated, is map[string]any, by []authored, depth int) {
 	for _, name := range SortedNames(is) {
 		next, below, at := w.into(name), w.field(r, name), join(path, name)
+		fills, chosen := false, false
 		if next.anchor == "" && (r == nil || !r.names(name)) && (!w.builtin || !Tellable(name)) {
 			if next.anchor = path; r != nil && r.free {
 				next.anchor = join(path, hiddenName)
@@ -67,11 +78,12 @@ func (w moreWalk) maps(path string, r *rule, stated, is map[string]any, by []aut
 		}
 		value, known := stated[name]
 		if !known || value == nil {
-			if !w.written(next.words, is[name], stated, is) {
+			if fills, chosen = next.written(is[name], is); !fills || chosen && next.applied != any(missing{}) {
 				next.add(at, below, is[name], w.member(by, name), depth+1)
 			}
 			continue
 		}
+		next.above = is
 		next.compare(at, below, value, is[name], w.member(by, name), depth+1)
 	}
 }
@@ -93,6 +105,8 @@ func (w moreWalk) compare(path string, r *rule, stated, is any, by []authored, d
 }
 
 func (w moreWalk) items(path string, r *rule, stated, is []any, by []authored, depth int) {
+	token := w.token
+	w.place = append(slices.Clone(w.place), "[]")
 	keys := []string{"name"}
 	if r != nil && len(r.keys) != 0 {
 		keys = r.keys
@@ -123,7 +137,7 @@ func (w moreWalk) items(path string, r *rule, stated, is []any, by []authored, d
 		at, item := path+"["+label+"]", have[key]
 		if asked[key] != nil {
 			w.compare(at, r.item(), asked[key], item, w.item(by, item), depth+1)
-		} else if !ofToken(key, item) {
+		} else if !token(item) {
 			w.add(at, r.item(), item, w.item(by, item), depth+1)
 		}
 	}
@@ -152,6 +166,8 @@ func (w moreWalk) add(path string, r *rule, value any, by []authored, depth int)
 	}
 	last, change := lastOf(by), ""
 	switch {
+	case w.applied == any(stays{}):
+		change, last.Name = Kept, ""
 	case w.applied != any(missing{}) || len(by) == 1 && by[0].by.Applies == kubectl:
 		change = Goes
 	case len(by) == 1 && by[0].by.Applies != "":
@@ -171,6 +187,31 @@ func (w moreWalk) add(path string, r *rule, value any, by []authored, depth int)
 	f.Unsure = !w.traced
 	f.Change = cmp.Or(change, OnlyLive)
 	w.out.add(f)
+}
+
+// stays stands for a key that kubectl applied as stringData. The server does not keep that, so that kubectl takes nothing away.
+type stays struct{}
+
+// LastApplied is what kubectl keeps in an annotation of what it applied. It holds the values of a Secret, and is only good for CompareMore.
+func LastApplied(object map[string]any) map[string]any {
+	text := plainText(valueAt(object, "metadata", "annotations", "kubectl.kubernetes.io/last-applied-configuration"))
+	decoder := json.NewDecoder(strings.NewReader(text))
+	decoder.UseNumber()
+	var fields map[string]any
+	if text == "" || decoder.Decode(&fields) != nil || fields == nil {
+		return nil
+	}
+	texts, _ := fields["stringData"].(map[string]any)
+	before, _ := fields["data"].(map[string]any)
+	fields = Normal(fields)
+	if data, ok := fields["data"].(map[string]any); ok && plainText(fields["kind"]) == "Secret" {
+		for name := range texts {
+			if before[name] == nil {
+				data[name] = stays{}
+			}
+		}
+	}
+	return fields
 }
 
 // nothing is a value that an API server also writes for a field that nobody set.
