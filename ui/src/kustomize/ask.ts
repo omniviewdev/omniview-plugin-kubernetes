@@ -19,16 +19,16 @@ export async function ask<T>(plugin: string, action: string, input: Input, read:
     await paused(signal);
   }
 }
-/** The answer to one question. The one before stays while a person has it asked again (`turn`), and goes with another question. */
-export function useAnswer<T>(plugin: string, action: string, input: Input | undefined, read: (body: unknown) => T | undefined, turn: unknown): Answer<T> & { readonly reading: boolean; /** The newest answer to it that there was, also when a later try fails. */ readonly last?: T | undefined } {
+/** The answer to one question. The one before stays while a person has it asked again (`turn`), and goes with another question. While it is `paused` nothing is asked. */
+export function useAnswer<T>(plugin: string, action: string, input: Input | undefined, read: (body: unknown) => T | undefined, turn: unknown, paused = false): Answer<T> & { readonly reading: boolean; /** The newest answer to it that there was, also when a later try fails. */ readonly last?: T | undefined } {
   const key = input && JSON.stringify(input), asked = useMemo(() => key ? { key, turn } : undefined, [key, turn]), [held, hold] = useState<{ readonly of: { readonly key: string }; readonly answer: Answer<T>; readonly last?: T | undefined }>();
   useEffect(() => {
-    if (!asked) return;
+    if (!asked || paused) return;
     const controller = new AbortController(), { signal } = controller;
     void ask(plugin, action, JSON.parse(asked.key) as Input, read, signal).then(answer => { if (!signal.aborted) hold(before => ({ of: asked, answer, last: answer.value ?? (before?.of.key === asked.key ? before.last : undefined) })); });
     return () => { controller.abort(); };
-  }, [plugin, action, asked, read]);
-  return { ...(held && held.of.key === key ? held.answer : undefined), last: held && held.of.key === key ? held.last : undefined, reading: asked !== undefined && held?.of !== asked };
+  }, [plugin, action, asked, read, paused]);
+  return { ...(held && held.of.key === key ? held.answer : undefined), last: held && held.of.key === key ? held.last : undefined, reading: !paused && asked !== undefined && held?.of !== asked };
 }
 /** A number that grows when a person comes back to the window: the settings are in another one. */
 export function useReturns(): number {

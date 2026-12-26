@@ -232,7 +232,7 @@ func (w *work) one(k *kustomization, t *task, out *came) {
 func (w *work) pick(objects []built, wanted Object, k *kustomization, out *made) {
 	var found []built
 	for _, b := range objects {
-		if b.id() == wanted.id() && (wanted.File == "" || b.File == wanted.File) {
+		if b.id() == wanted.id() && (wanted.File == "" || b.File == wanted.File) && (wanted.At == 0 || b.At == wanted.At) {
 			found = append(found, b)
 		}
 	}

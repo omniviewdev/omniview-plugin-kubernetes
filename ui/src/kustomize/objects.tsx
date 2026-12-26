@@ -20,8 +20,8 @@ type Props = { readonly plugin: string; readonly folder: string; readonly path: 
 type At = Pick<Props, 'plugin' | 'folder' | 'path' | 'turn'>;
 /** The YAML of one object as it is rendered. It is rendered again for this, because nobody keeps a rendered Secret. */
 function useYaml({ plugin, folder, path, turn }: At, object: KubeObject | undefined) {
-  const { apiVersion = '', kind = '', namespace, name = '', file } = object ?? {};
-  return useAnswer(plugin, 'kustomize.object', object && { folder, path, apiVersion, kind, name, ...(namespace ? { namespace } : {}), ...(file ? { file } : {}) }, textIn, turn);
+  const { apiVersion = '', kind = '', namespace, name = '', file, at } = object ?? {};
+  return useAnswer(plugin, 'kustomize.object', object && { folder, path, apiVersion, kind, name, ...(namespace ? { namespace } : {}), ...(file ? { file } : {}), ...(at ? { at } : {}) }, textIn, turn);
 }
 const Told = ({ hidden, cut }: { readonly hidden: number; readonly cut: boolean }) => (hidden > 0 || cut) && <span className={styles.line}>{hidden > 0 && <><Masked label="Hidden values" count={hidden} /><Text tone="muted">{`${hidden} hidden`}</Text></>}{cut && <Text tone="muted">Cut</Text>}</span>;
 const NotRead = ({ value, fault }: Pick<ReturnType<typeof useYaml>, 'value' | 'fault'>) => <Notice tone="warning" live="status" title={value?.problems[0] ? verdictOf(value.problems[0].code).word : fault ?? 'Not read'} />;
@@ -38,12 +38,13 @@ function Yaml({ object, close, ...at }: At & { readonly object: KubeObject; read
 }
 
 /** One object of two results. A side is left out where the object is not in that one. */
-export function YamlOfBoth({ from, to, before, after, close, ...at }: Omit<At, 'path'> & { readonly from: string; readonly to: string; readonly before?: KubeObject | undefined; readonly after?: KubeObject | undefined; readonly close: () => void }) {
+export function YamlOfBoth({ from, to, before, after, differs, close, ...at }: Omit<At, 'path'> & { /** A value differs that no side tells, so the texts can be the same. */ readonly differs: boolean; readonly from: string; readonly to: string; readonly before?: KubeObject | undefined; readonly after?: KubeObject | undefined; readonly close: () => void }) {
   const old = useYaml({ ...at, path: from }, before), now = useYaml({ ...at, path: to }, after), sides = [...(before ? [old] : []), ...(after ? [now] : [])], failed = sides.find(side => !side.reading && side.value?.text === undefined);
   const object = (after ?? before)!, label = `YAML of ${titleOf(object)}`, uri = `kustomize:/${at.folder}/${from}/${to}/${objectKey(object)}`, ready = sides.every(({ value }) => value?.text !== undefined);
   return <InspectorPanel title={object.name} icon="file-code" meta={[object.kind, object.namespace].filter(Boolean).join(' · ')} onClose={close}>
     <div className={styles.yaml}>
       <Told hidden={Math.max(...sides.map(({ value }) => value?.hidden ?? 0))} cut={sides.some(({ value }) => value?.cut)} />
+      {differs && <Text tone="muted">Hidden value differs</Text>}
       {failed ? <NotRead value={failed.value} fault={failed.fault} /> : !ready ? <LoadingBody label="YAML" columns={1} />
         : <div className={styles.editor}>{before && after ? <DiffEditor uri={uri} language="yaml" layout="inline" accessibleLabel={label} original={old.value!.text!} modified={now.value!.text!} /> : <CodeEditor uri={uri} language="yaml" readOnly wrap value={sides[0].value!.text!} accessibleLabel={label} />}</div>}
     </div>

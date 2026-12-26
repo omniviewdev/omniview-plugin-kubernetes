@@ -457,6 +457,33 @@ func TestANameThatLooksGeneratedIsItsOwn(t *testing.T) {
 	}
 }
 
+func TestTwoOfOneHiddenNameInOneFileAreToldApart(t *testing.T) {
+	const secrets = "apiVersion: v1\nkind: Secret\nmetadata: {name: login-2456789bcd}\ndata: {one: YQ==}\n---\napiVersion: v1\nkind: Secret\nmetadata: {name: login-kb2dtgh5mk}\ndata: {%s: YQ==}\n"
+	dir := folderOf(t, map[string]string{
+		"a/kustomization.yaml": "resources: [all.yaml]\n", "a/all.yaml": fmt.Sprintf(secrets, "two"),
+		"b/kustomization.yaml": "resources: [../a]\nnamespace: b\npatches:\n- target: {kind: Secret, name: login-kb2dtgh5mk}\n  patch: '[{\"op\": \"add\", \"path\": \"/data/three\", \"value\": \"YQ==\"}]'\n",
+	})
+	out, _ := do(t, dir, request{Do: askResult, Path: "a"})
+	if len(out.Objects) != 2 || out.Objects[0].At != 1 || out.Objects[1].At != 2 {
+		t.Fatalf("%+v", out.Objects)
+	}
+	for i, want := range []string{"one: ", "two: "} {
+		if one, text := do(t, dir, request{Do: askObject, Path: "a", Object: out.Objects[i]}); one.Object == nil || !strings.Contains(text, want) {
+			t.Error(text)
+		}
+	}
+	// Each side says which one it is there.
+	compared, text := do(t, dir, request{Do: askCompare, Path: "a", To: "b"})
+	if compared.Change == nil || len(compared.Change.Changed) != 2 {
+		t.Fatal(text)
+	}
+	for _, c := range compared.Change.Changed {
+		if c.Was == nil || c.At == 0 || c.Was.At != c.At {
+			t.Errorf("%+v", c)
+		}
+	}
+}
+
 // A mark that a patch carries would say that its target is another object.
 func TestAPatchCarriesNoMark(t *testing.T) {
 	dir := folderOf(t, map[string]string{

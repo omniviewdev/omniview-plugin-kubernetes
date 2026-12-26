@@ -254,7 +254,7 @@ it('opens nothing else when the one that was asked for is gone', async () => {
   cleanup();
   answers['kustomize.read'] = { ...usual()['kustomize.read'] as object, cut: true };
   await show({ folder: 'f1', path: 'renamed' });
-  expect(said()).toContain('Not in the first 3');
+  expect(said()).toContain('Not seen');
 });
 
 it('says why all of them could not be explained, and asks for one again when it is closed', async () => {
@@ -316,7 +316,9 @@ it('says each field with both values, and an object that nobody knows apart', as
   expect(row('Ingress/web').textContent).toMatch(/–Only here$/);
   const seed = row('Job/seed');
   expect(seed.querySelector('[aria-label="Added"], [aria-label="Removed"]')).toBeNull();
-  expect(seed.textContent).toMatch(/Unknown–$/);
+  const [here, there] = [...seed.querySelectorAll('td')].slice(-2);
+  expect(here.textContent).toBe('Here');
+  expect(there.textContent).toContain('Unknown');
 });
 
 it('opens the YAML of an object in both, each under the name it has there', async () => {
@@ -338,6 +340,7 @@ it('claims no difference and no sameness when one of the two has no result', asy
   const page = await show(compare);
   expect(said()).toContain('Unknown');
   expect(said()).toContain('Remote base');
+  expect(said()).toContain('prod · Remote base');
   expect(said()).not.toMatch(/No differences|\d same/);
   await press('Open');
   expect(page.params()).toEqual({ folder: 'f1', path: 'prod' });
@@ -380,4 +383,51 @@ it('says a namespace that all have in common once, and never calls those the sam
   expect(said()).toContain('2 same but for namespace');
   expect(said()).toContain('0 same');
   expect(said()).not.toMatch(/No differences|metadata\.namespace/);
+});
+
+it('says that a hidden value differs where both texts are the same', async () => {
+  answers['kustomize.compare'] = { problems: [], change: { same: 0, changed: [{ ...object('Secret', 'login'), fields: [{ path: 'data.password', change: 'changed', hidden: true }] }, { ...object('Service', 'web'), fields: [{ path: 'spec.type', change: 'changed', hidden: false, from: 'a', to: 'b' }] }] } };
+  await show(compare);
+  fireEvent.click(row('Secret/login').querySelector('td')!);
+  await settle();
+  expect(said()).toContain('Hidden value differs');
+  fireEvent.click(row('Service/web').querySelector('td')!);
+  await settle();
+  expect(said()).not.toContain('Hidden value differs');
+});
+
+it('opens the right one of two that have one name', async () => {
+  const twin = (at: number) => ({ ...object('Secret', 'login-<hidden>'), file: 'base/all.yaml', at });
+  answers['kustomize.compare'] = { problems: [], change: { same: 0, added: [twin(1), twin(2)] } };
+  await show(compare);
+  fireEvent.click([...document.querySelectorAll('tr')].filter(item => item.textContent.includes('Secret/login'))[1].querySelector('td')!);
+  await settle();
+  expect(of('kustomize.object')).toMatchObject([{ path: 'prod', file: 'base/all.yaml', at: 2 }]);
+});
+
+it('says the fault of a base that both use once, for both', async () => {
+  const problem = { code: 'target', file: 'base/kustomization.yaml', field: 'patches', index: 0 };
+  answers['kustomize.compare'] = { problems: [problem, problem] };
+  await show(compare);
+  expect(said().match(/No match/g)).toHaveLength(1);
+  expect(said()).toContain('base, prod · No match');
+});
+
+it('stops a refresh and keeps what it had, and never says that one is gone from a folder it did not read whole', async () => {
+  answers['kustomize.compare'] = { problems: [], change: differs };
+  await show(compare);
+  answers['kustomize.compare'] = () => new Promise(() => undefined);
+  await press('Refresh');
+  await press('Stop');
+  expect(asked.findLast(({ action }) => action === 'kustomize.compare')?.signal?.aborted).toBe(true);
+  expect(said()).toContain('9 same');
+  expect(said()).toContain('Stopped');
+  cleanup();
+  answers['kustomize.read'] = { ...usual()['kustomize.read'] as object, cut: true };
+  await show({ ...compare, to: 'beyond' });
+  expect(said()).toContain('Not seen');
+  cleanup();
+  answers['kustomize.read'] = { ...usual()['kustomize.read'] as object, problems: [{ code: 'unreadable', file: 'payments', index: 0 }] };
+  await show({ folder: 'f1', path: 'payments/app' });
+  expect(said()).toContain('Not seen');
 });

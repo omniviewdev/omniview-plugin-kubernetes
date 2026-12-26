@@ -11,7 +11,7 @@ import { ObjectList } from './objects';
 import { Problems } from './problems';
 import { useSteps } from './steps';
 import { between, groupId, nodesOf, placeOf } from './tree';
-import { factsOf, usersWord, verdictOf } from './says';
+import { absentWord, factsOf, usersWord, verdictOf } from './says';
 import { choicesOf, roleWords } from './words';
 
 type Params = Readonly<Record<string, string | undefined>>;
@@ -69,9 +69,9 @@ function FolderView({ context, folder }: PageProps & { readonly folder: Folder }
   // The same one can stand in more places. The one that was pressed is it for as long as it is there.
   const selected = item && (place?.endsWith(between + item.path) && !words.trim() ? place : placeOf(item));
   const change = (next: Params) => { setParams(written({ ...params, ...next })); }, choose = (path: string) => { change({ path, tab: params.tab, object: undefined }); };
-  const comparable = items?.filter(({ role }) => role !== 'component') ?? [];
-  if (params.view === 'compare' && items?.length) return <Compare context={context} folder={folder} items={comparable} turn={turn} refresh={refresh} />;
-  const problems = tree?.problems ?? [], facts = tree && factsOf(tree.items, tree.cut, problems.length).map(text => ({ text }));
+  const problems = tree?.problems ?? [], whole = !tree?.cut && !problems.length, comparable = items?.filter(({ role }) => role !== 'component') ?? [];
+  if (params.view === 'compare' && items?.length) return <Compare context={context} folder={folder} items={items} comparable={comparable} whole={whole} turn={turn} refresh={refresh} />;
+  const facts = tree && factsOf(tree.items, tree.cut, problems.length).map(text => ({ text }));
   return <ViewFrame label={folder.name} fill resetKey={folder.id} header={<PageHeader title={folder.name} tile={{ icon: 'layers', tone: 'blue' }} path={[{ label: 'Kustomize', onSelect: () => { context.openPage?.({ page: KUSTOMIZE_PAGE, params: {} }); } }, { label: folder.name }]} facts={facts}
     commands={{ secondary: [...(comparable.length > 1 ? [{ id: 'compare', label: 'Compare…', icon: 'git-compare' as const, onSelect: () => { setParams(written({ folder: folder.id, view: 'compare', path: item && item.role !== 'component' ? item.path : undefined }), { history: 'push' }); } }] : []), { id: 'refresh', label: 'Refresh', icon: 'refresh', busy: reading && items !== undefined, onSelect: refresh }] }} />}>
     {problems.length > 0 && !items?.length ? <EmptyState icon="triangle-alert" title={verdictOf(problems[0].code).word} action={{ label: 'Retry', icon: 'refresh', onSelect: refresh }} />
@@ -84,7 +84,7 @@ function FolderView({ context, folder }: PageProps & { readonly folder: Folder }
           {(tree.cut || problems.length > 0 || fault) && <div className={styles.foot}>{fault && <Status role="attention">Not refreshed</Status>}{problems.slice(0, 3).map(({ code, file }) => <span key={file} className={styles.line}><Text>{file}</Text><Status role={verdictOf(code).role}>{verdictOf(code).word}</Status></span>)}{tree.cut && <Text tone="muted">{`First ${items.length.toLocaleString('en-US')}`}</Text>}</div>}
         </div>
         <div className={styles.pick}><Select label="Kustomization" value={item?.path ?? ''} onValueChange={choose} options={[...(item ? [] : [{ value: '', label: params.path ?? '', disabled: true }]), ...choicesOf(items, folder.name)]} /></div>
-        {item ? <Detail key={item.path} context={context} folder={folder} item={item} whole={!tree.cut && !problems.length} turn={turn} refresh={refresh} change={change} /> : <EmptyState icon="layers" title={tree.cut ? `Not in the first ${items.length.toLocaleString('en-US')}` : 'Not in this folder'} />}
+        {item ? <Detail key={item.path} context={context} folder={folder} item={item} whole={whole} turn={turn} refresh={refresh} change={change} /> : <EmptyState icon="layers" title={absentWord(whole)} />}
       </div></div>}
   </ViewFrame>;
 }
