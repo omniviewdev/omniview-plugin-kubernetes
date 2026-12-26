@@ -38,6 +38,7 @@ type Wait struct {
 	once    sync.Once
 	started bool
 	told    bool
+	unsure  bool
 }
 
 var waiting sync.Map // Key -> *Wait
@@ -70,6 +71,17 @@ func (w *Wait) Refused() {
 	})
 }
 
+// Unsure says, once, that nobody knows whether the Pod was made: its answer was lost.
+func (w *Wait) Unsure() {
+	w.once.Do(func() {
+		w.unsure = true
+		close(w.done)
+	})
+}
+
+// ErrUnsure is a yes whose Pod may have been made.
+var ErrUnsure = errors.New("nobody knows whether the Pod of the shell was made")
+
 // ErrTold is a yes that started nothing, for a reason that the terminal has said.
 var ErrTold = errors.New("the terminal has said why no shell was started")
 
@@ -80,7 +92,7 @@ func (w *Wait) Release() {
 }
 
 // Confirm gives the approved start to the terminal that waits for key, once, and answers when that terminal says what came of
-// it. Nothing was started when none waits, or when it ended first. An error is ErrTold, or a ctx that ended before the terminal said.
+// it. Nothing was started when none waits, or when it ended first. An error is ErrTold, ErrUnsure, or a ctx that ended before the terminal said.
 func Confirm(ctx context.Context, key Key, start Start) (started bool, err error) {
 	found, ok := waiting.LoadAndDelete(key)
 	if !ok {
@@ -90,8 +102,11 @@ func Confirm(ctx context.Context, key Key, start Start) (started bool, err error
 	w.answer <- Answer{Start: start, Approved: true, Asked: ctx}
 	select {
 	case <-w.done:
-		if w.told {
+		switch {
+		case w.told:
 			return false, ErrTold
+		case w.unsure:
+			return false, ErrUnsure
 		}
 		return w.started, nil
 	case <-ctx.Done():

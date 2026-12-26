@@ -19,6 +19,11 @@ var (
 	attachGrace     = 2 * time.Second
 	debugPodTimeout = 60 * time.Second
 	debugPodPoll    = 500 * time.Millisecond
+	// A create whose answer was lost can still be on its way: its Pod is looked for this long, first after lostPodPause and then ever more seldom.
+	lostPodFor   = 2 * time.Minute
+	lostPodPause = 500 * time.Millisecond
+	// lostRecordFor is how long a Pod that is not there is no proof that its create came to nothing.
+	lostRecordFor = 10 * time.Minute
 )
 
 // liveShells holds the Pods of the shells this process runs, of any window: the sweep leaves them to their deadline. Each has a

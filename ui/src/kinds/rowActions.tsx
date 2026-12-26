@@ -233,8 +233,8 @@ export function certificateRowMenu<TRow extends KindRow>(kind: KindDefinition<TR
     ...item,
     onSelect: () => {
       row.act((latest) => {
-        void decide(holder.page.plugin, latest, item.id).then((words) => {
-          if (words !== undefined) holder.ask?.({ kind: 'said', title: name, text: words });
+        void decide(holder.page.plugin, latest, item.id).then((answer) => {
+          if (answer !== undefined) holder.ask?.({ kind: 'said', title: name, text: answer.words });
         });
       });
     },

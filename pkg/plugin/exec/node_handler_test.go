@@ -798,3 +798,92 @@ func TestThePodOfAShellIsAWriteOfItsYes(t *testing.T) {
 
 	require.NoError(t, runNodeShell(t.Context(), &types.PluginContext{Context: t.Context(), PluginConfig: config}, &clients.ClientSet{KubeClient: kube}, "kind", "worker-1", nodeUID, pending, nil, attachedTab(), func() {}))
 }
+
+// The create was given up while it was on its way, and the Pod is made after the first delete found none. It is privileged, so
+// it is looked for until it is gone, and the terminal does not say that nothing was started.
+func TestAPodThatIsMadeAfterItsCreateWasGivenUpIsDeleted(t *testing.T) {
+	defer func(was time.Duration) { lostPodPause = was }(lostPodPause)
+	lostPodPause = time.Millisecond
+	for name, end := range map[string]string{"the yes ran out": "yes", "the answer was cut": "cut", "the terminal closes": "tab", "the connection ends": "connection"} {
+		t.Run(name, func(t *testing.T) {
+			records(t)
+			config := nodeShellProvider(t, customShell)
+			key := nodewait.Key{Connection: "kind", Terminal: "lost-" + end}
+			pending, ok := nodewait.Expect(key)
+			require.True(t, ok)
+			defer pending.Release()
+			generation, retire := context.WithCancel(t.Context())
+			defer retire()
+			tab, closeTab := context.WithCancel(t.Context())
+			defer closeTab()
+			yes, runOut := context.WithCancel(t.Context())
+			defer runOut()
+			var deletes atomic.Int32
+			var late *corev1.Pod
+			kube := fake.NewSimpleClientset(workerNode(corev1.ConditionTrue))
+			kube.PrependReactor("create", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
+				late = action.(clienttesting.CreateAction).GetObject().(*corev1.Pod)
+				if stop := map[string]func(){"yes": runOut, "tab": closeTab, "connection": retire}[end]; stop != nil {
+					stop()
+				}
+				return true, nil, errors.New("EOF")
+			})
+			kube.PrependReactor("delete", "pods", func(clienttesting.Action) (bool, runtime.Object, error) {
+				if deletes.Add(1) == 3 {
+					assert.NoError(t, kube.Tracker().Create(corev1.SchemeGroupVersion.WithResource("pods"), late, "omniview-shell"))
+				}
+				return false, nil, nil
+			})
+			answer := make(chan error, 1)
+			go func() {
+				_, err := nodewait.Confirm(yes, key, nodewait.Start{Image: "alpine:3.22", Namespace: "omniview-shell"})
+				answer <- err
+			}()
+			r, w, err := os.Pipe()
+			require.NoError(t, err)
+
+			require.NoError(t, runNodeShell(generation, &types.PluginContext{Context: tab, PluginConfig: config}, &clients.ClientSet{KubeClient: kube}, "kind", "worker-1", nodeUID, pending, w, attachedTab(), func() {}))
+
+			require.NoError(t, w.Close())
+			shown, err := io.ReadAll(r)
+			require.NoError(t, err)
+			assert.Contains(t, string(shown), "May have started · "+late.Name+" · omniview-shell")
+			assert.NotContains(t, string(shown), "Not started")
+			assert.NotContains(t, string(shown), "No Node shell was started")
+			assert.NotContains(t, string(shown), "Did not start")
+			FinishNodeShells(t.Context())
+			assert.Empty(t, podNames(t, kube))
+			assert.GreaterOrEqual(t, deletes.Load(), int32(3))
+			assert.Empty(t, recordedNames(t))
+			if end == "cut" {
+				assert.ErrorIs(t, <-answer, nodewait.ErrUnsure, "the action does not say that nothing was started")
+			}
+		})
+	}
+}
+
+// Nobody waits for ever. A Pod that never came leaves its record, and the next connection looks for it again.
+func TestALostPodThatNeverComesIsLeftToTheNextConnection(t *testing.T) {
+	defer func(pause, last time.Duration) { lostPodPause, lostPodFor = pause, last }(lostPodPause, lostPodFor)
+	lostPodPause, lostPodFor = time.Millisecond, 20*time.Millisecond
+	records(t)
+	var name string
+	kube := fake.NewSimpleClientset(workerNode(corev1.ConditionTrue))
+	kube.PrependReactor("create", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
+		name = action.(clienttesting.CreateAction).GetObject().(*corev1.Pod).Name
+		return true, nil, errors.New("EOF")
+	})
+	lines, err := told(t, &clients.ClientSet{KubeClient: kube}, nil, false)
+	require.NoError(t, err)
+	assert.Equal(t, "May have started · "+name+" · kube-system", lines[0])
+	FinishNodeShells(t.Context())
+	left := recordedNames(t)
+	require.Len(t, left, 1)
+
+	require.NoError(t, sweepLeft(t.Context(), "kind", kube.CoreV1()))
+	assert.Equal(t, left, recordedNames(t), "it was asked for a moment ago, so not there is not never")
+	require.NoError(t, kube.Tracker().Create(corev1.SchemeGroupVersion.WithResource("pods"), runningPod(strings.TrimPrefix(name, debugPodPrefix), "u1"), "kube-system"))
+	require.NoError(t, sweepLeft(t.Context(), "kind", kube.CoreV1()))
+	assert.Empty(t, podNames(t, kube))
+	assert.Empty(t, recordedNames(t))
+}

@@ -884,3 +884,59 @@ func testNativeRestartTerminationThroughGRPC(t *testing.T, closeWatch bool) {
 		require.False(t, found, "terminal operation must no longer be cancellable")
 	}
 }
+
+// The cordon is the first write of a drain. Where it was refused, or not sent, nothing was changed, whatever the class of the error is.
+func TestADrainThatChangedNothingHasAKnownEndThroughGRPC(t *testing.T) {
+	for code, want := range map[int]string{
+		http.StatusForbidden:          "Could not cordon the node: Forbidden.",
+		http.StatusTooManyRequests:    "Could not cordon the node: TooManyRequests.",
+		http.StatusServiceUnavailable: "Pods could not be read: ServiceUnavailable. Nothing was changed.",
+	} {
+		t.Run(strconv.Itoa(code), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			client, route, catalog := startActionTransport(t, ctx, func(w http.ResponseWriter, r *http.Request) bool {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.URL.Path == "/api/v1/nodes/worker" && r.Method == http.MethodPatch:
+					w.Header().Set("Retry-After", "1")
+					w.WriteHeader(code)
+					_, _ = fmt.Fprintf(w, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":%q,"message":"no","code":%d}`, map[int]string{403: "Forbidden", 429: "TooManyRequests"}[code], code)
+				case r.URL.Path == "/api/v1/nodes/worker":
+					_, _ = io.WriteString(w, `{"apiVersion":"v1","kind":"Node","metadata":{"name":"worker","uid":"worker-uid","resourceVersion":"1"}}`)
+				case r.URL.Path == "/api/v1/pods" && code == http.StatusServiceUnavailable:
+					w.WriteHeader(code)
+					_, _ = io.WriteString(w, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"ServiceUnavailable","message":"no","code":503}`)
+				case r.URL.Path == "/api/v1/pods":
+					_, _ = io.WriteString(w, `{"apiVersion":"v1","kind":"PodList","items":[]}`)
+				default:
+					return false
+				}
+				return true
+			})
+			client.Announce(resourcev2.FeatureActivityRun)
+			ctx = resourcev2.WithCatalogRevisionForRoute(ctx, catalog.Provider, route, catalog.Revision)
+			uid := "worker-uid"
+			request := discoveredStreamRequest(t, ctx, client, route, resourcev2.ResourceReference{
+				Address:     resourcev2.ResourceAddress{Provider: catalog.Provider, Authority: "fixture-authority", Type: "k8s:/nodes", ID: "worker"},
+				Incarnation: &uid,
+			}, "drain")
+			events := make(chan sdkaction.Event[resourcev2.Value, resourcev2.ResourceOperationError, resourcev2.ActivityPresentation], 20)
+			err := client.StreamAction(ctx, request, events)
+			close(events)
+			var last sdkaction.Event[resourcev2.Value, resourcev2.ResourceOperationError, resourcev2.ActivityPresentation]
+			says := ""
+			for event := range events {
+				last = event
+				if event.Activity != nil {
+					says = event.Activity.Message // a host shows the last one
+				}
+			}
+			require.NoError(t, err, "the last event has the outcome")
+			require.Equal(t, sdkaction.EventError, last.Type)
+			// An event carries no proof, so a host goes by its class: a rate limit says nothing of a write there.
+			require.Equal(t, map[bool]string{true: "FORBIDDEN", false: "CONFLICT"}[code == http.StatusForbidden], last.Error.Code)
+			require.Equal(t, want, says)
+		})
+	}
+}

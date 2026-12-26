@@ -3,6 +3,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 
 import type { KindSessionInput, KindSessions } from '../definition';
 import { member, text } from '../object';
+import { saysUnknown } from '../saveOutcome';
 
 import { requestState } from './status';
 
@@ -57,19 +58,27 @@ const UNANSWERED: ReadonlySet<string> = new Set(['TIMEOUT', 'UNAVAILABLE', 'CONN
 /** The requests that a question of this window is up for. */
 const asking = new Set<string>();
 
+interface Said { readonly state: 'failed' | 'unknown'; readonly words: string }
+
 /** Runs the decision on the request as the person saw it, one question at a time: the host asks first. Answers what the person is told where the host's notices tell nothing; a No is nothing gone wrong. */
-export async function decide(plugin: string, record: HostRecord, verb: 'approve' | 'deny'): Promise<string | undefined> {
+export async function decide(plugin: string, record: HostRecord, verb: 'approve' | 'deny'): Promise<Said | undefined> {
   const { route, record: { reference, body } } = record;
   const at = `${route.connection}\n${record.addressKey}`;
   if (asking.has(at)) {
-    return ALREADY;
+    return { state: 'failed', words: ALREADY };
   }
 
   asking.add(at);
   try {
     const resourceVersion = text(member(member(body, 'metadata'), 'resourceVersion')) ?? '';
     const outcome = await runAction({ pluginID: plugin, request: { route, reference, action: ACTIONS[verb], input: jsonToValue({ resourceVersion }) } });
-    return outcome.status === 'error' && UNANSWERED.has(outcome.code) ? `No answer: ${outcome.message.replace(/\.$/, '')}` : undefined;
+    if (outcome.status !== 'error' || !UNANSWERED.has(outcome.code)) {
+      return undefined;
+    }
+
+    return saysUnknown(outcome.message)
+      ? { state: 'unknown', words: `May have been ${verb === 'approve' ? 'approved' : 'denied'}` }
+      : { state: 'failed', words: `No answer: ${outcome.message.replace(/\.$/, '')}` };
   } finally {
     asking.delete(at);
   }
@@ -84,20 +93,20 @@ export function useCertificateDecision({ plugin, record }: KindSessionInput): Ki
       mayDecide(plugin, pending);
     }
   }, [plugin, pending]);
-  const [said, setSaid] = useState<{ readonly of: string | undefined; readonly title: string; readonly words: string }>();
+  const [said, setSaid] = useState<{ readonly of: string | undefined; readonly title: string } & Said>();
   const press = ({ id, label }: typeof APPROVE | typeof DENY) => ({
     id,
     label,
     onSelect: () => {
       setSaid(undefined);
       // An answer to the question takes back the word that it was open.
-      void decide(plugin, pending!, id).then((words) => {
-        setSaid(words === undefined ? undefined : { of: pending!.record.reference.incarnation, title: label, words });
+      void decide(plugin, pending!, id).then((answer) => {
+        setSaid(answer === undefined ? undefined : { of: pending!.record.reference.incarnation, title: label, ...answer });
       });
     },
   });
   return {
     ...(pending === undefined || !allowed ? {} : { commands: { secondary: [press(APPROVE), press(DENY)] } }),
-    operation: said === undefined || (record !== undefined && record.record.reference.incarnation !== said.of) ? undefined : { state: 'failed', title: said.title, text: said.words, onDismiss: () => { setSaid(undefined); } },
+    operation: said === undefined || (record !== undefined && record.record.reference.incarnation !== said.of) || (said.state === 'unknown' && pending === undefined) ? undefined : { state: said.state, title: said.title, text: said.words, onDismiss: () => { setSaid(undefined); } },
   };
 }
