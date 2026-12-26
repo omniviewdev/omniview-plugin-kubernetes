@@ -25,6 +25,8 @@ const NOT_STARTED: Readonly<Record<Exclude<ActionOutcome['status'], 'ok' | 'erro
   cancelled: 'The request was stopped. If the terminal names no Pod, none was created.',
 };
 const GONE = 'No Node shell was started: its terminal was closed, or the terminal says why.';
+/** The backend's refusal of a start whose reason the terminal has said (`node_shell_start.go`): the page adds nothing to it. */
+const TOLD = 'No Node shell was started. The terminal says why.';
 const ALREADY = 'Omniview is already asking about this Node’s shell. Answer that question first.';
 /** The person could not be asked (a server-mode window has nothing to ask with). The terminal says the same sentence (`nodewait.NotAsked`). An older host says only `UNAVAILABLE`, which is also a source that is away: it is told as a start that may not have been. */
 const UNASKED = 'Not started: Omniview could not ask for a confirmation.';
@@ -119,7 +121,7 @@ export async function startNodeShell({ plugin, terminal, settings, record, page,
 
     mine.opened = true;
     const pod = await podOf(settings, route.connection);
-    let words = NOT_READ;
+    let words: string | undefined = NOT_READ;
     let reason: { readonly reason?: 'unasked' } = {};
     if (pod !== undefined) {
       const outcome = await host.runAction({ pluginID: plugin, signal, request: { route, reference, action: NODE_SHELL_START_ACTION, input: jsonToValue({ ...params, ...pod }) } });
@@ -134,7 +136,7 @@ export async function startNodeShell({ plugin, terminal, settings, record, page,
         words = UNASKED;
         reason = { reason: 'unasked' };
       } else {
-        words = outcome.code === 'CONFLICT' ? GONE : UNKNOWN;
+        words = outcome.code !== 'CONFLICT' ? UNKNOWN : outcome.message === TOLD ? undefined : GONE;
       }
     }
 

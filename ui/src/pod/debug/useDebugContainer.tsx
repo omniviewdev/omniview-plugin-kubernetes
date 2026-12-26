@@ -154,7 +154,8 @@ export function useDebugContainer({ plugin, terminal, record, opened = false }: 
       return;
     }
 
-    const outcome = await host.runAction({ pluginID: plugin, request: { route: current.route, reference: current.record.reference, action: DEBUG_START_ACTIONS[access], input: jsonToValue({ name, image, targetContainerName }) } });
+    // "Start debugging" was the yes (`reviewed`): the host asks no second question, but where its own rules need one.
+    const outcome = await host.runAction({ pluginID: plugin, reviewed: true, request: { route: current.route, reference: current.record.reference, action: DEBUG_START_ACTIONS[access], input: jsonToValue({ name, image, targetContainerName }) } });
     if (outcome.status === 'ok') return;
     const words = notAdded(outcome, access);
     if (words !== undefined) fail(words);

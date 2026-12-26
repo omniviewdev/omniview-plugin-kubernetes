@@ -230,7 +230,9 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 	fail := func(label string) error { // a start that fails is a label and a clean end: no error carries the server's words
 		reason, _, _ := strings.Cut(label, " · ")
 		log.Warnw(baseCtx, "node shell did not start", "reason", reason)
-		_ = tell(label)
+		if tell(label) == nil {
+			pending.Refused() // the run that carried the yes does not say it again
+		}
 		return nil
 	}
 	if err := sweepEnded(leased, pods, debugPodStale); err != nil {
@@ -336,7 +338,7 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 		case answered.Asked.Err() != nil:
 			return fail(outOfTime)
 		}
-		return fail(createLabel(err, namespace, image))
+		return fail(createLine(err, namespace, image))
 	}
 	uid = string(created.UID)
 	pending.Report(over() == nil && answered.Asked.Err() == nil) // the yes is told what came of it

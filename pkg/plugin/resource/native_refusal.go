@@ -12,24 +12,9 @@ import (
 	metavalidation "k8s.io/apimachinery/pkg/apis/meta/v1/validation"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation/field"
-)
 
-// Why the cluster refused a place of a patch. A host reads these words, one for each place of
-// ResourceOperationError.Fields, and shows no other text of the plugin's.
-const (
-	refusedImmutable  = "cannot be changed after creation"
-	refusedFrozen     = "cannot be changed while the object is marked immutable"
-	refusedRequired   = "required"
-	refusedNotAllowed = "not one of the allowed values"
-	refusedNotValid   = "not valid"
-	refusedTooLong    = "too long or too many"
-	refusedDuplicate  = "duplicate"
-	refusedByPolicy   = "forbidden by a policy"
-	refusedUnsaid     = "refused"
+	"github.com/omniview/kubernetes/pkg/diag"
 )
-
-// The server's words for a field of an object that its `immutable` member freezes.
-const saidFrozen = "field is immutable when `immutable` is set"
 
 // nativeRefusal adds to the cluster's refusal of a patch which places of the patch it refused
 // and why. The cluster's messages quote values, so none of their text is sent: a place is
@@ -53,7 +38,7 @@ func nativeRefusal(err error, gvr schema.GroupVersionResource, patch []resourcev
 	causes = slices.Clip(causes)
 	places := make([][]string, len(causes))
 	for i, cause := range causes {
-		places[i] = causePath(cause.Field)
+		places[i] = diag.CausePath(cause.Field)
 		// The server fills a Service's clusterIPs from its clusterIP and refuses a change of the one as of the other.
 		if gvr.Group == "" && gvr.Resource == "services" && len(places[i]) > 1 && places[i][0] == "spec" && places[i][1] == "clusterIPs" &&
 			!slices.ContainsFunc(patch, func(change resourcev2.FieldChange) bool { return touches(places[i], change.Path) }) {
@@ -61,7 +46,7 @@ func nativeRefusal(err error, gvr schema.GroupVersionResource, patch []resourcev
 		}
 		// A cause above several changes says that one of them is wrong, not which, so it names only those the server's own check of one
 		// member refuses. What cannot change, and what is too long or too many, is true of them together and is said of each.
-		if holdsSeveral(places[i], patch) && !saysImmutable(cause.Message) && cause.Type != metav1.CauseTypeTooLong && cause.Type != metav1.CauseTypeTooMany {
+		if holdsSeveral(places[i], patch) && !diag.SaysImmutable(cause.Message) && cause.Type != metav1.CauseTypeTooLong && cause.Type != metav1.CauseTypeTooMany {
 			for _, bad := range badMembers(places[i], patch) {
 				causes, places = append(causes, cause), append(places, []string(bad))
 			}
@@ -77,7 +62,7 @@ func nativeRefusal(err error, gvr schema.GroupVersionResource, patch []resourcev
 	}
 	for _, change := range patch {
 		if policy {
-			say(change.Path, refusedByPolicy)
+			say(change.Path, diag.RefusedByPolicy)
 			continue
 		}
 		// What is refused at or inside the change is said of its own place, and only then what holds the change.
@@ -85,17 +70,17 @@ func nativeRefusal(err error, gvr schema.GroupVersionResource, patch []resourcev
 		for i, place := range places {
 			if len(place) >= len(change.Path) && touches(place, change.Path) {
 				inside = true
-				say(place, refusalReason(causes[i]))
+				say(place, diag.CauseReason(causes[i]))
 			}
 		}
 		if i := nearestPlace(places, change.Path); !inside && i >= 0 {
-			say(change.Path, refusalReason(causes[i]))
+			say(change.Path, diag.CauseReason(causes[i]))
 		}
 	}
 	if len(fields) == 0 {
 		return err
 	}
-	return &resourcev2.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Invalid request", Message: clusterRejected, Fields: fields}
+	return &resourcev2.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Invalid request", Message: diag.ClusterRejected, Fields: fields}
 }
 
 // deniedByPolicy reports whether an admission webhook or an admission policy refused the write.
@@ -107,25 +92,6 @@ func deniedByPolicy(message string, causes []metav1.StatusCause) bool {
 	}
 	return strings.Contains(message, ` is forbidden: ValidatingAdmissionPolicy '`) &&
 		!slices.ContainsFunc(causes, func(cause metav1.StatusCause) bool { return cause.Field != "" })
-}
-
-// causePath is the keys and indexes a cause's field names: "spec.ports[0].name" is spec, ports,
-// 0 and name, and the dots of "metadata.labels[app.kubernetes.io/name]" are its key's.
-func causePath(field string) []string {
-	var path []string
-	for field != "" {
-		var segment string
-		if inner, bracketed := strings.CutPrefix(field, "["); bracketed {
-			segment, field, _ = strings.Cut(inner, "]")
-		} else if end := strings.IndexAny(field, ".["); end >= 0 {
-			segment, field = field[:end], field[end:]
-		} else {
-			segment, field = field, ""
-		}
-		path = append(path, segment)
-		field = strings.TrimPrefix(field, ".")
-	}
-	return path
 }
 
 // touches reports whether the place of a cause is the place of a change, holds it, or is inside it.
@@ -175,40 +141,4 @@ func holdsSeveral(place []string, patch []resourcev2.FieldChange) bool {
 		}
 	}
 	return held > 1
-}
-
-// saysImmutable reports whether a cause's message ends in the server's words for a field that
-// cannot change. A message quotes the refused value before what it says of it, so only its end
-// is read.
-func saysImmutable(message string) bool {
-	return slices.ContainsFunc([]string{"field is immutable", saidFrozen, ": may not change once set"},
-		func(words string) bool { return strings.HasSuffix(message, words) })
-}
-
-// refusalReason is why a cause refuses its field. The message is read only to know the server's
-// words for what cannot change. A StatefulSet's are in the message of a forbidden field, which
-// quotes no value and so is read from its start.
-func refusalReason(cause metav1.StatusCause) string {
-	if strings.HasSuffix(cause.Message, saidFrozen) {
-		return refusedFrozen
-	}
-	if saysImmutable(cause.Message) || cause.Type == metav1.CauseTypeForbidden &&
-		strings.HasPrefix(cause.Message, "Forbidden: updates to statefulset spec for fields other than ") &&
-		strings.HasSuffix(cause.Message, " are forbidden") {
-		return refusedImmutable
-	}
-	switch cause.Type {
-	case metav1.CauseTypeFieldValueRequired:
-		return refusedRequired
-	case metav1.CauseTypeFieldValueNotSupported:
-		return refusedNotAllowed
-	case metav1.CauseTypeFieldValueInvalid, metav1.CauseTypeTypeInvalid, metav1.CauseTypeForbidden:
-		return refusedNotValid
-	case metav1.CauseTypeTooLong, metav1.CauseTypeTooMany:
-		return refusedTooLong
-	case metav1.CauseTypeFieldValueDuplicate:
-		return refusedDuplicate
-	default:
-		return refusedUnsaid
-	}
 }

@@ -10,16 +10,10 @@ import (
 	sdkresource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 )
 
-// clusterRejected is the sentence of a request the cluster did not take.
-const clusterRejected = "The cluster rejected the resource request."
-
-// refusedRequest is the sentence of a refusal that is no matter of a right, and whose own is not repeated.
-const refusedRequest = "The cluster refused this request."
-
 // classifyResourceError inspects a Kubernetes API error and returns a structured
 // ResourceOperationError with an appropriate code, title, and suggestions.
 // Returns nil for errors it cannot classify (the gRPC server falls back to INTERNAL).
-// Public text is this plugin's own, but for the names, places and known sentences that say why a request was refused (server_sentence.go); native diagnostics remain available only through Err.
+// Public text is this plugin's own, but for the names, places and known sentences that say why a request was refused (diag/sentence.go); native diagnostics remain available only through Err.
 //
 // A request that produced no API response at all (a timeout, a reset or refused
 // connection, a stream that ended early, a certificate that failed verification)
@@ -33,15 +27,15 @@ func classifyResourceError(err error) error {
 
 		message := statusErr.ErrStatus.Message
 		// A webhook or a policy refuses with the code it chooses of these: it is named, and nothing else it wrote is read.
-		if said, denied := refuser(message); denied && (code == 400 || code == 403 || code == 422) {
+		if said, denied := diag.Refuser(message); denied && (code == 400 || code == 403 || code == 422) {
 			return &sdkresource.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Request refused", Message: said}
 		}
 
 		switch {
 		case code == 422:
-			return &sdkresource.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Invalid request", Message: invalidSentence(statusErr.ErrStatus.Details)}
+			return &sdkresource.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Invalid request", Message: diag.InvalidSentence(statusErr.ErrStatus.Details)}
 		case code == 400:
-			return &sdkresource.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Invalid request", Message: clusterRejected}
+			return &sdkresource.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Invalid request", Message: diag.ClusterRejected}
 		case code == 405:
 			return &sdkresource.ResourceOperationError{Err: err, Code: "UNSUPPORTED", Title: "Unsupported operation", Message: "The cluster does not support this resource operation."}
 		case code == 410:
@@ -52,7 +46,7 @@ func classifyResourceError(err error) error {
 			return unavailableError(err)
 		case code == 403 && diag.RuleRefusal(message):
 			// Not the class FORBIDDEN: a host words that one itself ("not permitted"), and would show none of the server's sentence.
-			return &sdkresource.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Request refused", Message: ownSentence(message, refusedRequest, knownForbidden, podSecurity)}
+			return &sdkresource.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Request refused", Message: diag.OwnSentence(message, diag.RefusedRequest, diag.KnownForbidden, diag.PodSecurityForm)}
 		case code == 403:
 			return &sdkresource.ResourceOperationError{
 				Err:     err,
@@ -93,7 +87,7 @@ func classifyResourceError(err error) error {
 				Err:     err,
 				Code:    "CONFLICT",
 				Title:   "Resource conflict",
-				Message: ownSentence(message, "The resource operation conflicts with the current cluster state.", knownConflict),
+				Message: diag.OwnSentence(message, "The resource operation conflicts with the current cluster state.", diag.KnownConflict),
 				Suggestions: []string{
 					"The resource was modified by another process",
 					"Refresh and try again",

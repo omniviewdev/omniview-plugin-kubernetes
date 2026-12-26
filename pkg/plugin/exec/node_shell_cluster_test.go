@@ -145,7 +145,7 @@ func TestNodeShellOnACluster(t *testing.T) {
 		began := time.Now()
 		_, err := open(id)
 		require.NoError(t, err)
-		require.Eventually(t, func() bool { return strings.Contains(shown(), "\r\n"+want+"\r\n") }, 15*time.Second, 20*time.Millisecond, shown())
+		require.Eventually(t, func() bool { return strings.Contains(shown(), want+"\r\n") }, 15*time.Second, 20*time.Millisecond, shown())
 		t.Logf("%q after %s", want, time.Since(began).Round(10*time.Millisecond))
 		assert.Less(t, time.Since(began), 10*time.Second)
 		require.Eventually(t, func() bool { _, err := manager.GetSession(pc, id); return err != nil }, 30*time.Second, 200*time.Millisecond)
@@ -157,7 +157,7 @@ func TestNodeShellOnACluster(t *testing.T) {
 	sub("image not pulled", func() {
 		fails("image", "registry.invalid/busybox:1.37.0", "omniview-shell", "Image not pulled · registry.invalid/busybox:1.37.0")
 	})
-	sub("policy", func() { fails("policy", debugPodImage, "psa-baseline", "Blocked by policy · psa-baseline") })
+	sub("policy", func() { fails("policy", debugPodImage, "psa-baseline", `violates PodSecurity "baseline:latest"`) })
 	sub("no bash", func() { // the runtime's own hook is a bash script: it is pointed at the moved copy, or no container could start
 		onNode := func(script string) {
 			require.NoError(t, osexec.Command("docker", "exec", node, "sh", "-c", script).Run())

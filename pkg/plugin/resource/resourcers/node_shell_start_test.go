@@ -84,6 +84,17 @@ func TestTheNodeShellStartReachesItsTerminalOnce(t *testing.T) {
 	terminalTakes(closed, false)
 	_, err = newTestNodeResourcer().ExecuteAction(t.Context(), nil, nodeShellStart(t, params))
 	assert.Equal(t, "CONFLICT", resource.ErrorCode(err), "a yes that the terminal could not use started nothing")
+
+	said, ok := nodewait.Expect(key)
+	require.True(t, ok)
+	defer said.Release()
+	go func() {
+		<-said.Answer()
+		said.Refused()
+	}()
+	_, err = newTestNodeResourcer().ExecuteAction(t.Context(), nil, nodeShellStart(t, params))
+	assert.Equal(t, "CONFLICT", resource.ErrorCode(err))
+	assert.ErrorContains(t, err, "The terminal says why.", "the page reads this and adds nothing (ui/src/kinds/nodes/shell.tsx)")
 }
 
 // terminalTakes stands in for the terminal that waits: it takes the answer and says whether a Pod came of it.
