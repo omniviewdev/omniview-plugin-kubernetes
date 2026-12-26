@@ -102,6 +102,7 @@ export function ReleaseFrame({ facts, act, params, tab, refreshing, fault, asked
     { text: `${rev(head.number)}${said ? '' : ` ${stored.label}`}${deployed && deployed !== head ? ` · ${rev(deployed.number)} last deployed` : ''}`, icon: stored.role === 'error' && !said ? 'status-error' : undefined },
     // Four facts have room, and the last one says from when all of this is. The record card has the others too.
     ...[...(recovery ? [{ text: recovery, icon: 'undo' as const }] : []), ...(chart ? [{ text: chart }] : []), ...(managed ? [{ text: managed, icon: 'git-branch' as const }] : []), ...(release.installedIn ? [{ text: `Runs in ${release.installedIn}` }] : [])].slice(0, 2),
+    ...(facts.held ? [{ text: `Held at ${facts.held}`, icon: 'pin' as const }] : []),
     // Where the objects are not followed, the moment that they are from stands for both.
     ...(reading.state === 'stale' ? [{ text: stale!, icon: 'history' as const }]
       : observedAt && reading.state === 'live' ? [{ text: absolute(observedAt, now), icon: isStateOld(facts) ? 'history' as const : 'clock' as const }] : [reading.state === 'live' ? { text: 'Live' } : { text: clock(reading.at), icon: 'clock' as const }]),

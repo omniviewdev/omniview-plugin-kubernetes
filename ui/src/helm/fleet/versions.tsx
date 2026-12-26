@@ -70,6 +70,7 @@ function healthMark(where: string, app: string, items: readonly Item[]): MatrixM
 }
 /** One release of an app: how it is, and what can be done with it. */
 function AppDetails({ plugin, cell: { row, version, behind, held }, health, hold }: { readonly plugin: string; readonly cell: AppCell; readonly health: HealthFact | undefined; readonly hold: (on: boolean) => void }) {
+  const refusal = held ? undefined : holdRefusal(row);
   const face = health && healthFace(health);
   return <Stack gap={8}>
     <Text>{[row.chart, version].join(' ')}</Text>
@@ -77,7 +78,8 @@ function AppDetails({ plugin, cell: { row, version, behind, held }, health, hold
     {face && <Status {...statusProps(face)}>{face.label}</Status>}
     <Stack direction="row" align="center" gap={8}>
       <Link to={releaseIn(plugin, row.cluster, row)} label={`Open ${row.name} in ${row.clusterLabel}`}>Open release</Link>
-      <Button size="row" icon="pin" disabledReason={held ? undefined : holdRefusal(row)} onClick={() => { hold(!held); }}>{held ? 'Release hold' : 'Hold'}</Button>
+      <Button size="row" icon="pin" disabledReason={refusal} onClick={() => { hold(!held); }}>{held ? 'Release hold' : 'Hold'}</Button>
+      {refusal && <Text tone="muted">{refusal}</Text>}
     </Stack>
   </Stack>;
 }

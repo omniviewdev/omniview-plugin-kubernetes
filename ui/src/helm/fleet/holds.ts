@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 
-import { members } from '../fields';
+import { members, textOf } from '../fields';
 import { bytesOf, changeIn, readRecordDocument, useStored, type Kind } from '../host';
 
 import type { Cluster, FleetRow } from './rows';
@@ -102,6 +102,8 @@ function without(entries: Entries, ended: readonly Entry[]): Entries {
 
 export type Holds = {
   readonly holdOf: HoldOf;
+  /** The version that a release is held at. While an upgrade goes on it can have another one. */
+  readonly heldAt: (release: Holdable) => string | undefined;
   /** Holds these releases at the version that they have, or lets them go. Answers why not. */
   readonly hold: (releases: readonly Holdable[], on: boolean) => Promise<string | undefined>;
   /** The first read goes on, so nobody knows yet what is held. */
@@ -118,6 +120,7 @@ export function useHolds(plugin: string, clusters: readonly Cluster[]): Holds {
   }, [phase, value]);
   const some = Object.keys(entries).length > 0;
   const holdOf = useCallback<HoldOf>(release => !isOver(savedFor(entries, release), release) ? 'held' : some && release.identified === undefined && release.identity === undefined ? 'unsure' : undefined, [entries, some]);
+  const heldAt = useCallback<Holds['heldAt']>(release => holdOf(release) === 'held' ? textOf(members(savedFor(entries, release))?.at) : undefined, [entries, holdOf]);
   const hold = useCallback<Holds['hold']>(async (releases, on) => {
     const refusal = on ? releases.map(holdRefusal).find(why => why !== undefined) : undefined;
     if (refusal) return refusal;
@@ -138,5 +141,5 @@ export function useHolds(plugin: string, clusters: readonly Cluster[]): Holds {
     tried.current = key;
     void changeIn(store, kind, before => ({ ...before, entries: touched(without(before.entries, ended), seen, now) }));
   }, [store, phase, entries, clusters]);
-  return useMemo(() => ({ holdOf, hold, waiting: store !== undefined && phase === 'loading', fault, retry }), [holdOf, hold, store, phase, fault, retry]);
+  return useMemo(() => ({ holdOf, heldAt, hold, waiting: store !== undefined && phase === 'loading', fault, retry }), [holdOf, heldAt, hold, store, phase, fault, retry]);
 }

@@ -13,10 +13,18 @@ import { useOffers } from './sources';
 type Release = Pick<FleetRow, 'namespace' | 'name' | 'chart' | 'version' | 'app' | 'revision' | 'status' | 'firstDeployed'>;
 // The page of one release or one list clears nothing up.
 const nowhere: readonly Cluster[] = [];
+/** What a person holds of the releases of one connection. `isFree`: it is known that nobody holds it. */
+export function useOwnHolds(plugin: string, connection: string | undefined) {
+  const who = useClusterIdentity(plugin, connection), { holdOf, heldAt, waiting } = useHolds(plugin, nowhere);
+  const identity = 'id' in who ? who.id : undefined, identified = who.state === 'loading' ? undefined : who.state === 'current';
+  return {
+    isFree: useCallback((release: Release) => !waiting && holdOf({ ...release, identity, identified }) === undefined, [waiting, holdOf, identity, identified]),
+    heldAt: useCallback((release: Release) => heldAt({ ...release, identity, identified }), [heldAt, identity, identified]),
+  };
+}
 /** The newer charts of the releases of one connection, as the indexes on this machine have them. One question for all of them, to the plugin alone: no source and no cluster is asked. Nothing newer is told of one that a person holds, or while that is not known. */
 export function useNewer(plugin: string, connection: string | undefined, releases: readonly Release[]): (release: Release) => Newer | undefined {
-  const { chosenFor } = useChoices(plugin), kube = useServerVersion(plugin, connection), who = useClusterIdentity(plugin, connection), { holdOf, waiting } = useHolds(plugin, nowhere);
-  const identity = 'id' in who ? who.id : undefined, identified = who.state === 'loading' ? undefined : who.state === 'current';
+  const { chosenFor } = useChoices(plugin), kube = useServerVersion(plugin, connection), { isFree } = useOwnHolds(plugin, connection);
   // A list gives other rows each time that a Pod changes. What is asked is the same for as long as the charts are.
   const found = useMemo(() => { const pairs = pairsOf(releases.map(release => ({ ...release, kube }))); return { pairs, key: pairs.map(pairKey).join('\n') }; }, [releases, kube]);
   const [{ pairs, key }, keep] = useState(found);
@@ -25,5 +33,5 @@ export function useNewer(plugin: string, connection: string | undefined, release
   const { subject } = useCharts(plugin, { id: connection, pending: false });
   const { sources } = useOffers(plugin, connection && kube && pairs.length && subject ? pairs : undefined, undefined, subject);
   const newer = useMemo(() => sources && newerIn(sources), [sources]);
-  return useCallback(release => newer && connection && kube && !waiting && !holdOf({ ...release, identity, identified }) ? newer({ ...release, kube }, chosenFor({ ...release, cluster: connection })) : undefined, [newer, connection, kube, chosenFor, holdOf, waiting, identity, identified]);
+  return useCallback(release => newer && connection && kube && isFree(release) ? newer({ ...release, kube }, chosenFor({ ...release, cluster: connection })) : undefined, [newer, connection, kube, chosenFor, isFree]);
 }

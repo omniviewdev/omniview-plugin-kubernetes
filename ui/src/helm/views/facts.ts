@@ -244,6 +244,8 @@ export type ReleaseFacts = {
   readonly rollback?: { readonly to: number } | undefined;
   /** A newer version of the same chart, from the source that is proven to be its own or that the person chose. */
   readonly newer?: Newer | undefined;
+  /** The version that a person keeps it at. It stops no upgrade. */
+  readonly held?: string | undefined;
   /** Of a first install that failed: what was observed, oldest first. */
   readonly steps?: readonly { readonly at: string; readonly face: Face }[] | undefined;
   readonly record: {

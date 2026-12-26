@@ -43,7 +43,7 @@ function AllReleasesPage({ context }: PageProps) {
 }
 function VersionsPage({ context }: PageProps) {
   const page = usePage(context), { plugin, rows, fleet: { clusters } } = page, { choices: { chosenFor }, comparison: { sources } } = useSourcesOf(plugin, rows);
-  const holds = useHolds(plugin, clusters), health = useHealthCheck(plugin, clusters), known = useIdentities(plugin)?.known;
+  const holds = useHolds(plugin, clusters), health = useHealthCheck(plugin, clusters, page.params.by === 'apps'), known = useIdentities(plugin)?.known;
   // What is held is not marked as behind, so nothing is until that is known.
   const homes = useMemo(() => holds.waiting ? () => [] : homesIn(sources, chosenFor), [holds.waiting, sources, chosenFor]);
   const places = useMemo(() => new Map([...known ?? []].flatMap(([id, { environment }]) => isEnvironment(environment) ? [[id, environment] as const] : [])), [known]);

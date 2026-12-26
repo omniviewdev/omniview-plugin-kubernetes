@@ -8,7 +8,7 @@ import { RELEASE_TYPE } from '../releases';
 import { valueOf, type Known } from '../views/facts';
 import { amount, type HealthFact } from '../views/words';
 
-import { isKnown, type Cluster, type FleetRow } from './rows';
+import { isKnown, standOf, type Cluster, type FleetRow } from './rows';
 
 // The health of the releases of all clusters, read once when a person asks for it. Nothing is followed: it is of the moment of the press, and says so. Leaving the page ends a read that goes on.
 
@@ -64,7 +64,7 @@ const TOGETHER = 100;
 /** Who is asked for this long has not answered. The read goes on. */
 const SLOW = 10_000;
 type Told = ReadonlyMap<string, Checked & { readonly turn: number }>;
-export function useHealthCheck(plugin: string, clusters: readonly Cluster[]): HealthCheck {
+export function useHealthCheck(plugin: string, clusters: readonly Cluster[], shown: boolean): HealthCheck {
   const [asked, ask] = useState<{ readonly turn: number; readonly of: readonly string[]; /** What each of them was at the press. */ readonly identities: ReadonlyMap<string, string | undefined> }>({ turn: 0, of: [], identities: new Map() }), [told, set] = useState<Told>(() => new Map()), [slow, setSlow] = useState(0);
   const waits = useRef(new Map<string, Checked & { readonly turn: number }>()), timer = useRef<number>(undefined);
   const tell = useCallback<Tell>((id, turn, checked) => {
@@ -87,6 +87,8 @@ export function useHealthCheck(plugin: string, clusters: readonly Cluster[]): He
   // One whose contact is lost while it is read gave nothing. When it is back, only another press reads it.
   const lost = asked.of.filter(id => !here.has(id) && told.get(id)?.turn !== asked.turn);
   if (lost.length) set(new Map([...told, ...lost.map((id): [string, Checked & { readonly turn: number }] => [id, { state: 'failed', why: 'Lost contact', releases: none, turn: asked.turn }])]));
+  // What is not on the page any more is not read for it.
+  if (!shown && asked.of.some(id => told.get(id)?.turn !== asked.turn)) ask({ ...asked, of: asked.of.filter(id => told.get(id)?.turn === asked.turn) });
   const late = slow === asked.turn;
   const found = useMemo(() => new Map(asked.of.flatMap((id): [string, Checked][] => {
     const cluster = here.get(id), then = asked.identities.get(id);
@@ -105,7 +107,7 @@ export const uncheckedIn = (found: HealthCheck['found'], clusters: readonly Clus
 export function unknownIn(found: HealthCheck['found'], rows: readonly FleetRow[], clusters: readonly Cluster[]): { readonly count: number; readonly more: boolean } {
   let count = 0;
   for (const row of rows) if (row.status !== 'Uninstalled' && (healthAt(found, row) ?? unknown).word === 'Unknown') count += 1;
-  return { count, more: clusters.some(cluster => cluster.state !== 'away' && !isKnown(cluster)) };
+  return { count, more: clusters.some(cluster => standOf(cluster) !== 'notConnected' && !isKnown(cluster)) };
 }
 /** `2 not known`. Nothing where all of them are known. */
 export const unknownWord = ({ count, more }: ReturnType<typeof unknownIn>) => count ? `${amount(count)}${more ? '+' : ''} not known` : more ? 'some not known' : undefined;

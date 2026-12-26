@@ -3,6 +3,7 @@ import type { ConnectionsHostV1, ConnectionsViewV1, ConnectionV1, CustomPageCont
 import { tellBody } from '@omniviewdev/runtime/ui/testing';
 import { jsonToValue, valueToJSON, type DataState } from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, render, screen, within, renderHook } from '@testing-library/react';
+import { useSyncExternalStore } from 'react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 import { useHolding } from '../held';
@@ -19,6 +20,7 @@ type Asked = { readonly connection: string; readonly type: string; readonly repr
 const host = vi.hoisted(() => ({
   asked: [] as Asked[], calls: [] as { action: string; charts: unknown; connection: string }[], runs: [] as string[], health: {} as Record<string, unknown>, uids: {} as Record<string, string | null>, storePhase: {} as Record<string, string>,
   /** What is saved under other keys than that of the sources. */ held: {} as Record<string, unknown>, stores: {} as Record<string, unknown>,
+  /** Who reads the rows, for an answer that comes while the page is open. */ readers: new Set<() => void>(),
   rows: {} as Record<string, Row[]>, phase: {} as Record<string, Partial<DataState>>, sources: [] as Row[], saved: undefined as unknown, revision: 0, store: undefined as unknown, snapshot: { phase: 'ready', value: undefined as unknown, revision: '0' }, kube: {} as Record<string, string>, savedBy: new Set<() => void>(), refreshing: false, records: new Map<string, unknown>(),
 }));
 const now = '2026-12-24T12:00:00.000Z';
@@ -31,6 +33,7 @@ function heldStore(key: string) {
 vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
   ...await original<typeof import('@omniviewdev/runtime/ui/v2')>(),
   useBinding(binding: Asked | undefined) {
+    useSyncExternalStore(told => { host.readers.add(told); return () => { host.readers.delete(told); }; }, () => host.rows);
     if (!binding) return { data: undefined, generation: 0, state: { phase: 'idle' }, refresh: async () => undefined };
     host.asked.push(binding);
     const { connection, type } = binding, bodies = type === 'helm:releases' ? host.rows[connection] ?? [] : [], key = JSON.stringify([binding, bodies]);
@@ -666,4 +669,41 @@ it('tells the page of a release and the list of nothing newer for one that is he
   host.storePhase = {};
   host.held['helm-holds.v1'] = heldAt('1.0.0', undefined, 'uid-of-another');
   expect(await newerNow()).toBe('1.1.0');
+});
+
+it('keeps a hold through an upgrade that fails and is taken back while the page is open', async () => {
+  host.held['helm-holds.v1'] = heldAt('1.0.0');
+  open('helm-versions', connectionsOf(connection('eu', 'connected'), connection('us', 'connected')).handle, { by: 'apps' });
+  for (const [revision, status, chartVersion] of [[4, 'pending-upgrade', '1.1.0'], [4, 'failed', '1.1.0'], [5, 'pending-rollback', '1.0.0'], [5, 'deployed', '1.0.0']] as const) {
+    host.rows = { ...host.rows, eu: [release('checkout', { revision, status, chartVersion })] };
+    act(() => { for (const told of host.readers) told(); });
+    settle();
+    await answers();
+    expect(screen.getByLabelText(`eu: shop/checkout ${chartVersion}, held`)).toBeTruthy();
+    expect(host.held['helm-holds.v1']).toEqual(heldAt('1.0.0'));
+  }
+  host.rows = { ...host.rows, eu: [release('checkout', { revision: 6, chartVersion: '1.1.0' })] };
+  act(() => { for (const told of host.readers) told(); });
+  settle();
+  await answers();
+  expect(host.held['helm-holds.v1']).toEqual({ version: 1, entries: {} });
+});
+
+it('ends the reads of a check with the view that shows them', async () => {
+  const page = open('helm-versions', connectionsOf(connection('eu', 'connected')).handle, { by: 'apps' });
+  await press();
+  page.with({});
+  await answers();
+  expect(host.runs).toEqual(['helm.releases.health eu', 'stopped eu']);
+  page.with({ by: 'apps' });
+  await answers();
+  expect(host.runs.filter(run => run.startsWith('helm'))).toHaveLength(1);
+});
+
+it('counts a cluster that lets nobody in as not known', async () => {
+  host.phase.us = { phase: 'denied' };
+  host.health.eu = checked({ name: 'checkout', word: 'ready' });
+  open('helm-versions', connectionsOf(connection('eu', 'connected'), connection('us', 'connected'), connection('ap', 'unauthorized')).handle, { by: 'apps' });
+  await press();
+  expect(said()).toContain('Not healthy 0 · some not known');
 });
