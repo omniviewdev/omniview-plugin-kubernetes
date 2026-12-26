@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -351,7 +352,12 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 			return result, cause, &resource.ResourceOperationError{Code: failure.Code, Message: sentenceOf(failure), Err: err}
 		case result.Status == types.ConnectionStatusUnauthorized:
 		case errors.As(err, &answered):
-			result.Error = fmt.Sprintf("The server answered with status %d.", answered.Status().Code)
+			code := answered.Status().Code
+			result.Error = fmt.Sprintf("The server answered with status %d.", code)
+			// A server that cannot serve now is not one that says something of the cluster: what was read of it stays.
+			if code == http.StatusTooManyRequests || code >= http.StatusInternalServerError {
+				result.Status = types.ConnectionStatusUnavailable
+			}
 		default:
 			if _, network := networkFailure(err); !network {
 				break

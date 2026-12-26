@@ -67,8 +67,9 @@ func failures(t *testing.T) map[string]*rest.Config {
 	}
 }
 
-// A check says a cluster is silent only where it gave no answer or refused the connection, by the codes TIMEOUT and UNAVAILABLE, which the host reads. A fault of the
-// login asks the person to sign in, a certificate is an error of its own code, and everything the server answered keeps its own words.
+// A check says a cluster is silent where it gave no answer, refused the connection, or said that it cannot serve now (429, 5xx: an API server that restarts behind a load
+// balancer), by the codes TIMEOUT and UNAVAILABLE, which the host reads: the rows that were read stay. A fault of the login asks the person to sign in, a certificate is an
+// error of its own code, and everything the server answered keeps its own words.
 func TestACheckSaysWhatFailed(t *testing.T) {
 	want := map[string]struct {
 		status types.ConnectionStatusCode
@@ -78,8 +79,8 @@ func TestACheckSaysWhatFailed(t *testing.T) {
 		// A lookup that fails is what Wi-Fi or a VPN that is off looks like: no answer, and nothing that was not found.
 		"unknown host":  {types.ConnectionStatusUnavailable, "Host lookup failed."},
 		"silent":        {types.ConnectionStatusTimeout, "dead-east does not answer."},
-		"answers 500":   {types.ConnectionStatusError, "The server answered with status 500."},
-		"answers 429":   {types.ConnectionStatusError, "The server answered with status 429."},
+		"answers 500":   {types.ConnectionStatusUnavailable, "The server answered with status 500."},
+		"answers 429":   {types.ConnectionStatusUnavailable, "The server answered with status 429."},
 		"TLS alert":     {types.ConnectionStatusUnauthorized, "The connection needs you to sign in."},
 		"EKS token":     {types.ConnectionStatusUnauthorized, "The connection needs you to sign in."},
 		"no credential": {types.ConnectionStatusUnauthorized, "The connection needs you to sign in."},
@@ -119,7 +120,7 @@ func TestARateLimitedCheckSaysSoAtOnce(t *testing.T) {
 	status, err := (&kubeConnectionProvider{}).CheckConnection(context.Background(), &types.Connection{ID: "id", Name: "dead-east"}, client)
 
 	require.NoError(t, err)
-	assert.Equal(t, types.ConnectionStatusError, status.Status)
+	assert.Equal(t, types.ConnectionStatusUnavailable, status.Status)
 	assert.Equal(t, "The server answered with status 429.", status.Error)
 	assert.EqualValues(t, 1, asked.Load())
 }
