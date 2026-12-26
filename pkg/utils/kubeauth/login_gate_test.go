@@ -31,6 +31,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 
 	"github.com/omniview/kubernetes/pkg/diag"
 )
@@ -906,6 +907,87 @@ func TestALoginThatIsSeenToWorkIsNoOther(t *testing.T) {
 	_, err := l.gate.pass(t.Context(), l.login(), loginFresh, "")
 	require.NoError(t, err)
 	sent := l.gate.count()
-	l.gate.answered(sent, "/a")
+	l.gate.answered(sent, httptest.NewRequest(http.MethodGet, "https://api/a", nil))
 	require.Equal(t, sent, l.gate.count(), "a request that was sent with it is not sent again")
+}
+
+func TestAPersonWhoStartsItDuringARunHasOneMoreIfThatOneIsRefused(t *testing.T) {
+	for name, right := range map[string]bool{"the run was right": true, "the run came too early": false} {
+		t.Run(name, func(t *testing.T) {
+			server := newSignedIn(t)
+			path := server.kubeconfig(t, server.byProgram(), "x")
+			server.program(t, "sleep 1; echo '{\"apiVersion\":\"client.authentication.k8s.io/v1\",\"kind\":\"ExecCredential\",\"status\":{\"token\":\"one\"}}'")
+			c := start(t, path, "x")
+			first := make(chan error, 1)
+			go func() { first <- list(t.Context(), c.pages.Clientset) }()
+			require.Eventually(t, func() bool { return server.runs(t) == 1 }, 5*time.Second, 5*time.Millisecond)
+			runs := 1
+			if !right {
+				server.answers(t, "two")
+				server.takes.Store("two")
+				runs = 2
+			}
+			c.gate.start()
+			require.NoError(t, <-first)
+			for _, err := range c.all(t, 3) {
+				require.NoError(t, err)
+			}
+			require.Equal(t, runs, server.runs(t))
+		})
+	}
+}
+
+func TestALoginThatIsOverWhenItIsMadeCostsTwoRunsForAStartAtMost(t *testing.T) {
+	server := newSignedIn(t)
+	server.program(t, `echo '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"old","expirationTimestamp":"2020-01-01T00:00:00Z"}}'`)
+	path := server.kubeconfig(t, server.byProgram(), "x")
+	for range 3 {
+		before := server.runs(t)
+		c := start(t, path, "x")
+		require.True(t, apierrors.IsUnauthorized(list(t.Context(), c.pages.Clientset)))
+		require.LessOrEqual(t, server.runs(t)-before, 2)
+	}
+}
+
+func TestALoginThatEndsIsMadeAnewWhereAPathIsAlwaysRefused(t *testing.T) {
+	server := newSignedIn(t)
+	c := start(t, server.kubeconfig(t, server.byProgram(), "x"), "x")
+	server.blocks.Store(http.StatusForbidden)
+	server.refuses.Store("/api/v1/namespaces/ns/secrets")
+	secrets := func() {
+		_, err := c.pages.Clientset.CoreV1().Secrets("ns").List(t.Context(), metav1.ListOptions{})
+		require.ErrorContains(t, err, PathRefused)
+	}
+	require.NoError(t, list(t.Context(), c.pages.Clientset))
+	_, _ = c.pages.Clientset.CoreV1().Secrets("ns").List(t.Context(), metav1.ListOptions{})
+	require.NoError(t, list(t.Context(), c.pages.Clientset))
+	for _, token := range []string{"two", "three"} {
+		secrets()
+		before := server.runs(t)
+		server.answers(t, token)
+		server.takes.Store(token)
+		require.NoError(t, list(t.Context(), c.pages.Clientset))
+		secrets()
+		require.Equal(t, before+1, server.runs(t))
+	}
+}
+
+func TestAProgramThatFailsAfterARefusalSaysSo(t *testing.T) {
+	server := newSignedIn(t)
+	c := start(t, server.kubeconfig(t, server.byProgram(), "x"), "x")
+	require.NoError(t, list(t.Context(), c.pages.Clientset))
+	server.program(t, "exit 1")
+	server.takes.Store("two")
+	require.ErrorIs(t, list(t.Context(), c.pages.Clientset), ErrLoggingIn, "client-go keeps the failure to itself, as the old login is not over by the clock")
+	c.gate.at(time.Now().Add(loginAgain))
+	require.True(t, diag.LoginFailed(list(t.Context(), c.pages.Clientset)))
+	require.Equal(t, 3, server.runs(t))
+}
+
+func TestTheSettingsOfAnAuthProviderAreItsLoginAndItsTokensAreNot(t *testing.T) {
+	by := func(key, value string) [32]byte {
+		return loginPrint(&rest.Config{Host: "h", AuthProvider: &clientcmdapi.AuthProviderConfig{Name: "oidc", Config: map[string]string{"client-id": "a", key: value}}})
+	}
+	require.Equal(t, by("id-token", "one"), by("id-token", "two"))
+	require.NotEqual(t, by("client-id", "one"), by("client-id", "two"))
 }

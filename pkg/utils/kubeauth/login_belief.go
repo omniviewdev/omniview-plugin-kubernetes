@@ -1,12 +1,13 @@
 package kubeauth
 
-// loginBelief is what the gate of a connection believes of its login and of its cluster. All of it can be wrong, so there are two laws, whatever it believes and
-// in whatever order things come (TestTheTwoLawsOfTheGate):
+// loginBelief is what the gate of a connection believes of its login and of its cluster. All of it can be wrong, so there are three laws, whatever it believes and
+// in whatever order things come (TestTheLawsOfTheGate):
 //
 //  1. A person who starts the connection gets past it. The login is made anew once, unless the last request worked with the one there is.
 //  2. By itself, a login is made at most once for each change outside: the cluster answers again, the kubeconfig was written, the computer woke, or a login that
 //     worked is refused or ends. An answer that is no clear yes or no says nothing: after the one run, the next real request decides. The one exception is a
 //     program that failed quickly, and so asked nobody: it is run once more after a while, unless a person waits for it.
+//  3. A login that worked and is refused for what it worked for is made anew once, whoever else is refused for reasons of their own.
 //
 // A login that is made uses up the allowance (spare), and one that is seen to work gives it back.
 type loginBelief struct {
@@ -14,6 +15,8 @@ type loginBelief struct {
 	cluster clusterIs
 	// owed is a login that is to be made before the next request.
 	owed owed
+	// making is a login that is being made, and joined says that a person started the connection since that began.
+	making, joined bool
 	// spare says that a refusal may have the login made anew.
 	spare bool
 	// promised says that a person started the connection while its login seemed good, and no request has shown yet that it is.
@@ -67,6 +70,9 @@ const (
 	// clusterFound and clusterLost are what a look without a login found.
 	clusterFound
 	clusterLost
+	// loginBegun: a login is being made, or looked at whether it lasts. loginLasts is one that did, so that none was made.
+	loginBegun
+	loginLasts
 	// loginMade, loginNotMade and loginNotMadeQuickly are how the program ended.
 	loginMade
 	loginNotMade
@@ -75,6 +81,8 @@ const (
 	saidYes
 	saidNo
 	saidNothing
+	// refusedNow is saidNothing after a refusal of what this login worked for before.
+	refusedNow
 	// worked: a request for path was not refused.
 	worked
 )
@@ -85,10 +93,14 @@ func (b loginBelief) on(event loginEvent, path string) loginBelief {
 	switch event {
 	case pressed:
 		if b.login == loginGood && b.cluster != clusterAway {
-			b.spare, b.promised, b.culprit = true, true, ""
+			b.spare, b.promised, b.culprit, b.joined = true, true, "", b.making
 			return b
 		}
-		return loginBelief{owed: owedToPerson}
+		return loginBelief{owed: owedToPerson, making: b.making, joined: b.making}
+	case loginBegun:
+		b.making, b.joined = true, false
+	case loginLasts:
+		b.making, b.joined = false, false
 	case changed:
 		if closed && b.owed != owedToPerson {
 			return loginBelief{cluster: b.cluster, owed: owedToChange}
@@ -104,19 +116,27 @@ func (b loginBelief) on(event loginEvent, path string) loginBelief {
 			b.owed = owedToChange
 		}
 	case loginMade:
+		if b.joined {
+			// It may be from before the person put things right: it is shared, and one more is theirs if it is refused.
+			return loginBelief{spare: true, promised: true}
+		}
 		return loginBelief{culprit: b.culprit}
-	case loginNotMadeQuickly:
-		if b.owed != owedToPerson && b.login != loginWaits {
+	case loginNotMade, loginNotMadeQuickly:
+		if b.joined {
+			return loginBelief{owed: owedToPerson}
+		}
+		if event == loginNotMadeQuickly && b.owed != owedToPerson && b.login != loginWaits {
 			return loginBelief{login: loginWaits}
 		}
 		return loginBelief{login: loginFailed}
-	case loginNotMade:
-		return loginBelief{login: loginFailed}
 	case saidYes:
 		return loginBelief{login: loginGood, cluster: clusterAnswers, spare: true}
+	case refusedNow:
+		b.spare = true
+		return b.on(saidNothing, path)
 	case saidNo, saidNothing:
 		switch {
-		case b.spare:
+		case b.spare || event == saidNo && b.login == loginGood: // One that worked was refused: that is a change, whatever used up the allowance.
 			return loginBelief{login: b.login, owed: owedToChange, culprit: path}
 		case event == saidNothing && b.login == loginGood:
 			return b // Others work with it: it is refused for its path.

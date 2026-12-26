@@ -2,6 +2,7 @@ package networker
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/rest"
 
 	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
@@ -237,4 +239,42 @@ func TestTheProxyIsTrustedAsTheConnectionSays(t *testing.T) {
 			require.Equal(t, c.want, kubeauth.Reachable(t.Context(), &rest.Config{Host: c.host, Proxy: http.ProxyURL(by), TLSClientConfig: c.trust}))
 		})
 	}
+}
+
+// What a real request sends for its way, the look sends too: a router that goes by the name of the server hangs up at one that it does not know.
+func TestALookTakesTheWayOfARealRequest(t *testing.T) {
+	api := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"major":"1","minor":"33"}`)
+	}))
+	var known atomic.Int32
+	api.TLS = &tls.Config{GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+		if hello.ServerName != "example.com" {
+			_ = hello.Conn.Close()
+			return nil, errors.New("no such name")
+		}
+		known.Add(1)
+		return nil, nil
+	}}
+	api.StartTLS()
+	t.Cleanup(api.Close)
+	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: api.Certificate().Raw})
+	for name, want := range map[string]bool{"example.com": true, "": false} {
+		config := &rest.Config{Host: api.URL, TLSClientConfig: rest.TLSClientConfig{CAData: ca, ServerName: name}}
+		client, err := discovery.NewDiscoveryClientForConfig(config)
+		require.NoError(t, err)
+		_, err = client.ServerVersion()
+		require.Equal(t, want, err == nil, "a real request: %v", err)
+		require.Equal(t, want, kubeauth.Reachable(t.Context(), config), "the look")
+	}
+	require.EqualValues(t, 2, known.Load())
+
+	dialed := false
+	config := &rest.Config{Host: "https://nowhere.invalid", TLSClientConfig: rest.TLSClientConfig{CAData: ca, ServerName: "example.com"},
+		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			dialed = true
+			return new(net.Dialer).DialContext(ctx, network, api.Listener.Addr().String())
+		}}
+	require.True(t, kubeauth.Reachable(t.Context(), config))
+	require.True(t, dialed)
 }

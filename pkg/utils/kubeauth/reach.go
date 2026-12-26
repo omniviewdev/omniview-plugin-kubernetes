@@ -3,13 +3,11 @@ package kubeauth
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"net"
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -63,7 +61,16 @@ func Reachable(ctx context.Context, config *rest.Config) bool {
 		},
 		GotConn: func(httptrace.GotConnInfo) { answers() },
 	}))
-	trusted := trust(config)
+	// The way of a real request: client-go makes this of the same configuration for one, with the name of the server and what a proxy is checked by.
+	bare := rest.CopyConfig(config)
+	bare.ExecProvider = nil
+	trusted, err := rest.TLSConfigFor(bare)
+	if err != nil {
+		return false
+	}
+	if trusted == nil {
+		trusted = &tls.Config{MinVersion: tls.VersionTLS12}
+	}
 	trusted.VerifyConnection = func(tls.ConnectionState) error {
 		if handshakes > 0 {
 			return nil // It is the proxy.
@@ -71,7 +78,7 @@ func Reachable(ctx context.Context, config *rest.Config) bool {
 		return errAnswered
 	}
 	transport := &http.Transport{
-		Proxy: func(*http.Request) (*url.URL, error) { return by, nil }, DisableKeepAlives: true, TLSClientConfig: trusted,
+		Proxy: func(*http.Request) (*url.URL, error) { return by, nil }, DisableKeepAlives: true, TLSClientConfig: trusted, DialContext: config.Dial, ForceAttemptHTTP2: true,
 	}
 	defer transport.CloseIdleConnections()
 	if response, err := transport.RoundTrip(request); err == nil {
@@ -91,18 +98,4 @@ func fromServer(err error) bool {
 	var other tls.RecordHeaderError
 	var broken *net.OpError
 	return errors.Is(err, errAnswered) || errors.As(err, &refused) || errors.As(err, &other) || errors.As(err, &broken) && broken.Op == "remote error"
-}
-
-// trust checks a proxy as client-go does with this connection. What the certificate of the cluster is worth does not matter here.
-func trust(config *rest.Config) *tls.Config {
-	checked := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: config.Insecure} //nolint:gosec // The person's own setting for this cluster.
-	ca := config.CAData
-	if len(ca) == 0 && config.CAFile != "" {
-		ca, _ = os.ReadFile(config.CAFile)
-	}
-	if len(ca) > 0 {
-		checked.RootCAs = x509.NewCertPool()
-		checked.RootCAs.AppendCertsFromPEM(ca)
-	}
-	return checked
 }

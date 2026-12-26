@@ -26,6 +26,10 @@ type loginWorld struct {
 	// held is what client-go holds of it, and runs how often it ran.
 	held string
 	runs int
+	// during happens once, while the program runs.
+	during func()
+	// over has each login be over by the clock when it is made.
+	over bool
 	// quick says that it failed quickly since the last change.
 	quick bool
 
@@ -46,11 +50,16 @@ func newLoginWorld() *loginWorld {
 func (w *loginWorld) run() (string, error) {
 	w.runs++
 	w.clock, w.awake = w.clock+w.took, w.awake+w.took
-	if w.makes == "" {
+	makes := w.makes
+	if during := w.during; during != nil {
+		w.during = nil
+		during()
+	}
+	if makes == "" {
 		w.quick = w.quick || w.took < loginQuick
 		return "", errors.New("getting credentials: exec: executable login failed with exit code 1")
 	}
-	w.held = w.makes
+	w.held = makes
 	return "Bearer " + w.held, nil
 }
 
@@ -64,7 +73,7 @@ func (w *loginWorld) login() *login {
 	}}
 	l.renew = w.run
 	l.ready = func() (string, bool, error) {
-		if w.held == "" {
+		if w.held == "" || w.over {
 			header, err := w.run()
 			return header, true, err
 		}
@@ -112,6 +121,8 @@ type lawful struct {
 	send http.RoundTripper
 	// allowed is how often the program may have run by itself or for a person.
 	allowed int
+	// joined says that a person put things right and started it while the program ran.
+	joined bool
 }
 
 func newLawful() *lawful {
@@ -168,6 +179,14 @@ var lawEvents = []lawEvent{
 	{"the question is answered in another way", true, func(l *lawful) { l.answer = (l.answer + 1) % 3 }},
 	{"secrets are refused, or no more", true, func(l *lawful) { l.secrets = !l.secrets }},
 	{"the kubeconfig is written", true, func(l *lawful) { l.written++; ticks(2 * loginFileLook)(l) }},
+	{"a person puts it right and starts it while the program next runs", true, func(l *lawful) {
+		l.during = func() {
+			l.takes += "+"
+			l.makes, l.took, l.joined = l.takes, 0, true
+			l.gate.start()
+		}
+	}},
+	{"new logins are over by the clock, or last again", true, func(l *lawful) { l.over = !l.over }},
 	{"the computer sleeps", true, func(l *lawful) { l.clock += time.Hour }},
 }
 
@@ -183,6 +202,14 @@ func obeys(events []int) (broken string) {
 			l.quick = false
 		}
 		event.do(l)
+		joined := l.joined
+		if joined {
+			l.joined = false
+			l.allowed += 2 // The login ended, and a person started it.
+		}
+		if l.over {
+			l.allowed = max(l.allowed, l.runs) // Each request that asks whether its login lasts has one made.
+		}
 		quick := 0
 		if l.quick {
 			quick = 1
@@ -194,23 +221,43 @@ func obeys(events []int) (broken string) {
 			l.allowed++ // The one that is made once more after a quick failure was had.
 			l.quick = false
 		}
-		if i == 0 {
+		if i == 0 || joined {
 			// The first law.
 			before, sent := l.runs, l.sent
-			healthy := l.up && l.makes == l.takes
+			healthy := l.up && l.makes == l.takes && l.during == nil
 			err := l.ask(http.MethodGet, "pods")
 			switch {
 			case healthy && err != nil:
 				return "a person: it works, and is refused: " + err.Error()
 			case err != nil && l.runs == before && l.sent == sent:
 				return "a person: refused, and no login was made: " + err.Error()
-			case l.runs > before+1:
-				return "a person: more than one login"
+			case l.joined:
+				l.joined = false
+				l.allowed += 2
+				if err := l.ask(http.MethodGet, "pods"); err != nil && l.up {
+					return "a person who started it during a run: it works, and is refused: " + err.Error()
+				}
+			case l.runs > before+2 || l.runs > before+1 && !l.over && !joined:
+				return "a person: too many logins"
 			}
 		}
 		if l.gate.busy != nil {
 			return "it is busy for good"
 		}
+	}
+	// The third law, where a login works at the end.
+	if l.during = nil; l.over || l.ask(http.MethodGet, "pods") != nil {
+		return ""
+	}
+	l.takes += "+"
+	l.makes, l.took = l.takes, 0
+	runs := l.runs
+	err := l.ask(http.MethodGet, "pods")
+	if lost := l.answer == 2 && !l.seen; err != nil && !lost {
+		return "by itself: a login that worked and ended is not made anew: " + err.Error()
+	}
+	if l.runs > runs+1 {
+		return "by itself: more than one login for one that ended"
 	}
 	return ""
 }
@@ -229,8 +276,8 @@ func told(events []int) string {
 	return strings.Join(names, ", then ")
 }
 
-// The two laws of loginBelief, in every order of a few events and in many of a lot of them.
-func TestTheTwoLawsOfTheGate(t *testing.T) {
+// The laws of loginBelief, in every order of a few events and in many of a lot of them.
+func TestTheLawsOfTheGate(t *testing.T) {
 	const depth = 4
 	events := make([]int, depth)
 	tried, broken := 0, 0

@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -41,6 +43,8 @@ const (
 	loginAgain = 30 * time.Second
 	// loginPaths bounds the paths that are tried, once each, with a login that is refused behind something that blocks the question.
 	loginPaths = 10
+	// provenPaths bounds what is kept of the requests that a login worked for.
+	provenPaths = 100
 	// loginFileLook is how often a closed gate looks whether the kubeconfig was written.
 	loginFileLook = time.Second
 	// loginNap is the least time by which the clock ran ahead of the computer for it to have slept.
@@ -94,6 +98,10 @@ type loginGate struct {
 	tries int
 	next  time.Time
 	tried map[string]bool
+	// proven is what the login worked for since it was made, by method and path.
+	proven map[string]bool
+	// apart are the paths that were refused with a login that works for others, whichever login it was. The API server could not be asked about them.
+	apart map[string]bool
 	// stamp, looked, closedAt and closedUp are of the time when the gate closed.
 	stamp    fileStamp
 	looked   time.Time
@@ -161,7 +169,13 @@ func loginPrint(config *rest.Config) [sha256.Size]byte {
 		write(run.Command, run.Args, run.Env, run.APIVersion)
 	}
 	if provider := config.AuthProvider; provider != nil {
-		write(provider.Name) // It keeps its tokens beside what names it.
+		write(provider.Name)
+		for _, key := range slices.Sorted(maps.Keys(provider.Config)) {
+			// It keeps its tokens beside what names it.
+			if !slices.Contains([]string{"access-token", "id-token", "refresh-token", "expiry", "expires-in", "expires-on"}, key) {
+				write(key, provider.Config[key])
+			}
+		}
 	}
 	return [sha256.Size]byte(hash.Sum(nil))
 }
@@ -202,6 +216,9 @@ func (g *loginGate) onLocked(event loginEvent, path string) {
 	}
 	if is.owed != owedNothing {
 		g.made = time.Time{}
+	}
+	if event == loginMade {
+		g.proven = nil
 	}
 }
 
@@ -292,6 +309,9 @@ func (g *loginGate) pass(ctx context.Context, l *login, fresh time.Duration, pat
 			continue
 		}
 		g.busy, g.running = make(chan struct{}), true
+		if b.cluster != clusterAway {
+			g.onLocked(loginBegun, "")
+		}
 		g.mu.Unlock()
 		done := make(chan error, 1)
 		// It goes on when the caller gives up: a person may be signing in.
@@ -353,7 +373,7 @@ func (g *loginGate) make(l *login) error {
 
 func (g *loginGate) login(l *login, by func() (string, bool, error)) error {
 	g.mu.Lock()
-	settled, began := g.settled, g.now()
+	began := g.now()
 	g.mu.Unlock()
 	header, ran, err := by()
 	quick := g.clock().Sub(began) < loginQuick
@@ -362,21 +382,19 @@ func (g *loginGate) login(l *login, by func() (string, bool, error)) error {
 	defer g.mu.Unlock()
 	defer g.endLocked()
 	if err == nil && !ran {
+		g.onLocked(loginLasts, "")
 		g.header, g.made = header, g.now()
 		return nil
 	}
-	return g.madeLocked(settled, header, err, lost, quick)
+	return g.madeLocked(header, err, lost, quick)
 }
 
-// madeLocked takes in how a login ended that was begun at settled. A person who started the connection meanwhile has it, or another where it failed.
-func (g *loginGate) madeLocked(settled uint64, header string, err error, lost, quick bool) error {
+// madeLocked takes in how a login ended. There is no error where one is owed to a person who started the connection meanwhile.
+func (g *loginGate) madeLocked(header string, err error, lost, quick bool) error {
 	g.ran = g.now()
 	if err == nil {
 		g.onLocked(loginMade, "")
 		g.header, g.made = header, g.now()
-		return nil
-	}
-	if g.settled != settled && g.belief.owed == owedToPerson {
 		return nil
 	}
 	event := loginNotMade
@@ -386,6 +404,8 @@ func (g *loginGate) madeLocked(settled uint64, header string, err error, lost, q
 	g.onLocked(event, "")
 	g.failed = err
 	switch {
+	case g.belief.owed == owedToPerson:
+		return nil
 	case lost:
 		g.onLocked(clusterLost, "")
 		return errAway
@@ -446,7 +466,7 @@ func (g *loginGate) settle(ctx context.Context, l *login, settled uint64, reques
 			path = anyPath
 		}
 		go func() {
-			result, err := g.ask(l, settled, request.Header.Get("Authorization"), path)
+			result, err := g.ask(l, settled, request, path)
 			done <- answer{result, err}
 		}()
 		select {
@@ -459,10 +479,19 @@ func (g *loginGate) settle(ctx context.Context, l *login, settled uint64, reques
 }
 
 // ask finds out whether a 401 is about the login that the request was sent with, and has one made if it is and none was since the last change.
-func (g *loginGate) ask(l *login, settled uint64, sent, path string) (verdict, error) {
+func (g *loginGate) ask(l *login, settled uint64, request *http.Request, path string) (verdict, error) {
+	sent, what := request.Header.Get("Authorization"), provenAs(request)
+	g.mu.Lock()
+	// One that was made just now is asked about as it is: where it is over by the clock already, a look at it would make another.
+	header, held := sent, g.belief.login == loginUntested && !g.belief.spare && g.now().Sub(g.made).Abs() < loginFresh
+	g.mu.Unlock()
 	for anew := false; ; anew = true { // anew: this is the login that was made here.
+		if !anew {
+			g.begin()
+		}
 		began := g.clock()
-		header, ran, said, err := l.asked()
+		used, ran, said, err := l.asked(header, held || anew)
+		header = used
 		quick := g.clock().Sub(began) < loginQuick
 		if err != nil {
 			lost := !l.reach(context.Background())
@@ -474,8 +503,13 @@ func (g *loginGate) ask(l *login, settled uint64, sent, path string) (verdict, e
 				g.mu.Unlock()
 				return again, nil
 			case errors.As(err, &failed):
-				err = g.madeLocked(settled, "", failed.error, lost, quick)
-			case ran || anew:
+				err = g.madeLocked("", failed.error, lost, quick)
+				if err == nil {
+					g.endLocked()
+					g.mu.Unlock()
+					return again, nil // It is made before the request is sent again.
+				}
+			case ran || anew || held:
 				err = nil // The request says how the new login stands, and whether the cluster is there.
 			case lost:
 				g.onLocked(clusterLost, "")
@@ -503,15 +537,26 @@ func (g *loginGate) ask(l *login, settled uint64, sent, path string) (verdict, e
 		}
 		if ran {
 			anew = true
-			_ = g.madeLocked(settled, header, nil, false, false)
+			_ = g.madeLocked(header, nil, false, false)
 		}
 		if said == saidNothing && anew {
 			g.endLocked()
 			g.mu.Unlock()
 			return again, nil // The request says how the new login stands.
 		}
-		if !l.makes() {
-			g.belief.spare = false
+		switch {
+		case !l.makes():
+			g.belief.spare = false // There is none to make.
+			if said == saidNo {
+				g.belief.login = loginUntested
+			}
+		case said == saidNothing && g.proven[what]:
+			delete(g.proven, what)
+			said = refusedNow
+		case said == saidNothing && g.apart[request.URL.Path] && g.belief.login == loginGood:
+			g.endLocked()
+			g.mu.Unlock()
+			return apart, nil
 		}
 		g.onLocked(said, path)
 		g.header = header
@@ -527,30 +572,52 @@ func (g *loginGate) ask(l *login, settled uint64, sent, path string) (verdict, e
 			return apart, nil
 		}
 		g.running = true
-		settled = g.settled
+		g.onLocked(loginBegun, "")
 		g.mu.Unlock()
 		began = g.clock()
 		made, err := l.renew()
 		quick = g.clock().Sub(began) < loginQuick
 		lost := err != nil && !l.reach(context.Background())
 		g.mu.Lock()
-		if err = g.madeLocked(settled, made, err, lost, quick); err != nil {
+		err = g.madeLocked(made, err, lost, quick)
+		if err != nil || g.belief.owed == owedToPerson {
 			g.endLocked()
 			g.mu.Unlock()
-			return closed, err
+			if err != nil {
+				return closed, err
+			}
+			return again, nil // It is made before the request is sent again.
 		}
-		g.running = false
+		header, g.running = made, false
 		settled = g.settled
 		g.mu.Unlock()
 	}
 }
 
-// answered is told of an answer that is no refusal, to a request for path that was sent at settled.
-func (g *loginGate) answered(settled uint64, path string) {
+// provenAs is how a request is kept that its login worked for.
+func provenAs(request *http.Request) string { return request.Method + " " + request.URL.Path }
+
+// answered is told of an answer that is no refusal, to a request that was sent at settled.
+func (g *loginGate) answered(settled uint64, request *http.Request) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.settled == settled && g.busy == nil {
-		g.onLocked(worked, path)
+	if g.settled != settled || g.busy != nil {
+		return
+	}
+	path, alone := request.URL.Path, g.belief.culprit
+	g.onLocked(worked, path)
+	delete(g.apart, path)
+	if alone != "" && alone != anyPath && alone != path && len(g.apart) < provenPaths {
+		if g.apart == nil {
+			g.apart = map[string]bool{}
+		}
+		g.apart[alone] = true
+	}
+	if g.proven == nil {
+		g.proven = map[string]bool{}
+	}
+	if len(g.proven) < provenPaths {
+		g.proven[provenAs(request)] = true
 	}
 }
 
@@ -558,6 +625,12 @@ func (g *loginGate) answered(settled uint64, path string) {
 type unmade struct{ error }
 
 func (e unmade) Unwrap() error { return e.error }
+
+func (g *loginGate) begin() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.onLocked(loginBegun, "")
+}
 
 func (g *loginGate) clock() time.Time {
 	g.mu.Lock()
@@ -578,7 +651,7 @@ const question = `{"apiVersion":"authentication.k8s.io/v1","kind":"SelfSubjectRe
 const anonymous = "system:anonymous"
 
 // asked asks the API server whether it takes the login there is now, and answers the header of that.
-func (l *login) asked() (header string, ran bool, said loginEvent, err error) {
+func (l *login) asked(made string, held bool) (header string, ran bool, said loginEvent, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), loginQuestionTimeout)
 	defer cancel()
 	target := *l.server
@@ -591,8 +664,10 @@ func (l *login) asked() (header string, ran bool, said loginEvent, err error) {
 	request.Header.Set("Accept", "application/json")
 	request.Header.Set("Content-Type", "application/json")
 	if l.makes() {
-		if header, ran, err = l.ready(); err != nil {
-			return "", ran, saidNothing, unmade{err}
+		if header = made; !held {
+			if header, ran, err = l.ready(); err != nil {
+				return "", ran, saidNothing, unmade{err}
+			}
 		}
 		if header != "" {
 			request.Header.Set("Authorization", header)
@@ -717,7 +792,7 @@ func (t *gatedTransport) RoundTrip(request *http.Request) (*http.Response, error
 	}
 	if response.StatusCode != http.StatusUnauthorized {
 		if response.StatusCode < http.StatusInternalServerError {
-			t.gate.answered(settled, request.URL.Path)
+			t.gate.answered(settled, request)
 		}
 		return response, nil
 	}
@@ -741,7 +816,7 @@ func (t *gatedTransport) RoundTrip(request *http.Request) (*http.Response, error
 		}
 		if response.StatusCode != http.StatusUnauthorized {
 			if response.StatusCode < http.StatusInternalServerError {
-				t.gate.answered(settled, request.URL.Path)
+				t.gate.answered(settled, request)
 			}
 			return response, nil
 		}
@@ -838,15 +913,15 @@ var errOtherLogin = resourcev2.NewError("CONFLICT", "The kubeconfig has another 
 func startAgain(gate *loginGate, kubeconfigPath, kubeContext string, built *rest.Config) func(context.Context) error {
 	print := loginPrint(built)
 	return func(ctx context.Context) error {
-		works := gate.works()
-		gate.start()
 		// A login that is signed here is read anew each time that it is made.
-		if works || !signsIn(built) {
+		if gate.works() || !signsIn(built) {
+			gate.start()
 			return nil
 		}
 		if config, err := new(DefaultAuthStrategy).BuildRestConfig(ctx, kubeconfigPath, kubeContext); err == nil && loginPrint(config) != print {
-			return errOtherLogin
+			return errOtherLogin // The program of the old one is of no use.
 		}
+		gate.start()
 		return nil
 	}
 }

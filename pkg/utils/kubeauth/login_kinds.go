@@ -2,15 +2,16 @@ package kubeauth
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"k8s.io/client-go/plugin/pkg/client/auth/exec"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/metrics"
 	"k8s.io/client-go/transport"
 )
 
@@ -53,28 +54,19 @@ func execLogin(config *rest.Config) (*login, error) {
 	if err != nil {
 		return nil, err
 	}
-	held := programOf(program)
-	certificate := func() *tls.Certificate {
-		held, _ := to.TLS.GetCertHolder.GetCert()
-		return held
-	}
+	one := programMu(program)
 	// client-go signs a request that is not sent: that has the program run where no login lasts, and once more where the answer is a 401.
 	sign := func(anew bool) (header string, ran bool, err error) {
 		request, err := http.NewRequest(http.MethodGet, server.String(), nil)
 		if err != nil {
 			return "", false, err
 		}
+		before := programRuns.good.Load() + programRuns.bad.Load()
 		response, err := signs(answering(func(request *http.Request) *http.Response {
 			header = request.Header.Get("Authorization")
 			code := http.StatusOK
-			by := programLogin{header: header}
-			if header == "" {
-				by.certificate = certificate()
-			}
-			if by != held.login {
-				held.login, ran = by, true // It ran for this one.
-			} else if anew {
-				code = http.StatusUnauthorized // It runs after this.
+			if ran = programRuns.good.Load()+programRuns.bad.Load() != before; anew && !ran {
+				code = http.StatusUnauthorized
 			}
 			return &http.Response{StatusCode: code, Body: http.NoBody, Request: request}
 		})).RoundTrip(request)
@@ -85,17 +77,22 @@ func execLogin(config *rest.Config) (*login, error) {
 	}
 	return &login{
 		ready: func() (string, bool, error) {
-			held.mu.Lock()
-			defer held.mu.Unlock()
+			one.Lock()
+			defer one.Unlock()
 			return sign(false)
 		},
 		renew: func() (string, error) {
-			held.mu.Lock()
-			defer held.mu.Unlock()
+			one.Lock()
+			defer one.Unlock()
+			good, bad := programRuns.good.Load(), programRuns.bad.Load()
 			header, ran, err := sign(true)
-			if !ran && err == nil {
-				header, _, err = sign(false)
+			if ran || err != nil {
+				return header, err
 			}
+			if programRuns.bad.Load() != bad && programRuns.good.Load() == good {
+				return "", errProgramFailed // client-go logs it, and goes on with the login from before.
+			}
+			header, _, err = sign(false)
 			return header, err
 		},
 		base:   base,
@@ -104,24 +101,31 @@ func execLogin(config *rest.Config) (*login, error) {
 	}, nil
 }
 
-// programLogin is a login that a program made.
-type programLogin struct {
-	header      string
-	certificate *tls.Certificate
+// errProgramFailed has the form of client-go's own error, by which the rest of the plugin knows a login that failed (diag.LoginFailed).
+var errProgramFailed = errors.New("getting credentials: exec: the login program failed")
+
+// programRuns counts the programs that client-go ran. It says nowhere else that it ran one for a login. One of another connection that ends in the same moment
+// is counted too: a login is then taken for new, or its failure is not seen, and the next request says how it stands.
+var programRuns runsOfPrograms
+
+type runsOfPrograms struct{ good, bad atomic.Int64 }
+
+func (r *runsOfPrograms) Increment(code int, _ string) {
+	if code == 0 {
+		r.good.Add(1)
+	} else {
+		r.bad.Add(1)
+	}
 }
 
-// loginProgram is what is known of a program whose logins client-go holds: the last one of them.
-type loginProgram struct {
-	mu    sync.Mutex
-	login programLogin
-}
+func init() { metrics.ExecPluginCalls = &programRuns }
 
-// loginPrograms has one for each that client-go has, which keeps them for good too.
-var loginPrograms sync.Map
+// programMus has one lock for each program that client-go has, which keeps them for good too.
+var programMus sync.Map
 
-func programOf(program *exec.Authenticator) *loginProgram {
-	held, _ := loginPrograms.LoadOrStore(program, new(loginProgram))
-	return held.(*loginProgram)
+func programMu(program *exec.Authenticator) *sync.Mutex {
+	one, _ := programMus.LoadOrStore(program, new(sync.Mutex))
+	return one.(*sync.Mutex)
 }
 
 func reachOf(config *rest.Config) func(context.Context) bool {
