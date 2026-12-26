@@ -700,9 +700,19 @@ describe('the page of a release', () => {
     host.asked = [];
     host.answer = answering({ ...brokenAnswer, live: { ...live, refusedAt: old } } as never);
     const pods = pageOf(release, of);
-    expect(pods).not.toContain('Live');
-    expect(pods).toContain(clock(old));
     expect(once(host.asked)).toEqual(['helm.release.detail']);
+    // What the page shows is of now. The part that is refused says so itself, and a moment alone in the header would tell nobody what is missing.
+    expect(pods).toContain('Live');
+    expect(pods).not.toContain(clock(old));
+    await refresh();
+    expect(once(host.asked)).toContain('helm.release.live');
+    // A role that reads all of the release often lacks these two, and nothing else on the page is Unknown then.
+    const lacks = (kind: string) => ({ state: 'denied', needs: `list and watch ${kind} in shop` });
+    host.answer = answering({ ...brokenAnswer, live: { ...live, refusedAt: old, budgets: lacks('poddisruptionbudgets.policy'), autoscalers: lacks('horizontalpodautoscalers.autoscaling') } } as never);
+    show(<i />);
+    const map = pageOf(release, { ...of, tab: 'topology', lens: 'path' });
+    expect(map).toContain('Disruption budgetsNeeds list and watch poddisruptionbudgets.policy in shop');
+    expect(map).toContain('AutoscalersNeeds list and watch horizontalpodautoscalers.autoscaling in shop');
     // A question with a login that was refused can start a program, so no opening asks it.
     refusedAs('unauthenticated');
     host.asked = [];
