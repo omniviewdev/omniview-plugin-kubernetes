@@ -55,7 +55,7 @@ func factsOf(t *testing.T, spec certificatesv1.CertificateSigningRequestSpec) ma
 func TestWhatACertificateRequestAsksFor(t *testing.T) {
 	t.Run("everything the request names, and whom it is for", func(t *testing.T) {
 		require.Equal(t, map[string]string{
-			"subject": "jane", "groups": "dev, ops", "names": "DNS api.example.com, IP 10.0.0.1, email jane@example.com",
+			"cn": "jane", "groups": "dev, ops", "names": "DNS api.example.com, IP 10.0.0.1, email jane@example.com", "nameList": "DNS api.example.com\nIP 10.0.0.1\nemail jane@example.com",
 			"usages": "client auth", "requestor": "kubernetes-admin", "duration": "1 day",
 		}, factsOf(t, certificatesv1.CertificateSigningRequestSpec{
 			Request: certificateRequestPEM(t, x509.CertificateRequest{Subject: pkix.Name{CommonName: "jane", Organization: []string{"dev", "ops"}}, DNSNames: []string{"api.example.com"}, IPAddresses: []net.IP{net.ParseIP("10.0.0.1")}, EmailAddresses: []string{"jane@example.com"}}),
@@ -95,7 +95,7 @@ func TestWhatACertificateRequestAsksFor(t *testing.T) {
 	}
 
 	t.Run("marks what cannot be seen in a name the requester chose", func(t *testing.T) {
-		require.Equal(t, "jane<U+202E>admin", factsOf(t, certificatesv1.CertificateSigningRequestSpec{Request: certificateRequestPEM(t, x509.CertificateRequest{Subject: pkix.Name{CommonName: "jane\u202eadmin"}})})["subject"])
+		require.Equal(t, "jane<U+202E>admin", factsOf(t, certificatesv1.CertificateSigningRequestSpec{Request: certificateRequestPEM(t, x509.CertificateRequest{Subject: pkix.Name{CommonName: "jane\u202eadmin"}})})["cn"])
 	})
 
 	t.Run("a name of a kind that is not read is said to be there", func(t *testing.T) {
@@ -103,12 +103,12 @@ func TestWhatACertificateRequestAsksFor(t *testing.T) {
 		require.NoError(t, err)
 		facts := factsOf(t, certificatesv1.CertificateSigningRequestSpec{Request: certificateRequestPEM(t, x509.CertificateRequest{ExtraExtensions: []pkix.Extension{{Id: asn1.ObjectIdentifier{2, 5, 29, 17}, Value: other}}})})
 		require.Equal(t, "names of another kind", facts["names"])
-		require.Equal(t, "None", facts["subject"])
+		require.Equal(t, "None", facts["cn"])
 	})
 
 	t.Run("a request that cannot be parsed says so", func(t *testing.T) {
 		facts := factsOf(t, certificatesv1.CertificateSigningRequestSpec{Request: []byte("-----BEGIN CERTIFICATE REQUEST-----\nbm90\n-----END CERTIFICATE REQUEST-----\n"), Username: "kubernetes-admin"})
-		for _, name := range []string{"subject", "groups", "names"} {
+		for _, name := range []string{"cn", "groups", "names"} {
 			require.Equal(t, "Cannot be read: not a certificate signing request", facts[name], name)
 		}
 		require.Equal(t, "kubernetes-admin", facts["requestor"])
@@ -129,9 +129,9 @@ func TestWhatACertificateRequestAsksFor(t *testing.T) {
 
 		result, err := askCertificate(t, client, binding, certificateFacts, "tls-1", teamScope, map[string]any{})
 		require.NoError(t, err)
-		require.Equal(t, "ca", result.Map["subject"].String)
+		require.Equal(t, "ca", result.Map["cn"].String)
 		require.Equal(t, "digital signature, key encipherment (default), certificate authority", result.Map["usages"].String)
-		require.Equal(t, "⚠ May sign other certificates", result.Map["alert"].String)
+		require.Equal(t, "⚠ May sign other certificates", result.Map["Warning"].String)
 		require.Equal(t, "2160h", result.Map["duration"].String)
 		require.Equal(t, "system:serviceaccount:team:app", result.Map["requestor"].String)
 	})
@@ -140,10 +140,10 @@ func TestWhatACertificateRequestAsksFor(t *testing.T) {
 // The host's question lists what an action was given: the decision takes what the request asks for, and refuses anything else than it reads itself.
 func TestACertificateDecisionIsOfWhatItsQuestionSaid(t *testing.T) {
 	spec := certificatesv1.CertificateSigningRequestSpec{Request: certificateRequestPEM(t, x509.CertificateRequest{Subject: pkix.Name{CommonName: "jane", Organization: []string{"system:masters"}}}), Username: "kubernetes-admin"}
-	said := map[string]any{"resourceVersion": "7", "subject": "jane", "groups": "system:masters", "names": "None", "requestor": "kubernetes-admin", "usages": "None", "duration": "The signer's default", "alert": "⚠ system:masters: full control"}
+	said := map[string]any{"resourceVersion": "7", "cn": "jane", "groups": "system:masters", "names": "None", "requestor": "kubernetes-admin", "usages": "None", "duration": "The signer's default", "Warning": "⚠ system:masters: full control"}
 
 	binding, client, kube := signingRequestOf(spec)
-	for name, wrong := range map[string]any{"subject": "john", "groups": "dev", "names": "DNS a", "requestor": "someone", "usages": "client auth", "duration": "1 day", "alert": nil} {
+	for name, wrong := range map[string]any{"cn": "john", "groups": "dev", "names": "DNS a", "requestor": "someone", "usages": "client auth", "duration": "1 day", "Warning": nil} {
 		input := map[string]any{}
 		for key, value := range said {
 			input[key] = value
@@ -158,6 +158,12 @@ func TestACertificateDecisionIsOfWhatItsQuestionSaid(t *testing.T) {
 		require.NotEqual(t, "update", action.GetVerb())
 	}
 
+	// Nothing else is given to the question either, such as words that would reassure.
+	with := maps.Clone(said)
+	with["Note"] = "Reviewed and safe"
+	_, unknown := askCertificate(t, client, binding, certificateApproveAction, "csr", nil, with)
+	require.ErrorContains(t, unknown, "parameter")
+
 	_, err := askCertificate(t, client, binding, certificateApproveAction, "csr", nil, said)
 	require.NoError(t, err)
 	require.IsType(t, clienttesting.UpdateActionImpl{}, kube.Actions()[len(kube.Actions())-1])
@@ -169,13 +175,13 @@ func TestACertificateDecisionIsOfWhatItsQuestionSaid(t *testing.T) {
 		require.NotNil(t, descriptor.ParamsSchema, descriptor.ID)
 		// Only the request's own page can say what it was read to ask: no menu of the host offers a form to type it into.
 		require.True(t, descriptor.Hidden, descriptor.ID)
-		require.Subset(t, descriptor.ParamsSchema.Required, []string{"subject", "groups", "requestor", "usages", "duration"}, descriptor.ID)
+		require.Subset(t, descriptor.ParamsSchema.Required, []string{"cn", "groups", "requestor", "usages", "duration"}, descriptor.ID)
 		require.Equal(t, "Requested by", descriptor.ParamsSchema.Properties["requestor"].Title, descriptor.ID)
-		// The host's question lists parameters in the order of their names: the warning is read first, and marked.
-		require.Equal(t, "alert", slices.Sorted(maps.Keys(descriptor.ParamsSchema.Properties))[0], descriptor.ID)
-		// A title with a sign outside ASCII is drawn with the parameter's name beside it, and two alike too.
-		require.Equal(t, "Warning", descriptor.ParamsSchema.Properties["alert"].Title, descriptor.ID)
-		require.Equal(t, "Second warning", descriptor.ParamsSchema.Properties["alert2"].Title, descriptor.ID)
+		// The host's question lists what is sent in the order of the names, and the names are their labels where the schema gives none: warnings are read first, then whom the certificate is for. A warning is
+		// declared nowhere, or the question's Details would list each that a request has not as "not set".
+		require.True(t, slices.IsSorted([]string{"Warning", "Warning 2", "Warning 3", "Warning 4", "Warning 5", "Warning 6", "cn", "groups"}), descriptor.ID)
+		require.Equal(t, []string{"cn", "duration", "groups", "names", "requestor", "resourceVersion", "usages"}, slices.Sorted(maps.Keys(descriptor.ParamsSchema.Properties)), descriptor.ID)
+		require.Equal(t, "Subject (CN)", descriptor.ParamsSchema.Properties["cn"].Title, descriptor.ID)
 	}
 }
 
@@ -196,7 +202,7 @@ func TestARequestThatCannotBeReadIsDeniedAndNeverApproved(t *testing.T) {
 // warningsIn are the warnings of the facts, in the order the question lists them.
 func warningsIn(facts map[string]string) []string {
 	var out []string
-	for _, name := range []string{"alert", "alert2", "alert3", "alert4", "alert5", "alert6"} {
+	for _, name := range []string{"Warning", "Warning 2", "Warning 3", "Warning 4", "Warning 5", "Warning 6"} {
 		if warning, ok := facts[name]; ok {
 			out = append(out, warning)
 		}

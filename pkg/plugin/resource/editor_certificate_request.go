@@ -33,11 +33,12 @@ var (
 	basicConstraintsID = asn1.ObjectIdentifier{2, 5, 29, 19}
 )
 
-// The warnings of a request, each a parameter of its own so that the question lists each on a line: `alert` sorts before every other parameter.
-var warningParams = []string{"alert", "alert2", "alert3", "alert4", "alert5", "alert6"}
+// The warnings of a request, each a parameter of its own so that the question lists each on a line. No schema declares them: the question's Details list every declared parameter that was not sent, as "not set".
+// The question labels such a parameter by its name, and lists what is sent in the order of the names, where a capital comes first.
+var warningParams = []string{"Warning", "Warning 2", "Warning 3", "Warning 4", "Warning 5", "Warning 6"}
 
 // decidedFacts are the facts that a decision is given, so that the host's question says them, and is refused where they are not what the request asks for.
-var decidedFacts = append([]string{"subject", "groups", "names", "requestor", "usages", "duration"}, warningParams...)
+var decidedFacts = append([]string{"cn", "groups", "names", "requestor", "usages", "duration"}, warningParams...)
 
 func parseCertificateRequest(encoded []byte) (*x509.CertificateRequest, bool) {
 	block, _ := pem.Decode(encoded)
@@ -144,7 +145,7 @@ func orElse(values []string, none string) string {
 
 // requestFacts are the facts of the PEM request, with what its object says beside it. `authority` is set where the object asks for one.
 func requestFacts(encoded []byte, usages []string, authority bool, requestor, duration string) map[string]string {
-	facts := map[string]string{"subject": unreadableRequest, "groups": unreadableRequest, "names": unreadableRequest, "usages": orElse(usages, nothingAsked), "requestor": seen(requestor), "duration": seen(duration)}
+	facts := map[string]string{"cn": unreadableRequest, "groups": unreadableRequest, "names": unreadableRequest, "usages": orElse(usages, nothingAsked), "requestor": seen(requestor), "duration": seen(duration)}
 	if requestor == "" {
 		facts["requestor"] = "Not recorded"
 	}
@@ -172,9 +173,16 @@ func requestFacts(encoded []byte, usages []string, authority bool, requestor, du
 			names = append(names, "names of another kind")
 		}
 		common := commonNames(parsed.Subject)
-		facts["subject"] = orElse(common, nothingAsked)
+		// The question lists parameters by the order of their names, and whom the certificate is for is read early.
+		facts["cn"] = orElse(common, nothingAsked)
 		facts["groups"] = orElse(parsed.Subject.Organization, nothingAsked)
 		facts["names"] = orElse(names, nothingAsked)
+		// The page opens a long list name by name. A name may hold a comma, and none a line break: each is written out ([seen]).
+		each := make([]string, len(names))
+		for i, name := range names {
+			each[i] = seen(name)
+		}
+		facts["nameList"] = strings.Join(each, "\n")
 		warnings = warningsOf(common, parsed.Subject.Organization, signs || asksToSign(parsed))
 	}
 	for i, warning := range warnings {
@@ -223,8 +231,13 @@ func issuerRequestFacts(request *unstructured.Unstructured) map[string]string {
 	return requestFacts(encoded, usages, authority, requestor, duration)
 }
 
-// saidFacts checks that what the question listed is what the request asks for, and that what is approved could be read.
+// saidFacts checks that what the question listed is what the request asks for and nothing else, and that what is approved could be read.
 func saidFacts(request resourcev2.ActionRequest, facts map[string]string) error {
+	for name := range request.Input.Map {
+		if name != "resourceVersion" && !slices.Contains(decidedFacts, name) {
+			return resourcev2.NewError("INVALID_REQUEST", "A decision takes no parameter of this name")
+		}
+	}
 	for _, name := range decidedFacts {
 		if request.Input.Map[name].String != facts[name] {
 			return resourcev2.NewError("CONFLICT", "Certificate request changed")

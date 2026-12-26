@@ -60,7 +60,7 @@ const UNANSWERED: ReadonlySet<string> = new Set(['TIMEOUT', 'UNAVAILABLE', 'CONN
 /** The requests that a question of this window is up for, each with its answer to come. */
 const asking = new Map<string, Promise<void>>();
 
-/** What a press tells the person. With `until` it holds only while the question it speaks of is open. */
+/** What a press tells the person. With `until` it holds only until then. */
 interface Said { readonly state: 'failed' | 'unknown'; readonly words: string; readonly until?: Promise<void> | undefined }
 
 /**
@@ -85,7 +85,8 @@ export async function decide(plugin: string, record: HostRecord, verb: 'approve'
       return { state: 'failed', words: NOT_READ };
     }
 
-    const { unreadable, ...said } = facts;
+    // What a decision is given are the parameters of its question: not what only the page reads.
+    const { unreadable, nameList: _, ...said } = facts;
     if (verb === 'approve' && unreadable !== undefined) {
       return { state: 'failed', words: 'Not approved: the request cannot be read' };
     }
@@ -93,6 +94,18 @@ export async function decide(plugin: string, record: HostRecord, verb: 'approve'
     const resourceVersion = text(member(member(body, 'metadata'), 'resourceVersion')) ?? '';
     const input = jsonToValue({ resourceVersion, ...said });
     const outcome = await runAction({ pluginID: plugin, request: { route, reference, action: ACTIONS[verb], input } });
+    // Right after the person's own No the host asks nobody and answers from that: without a word the press would seem lost. The words go when the time is over.
+    if (outcome.status === 'denied' && outcome.code === 'PAUSED' && outcome.retryAfterSeconds !== undefined) {
+      const seconds = outcome.retryAfterSeconds;
+      return {
+        state: 'failed',
+        words: `You said no. You can ask again in ${seconds} s.`,
+        until: new Promise((resolve) => {
+          setTimeout(resolve, seconds * 1000);
+        }),
+      };
+    }
+
     if (outcome.status !== 'error' || !UNANSWERED.has(outcome.code)) {
       return undefined;
     }

@@ -299,7 +299,7 @@ function RowDialogs({ holder, page }: { readonly holder: Holder; readonly page: 
       holder.listen(undefined);
     };
   }, [holder]);
-  // Words about a question that is open go with the question.
+  // Words that hold only while a question is open, or a pause lasts, go with it.
   useEffect(() => {
     if (asked?.of.kind === 'said') {
       void asked.of.until?.then(() => {

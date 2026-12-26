@@ -9,14 +9,16 @@ import { member, text } from '../object';
 
 const FACTS = 'kubernetes.certificate-request-facts.v1';
 const ROWS = [
-  ['subject', 'Subject (CN)'],
+  ['cn', 'Subject (CN)'],
   ['groups', 'Groups (O)'],
   ['names', 'Alternative names'],
   ['usages', 'Usages'],
   ['duration', 'Duration'],
 ] as const;
 /** The parameters that hold the warnings, a few words each (`warningParams`). */
-const WARNINGS = ['alert', 'alert2', 'alert3', 'alert4', 'alert5', 'alert6'] as const;
+const WARNINGS = ['Warning', 'Warning 2', 'Warning 3', 'Warning 4', 'Warning 5', 'Warning 6'] as const;
+/** As many alternative names stand in their row until the rest are asked for. */
+const NAMES = 3;
 
 /** What the plugin read, by the names a decision is given it under, with `unreadable` where the request is none. */
 export type Facts = Readonly<Record<string, string>>;
@@ -30,7 +32,7 @@ export function factsOf(plugin: string, { route, addressKey, record: { reference
   if (read === undefined) {
     read = callAction({ pluginID: plugin, request: { route, reference, action: FACTS, input: jsonToValue({}) } }).then((value) => {
       const said = valueToJSON(value);
-      const names = [...ROWS.map(([name]) => name), ...WARNINGS, 'requestor', 'unreadable'];
+      const names = [...ROWS.map(([name]) => name), ...WARNINGS, 'requestor', 'unreadable', 'nameList'];
       return Object.fromEntries(names.flatMap((name) => {
         const words = text(member(said, name));
         return words === undefined ? [] : [[name, words]];
@@ -50,6 +52,7 @@ const row = (id: string, label: string, words: string): Extract<DetailSection, {
 /** The facts on the request's page, in rows that stand while they are read. */
 export function useRequestFacts({ pluginID, shown }: KindSectionsInput): KindSections {
   const [read, setRead] = useState<{ readonly of: string; readonly facts: Facts | undefined }>();
+  const [opened, setOpened] = useState<string>();
   useEffect(() => {
     if (shown !== undefined) {
       const of = shown.addressKey;
@@ -69,15 +72,22 @@ export function useRequestFacts({ pluginID, shown }: KindSectionsInput): KindSec
   const facts = answered?.facts;
   // Each warning has a row to itself, first, and none shares one with words that the requester chose: those can push it out of a row or turn it about.
   const warnings = facts === undefined ? [missing] : WARNINGS.flatMap((name) => facts[name] ?? []);
+  const names = facts?.nameList?.split('\n') ?? [];
+  const long = names.length > NAMES;
+  const all = long && opened === shown.addressKey;
   const section: DetailSection = {
     id: 'asks',
     kind: 'kv',
     title: 'Certificate asked for',
     priority: 10,
+    ...(long ? { action: { label: all ? 'Show fewer names' : `${names.length - NAMES} more names`, onSelect: () => { setOpened(all ? undefined : shown.addressKey); } } } : {}),
     rows: [
       // No warning is no claim that there is nothing to fear (a group of the cluster's own may rule it): the empty mark, and nothing moves.
       ...(warnings.length === 0 ? [{ id: WARNINGS[0], label: 'Warning', cell: { kind: 'none' as const, reason: 'No built-in powerful identity; role bindings are not checked' } }] : warnings.map((words, at) => row(WARNINGS[at], 'Warning', words))),
-      ...ROWS.map(([id, label]) => row(id, label, facts?.[id] ?? missing)),
+      // A long list shows its first names, and each on a row of its own once asked for.
+      ...ROWS.flatMap(([id, label]) => (id === 'names' && long
+        ? all ? names.map((name, at) => row(`${id}-${at}`, label, name)) : [row(id, label, names.slice(0, NAMES).join(', '))]
+        : [row(id, label, facts?.[id] ?? missing)])),
     ],
   };
   return { sections: [section] };

@@ -35,7 +35,7 @@ const settle = () => act(async () => {
 });
 
 /** What the plugin reads from a request (`editor_certificate_request.go`). */
-const FACTS = { subject: 'jane', groups: 'system:masters', names: 'None', usages: 'client auth', requestor: 'jane', duration: '1 day', alert: '⚠ system:masters: full control', alert2: "⚠ A node's identity" };
+const FACTS = { cn: 'jane', groups: 'system:masters', names: 'None', usages: 'client auth', requestor: 'jane', duration: '1 day', Warning: '⚠ system:masters: full control', 'Warning 2': "⚠ A node's identity" };
 const asked = (mayDecide: boolean, facts: object = FACTS) => ((given: { readonly request: { readonly action: string } }) =>
   Promise.resolve(runtime.jsonToValue(given.request.action === 'kubernetes.certificate-request-facts.v1' ? facts : { approve: mayDecide }))) as never;
 
@@ -104,8 +104,53 @@ describe('a certificate request', () => {
     ]);
   });
 
+  it('shows the first alternative names and opens the rest at a press, and never gives the list to a decision', async () => {
+    const many = Array.from({ length: 40 }, (_, at) => `DNS host-${at}.example.com`);
+    call.mockImplementation(asked(true, { ...FACTS, names: many.join(', '), nameList: many.join('\n') }));
+    const record = signing('counted');
+    const page = facts(record);
+    const decided = decision(record);
+    await settle();
+
+    const named = () => {
+      const section = page.result.current.sections[0]!;
+      return section.kind === 'kv' ? { more: section.action?.label, names: section.rows.filter(({ id }) => id.startsWith('names')).map(({ cell }) => ('text' in cell ? cell.text : cell.kind)) } : undefined;
+    };
+    expect(named()).toEqual({ more: '37 more names', names: [many.slice(0, 3).join(', ')] });
+    act(() => { page.result.current.sections[0]!.action!.onSelect(); });
+    expect(named()).toEqual({ more: 'Show fewer names', names: many });
+    await act(async () => { decided.result.current.commands!.secondary![1]!.onSelect(); });
+    await settle();
+    expect(JSON.stringify(run.mock.calls[0]![0].request.input)).not.toContain('nameList');
+  });
+
+  it('says when a request can be asked again after the person\'s own No, on the page and from its row, until then', async () => {
+    run.mockResolvedValue({ status: 'denied', code: 'PAUSED', retryAfterSeconds: 27 } as never);
+    const record = signing('paused');
+    const page = decision(record);
+    const { model, list, type } = certificateSigningRequestDefinition;
+    function List() {
+      const { layer } = useRowActions(type, { plugin: 'kubernetes', connection: record.route.connection, scope: '', panel: undefined, settings: undefined, current: () => ({ record }) });
+      return <>{layer}</>;
+    }
+    render(<List />);
+    await settle();
+    vi.useFakeTimers();
+    await act(async () => { page.result.current.commands!.secondary![1]!.onSelect(); });
+    await settle();
+    expect(page.result.current.operation).toMatchObject({ state: 'failed', title: 'Deny', text: 'You said no. You can ask again in 27 s.' });
+    await act(async () => { (list.rowMenu!(model.row(record)).find((item) => 'label' in item && item.label === 'Deny') as { onSelect: () => void }).onSelect(); });
+    await settle();
+    expect(screen.getByText('You said no. You can ask again in 27 s.')).toBeTruthy();
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(27_000); });
+    expect(page.result.current.operation).toBeUndefined();
+    expect(screen.queryByText('You said no. You can ask again in 27 s.')).toBeNull();
+    vi.useRealTimers();
+  });
+
   it('claims nothing where it has no warning: the row holds the empty mark, not a word that reads as harmless', async () => {
-    const { alert: _, alert2: __, ...plain } = FACTS;
+    const { Warning: _, 'Warning 2': __, ...plain } = FACTS;
     call.mockImplementation(asked(true, plain));
     const page = facts(signing('plain'));
     await settle();
@@ -115,7 +160,7 @@ describe('a certificate request', () => {
   });
 
   it('does not ask to approve a request that cannot be read, and still asks to deny it', async () => {
-    call.mockImplementation(asked(true, { ...FACTS, subject: 'Cannot be read', alert: '⚠ The request cannot be read', unreadable: 'true' }));
+    call.mockImplementation(asked(true, { ...FACTS, cn: 'Cannot be read', Warning: '⚠ The request cannot be read', unreadable: 'true' }));
     const page = decision(signing('garbled'));
     await settle();
     await act(async () => { page.result.current.commands!.secondary![0]!.onSelect(); });
