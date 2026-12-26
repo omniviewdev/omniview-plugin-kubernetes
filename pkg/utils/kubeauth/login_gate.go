@@ -116,7 +116,7 @@ func loginPrint(config *rest.Config) [sha256.Size]byte {
 	hash := sha256.New()
 	write := func(parts ...any) {
 		for _, part := range parts {
-			fmt.Fprintf(hash, "%q\x00", fmt.Sprint(part))
+			_, _ = fmt.Fprintf(hash, "%q\x00", fmt.Sprint(part)) // A hash never fails.
 		}
 	}
 	write(config.Host, config.Username, config.Password, config.BearerToken, config.BearerTokenFile, config.CertFile, config.KeyFile)
@@ -440,8 +440,9 @@ func (t *gatedTransport) RoundTrip(request *http.Request) (*http.Response, error
 	if !t.below {
 		return response, nil
 	}
-	defer response.Body.Close()
-	return nil, refusal(response)
+	refused := refusal(response)
+	_ = response.Body.Close()
+	return nil, refused
 }
 
 func (t *gatedTransport) sign(request *http.Request) error {

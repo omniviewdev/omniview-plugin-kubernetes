@@ -2,8 +2,16 @@ package kubeauth
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"io"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -306,6 +314,67 @@ func TestConnectionsSideBySideHaveAGateEach(t *testing.T) {
 		}
 	}
 	require.LessOrEqual(t, good.runs(t), 3)
+}
+
+// certificate is one that signs itself, as the program answers it.
+func certificate(t *testing.T, name string) (cert, key string) {
+	t.Helper()
+	private, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	template := &x509.Certificate{SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: name}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, private.Public(), private)
+	require.NoError(t, err)
+	secret, err := x509.MarshalECPrivateKey(private)
+	require.NoError(t, err)
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})), string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: secret}))
+}
+
+func TestALoginByACertificateOfTheProgram(t *testing.T) {
+	server := newSignedIn(t)
+	var takes atomic.Value
+	takes.Store("one")
+	secure := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if len(r.TLS.PeerCertificates) == 0 || r.TLS.PeerCertificates[0].Subject.CommonName != takes.Load() {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = io.WriteString(w, `{"kind":"PodList","apiVersion":"v1","metadata":{},"items":[]}`)
+	}))
+	secure.TLS = &tls.Config{ClientAuth: tls.RequestClientCert}
+	secure.StartTLS()
+	t.Cleanup(secure.Close)
+	server.URL = secure.URL
+	answers := func(name string) {
+		cert, key := certificate(t, name)
+		answer, err := json.Marshal(map[string]any{"apiVersion": "client.authentication.k8s.io/v1", "kind": "ExecCredential", "status": map[string]any{"clientCertificateData": cert, "clientKeyData": key}})
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(server.dir, "answer"), answer, 0o600))
+		server.program(t, "cat "+filepath.Join(server.dir, "answer"))
+	}
+	answers("one")
+	c := start(t, server.kubeconfig(t, server.byProgram(), "x"), "x")
+	for _, err := range c.all(t, 3) {
+		require.NoError(t, err)
+	}
+	require.Equal(t, 1, server.runs(t))
+	answers("two")
+	takes.Store("two")
+	for range 3 {
+		// The connections of the old certificate are closed, and a request that is under way in one of them ends with it.
+		_ = list(t.Context(), c.pages.Clientset)
+	}
+	for _, err := range c.all(t, 3) {
+		require.NoError(t, err)
+	}
+	require.Equal(t, 2, server.runs(t))
+	takes.Store("three")
+	for range 5 {
+		for _, err := range c.all(t, 3) {
+			require.Error(t, err)
+		}
+	}
+	require.Equal(t, 3, server.runs(t))
 }
 
 func TestTwoContextsOfOneProgramRenewItOnce(t *testing.T) {
