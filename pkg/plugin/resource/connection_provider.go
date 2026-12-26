@@ -280,7 +280,7 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 	})
 	if !sent {
 		// Neither unauthorized nor silent, after which the host asks no more or speaks of the cluster: a person may be signing in, and all goes on by itself then.
-		result.Status, result.Error, result.Details = types.ConnectionStatusPending, loginPending+signInAgain, loginPending
+		result.Status, result.Error, result.Details = types.ConnectionStatusPending, loginPending+signInAgain, loggingIn
 		return result, "login_pending", nil
 	}
 	var decode trace.Span
@@ -298,7 +298,7 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 		cause := "other"
 		switch {
 		case errors.Is(err, kubeauth.ErrLoggingIn):
-			result.Status, result.Error, result.Details = types.ConnectionStatusPending, "Logging in", "Logging in"
+			result.Status, result.Error, result.Details = types.ConnectionStatusPending, loggingIn, loggingIn
 			return result, "logging_in", nil
 		case k8serrors.IsUnauthorized(err):
 			cause = "unauthorized"

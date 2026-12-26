@@ -1,0 +1,264 @@
+// Package launch runs a login program of a kubeconfig in a process group of its own, so that it can be ended with all that it started. client-go runs such a
+// program by itself and says of no process that it is that of a login. So the plugin has it run the plugin's own binary, which runs the program: it hands on
+// input, output, environment and exit code, writes nothing of its own, and reports to the plugin by a socket. What is told there is told to that program alone.
+package launch
+
+import (
+	"bufio"
+	"crypto/rand"
+	"errors"
+	"io/fs"
+	"net"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	// marker is the first argument of the binary where it runs a login program. After it come the socket, the id, the limit, and the program with its arguments.
+	marker = "omniview-login-program-v1"
+	// patience is how long a program that was told to end has for it.
+	patience = time.Second
+	// notFound and notRun are what the launcher reports of a program that is not there, or that may not be run.
+	notFound = 'n'
+	notRun   = 'r'
+)
+
+// The plugin starts with the libraries that it is made of, which take longer than most login programs. This package needs none of them, so it comes before.
+func init() {
+	if len(os.Args) > 5 && os.Args[1] == marker {
+		os.Exit(run(os.Args[2], os.Args[3], os.Args[4], os.Args[5], os.Args[6:]))
+	}
+}
+
+func run(socket, id, limit, program string, args []string) int {
+	longest, err := time.ParseDuration(limit)
+	if err != nil {
+		return 1
+	}
+	told := make(chan struct{})
+	report := func(byte) {}
+	// Without the plugin at the other end the program runs all the same, up to the limit.
+	if conn, err := net.DialTimeout("unix", socket, 5*time.Second); err == nil {
+		if _, err = conn.Write([]byte(id + "\n")); err == nil {
+			report = func(what byte) { _, _ = conn.Write([]byte{what}) }
+			go func() {
+				_, _ = conn.Read(make([]byte, 1)) // It says nothing, and closes when the program is to end or when it is gone itself.
+				close(told)
+			}()
+		}
+	}
+	cmd := exec.Command(program, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, ending...)
+	group, err := start(cmd)
+	if err != nil {
+		var missing *exec.Error
+		if errors.As(err, &missing) || errors.Is(err, fs.ErrNotExist) {
+			report(notFound)
+		} else {
+			report(notRun)
+		}
+		return 1
+	}
+	ended := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(ended)
+	}()
+	// The time that the computer sleeps does not count, on macOS and Linux.
+	over := time.NewTimer(longest)
+	defer over.Stop()
+	select {
+	case <-ended:
+		return codeOf(cmd.ProcessState) // What it left behind, such as a browser, is left alone.
+	case <-told:
+	case <-signals:
+	case <-over.C:
+	}
+	group.ask()
+	select {
+	case <-ended:
+	case <-time.After(patience):
+	}
+	group.end()
+	<-ended
+	return codeOf(cmd.ProcessState)
+}
+
+// ErrNotFound is a program that is not there, and ErrNotRun one that the system does not run.
+var (
+	ErrNotFound = errors.New("not found")
+	ErrNotRun   = errors.New("cannot be run")
+)
+
+// Program is a login program of one connection, which client-go runs one at a time.
+type Program struct {
+	id string
+
+	mu sync.Mutex
+	// conn is the launcher that runs it now, and gone is closed once that is over.
+	conn net.Conn
+	gone chan struct{}
+	// begun says that client-go was told to run it, and ending that it was told to end before the launcher reported.
+	begun, ending bool
+	// why is what the launcher reported of the last run, where it did not start.
+	why byte
+}
+
+// Command has client-go run the program by the launcher, for longest at most.
+func (p *Program) Command(program string, args []string, longest time.Duration) (string, []string) {
+	return server.self, append([]string{marker, server.socket, p.id, longest.String(), program}, args...)
+}
+
+// Begin says that client-go may run the program now, until done is called.
+func (p *Program) Begin() (done func()) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.begun, p.ending, p.why = true, false, 0
+	return func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.begun, p.ending = false, false
+	}
+}
+
+// End ends the program that runs now, and says whether there is one that may run. It does not wait.
+func (p *Program) End() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.conn != nil {
+		_ = p.conn.Close()
+		return true
+	}
+	p.ending = p.begun
+	return p.begun
+}
+
+// Failure is why the program of the run that just ended did not start, and nil where it did.
+func (p *Program) Failure() error {
+	p.mu.Lock()
+	gone := p.gone
+	p.mu.Unlock()
+	if gone != nil {
+		select {
+		case <-gone:
+		case <-time.After(patience):
+		}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	switch p.why {
+	case notFound:
+		return ErrNotFound
+	case notRun:
+		return ErrNotRun
+	}
+	return nil
+}
+
+func (p *Program) serve(conn net.Conn, from *bufio.Reader) {
+	gone := make(chan struct{})
+	p.mu.Lock()
+	p.conn, p.gone = conn, gone
+	if p.ending {
+		_ = conn.Close()
+	}
+	p.mu.Unlock()
+	what, err := from.ReadByte()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.conn == conn {
+		p.conn = nil
+	}
+	if err == nil {
+		p.why = what
+	}
+	close(gone)
+}
+
+// server is where the launchers of this process report.
+var server struct {
+	once         sync.Once
+	err          error
+	self, socket string
+	programs     sync.Map // by id
+}
+
+// New is a program that can be ended. Where that is not possible, as with a directory for temporary files that is too deep for a socket, it is an error.
+func New() (*Program, error) {
+	server.once.Do(func() { server.err = serve() })
+	if server.err != nil {
+		return nil, server.err
+	}
+	if _, err := os.Stat(server.self); err != nil {
+		return nil, err
+	}
+	p := &Program{id: rand.Text()}
+	server.programs.Store(p.id, p)
+	return p, nil
+}
+
+const place = "omniview-login-"
+
+func serve() error {
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	sweep()
+	dir, err := os.MkdirTemp("", place) // Nobody else may open it.
+	if err != nil {
+		return err
+	}
+	socket := filepath.Join(dir, "s")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		_ = os.RemoveAll(dir)
+		return err
+	}
+	server.self, server.socket = self, socket
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go greet(conn)
+		}
+	}()
+	return nil
+}
+
+func greet(conn net.Conn) {
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	from := bufio.NewReaderSize(conn, 64)
+	id, err := from.ReadSlice('\n')
+	if err != nil {
+		return
+	}
+	known, ok := server.programs.Load(strings.TrimSpace(string(id)))
+	if !ok {
+		return
+	}
+	_ = conn.SetReadDeadline(time.Time{})
+	known.(*Program).serve(conn, from)
+}
+
+// sweep removes the sockets of plugins that are gone.
+func sweep() {
+	old, _ := filepath.Glob(filepath.Join(os.TempDir(), place+"*"))
+	for _, dir := range old {
+		if conn, err := net.DialTimeout("unix", filepath.Join(dir, "s"), time.Second); err == nil {
+			_ = conn.Close()
+		} else if info, err := os.Stat(dir); err == nil && time.Since(info.ModTime()) > time.Minute {
+			_ = os.RemoveAll(dir)
+		}
+	}
+}

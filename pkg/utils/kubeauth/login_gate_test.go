@@ -464,7 +464,7 @@ func TestALoginByACertificateOfTheProgram(t *testing.T) {
 	require.Equal(t, 3, server.runs(t))
 }
 
-func TestTwoContextsOfOneProgramRenewItOnce(t *testing.T) {
+func TestTwoContextsOfOneProgramRenewItOnceEach(t *testing.T) {
 	server := newSignedIn(t)
 	path := server.kubeconfig(t, server.byProgram(), "x", "y")
 	x, y := start(t, path, "x"), start(t, path, "y")
@@ -476,7 +476,7 @@ func TestTwoContextsOfOneProgramRenewItOnce(t *testing.T) {
 	for _, err := range append(x.all(t, 3), y.all(t, 3)...) {
 		require.NoError(t, err)
 	}
-	require.Equal(t, 1, server.runs(t)-before)
+	require.Equal(t, 2, server.runs(t)-before, "so that a stop of the one ends nothing of the other")
 }
 
 func TestAnAPIThatRefusesByItselfClosesNothing(t *testing.T) {

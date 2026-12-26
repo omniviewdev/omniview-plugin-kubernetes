@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"sync/atomic"
 
 	"k8s.io/client-go/plugin/pkg/client/auth/exec"
@@ -17,7 +16,7 @@ import (
 
 // execLogin is the login of a configuration that names a program. client-go runs it, one at a time, and holds what it answered for every client that names the
 // same one. A certificate that it answered is in the connections of base.
-func execLogin(config *rest.Config) (*login, error) {
+func execLogin(config *rest.Config, by *programOf) (*login, error) {
 	bare := rest.CopyConfig(config)
 	bare.ExecProvider = nil
 	to, err := bare.TransportConfig()
@@ -54,7 +53,6 @@ func execLogin(config *rest.Config) (*login, error) {
 	if err != nil {
 		return nil, err
 	}
-	one := programMu(program)
 	// client-go signs a request that is not sent: that has the program run where no login lasts, and once more where the answer is a 401.
 	sign := func(anew bool) (header string, ran bool, err error) {
 		request, err := http.NewRequest(http.MethodGet, server.String(), nil)
@@ -77,23 +75,22 @@ func execLogin(config *rest.Config) (*login, error) {
 	}
 	return &login{
 		ready: func() (string, bool, error) {
-			one.Lock()
-			defer one.Unlock()
-			return sign(false)
+			defer by.begin()()
+			header, ran, err := sign(false)
+			return header, ran, by.words(err)
 		},
 		renew: func() (string, error) {
-			one.Lock()
-			defer one.Unlock()
+			defer by.begin()()
 			good, bad := programRuns.good.Load(), programRuns.bad.Load()
 			header, ran, err := sign(true)
 			if ran || err != nil {
-				return header, err
+				return header, by.words(err)
 			}
 			if programRuns.bad.Load() != bad && programRuns.good.Load() == good {
-				return "", errProgramFailed // client-go logs it, and goes on with the login from before.
+				return "", by.words(errProgramFailed) // client-go logs it, and goes on with the login from before.
 			}
 			header, _, err = sign(false)
-			return header, err
+			return header, by.words(err)
 		},
 		base:   base,
 		server: server,
@@ -119,14 +116,6 @@ func (r *runsOfPrograms) Increment(code int, _ string) {
 }
 
 func init() { metrics.ExecPluginCalls = &programRuns }
-
-// programMus has one lock for each program that client-go has, which keeps them for good too.
-var programMus sync.Map
-
-func programMu(program *exec.Authenticator) *sync.Mutex {
-	one, _ := programMus.LoadOrStore(program, new(sync.Mutex))
-	return one.(*sync.Mutex)
-}
 
 func reachOf(config *rest.Config) func(context.Context) bool {
 	return func(ctx context.Context) bool { return Reachable(ctx, config) }

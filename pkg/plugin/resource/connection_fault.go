@@ -19,6 +19,8 @@ import (
 const (
 	signInAgain  = "The connection needs you to sign in."
 	loginPending = "The login command has not finished. "
+	// loggingIn is the Details of a check that is PENDING for a login: the host tells it by this word from a connection that starts.
+	loggingIn = "Logging in"
 )
 
 // beforeTheCallerStops is ctx with its deadline brought forward by a second, so that there is time to say why a request has no answer.
