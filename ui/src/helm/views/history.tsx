@@ -10,7 +10,7 @@ import { shownText } from './objects';
 import { BlockedNotice } from './overview';
 import { FactsCard, Masked, Unknown, When, Word } from './parts';
 import { chartLine, headFace, isRunning } from './standing';
-import { amount, differences, helmFace, helmRank, hookFace, rev, runningWord, statusProps, when } from './words';
+import { amount, differences, helmFace, helmRank, hookFace, makerWord, rev, runningWord, statusProps, when } from './words';
 
 const failure = (row: Revision) => row.status === 'Failed' ? row.note : undefined;
 const line = (row: Revision) => [failure(row), changeText(row.change)].filter(Boolean).join(' · ');
@@ -31,6 +31,7 @@ function revisionColumns(facts: ReleaseFacts, { link, rollback }: ReleaseAct, sh
       cell: row => row === deployed ? row === head ? 'Deployed' : 'Last deployed' : <Word face={row === head ? headFace(facts) : helmFace(row.status)} /> },
     { id: 'changed', header: 'Changed', fit: 'id', text: line, cell: row => <Line row={row} /> },
     { id: 'updated', header: 'Updated', fit: 'fixed', width: 258, sortKey: row => row.at, cell: row => row.at ? <When at={row.at} now={now} /> : <MissingValue name="No time" reason={row.unread} /> },
+    ...(facts.revisions.items.some(row => row.by) ? [{ id: 'by', header: 'By', fit: 'flex', text: row => row.by ? makerWord(row.by) : '', sortKey: row => row.by && makerWord(row.by), cell: row => row.by ? makerWord(row.by) : <MissingValue name="No name" reason={row.unread} /> } satisfies DataTableColumn<Revision>] : []),
     ...(rollback ? [{ id: 'rollback', header: 'Rollback', fit: 'fixed', width: 126, align: 'end', cell: row => row === deployed && row === head ? <Text tone="muted">Current</Text>
       : row.unusable === undefined ? <Button size="row" variant="ghost" icon="undo" disabledReason={busy} description={`Review a rollback to ${rev(row.number)}`} onClick={() => { rollback(row.number); }}>{`Review ${rev(row.number)}…`}</Button>
       : <MissingValue name="No rollback" reason={row.unusable} /> } satisfies DataTableColumn<Revision>] : []),
@@ -100,7 +101,7 @@ export function History({ facts, act, params, compared, arrived }: HistoryProps)
       record: <FactsCard title={rev(shown.number)} meta={shown.at && when(shown.at, now)}>
         <KeyValue rows={[
           ...(shown.unread ? [{ label: 'Record', value: <Unknown word why={shown.unread} /> }] : [
-            { label: 'Message', value: shown.note }, { label: 'Chart', value: chartLine(shown) }, { label: 'App version', value: shown.app }, ...(shown.actor ? [{ label: 'Actor', value: shown.actor }] : [])]),
+            { label: 'Message', value: shown.note }, { label: 'Chart', value: chartLine(shown) }, { label: 'App version', value: shown.app }, ...(shown.by ? [{ label: 'Stored by', value: makerWord(shown.by) }] : [])]),
           ...(shown.hooks ?? []).map(({ name, events, status }) => ({ id: `${name}:${events}`, label: `${events} hook`, value: <Status {...statusProps(hookFace(status))}>{`${name} · ${status}`}</Status> })),
         ]} />
       </FactsCard>,

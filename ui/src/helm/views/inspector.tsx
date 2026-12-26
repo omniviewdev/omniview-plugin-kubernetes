@@ -1,7 +1,7 @@
 import { Button, InspectorPanel, Stack, type InspectorPanelRow } from '@omniviewdev/kit';
 import type { ReactNode } from 'react';
 
-import { apiVersionOf, coverageLine, healthFaceOf, homeOf, managerWord, match, nameOf, valueOf, type Member, type ReleaseAct, type ReleaseFacts } from './facts';
+import { apiVersionOf, coverageLine, healthFaceOf, homeOf, managerLine, managerWord, strayLine, match, nameOf, valueOf, type Member, type ReleaseAct, type ReleaseFacts } from './facts';
 import { evidenceOf, glyphOf, isPod, releaseGlyph, titleOf, stateOf } from './objects';
 import { CopyRequest, HookDetails } from './parts';
 import { chartLine, headFace } from './standing';
@@ -62,6 +62,6 @@ export function ReleaseInspector({ facts, act }: Inspecting) {
   return <InspectorPanel title={release.name} visual={releaseGlyph(connection, visual)} meta="Release" status={headFace(facts)} rows={[
     { label: 'Latest', value: `${rev(head.number)} · ${headFace(facts).label}` }, { label: 'Last deployed', value: deployed ? [rev(deployed.number), chartLine(deployed)].filter(Boolean).join(' · ') : 'None' },
     { label: 'Workloads', value: healthFaceOf(health).label }, { label: 'Resources', value: [amount(facts.coverage.manifest), coverageLine(facts)].filter(Boolean).join(' · ') },
-    ...(valueOf(manager) ? [{ label: 'Managed by', value: managerWord(manager) }] : []),
+    ...(valueOf(manager) ? [{ label: 'Marked by', value: managerLine(manager) ?? managerWord(manager) }] : []), ...(strayLine(manager) ? [{ label: 'Other marks', value: strayLine(manager) }] : []),
   ]}><Stack direction="row"><Button size="compact" icon="database" onClick={() => { act.setParams({ sheet: 'record' }); }}>Release record</Button></Stack></InspectorPanel>;
 }

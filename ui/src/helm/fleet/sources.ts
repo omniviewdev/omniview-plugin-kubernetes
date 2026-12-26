@@ -1,7 +1,7 @@
 import { callAction, jsonToValue, valueToJSON } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { OF_PLUGIN, requestFor } from '../operate';
+import { OF_PLUGIN, requestFor, type Subject } from '../operate';
 import { useRefreshing } from '../sources/ask';
 
 import { mergedSources, sourcesIn, type Pair, type Source } from './newer';
@@ -11,11 +11,11 @@ import { mergedSources, sourcesIn, type Pair, type Source } from './newer';
 
 /** As many charts as one request names, and how long to wait for an index that the plugin still reads. */
 const MOST = 500, PAUSE = 600;
-async function askAll(plugin: string, pairs: readonly Pair[], signal: AbortSignal) {
+async function askAll(plugin: string, subject: Subject, pairs: readonly Pair[], signal: AbortSignal) {
   let all: readonly Source[] | undefined;
   for (let from = 0; from === 0 || from < pairs.length; from += MOST) {
     const charts = pairs.slice(from, from + MOST), input = jsonToValue({ charts: charts.map(({ name, version, app, kube }) => ({ name, version, ...(app ? { appVersion: app } : {}), ...(kube ? { kubeVersion: kube } : {}) })) });
-    const found = sourcesIn(valueToJSON(await callAction({ ...requestFor(plugin, OF_PLUGIN, 'helm.charts.newer', input), signal })), charts);
+    const found = sourcesIn(valueToJSON(await callAction({ ...requestFor(plugin, subject, 'helm.charts.newer', input), signal })), charts);
     if (!found) throw new Error('Answer not verified');
     all = all ? mergedSources(all, found) : found;
   }
@@ -31,13 +31,13 @@ export type Comparison = {
 };
 const nobody: readonly Source[] = [];
 /** What every source has of these charts. Nothing is asked without them. The answer to the charts of before stays until there is one to these. Another `turn` asks again. */
-export function useOffers(plugin: string, pairs: readonly Pair[] | undefined, turn?: unknown) {
-  const [again, setAgain] = useState(0), asked = useMemo(() => pairs && { pairs, again, turn }, [pairs, again, turn]);
+export function useOffers(plugin: string, pairs: readonly Pair[] | undefined, turn?: unknown, subject: Subject = OF_PLUGIN) {
+  const [again, setAgain] = useState(0), asked = useMemo(() => pairs && { pairs, subject, again, turn }, [pairs, subject, again, turn]);
   const [held, hold] = useState<{ readonly of: object; readonly sources?: readonly Source[] | undefined }>();
   useEffect(() => {
     if (!asked) return;
     const controller = new AbortController(), { signal } = controller;
-    askAll(plugin, asked.pairs, signal).then(
+    askAll(plugin, asked.subject, asked.pairs, signal).then(
       sources => { if (!signal.aborted) hold({ of: asked, sources }); },
       () => { if (!signal.aborted) hold(last => ({ of: asked, sources: last?.sources })); });
     return () => { controller.abort(); };

@@ -6,7 +6,7 @@ import { unknown, type ReleaseRow } from '../views/facts';
 import { nothingChosen } from '../wizard';
 
 import { chartIn, installIn, reviewIn, reviewTarget } from './links';
-import { choiceId, groupLines, homeOf, homesOf, sourcesIn, updateOf, updateRows, type Offer, type Source } from './newer';
+import { choiceId, groupLines, homeOf, homesOf, newerIn, sourcesIn, updateOf, updateRows, type Offer, type Source } from './newer';
 import { behindIn, chartLines, clustersOf, fleetRows, grouped, type Cluster, type Reading } from './rows';
 import { compareVersions } from './semver';
 
@@ -199,4 +199,23 @@ it('merges the clusters into the same order as a sort of all rows', () => {
   const rows = fleetRows(clusters, now);
   expect(rows).toEqual([...rows].sort((a, b) => a.rank - b.rank || b.time - a.time || (a.key < b.key ? -1 : 1)));
   expect(rows).toHaveLength(280);
+});
+
+it('names the newer chart of a release from its own source alone', () => {
+  const newer = (sources: readonly Source[], chosen?: string) => newerIn(sources)(row('web'), chosen);
+  expect(newer([source('repo:a', offer('repo:a', { mark: 'm', digest: 'sha256:1' }))])).toEqual({ source: 'repo:a', mark: 'm', name: 'web', version: '1.1.0', digest: 'sha256:1' });
+  const two = [source('a', offer('a')), source('b', offer('b', { newest: '3.0.0', step: 'Major' }))];
+  expect(newer(two)).toBeUndefined();
+  expect(newer(two, choiceId({ id: 'b', mark: '' }))).toMatchObject({ source: 'b', version: '3.0.0' });
+  // Another chart of the name, an index that was never fetched, one that is still read, and no source at all.
+  expect(newer([source('a', offer('a', { listed: false }))])).toBeUndefined();
+  expect(newer([source('a', undefined, { state: 'none', offers: new Map() })])).toBeUndefined();
+  expect(newer([source('a', offer('a')), source('b', undefined, { state: 'reading', offers: new Map() })])).toBeUndefined();
+  expect(newer([])).toBeUndefined();
+  // One that could not be read can have the installed version too. The choice of a person stands.
+  for (const state of ['none', 'failed'] as const) {
+    const some = [source('a', offer('a')), source('b', undefined, { state, offers: new Map() })];
+    expect(newer(some)).toBeUndefined();
+    expect(newer(some, choiceId({ id: 'a', mark: '' }))).toMatchObject({ source: 'a' });
+  }
 });

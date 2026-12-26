@@ -1,5 +1,5 @@
 import { amountOf, count, each, instant, members, sentence, textOf, texts, type Fields } from './fields';
-import { denied, homeOf, idOf, known, unknown, valueOf, type Edge, type Health, type Known, type LiveObject, type Member, type ObjectId, type ObjectRef, type PodsRead, type ReleaseFacts, type ReleaseName, type Unanswered } from './views/facts';
+import { denied, homeOf, idOf, known, unknown, valueOf, type Edge, type Health, type Known, type LiveObject, type Manager, type Member, type ObjectId, type ObjectRef, type PodsRead, type ReleaseFacts, type ReleaseName, type Unanswered } from './views/facts';
 import { face, healthFace, plural, type Face, type HealthWord } from './views/words';
 
 // The live state of a release, as the backend judged it, in the words of the views. This adds no judgment of its own.
@@ -107,6 +107,19 @@ export function healthIn(field: unknown, notJudged: readonly ObjectId[] = [], po
     notJudged.length > 0 && `Pods not counted: ${notJudged.slice(0, 3).map(titleIn).join(', ')}${notJudged.length > 3 ? ` +${notJudged.length - 3}` : ''}`,
   ].filter(Boolean).join(' · ');
   return known({ word, ready, desired, problem, title, detail: detail || undefined, gaps: gaps || undefined, since: instant(value.since), failing: opens ? [opens, ...failing] : failing });
+}
+
+/** Which tools marked the objects that were seen. It stands beside the health, because both come from one look at the same objects. */
+export function managerIn(field: unknown): Known<Manager> {
+  const told = members(members(field)?.manager);
+  if (!told || !Array.isArray(told.items)) return unknown('What manages it is not read yet');
+  const found = each(told.items, ({ tool, kind, namespace, name, objects }) => {
+    const of = textOf(kind), called = textOf(name);
+    return (tool === 'flux' || tool === 'argo') && of && called ? { kind: tool, object: { kind: of, namespace: textOf(namespace), name: called }, objects: count(objects) } as const : undefined;
+  });
+  const of = count(told.of);
+  // Most of the objects say it, or it is a stray label.
+  return known({ tools: found.filter(({ objects }) => objects * 2 > of), stray: found.filter(({ objects }) => objects * 2 <= of), of });
 }
 
 // ---- What the workloads made, and what stands around them ----
@@ -228,7 +241,7 @@ function around(body: Fields, objects: readonly Placed[], release: ReleaseName):
   return { made, pods, traffic: gapOf([services, ...endpoints]) ?? known(edges), routes: gapOf([ingresses]), more };
 }
 
-export type Live = Pick<ReleaseFacts, 'health' | 'pods' | 'traffic' | 'routes'> & {
+export type Live = Pick<ReleaseFacts, 'health' | 'manager' | 'pods' | 'traffic' | 'routes'> & {
   readonly revision: number; readonly at: string;
   readonly objects: ReadonlyMap<ObjectId, Known<LiveObject>>; readonly made: readonly Member[];
 };
@@ -249,7 +262,7 @@ export function liveOf(body: unknown, release: ReleaseName, gone: boolean): Live
     const sets = new Set([workload, ...made.filter(item => item.relation === 'controller' && item.owner === workload).map(item => item.id)]);
     return made.find(item => item.ref.kind === 'Pod' && item.ref.name === name && item.relation === 'controller' && sets.has(item.owner))?.id;
   };
-  return { revision: fields.revision, at, objects, made, health: healthIn(fields.health, texts(fields.notJudged), podId), ...rest };
+  return { revision: fields.revision, at, objects, made, health: healthIn(fields.health, texts(fields.notJudged), podId), manager: managerIn(fields.health), ...rest };
 }
 
 /** The moments of an answer that a page tells an age of. */
