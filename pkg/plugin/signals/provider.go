@@ -19,6 +19,7 @@ import (
 	sdkmetric "github.com/omniviewdev/plugin-sdk/pkg/v1/metric"
 
 	pluginlogs "github.com/omniview/kubernetes/pkg/plugin/logs"
+	"github.com/omniview/kubernetes/pkg/plugin/resource"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 )
 
@@ -53,8 +54,10 @@ type provider struct {
 	kube pluginlogs.ClientBorrower
 	// sets lends the clients of a connection, whose sources what looks like a data source is read from.
 	sets clients.Borrower
-	now  func() time.Time
-	mu   sync.Mutex
+	// groups are the API groups that the cluster of a connection serves, as far as was read.
+	groups resource.ServedGroups
+	now    func() time.Time
+	mu     sync.Mutex
 	// turns counts the reads of each connection, which mu guards.
 	turns map[string]uint64
 }
@@ -66,7 +69,7 @@ var (
 
 // Register registers the plugin's signals, which read the metrics API through metrics and list the pods of a workload
 // with the client that borrow lends. Logs are read with the client that streaming lends.
-func Register(plugin *sdk.Plugin, metrics reader, borrow clients.Borrower, streaming pluginlogs.ClientBorrower) error {
+func Register(plugin *sdk.Plugin, metrics reader, borrow clients.Borrower, streaming pluginlogs.ClientBorrower, groups resource.ServedGroups) error {
 	logs, err := pluginlogs.NewSignals(streaming)
 	if err != nil {
 		return err
@@ -76,6 +79,7 @@ func Register(plugin *sdk.Plugin, metrics reader, borrow clients.Borrower, strea
 		logs:   logs,
 		kube:   streaming,
 		sets:   borrow,
+		groups: groups,
 		now:    time.Now,
 		cluster: func(ctx context.Context, route resourcev2.AccessRoute, use func(context.Context, metadata.Interface) error) error {
 			return borrow(ctx, route, func(ctx context.Context, set *clients.ClientSet) error {

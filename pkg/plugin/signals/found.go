@@ -32,20 +32,32 @@ var _ sdksignals.SourceFinder = (*provider)(nil)
 func (p *provider) FindSources(ctx context.Context, request sdksignals.FindSourcesRequest) (sdksignals.FoundSources, error) {
 	ctx, cancel := context.WithTimeout(ctx, request.Deadline)
 	defer cancel()
-	var services, ingresses []*unstructured.Unstructured
-	var servicesHeld, ingressesHeld bool
+	groups, known := p.groups(request.Connection)
+	// Where nothing else can lead to a Service, its Ingresses being read says that only the cluster reaches it.
+	noOtherWay := known && !slices.ContainsFunc(groups, leadsIn)
+	var found sdksignals.FoundSources
 	err := p.sets(ctx, resourcev2.AccessRoute{Connection: request.Connection}, func(_ context.Context, set *clients.ClientSet) error {
-		services, servicesHeld = set.HeldObjects(servicesGVR)
-		ingresses, ingressesHeld = set.HeldObjects(ingressesGVR)
+		services, servicesHeld := set.HeldObjects(servicesGVR)
+		ingresses, ingressesHeld := set.HeldObjects(ingressesGVR)
+		if !servicesHeld && !ingressesHeld {
+			return errors.New("neither the services nor the ingresses of the connection are read")
+		}
+		found = sourcesAmong(services, ingresses, func(namespace string) bool { return noOtherWay && set.Holds(namespace, ingressesGVR) })
 		return nil
 	})
-	if err == nil && !servicesHeld && !ingressesHeld {
-		err = errors.New("neither the services nor the ingresses of the connection are read")
-	}
 	if err != nil {
 		return sdksignals.FoundSources{}, sdksignals.Unavailable(err)
 	}
-	return sourcesAmong(services, ingresses), nil
+	return found, nil
+}
+
+// leadsIn says whether the objects of an API group can lead to a Service from outside the cluster, as an Ingress does. They are not read for this.
+func leadsIn(group string) bool {
+	switch group {
+	case "gateway.networking.k8s.io", "networking.istio.io", "traefik.io", "traefik.containo.us", "projectcontour.io", "route.openshift.io":
+		return true
+	}
+	return false
 }
 
 // typeOf is the type of data source that a Service of the name looks like, and empty for none.
@@ -62,8 +74,8 @@ func typeOf(service string) string {
 // operated is the headless Service that the Prometheus operator makes beside the one that a person reaches its Prometheus by.
 const operated = "prometheus-operated"
 
-// sourcesAmong are what the Ingresses lead to, then the Services that no Ingress does.
-func sourcesAmong(services, ingresses []*unstructured.Unstructured) sdksignals.FoundSources {
+// sourcesAmong are what the Ingresses lead to, then the Services that no Ingress does. read says that every way into a Service of the namespace was read.
+func sourcesAmong(services, ingresses []*unstructured.Unstructured, read func(namespace string) bool) sdksignals.FoundSources {
 	var out []sdksignals.FoundSource
 	led := map[string]bool{}
 	prometheus := map[string]bool{}
@@ -106,7 +118,11 @@ func sourcesAmong(services, ingresses []*unstructured.Unstructured) sdksignals.F
 		if kind == "" || led[namespace+"/"+name] || name == operated && prometheus[namespace] {
 			continue
 		}
-		out = append(out, sdksignals.FoundSource{Type: kind, Name: name, Where: "Service " + namespace + "/" + name, Address: balancerAddress(service)})
+		address := balancerAddress(service)
+		if address == "" && read(namespace) {
+			address = insideAddress(service)
+		}
+		out = append(out, sdksignals.FoundSource{Type: kind, Name: name, Where: "Service " + namespace + "/" + name, Address: address})
 	}
 	slices.SortFunc(out, func(a, b sdksignals.FoundSource) int {
 		return cmp.Or(cmp.Compare(a.Type, b.Type), cmp.Compare(a.Where, b.Where))
@@ -155,6 +171,24 @@ func ingressAddress(host, path string, tls []string) string {
 		path = ""
 	}
 	return scheme + "://" + host + strings.TrimSuffix(path, "/")
+}
+
+// insideAddress is the Service by its name in the cluster, and empty for one that is reached from outside it too: by the ports of the nodes, or by addresses of
+// its own. The host offers no such address: it says that the Service is reached only inside the cluster.
+func insideAddress(service *unstructured.Unstructured) string {
+	kind, _, _ := unstructured.NestedString(service.Object, "spec", "type")
+	own, _, _ := unstructured.NestedSlice(service.Object, "spec", "externalIPs")
+	if kind != "" && kind != "ClusterIP" || len(own) != 0 {
+		return ""
+	}
+	address := "http://" + service.GetName() + "." + service.GetNamespace() + ".svc"
+	if ports, _, _ := unstructured.NestedSlice(service.Object, "spec", "ports"); len(ports) != 0 {
+		first, _ := ports[0].(map[string]any)
+		if number, ok := first["port"].(int64); ok {
+			address += ":" + strconv.FormatInt(number, 10)
+		}
+	}
+	return address
 }
 
 // balancerAddress is where the load balancer of a Service is reached from outside the cluster, and empty for a Service that has none.

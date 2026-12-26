@@ -106,10 +106,10 @@ func main() {
 
 	// Register the capabilities
 	retireMetrics, metricReader := pluginmetric.Register(plugin)
-	borrowLogClient, borrowConnection := resource.Register(plugin, retireMetrics, broker, exec.SweepLeftNodeShells)
+	borrowLogClient, borrowConnection, servedGroups := resource.Register(plugin, retireMetrics, broker, exec.SweepLeftNodeShells)
 	pluginmetric.RefuseMovedWith(borrowConnection)
 	exec.Register(plugin, borrowConnection)
-	if err := pluginsignals.Register(plugin, metricReader, borrowConnection, borrowLogClient); err != nil {
+	if err := pluginsignals.Register(plugin, metricReader, borrowConnection, borrowLogClient, servedGroups); err != nil {
 		log.Fatalf("failed to register signals: %v", err)
 	}
 	networker.Register(plugin, borrowConnection)

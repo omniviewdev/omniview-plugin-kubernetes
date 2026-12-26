@@ -63,7 +63,7 @@ func holding(t *testing.T, held []schema.GroupVersionResource, objects ...runtim
 	}
 	return &provider{sets: func(ctx context.Context, _ resourcev2.AccessRoute, use func(context.Context, *clients.ClientSet) error) error {
 		return use(ctx, set)
-	}}, backend
+	}, groups: func(string) ([]string, bool) { return []string{"apps", "networking.k8s.io"}, true }}, backend
 }
 
 func find(t *testing.T, p *provider) (sdksignals.FoundSources, error) {
@@ -101,10 +101,10 @@ func TestWhatLooksLikeASourceIsSaidFromWhatTheConnectionAlreadyHolds(t *testing.
 	}
 	assert.Equal(t, map[string]string{
 		"prometheus Ingress monitoring/web":                              "https://prometheus.acme.io",
-		"prometheus Service monitoring/kube-prometheus-stack-prometheus": "",
-		"grafana Service monitoring/kube-prometheus-stack-grafana":       "",
+		"prometheus Service monitoring/kube-prometheus-stack-prometheus": "http://kube-prometheus-stack-prometheus.monitoring.svc",
+		"grafana Service monitoring/kube-prometheus-stack-grafana":       "http://kube-prometheus-stack-grafana.monitoring.svc",
 		"grafana Service shared/grafana":                                 "http://grafana.lb.example:3000",
-		"prometheus Service lone/prometheus-operated":                    "",
+		"prometheus Service lone/prometheus-operated":                    "http://prometheus-operated.lone.svc",
 	}, said)
 	assert.Len(t, backend.Actions(), before, "something was asked of the cluster to find them")
 }
@@ -140,4 +140,37 @@ func TestWhatIsNotHeldIsNotKnownAndNothingIsListedForIt(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, found.Sources, 1)
 	assert.Equal(t, sdksignals.FoundSource{Type: "prometheus", Name: "prometheus", Where: "Service monitoring/prometheus", Address: ""}, found.Sources[0])
+}
+
+func TestAServiceIsSaidToBeReachedOnlyInsideTheClusterOnlyWhereEveryWayInWasRead(t *testing.T) {
+	inside := "http://prometheus.monitoring.svc:9090"
+	plain := service("monitoring", "prometheus", map[string]any{"spec": map[string]any{"type": "ClusterIP", "ports": []any{map[string]any{"port": int64(9090)}}}})
+	nodes := service("monitoring", "prometheus", map[string]any{"spec": map[string]any{"type": "NodePort", "ports": []any{map[string]any{"port": int64(9090)}}}})
+	outside := service("monitoring", "prometheus", map[string]any{"spec": map[string]any{"externalIPs": []any{"10.1.2.3"}, "ports": []any{map[string]any{"port": int64(9090)}}}})
+	both := []schema.GroupVersionResource{servicesGVR, ingressesGVR}
+	for name, c := range map[string]struct {
+		held    []schema.GroupVersionResource
+		service runtime.Object
+		groups  []string
+		known   bool
+		want    string
+	}{
+		"every way in was read":             {both, plain, []string{"apps"}, true, inside},
+		"the ingresses were not read":       {[]schema.GroupVersionResource{servicesGVR}, plain, []string{"apps"}, true, ""},
+		"gateways may lead to it":           {both, plain, []string{"gateway.networking.k8s.io"}, true, ""},
+		"a mesh may lead to it":             {both, plain, []string{"networking.istio.io"}, true, ""},
+		"other routes may lead to it":       {both, plain, []string{"traefik.io"}, true, ""},
+		"what the cluster serves is unread": {both, plain, nil, false, ""},
+		"its nodes answer for it":           {both, nodes, []string{"apps"}, true, ""},
+		"an address of its own":             {both, outside, []string{"apps"}, true, ""},
+	} {
+		p, _ := holding(t, c.held, c.service)
+		p.groups = func(string) ([]string, bool) { return c.groups, c.known }
+
+		found, err := find(t, p)
+
+		require.NoError(t, err, name)
+		require.Len(t, found.Sources, 1, name)
+		assert.Equal(t, c.want, found.Sources[0].Address, name)
+	}
 }
