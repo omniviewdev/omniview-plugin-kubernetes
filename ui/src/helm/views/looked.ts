@@ -31,7 +31,7 @@ export function lookAt(kept: Looked | undefined, facts: ReleaseFacts | undefined
   if (!on) return undefined;
   const before = kept?.on === on ? kept : undefined;
   if (!facts || before?.lost === 'Deleted') return before;
-  const edge = valueOf(facts.traffic)?.find(item => edgeId(item) === on);
+  const edge = valueOf(facts.path)?.find(item => edgeId(item) === on);
   if (edge) return before && !before.lost && before.edge?.field === edge.field ? before : { on, edge };
   const object = facts.members.find(item => item.id === on) ?? facts.neighbours.find(item => item.id === on);
   if (!object) return before && (before.lost ? before : { ...before, lost: before.object && listsPodsOf(before.object, facts) ? 'Deleted' : 'Not listed' });

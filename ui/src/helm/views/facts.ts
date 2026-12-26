@@ -50,6 +50,8 @@ export type Connection = {
   readonly releaseVisual: string;
   /** The key of the look of an object's kind in the same store. */
   readonly objectVisual?: ((object: Pick<ObjectRef, 'group' | 'kind'>) => string | undefined) | undefined;
+  /** The key of the look of one workload: the logo of what it runs. */
+  readonly logo?: ((object: ObjectRef) => string | undefined) | undefined;
 };
 /** How the facts were read. Only an open and healthy watch is live. */
 export type Reading =
@@ -87,6 +89,8 @@ export type LiveObject = {
   readonly readAt?: string | undefined;
   readonly created?: string | undefined;
   readonly replicas?: { readonly ready: number; readonly desired: number } | undefined;
+  /** Of a workload: what its containers run. */
+  readonly images?: readonly string[] | undefined;
   readonly pod?: {
     readonly ready: boolean; readonly node?: string | undefined; readonly restarts?: number | undefined;
     /** Needs its own cluster-wide read of nodes, so it is often missing. */
@@ -94,6 +98,10 @@ export type LiveObject = {
   } | undefined;
   /** Of a Service: how many Pods stand behind it, and how many of them it offers no traffic. */
   readonly endpoints?: { readonly ready: number; readonly notReady: number } | undefined;
+  /** Of a Service that is a name in the DNS: where it leads. It has no endpoints. */
+  readonly elsewhere?: string | undefined;
+  /** Of a Service: how many of its Pods the release did not bring. */
+  readonly others?: number | undefined;
   /** Of a disruption budget: how many Pods it keeps. */
   readonly keeps?: string | undefined;
   readonly facts?: readonly Fact[] | undefined;
@@ -123,13 +131,17 @@ export type Member = MemberBase & (
 export type Relation = Member['relation'];
 export type HookMember = Extract<Member, { relation: 'hook' }>;
 export type Edge = {
-  readonly from: ObjectId; readonly to: ObjectId; readonly kind: 'routes' | 'selects';
+  readonly from: ObjectId; readonly to: ObjectId; readonly kind: 'routes' | 'selects' | 'needs';
+  /** No field declares it: the text of a variable is the address of the Service. */
+  readonly named?: boolean | undefined;
   /** The field that says so: `spec.rules[0]`. */
   readonly field: string;
+  /** Why nothing gets through: `Port 8081 missing`. */
+  readonly fault?: string | undefined;
 };
 /** A part that has no answer. `namespace` is set where others of its kind have one. */
 export type Gap = { readonly namespace?: string | undefined; readonly why: Unanswered };
-/** An object that the release does not bring, and that leads to one of its own. */
+/** An object that the release does not bring, and that leads to one of its own or is needed by one. */
 export type Neighbour = MemberBase & { readonly relation: 'neighbour'; /** The release that it belongs to, where its marks name one. */ readonly of?: string | undefined };
 
 export type Difference = 'added' | 'removed' | 'differs';
@@ -233,10 +245,11 @@ export type ReleaseFacts = {
   readonly coverage: Coverage;
   /** How many Pods run it. The ones that are listed are members. */
   readonly pods: Known<PodsRead>;
-  readonly traffic: Known<readonly Edge[]>;
+  /** Who leads to what: from an entry to a Service, to a workload, and to what its Pods need. */
+  readonly path: Known<readonly Edge[]>;
+  /** Why nobody knows a part of it, when the rest is known. No connection is drawn there, which is not the same as none. */
+  readonly routes: readonly Gap[]; readonly services: readonly Gap[]; readonly needs: readonly Gap[];
   readonly neighbours: readonly Neighbour[];
-  /** Where nobody knows what routes to the Services, or which Pods stand behind them, when the rest is known. */
-  readonly routes: readonly Gap[]; readonly services: readonly Gap[];
   readonly drift: readonly { readonly object: ObjectId; readonly path: string; readonly stored: Shown; readonly live: Shown }[];
   readonly manager: Known<Manager>;
   /** The newest revision has no result yet. Helm accepts no other write until it has one. */

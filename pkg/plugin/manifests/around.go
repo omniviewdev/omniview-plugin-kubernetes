@@ -138,13 +138,22 @@ func (b *board) around(objects []LiveObject, read []*template, owner Ownership) 
 	services := make(map[Key]bool)
 	named := make(map[cluster.Ref]bool)
 	marked := markedBy(read)
+	ours := make(map[string]bool, len(objects))
+	for i := range objects {
+		ours[objects[i].UID] = objects[i].Owner != Other
+	}
 	for i := range objects {
 		o := &objects[i]
 		named[o.ref()] = true
 		if o.ours(serviceKind) {
 			services[Key{o.Namespace, o.Name}] = true
 			if item := out.service(b, Key{o.Namespace, o.Name}); item != nil {
-				item["manifest"], item["workloads"] = true, b.selected(o, objects, read, marked)
+				item["manifest"] = true
+				item["workloads"] = b.selected(o, objects, read, marked)
+				item["noPort"] = b.unserved(Key{o.Namespace, o.Name})
+				if others := b.others(item, o.Namespace, ours, owner); len(others) != 0 {
+					item["others"] = others
+				}
 				out.Services.add(item)
 			}
 		} else if o.served.Kind == serviceKind && (o.State == Unknown || o.State == Denied) {
@@ -221,6 +230,55 @@ func markedBy(read []*template) map[mark][]int {
 	return out
 }
 
+// others answers what is not of the set and runs Pods behind one of its Services.
+func (b *board) others(service map[string]any, namespace string, ours map[string]bool, owner Ownership) (out []any) {
+	at := make(map[string]map[string]any)
+	for _, value := range listAt(service, "endpoints", "value", "pods") {
+		pod, _ := value.(map[string]any)
+		found, there, _ := b.find(podKind, Key{namespace, textAt(pod, "name")})
+		if !there {
+			continue
+		}
+		kind, name, uid := "Pod", found.object.GetName(), string(found.object.GetUID())
+		top, known := found.object, true
+		for range 2 { // A Pod of a Deployment has a ReplicaSet between them.
+			by := metav1.GetControllerOfNoCopy(top)
+			if by == nil {
+				break
+			}
+			kind, name, uid = by.Kind, by.Name, string(by.UID)
+			table, followed := map[string]cluster.Kind{"ReplicaSet": replicaSetKind, "Deployment": deploymentKind, "StatefulSet": statefulKind, "DaemonSet": daemonSetKind}[kind]
+			next, there, _ := b.find(table, Key{namespace, name})
+			if known = followed && there; !known {
+				break
+			}
+			top = next.object
+		}
+		if kind == "Job" || ours[uid] { // A Job can be one of our CronJob, and nobody follows those.
+			continue
+		}
+		item := at[uid]
+		if item == nil {
+			if len(out) == maxHosts {
+				continue
+			}
+			item = map[string]any{"kind": kind, "name": name, "uid": uid, "pods": 0, "ready": 0}
+			if known {
+				if _, claimedBy := owner(top); claimedBy != "" {
+					item["claimedBy"] = claimedBy
+				}
+			}
+			at[uid] = item
+			out = append(out, item)
+		}
+		item["pods"] = item["pods"].(int) + 1
+		if pod["ready"] == true {
+			item["ready"] = item["ready"].(int) + 1
+		}
+	}
+	return out
+}
+
 // selected answers the workloads whose Pods a Service selects, also while they have none.
 func (b *board) selected(o *LiveObject, objects []LiveObject, read []*template, marked map[mark][]int) []any {
 	out := []any{}
@@ -246,6 +304,65 @@ func (b *board) selected(o *LiveObject, objects []LiveObject, read []*template, 
 		}
 	}
 	return out
+}
+
+// unserved answers the named ports that a Service leads to and that some of its Pods do not have. The cluster puts the
+// Pods with the same ports in a slice of their own, and leaves a port that they have not out of it. Where some Pods are
+// ready only they count. Without a Pod nobody can say it.
+func (b *board) unserved(k Key) []any {
+	out := []any{}
+	service, there, _ := b.find(serviceKind, k)
+	found, g := b.ownedBy(sliceKind, k.Namespace, k.Namespace+"/"+k.Name)
+	if !there || !g.none() || len(fieldsAt(service.object.Object, "spec", "selector")) == 0 {
+		return out
+	}
+	pods := make(map[string]map[string]bool) // Of each Pod, however many addresses it has, the ports.
+	for _, waiting := range []bool{false, true} {
+		for _, s := range found {
+			each(s.object.Object, func(endpoint map[string]any) {
+				if !waiting && fieldsAt(endpoint, "conditions")["ready"] == false {
+					return
+				}
+				name := textAt(endpoint, "targetRef", "name")
+				if name == "" {
+					return
+				}
+				if pods[name] == nil {
+					pods[name] = make(map[string]bool)
+				}
+				each(s.object.Object, func(port map[string]any) { pods[name][textAt(port, "name")] = true }, "ports")
+			}, "endpoints")
+		}
+		if len(pods) != 0 {
+			break
+		}
+	}
+	each(service.object.Object, func(port map[string]any) {
+		target := textAt(port, "targetPort")
+		if target == "" || len(out) == maxHosts {
+			return
+		}
+		var without []string
+		for name, has := range pods {
+			if !has[textAt(port, "name")] {
+				without = append(without, name)
+			}
+		}
+		if len(without) != 0 {
+			slices.Sort(without)
+			out = append(out, map[string]any{"port": Clip(target, maxName), "pods": int64(len(without)), "of": int64(len(pods)), "names": List(without[:min(len(without), maxHosts)])})
+		}
+	}, "spec", "ports")
+	return out
+}
+
+// lacksPort says that a Service has no such port. One that is only a name in the DNS has none to compare with.
+func lacksPort(service *unstructured.Unstructured, port any) bool {
+	stated := listAt(service.Object, "spec", "ports")
+	return port != "" && len(stated) != 0 && textAt(service.Object, "spec", "type") != "ExternalName" && !slices.ContainsFunc(stated, func(value any) bool {
+		item, _ := value.(map[string]any)
+		return port == any(numberAt(item, "port")) || port == any(textAt(item, "name"))
+	})
 }
 
 // service counts what stands behind a Service, each Pod once however many addresses it has.
@@ -392,8 +509,11 @@ func (b *board) ingress(s seen, services map[Key]bool) (map[string]any, bool) {
 		}
 		if name != "" {
 			rule["service"] = Clip(name, maxName)
-			if _, there, unread := b.find(serviceKind, k); unread.none() {
+			if found, there, unread := b.find(serviceKind, k); unread.none() {
 				rule["there"] = there
+				if there && lacksPort(found.object, port) {
+					rule["noPort"] = true
+				}
 			}
 		}
 		places[at] = rule

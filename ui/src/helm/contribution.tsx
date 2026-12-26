@@ -17,8 +17,8 @@ import type { ObjectRef } from './views/facts';
 
 /** Where the plugin's own page of an object is, or nothing for a kind that has none. */
 export type ObjectTarget = (object: ObjectRef) => { readonly page: string; readonly params: Readonly<Record<string, string>> } | undefined;
-/** The key of the glyph that the window has for the kind of an object, or nothing for a kind that the plugin has none for. */
-export type ObjectVisual = (object: Pick<ObjectRef, 'group' | 'kind'>) => string | undefined;
+/** The key of the glyph that the window has for the kind of an object, or for `one` object in a namespace, and nothing for a kind that the plugin has none for. */
+export type ObjectVisual = (object: Pick<ObjectRef, 'group' | 'kind'>, one?: { readonly authority: string; readonly namespace: string; readonly name: string }) => string | undefined;
 /** Reads what one Pod says of itself, the end of a log and its warnings, for as long as it is drawn. */
 export type PodReader = (props: PodEvidenceOptions & { readonly draw: (read: PodEvidenceRead) => ReactNode }) => ReactNode;
 

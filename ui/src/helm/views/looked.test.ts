@@ -6,7 +6,7 @@ import { lookAt, type Looked } from './looked';
 const live = (uid: string, label = 'Ready'): Member['live'] => known({ uid, state: { role: 'healthy', label } } satisfies LiveObject);
 const web = (state: Member['live']): Member => ({ id: 'web', ref: { group: 'apps', kind: 'Deployment', name: 'web' }, relation: 'manifest', live: state });
 const pod = (state: Member['live']): Member => ({ id: 'pod', ref: { group: '', kind: 'Pod', name: 'web-1' }, relation: 'controller', owner: 'web', live: state });
-const facts = (members: readonly Member[], more: Partial<ReleaseFacts> = {}): ReleaseFacts => ({ members, neighbours: [], traffic: known([]), pods: known({ total: 1, ready: 1, more: 0 } satisfies PodsRead), ...more }) as unknown as ReleaseFacts;
+const facts = (members: readonly Member[], more: Partial<ReleaseFacts> = {}): ReleaseFacts => ({ members, neighbours: [], path: known([]), pods: known({ total: 1, ready: 1, more: 0 } satisfies PodsRead), ...more }) as unknown as ReleaseFacts;
 const through = (on: string, ...states: (ReleaseFacts | undefined)[]) => states.reduce<Looked | undefined>((kept, state) => lookAt(kept, state, on), undefined);
 const labelOf = (looked: Looked | undefined) => looked?.object?.live.state === 'known' ? looked.object.live.value.state.label : undefined;
 
@@ -46,7 +46,7 @@ describe('what a person looks at', () => {
 
   it('is a connection or an object of another release as well', () => {
     const edge = { from: 'front', to: 'web', kind: 'routes', field: 'spec.defaultBackend' } as const, front = { ...web(live('f')), id: 'front', relation: 'neighbour' } as Neighbour;
-    const before = facts([web(live('a'))], { neighbours: [front], traffic: known([edge]) }), after = facts([web(live('a'))]);
+    const before = facts([web(live('a'))], { neighbours: [front], path: known([edge]) }), after = facts([web(live('a'))]);
     expect(through('front>web', before, after)).toMatchObject({ lost: 'Not listed', edge });
     expect(through('front', before, after)).toMatchObject({ lost: 'Not listed', object: front });
   });

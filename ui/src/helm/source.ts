@@ -1,6 +1,7 @@
 import { detailStateOf, useBinding, useConnectionReadiness, valueToJSON, type BindingProjection, type ConnectionReadinessPhase, type DataState, type HostRecord, type ReadBinding } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { oldestRead } from './live';
 import { runOf } from './operations';
 import { OLD_AFTER } from './record';
 import { follows, inNamespaces, once, RELEASE_VISUAL, releasesOf, type ReleaseBinding } from './releases';
@@ -221,6 +222,9 @@ function useRefresh(read: () => Promise<void>) {
   return { refresh: () => { void ask(); }, asking: own?.failed === false, failed: own?.failed === true };
 }
 
+/** A read that is not older than this is not asked for again. */
+const RECENT = 10_000;
+
 /**
  * The live objects of one release, and whether they are of now: the host follows them. Where only following them is refused they are read once. Then a person can ask for them again,
  * and a page that comes back into sight asks by itself when what it shows is old.
@@ -236,7 +240,15 @@ export function useLive(binding: ReleaseBinding | undefined, reach: Reach) {
   const lapsed = wanted && state.phase === 'ready' && (quiet !== undefined || state.coverage === 'unknown');
   const [reviving, setReviving] = useState(false);
   if (reviving && !lapsed) setReviving(false);
-  const { refresh: revive, state: revival } = useAnswer(useMemo(() => reviving && binding ? once(binding) : undefined, [reviving, binding]), undefined, reach);
+  // The host keeps a source open for a while after its page is closed. What no watch tells about is as old as that then, and a read of the release has the backend look at it again.
+  const [doubted, setDoubted] = useState(false), opened = useRef<string>(undefined);
+  useEffect(() => {
+    if (!wanted || !rows?.length || opened.current === key) return;
+    opened.current = key;
+    const at = oldestRead(records?.[0]?.record.body);
+    setDoubted(at !== undefined && Date.now() - Date.parse(at) >= RECENT);
+  }, [wanted, rows, records, key]);
+  const { refresh: revive, state: revival } = useAnswer(useMemo(() => (reviving || doubted) && binding ? once(binding) : undefined, [reviving, doubted, binding]), undefined, reach);
   const resting = lapsed && (quiet !== undefined || !(awake || (reviving && revival.phase === 'ready')));
   const broken = failed || reach !== 'there' || state.phase === 'failed' || state.phase === 'unavailable' || (wanted && state.phase === 'ready' && (state.freshness === 'stale' || resting));
   const lost = useLost(broken, state.phase === 'ready', key);

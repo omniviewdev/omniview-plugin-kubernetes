@@ -60,6 +60,8 @@ type template struct {
 	known              map[usedKey]int // the place in items, or less than 0 for one that is only counted
 	addresses          []placedAddress
 	unlooked           int // variables and addresses that nobody looked at
+	// led are the Services that a text led to while somebody looked. One of them that goes away is missing, and no word like any other.
+	led map[Key]bool
 	// Claims that each Pod has of its own: the name of the one of a StatefulSet begins, and that of an ephemeral volume ends, with the volume.
 	claims, ephemeral []placedClaim
 }
@@ -119,14 +121,23 @@ var volumeLogins = [][2]string{
 	{"rbd", "secretRef"}, {"iscsi", "secretRef"}, {"scaleIO", "secretRef"}, {"storageos", "secretRef"},
 }
 
+// podIn answers what a workload makes its Pods of, with its labels.
+func podIn(kind string, body map[string]any) map[string]any {
+	switch kind {
+	case "Pod":
+		return body
+	case "CronJob":
+		return fieldsAt(body, "spec", "jobTemplate", "spec", "template")
+	}
+	return fieldsAt(body, "spec", "template")
+}
+
 // needsOf reads the Pod template of a workload.
 func needsOf(o *LiveObject) *template {
-	t := &template{name: o.Name, uid: o.UID, version: textAt(o.body, "metadata", "resourceVersion"), namespace: o.Namespace, known: make(map[usedKey]int)}
-	spec := fieldsAt(o.body, "spec", "template", "spec")
-	t.labels = textSet(o.labels)
-	if o.served.Kind == podKind {
-		spec, t.labels = fieldsAt(o.body, "spec"), textSet(fieldsAt(o.body, "metadata", "labels"))
-	}
+	t := &template{name: o.Name, uid: o.UID, version: textAt(o.body, "metadata", "resourceVersion"), namespace: o.Namespace, known: make(map[usedKey]int), led: make(map[Key]bool)}
+	pod := podIn(o.Kind, o.body)
+	spec := fieldsAt(pod, "spec")
+	t.labels = textSet(fieldsAt(pod, "metadata", "labels"))
 	if account := cmp.Or(textAt(spec, "serviceAccountName"), textAt(spec, "serviceAccount")); account != "default" {
 		t.add(Use{Kind: "ServiceAccount", Name: account, Field: "serviceAccountName"})
 	}
@@ -368,8 +379,8 @@ func (b *board) elsewhere(found address) bool {
 }
 
 // service answers the Service that an address leads to. unread says that nobody can tell whether there is one.
-// The own Service of the Pods is no need of theirs.
-func (b *board) service(found address, home string, own labels.Set) (_ Use, is, unread bool) {
+// The own Service of the Pods is no need of theirs. expected says that a Service was there, or that the set brings it.
+func (b *board) service(found address, home string, own labels.Set, expected func(Key) bool) (_ Use, is, unread bool) {
 	out := Use{Kind: "Service", Name: found.name, Namespace: cmp.Or(found.namespace, home), Named: true}
 	service, there, g := b.find(serviceKind, Key{out.Namespace, out.Name})
 	switch {
@@ -377,7 +388,7 @@ func (b *board) service(found address, home string, own labels.Set) (_ Use, is, 
 		return out, found.full, !found.full && !b.elsewhere(found)
 	case !there:
 		out.Missing = true
-		return out, found.full, false
+		return out, found.full || expected(Key{out.Namespace, out.Name}), false
 	case out.Namespace == home && selects(service, own):
 		return out, false, false
 	case found.sure || found.full:
@@ -396,12 +407,18 @@ func selects(service seen, marked labels.Set) bool {
 }
 
 // uses answers what the Pods of a workload need, from what is held of it already.
-func (o *LiveObject) uses(b *board, t *template) (items []Use, more int, unread Unread) {
+func (o *LiveObject) uses(b *board, t *template, brought map[cluster.Ref]bool) (items []Use, more int, unread Unread) {
 	unread.Services = t.unlooked
 	items = make([]Use, 0, len(t.items)+len(t.addresses))
 	named := make(map[Key]bool, len(t.addresses))
+	expected := func(k Key) bool {
+		return t.led[k] || brought[cluster.Ref{Kind: serviceKind, Namespace: k.Namespace, Name: k.Name}]
+	}
 	for _, a := range t.addresses {
-		use, is, lost := b.service(a.address, o.Namespace, t.labels)
+		use, is, lost := b.service(a.address, o.Namespace, t.labels, expected)
+		if is && !use.Missing {
+			t.led[Key{use.Namespace, use.Name}] = true
+		}
 		if k := (Key{use.Namespace, use.Name}); !named[k] && (is || lost) {
 			named[k] = true
 			if lost {
@@ -448,7 +465,10 @@ func (kept *templates) of(objects []LiveObject) []*template {
 		}
 		t := (*kept)[o.ID]
 		if version := textAt(o.body, "metadata", "resourceVersion"); t == nil || version == "" || t.uid != o.UID || t.version != version {
-			t = needsOf(o)
+			last := t
+			if t = needsOf(o); last != nil && last.uid == t.uid {
+				t.led = last.led
+			}
 		}
 		next[o.ID], out[i] = t, t
 	}
@@ -465,7 +485,7 @@ func (b *board) needs(objects []LiveObject, read []*template, named map[cluster.
 		if read[i] == nil || o.Owner == Other {
 			continue
 		}
-		found, more, unread := o.uses(b, read[i])
+		found, more, unread := o.uses(b, read[i], named)
 		kept := min(len(found), maxUses, left)
 		o.Uses, o.MoreUses, o.Unread = found[:kept:kept], len(found)-kept+more, unread
 		left -= kept

@@ -1,5 +1,6 @@
 import type { IconName, LinkTarget, PageLinkTarget } from '@omniviewdev/kit';
 import type { PageV1, PaletteResourceAddressV1, PaletteV1, SidebarNodeV1 } from '@omniviewdev/runtime/ui/pages/v1';
+import { addressKey, resourceVisualKey } from '@omniviewdev/runtime/ui/v2';
 
 import { RELEASE_TYPE, releaseTarget, reviewTarget } from '../helm';
 import { OVERVIEW_ENTRY } from '../overview/entry';
@@ -196,8 +197,13 @@ export function kindPages(): Readonly<Record<string, PageV1>> {
   ]);
 }
 
-/** The key of the look of an object's kind in the window's store, which every page of the plugin draws it by. */
-export function objectVisual({ group, kind }: { readonly group: string; readonly kind: string }) {
+/** The key of the look of an object's kind in the window's store, which every page of the plugin draws it by, or that of `one` object of it. */
+export function objectVisual({ group, kind }: { readonly group: string; readonly kind: string }, one?: { readonly authority: string; readonly namespace: string; readonly name: string }) {
   const found = KINDS.find((candidate) => candidate.kind === kind && candidate.identity.group === group);
-  return found && typeKeyOf(found);
+  if (!found || !one) {
+    return found && typeKeyOf(found);
+  }
+
+  const key = addressKey({ provider: PROVIDER, authority: one.authority, type: found.type, scope: [{ dimension: 'namespace', value: one.namespace }], id: one.name });
+  return key && resourceVisualKey(key);
 }

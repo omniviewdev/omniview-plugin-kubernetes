@@ -71,28 +71,77 @@ describe('the Pods of a release', () => {
   });
 });
 
-describe('the traffic of a release', () => {
+describe('the path of a release', () => {
   const objects = [workload('Deployment', 'web', known({ total: 1, ready: 1, more: 0, items: [pod('web-1-a')] })), service];
-  const item = (endpoints: unknown) => ({ name: 'web', namespace: 'shop', manifest: true, type: 'ClusterIP', endpoints });
+  const item = (endpoints: unknown, more: Record<string, unknown> = {}) => ({ name: 'web', namespace: 'shop', manifest: true, type: 'ClusterIP', endpoints, ...more });
+  const pathOf = (live: ReturnType<typeof answer>) => valueOf(live.path)!;
+  const web = 'apps/Deployment//web', front = 'networking.k8s.io/Ingress//front';
 
-  it('goes to the Pods that the endpoints name, and to no Pod of the same labels', () => {
-    const live = answer(objects, { services: listed(item(known({ ready: 1, notReady: 0, pods: [{ name: 'web-1-a', ready: true }, { name: 'stranger', ready: true }] }))) });
-    expect(valueOf(live.traffic)).toEqual([expect.objectContaining({ from: '/Service//web', to: live.made[0]!.id, kind: 'selects' })]);
+  it('goes to what the selector names, and by the endpoints alone where a Service has none', () => {
+    const behind = known({ ready: 1, notReady: 0, pods: [{ name: 'web-1-a', ready: true }, { name: 'stranger', ready: true }] });
+    expect(pathOf(answer(objects, { services: listed(item(known({ ready: 0, notReady: 0, pods: [] }), { workloads: [web] })) }))).toEqual([{ from: '/Service//web', to: web, kind: 'selects', field: 'spec.selector' }]);
+    expect(pathOf(answer(objects, { services: listed(item(behind, { workloads: [] })) }))).toEqual([{ from: '/Service//web', to: web, kind: 'selects', field: 'endpoints[].targetRef' }]);
+  });
+
+  it('says why a connection carries nothing, and what others run behind a Service', () => {
+    const live = answer(objects, {
+      services: listed(item(known({ ready: 1, notReady: 1, pods: [] }), { workloads: [web], noPort: [{ port: 'metrics', pods: 1, of: 2, names: ['gone-from-the-answer'] }], others: [{ kind: 'Deployment', name: 'canary', uid: 'c', claimedBy: 'edge/canary', pods: 1, ready: 0 }] })),
+      ingresses: listed({ name: 'front', namespace: 'shop', claimedBy: 'shop/gateway', hosts: ['a.example'], services: ['web'], rules: [{ index: 0, service: 'web', port: 80, there: true }, { index: 1, service: 'web', port: 8081, there: true, noPort: true }], addresses: 1 }),
+    });
+    expect(pathOf(live)?.map(({ to, field, fault }) => [to, field, fault])).toEqual([[web, 'spec.selector', 'Port metrics missing · 1 of 2 Pods'], ['apps/Deployment//canary', 'spec.selector', undefined], ['/Service//web', 'spec.rules[1]', 'Port 8081 missing']]);
+    expect(live.neighbours.find(({ ref }) => ref.name === 'canary')).toMatchObject({ of: 'edge/canary', live: { value: { state: { role: 'attention', label: '0/1 ready here' } } } });
+    expect(live.objects.get('/Service//web')).toMatchObject({ value: { others: 1 } });
+  });
+
+  it('blames of two workloads behind a Service the one whose Pods lack the port', () => {
+    const both = [...objects, workload('Deployment', 'side', known({ total: 1, ready: 1, more: 0, items: [pod('side-1-a')] }))], side = 'apps/Deployment//side';
+    const faults = (names: readonly string[], pods: number) => pathOf(answer(both, { services: listed(item(known({ ready: 2, notReady: 0, pods: [] }), { workloads: [side, web], noPort: [{ port: 'web', pods, of: 2, names }] })) })).map(({ to, fault }) => [to, fault]);
+    expect(faults(['side-1-a'], 1)).toEqual([[side, 'Port web missing · 1 of 2 Pods'], [web, undefined]]);
+    expect(faults(['side-1-a', 'web-1-a'], 2)).toEqual([[side, 'Port web missing'], [web, 'Port web missing']]);
   });
 
   it('comes from an Ingress of another release, which is no object of this one', () => {
-    const rules = [{ index: 1, host: 'a.example', paths: 2, service: 'web' }];
-    const live = answer(objects, { ingresses: listed({ name: 'front', namespace: 'edge', claimedBy: 'edge/gateway', hosts: ['a.example'], services: [] }, { name: 'front', namespace: 'shop', claimedBy: 'shop/gateway', hosts: ['a.example'], services: ['web'], rules, addresses: 1 }) });
-    const id = 'networking.k8s.io/Ingress//front';
-    expect(live.neighbours.find(item => item.id === id)).toMatchObject({ of: 'shop/gateway', ref: { name: 'front', namespace: undefined }, live: { value: { state: { label: 'a.example' } } } });
-    expect(valueOf(live.traffic)).toEqual([{ from: id, to: '/Service//web', kind: 'routes', field: 'spec.rules[1]' }]);
-    expect(live.objects.has(id)).toBe(false);
+    const rules = [{ index: 0, host: 'a.example', paths: 2, service: 'web', there: true }, { index: 0, host: 'a.example', paths: 1, service: 'theirs', there: true }];
+    const live = answer(objects, { ingresses: listed({ name: 'front', namespace: 'shop', claimedBy: 'shop/gateway', hosts: ['a.example'], services: ['web'], rules, addresses: 1 }) });
+    expect(live.neighbours).toMatchObject([{ id: front, of: 'shop/gateway', ref: { name: 'front', namespace: undefined }, live: { value: { state: { label: 'a.example' } } } }]);
+    expect(pathOf(live)).toEqual([{ from: front, to: '/Service//web', kind: 'routes', field: 'spec.rules[0]' }]);
+    expect(live.objects.has(front)).toBe(false);
   });
 
-  it('is not known where the endpoints are refused, which is not the same as none', () => {
-    expect(answer(objects, { services: listed(item({ state: 'denied', needs: 'list endpointslices in shop' })) }).traffic).toMatchObject({ state: 'denied' });
-    expect(answer(objects, { services: listed(item(known({ ready: 0, notReady: 0, pods: [] }))) }).traffic).toEqual({ state: 'known', value: [] });
-    expect(answer(objects, { ingresses: { state: 'denied', needs: 'list ingresses in shop' } }).routes).toEqual([{ why: { state: 'denied', needs: 'list ingresses in shop' } }]);
+  it('says of a Service that an Ingress of the release leads to whether it is there, and when nobody knows', () => {
+    const rules = [{ service: 'gone', there: false }, { index: 0, host: 'b.example', service: 'other', there: true }, { index: 1, host: 'c.example', service: 'unread' }];
+    const live = answer([...objects, { ...service, id: front, kind: 'Ingress', name: 'front' }], { ingresses: listed({ name: 'front', namespace: 'shop', manifest: true, hosts: [], services: [], rules, addresses: 0 }) });
+    expect(live.neighbours.map(({ ref, live: { state } }) => [ref.name, state])).toEqual([['gone', 'absent'], ['other', 'known'], ['unread', 'unknown']]);
+    expect(pathOf(live).map(({ field }) => field)).toEqual(['spec.defaultBackend', 'spec.rules[0]', 'spec.rules[1]']);
+  });
+
+  it('ends at what the Pods need: an object of the release, one that nobody read, and a Service that a variable names', () => {
+    const uses = { more: 3, items: [
+      { kind: 'ConfigMap', name: 'settings', namespace: 'shop', field: 'volumes[settings]' }, { kind: 'Secret', name: 'login', namespace: 'shop', field: 'containers[web].envFrom' },
+      { kind: 'Service', name: 'db', namespace: 'data', field: 'containers[web].env[DB_HOST]', named: true }, { kind: 'Service', name: 'gone', namespace: 'shop', field: 'containers[web].env[GONE_URL]', named: true, missing: true },
+    ] };
+    const live = answer([workload('Deployment', 'web', known({ total: 0, ready: 0, more: 0, items: [] }), { uses }), { ...service, id: '/ConfigMap//settings', kind: 'ConfigMap', name: 'settings' }], {
+      services: listed({ name: 'db', namespace: 'data', manifest: false, claimedBy: 'data/postgres', type: 'ClusterIP', endpoints: known({ ready: 2, notReady: 0, pods: [] }) }),
+    });
+    expect(pathOf(live).map(({ to, named }) => [to, named])).toEqual([['/ConfigMap//settings', undefined], ['/Secret//login', undefined], ['/Service/data/db', true], ['/Service//gone', true]]);
+    expect(live.neighbours.map(({ ref, of, live: { state } }) => [ref.name, of, state])).toEqual([['db', 'data/postgres', 'known'], ['login', undefined, 'unknown'], ['gone', undefined, 'absent']]);
+    expect(valueOf(live.objects.get(web)!)?.facts).toContainEqual({ label: 'Needs not listed', value: '3' });
+  });
+
+  it('keeps the parts that are known beside one that is refused', () => {
+    const refused = answer(objects, { services: listed(item({ state: 'denied', needs: 'list endpointslices in shop' }, { workloads: [web] })), ingresses: { state: 'denied', needs: 'list ingresses in shop' } });
+    expect(refused.services).toEqual([{ namespace: 'shop', why: { state: 'denied', needs: 'list endpointslices in shop' } }]);
+    expect(refused.routes).toEqual([{ why: { state: 'denied', needs: 'list ingresses in shop' } }]);
+    expect(pathOf(refused)).toHaveLength(1);
+  });
+
+  it('says what nobody read, which is not the same as not needed', () => {
+    const cron = { id: 'batch/CronJob//report', kind: 'CronJob', name: 'report', namespace: 'shop', state: 'observed' };
+    const live = answer([workload('Deployment', 'web', known({ total: 0, ready: 0, more: 0, items: [] }), { uses: { items: [], more: 0, unreadServices: 2, unreadClaims: 1 } }), cron]);
+    expect(live.services).toEqual([{ why: { state: 'unknown', reason: '2 addresses not looked for' } }]);
+    expect(live.needs).toEqual([{ why: { state: 'unknown', reason: '1 workload not read · 1 claim not known' } }]);
+    const read = answer([workload('Deployment', 'web', known({ total: 0, ready: 0, more: 0, items: [] }), { uses: { items: [], more: 0, unreadServices: 0, unreadClaims: 0 } })]);
+    expect([read.services, read.needs]).toEqual([[], []]);
   });
 
   it('goes to a name in the DNS without a word about endpoints', () => {

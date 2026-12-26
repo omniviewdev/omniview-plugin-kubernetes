@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -17,7 +19,7 @@ import (
 )
 
 var pathKinds = [][3]string{
-	{"v1", "Pod", "pods"}, {"v1", "Service", "services"}, {"apps/v1", "Deployment", "deployments"}, {"apps/v1", "ReplicaSet", "replicasets"}, {"apps/v1", "StatefulSet", "statefulsets"},
+	{"v1", "ConfigMap", "configmaps"}, {"batch/v1", "CronJob", "cronjobs"}, {"v1", "Pod", "pods"}, {"v1", "Service", "services"}, {"apps/v1", "Deployment", "deployments"}, {"apps/v1", "ReplicaSet", "replicasets"}, {"apps/v1", "StatefulSet", "statefulsets"},
 	{"discovery.k8s.io/v1", "EndpointSlice", "endpointslices"}, {"networking.k8s.io/v1", "Ingress", "ingresses"},
 	{"policy/v1", "PodDisruptionBudget", "poddisruptionbudgets"}, {"autoscaling/v1", "HorizontalPodAutoscaler", "horizontalpodautoscalers"},
 }
@@ -225,6 +227,152 @@ func TestARefusedKindMakesNoConnection(t *testing.T) {
 		if strings.Contains(got, `"kind":"Service","name":"api","named"`) || strings.Contains(got, `"there"`) {
 			t.Error(got)
 		}
+	})
+}
+
+// A line that was there does not go away with the Service at its end, and a Service of the set is missed from the start.
+func TestALineStaysWhenItsServiceIsGone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPath(t, "")
+		p.put("Deployment", "web", "", deployment("web", container(variable("CACHE_URL", "redis://cache:6379"), variable("OTHER_HOST", "other"), variable("NEVER_HOST", "never"), variable("LOST_HOST", "lost"))))
+		p.put("Service", "cache", "", service("cache"))
+		p.put("Service", "other", "data/other", service("other"))
+		p.name("v1", "Service", "lost")
+		p.open(t.Context())
+		defer p.session.Close()
+		gone := func(field, name string) string {
+			return fmt.Sprintf(`{"field":"containers[app].env[%s]","kind":"Service","missing":true,"name":"%s","named":true,"namespace":"shop"}`, field, name)
+		}
+		if got := p.says(t, `"name":"cache","named":true`, gone("LOST_HOST", "lost")); strings.Contains(got, "never") {
+			t.Error(got)
+		}
+		p.server.Object("/api/v1/namespaces/shop/services/cache", nil)
+		p.server.Object("/api/v1/namespaces/shop/services/other", nil)
+		p.says(t, gone("CACHE_URL", "cache"), gone("OTHER_HOST", "other"))
+	})
+}
+
+func TestAPortThatIsNotThereIsTold(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPath(t, "")
+		p.put("Service", "web", "", fields{"spec": fields{"selector": fields{"app": "web"}, "ports": []any{fields{"name": "web", "port": 80, "targetPort": "http"}, fields{"name": "admin", "port": 81, "targetPort": "admin"}, fields{"name": "raw", "port": 82, "targetPort": 9000}}}})
+		to := func(port fields) any {
+			return fields{"http": fields{"paths": []any{fields{"backend": fields{"service": fields{"name": "web", "port": port}}}}}}
+		}
+		p.put("Ingress", "shop", "", fields{"spec": fields{"rules": []any{to(fields{"number": 80}), to(fields{"name": "admin"}), to(fields{"number": 8081}), to(fields{"name": "http"})}}})
+		// The cluster says which ports the Pods have. No template does: a container can be put into a Pod later.
+		slice := func(name string, ready bool, ports ...string) {
+			listed := []any{}
+			for _, port := range ports {
+				listed = append(listed, fields{"name": port, "port": 8080})
+			}
+			p.put("EndpointSlice", name, "x/none", fields{"labels": fields{"kubernetes.io/service-name": "web"}, "ports": listed, "endpoints": []any{fields{"conditions": fields{"ready": ready}, "targetRef": fields{"kind": "Pod", "name": name, "uid": name}}}})
+		}
+		slice("web-1", true, "web")
+		p.open(t.Context())
+		defer p.session.Close()
+		lacks := func(of int, names ...string) string {
+			return fmt.Sprintf(`"noPort":[{"names":["%s"],"of":%d,"pods":%d,"port":"admin"}]`, strings.Join(names, `","`), of, len(names))
+		}
+		got := p.says(t, lacks(1, "web-1"), `{"index":2,"noPort":true,"paths":1,"port":8081,`, `{"index":3,"noPort":true,"paths":1,"port":"http",`)
+		if n := strings.Count(got, `"noPort":true`); n != 2 {
+			t.Errorf("%d rules lead to no port: %s", n, got)
+		}
+		// One that is not ready does not count, and says nothing against it.
+		slice("web-2", false, "web", "admin")
+		p.says(t, lacks(1, "web-1"), `"notReady":1`)
+		// Of two workloads one can have the port, and the other not.
+		slice("web-2", true, "web", "admin")
+		p.says(t, lacks(2, "web-1"), `"notReady":0`)
+		slice("web-1", true, "web", "admin")
+		p.says(t, `"noPort":[]`)
+		// Where none is ready, the ones that are not say it.
+		slice("web-1", false, "web")
+		slice("web-2", false, "web")
+		p.says(t, lacks(2, "web-1", "web-2"), `"notReady":2`)
+		// Without a Pod nobody can say it.
+		p.server.Object("/apis/discovery.k8s.io/v1/namespaces/shop/endpointslices/web-1", nil)
+		p.server.Object("/apis/discovery.k8s.io/v1/namespaces/shop/endpointslices/web-2", nil)
+		p.says(t, `"noPort":[]`, `"notReady":0`)
+	})
+}
+
+// A Service can pick Pods that the set did not bring. They answer its requests too.
+func TestPodsOfOthersBehindAServiceAreTold(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPath(t, "")
+		p.put("Service", "web", "", service("web"))
+		var ends []any
+		for name, of := range map[string]string{"web": "", "canary": "edge/canary"} {
+			p.put("Deployment", name, of, deployment("web", container()))
+			p.put("ReplicaSet", name+"-1", "x/none", fields{"ownerReferences": []any{fields{"apiVersion": "apps/v1", "kind": "Deployment", "name": name, "uid": "Deployment/" + name, "controller": true}}, "spec": fields{"replicas": 1}})
+			p.put("Pod", name+"-1-a", "x/none", fields{"ownerReferences": []any{fields{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": name + "-1", "uid": "ReplicaSet/" + name + "-1", "controller": true}}, "status": fields{"phase": "Running"}})
+			ends = append(ends, fields{"conditions": fields{"ready": of == ""}, "targetRef": fields{"kind": "Pod", "name": name + "-1-a", "uid": "Pod/" + name + "-1-a"}})
+		}
+		p.put("EndpointSlice", "web-1", "x/none", fields{"labels": fields{"kubernetes.io/service-name": "web"}, "endpoints": ends})
+		p.open(t.Context())
+		defer p.session.Close()
+		p.says(t, `"others":[{"claimedBy":"edge/canary","kind":"Deployment","name":"canary","pods":1,"ready":0,"uid":"Deployment/canary"}]`, `"notReady":1`)
+	})
+}
+
+// Nobody follows a CronJob, a ConfigMap or a Secret. They are read by name, and again when somebody opens a page or has a reason to doubt.
+func TestWhatNobodyFollowsIsReadAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPath(t, "")
+		from := fields{"containers": []any{fields{"name": "app", "image": "registry.test/shop/web:1", "envFrom": []any{fields{"configMapRef": fields{"name": "settings"}}}}}}
+		p.put("Deployment", "web", "", deployment("web", from))
+		p.put("CronJob", "nightly", "", fields{"spec": fields{"jobTemplate": fields{"spec": fields{"template": fields{"spec": from}}}}})
+		p.put("ConfigMap", "settings", "", fields{"data": fields{"k": canary}})
+		p.put("ConfigMap", "beside", "", fields{})
+		p.open(t.Context())
+		defer p.session.Close()
+		got := p.says(t, `"images":["registry.test/shop/web:1"]`)
+		if n := strings.Count(got, `{"field":"containers[app].envFrom","kind":"ConfigMap","name":"settings","namespace":"shop"}`); n != 2 {
+			t.Errorf("%d workloads need it: %s", n, got)
+		}
+		absent := func(name string) string {
+			return `"kind":"ConfigMap","name":"` + name + `","namespace":"shop","state":"absent"`
+		}
+
+		// A Pod that misses a thing has that one asked for again, and nothing else, however often it says so.
+		p.server.Object("/api/v1/namespaces/shop/configmaps/beside", nil)
+		p.session.Recheck()
+		if got := string(p.read(t.Context())); strings.Contains(got, absent("beside")) {
+			t.Error("a new answer was asked for again")
+		}
+		synctest.Wait()
+		p.server.Requests()
+		p.put("ReplicaSet", "web-1", "x/none", fields{"ownerReferences": []any{fields{"uid": "Deployment/web", "controller": true}}, "spec": fields{"replicas": 1}})
+		down := deployment("web", from)
+		down["apiVersion"], down["kind"], down["metadata"] = "apps/v1", "Deployment", fields{"name": "web", "namespace": "shop", "uid": "Deployment/web"}
+		down["status"] = fields{"replicas": 1, "updatedReplicas": 1, "unavailableReplicas": 1}
+		p.server.Object("/apis/apps/v1/namespaces/shop/deployments/web", down)
+		fails := func(reason, message string) {
+			p.put("Pod", "web-a", "x/none", fields{"ownerReferences": []any{fields{"uid": "ReplicaSet/web-1", "controller": true}}, "status": fields{"phase": "Pending", "containerStatuses": []any{fields{"name": "app", "ready": false, "state": fields{"waiting": fields{"reason": reason, "message": message}}}}}})
+			p.says(t, `"reason":"`+reason+`"`)
+			synctest.Wait()
+		}
+		for range 5 {
+			fails("CrashLoopBackOff", "")
+			fails("CreateContainerConfigError", `configmap "settings" not found`)
+		}
+		time.Sleep(29 * time.Second)
+		p.read(t.Context())
+		if counts, _ := p.server.Requests(); len(counts) > 1 || len(counts) == 1 && slices.Max(slices.Collect(maps.Values(counts))) > 1 {
+			t.Errorf("a Pod that crashes cost %v", counts)
+		}
+		p.server.Object("/api/v1/namespaces/shop/configmaps/settings", nil)
+		fails("CrashLoopBackOff", "")
+		fails("CreateContainerConfigError", `configmap "settings" not found`)
+		time.Sleep(30 * time.Second)
+		if got := p.says(t, absent("settings")); strings.Contains(got, absent("beside")) {
+			t.Error(got)
+		}
+
+		// Somebody opens the page.
+		p.session.Recheck()
+		p.says(t, absent("beside"))
 	})
 }
 

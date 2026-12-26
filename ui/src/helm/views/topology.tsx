@@ -1,5 +1,5 @@
-import { Button, DataTable, EmptyState, GraphCanvas, InspectorPanel, MiddleEllipsis, Notice, SegmentedControl, Text, TimeAxis, ToolbarToggle, Tree, tip, type CanvasEdge, type CanvasNode, type DataTableColumn, type GraphGroup, type GraphKind, type IconName, type TimeBand, type TimeInstant, type TreeNode } from '@omniviewdev/kit';
-import { Fragment, useMemo, useRef, type ReactNode } from 'react';
+import { Button, DataTable, EmptyState, InspectorPanel, MiddleEllipsis, Notice, SegmentedControl, Text, TimeAxis, ToolbarToggle, Tree, tip, type DataTableColumn, type IconName, type TimeBand, type TimeInstant, type TreeNode } from '@omniviewdev/kit';
+import { Fragment, useMemo, useState, type ReactNode } from 'react';
 
 import { hasState } from './contents';
 import { coverageLine, homeOf, isUnanswered, match, nameOf, valueOf, whyNot, type Edge, type Member, type Neighbour, type ReleaseAct, type ReleaseFacts, type ReleaseViewProps, type Unanswered } from './facts';
@@ -8,12 +8,14 @@ import { lostFace, MemberInspector, NeighbourInspector, ReleaseInspector } from 
 import { glyphOf, isFailing, isIssue, isPod, isWorkload, stateOf, rolloutOf, titleOf, podStatus, podTail, stateWidth, runsPod, releaseAmongOthers } from './objects';
 import { Age, CopyRequest, NoContents, PodName, Unknown, Word } from './parts';
 import { headFace } from './standing';
+import { isFold, LISTED_FROM, pathLine, pathOf, rootOf } from './path';
+import { Connections, FoldInspector, PathGraph, PathList } from './pathMap';
 import styles from './views.module.css';
-import { amount, accessRequest, attemptWord, nouns, plural, rev, type Face } from './words';
+import { amount, accessRequest, attemptWord, plural, rev, type Face } from './words';
 
-type Lens = 'ownership' | 'traffic' | 'placement';
+type Lens = 'ownership' | 'path' | 'placement';
 const lenses: readonly { readonly value: Lens; readonly label: string; readonly icon: IconName }[] = [
-  { value: 'ownership', label: 'Ownership', icon: 'folder-tree' }, { value: 'traffic', label: 'Traffic', icon: 'route' }, { value: 'placement', label: 'Placement', icon: 'map-pin' },
+  { value: 'ownership', label: 'Ownership', icon: 'folder-tree' }, { value: 'path', label: 'Path', icon: 'route' }, { value: 'placement', label: 'Placement', icon: 'map-pin' },
 ];
 
 /** One more question about the release that its owner can answer, such as how a run of it goes. It stands with the others and shares their place and their clock. */
@@ -157,60 +159,16 @@ function placementLine({ members, pods: looked }: ReleaseFacts) {
     placed.length < pods.length && `${amount(pods.length - placed.length)} not scheduled`, budgets.length === 1 && `min ${budgets[0]} available`].filter(Boolean).join(' · ');
 }
 
-// ---- Traffic ----
+// ---- Path ----
 
-const kinds = {
-  route: { label: 'Route', hue: 'cyan', glyph: 'globe' }, service: { label: 'Service', hue: 'cyan', glyph: 'network' }, pod: { label: 'Pod', hue: 'blue', glyph: 'box' },
-} satisfies Record<string, GraphKind>;
-/** What tells a Pod from its siblings. The ordinal of a StatefulSet's Pod says nothing alone. */
-const ownPart = (pod: string) => pod.split('-').slice(/-\d{1,3}$/.test(pod) ? -2 : -1).join('-');
-function traffic({ connection, members, neighbours }: ReleaseFacts, edges: readonly Edge[]) {
-  const all = [...members, ...neighbours], byId = new Map(all.map(item => [item.id, item]));
-  const tierOf = (member: Member | Neighbour) => isPod(member.ref) ? 2 : member.ref.kind === 'Service' ? 1 : 0;
-  const used = new Set(edges.flatMap(({ from, to }) => [from, to]));
-  const nodes = all.filter(item => used.has(item.id) || item.ref.kind === 'Service' && item.relation === 'manifest').map((item): CanvasNode => {
-    const tier = tierOf(item), kind = (['route', 'service', 'pod'] as const)[tier], stale = item.live.state === 'stale';
-    const state = valueOf(item.live)?.state ?? stateOf(item);
-    return { id: item.id, kind, label: tier === 2 ? ownPart(item.ref.name) : item.ref.name, tier, step: tier, visual: glyphOf(connection, item.ref), state: stale ? 'last-seen' : item.live.state === 'denied' ? 'unknown' : 'present', stateLabel: state.label,
-      fold: { dock: false, stackAt: 12 }, ...(item.relation === 'neighbour' && item.of ? { groupId: item.of } : {}), ...(stale ? { reason: `Last: ${state.label}` } : state.role === 'info' || state.role === 'stopped' ? { reason: state.label } : { status: { role: state.role, label: state.label } }) };
-  });
-  const lines = edges.filter(({ from, to }) => byId.has(from) && byId.has(to)).map((edge): CanvasEdge => ({ id: edgeId(edge), from: edge.from, to: edge.to, label: edge.kind === 'routes' ? 'routes to' : 'selects', role: 'flow', state: byId.get(edge.to)!.live.state === 'stale' ? 'last-seen' : 'present' }));
-  const groups = [...new Set(neighbours.flatMap(item => item.of ?? []))].map((id): GraphGroup => ({ id, label: id, kind: 'ownership' }));
-  return { nodes, groups, edges: lines, lanes: [{ tier: 0, label: 'Routes' }, { tier: 1, label: 'Services' }, { tier: 2, label: 'Pods' }].filter(({ tier }) => nodes.some(node => node.tier === tier)) };
-}
-/** `3/4 ready · 2 Services · 1 without Pods` */
-function trafficLine({ members }: ReleaseFacts, edges: readonly Edge[]) {
-  const services = members.filter(item => item.ref.kind === 'Service' && item.relation === 'manifest');
-  // A Service that says how many Pods stand behind it is believed before the Pods that are listed: a list can be shorter.
-  const counted = members.flatMap(item => valueOf(item.live)?.endpoints ?? []), selecting = edges.filter(edge => edge.kind === 'selects');
-  const pods = new Set(selecting.map(edge => edge.to)), from = new Set(selecting.map(edge => edge.from));
-  const ready = counted.length ? counted.reduce((sum, item) => sum + item.ready, 0) : members.filter(item => pods.has(item.id) && valueOf(item.live)?.pod?.ready).length;
-  const total = counted.length ? ready + counted.reduce((sum, item) => sum + item.notReady, 0) : pods.size;
-  const empty = counted.length ? counted.filter(item => !item.ready && !item.notReady).length : services.filter(item => !from.has(item.id)).length;
-  return [`${amount(ready)}/${amount(total)} ready`, plural(Math.max(services.length, from.size), 'Service'), empty > 0 && `${amount(empty)} without Pods`].filter(Boolean).join(' · ');
-}
-/** A Service with Pods behind it is an answer, also where none of them can be named. */
-const isBacked = ({ live }: Member) => valueOf(live)?.endpoints !== undefined;
-/** Somebody looked, and no route and no Service leads anywhere. */
-const NoTraffic = ({ facts: { members, pods } }: { readonly facts: ReleaseFacts }) => pods.state === 'known' && !members.some(runsPod)
-  ? <EmptyState icon="route" title="No Pods" /> : <EmptyState icon="route" title="No traffic" />;
+/** Somebody looked, and there is nothing that runs or that leads anywhere. */
+const NoPath = () => <EmptyState icon="route" title="No workloads" />;
 /** `Routes in team-b`, where the other namespaces have an answer. */
-const Gaps = ({ facts: { routes, services } }: { readonly facts: ReleaseFacts }) => [...routes.map(gap => ({ kind: 'Routes', ...gap })), ...services.map(gap => ({ kind: 'Services', ...gap }))].map(({ kind, namespace, why }) =>
+const Gaps = ({ facts: { routes, services, needs } }: { readonly facts: ReleaseFacts }) => [...routes.map(gap => ({ kind: 'Routes', ...gap })), ...services.map(gap => ({ kind: 'Services', ...gap })), ...needs.map(gap => ({ kind: 'Needs', ...gap }))].map(({ kind, namespace, why }) =>
   <Fragment key={`${kind}/${namespace ?? ''}`}><Text tone="muted">{namespace ? `${kind} in ${namespace}` : kind}</Text><Unknown word why={whyNot(why)} /></Fragment>);
-/** Kit takes back the card when it gives a connection, and the other way round. Both have one address here, so one press is one change. */
-function usePress(select: (id: string | undefined) => void) {
-  const pressed = useRef<{ id?: string | undefined }>(undefined);
-  return (id: string | undefined) => {
-    if (!pressed.current) {
-      pressed.current = {};
-      queueMicrotask(() => { const last = pressed.current?.id; pressed.current = undefined; select(last); });
-    }
-    if (id !== undefined) pressed.current.id = id;
-  };
-}
 function EdgeInspector({ edge, lost, facts: { members, neighbours } }: { readonly edge: Edge; readonly lost?: Looked['lost']; readonly facts: ReleaseFacts }) {
   const end = (id: string) => { const member = [...members, ...neighbours].find(item => item.id === id); return member ? titleOf(member.ref) : id; };
-  return <InspectorPanel title="Connection" icon="link" status={lost && lostFace(lost)} meta={edge.kind === 'routes' ? 'Routes to' : 'Selects'} rows={[{ label: 'From', value: end(edge.from) }, { label: 'To', value: end(edge.to) }, { label: 'Field', value: edge.field, mono: true }]} />;
+  return <InspectorPanel title="Connection" icon="link" status={lost && lostFace(lost)} meta={{ routes: 'Routes to', selects: 'Selects', needs: 'Needs' }[edge.kind]} rows={[{ label: 'From', value: end(edge.from) }, { label: 'To', value: end(edge.to) }, { label: 'Proof', value: edge.named ? 'Named' : 'Declared' }, { label: 'Field', value: edge.field, mono: true }]} notice={edge.fault ? { tone: 'error', title: edge.fault, message: '' } : undefined} />;
 }
 
 // ---- The view ----
@@ -225,7 +183,7 @@ function firstOf({ health, members }: ReleaseFacts): string {
 
 export function Topology({ facts, act, params, looked, time, extra, opened, onOpened }: TopologyProps) {
   const { members, neighbours, coverage, health, head } = facts;
-  const edges = valueOf(facts.traffic);
+  const edges = valueOf(facts.path);
   const pods = members.filter(runsPod);
   const wanted = lenses.find(item => item.value === params.lens)?.value;
   const onExtra = extra && (params.lens === extra.value || (extra.first && !params.lens)) ? extra : undefined;
@@ -233,18 +191,30 @@ export function Topology({ facts, act, params, looked, time, extra, opened, onOp
   const problems = params.problems === '1';
   // One address for what is looked at, in every tab: an object, a group of the tree or a connection.
   const { on } = params, select = (id: string | undefined) => { act.setParams({ on: id }); };
-  const pick = usePress(select);
   const failing = members.filter(isFailing);
   // Of a chain from a Deployment down to its Pod, the Pod is the one problem.
   const count = failing.filter(item => isPod(item.ref) || item.relation === 'hook' || !failing.some(other => other.relation === 'controller' && isBelow(other, item, members))).length;
-  const scene = useMemo(() => lens === 'traffic' && edges && (edges.length || members.some(isBacked)) ? traffic(facts, edges) : undefined, [lens, edges, facts, members]);
-  const lost = looked?.lost, seen = lost && looked.object, seenHere = seen && (seen.relation !== 'neighbour' || lens === 'traffic') ? seen : undefined, seenLine = lost && lens === 'traffic' ? looked.edge : undefined;
+  const lost = looked?.lost, seen = lost && looked.object, seenHere = seen && (seen.relation !== 'neighbour' || lens === 'path') ? seen : undefined, seenLine = lost && lens === 'path' ? looked.edge : undefined;
   // Under the name of one that is gone there can be another. Nobody chose that one.
-  const chosen = !lost && on !== undefined && (on === RELEASE || on === HOOKS || on.startsWith('kind:') || members.some(item => item.id === on) || (lens === 'traffic' && neighbours.some(item => item.id === on))) ? on : undefined;
-  const focus = chosen ?? (lens === 'traffic' && !failing.length ? edges?.find(item => item.kind === 'selects')?.from : undefined) ?? firstOf(facts);
+  const chosen = !lost && on !== undefined && (on === RELEASE || on === HOOKS || on.startsWith('kind:') || (lens === 'path' && isFold(on)) || members.some(item => item.id === on) || (lens === 'path' && neighbours.some(item => item.id === on))) ? on : undefined;
+  const byId = useMemo(() => new Map(members.map(item => [item.id, item])), [members]);
+  // What the path begins with is chosen once. An answer that comes later moves nothing under a person who reads.
+  const [begun, setBegun] = useState<string>(), kept = lens === 'path' && !chosen && begun !== undefined && [...members, ...neighbours].some(item => item.id === begun) ? begun : undefined;
+  // A Pod stands on the card of what runs it.
+  const first = chosen ?? kept ?? firstOf(facts), root = rootOf(first, byId);
+  const map = useMemo(() => lens === 'path' && edges ? pathOf(facts, edges, { selected: root }) : undefined, [lens, facts, edges, root]);
+  // Every workload can be well while its path is broken.
+  const placed = map && !chosen && !kept && !valueOf(health)?.failing.length ? map.strands.flatMap(({ cells }) => Object.values(cells).flat()) : [];
+  const broken = placed.find(id => map?.nodes.get(id)?.tone === 'error') ?? placed.find(id => map?.nodes.get(id)?.tone === 'attention');
+  const focus = broken ?? first, card = broken ?? root;
+  if (map && !chosen && !lost && begun !== focus) setBegun(focus);
+  const [asList, setAsList] = useState<boolean>(), listed = asList ?? (map !== undefined && map.nodes.size > LISTED_FROM);
   const member = seenHere ? seenHere.relation === 'neighbour' ? undefined : seenHere : members.find(item => item.id === focus);
   const neighbour = seenHere?.relation === 'neighbour' ? seenHere : neighbours.find(item => item.id === focus);
-  const line = seenLine ?? (lens === 'traffic' ? edges?.find(item => edgeId(item) === on) : undefined);
+  const line = seenLine ?? (lens === 'path' ? edges?.find(item => edgeId(item) === on) : undefined);
+  const open = (id: string) => { openIf([...members, ...neighbours].find(item => item.id === id), act); };
+  const near = lens === 'path' && edges && !lost ? <Connections key={card} facts={facts} edges={edges} id={card} select={select} /> : undefined;
+  const fold = map?.nodes.get(focus);
   const marked = lost ? undefined : focus;
   const past = time?.past !== undefined, gap = valueOf(facts.pods)?.gap;
   const [refused] = coverage.denied;
@@ -263,24 +233,23 @@ export function Topology({ facts, act, params, looked, time, extra, opened, onOp
       </div>
     </div>
     {time?.gap && <Notice tone="warning" title={time.gap.title}>{time.gap.text}</Notice>}
-    {onExtra ? onExtra.lane : scene && edges ? <div className={styles.group}><Text>{trafficLine(facts, edges)}</Text><Gaps facts={facts} /></div>
+    {onExtra ? onExtra.lane : lens === 'path' && edges ? <div className={styles.group}><Text>{pathLine(facts)}</Text>{map && map.broken > 0 && <Word face={{ role: 'error', label: `${amount(map.broken)} broken` }} />}<Gaps facts={facts} />
+        {map && map.nodes.size > 0 && <div className={styles.push}><SegmentedControl label="View" value={listed ? 'list' : 'map'} onValueChange={next => { setAsList(next === 'list'); }} options={[{ value: 'map', label: 'Map', icon: 'waypoints' }, { value: 'list', label: 'List', icon: 'list' }]} /></div>}</div>
       : lens === 'placement' && pods.length ? <div className={styles.group}><Text>{placementLine(facts)}</Text>{gap && <Unknown word why={whyNot(gap)} />}</div> : null}
     <div className={styles.split}>
       <div className={styles.view}>
         {onExtra ? onExtra.view
           : lens === 'ownership' ? <Ownership facts={facts} act={act} problems={problems} selected={marked} select={select} opened={opened} onOpened={onOpened} />
           : lens === 'placement' ? <Placement facts={facts} act={act} problems={problems} selected={marked} select={select} />
-          : scene ? <GraphCanvas state="ready" label={`Traffic to ${facts.release.name}`} layout="flow" direction="right" kinds={kinds} nouns={nouns} {...scene} animate={!past} time={time?.gap ? 'gap' : past ? 'past' : 'live'}
-            // Kit keeps the camera while a graph changes. A new number of Pods is a new drawing, so none of them lands outside it.
-            fit={`traffic:${scene.nodes.length}`} selectedId={chosen} selectedEdgeId={line && on} onSelect={pick} onSelectEdge={pick} onActivate={id => { openIf([...members, ...neighbours].find(item => item.id === id), act); }} />
-          : match(facts.traffic, {
-            known: () => <NoTraffic facts={facts} />, stale: () => <NoTraffic facts={facts} />, absent: () => <NoTraffic facts={facts} />,
-            denied: needs => <NotAnswered fact={{ state: 'denied', needs }} what="Traffic" facts={facts} act={act} />, unknown: reason => <NotAnswered fact={{ state: 'unknown', reason }} what="Traffic" facts={facts} act={act} /> })}
+          : edges && map ? !map.nodes.size ? <NoPath /> : listed ? <PathList facts={facts} edges={edges} select={select} open={open} /> : <PathGraph facts={facts} map={map} on={on} card={lost ? undefined : map.nodes.has(card) ? card : undefined} pod={marked} select={select} open={open} />
+          : match(facts.path, { known: () => <NoPath />, stale: () => <NoPath />, absent: () => <NoPath />,
+            denied: needs => <NotAnswered fact={{ state: 'denied', needs }} what="Path" facts={facts} act={act} />, unknown: reason => <NotAnswered fact={{ state: 'unknown', reason }} what="Path" facts={facts} act={act} /> })}
       </div>
       <aside className={styles.inspector} aria-label="Selected resource">
         {onExtra ? onExtra.inspector : line ? <EdgeInspector edge={line} lost={seenLine && lost} facts={facts} />
-          : member ? <MemberInspector key={member.id} member={member} lost={seenHere && lost} facts={facts} act={act} />
-          : neighbour ? <NeighbourInspector key={neighbour.id} neighbour={neighbour} lost={seenHere && lost} facts={facts} act={act} />
+          : member ? <MemberInspector key={member.id} member={member} lost={seenHere && lost} facts={facts} act={act} beside={near} />
+          : neighbour ? <NeighbourInspector key={neighbour.id} neighbour={neighbour} lost={seenHere && lost} facts={facts} act={act}>{near}</NeighbourInspector>
+          : fold?.fold ? <FoldInspector node={fold} connection={facts.connection} select={select} />
           : focus === HOOKS ? <InspectorPanel title="Hooks" icon="workflow" meta={rev(head.number)} rows={members.flatMap(item => item.relation === 'hook' ? [{ label: item.ref.name, value: item.hook.status }] : [])} />
           : <ReleaseInspector facts={facts} act={act} />}
       </aside>

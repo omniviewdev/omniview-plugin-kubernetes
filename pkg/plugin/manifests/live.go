@@ -219,6 +219,9 @@ func (o *LiveObject) fields() map[string]any {
 				fields["replicaSets"] = o.Pods.replicaSets()
 			}
 		}
+		if images := o.images(); len(images) != 0 {
+			fields["images"] = images
+		}
 		if o.Uses != nil {
 			fields["uses"] = o.useFields()
 		}
@@ -380,7 +383,7 @@ func (o *LiveObject) read(ctx context.Context, from cluster.Reader, owner Owners
 	ctx, cancel := context.WithTimeout(ctx, objectTimeout)
 	defer cancel()
 	found, err := from.Get(ctx, o.ref())
-	o.At = time.Now()
+	o.At, o.Reason, o.Needs = time.Now(), "", ""
 	switch {
 	case err == nil:
 		o.observe(found, owner)
@@ -413,7 +416,23 @@ func (o *LiveObject) observe(found *unstructured.Unstructured, owner Ownership) 
 		o.Health, o.counted = &verdict, verdict
 		o.labels = fieldsAt(found.Object, "spec", "template", "metadata", "labels")
 		o.body = found.Object
+	} else if o.served.Whole() {
+		o.body = found.Object
 	}
+}
+
+// Images that the answer names of one workload, and the longest one.
+const maxImages, maxImage = 5, 2 * 253
+
+// images are those of the containers that run, not of the ones that prepare them.
+func (o *LiveObject) images() (out []any) {
+	for _, value := range listAt(podIn(o.Kind, o.body), "spec", "containers") {
+		c, _ := value.(map[string]any)
+		if image := textAt(c, "image"); image != "" && len(image) <= maxImage && len(out) < maxImages {
+			out = append(out, image)
+		}
+	}
+	return out
 }
 
 // steady keeps a workload that is on its way up from looking broken: see health.Verdict.After.

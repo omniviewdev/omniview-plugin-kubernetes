@@ -15,7 +15,7 @@ type Inspecting = { readonly facts: ReleaseFacts; readonly act: ReleaseAct };
 export const lostFace = (lost: Lost) => face('stopped', lost);
 
 /** One object of the release, in the panel of Resources and in the panel of Topology alike. */
-export function MemberInspector({ member, facts, act, lost, onClose, children }: Inspecting & { readonly member: Member; /** It is not in the facts any more, and this is how it was. */ readonly lost?: Lost | undefined; readonly onClose?: (() => void) | undefined; readonly children?: ReactNode }) {
+export function MemberInspector({ member, facts, act, lost, onClose, children, beside }: Inspecting & { /** What its view knows of it, under the rest. */ readonly beside?: ReactNode; readonly member: Member; /** It is not in the facts any more, and this is how it was. */ readonly lost?: Lost | undefined; readonly onClose?: (() => void) | undefined; readonly children?: ReactNode }) {
   const { ref, live, relation } = member;
   const { now, connection, release } = facts;
   const state = stateOf(member), value = valueOf(live);
@@ -58,15 +58,16 @@ export function MemberInspector({ member, facts, act, lost, onClose, children }:
         {refused && <CopyRequest copy={act.copy} text={writeRequest(connection.label, nameOf(release), refused)} />}
       </Stack>}
     </Stack>}
+    {beside}
   </InspectorPanel>;
 }
 
 /** One object that another release brought, or nobody that says so. */
-export function NeighbourInspector({ neighbour, facts, act, lost }: Inspecting & { readonly neighbour: Neighbour; readonly lost?: Lost | undefined }) {
+export function NeighbourInspector({ neighbour, facts, act, lost, children }: Inspecting & { readonly children?: ReactNode; readonly neighbour: Neighbour; readonly lost?: Lost | undefined }) {
   const { ref, live, of } = neighbour, { connection, release } = facts, value = valueOf(live), { openObject } = act;
   return <InspectorPanel title={ref.name} visual={glyphOf(connection, ref)} meta={ref.kind} status={lost && lostFace(lost)} rows={[
     { label: 'Release', value: of }, { label: lost ? 'Last state' : 'State', value: stateOf(neighbour).label }, ...(ref.namespace && ref.namespace !== homeOf(release) ? [{ label: 'Namespace', value: ref.namespace }] : []), ...(value?.facts ?? []),
-  ]} primary={lost ? undefined : act.link.object?.(neighbour) && openObject && { label: `Open ${ref.kind}`, icon: 'arrow-right', onSelect: () => { openObject(neighbour); } }} />;
+  ]} primary={lost ? undefined : act.link.object?.(neighbour) && openObject && { label: `Open ${ref.kind}`, icon: 'arrow-right', onSelect: () => { openObject(neighbour); } }}>{children}</InspectorPanel>;
 }
 
 export function ReleaseInspector({ facts, act }: Inspecting) {

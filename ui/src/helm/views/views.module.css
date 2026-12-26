@@ -21,6 +21,7 @@
 
   .fill[data-tall] {
     min-block-size: 440px;
+    container: tall / inline-size;
   }
 
   .docked {
@@ -106,7 +107,7 @@
   .split {
     display: grid;
     flex: 1 1 0;
-    grid-template-columns: minmax(0, 1fr) clamp(304px, 27vw, 352px);
+    grid-template-columns: minmax(0, 1fr) clamp(280px, 22vw, 352px);
     grid-template-rows: minmax(0, 1fr);
     min-block-size: 0;
     overflow: hidden;
@@ -122,6 +123,24 @@
 
   .inspector {
     border-inline-start: 1px solid var(--ov-border-subtle);
+  }
+
+  /* Without room for both, what is selected stands under the view, and the page scrolls. */
+  @container tall (max-width: 640px) {
+    .split {
+      flex: none;
+      grid-template: 360px auto / minmax(0, 1fr);
+    }
+
+    /* A map that scrolls inside of a page that scrolls shows too little of itself. */
+    .split:has([data-layers]) {
+      grid-template-rows: auto auto;
+    }
+
+    .inspector {
+      border-block-start: 1px solid var(--ov-border-subtle);
+      border-inline-start: 0;
+    }
   }
 
   /* Every state starts on one line, so the column can be scanned down. */
