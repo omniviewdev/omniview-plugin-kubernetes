@@ -61,13 +61,13 @@ function linesIn(root: HTMLElement, lines: readonly LayerLine[]): readonly Drawn
 type LayersProps = {
   readonly label: string; readonly lanes: readonly Lane[]; readonly strands: readonly Strand[]; readonly lines: readonly LayerLine[];
   readonly card: (id: string) => ReactNode; readonly nameOf: (id: string) => string;
-  readonly selected?: string | undefined; readonly line?: string | undefined; readonly onSelect: (id: string | undefined) => void; readonly onOpen?: ((id: string) => void) | undefined;
+  readonly selected?: string | undefined; /** What a person chose. An answer can change `selected`, and this never. */ readonly choice?: string | undefined; readonly line?: string | undefined; readonly onSelect: (id: string | undefined) => void; readonly onOpen?: ((id: string) => void) | undefined;
   /** Makes a line that has a name something to press. */
   readonly onLine?: ((id: string) => void) | undefined; readonly lineName?: ((id: string) => string | undefined) | undefined;
   /** What stays strong while a person looks at a part. Without it everything does. */
   readonly strong?: ReadonlySet<string> | undefined;
 };
-export function Layers({ label, lanes, strands, lines, card, nameOf, selected, line: chosen, onSelect, onOpen, onLine, lineName, strong }: LayersProps) {
+export function Layers({ label, lanes, strands, lines, card, nameOf, selected, choice, line: chosen, onSelect, onOpen, onLine, lineName, strong }: LayersProps) {
   const root = useRef<HTMLDivElement>(null), [drawn, setDrawn] = useState<readonly Drawn[]>([]), [focused, setFocused] = useState<string>();
   const order = strands.flatMap(({ cells }) => lanes.flatMap(({ id }) => cells[id] ?? []));
   const stop = focused && order.includes(focused) ? focused : selected && order.includes(selected) ? selected : order[0];
@@ -78,13 +78,13 @@ export function Layers({ label, lanes, strands, lines, card, nameOf, selected, l
     if (root.current) for (const element of [root.current, ...root.current.querySelectorAll('[data-node]')]) observer.observe(element);
     return () => { observer.disconnect(); };
   }, [measure, strands]);
-  // What held the focus can go away with the choice, such as a row of the panel beside the map. The keyboard goes on at the card then.
-  const last = useRef(selected);
+  // What held the focus can go away with the choice, such as a row of the panel beside the map. The keyboard goes on at the card then. Only a person's choice does that, and nothing scrolls.
+  const last = useRef(choice);
   useLayoutEffect(() => {
-    if (last.current === selected) return;
-    last.current = selected;
-    if (document.activeElement === document.body) [...root.current?.querySelectorAll<HTMLElement>('[data-node]') ?? []].find(item => item.dataset.node === selected)?.querySelector('button')?.focus();
-  }, [selected]);
+    if (last.current === choice) return;
+    last.current = choice;
+    if (choice !== undefined && document.activeElement === document.body) [...root.current?.querySelectorAll<HTMLElement>('[data-node]') ?? []].find(item => item.dataset.node === selected)?.querySelector('button')?.focus({ preventScroll: true });
+  }, [choice, selected]);
   // The map is one stop of the Tab key. Inside, Left and Right follow the lines of a card, Up and Down go to its Pods and to the next card.
   const move = (event: KeyboardEvent<HTMLElement>) => {
     const box = root.current, { key, target } = event;
@@ -119,6 +119,8 @@ export function Layers({ label, lanes, strands, lines, card, nameOf, selected, l
     go(near[0]?.element.querySelector('button'));
   };
   const alive = ({ id, from, to }: LayerLine) => chosen ? id === chosen : !strong || (strong.has(from) && strong.has(to));
+  // The buttons inside take the keys. The group only moves the focus from one to the next.
+  // eslint-disable-next-line jsx-a11y-x/no-noninteractive-element-interactions
   return <div className={styles.scroll} data-layers=""><div ref={root} className={styles.map} role="group" aria-label={label} onKeyDown={move} style={{ '--lanes': lanes.length } as CSSProperties}>
     <div className={styles.heads}>{lanes.map(lane => <div key={lane.id}>{lane.label}</div>)}</div>
     <svg className={styles.lines}>

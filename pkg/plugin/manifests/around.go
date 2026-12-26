@@ -306,8 +306,9 @@ func (b *board) selected(o *LiveObject, objects []LiveObject, read []*template, 
 	return out
 }
 
-// unserved answers the named ports that a Service leads to and that no ready Pod has. The cluster leaves such a port
-// out of the endpoints. Where no Pod is ready nobody can say it.
+// unserved answers the named ports that a Service leads to and that no Pod has. The cluster leaves such a port
+// out of the endpoints, of a Pod that is not ready too. Where some are ready only they count, and without a Pod nobody can
+// say it.
 func (b *board) unserved(k Key) []any {
 	out := []any{}
 	service, there, _ := b.find(serviceKind, k)
@@ -316,13 +317,18 @@ func (b *board) unserved(k Key) []any {
 		return out
 	}
 	serves, some := make(map[string]bool), false
-	for _, s := range found {
-		if slices.ContainsFunc(listAt(s.object.Object, "endpoints"), func(value any) bool {
-			endpoint, _ := value.(map[string]any)
-			return fieldsAt(endpoint, "conditions")["ready"] != false
-		}) {
-			some = true
-			each(s.object.Object, func(port map[string]any) { serves[textAt(port, "name")] = true }, "ports")
+	for _, waiting := range []bool{false, true} {
+		for _, s := range found {
+			if slices.ContainsFunc(listAt(s.object.Object, "endpoints"), func(value any) bool {
+				endpoint, _ := value.(map[string]any)
+				return waiting || fieldsAt(endpoint, "conditions")["ready"] != false
+			}) {
+				some = true
+				each(s.object.Object, func(port map[string]any) { serves[textAt(port, "name")] = true }, "ports")
+			}
+		}
+		if some {
+			break
 		}
 	}
 	each(service.object.Object, func(port map[string]any) {

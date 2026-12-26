@@ -37,7 +37,7 @@ export function PathGraph({ facts, map, on, card, pod, select, open }: PathViewP
   const line = map.lines.some(({ id, edge }) => edge && id === on) ? on : undefined;
   // What the page looks at by itself fades nothing.
   const strong = useMemo(() => on !== undefined && card !== undefined && !line ? reachOf(map.lines, card) : undefined, [map, on, card, line]);
-  return <Layers label={`Path of ${facts.release.name}`} lanes={lanes} strands={map.strands} lines={map.lines} selected={line ? undefined : card} line={line} strong={strong} onSelect={select} onOpen={open} onLine={select}
+  return <Layers label={`Path of ${facts.release.name}`} lanes={lanes} strands={map.strands} lines={map.lines} selected={line ? undefined : card} choice={on} line={line} strong={strong} onSelect={select} onOpen={open} onLine={select}
     lineName={id => { const item = map.lines.find(({ id: own }) => own === id); return item?.edge && `${map.nodes.get(item.from)!.title} to ${map.nodes.get(item.to)!.title}, ${item.edge.fault ?? item.edge.field}`; }}
     nameOf={id => spoken(map.nodes.get(id)!)} card={id => <Card node={map.nodes.get(id)!} facts={facts} selected={pod} onSelect={select} />} />;
 }

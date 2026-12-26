@@ -843,6 +843,18 @@ describe('the objects of a release', () => {
     show(at(service.id));
     expect(document.activeElement?.getAttribute('aria-label')).toMatch(/^Service/);
   });
+  it('of a path choose what to look at once, and leave the focus where it is when an answer changes', () => {
+    const facts = base(), one = facts.members.find(({ ref }) => ref.kind === 'Deployment')!, two: Member = { ...one, id: 'apps/Deployment//other', ref: { ...one.ref, name: 'other' } } as Member;
+    const at = (bad: Member) => <Topology facts={{ ...facts, health: known({ word: 'Failing', failing: [bad.id] }) as unknown as ReleaseFacts['health'], members: [one, two].map(item => item === bad ? { ...item, live: known({ state: { role: 'error', label: 'Failed' } }) } as Member : item), path: known([]) }} act={way} params={{ lens: 'path' }} opened={{}} onOpened={() => undefined} />;
+    const looked = () => document.querySelector('[aria-label="Selected resource"]')!.textContent;
+    show(at(one));
+    (document.activeElement as HTMLElement).blur();
+    const before = looked();
+    show(at(two));
+    expect(document.activeElement).toBe(document.body);
+    expect(before).toContain(one.ref.name);
+    expect(looked()).toContain(one.ref.name);
+  });
   it('of a path begin with what is broken in it, also where every workload is well', () => {
     const facts = base(), service = facts.members.find(({ ref }) => ref.kind === 'Service')!, gone: Neighbour = { id: '/Service//gone', ref: { group: '', kind: 'Service', name: 'gone' }, relation: 'neighbour', live: { state: 'absent', expected: true } };
     const front: Neighbour = { id: 'front', ref: { group: 'networking.k8s.io', kind: 'Ingress', name: 'front' }, relation: 'neighbour', live: known({ state: { role: 'info', label: 'a.example' } }) };

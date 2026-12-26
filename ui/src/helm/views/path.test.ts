@@ -122,6 +122,19 @@ describe('the path of a release', () => {
     expect([...one.nodes.values()].at(-1)).toMatchObject({ title: '3 Secrets', lines: ['Not read'] });
   });
 
+  it('never puts a need whose read failed under the ones that are well', () => {
+    const present = known({ state: { role: 'info' as const, label: 'Present' } }), own = Array.from({ length: 4 }, (_, i) => object('Secret', `own-${i}`, present));
+    const quiet = Array.from({ length: 7 }, (_, i) => object('Deployment', `quiet-${i}`, known(ready())));
+    for (const [word, live] of [['No answer', { state: 'unknown', reason: 'timeout', word: 'No answer' }], ['Login not accepted', { state: 'unknown', reason: 'expired', word: 'Login not accepted' }], ['Pending', known({ state: { role: 'progress', label: 'Pending' } })]] as const) {
+      const bad = object('Secret', 'bad', live as Member['live']), needs = [...own, bad];
+      for (const users of [[web], quiet]) {
+        const path = draw(facts([...users, ...needs]), needs.map(item => edge(users[0]!, item, 'needs')));
+        expect(path.node(bad.id)?.lines, word).toContain(word);
+        expect([...path.nodes.values()].some(({ title }) => title === '4 Secrets'), word).toBe(true);
+      }
+    }
+  });
+
   it('keeps the first screen of 500 objects small, with what fails on its own', () => {
     const many = Array.from({ length: 125 }, (_, i) => [object('Ingress', `app-${i}`), object('Service', `app-${i}`), object('Deployment', `app-${i}`, known(ready())), object('ConfigMap', `app-${i}`)]).flat();
     const edges = many.flatMap((item, i) => i % 4 ? [edge(many[i - 1]!, item, (['routes', 'selects', 'needs'] as const)[i % 4 - 1]!)] : []);

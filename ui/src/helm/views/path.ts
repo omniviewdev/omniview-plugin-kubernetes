@@ -14,7 +14,7 @@ export type Tone = 'error' | 'attention' | 'unknown' | 'stale';
 export type Pip = { readonly id: ObjectId; readonly name: string; readonly state: Face };
 export type PathNode = {
   readonly id: string; readonly lane: PathLane; readonly ref: ObjectRef; readonly title: string; readonly lines: readonly string[];
-  readonly tone?: Tone | undefined; /** What is wrong with it, or what is under way. */ readonly state?: Face | undefined;
+  readonly tone?: Tone | undefined; /** What is wrong with it, or what is under way. */ readonly state?: Face | undefined; /** Why it is not one that was read and is well. */ readonly apart?: string | undefined;
   /** The release that it belongs to, where that is another one. */
   readonly of?: string | undefined;
   readonly count?: string | undefined; /** Its Pods, the ones that fail first. */ readonly pods?: readonly Pip[] | undefined;
@@ -94,6 +94,7 @@ function nodesOf({ release, members, neighbours, routes, now }: ReleaseFacts, ed
       unread || loud ? shown.label : stale ? stateOf(item).label : lane === 'workload' && value?.replicas?.desired === 0 ? 'Scaled to zero' : undefined,
     ].filter(line => typeof line === 'string');
     return {
+      apart: unread || loud ? shown.label : live.state === 'known' ? undefined : live.state === 'stale' ? 'Stale' : 'Not read',
       id, lane, ref, title: hosts.length ? `${hosts[0]}${hosts.length > 1 ? ` +${hosts.length - 1}` : ''}` : ref.name, lines, tone, state: loud ? shown : undefined,
       read: value?.readAt, of: item.relation === 'neighbour' ? item.of : undefined, count: value?.replicas?.desired ? `${amount(value.replicas.ready)}/${amount(value.replicas.desired)}` : undefined,
       pods: mine.length ? mine.map(pod => ({ id: pod.id, name: pod.ref.name, state: stateOf(pod) })) : undefined,
@@ -141,8 +142,8 @@ export function pathOf(facts: ReleaseFacts, edges: readonly Edge[], { selected, 
     if (inner.length >= QUIET_AT) quiet = new Set(inner);
     if (cards(quiet) > LISTED_FROM) quiet = new Set(roots.filter(root => isCalm(root, 4)));
     if (quiet.size < 2) quiet = new Set();
-    // One card stands only for what is alike: what nobody read or may read, or what others brought, is not under what is well.
-    const alike = ({ lane, ref, lines, of }: PathNode) => `${lane}:${ref.kind}${lane === 'need' ? [...lines.filter(line => line === 'Not read' || line === unseen.denied.label || line === unseen.unknown.label), of].filter(Boolean).map(word => `:${word}`).join('') : ''}`;
+    // One card stands only for what was read and is well. Everything else is under its own word. The card of workloads counts theirs.
+    const alike = ({ lane, ref, apart, of }: PathNode) => [`${lane}:${ref.kind}`, lane !== 'workload' && apart, lane === 'need' && of].filter(Boolean).join(':');
     for (const [id, some] of grouped(all.filter(node => quiet.has(places.get(node.id)!)), alike)) if (some.length > 1 || some[0].lane !== 'need' || id === `need:${some[0].ref.kind}`) for (const node of some) into.set(node.id, `${FOLD}${id}`);
     // The needs of one kind that the same workloads have.
     const beside = all.filter(({ id, lane, tone }) => lane === 'need' && !into.has(id) && id !== selected && tone !== 'error' && tone !== 'attention');

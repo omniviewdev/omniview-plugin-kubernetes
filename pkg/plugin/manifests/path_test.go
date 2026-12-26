@@ -280,10 +280,16 @@ func TestAPortThatIsNotThereIsTold(t *testing.T) {
 		p.says(t, `"noPort":["admin"]`, `"notReady":1`)
 		slice("web-2", true, "web", "admin")
 		p.says(t, `"noPort":[]`, `"notReady":0`)
-		// Where no Pod is ready nobody can say it.
+		// Where none is ready, the ones that are not say it.
 		slice("web-1", false, "web")
 		slice("web-2", false, "web")
+		p.says(t, `"noPort":["admin"]`, `"notReady":2`)
+		slice("web-2", false, "web", "admin")
 		p.says(t, `"noPort":[]`, `"notReady":2`)
+		// Without a Pod nobody can say it.
+		p.server.Object("/apis/discovery.k8s.io/v1/namespaces/shop/endpointslices/web-1", nil)
+		p.server.Object("/apis/discovery.k8s.io/v1/namespaces/shop/endpointslices/web-2", nil)
+		p.says(t, `"noPort":[]`, `"notReady":0`)
 	})
 }
 

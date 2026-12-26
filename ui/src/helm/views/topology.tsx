@@ -198,13 +198,16 @@ export function Topology({ facts, act, params, looked, time, extra, opened, onOp
   // Under the name of one that is gone there can be another. Nobody chose that one.
   const chosen = !lost && on !== undefined && (on === RELEASE || on === HOOKS || on.startsWith('kind:') || (lens === 'path' && isFold(on)) || members.some(item => item.id === on) || (lens === 'path' && neighbours.some(item => item.id === on))) ? on : undefined;
   const byId = useMemo(() => new Map(members.map(item => [item.id, item])), [members]);
+  // What the path begins with is chosen once. An answer that comes later moves nothing under a person who reads.
+  const [begun, setBegun] = useState<string>(), kept = lens === 'path' && !chosen && begun !== undefined && [...members, ...neighbours].some(item => item.id === begun) ? begun : undefined;
   // A Pod stands on the card of what runs it.
-  const first = chosen ?? firstOf(facts), root = rootOf(first, byId);
+  const first = chosen ?? kept ?? firstOf(facts), root = rootOf(first, byId);
   const map = useMemo(() => lens === 'path' && edges ? pathOf(facts, edges, { selected: root }) : undefined, [lens, facts, edges, root]);
   // Every workload can be well while its path is broken.
-  const placed = map && !chosen && !valueOf(health)?.failing.length ? map.strands.flatMap(({ cells }) => Object.values(cells).flat()) : [];
+  const placed = map && !chosen && !kept && !valueOf(health)?.failing.length ? map.strands.flatMap(({ cells }) => Object.values(cells).flat()) : [];
   const broken = placed.find(id => map?.nodes.get(id)?.tone === 'error') ?? placed.find(id => map?.nodes.get(id)?.tone === 'attention');
   const focus = broken ?? first, card = broken ?? root;
+  if (map && !chosen && !lost && begun !== focus) setBegun(focus);
   const [asList, setAsList] = useState<boolean>(), listed = asList ?? (map !== undefined && map.nodes.size > LISTED_FROM);
   const member = seenHere ? seenHere.relation === 'neighbour' ? undefined : seenHere : members.find(item => item.id === focus);
   const neighbour = seenHere?.relation === 'neighbour' ? seenHere : neighbours.find(item => item.id === focus);
