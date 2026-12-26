@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net/http"
 	"slices"
 	"strconv"
 	"sync"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/limit"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -524,7 +524,12 @@ func (n *NodeResourcer) executeDrain(
 	}
 	queue := &drainQueue{node: input.Reference.Address.ID}
 	lastSee := func() {}
+	// changed is set once the node is cordoned, or may be: no end of this run after it says that nothing changed.
+	changed := false
 	defer func() {
+		if changed {
+			resultErr = writeoutcome.Unknown(resultErr)
+		}
 		word, says := "", ""
 		switch {
 		case resultErr == nil:
@@ -544,11 +549,39 @@ func (n *NodeResourcer) executeDrain(
 		}
 		var refusal *resource.ResourceOperationError
 		switch refused := errors.As(resultErr, &refusal); {
-		case !selectionKnown && refused:
+		case !selectionKnown && refused && !changed:
 			receipts.finish()
 			run.ends(state, "Refused")
 			if event, err := eventOf(end, saidStage, refusal.Message, true); err == nil {
 				event.Data, event.Error = nil, refusal
+				offerDrainEvent(context.WithoutCancel(ctx), stream, event)
+			}
+			return
+		case !selectionKnown && cordonKnown:
+			// The node is cordoned: what stopped the drain is told as a part of it done, whatever it was, and a stop as a stop.
+			reason := word
+			if refusal != nil && operation == "select_pods" && end == sdkaction.EventError {
+				says, reason = refusal.Message, "Refused"
+			} else {
+				says = drainEarlySays(resultErr, word, queue.node, false, true)
+			}
+			receipts.finish()
+			run.ends(state, reason)
+			if event, err := eventOf(end, saidStage, says, true); err == nil {
+				event.Data = nil
+				if end == sdkaction.EventError {
+					event.Error = &resource.ResourceOperationError{Code: "PARTIAL_RESULT", Message: says}
+				}
+				offerDrainEvent(context.WithoutCancel(ctx), stream, event)
+			}
+			return
+		case !selectionKnown && operation == "patch_node" && changed && end == sdkaction.EventError:
+			// The answer to the cordon was lost. The last event says so: the error alone has no such sentence.
+			says = drainEarlySays(resultErr, word, queue.node, true, false)
+			receipts.finish()
+			run.ends(state, word)
+			if event, err := eventOf(sdkaction.EventUnknown, saidStage, says, true); err == nil {
+				event.Data, event.Error = nil, &resource.ResourceOperationError{Code: "PARTIAL_RESULT", Message: says}
 				offerDrainEvent(context.WithoutCancel(ctx), stream, event)
 			}
 			return
@@ -635,6 +668,7 @@ func (n *NodeResourcer) executeDrain(
 	stage, operation = "cordoning", "patch_node"
 	node, err := nodes.Patch(ctx, input.Reference.Address.ID,
 		k8stypes.StrategicMergePatchType, nativeActionPatch(input, `{"spec":{"unschedulable":true}}`), metav1.PatchOptions{})
+	changed = err == nil || !writeoutcome.Refused(err)
 	if err != nil {
 		return fmt.Errorf("failed to cordon node %s: %w", input.Reference.Address.ID, err)
 	}
@@ -954,17 +988,9 @@ func drainMutationDisposition(err error) string {
 	if err == nil {
 		return sdkaction.DispositionAccepted
 	}
-	if saysTwoBudgets(err) {
-		return "" // It is told as an internal error, and nothing happened.
-	}
-	var status apierrors.APIStatus
-	if errors.As(err, &status) {
-		s := status.Status()
-		// A client error rejects the request, except when it times out.
-		if s.Reason == metav1.StatusReasonNotFound ||
-			(s.Code >= http.StatusBadRequest && s.Code < http.StatusInternalServerError && s.Code != http.StatusRequestTimeout) {
-			return ""
-		}
+	// What was proven not made, and an object that is not there, are no new effect.
+	if writeoutcome.Refused(err) || apierrors.IsNotFound(err) {
+		return ""
 	}
 	return sdkaction.DispositionUncertain
 }

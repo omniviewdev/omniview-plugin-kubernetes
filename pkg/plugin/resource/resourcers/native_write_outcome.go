@@ -3,26 +3,20 @@ package resourcers
 import (
 	"context"
 	"errors"
-	"net/http"
 
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	"github.com/omniview/kubernetes/pkg/utils/tie"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/rest"
 )
 
-// Before readiness and on the unary lane, the SDK carries uncertainty in the
-// error status rather than an EventUnknown frame.
-type unknownNativeWriteError struct{ error }
-
-func (e unknownNativeWriteError) Unwrap() error            { return e.error }
-func (unknownNativeWriteError) ActionOutcomeUnknown() bool { return true }
-
 func unknownNativeWriteOutcome(cause error, message string) error {
-	return unknownNativeWriteError{&resource.ResourceOperationError{
+	// Before readiness and on the unary lane, the SDK carries uncertainty in the error status rather than an EventUnknown
+	// frame.
+	return writeoutcome.Unknown(&resource.ResourceOperationError{
 		Err: cause, Code: "PARTIAL_RESULT", Message: message,
-	}}
+	})
 }
 
 // CutWriteError is the error of a plain write: one that was cut after it may have been sent says that its outcome is not
@@ -56,18 +50,8 @@ func classifyKubeWriteError(attempt *kubeauth.ResourceWriteAttempt, err error, m
 			return err
 		}
 	}
-	if nativeWriteRejected(err) {
+	if writeoutcome.Refused(err) {
 		return err
 	}
 	return unknownNativeWriteOutcome(err, message)
-}
-
-func nativeWriteRejected(err error) bool {
-	var status apierrors.APIStatus
-	if !errors.As(err, &status) {
-		return false
-	}
-	// A client error rejects the mutation, except when the request timed out.
-	code := status.Status().Code
-	return code >= http.StatusBadRequest && code < http.StatusInternalServerError && code != http.StatusRequestTimeout
 }
