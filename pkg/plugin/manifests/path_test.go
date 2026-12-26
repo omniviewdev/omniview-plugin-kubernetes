@@ -391,6 +391,7 @@ func TestARightThatCameBackIsSeenWhenThePageIsOpened(t *testing.T) {
 		p.open(t.Context())
 		defer p.session.Close()
 		p.says(t, `"needs":"get services/web in shop"`, `"needs":"get configmaps/settings in shop"`, `"services":{"needs":"get services/web in shop","state":"denied"}`)
+		synctest.Wait() // The first watches have all begun.
 		allowed.Store(true)
 		p.server.Requests()
 		time.Sleep(time.Hour)
