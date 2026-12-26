@@ -673,37 +673,67 @@ describe('a cluster that stops answering under the open page', () => {
     });
   };
 
-  it('dates what it kept by when it was read, not by when the page that shows it failed to read it again', () => {
+  it('dates what it kept by when a page last showed it, not by a reopening that failed to read it', () => {
     const first = mount();
     facts();
     answer(TROUBLE);
+    // Nothing changes while the page stays: what it holds is whole until it goes.
     later(NOW + 10 * MINUTE);
     first.unmount();
     later(NOW + 30 * MINUTE);
 
+    const second = mount();
+    unanswered();
+    expect(asOf(second.result.current)).toBe(clock(NOW + 10 * MINUTE));
+    later(NOW + 40 * MINUTE);
+    second.unmount();
+
+    const { result } = mount();
+    unanswered();
+    expect(asOf(result.current)).toBe(clock(NOW + 10 * MINUTE));
+  });
+
+  const HOURS = NOW + 5 * 60 * MINUTE;
+  it.each([
+    ['by then where the host says no earlier contact', undefined, HOURS],
+    ['by the host\'s last contact', HOURS - 2 * MINUTE, HOURS - 2 * MINUTE],
+  ])('dates what a page held whole until it noticed the loss, however long nothing changed, %s', (_name, answeredAt, expected) => {
+    const first = mount();
+    facts();
+    answer(TROUBLE);
+    later(HOURS);
+    act(() => {
+      for (const read of fake.reads.filter((candidate) => candidate.collection && candidate.state === 'answered')) {
+        fake.degrade(read, UNAVAILABLE, answeredAt);
+      }
+    });
+    later(NOW + 5 * 60 * MINUTE + 10 * MINUTE);
+    first.unmount();
+
     const { result } = mount();
     unanswered();
 
-    expect(asOf(result.current)).toBe(clock(NOW));
+    expect(asOf(result.current)).toBe(clock(expected));
   });
 
   it('dates the page by the oldest of what it shows: each namespace choice was read at its own time', () => {
     const first = mount(chosen('a'));
     facts();
     answer(TROUBLE);
-    later(NOW + 30 * MINUTE);
+    later(NOW + 10 * MINUTE);
     first.rerender(chosen('b'));
     answer({ [podDefinition.type]: records(podDefinition.type, [pod('web-1', running(true), 'b')]) });
+    later(NOW + 30 * MINUTE);
     first.unmount();
+    later(NOW + 40 * MINUTE);
 
     const a = mount(chosen('a'));
     unanswered();
-    expect(asOf(a.result.current)).toBe(clock(NOW));
+    expect(asOf(a.result.current)).toBe(clock(NOW + 10 * MINUTE));
   });
 
   it.each([
     ['names another server or role', { labels: { server: 'https://other:6443' } }],
-    ['was started again', { last_refresh: '2026-11-25T12:30:00Z' }],
   ])('keeps nothing for a connection that %s', (_name, change) => {
     const first = mount();
     facts();
@@ -716,6 +746,21 @@ describe('a cluster that stops answering under the open page', () => {
     unanswered();
 
     expect(workloads(result.current)?.rows.find((row) => row.id === 'pods')).toMatchObject({ status: { label: 'Not read yet' } });
+  });
+
+  // The host stamps a start on the connection and sends the list later, with no change of the cluster or the person.
+  it('keeps what it read of a connection whose list says only now when it was started', () => {
+    const first = mount();
+    facts();
+    answer(TROUBLE);
+    act(() => {
+      fake.set({ connections: [{ id: 'kind-a', name: 'prod', last_refresh: '2026-11-25T12:30:00Z' }] });
+    });
+    first.unmount();
+    const { result } = mount();
+    unanswered();
+
+    expect(workloads(result.current)?.rows.find((row) => row.id === 'pods')).toMatchObject({ status: { label: 'Needs attention' } });
   });
 
   it('keeps nothing under a new login of rows that were read under the old one', () => {

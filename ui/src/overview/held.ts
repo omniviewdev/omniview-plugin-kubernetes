@@ -1,23 +1,40 @@
-// What the overview last read whole of a connection, kept outside the page: a page that is opened again while its cluster does not answer says it, with when it was read. It is used for nothing else. It holds a few
-// connections, the least lately used goes first, and what it holds of one is dropped when the connection is no longer connected, when it is started again or its login changes (`loginOf`), and, of a kind, when the
-// person may no longer list it. Each thing has the time it was last read whole, which nothing else moves.
+// What the overview shows of a connection whole and live, kept outside the page: a page that is opened again while its cluster does not answer says it, with when a page last showed it so. It is used for nothing else.
+// It holds a few connections, the least lately used goes first, and what it holds of one is dropped when the connection is no longer connected, when what names its cluster or person changes (`loginOf`), and, of a
+// kind, when the person may no longer list it. A new token under the same names is not noticed.
 
 /** The most connections it holds, and the most things of one (nine kinds in a few choices of namespaces, the usage and the warnings). */
 const CONNECTIONS = 4;
 const THINGS = 64;
 
-/** A thing as it was last read whole, and when that was. */
+/** A thing as a page last showed it whole and live, and the last moment one did. */
 export type Read<T> = { readonly value: T; readonly at: number };
 
-type Kept = { readonly login: string; readonly things: Map<string, Read<unknown>> };
+type Thing = { readonly value: unknown; readonly at: number | undefined };
+type Kept = { readonly login: string; readonly things: Map<string, Thing> };
 const kept = new Map<string, Kept>();
+const listeners = new Set<() => void>();
+let version = 0;
 
-/**
- * What says that a connection is still the one that was read: when it was last started (every start says so), and what of it names the cluster and the person (the context, the server, the profile, the role: its data and
- * labels).
- */
-export function loginOf(connection: { readonly last_refresh?: unknown; readonly data?: unknown; readonly labels?: unknown } | undefined): string {
-  return JSON.stringify([connection?.last_refresh ?? null, connection?.data ?? null, connection?.labels ?? null]);
+/** A time was set or moved: the pages that show one look again. */
+function dated(): void {
+  version += 1;
+  for (const listener of listeners) {
+    listener();
+  }
+}
+
+export function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export const datedVersion = (): number => version;
+
+/** What of a connection names its cluster and the person who reads it: the context, the server, the profile, the role (its data and labels). */
+export function loginOf(connection: { readonly data?: unknown; readonly labels?: unknown } | undefined): string {
+  return JSON.stringify([connection?.data ?? null, connection?.labels ?? null]);
 }
 
 function of(connection: string, login: string): Kept | undefined {
@@ -31,14 +48,16 @@ function of(connection: string, login: string): Kept | undefined {
 }
 
 export function recall<T>(connection: string, login: string, thing: string): Read<T> | undefined {
-  return of(connection, login)?.things.get(thing) as Read<T> | undefined;
+  const held = of(connection, login)?.things.get(thing);
+  return held?.at === undefined ? undefined : held as Read<T>;
 }
 
-/** `value` was read whole now. */
+/** A page shows `value` whole and live. It has no new time until the page stops showing it so (`leave`). */
 export function keep(connection: string, login: string, thing: string, value: unknown): void {
-  const held = of(connection, login) ?? { login, things: new Map<string, Read<unknown>>() };
+  const held = of(connection, login) ?? { login, things: new Map<string, Thing>() };
+  const at = held.things.get(thing)?.at;
   held.things.delete(thing);
-  held.things.set(thing, { value, at: Date.now() });
+  held.things.set(thing, { value, at });
   if (held.things.size > THINGS) {
     held.things.delete(held.things.keys().next().value!);
   }
@@ -47,6 +66,27 @@ export function keep(connection: string, login: string, thing: string, value: un
   kept.set(connection, held);
   if (kept.size > CONNECTIONS) {
     kept.delete(kept.keys().next().value!);
+  }
+}
+
+/** A page stops showing a thing whole and live, now: that is its time. */
+export function leave(connection: string, login: string, thing: string): void {
+  const held = kept.get(connection);
+  const last = held?.login === login ? held.things.get(thing) : undefined;
+  if (last !== undefined) {
+    held?.things.set(thing, { value: last.value, at: Date.now() });
+    dated();
+  }
+}
+
+/** The server of a connection last answered at `contact`: nothing of it was live after that. */
+export function notAfter(connection: string, contact: number): void {
+  const things = kept.get(connection)?.things;
+  for (const [thing, { value, at }] of things ?? []) {
+    if (at !== undefined && at > contact) {
+      things?.set(thing, { value, at: contact });
+      dated();
+    }
   }
 }
 

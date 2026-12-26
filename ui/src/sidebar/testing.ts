@@ -50,6 +50,8 @@ export type FakeRead = {
   state: 'pending' | 'answered' | 'failed' | 'cancelled';
   page: ResourceView | undefined;
   error: unknown;
+  /** When a degraded read's server last answered, where a test says. */
+  answeredAt?: number | undefined;
   /** The first rows a binding's read was told while its snapshot is still read (`fake.page`): some of the rows, in the order the source gave them. */
   early: readonly HostRecord[] | undefined;
   /** The host reads an answered snapshot again (`fake.reread`). */
@@ -88,6 +90,8 @@ type Metadata = {
   snapshot: unknown;
   isLoading: boolean;
   error: unknown;
+  /** When a degraded read's server last answered, where a test says. */
+  answeredAt?: number | undefined;
 };
 
 const NO_METADATA: Metadata = {
@@ -335,7 +339,7 @@ const NO_RECORDS: readonly HostRecord[] = [];
 /** What a binding's reader holds, by the read behind it: its rows and its state. */
 function heldBy(read: FakeRead | undefined): { readonly data: readonly HostRecord[]; readonly state: DataState } {
   if (read === undefined || read.state === 'cancelled') return { data: NO_RECORDS, state: dataStates.loading() };
-  const asOf = new Date(Date.UTC(2026, 11, 20, 10, 0, 0) + read.id * 1000).toISOString();
+  const asOf = new Date(read.answeredAt ?? Date.UTC(2026, 11, 20, 10, 0, 0) + read.id * 1000).toISOString();
   if (read.state === 'failed') return { data: NO_RECORDS, state: failureState(read.error) };
   if (read.state === 'answered') {
     const records = read.page?.records ?? NO_RECORDS;
@@ -577,12 +581,13 @@ export const fake = {
    * A read that answered and then failed to refresh, as a control plane that stops answering under an open page does: the page it held stays, with the failure beside it, as the runtime's query keeps the data of a
    * refetch that failed. Call it inside `act`.
    */
-  degrade(read: FakeRead, error: unknown): void {
+  degrade(read: FakeRead, error: unknown, answeredAt?: number): void {
     if (read.state !== 'answered') {
       throw new Error(`The read of ${read.type} is ${read.state}: it holds no page to keep`);
     }
 
     read.error = error;
+    read.answeredAt = answeredAt;
     notify();
   },
 

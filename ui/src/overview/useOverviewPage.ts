@@ -1,6 +1,6 @@
 import type { ContextV1, DetailPageViewV1, DetailSource, DetailState } from '@omniviewdev/runtime/ui/pages/v1';
 import { useConnectionMetadata, useConnectionReadiness } from '@omniviewdev/runtime/ui/v2';
-import { createElement, useEffect, useMemo, useState } from 'react';
+import { createElement, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
 import { connectionFace, namespacesControl, NO_CONNECTIONS_TEXT, useChosenConnection } from '../connection';
 import { clusterOverviewFacts, clusterPlacement, nodeCountOf } from '../extensions/connection';
@@ -24,7 +24,7 @@ import { useNamespaceScope } from '../sidebar/useNamespaceScope';
 import { claimRule, daemonSetRule, jobRule, nodeRule, podRule, workloadRule, type Rule } from '../kinds/verdicts';
 import { failingOf, nextStuck, observe, type KindWords, type Observation } from './assess';
 import { readFacts } from './facts';
-import { forget, keep, loginOf, recall } from './held';
+import { datedVersion, forget, keep, leave, loginOf, notAfter, recall, subscribe } from './held';
 import { NOT_READ_YET, overviewModel, type ClusterRow } from './model';
 import { podStatesOf, stateCounts } from './podStates';
 import { pageState } from './state';
@@ -64,6 +64,19 @@ const WARNINGS = 'warnings\n';
 /** How many of the Nodes are ready. */
 const readyOf = (rows: readonly NodeRow[]): number => rows.filter(nodeIsReady).length;
 const nothingElse = (): undefined => undefined;
+
+/**
+ * Keeps what the page shows whole and live, and says when it last did: the moment it stops, because the loss is noticed, the page goes, or it turns to other namespaces. Layout effects, so that a loss is dated before
+ * the host's last contact is laid over it (`notAfter`).
+ */
+function useKept(live: boolean, connection: string, login: string, thing: string, value: unknown): void {
+  useLayoutEffect(() => {
+    if (live) {
+      keep(connection, login, thing, value);
+    }
+  }, [live, connection, login, thing, value]);
+  useLayoutEffect(() => (live ? () => leave(connection, login, thing) : undefined), [live, connection, login, thing]);
+}
 
 /** What was last read whole of a connection and its namespaces. */
 type Held<T> = { readonly key: string; readonly value: T } | undefined;
@@ -112,9 +125,10 @@ function useObservation<TRow extends KindRow, X>(
   const refused = observed.problem?.denied === true;
   const key = `${connection}\n${login}\n${scope}`;
   const thing = `${kind.type}\n${scope}`;
+  const value = useMemo(() => ({ loaded, failing, extra }), [loaded, failing, extra]);
   const [held, hold] = useState<Held<LastRead<X>>>(undefined);
-  if (whole && (held?.key !== key || held.value.loaded !== loaded || held.value.failing !== failing || held.value.extra !== extra)) {
-    hold({ key, value: { loaded, failing, extra } });
+  if (whole && (held?.key !== key || held.value !== value)) {
+    hold({ key, value });
   } else if (refused && held !== undefined) {
     hold(undefined);
   }
@@ -122,10 +136,9 @@ function useObservation<TRow extends KindRow, X>(
   useEffect(() => {
     if (refused) {
       forget(connection, `${kind.type}\n`);
-    } else if (whole && !unanswered) {
-      keep(connection, login, thing, { loaded, failing, extra });
     }
-  }, [refused, whole, unanswered, connection, login, kind.type, thing, loaded, failing, extra]);
+  }, [refused, connection, kind.type]);
+  useKept(whole && !unanswered, connection, login, thing, value);
 
   if ((observed.problem === undefined && observed.complete) || refused || !(unanswered || view.refreshing)) {
     return { ...observed, extra };
@@ -168,10 +181,9 @@ function useLastUsage(usage: readonly ClusterRow[], nodes: KindView<NodeRow>, { 
   useEffect(() => {
     if (refused) {
       forget(connection, USAGE);
-    } else if (answer !== undefined && arrived && !unanswered) {
-      keep(connection, login, USAGE, answer);
     }
-  }, [refused, answer, arrived, unanswered, connection, login]);
+  }, [refused, connection]);
+  useKept(answer !== undefined && arrived && !refused && !unanswered, connection, login, USAGE, answer);
 
   const waiting = unanswered || nodes.refreshing || (usage.length > 0 && usage.every(({ value }) => value.kind === 'loading'));
   const mine = held?.key === key ? held.value : undefined;
@@ -198,10 +210,10 @@ function useLastWarnings(warnings: Warnings, { connection, login, unanswered, ou
   useEffect(() => {
     if (refused) {
       forget(connection, WARNINGS);
-    } else if (whole && arrived && !unanswered) {
-      keep(connection, login, thing, { title, rows, note });
     }
-  }, [refused, whole, arrived, unanswered, connection, login, thing, title, rows, note]);
+  }, [refused, connection]);
+  const value = useMemo(() => ({ title, rows, note }), [title, rows, note]);
+  useKept(whole && arrived && !refused && !unanswered, connection, login, thing, value);
   if (!unanswered || refused || whole) {
     return warnings;
   }
@@ -265,6 +277,16 @@ export function useOverviewPage({ plugin, route, scope: selection }: ContextV1):
   };
   const nodesReady = nodesSaid.extra;
   const usage = useLastUsage(useClusterUsage(plugin, nodes), nodes, of);
+  // A read that holds rows of a silent server says when it last answered.
+  const heard = views.filter(silent).map((view) => Date.parse(view.asOf ?? '')).filter((at) => !Number.isNaN(at));
+  const contact = heard.length > 0 ? Math.max(...heard) : undefined;
+  useLayoutEffect(() => {
+    if (contact !== undefined) {
+      notAfter(of.connection, contact);
+    }
+  }, [of.connection, contact]);
+  // The times of what is kept are set as a page stops showing it, which can be this one just now.
+  useSyncExternalStore(subscribe, datedVersion);
   // The connection whose rows of Needs attention the person asked to see all of.
   const [allOf, setAllOf] = useState<string | undefined>(undefined);
   const podStates = podStatesOf(inputs.pods, podsSaid.extra);
