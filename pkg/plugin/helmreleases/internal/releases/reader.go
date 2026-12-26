@@ -399,7 +399,10 @@ func (r *Reader) scan(ctx context.Context, scope Scope) (marks, string, error) {
 	options.Limit = 500
 	total := 0
 	for {
-		page, err := r.from.Metadata().Resource(r.store.resource).Namespace(scope.Namespace).List(ctx, options)
+		// This client has no limit of its own, and a cluster can take a connection and never answer.
+		one, cancel := context.WithTimeout(ctx, maxOpening)
+		page, err := r.from.Metadata().Resource(r.store.resource).Namespace(scope.Namespace).List(one, options)
+		cancel()
 		if err != nil {
 			return nil, "", r.store.failure(ctx, err)
 		}

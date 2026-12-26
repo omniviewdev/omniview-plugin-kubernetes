@@ -157,7 +157,7 @@ func (s *storage) failure(ctx context.Context, err error) error {
 		return ctx.Err()
 	case apierrors.IsForbidden(err):
 		return apierrors.NewForbidden(resource, "", errors.New("listing Helm storage "+s.name+" is not permitted"))
-	case apierrors.IsUnauthorized(err):
+	case cluster.LoginRefused(err):
 		return apierrors.NewUnauthorized("cluster authentication required")
 	default:
 		return ErrUnavailable

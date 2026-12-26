@@ -57,6 +57,8 @@ export const manifestOf = (plugin: string, release: HostRecord, revision: number
 });
 /** What the change of a plan touches beside the objects that it writes. */
 export const affectedOf = (plugin: string, release: HostRecord, plan: string) => read(plugin, release, 'helm.release.affected', { plan });
+/** What a page of a release reads when it opens. The backend looks again then at what no watch tells about. */
+export const openingOf = (live: ReleaseBinding): ReleaseBinding => once({ ...live, representation: DETAIL });
 /** One release of a list. */
 export const oneIn = (binding: ReleaseBinding, { namespace, name }: { readonly namespace: string; readonly name: string }): ReleaseBinding => ({ ...binding, scope: [oneOf('namespace', [namespace]), oneOf('name', [name])] });
 export const inNamespaces = (binding: ReleaseBinding, namespaces: readonly string[]): ReleaseBinding => ({ ...binding, scope: [oneOf('namespace', namespaces), binding.scope[1]] });

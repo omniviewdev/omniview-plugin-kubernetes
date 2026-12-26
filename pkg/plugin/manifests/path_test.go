@@ -338,7 +338,7 @@ func TestWhatNobodyFollowsIsReadAgain(t *testing.T) {
 
 		// A Pod that misses a thing has that one asked for again, and nothing else, however often it says so.
 		p.server.Object("/api/v1/namespaces/shop/configmaps/beside", nil)
-		p.session.Recheck()
+		p.session.Recheck(manifests.Opened)
 		if got := string(p.read(t.Context())); strings.Contains(got, absent("beside")) {
 			t.Error("a new answer was asked for again")
 		}
@@ -372,7 +372,7 @@ func TestWhatNobodyFollowsIsReadAgain(t *testing.T) {
 		}
 
 		// Somebody opens the page.
-		p.session.Recheck()
+		p.session.Recheck(manifests.Opened)
 		p.says(t, absent("beside"))
 	})
 }
@@ -398,7 +398,7 @@ func TestARightThatCameBackIsSeenWhenThePageIsOpened(t *testing.T) {
 		if counts, _ := p.server.Requests(); len(counts) != 0 {
 			t.Errorf("nobody looked, and it asked %v", counts)
 		}
-		p.session.Recheck()
+		p.session.Recheck(manifests.Opened)
 		if got := p.says(t, `"kind":"Service","name":"web"`, `"endpoints"`); strings.Contains(got, "needs\":\"") {
 			t.Errorf("still refused: %s", got)
 		}
@@ -418,7 +418,7 @@ func TestWhatStaysRefusedIsAskedForOnceAtEachOpening(t *testing.T) {
 		time.Sleep(11 * time.Second)
 		p.server.Requests()
 		for range 5 {
-			p.session.Recheck()
+			p.session.Recheck(manifests.Opened)
 			p.read(t.Context())
 			synctest.Wait()
 		}

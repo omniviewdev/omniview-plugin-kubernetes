@@ -105,12 +105,12 @@ func (b *board) open(q cluster.Query) {
 	go b.follow(ctx, q, t)
 }
 
-// retry asks again for what was refused that long ago. Nobody tells when a right or a login comes back.
-func (b *board) retry(age time.Duration) {
+// retry asks again for what was refused, when somebody wants to know. Nobody tells when a right or a login comes back.
+func (b *board) retry(i Interest) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for q, t := range b.tables {
-		if t.asking || t.state != tableDenied && t.state != tableLogin || time.Since(t.answered) < age {
+		if age, asks := i.old(t.state == tableLogin); !asks || t.asking || t.state != tableDenied && t.state != tableLogin || time.Since(t.answered) < age {
 			continue
 		}
 		t.stop()
@@ -165,7 +165,7 @@ func (b *board) follow(ctx context.Context, q cluster.Query, t *table) {
 			state = tableDenied
 		case errors.Is(err, cluster.ErrNotServed):
 			state = tableNotServed
-		case apierrors.IsUnauthorized(err):
+		case cluster.LoginRefused(err):
 			// A login helper can renew an expired login after the first refusal.
 			if refusals++; refusals > 1 || b.once {
 				state = tableLogin
