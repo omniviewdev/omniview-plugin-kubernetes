@@ -61,7 +61,7 @@ func TestAWordIsAHostOnlyWhereItsVariableEndsSo(t *testing.T) {
 		o := workloadOf(t, `{}`)
 		o.body["spec"].(map[string]any)["template"].(map[string]any)["spec"] = map[string]any{"containers": []any{map[string]any{"name": "app", "env": []any{map[string]any{"name": c.variable, "value": c.text}}}}}
 		got := ""
-		for _, a := range templateOf(o).addresses {
+		for _, a := range needsOf(o).addresses {
 			got += a.name
 		}
 		if got != c.want {
@@ -77,7 +77,7 @@ func workloadOf(t *testing.T, text string) *LiveObject {
 }
 
 func TestATemplateNamesEachObjectOnceAndNoText(t *testing.T) {
-	found := templateOf(workloadOf(t, `{"serviceAccountName":"web","imagePullSecrets":[{"name":"pull"}],
+	found := needsOf(workloadOf(t, `{"serviceAccountName":"web","imagePullSecrets":[{"name":"pull"}],
 		"volumes":[{"name":"conf","configMap":{"name":"conf","optional":true}},{"name":"data","persistentVolumeClaim":{"claimName":"data"}},{"name":"tls","secret":{"secretName":"tls"}},
 			{"name":"token","projected":{"sources":[{"configMap":{"name":"kube-root-ca.crt"}},{"secret":{"name":"joined"}}]}},
 			{"name":"share","azureFile":{"secretName":"share"}},{"name":"flex","flexVolume":{"secretRef":{"name":"flex"}}},{"name":"ceph","cephfs":{"secretRef":{"name":"ceph"}}},{"name":"own","ephemeral":{"volumeClaimTemplate":{}}}],
@@ -116,7 +116,7 @@ func TestATemplateIsReadUpToALimitAndCountsTheRest(t *testing.T) {
 		env = append(env, map[string]any{"name": fmt.Sprint("A", i), "value": "a:1,b:1"})
 	}
 	o.body["spec"].(map[string]any)["template"].(map[string]any)["spec"] = map[string]any{"containers": []any{map[string]any{"name": "app", "env": env}}}
-	found := templateOf(o)
+	found := needsOf(o)
 	if len(found.items) != maxNamed || found.more != 7 || len(found.addresses) != maxAddresses || found.unlooked != 2*(maxNamed+7)-maxVariables+maxVariables-maxAddresses {
 		t.Errorf("%d and %d objects, %d and %d addresses", len(found.items), found.more, len(found.addresses), found.unlooked)
 	}

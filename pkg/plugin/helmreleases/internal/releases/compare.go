@@ -22,6 +22,9 @@ const (
 	maxValueNames = 20
 	// Images and counts that one object may tell in a history.
 	maxMain = 20
+	// Workloads of one revision whose Pod template is kept, and the newest revisions for which it is. Pods of an older one
+	// run nowhere any more.
+	maxTemplates, maxTemplated = 100, 30
 )
 
 // The top-level names of values are the ones a chart's templates ask for. Below them a
@@ -96,6 +99,8 @@ type contents struct {
 	main                                    map[part]map[string]any
 	settings                                map[manifests.Digest]setting
 	objectsKnown, valuesKnown, unidentified bool
+	// templates is what the Pods of its workloads are made from.
+	templates map[manifests.Object]manifests.Print
 }
 
 func compare(newer, older contents, against int, names *int) Change {
@@ -171,11 +176,14 @@ func (c *Change) compareValues(newer, older map[manifests.Digest]setting, names 
 // kept answers what is remembered of a record to compare it.
 func kept(m *manifests.Documents, r *record) contents {
 	out := contents{objects: make(map[part]manifests.Digest), main: make(map[part]map[string]any), objectsKnown: true}
+	twice := make(map[manifests.Object]bool)
 	keep := func(object part, body manifests.Digest) {
 		// Two documents of one identity are one entry that depends on both.
 		if first, ok := out.objects[object]; ok {
 			body = sha256.Sum256(append(first[:], body[:]...))
 			delete(out.main, object)
+			delete(out.templates, object.Object)
+			twice[object.Object] = true
 		} else if len(out.objects) == maxCompared {
 			out.objectsKnown = false
 			return
@@ -188,6 +196,12 @@ func kept(m *manifests.Documents, r *record) contents {
 			out.main[object] = e.Main
 		}
 		keep(object, e.Body)
+		if e.Template != 0 && !twice[e.Object] && len(out.templates) < maxTemplates {
+			if out.templates == nil {
+				out.templates = make(map[manifests.Object]manifests.Print)
+			}
+			out.templates[e.Object] = e.Template
+		}
 	})
 	for _, h := range r.Hooks {
 		if object := (manifests.Object{Kind: h.Kind, Name: h.Name}); object.Identified() {

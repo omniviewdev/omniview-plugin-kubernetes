@@ -71,7 +71,7 @@ export function UpgradeReview(given: UpgradeProps) {
   const options = plan && !making ? plan.options : asked, deployed = plan ? plan.deployed?.revision : last;
   // The package could be closed to us. What is deployed is known then, and not what comes.
   const charts = plan?.chart ? chartStep(plan.chart) : head && chartLine(head);
-  return <ChangeReview {...given} charts={charts} words={{ noun: 'upgrade', title: `Upgrade ${release.name}`, crumb: 'Upgrade', icon: 'arrow-up', start: 'Upgrade…' }}
+  return <ChangeReview {...given} charts={charts} words={{ noun: 'upgrade', title: `Upgrade ${release.name}`, crumb: 'Upgrade', icon: 'arrow-up', start: 'Upgrade' }}
     failures={[{ value: 'leave', label: 'Keep as is' }, { value: 'rollback', label: deployed === undefined ? 'Roll back' : `Roll back to ${rev(deployed)} if changed`, disabled: deployed === undefined && options.onFailure !== 'rollback' }]}
     about={id => plan && valuesAbout(id, plan)}>
     {plan && <><ChartLine plan={plan} copy={act.copy} /><Definitions crds={plan.crds} meta="not applied by Helm" /></>}

@@ -2,7 +2,7 @@ import { jsonToValue, type Value } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { useAffected } from './useAffected';
-import { awayFor, optionParams, optionsIn, storageIn, textOf, useChange, useMoved, useReview } from './change';
+import { awayFor, optionParams, optionsIn, storageIn, textOf, useChange, useMoved, useReview, useFresh, useNews } from './change';
 import type { PodReader } from './contribution';
 import { dropDraft } from './drafts';
 import { feedOf } from './host';
@@ -12,9 +12,10 @@ import { PLAN_RECOVERY, PLAN_ROLLBACK, PLAN_UNINSTALL, recoveryPlanOf, rollbackP
 import type { ReleaseProps } from './pages';
 import { INSTALL_PAGE, RECOVERY_PAGE, RELEASE_PAGE, UPGRADE_PAGE } from './releases';
 import { useNow } from './source';
+import { useUninstall } from './uninstallDialog';
 import { useKept, useStored, written } from './useRelease';
 import { homeOf } from './views/facts';
-import { noPast, pastIn, pastOf, pastParams, refIn, type LiveRun } from './views/operations';
+import { movedRecord, noPast, pastIn, pastOf, pastParams, refIn, type LiveRun } from './views/operations';
 import { Recovery } from './views/recovery';
 import { NoTarget, Review } from './views/review';
 import type { PodEvidence as Evidence, PodQuestion } from './views/rollout';
@@ -30,7 +31,7 @@ export function RollbackReview(props: ReleaseProps) {
   const options = optionsIn(params, 'rollback'), { wait, timeout, onFailure } = options, storage = facts && storageIn(facts);
   const input = useMemo(() => storage && to ? { to, wait, timeoutSeconds: timeout, onFailure, storage } : undefined, [to, wait, timeout, onFailure, storage]);
   const planning = usePlan(plugin, subject, PLAN_ROLLBACK, input, useCallback((answer: Value) => rollbackPlanOf(answer, release, to), [release, to]));
-  const { standing, ...own } = useReview({ plugin, planning, subject, facts, run, reach, clock, openRun: act.openRun });
+  const { standing, ...own } = useReview({ plugin, planning, subject, facts, run, reach, clock, openRun: act.openRun, input, about: `${release.namespace}/${release.name}` });
   const asked = textOf(planning.plan, params), chosen = useKept(asked?.chosen);
   const texts = { before: useStored(plugin, subject, release, asked?.before, chosen), after: useStored(plugin, subject, release, asked?.after, chosen) };
   const affected = useAffected(plugin, subject, planning.plan?.id);
@@ -49,7 +50,7 @@ export function Uninstall(props: ReleaseProps) {
   const keepHistory = options.keepHistory === true && facts?.head.status !== 'Uninstalled';
   const input = useMemo(() => storage ? { keepHistory, skipHooks: skipHooks === true, timeoutSeconds: timeout, storage } : undefined, [keepHistory, skipHooks, timeout, storage]);
   const planning = usePlan(plugin, subject, PLAN_UNINSTALL, input, useCallback((answer: Value) => uninstallPlanOf(answer, release), [release]));
-  const { standing, ...own } = useReview({ plugin, planning, subject, facts, run, reach, clock, openRun: act.openRun });
+  const { standing, ...own } = useReview({ plugin, planning, subject, facts, run, reach, clock, openRun: act.openRun, input, about: `${release.namespace}/${release.name}` });
   const asked = textOf(planning.plan, params), chosen = useKept(asked?.chosen), before = useStored(plugin, subject, release, asked?.before, chosen);
   const affected = useAffected(plugin, subject, planning.plan?.id);
   if (!facts) return missing;
@@ -86,6 +87,7 @@ export function Rollout({ PodEvidence, ...props }: ReleaseProps & { readonly Pod
   // An uninstall takes the release away in the middle of a run. What the run did stays to be read.
   const visual = useLastVisual(read?.visual);
   const facts = read ?? (run?.source === 'live' || seen ? { release, connection, visual } : undefined);
+  const { ask, dialog } = useUninstall(props);
   if (!facts) return missing;
   const home = homeOf(facts.release);
   const again = ({ operation, options }: LiveRun) => {
@@ -94,22 +96,24 @@ export function Rollout({ PodEvidence, ...props }: ReleaseProps & { readonly Pod
   };
   // Of a run that this page saw, Pods that still move say nothing: it is known not to run any more.
   const quiet = kept && read?.pending?.quietAt && Date.parse(now) >= Date.parse(read.pending.quietAt);
-  return <RunView facts={facts} run={{ run, past: kept, seen, sent, now, lost: reading.state === 'lost' ? reading : undefined, denied: reading.state === 'denied', reading: reading.state === 'reading', replaced }} act={{
-    ...act, again, recover: act.recover ?? (quiet && run?.source === 'storage' ? () => { openPage?.({ page: RECOVERY_PAGE, params: release }); } : undefined),
+  return <><RunView facts={facts} run={{ run, past: kept, seen, sent, now, lost: reading.state === 'lost' ? reading : undefined, denied: reading.state === 'denied', reading: reading.state === 'reading', replaced }} act={{
+    ...act, again, uninstall: () => { ask(release); }, recover: act.recover ?? (quiet && run?.source === 'storage' ? () => { openPage?.({ page: RECOVERY_PAGE, params: release }); } : undefined),
     compare: (from, to) => { openPage?.({ page: RELEASE_PAGE, params: { ...release, tab: 'history', to: rev(to), from: rev(from) } }); },
     stop: () => { if (record && about && run?.source === 'live') send(plugin, record, about, { action: STOP, input: jsonToValue({ run: run.id }) }); },
     evidence: (question, draw) => { const { namespace, pod, previous, once, quiet, went } = question; return <PodEvidence key={pod.uid} quiet={quiet} plugin={plugin} connection={id} scope={connection.label} panel={panel} namespace={namespace} name={pod.name} uid={pod.uid} container={pod.container} previous={previous} once={once}
       draw={({ warnings, eventsDenied, ...rest }) => { const read: Evidence = { ...rest, events: warnings, denied: eventsDenied ? 'events' : undefined }; return !quiet && (went || read.state === 'gone') ? <Kept plugin={plugin} record={record} question={question} read={read} draw={draw} /> : draw(read); }} />; },
     openObject: object => { const ref = refIn(object), target = ref && objectTarget({ ...ref, namespace: ref.namespace ?? home }); return target && openPage ? () => { openPage(target); } : undefined; },
-  }} />;
+  }} />{dialog}</>;
 }
 
 export function RecoveryReview(props: ReleaseProps) {
   const { plugin, release, act, missing, facts, subject, reach, now: clock, run } = useChange(props);
   const storage = facts && storageIn(facts);
-  const planning = usePlan(plugin, subject, PLAN_RECOVERY, useMemo(() => storage && { storage }, [storage]), useCallback((answer: Value) => recoveryPlanOf(answer, release), [release]));
+  const input = useMemo(() => storage && { storage }, [storage]), planning = usePlan(plugin, subject, PLAN_RECOVERY, input, useCallback((answer: Value) => recoveryPlanOf(answer, release), [release]));
   const { plan, execute } = planning, sent = useSent(plan?.id);
-  const now = useNow(clock, sent?.state === 'over' && sent.outcome.status === 'denied'), moved = useMoved(facts, plan, plan?.record);
+  const now = useNow(clock, sent?.state === 'over' && sent.outcome.status === 'denied'), moved = useMoved(facts, plan, plan?.record), news = useNews(planning.making ? undefined : plan, `${release.namespace}/${release.name}`, input, movedRecord);
+  useFresh(planning, moved, now, sent !== undefined || awayFor(reach, facts) !== undefined);
+  const { ask, dialog } = useUninstall(props);
   if (!facts) return missing;
-  return <Recovery facts={facts} standing={{ ...planning, sent, run, moved, away: awayFor(reach, facts), now }} act={{ ...act, openRun: () => { act.openRun(); }, start: () => { if (subject && plan && execute) send(plugin, subject, plan.id, execute); } }} />;
+  return <><Recovery facts={facts} standing={{ ...planning, sent, run, moved, news, away: awayFor(reach, facts), now }} act={{ ...act, uninstall: () => { ask(release); }, openRun: () => { act.openRun(); }, start: () => { if (subject && plan && execute) send(plugin, subject, plan.id, execute); } }} />{dialog}</>;
 }

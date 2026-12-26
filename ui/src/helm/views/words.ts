@@ -64,8 +64,6 @@ export const attemptWord = (status: HelmStatus) => status.startsWith('Pending') 
 export const makerWord = (manager: string) => ({ 'helm-controller': 'Flux', helm: 'Helm' } as Partial<Record<string, string>>)[manager] ?? manager;
 /** `r42`, everywhere. */
 export const rev = (number: number) => `r${number}`;
-/** `r41`, or `r41 to r42` when several revisions have the same template. */
-export const revRange = ([first, last]: readonly [number, number]) => first === last ? rev(first) : `${rev(first)} to ${rev(last)}`;
 
 // ---- What the workloads do now ----
 

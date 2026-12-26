@@ -107,7 +107,9 @@ function stepOf({ path, stored, live, after }: PlannedField): CardLine {
 }
 const STEPS = 2;
 function stepsOf({ fields, more }: PlannedObject): readonly CardLine[] {
-  const own = fields.filter(({ change }) => change === 'changes'), left = own.length - STEPS + more;
+  // An upgrade is about the image. A label that names the version says it once more.
+  const rank = ({ path }: PlannedField) => /\.image$/.test(path) ? 0 : /(?:^|\.)(?:labels|annotations)(?:[.[]|$)/.test(path) ? 2 : 1;
+  const own = fields.filter(({ change }) => change === 'changes').sort((a, b) => rank(a) - rank(b)), left = own.length - STEPS + more;
   return [...new Map(own.slice(0, STEPS).map(stepOf).map(line => [saidOf(line), line])).values(), ...(left > 0 ? [`+${plural(left, 'field')}`] : [])];
 }
 

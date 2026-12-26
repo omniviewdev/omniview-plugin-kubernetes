@@ -52,6 +52,8 @@ type board struct {
 	turned bool
 	turns  chan struct{}
 	timer  *time.Timer
+	// prints is the template of each ReplicaSet by its UID, which never gets another one. Only the reader has it.
+	prints map[string]Print
 }
 
 // Key names what a tool installed, such as a release, and an object of one kind.
@@ -71,7 +73,7 @@ type table struct {
 }
 
 func newBoard(ctx context.Context, from cluster.Connection, pause func(int) time.Duration, poke func()) *board {
-	b := &board{from: from, poke: poke, pause: pause, tables: make(map[cluster.Query]*table), changed: make(map[cluster.Ref]struct{}), turns: make(chan struct{}, 1)}
+	b := &board{from: from, poke: poke, pause: pause, tables: make(map[cluster.Query]*table), changed: make(map[cluster.Ref]struct{}), prints: make(map[string]Print), turns: make(chan struct{}, 1)}
 	b.ctx, b.stop = context.WithCancel(ctx)
 	return b
 }

@@ -119,10 +119,8 @@ func changeActions() []sdkaction.Descriptor {
 		return sdkaction.SchemaProperty{Type: sdkaction.SchemaString, Description: description, Enum: of}
 	}
 	storage := choice("The store that holds the records, when both hold a release of this name.", "secret", "configmap")
-	accept := func(ids ...string) sdkaction.SchemaProperty {
-		item := choice("", ids...)
-		return sdkaction.SchemaProperty{Type: sdkaction.SchemaArray, Items: &item, Description: "Accept the risk of these checks. The plan names what it is."}
-	}
+	yes := text("The accept of a check, as a plan had it.")
+	accept := sdkaction.SchemaProperty{Type: sdkaction.SchemaArray, Items: &yes, Description: "Accept the risk of these checks. Each holds for the objects and the data that the plan named, and for no others."}
 	accepted := text("The risks that were accepted.")
 	schema := func(required []string, properties map[string]sdkaction.SchemaProperty) *sdkaction.Schema {
 		return sdkaction.Schema{Properties: properties, Required: required, AdditionalProperties: &never}.Ptr()
@@ -134,7 +132,7 @@ func changeActions() []sdkaction.Descriptor {
 			"to": number("The stored revision to go back to."), "wait": choice("What to wait for.", operate.WaitHooks, operate.WaitWorkloads),
 			"timeoutSeconds": {Type: sdkaction.SchemaInteger, Description: "The limit of each wait.", Minimum: sdkaction.Number("60"), Maximum: sdkaction.Number("3600")},
 			"onFailure":      choice("What to do when applying fails.", operate.Leave, operate.RemoveCreated), "storage": storage,
-			"deletesData": {Type: sdkaction.SchemaBoolean, Description: "Accept that the data in what the plan names is deleted."}, "accept": accept("otherStore", "hookObjects", "unmarked", "manager"),
+			"accept": accept,
 		}),
 	}, {
 		ID: operate.RollbackAction, Group: "helm", Order: 20, Label: "Roll back", Description: "Roll a release back as a plan says. The run tells each step.", Icon: "undo",
@@ -161,7 +159,7 @@ func changeActions() []sdkaction.Descriptor {
 			"wait":           choice("What to wait for.", operate.WaitHooks, operate.WaitWorkloads),
 			"timeoutSeconds": {Type: sdkaction.SchemaInteger, Description: "The limit of each wait.", Minimum: sdkaction.Number("60"), Maximum: sdkaction.Number("3600")},
 			"onFailure":      choice("What to do when the upgrade fails.", operate.Leave, operate.RollBack), "storage": storage,
-			"deletesData": {Type: sdkaction.SchemaBoolean, Description: "Accept that the data in what the plan names is deleted."}, "accept": accept("otherStore", "hookObjects", "unmarked", "manager"),
+			"accept": accept,
 		}),
 	}, {
 		ID: operate.UpgradeAction, Group: "helm", Order: 10, Label: "Upgrade", Description: "Upgrade a release as a plan says. The run tells each step.", Icon: "arrow-up",
@@ -192,8 +190,7 @@ func changeActions() []sdkaction.Descriptor {
 			"timeoutSeconds":  {Type: sdkaction.SchemaInteger, Description: "The limit of each wait.", Minimum: sdkaction.Number("60"), Maximum: sdkaction.Number("3600")},
 			"onFailure":       choice("What to do when the install fails.", operate.Leave, operate.Uninstall),
 			"storage":         choice("The store for the record.", "secret", "configmap"),
-			"deletesData":     {Type: sdkaction.SchemaBoolean, Description: "Accept that an uninstall after a failure deletes the data that the plan names."},
-			"accept":          accept("otherStore"),
+			"accept":          accept,
 		}),
 	}, {
 		ID: operate.InstallAction, Group: "helm", Order: 30, Label: "Install", Description: "Install a chart as a plan says. The run tells each step.", Icon: "package-plus",
@@ -215,8 +212,8 @@ func changeActions() []sdkaction.Descriptor {
 			"keepHistory":    {Type: sdkaction.SchemaBoolean, Description: "Keep the records of the release."},
 			"skipHooks":      {Type: sdkaction.SchemaBoolean, Description: "Do not run the hooks of the chart."},
 			"timeoutSeconds": {Type: sdkaction.SchemaInteger, Description: "The limit of each wait.", Minimum: sdkaction.Number("60"), Maximum: sdkaction.Number("3600")},
-			"storage":        storage, "deletesData": {Type: sdkaction.SchemaBoolean, Description: "Accept that the data in what the plan names is deleted."},
-			"accept": accept("otherStore", "hookObjects", "manager"),
+			"storage":        storage,
+			"accept":         accept,
 		}),
 	}, {
 		ID: operate.UninstallAction, Group: "helm", Order: 50, Label: "Uninstall", Description: "Uninstall a release as a plan says. The run tells each step.", Icon: "trash",
@@ -279,7 +276,6 @@ func chosen(given map[string]any) (operate.Options, operate.Upgrade) {
 	if seconds, ok := given["timeoutSeconds"].(int64); ok {
 		options.Timeout = time.Duration(seconds) * time.Second
 	}
-	options.DeletesData, _ = given["deletesData"].(bool)
 	ids, _ := given["accept"].([]any)
 	for _, id := range ids {
 		if text, _ := id.(string); !slices.Contains(options.Accept, text) {
@@ -341,7 +337,7 @@ func changeRelease(ctx context.Context, c *Client, k releases.Key, action string
 		return c.operations.Plan(ctx, c.from, k, options)
 	case planUninstall:
 		options, _ := chosen(given)
-		options = operate.Options{Timeout: options.Timeout, Storage: options.Storage, DeletesData: options.DeletesData, Accept: options.Accept, Away: &operate.Away{}}
+		options = operate.Options{Timeout: options.Timeout, Storage: options.Storage, Accept: options.Accept, Away: &operate.Away{}}
 		options.Away.KeepHistory, _ = given["keepHistory"].(bool)
 		options.Away.SkipHooks, _ = given["skipHooks"].(bool)
 		return c.operations.PlanUninstall(ctx, c.from, k, options)

@@ -459,3 +459,79 @@ func (a *Affects) joins(s *fronting) {
 		}
 	}
 }
+
+// ---- Labels that a selector names ----
+
+// selectsBy says that some selector of an object names a label, however the kind calls it.
+func selectsBy(value any, label string) bool {
+	switch v := value.(type) {
+	case []any:
+		return slices.ContainsFunc(v, func(item any) bool { return selectsBy(item, label) })
+	case map[string]any:
+		for name, item := range v {
+			fields, _ := item.(map[string]any)
+			if _, ok := fields[label]; ok && (name == "matchLabels" || strings.HasSuffix(strings.ToLower(name), "selector")) || name == "key" && item == any(label) {
+				return true
+			}
+			if selectsBy(item, label) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// relabels looks at the selectors that name a label which changes. Whose labels a Service follows is looked at with the
+// Services. What another selector does with it no rule knows, also where the label only names the chart.
+func (a *Affects) relabels(change []Touched) {
+	for i := range a.backings {
+		b := &a.backings[i]
+		if b.before == nil || b.after == nil {
+			continue
+		}
+		for _, labels := range []map[string]string{b.before.labels, b.after.labels} {
+			for name := range labels {
+				if b.before.labels[name] != b.after.labels[name] && !slices.Contains(b.renamed, name) {
+					b.renamed = append(b.renamed, name)
+				}
+			}
+		}
+	}
+	for i := range change {
+		body := change[i].After
+		if body == nil || change[i].is("", "Service") || change[i].runsPods() {
+			continue
+		}
+		a.selected(change[i].Namespace, body["spec"])
+		// A custom object can choose other objects by their labels, as a ServiceMonitor chooses Services.
+		if change[i].is("policy", "PodDisruptionBudget") || change[i].is("networking.k8s.io", "NetworkPolicy") {
+			continue
+		}
+		for j := range change {
+			t := &change[j]
+			if !t.Changes || t.Unread || t.Before == nil || t.After == nil {
+				continue
+			}
+			for name := range differs(fieldsAt(t.Before, "metadata", "labels"), fieldsAt(t.After, "metadata", "labels")) {
+				if selectsBy(body["spec"], name) {
+					a.open.leave(t.ID, "labels/"+name, byRule)
+				}
+			}
+		}
+	}
+}
+
+// selected leaves the workloads open whose Pods get another value of a label that these selectors name.
+func (a *Affects) selected(namespace string, selectors any) {
+	for i := range a.backings {
+		b := &a.backings[i]
+		if b.namespace != namespace {
+			continue
+		}
+		for _, name := range b.renamed {
+			if selectsBy(selectors, name) {
+				a.open.leave(b.id, "spec/template/labels/"+name, byRule)
+			}
+		}
+	}
+}

@@ -177,7 +177,8 @@ func options() Options {
 
 func (l lab) planned(o Options) map[string]any {
 	l.t.Helper()
-	answer, err := l.Plan(l.t.Context(), l.api, shop, o)
+	plan := func(o Options) (map[string]any, error) { return l.Plan(l.t.Context(), l.api, shop, o) }
+	answer, err := plan(saysYes(o, plan))
 	if err != nil {
 		l.t.Fatal(err)
 	}
@@ -361,8 +362,8 @@ func TestAPlanIsBlocked(t *testing.T) {
 			o.To = c.to
 			plan := l.planned(o)
 			expect(t, stateOf(plan, c.check), c.state)
-			expect(t, plan["ready"], c.state != fail)
-			expect(t, plan["execute"] != nil, c.state != fail)
+			expect(t, plan["ready"], false)
+			expect(t, plan["execute"] != nil, false)
 			expect(t, l.wrote(), []string(nil))
 		})
 	}

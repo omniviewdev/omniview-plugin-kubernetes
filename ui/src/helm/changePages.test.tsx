@@ -6,6 +6,7 @@ import { callAction, jsonToValue, runAction, valueToJSON, type ActionOutcome, ty
 import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import definitions from './answers/definitions.json';
 import * as installs from './answers/install';
 import installed from './answers/installs.json';
 import gone from './answers/uninstalls.json';
@@ -59,7 +60,7 @@ vi.mock('@omniviewdev/kit', async original => ({
 vi.mock('./host', async original => ({ ...await original<typeof import('./host')>(), useChosenConnection: () => fake.gone ? { chosen: undefined, named: undefined, unchosen: fake.gone, pending: false } : { chosen: { id: 'work' }, named: 'work', pending: false }, useRecordOpen: () => undefined }));
 
 const call = vi.mocked(callAction), start = vi.mocked(runAction);
-const pages = helmPages(({ kind, name }) => kind === 'Job' || kind === 'Deployment' ? { page: kind.toLowerCase(), params: { name } } : undefined, () => undefined, ({ draw }) => fake.pod ? draw({ state: fake.pod, warnings: [], eventsDenied: false }) : null);
+const pages = helmPages(({ kind, name }) => kind === 'Job' || kind === 'Deployment' ? { page: kind.toLowerCase(), params: { name } } : undefined, () => undefined, ({ draw }) => fake.pod ? draw({ state: fake.pod, warnings: [], eventsDenied: false }) : null, () => null);
 const DETAIL = 'helm.release.detail', RUN = 'helm.run';
 
 const record = (type: string, body: { readonly metadata: typeof answers.release }): HostRecord => ({
@@ -79,7 +80,7 @@ async function show(page: keyof typeof pages, more: Record<string, string> = {})
   let params: Readonly<Record<string, string>> = { ...answers.release, ...more };
   const { Body } = pages[page];
   const view = () => <LinkProvider handler={{ hrefOf: () => '#', onOpen: () => undefined }}><MenuHost><Body context={{ plugin: 'kubernetes', route: { page, connection: 'work', params }, openPage: (target: (typeof opened)[number]) => { opened.push(target); }, setParams: (next: typeof params) => { params = next; drawn?.rerender(view()); } } as unknown as CustomPageContextV1} /></MenuHost></LinkProvider>;
-  let drawn: ReturnType<typeof render> | undefined;
+  let drawn: ReturnType<typeof render> | undefined = undefined;
   drawn = render(view());
   // A page can change its address as soon as it is drawn.
   drawn.rerender(view());
@@ -101,14 +102,40 @@ const rowsIn = (list: string) => [...document.querySelectorAll(`ul[aria-label="$
 /** The numbers of the marks with these names. */
 const marks = (...names: readonly string[]) => names.map(name => [...document.querySelectorAll('[role="img"]')].find(item => item.getAttribute('aria-label')?.startsWith(name))?.textContent);
 /** The name of a button without the hidden sentence that describes it. */
-const nameOf = (item: Element) => item.getAttribute('aria-label') ?? [...item.childNodes].filter(node => !(node instanceof HTMLElement && node.hidden)).map(node => node.textContent).join('');
+const wholeName = (item: Element) => item.getAttribute('aria-label') ?? [...item.childNodes].filter(node => !(node instanceof HTMLElement && node.hidden)).map(node => node.textContent).join('');
+/** The start of a review says where as well, which has a test of its own. */
+const nameOf = (item: Element) => wholeName(item).replace(/ on work \/ \S+$/, '');
 const buttons = (name: string) => [...document.querySelectorAll('button')].filter(item => nameOf(item) === name);
 function isOff(name: string) {
   const [button] = buttons(name);
   if (!button) throw new Error(`There is no button ${name}`);
   return button.getAttribute('aria-disabled') === 'true' || button.disabled;
 }
-const press = async (name: string) => { fireEvent.click(buttons(name)[0]!); await settle(); };
+/** A person presses a while after the page came. */
+const press = async (name: string) => {
+  const [button] = buttons(name);
+  if (!button) throw new Error(`There is no button ${name}`);
+  await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+  fireEvent.pointerDown(button); fireEvent.click(button);
+  await settle();
+};
+/** Asks for a stop, and says yes to what it leaves behind. */
+const stops = async (name: string) => { await press(name); await press('Stop'); };
+const ticks = () => [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].filter(box => box.closest('label') !== null);
+const tickOf = (text: string) => ticks().find(box => box.closest('label')!.textContent.includes(text));
+/** The yes to the loss of data, as the plugin calls it. The page only gives it back. */
+const YES = 'deletesData@1';
+/** Presses Enter in every field that is on screen, and answers how many there were. */
+async function enterEverywhere(within: ParentNode = document) {
+  const fields = [...within.querySelectorAll<HTMLElement>('input, textarea, select')];
+  for (const item of fields) { item.focus(); fireEvent.keyDown(item, { key: 'Enter' }); fireEvent.keyUp(item, { key: 'Enter' }); expect(item.closest('form')).toBeNull(); }
+  await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+  return fields.length;
+}
+/** The title of the dialog that is open. */
+const dialogTitle = () => document.querySelector('dialog')?.querySelector('h1, h2, h3')?.textContent;
+/** Sets or takes back a yes. */
+const tick = async (text: string) => { fireEvent.click(tickOf(text)!); await settle(); };
 const sentTo = (lane: typeof start) => lane.mock.calls.map(([{ request }]) => ({ action: request.action, type: 'reference' in request ? request.reference?.address.type : undefined, input: valueToJSON(request.input!) }));
 const rejection = (code: string, message: string, fields?: Record<string, string>) => Object.assign(new Error(message), { code, title: 'Refused', message, detail: message, status: 409, type: 'omniview:x', ...(fields ? { fields } : {}) });
 const answerPlans = (...plans: readonly object[]) => { let at = 0; call.mockImplementation(async () => jsonToValue(JSON.parse(JSON.stringify(plans[Math.min(at++, plans.length - 1)])))); };
@@ -277,12 +304,12 @@ describe('the review', () => {
     answerPlans(plan);
     fake.asked = []; fake.affected = undefined;
     await show('helm-rollback', { to: 'r3' });
-    const off = isOff('Roll back…');
+    const off = isOff('Roll back');
     expect(fake.asked).toEqual([]);
     fireEvent.click([...document.querySelectorAll('[role="radio"]')].find(item => item.textContent === 'Affected')!);
     await settle();
     // The cluster has not answered yet, and the change can start as before.
-    expect(isOff('Roll back…')).toBe(off);
+    expect(isOff('Roll back')).toBe(off);
     expect(fake.asked.at(-1)).toMatchObject({ action: 'helm.release.affected', params: jsonToValue({ plan: plan.plan }) });
     fake.affected = jsonToValue({ plan: plan.plan, totals: {}, effects: [], followers: [], unread: [], unreadObjects: [], moreEffects: 0, moreFollowers: 0 });
     await act(async () => { deliver(); });
@@ -297,7 +324,7 @@ describe('the review', () => {
     fake.affected = jsonToValue({ plan: 'another', totals: {} });
     await act(async () => { deliver(); });
     expect(said()).toContain('Affected unknown');
-    expect(isOff('Roll back…')).toBe(off);
+    expect(isOff('Roll back')).toBe(off);
     expect(start).not.toHaveBeenCalled();
   });
 
@@ -361,9 +388,9 @@ describe('the review', () => {
   });
 
   it('does not list data that goes among what stays', async () => {
-    answerPlans(fresh(answers.blocked(answers.check('deletesData', 'fail', { blocks: true, objects: ['/PersistentVolumeClaim//data'] }))));
+    answerPlans(fresh(answers.blocked(answers.check('deletesData', 'fail', { blocks: true, accept: YES, objects: ['/PersistentVolumeClaim//data'] }))));
     await show('helm-rollback', { to: 'r3' });
-    expect(said()).toContain('Rollback deletes PersistentVolumeClaim data');
+    expect(said()).toContain('Delete the data ofPersistentVolumeClaim data');
     expect(document.querySelector('[aria-label="Changes of the rollback"] [aria-label="Deletes data"]')).not.toBeNull();
     expect(rowsIn('Not rolled back')).toEqual(['Job checkout-migrateRan for r6']);
   });
@@ -389,7 +416,7 @@ describe('the review', () => {
     await settle();
     expect(page.params()).toMatchObject({ minutes: '9' });
     expect(call).toHaveBeenCalledTimes(2);
-    expect(isOff('Roll back…')).toBe(true);
+    expect(isOff('Roll back')).toBe(true);
     expect(said()).toContain('Planning');
   });
 
@@ -399,7 +426,7 @@ describe('the review', () => {
     expect(said()).toContain('Needs patch deployments.apps in shop');
     expect(buttons('Copy request')).toHaveLength(1);
     expect(rowsIn('Checks to look at')).toHaveLength(1);
-    expect(isOff('Roll back…')).toBe(true);
+    expect(isOff('Roll back')).toBe(true);
     cleanup();
     answerPlans(answers.blocked(answers.check('served', 'fail', { blocks: true }), { objects: [], hooks: [], warnings: [] }));
     await show('helm-rollback', { to: 'r3' });
@@ -410,14 +437,14 @@ describe('the review', () => {
   it('offers no start for a plan that is ready by its word and gives nothing to start', async () => {
     answerPlans({ ...answers.plan(), execute: undefined });
     await show('helm-rollback', { to: 'r3' });
-    expect(isOff('Roll back…')).toBe(true);
+    expect(isOff('Roll back')).toBe(true);
   });
 
   it.each([['FORBIDDEN', 'The records cannot be read.'], ['NOT_FOUND', 'No such revision.']])('says why there is no plan: %s', async (code, message) => {
     call.mockRejectedValue(rejection(code, message));
     await show('helm-rollback', { to: 'r3' });
     expect(said()).toContain(`No plan: ${message.slice(0, -1)}`);
-    expect(isOff('Roll back…')).toBe(true);
+    expect(isOff('Roll back')).toBe(true);
   });
 
   it('does not take the answer for another release or revision for its own', async () => {
@@ -431,10 +458,10 @@ describe('the review', () => {
     answerPlans(plan);
     question();
     await show('helm-rollback', { to: 'r3' });
-    await press('Roll back…');
-    await press('Roll back…');
+    await press('Roll back');
+    await press('Roll back');
     expect(sentTo(start)).toEqual([{ action: 'helm.release.rollback', type: 'helm:releases', input: (plan as unknown as { execute: { input: object } }).execute.input }]);
-    expect(said()).toContain('Waiting for approval');
+    expect(said()).toContain('Starting');
     expect(said()).not.toContain('Deployed');
   });
 
@@ -443,7 +470,7 @@ describe('the review', () => {
     answerPlans(plan);
     question();
     const { opened } = await show('helm-rollback', { to: 'r3' });
-    await press('Roll back…');
+    await press('Roll back');
     await tell(RUN, { ...answers.run('checking'), plan: 'PLAN-OF-SOMEBODY' });
     expect(opened).toEqual([]);
     await tell(RUN, { ...answers.run('checking'), plan: plan.plan });
@@ -484,32 +511,31 @@ describe('the review', () => {
     const objects = Array.from({ length: 40 }, (_, index) => `/ConfigMap//part-${index}`);
     answerPlans(fresh(answers.blocked({ ...answers.check('unmarked', 'fail', { blocks: true, title: 'Unmarked objects', objects }), accept: 'unmarked' })));
     await show('helm-rollback', { to: 'r3' });
-    await press('Accept risk…');
-    expect(said()).toContain('Change objects that are not marked as part of this release');
-    expect(rowsIn('Unmarked objects')).toEqual(objects.map(id => id.replace('/ConfigMap//', 'ConfigMap ')));
+    expect(rowsIn('Take over, without marks of this release:')).toEqual(objects.map(id => id.replace('/ConfigMap//', 'ConfigMap ')));
+    expect(isOff('Roll back')).toBe(true);
   });
 
   it('says that nothing was sent when the question was declined, and offers it again after 30 seconds', async () => {
     answerPlans(fresh(answers.plan()));
     const answer = question();
     await show('helm-rollback', { to: 'r3' });
-    await press('Roll back…');
+    await press('Roll back');
     await answer({ status: 'denied' });
     expect(said()).toContain('Not approved');
-    expect(isOff('Roll back…')).toBe(true);
+    expect(isOff('Roll back')).toBe(true);
     await act(async () => { await vi.advanceTimersByTimeAsync(31_000); });
-    expect(isOff('Roll back…')).toBe(false);
+    expect(isOff('Roll back')).toBe(false);
   });
 
   it('asks about a new plan after a declined question, and says how long to wait where the host asks nobody', async () => {
-    await declined(async () => { answerPlans(fresh(answers.plan())); await show('helm-rollback', { to: 'r3' }); }, 'Roll back…');
+    await declined(async () => { answerPlans(fresh(answers.plan())); await show('helm-rollback', { to: 'r3' }); }, 'Roll back');
   });
 
   it.each([['before', false], ['after', true]])('goes to a run that ended at once, seen %s the answer to the call', async (_, answered) => {
     const plan = fresh(answers.plan()), ended = { ...answers.run('succeeded', { ended: '2026-12-23T19:10:01Z', steps: answers.stepsAt(7), outcome: { code: 'deployed', text: 'Done.', applied: 2, notApplied: 0, unknown: 0, stillRunning: [], notReady: [] } }), plan: plan.plan };
     answerPlans(plan);
     const answer = question(), { opened } = await show('helm-rollback', { to: 'r3' });
-    await press('Roll back…');
+    await press('Roll back');
     if (answered) await answer({ status: 'ok' } as ActionOutcome);
     await tell(RUN, ended);
     if (!answered) await answer({ status: 'ok' } as ActionOutcome);
@@ -529,7 +555,7 @@ describe('the review', () => {
     expect(status()).not.toContain('Unknown');
     expect(isOff('Stop rollback…')).toBe(false);
     question();
-    await press('Stop rollback…');
+    await stops('Stop rollback…');
     expect(start.mock.calls[0]![0].request).toMatchObject({ reference: { address: { id: 'checkout' } } });
   });
 
@@ -538,20 +564,22 @@ describe('the review', () => {
     answerPlans(fresh(first), fresh(second));
     const answer = question();
     await show('helm-rollback', { to: 'r3' });
-    await press('Roll back…');
+    await press('Roll back');
     await answer({ status: 'error', code: 'CONFLICT', message: 'It conflicts.', fields: { '/plan': 'Deployment/checkout changed since the plan. Nothing was changed.' } });
     expect(said()).toContain('Refused: Deployment/checkout changed since the plan');
-    expect(isOff('Roll back…')).toBe(true);
+    expect(isOff('Roll back')).toBe(true);
     await press('Plan again');
     expect(said()).toContain('Plan changed: Deployment checkout');
-    expect(isOff('Roll back…')).toBe(false);
+    expect(isOff('Roll back')).toBe(true);
+    await press('Look at the change');
+    expect(isOff('Roll back')).toBe(false);
   });
 
   it('does not say that nothing happened when the answer was lost', async () => {
     answerPlans(fresh(answers.plan()));
     const answer = question();
     await show('helm-rollback', { to: 'r3' });
-    await press('Roll back…');
+    await press('Roll back');
     await answer({ status: 'error', code: 'RESET_REQUIRED', message: 'The connection changed.' });
     expect(said()).toContain('Result unknown: The connection changed');
     expect(said()).not.toContain('Not started');
@@ -560,6 +588,9 @@ describe('the review', () => {
 
   it.each([
     ['the host has no window to ask in', { status: 'error', code: 'UNAVAILABLE', message: 'The confirmation window is unavailable.' }, 'needs the desktop app'],
+    ['the host could not ask', { status: 'error', code: 'CONFIRMATION_UNAVAILABLE', message: 'Omniview could not ask for a confirmation.' }, 'needs the desktop app'],
+    ['Omniview was ending', { status: 'error', code: 'ENDING', message: 'It was ending.' }, 'Omniview or the connection was closing'],
+    ['the host does not allow it, which nobody was asked', { status: 'denied', code: 'FORBIDDEN' } as unknown as ActionOutcome, 'not allowed'],
     ['too many questions are open', { status: 'error', code: 'RESOURCE_LIMIT', message: 'Too many confirmations are waiting.' }, 'too many open questions'],
     ['as many rollbacks run as may', { status: 'error', code: 'CONFLICT', message: 'It conflicts.', fields: { '/busy': 'Omniview runs 8 rollbacks already. Wait until one ends. Nothing was changed, and this plan can still be used.' } }, 'too many running changes'],
     ['the host is too old to let a change go on', { status: 'error', code: 'UNSUPPORTED', message: 'The operation is not supported.' }, 'needs a newer Omniview'],
@@ -567,10 +598,10 @@ describe('the review', () => {
     answerPlans(fresh(answers.plan()));
     const answer = question();
     const { opened } = await show('helm-rollback', { to: 'r3' });
-    await press('Roll back…');
+    await press('Roll back');
     await answer(outcome);
     expect(said()).toContain(`Not started: ${why}`);
-    expect(isOff('Roll back…')).toBe(false);
+    expect(isOff('Roll back')).toBe(false);
     expect(buttons('Plan again')).toHaveLength(0);
     expect(buttons('Open run')).toHaveLength(0);
     expect(opened).toEqual([]);
@@ -578,56 +609,63 @@ describe('the review', () => {
 
   describe('of a plan that deletes data', () => {
     const { planDeletesData: refused, planDeletesDataAccepted: accepted } = runs;
-    const asked = () => call.mock.calls.map(([{ request }]) => (valueToJSON(request.input!) as { readonly deletesData?: boolean }).deletesData);
+    const asked = () => call.mock.calls.map(([{ request }]) => (valueToJSON(request.input!) as { readonly accept?: readonly string[] }).accept);
     async function review(...plans: Parameters<typeof answerPlans>) {
       vi.setSystemTime(Date.parse(refused.made) + 10_000);
       fake.rows[DETAIL] = [record('helm:releases', answers.detailOf(refused.release, [2, 'deployed'], [1, 'superseded']))];
       answerPlans(...plans);
       return show('helm-rollback', { ...refused.release, to: 'r1' });
     }
-    const accept = async () => { await press('Accept data loss…'); await press('Accept'); };
+    const accept = () => tick('Delete the data of');
 
     it('names what is lost, and starts only after a yes of its own', async () => {
       const last = fresh(accepted);
       await review(fresh(refused), last);
-      expect(isOff('Roll back…')).toBe(true);
-      expect(said()).toContain('Rollback deletes PersistentVolumeClaim data');
-      await press('Accept data loss…');
-      expect(document.querySelector('dialog')?.textContent).toContain('PersistentVolumeClaim data');
-      await press('Cancel');
-      expect(asked()).toEqual([undefined]);
+      expect(isOff('Roll back')).toBe(true);
+      expect(said()).toContain('Delete the data ofPersistentVolumeClaim data');
+      expect(tickOf('Delete the data of')?.checked).toBe(false);
       await accept();
-      expect(asked()).toEqual([undefined, true]);
+      expect(asked()).toEqual([undefined, [YES]]);
       expect(start).not.toHaveBeenCalled();
-      expect(said()).toContain('Data loss accepted: PersistentVolumeClaim data');
+      expect(tickOf('Delete the data of')?.checked).toBe(true);
       expect(said()).not.toContain('Plan changed');
       question();
-      await press('Roll back…');
+      await press('Roll back');
       expect(sentTo(start).map(({ input }) => input)).toEqual([(last as { readonly execute?: { readonly input: object } }).execute?.input]);
     });
 
     it('forgets the yes with every other plan', async () => {
       await review(fresh(refused), fresh(accepted), fresh(refused), fresh(accepted), fresh(refused));
       await accept();
-      await press('Undo');
-      expect(isOff('Roll back…')).toBe(true);
       await accept();
-      expect(isOff('Roll back…')).toBe(false);
+      expect(isOff('Roll back')).toBe(true);
+      await accept();
+      expect(isOff('Roll back')).toBe(false);
       const limit = document.querySelector<HTMLInputElement>('input[inputmode="numeric"], input[role="spinbutton"], input[type="number"]')!;
       fireEvent.change(limit, { target: { value: '90' } });
       fireEvent.blur(limit);
       await settle();
-      expect(asked()).toEqual([undefined, true, undefined, true, undefined]);
-      expect(isOff('Roll back…')).toBe(true);
+      expect(asked()).toEqual([undefined, [YES], undefined, [YES], undefined]);
+      expect(isOff('Roll back')).toBe(true);
     });
 
-    it('does not start when the plan came to name more than was accepted', async () => {
-      const more = accepted.checks.map(item => item.id === 'deletesData' ? { ...item, objects: [...item.objects, '/PersistentVolumeClaim//other'] } : item);
-      await review(fresh(refused), fresh({ ...accepted, checks: more }));
+    it.each([
+      ['another object', { objects: ['/PersistentVolumeClaim//other'] }],
+      // The words are the same, but the plugin saw that the object is a new one.
+      ['another object of the same name', {}],
+      ['what nobody can tell', { state: 'unknown' }],
+    ])('takes no yes that was given before the plan was about %s', async (_, now) => {
+      const news = { basis: 'other' }, made = refused.checks.map(item => item.id === 'deletesData' ? { ...item, ...now, accept: 'deletesData@2' } : item);
+      await review(fresh(refused), fresh({ ...refused, ...news, checks: made, options: { ...refused.options, accept: [YES] } }), fresh({ ...accepted, ...news, options: { ...accepted.options, accept: ['deletesData@2'] }, checks: accepted.checks.map(item => item.id === 'deletesData' ? { ...item, ...now, blocks: false, accept: 'deletesData@2' } : item) }));
       await accept();
-      expect(isOff('Roll back…')).toBe(true);
-      expect(said()).toContain('Also deletes PersistentVolumeClaim other');
-      expect(said()).not.toContain('Data loss accepted');
+      const again = () => tickOf('state' in now ? 'maybe more than' : 'Delete the data of');
+      expect([isOff('Roll back'), again()?.checked]).toEqual([true, false]);
+      expect(said()).toContain('Plan changed: loss of data');
+      await press('Look at the change');
+      await tick('state' in now ? 'maybe more than' : 'Delete the data of');
+      // The yes to the plan before is not sent any more.
+      expect(asked()).toEqual([undefined, [YES], ['deletesData@2']]);
+      expect([isOff('Roll back'), again()?.checked]).toEqual([false, true]);
     });
 
     it('asks for the same yes in other words when nobody can tell what goes', async () => {
@@ -636,29 +674,19 @@ describe('the review', () => {
       fake.rows[DETAIL] = [record('helm:releases', answers.detailOf(open.release, [4, 'deployed'], [3, 'superseded']))];
       answerPlans(fresh(open), fresh(agreed));
       await show('helm-rollback', { ...open.release, to: 'r3' });
-      expect(isOff('Roll back…')).toBe(true);
-      expect(said()).toContain('Rollback may delete PersistentVolumeClaim data-db-1');
-      await press('Accept data loss…');
-      expect(document.querySelector('dialog')?.textContent).toContain('May delete more than is listed');
-      expect(document.querySelector('dialog')?.textContent).toContain('PersistentVolumeClaim data-db-1');
-      await press('Accept');
-      expect(asked()).toEqual([undefined, true]);
-      expect(said()).toContain('Data loss accepted');
-      expect(isOff('Roll back…')).toBe(false);
-    });
-
-    it('does not take the yes to a known loss for one that nobody can tell', async () => {
-      const open = accepted.checks.map(item => item.id === 'deletesData' ? { ...item, state: 'unknown' } : item);
-      await review(fresh(refused), fresh({ ...accepted, checks: open }));
-      await accept();
-      expect(isOff('Roll back…')).toBe(true);
-      expect(said()).toContain('May delete more data than accepted');
+      expect(isOff('Roll back')).toBe(true);
+      expect(said()).toContain('Delete data, maybe more thanPersistentVolumeClaim data-db-1');
+      await tick('maybe more than');
+      expect(asked()).toEqual([undefined, [YES]]);
+      expect(tickOf('maybe more than')?.checked).toBe(true);
+      expect(isOff('Roll back')).toBe(false);
     });
 
     it('offers no yes while something else blocks', async () => {
       await review(fresh({ ...refused, checks: [...refused.checks, answers.check('access', 'fail', { blocks: true })] }));
-      expect(rowsIn('Checks to look at').join()).toContain('PersistentVolumeClaim data');
-      expect(buttons('Accept data loss…')).toHaveLength(0);
+      expect(tickOf('Delete the data of')?.getAttribute('aria-disabled')).toBe('true');
+      await tick('Delete the data of');
+      expect(asked()).toEqual([undefined]);
     });
   });
 
@@ -666,11 +694,11 @@ describe('the review', () => {
     answerPlans(fresh(answers.plan()));
     const answer = question();
     await show('helm-rollback', { to: 'r3' });
-    await press('Roll back…');
+    await press('Roll back');
     await answer({ status: 'ok', value: jsonToValue(null), activityId: 'activity-1' } as ActionOutcome);
     expect(said()).toContain('Rollback started');
     expect(said()).not.toMatch(/Rolled back|is deployed|rollback ended/);
-    expect(isOff('Roll back…')).toBe(true);
+    expect(isOff('Roll back')).toBe(true);
     expect(buttons('Open run')).toHaveLength(1);
   });
 
@@ -678,29 +706,126 @@ describe('the review', () => {
     call.mockRejectedValue(rejection('RESOURCE_LIMIT', 'The release has more than 100 hooks.'));
     await show('helm-rollback', { to: 'r3' });
     expect(said()).toContain('No plan: The release has more than 100 hooks');
-    expect(isOff('Roll back…')).toBe(true);
+    expect(isOff('Roll back')).toBe(true);
   });
 
   it('does not take every UNAVAILABLE for that: a plugin can go away in the middle', async () => {
     answerPlans(fresh(answers.plan()));
     const answer = question();
     await show('helm-rollback', { to: 'r3' });
-    await press('Roll back…');
+    await press('Roll back');
     await answer({ status: 'error', code: 'UNAVAILABLE', message: 'The plugin is not available.' });
     expect(said()).not.toContain('Not started');
     expect(said()).toContain('Result unknown');
   });
 
-  it('stops offering a plan that expired, and says when another one is the same', async () => {
-    answerPlans(fresh(answers.plan()), fresh(answers.plan({ expires: '2026-12-23T19:45:00Z' })));
+  it('makes a plan again that expired, and says what is different or that nothing is', async () => {
+    const first = answers.plan();
+    answerPlans(fresh(first), fresh(answers.plan({ expires: '2026-12-23T19:45:00Z' })), fresh(answers.plan({ basis: 'two', digest: 'two', expires: '2026-12-23T20:45:00Z', objects: first.objects.slice(1) })));
     await show('helm-rollback', { to: 'r3' });
-    expect(isOff('Roll back…')).toBe(false);
+    expect(call).toHaveBeenCalledTimes(1);
     await act(async () => { await vi.advanceTimersByTimeAsync(15 * 60_000 + 30_000); });
-    expect(said()).toContain('Plan expired');
-    expect(isOff('Roll back…')).toBe(true);
-    await press('Plan again');
+    expect(call).toHaveBeenCalledTimes(2);
     expect(said()).toContain('Plan unchanged');
-    expect(isOff('Roll back…')).toBe(false);
+    expect(isOff('Roll back')).toBe(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(20 * 60_000 + 30_000); });
+    expect(call).toHaveBeenCalledTimes(3);
+    expect(said()).toContain('Plan changed: Deployment checkout');
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it('goes on saying what changed while plans are made again by themselves', async () => {
+    const first = answers.plan(), other = { basis: 'two', digest: 'two', objects: first.objects.slice(1) };
+    answerPlans(fresh(first), fresh(answers.plan({ ...other, expires: '2026-12-23T19:45:00Z' })), fresh(answers.plan({ ...other, expires: '2026-12-23T20:45:00Z' })));
+    await show('helm-rollback', { to: 'r3' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(15 * 60_000 + 30_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(20 * 60_000 + 30_000); });
+    expect(call).toHaveBeenCalledTimes(3);
+    expect(said()).toContain('Plan changed: Deployment checkout');
+  });
+
+  it('asks for the yes once more when a plan was made again', async () => {
+    const { planDeletesData: refused, planDeletesDataAccepted: accepted } = runs;
+    vi.setSystemTime(Date.parse(refused.made) + 10_000);
+    fake.rows[DETAIL] = [record('helm:releases', answers.detailOf(refused.release, [2, 'deployed'], [1, 'superseded']))];
+    answerPlans(fresh(refused), fresh(accepted), fresh({ ...refused, head: { ...refused.head, revision: 3 } }));
+    await show('helm-rollback', { ...refused.release, to: 'r1' });
+    await tick('Delete the data of');
+    expect(isOff('Roll back')).toBe(false);
+    await tell(DETAIL, answers.detailOf(refused.release, [3, 'deployed'], [2, 'superseded'], [1, 'superseded']));
+    expect(call).toHaveBeenCalledTimes(3);
+    expect([isOff('Roll back'), tickOf('Delete the data of')?.checked]).toEqual([true, false]);
+  });
+
+  it('does not make one plan after another when a plan is over as it comes', async () => {
+    answerPlans(...Array.from({ length: 9 }, () => fresh(answers.plan({ expires: '2026-12-23T19:00:00Z' }))));
+    await show('helm-rollback', { to: 'r3' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60_000); });
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(said()).toContain('Plan expired');
+  });
+
+  describe('the button', () => {
+    const button = () => buttons('Roll back')[0]!, waits = (time: number) => act(async () => { await vi.advanceTimersByTimeAsync(time); });
+    const ready = async () => { answerPlans(fresh(answers.plan()), fresh(answers.plan({ digest: 'two', expires: '2026-12-23T19:45:00Z', head: { ...answers.plan().head, revision: 8, status: 'deployed' } }))); question(); await show('helm-rollback', { to: 'r3' }); };
+
+    it('says where it works', async () => {
+      await ready();
+      expect(wholeName(button())).toBe('Roll back on work / shop');
+    });
+    it('does nothing for the second press of a double press on the page before', async () => {
+      await ready();
+      await waits(300);
+      fireEvent.pointerDown(button()); fireEvent.click(button());
+      expect(start).not.toHaveBeenCalled();
+      await waits(700);
+      fireEvent.pointerDown(button()); fireEvent.click(button()); fireEvent.pointerDown(button()); fireEvent.click(button());
+      expect(start).toHaveBeenCalledTimes(1);
+    });
+    it('does nothing for a press that began before the plan on screen', async () => {
+      await ready();
+      await waits(700);
+      fireEvent.pointerDown(button());
+      await tell(DETAIL, answers.detail([8, 'deployed'], [7, 'failed'], [6, 'superseded'], [3, 'superseded']));
+      expect(call).toHaveBeenCalledTimes(2);
+      await waits(700);
+      fireEvent.click(button());
+      expect(start).not.toHaveBeenCalled();
+      await press('Look at the change');
+      fireEvent.pointerDown(button()); fireEvent.click(button());
+      expect(start).toHaveBeenCalledTimes(1);
+    });
+    it('runs from the keyboard and from a screen reader, and not for a key that is held', async () => {
+      await ready();
+      await waits(700);
+      fireEvent.keyDown(button(), { key: 'Enter', repeat: true }); fireEvent.click(button());
+      expect(start).not.toHaveBeenCalled();
+      fireEvent.click(button());
+      expect(start).toHaveBeenCalledTimes(1);
+      cleanup(); start.mockClear();
+      await ready();
+      await waits(700);
+      fireEvent.keyDown(button(), { key: 'Enter' }); fireEvent.click(button());
+      expect(start).toHaveBeenCalledTimes(1);
+    });
+    it('starts after the clock of the computer was set back', async () => {
+      await ready();
+      await waits(700);
+      vi.setSystemTime(Date.now() - 3_600_000);
+      fireEvent.pointerDown(button()); fireEvent.click(button());
+      await settle();
+      expect(start).toHaveBeenCalledTimes(1);
+    });
+    it('is not what Enter in a field presses, and does not take the focus', async () => {
+      await ready();
+      await waits(700);
+      const limit = document.querySelector<HTMLInputElement>('input[inputmode="numeric"], input[role="spinbutton"], input[type="number"]')!;
+      limit.focus();
+      fireEvent.keyDown(limit, { key: 'Enter' }); fireEvent.keyUp(limit, { key: 'Enter' });
+      await settle();
+      expect(start).not.toHaveBeenCalled();
+      expect([limit.closest('form'), document.activeElement === button()]).toEqual([null, false]);
+    });
   });
 
   it('says that the release changed since the plan was made', async () => {
@@ -708,16 +833,16 @@ describe('the review', () => {
     await show('helm-rollback', { to: 'r3' });
     await tell(DETAIL, answers.detail([8, 'deployed'], [7, 'failed'], [6, 'superseded'], [3, 'superseded']));
     expect(said()).toContain('Plan out of date: r8 is newer');
-    expect(isOff('Roll back…')).toBe(true);
+    expect(isOff('Roll back')).toBe(true);
   });
 
   it('does not take a record that is older than the plan for a change', async () => {
     fake.rows[DETAIL] = [record('helm:releases', answers.detail([6, 'deployed'], [3, 'superseded']))];
     answerPlans(fresh(answers.plan()));
     await show('helm-rollback', { to: 'r3' });
-    expect(isOff('Roll back…')).toBe(false);
+    expect(isOff('Roll back')).toBe(false);
     await tell(DETAIL, answers.detail([7, 'failed'], [6, 'deployed'], [3, 'superseded']));
-    expect(isOff('Roll back…')).toBe(false);
+    expect(isOff('Roll back')).toBe(false);
   });
 
   it('is held in a second window while the run of the first one goes on', async () => {
@@ -725,7 +850,7 @@ describe('the review', () => {
     const { opened } = await show('helm-rollback', { to: 'r3' });
     await tell(RUN, { ...answers.run('running'), plan: 'PLAN-OF-THE-OTHER-WINDOW' });
     expect(said()).toContain('Another run in progress');
-    expect(isOff('Roll back…')).toBe(true);
+    expect(isOff('Roll back')).toBe(true);
     expect(opened).toEqual([]);
   });
 
@@ -738,6 +863,211 @@ describe('the review', () => {
     await act(async () => { deliver(); });
     await settle();
     expect(said()).toContain('Plan changed: Deployment checkout');
+  });
+
+  describe('a plan that took the place of the one on screen', () => {
+    const first = answers.plan(), added = ['x', 'y', 'z'].map(name => ({ ...first.objects[0]!, id: `/ConfigMap//${name}`, kind: 'ConfigMap', name, namespace: 'shop' }));
+    const other = { basis: 'two', digest: 'two', expires: '2026-12-23T23:45:00Z', objects: [...first.objects, ...added] }, later = (time: number) => act(async () => { await vi.advanceTimersByTimeAsync(time); });
+    const click = (name: string) => { const [item] = buttons(name); fireEvent.pointerDown(item!); fireEvent.click(item!); };
+    const marked = () => [...document.querySelectorAll('tr, [role="row"]')].filter(row => row.textContent.includes('New in plan')).map(row => ['x', 'y', 'z'].find(name => row.textContent.includes(`ConfigMap${name}`) || row.textContent.includes(name)));
+
+    it('starts nothing until a person looked at what is new in it, however long they wait', async () => {
+      answerPlans(fresh(first), fresh(answers.plan(other)));
+      question();
+      await show('helm-rollback', { to: 'r3' });
+      await later(15 * 60_000 + 30_000);
+      expect(said()).toContain('Plan changed: ConfigMap x and 2 more');
+      expect(document.querySelector('header')?.textContent).toContain('Plan changed');
+      for (const time of [750, 60_000]) {
+        await later(time);
+        click('Roll back');
+        expect(start).not.toHaveBeenCalled();
+      }
+      expect(marked()).toHaveLength(3);
+      click('Look at the change');
+      await settle();
+      expect(marked()).toHaveLength(3);
+      click('Roll back');
+      expect(start).toHaveBeenCalledTimes(1);
+      const [{ input }] = sentTo(start) as unknown as [{ input: { plan: string } }];
+      expect(input.plan).toBe(`PLAN-${serial}`);
+    });
+
+    it('waits for the look at the first of two as well, and says all that is new since', async () => {
+      answerPlans(fresh(first), fresh(answers.plan({ ...other, expires: '2026-12-23T19:45:00Z', objects: [...first.objects, added[0]!] })), fresh(answers.plan({ ...other, basis: 'three', digest: 'three' })));
+      await show('helm-rollback', { to: 'r3' });
+      await later(15 * 60_000 + 30_000);
+      await later(20 * 60_000 + 30_000);
+      expect(call).toHaveBeenCalledTimes(3);
+      expect(said()).toContain('Plan changed: ConfigMap x and 2 more');
+      expect(isOff('Roll back')).toBe(true);
+    });
+
+    const limited = async (value: string) => { const limit = document.querySelector<HTMLInputElement>('input[inputmode="numeric"], input[role="spinbutton"], input[type="number"]')!; fireEvent.change(limit, { target: { value } }); fireEvent.blur(limit); await settle(); };
+    const stands = () => [call.mock.calls.length, isOff('Roll back'), said().includes('Plan changed: ConfigMap x and 2 more')];
+
+    it('stays news when a person changes an option instead of looking', async () => {
+      const options = (timeoutSeconds: number) => ({ options: { ...first.options, timeoutSeconds } });
+      answerPlans(fresh(first), fresh(answers.plan(other)), fresh(answers.plan({ ...other, digest: 'a', ...options(600) })), fresh(answers.plan({ ...other, digest: 'b', options: { ...options(600).options, onFailure: 'removeCreated' } })));
+      await show('helm-rollback', { to: 'r3' });
+      await later(15 * 60_000 + 30_000);
+      expect(stands()).toEqual([2, true, true]);
+      await limited('10');
+      expect(stands()).toEqual([3, true, true]);
+      fireEvent.change([...document.querySelectorAll('select')].find(item => item.textContent.includes('Delete created objects'))!, { target: { value: 'removeCreated' } });
+      await settle();
+      expect(stands()).toEqual([4, true, true]);
+      await press('Roll back');
+      expect(start).not.toHaveBeenCalled();
+      await press('Look at the change');
+      expect(isOff('Roll back')).toBe(false);
+    });
+
+    it('is news where the cluster changed together with a limit, which changes no object', async () => {
+      const options = (timeoutSeconds: number) => ({ options: { ...first.options, timeoutSeconds } });
+      answerPlans(fresh({ ...first, basis: 'one' }), fresh(answers.plan({ basis: 'one', digest: 'a', ...options(600) })), fresh(answers.plan({ ...other, ...options(900) })));
+      await show('helm-rollback', { to: 'r3' });
+      await limited('10');
+      expect([call.mock.calls.length, isOff('Roll back'), said().includes('Plan changed')]).toEqual([2, false, false]);
+      await limited('15');
+      expect(stands()).toEqual([3, true, true]);
+    });
+
+    it('takes no look that was meant for the plan before it', async () => {
+      answerPlans(fresh(first), fresh(answers.plan({ ...other, expires: '2026-12-23T19:45:00Z' })), fresh(answers.plan({ ...other, basis: 'three', digest: 'three' })));
+      await show('helm-rollback', { to: 'r3' });
+      await later(15 * 60_000 + 30_000);
+      const [look] = buttons('Look at the change');
+      fireEvent.pointerDown(look!);
+      await later(20 * 60_000 + 30_000);
+      expect(call).toHaveBeenCalledTimes(3);
+      fireEvent.click(look!);
+      expect(isOff('Roll back')).toBe(true);
+      await press('Look at the change');
+      expect(isOff('Roll back')).toBe(false);
+    });
+
+    it('is compared only with a plan that was on this review: not with one of the values, of an earlier text or of an earlier visit', async () => {
+      const plan = (basis: string, tag: string, more: object = {}) => upgrades.plan({ basis, digest: basis, expires: '2026-12-23T23:45:00Z', objects: [...upgrades.plan().objects, { ...upgrades.plan().objects[0]!, id: `/ConfigMap//${tag}`, kind: 'ConfigMap', name: tag }], ...more });
+      answerPlans(fresh(plan('empty', 'a')), fresh(plan('typed', 'b')), fresh(plan('retyped', 'c', { expires: '2026-12-23T19:45:00Z' })), fresh(plan('cluster', 'd')));
+      const type = async (text: string) => { fireEvent.change(document.querySelector('textarea[aria-label="Your values"]')!, { target: { value: text } }); await settle(); };
+      const plans = () => call.mock.calls.filter(([{ request }]) => request.action === 'helm.release.upgrade.plan').length, stands = () => [plans(), isOff('Upgrade'), said().includes('Plan changed')];
+      await show('helm-upgrade');
+      await press('Values');
+      expect(plans()).toBe(1);
+      // Typed, and to the review at once: the plan of the values without it is still there as the page opens.
+      await type('tag: one');
+      await press('Review');
+      expect(stands()).toEqual([2, false, false]);
+      fireEvent.click([...document.querySelectorAll('[aria-label="Upgrade steps"] button')].find(item => item.textContent.includes('Values'))!);
+      await settle();
+      await type('tag: two');
+      await press('Review');
+      expect(stands()).toEqual([3, false, false]);
+      await later(40 * 60_000);
+      expect(stands()).toEqual([4, true, true]);
+      expect(said()).toContain('Plan changed: ConfigMap');
+    });
+  });
+
+  describe('of a plan that deletes a definition', () => {
+    const { rollback, rollbackAccepted, rollbackOfTwo, upgrade, upgradeAccepted, upgradeMakesOne } = definitions, plenty = 'Deletes every Widget in the cluster';
+    const field = (word: string) => [...document.querySelectorAll('label')].find(item => item.textContent.startsWith(`Type ${word} to confirm`))?.control as HTMLInputElement | null | undefined;
+    const type = async (word: string, value: string) => { fireEvent.change(field(word)!, { target: { value } }); await settle(); };
+    const open = async (page: 'helm-rollback' | 'helm-upgrade', ...plans: readonly { readonly head: { readonly revision: number } }[]) => {
+      const newest = plans[0]!.head.revision;
+      vi.setSystemTime(Date.parse(rollback.made) + 10_000);
+      fake.rows[DETAIL] = [record('helm:releases', answers.detailOf(rollback.release, ...([[3, 'superseded'], [2, 'superseded'], [1, 'superseded']] as const).filter(([revision]) => revision <= newest).map(([revision, state]) => [revision, revision === newest ? 'deployed' : state] as const)))];
+      fake.rows[RUN] = [];
+      answerPlans(...plans.map(plan => fresh(plan as object)));
+      await show(page, { ...rollback.release, ...(page === 'helm-rollback' ? { to: 'r1' } : {}) });
+      if (page === 'helm-upgrade') { await press('Values'); await press('Review'); }
+    };
+
+    const accepts = () => call.mock.calls.map(([{ request }]) => (valueToJSON(request.input!) as { readonly accept?: readonly string[] }).accept);
+
+    it.each([['Roll back', 'helm-rollback', rollback, rollbackAccepted], ['Upgrade', 'helm-upgrade', upgrade, upgradeAccepted]] as const)('takes its typed name as the one yes, and takes it back with the text: %s', async (verb, page, plan, accepted) => {
+      await open(page, plan, accepted, plan, accepted);
+      expect(rowsIn('Deleted definitions')).toEqual([`widgets.x.test${plenty}`]);
+      expect([ticks().length, said().includes('Delete the data of')]).toEqual([0, false]);
+      for (const wrong of ['w', 'widgets', 'web', 'Widgets.x.test']) {
+        await type('widgets.x.test', wrong);
+        await press(verb);
+      }
+      expect(accepts()).toEqual([undefined]);
+      await type('widgets.x.test', 'widgets.x.test');
+      expect([accepts().at(-1), isOff(verb), field('widgets.x.test')!.value]).toEqual([[YES], false, 'widgets.x.test']);
+      expect(said()).not.toMatch(/Plan (un)?changed/);
+      await type('widgets.x.test', 'widgets.x.tes');
+      expect([accepts().at(-1), isOff(verb)]).toEqual([undefined, true]);
+      await type('widgets.x.test', 'widgets.x.test');
+      expect(isOff(verb)).toBe(false);
+      await enterEverywhere();
+      expect(start).not.toHaveBeenCalled();
+      question();
+      await press(verb);
+      expect(start).toHaveBeenCalledTimes(1);
+    });
+
+    it('is typed again where a person comes back to the review, though the plan has the yes', async () => {
+      await open('helm-upgrade', upgrade, upgradeAccepted);
+      await type('widgets.x.test', 'widgets.x.test');
+      expect(isOff('Upgrade')).toBe(false);
+      fireEvent.click([...document.querySelectorAll('[aria-label="Upgrade steps"] button')].find(item => item.textContent.includes('Values'))!);
+      await settle();
+      await press('Review');
+      expect([field('widgets.x.test')!.value, isOff('Upgrade')]).toEqual(['', true]);
+      await type('widgets.x.test', 'wrong');
+      await press('Upgrade');
+      expect(start).not.toHaveBeenCalled();
+      await type('widgets.x.test', 'widgets.x.test');
+      expect(isOff('Upgrade')).toBe(false);
+    });
+
+    it('is typed again where the plan that has the yes is about something else', async () => {
+      await open('helm-rollback', rollback, { ...rollbackAccepted, basis: 'other' });
+      await type('widgets.x.test', 'widgets.x.test');
+      await press('Look at the change');
+      expect([field('widgets.x.test')!.value, isOff('Roll back')]).toEqual(['', true]);
+    });
+
+    it('is asked for once more when the plan was made again', async () => {
+      await open('helm-rollback', rollback, rollbackAccepted, { ...rollback, expires: '2026-12-24T18:15:00Z' });
+      await type('widgets.x.test', 'widgets.x.test');
+      expect(isOff('Roll back')).toBe(false);
+      await act(async () => { await vi.advanceTimersByTimeAsync(16 * 60_000); });
+      expect([call.mock.calls.length, field('widgets.x.test')!.value, isOff('Roll back')]).toEqual([3, '', true]);
+    });
+
+    it('keeps the tick of what else goes, without the definition, and needs both', async () => {
+      const claim = '/PersistentVolumeClaim//data', more = <T extends typeof rollback | typeof rollbackAccepted>(plan: T) => ({ ...plan, basis: 'more', checks: plan.checks.map(item => item.id === 'deletesData' ? { ...item, objects: [...item.objects, claim] } : item) });
+      await open('helm-rollback', more(rollback), more(rollbackAccepted));
+      expect(rowsIn('Delete the data of')).toEqual(['PersistentVolumeClaim data']);
+      await tick('Delete the data of');
+      expect(isOff('Roll back')).toBe(true);
+      await type('widgets.x.test', 'widgets.x.test');
+      expect(isOff('Roll back')).toBe(false);
+    });
+
+    it('takes the number of several', async () => {
+      await open('helm-rollback', { ...rollbackOfTwo, ready: false, execute: undefined, options: rollback.options, checks: rollbackOfTwo.checks.map(item => item.id === 'deletesData' ? { ...item, state: 'fail', blocks: true } : item) } as unknown as typeof rollback, rollbackOfTwo);
+      expect(rowsIn('Deleted definitions')).toHaveLength(2);
+      expect(isOff('Roll back')).toBe(true);
+      await type('2', '2');
+      expect(isOff('Roll back')).toBe(false);
+    });
+
+    it('says before an upgrade what the rollback after its failure deletes, and takes the tick for that', async () => {
+      await open('helm-upgrade', upgradeMakesOne);
+      expect(rowsIn('Delete the data of')).toEqual([`CustomResourceDefinition widgets.x.test (on rollback)${plenty}`]);
+      expect([field('widgets.x.test'), isOff('Upgrade')]).toEqual([undefined, false]);
+    });
+
+    it('says of a rollback that takes away what it made which definition goes when it fails', async () => {
+      await open('helm-rollback', { ...rollback, ready: true, execute: rollbackAccepted.execute, checks: rollback.checks.filter(({ id }) => id !== 'deletesData'), options: { ...rollback.options, onFailure: 'removeCreated' }, objects: rollback.objects.map(item => ({ ...item, action: item.kind === 'CustomResourceDefinition' ? 'create' : item.action })) } as unknown as typeof rollback);
+      expect(rowsIn('Definitions deleted after a failure')).toEqual([`widgets.x.test${plenty}`]);
+      expect(isOff('Roll back')).toBe(false);
+    });
   });
 
   it('calls a plan the same whose chart only drew other names and passwords', () => {
@@ -753,7 +1083,7 @@ describe('the review', () => {
     await show('helm-rollback', { to: 'r3' });
     fake.connection = 'disconnected';
     await act(async () => { deliver(); });
-    expect(isOff('Roll back…')).toBe(true);
+    expect(isOff('Roll back')).toBe(true);
     expect(said()).toContain('Not connected');
   });
 
@@ -762,9 +1092,9 @@ describe('the review', () => {
     await show('helm-rollback', { to: 'r3' });
     await tell(DETAIL, undefined, { phase: 'ready', coverage: 'unknown' });
     expect(said()).toContain('Cluster not responding');
-    expect(isOff('Roll back…')).toBe(true);
+    expect(isOff('Roll back')).toBe(true);
     await tell(DETAIL, undefined);
-    expect(isOff('Roll back…')).toBe(false);
+    expect(isOff('Roll back')).toBe(false);
   });
 });
 
@@ -811,7 +1141,7 @@ describe('the run', () => {
   it('asks for a stop on the run itself, says that it was asked for only when the run does, and then what was applied', async () => {
     await open(runs.applying, pending);
     const answer = question();
-    await press('Stop rollback…');
+    await stops('Stop rollback…');
     expect(sentTo(start)).toEqual([{ action: 'helm.run.stop', type: 'helm:runs', input: { run: runs.applying.run } }]);
     expect(status()).not.toContain('Stop requested');
     await tell(RUN, { ...runs.applying, state: 'stopping', text: runs.stopping.text, stop: runs.stopping.stop });
@@ -849,7 +1179,7 @@ describe('the run', () => {
     for (const [index, [outcome, line]] of outcomes.entries()) {
       await open({ ...runs.waiting, run: `RUN-${index}` } as Told, pending);
       const answer = question();
-      await press('Stop rollback…');
+      await stops('Stop rollback…');
       await answer(outcome);
       expect(status()).toContain(line);
       expect(isOff('Stop rollback…')).toBe(outcome.status === 'denied');
@@ -915,8 +1245,8 @@ describe('the run', () => {
   });
 
   it.each([
-    ['helm-rollback', 'Roll back…', { ...answers.plan(), plan: 'PLAN-REFUSED-ROLLBACK' }, { to: 'r3' }],
-    ['helm-uninstall', 'Uninstall…', { ...gone.plan, plan: 'PLAN-REFUSED-UNINSTALL', expires: '2026-12-23T19:25:00Z' }, {}],
+    ['helm-rollback', 'Roll back', { ...answers.plan(), plan: 'PLAN-REFUSED-ROLLBACK' }, { to: 'r3' }],
+    ['helm-uninstall', 'Uninstall', { ...gone.plan, plan: 'PLAN-REFUSED-UNINSTALL', expires: '2026-12-23T19:25:00Z' }, {}],
   ] as const)('leads from %s to the run also when that refused the plan', async (page, start, plan, params) => {
     const release = plan.release, refused = { ...runs.refused, metadata: release, plan: plan.plan };
     vi.setSystemTime(Date.parse('2026-12-23T19:10:10Z'));
@@ -940,10 +1270,35 @@ describe('the run', () => {
     expect(opened.at(-1)).toEqual({ page: 'helm-rollback', params: { ...runs.refused.metadata, to: 'r1' } });
   });
 
+  it('says what a stop leaves behind, and stops at once while nothing was changed', async () => {
+    await open({ ...runs.waiting, run: 'RUN-LEAVES' }, pending);
+    question();
+    await press('Stop rollback…');
+    expect(dialogTitle()).toBe('Stop rollback');
+    expect(drawnIn(document.querySelector('dialog'))).toContain('4 of 4 objects applied, and nothing is rolled back');
+    expect(document.activeElement?.textContent).toBe('Cancel');
+    // It has no field, and Enter is on the safe answer.
+    expect(await enterEverywhere(document.querySelector('dialog')!)).toBe(0);
+    await press('Cancel');
+    await press('Stop rollback…');
+    // The second press of a double press lands on the dialog.
+    fireEvent.click(buttons('Stop')[0]!);
+    expect(start).not.toHaveBeenCalled();
+    await press('Stop');
+    expect(start).toHaveBeenCalledTimes(1);
+    cleanup(); start.mockClear();
+    const steps = runs.waiting.steps.map(step => step.kind === 'check' ? { ...step, state: 'active', result: '', ended: '' } : { ...step, state: 'queued', result: '', started: '', ended: '' });
+    await open({ ...runs.waiting, run: 'RUN-CHECKING', state: 'checking', phase: 'check', waiting: null, record: null, steps } as unknown as Told, [[2, 'deployed'], [1, 'superseded']]);
+    question();
+    await press('Stop rollback');
+    expect(document.querySelector('dialog')).toBeNull();
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
   it('shows the success of a run for which the stop came too late', async () => {
     await open(runs.waiting, pending);
     const answer = question();
-    await press('Stop rollback…');
+    await stops('Stop rollback…');
     await answer({ status: 'ok', value: jsonToValue({ state: 'stopping' }) });
     expect(status()).toContain('Stop sent');
     expect(said()).not.toContain('Stopped');
@@ -1185,7 +1540,7 @@ describe('the recovery', () => {
     answerPlans(answers.recovery());
     await show('helm-recovery');
     expect(sentTo(call as unknown as typeof start)).toEqual([{ action: 'helm.release.recovery.plan', type: 'helm:releases', input: { storage: 'secret' } }]);
-    for (const line of ['Other clientsUnknown', 'Clienthelm', 'Job checkout-restore', 'r8 Pending rollback', 'r6 deployed']) expect(said()).toContain(line);
+    for (const line of ['Only whenNo helm command still works on this release', 'Clienthelm', 'Job checkout-restore', 'r8 Pending rollback', 'r6 deployed']) expect(said()).toContain(line);
     expect(rowsIn('Checks to look at')).toHaveLength(1);
   });
 
@@ -1194,7 +1549,7 @@ describe('the recovery', () => {
     answerPlans(plan);
     question();
     const { opened } = await show('helm-recovery');
-    await press('Mark r8 as failed…');
+    await press('Mark r8 as failed');
     expect(sentTo(start)).toEqual([{ action: 'helm.release.recover', type: 'helm:releases', input: (plan as unknown as { execute: { input: object } }).execute.input }]);
     expect(said()).not.toContain('marked as failed');
     await tell(DETAIL, answers.detail([8, 'failed'], [6, 'deployed']));
@@ -1203,13 +1558,27 @@ describe('the recovery', () => {
     expect(opened.at(-1)).toEqual({ page: 'helm-rollback', params: { ...answers.release, to: 'r6' } });
   });
 
+  it('marks no record that changed after a person read it, until they looked', async () => {
+    answerPlans(fresh(answers.recovery()), fresh({ ...answers.recovery(), digest: 'two', expires: '2027-12-23T00:00:00Z', lastWrite: '2026-12-23T19:11:00Z' }));
+    question();
+    await show('helm-recovery');
+    await act(async () => { await vi.advanceTimersByTimeAsync(16 * 60_000); });
+    expect(call).toHaveBeenCalledTimes(2);
+    expect(said()).toContain('Plan changed: last write');
+    await press('Mark r8 as failed');
+    expect(start).not.toHaveBeenCalled();
+    await press('Look at the change');
+    await press('Mark r8 as failed');
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
   it('is blocked while a run of Omniview holds the release', async () => {
     fake.rows[RUN] = [record('helm:runs', answers.run('running'))];
     answerPlans(answers.recovery());
     await show('helm-recovery');
     expect(said()).toContain('Run in progress');
     expect(buttons('Open run')).toHaveLength(1);
-    expect(isOff('Mark r8 as failed…')).toBe(true);
+    expect(isOff('Mark r8 as failed')).toBe(true);
   });
 });
 
@@ -1475,7 +1844,7 @@ describe('an upgrade and an install', () => {
       await press('Review');
       expect(said()).toContain('Chart limits');
       expect(said()).toContain('ChangesUnknown');
-      expect(isOff('Upgrade…')).toBe(true);
+      expect(isOff('Upgrade')).toBe(true);
     });
 
     it('says where the schema refuses a value, and that nothing was compared', async () => {
@@ -1491,7 +1860,7 @@ describe('an upgrade and an install', () => {
       expect(said()).toContain('3 problems');
       expect(said()).toContain('ChangesUnknown');
       expect(said()).not.toContain('No object changes');
-      expect(isOff('Upgrade…')).toBe(true);
+      expect(isOff('Upgrade')).toBe(true);
       await press('Open values');
       expect(editor().value).toContain('tag: 3');
     });
@@ -1542,7 +1911,7 @@ describe('an upgrade and an install', () => {
     }
 
     it('asks about a new plan after a declined question, and says how long to wait where the host asks nobody', async () => {
-      await declined(() => review(upgrades.plan()), 'Upgrade…');
+      await declined(() => review(upgrades.plan()), 'Upgrade');
     });
 
     it('says that it rolls back only what was changed', async () => {
@@ -1591,22 +1960,32 @@ describe('an upgrade and an install', () => {
       expect(buttons('Stored text of Job checkout-migrate in r6')).toHaveLength(0);
     });
 
+    it('is started by no Enter in a field of any step', async () => {
+      serve(fresh(stored()));
+      await show('helm-upgrade');
+      await enterEverywhere();
+      await press('Values');
+      expect(await enterEverywhere()).toBeGreaterThan(0);
+      await press('Review');
+      expect(isOff('Upgrade')).toBe(false);
+      expect(await enterEverywhere()).toBeGreaterThan(0);
+      expect(start).not.toHaveBeenCalled();
+    });
+
     it('says what a failure leads to, and what the rollback after it loses', async () => {
       const back = { to: 6, result: 9, hooks: [], deletesData: ['/PersistentVolumeClaim//new'], deletesDataOpen: [], text: 'It is planned when the upgrade failed.' };
       const lossy = (more: object) => stored({ options: { wait: 'workloads', timeoutSeconds: 300, onFailure: 'rollback' }, rollback: back, ...more });
-      serve(fresh({ ...lossy({ ready: false, checks: [upgrades.check('deletesData', 'fail', { blocks: true, objects: ['/PersistentVolumeClaim//old', '/PersistentVolumeClaim//new'] })] }), execute: undefined }),
-        fresh(lossy({ options: { wait: 'workloads', timeoutSeconds: 300, onFailure: 'rollback', deletesData: true }, checks: [upgrades.check('deletesData', 'pass', { objects: ['/PersistentVolumeClaim//old', '/PersistentVolumeClaim//new'] })] })));
+      serve(fresh({ ...lossy({ ready: false, checks: [upgrades.check('deletesData', 'fail', { blocks: true, accept: YES, objects: ['/PersistentVolumeClaim//old', '/PersistentVolumeClaim//new'] })] }), execute: undefined }),
+        fresh(lossy({ options: { wait: 'workloads', timeoutSeconds: 300, onFailure: 'rollback', deletesData: true, accept: [YES] }, checks: [upgrades.check('deletesData', 'pass', { accept: YES, objects: ['/PersistentVolumeClaim//old', '/PersistentVolumeClaim//new'] })] })));
       await show('helm-upgrade', { fail: 'rollback' });
       await press('Values');
       await press('Review');
       expect(planned()[0]).toMatchObject({ onFailure: 'rollback' });
-      expect(said()).toContain('Upgrade or rollback deletes PersistentVolumeClaim old and 1 more');
-      expect(isOff('Upgrade…')).toBe(true);
-      await press('Accept data loss…');
-      expect(rowsIn('Data that is lost')).toEqual(['PersistentVolumeClaim old', 'PersistentVolumeClaim newOn rollback']);
-      await press('Accept');
-      expect(planned().at(-1)).toMatchObject({ deletesData: true });
-      expect(isOff('Upgrade…')).toBe(false);
+      expect(said()).toContain('Delete the data ofPersistentVolumeClaim oldPersistentVolumeClaim new (on rollback)');
+      expect(isOff('Upgrade')).toBe(true);
+      await tick('Delete the data of');
+      expect(planned().at(-1)).toMatchObject({ accept: [YES] });
+      expect(isOff('Upgrade')).toBe(false);
     });
 
     it('does not take a rollback that it cannot read for none', () => {
@@ -1622,7 +2001,7 @@ describe('an upgrade and an install', () => {
       const { opened } = await show('helm-upgrade');
       await press('Values');
       await press('Review');
-      await press('Upgrade…');
+      await press('Upgrade');
       expect(sentTo(start)).toEqual([{ action: 'helm.release.upgrade', type: 'helm:releases', input: (plan as unknown as { execute: { input: object } }).execute.input }]);
       await tell(RUN, { ...upgrades.run('checking'), plan: plan.plan });
       expect(opened).toEqual([]);
@@ -1638,7 +2017,7 @@ describe('an upgrade and an install', () => {
       await press('Values');
       await type(TYPED);
       await press('Review');
-      await press('Upgrade…');
+      await press('Upgrade');
       await tell(RUN, { ...upgrades.run('refused', { ended: '2026-12-23T19:10:09Z', outcome: { code: 'planDiffers', text: 'It differs.', applied: 0, notApplied: 2, unknown: 0, stillRunning: [], notReady: [], rolledBack: 'no' }, record: null }), plan: plan.plan });
       await answer({ status: 'error', code: 'CONFLICT', message: 'x', fields: { '/plan': 'Deployment/checkout changed since the plan. Nothing was changed.' } });
       expect(opened).toEqual([]);
@@ -1656,7 +2035,7 @@ describe('an upgrade and an install', () => {
       await press('Values');
       await type(TYPED);
       await press('Review');
-      await press('Upgrade…');
+      await press('Upgrade');
       await answer({ status: 'ok', output: {} });
       await tell(RUN, { ...upgrades.run('refused', { ended: '2026-12-23T19:10:09Z', outcome: { code: 'planDiffers', text: 'Secret/checkout-key changed since the plan was made. Nothing was changed.', applied: 0, notApplied: 2, unknown: 0, stillRunning: [], notReady: [], rolledBack: 'no' }, record: null }), plan: plan.plan });
       expect(opened).toEqual([]);
@@ -1675,7 +2054,7 @@ describe('an upgrade and an install', () => {
       await press('Values');
       await type(TYPED);
       await press('Review');
-      await press('Upgrade…');
+      await press('Upgrade');
       cleanup();
       fake.rows[DETAIL] = [record('helm:releases', answers.detail([8, 'failed'], [6, 'deployed']))];
       fake.rows[RUN] = [record('helm:runs', { ...upgrades.rolledBack('succeeded', { run: 'RUN-AGAIN' }), metadata })];
@@ -1694,7 +2073,7 @@ describe('an upgrade and an install', () => {
     it('says that nothing was started where the host has no window to ask in', async () => {
       const page = review(stored());
       const { opened } = await page, answer = question();
-      await press('Upgrade…');
+      await press('Upgrade');
       await answer({ status: 'error', code: 'UNAVAILABLE', message: 'The confirmation window is unavailable.' });
       expect(said()).toContain('Not started: needs the desktop app');
       expect(opened).toEqual([]);
@@ -1715,7 +2094,7 @@ describe('an upgrade and an install', () => {
       expect(said()).toContain('Pre-upgrade');
       expect(said()).not.toContain('rollback');
       question();
-      await press('Stop upgrade…');
+      await stops('Stop upgrade…');
       expect(sentTo(start)).toEqual([{ action: 'helm.run.stop', type: 'helm:runs', input: { run: 'RUN-ONE' } }]);
     });
 
@@ -1752,7 +2131,7 @@ describe('an upgrade and an install', () => {
       expect(said()).toContain('Pre-upgrade');
       expect(said()).not.toContain('Pre-rollback');
       question();
-      await press('Stop upgrade…');
+      await stops('Stop upgrade…');
       expect(sentTo(start)).toEqual([{ action: 'helm.run.stop', type: 'helm:runs', input: { run: 'RUN-TWO' } }]);
       expect(buttons('Stop rollback…')).toHaveLength(0);
     });
@@ -1884,9 +2263,22 @@ describe('an upgrade and an install', () => {
       return page;
     }
 
+    it('is started by no Enter in a field of any step', async () => {
+      const at = await show('helm-install');
+      expect(await enterEverywhere()).toBeGreaterThan(0);
+      cleanup();
+      await values(fresh(installs.plan()));
+      expect(await enterEverywhere()).toBeGreaterThan(2);
+      await press('Review');
+      expect(isOff('Install')).toBe(false);
+      expect(await enterEverywhere()).toBeGreaterThan(0);
+      expect(start).not.toHaveBeenCalled();
+      expect(at.opened).toEqual([]);
+    });
+
     it('asks about the plan of another release after a declined question, and says how long to wait where the host asks nobody', async () => {
       const { plan } = installed, names = ['one', 'two'];
-      await declined(async () => { await openReal({ ...plan, release: { ...plan.release, name: names.shift()! } }); await press('Review'); }, 'Install…');
+      await declined(async () => { await openReal({ ...plan, release: { ...plan.release, name: names.shift()! } }); await press('Review'); }, 'Install');
     });
 
     it('says of definitions that were left out that they were skipped', async () => {
@@ -2010,7 +2402,7 @@ describe('an upgrade and an install', () => {
       expect(opened.at(-1)).toEqual({ page, params: plan.release });
       await press('Review');
       expect(said()).toContain(`Release name · ${word}`);
-      expect(isOff('Install…')).toBe(true);
+      expect(isOff('Install')).toBe(true);
     });
 
     it('makes a missing namespace a choice, in the values and in the review', async () => {
@@ -2022,7 +2414,7 @@ describe('an upgrade and an install', () => {
       expect(inputs().at(-1)).toMatchObject({ createNamespace: true });
       expect(said()).not.toContain('Missing');
       await press('Review');
-      expect(isOff('Install…')).toBe(false);
+      expect(isOff('Install')).toBe(false);
       // Nothing could be tried in a namespace that is not there. That is not known, and not refused.
       expect(document.querySelectorAll('tbody [aria-label^="Not tried"]')).toHaveLength(installed.planNewNamespace.objects.length);
       cleanup();
@@ -2079,7 +2471,7 @@ describe('an upgrade and an install', () => {
       await press('Review');
       expect(said()).toContain('ConfigMap web-config exists');
       expect(document.querySelector('tbody [aria-label^="Exists already"]')).not.toBeNull();
-      expect(isOff('Install…')).toBe(true);
+      expect(isOff('Install')).toBe(true);
     });
 
     it('shows the text of a new object, which only the plan has', async () => {
@@ -2096,9 +2488,7 @@ describe('an upgrade and an install', () => {
       await press('Review');
       expect(rowsIn('CRDs')).toEqual(['things.example.com']);
       expect(rowsIn('Kept on uninstall')).toEqual(['CustomResourceDefinition things.example.com']);
-      expect(said()).toContain('Uninstall may delete Thing one');
-      expect(said()).not.toContain('Install or uninstall');
-      expect(buttons('Accept data loss…')).toHaveLength(1);
+      expect(said()).toContain('Delete data, maybe more thanThing one (on uninstall)');
       await flip('Install CRDs');
       expect(params()).toMatchObject({ crds: 'skip' });
       expect(inputs().at(-1)).toMatchObject({ skipCrds: true });
@@ -2115,7 +2505,7 @@ describe('an upgrade and an install', () => {
       const plan = fresh(installs.plan()) as ReturnType<typeof installs.plan>;
       const { opened } = await review(plan);
       question();
-      await press('Install…');
+      await press('Install');
       expect(start.mock.calls[0]![0].request).toMatchObject({ action: 'helm.release.install', typeTarget: { type: 'helm:releases' } });
       expect(valueToJSON(start.mock.calls[0]![0].request.input!)).toEqual(plan.execute.input);
       await tell(RUN, { ...installed.waiting, metadata: answers.release, plan: plan.plan });
@@ -2254,21 +2644,166 @@ describe('an uninstall', () => {
     const items = await menuOf();
     expect(items.at(-1)?.textContent).toBe(label);
     expect(items.map(item => item.textContent).filter(text => /test/i.test(text))).toEqual([]);
+    answerPlans(gone.plan);
     fireEvent.click(items.at(-1)!);
     await settle();
-    expect(opened).toEqual([{ page: 'helm-uninstall', params: answers.release }]);
+    expect(dialogTitle()).toBe(`${label.slice(0, -1).replace('history', 'history of')} checkout`);
+    expect(opened).toEqual([]);
   });
 
   it.each(['failed', 'pending-install'])('stands in sight on an install that is %s, which has no way back', async state => {
     fake.rows[DETAIL] = [record('helm:releases', answers.detail([1, state]))];
     fake.rows[RUN] = [];
+    answerPlans(gone.plan);
     const { opened } = await show('helm-release');
     await press('Uninstall…');
-    expect(opened.at(-1)).toEqual({ page: 'helm-uninstall', params: answers.release });
+    expect([dialogTitle(), opened]).toEqual(['Uninstall checkout', []]);
   });
 
   it('asks about a new plan after a declined question, and says how long to wait where the host asks nobody', async () => {
-    await declined(() => review(gone.plan), 'Uninstall…');
+    await declined(() => review(gone.plan), 'Uninstall');
+  });
+
+  describe('the dialog', () => {
+    const open = async (plan: object, more: object[] = [], params = {}) => {
+      const { release, made, head } = gone.plan;
+      vi.setSystemTime(Date.parse(made) + 10_000);
+      fake.rows[DETAIL] = [record('helm:releases', answers.detailOf(release, [head.revision, 'deployed']))];
+      fake.rows[RUN] = [];
+      answerPlans(plan, ...more);
+      const page = await show('helm-release', { ...release, ...params });
+      await press('More actions for web');
+      fireEvent.click([...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.includes('Uninstall…'))!);
+      await settle();
+      return page;
+    };
+    const text = () => drawnIn(document.querySelector('dialog'));
+
+    it('names the release, the cluster, what goes and what stays, and asks once', async () => {
+      const plan = fresh({ ...gone.plan, warnings: [...gone.plan.warnings, ...gone.planClaimsStay.warnings] }) as typeof gone.plan;
+      const { opened } = await open(plan);
+      expect(dialogTitle()).toBe('Uninstall web');
+      expect(text()).toContain(`work / ${gone.plan.release.namespace}`);
+      expect(text()).toContain('Deletes 3 objects and 2 revisions, keeps 2 volumes');
+      expect(document.activeElement?.textContent).toBe('Cancel');
+      expect(sentTo(call as unknown as typeof start).at(-1)?.input).toEqual({ keepHistory: false, skipHooks: false, timeoutSeconds: 300, storage: 'secret' });
+      question();
+      await press('Uninstall');
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(valueToJSON(start.mock.calls[0]![0].request.input!)).toMatchObject({ plan: plan.plan });
+      await tell(RUN, { ...gone.uninstalled, metadata: gone.plan.release, plan: plan.plan } as Real);
+      expect(opened).toEqual([{ page: 'helm-run', params: { ...gone.plan.release, plan: plan.plan } }]);
+      expect(document.querySelector('dialog')).toBeNull();
+    });
+
+    it('is off until the loss of data is ticked', async () => {
+      const go = fresh(gone.planClaimsGo), yes = fresh({ ...gone.planClaimsGo, ready: true, options: { ...gone.planClaimsGo.options, deletesData: true, accept: [YES] }, checks: gone.planClaimsGo.checks.map(item => item.id === 'deletesData' ? { ...item, state: 'pass', blocks: false } : item), execute: gone.plan.execute });
+      const here = { release: gone.plan.release, head: gone.plan.head, expires: gone.plan.expires };
+      await open({ ...go, ...here }, [{ ...yes, ...here }]);
+      expect(isOff('Uninstall')).toBe(true);
+      expect(rowsIn('Delete the data of')).toEqual(['StatefulSet db', 'PersistentVolumeClaim data-db-0', 'PersistentVolumeClaim data-db-1']);
+      await tick('Delete the data of');
+      expect(isOff('Uninstall')).toBe(false);
+      expect(start).not.toHaveBeenCalled();
+    });
+
+    const here = { release: gone.plan.release, head: gone.plan.head, expires: gone.plan.expires };
+    it.each([
+      ['runs its hooks', gone.planHook, ['Runs 1 hook']],
+      ['leaves what others made', gone.planOthers, ['Leaves 1 object of others']],
+      ['has its name in the other store too', gone.planOtherStore, ['Leaves 3 objects of others', 'Same name in ConfigMaps too']],
+    ])('says that an uninstall %s', async (_, plan, lines) => {
+      await open(fresh({ ...plan, ...here }));
+      for (const line of lines) expect(text()).toContain(line);
+      expect(isOff('Uninstall')).toBe(false);
+    });
+
+    it('leads to the review instead of a start where a plan says more than fits, or what it has no words for', async () => {
+      const many = Array.from({ length: 9 }, (_, i) => `/PersistentVolumeClaim//data-${i}`), check = (id: string, more = {}) => ({ ...answers.check(id, 'fail', { blocks: false, title: 'Something new' }), ...more });
+      const plans = [
+        { ...gone.planOtherStore, hooks: gone.planHook.hooks },
+        { ...gone.plan, checks: [...gone.plan.checks, check('brandNew')] },
+        { ...gone.plan, warnings: [{ id: 'brandNew', title: 'Something new', text: 'Something new.', objects: [] }] },
+        { ...gone.planClaimsGo, checks: gone.planClaimsGo.checks.map(item => item.id === 'deletesData' ? { ...item, objects: many } : item) },
+      ];
+      for (const plan of plans) {
+        const { opened } = await open(fresh({ ...plan, ...here }));
+        expect(buttons('Uninstall')).toHaveLength(0);
+        expect(ticks()).toEqual([]);
+        await press('Review…');
+        expect(opened).toEqual([{ page: 'helm-uninstall', params: gone.plan.release }]);
+        cleanup();
+      }
+      expect(start).not.toHaveBeenCalled();
+    });
+
+    it('says what a plan that was made again changed, drops the ticks and takes no press that began before', async () => {
+      const yes = { ...gone.planClaimsGo, ...here, ready: true, options: { ...gone.planClaimsGo.options, deletesData: true, accept: [YES] }, checks: gone.planClaimsGo.checks.map(item => item.id === 'deletesData' ? { ...item, state: 'pass', blocks: false } : item), execute: gone.plan.execute };
+      const more = { ...gone.planClaimsGo, ...here, digest: 'more', basis: 'more', expires: '2027-12-24T00:00:00Z', objects: [...gone.planClaimsGo.objects, ...['x', 'y'].map(name => ({ ...gone.plan.objects[0]!, id: `/ConfigMap//${name}`, name }))] };
+      await open(fresh({ ...gone.planClaimsGo, ...here }), [fresh(yes), fresh(more)]);
+      await tick('Delete the data of');
+      expect(text()).not.toContain('Plan changed');
+      expect(isOff('Uninstall')).toBe(false);
+      await act(async () => { vi.setSystemTime(Date.parse(here.expires) + 1000); await vi.advanceTimersByTimeAsync(31_000); });
+      await settle();
+      expect(text()).toContain('Deletes 6 objects');
+      expect(text()).toContain('Plan changed: ConfigMap x and 1 more');
+      expect([tickOf('Delete the data of')?.checked, isOff('Uninstall')]).toEqual([false, true]);
+      expect(start).not.toHaveBeenCalled();
+    });
+
+    it('names what a plan that was made again deletes besides, and starts it only after a look', async () => {
+      const more = (count: number) => fresh({ ...gone.plan, digest: 'more', basis: 'more', expires: '2027-12-24T00:00:00Z', objects: [...gone.plan.objects, ...Array.from({ length: count }, (_, i) => ({ ...gone.plan.objects[0]!, id: `/ConfigMap//x${i}`, name: `x${i}` }))] });
+      const expire = () => act(async () => { vi.setSystemTime(Date.parse(gone.plan.expires) + 1000); await vi.advanceTimersByTimeAsync(31_000); });
+      await open(fresh(gone.plan), [more(2)]);
+      await expire();
+      expect(rowsIn('New in this plan')).toHaveLength(2);
+      question();
+      await press('Uninstall');
+      expect(start).not.toHaveBeenCalled();
+      await press('Look at the change');
+      await press('Uninstall');
+      expect(start).toHaveBeenCalledTimes(1);
+      cleanup();
+      // More than one question can hold is for the review.
+      await open(fresh(gone.plan), [more(9)]);
+      await expire();
+      expect([buttons('Uninstall').length, buttons('Review…').length]).toEqual([0, 1]);
+    });
+
+    it('says that the host was told no, and when to ask again', async () => {
+      await open(fresh(gone.plan));
+      const answer = question();
+      await press('Uninstall');
+      await answer({ status: 'denied' });
+      expect(text()).toContain('Not approved');
+      expect(text()).toContain('Ask again in 30 s');
+      expect(isOff('Uninstall')).toBe(true);
+      await act(async () => { await vi.advanceTimersByTimeAsync(31_000); });
+      expect(text()).not.toContain('Not approved');
+      expect(isOff('Uninstall')).toBe(false);
+    });
+
+    it('is started by no Enter in a tick, only by its button', async () => {
+      const yes = fresh({ ...gone.planClaimsGo, ...here, ready: true, options: { ...gone.planClaimsGo.options, deletesData: true, accept: [YES] }, checks: gone.planClaimsGo.checks.map(item => item.id === 'deletesData' ? { ...item, state: 'pass', blocks: false } : item), execute: gone.plan.execute });
+      await open(fresh({ ...gone.planClaimsGo, ...here }), [yes]);
+      await tick('Delete the data of');
+      expect(isOff('Uninstall')).toBe(false);
+      expect(await enterEverywhere(document.querySelector('dialog')!)).toBe(1);
+      expect(start).not.toHaveBeenCalled();
+    });
+
+    it('goes away without a word, and leads to everything that the plan says', async () => {
+      const { opened } = await open(fresh(gone.plan));
+      await press('Details');
+      expect(opened).toEqual([{ page: 'helm-uninstall', params: gone.plan.release }]);
+      expect(document.querySelector('dialog')).toBeNull();
+      cleanup();
+      await open(fresh(gone.plan));
+      await press('Cancel');
+      expect(document.querySelector('dialog')).toBeNull();
+      expect(start).not.toHaveBeenCalled();
+    });
   });
 
   it('asks for a plan that starts nothing, marks everything as deleted, and starts exactly what the plan says', async () => {
@@ -2280,7 +2815,7 @@ describe('an uninstall', () => {
     expect(said()).not.toContain('Wait for');
     expect(said()).not.toContain('On failure');
     question();
-    await press('Uninstall…');
+    await press('Uninstall');
     const { request } = start.mock.calls[0]![0];
     expect(request.action).toBe('helm.release.uninstall');
     expect(valueToJSON(request.input!)).toMatchObject({ release: `${gone.plan.release.namespace}/web`, history: 'Deletes 2 revisions' });
@@ -2299,6 +2834,15 @@ describe('an uninstall', () => {
     expect(said()).toContain('Keeps 1 revision');
   });
 
+  it('calls it no news that a person had the hooks left out, and calls it news when they come back by themselves', async () => {
+    const skips = { hooks: [], options: { ...gone.planHook.options, skipHooks: true } };
+    await review(gone.planHook, {}, { ...gone.planHook, ...skips, basis: 'without' }, { ...gone.planHook, options: skips.options, basis: 'again' });
+    await flip('Run hooks');
+    expect([inputs().length, rowsIn('Hooks'), isOff('Uninstall'), said().includes('Plan changed')]).toEqual([2, [], false, false]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(16 * 60_000); });
+    expect([inputs().length, isOff('Uninstall'), said().includes('Plan changed: hooks')]).toEqual([3, true, true]);
+  });
+
   it('lists apart what stays and what belongs to something else, neither of them as deleted', async () => {
     const [object] = gone.plan.objects, keep = { ...object!, id: '/PersistentVolumeClaim//data', kind: 'PersistentVolumeClaim', name: 'data', action: 'keep', after: 'manifest', reason: 'The chart keeps it.' };
     await review({ ...gone.planOthers, objects: [...gone.planOthers.objects, keep], warnings: [...gone.planOthers.warnings, ...gone.planClaimsStay.warnings] } as unknown as typeof gone.plan);
@@ -2307,90 +2851,97 @@ describe('an uninstall', () => {
     expect(marks('Deleted: ')).toEqual([undefined]);
     expect(said()).toContain(`Deletes ${gone.planOthers.revisions} revision`);
     expect([...document.querySelectorAll('tbody tr')].map(row => row.textContent)).toEqual(['ConfigMapweb-old', 'Deploymentweb']);
-    expect(isOff('Uninstall…')).toBe(false);
+    expect(isOff('Uninstall')).toBe(false);
   });
 
   it('asks for a yes of its own before data goes, and for that plan alone', async () => {
-    const yes = { ...gone.planClaimsGo, ready: true, options: { ...gone.planClaimsGo.options, deletesData: true }, checks: gone.planClaimsGo.checks.map(item => item.id === 'deletesData' ? { ...item, state: 'pass', blocks: false } : item), execute: gone.plan.execute };
+    const yes = { ...gone.planClaimsGo, ready: true, options: { ...gone.planClaimsGo.options, deletesData: true, accept: [YES] }, checks: gone.planClaimsGo.checks.map(item => item.id === 'deletesData' ? { ...item, state: 'pass', blocks: false } : item), execute: gone.plan.execute };
     await review(gone.planClaimsGo as unknown as typeof gone.plan, {}, yes);
-    expect(said()).toContain('Uninstall deletes StatefulSet db and 2 more');
-    expect(isOff('Uninstall…')).toBe(true);
-    await press('Accept data loss…');
-    expect(rowsIn('Data that is lost')).toEqual(['StatefulSet db', 'PersistentVolumeClaim data-db-0', 'PersistentVolumeClaim data-db-1']);
-    await press('Accept');
-    expect(inputs().at(-1)).toMatchObject({ deletesData: true });
-    expect(isOff('Uninstall…')).toBe(false);
+    expect(said()).toContain('Delete the data ofStatefulSet dbPersistentVolumeClaim data-db-0PersistentVolumeClaim data-db-1');
+    expect(isOff('Uninstall')).toBe(true);
+    await tick('Delete the data of');
+    expect(inputs().at(-1)).toMatchObject({ accept: [YES] });
+    expect(isOff('Uninstall')).toBe(false);
   });
 
   it('asks for a yes that names its risk, sends it for that plan alone, and takes it back', async () => {
     await review(gone.planHookName as unknown as typeof gone.plan, {}, gone.planHookNameAccepted, gone.planHookName);
-    expect(said()).toContain('ConfigMap shared exists with the name of a hook');
-    expect(said()).toContain('Accept the risk first');
-    await press('Accept risk…');
-    expect(said()).toContain('Helm deletes them before the hook runs');
-    expect(rowsIn('Hook objects')).toEqual(['ConfigMap shared']);
-    expect(call).toHaveBeenCalledTimes(1);
-    await press('Accept');
+    expect(said()).toContain('Let hooks delete and replaceConfigMap shared');
+    expect(document.querySelector('header')?.textContent).toContain('Needs your yes');
+    for (const word of ['Blocked', 'Accept the risk first']) expect(said()).not.toContain(word);
+    expect(rowsIn('Checks to look at').filter(text => text.includes('Hook objects'))).toEqual([]);
+    await tick('Let hooks');
     expect(inputs().at(-1)).toMatchObject({ accept: ['hookObjects'] });
-    expect(said()).toContain('Hook objects accepted: ConfigMap shared');
+    expect(tickOf('Let hooks')?.checked).toBe(true);
     expect(rowsIn('Checks to look at').filter(text => text.includes('Hook objects'))).toEqual([]);
     question();
-    expect(isOff('Uninstall…')).toBe(false);
-    await press('Uninstall…');
+    expect(isOff('Uninstall')).toBe(false);
+    await press('Uninstall');
     const { accepted } = valueToJSON(start.mock.calls[0]![0].request.input!) as { readonly accepted?: string };
     expect(accepted).toBe(gone.planHookNameAccepted.execute?.input.accepted);
     cleanup();
     await review(gone.planHookName as unknown as typeof gone.plan, {}, gone.planHookNameAccepted, gone.planHookName);
-    await press('Accept risk…');
-    await press('Accept');
-    await press('Undo');
+    await tick('Let hooks');
+    await tick('Let hooks');
     expect(inputs().at(-1)).not.toHaveProperty('accept');
-    expect(isOff('Uninstall…')).toBe(true);
-  });
-
-  it('does not take a yes for more than what stood on the page', async () => {
-    const more = { ...gone.planHookNameAccepted, checks: gone.planHookNameAccepted.checks.map(item => item.id === 'hookObjects' ? { ...item, objects: [...item.objects, '/ConfigMap//another'] } : item) };
-    await review(gone.planHookName as unknown as typeof gone.plan, {}, more);
-    await press('Accept risk…');
-    await press('Accept');
-    expect(said()).toContain('Plan out of date: Hook objects changed');
-    expect(said()).not.toContain('Hook objects accepted');
-    expect(isOff('Uninstall…')).toBe(true);
+    expect(isOff('Uninstall')).toBe(true);
   });
 
   it('keeps one yes when another one is given or taken back', async () => {
-    const loss = answers.check('deletesData', 'fail', { blocks: true, objects: ['/PersistentVolumeClaim//data'] }), managed = { ...answers.check('manager', 'fail', { blocks: true, title: 'Field owner' }), accept: 'manager' };
-    const plan = (accept: readonly string[], deletesData: boolean) => ({ ...gone.plan, ready: accept.length > 0 && deletesData, options: { ...gone.plan.options, accept, deletesData }, checks: [{ ...loss, ...(deletesData ? { state: 'pass', blocks: false } : {}) }, { ...managed, blocks: !accept.length }] });
-    await review(plan([], false) as unknown as typeof gone.plan, {}, plan(['manager'], false), plan(['manager'], true), plan([], true));
-    // The loss of data is asked for last.
-    await press('Accept risk…');
-    expect(said()).toContain('Flux or Argo CD can undo this change');
-    await press('Accept');
-    await press('Accept data loss…');
-    await press('Accept');
-    expect(inputs().at(-1)).toMatchObject({ accept: ['manager'], deletesData: true });
-    expect(buttons('Undo')).toHaveLength(2);
-    fireEvent.click(buttons('Undo')[1]!);
-    await settle();
-    expect(inputs().at(-1)).toMatchObject({ deletesData: true });
-    expect(inputs().at(-1)).not.toHaveProperty('accept');
+    const loss = answers.check('deletesData', 'fail', { accept: YES, objects: ['/PersistentVolumeClaim//data'] }), managed = answers.check('manager', 'fail', { accept: 'manager@1', title: 'Field owner' });
+    const plan = (...accept: readonly string[]) => ({ ...gone.plan, ready: accept.length > 1, options: { ...gone.plan.options, accept, deletesData: accept.includes(YES) }, checks: [{ ...loss, blocks: !accept.includes(YES) }, { ...managed, blocks: !accept.includes('manager@1') }] });
+    await review(plan() as unknown as typeof gone.plan, {}, plan('manager@1'), plan('manager@1', YES), plan(YES));
+    await tick('Flux or Argo CD');
+    await tick('Delete the data of');
+    expect(inputs().at(-1)).toMatchObject({ accept: ['manager@1', YES] });
+    await tick('Flux or Argo CD');
+    expect(inputs().at(-1)).toMatchObject({ accept: [YES] });
+  });
+
+  it.each([['dryRun', 'Dry run', 'cannot be tried here. Set a fixed name in the values, or use the helm command.'], ['deletesData', 'Data', 'no yes to data loss can hold. Set a fixed name in the values, or keep the release after a failure.']])('offers no tick for an object that is named anew each time, and says why and what to do: %s', async (id, title, rest) => {
+    const text = `Job/migrate-x7f2 gets a new name each time and ${rest}`, [why, way] = text.replace('Job/', 'Job ').split(/\.(?: |$)/);
+    const about = { ...upgrades.check(id, 'unknown', { blocks: true, title, text, objects: ['batch/Job//migrate-x7f2'], anew: ['batch/Job//migrate-x7f2'] }) };
+    // Another check that a tick could solve does not hide it.
+    fake.rows[DETAIL] = [record('helm:releases', answers.detailOf(answers.release, [7, 'failed'], [6, 'deployed']))];
+    answerPlans(fresh({ ...upgrades.plan({ chart: { ...upgrades.chart(), source: 'release' } }), ready: false, execute: undefined, checks: [upgrades.check('unmarked', 'fail', { blocks: true, accept: 'unmarked@1', objects: ['/ConfigMap//a'] }), about] }));
+    await show('helm-upgrade');
+    await press('Values');
+    await press('Review');
+    expect(document.querySelector('header')?.textContent).toContain('Blocked');
+    expect(tickOf('without a dry run')).toBeUndefined();
+    expect(tickOf('Delete')).toBeUndefined();
+    expect(said()).toContain(why);
+    expect(said()).toContain(way);
+    expect(isOff('Upgrade')).toBe(true);
+    const before = buttons('Check again').length;
+    await press('Open values');
+    expect([before, document.querySelector('textarea[aria-label="Your values"]') !== null]).toEqual([0, true]);
+  });
+
+  it('has words for every yes that a plan can ask for', async () => {
+    const ids = ['hookObjects', 'otherStore', 'manager', 'unmarked', 'dryRun', 'hooks', 'crds'];
+    await review({ ...gone.plan, ready: false, checks: ids.map(id => answers.check(id, 'fail', { blocks: true, accept: `${id}@1`, title: `Title of ${id}` })) } as unknown as typeof gone.plan);
+    expect(ticks()).toHaveLength(ids.length);
+    // None of them names an object, so each says what it is about.
+    expect(said()).toContain('The check otherStore says fail');
+    for (const id of ids) expect(tickOf(`Title of ${id}`)).toBeUndefined();
   });
 
   it('offers no yes where the check has none, and only tells of another store that does not block', async () => {
     await review({ ...gone.planHookName, checks: gone.planHookName.checks.map(({ accept: _, ...item }: { readonly accept?: string }) => item) } as unknown as typeof gone.plan);
-    expect(buttons('Accept risk…')).toHaveLength(0);
+    expect(ticks()).toEqual([]);
     expect(said()).toContain('Resolve the block first');
     cleanup();
     await review(gone.planOtherStore as unknown as typeof gone.plan);
     expect(rowsIn('Checks to look at')).toEqual([expect.stringContaining('Other release store')]);
     expect(rowsIn('Not ours')).toHaveLength(3);
-    expect(isOff('Uninstall…')).toBe(false);
+    expect(isOff('Uninstall')).toBe(false);
   });
 
   it('says until when a release that was written lately has to wait, and offers no recovery of what may still run', async () => {
     await review(gone.planHalf as unknown as typeof gone.plan);
     expect(said()).toMatch(/Recent writes · until \d\d:\d\d/);
-    expect(isOff('Uninstall…')).toBe(true);
+    expect(isOff('Uninstall')).toBe(true);
     expect(buttons('Check again')).toHaveLength(1);
     expect(buttons('Review recovery…')).toHaveLength(0);
   });
@@ -2401,7 +2952,7 @@ describe('an uninstall', () => {
     expect(inputs()).toEqual([{ keepHistory: false, skipHooks: false, timeoutSeconds: 300, storage: 'secret' }]);
     expect([...document.querySelectorAll('h2')].map(item => item.textContent)).toEqual(['History', 'Checks']);
     expect(said()).not.toContain('No object changes');
-    expect(isOff('Delete history…')).toBe(false);
+    expect(isOff('Delete history')).toBe(false);
   });
 
   it('ends without a release, and nobody calls that an error', async () => {
@@ -2446,15 +2997,17 @@ describe('an uninstall', () => {
     expect(document.querySelector('header')?.textContent).not.toContain('Uninstalled');
     expect(rowsIn('Left in cluster')).toHaveLength(left);
     if (left) expect(said()).toContain('Not deleted');
+    answerPlans(gone.plan);
     await press('Plan again…');
-    expect(opened.at(-1)).toEqual({ page: 'helm-uninstall', params: run.metadata });
+    expect([dialogTitle(), opened]).toEqual(['Uninstall web', []]);
   });
 
   it('is the next action after an install that failed and left something', async () => {
     const { opened } = await follow(installed.hookFailedAfter, [1, 'failed']);
     expect(rowsIn('Left in cluster').length).toBeGreaterThan(0);
+    answerPlans(gone.plan);
     await press('Uninstall…');
-    expect(opened.at(-1)).toEqual({ page: 'helm-uninstall', params: installed.hookFailedAfter.metadata });
+    expect([dialogTitle(), opened]).toEqual(['Uninstall web', []]);
   });
 
   it('counts while it works only what it deletes', async () => {

@@ -1,4 +1,4 @@
-import { Badge, Button, DataTable, EmptyState, IconButton, menuTrigger, MiddleEllipsis, ResourceRef, SectionCard, Stack, Text, useMenu, type DataTableColumn } from '@omniviewdev/kit';
+import { Badge, Button, Chip, DataTable, EmptyState, IconButton, menuTrigger, MiddleEllipsis, ResourceRef, SectionCard, Stack, Text, useMenu, type DataTableColumn } from '@omniviewdev/kit';
 import { useCallback, useMemo, useState } from 'react';
 
 import { SideCell } from './contents';
@@ -83,8 +83,8 @@ function Risks({ risks, picked, pick }: { readonly risks: readonly RiskItem[]; r
   </>;
 }
 
-type ChangesProps = { readonly plan: ChangePlan; readonly noun: Operation; readonly connection: Connection; readonly loss: Loss | undefined; readonly openText: (id: string) => void };
-export function Changes({ plan, noun, connection, loss, openText }: ChangesProps) {
+type ChangesProps = { readonly plan: ChangePlan; readonly noun: Operation; readonly connection: Connection; readonly loss: Loss | undefined; /** The objects that the plan before did something else with. */ readonly fresh: ReadonlySet<string>; readonly openText: (id: string) => void };
+export function Changes({ plan, noun, connection, loss, fresh, openText }: ChangesProps) {
   const { objects, from, result, operation } = plan;
   const [folded, setFolded] = useState<ReadonlyMap<string, boolean>>(new Map()), [only, setOnly] = useState<Risk>();
   const reach = useMemo(() => reachIndex(plan.operation === 'uninstall' ? undefined : plan.reach), [plan]);
@@ -97,12 +97,12 @@ export function Changes({ plan, noun, connection, loss, openText }: ChangesProps
     // The columns of a comparison leave no room for the rights, so they stand under the object.
     const grown = (id: string) => operation !== 'install' && reach.of(id) !== undefined;
     // An uninstall deletes nearly everything, so that alone singles out nothing.
-    const leads = ({ id, action }: PlannedObject) => (weighty.has(action) && !(operation === 'uninstall' && action === 'delete')) || isWeighty(reach.of(id)) || loss?.objects.includes(id) === true || loss?.later.includes(id) === true;
-    const sorted = shown.sort((a, b) => Number(leads(b)) - Number(leads(a)) || order.indexOf(a.action) - order.indexOf(b.action));
+    const leads = ({ id, action }: PlannedObject) => fresh.has(id) || (weighty.has(action) && !(operation === 'uninstall' && action === 'delete')) || isWeighty(reach.of(id)) || loss?.objects.includes(id) === true || loss?.later.includes(id) === true;
+    const sorted = shown.sort((a, b) => Number(fresh.has(b.id)) - Number(fresh.has(a.id)) || Number(leads(b)) - Number(leads(a)) || order.indexOf(a.action) - order.indexOf(b.action));
     if (picked || sorted.length <= MANY) return rowsOf(sorted, grown);
     const at = sorted.findIndex(object => !leads(object));
     return at < 0 ? rowsOf(sorted, grown) : [...rowsOf(sorted.slice(0, at), grown), ...groupsOf(sorted.slice(at), grown, folded)];
-  }, [objects, operation, reach, loss, picked, folded]);
+  }, [objects, operation, reach, loss, fresh, picked, folded]);
   const fold = useCallback(({ id, open }: Group) => { setFolded(before => new Map(before).set(id, open)); }, []);
   // The text of a new object is in the plan alone, and a large plan leaves some out.
   const readable = useMemo(() => new Set(objects.filter(({ action, text }) => operation === 'rollback' || operation === 'uninstall' || text !== undefined || (operation === 'upgrade' && action !== 'create')).map(({ id }) => id)), [objects, operation]);
@@ -112,6 +112,7 @@ export function Changes({ plan, noun, connection, loss, openText }: ChangesProps
         <Button size="row" variant="ghost" icon={group.open ? 'chevron-down' : 'chevron-right'} aria-expanded={group.open} onClick={() => { fold(group); }}>{group.kind}</Button><Mark object={group} count={group.objects.length} />
       </span> : rights ? <span className={styles.field} data-inside={inside || undefined}><Reach reach={reach.of(object.id)!} grown={object.action !== 'create'} /></span> : field || more ? <span className={styles.field} data-inside={inside || undefined}>{field ? field.path.replace('spec.template.spec.', '') : `+${more} more`}</span> : <span className={styles.object} data-inside={inside || undefined}>
         <Mark object={object} />{inside ? <MiddleEllipsis>{object.ref.name}</MiddleEllipsis> : <ResourceRef kind={object.ref.kind} name={object.ref.name} {...glyphOf(connection, object.ref)} />}
+        {fresh.has(object.id) && <Chip size="small" tone="warning">New in plan</Chip>}
         {loss?.objects.includes(object.id) && <Badge status="error" label={loss.sure ? 'Deletes data' : 'May delete data'} />}
         {loss?.later.includes(object.id) && <Badge status="error" label={`Data deleted on ${undoOf(operation)}`} />}
         {(object.action === 'keep' || object.action === 'notOurs') && <Text tone="muted">{actionWord(object.action)}</Text>}
@@ -124,7 +125,7 @@ export function Changes({ plan, noun, connection, loss, openText }: ChangesProps
       cell: ({ field }) => field && differs(field) && (field.live?.masked ? <Masked label="Live value differs, withheld" /> : <SideCell side={field.live} />) } satisfies DataTableColumn<Row>] : []),
     { id: 'open', header: 'Text', hideHeader: true, fit: 'fixed', width: 40, cell: ({ object, field, more, rights }) => object && !field && !more && !rights && readable.has(object.id)
       && <span className={styles.reveal}><IconButton icon="file-diff" size="row" label={`${object.text === undefined ? 'Stored' : 'Planned'} text of ${titleOf(object.ref)}`} onClick={() => { openText(object.id); }} /></span> },
-  ], [rows, from, result, operation, reach, connection, loss, readable, openText, fold]);
+  ], [rows, from, result, operation, reach, connection, loss, fresh, readable, openText, fold]);
   if (operation === 'uninstall' ? !objects.length && blockers(plan.checks).length > 0 : !isCompared(plan)) return <SectionCard title="Changes" actions={<Unknown word why="A check failed before the comparison" />} />;
   const count = (action: PlannedAction) => objects.filter(item => item.action === action).length;
   const history = plan.operation === 'uninstall' ? `${plan.options.keepHistory ? 'Keeps' : 'Deletes'} ${plural(plan.revisions, 'revision')}` : undefined;

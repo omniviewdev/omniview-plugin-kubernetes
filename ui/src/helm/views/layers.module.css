@@ -20,6 +20,10 @@
     padding: 0 var(--ov-spacing-16) var(--ov-spacing-16);
   }
 
+  .map[data-long] {
+    padding-block-end: 112px;
+  }
+
   .heads,
   .strand {
     display: grid;

@@ -315,6 +315,7 @@ func AffectsOf(change []Touched) *Affects {
 		}
 	}
 	a.readers(change)
+	a.relabels(change)
 	moving := make(map[string]labels.Set) // Workloads whose Pods restart or stop, with the labels of these.
 	for i := range change {
 		if t := &change[i]; t.runsPods() {
@@ -750,6 +751,10 @@ func (a *Affects) asks() {
 		}
 	}
 	for i := range a.backings {
+		if b := &a.backings[i]; len(b.renamed) != 0 {
+			a.depends[b.id] = append(a.depends[b.id], "spec/template/labels")
+			add(b.namespace, b.id, budgetKind, policyKind)
+		}
 		if b := &a.backings[i]; b.moves {
 			add(b.namespace, "", podKind, serviceKind) // A Service of somebody else can lead to them too.
 		} else if b.comes {
@@ -774,7 +779,7 @@ type Listed struct {
 
 var kindNames = map[cluster.Kind]string{
 	deploymentKind: "Deployment", statefulKind: "StatefulSet", daemonSetKind: "DaemonSet", cronJobKind: "CronJob", ingressKind: "Ingress", autoscalerKind: "HorizontalPodAutoscaler",
-	podKind: "Pod", serviceKind: "Service", routeKind: "HTTPRoute",
+	podKind: "Pod", serviceKind: "Service", routeKind: "HTTPRoute", budgetKind: "PodDisruptionBudget", policyKind: "NetworkPolicy",
 }
 
 // Answer adds what others in the cluster feel of the change. listed has an answer for each of Queries.
@@ -830,6 +835,8 @@ func (a *Affects) Answer(listed []Listed, owner Ownership) map[string]any {
 				for w := range waysOf(object, item.Object) {
 					ways[w] = true
 				}
+			case q.Kind == budgetKind, q.Kind == policyKind:
+				all.selected(q.Namespace, item.Object["spec"])
 			case q.Kind == cronJobKind:
 				all.reads(other, item.Object)
 			case q.Kind == serviceKind:

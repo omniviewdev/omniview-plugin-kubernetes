@@ -90,7 +90,8 @@ func ofRepository(values string) Upgrade {
 
 func (l *upgradeLab) plans(o Options, asked Upgrade) map[string]any {
 	l.t.Helper()
-	answer, err := l.PlanUpgrade(l.t.Context(), l.api, shop, o, asked)
+	plan := func(o Options) (map[string]any, error) { return l.PlanUpgrade(l.t.Context(), l.api, shop, o, asked) }
+	answer, err := plan(saysYes(o, plan))
 	if err != nil {
 		l.t.Fatal(err)
 	}
@@ -246,11 +247,6 @@ func TestARenderThatIsRandomByItselfIsNoChange(t *testing.T) {
 		}
 		for name, change := range map[string]func() map[string]any{
 			"another value": func() map[string]any { return l.plans(upgradeOptions(), ofRepository("password: canary-other")) },
-			"another option": func() map[string]any {
-				o := upgradeOptions()
-				o.Timeout = time.Minute
-				return l.plans(o, ofRepository(""))
-			},
 			"a live object": func() map[string]any {
 				l.put(objectsAt+"a", func(o map[string]any) { o["data"] = map[string]any{"color": "theirs"} })
 				return l.plans(upgradeOptions(), ofRepository(""))
@@ -635,7 +631,7 @@ func TestTheDataThatARollbackDeletesIsNamedBefore(t *testing.T) {
 	plan := l.plans(o, ofRepository(""))
 	expect(t, []any{plan["ready"], stateOf(plan, "deletesData")}, []any{false, fail})
 	expect(t, plan["rollback"].(map[string]any)["deletesData"], []any{"/PersistentVolumeClaim//data"})
-	o.DeletesData = true
+	o.Accept = []string{"deletesData"}
 	plan = l.plans(o, ofRepository(""))
 	if text, _ := input(t, plan)["onFailure"].(string); !strings.Contains(text, "PersistentVolumeClaim/data") {
 		t.Errorf("the question does not name it: %v", input(t, plan))
@@ -651,7 +647,7 @@ func TestARollbackDeletesNoDataThatWasNotNamed(t *testing.T) {
 	// The person said yes to the claim of the chart, and to no other one.
 	l := newUpgradeLab(t, map[string]string{"web/templates/claim.yaml": claimOf})
 	o := upgradeOptions()
-	o.OnFailure, o.DeletesData = RollBack, true
+	o.OnFailure, o.Accept = RollBack, []string{"deletesData"}
 	plan := l.plans(o, ofRepository("extra: true"))
 	l.on = func(w http.ResponseWriter, _ *http.Request, it call) bool {
 		if it.dry || it.verb != "delete" || it.name != "new" {

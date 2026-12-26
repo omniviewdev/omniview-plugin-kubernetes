@@ -117,7 +117,7 @@ var errWhole = errors.New("the first answer is whole")
 func users(ctx context.Context, from cluster.Reader, client dynamic.Interface, q cluster.Query) manifests.Listed {
 	// What a watch of a kind that nobody judges holds can be its metadata alone.
 	gateway := q.Group == "gateway.networking.k8s.io"
-	if !gateway && from.Holds(q) {
+	if !gateway && q.Resource != "networkpolicies" && from.Holds(q) {
 		held := make(map[string]unstructured.Unstructured)
 		err := from.Join(ctx, q, func(event cluster.Event) error {
 			switch {

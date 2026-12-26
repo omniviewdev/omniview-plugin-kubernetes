@@ -411,3 +411,48 @@ func TestAPodIsOneOfAWorkloadByItsOwner(t *testing.T) {
 		t.Errorf("%q", open)
 	}
 }
+
+// A label that only names the chart touches nobody, unless a selector uses it.
+func TestTheLabelOfAChartCountsWhereASelectorNamesIt(t *testing.T) {
+	const label = `"app":"web","helm.sh/chart":"web-%d"`
+	one, two := fmt.Sprintf(label, 1), fmt.Sprintf(label, 2)
+	pod := strings.Replace(podNamed("web-1", "web", "http"), `"app":"web"`, one, 1)
+	web := touch(t, "Deployment", "web", runs(one, "http", 1), runs(two, "http", 1))
+	by := func(labels string) string { return `{"spec":{"selector":{` + labels + `},"ports":[{"port":80}]}}` }
+	picks := `{"apiVersion":"policy/v1","metadata":{"name":"theirs"},"spec":{"selector":{"matchLabels":{"helm.sh/chart":"web-1"}}}}`
+	lets := `{"apiVersion":"networking.k8s.io/v1","metadata":{"name":"theirs"},"spec":{"ingress":[{"from":[{"podSelector":{"matchExpressions":[{"key":"helm.sh/chart","operator":"Exists"}]}}]}]}}`
+	monitor := touch(t, "ServiceMonitor", "web", `{"spec":{"selector":{"matchLabels":{"helm.sh/chart":"web-1"}}}}`, `{"spec":{"selector":{"matchLabels":{"helm.sh/chart":"web-1"}}}}`)
+	monitor.APIVersion = "monitoring.coreos.com/v1"
+	named := touch(t, "Service", "web", `{"metadata":{"labels":{"helm.sh/chart":"web-1"}},"spec":{"type":"ClusterIP"}}`, `{"metadata":{"labels":{"helm.sh/chart":"web-2"}},"spec":{"type":"ClusterIP"}}`)
+	for name, c := range map[string]struct {
+		change []Touched
+		live   map[string][]string
+		want   string
+		open   string
+	}{
+		"nobody names it":                   {[]Touched{web, touch(t, "Service", "web", by(`"app":"web"`), by(`"app":"web"`))}, nil, "", ""},
+		"a Service names the old one":       {[]Touched{web, touch(t, "Service", "web", by(one), by(one))}, nil, "pods", ""},
+		"a Service goes with it":            {[]Touched{web, touch(t, "Service", "web", by(one), by(two))}, nil, "spare", ""},
+		"a budget of somebody else":         {[]Touched{web}, map[string][]string{"PodDisruptionBudget": {picks}}, "", "Deployment/web rule"},
+		"a policy of somebody else":         {[]Touched{web}, map[string][]string{"NetworkPolicy": {lets}}, "", "Deployment/web rule"},
+		"a custom object, and its Services": {[]Touched{named, monitor}, nil, "", "Service/web rule"},
+		"the label of a Service alone":      {[]Touched{named}, nil, "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			live := map[string][]string{"Pod": {pod}}
+			for kind, items := range c.live {
+				live[kind] = items
+			}
+			got, open := toldOf(t, live, c.change...)
+			said := ""
+			for _, text := range got {
+				if kind, rest, _ := strings.Cut(text, " "); strings.HasPrefix(rest, "Service/") {
+					said = kind
+				}
+			}
+			if said != c.want || strings.Join(open, ",") != c.open {
+				t.Errorf("%q, want %q, not judged %q", got, c.want, open)
+			}
+		})
+	}
+}

@@ -66,7 +66,7 @@ func (l *upgradeLab) plan(values string, options map[string]any) map[string]any 
 			delete(input, name)
 		}
 	}
-	plan, err := l.call(helm.ReleaseType, "helm.release.upgrade.plan", input)
+	plan, err := l.planned("helm.release.upgrade.plan", input)
 	require.NoError(l.t, err)
 	return plan
 }

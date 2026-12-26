@@ -15,7 +15,10 @@ import (
 // Whether a Service that stays still leads to a Pod. The change says what its workloads make their Pods of, and the
 // Pods of now say whether there was one, and whether somebody else has one too.
 
-var routeKind = cluster.Kind{Group: "gateway.networking.k8s.io", Resource: "httproutes"}
+var (
+	routeKind  = cluster.Kind{Group: "gateway.networking.k8s.io", Resource: "httproutes"}
+	policyKind = cluster.Kind{Group: "networking.k8s.io", Resource: "networkpolicies"}
+)
 
 // Labels that a controller puts on a Pod, and that no template has.
 var givenLabels = []string{"statefulset.kubernetes.io/pod-name", "apps.kubernetes.io/pod-index", "pod-template-hash", "controller-revision-hash", "pod-template-generation"}
@@ -69,6 +72,8 @@ type backing struct {
 	// comes says that it is new, and has Pods.
 	comes bool
 	owner Object
+	// renamed are the labels of its Pods that get another value.
+	renamed []string
 }
 
 func backingOf(t *Touched) *backing {
