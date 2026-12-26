@@ -24,7 +24,7 @@ jobs:
     timeout-minutes: 2
     permissions: {}
     steps:
-      - uses: omniviewdev/publish-plugin-action/report-build@2f9d1eea567c06cff8c274136b487dcc35909207 # after v1.5.1
+      - uses: omniviewdev/publish-plugin-action/report-build@main
         timeout-minutes: 1
         with:
           api-key: ${{ secrets.OMNIVIEW_API_KEY }}
@@ -39,7 +39,7 @@ jobs:
     timeout-minutes: 2
     permissions: {}
     steps:
-      - uses: omniviewdev/publish-plugin-action/report-build@2f9d1eea567c06cff8c274136b487dcc35909207 # after v1.5.1
+      - uses: omniviewdev/publish-plugin-action/report-build@main
         timeout-minutes: 1
         with:
           api-key: ${{ secrets.OMNIVIEW_API_KEY }}
@@ -54,7 +54,7 @@ jobs:
     timeout-minutes: 2
     permissions: {}
     steps:
-      - uses: omniviewdev/publish-plugin-action/report-build@2f9d1eea567c06cff8c274136b487dcc35909207 # after v1.5.1
+      - uses: omniviewdev/publish-plugin-action/report-build@main
         timeout-minutes: 1
         with:
           api-key: ${{ secrets.OMNIVIEW_API_KEY }}
@@ -76,7 +76,7 @@ jobs:
           persist-credentials: false
 
       - id: channel
-        uses: omniviewdev/publish-plugin-action/resolve-channel@46937e6bdf076c997b76fb01fc7770c7074d9d9c # v1.3.0
+        uses: omniviewdev/publish-plugin-action/resolve-channel@main
         with:
           kind: plugin
           channels-url: ${{ vars.OMNIVIEW_API_URL }}/v1/plugins/kubernetes/channels
@@ -187,7 +187,7 @@ jobs:
           exit 1
 
       - name: Publish to marketplace
-        uses: omniviewdev/publish-plugin-action@46937e6bdf076c997b76fb01fc7770c7074d9d9c # v1.3.0
+        uses: omniviewdev/publish-plugin-action@main
         with:
           api-key: ${{ secrets.OMNIVIEW_API_KEY }}
           api-url: ${{ vars.OMNIVIEW_API_URL }}
@@ -209,7 +209,7 @@ jobs:
     timeout-minutes: 2
     permissions: {}
     steps:
-      - uses: omniviewdev/publish-plugin-action/report-build@2f9d1eea567c06cff8c274136b487dcc35909207 # after v1.5.1
+      - uses: omniviewdev/publish-plugin-action/report-build@main
         timeout-minutes: 1
         if: always()
         with:
