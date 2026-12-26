@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -122,6 +123,7 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 	tell := func(line string) error { _, err := tty.WriteString(line + "\r\n"); return err }
 	opened := false     // the person has the shell
 	leftBehind := false // result is a Pod left running, for a terminal that could not be told
+	unsure := false     // the create was given up, or its answer was lost: its Pod may be made yet
 	// The one place for the end of the session or of its connection, at whatever step it came: the question, the Node read, the create,
 	// the wait or the shell. Whatever that step answered, it is a clean end, and a connection that ended is said in the terminal.
 	defer func() { // after the Pod's delete
@@ -135,6 +137,8 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 		case ctx.Context.Err() != nil: // the terminal is closed
 		case opened:
 			_ = tell("\r\nThe connection ended. The Node shell is closed.") // below the shell's prompt
+		case unsure: // said already
+			_ = tell("The connection ended.")
 		default:
 			_ = tell("The connection ended. No Node shell was started.")
 		}
@@ -278,12 +282,24 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 		}
 	}
 	cleanup := func() {
-		deleted := make(chan error, 1)
+		deleted := make(chan error, 2)
 		go func() {
 			defer release()
-			cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(leased), 30*time.Second)
-			defer cleanupCancel()
-			delErr := detached.Delete(cleanupCtx, debugPodName, deletePinned(uid))
+			remove := func() error {
+				cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(leased), 30*time.Second)
+				defer cleanupCancel()
+				return detached.Delete(cleanupCtx, debugPodName, deletePinned(uid))
+			}
+			delErr := remove()
+			if unsure && delErr != nil && !apierrors.IsConflict(delErr) {
+				// A delete that found none may have overtaken the create. The Pod is privileged: it is looked for until it was there.
+				deleted <- delErr
+				if delErr = removeLost(remove); apierrors.IsForbidden(delErr) {
+					alertCtx, cancel := context.WithTimeout(context.WithoutCancel(leased), 30*time.Second)
+					_ = stays(alertCtx, left, delErr)
+					cancel()
+				}
+			}
 			class := diag.ClassifyError(delErr, false)
 			span.AddEvent("debug_pod_cleanup", trace.WithAttributes(class.SpanAttrs()...))
 			switch {
@@ -307,7 +323,14 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 		select {
 		case <-generation.Done():
 		case delErr := <-deleted:
-			if delErr == nil {
+			switch {
+			case unsure && delErr == nil:
+				_ = tell("Removed · " + debugPodName)
+				return
+			case unsure && !apierrors.IsForbidden(delErr):
+				_ = tell("Omniview removes it if it appears.")
+				return
+			case delErr == nil:
 				return
 			}
 			said := "Privileged Pod left running on " + nodeName + " · remove it with: " + removalCommand(namespace, debugPodName)
@@ -326,7 +349,13 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 	liveShells.Store(debugPodName, tried) // held from before it exists, so that no sweep takes it
 	record()                              // and recorded before it exists, so that a process that dies leaves its name
 	created, err := pods.Create(writeoutcome.Join(making, answered.Asked), pod, metav1.CreateOptions{})
-	if err == nil || !refused(err) { // a refused Create stored nothing, and its name may be another's; any other end may have stored the Pod
+	unsure = err != nil && !answeredCreate(err)
+	if unsure {
+		_ = tell("May have started · " + debugPodName + " · " + namespace)
+		pending.Unsure()
+		lost = true
+		defer cleanup()
+	} else if err == nil || !refused(err) { // a refused Create stored nothing, and its name may be another's; any other end may have stored the Pod
 		_ = tell(debugPodName + " · " + namespace + " · " + image) // named once it is there, or may be
 		lost = err != nil
 		defer cleanup()
@@ -342,6 +371,8 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 		switch {
 		case leased.Err() != nil:
 			return leased.Err()
+		case unsure:
+			return nil
 		case answered.Asked.Err() != nil:
 			return fail(outOfTime)
 		}
@@ -389,10 +420,40 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 	return err
 }
 
-// refused reports an answer of the API server that stored nothing, a 4xx; a 409 also says that the name is another's.
-func refused(err error) bool {
+// answeredCreate reports that the API server itself said how a create ended, or that the create never left. Without that its Pod can be
+// made at any moment yet: the request may wait in a proxy.
+func answeredCreate(err error) bool {
+	if refused(err) {
+		return true
+	}
 	var status apierrors.APIStatus
-	return errors.As(err, &status) && status.Status().Code/100 == 4
+	if !errors.As(err, &status) {
+		return false
+	}
+	switch status.Status().Code {
+	case http.StatusRequestTimeout, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return false
+	}
+	return true
+}
+
+// removeLost deletes a Pod whose create was given up, again and again until it was there, or until lostPodFor is over. A delete that is
+// forbidden stays so.
+func removeLost(remove func() error) error {
+	pause, until := lostPodPause, time.Now().Add(lostPodFor)
+	for {
+		time.Sleep(pause)
+		err := remove()
+		if err == nil || apierrors.IsConflict(err) || apierrors.IsForbidden(err) || time.Now().After(until) {
+			return err
+		}
+		pause = min(2*pause, 10*time.Second)
+	}
+}
+
+// refused reports an answer of the API server that stored nothing, or a create that never left; a 409 also says that the name is another's.
+func refused(err error) bool {
+	return writeoutcome.Refused(err)
 }
 
 // sweepEnded deletes the Pods of Node shells that are over, by their name and labels: those that ended, and those created longer ago than olderThan

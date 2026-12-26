@@ -548,14 +548,19 @@ func (n *NodeResourcer) executeDrain(
 			state, end = resource.ActivitySkipped, sdkaction.EventCancelled
 		}
 		var refusal *resource.ResourceOperationError
-		switch refused := errors.As(resultErr, &refusal); {
-		case !selectionKnown && refused && !changed:
+		// changedNothing ends a drain that wrote nothing. An event carries no proof of that, so its class has to say it: a host takes
+		// that of a rate limit, or of a cluster that is away, for an end that nobody knows.
+		changedNothing := func(reason string, why *resource.ResourceOperationError) {
 			receipts.finish()
-			run.ends(state, "Refused")
-			if event, err := eventOf(end, saidStage, refusal.Message, true); err == nil {
-				event.Data, event.Error = nil, refusal
+			run.ends(state, reason)
+			if event, err := eventOf(end, saidStage, why.Message, true); err == nil {
+				event.Data, event.Error = nil, why
 				offerDrainEvent(context.WithoutCancel(ctx), stream, event)
 			}
+		}
+		switch refused := errors.As(resultErr, &refusal); {
+		case !selectionKnown && refused && !changed:
+			changedNothing("Refused", refusal)
 			return
 		case !selectionKnown && cordonKnown:
 			// The node is cordoned: what stopped the drain is told as a part of it done, whatever it was, and a stop as a stop.
@@ -584,6 +589,10 @@ func (n *NodeResourcer) executeDrain(
 				event.Data, event.Error = nil, &resource.ResourceOperationError{Code: "PARTIAL_RESULT", Message: says}
 				offerDrainEvent(context.WithoutCancel(ctx), stream, event)
 			}
+			return
+		case !selectionKnown && !changed && end == sdkaction.EventError && !apierrors.IsForbidden(resultErr): // that class says it already
+			says = drainEarlySays(resultErr, word, queue.node, operation == "patch_node", false)
+			changedNothing(word, &resource.ResourceOperationError{Code: "CONFLICT", Message: says})
 			return
 		case !selectionKnown: // The error has the code, and a host shows the last message.
 			endsRun(state, word, drainEarlySays(resultErr, word, queue.node, operation == "patch_node", cordonKnown))

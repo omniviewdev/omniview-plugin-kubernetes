@@ -59,7 +59,7 @@ function keptBy(outcome: Exclude<ActionOutcome, { readonly status: 'ok' }> | nul
     case 'cancelled':
       return kept(uid, 'Save cancelled', 'The change may have been saved. Check the live object before saving again.', 'status-warning', MAYBE_SAVED);
     case 'error':
-      if (!saysNothingWritten(outcome.code)) {
+      if (!saysNothingWritten(outcome)) {
         return unconfirmed(uid);
       }
       // `message` is the host's public sentence: it names what it refused, such as a field the server owns.

@@ -165,6 +165,11 @@ describe('the calls', () => {
     await expect(dataActions('kubernetes', ROUTE, REFERENCE).update('7', NONE, undefined)).resolves.toEqual({ status: 'failed', failure: { kind: 'limit', message: 'Not saved' } });
   });
 
+  it('does not read a class as a refusal where the sentence says that nobody knows', async () => {
+    run.mockResolvedValue({ status: 'error', code: 'CONFLICT', message: 'It is not known whether this was done. Check before you try again.' });
+    await expect(dataActions('kubernetes', ROUTE, REFERENCE).update('7', NONE, undefined)).resolves.toMatchObject({ failure: { kind: 'unconfirmed' } });
+  });
+
   it('says so, and runs nothing, on a host whose runtime has no runAction', async () => {
     older.host = true;
     await expect(dataActions('kubernetes', ROUTE, REFERENCE).update('7', NONE, undefined)).resolves.toEqual({ status: 'failed', failure: { kind: 'unavailable', message: 'Saving needs a newer Omniview' } });

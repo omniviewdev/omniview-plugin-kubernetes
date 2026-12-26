@@ -85,6 +85,8 @@ func removeLeft(ctx context.Context, pods typedcorev1.PodInterface, shell shellR
 	if uid == "" {
 		pod, err := pods.Get(ctx, shell.Name, metav1.GetOptions{})
 		switch {
+		case apierrors.IsNotFound(err) && time.Since(shell.Created) < lostRecordFor:
+			return nil // Its create may be on its way yet. A later connect looks again.
 		case apierrors.IsNotFound(err):
 			return gone(ctx, shell.Name)
 		case err != nil:

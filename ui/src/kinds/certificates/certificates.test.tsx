@@ -26,7 +26,7 @@ const condition = (type: string, more: object = {}) => ({ type, status: 'True', 
 const signing = (signer: string, ...conditions: object[]) =>
   hostRecord({ metadata: { name: 'csr-1', resourceVersion: '7' }, spec: { signerName: `example.com/${signer}`, username: 'jane', usages: ['client auth'] }, status: { conditions } }, undefined, 'k8s:certificates.k8s.io/certificatesigningrequests');
 
-const decision = (record: ReturnType<typeof signing>) => renderHook(() => useCertificateDecision({ plugin: 'kubernetes', name: 'csr-1', panel: undefined, settings: undefined, record, route: { page: 'certificatesigningrequest', connection: record.route.connection, params: {} }, namespace: undefined, scope: '' }));
+const decision = (first: ReturnType<typeof signing>) => renderHook((record: ReturnType<typeof signing>) => useCertificateDecision({ plugin: 'kubernetes', name: 'csr-1', panel: undefined, settings: undefined, record, route: { page: 'certificatesigningrequest', connection: record.route.connection, params: {} }, namespace: undefined, scope: '' }), { initialProps: first });
 const labels = (hook: ReturnType<typeof decision>) => hook.result.current.commands?.secondary?.map(({ label }) => label);
 const settle = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
 
@@ -142,6 +142,17 @@ describe('a certificate request', () => {
     const deny = list.rowMenu!(row).find((item) => 'label' in item && item.label === 'Deny')!;
     await act(async () => { (deny as { onSelect: () => void }).onSelect(); });
     expect(screen.getByText('No answer: The operation exceeded its deadline')).toBeTruthy();
+  });
+
+  it('does not say "Not approved" of an answer that was cut, and says nothing more once the request shows its decision', async () => {
+    run.mockResolvedValue({ status: 'error', code: 'UNAVAILABLE', message: 'It is not known whether this was done. Check before you try again.' } as never);
+    const page = decision(signing('cut'));
+    await settle();
+    await act(async () => { page.result.current.commands!.secondary![0]!.onSelect(); });
+    expect(page.result.current.operation).toMatchObject({ state: 'unknown', title: 'Approve', text: 'May have been approved' });
+
+    page.rerender(signing('cut', condition('Approved')));
+    expect(page.result.current.operation).toBeUndefined();
   });
 
   it('shows an approved request that has no certificate yet as a fact, with no spinner', () => {

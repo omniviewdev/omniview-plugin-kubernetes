@@ -501,6 +501,7 @@ it.each<[string, runtime.ActionOutcome, RegExp]>([
   ['a cancellation', { status: 'cancelled' }, /save cancelled/i],
   ['a conflict', { status: 'error', code: 'CONFLICT', message: 'The resource changed.' }, /Changed by someone else\. Not saved\./i],
   ['the host refusing the change', { status: 'error', code: 'INVALID_REQUEST', message: 'The edit changes a field the server owns: /metadata/uid.' }, /the server owns: \/metadata\/uid/i],
+  ['a class of a refusal whose sentence says that nobody knows', { status: 'error', code: 'RESOURCE_LIMIT', message: 'It is not known whether this was done. Check before you try again.' }, /save not confirmed/i],
 ])('keeps the draft after %s and says so', async (_name, outcome, said) => {
   vi.mocked(runtime.runAction).mockResolvedValue(outcome);
   await mountEditor(<Page />);
