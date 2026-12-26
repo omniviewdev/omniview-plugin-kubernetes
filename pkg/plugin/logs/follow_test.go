@@ -106,7 +106,10 @@ func TestARestartedContainerIsReadToItsEndAndThenTheNewOneFromItsStart(t *testin
 			release()
 			if tc.watchLags {
 				r.advances("the old container to be read", func() bool { return len(r.reads("web-1")) > 1 })
-				pods.Modify(restart())
+				// The session is told before the clock moves on. One that was not would open the old container again, which asks the Pod once more: a read that the
+				// watch's lag costs and not the restart.
+				pods.Modify(webPod("web-1", restarted("app", 2, "OOMKilled", 137), scheduled("node-b")))
+				r.shows(id, "node-b")
 			}
 
 			want := append(append([]string{}, old...), tail...)
