@@ -874,28 +874,42 @@ func TestAPodThatIsMadeAfterItsCreateWasGivenUpIsDeleted(t *testing.T) {
 
 // After some minutes the person is told that a Pod may be left. The search goes on while the connection does, and takes the word back.
 func TestALostPodIsToldAfterAWhileAndTheAlertGoesWithIt(t *testing.T) {
-	for name, tc := range map[string]struct{ comes, stopped bool }{"it comes late": {comes: true}, "it never comes": {}, "the connection stops": {stopped: true}} {
+	for name, tc := range map[string]struct{ comes, stopped, stopsInACall bool }{
+		"it comes late": {comes: true}, "it never comes": {}, "the connection stops": {stopped: true}, "the connection stops during a delete": {stopped: true, stopsInACall: true},
+	} {
 		t.Run(name, func(t *testing.T) {
 			defer func(pause, told, last time.Duration) { lostPodPause, lostPodFor, lostRecordFor = pause, told, last }(lostPodPause, lostPodFor, lostRecordFor)
 			lostPodPause, lostPodFor, lostRecordFor = time.Millisecond, 5*time.Millisecond, 100*time.Millisecond
 			records(t)
 			late := make(chan *corev1.Pod, 1)
 			kube := fake.NewSimpleClientset(workerNode(corev1.ConditionTrue))
+			native := &clients.ClientSet{KubeClient: kube}
+			lease, end := context.WithCancel(t.Context()) // it ends with the shell, and the connection stays
+			defer end()
+			var told atomic.Bool
 			said, before := &raised{onAlert: func() {
+				<-lease.Done()
+				told.Store(true)
 				if tc.comes {
 					assert.NoError(t, kube.Tracker().Create(corev1.SchemeGroupVersion.WithResource("pods"), <-late, "omniview-shell"))
 				}
 			}}, alerts
 			alerts = said
 			defer func() { alerts = before }()
-			connection, stop := context.WithCancel(t.Context())
-			defer stop()
 			kube.PrependReactor("create", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
 				late <- action.(clienttesting.CreateAction).GetObject().(*corev1.Pod)
-				if tc.stopped {
-					stop()
+				if tc.stopped && !tc.stopsInACall {
+					native.ShutdownInformers()
+					end()
 				}
 				return true, nil, errors.New("EOF")
+			})
+			var after atomic.Int32 // the deletes that began after the person was told
+			kube.PrependReactor("delete", "pods", func(clienttesting.Action) (bool, runtime.Object, error) {
+				if told.Load() && after.Add(1) == 1 && tc.stopsInACall {
+					native.ShutdownInformers()
+				}
+				return false, nil, nil
 			})
 			key := nodewait.Key{Connection: "kind", Terminal: "late-" + name}
 			pending, ok := nodewait.Expect(key)
@@ -908,15 +922,18 @@ func TestALostPodIsToldAfterAWhileAndTheAlertGoesWithIt(t *testing.T) {
 			require.NoError(t, err)
 			defer func() { _ = w.Close() }()
 
-			require.NoError(t, runNodeShell(connection, &types.PluginContext{Context: t.Context(), PluginConfig: nodeShellProvider(t, customShell)}, &clients.ClientSet{KubeClient: kube}, "kind", "worker-1", nodeUID, pending, w, attachedTab(), func() {}))
+			require.NoError(t, runNodeShell(lease, &types.PluginContext{Context: t.Context(), PluginConfig: nodeShellProvider(t, customShell)}, native, "kind", "worker-1", nodeUID, pending, w, attachedTab(), func() {}))
+			end()
 			FinishNodeShells(t.Context())
 
+			liveShells.Range(func(name, _ any) bool { t.Errorf("%v is still looked for", name); return true })
 			require.Len(t, said.alerts, 1)
 			assert.Equal(t, "Node shell Pod may be left on node worker-1", said.alerts[0].Presentation.Title)
 			assert.Empty(t, podNames(t, kube))
 			if tc.stopped {
 				assert.Len(t, recordedNames(t), 1, "the next connect looks again")
 				assert.Empty(t, said.resolved)
+				assert.Equal(t, map[bool]int32{false: 0, true: 1}[tc.stopsInACall], after.Load(), "it stops with the connection")
 				return
 			}
 			assert.Empty(t, recordedNames(t))

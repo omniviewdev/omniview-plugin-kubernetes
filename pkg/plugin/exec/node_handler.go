@@ -284,6 +284,7 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 			log.Warnw(baseCtx, "node debug pod record was not removed", diag.ClassifyError(err, false).LogFields()...)
 		}
 	}
+	disconnected := native.InformerShutdown() // generation ends with the lease, which is over when this returns
 	cleanup := func() {
 		deleted := make(chan error, 2)
 		go func() {
@@ -303,7 +304,7 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 			if lost && delErr != nil && !apierrors.IsConflict(delErr) && !apierrors.IsForbidden(delErr) {
 				// A delete that found none may have overtaken the create. The Pod is privileged: it is looked for until it was there.
 				deleted <- delErr
-				delErr = removeLost(generation, remove, func() {
+				delErr = removeLost(disconnected, remove, func() {
 					alertCtx, cancel := context.WithTimeout(context.WithoutCancel(leased), 30*time.Second)
 					defer cancel()
 					mayStay(alertCtx, left, "Node shell Pod may be left on node "+nodeName)
@@ -473,7 +474,7 @@ var errPodUnseen = errors.New("not known whether the Pod is there")
 // removeLost deletes a Pod whose create was given up, again and again until it was there, or until lostRecordFor is over; without the
 // connection, only until lostPodFor is. By then it has not come, and told says that it may be left. A delete that is
 // forbidden stays so.
-func removeLost(connection context.Context, remove func() error, told func()) error {
+func removeLost(disconnected <-chan struct{}, remove func() error, told func()) error {
 	pause, began, said := lostPodPause, time.Now(), false
 	for {
 		time.Sleep(pause)
@@ -486,8 +487,15 @@ func removeLost(connection context.Context, remove func() error, told func()) er
 			said = true
 			told()
 		}
-		if passed >= lostRecordFor || said && connection.Err() != nil {
+		if passed >= lostRecordFor {
 			return err
+		}
+		select {
+		case <-disconnected:
+			if said {
+				return err
+			}
+		default:
 		}
 		pause = min(2*pause, 10*time.Second)
 	}
