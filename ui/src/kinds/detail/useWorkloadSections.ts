@@ -5,7 +5,7 @@ import { useWorkloadUsage } from '../../metrics/workload';
 import type { KindSections, KindSectionsInput } from '../definition';
 import { member, text } from '../object';
 
-import { controllerOf, replicaSetsSection, rolloutSection, uidOf, type WorkloadKind } from './rollout';
+import { controllerOf, replicaSetsSection, replicaSetsToCome, rolloutSection, uidOf, type WorkloadKind } from './rollout';
 import { useWorkloadObjects } from './useWorkloadObjects';
 
 // What the page of a workload says of its Pods: how the rollout stands, and what they use between them.
@@ -54,7 +54,7 @@ export function useWorkloadSections(kind: WorkloadKind, { pluginID, shown, resol
   }
 
   const rollout = rolloutSection(kind, shown, owned?.pods, owned?.sets ?? []);
-  const sets = owned === undefined ? undefined : replicaSetsSection(shown, owned.sets, resolve, all, () => {
+  const sets = owned === undefined ? (kind === 'Deployment' ? replicaSetsToCome(shown) : undefined) : replicaSetsSection(shown, owned.sets, resolve, all, () => {
     setAll((was) => !was);
   });
   return { sections: [...(rollout === undefined ? [] : [rollout]), ...usage, ...(sets === undefined ? [] : [sets])] };
