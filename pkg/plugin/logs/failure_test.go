@@ -24,6 +24,7 @@ func TestALogThatCannotBeReadSaysWhichOfAClosedSetOfReasonsItIs(t *testing.T) {
 	}{
 		"the node does not answer":           {said(http.StatusInternalServerError, `Get "https://node-a:10250/containerLogs/ns/web-1/app": dial tcp 10.0.0.7:10250: connect: connection refused`), "CONNECTION_ERROR"},
 		"the node's name does not resolve":   {said(http.StatusInternalServerError, `Get "https://node-a:10250/containerLogs/ns/web-1/app": dial tcp: lookup node-a: no such host`), "CONNECTION_ERROR"},
+		"a frozen node":                      {said(http.StatusInternalServerError, `Get "https://node-a:10250/containerLogs/ns/web-1/app": http2: client connection lost`), "CONNECTION_ERROR"},
 		"the tunnel to the node is down":     {said(http.StatusInternalServerError, `error dialing backend: EOF`), "CONNECTION_ERROR"},
 		"the node's certificate is refused":  {said(http.StatusInternalServerError, `Get "https://node-a:10250/containerLogs/ns/web-1/app": tls: failed to verify certificate: x509: certificate signed by unknown authority`), "CERTIFICATE_ERROR"},
 		"there is no such node":              {said(http.StatusNotFound, `nodes "node-a" not found`), "NOT_FOUND"},
