@@ -77,7 +77,7 @@ describe('the path of a release', () => {
 
   it('says why a connection carries nothing, and what others run behind a Service', () => {
     const live = answer(objects, {
-      services: listed(item(known({ ready: 1, notReady: 1, pods: [] }), { workloads: [web], noPort: [{ workload: web, port: 'metrics' }], others: [{ kind: 'Deployment', name: 'canary', uid: 'c', claimedBy: 'edge/canary', pods: 1, ready: 0 }] })),
+      services: listed(item(known({ ready: 1, notReady: 1, pods: [] }), { workloads: [web], noPort: ['metrics'], others: [{ kind: 'Deployment', name: 'canary', uid: 'c', claimedBy: 'edge/canary', pods: 1, ready: 0 }] })),
       ingresses: listed({ name: 'front', namespace: 'shop', claimedBy: 'shop/gateway', hosts: ['a.example'], services: ['web'], rules: [{ index: 0, service: 'web', port: 80, there: true }, { index: 1, service: 'web', port: 8081, there: true, noPort: true }], addresses: 1 }),
     });
     expect(pathOf(live)?.map(({ to, field, fault }) => [to, field, fault])).toEqual([[web, 'spec.selector', 'Port metrics missing'], ['apps/Deployment//canary', 'spec.selector', undefined], ['/Service//web', 'spec.rules[1]', 'Port 8081 missing']]);

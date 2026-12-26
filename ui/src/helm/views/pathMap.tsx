@@ -17,7 +17,7 @@ const spoken = ({ ref, title, of, count, lines }: PathNode) => [ref.kind, title,
 /** So many Pods stand on a card. The count beside them is whole. */
 const PIPS = 12;
 const Pips = ({ pods, count, selected, onSelect }: { readonly pods: readonly Pip[]; readonly count: string | undefined; readonly selected: string | undefined; readonly onSelect: (id: string) => void }) => <div className={styles.pips}>
-  {pods.slice(0, PIPS).map(({ id, name, state }) => <button key={id} type="button" className={styles.pip} data-role={state.role} data-on={id === selected || undefined} aria-label={`Pod ${name}, ${state.label}`} aria-pressed={id === selected} {...tip(`${name} · ${state.label}`)} onClick={() => { onSelect(id); }} />)}
+  {pods.slice(0, PIPS).map(({ id, name, state }) => <button key={id} type="button" tabIndex={-1} className={styles.pip} data-role={state.role} data-on={id === selected || undefined} aria-label={`Pod ${name}, ${state.label}`} aria-pressed={id === selected} {...tip(`${name} · ${state.label}`)} onClick={() => { onSelect(id); }} />)}
   {count && <span className={styles.count}>{count}</span>}
 </div>;
 function Card({ node: { ref, title, lines, tone, state, of, pods, count }, facts: { connection }, selected, onSelect }: { readonly node: PathNode; readonly facts: ReleaseFacts; readonly selected: string | undefined; readonly onSelect: (id: string) => void }) {
@@ -37,7 +37,8 @@ export function PathGraph({ facts, map, on, card, pod, select, open }: PathViewP
   const line = map.lines.some(({ id, edge }) => edge && id === on) ? on : undefined;
   // What the page looks at by itself fades nothing.
   const strong = useMemo(() => on !== undefined && card !== undefined && !line ? reachOf(map.lines, card) : undefined, [map, on, card, line]);
-  return <Layers label={`Path of ${facts.release.name}`} lanes={lanes} strands={map.strands} lines={map.lines} selected={line ? undefined : card} line={line} strong={strong} onSelect={select} onOpen={open}
+  return <Layers label={`Path of ${facts.release.name}`} lanes={lanes} strands={map.strands} lines={map.lines} selected={line ? undefined : card} line={line} strong={strong} onSelect={select} onOpen={open} onLine={select}
+    lineName={id => { const item = map.lines.find(({ id: own }) => own === id); return item?.edge && `${map.nodes.get(item.from)!.title} to ${map.nodes.get(item.to)!.title}, ${item.edge.fault ?? item.edge.field}`; }}
     nameOf={id => spoken(map.nodes.get(id)!)} card={id => <Card node={map.nodes.get(id)!} facts={facts} selected={pod} onSelect={select} />} />;
 }
 

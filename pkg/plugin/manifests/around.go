@@ -148,7 +148,8 @@ func (b *board) around(objects []LiveObject, read []*template, owner Ownership) 
 			services[Key{o.Namespace, o.Name}] = true
 			if item := out.service(b, Key{o.Namespace, o.Name}); item != nil {
 				item["manifest"] = true
-				item["workloads"], item["noPort"] = b.selected(o, objects, read, marked)
+				item["workloads"] = b.selected(o, objects, read, marked)
+				item["noPort"] = b.unserved(Key{o.Namespace, o.Name})
 				if others := b.others(item, o.Namespace, ours, owner); len(others) != 0 {
 					item["others"] = others
 				}
@@ -277,17 +278,16 @@ func (b *board) others(service map[string]any, namespace string, ours map[string
 	return out
 }
 
-// selected answers the workloads whose Pods a Service selects, also while they have none, and the named ports that
-// it leads to and that no container of them has.
-func (b *board) selected(o *LiveObject, objects []LiveObject, read []*template, marked map[mark][]int) (out, noPort []any) {
-	out, noPort = []any{}, []any{}
+// selected answers the workloads whose Pods a Service selects, also while they have none.
+func (b *board) selected(o *LiveObject, objects []LiveObject, read []*template, marked map[mark][]int) []any {
+	out := []any{}
 	found, _, _ := b.find(serviceKind, Key{o.Namespace, o.Name})
 	if found.object == nil {
-		return out, noPort
+		return out
 	}
 	stated := textSet(fieldsAt(found.object.Object, "spec", "selector"))
 	if len(stated) == 0 {
-		return out, noPort
+		return out
 	}
 	var some []int // that have the rarest of its labels
 	first := true
@@ -300,14 +300,36 @@ func (b *board) selected(o *LiveObject, objects []LiveObject, read []*template, 
 	for _, i := range some {
 		if w := &objects[i]; w.Owner != Other && w.Namespace == o.Namespace && selector.Matches(read[i].labels) {
 			out = append(out, w.ID)
-			each(found.object.Object, func(port map[string]any) {
-				if name := textAt(port, "targetPort"); name != "" && !slices.Contains(read[i].ports, name) && len(noPort) < maxAround {
-					noPort = append(noPort, map[string]any{"workload": w.ID, "port": Clip(name, maxName)})
-				}
-			}, "spec", "ports")
 		}
 	}
-	return out, noPort
+	return out
+}
+
+// unserved answers the named ports that a Service leads to and that no ready Pod has. The cluster leaves such a port
+// out of the endpoints. Where no Pod is ready nobody can say it.
+func (b *board) unserved(k Key) []any {
+	out := []any{}
+	service, there, _ := b.find(serviceKind, k)
+	found, g := b.ownedBy(sliceKind, k.Namespace, k.Namespace+"/"+k.Name)
+	if !there || !g.none() || len(fieldsAt(service.object.Object, "spec", "selector")) == 0 {
+		return out
+	}
+	serves, some := make(map[string]bool), false
+	for _, s := range found {
+		if slices.ContainsFunc(listAt(s.object.Object, "endpoints"), func(value any) bool {
+			endpoint, _ := value.(map[string]any)
+			return fieldsAt(endpoint, "conditions")["ready"] != false
+		}) {
+			some = true
+			each(s.object.Object, func(port map[string]any) { serves[textAt(port, "name")] = true }, "ports")
+		}
+	}
+	each(service.object.Object, func(port map[string]any) {
+		if target := textAt(port, "targetPort"); some && target != "" && !serves[textAt(port, "name")] && len(out) < maxHosts {
+			out = append(out, Clip(target, maxName))
+		}
+	}, "spec", "ports")
+	return out
 }
 
 // lacksPort says that a Service has no such port. One that is only a name in the DNS has none to compare with.

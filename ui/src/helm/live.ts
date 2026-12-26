@@ -222,8 +222,8 @@ function around(body: Fields, objects: readonly Placed[], release: ReleaseName):
     if (!id) { outside('Service', textOf(item.namespace) ?? '', name, known({ ...live, uid: textOf(item.uid) }), textOf(item.claimedBy)); continue; }
     add(id, live);
     const selected = texts(item.workloads);
-    const lost = new Map(each(item.noPort, value => value).map(({ workload, port }) => [textOf(workload), textOf(port)]));
-    for (const to of selected) lead({ from: id, to, kind: 'selects', field: 'spec.selector', fault: lost.has(to) ? `Port ${lost.get(to)} missing` : undefined });
+    const [lost] = texts(item.noPort);
+    for (const to of selected) lead({ from: id, to, kind: 'selects', field: 'spec.selector', fault: lost && `Port ${lost} missing` });
     for (const other of each(item.others, value => value)) {
       const runs = textOf(other.kind), named = textOf(other.name), all = count(other.pods), serving = count(other.ready);
       if (!runs || !named) continue;

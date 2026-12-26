@@ -65,6 +65,15 @@
     cursor: pointer;
   }
 
+  .press:focus {
+    outline: none;
+  }
+
+  .press:focus-visible {
+    stroke: var(--ov-focus-ring);
+    stroke-width: 4;
+  }
+
   .lines [data-tone='weak'] .line {
     stroke-dasharray: 5 5;
   }

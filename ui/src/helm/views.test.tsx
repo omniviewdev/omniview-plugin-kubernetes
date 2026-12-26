@@ -820,6 +820,21 @@ describe('the objects of a release', () => {
     expect(at(id, 'resources')).toBe('');
     expect(at(id, 'ownership')).not.toContain('a.example');
   });
+  it('of a path are one stop of the Tab key, with the lines and the Pods inside of it', async () => {
+    const facts = base(), web = facts.members.find(({ ref }) => ref.kind === 'Deployment')!, service = facts.members.find(({ ref }) => ref.kind === 'Service')!, picked: (string | undefined)[] = [];
+    const pods = ['a', 'b'].map((name): Member => ({ id: `/Pod//${name}`, ref: { group: '', kind: 'Pod', name }, relation: 'controller', owner: web.id, live: known({ state: { role: 'healthy', label: 'Ready' } }) }));
+    show(<Topology facts={{ ...facts, members: [service, web, ...pods], path: known([{ from: service.id, to: web.id, kind: 'selects', field: 'spec.selector' }]) }} act={{ ...way, setParams: ({ on }) => { picked.push(on); } }} params={{ lens: 'path' }} opened={{}} onOpened={() => undefined} />);
+    const map = document.querySelector('[role="group"][aria-label^="Path of"]')!, press = (...keys: string[]) => { for (const key of keys) act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); }); return document.activeElement?.getAttribute('aria-label') ?? ''; };
+    expect(map.querySelectorAll('[tabindex="0"]')).toHaveLength(1);
+    act(() => { map.querySelector<HTMLElement>(`[data-node="${service.id}"] button`)!.focus(); });
+    expect(press('ArrowRight')).toMatch(/ to .*, spec\.selector$/);
+    press('Enter');
+    expect(picked).toEqual([`${service.id}>${web.id}`]);
+    expect(press('ArrowRight')).toMatch(/^Deployment/);
+    expect(press('ArrowDown', 'ArrowRight')).toBe('Pod b, Ready');
+    expect(press('ArrowUp')).toMatch(/^Deployment/);
+    expect(press('ArrowLeft', 'ArrowLeft')).toMatch(/^Service/);
+  });
   it('of a path begin with what is broken in it, also where every workload is well', () => {
     const facts = base(), service = facts.members.find(({ ref }) => ref.kind === 'Service')!, gone: Neighbour = { id: '/Service//gone', ref: { group: '', kind: 'Service', name: 'gone' }, relation: 'neighbour', live: { state: 'absent', expected: true } };
     const front: Neighbour = { id: 'front', ref: { group: 'networking.k8s.io', kind: 'Ingress', name: 'front' }, relation: 'neighbour', live: known({ state: { role: 'info', label: 'a.example' } }) };

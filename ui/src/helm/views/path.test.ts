@@ -25,8 +25,8 @@ describe('the path of a release', () => {
     expect(path.node(front.id)).toMatchObject({ title: 'a.example +1', lines: ['front'], of: 'edge/gateway' });
     // Named by a text, not declared by a field.
     expect(path.lines.map(({ tone }) => tone)).toEqual([undefined, undefined, 'weak', undefined]);
-    // Nobody read the Secret, so nothing is said of it but what it is.
-    expect(path.node(login.id)).toMatchObject({ lines: ['Secret'], tone: undefined });
+    // Nobody read the Secret, and the card says so without calling it a problem.
+    expect(path.node(login.id)).toMatchObject({ lines: ['Secret', 'Not read'], tone: undefined });
     expect(path.broken).toBe(0);
   });
 
@@ -72,8 +72,10 @@ describe('the path of a release', () => {
     const own = beside('Secret', 'own'), shared = beside('Secret', 'shared'), all = [web, service, front, bad, ...quiet];
     const edges = [edge(front, service, 'routes'), edge(service, web, 'selects'), edge(quiet[0]!, own, 'needs'), edge(quiet[0]!, shared, 'needs'), edge(web, shared, 'needs')];
     const path = draw(facts(all, [own, shared]), edges);
-    expect(path.rows).toEqual([[bad.id], [front.id, service.id, web.id, shared.id], ['fold:workload:Deployment', 'fold:need:Secret']]);
+    expect(path.rows).toEqual([[bad.id], [front.id, service.id, web.id, shared.id], ['fold:workload:Deployment', own.id]]);
     expect(path.node('fold:workload:Deployment')).toMatchObject({ title: '6 Deployments', lines: ['All ready'] });
+    const lost = known(ready()).value, old = (item: Member): Member => ({ ...item, live: { state: 'stale', since: '2026-12-23T19:09:00Z', value: lost } });
+    expect(draw(facts([bad, ...quiet.map(old)]), []).node('fold:workload:Deployment')).toMatchObject({ tone: 'stale', lines: ['Was ready'] });
     expect(path.lines.map(({ from, to }) => `${from}>${to}`)).toContain('fold:workload:Deployment>Secret/shared');
     // A need comes out with the workload that has it.
     expect(draw(facts([...all, object('Deployment', 'one-more', known(ready()))], [own, shared]), edges, { selected: own.id }).rows).toContainEqual([quiet[0]!.id, own.id]);
@@ -88,6 +90,33 @@ describe('the path of a release', () => {
     const configs = Array.from({ length: 96 }, (_, i) => beside('ConfigMap', `conf-${i}`)), login = beside('Secret', 'login');
     const path = draw(facts([web], [...configs, login]), [...configs, login].map(item => edge(web, item, 'needs')));
     expect([...path.nodes.values()].map(({ title }) => title)).toEqual(['web', '96 ConfigMaps', 'login']);
+  });
+
+  it('is broken at a needed Service that nothing answers for, of this release or of another', () => {
+    const service = (name: string, ready: number, notReady: number, of?: string) => beside('Service', name, of, known({ state: { role: 'info', label: 'ClusterIP' }, endpoints: { ready, notReady } }));
+    const none = service('db', 0, 0, 'data/postgres'), low = service('mq', 0, 2), well = service('mail', 1, 1), own = object('Service', 'cache', known({ state: { role: 'info', label: 'ClusterIP' }, endpoints: { ready: 0, notReady: 1 } }));
+    const path = draw(facts([web, own], [none, low, well]), [none, low, well, own].map(item => edge(web, item, 'needs', true)));
+    expect([none, low, own].map(({ id }) => [path.node(id).tone, path.node(id).state?.label])).toEqual([['error', 'No endpoints'], ['error', '0/2 ready'], ['error', '0/1 ready']]);
+    expect(path.node(low.id).lines).toEqual(['Service', '0/2 ready']);
+    expect(path.node(well.id)).toMatchObject({ lines: ['Service', '1/2 ready'] });
+    expect(path.node(well.id).tone).toBeUndefined();
+    expect(path.lines.map(({ tone }) => tone)).toEqual(['broken', 'broken', 'weak', 'broken']);
+    expect(path.broken).toBe(3);
+  });
+
+  it('puts into one card only what is alike: nothing refused, unknown or of another release hides under what is well', () => {
+    const present = known({ state: { role: 'info' as const, label: 'Present' } }), quiet = Array.from({ length: 7 }, (_, i) => object('Deployment', `quiet-${i}`, known(ready())));
+    const own = Array.from({ length: 4 }, (_, i) => object('Secret', `own-${i}`, present)), refused = object('Secret', 'refused', denied('get secrets')), shared = beside('Secret', 'shared'), lent = beside('Service', 'lent', 'data/postgres', present);
+    const taken = object('Secret', 'taken', known({ state: { role: 'attention', label: 'Other release' } })), needs = [...own, refused, shared, lent];
+    const path = draw(facts([...quiet, ...own, refused, taken], [shared, lent]), [...needs.map((item, i) => edge(quiet[i % 6]!, item, 'needs')), edge(quiet[6]!, taken, 'needs')]);
+    expect(path.rows).toEqual([[quiet[6]!.id, taken.id], ['fold:workload:Deployment', refused.id, 'fold:need:Secret', shared.id, lent.id]]);
+    expect(path.node('fold:workload:Deployment').title).toBe('6 Deployments');
+    expect(path.node('fold:need:Secret').title).toBe('4 Secrets');
+    expect(path.node(refused.id).lines).toContain('No access');
+    expect(path.node(shared.id).lines).toContain('Not read');
+    // Several that nobody read are one card that says so.
+    const many = Array.from({ length: 3 }, (_, i) => beside('Secret', `far-${i}`)), one = draw(facts([web], many), many.map(item => edge(web, item, 'needs')));
+    expect([...one.nodes.values()].at(-1)).toMatchObject({ title: '3 Secrets', lines: ['Not read'] });
   });
 
   it('keeps the first screen of 500 objects small, with what fails on its own', () => {

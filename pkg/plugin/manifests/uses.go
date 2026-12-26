@@ -52,15 +52,14 @@ type usedKey struct{ kind, namespace, name string }
 // template is what the Pod template of one version of a workload says. It is read once: only whether a Service is
 // there can change without it.
 type template struct {
-	uid, version string
-	labels       labels.Set // of its Pods
-	namespace    string
-	items        []Use
-	more         int
-	known        map[usedKey]int // the place in items, or less than 0 for one that is only counted
-	addresses    []placedAddress
-	unlooked     int      // variables and addresses that nobody looked at
-	ports        []string // the names that its containers give to theirs
+	name, uid, version string
+	labels             labels.Set // of its Pods
+	namespace          string
+	items              []Use
+	more               int
+	known              map[usedKey]int // the place in items, or less than 0 for one that is only counted
+	addresses          []placedAddress
+	unlooked           int // variables and addresses that nobody looked at
 	// led are the Services that a text led to while somebody looked. One of them that goes away is missing, and no word like any other.
 	led map[Key]bool
 	// Claims that each Pod has of its own: the name of the one of a StatefulSet begins, and that of an ephemeral volume ends, with the volume.
@@ -135,7 +134,7 @@ func podIn(kind string, body map[string]any) map[string]any {
 
 // templateOf reads the Pod template of a workload.
 func templateOf(o *LiveObject) *template {
-	t := &template{uid: o.UID, version: textAt(o.body, "metadata", "resourceVersion"), namespace: o.Namespace, known: make(map[usedKey]int), led: make(map[Key]bool)}
+	t := &template{name: o.Name, uid: o.UID, version: textAt(o.body, "metadata", "resourceVersion"), namespace: o.Namespace, known: make(map[usedKey]int), led: make(map[Key]bool)}
 	pod := podIn(o.Kind, o.body)
 	spec := fieldsAt(pod, "spec")
 	t.labels = textSet(fieldsAt(pod, "metadata", "labels"))
@@ -176,11 +175,6 @@ func (t *template) volume(v map[string]any) {
 }
 
 func (t *template) container(container string, c map[string]any) {
-	each(c, func(port map[string]any) {
-		if name := textAt(port, "name"); name != "" && len(t.ports) < maxNamed {
-			t.ports = append(t.ports, name)
-		}
-	}, "ports")
 	each(c, func(v map[string]any) {
 		t.from("ConfigMap", fieldsAt(v, "configMapRef"), "name", container+".envFrom")
 		t.from("Secret", fieldsAt(v, "secretRef"), "name", container+".envFrom")
@@ -206,8 +200,11 @@ func (t *template) container(container string, c map[string]any) {
 	for _, v := range order {
 		name := textAt(v, "name")
 		found := addressesIn(plain[name])
-		if word := plain[name]; found == nil && namesHost(name) && canBeService(word) {
-			found = []address{{name: word, sure: true}} // `DB_HOST=postgres`, as most charts write it.
+		if text := plain[name]; found == nil && t.namesHost(name, text) {
+			// `DB_HOST=postgres`, as most charts write it, or `postgres.data`.
+			if first, _, _ := strings.Cut(text, "."); canBeService(first) {
+				found = hostsIn(text, true)
+			}
 		}
 		if len(found) == 0 || looksSecret(name) || strings.Contains(strings.ToLower(name), "image") { // `redis:7` reads like an address.
 			continue
@@ -245,8 +242,10 @@ func looksSecret(name string) bool {
 // hostWords are the ends of a variable's name that say that its text is a host.
 var hostWords = []string{"HOST", "HOSTNAME", "ADDR", "ADDRESS", "ENDPOINT", "SERVER", "SERVICE"}
 
-func namesHost(variable string) bool {
-	return slices.Contains(hostWords, strings.ToUpper(variable[strings.LastIndexByte(variable, '_')+1:]))
+// namesHost says that a variable is called a host. A service can also be what tracing calls the program itself.
+func (t *template) namesHost(variable, text string) bool {
+	last := strings.ToUpper(variable[strings.LastIndexByte(variable, '_')+1:])
+	return slices.Contains(hostWords, last) && !strings.Contains(text, ",") && (last != "SERVICE" || variable != "DD_SERVICE" && text != t.name)
 }
 
 // canBeService says that one word can be the name of a Service: it begins with a letter, and says no yes or no.

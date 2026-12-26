@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -242,18 +244,35 @@ func TestALineStaysWhenItsServiceIsGone(t *testing.T) {
 func TestAPortThatIsNotThereIsTold(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := newPath(t, "")
-		p.put("Deployment", "web", "", deployment("web", fields{"containers": []any{fields{"name": "app", "ports": []any{fields{"name": "http", "containerPort": 8080}}}}}))
-		p.put("Service", "web", "", fields{"spec": fields{"selector": fields{"app": "web"}, "ports": []any{fields{"name": "web", "port": 80, "targetPort": "http"}, fields{"name": "admin", "port": 81, "targetPort": "admin"}, fields{"port": 82, "targetPort": 9000}}}})
+		p.put("Service", "web", "", fields{"spec": fields{"selector": fields{"app": "web"}, "ports": []any{fields{"name": "web", "port": 80, "targetPort": "http"}, fields{"name": "admin", "port": 81, "targetPort": "admin"}, fields{"name": "raw", "port": 82, "targetPort": 9000}}}})
 		to := func(port fields) any {
 			return fields{"http": fields{"paths": []any{fields{"backend": fields{"service": fields{"name": "web", "port": port}}}}}}
 		}
 		p.put("Ingress", "shop", "", fields{"spec": fields{"rules": []any{to(fields{"number": 80}), to(fields{"name": "admin"}), to(fields{"number": 8081}), to(fields{"name": "http"})}}})
+		// The cluster says which ports the Pods have. No template does: a container can be put into a Pod later.
+		slice := func(name string, ready bool, ports ...string) {
+			listed := []any{}
+			for _, port := range ports {
+				listed = append(listed, fields{"name": port, "port": 8080})
+			}
+			p.put("EndpointSlice", name, "x/none", fields{"labels": fields{"kubernetes.io/service-name": "web"}, "ports": listed, "endpoints": []any{fields{"conditions": fields{"ready": ready}, "targetRef": fields{"kind": "Pod", "name": name, "uid": name}}}})
+		}
+		slice("web-1", true, "web")
 		p.open(t.Context())
 		defer p.session.Close()
-		got := p.says(t, `"noPort":[{"port":"admin","workload":"apps/Deployment//web"}]`, `{"index":2,"noPort":true,"paths":1,"port":8081,`, `{"index":3,"noPort":true,"paths":1,"port":"http",`)
+		got := p.says(t, `"noPort":["admin"]`, `{"index":2,"noPort":true,"paths":1,"port":8081,`, `{"index":3,"noPort":true,"paths":1,"port":"http",`)
 		if n := strings.Count(got, `"noPort":true`); n != 2 {
 			t.Errorf("%d rules lead to no port: %s", n, got)
 		}
+		// One ready Pod of several is enough. One that is not ready does not count, and says nothing against it.
+		slice("web-2", false, "web", "admin")
+		p.says(t, `"noPort":["admin"]`, `"notReady":1`)
+		slice("web-2", true, "web", "admin")
+		p.says(t, `"noPort":[]`, `"notReady":0`)
+		// Where no Pod is ready nobody can say it.
+		slice("web-1", false, "web")
+		slice("web-2", false, "web")
+		p.says(t, `"noPort":[]`, `"notReady":2`)
 	})
 }
 
@@ -295,27 +314,42 @@ func TestWhatNobodyFollowsIsReadAgain(t *testing.T) {
 			return `"kind":"ConfigMap","name":"` + name + `","namespace":"shop","state":"absent"`
 		}
 
-		// A new problem of a workload asks for what it names, and for nothing else.
-		p.server.Object("/api/v1/namespaces/shop/configmaps/settings", nil)
+		// A Pod that misses a thing has that one asked for again, and nothing else, however often it says so.
 		p.server.Object("/api/v1/namespaces/shop/configmaps/beside", nil)
+		p.session.Recheck()
+		if got := string(p.read(t.Context())); strings.Contains(got, absent("beside")) {
+			t.Error("a new answer was asked for again")
+		}
 		synctest.Wait()
 		p.server.Requests()
-		p.put("Pod", "web-a", "x/none", fields{"ownerReferences": []any{fields{"uid": "ReplicaSet/web-1", "controller": true}}, "status": fields{"phase": "Pending", "containerStatuses": []any{fields{"name": "app", "ready": false, "state": fields{"waiting": fields{"reason": "CreateContainerConfigError"}}}}}})
 		p.put("ReplicaSet", "web-1", "x/none", fields{"ownerReferences": []any{fields{"uid": "Deployment/web", "controller": true}}, "spec": fields{"replicas": 1}})
 		down := deployment("web", from)
 		down["apiVersion"], down["kind"], down["metadata"] = "apps/v1", "Deployment", fields{"name": "web", "namespace": "shop", "uid": "Deployment/web"}
 		down["status"] = fields{"replicas": 1, "updatedReplicas": 1, "unavailableReplicas": 1}
 		p.server.Object("/apis/apps/v1/namespaces/shop/deployments/web", down)
+		fails := func(reason, message string) {
+			p.put("Pod", "web-a", "x/none", fields{"ownerReferences": []any{fields{"uid": "ReplicaSet/web-1", "controller": true}}, "status": fields{"phase": "Pending", "containerStatuses": []any{fields{"name": "app", "ready": false, "state": fields{"waiting": fields{"reason": reason, "message": message}}}}}})
+			p.says(t, `"reason":"`+reason+`"`)
+			synctest.Wait()
+		}
+		for range 5 {
+			fails("CrashLoopBackOff", "")
+			fails("CreateContainerConfigError", `configmap "settings" not found`)
+		}
+		time.Sleep(29 * time.Second)
+		p.read(t.Context())
+		if counts, _ := p.server.Requests(); len(counts) > 1 || len(counts) == 1 && slices.Max(slices.Collect(maps.Values(counts))) > 1 {
+			t.Errorf("a Pod that crashes cost %v", counts)
+		}
+		p.server.Object("/api/v1/namespaces/shop/configmaps/settings", nil)
+		fails("CrashLoopBackOff", "")
+		fails("CreateContainerConfigError", `configmap "settings" not found`)
+		time.Sleep(30 * time.Second)
 		if got := p.says(t, absent("settings")); strings.Contains(got, absent("beside")) {
 			t.Error(got)
 		}
 
-		// Somebody opens a page: at once nothing is asked again, and after a while all of it.
-		p.session.Recheck()
-		if got := string(p.read(t.Context())); strings.Contains(got, absent("beside")) {
-			t.Error("a new answer was asked for again")
-		}
-		time.Sleep(10 * time.Second)
+		// Somebody opens the page.
 		p.session.Recheck()
 		p.says(t, absent("beside"))
 	})
@@ -351,6 +385,24 @@ func TestAVariableThatIsCalledAHostNamesAService(t *testing.T) {
 		defer p.session.Close()
 		got := p.says(t, `"uses":{"items":[{"field":"containers[app].env[DB_HOST]","kind":"Service","name":"db","named":true,"namespace":"shop"},{"field":"containers[side].env[CACHE_HOST]","kind":"Service","name":"cache","named":true,"namespace":"shop"}],"more":0,"unreadClaims":0,"unreadServices":0}`)
 		if strings.Contains(got, "not-there") || strings.Contains(got, `"name":"admin"`) {
+			t.Error(got)
+		}
+	})
+}
+
+// `DB_HOST=db.data` names a Service of another namespace. It is a link where that one was read, and unread elsewhere.
+func TestAHostWithItsNamespaceIsLookedForThere(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPath(t, "")
+		p.put("Deployment", "web", "", deployment("web", container(variable("DB_HOST", "db.data"), variable("GONE_HOST", "gone.data"), variable("FAR_HOST", "far.other"), variable("MAIL_HOST", "example.com"))))
+		p.put("Service", "web", "", service("web"))
+		p.set.Objects = append(p.set.Objects, manifests.Planned{Object: manifests.Object{APIVersion: "v1", Kind: "Service", Namespace: "data", Name: "front"}})
+		for _, name := range []string{"front", "db"} {
+			p.server.Object("/api/v1/namespaces/data/services/"+name, fields{"apiVersion": "v1", "kind": "Service", "metadata": fields{"name": name, "namespace": "data", "uid": name}})
+		}
+		p.open(t.Context())
+		defer p.session.Close()
+		if got := p.says(t, `{"field":"containers[app].env[DB_HOST]","kind":"Service","name":"db","named":true,"namespace":"data"}`, `"unreadServices":1`); strings.Contains(got, `"gone"`) {
 			t.Error(got)
 		}
 	})

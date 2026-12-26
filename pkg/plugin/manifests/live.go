@@ -370,7 +370,7 @@ func (o *LiveObject) read(ctx context.Context, from cluster.Reader, owner Owners
 	ctx, cancel := context.WithTimeout(ctx, objectTimeout)
 	defer cancel()
 	found, err := from.Get(ctx, o.ref())
-	o.At = time.Now()
+	o.At, o.Reason, o.Needs = time.Now(), "", ""
 	switch {
 	case err == nil:
 		o.observe(found, owner)

@@ -69,20 +69,24 @@ function nodesOf({ release, members, neighbours, routes, now }: ReleaseFacts, ed
     const mine = lane === 'workload' ? pods.get(id) ?? [] : [], failing = mine.find(isFailing);
     // A Service that picks nothing has no way on. One whose workload is scaled to zero has.
     const idle = lane === 'service' && value?.endpoints && !value.endpoints.ready && !value.endpoints.notReady && !runs.has(id);
-    const shown = fault ? face('error', fault) : failing ? stateOf(failing) : idle ? face('attention', 'No endpoints') : stateOf(item);
+    // Whoever needs a Service gets no answer from one without a ready Pod.
+    const ends = value?.endpoints, all = ends && ends.ready + ends.notReady, served = ends && (all ? `${amount(ends.ready)}/${amount(all)} ready` : 'No endpoints'), dead = needed.has(id) && ends?.ready === 0 && served;
+    const shown = fault ? face('error', fault) : dead ? face('error', dead) : failing ? stateOf(failing) : idle ? face('attention', 'No endpoints') : stateOf(item);
     const stale = live.state === 'stale', unread = live.state === 'denied' || (live.state === 'unknown' && live.word !== undefined);
     const tone: Tone | undefined = unread ? 'unknown' : stale ? 'stale' : shown.role === 'error' || shown.role === 'attention' ? shown.role : undefined;
-    const loud = tone === 'error' || tone === 'attention' || (!unread && !stale && shown.role === 'progress'), ends = value?.endpoints, all = ends && ends.ready + ends.notReady;
+    const loud = tone === 'error' || tone === 'attention' || (!unread && !stale && shown.role === 'progress');
     // Its hosts are known only where the Ingresses were read.
     const hosts = lane === 'entry' && value && !routes.some(gap => !gap.namespace || gap.namespace === (ref.namespace ?? homeOf(release))) ? value.state.label.split(', ') : [];
     const [image, ...others] = value?.images ?? [];
     const lines = [
       hosts.length > 0 && ref.name,
       image && `${imageName(image)}${others.length ? ` +${others.length}` : ''}`,
-      lane === 'service' && (value?.elsewhere ?? (ends && (all ? `${amount(ends.ready)}/${amount(all)} ready` : !idle && 'No endpoints'))),
-      value?.others !== undefined && `+${plural(value.others, 'Pod')} of others`,
       lane === 'need' && ref.kind,
+      // A count of ready Pods says nothing where none of them has the port.
+      isService(ref) && !fault && !dead && (value?.elsewhere ?? (!idle && served)),
+      value?.others !== undefined && `+${plural(value.others, 'Pod')} of others`,
       value?.readAt && Date.parse(now) - Date.parse(value.readAt) >= OLD && `Read ${age(value.readAt, now)} ago`,
+      lane === 'need' && live.state === 'unknown' && !unread && 'Not read',
       item.relation === 'neighbour' && lane === 'workload' && shown.role === 'info' && shown.label,
       unread || loud ? shown.label : stale ? stateOf(item).label : lane === 'workload' && value?.replicas?.desired === 0 ? 'Scaled to zero' : undefined,
     ].filter(line => typeof line === 'string');
@@ -97,8 +101,9 @@ function nodesOf({ release, members, neighbours, routes, now }: ReleaseFacts, ed
 const words: Readonly<Record<string, readonly [string, string?]>> = { Ingress: ['Ingress', 'Ingresses'], PersistentVolumeClaim: ['claim'] };
 /** The states of several, the most frequent first: `38 ready`, `2 scaled to zero`. */
 function tally(items: readonly PathNode[], states: ReadonlyMap<string, Face>) {
-  const said = [...grouped(items, ({ id }) => { const { role, label } = states.get(id)!; return role === 'healthy' ? 'ready' : label.toLowerCase(); })].sort(([, a], [, b]) => b.length - a.length);
-  return said.length === 1 ? [`All ${said[0][0]}`] : said.slice(0, 2).map(([word, { length }]) => `${amount(length)} ${word}`);
+  const said = [...grouped(items, ({ id }) => { const { role, label } = states.get(id)!; return role === 'healthy' ? 'ready' : label.toLowerCase().replace(/ \d+\/\d+$/, ''); })].sort(([, a], [, b]) => b.length - a.length);
+  // Of a lost connection: what they were.
+  return said.length === 1 ? [said[0][0].startsWith('was ') ? `Was ${said[0][0].slice(4)}` : `All ${said[0][0]}`] : said.slice(0, 2).map(([word, { length }]) => `${amount(length)} ${word}`);
 }
 
 /** The strands of a path: what leads to one another stands in one, and the ones that need a look come first. `whole` folds nothing, for a list. */
@@ -113,8 +118,8 @@ export function pathOf(facts: ReleaseFacts, edges: readonly Edge[], { selected, 
   const users = grouped(drawn.filter(({ to }) => nodes.get(to)!.lane === 'need'), ({ to }) => to), ranks = new Map<string, number>();
   const worsen = (id: string, rank: number) => { ranks.set(id, Math.min(ranks.get(id) ?? 9, rank)); };
   for (const node of all) if (node.lane !== 'need') worsen(top(node.id), rankOf(node));
-  // What is missing makes everybody loud who needs it.
-  for (const node of all) if (node.lane === 'need' && node.tone === 'error') for (const { from } of users.get(node.id) ?? []) worsen(top(from), 1);
+  // What is missing, or not of this release, makes everybody loud who needs it.
+  for (const node of all) if (node.lane === 'need' && (node.tone === 'error' || node.tone === 'attention')) for (const { from } of users.get(node.id) ?? []) worsen(top(from), node.tone === 'error' ? 1 : 2);
   const looked = selected === undefined ? undefined : users.has(selected) ? top(users.get(selected)![0].from) : top(selected);
   // A need stands beside the first who has it.
   const places = new Map<string, string>();
@@ -133,27 +138,29 @@ export function pathOf(facts: ReleaseFacts, edges: readonly Edge[], { selected, 
     if (inner.length >= QUIET_AT) quiet = new Set(inner);
     if (cards(quiet) > LISTED_FROM) quiet = new Set(roots.filter(root => isCalm(root, 4)));
     if (quiet.size < 2) quiet = new Set();
-    for (const node of all) if (quiet.has(places.get(node.id)!)) into.set(node.id, `${FOLD}${node.lane}:${node.ref.kind}`);
+    // One card stands only for what is alike: what nobody read or may read, or what others brought, is not under what is well.
+    const alike = ({ lane, ref, lines, of }: PathNode) => `${lane}:${ref.kind}${lane === 'need' ? [...lines.filter(line => line === 'Not read' || line === unseen.denied.label || line === unseen.unknown.label), of].filter(Boolean).map(word => `:${word}`).join('') : ''}`;
+    for (const [id, some] of grouped(all.filter(node => quiet.has(places.get(node.id)!)), alike)) if (some.length > 1 || some[0].lane !== 'need' || id === `need:${some[0].ref.kind}`) for (const node of some) into.set(node.id, `${FOLD}${id}`);
     // The needs of one kind that the same workloads have.
     const beside = all.filter(({ id, lane, tone }) => lane === 'need' && !into.has(id) && id !== selected && tone !== 'error' && tone !== 'attention');
-    for (const some of grouped(beside, ({ id, ref }) => `${ref.kind}:${(users.get(id) ?? []).map(({ from }) => from).sort().join()}`).values()) if (some.length >= NEEDS_AT) for (const { id } of some) into.set(id, `${FOLD}${some[0].ref.kind}:${some[0].id}`);
+    for (const some of grouped(beside, node => `${alike(node)}:${(users.get(node.id) ?? []).map(({ from }) => from).sort().join()}`).values()) if (some.length >= NEEDS_AT) for (const { id } of some) into.set(id, `${FOLD}${some[0].ref.kind}:${some[0].id}`);
   }
   const cardOf = (id: string) => into.get(id) ?? id, shown = new Map<string, PathNode>();
   for (const [id, some] of grouped(all, node => cardOf(node.id))) {
     const [first] = some;
     if (!isFold(id)) { shown.set(id, first); continue; }
     const [one, many] = words[first.ref.kind] ?? [first.ref.kind];
-    shown.set(id, { id, lane: first.lane, ref: first.ref, title: plural(some.length, one, many), lines: first.lane === 'workload' ? tally(some, states) : [], fold: some.map(({ id: item, ref }) => ({ id: item, ref, state: states.get(item) ?? unseen.unknown })) });
+    shown.set(id, { id, lane: first.lane, ref: first.ref, title: plural(some.length, one, many), lines: first.lane === 'workload' ? tally(some, states) : first.lines.filter(line => line !== first.ref.kind && some.every(item => item.lines.includes(line))), tone: first.tone, of: first.of, fold: some.map(({ id: item, ref }) => ({ id: item, ref, state: states.get(item) ?? unseen.unknown })) });
   }
 
   // ---- Lines and rows ----
   const lines = new Map<string, PathLine>();
   for (const edge of drawn) {
-    const from = cardOf(edge.from), to = cardOf(edge.to), id = `${from}>${to}`, before = lines.get(id), broken = edge.fault !== undefined || (nodes.get(edge.to)!.tone === 'error' && nodes.get(edge.to)!.lane !== 'workload' && nodes.get(edge.to)!.lines.includes(unseen.missing.label));
+    const from = cardOf(edge.from), to = cardOf(edge.to), id = `${from}>${to}`, before = lines.get(id), end = nodes.get(edge.to)!, broken = edge.fault !== undefined || (end.tone === 'error' && end.lane !== 'workload' && (edge.kind === 'needs' || end.lines.includes(unseen.missing.label)));
     if (from === to) continue;
     lines.set(id, before ? { ...before, edge: undefined, tone: before.tone === 'weak' && !edge.named ? undefined : before.tone } : { id: isFold(from) || isFold(to) ? id : edgeId(edge), from, to, edge, tone: broken ? 'broken' : edge.named ? 'weak' : undefined });
   }
-  const strands = [...grouped([...shown.values()], node => isFold(node.id) && quiet.size && node.fold!.some(({ id }) => quiet.has(places.get(id)!)) ? FOLD : places.get(node.fold?.[0].id ?? node.id)!)]
+  const strands = [...grouped([...shown.values()], node => { const place = places.get(node.fold?.[0].id ?? node.id)!; return quiet.has(place) ? FOLD : place; })]
     .sort(([a], [b]) => (a === FOLD ? 10 : ranks.get(a) ?? 9) - (b === FOLD ? 10 : ranks.get(b) ?? 9))
     .map(([id, some]): Strand => ({ id, cells: Object.fromEntries(lanes.map(lane => [lane, some.filter(node => node.lane === lane).sort((a, b) => rankOf(a) - rankOf(b)).map(node => node.id)])) }));
   return { nodes: shown, lines: [...lines.values()], strands, broken: all.filter(({ tone }) => tone === 'error').length };

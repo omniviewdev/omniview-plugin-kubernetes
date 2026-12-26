@@ -2,7 +2,9 @@ package manifests
 
 import (
 	"context"
+	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/cluster"
@@ -19,6 +21,8 @@ const (
 	lastAgain  = time.Minute
 	// recent is an answer that is not asked for again.
 	recent = 10 * time.Second
+	// doubted is the same for one that a Pod says it misses.
+	doubted = 30 * time.Second
 )
 
 // Session follows the live state of one Set: its objects, their Pods, and what stands around them. It ends
@@ -39,9 +43,10 @@ type Session struct {
 	timer *time.Timer
 	due   time.Time
 	pause time.Duration
-	// doubt are the objects that are read by name again, because a workload that names them has a new problem. all says that everything is.
-	doubt map[usedKey]bool
-	all   bool
+	// doubt are the objects that a Pod said it misses, and second pokes when they are asked for again. all says that everything is.
+	doubt  map[usedKey]bool
+	second *time.Timer
+	all    bool
 }
 
 // Recheck has the next Read ask again for what no watch tells about, unless that is quite new. Somebody opened a page.
@@ -50,32 +55,54 @@ func (s *Session) Recheck() { s.all = true }
 // again reads what no watch tells about and what can have changed.
 func (s *Session) again(ctx context.Context) {
 	var ask []*LiveObject
+	var due time.Duration
 	for i := range s.live.Objects {
 		o := &s.live.Objects[i]
-		if o.State == Observed && !s.follows(o) && (s.doubt[usedKey{o.Kind, o.Namespace, o.Name}] || s.all && time.Since(o.At) >= recent) {
+		k, age := usedKey{o.Kind, o.Namespace, o.Name}, time.Since(o.At)
+		switch {
+		case o.State != Observed || s.follows(o):
+		case s.all && age >= recent, s.doubt[k] && age >= doubted:
 			ask = append(ask, o)
+		case s.doubt[k]:
+			due = max(due, doubted-age)
+			continue
 		}
+		delete(s.doubt, k)
 	}
-	s.all, s.doubt = false, nil
+	s.all = false
+	if s.second != nil {
+		s.second.Stop()
+		s.second = nil
+	}
+	if due != 0 {
+		s.second = time.AfterFunc(due, s.poke)
+	}
 	readObjects(ctx, s.from, s.live.Set.Owner, ask)
 }
 
-// suspect notes what a workload names when it has a problem that it did not have before.
+// misses is how Kubernetes says that a container cannot start without an object.
+var misses = regexp.MustCompile(`^(?i:(secret|configmap)) "([a-z0-9.-]{1,253})" not found$`)
+
+// suspect notes what a Pod says it misses, when it did not say so before.
 func (s *Session) suspect(before map[string]LiveObject, objects []LiveObject) {
+	added := false
 	for i := range objects {
 		o := &objects[i]
-		last, known := before[o.ID]
-		if !known || o.Cause == nil || !o.Cause.Problem || last.Cause != nil && last.Cause.Reason == o.Cause.Reason && last.Cause.Pod == o.Cause.Pod {
+		if last := before[o.ID]; o.Cause == nil || last.Cause != nil && last.Cause.Message == o.Cause.Message {
 			continue
 		}
-		for _, use := range o.Uses {
+		if found := misses.FindStringSubmatch(o.Cause.Message); found != nil {
+			kind := "Secret"
+			if strings.EqualFold(found[1], "configmap") {
+				kind = "ConfigMap"
+			}
 			if s.doubt == nil {
 				s.doubt = make(map[usedKey]bool)
 			}
-			s.doubt[usedKey{use.Kind, use.Namespace, use.Name}] = true
+			s.doubt[usedKey{kind, o.Namespace, found[2]}], added = true, true
 		}
 	}
-	if s.doubt != nil {
+	if added {
 		s.poke()
 	}
 }
@@ -88,6 +115,9 @@ func OpenSession(ctx context.Context, from cluster.Connection, pause func(int) t
 
 func (s *Session) Close() {
 	s.rest()
+	if s.second != nil {
+		s.second.Stop()
+	}
 	s.board.close()
 }
 
