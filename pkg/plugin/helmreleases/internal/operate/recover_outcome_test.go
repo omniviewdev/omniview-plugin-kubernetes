@@ -118,3 +118,56 @@ func TestARefusalAfterAnUnansweredWriteIsNotToldAsNothingWritten(t *testing.T) {
 		})
 	}
 }
+
+// lostThen answers a write with no answer first, and what follows says of the record what it says.
+type lostThen struct {
+	writes int
+	later  error
+	held   *v1.Secret
+	read   error
+}
+
+func (l *lostThen) answer() error {
+	if l.writes++; l.writes == 1 {
+		return apierrors.NewInternalError(errors.New("etcd"))
+	}
+	return l.later
+}
+
+func (l *lostThen) Create(context.Context, *v1.Secret, metav1.CreateOptions) (*v1.Secret, error) {
+	return nil, l.answer()
+}
+
+func (l *lostThen) Update(context.Context, *v1.Secret, metav1.UpdateOptions) (*v1.Secret, error) {
+	return nil, l.answer()
+}
+
+func (l *lostThen) Get(context.Context, string, metav1.GetOptions) (*v1.Secret, error) {
+	return l.held, l.read
+}
+
+// Another body under the name, or an update given up, does not say that the lost write was not made.
+func TestWhatFollowsAnUnansweredWriteDoesNotSayNothingWritten(t *testing.T) {
+	other := &v1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "r"}, Data: map[string][]byte{"release": []byte("other")}}
+	t.Run("another body under the name", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			r := &revisions{seen: map[string]string{}, patient: true, ends: t.Context()}
+			api := &lostThen{held: other}
+			_, err := createRecord(t.Context(), r, api, &v1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "r"}}, secretBody)
+			if !errors.Is(err, errUnsure) || apierrors.IsAlreadyExists(err) {
+				t.Errorf("err = %v, want nobody to know", err)
+			}
+		})
+	})
+	t.Run("an update given up on a rate limit", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			r := &revisions{seen: map[string]string{}, patient: true, ends: t.Context()}
+			// The record is read as the one that was seen: it is ours and this write is not there.
+			api := &lostThen{later: apierrors.NewTooManyRequests("slow down", 1), held: &v1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "r"}}}
+			_, err := updateRecord(t.Context(), r, api, &v1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "r"}, Data: map[string][]byte{"release": []byte("new")}}, secretBody)
+			if api.writes < 2 || !errors.Is(err, errUnsure) || apierrors.IsTooManyRequests(err) {
+				t.Errorf("after %d writes: err = %v, want nobody to know", api.writes, err)
+			}
+		})
+	})
+}
