@@ -143,3 +143,56 @@ func TestACheckWithoutALimitSaysThatTheClusterIsSilent(t *testing.T) {
 	_, err = new(kubeConnectionProvider).CheckConnection(gone, &types.Connection{ID: "id", Name: "dev"}, client)
 	require.ErrorIs(t, err, context.Canceled, "a caller who gave up is told nothing of the cluster")
 }
+
+// A person closed the window that the login program waits for, and signs in again: the host stops the connection and starts it.
+func TestAStopGetsPastALoginProgramThatNeverEnds(t *testing.T) {
+	for name, started := range map[string]bool{"at the first start": false, "when the login is renewed": true} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			waits, program := filepath.Join(dir, "waits"), filepath.Join(dir, "login")
+			writes := func(lines string) {
+				require.NoError(t, os.WriteFile(program+".new", []byte("#!/bin/sh\n"+lines+"\n"), 0o700))
+				require.NoError(t, os.Rename(program+".new", program))
+			}
+			answers := func(token string) string {
+				return `echo '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"` + token + `"}}'`
+			}
+			hangs := "echo x > " + waits + "; exec sleep 100000"
+			f := newStartAgainFixture(t, &clientcmdapi.AuthInfo{Exec: &clientcmdapi.ExecConfig{APIVersion: "client.authentication.k8s.io/v1", Command: program, InteractiveMode: clientcmdapi.NeverExecInteractiveMode}})
+			ctx := t.Context()
+			require.NoError(t, syscall.Mkfifo(waits, 0o600))
+			pipe, err := os.OpenFile(waits, os.O_RDWR, 0)
+			require.NoError(t, err)
+			defer func() { _ = pipe.Close() }()
+			runs := make(chan error, 1)
+			go func() { _, err := pipe.Read(make([]byte, 1)); runs <- err }()
+			held := make(chan error, 1)
+			if started {
+				writes(answers("one"))
+				require.NoError(t, f.start(ctx))
+				require.NoError(t, f.list(ctx))
+				// In this order: a request of the plugin itself would else be refused, and make the old login once more.
+				writes(hangs)
+				f.takes.Store("two")
+				go func() { held <- f.list(ctx) }()
+			} else {
+				f.takes.Store("two")
+				writes(hangs)
+				go func() { held <- f.start(ctx) }()
+			}
+			select {
+			case err := <-runs:
+				require.NoError(t, err)
+			case err := <-held:
+				t.Fatalf("it did not wait for the login program: %v", err)
+			}
+			writes(answers("two"))
+
+			_, err = f.provider.StopConnection(ctx, "connection")
+			require.NoError(t, err)
+			require.NoError(t, f.start(ctx))
+			require.NoError(t, f.list(ctx))
+			<-held // Whoever waited is told something, and does not wait for good.
+		})
+	}
+}
