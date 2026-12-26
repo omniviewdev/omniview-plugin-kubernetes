@@ -104,6 +104,7 @@ func (d *DeploymentResourcer) GetActions(
 			Icon:         "pause",
 			Scope:        sdkaction.ScopeInstance,
 			Effect:       sdkaction.EffectWrite,
+			ReversedBy:   "resume",
 			Group:        "rollout",
 			Order:        30,
 			Availability: specFlagAvailability("kubernetes.object.v1/apps/v1", "paused", sdkaction.ConditionNotEquals, "The rollout is already paused."),

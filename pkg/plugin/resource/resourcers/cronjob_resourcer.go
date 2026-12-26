@@ -67,6 +67,7 @@ func (c *CronJobResourcer) GetActions(
 			Icon:         "pause",
 			Scope:        sdkaction.ScopeInstance,
 			Effect:       sdkaction.EffectWrite,
+			ReversedBy:   "resume",
 			Group:        "scheduling",
 			Order:        20,
 			Availability: specFlagAvailability("kubernetes.object.v1/batch/v1", "suspend", sdkaction.ConditionNotEquals, "The CronJob is already suspended."),
