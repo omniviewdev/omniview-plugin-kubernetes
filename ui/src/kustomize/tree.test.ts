@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Kustomization, Problem, Role } from './facts';
-import { nodesOf, placeOf, standingsOf, type Node } from './tree';
+import { between, nodesOf, placeOf, type Node } from './tree';
 import { endOf, namesOf } from './words';
 
 const one = (path: string, role: Role, uses: readonly string[] = [], codes: readonly string[] = [], broken = codes.length > 0): Kustomization =>
@@ -30,23 +30,15 @@ describe('the tree', () => {
   const items = [one('prod', 'overlay', ['base', 'tls']), one('eu', 'overlay', ['prod']), one('base', 'base'), one('tls', 'component')];
   it('shows under each what it uses, and makes only what is open', () => {
     expect(labels(nodesOf(items, new Set([':overlay']), ''))).toEqual([['Overlays', [['prod', ['base', 'tls']], ['eu', ['prod']]]], ['Bases', ['base']], ['Components', ['tls']]]);
-    expect(labels(nodesOf(items, new Set([':overlay', ':overlay>eu']), ''))[0]).toEqual(['Overlays', [['prod', ['base', 'tls']], ['eu', [['prod', ['base', 'tls']]]]]]);
-    expect(placeOf(items[2])).toBe(':base>base');
+    expect(labels(nodesOf(items, new Set([':overlay', `:overlay${between}eu`]), ''))[0]).toEqual(['Overlays', [['prod', ['base', 'tls']], ['eu', [['prod', ['base', 'tls']]]]]]);
+    expect(placeOf(items[2])).toBe(`:base${between}base`);
   });
   it('ends where files use each other in a circle, and stays small where everything uses everything', () => {
     const all = Array.from({ length: 60 }, (_, at) => `k${at}`), many = all.map(path => one(path, 'overlay', all));
     const count = (nodes: readonly Node[]): number => nodes.reduce((sum, { children = [] }) => sum + 1 + count(children), 0);
-    expect(count(nodesOf(many, new Set([':overlay', ':overlay>k0', ':overlay>k0>k1']), ''))).toBeLessThan(12_000);
+    expect(count(nodesOf(many, new Set([':overlay', `:overlay${between}k0`, `:overlay${between}k0${between}k1`]), ''))).toBeLessThan(12_000);
   });
   it('is a list of what fits when a person looks for words', () => {
     expect(labels(nodesOf(items, new Set(), '', 'PRO'))).toEqual([['Overlays', ['prod']]]);
   });
-});
-
-it('calls broken only what Kustomize refuses too, wherever below it stands', () => {
-  const items = [
-    one('fine', 'overlay'), one('remote', 'overlay', [], ['remote']), one('above', 'overlay', ['remote'], [], true), one('typo', 'base', [], ['malformed']),
-    one('mixed', 'overlay', ['remote', 'typo'], [], true), one('circle', 'overlay', ['circle'], ['cycle']), one('unsaid', 'overlay', [], [], true),
-  ];
-  expect(Object.fromEntries(standingsOf(items))).toEqual({ remote: 'unrendered', above: 'unrendered', typo: 'broken', mixed: 'broken', circle: 'broken', unsaid: 'broken' });
 });

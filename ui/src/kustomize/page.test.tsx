@@ -209,3 +209,64 @@ it('says why a folder cannot be read, and where the list was cut', async () => {
   await show({ folder: 'f9' });
   expect(said()).toContain('Folder removed');
 });
+
+it('shows a component as what others use, and asks for no result of it', async () => {
+  const read = answers['kustomize.read'] as { kustomizations: object[] };
+  answers['kustomize.read'] = { ...read, kustomizations: [...read.kustomizations, { path: 'tls', file: 'tls/kustomization.yaml', role: 'component', uses: [], usedBy: ['prod', 'far'], broken: false, problems: [] }] };
+  const page = await show({ folder: 'f1', path: 'tls' });
+  expect(said()).toContain('Used by 2');
+  expect(document.querySelector('[role="alert"], [role="tab"]')).toBeNull();
+  expect(asked.map(({ action }) => action)).toEqual(['kustomize.folders', 'kustomize.read']);
+  fireEvent.click([...document.querySelectorAll('a')].find(item => item.textContent === 'prod')!);
+  expect(page.opened).toEqual([{ page: 'kustomize', params: { folder: 'f1', path: 'prod' } }]);
+});
+
+it('blames no entry for the fault of a base', async () => {
+  const problem = { code: 'target', file: 'base/kustomization.yaml', field: 'patches', index: 0 };
+  answers['kustomize.result'] = { problems: [problem] };
+  await show();
+  expect(said().match(/No match/g)).toHaveLength(1);
+  expect(said()).toContain('base/kustomization.yaml');
+  expect(button('Show entry')).toBeUndefined();
+});
+
+it('says that a part of the folder was not read', async () => {
+  answers['kustomize.read'] = { ...usual()['kustomize.read'] as object, problems: [{ code: 'unreadable', file: 'payments', index: 0 }] };
+  await show();
+  expect(said()).toContain('1 folder not read');
+  expect(said()).toMatch(/payments.*No access/);
+});
+
+it('opens nothing else when the one that was asked for is gone', async () => {
+  await show({ folder: 'f1', path: 'renamed' });
+  expect(said()).toContain('Not in this folder');
+  expect(asked.map(({ action }) => action)).toEqual(['kustomize.folders', 'kustomize.read']);
+  cleanup();
+  answers['kustomize.read'] = { ...usual()['kustomize.read'] as object, cut: true };
+  await show({ folder: 'f1', path: 'renamed' });
+  expect(said()).toContain('Not in the first 3');
+});
+
+it('says why all of them could not be explained, and asks for one again when it is closed', async () => {
+  const steps = answers['kustomize.steps'];
+  answers['kustomize.steps'] = { problems: [{ code: 'time', file, index: 0 }] };
+  await show();
+  await press('Explain all');
+  expect(said()).toContain('Took too long');
+  answers['kustomize.steps'] = { problems: [], steps: [{ ...cpu, state: 'alone', before: true, changed: [] }] };
+  await press('Explain all');
+  expect(said()).toContain('With earlier entriesNothing alone');
+  expect(said()).not.toContain('Took too long');
+  answers['kustomize.steps'] = steps;
+  await press('Check again');
+  expect(said()).toContain('500m');
+});
+
+it('keeps the page when a later look at the folders fails', async () => {
+  await show();
+  await press('cpu.yaml');
+  answers['kustomize.folders'] = new Error('no');
+  window.dispatchEvent(new Event('focus'));
+  await settle();
+  expect(said()).toContain('500m');
+});

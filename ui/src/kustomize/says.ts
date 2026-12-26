@@ -1,0 +1,67 @@
+import type { Entry, Kustomization, Problem, Step } from './facts';
+import type { Known } from './steps';
+
+// The only place where an answer of the engine becomes words. What this page does not know is `Unknown`, and never a verdict.
+
+type Tone = 'error' | 'attention';
+/** `broken`: Kustomize refuses it too. `unrendered`: only this page does not render it, as it asks no server, runs nothing of a folder, reads nothing outside of it and has limits. */
+export type Standing = 'broken' | 'unrendered' | 'unknown';
+const refused = (word: string) => ({ word, standing: 'broken' }) as const, ours = (word: string, retry = false) => ({ word, standing: 'unrendered', retry }) as const;
+type Verdict = { readonly word: string; readonly standing: Standing; /** A second try can end otherwise. */ readonly retry?: boolean };
+const codes: Readonly<Record<string, Verdict>> = {
+  missing: refused('Missing'), unreadable: refused('No access'), restricted: refused('Outside its kustomization'),
+  cycle: refused('Uses itself'), kind: refused('Wrong kind of base'), none: refused('No kustomization file'), several: refused('Two kustomization files'), version: refused('Unknown version'), malformed: refused('YAML not readable'), field: refused('Unknown field'),
+  target: refused('No match'), duplicate: refused('Added twice'), build: refused('Does not build'),
+  remote: ours('Remote base'), helm: ours('Helm chart'), function: ours('Function'), outside: ours('Outside the folder'), large: ours('Too large'), wide: ours('Too wide'), deep: ours('Too many levels'), objects: ours('Too many objects'), output: ours('Too much output'),
+  time: ours('Took too long', true), memory: ours('Too much memory', true), crash: ours('Stopped', true), busy: ours('Others first', true),
+};
+const unknown: Verdict = { word: 'Unknown', standing: 'unknown', retry: true };
+export const standingFaces = { broken: { role: 'error', label: 'Broken' }, unrendered: { role: 'attention', label: 'Not rendered' }, unknown: { role: 'attention', label: 'Unknown' } } as const satisfies Record<Standing, { readonly role: Tone; readonly label: string }>;
+export const verdictOf = (code: string): Verdict & { readonly role: Tone } => { const verdict = Object.hasOwn(codes, code) ? codes[code] : unknown; return { ...verdict, role: standingFaces[verdict.standing].role }; };
+
+/** Which ones have no result, there or in what they use. One that Kustomize refuses is enough for `broken`. */
+export function standingsOf(items: readonly Kustomization[]): ReadonlyMap<string, Standing> {
+  const known = new Map(items.map(item => [item.path, item])), out = new Map<string, Standing>();
+  for (const item of items) {
+    if (!item.broken) continue;
+    const seen = new Set([item.path]), found = new Set<Standing>();
+    for (const path of seen) { const one = known.get(path); for (const { code } of one?.problems ?? []) found.add(verdictOf(code).standing); for (const use of one?.uses ?? []) seen.add(use.path); }
+    out.set(item.path, found.has('broken') ? 'broken' : found.size === 1 && found.has('unrendered') ? 'unrendered' : 'unknown');
+  }
+  return out;
+}
+
+const many = (amount: number, one: string) => `${amount.toLocaleString('en-US')} ${amount === 1 ? one : `${one}s`}`;
+/** What the head says of a folder. A list that is not whole never counts as if it were. */
+export function factsOf(items: readonly Kustomization[], cut: boolean, unread: number): readonly string[] {
+  const standings = [...standingsOf(items).values()], of = (standing: Standing, word: string) => { const amount = standings.filter(one => one === standing).length; return amount ? [`${amount} ${word}`] : []; };
+  return [cut ? `${items.length.toLocaleString('en-US')}+ kustomizations` : many(items.length, 'kustomization'), ...of('broken', 'broken'), ...of('unrendered', 'not rendered'), ...of('unknown', 'unknown'), ...(unread ? [`${many(unread, 'folder')} not read`] : [])];
+}
+/** Who uses it. Where a part of the folder was not read, nobody knows that nothing does. */
+export const usersWord = ({ usedBy }: Pick<Kustomization, 'usedBy'>, whole: boolean) => usedBy.length ? `Used by ${usedBy.length.toLocaleString('en-US')}` : whole ? 'Not used' : 'Users unknown';
+
+/** The entry as a person counts it: the first one is 1. */
+export const entryWord = ({ field, index }: Pick<Entry, 'field' | 'index'>) => `${field} ${index + 1}`;
+const called = (entry: Entry) => [entryWord(entry), entry.name].filter(Boolean).join(' ');
+/** What one entry does. `marks`: it changes objects, which are counted beside the words. */
+export type Said = { readonly tone: 'muted' | 'progress' | 'idle' | 'marks' | 'unknown' | Tone; readonly word: string; readonly why?: string | undefined; readonly press?: 'again' | 'refresh' | undefined; /** The change has a part of the ones before, which gave no result alone. */ readonly earlier?: boolean | undefined };
+function stateSaid(step: Step): Said {
+  switch (step.state) {
+    case 'changes': return { tone: 'marks', word: '' };
+    case 'nothing': return { tone: 'muted', word: 'Changes nothing', why: 'Same result without this entry' };
+    case 'with': return { tone: 'muted', word: `Only with ${step.with ? called(step.with) : 'another entry'}` };
+    case 'alone': return { tone: 'muted', word: 'Nothing alone', press: 'again' };
+    case 'failed': return { tone: 'error', word: 'Does not build' };
+    case 'unknown': return { tone: 'unknown', word: 'Unknown', why: 'Nobody can say what it changes' };
+  }
+}
+/** `own`: the file of this kustomization. A problem in another one is no fault of an entry here, though that can have the same field and place. */
+export function entrySaid(entry: Entry, known: Known | undefined, running: boolean, problems: readonly Problem[], own: string): Said {
+  if (running) return { tone: 'progress', word: 'Explaining' };
+  const problem = problems.find(({ file, field, index }) => file === own && field === entry.field && index === entry.index);
+  if (problem && known?.state !== 'changes') { const { word, role, standing } = verdictOf(problem.code); return { tone: standing === 'unknown' ? standing : role, word }; }
+  if (!known) return { tone: 'idle', word: 'Not explained' };
+  if (known.state === 'moved') return { tone: 'muted', word: 'Files changed', press: 'refresh' };
+  if (known.state === 'unread') return { tone: 'unknown', word: 'Unknown', why: known.why, press: 'again' };
+  return { ...stateSaid(known), earlier: known.before || undefined };
+}

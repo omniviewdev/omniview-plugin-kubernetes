@@ -6,7 +6,8 @@ import { Masked } from '../helm';
 import { useAnswer } from './ask';
 import { objectKey, textIn, type KubeObject } from './facts';
 import styles from './kustomize.module.css';
-import { problemWord, titleOf } from './words';
+import { verdictOf } from './says';
+import { titleOf } from './words';
 
 const columns: readonly DataTableColumn<KubeObject>[] = [
   { id: 'kind', header: 'Kind', fit: 'id', text: ({ kind }) => kind, cell: ({ kind }) => kind },
@@ -24,7 +25,7 @@ function Yaml({ plugin, folder, path, turn, object, close }: Pick<Props, 'plugin
     <div className={styles.yaml}>
       {value !== undefined && (value.hidden > 0 || value.cut) && <span className={styles.line}>{value.hidden > 0 && <><Masked label="Hidden values" count={value.hidden} /><Text tone="muted">{`${value.hidden} hidden`}</Text></>}{value.cut && <Text tone="muted">Cut</Text>}</span>}
       {value?.text !== undefined ? <div className={styles.editor}><CodeEditor uri={`kustomize:/${folder}/${path}/${objectKey(object)}`} language="yaml" readOnly wrap value={value.text} accessibleLabel={`YAML of ${titleOf(object)}`} /></div>
-        : reading ? <LoadingBody label="YAML" columns={1} /> : <Notice tone="warning" live="status" title={problem ? problemWord(problem.code) : fault ?? 'Not read'} />}
+        : reading ? <LoadingBody label="YAML" columns={1} /> : <Notice tone="warning" live="status" title={problem ? verdictOf(problem.code).word : fault ?? 'Not read'} />}
     </div>
   </InspectorPanel>;
 }
