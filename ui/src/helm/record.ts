@@ -1,6 +1,6 @@
 import { count, each, instant, members, sentence, textOf, type Fields } from './fields';
 import { healthIn, liveOf } from './live';
-import { absent, apiVersionOf, idOf, isUnanswered, known, masked, text as shown, unknown, valueOf, type ChangedObject, type ChangeSet, type Connection, type FieldChange, type HookMember, type Known, type LiveObject, type Member, type ObjectId, type ObjectRef, type Place, type Reading, type ReleaseFacts, type ReleaseName, type ReleaseRow, type Revision, type StoredObject, type StoredText, type Twin } from './views/facts';
+import { absent, apiVersionOf, idOf, isUnanswered, known, masked, text as shown, unknown, valueOf, type ChangedObject, type ChangeSet, type Connection, type FieldChange, type HookMember, type Known, type LiveObject, type Member, type Neighbour, type ObjectId, type ObjectRef, type Place, type Reading, type ReleaseFacts, type ReleaseName, type ReleaseRow, type Revision, type StoredObject, type StoredText, type Twin } from './views/facts';
 import { helmStatusOf, hookStatusOf, isPending, isStuck, quietAt, sawFail } from './views/words';
 
 // The one way from a record of the backend to what the views may know. It copies display fields
@@ -216,7 +216,7 @@ export function factsOf(row: ReleaseRow, body: unknown, { connection, now, readi
     revisions: { items: all, missing: missingRevisions(items.map(({ number }) => number), omitted), omitted },
     // Nothing of a release that was uninstalled is expected to run.
     health: !live ? why : row.status === 'Uninstalled' ? absent : dated(live.health), manager: notRead.manager, drift: [],
-    pods: live ? dated(live.pods) : answer === notRead.health ? notRead.pods : why, traffic: live ? dated(live.traffic) : answer === notRead.health ? notRead.traffic : why, routes: live?.routes,
+    pods: live ? dated(live.pods) : answer === notRead.health ? notRead.pods : why, traffic: live ? dated(live.traffic) : answer === notRead.health ? notRead.traffic : why, routes: live?.routes, neighbours: live?.neighbours.map((item): Neighbour => ({ ...item, live: dated(item.live) })) ?? [],
     members: [...listed, ...(live?.made.map((item): Member => ({ ...item, live: dated(item.live) })) ?? []), ...distinct(hooks)],
     coverage: { revision: row.revision, manifest: objects.length + moreObjects, observed: live ? listed.filter(({ live }) => valueOf(live)).length : undefined, denied: listed.filter(({ live }) => live.state === 'denied').map(({ id }) => id), moreObjects, moreHooks: count(fields.moreHooks), unidentified: count(fields.skipped), cut: fields.manifestCut === true },
     ...(isPending(head.status) ? { pending: { stuck, since: began, quietAt: quietAt(traces) } } : {}),

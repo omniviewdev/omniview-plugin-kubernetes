@@ -120,9 +120,11 @@ export type Relation = Member['relation'];
 export type HookMember = Extract<Member, { relation: 'hook' }>;
 export type Edge = {
   readonly from: ObjectId; readonly to: ObjectId; readonly kind: 'routes' | 'selects';
-  /** The field that proves the connection, as a sentence. */
-  readonly proof: string;
+  /** The field that says so: `spec.rules[shop.test/].backend`. */
+  readonly field: string;
 };
+/** An object that the release does not bring, and that leads to one of its own. */
+export type Neighbour = MemberBase & { readonly relation: 'neighbour'; /** The release that it belongs to, where its marks name one. */ readonly of?: string | undefined };
 
 export type Difference = 'added' | 'removed' | 'differs';
 /** One place that differs between two stored revisions. A place that is masked says only that it changed. A side without a value is absent. */
@@ -220,6 +222,7 @@ export type ReleaseFacts = {
   /** How many Pods run it. The ones that are listed are members. */
   readonly pods: Known<PodsRead>;
   readonly traffic: Known<readonly Edge[]>;
+  readonly neighbours: readonly Neighbour[];
   /** Why nobody knows what routes to the Services, when only that is missing. */
   readonly routes?: Unanswered | undefined;
   readonly drift: readonly { readonly object: ObjectId; readonly path: string; readonly stored: Shown; readonly live: Shown }[];
@@ -259,7 +262,7 @@ export type ReleaseSheet = (typeof releaseSheets)[number];
 export type ReleaseAct = {
   readonly link: {
     readonly tab: (tab: ReleaseTab, params?: Params) => LinkTarget;
-    readonly object?: ((member: Member) => LinkTarget | undefined) | undefined;
+    readonly object?: ((object: Member | Neighbour) => LinkTarget | undefined) | undefined;
     readonly chart?: ((version: string) => LinkTarget) | undefined;
   };
   readonly openTab: (tab: ReleaseTab, params?: Params) => void;
@@ -268,7 +271,7 @@ export type ReleaseAct = {
   readonly openReleases: () => void;
   readonly copy: (text: string) => Promise<void>;
   readonly refresh?: (() => void) | undefined;
-  readonly openObject?: ((member: Member) => void) | undefined;
+  readonly openObject?: ((object: Member | Neighbour) => void) | undefined;
   readonly openRun?: (() => void) | undefined;
   readonly compareLive?: (() => void) | undefined;
   readonly upgrade?: (() => void) | undefined;

@@ -126,7 +126,7 @@ func (s *Session) Read(ctx context.Context, set Set, fresh bool) (State, error) 
 		}
 	}
 	s.before = remember(out.Objects)
-	out.Around = s.board.around(out.Objects)
+	out.Around = s.board.around(out.Objects, set.Owner)
 	out.judge()
 	return out, nil
 }

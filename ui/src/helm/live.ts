@@ -1,5 +1,5 @@
 import { amountOf, count, each, instant, members, sentence, textOf, texts, type Fields } from './fields';
-import { denied, homeOf, idOf, known, unknown, valueOf, type Edge, type Health, type Known, type LiveObject, type Member, type ObjectId, type ObjectRef, type PodsRead, type ReleaseFacts, type ReleaseName, type Unanswered } from './views/facts';
+import { denied, homeOf, idOf, known, unknown, valueOf, type Edge, type Health, type Known, type LiveObject, type Member, type Neighbour, type ObjectId, type ObjectRef, type PodsRead, type ReleaseFacts, type ReleaseName, type Unanswered } from './views/facts';
 import { face, healthFace, plural, type Face, type HealthWord } from './views/words';
 
 // The live state of a release, as the backend judged it, in the words of the views. This adds no judgment of its own.
@@ -114,7 +114,7 @@ export function healthIn(field: unknown, notJudged: readonly ObjectId[] = [], po
 type Around = {
   /** ReplicaSets and Pods, each under what owns it by UID. */
   readonly made: readonly Member[]; readonly pods: Known<PodsRead>;
-  readonly traffic: Known<readonly Edge[]>; readonly routes?: Unanswered | undefined;
+  readonly traffic: Known<readonly Edge[]>; readonly routes?: Unanswered | undefined; readonly neighbours: readonly Neighbour[];
   /** What is known of an object of the manifest beside its own answer. */
   readonly more: ReadonlyMap<ObjectId, Partial<LiveObject>>;
 };
@@ -170,6 +170,8 @@ const portsOf = (field: unknown) => {
   const ports = each(field, ({ port, protocol, name }) => typeof port === 'number' ? `${port}${typeof protocol === 'string' && protocol !== 'TCP' ? `/${protocol}` : ''}${textOf(name) ? ` ${textOf(name)}` : ''}` : undefined);
   return ports.length ? [{ label: 'Ports', value: ports.join(', ') }] : [];
 };
+/** `spec.rules[shop.test/api].backend`, as far as the rule says where it leads from. */
+const ruleField = (rule: Fields | undefined) => { const from = `${textOf(rule?.host) ?? ''}${textOf(rule?.path) ?? ''}`; return !rule ? 'spec.rules[].backend' : from ? `spec.rules[${from}].backend` : 'spec.defaultBackend'; };
 function around(body: Fields, objects: readonly Placed[], release: ReleaseName): Around {
   const workloads = objects.filter(({ fields }) => fields.pods !== undefined);
   const made = workloads.flatMap(item => madeBy(item, release));
@@ -183,7 +185,7 @@ function around(body: Fields, objects: readonly Placed[], release: ReleaseName):
   const find = (kind: string, item: Fields) => objects.find(object => object.kind === kind && object.name === item.name && object.namespace === item.namespace)?.id;
   const items = (field: unknown) => answered(field, value => each(value.items, item => item));
   const add = (id: ObjectId, next: Partial<LiveObject>) => { const before = more.get(id); more.set(id, { ...before, ...next, facts: [...before?.facts ?? [], ...next.facts ?? []] }); };
-  const edges: Edge[] = [], endpoints: Known<unknown>[] = [];
+  const edges: Edge[] = [], neighbours: Neighbour[] = [], endpoints: Known<unknown>[] = [];
   const services = items(body.services), ingresses = items(body.ingresses);
   for (const item of valueOf(services) ?? []) {
     const id = find('Service', item);
@@ -195,17 +197,21 @@ function around(body: Fields, objects: readonly Placed[], release: ReleaseName):
     add(id, { state: face('info', seen ? `${type} · ${seen.ready + seen.notReady ? `${seen.ready}/${seen.ready + seen.notReady} ready` : 'no endpoints'}` : type), facts: portsOf(item.ports), ...(seen ? { endpoints: { ready: seen.ready, notReady: seen.notReady } } : {}) });
     for (const name of seen?.pods ?? []) {
       const pod = made.find(({ ref }) => ref.kind === 'Pod' && ref.name === name && (ref.namespace ?? homeOf(release)) === item.namespace);
-      if (pod) edges.push({ from: id, to: pod.id, kind: 'selects', proof: 'An endpoint of the Service names this Pod.' });
+      if (pod) edges.push({ from: id, to: pod.id, kind: 'selects', field: 'endpoints[].targetRef' });
     }
   }
   for (const item of valueOf(ingresses) ?? []) {
-    const id = find('Ingress', item), name = textOf(item.name) ?? 'Ingress', hosts = texts(item.hosts);
-    if (id) add(id, { state: face('info', hosts.join(', ') || 'Any host'), facts: [{ label: 'Addresses', value: `${count(item.addresses)}` }] });
+    const own = find('Ingress', item), name = textOf(item.name), hosts = texts(item.hosts);
+    if (!name) continue;
+    const live = { state: face('info', hosts.join(', ') || 'Any host'), facts: [{ label: 'Addresses', value: `${count(item.addresses)}` }] };
+    const ref = refIn(release, textOf(item.namespace) ?? '', { group: 'networking.k8s.io', kind: 'Ingress', name }), id = own ?? idOf(ref);
+    if (own) add(own, live);
+    // It leads here, and this release did not bring it.
+    else neighbours.push({ id, ref, relation: 'neighbour', of: textOf(item.claimedBy), live: known(live) });
+    const rules = each(item.rules, rule => rule);
     for (const service of texts(item.services)) {
-      const to = find('Service', { name: service, namespace: item.namespace });
-      if (to && id) edges.push({ from: id, to, kind: 'routes', proof: `The Ingress ${name} names this Service as a backend.` });
-      // It leads here, and this release did not bring it.
-      else if (to) add(to, { facts: [{ label: 'Ingress', value: `${name} (other release)` }] });
+      const to = find('Service', { name: service, namespace: item.namespace }), rule = rules.find(rule => rule.service === service);
+      if (to) edges.push({ from: id, to, kind: 'routes', field: ruleField(rule) });
     }
   }
   for (const item of valueOf(items(body.budgets)) ?? []) {
@@ -225,10 +231,10 @@ function around(body: Fields, objects: readonly Placed[], release: ReleaseName):
       if (scaled) add(scaled, { facts: [{ label: 'Autoscaler', value: `${textOf(item.name) ?? target}, ${range} (other release)` }] });
     }
   }
-  return { made, pods, traffic: gapOf([services, ...endpoints]) ?? known(edges), routes: gapOf([ingresses]), more };
+  return { made, pods, traffic: gapOf([services, ...endpoints]) ?? known(edges), routes: gapOf([ingresses]), neighbours, more };
 }
 
-export type Live = Pick<ReleaseFacts, 'health' | 'pods' | 'traffic' | 'routes'> & {
+export type Live = Pick<ReleaseFacts, 'health' | 'pods' | 'traffic' | 'routes' | 'neighbours'> & {
   readonly revision: number; readonly at: string;
   readonly objects: ReadonlyMap<ObjectId, Known<LiveObject>>; readonly made: readonly Member[];
 };

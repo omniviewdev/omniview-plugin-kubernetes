@@ -72,10 +72,13 @@ describe('the traffic of a release', () => {
     expect(valueOf(live.traffic)).toEqual([expect.objectContaining({ from: '/Service//web', to: live.made[0]!.id, kind: 'selects' })]);
   });
 
-  it('names an Ingress that leads to a Service of the release and is not of it', () => {
-    const live = answer(objects, { ingresses: listed({ name: 'front', namespace: 'shop', hosts: ['a.example'], services: ['web'], addresses: 1 }) });
-    expect(valueOf(live.objects.get('/Service//web')!)?.facts).toContainEqual({ label: 'Ingress', value: 'front (other release)' });
-    expect(valueOf(live.traffic)).toEqual([]);
+  it('comes from an Ingress of another release, which is no object of this one', () => {
+    const rules = [{ host: 'a.example', path: '/api', service: 'web' }];
+    const live = answer(objects, { ingresses: listed({ name: 'front', namespace: 'edge', claimedBy: 'edge/gateway', hosts: ['a.example'], services: [] }, { name: 'front', namespace: 'shop', claimedBy: 'shop/gateway', hosts: ['a.example'], services: ['web'], rules, addresses: 1 }) });
+    const id = 'networking.k8s.io/Ingress//front';
+    expect(live.neighbours.find(item => item.id === id)).toMatchObject({ of: 'shop/gateway', ref: { name: 'front', namespace: undefined }, live: { value: { state: { label: 'a.example' } } } });
+    expect(valueOf(live.traffic)).toEqual([{ from: id, to: '/Service//web', kind: 'routes', field: 'spec.rules[a.example/api].backend' }]);
+    expect(live.objects.has(id)).toBe(false);
   });
 
   it('is not known where the endpoints are refused, which is not the same as none', () => {

@@ -1,7 +1,7 @@
 import { Button, InspectorPanel, Stack, type InspectorPanelRow } from '@omniviewdev/kit';
 import type { ReactNode } from 'react';
 
-import { apiVersionOf, coverageLine, healthFaceOf, homeOf, managerWord, match, nameOf, valueOf, type Member, type ReleaseAct, type ReleaseFacts } from './facts';
+import { apiVersionOf, coverageLine, healthFaceOf, homeOf, managerWord, match, nameOf, valueOf, type Member, type Neighbour, type ReleaseAct, type ReleaseFacts } from './facts';
 import { evidenceOf, glyphOf, isPod, releaseGlyph, titleOf, stateOf } from './objects';
 import { CopyRequest, HookDetails } from './parts';
 import { chartLine, headFace } from './standing';
@@ -55,6 +55,14 @@ export function MemberInspector({ member, facts, act, onClose, children }: Inspe
       </Stack>}
     </Stack>}
   </InspectorPanel>;
+}
+
+/** One object that another release brought, or nobody that says so. */
+export function NeighbourInspector({ neighbour, facts, act }: Inspecting & { readonly neighbour: Neighbour }) {
+  const { ref, live, of } = neighbour, { connection, release } = facts, value = valueOf(live), { openObject } = act;
+  return <InspectorPanel title={ref.name} visual={glyphOf(connection, ref)} meta={ref.kind} rows={[
+    { label: 'Release', value: of }, { label: 'State', value: stateOf(neighbour).label }, ...(ref.namespace && ref.namespace !== homeOf(release) ? [{ label: 'Namespace', value: ref.namespace }] : []), ...(value?.facts ?? []),
+  ]} primary={act.link.object?.(neighbour) && openObject && { label: `Open ${ref.kind}`, icon: 'arrow-right', onSelect: () => { openObject(neighbour); } }} />;
 }
 
 export function ReleaseInspector({ facts, act }: Inspecting) {

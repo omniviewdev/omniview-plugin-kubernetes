@@ -1,6 +1,6 @@
 import type { IconName } from '@omniviewdev/kit';
 
-import { match, valueOf, type Connection, type Known, type LiveObject, type Member, type ObjectRef, type ReleaseFacts, type Shown } from './facts';
+import { match, valueOf, type Connection, type Known, type LiveObject, type Member, type Neighbour, type ObjectRef, type ReleaseFacts, type Shown } from './facts';
 import { age, hookFace, lastSeen, plural, rev, revRange, unanswered, unseen, type Face } from './words';
 
 /** The glyph of a release: its own, then that of its kind, then one that needs no store. */
@@ -32,7 +32,7 @@ export const isPod = ({ group, kind }: ObjectRef) => group === '' && kind === 'P
 export const runsPod = ({ ref, relation }: Member) => relation !== 'hook' && isPod(ref);
 
 /** What to say of an object, whether it was read or not. A hook has the result that Helm stored. */
-export function stateOf(member: Member): Face {
+export function stateOf(member: Member | Neighbour): Face {
   if (member.relation === 'hook') return hookFace(member.hook.status);
   return liveFace(member.live);
 }

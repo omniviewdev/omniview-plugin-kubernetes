@@ -1,5 +1,5 @@
 import { IconButton, Stack, type DataTableColumn } from '@omniviewdev/kit';
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 
 import { Collection, Totals, type Facet } from './collection';
 import { bySeverity, hasState, resourceColumn, stateColumn } from './contents';
@@ -18,10 +18,9 @@ const facets = (members: readonly Member[], placed: boolean): readonly Facet<Mem
 ];
 
 export function Resources({ facts, act, params }: ReleaseViewProps) {
-  const [inspected, setInspected] = useState<string>();
   const { members, release, health } = facts;
   const rows = useMemo(() => bySeverity(members), [members]);
-  const current = rows.find(item => item.id === inspected);
+  const current = rows.find(item => item.id === params.on);
   const issues = rows.filter(isIssue).length;
   const state = hasState(members);
   const placed = members.some(({ ref }) => ref.namespace && ref.namespace !== homeOf(release));
@@ -33,10 +32,10 @@ export function Resources({ facts, act, params }: ReleaseViewProps) {
     { id: 'relation', header: 'Relation', fit: 'fixed', width: 150, defaultHidden: true, sortKey: item => relations[item.relation], cell: item => relations[item.relation] },
     { id: 'source', header: 'Evidence', fit: 'fixed', width: 172, sortKey: item => evidenceOf(item, facts), text: item => evidenceOf(item, facts), cell: item => evidenceOf(item, facts) },
     { id: 'inspect', header: 'Inspect', fit: 'fixed', width: 40, hideHeader: true,
-      cell: item => <IconButton size="row" label={`Inspect ${titleOf(item.ref)}`} icon="panel-right-open" onClick={() => { setInspected(item.id); }} /> },
+      cell: item => <IconButton size="row" label={`Inspect ${titleOf(item.ref)}`} icon="panel-right-open" onClick={() => { act.setParams({ on: item.id }); }} /> },
   ], [act, facts, members, placed, state]);
   if (!members.length) return <div><NoContents title="Resources" facts={facts} /></div>;
-  const close = () => { setInspected(undefined); };
+  const close = () => { act.setParams({ on: undefined }); };
   const text = (item: Member) => [item.ref.kind, item.ref.name, item.ref.namespace, stateOf(item).label, evidenceOf(item, facts), issueOf(item, facts.now)].join(' ');
   return <div className={styles.fill}><Stack direction="row" align="center" gap={8}>
     <Totals total={plural(rows.length, 'resource')} items={[{ count: state ? issues : 0, label: issues === 1 ? 'needs attention' : 'need attention', to: act.link.tab('resources', { attention: 'Needs attention' }) }]} />
@@ -46,6 +45,6 @@ export function Resources({ facts, act, params }: ReleaseViewProps) {
       rows={rows} facets={facets(members, placed)} pinned={['attention', 'relation', 'type', 'place']} text={text} yields={['relation', 'source', 'version']}
       status={coverageLine(facts)}
       panel={current && { label: 'Resource details', close, content: <MemberInspector member={current} facts={facts} act={act} onClose={close} /> }}
-      table={{ columns, getRowKey: item => item.id, onRowActivate: item => { setInspected(item.id); }, onRowFocus: item => { if (item && inspected) setInspected(item.id); }, rowsAreImmutable: true }} />
+      table={{ columns, getRowKey: item => item.id, onRowActivate: item => { act.setParams({ on: item.id }); }, onRowFocus: item => { if (item && current && item !== current) act.setParams({ on: item.id }); }, rowsAreImmutable: true }} />
   </div>;
 }

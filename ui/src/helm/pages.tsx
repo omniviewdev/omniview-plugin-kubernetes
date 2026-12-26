@@ -14,7 +14,7 @@ import { listReading, missingOf, namespacesOf } from './snapshot';
 import { useAsked, useRows, useRun } from './source';
 import { copy, keepList, listTarget, useKept, usePageConnection, useRelease, useStored, written } from './useRelease';
 import { askedText, pairOf } from './views/compared';
-import { homeOf, releaseTabs, valueOf, type Member, type Params, type ReleaseAct, type ReleaseListAct, type ReleaseListFacts, type ReleaseTab, type Revision } from './views/facts';
+import { homeOf, releaseTabs, valueOf, type Member, type Neighbour, type Params, type ReleaseAct, type ReleaseListAct, type ReleaseListFacts, type ReleaseTab, type Revision } from './views/facts';
 import { History } from './views/history';
 import { ReleaseList } from './views/list';
 import { listParams, markStuck } from './views/listing';
@@ -115,15 +115,15 @@ export function Release({ context, objectTarget, objectVisual }: ReleaseProps) {
 
   // An object of the release has its own page in the plugin, in the same connection.
   const home = facts ? homeOf(facts.release) : namespace;
-  const object = useCallback((member: Member) => targetOf(member, home, objectTarget), [home, objectTarget]);
+  const object = useCallback((member: Member | Neighbour) => targetOf(member, home, objectTarget), [home, objectTarget]);
   const openReleases = () => { openPage?.(listTarget(id)); };
   if (!facts) {
     if (namespace && name && snapshot.state.kind === 'loading') return <LoadingBody label="Release" columns={2} />;
     return <MissingRelease release={namespace ? release : { namespace, name: '' }} state={missingOf(snapshot, needs)} last={last} openReleases={openReleases} retry={refresh}
       search={() => { openPage?.(releasesNamed(name)); }} uninstall={takenBy(run, () => { openPage?.({ page: RUN_PAGE, params: release }); })} />;
   }
-  // Each tab has parameters of its own. Only the release goes with them all.
-  const at = (tab: ReleaseTab, more: Params = {}) => written({ ...release, tab: tab === 'overview' ? undefined : tab, ...more });
+  // Each tab has parameters of its own. Only the release and the object that a person looks at go with them all.
+  const at = (tab: ReleaseTab, more: Params = {}) => written({ ...release, on: given.on, tab: tab === 'overview' ? undefined : tab, ...more });
   const change = (next: Params) => { setParams(written({ ...given, ...next })); };
   // A run that ended is the last thing that happened here only while its revision is the newest.
   const shown = run?.source === 'live' && (run.result === facts.head.number || run.state === 'unknown' || working);
@@ -151,6 +151,6 @@ export function Release({ context, objectTarget, objectVisual }: ReleaseProps) {
   </ReleaseFrame>;
 }
 /** The page of an object, unless the cluster said that it is not there. A hook names no API group, so nobody can say which kind it is. */
-function targetOf({ ref, relation, live }: Member, namespace: string, objectTarget: ObjectTarget) {
+function targetOf({ ref, relation, live }: Member | Neighbour, namespace: string, objectTarget: ObjectTarget) {
   return relation === 'hook' || live.state === 'absent' ? undefined : objectTarget({ ...ref, namespace: ref.namespace ?? namespace }) satisfies LinkTarget | undefined;
 }

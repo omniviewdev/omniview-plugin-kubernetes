@@ -1,0 +1,267 @@
+package manifests_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
+	"github.com/omniview/kubernetes/pkg/plugin/manifests"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/kubetest"
+)
+
+var pathKinds = [][3]string{
+	{"v1", "Pod", "pods"}, {"v1", "Service", "services"}, {"apps/v1", "Deployment", "deployments"}, {"apps/v1", "ReplicaSet", "replicasets"}, {"apps/v1", "StatefulSet", "statefulsets"},
+	{"discovery.k8s.io/v1", "EndpointSlice", "endpointslices"}, {"networking.k8s.io/v1", "Ingress", "ingresses"},
+	{"policy/v1", "PodDisruptionBudget", "poddisruptionbudgets"}, {"autoscaling/v1", "HorizontalPodAutoscaler", "horizontalpodautoscalers"},
+}
+
+// path is one set that is followed, in the namespace shop.
+type path struct {
+	testing.TB
+	server  *kubetest.Server
+	session *manifests.Session
+	news    chan struct{}
+	set     manifests.Set
+	fresh   bool
+}
+
+func newPath(t testing.TB, deny string) *path {
+	p := &path{TB: t, server: kubetest.InMemory(t), news: make(chan struct{}, 1), fresh: true}
+	for _, kind := range pathKinds {
+		p.server.Serve(kind[0], kind[1], kind[2], true)
+	}
+	p.server.Deny = func(request string) bool { return deny != "" && strings.HasPrefix(request, "list "+deny) }
+	p.set = manifests.Set{Key: manifests.Key{Namespace: "shop", Name: "shop"}, Namespace: "shop", Of: "release", Owner: func(o *unstructured.Unstructured) (string, string) {
+		if of := o.GetAnnotations()["of"]; of != "" {
+			return manifests.Other, of
+		}
+		return "release", ""
+	}}
+	return p
+}
+
+// put stores an object, and names it in the set unless another one owns it.
+func (p *path) put(kind, name, of string, more fields) {
+	for _, known := range pathKinds {
+		if known[1] != kind {
+			continue
+		}
+		metadata := fields{"name": name, "namespace": "shop", "uid": kind + "/" + name}
+		body := fields{"apiVersion": known[0], "kind": kind, "metadata": metadata}
+		for field, value := range more {
+			if field == "labels" || field == "ownerReferences" {
+				metadata[field] = value
+			} else {
+				body[field] = value
+			}
+		}
+		if of != "" {
+			metadata["annotations"] = fields{"of": of}
+		} else {
+			p.name(known[0], kind, name)
+		}
+		root := "/apis/" + known[0]
+		if known[0] == "v1" {
+			root = "/api/v1"
+		}
+		p.server.Object(root+"/namespaces/shop/"+known[2]+"/"+name, body)
+	}
+}
+
+func (p *path) name(apiVersion, kind, name string) {
+	p.set.Objects = append(p.set.Objects, manifests.Planned{Object: manifests.Object{APIVersion: apiVersion, Kind: kind, Name: name}})
+}
+
+func (p *path) open(ctx context.Context) {
+	from, err := kubetest.Connect(p.server.Config)
+	if err != nil {
+		p.Fatal(err)
+	}
+	p.session = manifests.OpenSession(ctx, from, func(int) time.Duration { return time.Millisecond }, func() {
+		select {
+		case p.news <- struct{}{}:
+		default:
+		}
+	})
+}
+
+func (p *path) read(ctx context.Context) []byte {
+	p.Helper()
+	state, err := p.session.Read(ctx, p.set, p.fresh)
+	if err != nil {
+		p.Fatal(err)
+	}
+	p.fresh = false
+	body, err := json.Marshal(state.Fields())
+	if err != nil {
+		p.Fatal(err)
+	}
+	if strings.Contains(string(body), canary) {
+		p.Errorf("a text of a variable is told: %s", body)
+	}
+	return body
+}
+
+// says reads until every part is there, and answers the last answer.
+func (p *path) says(t *testing.T, parts ...string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	for {
+		got, missing := string(p.read(t.Context())), ""
+		for _, part := range parts {
+			if !strings.Contains(got, part) {
+				missing = part
+			}
+		}
+		if missing == "" {
+			return got
+		}
+		select {
+		case <-p.news:
+		case <-ctx.Done():
+			t.Fatalf("%s\nwant %s", got, missing)
+		}
+	}
+}
+
+func deployment(app string, spec fields) fields {
+	return fields{"spec": fields{"replicas": 1, "template": fields{"metadata": fields{"labels": fields{"app": app}}, "spec": spec}}, "status": fields{"replicas": 1, "readyReplicas": 1, "updatedReplicas": 1, "availableReplicas": 1}}
+}
+
+func container(env ...any) fields {
+	return fields{"containers": []any{fields{"name": "app", "env": env}}}
+}
+
+func variable(name, value string) fields { return fields{"name": name, "value": value} }
+
+func service(app string) fields {
+	return fields{"spec": fields{"type": "ClusterIP", "selector": fields{"app": app}, "ports": []any{fields{"port": 80}}}}
+}
+
+func route(host, service string) fields {
+	return fields{"host": host, "http": fields{"paths": []any{fields{"path": "/", "pathType": "Prefix", "backend": fields{"service": fields{"name": service, "port": fields{"number": 80}}}}}}}
+}
+
+func TestThePathOfASet(t *testing.T) { synctest.Test(t, thePath) }
+
+func thePath(t *testing.T) {
+	p := newPath(t, "")
+	p.put("Deployment", "web", "", deployment("web", container(variable("API_URL", "http://user:"+canary+"@api/"+canary), variable("DB", "db.shop.svc:5432"), variable("GONE", "gone.shop.svc"), variable("FAR", "far.other.svc"), variable("API_TOKEN", "http://secretly"))))
+	p.put("Deployment", "api", "", deployment("api", container(variable("WEB_HOST", "web")))) // Both name each other.
+	p.put("Service", "web", "", service("web"))
+	p.put("Service", "api", "", service("api"))
+	p.put("Service", "secretly", "shop/other", service("x"))
+	p.put("Service", "db", "data/postgres", service("db"))
+	p.put("StatefulSet", "queue", "", fields{"spec": fields{"replicas": 1, "volumeClaimTemplates": []any{fields{"metadata": fields{"name": "data"}}}, "template": fields{"metadata": fields{"labels": fields{"app": "queue"}}, "spec": container()}}})
+	p.put("Pod", "queue-0", "data/none", fields{
+		"ownerReferences": []any{fields{"uid": "StatefulSet/queue", "controller": true}},
+		"spec":            fields{"volumes": []any{fields{"name": "data", "persistentVolumeClaim": fields{"claimName": "data-queue-0"}}}, "containers": []any{}}, "status": fields{"phase": "Running"},
+	})
+	p.put("Ingress", "shop", "", fields{"spec": fields{"tls": []any{fields{"hosts": []any{"shop.test"}, "secretName": "certificate"}}, "rules": []any{route("shop.test", "web"), route("old.test", "removed")}}, "status": fields{"loadBalancer": fields{"ingress": []any{fields{"ip": "192.0.2.4"}}}}})
+	p.put("Ingress", "edge", "edge/gateway", fields{"spec": fields{"rules": []any{route("shop.test", "api")}}})
+	p.put("Ingress", "unrelated", "edge/gateway", fields{"spec": fields{"rules": []any{route("shop.test", "db")}}})
+	p.open(t.Context())
+	defer p.session.Close()
+
+	got := p.says(t,
+		`{"field":"containers[app].env[API_URL]","kind":"Service","name":"api","named":true,"namespace":"shop"}`,
+		`{"field":"containers[app].env[DB]","kind":"Service","name":"db","named":true,"namespace":"shop"}`,
+		`{"field":"containers[app].env[GONE]","kind":"Service","missing":true,"name":"gone","named":true,"namespace":"shop"}`,
+		`{"field":"containers[app].env[FAR]","kind":"Service","name":"far","named":true,"namespace":"other"}`, // Nobody follows that namespace, so nothing says whether it is there.
+		`{"field":"containers[app].env[WEB_HOST]","kind":"Service","name":"web","named":true,"namespace":"shop"}`,
+		`{"field":"volumeClaimTemplates[data]","kind":"PersistentVolumeClaim","name":"data-queue-0","namespace":"shop"}`,
+		`"workloads":["apps/Deployment//web"]`, `"claimedBy":"data/postgres"`,
+		`{"host":"shop.test","path":"/","pathType":"Prefix","port":80,"secure":true,"service":"web","there":true}`,
+		`{"host":"old.test","path":"/","pathType":"Prefix","port":80,"secure":false,"service":"removed","there":false}`,
+		`"claimedBy":"edge/gateway"`, `"points":[{"ip":"192.0.2.4"}]`,
+	)
+	for _, no := range []string{"unrelated", "secretly"} {
+		if strings.Contains(got, no) {
+			t.Errorf("%s is told: %s", no, got)
+		}
+	}
+	synctest.Wait()
+	p.server.Requests()
+
+	// Another Service takes the place of one, and one goes.
+	p.put("Service", "db", "data/mysql", service("db"))
+	p.says(t, `"claimedBy":"data/mysql"`)
+	p.server.Object("/api/v1/namespaces/shop/services/web", nil)
+	p.says(t, `"service":"web","there":false`)
+	synctest.Wait()
+	if counts, _ := p.server.Requests(); len(counts) != 0 {
+		t.Errorf("a change cost %v", counts)
+	}
+}
+
+// Where nobody may read Services, only a name that the DNS of a cluster alone gives is one.
+func TestARefusedKindMakesNoConnection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPath(t, "services")
+		p.put("Deployment", "web", "", deployment("web", container(variable("API_HOST", "api"), variable("DB", "db.shop.svc"))))
+		p.put("Service", "api", "", service("api"))
+		p.put("Ingress", "shop", "", fields{"spec": fields{"rules": []any{route("shop.test", "api")}}})
+		p.open(t.Context())
+		defer p.session.Close()
+		got := p.says(t, `"services":{"needs":"list and watch services in shop","state":"denied"}`, `"kind":"Service","name":"db","named":true`, `"secure":false,"service":"api"}`)
+		if strings.Contains(got, `"kind":"Service","name":"api","named"`) || strings.Contains(got, `"there"`) {
+			t.Error(got)
+		}
+	})
+}
+
+// The lists of an answer end, and it says how much they leave out.
+func TestThePathOfALargeSetEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPath(t, "")
+		large(p)
+		p.open(t.Context())
+		defer p.session.Close()
+		got := p.says(t, `"moreRules":1`)
+		if n := strings.Count(got, `"kind":"ConfigMap"`) + strings.Count(got, `"kind":"Secret"`); n != 2000 {
+			t.Errorf("%d objects are named", n)
+		}
+		if !strings.Contains(got, `"more":2}`) || len(got) > 1<<20 {
+			t.Errorf("%d bytes", len(got))
+		}
+	})
+}
+
+// large is 500 objects: 250 workloads that name 32 objects each, 249 Services and an Ingress with 51 rules.
+func large(p *path) {
+	var from, rules []any
+	for i := range 16 {
+		from = append(from, fields{"configMapRef": fields{"name": fmt.Sprintf("settings-%d", i)}}, fields{"secretRef": fields{"name": fmt.Sprintf("secret-%d", i)}})
+	}
+	for i := range 250 {
+		name := fmt.Sprintf("app-%03d", i)
+		p.put("Deployment", name, "", deployment(name, fields{"containers": []any{fields{"name": "app", "envFrom": from}}}))
+		if i != 0 {
+			p.put("Service", name, "", service(name))
+		}
+		if i <= 50 {
+			rules = append(rules, route(name+".test", name))
+		}
+	}
+	p.put("Ingress", "shop", "", fields{"spec": fields{"rules": rules}})
+}
+
+func BenchmarkReadLarge(b *testing.B) {
+	p := newPath(b, "")
+	large(p)
+	p.open(b.Context())
+	defer p.session.Close()
+	size := len(p.read(b.Context()))
+	b.ResetTimer()
+	for b.Loop() {
+		p.read(b.Context())
+	}
+	b.ReportMetric(float64(size), "bytes")
+}

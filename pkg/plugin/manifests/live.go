@@ -105,6 +105,11 @@ type LiveObject struct {
 	// counted is the verdict without the one before it and without the Pods.
 	counted health.Verdict
 	gap     gap // why it is not followed
+	// Uses is what the Pod template of a workload names, and MoreUses counts what it leaves out. Uses is nil when nobody looked.
+	Uses     []Use
+	MoreUses int
+	// body is the object as the reader holds it, of a workload. It is shared, and it is never told.
+	body map[string]any
 }
 
 func newLiveObject(o Planned) LiveObject {
@@ -208,6 +213,9 @@ func (o *LiveObject) fields() map[string]any {
 			if o.served.Kind == deploymentKind {
 				fields["replicaSets"] = o.Pods.replicaSets()
 			}
+		}
+		if o.Uses != nil {
+			fields["uses"] = o.useFields()
 		}
 	}
 	return fields
@@ -389,6 +397,7 @@ func (o *LiveObject) observe(found *unstructured.Unstructured, owner Ownership) 
 	if verdict, ok := health.Of(found); ok {
 		o.Health, o.counted = &verdict, verdict
 		o.labels = fieldsAt(found.Object, "spec", "template", "metadata", "labels")
+		o.body = found.Object
 	}
 }
 
