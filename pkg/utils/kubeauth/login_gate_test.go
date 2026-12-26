@@ -836,25 +836,28 @@ func TestAPathThatIsRefusedBehindAGatewayThatBlocksTheQuestionIsNoStorm(t *testi
 	for name, user := range map[string]func(*signedIn) map[string]any{
 		"with a program": (*signedIn).byProgram, "with a token": func(*signedIn) map[string]any { return map[string]any{"token": "one"} },
 	} {
-		t.Run(name, func(t *testing.T) {
-			server := newSignedIn(t)
-			c := start(t, server.kubeconfig(t, user(server), "x"), "x")
-			server.blocks.Store(http.StatusForbidden)
-			server.refuses.Store("/api/v1/namespaces/ns/secrets")
-			now := time.Now()
-			works := 0
-			for range 50 {
-				now = now.Add(10 * time.Second)
-				c.gate.at(now)
-				_, err := c.pages.Clientset.CoreV1().Secrets("ns").List(t.Context(), metav1.ListOptions{})
-				require.True(t, apierrors.IsUnauthorized(err), "%v", err)
-				if list(t.Context(), c.pages.Clientset) == nil {
-					works++
+		for _, code := range []int32{http.StatusForbidden, http.StatusUnauthorized} {
+			t.Run(fmt.Sprint(name, " ", code), func(t *testing.T) {
+				server := newSignedIn(t)
+				c := start(t, server.kubeconfig(t, user(server), "x"), "x")
+				server.blocks.Store(code)
+				server.words.Store(`{"error":"no such route"}`)
+				server.refuses.Store("/api/v1/namespaces/ns/secrets")
+				now := time.Now()
+				works := 0
+				for range 50 {
+					now = now.Add(10 * time.Second)
+					c.gate.at(now)
+					_, err := c.pages.Clientset.CoreV1().Secrets("ns").List(t.Context(), metav1.ListOptions{})
+					require.True(t, apierrors.IsUnauthorized(err), "%v", err)
+					if list(t.Context(), c.pages.Clientset) == nil {
+						works++
+					}
 				}
-			}
-			require.GreaterOrEqual(t, works, 48, "the other paths go on")
-			require.LessOrEqual(t, server.runs(t), 2)
-		})
+				require.GreaterOrEqual(t, works, 48, "the other paths go on")
+				require.LessOrEqual(t, server.runs(t), 2)
+			})
+		}
 	}
 }
 

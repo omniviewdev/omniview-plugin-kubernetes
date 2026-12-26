@@ -254,11 +254,24 @@ func obeys(events []int) (broken string) {
 	if l.during = nil; l.over || l.ask(http.MethodGet, "pods") != nil {
 		return ""
 	}
+	lost := l.answer == 2 && !l.seen
+	// What is refused for its path stops nothing else.
+	refused := l.secrets
+	l.secrets = true
+	if l.makes, l.took = l.takes, 0; l.ask(http.MethodGet, "secrets") == nil {
+		return "secrets are refused, and are answered"
+	}
+	if err := l.ask(http.MethodGet, "pods"); err != nil && !lost {
+		return "one path is refused, and nothing else goes on: " + err.Error()
+	}
+	if l.secrets = refused; lost {
+		return ""
+	}
 	l.takes += "+"
-	l.makes, l.took = l.takes, 0
+	l.makes = l.takes
 	runs := l.runs
 	err := l.ask(http.MethodGet, "pods")
-	if lost := l.answer == 2 && !l.seen; err != nil && !lost {
+	if err != nil {
 		return "by itself: a login that worked and ended is not made anew: " + err.Error()
 	}
 	if l.runs > runs+1 {
