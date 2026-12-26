@@ -31,12 +31,12 @@ export function useCharts(plugin: string, { id: connection, pending }: Pick<Comp
 }
 
 type Input = Readonly<Record<string, string | number | boolean | readonly string[]>>;
-const ask = async (plugin: string, subject: Subject, action: string, input: Input, signal: AbortSignal) => valueToJSON(await callAction({ ...requestFor(plugin, subject, action, jsonToValue(input)), signal }));
+export const ask = async (plugin: string, subject: Subject, action: string, input: Input, signal: AbortSignal) => valueToJSON(await callAction({ ...requestFor(plugin, subject, action, jsonToValue(input)), signal }));
 const unverified: Refused = { code: 'UNVERIFIED', message: 'Answer not verified' }, stopped: Refused = { code: 'STOPPED', message: 'Stopped' };
 
 /** The host hands the sentence of a refused read on, and not the field that it is about. The plugin has one sentence for each. */
 const fieldOf = (message: string) => message === 'Source changed' || /not configured|not in the list|index of this \w+ (?:is|was) not/i.test(message) ? '/source' : /no such chart|another chart/.test(message) ? '/name' : /version/.test(message) ? '/version' : undefined;
-const refusedOf = (error: unknown): Refused => { const refused = refusalOf(error); return refused.field ? refused : { ...refused, field: fieldOf(refused.message) }; };
+export const refusedOf = (error: unknown): Refused => { const refused = refusalOf(error); return refused.field ? refused : { ...refused, field: fieldOf(refused.message) }; };
 
 /** The answer to one question. Another question, or `again`, asks once more. Without an input nothing is asked. `read` stays the same function. */
 export function useAnswer<T>(plugin: string, { subject }: Charts, action: string, input: Input | undefined, read: (body: unknown) => T | undefined): { readonly answer: Answer<T> | undefined; readonly again: () => void; readonly stop: () => void } {

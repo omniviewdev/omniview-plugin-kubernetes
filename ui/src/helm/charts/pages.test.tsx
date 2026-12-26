@@ -78,7 +78,7 @@ async function show(page: keyof typeof chartPages, given: Record<string, string>
   const view = () => <LinkProvider handler={{ hrefOf: ({ page: to, params: more }) => `#${to}?${new URLSearchParams(more).toString()}`, onOpen: target => { opened.push(target); }, resources: { hrefOf: () => '#', onOpen: target => { opened.push(target); } } }}><MenuHost><Body context={{ plugin: 'kubernetes', connections, route: { page, params }, openPage: (target: unknown) => { opened.push(target); }, setParams: (next: typeof params) => { params = next; drawn.rerender(view()); } } as unknown as CustomPageContextV1} /></MenuHost></LinkProvider>;
   const drawn = render(view());
   await settle();
-  return { opened, params: () => params };
+  return { opened, params: () => params, go: (next: Record<string, string>) => { params = next; drawn.rerender(view()); } };
 }
 const said = () => { const copy = document.body.cloneNode(true) as Element; for (const item of copy.querySelectorAll('[hidden], style')) item.remove(); return copy.textContent.replaceAll('\u00a0', ' '); };
 const button = (name: string) => [...document.querySelectorAll('button')].find(item => item.getAttribute('aria-label') === name || item.textContent.startsWith(name))!;
@@ -105,6 +105,8 @@ const outline = (more: object = {}) => ({
 });
 const chartAnswers = { 'helm.charts.render': outline(), 'helm.charts.versions': versions(), 'helm.charts.read': contents(), 'helm.charts.file': ({ path }: Asked['input']) => ({ path, state: 'text', text: texts[path as string] }) };
 const web = { source: 'repo:lab', name: 'web' };
+/** The registries that are sources of this computer. */
+const listing = (...ids: readonly string[]) => ({ 'helm.charts.search': catalog([], { sources: ids.map(id => ({ id, label: id.slice(4), state: 'notListed', charts: 0, matched: 0 })) }) });
 
 beforeAll(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
@@ -338,7 +340,7 @@ it('offers an upgrade to a release that a registry can be the source of, and the
   saved.set(undefined);
   const source = 'oci:ghcr.test/org', address = 'oci://ghcr.test/org';
   const releases = [{ namespace: 'shop', name: 'front', version: '1.0.0' }, { namespace: 'shop', name: 'other', version: '0.9.0' }, { namespace: 'shop', name: 'newer', version: '2.0.0' }];
-  answer({ ...chartAnswers, 'helm.charts.versions': versions({ address, releases }), 'helm.charts.newer': newer({ [source]: ['1.0.0'] }) });
+  answer({ ...chartAnswers, ...listing(source), 'helm.charts.versions': versions({ address, releases }), 'helm.charts.newer': newer({ [source]: ['1.0.0'] }) });
   const page = await show('helm-chart', { source, name: 'web' }), row = (name: string) => [...document.querySelectorAll('ul[aria-label="Installed in"] > li')].find(item => item.textContent.includes(name))!;
   const buttons = (name: string) => [...row(name).querySelectorAll('button, a')].map(item => item.textContent).filter(text => /…|Use|Forget/.test(text));
   expect(buttons('front')).toEqual(['Upgrade…']);
@@ -492,10 +494,10 @@ it('refuses a package with another digest in words of its own, and offers no ins
 });
 
 it('asks for an exact version where a registry lists none, and reads the chart then', async () => {
-  answer({ ...chartAnswers, 'helm.charts.versions': versions({ state: 'notListed', versions: [], total: 0 }) });
+  answer({ ...chartAnswers, ...listing('oci:ghcr.test/org'), 'helm.charts.versions': versions({ state: 'notListed', versions: [], total: 0 }) });
   const page = await show('helm-chart', { source: 'oci:ghcr.test/org', name: 'web' });
   expect(said()).toContain('Enter a version');
-  expect(asked).toHaveLength(1);
+  expect(asked.filter(({ action }) => action !== 'helm.charts.search')).toHaveLength(1);
   const field = document.querySelector<HTMLInputElement>('input[type="text"]')!;
   fireEvent.change(field, { target: { value: '1.1.0' } });
   fireEvent.keyDown(field, { key: 'Enter' });
@@ -522,12 +524,12 @@ describe('the logo in the header of a chart', () => {
 
   it('is asked for by nobody while a chart of a registry is read, and when it cannot be read', async () => {
     const registry = { source: 'oci:evil.test/charts', name: 'web', version: '1.1.0' };
-    answer({ 'helm.charts.versions': versions(), 'helm.charts.read': refusal('NOT_FOUND') });
+    answer({ ...listing('oci:evil.test/charts'), 'helm.charts.versions': versions(), 'helm.charts.read': refusal('NOT_FOUND') });
     await show('helm-chart', registry);
     expect(looked).toEqual([]);
 
     cleanup();
-    answer({ 'helm.charts.versions': versions(), 'helm.charts.read': contents({ icon: 'https://icons.test/own.svg' }) });
+    answer({ ...listing('oci:evil.test/charts'), 'helm.charts.versions': versions(), 'helm.charts.read': contents({ icon: 'https://icons.test/own.svg' }) });
     await show('helm-chart', registry);
     expect(looked).toEqual([own]);
   });
@@ -587,10 +589,12 @@ describe('what changes from one version to another', () => {
   const no = { count: 0, items: [] }, facts = ['Objects', 'Data', 'Requests', 'Reach', 'Images'];
   const change = (more: object = {}) => ({ partial: false, changed: 0, kinds: [], same: facts, deleted: no, unknown: no, left: no, fixed: [], fixedCount: 0, rights: [], ...more });
   const losses = (...items: readonly (readonly [string, string, number?])[]) => ({ count: items.length, items: items.map(([kind, name, claims = 0]) => ({ kind, name, claims })) });
+  /** Nothing here warns. */
+  const quiet = { data: { places: ['claims'], claims: 1, bytes: 1024, unsized: 0, kept: 1 }, requests: { cpu: 250, memory: 1024, nodeCpu: 0, nodeMemory: 0, containers: 1, bare: 0, jobs: false } };
   const without = (...gone: readonly string[]) => facts.filter(fact => !gone.includes(fact));
 
   it('has a row only for what differs, and asks once for each version', async () => {
-    await open(outline(), outline({ appVersion: '4', cluster: 2, grants: ['secrets'], change: change({ same: without('Reach') }) }));
+    await open(outline(quiet), outline({ ...quiet, appVersion: '4', cluster: 2, grants: ['secrets'], change: change({ same: without('Reach') }) }));
     expect(asked.filter(({ action }) => action === 'helm.charts.render').map(({ input }) => [input.version, input.from])).toEqual([['1.0.0', undefined], ['1.1.0', '1.0.0']]);
     expect(row('App')).toEqual(['3', '4']);
     expect(row('Reach')?.[0]).toBe('Own namespace');
@@ -647,7 +651,7 @@ describe('what changes from one version to another', () => {
     expect(row('Reach')?.[1]).toContain('+ Reads secrets');
   });
   it('does not call the same what nobody knows', async () => {
-    const unknown = { data: { places: ['unknown'] }, strange: ['Application'] };
+    const unknown = { ...quiet, data: { places: ['unknown'] }, strange: ['Application'] };
     await open(outline(unknown), outline({ ...unknown, change: change({ same: without('Data', 'Reach') }) }));
     expect(row('Data')).toEqual(Array(2).fill('Nobody can say where this app keeps dataUnknown'));
     expect(row('Reach')).toHaveLength(2);
@@ -655,6 +659,24 @@ describe('what changes from one version to another', () => {
     cleanup();
     await open(outline(), outline({ change: change({ partial: true, same: without('Objects') }) }));
     for (const label of ['Objects', 'Deleted']) expect(row(label)?.[1]).toContain('Unknown');
+  });
+  it('keeps a row for what warns, also when both versions say it', async () => {
+    const both = { objects: 5, looks: true, kubeVersion: '>=9.0.0', grants: ['admin'] };
+    answer({ ...chartAnswers, 'helm.charts.compare': compared, 'helm.charts.versions': versions({ versions: ['1.1.0', '1.0.0'].map(version => ({ version, kubeVersion: '>=9.0.0', fits: 'no' })) }), 'helm.charts.render': ({ version }: Asked['input']) => outline(version === '1.0.0' ? both : { ...both, change: change({ asks: true, left: losses(['PersistentVolumeClaim', 'f']) }) }) });
+    await show('helm-chart', { ...web, version: '1.1.0', tab: 'versions', from: '1.0.0' });
+    expect(row('Kubernetes')).toEqual(['>=9.0.0', '>=9.0.0']);
+    expect(row('Data')?.every(cell => cell.includes('1 deleted on uninstall'))).toBe(true);
+    expect(row('Requests')?.every(cell => cell.includes('1 of 3 not set'))).toBe(true);
+    expect(row('Reach')?.[0]).toBe(row('Reach')?.[1]);
+    expect(row('Objects')?.[1]).toContain('Asks the cluster');
+    // The same warning twice is no change.
+    expect(document.querySelector('table[aria-label="What changes"]')?.textContent).not.toContain('Changed');
+    expect(said()).toContain('Same: App, Images');
+    cleanup();
+    const plain = { ...quiet, data: { places: ['temporary'], claims: 0, bytes: 0, unsized: 0, kept: 0 }, cluster: 2 };
+    await open(outline(plain), outline({ ...plain, change: change() }));
+    expect(row('Data')).toEqual(['Not kept', 'Not kept']);
+    expect(row('Reach')).toEqual(['Cluster-wide', 'Cluster-wide']);
   });
   it('says in the column of a version why there is nothing to compare', async () => {
     await open(outline({ state: 'needsValues', needs: ['auth.password'] }), outline({ appVersion: '4' }));
@@ -666,5 +688,170 @@ describe('what changes from one version to another', () => {
     expect(said()).toContain('Source not responding');
     expect(row('Objects')).toEqual(['', '5']);
     expect(said()).not.toContain('Same:');
+  });
+});
+
+describe('charts beside each other', () => {
+  const box = (name: string) => [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find(item => item.getAttribute('aria-label') === name || item.closest('label')?.textContent === name || item.labels?.[0]?.textContent === name)!;
+  const two = { charts: 'repo%3Alab/web/1.1.0,repo%3Aother/web' };
+  const row = (label: string) => [...document.querySelectorAll('tbody tr')].find(item => item.querySelector('th')?.textContent === label)?.textContent;
+
+  it('are chosen in the catalog by whose they are, and stay in its address', async () => {
+    const names = ['a', 'b', 'c', 'd'];
+    answer({ 'helm.charts.search': catalog([chart('web'), chart('web', { source: 'repo:other' }), ...names.map(name => chart(name))], { sources: ['lab', 'other'].map(label => ({ id: `repo:${label}`, label, state: 'ready', charts: 9, matched: 3 })) }) });
+    const page = await show('helm-charts', { q: 'x' });
+    expect(button('Compare')).toBeUndefined();
+    fireEvent.click(box('Compare web, lab'));
+    await settle();
+    expect(page.params()).toEqual({ q: 'x', pick: 'repo%3Alab/web/1.0.0' });
+    expect(box('Compare web, other').checked).toBe(false);
+    // Space on a chart is a press on its box.
+    const [, second] = [...document.querySelectorAll<HTMLElement>('article a')];
+    second.focus();
+    fireEvent.keyDown(second, { key: ' ' });
+    await settle();
+    expect(box('Compare web, other').checked).toBe(true);
+    await press('Compare');
+    expect(page.opened).toEqual([{ page: 'helm-chart-comparison', params: { charts: 'repo%3Alab/web/1.0.0,repo%3Aother/web/1.0.0' } }]);
+    for (const name of ['a', 'b']) { fireEvent.click(box(`Compare ${name}, lab`)); await settle(); }
+    fireEvent.click(box('Compare c, lab'));
+    await settle();
+    expect(page.params().pick?.split(',')).toHaveLength(4);
+    await press('Clear');
+    expect(page.params()).toEqual({ q: 'x' });
+  });
+
+  it('have a row only for what differs, and call nothing the same that nobody knows', async () => {
+    answer({ ...chartAnswers, 'helm.charts.read': ({ source }: Asked['input']) => contents(source === 'repo:other' ? { licence: { text: 'Apache-2.0' } } : {}),
+      'helm.charts.render': ({ source }: Asked['input']) => outline(source === 'repo:other' ? { objects: 22, kinds: [{ kind: 'CustomResourceDefinition', group: 'apiextensions.k8s.io', count: 10, cluster: true, file: 'crds/a.yaml' }], unknown: true } : { unknown: true }) });
+    await show('helm-chart-comparison', two);
+    expect(row('Objects')).toBe('Objects52210 CRDs');
+    expect(row('Licence')).toBe('LicenceMITApache-2.0');
+    expect(row('Reach')).toBeDefined();
+    expect(row('App')).toBeUndefined();
+    for (const label of ['Data', 'Requests']) expect(row(label)).toBeDefined();
+    expect(said()).toContain('Same: Version, App, Published, Images, Kubernetes');
+    // Default versions are the newest ones, and the package on screen is the one that is rendered.
+    expect(asked.filter(({ action }) => action === 'helm.charts.render').map(({ input }) => [input.source, input.version, input.digest])).toEqual([['repo:lab', '1.1.0', `sha256:${'a'.repeat(64)}`], ['repo:other', '1.1.0', `sha256:${'a'.repeat(64)}`]]);
+  });
+
+  it('are asked of one source one after the other, and one that fails leaves the others', async () => {
+    const waiting: (() => void)[] = [];
+    let open = 0, most = 0;
+    call.mockImplementation(async ({ request: { action, input } }) => {
+      const given = valueToJSON(input!) as { readonly name: string };
+      if (action === 'helm.charts.read') { open += 1; most = Math.max(most, open); await new Promise<void>(go => { waiting.push(go); }); open -= 1; if (given.name === 'bad') throw refusal('UNAVAILABLE'); }
+      return jsonToValue(JSON.parse(JSON.stringify(action === 'helm.charts.versions' ? versions() : action === 'helm.charts.read' ? contents() : outline({ objects: given.name === 'web' ? 5 : 6 }))) as Parameters<typeof jsonToValue>[0]);
+    });
+    const page = await show('helm-chart-comparison', { charts: 'repo%3Alab/web,repo%3Alab/bad,repo%3Alab/last' });
+    expect(waiting).toHaveLength(1);
+    for (let at = 0; at < 3; at += 1) { waiting[at](); await settle(); }
+    expect(most).toBe(1);
+    expect(row('Objects')).toBe('Objects56');
+    expect(said()).not.toMatch(/Same:.*Images/);
+    expect(button('Try again') ?? button('Retry')).toBeDefined();
+    // Without the one that failed nothing is read again.
+    const before = waiting.length;
+    await press('Remove bad, lab');
+    expect(page.params().charts).toBe('repo%3Alab/web,repo%3Alab/last');
+    expect(waiting).toHaveLength(before);
+    expect(said()).toMatch(/Same:.*Images/);
+  });
+
+  it('keep a row for what warns, also when every chart says it, and compare the images themselves', async () => {
+    const warns = { looks: true, grants: ['admin', 'secrets'], cluster: 2 };
+    answer({ ...chartAnswers, 'helm.charts.read': contents({ fits: 'no', kubeVersion: '>=9.0.0' }), 'helm.charts.render': ({ source }: Asked['input']) => outline({ ...warns, images: [source === 'repo:other' ? 'evil/miner:1' : 'org/web:1'] }) });
+    await show('helm-chart-comparison', two);
+    for (const label of ['Data', 'Requests', 'Reach']) expect(row(label)).toBeDefined();
+    expect(row('Objects')).toBe('Objects5Asks the cluster5Asks the cluster');
+    expect(row('Kubernetes')).toBe('Kubernetes>=9.0.0>=9.0.0');
+    expect(row('Images')).toBe('Images11 only here11 only here');
+  });
+
+  it('say of a source that does not answer what the page of the chart says, and that none is installed', async () => {
+    const none = { versions: [], total: 0 }, by = (away: object) => ({ ...chartAnswers, 'helm.charts.versions': ({ source }: Asked['input']) => versions(source === 'repo:other' ? { ...none, ...away } : {}) });
+    answer(by({ state: 'unreachable' }));
+    await show('helm-chart-comparison', two);
+    expect(said()).toContain('Not responding');
+    expect(said()).not.toContain('Version not found');
+    expect(button('Retry')).toBeDefined();
+    // Nothing was read of it, so nothing is said of it.
+    expect(row('Published')).not.toContain('Not stated');
+    cleanup();
+    answer(by({ state: 'notFound' }));
+    await show('helm-chart-comparison', two);
+    expect(said()).toContain('Chart not found');
+    cleanup();
+    answer(chartAnswers);
+    await show('helm-chart-comparison', two);
+    expect(row('Installed')).toBe('InstalledNoNo');
+  });
+
+  it('have no empty row for what no chart could be rendered for', async () => {
+    answer({ ...chartAnswers, 'helm.charts.render': outline({ state: 'needsValues', needs: ['auth.password'] }) });
+    await show('helm-chart-comparison', two);
+    expect(row('Objects')).toContain('Needs values');
+    for (const label of ['Data', 'Requests', 'Reach', 'Images']) expect(row(label)).toBeUndefined();
+  });
+
+  it('count a release only for the source that it is known to be from', async () => {
+    saved.set(undefined);
+    const releases = [{ namespace: 'shop', name: 'front', version: '1.0.0' }], installed = (more: object = {}) => ({ ...chartAnswers, 'helm.charts.versions': versions({ releases, ...more }) });
+    answer({ ...installed(), 'helm.charts.newer': newer({ 'repo:lab': ['1.0.0'], 'repo:other': [] }) });
+    await show('helm-chart-comparison', two);
+    expect(row('Installed')).toBe('InstalledfrontNo');
+    cleanup();
+    // Both have the version, and nobody said which one it is from.
+    answer({ ...installed(), 'helm.charts.newer': newer({ 'repo:lab': ['1.0.0'], 'repo:other': ['1.0.0'] }) });
+    await show('helm-chart-comparison', two);
+    expect(row('Installed')).not.toMatch(/front|No$/);
+    expect(row('Installed')?.match(/Unknown/g)).toHaveLength(2);
+    cleanup();
+    answer({ ...chartAnswers, 'helm.charts.versions': versions({ installs: 'partial' }) });
+    await show('helm-chart-comparison', two);
+    expect(row('Installed')?.match(/Unknown/g)).toHaveLength(2);
+  });
+
+  it('read a chart anew when the address has another version of it', async () => {
+    answer({ ...chartAnswers, 'helm.charts.render': ({ version }: Asked['input']) => outline({ objects: version === '1.0.0' ? 7 : 5 }) });
+    const page = await show('helm-chart-comparison', two);
+    expect(row('Objects')).toBeUndefined();
+    page.go({ charts: 'repo%3Alab/web/1.0.0,repo%3Aother/web' });
+    await settle();
+    expect(row('Objects')).toBe('Objects75');
+    expect(asked.filter(({ action, input }) => action === 'helm.charts.render' && input.source === 'repo:other')).toHaveLength(1);
+  });
+
+  it.each([['helm-chart-comparison', { charts: 'oci%3Aevil.test%2Fx/away/1.0.0,oci%3Aghcr.test%2Forg/web' }], ['helm-chart', { source: 'oci:evil.test/x', name: 'alone', version: '1.0.0' }]] as const)('ask no registry that is no source and that only an address names: %s', async (page, params) => {
+    answer({ ...chartAnswers, ...listing('oci:ghcr.test/org') });
+    await show(page, params);
+    const evil = () => asked.filter(({ input }) => input.source === 'oci:evil.test/x').length;
+    expect(evil()).toBe(0);
+    if (page === 'helm-chart-comparison') expect(asked.some(({ input }) => input.source === 'oci:ghcr.test/org')).toBe(true);
+    await press('Load');
+    expect(evil()).toBeGreaterThan(0);
+  });
+
+  it('are named beside the button, also when an address chose them, and go one by one', async () => {
+    answer({ 'helm.charts.search': catalog([chart('web')]) });
+    const page = await show('helm-charts', { pick: 'hub%3Astranger/miner/1.0.0,repo%3Alab/web/1.0.0' });
+    expect(document.querySelector('[aria-label="Chosen charts"]')?.textContent).toMatch(/miner · stranger.*web · lab/);
+    await press('Remove miner · stranger');
+    expect(page.params()).toEqual({ pick: 'repo%3Alab/web/1.0.0' });
+  });
+
+  it('ask Artifact Hub for nothing that only an address names', async () => {
+    answer(chartAnswers);
+    await show('helm-chart-comparison', { charts: 'repo%3Alab/web,hub%3Asomebody/from-a-link' });
+    expect(asked.every(({ input }) => input.source === 'repo:lab')).toBe(true);
+    await press('Load');
+    expect(asked.some(({ input }) => input.source === 'hub:somebody')).toBe(true);
+  });
+
+  it('say that none is chosen, whatever the address holds', async () => {
+    answer(chartAnswers);
+    await show('helm-chart-comparison', { charts: ',/,%zz/x,repo%3Alab' });
+    expect(said()).toContain('No charts chosen');
+    expect(asked).toEqual([]);
   });
 });

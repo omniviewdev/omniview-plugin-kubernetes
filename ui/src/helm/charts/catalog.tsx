@@ -8,15 +8,18 @@ import { Age } from '../views/parts';
 import { age, amount, plural } from '../views/words';
 
 import type { Catalog } from './ask';
-import { Cards, Heading, Known } from './cards';
+import { Cards, Heading, Known, PickBox, type Picks } from './cards';
 import styles from './charts.module.css';
 import type { Compared } from './compared';
 import { allowChart, type Hub } from './hub';
 import { chartTarget, HUB, HUB_NAME, isFault, isHub, isRegistry, sourceLabel, stateWords, type CatalogChart, type CatalogSource, type ChartRef, type SourceState, type Where } from './model';
+import { pickKey, pickWords } from './picks';
 import { Marks, Repository } from './parts';
 import { EVERYTHING, hubSorts, shelfIn, shelves, shows, sorts, type Show, type Sort } from './shows';
 
-type ViewProps = {
+type ViewProps = Picks & {
+  /** Opens the comparison of the chosen charts. */
+  readonly compare: () => void;
   readonly catalog: Catalog; readonly hub: Hub; /** The part of Artifact Hub that is browsed. */ readonly shelf: ReturnType<typeof shelfIn>; readonly view: 'cards' | 'list'; readonly show: Show; readonly sort: Sort; readonly text: string; readonly source: string; readonly now: string;
   readonly change: (next: Params) => void; readonly showMore: () => void; readonly open: (ref: ChartRef) => void;
   /** The one that the marks of installed charts are of. */
@@ -28,6 +31,8 @@ type ViewProps = {
 /** The way of the arrow keys from the search into the results and through them. A row or a card has one link, which is where the focus stands. */
 function moveInResults(root: HTMLElement, event: KeyboardEvent) {
   const { key, target } = event;
+  // Space on a chart takes it into the comparison, as a press on its box does.
+  if (key === ' ' && target instanceof HTMLAnchorElement && target.closest('[data-results]')) { const box = target.closest('article, tr, [role="row"]')?.querySelector<HTMLInputElement>('input[type="checkbox"]'); if (box) { event.preventDefault(); box.click(); } return; }
   if (!['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(key) || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || !(target instanceof HTMLElement)) return;
   const links = [...root.querySelectorAll<HTMLElement>('[data-results] a[href], [data-results] [data-entry] button')], search = root.querySelector<HTMLInputElement>('input[type="search"]');
   const go = (to: HTMLElement | null | undefined) => { if (to) { event.preventDefault(); to.focus(); to.scrollIntoView({ block: 'nearest' }); } };
@@ -43,7 +48,8 @@ function moveInResults(root: HTMLElement, event: KeyboardEvent) {
   else go(at - columns < 0 ? search : links[at - columns]);
 }
 
-const columnsOf = (matcher: Matcher | undefined, now: string, where: Where): readonly DataTableColumn<CatalogChart>[] => [
+const columnsOf = (matcher: Matcher | undefined, now: string, where: Where, picks: Picks): readonly DataTableColumn<CatalogChart>[] => [
+  { id: 'pick', header: 'Compare', fit: 'fixed', width: 34, hideHeader: true, required: true, cell: chart => !chart.library && <PickBox chart={chart} {...picks} /> },
   { id: 'name', header: 'Chart', fit: 'id', lead: 28, required: true, text: ({ name }) => name, cell: chart => <IdentityCell name={chart.name} to={chartTarget({ source: chart.source, mark: chart.mark, name: chart.name, ...where })} lead={<ChartMark name={chart.name} chart={chart} />} /> },
   { id: 'about', header: 'Description', fit: 'flex', text: ({ about }) => about ?? '', cell: chart => <span className={styles.about}>
     <Marks chart={chart} />
@@ -90,10 +96,10 @@ function OpenByName({ source, label, open }: { readonly source: string; readonly
 const wordsOf = (state: SourceState) => state === 'ready' ? 'Ready' : stateWords[state];
 const described = ({ state, matched, fetched }: CatalogSource, now: string) => state === 'ready' ? [amount(matched), fetched && `${age(fetched, now)} old`].filter(Boolean).join(' · ') : stateWords[state];
 
-export function CatalogView({ catalog: { charts: own, page, searching, refused, again }, hub, shelf: asked, view, show, sort, text, source, now, compared, compared: { where }, change, showMore, open, openSources, openReleases }: ViewProps) {
+export function CatalogView({ catalog: { charts: own, page, searching, refused, again }, hub, shelf: asked, view, show, sort, text, source, now, compared, compared: { where }, picks, toggle, compare, change, showMore, open, openSources, openReleases }: ViewProps) {
   const root = useRef<HTMLDivElement>(null), sources = page?.sources ?? [], chosen = sources.find(({ id }) => id === source), faults = sources.filter(({ state }) => isFault(state)), coming = sources.filter(({ state }) => state === 'reading');
   const term = text.trim(), matcher = useMemo(() => { const made = createMatcher(term); return term && !('error' in made) ? made : undefined; }, [term]);
-  const columns = useMemo(() => columnsOf(matcher, now, where), [matcher, now, where]);
+  const columns = useMemo(() => columnsOf(matcher, now, where, { picks, toggle }), [matcher, now, where, picks, toggle]);
   const unheld = page?.installs === 'unknown' ? 'Releases not read' : undefined, filtered = term !== '' || show !== 'all' || source !== '';
   useEffect(() => {
     const place = root.current;
@@ -162,8 +168,8 @@ export function CatalogView({ catalog: { charts: own, page, searching, refused, 
         : !charts.length && (chosen ? chosen.state === 'reading' : coming.length > 0) ? <LoadingBody label="Charts" columns={3} />
         : !charts.length ? searching && !only ? null : <div className={known.length && listed && !term && !shelf ? styles.cards : styles.message}>{empty}{known.length > 0 && listed && !term && !shelf && <Known charts={known} where={where} />}</div>
         : view === 'cards' ? <div className={styles.cards} data-short={(listed && !shelf && term !== '' && !found) || undefined}>
-          {mine.length > 0 && <>{listed && <Heading count={amount(page?.matched ?? 0)}>My sources</Heading>}<Cards label={listed ? 'My sources' : 'Charts'} charts={mine} now={now} where={where} /></>}
-          {others.length > 0 && <>{!shelf && <Heading count={amount(beside)}>Artifact Hub</Heading>}<Cards label="Artifact Hub" charts={others} now={now} where={where} /></>}
+          {mine.length > 0 && <>{listed && <Heading count={amount(page?.matched ?? 0)}>My sources</Heading>}<Cards label={listed ? 'My sources' : 'Charts'} charts={mine} now={now} where={where} picks={picks} toggle={toggle} /></>}
+          {others.length > 0 && <>{!shelf && <Heading count={amount(beside)}>Artifact Hub</Heading>}<Cards label="Artifact Hub" charts={others} now={now} where={where} picks={picks} toggle={toggle} /></>}
           {listed && !filtered && !shelf && mine.length === (page?.matched ?? 0) && known.length > 0 && <Known charts={known} where={where} />}
         </div>
         : <div className={styles.table}><DataTable label="Charts" rows={charts} columns={columns} getRowKey={({ key }) => key} rowGlyph={20} rowsAreImmutable onRowActivate={({ source: of, mark, name }) => { if (isHub(of)) allowChart(of, name); open({ source: of, name, ...(isHub(of) || !others.length ? {} : { mark }) }); }} /></div>}
@@ -173,5 +179,7 @@ export function CatalogView({ catalog: { charts: own, page, searching, refused, 
         {more && <Button size="compact" variant="ghost" busy={searching || hub.asking} onClick={more}>Show more</Button>}
       </Stack></div>}
     </div>
+    {picks.length > 0 && <div className={styles.picked} role="group" aria-label="Chosen charts">{picks.map(pick => <Chip key={pickKey(pick)} onRemove={() => { toggle(pick); }}>{pickWords(pick)}</Chip>)}<Button size="compact" variant="primary" icon="git-compare" disabledReason={picks.length < 2 ? 'Choose two' : undefined} onClick={compare}>Compare</Button>
+      <Button size="compact" variant="ghost" onClick={() => { change({ pick: undefined }); }}>Clear</Button></div>}
   </div>;
 }
