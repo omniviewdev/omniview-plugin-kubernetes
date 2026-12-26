@@ -625,27 +625,55 @@ describe('what the page gives the cards of other plugins', () => {
   });
 });
 
-// What the runtime does with a read that fails: its binding keeps the rows of the last good read and says the failure beside them, so a page that is open when its control plane stops answering still holds every row it had, each kind with a failure
-// beside it. Those rows are what was last seen and never what is, and the host vouches for none of them: the page says at least that many, says they could not be refreshed, and says nothing is checked that was not read.
+// A server that stops answering: the runtime keeps the rows of each binding and says the failure beside them, and the host says in the header since when they are old. The page keeps what it last read whole: nothing
+// turns into "at least", into a read that failed or into a problem of the cluster, and nothing says that it is connected.
 describe('a cluster that stops answering under the open page', () => {
-  it('draws what the Nodes and the Namespaces last held as not refreshed, and checks no kind whose read failed', () => {
-    const { result } = mount();
-    facts();
-    answer(TROUBLE);
+  const stops = () => {
     act(() => {
       for (const read of fake.reads.filter((candidate) => candidate.collection && candidate.state === 'answered')) {
         fake.degrade(read, UNAVAILABLE);
       }
     });
+  };
 
-    expect(clusterRow(result.current, 'nodes')).toBe('3+ · 2 of the first 3 ready');
-    expect(clusterRow(result.current, 'namespaces')).toBe('12+');
-    // What could not be refreshed is said in the tip of the link: a link cell has no second part for words after it.
-    expect(cluster(result.current).rows.find((row) => row.id === 'nodes')?.cell).toMatchObject({ kind: 'ref', tip: 'could not be refreshed' });
-    expect(cluster(result.current).rows.find((row) => row.id === 'namespaces')?.cell).toMatchObject({ kind: 'ref', tip: 'could not be refreshed' });
-    const row = (id: string) => workloads(result.current)?.rows.find((candidate) => candidate.id === id);
-    expect(row('statefulsets')).toMatchObject({ status: { label: 'Read failed' }, total: { kind: 'text', text: 'Not available' }, failing: { kind: 'text', text: 'Not available' } });
-    expect(row('pods')).toMatchObject({ status: { label: 'Needs attention' }, total: { text: '4+' }, failing: { kind: 'link', text: '2+' } });
+  it('keeps the last values of every kind, of one that holds nothing too, and drops the chip', () => {
+    const { result } = mount();
+    facts();
+    answer(TROUBLE);
+    const drawn = () => {
+      const view = result.current.source.view;
+      // As drawn: what a press does is another function at each render.
+      return JSON.parse(JSON.stringify({ facts: view?.facts, workloads: workloads(result.current), cluster: cluster(result.current).rows, attention: attention(result.current) })) as unknown;
+    };
+    const before = drawn();
+    expect(result.current.source.view?.state).toEqual({ role: 'healthy', label: 'Connected' });
+    stops();
+
+    expect(drawn()).toEqual(before);
+    expect(clusterRow(result.current, 'nodes')).toBe('3 · 2 ready');
+    expect(result.current.source.view?.state).toBeUndefined();
+  });
+
+  it('keeps nothing of a kind that the person may no longer list', () => {
+    const { result } = mount();
+    facts();
+    answer(TROUBLE);
+    act(() => {
+      for (const read of fake.reads.filter((candidate) => candidate.collection && candidate.state === 'answered' && candidate.type === podDefinition.type)) {
+        fake.degrade(read, FORBIDDEN);
+      }
+    });
+
+    expect(workloads(result.current)?.rows.find((row) => row.id === 'pods')).toMatchObject({ status: { label: 'Access denied' } });
+  });
+
+  it('says of a kind that was never read what it says today', () => {
+    const { result } = mount();
+    facts();
+    fail(statefulSetDefinition.type, UNAVAILABLE);
+
+    expect(workloads(result.current)?.rows.find((row) => row.id === 'statefulsets')).toMatchObject({ status: { label: 'Read failed' }, total: { kind: 'text', text: 'Not available' } });
+    expect(result.current.source.view?.state).toBeUndefined();
   });
 
   it('draws them as the facts of the cluster they are while every read is whole: no note, and None failing', () => {
