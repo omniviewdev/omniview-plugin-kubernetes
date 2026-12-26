@@ -88,7 +88,8 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   const words = useTabWords(from ? JSON.stringify(from) : `${choice.source}/${choice.repository}/${choice.reference}`, from ? source?.known ? `from ${source.label} / ${from.namespace}` : undefined : origin);
   const [reading, read] = useState(false), readme = useChartFile(plugin, reading && step === 'chart' ? target : undefined, choice.version || (sources.versions?.state === 'ready' ? sources.versions.items[0]?.version ?? '' : ''), 'readme');
   const defaults = useChartFile(plugin, step === 'values' && chosen?.source === 'repository' ? target : undefined, chosen?.version ?? '', 'values');
-  const help = useValueHelp(plugin, id, step === 'chart' ? undefined : chosen, namespace);
+  // While a namespace is typed nobody knows its names, and those of the one before are not offered.
+  const help = useValueHelp(plugin, id, step === 'chart' ? undefined : chosen, namespace === release.namespace ? namespace : undefined);
   // No repository of Helm has a chart of Artifact Hub, so the plugin reads its package.
   const ofHub = useAnswer(plugin, charts, 'helm.charts.file', useMemo(() => step === 'values' && chosen?.source === 'hub' ? { source: `hub:${chosen.repository}`, name: chosen.chart, version: chosen.version, ...(chosen.digest ? { digest: chosen.digest } : {}), path: 'values.yaml' } : undefined, [step, chosen]), valuesOf).answer;
   const beside: ChartFile | undefined = ofHub ? ofHub.state === 'ready' ? { state: 'ready', text: ofHub.value } : ofHub.state === 'failed' ? { state: 'failed', reason: ofHub.refused.message } : ofHub : defaults;

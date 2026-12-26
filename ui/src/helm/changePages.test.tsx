@@ -2840,6 +2840,16 @@ describe('an upgrade and an install', () => {
       expect(looked).toEqual([]);
     });
 
+    it('offers no Secret of the namespace before while another one is typed', async () => {
+      await values(fresh(installs.plan()));
+      expect(editor().dataset.schema).toContain('fast-ssd');
+      fireEvent.change([...document.querySelectorAll('label')].find(item => item.textContent.startsWith('Namespace'))!.control!, { target: { value: 'pay' } });
+      expect(editor().dataset.schema).toBeDefined();
+      expect(editor().dataset.schema).not.toContain('fast-ssd');
+      await rest();
+      expect(editor().dataset.schema).toContain('fast-ssd');
+    });
+
     it('says where the chart comes from beside its name', async () => {
       await values(fresh(installs.plan()));
       expect(document.querySelector('header')?.textContent).toContain('northstar');
