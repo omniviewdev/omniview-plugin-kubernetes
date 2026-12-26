@@ -100,6 +100,7 @@ func (n *NodeResourcer) GetActions(
 			Order:        10,
 			Cancellation: sdkaction.CancellationStop,
 			Streaming:    true,
+			FormState:    drainStateAction,
 			// Its own timeout ends it before, and says what is left.
 			DeadlineSeconds: sdkaction.MaxDeadlineSeconds,
 			Confirmation: &sdkaction.Confirmation{
@@ -121,6 +122,7 @@ func (n *NodeResourcer) GetActions(
 				AdditionalProperties: new(false),
 			},
 		},
+		drainStateDescriptor(),
 		{
 			ID:          "add-taint",
 			Label:       "Add Taint",
@@ -236,6 +238,8 @@ func (n *NodeResourcer) ExecuteAction(
 		return n.executeCordon(ctx, client, input, false, telemetry)
 	case "drain":
 		return resource.Value{}, resource.NewError("UNSUPPORTED", "Drain requires streaming execution")
+	case drainStateAction:
+		return drainState(ctx, client, input)
 	case "add-taint":
 		return n.executeAddTaint(ctx, client, input, telemetry)
 	case "remove-taint":
@@ -587,13 +591,11 @@ func (n *NodeResourcer) executeDrain(
 		var unowned, scratch []string
 		for i := range pods {
 			pod := &pods[i]
-			_, mirror := pod.Annotations[corev1.MirrorPodAnnotationKey]
-			if mirror || (ignoreDaemonSets && isDaemonSetPod(pod)) ||
-				pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
+			if drainPasses(pod, ignoreDaemonSets) {
 				passed++
 				continue
 			}
-			if !deleteEmptyDirData && slices.ContainsFunc(pod.Spec.Volumes, func(v corev1.Volume) bool { return v.EmptyDir != nil }) {
+			if !deleteEmptyDirData && keepsLocalData(pod) {
 				scratch = append(scratch, pod.Namespace+"/"+pod.Name)
 			}
 			if pod.UID == "" {
