@@ -813,7 +813,7 @@
     z-index: 1;
     padding-block: var(--ov-spacing-4);
     overflow-wrap: anywhere;
-    background: var(--ov-bg);
+    background: var(--ov-surface-content);
   }
 
   .wholeText {
