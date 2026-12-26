@@ -631,7 +631,7 @@ func (w *work) leftBehind(warn func(id, text, detail string, objects ...string))
 func (m *maker) renderValues(made *chart.Chart, config map[string]any) (common.Values, bool) {
 	state := check{id: "values", state: pass, text: "The values are valid. The chart has no schema."}
 	values, err := util.ToRenderValuesWithSchemaValidation(made, config, common.ReleaseOptions{
-		Name: m.Name, Namespace: m.Namespace, Revision: m.task.Next, IsInstall: m.Install, IsUpgrade: !m.Install,
+		Name: m.Name, Namespace: m.Namespace, Revision: m.task.Next, IsInstall: m.Install && !m.Again, IsUpgrade: !m.Install || m.Again,
 	}, m.Caps, true)
 	if err != nil {
 		state.state, state.text = fail, "The values of a subchart are no map, so Helm cannot merge them."

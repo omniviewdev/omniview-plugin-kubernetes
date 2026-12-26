@@ -98,7 +98,7 @@ const texts: Readonly<Record<string, string>> = { 'README.md': '# Web\n\n<script
 const newer = (sources: Readonly<Record<string, readonly string[]>>) => ({ charts }: Asked['input']) => ({ sources: Object.entries(sources).map(([id, listed]) => ({ id, label: id.replace(/^\w+:/, ''), mark: 'm', address: id === 'repo:lab' ? '' : 'oci://ghcr.test/org', state: id.startsWith('oci:') ? 'notListed' : 'ready',
   installed: (charts as readonly { readonly name: string; readonly version: string }[]).map(({ name, version }, at) => ({ at, name, version, newest: '1.1.0', step: 'minor', deprecated: false, has: listed.includes(version), listed: !id.startsWith('oci:') && listed.includes(version) })) })) });
 const outline = (more: object = {}) => ({
-  state: 'ready', where: '', needs: [], kube: 'v1.35.0', objects: 5, kinds: [{ kind: 'Service', group: '', count: 2, cluster: false, file: 'templates/a.yaml' }, { kind: 'StatefulSet', group: 'apps', count: 1, cluster: false, file: 'templates/b.yaml' }],
+  state: 'ready', where: '', needs: [], kube: 'v1.35.0', appVersion: '3', kubeVersion: '', objects: 5, kinds: [{ kind: 'Service', group: '', count: 2, cluster: false, file: 'templates/a.yaml' }, { kind: 'StatefulSet', group: 'apps', count: 1, cluster: false, file: 'templates/b.yaml' }],
   data: { places: ['claims', 'temporary'], claims: 2, bytes: 9 * 1024 ** 3, unsized: 0, kept: 1 }, requests: { cpu: 250, memory: 512 * 1024 ** 2, nodeCpu: 0, nodeMemory: 0, containers: 3, bare: 1, jobs: false }, images: ['org/web:1'], cluster: 0, others: [], strange: [], grants: [], unknown: false, ...more,
 });
 const chartAnswers = { 'helm.charts.render': outline(), 'helm.charts.versions': versions(), 'helm.charts.read': contents(), 'helm.charts.file': ({ path }: Asked['input']) => ({ path, state: 'text', text: texts[path as string] }) };
@@ -567,5 +567,97 @@ describe('what a chart makes', () => {
     await show('helm-chart', web);
     expect(card()).toContain('Retry');
     expect(said()).toContain('Web');
+  });
+});
+
+describe('what changes from one version to another', () => {
+  const none = { items: [], more: 0 }, compared = { values: none, schema: none, templates: none, images: none, dependencies: none };
+  const row = (label: string) => { const found = [...document.querySelectorAll('table[aria-label="What changes"] tbody tr')].find(item => item.firstElementChild?.textContent === label); return found && [...found.children].slice(1).map(cell => cell.textContent.replaceAll('\u00a0', ' ')); };
+  const open = async (before: unknown, after: unknown) => {
+    answer({ ...chartAnswers, 'helm.charts.compare': compared, 'helm.charts.render': ({ version }: Asked['input']) => { const value = version === '1.0.0' ? before : after; if (value instanceof Error) throw value; return value; } });
+    return show('helm-chart', { ...web, version: '1.1.0', tab: 'versions', from: '1.0.0' });
+  };
+  const no = { count: 0, items: [] }, facts = ['Objects', 'Data', 'Requests', 'Reach', 'Images'];
+  const change = (more: object = {}) => ({ partial: false, changed: 0, kinds: [], same: facts, deleted: no, unknown: no, left: no, fixed: [], fixedCount: 0, rights: [], ...more });
+  const losses = (...items: readonly (readonly [string, string, number?])[]) => ({ count: items.length, items: items.map(([kind, name, claims = 0]) => ({ kind, name, claims })) });
+  const without = (...gone: readonly string[]) => facts.filter(fact => !gone.includes(fact));
+
+  it('has a row only for what differs, and asks once for each version', async () => {
+    await open(outline(), outline({ appVersion: '4', cluster: 2, grants: ['secrets'], change: change({ same: without('Reach') }) }));
+    expect(asked.filter(({ action }) => action === 'helm.charts.render').map(({ input }) => [input.version, input.from])).toEqual([['1.0.0', undefined], ['1.1.0', '1.0.0']]);
+    expect(row('App')).toEqual(['3', '4']);
+    expect(row('Reach')?.[0]).toBe('Own namespace');
+    expect(row('Reach')?.[1]).toContain('Cluster-wide');
+    for (const label of ['Objects', 'Data', 'Requests', 'Images', 'Kubernetes', 'Upgrade', 'Deleted', 'Left behind']) expect(row(label)).toBeUndefined();
+    expect(said()).toContain('Same: Kubernetes, Objects, Data, Requests, Images');
+  });
+  it('says what an upgrade deletes, what nobody knows, and what stays', async () => {
+    await open(outline(), outline({ change: change({ same: without('Objects', 'Data'), changed: 2, kinds: [{ kind: 'StatefulSet', group: 'apps', file: 'templates/b.yaml', added: 1, gone: 2, names: ['− release-name-db'] }],
+      deleted: losses(['PersistentVolumeClaim', 'release-name-files'], ['CustomResourceDefinition', 'dbs.x.test'], ['StatefulSet', 'release-name-db', 2]), unknown: losses(['Cluster', 'pg']), left: losses(['StatefulSet', 'release-name-old']) }) }));
+    expect(row('Objects')).toEqual(['5', '5+1 −2StatefulSet2 changed']);
+    expect(row('Deleted')?.[1]).toMatch(/^Claim …-filesCRD dbs\.x\.testStatefulSet …-db · 2 claimsCluster pg.*Unknown$/);
+    expect(row('Left behind')).toEqual(['', 'StatefulSet …-old']);
+    expect(row('Data')?.[1]).toMatch(/Changed$/);
+  });
+  it('says what the cluster decides, and where nobody could compare', async () => {
+    await open(outline(), outline({ change: change({ same: without('Objects', 'Data'), unknown: { count: 2, items: [{ kind: 'PersistentVolumeClaim', name: 'release-name-f', claims: 0, asks: true }, { kind: 'PersistentVolumeClaim', name: '', claims: 0, asks: true }] } }) }));
+    expect(row('Deleted')).toBeUndefined();
+    expect(row('Not known')?.[1]).toMatch(/^Claim …-f · Asks the cluster.*UnknownClaim · Asks the cluster.*Unknown$/);
+    cleanup();
+    await open(outline(), outline());
+    for (const label of ['Objects', 'Deleted']) expect(row(label)?.[1]).toContain('Unknown');
+    expect(said()).toContain('Same: App, Kubernetes');
+    expect(said()).not.toContain('Same: App, Kubernetes,');
+  });
+  it('says at which object an upgrade fails, and that its claims go with it', async () => {
+    await open(outline(), outline({ change: change({ fixedCount: 2, fixed: [{ kind: 'StatefulSet', name: 'release-name-db', parts: ['serviceName'], loses: true }, { kind: 'PersistentVolumeClaim', name: 'f', parts: ['storageClassName'], loses: false }] }) }));
+    expect(row('Upgrade')).toEqual(['', 'Needs a new StatefulSet …-dbDeletes its claimsNeeds a new Claim f']);
+  });
+  it('says what Helm does not take, does not install, and does to a release called like the chart', async () => {
+    const crd = (name: string) => ({ kind: 'CustomResourceDefinition', name, parts: ['owner'], loses: false });
+    await open(outline(), outline({ change: change({ asks: true, same: without('Objects'), fixedCount: 2, fixed: [crd('a.x.test'), crd('b.x.test')], notInstalled: 2, notUpdated: 1, own: { name: 'web', change: change({ left: losses(['PersistentVolumeClaim', 'a'], ['PersistentVolumeClaim', 'b']), deleted: losses(['PersistentVolumeClaim', 'c']), unknown: losses(['Secret', 'd'], ['Secret', 'e']) }) } }) }));
+    expect(row('Upgrade')).toEqual(['', 'Upgrade fails · CRDs owned by nobodyNot installed · 2 CRDsNot updated · 1 CRD']);
+    expect(row('Deleted')?.[1]).toMatch(/^Named web: 1 deletedNamed web: 2.*Unknown$/);
+    expect(row('Left behind')).toEqual(['', 'Named web: 2 left behind']);
+    expect(row('Objects')?.[1]).toContain('Asks the cluster');
+  });
+  it('compares for the release that has the version before, when it is the only one', async () => {
+    const at = (...names: readonly string[]) => names.map(name => ({ namespace: 'shop', name, version: '1.0.0', appVersion: '3' }));
+    const asks = async (...names: readonly string[]) => {
+      asked.length = 0;
+      answer({ ...chartAnswers, 'helm.charts.compare': compared, 'helm.charts.versions': versions({ releases: at(...names) }), 'helm.charts.newer': newer({ 'repo:lab': ['1.0.0'] }), 'helm.charts.render': outline({ change: change() }) });
+      await show('helm-chart', { ...web, version: '1.1.0', tab: 'versions', from: '1.0.0', cluster: 'work' });
+      return asked.filter(({ action, input }) => action === 'helm.charts.render' && input.from).at(-1)?.input;
+    };
+    expect(await asks('front')).toMatchObject({ release: 'front', namespace: 'shop' });
+    expect(said()).toContain('Release front');
+    cleanup();
+    expect(await asks('front', 'back')).not.toHaveProperty('release');
+  });
+  it('names a right that is the same word in another place', async () => {
+    const reads = { grants: ['secrets'] };
+    await open(outline(reads), outline({ ...reads, change: change({ same: without('Reach'), rights: [{ grant: 'secrets', where: '', who: 'ServiceAccount/web' }] }) }));
+    expect(row('Reach')?.[1]).toContain('+ Reads secrets');
+  });
+  it('does not call the same what nobody knows', async () => {
+    const unknown = { data: { places: ['unknown'] }, strange: ['Application'] };
+    await open(outline(unknown), outline({ ...unknown, change: change({ same: without('Data', 'Reach') }) }));
+    expect(row('Data')).toEqual(Array(2).fill('Nobody can say where this app keeps dataUnknown'));
+    expect(row('Reach')).toHaveLength(2);
+    expect(said()).toContain('Same: App, Kubernetes, Objects, Requests, Images');
+    cleanup();
+    await open(outline(), outline({ change: change({ partial: true, same: without('Objects') }) }));
+    for (const label of ['Objects', 'Deleted']) expect(row(label)?.[1]).toContain('Unknown');
+  });
+  it('says in the column of a version why there is nothing to compare', async () => {
+    await open(outline({ state: 'needsValues', needs: ['auth.password'] }), outline({ appVersion: '4' }));
+    expect(row('Objects')).toEqual(['Needs valuesauth.password', '5']);
+    expect(row('App')).toEqual(['3', '4']);
+    expect(row('Data')).toBeUndefined();
+    cleanup();
+    await open(refusal('UNAVAILABLE'), outline());
+    expect(said()).toContain('Source not responding');
+    expect(row('Objects')).toEqual(['', '5']);
+    expect(said()).not.toContain('Same:');
   });
 });

@@ -68,6 +68,16 @@ type Outline struct {
 	// nor defined by the chart: where they reach is their operator's to say.
 	Unknown bool
 	Strange []string
+	// Named, Rights and Sums are what Follow compares. Partial says that there are more objects than are named.
+	Named   []OutlineObject
+	Partial bool
+	Rights  []OutlineRight
+	Sums    OutlineSums
+	// Asks are what the templates look up in a cluster and nobody can say here. Looks says that they look up anything.
+	Asks  []OutlineAsk
+	Looks bool
+	// differs says that an upgrade to the same version can make something else than an install.
+	differs bool
 }
 
 // OutlineKind is how many objects of a kind there are, and the first file that makes one.
@@ -112,11 +122,36 @@ const outlineTime = 5 * time.Second
 // OutlineChart answers what a package makes with its own values. kube is the Kubernetes of the cluster, or empty. Where
 // the chart does not allow it, the newest one that it allows is taken.
 func OutlineChart(ctx context.Context, data []byte, name, version, kube string) (*Outline, error) {
+	out, _, _, err := outlineWithin(ctx, outlineTime, OutlinePackage{}, OutlinePackage{data, version}, name, kube, OutlineRelease{})
+	return out, err
+}
+
+// OutlinePackage is one version of a chart.
+type OutlinePackage struct {
+	Data    []byte
+	Version string
+}
+
+// OutlineRelease is the release that an upgrade is about. Without a name nobody knows it.
+type OutlineRelease struct{ Name, Namespace string }
+
+// OutlineUpgrade answers what a package makes when it takes the place of a former version, whose objects its templates
+// find then, and what the upgrade does. Without an answer to both there is no change. Many charts give their objects other
+// names when the release is called like the chart. So of a release that nobody knows own says what an upgrade does to one
+// with that name, where it deletes or leaves something else.
+func OutlineUpgrade(ctx context.Context, former, next OutlinePackage, name, kube string, release OutlineRelease) (out *Outline, change, own *OutlineChange, _ error) {
+	return outlineWithin(ctx, 2*outlineTime, former, next, name, kube, release)
+}
+
+func outlineWithin(ctx context.Context, limit time.Duration, former, next OutlinePackage, name, kube string, release OutlineRelease) (_ *Outline, change, own *OutlineChange, _ error) {
 	t := &task{
-		Do: toOutline, Package: data, Source: Source{Kind: FromRepository}, Caps: common.DefaultCapabilities.Copy(),
-		Name: "release-name", Namespace: outlineSpace, Next: 1, Install: true,
+		Do: toOutline, Package: next.Data, Former: former.Data, FormerVersion: former.Version, Source: Source{Kind: FromRepository}, Caps: common.DefaultCapabilities.Copy(),
+		Name: "release-name", Namespace: outlineSpace, Next: 1, Install: true, Both: len(former.Data) != 0 && release.Name == "",
 	}
-	t.Source.Chart, t.Source.Version = name, version
+	if release.Name != "" {
+		t.Name, t.Namespace = release.Name, release.Namespace
+	}
+	t.Source.Chart, t.Source.Version = name, next.Version
 	if proper, err := common.ParseKubeVersion(kube); kube != "" && err == nil {
 		t.Caps.KubeVersion = *proper
 	}
@@ -124,13 +159,13 @@ func OutlineChart(ctx context.Context, data []byte, name, version, kube string) 
 	case outlineRoom <- struct{}{}:
 		defer func() { <-outlineRoom }()
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, nil, nil, ctx.Err()
 	}
 	limits := chartLimits
-	limits.Time = outlineTime
+	limits.Time = limit
 	out, _, at, err := confineWithin(ctx, limits, t, func(context.Context, []byte) ([]byte, error) { return []byte("{}"), nil })
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	if at != nil {
 		failed := &Outline{State: OutlineFailed}
@@ -140,41 +175,87 @@ func OutlineChart(ctx context.Context, data []byte, name, version, kube string) 
 		case confined.Memory, confined.Output:
 			failed.Limit = limitSize
 		}
-		return failed, nil // Without either the process broke.
+		return failed, nil, nil, nil // Without either the process broke.
 	}
 	if out.Outline == nil { // A package that is no chart to install.
-		return &Outline{State: OutlineFailed}, nil
+		return &Outline{State: OutlineFailed}, nil, nil, nil
 	}
-	return out.Outline, nil
+	return out.Outline, out.Change, out.Own, nil
 }
 
+// outline renders the package, and with a former version also what the upgrade does.
 func (m *maker) outline() {
-	next := m.unpack()
-	if next == nil {
+	if len(m.Former) == 0 {
+		m.Outline, _ = m.outlined(OutlinePackage{m.Package, m.Source.Version}, m.Name, nil, false)
 		return
 	}
+	if m.Outline, m.Change = m.upgraded(m.Name); m.Change == nil || !m.Both || m.Name == m.Source.Chart {
+		return
+	}
+	_, own := m.upgraded(m.Source.Chart)
+	if own == nil {
+		own = &OutlineChange{Silent: true}
+	}
+	// Nothing is the same that is not the same for both.
+	m.Change.Same = slices.DeleteFunc(m.Change.Same, func(fact string) bool { return !slices.Contains(own.Same, fact) })
+	if own.Silent || own.differs(m.Change) {
+		m.Own = own
+	}
+}
+
+// upgraded renders the former version as an install, and also as an upgrade where that can say something else. The next
+// one is rendered with what is there then.
+func (m *maker) upgraded(name string) (*Outline, *OutlineChange) {
+	former, next := OutlinePackage{m.Former, m.FormerVersion}, OutlinePackage{m.Package, m.Source.Version}
+	before, had := m.outlined(former, name, nil, false)
+	if before != nil && before.State == OutlineReady && (before.differs || before.Looks) {
+		if later, _ := m.outlined(former, name, had, true); later != nil && later.State == OutlineReady {
+			before.later(later)
+		}
+	}
+	after, _ := m.outlined(next, name, had, true)
+	if before == nil || after == nil || before.State != OutlineReady || after.State != OutlineReady {
+		return after, nil
+	}
+	return after, Follow(before, after)
+}
+
+// outlined renders one version for a release with a name. had are the objects that are there already.
+func (m *maker) outlined(of OutlinePackage, name string, had []present, again bool) (*Outline, []present) {
+	one := &maker{task: m.task, program: m.program, looked: make(map[lookup]json.RawMessage), had: had}
+	if one.Package, one.Source.Version, one.Former, one.Caps, one.Again = of.Data, of.Version, nil, m.Caps.Copy(), again; again {
+		one.task.Next = 2
+	}
+	one.Name = name
+	return one.rendered()
+}
+
+func (m *maker) rendered() (*Outline, []present) {
+	next := m.unpack()
+	if next == nil {
+		return nil, nil
+	}
 	o := &Outline{State: OutlineFailed}
-	m.Outline = o
 	m.allowed(next)
 	o.Kube = m.Caps.KubeVersion.Version
 	config, ok := m.merge(next)
 	brought := definitionsOf(next)
 	if !ok || !m.brings(next, brought) {
-		return
+		return o, nil
 	}
 	values, ok := m.renderValues(next, config)
 	if !ok {
 		if hasSchema(next) {
 			o.State, o.Needs = OutlineNeeds, needsOf(m.Checks)
 		}
-		return
+		return o, nil
 	}
 	files, err := m.templates(next, values)
 	var hooks []*release.Hook
 	var manifest string
 	if errors.Is(err, errTooMuch) || err == nil && manyMarks(files) {
 		o.Limit = limitSize
-		return
+		return o, nil
 	}
 	if err == nil {
 		hooks, manifest, err = sorted(files)
@@ -190,11 +271,11 @@ func (m *maker) outline() {
 			merged, _ := values["Values"].(common.Values)
 			o.State, o.Needs = OutlineNeeds, namedValues(text, next, merged)
 		}
-		return
+		return o, nil
 	}
 	if tooLarge(&madeRevision{Chart: next, Config: config, Manifest: manifest, Hooks: hooks}) != "" {
 		o.Limit = limitSize
-		return
+		return o, nil
 	}
 	c := &counter{Outline: o, chart: next, judge: &judge{w: &work{key: Key{Namespace: m.Namespace, Name: m.Name}}, live: make(map[string]judged)}, own: make(map[string]bool)}
 	for _, d := range brought {
@@ -203,19 +284,23 @@ func (m *maker) outline() {
 		c.own[group.String()] = spec["scope"] == "Cluster"
 	}
 	for _, file := range next.CRDObjects() {
-		c.read(inPackage(file.Filename, next), string(file.File.Data))
+		c.read(inPackage(file.Filename, next), string(file.File.Data), fromDefinitions, nil)
 	}
 	for document := range strings.SplitSeq("\n"+manifest, "\n---\n# Source: ") {
 		file, text, _ := strings.Cut(document, "\n")
-		c.read(inPackage(file, next), text)
+		c.read(inPackage(file, next), text, fromTemplate, nil)
 	}
 	for _, h := range hooks {
 		if !isTest(h.Events) {
-			c.read(inPackage(h.Path, next), h.Manifest)
+			c.read(inPackage(h.Path, next), h.Manifest, fromHook, h)
 		}
 	}
 	c.sum()
+	c.sums()
+	c.lookups(m.asks, next)
+	o.differs = depends(next)
 	o.State = OutlineReady
+	return o, c.there
 }
 
 // allowed takes the newest Kubernetes that the chart allows, when it does not allow the one that is there.
@@ -330,22 +415,30 @@ type counter struct {
 	own map[string]bool
 	// waiting are claims that no object made so far.
 	waiting []manifests.Object
+	// stored and asked are what the sums of the data and of the requests are made of.
+	stored, asked []string
+	// there are all objects, for the templates of the next version.
+	there []present
 }
 
-func (c *counter) read(file, text string) {
+func (c *counter) read(file, text, from string, h *release.Hook) {
 	var parser manifests.Parser
 	manifests.Exactly(text, func(document []byte) {
 		found, _, _ := parser.Read(document)
 		for _, e := range found {
+			if e.Kind == "" {
+				continue
+			}
 			c.add(file, e)
+			c.there = append(c.there, present{e, from == fromTemplate})
+			if c.Partial = len(c.Named) >= maxTold; !c.Partial {
+				c.Named = append(c.Named, c.object(file, from, h, e))
+			}
 		}
 	})
 }
 
 func (c *counter) add(file string, e manifests.Entry) {
-	if e.Kind == "" {
-		return
-	}
 	c.entries = append(c.entries, e)
 	c.Objects++
 	group := gvkOf(e.APIVersion, e.Kind).GroupKind()
@@ -365,7 +458,7 @@ func (c *counter) add(file string, e manifests.Entry) {
 	} else if e.Namespace != "" && e.Namespace != c.w.key.Namespace {
 		c.elsewhere(plainly(e.Namespace))
 	}
-	if !builtIn(e) && !slices.Contains(dataless[group.Group], e.Kind) && !slices.Contains(dataless[group.Group], "*") {
+	if !builtIn(e) && !knownDataless(e) {
 		c.keeps("unknown")
 	}
 	at := slices.IndexFunc(c.Kinds, func(k OutlineKind) bool { return k.Kind == plainly(e.Kind) && k.Group == plainly(group.Group) })
@@ -378,6 +471,7 @@ func (c *counter) add(file string, e manifests.Entry) {
 	if e.Kind == "PersistentVolumeClaim" && group.Group == "" {
 		spec, _ := e.Fields["spec"].(map[string]any)
 		c.claim(spec, 1, kept(e.Fields))
+		c.stores(c.called(e), filled(spec), kept(e.Fields))
 	}
 	if spec := podIn(e); spec != nil {
 		c.pods(e, spec)
@@ -425,6 +519,9 @@ func (c *counter) pods(e manifests.Entry, spec map[string]any) {
 			of, _ := claim["spec"].(map[string]any)
 			c.claim(of, copies, stays)
 		}
+		if runs["volumeClaimTemplates"] != nil {
+			c.stores(c.called(e), copies, filled(runs["volumeClaimTemplates"]), filled(runs["persistentVolumeClaimRetentionPolicy"]))
+		}
 	}
 	for v := range groupsIn(spec["volumes"]) {
 		c.volume(e, spec, v)
@@ -445,6 +542,7 @@ func (c *counter) pods(e manifests.Entry, spec map[string]any) {
 		return
 	}
 	cpu, memory := c.asks(spec)
+	c.wants(e, copies, cpu, memory)
 	if e.Kind == "DaemonSet" {
 		c.Requests.NodeCPU += cpu
 		c.Requests.NodeMemory += memory
@@ -463,6 +561,7 @@ func (c *counter) volume(e manifests.Entry, spec, v map[string]any) {
 		place, known := volumeData[kind]
 		switch {
 		case kind == "persistentVolumeClaim":
+			c.stores(c.called(e), of["claimName"])
 			if name, _ := of["claimName"].(string); !c.makes("PersistentVolumeClaim", home(e, c.w.key), name) {
 				c.waiting = append(c.waiting, manifests.Object{Namespace: home(e, c.w.key), Name: name})
 			}
@@ -471,6 +570,9 @@ func (c *counter) volume(e manifests.Entry, spec, v map[string]any) {
 			c.keeps("unknown")
 		case kind == "hostPath" && onlyRead(spec, v["name"]):
 		default:
+			if place != "" && place != "temporary" {
+				c.stores(c.called(e), kind, filled(value))
+			}
 			c.keeps(place)
 		}
 	}

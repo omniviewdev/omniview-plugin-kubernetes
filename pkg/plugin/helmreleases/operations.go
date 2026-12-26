@@ -43,6 +43,10 @@ type (
 	ChartOutline    = operate.Outline
 	ChartKind       = operate.OutlineKind
 	ChartSpace      = operate.OutlineSpace
+	ChartUpgrade    = operate.OutlineChange
+	ChartLoss       = operate.OutlineLoss
+	OutlinePackage  = operate.OutlinePackage
+	OutlineRelease  = operate.OutlineRelease
 )
 
 // DescribeChart and CompareCharts open packages as ReadChart does.
@@ -56,6 +60,11 @@ func CompareCharts(ctx context.Context, from, to []byte) (*ChartDifference, erro
 // OutlineChart says what a package makes with its own values, rendered for a version of Kubernetes. No cluster is asked.
 func OutlineChart(ctx context.Context, data []byte, name, version, kube string) (*ChartOutline, error) {
 	return operate.OutlineChart(ctx, data, name, version, kube)
+}
+
+// OutlineUpgrade says what a package makes in the place of a former version, and what that upgrade does.
+func OutlineUpgrade(ctx context.Context, former, next OutlinePackage, name, kube string, release OutlineRelease) (out *ChartOutline, change, own *ChartUpgrade, _ error) {
+	return operate.OutlineUpgrade(ctx, former, next, name, kube, release)
 }
 
 // What can be wrong with an index.
