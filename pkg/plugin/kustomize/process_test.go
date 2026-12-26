@@ -163,38 +163,43 @@ func diamonds(levels int) map[string]string {
 	return files
 }
 
+// No case depends on how fast the computer is: the first never ends, and the other has all the time it needs.
 func TestALimitEndsTheRender(t *testing.T) {
 	inProcess(t)
+	former := patience
+	patience = time.Hour
+	t.Cleanup(func() { patience = former })
 	for name, c := range map[string]struct {
 		files  map[string]string
 		limits confined.Limits
 		why    refusal
 	}{
-		"a hang":          {diamonds(40), confined.Limits{Memory: 4 << 30, Time: 2 * time.Second, Output: 32 << 20}, "time"},
-		"too much memory": {huge(), confined.Limits{Memory: 100 << 20, Time: time.Minute, Output: 32 << 20}, "memory"},
+		"a hang":          {diamonds(40), confined.Limits{Memory: 4 << 30, Time: 500 * time.Millisecond, Output: 32 << 20}, "time"},
+		"too much memory": {data(12, 1<<20), confined.Limits{Memory: 32 << 20, Time: time.Hour, Output: 32 << 20}, "memory"},
+		"little memory":   {data(12, 4), confined.Limits{Memory: 32 << 20, Time: time.Hour, Output: 32 << 20}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := folderOf(t, c.files)
 			limitedTo(t, c.limits)
-			began := time.Now()
 			out, _ := do(t, dir, request{Do: askResult, Path: "app"})
-			if len(out.Problems) != 1 || out.Problems[0].Code != c.why {
-				t.Errorf("%+v", out.Problems)
+			if c.why == "" && len(out.Objects) != 1 || c.why != "" && (len(out.Problems) != 1 || out.Problems[0].Code != c.why) {
+				t.Errorf("%+v", out)
 			}
-			t.Log(time.Since(began))
 		})
 	}
 }
 
-func huge() map[string]string {
-	files := map[string]string{}
-	text := "configMapGenerator:\n"
-	for i := range 6 {
-		files[fmt.Sprintf("app/%d.txt", i)] = strings.Repeat("x", 6<<20)
-		text += fmt.Sprintf("- {name: c%d, files: [%d.txt]}\n", i, i)
+// data is a kustomization with one object of so many files. All of them are read before anything is made of them.
+func data(files, size int) map[string]string {
+	out := map[string]string{}
+	var names []string
+	for i := range files {
+		name := fmt.Sprintf("%d.txt", i)
+		out["app/"+name] = strings.Repeat("x", size)
+		names = append(names, name)
 	}
-	files["app/kustomization.yaml"] = text
-	return files
+	out["app/kustomization.yaml"] = "configMapGenerator:\n- {name: c, files: [" + strings.Join(names, ", ") + "]}\n"
+	return out
 }
 
 func TestAResultHasALimit(t *testing.T) {
