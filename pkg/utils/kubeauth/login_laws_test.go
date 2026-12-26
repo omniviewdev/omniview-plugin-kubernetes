@@ -294,9 +294,12 @@ func told(events []int) string {
 	return strings.Join(names, ", then ")
 }
 
+// Each order of lawDepth events is tried, and lawOrders random ones of 30.
+var lawDepth, lawOrders = 4, 20_000
+
 // The laws of loginBelief, in every order of a few events and in many of a lot of them.
 func TestTheLawsOfTheGate(t *testing.T) {
-	const depth = 4
+	depth := lawDepth
 	events := make([]int, depth)
 	tried, broken := 0, 0
 	for {
@@ -322,7 +325,7 @@ func TestTheLawsOfTheGate(t *testing.T) {
 		}
 	}
 	random := rand.New(rand.NewPCG(1, 2))
-	for range 20_000 {
+	for range lawOrders {
 		order := make([]int, 30)
 		for i := range order {
 			order[i] = random.IntN(len(lawEvents))

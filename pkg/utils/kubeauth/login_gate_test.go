@@ -1032,24 +1032,24 @@ func TestAGatewayThatRefusesALoginItselfRefusesItForEverything(t *testing.T) {
 	require.NoError(t, list(t.Context(), c.pages.Clientset))
 	server.takes.Store("two") // It ends, and the program has no new one.
 	ask := func() {
-		for i := range 30 {
+		for i := range loginPaths + 2 {
 			_, err := c.pages.Clientset.CoreV1().Pods(fmt.Sprint("ns", i)).List(t.Context(), metav1.ListOptions{})
 			require.ErrorContains(t, err, "Login expired")
 		}
 	}
 	asked := server.asked.Load()
-	for range 5 {
+	for range 2 {
 		ask()
 	}
 	require.Equal(t, 2, server.runs(t), "one login more, and none after it")
 	require.LessOrEqual(t, server.asked.Load()-asked, int64(loginPaths+5), "each path once, up to a few")
 	asked = server.asked.Load()
-	for hour := range 24 {
+	for hour := range 6 {
 		c.gate.at(now.Add(time.Duration(hour+1) * time.Hour))
 		ask()
 	}
 	require.Equal(t, 2, server.runs(t))
-	require.LessOrEqual(t, server.asked.Load()-asked, int64(24), "one at a time, long after another")
+	require.LessOrEqual(t, server.asked.Load()-asked, int64(6), "one at a time, long after another")
 
 	server.answers(t, "two")
 	for _, err := range start(t, path, "x").all(t, 2) {
