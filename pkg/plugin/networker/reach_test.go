@@ -28,6 +28,28 @@ import (
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
+// tunnel is what a proxy does for CONNECT. It takes the connection over before it answers: whoever hears the answer sends at once, and the server would read of
+// that ahead.
+func tunnel(w http.ResponseWriter, host string) {
+	to, err := net.Dial("tcp", host)
+	if err != nil {
+		w.WriteHeader(http.StatusBadGateway)
+		return
+	}
+	defer func() { _ = to.Close() }()
+	from, read, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		return
+	}
+	defer func() { _ = from.Close() }()
+	_, _ = io.WriteString(from, "HTTP/1.1 200 OK\r\n\r\n")
+	go func() {
+		_, _ = io.Copy(to, read)
+		_ = to.Close()
+	}()
+	_, _ = io.Copy(from, to)
+}
+
 func TestAClusterIsReachedWithoutALogin(t *testing.T) {
 	var requests, tunnels atomic.Int32
 	api := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
@@ -39,15 +61,7 @@ func TestAClusterIsReachedWithoutALogin(t *testing.T) {
 			w.WriteHeader(http.StatusBadGateway)
 			return
 		}
-		to, err := net.Dial("tcp", r.Host)
-		if err != nil {
-			w.WriteHeader(http.StatusBadGateway)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-		from, _, _ := http.NewResponseController(w).Hijack()
-		go func() { _, _ = io.Copy(to, from); _ = to.Close() }()
-		_, _ = io.Copy(from, to)
+		tunnel(w, r.Host)
 	}))
 	t.Cleanup(proxy.Close)
 	by, err := url.Parse(proxy.URL)
@@ -204,17 +218,7 @@ func TestAForwardGoesOnWithTheLoginThatFollowsARefusal(t *testing.T) {
 func TestTheProxyIsTrustedAsTheConnectionSays(t *testing.T) {
 	api := httptest.NewTLSServer(nil)
 	t.Cleanup(api.Close)
-	proxy := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		to, err := net.Dial("tcp", r.Host)
-		if err != nil {
-			w.WriteHeader(http.StatusBadGateway)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-		from, _, _ := http.NewResponseController(w).Hijack()
-		go func() { _, _ = io.Copy(to, from); _ = to.Close() }()
-		_, _ = io.Copy(from, to)
-	}))
+	proxy := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { tunnel(w, r.Host) }))
 	proxy.StartTLS()
 	t.Cleanup(proxy.Close)
 	by, err := url.Parse(proxy.URL)
