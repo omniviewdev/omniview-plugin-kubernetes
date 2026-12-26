@@ -2,7 +2,7 @@ import { Badge, DataTable, IconButton, MiddleEllipsis, SectionCard, Sheet, Stack
 import { useMemo, useState } from 'react';
 
 import { useWidth } from './collection';
-import { valueOf, whyNot, type EntryAddress, type Member, type ReleaseAct, type ReleaseFacts, type Way } from './facts';
+import { valueOf, whyNot, type Entry, type EntryAddress, type Member, type ReleaseAct, type ReleaseFacts, type Way } from './facts';
 import { CopyRequest, Unknown, Unread, Word } from './parts';
 import { accessRequest, amount } from './words';
 
@@ -23,6 +23,9 @@ export function Addresses({ items, copy, onClose }: { readonly items: readonly E
 
 const leads = ({ ref }: Member) => ref.kind === 'Service' || ref.kind === 'Ingress';
 
+const placeOf = ({ namespace, name, at }: Entry) => `${namespace}/${name} ${at.host} ${at.service} ${at.port}`;
+/** Every answer about the release has its entries anew. */
+const isSame = (one: Entry | undefined, other: Entry) => one !== undefined && placeOf(one) === placeOf(other);
 /** Where the card is narrower, the hosts need the room. A press on the copy lists the paths. */
 const ROOMY = 500;
 function Ways({ ways, act, stale }: { readonly ways: readonly Way[]; readonly act: ReleaseAct; readonly stale: boolean }) {
@@ -35,7 +38,7 @@ function Ways({ ways, act, stale }: { readonly ways: readonly Way[]; readonly ac
     ...(forward && ways.some(way => way.forward) ? [{ id: 'forward', header: 'Forward', hideHeader: true, fit: 'fixed', width: 40, cell: way => way.forward
       && <IconButton icon="cable" size="row" label={`Forward ${way.address}…`} disabledReason={stale ? 'Not live' : working && 'Not done yet'} onClick={() => { forward(way.forward!); }} /> } satisfies DataTableColumn<Way>] : []),
     { id: 'copy', header: 'Copy', hideHeader: true, fit: 'fixed', width: 40, cell: ({ address, copies, entry }) => copies ? <CopyAddress address={copies} copy={copy} />
-      : entry && copyEntry && <IconButton icon={copied === entry ? 'check' : 'copy'} size="row" label={copied === entry ? 'Copied' : `Copy ${address}`} disabledReason={working && 'Not done yet'} onClick={() => { copyEntry(entry); }} /> },
+      : entry && copyEntry && <IconButton icon={isSame(copied, entry) ? 'check' : 'copy'} size="row" label={isSame(copied, entry) ? 'Copied' : `Copy ${address}`} disabledReason={working && 'Not done yet'} onClick={() => { copyEntry(entry); }} /> },
   ], [ways, copy, copyEntry, copied, forward, stale, working, roomy]);
   return <div ref={frame}><DataTable label="Access" rows={ways} columns={columns} getRowKey={way => way.id} maxHeight={164} /></div>;
 }

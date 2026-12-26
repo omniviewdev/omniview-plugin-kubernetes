@@ -15,7 +15,7 @@ import type { ObjectTaskProps } from './host';
 import { factsOf, rowOf } from './record';
 import type { ReleaseBinding } from './releases';
 import { useNow } from './source';
-import { absent, denied, known, noPods, text, unknown, valueOf, type ChangeSet, type ChangedObject, type Known, type Member, type Neighbour, type ReleaseAct, type ReleaseFacts } from './views/facts';
+import { absent, denied, known, noPods, text, unknown, type ChangeSet, type ChangedObject, type Known, type Member, type Neighbour, type ReleaseAct, type ReleaseFacts } from './views/facts';
 import { History } from './views/history';
 import { ManifestSheet } from './views/manifest';
 import { Overview } from './views/overview';
@@ -1074,6 +1074,23 @@ describe('the card of the addresses', () => {
     expect(said()).not.toContain('/hook/one');
     await answer(['/cart']);
     expect(write).toHaveBeenCalledExactlyOnceWith('https://shop.example/cart');
+    // A clipboard that takes a promise gets it at the press, before anything is read.
+    let taken: Promise<Blob> | undefined;
+    vi.stubGlobal('ClipboardItem', class { constructor({ 'text/plain': text }: Record<string, Promise<Blob>>) { taken = text; } });
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { write: async () => { await taken; }, writeText: write } });
+    const button = () => document.querySelector<HTMLButtonElement>('button[aria-label="Copy shop.example"], button[aria-label="Copied"]')!;
+    act(() => { button().click(); });
+    expect(taken).toBeDefined();
+    await act(async () => { (tasks.at(-1) as { found: (paths: readonly string[]) => void }).found(['/cart']); tasks.at(-1)!.done(); });
+    await expect(taken!.then(blob => blob.text())).resolves.toBe('https://shop.example/cart');
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('button[aria-label="Copied"]')).not.toBeNull();
+    // Of several nothing goes to the clipboard, and neither does a read that found none.
+    act(() => { button().click(); });
+    const several = taken!.catch((error: unknown) => error);
+    await act(async () => { (tasks.at(-1) as { found: (paths: readonly string[]) => void }).found(['/a', '/b']); tasks.at(-1)!.done(); });
+    await expect(several).resolves.toBeInstanceOf(Error);
+    expect(said()).toContain('https://shop.example/a');
     vi.unstubAllGlobals();
   });
 
