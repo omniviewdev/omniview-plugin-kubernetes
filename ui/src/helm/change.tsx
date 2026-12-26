@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { useRecordOpen } from './host';
 import { send, useSent, type Planning, type Subject } from './operate';
-import { runOfRelease, withNote } from './operations';
+import { runOfRelease, withStart } from './operations';
 import type { ReleaseProps } from './pages';
 import { RECOVERY_PAGE, RELEASE_PAGE, releasesNamed, ROLLBACK_PAGE, RUN_PAGE, UPGRADE_PAGE } from './releases';
 import { missingOf } from './snapshot';
@@ -67,10 +67,15 @@ function useNote(kept: string) {
   if (from !== kept) setText({ from: kept, text: noteOf(kept) });
   return { text, type: (next: string) => { setText({ from: kept, text: next }); }, line: noteOf(text) };
 }
+/** How long each wait may take, in seconds. */
+export function limitIn({ minutes }: Params): number {
+  const limit = Math.round(Number(minutes) * 60);
+  return limit >= 60 && limit <= 3600 ? limit : usual.timeout;
+}
 /** The choices of a person for a failure and for waiting, which stand in the address. Each operation has its own word for what follows a failure. */
 export function optionsIn({ wait, minutes, fail, create, crds, history, hooks, note }: Params, operation: Operation): Options {
-  const limit = Math.round(Number(minutes) * 60), own = ({ rollback: 'removeCreated', upgrade: 'rollback', install: 'uninstall', uninstall: 'leave' } as const)[operation];
-  return { wait: wait === 'hooks' ? wait : usual.wait, timeout: limit >= 60 && limit <= 3600 ? limit : usual.timeout, onFailure: fail === own ? own : usual.onFailure,
+  const own = ({ rollback: 'removeCreated', upgrade: 'rollback', install: 'uninstall', uninstall: 'leave' } as const)[operation];
+  return { wait: wait === 'hooks' ? wait : usual.wait, timeout: limitIn({ minutes }), onFailure: fail === own ? own : usual.onFailure,
     ...(operation === 'install' ? { createNamespace: create === '1', skipCrds: crds === 'skip' } : {}), ...(operation === 'uninstall' ? { keepHistory: history === 'keep', skipHooks: hooks === 'skip' } : noteOf(note ?? '') ? { note: noteOf(note!) } : {}) };
 }
 export const optionParams = ({ wait, timeout, onFailure, createNamespace, skipCrds, keepHistory, skipHooks, note }: Options): Params => ({ wait: wait === usual.wait ? undefined : wait, minutes: timeout === usual.timeout ? undefined : String(timeout / 60), fail: onFailure === usual.onFailure ? undefined : onFailure,
@@ -78,8 +83,8 @@ export const optionParams = ({ wait, timeout, onFailure, createNamespace, skipCr
 
 /** A yes is for the plan that a person had on screen. One that took its place and says something else waits until they looked at it. Only plans of one visit to the review and of one input are compared: what a person changed themselves is no news to them, unless there was some already, and what was planned before they came here was never shown. `about`: undefined while a step before the review is on screen. `input`: what the plan was asked with, but for the yeses. While there is none, as without a connection, nothing is forgotten. */
 export function useNews<T>(plan: T | undefined, about: string | undefined, input: object | undefined, differ: (old: T, now: T) => readonly string[] | undefined): News<T> | undefined {
-  // How long and for what a run waits changes no object, so a plan that differs after such a choice differs by something else.
-  const asked = useMemo(() => input && JSON.stringify({ ...input, wait: undefined, timeoutSeconds: undefined }), [input]);
+  // For what a run waits changes no object, so a plan that differs after such a choice differs by something else.
+  const asked = useMemo(() => input && JSON.stringify({ ...input, wait: undefined }), [input]);
   const [held, setHeld] = useState<{ readonly about: string | undefined; readonly asked: string | undefined; readonly plan?: T | undefined; /** The last one that a person looked at. */ readonly seen?: T | undefined; readonly from?: T | undefined; readonly said?: readonly string[] | undefined }>({ about, asked });
   // A choice does not answer news that nobody looked at.
   const isOpen = held.from !== undefined && held.seen === held.from;
@@ -109,6 +114,8 @@ type Reviewing<T> = {
   readonly openRun: (plan?: string) => void;
   /** What the plan is asked with. */
   readonly input: object | undefined;
+  /** How long each wait may take. It goes with the start, so another limit makes no other plan. */
+  readonly timeout: number;
   /** The note as the address has it. Absent for a change that takes none. */
   readonly noted?: string | undefined;
   /** What the review on screen is about. Undefined while a step before it is. */
@@ -117,7 +124,7 @@ type Reviewing<T> = {
   readonly follows?: ((run: LiveRun) => boolean) | undefined;
 };
 /** A plan as it stands on its page: what was sent, what changed since, and what a person accepted. The person who approved it goes with it to its run, once. */
-export function useReview<T extends ChangePlan>({ plugin, planning, subject, facts, run, reach, clock, openRun, input, noted, about, follows }: Reviewing<T>) {
+export function useReview<T extends ChangePlan>({ plugin, planning, subject, facts, run, reach, clock, openRun, input, timeout, noted, about, follows }: Reviewing<T>) {
   const note = useNote(noted ?? '');
   const { plan, execute } = planning, sent = useSent(plan?.id);
   const news = useNews(planning.making ? undefined : plan, about, input, movedBetween);
@@ -145,7 +152,7 @@ export function useReview<T extends ChangePlan>({ plugin, planning, subject, fac
     standing,
     note: noted === undefined ? undefined : note,
     openRun: () => { openRun(own && plan?.id); },
-    start: () => { if (subject && plan && execute) { begin(plan.id); send(plugin, subject, plan.id, noted !== undefined && note.line ? withNote(execute, note.line) : execute); } },
+    start: () => { if (subject && plan && execute) { begin(plan.id); send(plugin, subject, plan.id, withStart(execute, { timeoutSeconds: timeout, ...(noted !== undefined && note.line ? { note: note.line } : {}) })); } },
     lift: ({ accept }: Check) => { if (accept) agree([...new Set([...given, accept])]); },
     withdraw: ({ accept }: Check) => { agree(given.filter(yes => yes !== accept)); },
   };

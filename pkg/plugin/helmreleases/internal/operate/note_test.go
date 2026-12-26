@@ -4,6 +4,7 @@ import (
 	"maps"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/releases"
 )
@@ -92,4 +93,69 @@ func TestAStartSaysItsPlanAndANote(t *testing.T) {
 	}
 	expect(t, p.options.Note, "") // Nothing is left of a start that did not begin.
 	l.giveBack(p)
+}
+
+// The limit of the waits comes with the start too: another one needs no other plan.
+func TestAStartSaysItsTimeLimit(t *testing.T) {
+	l := newLab(t)
+	given := input(t, l.planned(options()))
+	start := func(limit any) (*plan, error) {
+		other := maps.Clone(given)
+		other["timeoutSeconds"] = limit
+		return l.approve(shop, other, rollbacks)
+	}
+	for _, limit := range []any{int64(59), int64(3601), int64(-60), "300", nil} {
+		if _, err := start(limit); err == nil || !strings.Contains(err.Error(), "60 to 3600") {
+			t.Errorf("%v: %v", limit, err)
+		}
+	}
+	asked := l.asks(func() {
+		for _, seconds := range []int64{60, 420, 3600} {
+			p, err := start(seconds)
+			if err != nil {
+				t.Fatal(err)
+			}
+			expect(t, []any{p.options.Timeout, p.options.answer()["timeoutSeconds"]}, []any{time.Duration(seconds) * time.Second, seconds})
+			l.giveBack(p)
+		}
+	})
+	expect(t, total(asked), 0)
+	p, err := l.approve(shop, given, rollbacks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, p.options.Timeout, options().Timeout) // Nothing is left of a start that did not begin.
+	l.giveBack(p)
+}
+
+func TestARunWaitsAsLongAsItsStartSays(t *testing.T) {
+	for name, change := range map[string]func(*testing.T) map[string]any{
+		"rollback": func(t *testing.T) map[string]any {
+			l := newLab(t)
+			if _, err := l.Rollback(t.Context(), l.api, shop, limited(t, l.planned(options()))); err != nil {
+				t.Fatal(err)
+			}
+			return l.seen()
+		},
+		"upgrade": func(t *testing.T) map[string]any {
+			l := newUpgradeLab(t, nil)
+			return l.does(map[string]any{"execute": map[string]any{"input": limited(t, l.plans(upgradeOptions(), ofRepository("")))}})
+		},
+		"install": func(t *testing.T) map[string]any {
+			l := newInstallLab(t, nil)
+			return l.does(map[string]any{"execute": map[string]any{"input": limited(t, l.plans(installOptions(), ""))}})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			run := change(t)
+			expect(t, []any{run["state"], run["options"].(map[string]any)["timeoutSeconds"]}, []any{succeeded, int64(420)})
+		})
+	}
+}
+
+func limited(t *testing.T, plan map[string]any) map[string]any {
+	t.Helper()
+	given := maps.Clone(input(t, plan))
+	given["timeoutSeconds"] = int64(420)
+	return given
 }

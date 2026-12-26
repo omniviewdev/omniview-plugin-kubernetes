@@ -1,6 +1,7 @@
 package operate
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -37,6 +38,9 @@ const (
 
 	// The most characters that Helm takes as a note.
 	maxNote = 256
+
+	// The limits that a person can give to each wait.
+	shortestWait, longestWait = time.Minute, time.Hour
 
 	// Changes of this process at once, over all connections. Each holds requests and memory of its own.
 	maxTogether = 8
@@ -116,8 +120,8 @@ func (o *Operations) running(key Key) bool {
 }
 
 // approve takes the plan that an input names, once, and holds its release for one change. An input that says
-// anything else than the plan is refused, because a person was asked about the input. Only a note comes with the start:
-// it changes nothing that a plan says.
+// anything else than the plan is refused, because a person was asked about the input. Only a note and the limit of the
+// waits come with the start: they change nothing that a plan says.
 func (o *Operations) approve(key Key, input map[string]any, op *operation) (*plan, error) {
 	id, _ := input["plan"].(string)
 	note := ""
@@ -128,6 +132,15 @@ func (o *Operations) approve(key Key, input map[string]any, op *operation) (*pla
 		}
 		input = maps.Clone(input)
 		delete(input, "note")
+	}
+	limit := time.Duration(0)
+	if given, ok := input["timeoutSeconds"]; ok && op != recoveries {
+		seconds, _ := given.(int64)
+		if limit = time.Duration(seconds) * time.Second; limit < shortestWait || limit > longestWait {
+			return nil, invalid("timeoutSeconds", "The time limit has to be 60 to 3600 seconds. Nothing was changed.")
+		}
+		input = maps.Clone(input)
+		delete(input, "timeoutSeconds")
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -152,7 +165,7 @@ func (o *Operations) approve(key Key, input map[string]any, op *operation) (*pla
 	}
 	o.plans = slices.Delete(o.plans, at, at+1)
 	o.busy[key] = true
-	found.options.Note = note
+	found.options.Note, found.options.Timeout = note, cmp.Or(limit, found.limit)
 	return found, nil
 }
 

@@ -36,7 +36,7 @@ function Hooks({ plan, act, loss }: { readonly plan: ChangePlan; readonly act: R
 }
 
 function OptionsCard({ options, note, failures, change, children }: { readonly note: NoteField | undefined; readonly options: Options; /** Absent for a change that waits for one thing alone, and that nothing takes back. */ readonly failures: readonly SelectOption[] | undefined; readonly change: (next: Partial<Options>) => void; readonly children?: ReactNode }) {
-  // A limit of the plan that is no whole number of minutes stands in seconds, and is right as it came.
+  // A limit that is no whole number of minutes stands in seconds, and is right as it came.
   const size = options.timeout % 60 ? 1 : 60, given = String(options.timeout / size), least = 60 / size, most = 3600 / size;
   const [typed, setTyped] = useState(given);
   const valid = typed === given || /^\d+$/.test(typed) && Number(typed) >= least && Number(typed) <= most;
@@ -109,7 +109,8 @@ export function ChangeReview({ facts, options, standing, act, asked, texts = {},
   const lifted = plan ? acceptedIn(plan) : [];
   const named = [...lost, ...later], undo = undoOf(noun), what = capital(later.length ? lost.length && noun !== undo ? `${noun} or ${undo}` : undo : noun);
   const losing = loss && `${what} ${loss.sure ? 'deletes' : 'may delete'} ${some(named, 1) || 'data'}`;
-  const policy = plan && !making ? plan.options : options;
+  // The limit goes with the start and not with the plan.
+  const policy = plan && !making ? { ...plan.options, timeout: options.timeout } : options;
   const stop = stopOf(standing), mine = run?.source === 'live' && plan !== undefined && run.plan === plan.id;
   const other = !mine && isActive(run);
   const pending = plan?.checks.some(({ id, state }) => id === 'pending' && state === 'fail');

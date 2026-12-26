@@ -2,7 +2,7 @@ import { jsonToValue, type Value } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { useAffected } from './useAffected';
-import { awayFor, optionParams, optionsIn, storageIn, textOf, useChange, useMoved, useReview, useFresh, useNews } from './change';
+import { awayFor, limitIn, optionParams, optionsIn, storageIn, textOf, useChange, useMoved, useReview, useFresh, useNews } from './change';
 import { copyParams, copyTitle } from './copying';
 import type { PodReader } from './contribution';
 import { dropDraft } from './drafts';
@@ -30,12 +30,12 @@ export function RollbackReview(props: ReleaseProps) {
   const { plugin, params, release, act, missing, facts, subject, reach, now: clock, run } = useChange(props);
   const { openPage } = props.context;
   const to = Number(/^r(\d+)$/.exec(params.to ?? '')?.[1] ?? 0);
-  const options = optionsIn(params, 'rollback'), { wait, timeout, onFailure } = options, storage = facts && storageIn(facts);
+  const options = optionsIn(params, 'rollback'), { wait, onFailure } = options, storage = facts && storageIn(facts);
   // A repair of a revision that is not deployed any more would take back what came after it, so the plugin refuses that.
   const repair = params.repair === '1';
-  const input = useMemo(() => storage && to ? { to, ...(repair ? { repair } : {}), wait, timeoutSeconds: timeout, onFailure, storage } : undefined, [to, repair, wait, timeout, onFailure, storage]);
+  const input = useMemo(() => storage && to ? { to, ...(repair ? { repair } : {}), wait, onFailure, storage } : undefined, [to, repair, wait, onFailure, storage]);
   const planning = usePlan(plugin, subject, PLAN_ROLLBACK, input, useCallback((answer: Value) => rollbackPlanOf(answer, release, to), [release, to]));
-  const { standing, ...own } = useReview({ plugin, planning, subject, facts, run, reach, clock, openRun: act.openRun, input, noted: params.note ?? '', about: `${release.namespace}/${release.name}` });
+  const { standing, ...own } = useReview({ plugin, planning, subject, facts, run, reach, clock, openRun: act.openRun, input, timeout: limitIn(params), noted: params.note ?? '', about: `${release.namespace}/${release.name}` });
   const asked = textOf(planning.plan, params), chosen = useKept(asked?.chosen);
   const texts = { before: useStored(plugin, subject, release, asked?.before, chosen, true), after: useStored(plugin, subject, release, asked?.after, chosen) };
   const affected = useAffected(plugin, subject, planning.plan?.id);
@@ -50,12 +50,12 @@ export function RollbackReview(props: ReleaseProps) {
 
 export function Uninstall(props: ReleaseProps) {
   const { plugin, params, release, act, missing, facts, subject, reach, now: clock, run } = useChange(props);
-  const options = optionsIn(params, 'uninstall'), { timeout, skipHooks } = options, storage = facts && storageIn(facts);
+  const options = optionsIn(params, 'uninstall'), { skipHooks } = options, storage = facts && storageIn(facts);
   // Of an uninstalled release the history is all there is, so it cannot be what stays.
   const keepHistory = options.keepHistory === true && facts?.head.status !== 'Uninstalled';
-  const input = useMemo(() => storage ? { keepHistory, skipHooks: skipHooks === true, timeoutSeconds: timeout, storage } : undefined, [keepHistory, skipHooks, timeout, storage]);
+  const input = useMemo(() => storage ? { keepHistory, skipHooks: skipHooks === true, storage } : undefined, [keepHistory, skipHooks, storage]);
   const planning = usePlan(plugin, subject, PLAN_UNINSTALL, input, useCallback((answer: Value) => uninstallPlanOf(answer, release), [release]));
-  const { standing, ...own } = useReview({ plugin, planning, subject, facts, run, reach, clock, openRun: act.openRun, input, about: `${release.namespace}/${release.name}` });
+  const { standing, ...own } = useReview({ plugin, planning, subject, facts, run, reach, clock, openRun: act.openRun, input, timeout: limitIn(params), about: `${release.namespace}/${release.name}` });
   const asked = textOf(planning.plan, params), chosen = useKept(asked?.chosen), before = useStored(plugin, subject, release, asked?.before, chosen, true);
   const affected = useAffected(plugin, subject, planning.plan?.id);
   if (!facts) return missing;
