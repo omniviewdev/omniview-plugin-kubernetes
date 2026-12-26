@@ -1,6 +1,12 @@
 package manifests
 
-import "time"
+import (
+	"slices"
+	"time"
+)
+
+// appliers are the names under which a folder of Kustomize is applied by the server: kubectl, Flux and Argo CD.
+var appliers = []string{"kubectl", "kustomize-controller", "argocd-controller"}
 
 // WritersOf reads who wrote which fields of an object.
 func WritersOf(live map[string]any) (out []Writer) {
@@ -13,7 +19,8 @@ func WritersOf(live map[string]any) (out []Writer) {
 		text, _ := entry["time"].(string)
 		at, _ := time.Parse(time.RFC3339, text)
 		if name = Clip(Plain(name), 128); name != "" && fields != nil {
-			out = append(out, Writer{Name: name, At: at, Fields: fields})
+			operation, _ := entry["operation"].(string)
+			out = append(out, Writer{Name: name, At: at, Fields: fields, Applies: operation == "Apply" && slices.Contains(appliers, name)})
 		}
 	}
 	return out

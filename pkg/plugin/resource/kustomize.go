@@ -38,13 +38,16 @@ func (p *kubernetesProvider) kustomizeAction(ctx context.Context, client *client
 	return observedKustomize(ctx, request.Action, func(ctx context.Context) (resourcev2.Value, error) {
 		ctx, cancel := withInformers(ctx, client) // It ends with the connection.
 		defer cancel()
-		return kustomize.AnswerLive(ctx, kustomizeFolders(ctx), kustomizeCluster{newModuleCluster(p, client, request.Route.Connection)}, request)
+		return kustomize.AnswerLive(ctx, kustomizeFolders(ctx), kustomizeCluster{newModuleCluster(p, client, request.Route.Connection), &kindSchemas{read: map[schema.GroupVersion]*versionSchemas{}}}, request)
 	})
 }
 
 // kustomizeCluster reads whole objects by name, as the comparison of a folder needs them. What the watches of the connection
 // hold can lack the content of a Secret, so the cluster is asked each time.
-type kustomizeCluster struct{ *moduleCluster }
+type kustomizeCluster struct {
+	*moduleCluster
+	schemas *kindSchemas
+}
 
 func (c kustomizeCluster) Body(ctx context.Context, apiVersion string, ref cluster.Ref) (*unstructured.Unstructured, error) {
 	gv, err := schema.ParseGroupVersion(apiVersion)

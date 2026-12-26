@@ -28,18 +28,22 @@ type Cluster interface {
 	Resolve(ctx context.Context, apiVersion, kind string) (cluster.Served, error)
 	// Body asks the cluster for one whole object, in this version of its kind.
 	Body(ctx context.Context, apiVersion string, ref cluster.Ref) (*unstructured.Unstructured, error)
+	// Lacks answers a function that says whether the kind has no such field, by the schema of the cluster. [] is an item of a list.
+	Lacks(ctx context.Context, apiVersion, kind string) (func(path []string) bool, error)
 	// Namespaces are the names of all of them.
 	Namespaces(ctx context.Context) ([]string, error)
 }
 
 const (
-	maxLive     = 500
-	liveReads   = 8
-	liveObject  = 10 * time.Second
-	livePatient = 30 * time.Second
+	maxLive    = 500
+	liveReads  = 8
+	liveObject = 10 * time.Second
 	// maxNamespaces is how many a person can choose from.
 	maxNamespaces = 1000
 )
+
+// liveWithin is how long all of it takes, with the render. The host waits for half a minute, and what comes later is lost whole.
+var liveWithin = 24 * time.Second
 
 // standing is what is known of an object of the files in the cluster.
 type standing string
@@ -54,6 +58,8 @@ const (
 	noLogin  standing = "noLogin"  // The cluster did not take the login.
 	unserved standing = "unserved" // The cluster does not have this kind in this version.
 	unread   standing = "unread"   // No usable answer, or no time for one.
+	// noSchema is one that has a field which may be a slip of the pen, and the cluster did not say what fields its kind has.
+	noSchema standing = "unchecked"
 )
 
 // LiveObject is an object of the files, and what the cluster has in its place.
@@ -94,6 +100,7 @@ func actLive(ctx context.Context, added []string, from Cluster, req resource.Act
 	if at.wide {
 		return tooWideAnswer(), nil
 	}
+	began := time.Now()
 	var objects []built
 	out, err := inFolder(ctx, at.path, request{Do: askResult}, func(ctx context.Context, s *session, out *made) error {
 		found, err := s.render(ctx, text("path"), task{Keep: true}, out)
@@ -106,7 +113,7 @@ func actLive(ctx context.Context, added []string, from Cluster, req resource.Act
 	if err != nil || len(out.Problems) != 0 {
 		return answered(out, err)
 	}
-	ctx, cancel := context.WithTimeout(ctx, livePatient)
+	ctx, cancel := context.WithDeadline(ctx, began.Add(liveWithin))
 	defer cancel()
 	l := &looking{from: from, home: home, names: newCutter(objects)}
 	if req.Action == liveObjectAction {
@@ -254,7 +261,7 @@ func (l *looking) look(ctx context.Context, b built, ref liveRef) LiveObject {
 		return out
 	}
 	if ref.whole {
-		stated = homeless(stated)
+		stated, b.Fields = homeless(stated), homeless(b.Fields)
 	}
 	live = manifests.Own(live)
 	is, earlier := l.names.cut(live, false)
@@ -266,22 +273,31 @@ func (l *looking) look(ctx context.Context, b built, ref liveRef) LiveObject {
 		all := differences(b, stated, other)
 		out.Renamed = len(all.fields)+all.more > len(list.fields)+list.more
 	}
-	extra := extras(b, stated, is, manifests.WritersOf(found.Object))
+	applied := lastApplied(found)
+	if applied != nil {
+		applied, _ = l.names.cut(applied, false)
+	}
+	extra := extras(b, stated, is, applied, manifests.WritersOf(found.Object))
+	slips, checked := l.slips(ctx, b, stated, live)
 	switch {
-	case len(out.Fields)+out.More != 0 || out.Renamed:
+	case len(slips)+len(out.Fields)+out.More != 0 || out.Renamed || extra.goes:
 		out.State = differs
+	case !checked:
+		out.State = noSchema
 	case len(extra.fields)+extra.more != 0:
 		out.State = hasMore
 	default:
 		out.State = matches
 	}
-	out.Fields, out.More = append(out.Fields, extra.fields...), out.More+extra.more
+	out.Fields, out.More = append(append(slips, out.Fields...), extra.fields...), out.More+extra.more
 	return out
 }
 
 type fieldsFound struct {
 	fields []any
 	more   int
+	// goes says that an apply takes something away.
+	goes bool
 }
 
 // differences are the places of the files that the cluster has otherwise. What only the cluster has is none.
@@ -293,10 +309,10 @@ func differences(b built, stated, is map[string]any) fieldsFound {
 }
 
 // extras are what only the cluster has.
-func extras(b built, stated, is map[string]any, writers []manifests.Writer) fieldsFound {
+func extras(b built, stated, is, applied map[string]any, writers []manifests.Writer) fieldsFound {
 	left := maxObjectFields
 	list := manifests.NewThreeList(maxObjectFields, &left)
-	masker.CompareMore(&list, b.id(), stated, is, writers)
+	masker.CompareMore(&list, b.id(), stated, is, applied, writers)
 	return foundIn(list)
 }
 
@@ -328,6 +344,10 @@ func foundIn(list manifests.ThreeList) fieldsFound {
 		if f.Live != nil {
 			field["to"] = *f.Live
 		}
+		if f.Unsure {
+			field["unsure"] = true
+		}
+		out.goes = out.goes || f.Change == manifests.Goes
 		if f.By != "" {
 			field["by"] = f.By
 		}
@@ -484,4 +504,116 @@ func numberIn(req resource.ActionRequest, name string) (int, error) {
 		return 0, resource.NewError("INVALID_REQUEST", "This is no number.")
 	}
 	return number, nil
+}
+
+// lastApplied is what kubectl keeps in an annotation of what it applied. It holds the values of a Secret, and is only compared here.
+func lastApplied(object *unstructured.Unstructured) map[string]any {
+	var fields map[string]any
+	text := object.GetAnnotations()["kubectl.kubernetes.io/last-applied-configuration"]
+	decoder := json.NewDecoder(strings.NewReader(text))
+	decoder.UseNumber()
+	if text == "" || decoder.Decode(&fields) != nil || fields == nil {
+		return nil
+	}
+	return manifests.Normal(fields)
+}
+
+// slip is a field of the files that the live object does not have at all.
+type slip struct {
+	// path is where it is by the schema, and told how the page says it.
+	path []string
+	told string
+	// lost says that nothing else here saw it: it is no field of the kind that this program knows, and it holds something.
+	lost bool
+}
+
+// slips are the fields that the kind does not know. A server drops them without a word, so that they look like nothing. Only the schema of
+// the cluster can say it: this program can be older or newer. Without one, checked is false when there is a field to ask about.
+func (l *looking) slips(ctx context.Context, b built, stated, live map[string]any) (fields []any, checked bool) {
+	fields = []any{}
+	var found []slip
+	findSlips(slip{}, b.Fields, stated, live, &found)
+	if b.Kind == "Secret" && b.APIVersion == "v1" {
+		found = slices.DeleteFunc(found, func(s slip) bool { return s.path[0] == "stringData" })
+	}
+	if len(found) == 0 {
+		return fields, true
+	}
+	lacks, err := l.from.Lacks(ctx, b.APIVersion, b.Kind)
+	if err != nil {
+		return fields, !slices.ContainsFunc(found, func(s slip) bool { return s.lost })
+	}
+	for _, s := range found[:min(len(found), maxObjectFields)] {
+		if lacks(s.path) {
+			fields = append(fields, map[string]any{"path": s.told, "change": "unknown", "hidden": true})
+		}
+	}
+	return fields, true
+}
+
+func findSlips(at slip, files, known, live any, out *[]slip) {
+	switch v := files.(type) {
+	case map[string]any:
+		have, ok := live.(map[string]any)
+		if !ok {
+			return
+		}
+		kept, _ := known.(map[string]any)
+		for _, name := range manifests.SortedNames(v) {
+			label := name
+			if !manifests.Tellable(name) {
+				label = "*"
+			}
+			next := slip{path: append(slices.Clone(at.path), name), told: strings.TrimPrefix(at.told+"."+label, ".")}
+			if value, there := have[name]; there {
+				findSlips(next, v[name], kept[name], value, out)
+			} else if v[name] != nil {
+				_, stays := kept[name]
+				next.lost = !stays && !empty(v[name])
+				*out = append(*out, next)
+			}
+		}
+	case []any:
+		have, _ := live.([]any)
+		kept, _ := known.([]any)
+		for i, item := range v {
+			label, place := strconv.Itoa(i), i
+			if name := nameIn(item); name != "" {
+				if place = slices.IndexFunc(have, func(other any) bool { return nameIn(other) == name }); manifests.Tellable(name) {
+					label = name
+				}
+			}
+			if place < 0 || place >= len(have) {
+				continue
+			}
+			var former any
+			if i < len(kept) {
+				former = kept[i]
+			}
+			findSlips(slip{path: append(slices.Clone(at.path), "[]"), told: at.told + "[" + label + "]"}, item, former, have[place], out)
+		}
+	}
+}
+
+func nameIn(item any) string {
+	fields, _ := item.(map[string]any)
+	name, _ := fields["name"].(string)
+	return name
+}
+
+// empty is a value that a server leaves out of a field that it knows.
+func empty(value any) bool {
+	switch v := value.(type) {
+	case bool:
+		return !v
+	case string:
+		return v == ""
+	case json.Number:
+		return v.String() == "0"
+	case []any:
+		return len(v) == 0
+	case map[string]any:
+		return len(v) == 0
+	}
+	return value == nil
 }
