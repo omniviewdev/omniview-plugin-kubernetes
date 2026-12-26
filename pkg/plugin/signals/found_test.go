@@ -2,6 +2,7 @@ package signals
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -102,7 +103,7 @@ func TestWhatLooksLikeASourceIsSaidFromWhatTheConnectionAlreadyHolds(t *testing.
 	assert.Equal(t, map[string]string{
 		"prometheus Ingress monitoring/web":                              "https://prometheus.acme.io",
 		"prometheus Service monitoring/kube-prometheus-stack-prometheus": "http://kube-prometheus-stack-prometheus.monitoring.svc",
-		"grafana Service monitoring/kube-prometheus-stack-grafana":       "http://kube-prometheus-stack-grafana.monitoring.svc",
+		"grafana Service monitoring/kube-prometheus-stack-grafana":       "",
 		"grafana Service shared/grafana":                                 "http://grafana.lb.example:3000",
 		"prometheus Service lone/prometheus-operated":                    "http://prometheus-operated.lone.svc",
 	}, said)
@@ -173,4 +174,43 @@ func TestAServiceIsSaidToBeReachedOnlyInsideTheClusterOnlyWhereEveryWayInWasRead
 		require.Len(t, found.Sources, 1, name)
 		assert.Equal(t, c.want, found.Sources[0].Address, name)
 	}
+}
+
+func TestAServiceThatARuleOfNoHostOrADefaultBackendLeadsToIsNotSaidToBeInside(t *testing.T) {
+	ports := map[string]any{"spec": map[string]any{"ports": []any{map[string]any{"port": int64(80)}}}}
+	p, _ := holding(t, []schema.GroupVersionResource{servicesGVR, ingressesGVR},
+		service("a", "grafana", ports), service("b", "grafana", ports), service("c", "grafana", ports),
+		ingress("a", "hostless", nil, rule("", "/", "grafana")),
+		clusterObject("Ingress", "networking.k8s.io/v1", "b", "default", map[string]any{"spec": map[string]any{
+			"defaultBackend": map[string]any{"service": map[string]any{"name": "grafana"}},
+		}}),
+	)
+
+	found, err := find(t, p)
+
+	require.NoError(t, err)
+	said := map[string]string{}
+	for _, one := range found.Sources {
+		said[one.Where] = one.Address
+	}
+	assert.Equal(t, map[string]string{"Service a/grafana": "", "Service b/grafana": "", "Service c/grafana": "http://grafana.c.svc:80"}, said)
+}
+
+func TestOneNamespaceOrTypeDoesNotPushTheOthersOut(t *testing.T) {
+	objects := []runtime.Object{service("quiet", "prometheus", nil), service("quiet", "grafana", nil)}
+	for i := range 100 {
+		objects = append(objects, service("loud", fmt.Sprintf("x%03d-grafana", i), nil))
+	}
+	p, _ := holding(t, []schema.GroupVersionResource{servicesGVR, ingressesGVR}, objects...)
+
+	found, err := p.FindSources(t.Context(), sdksignals.FindSourcesRequest{Connection: "c", Deadline: time.Second})
+
+	require.NoError(t, err)
+	kept := found.Cleaned()
+	assert.True(t, kept.More)
+	said := map[string]bool{}
+	for _, one := range kept.Sources {
+		said[one.Where] = true
+	}
+	assert.True(t, said["Service quiet/prometheus"] && said["Service quiet/grafana"], "a namespace full of one kind pushed the others out")
 }

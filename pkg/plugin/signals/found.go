@@ -76,21 +76,27 @@ const operated = "prometheus-operated"
 
 // sourcesAmong are what the Ingresses lead to, then the Services that no Ingress does. read says that every way into a Service of the namespace was read.
 func sourcesAmong(services, ingresses []*unstructured.Unstructured, read func(namespace string) bool) sdksignals.FoundSources {
-	var out []sdksignals.FoundSource
+	var out []placed
 	led := map[string]bool{}
+	// open are the Services that an Ingress leads to at no name of their own: by a rule of no host, or as what takes the rest.
+	open := map[string]bool{}
 	prometheus := map[string]bool{}
 	for _, ingress := range ingresses {
 		said := map[string]bool{}
 		tls := tlsHosts(ingress)
+		if rest, _, _ := unstructured.NestedString(ingress.Object, "spec", "defaultBackend", "service", "name"); rest != "" {
+			open[ingress.GetNamespace()+"/"+rest] = true
+		}
 		rules, _, _ := unstructured.NestedSlice(ingress.Object, "spec", "rules")
 		for _, rule := range rules {
 			host, paths := ruleOf(rule)
-			// A rule of no host answers at the address of a load balancer, which the Ingress does not name.
-			if host == "" {
-				continue
-			}
 			for _, path := range paths {
 				service, _, _ := unstructured.NestedString(path, "backend", "service", "name")
+				// A rule of no host answers at the address of a load balancer, which the Ingress does not name.
+				if host == "" {
+					open[ingress.GetNamespace()+"/"+service] = true
+					continue
+				}
 				kind := typeOf(service)
 				if kind == "" {
 					continue
@@ -100,9 +106,9 @@ func sourcesAmong(services, ingresses []*unstructured.Unstructured, read func(na
 				if !said[kind] {
 					said[kind] = true
 					at, _ := path["path"].(string)
-					out = append(out, sdksignals.FoundSource{
+					out = append(out, placed{ingress.GetNamespace(), sdksignals.FoundSource{
 						Type: kind, Name: service, Where: "Ingress " + ingress.GetNamespace() + "/" + ingress.GetName(), Address: ingressAddress(host, at, tls),
-					})
+					}})
 				}
 			}
 		}
@@ -119,15 +125,49 @@ func sourcesAmong(services, ingresses []*unstructured.Unstructured, read func(na
 			continue
 		}
 		address := balancerAddress(service)
-		if address == "" && read(namespace) {
+		if address == "" && !open[namespace+"/"+name] && read(namespace) {
 			address = insideAddress(service)
 		}
-		out = append(out, sdksignals.FoundSource{Type: kind, Name: name, Where: "Service " + namespace + "/" + name, Address: address})
+		out = append(out, placed{namespace, sdksignals.FoundSource{Type: kind, Name: name, Where: "Service " + namespace + "/" + name, Address: address}})
 	}
-	slices.SortFunc(out, func(a, b sdksignals.FoundSource) int {
-		return cmp.Or(cmp.Compare(a.Type, b.Type), cmp.Compare(a.Where, b.Where))
+	return sdksignals.FoundSources{Sources: inTurns(out)}
+}
+
+type placed struct {
+	namespace string
+	source    sdksignals.FoundSource
+}
+
+// inTurns orders what was found so that what is cut from its end pushes no type or namespace out: the types take turns, and within a type the namespaces do.
+func inTurns(found []placed) []sdksignals.FoundSource {
+	slices.SortFunc(found, func(a, b placed) int {
+		return cmp.Or(cmp.Compare(a.source.Type, b.source.Type), cmp.Compare(a.namespace, b.namespace), cmp.Compare(a.source.Where, b.source.Where))
 	})
-	return sdksignals.FoundSources{Sources: out}
+	type turn struct {
+		ofType, ofNamespace int
+		placed
+	}
+	turns := make([]turn, len(found))
+	inNamespace := map[[2]string]int{}
+	for i, one := range found {
+		key := [2]string{one.source.Type, one.namespace}
+		turns[i] = turn{ofType: 0, ofNamespace: inNamespace[key], placed: one}
+		inNamespace[key]++
+	}
+	slices.SortStableFunc(turns, func(a, b turn) int {
+		return cmp.Or(cmp.Compare(a.source.Type, b.source.Type), cmp.Compare(a.ofNamespace, b.ofNamespace))
+	})
+	inType := map[string]int{}
+	for i := range turns {
+		turns[i].ofType = inType[turns[i].source.Type]
+		inType[turns[i].source.Type]++
+	}
+	slices.SortStableFunc(turns, func(a, b turn) int { return cmp.Compare(a.ofType, b.ofType) })
+	out := make([]sdksignals.FoundSource, len(turns))
+	for i, one := range turns {
+		out[i] = one.source
+	}
+	return out
 }
 
 func ruleOf(rule any) (string, []map[string]any) {
