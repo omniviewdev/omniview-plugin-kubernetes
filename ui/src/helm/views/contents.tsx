@@ -30,9 +30,9 @@ export const stateColumn = (members: readonly Member[]): DataTableColumn<Member>
 });
 
 /** The object of a row of differences, and the place in it. */
-export const fieldColumn = <T extends { readonly label: string; readonly path: string }>(): DataTableColumn<T> => ({
+export const fieldColumn = <T extends { readonly label: string; readonly pair?: readonly [string, string, string] | undefined; readonly path: string }>(): DataTableColumn<T> => ({
   id: 'field', header: 'Object and field', fit: 'id', text: ({ label, path }) => label.length > path.length ? label : path,
-  cell: ({ label, path }) => <><div>{label}</div>{path && <div className={styles.path}>{path.replace('spec.template.spec.', '')}</div>}</>,
+  cell: ({ label, pair, path }) => <>{pair ? <div className={styles.pair}><span>{`${pair[0]} `}</span><MiddleEllipsis>{pair[1]}</MiddleEllipsis><span>{' / '}</span><MiddleEllipsis>{pair[2]}</MiddleEllipsis></div> : <div>{label}</div>}{path && <div className={styles.path}>{path.replace('spec.template.spec.', '')}</div>}</>,
 });
 /** One side of such a row: a value, one that is withheld, none, or a word about the place. */
 export type Side = Shown | { readonly word: string } | undefined;

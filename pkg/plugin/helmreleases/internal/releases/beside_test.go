@@ -363,3 +363,101 @@ func TestAHookWithADrawnNameKeepsItInItsColumn(t *testing.T) {
 		t.Errorf("%+v", got.Objects)
 	}
 }
+
+// What the API server of Kubernetes 1.34 makes of each: a field with null is one that is not there. An entry of a map with null is
+// there, as "" or 0, and "", 0 and {} are what they are.
+func TestAFieldWithNullIsNone(t *testing.T) {
+	const (
+		deployment = "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web}\nspec: {%s template: {spec: {%s containers: [{name: x, image: 'x:1', %s}]}}}\n"
+		plain      = "apiVersion: %s\nkind: %s\nmetadata: {name: web}\n%s"
+	)
+	in := func(spec, pod, container string) string { return fmt.Sprintf(deployment, spec, pod, container) }
+	of := func(api, kind, more string) string { return fmt.Sprintf(plain, api, kind, more) }
+	for name, it := range map[string]struct {
+		one, other string
+		differs    int
+	}{
+		"limits":            {in("", "", "resources: {limits: null}"), in("", "", "resources: {}"), 0},
+		"resources":         {in("", "", "resources: null"), in("", "", ""), 0},
+		"replicas":          {in("replicas: null,", "", ""), in("", "", ""), 0},
+		"node selector":     {in("", "nodeSelector: null,", ""), in("", "", ""), 0},
+		"in a second item":  {in("", "volumes: [{name: a, emptyDir: {}}, {name: b, emptyDir: {}, secret: null}],", ""), in("", "volumes: [{name: a, emptyDir: {}}, {name: b, emptyDir: {}}],", ""), 0},
+		"both sides":        {in("replicas: null,", "", ""), in("", "nodeSelector: null,", ""), 0},
+		"spec of a claim":   {of("v1", "PersistentVolumeClaim", "spec: {storageClassName: null}"), of("v1", "PersistentVolumeClaim", "spec: {}"), 0},
+		"null and a value":  {in("replicas: null,", "", ""), in("replicas: 2,", "", ""), 1},
+		"nothing and zero":  {in("", "", ""), in("replicas: 0,", "", ""), 1},
+		"null and zero":     {in("replicas: null,", "", ""), in("replicas: 0,", "", ""), 1},
+		"nothing and text":  {of("v1", "PersistentVolumeClaim", "spec: {}"), of("v1", "PersistentVolumeClaim", "spec: {storageClassName: ''}"), 1},
+		"nothing and a map": {in("", "volumes: [{name: a}],", ""), in("", "volumes: [{name: a, emptyDir: {}}],", ""), 1},
+		"entry of a map":    {of("v1", "ConfigMap", "data: {a: b, k: null}"), of("v1", "ConfigMap", "data: {a: b}"), 1},
+		"entry of limits":   {in("", "", "resources: {limits: {cpu: null}}"), in("", "", "resources: {limits: {}}"), 1},
+		"entry of selector": {in("", "nodeSelector: {a: null},", ""), in("", "nodeSelector: {},", ""), 1},
+		"item of a list":    {in("", "", "args: [a, null]"), in("", "", "args: [a]"), 1},
+		"kind of its own":   {of("example.com/v1", "Thing", "spec: {a: null}"), of("example.com/v1", "Thing", "spec: {}"), 1},
+		"unknown field":     {in("canary: null,", "", ""), in("", "", ""), 1},
+	} {
+		for _, names := range [][2]string{{"web", "web"}, {"one", "two"}} {
+			a, b := Key{Namespace: "a", Name: names[0]}, Key{Namespace: "b", Name: names[1]}
+			for _, sides := range [][2]string{{it.one, it.other}, {it.other, it.one}} {
+				if got := beside(t, a, b, map[string]any{"manifest": sides[0]}, map[string]any{"manifest": sides[1]}); got.Differs != it.differs {
+					t.Errorf("%s of %v: %d differ, want %d: %+v", name, names, got.Differs, it.differs, got.Objects)
+				}
+			}
+		}
+	}
+}
+
+// A hook with a drawn name says the name of its release in its labels as any other object does.
+func TestOwnNamesOfAHookWithADrawnName(t *testing.T) {
+	of := func(release, drawn, image string) map[string]any {
+		hook := func(name, path string) map[string]any {
+			return map[string]any{"name": name, "kind": "Pod", "path": path, "events": []any{"test"}, "manifest": "apiVersion: v1\nkind: Pod\nmetadata: {name: " + name + ", labels: {app.kubernetes.io/name: " + release + "-podinfo, color: " + release + "}, annotations: {helm.sh/hook: test}}\nspec: {containers: [{name: x, image: '" + image + "'}]}\n"}
+		}
+		return map[string]any{"hooks": []any{hook(release+"-podinfo-grpc-test-"+drawn, "podinfo/templates/tests/grpc.yaml"), hook(release+"-podinfo-check", "podinfo/templates/tests/check.yaml")}}
+	}
+	got := beside(t, Key{Namespace: "a", Name: "ocipod"}, Key{Namespace: "a", Name: "ocitwo"}, of("ocipod", "33j2c", "x:1"), of("ocitwo", "g9bza", "x:1"))
+	var differ, own []string
+	for _, o := range got.Objects {
+		differ = append(differ, o.Was+" "+o.Name+"\n"+fieldWords(o.FieldList))
+	}
+	for _, o := range got.Own.Objects {
+		for _, f := range o.Fields {
+			own = append(own, o.Was+" "+f.Path+" "+f.From+" "+f.To)
+		}
+	}
+	slices.Sort(own)
+	if len(differ) != 2 || strings.Contains(strings.Join(differ, "\n"), "kubernetes.io/name") || strings.Count(strings.Join(differ, "\n"), "metadata.labels.color") != 2 ||
+		!strings.Contains(strings.Join(differ, "\n"), "ocipod-podinfo-grpc-test-33j2c ocitwo-podinfo-grpc-test-g9bza") || !strings.Contains(strings.Join(differ, "\n"), "ocipod-podinfo-check ocitwo-podinfo-check") {
+		t.Errorf("%s", strings.Join(differ, "\n"))
+	}
+	if want := []string{
+		"ocipod-podinfo-check metadata.labels[app.kubernetes.io/name] ocipod-podinfo ocitwo-podinfo", "ocipod-podinfo-check metadata.name ocipod-podinfo-check ocitwo-podinfo-check",
+		"ocipod-podinfo-grpc-test-33j2c metadata.labels[app.kubernetes.io/name] ocipod-podinfo ocitwo-podinfo", "ocipod-podinfo-grpc-test-33j2c metadata.name ocipod-podinfo-grpc-test-33j2c ocitwo-podinfo-grpc-test-g9bza",
+	}; !slices.Equal(own, want) {
+		t.Errorf("%s", strings.Join(own, "\n"))
+	}
+}
+
+// One template makes a hook with a fixed name and one with a drawn name, and their order is another one in each release.
+func TestHooksOfOneTemplateInAnotherOrder(t *testing.T) {
+	of := func(names ...string) map[string]any {
+		var hooks []any
+		for _, name := range names {
+			name, image, _ := strings.Cut(name, " ")
+			hooks = append(hooks, map[string]any{"name": name, "kind": "Pod", "path": "web/templates/test.yaml", "events": []any{"test"}, "manifest": "apiVersion: v1\nkind: Pod\nmetadata: {name: " + name + "}\nspec: {containers: [{name: x, image: '" + image + "'}]}\n"})
+		}
+		return map[string]any{"hooks": hooks}
+	}
+	one, two := Key{Namespace: "a", Name: "one"}, Key{Namespace: "a", Name: "two"}
+	if got := beside(t, one, two, of("one-fixed x:1", "one-zzz x:2"), of("two-aaa x:2", "two-fixed x:1")); len(got.Objects) != 0 || got.Own.Count != 2 {
+		t.Errorf("equal: %+v", got.Objects)
+	}
+	got := beside(t, one, two, of("one-fixed x:1", "one-zzz x:2"), of("two-aaa x:1", "two-fixed x:2"))
+	var pairs []string
+	for _, o := range got.Objects {
+		pairs = append(pairs, o.Was+" "+o.Name)
+	}
+	if slices.Sort(pairs); !slices.Equal(pairs, []string{"one-fixed two-fixed", "one-zzz two-aaa"}) {
+		t.Errorf("crossed: %q", pairs)
+	}
+}

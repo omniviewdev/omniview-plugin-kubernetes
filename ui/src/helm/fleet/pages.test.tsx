@@ -114,6 +114,7 @@ const releasesAsked = () => host.asked.filter(({ type }) => type === 'helm:relea
 beforeAll(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
+  Element.prototype.scrollIntoView = () => undefined;
   HTMLDialogElement.prototype.showModal = function showModal() { this.open = true; };
   HTMLDialogElement.prototype.close = function close() { this.open = false; };
   Object.defineProperties(HTMLElement.prototype, { offsetHeight: { get: () => 600 }, offsetWidth: { get: () => 1200 }, clientHeight: { get: () => 600 }, clientWidth: { get: () => 1200 } });
@@ -830,6 +831,7 @@ it('puts two releases of two clusters side by side, by a ticket that the first o
   // One table and one head, with a quiet line between.
   expect(screen.getAllByRole('columnheader', { name: 'Object and field' })).toHaveLength(1);
   expect(lines().filter(line => line === 'Own names 1')).toHaveLength(1);
+  expect(document.activeElement?.textContent).toBe('Own names 1');
   expect(said()).toMatch(/Own names 1.*Service stg-web \/ prod-web.*metadata\.name.*stg-web.*prod-web/);
   expect(said()).not.toContain('Same');
   expect(connections.connected).toEqual([]);
