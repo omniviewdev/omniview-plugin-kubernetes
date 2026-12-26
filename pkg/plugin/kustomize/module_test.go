@@ -87,6 +87,24 @@ func TestTheHomeFolder(t *testing.T) {
 	}
 }
 
+// Nobody means their whole disk, and reading a share of another computer is a network.
+func TestAWideFolderIsNotRead(t *testing.T) {
+	home := folderOf(t, shop())
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	for _, wide := range []string{"~", home, filepath.Dir(filepath.VolumeName(home) + string(filepath.Separator))} {
+		out, err := ask(t, []string{wide}, foldersAction, map[string]any{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		one := out["folders"].([]any)[0].(map[string]any)
+		read, err := ask(t, []string{wide}, readAction, map[string]any{"folder": one["id"]})
+		if one["problem"] != string(tooWide) || err != nil || read["kustomizations"] != nil || read["problems"].([]any)[0].(map[string]any)["code"] != string(tooWide) {
+			t.Errorf("%s: %v %v %v", wide, one, read, err)
+		}
+	}
+}
+
 func TestNoAgentGetsAnAction(t *testing.T) {
 	for _, d := range descriptors() {
 		if d.Effect != sdkaction.EffectRead || d.Presentation == nil || d.Presentation.Agent == nil || *d.Presentation.Agent || *d.Presentation.Palette || !IsAction(d.ID) {

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 
 	"sigs.k8s.io/kustomize/api/konfig"
 )
@@ -54,6 +55,8 @@ type folder struct {
 	mu          sync.Mutex
 	// said are the answers so far. All renders of a task have the same files, also when somebody edits one meanwhile.
 	said map[question][]byte
+	// spelled are the names in a folder, for a disk to which two spellings are one name.
+	spelled map[string][]string
 }
 
 // refusal is why something cannot be read or rendered. The page has a text for each.
@@ -93,7 +96,7 @@ func openFolder(ctx context.Context, name string) (*folder, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &folder{root: root, said: map[question][]byte{}}, nil
+	return &folder{root: root, said: map[question][]byte{}, spelled: map[string][]string{}}, nil
 }
 
 // answer answers one question of the process.
@@ -175,7 +178,7 @@ func (f *folder) resolve(name string) (string, fs.FileInfo, error) {
 			break
 		}
 		if info.Mode()&fs.ModeSymlink == 0 {
-			place = next
+			place = path.Join(place, f.spelling(place, part, info))
 			continue
 		}
 		if links++; links > maxLinks {
@@ -196,15 +199,44 @@ func (f *folder) resolve(name string) (string, fs.FileInfo, error) {
 	return place, info, err
 }
 
+// spelling is the name of a file as its folder has it, so that a place has one name also when an entry writes it in
+// other letters.
+func (f *folder) spelling(place, name string, info fs.FileInfo) string {
+	names, known := f.spelled[place]
+	if !known {
+		if dir, err := f.root.Open(filepath.FromSlash(place)); err == nil {
+			names, _ = dir.Readdirnames(maxNames)
+			_ = dir.Close()
+		}
+		slices.Sort(names)
+		f.spelled[place] = names
+	}
+	if _, ok := slices.BinarySearch(names, name); ok {
+		return name
+	}
+	for _, other := range names {
+		if strings.EqualFold(other, name) {
+			if same, err := f.root.Lstat(filepath.FromSlash(path.Join(place, other))); err == nil && os.SameFile(info, same) {
+				return other
+			}
+		}
+	}
+	return name
+}
+
 func (f *folder) load(out *answer) error {
 	if out.Dir {
 		return missing
 	}
-	file, err := f.root.Open(filepath.FromSlash(out.Path))
+	// Another program can put a pipe there since it was looked at. Opening one waits, and this does not.
+	file, err := f.root.OpenFile(filepath.FromSlash(out.Path), os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = file.Close() }()
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+		return unreadable
+	}
 	body, err := io.ReadAll(io.LimitReader(file, maxFile+1))
 	if err != nil {
 		return err

@@ -8,12 +8,14 @@
 package kustomize
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,6 +29,7 @@ const FoldersSetting = "kustomize_folders"
 const (
 	foldersAction = "kustomize.folders"
 	readAction    = "kustomize.read"
+	entriesAction = "kustomize.entries"
 	stepsAction   = "kustomize.steps"
 	resultAction  = "kustomize.result"
 	objectAction  = "kustomize.object"
@@ -53,7 +56,7 @@ func act(ctx context.Context, added []string, req resource.ActionRequest) (map[s
 	if req.Action == foldersAction {
 		return map[string]any{"folders": listed(ctx, places)}, nil
 	}
-	asked, known := map[string]string{readAction: askScan, stepsAction: askSteps, resultAction: askResult, objectAction: askObject, compareAction: askCompare}[req.Action]
+	asked, known := map[string]string{readAction: askScan, entriesAction: askEntries, stepsAction: askSteps, resultAction: askResult, objectAction: askObject, compareAction: askCompare}[req.Action]
 	if !known {
 		return nil, resource.NewError("UNSUPPORTED", "Kustomize has no such action.")
 	}
@@ -61,29 +64,46 @@ func act(ctx context.Context, added []string, req resource.ActionRequest) (map[s
 	if at < 0 {
 		return nil, resource.NewError("NOT_FOUND", "This folder is not added.")
 	}
+	if places[at].wide {
+		return map[string]any{"problems": []any{map[string]any{"code": string(tooWide), "file": ".", "index": int64(0)}}}, nil
+	}
+	var step *Entry
+	if field := text("field"); field != "" {
+		index, err := strconv.Atoi(cmp.Or(req.Input.Map["index"].Int, "0"))
+		if err != nil {
+			return nil, resource.NewError("INVALID_REQUEST", "This is no place of an entry.")
+		}
+		step = &Entry{Field: field, Index: index}
+	}
 	return run(ctx, places[at].path, request{
-		Do: asked, Path: text("path"), To: text("to"),
+		Step: step,
+		Do:   asked, Path: text("path"), To: text("to"),
 		Object: Object{APIVersion: text("apiVersion"), Kind: text("kind"), Namespace: text("namespace"), Name: text("name"), File: text("file")},
 	})
 }
 
 // place is a folder that was added. The page gets its id and its name, and never the path.
-type place struct{ id, name, path string }
+type place struct {
+	id, name, path string
+	// wide is a folder that is never the one of a project. A share of another computer is one too: reading it is a network.
+	wide bool
+}
+
+const tooWide refusal = "wide"
 
 func placesOf(added []string) []place {
 	var out []place
+	home, _ := os.UserHomeDir()
 	for _, name := range added {
 		if name == "~" || strings.HasPrefix(filepath.ToSlash(name), "~/") {
-			if home, err := os.UserHomeDir(); err == nil {
-				name = filepath.Join(home, name[1:])
-			}
+			name = filepath.Join(home, name[1:])
 		}
 		name = filepath.Clean(name)
 		if !filepath.IsAbs(name) || slices.ContainsFunc(out, func(p place) bool { return p.path == name }) {
 			continue
 		}
 		sum := sha256.Sum256([]byte(name))
-		out = append(out, place{id: hex.EncodeToString(sum[:8]), path: name})
+		out = append(out, place{id: hex.EncodeToString(sum[:8]), path: name, wide: name == home || name == filepath.Dir(name) || strings.HasPrefix(filepath.VolumeName(name), `\\`)})
 	}
 	for i := range out {
 		out[i].name = shortest(out, i)
@@ -111,7 +131,9 @@ func listed(ctx context.Context, places []place) []any {
 	out := make([]any, len(places))
 	for i, p := range places {
 		one := map[string]any{"id": p.id, "name": p.name, "problem": ""}
-		if at, err := openFolder(ctx, p.path); err != nil {
+		if p.wide {
+			one["problem"] = string(tooWide)
+		} else if at, err := openFolder(ctx, p.path); err != nil {
 			one["problem"] = string(whyNot(err))
 		} else {
 			_ = at.root.Close()
@@ -128,7 +150,7 @@ func descriptors() []sdkaction.Descriptor {
 	}
 	read := func(id, label, description string, order int32, more map[string]sdkaction.SchemaProperty, required ...string) sdkaction.Descriptor {
 		return sdkaction.Descriptor{
-			ID: id, Group: "inspection", Order: order, Label: label, Description: description, Scope: sdkaction.ScopePlugin, Effect: sdkaction.EffectRead, Idempotent: true, Hidden: true, DeadlineSeconds: 60,
+			ID: id, Group: "inspection", Order: order, Label: label, Description: description, Scope: sdkaction.ScopePlugin, Effect: sdkaction.EffectRead, Idempotent: true, Hidden: true, DeadlineSeconds: 120,
 			// A folder can say anything, also to an agent, and can hold what no agent should read.
 			Presentation: &sdkaction.Presentation{Agent: &never, Palette: &never},
 			ParamsSchema: sdkaction.Schema{Properties: more, Required: required, AdditionalProperties: &never}.Ptr(),
@@ -142,12 +164,15 @@ func descriptors() []sdkaction.Descriptor {
 	return []sdkaction.Descriptor{
 		read(foldersAction, "List folders", "List the folders that were added", 200, nil),
 		read(readAction, "Read a folder", "List the kustomizations of a folder and which uses which", 210, in(map[string]sdkaction.SchemaProperty{}), "folder"),
-		read(stepsAction, "Explain a kustomization", "Say what each entry of a kustomization changes", 220, in(map[string]sdkaction.SchemaProperty{"path": one}), "folder", "path"),
-		read(resultAction, "Render a kustomization", "List the objects that a kustomization renders", 230, in(map[string]sdkaction.SchemaProperty{"path": one}), "folder", "path"),
-		read(objectAction, "Read a rendered object", "Read one rendered object without its secrets", 240, in(map[string]sdkaction.SchemaProperty{
+		read(entriesAction, "List entries", "List the entries of a kustomization, without a render", 220, in(map[string]sdkaction.SchemaProperty{"path": one}), "folder", "path"),
+		read(stepsAction, "Explain a kustomization", "Say what the entries of a kustomization change, with a few renders for each", 230, in(map[string]sdkaction.SchemaProperty{
+			"path": one, "field": text("The field of one entry. Every entry when it is missing."), "index": {Type: sdkaction.SchemaInteger, Description: "Which one of the field.", Minimum: sdkaction.Number("0")},
+		}), "folder", "path"),
+		read(resultAction, "Render a kustomization", "List the objects that a kustomization renders", 240, in(map[string]sdkaction.SchemaProperty{"path": one}), "folder", "path"),
+		read(objectAction, "Read a rendered object", "Read one rendered object without its secrets", 250, in(map[string]sdkaction.SchemaProperty{
 			"path": one, "apiVersion": text("The version of the object."), "kind": text("Its kind."), "namespace": text("Its namespace."), "name": text("Its name."), "file": text("The file that it comes from, for two of the same name."),
 		}), "folder", "path", "apiVersion", "kind", "name"),
-		read(compareAction, "Compare kustomizations", "Say how the result of one kustomization differs from that of another", 250, in(map[string]sdkaction.SchemaProperty{
+		read(compareAction, "Compare kustomizations", "Say how the result of one kustomization differs from that of another", 260, in(map[string]sdkaction.SchemaProperty{
 			"path": text("The path of the one to compare with."), "to": text("The path of the one that is looked at."),
 		}), "folder", "path", "to"),
 	}

@@ -20,8 +20,11 @@ const renders confined.Work = "kustomize"
 var (
 	// limits are what one process may take, which does one render.
 	limits = confined.Limits{Memory: 512 << 20, Time: 10 * time.Second, Output: 32 << 20}
-	// patience is how long the renders of one answer may take together.
-	patience = 30 * time.Second
+	// patience is how long the renders of one answer may take together. Steps are only made when somebody asks for them, and
+	// one after the other, so they have more.
+	patience, patienceOfSteps = 30 * time.Second, 90 * time.Second
+	// queueing is how long a request waits for the ones before it.
+	queueing = 20 * time.Second
 )
 
 // Worker does the work of a process that a task starts. The program calls it before anything else, and it answers false
@@ -50,7 +53,7 @@ type task struct {
 	// Marks say which object is which.
 	Marks []marked
 	// Before is another result, to compare this one with. Left is how many fields the answer has room for.
-	Before []built
+	Before json.RawMessage
 	Left   int
 	// Differ, List and Keep say what is wanted of the result.
 	Differ, List, Keep, Digests bool
@@ -71,7 +74,8 @@ type came struct {
 	// Failed is why the render failed.
 	Failed refusal
 	Marks  []marked
-	Kept   []built
+	// Kept is a result, as the next process gets it. Between them nobody reads it, which would take many times its size.
+	Kept json.RawMessage
 	// Digests are of each object, as it was rendered.
 	Digests [][]byte
 	Left    int
@@ -114,6 +118,7 @@ type made struct {
 	Kustomizations []Kustomization `json:"kustomizations,omitempty"`
 	// Cut says that the folder has more than was read.
 	Cut     bool     `json:"cut,omitempty"`
+	Entries []Entry  `json:"entries,omitempty"`
 	Steps   []Step   `json:"steps,omitempty"`
 	Objects []Object `json:"objects,omitempty"`
 	Object  *Text    `json:"object,omitempty"`
@@ -123,9 +128,7 @@ type made struct {
 func does(p program, input []byte) []byte {
 	p.Note([]byte("began"))
 	var t task
-	decoder := json.NewDecoder(bytes.NewReader(input))
-	decoder.UseNumber() // As the results have them that are compared.
-	if decoder.Decode(&t) != nil {
+	if json.Unmarshal(input, &t) != nil {
 		panic("no task")
 	}
 	w := &work{files: newFiles(p), known: map[string]*kustomization{}}
@@ -204,7 +207,13 @@ func (w *work) one(k *kustomization, t *task, out *came) {
 		w.pick(objects, *t.Object, k, &out.Answer)
 	}
 	if out.Left = t.Left; t.Differ {
-		change := compare(t.Before, objects, &out.Left)
+		var before []built
+		decoder := json.NewDecoder(bytes.NewReader(t.Before))
+		decoder.UseNumber() // As the objects have them that were rendered.
+		if len(t.Before) != 0 && decoder.Decode(&before) != nil {
+			panic("no result to compare with")
+		}
+		change := compare(before, objects, &out.Left)
 		out.Answer.Change = &change
 	}
 	if t.Digests {
@@ -213,7 +222,9 @@ func (w *work) one(k *kustomization, t *task, out *came) {
 		}
 	}
 	if t.Keep {
-		out.Kept = objects
+		if out.Kept, err = json.Marshal(objects); err != nil {
+			out.Failed = failedBuild
+		}
 	}
 }
 

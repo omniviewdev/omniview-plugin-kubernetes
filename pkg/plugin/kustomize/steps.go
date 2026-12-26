@@ -38,6 +38,8 @@ const (
 	stepNothing = "nothing"
 	// stepWith is an entry that changes nothing by itself, and something with a later one.
 	stepWith = "with"
+	// stepAlone is an entry that changes nothing by itself, and nobody looked yet whether it does with a later one.
+	stepAlone = "alone"
 	// stepUnknown is an entry that cannot be rendered without a later one, for which no time was left, or of which nobody
 	// knows what it changed.
 	stepUnknown = "unknown"
