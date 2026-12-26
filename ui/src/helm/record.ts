@@ -1,5 +1,5 @@
 import { count, each, instant, members, sentence, textOf, type Fields } from './fields';
-import { healthIn, liveOf, managerIn, refusedAt } from './live';
+import { healthIn, liveOf, managerIn, partRefusedAt, refusedAt } from './live';
 import { absent, apiVersionOf, idOf, isUnanswered, known, masked, text as shown, unknown, valueOf, type ChangeSet, type ChangedObject, type Connection, type FieldChange, type HookMember, type Known, type LiveObject, type Member, type Neighbour, type ObjectId, type ObjectRef, type Place, type Reading, type ReleaseFacts, type ReleaseName, type ReleaseRow, type Revision, type StoredObject, type StoredText, type Twin } from './views/facts';
 import { helmStatusOf, hookStatusOf, isPending, isStuck, quietAt, sawFail, unseen } from './views/words';
 
@@ -218,7 +218,7 @@ export function factsOf(row: ReleaseRow, body: unknown, { connection, now, readi
   const traces = [began, ...hooks.flatMap(({ hook: { from, to } }) => [from, to])], stuck = isStuck({ status: head.status, health: live ? dated(live.health) : row.health, traces }, now);
   const listed = distinct(objects), back = items.find(item => item.number !== head.number && item.unusable === undefined);
   return {
-    connection, release, visual: row.visual, now, reading, observedAt: followed ? live && refusedAt(valueOf(answer)) : live?.at, head, deployed,
+    connection, release, visual: row.visual, now, reading, observedAt: followed ? live && refusedAt(valueOf(answer)) : live?.at, partRefused: followed && live && partRefusedAt(valueOf(answer)) !== undefined, head, deployed,
     revisions: { items: all, missing: missingRevisions(items.map(({ number }) => number), omitted), omitted },
     // Nothing of a release that was uninstalled is expected to run.
     health: !live ? why : row.status === 'Uninstalled' ? absent : dated(live.health), manager: live ? dated(live.manager) : notRead.manager, drift: [],
