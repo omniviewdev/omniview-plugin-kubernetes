@@ -258,6 +258,10 @@ func refuse(w http.ResponseWriter, err *apierrors.StatusError) {
 }
 
 func (c *cluster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !strings.HasPrefix(r.URL.Path, c.path+"/api") {
+		http.NotFound(w, r)
+		return
+	}
 	_, name, _ := strings.Cut(r.URL.Path, "/pods/")
 	if name, tunnel := strings.CutSuffix(name, "/portforward"); tunnel {
 		if c.noTunnels {

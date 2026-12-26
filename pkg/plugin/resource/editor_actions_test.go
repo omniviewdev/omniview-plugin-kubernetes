@@ -457,3 +457,19 @@ func TestActionsThatGrantAccessAreAskedByTheHost(t *testing.T) {
 		})
 	}
 }
+
+func TestAnEditorReadsAServerWithoutAScheme(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/version" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"major":"1"}`))
+	}))
+	t.Cleanup(server.Close)
+	client := &clients.ClientSet{RESTConfig: &rest.Config{Host: strings.TrimPrefix(server.URL, "http://")}, HTTPClient: server.Client()}
+	data, err := editorReadJSON(t.Context(), client, "/version", "application/json", "")
+	if err != nil || string(data) != `{"major":"1"}` {
+		t.Fatalf("read %q, %v", data, err)
+	}
+}
