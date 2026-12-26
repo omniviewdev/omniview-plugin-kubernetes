@@ -1,7 +1,6 @@
 import type { LinkedAddress, LinkTarget, PageLinkTarget } from '@omniviewdev/kit';
 
 import { PROVIDER } from '../host';
-import { copyTitle } from '../copying';
 import { COPY_PAGE, INSTALL_PAGE, RELEASE_TYPE, UPGRADE_PAGE } from '../releases';
 import type { Choice } from '../views/choice';
 import type { Params, ReleaseName } from '../views/facts';
@@ -30,7 +29,7 @@ export const installIn = (plugin: string, connection: string, name: string, para
 export function reviewTarget({ type, id, scope }: Pick<LinkedAddress, 'type' | 'id' | 'scope'>): PageLinkTarget | undefined {
   if (!id || (type !== REVIEW && type !== INSTALL)) return undefined;
   const params = Object.fromEntries(scope.map(({ dimension, value }) => [dimension, value]));
-  if (type === INSTALL) return !Object.keys(params).every(key => installParams.includes(key)) ? undefined : params.fromName ? { page: COPY_PAGE, params: { ...params, copy: copyTitle(params.fromName) } } : { page: INSTALL_PAGE, params };
+  if (type === INSTALL) return !Object.keys(params).every(key => installParams.includes(key)) ? undefined : params.fromName ? { page: COPY_PAGE, params } : { page: INSTALL_PAGE, params };
   const { namespace, source, chart, version, mark, digest, ...rest } = params;
   return namespace && source && chart && version && Object.keys(rest).length === 0 ? { page: UPGRADE_PAGE, params: { namespace, name: id, source, chart, version, ...(mark ? { mark } : {}), ...(digest ? { digest } : {}) } } : undefined;
 }

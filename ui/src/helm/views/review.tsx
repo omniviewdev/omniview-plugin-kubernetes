@@ -70,6 +70,8 @@ export type ReviewAct = ChangeAct & TickAct & {
 };
 export type ReviewProps<T> = {
   readonly facts: ChangeFacts; readonly options: Options; readonly standing: Standing<T>; readonly act: ReviewAct;
+  /** Tells its tab from another of the same title. */
+  readonly qualifier?: string | undefined;
   readonly asked?: AskedText | undefined; readonly texts?: Texts | undefined;
   /** The other view of the plan. It is asked for when a person opens it. */
   readonly affected?: AffectedView | undefined;
@@ -97,7 +99,7 @@ type FrameProps = ReviewProps<ChangePlan> & {
 /** Warnings that the page draws elsewhere: in the changes, at the chart, among the hooks and definitions, in the options, or as the loss that a person accepts. */
 const drawn = new Set(['crds', 'definitions', 'definitionsSkipped', 'definitionsDiffer', 'clusterWide', 'wideRights', 'otherNamespaces', 'notJudged', 'notOurs', 'stays', 'hooksSkipped', 'hookObjects', 'hooks', 'noWait', LOSS, 'rollbackDeletesData', 'uninstallDeletesData', 'renders', 'deprecated', 'downgrade', 'otherChart']);
 /** The review of a change that makes a new revision: what stops it, what it does, what happens if it fails, and one way to start it. */
-export function ChangeReview({ facts, options, standing, act, asked, texts = {}, words, failures, bare = false, charts, steps, children, instead, fix, about, more, affected }: FrameProps) {
+export function ChangeReview({ facts, qualifier, options, standing, act, asked, texts = {}, words, failures, bare = false, charts, steps, children, instead, fix, about, more, affected }: FrameProps) {
   const { plan, run, news, making } = standing;
   const { noun, title } = words;
   const { release } = facts;
@@ -118,7 +120,7 @@ export function ChangeReview({ facts, options, standing, act, asked, texts = {},
   const start = { id: 'start', label: startOn(words.start, facts), icon: words.icon, disabledReason: mine ? 'Plan already used' : other ? 'Another run in progress' : stop?.reason ?? holds ?? (act.limit.seconds === undefined ? 'Correct the timeout' : undefined), onSelect: begin } as const;
   const openRun = <Button size="compact" icon="activity" onClick={act.openRun}>Open run</Button>;
   return <>
-    <ViewFrame label={title} header={<><ChangeHeader title={title} crumb={words.crumb} icon={words.icon} facts={facts} act={act} {...(deletes(noun) ? { danger: start } : { primary: start })}
+    <ViewFrame label={title} header={<><ChangeHeader title={title} qualifier={qualifier} crumb={words.crumb} icon={words.icon} facts={facts} act={act} {...(deletes(noun) ? { danger: start } : { primary: start })}
       state={mine ? { role: 'info', label: 'Started' } : other ? { role: 'attention', label: 'Blocked' } : stop ? stop.face : { role: 'info', label: 'Ready' }}
       lines={[...(charts ? [{ text: charts }] : []), ...(plan ? [{ text: words.step ?? revStep(plan.from?.revision, plan.result) }] : facts.head ? [{ text: rev(facts.head.number) }] : [])]} />{steps}</>}>
       <div className={styles.change}><Stack gap={16}>
