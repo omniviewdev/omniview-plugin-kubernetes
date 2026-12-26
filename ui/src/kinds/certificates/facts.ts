@@ -84,10 +84,9 @@ export function useRequestFacts({ pluginID, shown }: KindSectionsInput): KindSec
     rows: [
       // No warning is no claim that there is nothing to fear (a group of the cluster's own may rule it): the empty mark, and nothing moves.
       ...(warnings.length === 0 ? [{ id: WARNINGS[0], label: 'Warning', cell: { kind: 'none' as const, reason: 'No built-in powerful identity; role bindings are not checked' } }] : warnings.map((words, at) => row(WARNINGS[at], 'Warning', words))),
-      // A long list shows its first names, and each on a row of its own once asked for.
-      ...ROWS.flatMap(([id, label]) => (id === 'names' && long
-        ? all ? names.map((name, at) => row(`${id}-${at}`, label, name)) : [row(id, label, names.slice(0, NAMES).join(', '))]
-        : [row(id, label, facts?.[id] ?? missing)])),
+      // A long list shows its first names. Asked for, each stands on a row of its own after everything else: a card holds only so many rows, and what does not fit must be names.
+      ...ROWS.filter(([id]) => !(all && id === 'names')).map(([id, label]) => row(id, label, id === 'names' && long ? names.slice(0, NAMES).join(', ') : facts?.[id] ?? missing)),
+      ...(all ? names.map((name, at) => row(`names-${at}`, 'Alternative names', name)) : []),
     ],
   };
   return { sections: [section] };

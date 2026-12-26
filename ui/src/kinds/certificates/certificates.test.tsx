@@ -119,6 +119,9 @@ describe('a certificate request', () => {
     expect(named()).toEqual({ more: '37 more names', names: [many.slice(0, 3).join(', ')] });
     act(() => { page.result.current.sections[0]!.action!.onSelect(); });
     expect(named()).toEqual({ more: 'Show fewer names', names: many });
+    // A card holds 128 rows: what is opened stands last, so that it pushes nothing else out.
+    const opened = page.result.current.sections[0]!;
+    expect(opened.kind === 'kv' ? opened.rows.map(({ label }) => label).slice(-42, -40) : undefined).toEqual(['Usages', 'Duration']);
     await act(async () => { decided.result.current.commands!.secondary![1]!.onSelect(); });
     await settle();
     expect(JSON.stringify(run.mock.calls[0]![0].request.input)).not.toContain('nameList');

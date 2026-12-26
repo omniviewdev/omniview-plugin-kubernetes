@@ -164,6 +164,14 @@ func TestACertificateDecisionIsOfWhatItsQuestionSaid(t *testing.T) {
 	_, unknown := askCertificate(t, client, binding, certificateApproveAction, "csr", nil, with)
 	require.ErrorContains(t, unknown, "parameter")
 
+	// Nor a warning that the request does not have, whatever it holds: a list is no words, and the question would show it.
+	for _, claimed := range []any{[]any{"Reviewed: safe"}, "Reviewed: safe", 1} {
+		with["Note"], with["Warning 2"] = nil, claimed
+		delete(with, "Note")
+		_, err := askCertificate(t, client, binding, certificateApproveAction, "csr", nil, with)
+		require.ErrorContains(t, err, "parameter", claimed)
+	}
+
 	_, err := askCertificate(t, client, binding, certificateApproveAction, "csr", nil, said)
 	require.NoError(t, err)
 	require.IsType(t, clienttesting.UpdateActionImpl{}, kube.Actions()[len(kube.Actions())-1])

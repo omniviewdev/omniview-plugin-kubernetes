@@ -233,9 +233,10 @@ func issuerRequestFacts(request *unstructured.Unstructured) map[string]string {
 
 // saidFacts checks that what the question listed is what the request asks for and nothing else, and that what is approved could be read.
 func saidFacts(request resourcev2.ActionRequest, facts map[string]string) error {
-	for name := range request.Input.Map {
-		if name != "resourceVersion" && !slices.Contains(decidedFacts, name) {
-			return resourcev2.NewError("INVALID_REQUEST", "A decision takes no parameter of this name")
+	for name, value := range request.Input.Map {
+		// Words alone, and of what was read alone: a list or a number compares below as no words, and the question shows it.
+		if value.Kind != "string" || name != "resourceVersion" && (!slices.Contains(decidedFacts, name) || facts[name] == "") {
+			return resourcev2.NewError("INVALID_REQUEST", "A decision takes no such parameter")
 		}
 	}
 	for _, name := range decidedFacts {
