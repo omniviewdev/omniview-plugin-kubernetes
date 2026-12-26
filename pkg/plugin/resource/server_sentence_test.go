@@ -1,17 +1,12 @@
 package resource
 
 import (
-	"context"
-	"errors"
+	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
-	clienttesting "k8s.io/client-go/testing"
 
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 )
@@ -23,106 +18,151 @@ func said(t *testing.T, err error) *resourcev2.ResourceOperationError {
 	return out
 }
 
-const noRight = `namespaces "default" is forbidden: User "dev@example.com" cannot delete resource "namespaces" in API group "" in the namespace "default"`
+const (
+	noRight         = `namespaces "default" is forbidden: User "dev@example.com" cannot delete resource "namespaces" in API group "" in the namespace "default"`
+	protected       = `namespaces "default" is forbidden: this namespace may not be deleted`
+	webhookRefusal  = `admission webhook "policy.example.com" denied the request: deletions are frozen until Monday`
+	policyRefusal   = `configmaps "web" is forbidden: ValidatingAdmissionPolicy 'no-cm' with binding 'no-cm-binding' denied request: no`
+	staleObject     = `Operation cannot be fulfilled on deployments.apps "web": the object has been modified; please apply your changes to the latest version and try again`
+	grantedTooMuch  = `roles.rbac.authorization.k8s.io "r" is forbidden: user "dev" (groups=["system:authenticated"]) is attempting to grant RBAC permissions not currently held:` + "\n" + `{APIGroups:[""], Resources:["secrets"], Verbs:["get"]}`
+	unknownRule     = `nodes "a" is forbidden: node "b" is not allowed to modify node "a"`
+	overQuota       = `pods "web" is forbidden: exceeded quota: compute, requested: cpu=2, used: cpu=8, limited: cpu=8`
+	overLimit       = `pods "web" is forbidden: [maximum cpu usage per Container is 1, but limit is 2, maximum memory usage per Container is 1Gi, but limit is 2Gi]`
+	closingSpace    = `pods "web" is forbidden: unable to create new content in namespace old because it is being terminated`
+	belowPodSecured = `pods "web" is forbidden: violates PodSecurity "restricted:latest": allowPrivilegeEscalation != false (container "hunter2" must set securityContext.allowPrivilegeEscalation=false)`
+)
 
-// A 403 that is no matter of the person's rights holds whoever sends the request: saying "you do not have permission" of it is false, and the server says why.
+// A 403 that is no matter of the person's rights holds whoever sends the request: saying "you do not have permission" of it is false.
 func TestOnlyARefusalOfARightIsSaidToBeOne(t *testing.T) {
-	rbac := said(t, k8sStatusError(403, noRight))
-	require.Equal(t, "FORBIDDEN", rbac.Code)
-	require.Equal(t, "You do not have permission to perform this resource operation.", rbac.Message)
-	require.NotEmpty(t, rbac.Suggestions)
+	for _, right := range []string{noRight, grantedTooMuch, "access denied by the proxy"} {
+		refused := said(t, k8sStatusError(403, right))
+		require.Equal(t, "FORBIDDEN", refused.Code, right)
+		require.Equal(t, "You do not have permission to perform this resource operation.", refused.Message, right)
+		require.NotEmpty(t, refused.Suggestions, right)
+	}
 
-	for _, sentence := range []string{
-		`namespaces "default" is forbidden: this namespace may not be deleted`,
-		`pods "web" is forbidden: exceeded quota: compute, requested: cpu=2, used: cpu=8, limited: cpu=8`,
-		`admission webhook "policy.example.com" denied the request: deletions are frozen until Monday`,
+	for message, sentence := range map[string]string{
+		protected:       "The cluster says: " + protected,
+		overQuota:       "The cluster says: " + overQuota,
+		overLimit:       "The cluster says: " + overLimit,
+		closingSpace:    "The cluster says: " + closingSpace,
+		belowPodSecured: `The cluster says: pods "web" is forbidden: violates PodSecurity "restricted:latest"`,
+		webhookRefusal:  `Admission webhook "policy.example.com" denied the request.`,
+		policyRefusal:   `Admission policy "no-cm" denied the request.`,
+		unknownRule:     "The cluster refused this request.",
 	} {
-		refused := said(t, k8sStatusError(403, sentence))
-		// Not FORBIDDEN: a host words that class itself, and would show none of the server's sentence.
-		require.Equal(t, "INVALID_REQUEST", refused.Code, sentence)
-		require.Equal(t, "Request refused", refused.Title, sentence)
-		require.Equal(t, sentence, refused.Message)
-		require.Empty(t, refused.Suggestions, sentence)
+		refused := said(t, k8sStatusError(403, message))
+		// Not FORBIDDEN: a host words that class itself, and would show nothing of why.
+		require.Equal(t, "INVALID_REQUEST", refused.Code, message)
+		require.Equal(t, "Request refused", refused.Title, message)
+		require.Equal(t, sentence, refused.Message, message)
+		require.Empty(t, refused.Suggestions, message)
 	}
 }
 
-func TestARefusedAndAConflictingWriteSayWhatTheServerSaid(t *testing.T) {
-	invalid := `Deployment.apps "web" is invalid: spec.replicas: Invalid value: -1: must be greater than or equal to 0`
-	require.Equal(t, invalid, said(t, k8sStatusError(422, invalid)).Message)
-	conflict := `Operation cannot be fulfilled on deployments.apps "web": the object has been modified; please apply your changes to the latest version and try again`
-	refused := said(t, k8sStatusError(409, conflict))
-	require.Equal(t, "CONFLICT", refused.Code)
-	require.Equal(t, conflict, refused.Message)
-
-	long := said(t, k8sStatusError(422, "no:\n\t"+strings.Repeat("é ", 600)+"\x00"))
-	require.LessOrEqual(t, len(long.Message), 512)
-	require.True(t, strings.HasPrefix(long.Message, "no: é é"))
-	require.True(t, strings.HasSuffix(long.Message, "…"))
-	require.Equal(t, "The cluster rejected the resource request.", said(t, k8sStatusError(422, "")).Message)
+func TestAConflictSaysWhatTheAPIServerSays(t *testing.T) {
+	const fixed = "The resource operation conflicts with the current cluster state."
+	for message, sentence := range map[string]string{
+		staleObject:                             "The cluster says: " + staleObject,
+		`deployments.apps "web" already exists`: `The cluster says: deployments.apps "web" already exists`,
+		"Precondition failed: UID in precondition: a, UID in object meta: b": fixed,
+		"the value hunter2 is taken":                                         fixed,
+		webhookRefusal:                                                       `Admission webhook "policy.example.com" denied the request.`,
+	} {
+		refused := said(t, k8sStatusError(409, message))
+		require.Equal(t, "CONFLICT", refused.Code, message)
+		require.Equal(t, sentence, refused.Message, message)
+	}
 }
 
-// A webhook can echo what it was sent.
-func TestASentenceThatMayHoldASecretIsNotRepeated(t *testing.T) {
-	for _, sentence := range []string{
-		`Secret "db" is invalid: data[key]: Invalid value: "hunter2": must be base64`,
-		`admission webhook "w" denied the request: password hunter2 is too short`,
-		`admission webhook "w" denied the request: object {"data":{"key":"aHVudGVyMg=="}}`,
-		`admission webhook "w" denied the request: env DB_URL=postgres://admin:hunter2@db:5432 is not allowed`,
-		`admission webhook "w" denied the request: value Zm9vYmFyYmF6MTIzNDU2Nzg5MEFCQ0RFRkdISUpL is not allowed`,
-		`Deployment.apps "web" is invalid: spec.template: Invalid value: map[string]string{"a":"hunter2"}: not allowed`,
+func invalidAt(causes ...metav1.StatusCause) metav1.Status {
+	return metav1.Status{Code: http.StatusUnprocessableEntity, Reason: metav1.StatusReasonInvalid, Message: "hunter2", Details: &metav1.StatusDetails{Causes: causes}}
+}
+
+// A refused object is told by its places and the kinds of their causes, never by a cause's message, which quotes the value.
+func TestAnInvalidObjectIsToldByItsPlaces(t *testing.T) {
+	status := invalidAt(
+		metav1.StatusCause{Type: metav1.CauseTypeFieldValueInvalid, Field: "spec.replicas", Message: "Invalid value: -1: hunter2"},
+		metav1.StatusCause{Type: metav1.CauseTypeFieldValueRequired, Field: "spec.ports[0].name", Message: "Required value"},
+		metav1.StatusCause{Type: metav1.CauseTypeFieldValueNotSupported, Field: "metadata.labels[app.kubernetes.io/name]"},
+		metav1.StatusCause{Type: metav1.CauseTypeFieldValueInvalid, Field: "data[3f2b8c1e-9a4d-4c2b-8f1e-2d7a6b5c4e3f]"},
+		metav1.StatusCause{Type: metav1.CauseTypeFieldValueInvalid, Field: "stringData.hunter2"},
+		metav1.StatusCause{Type: metav1.CauseTypeFieldValueInvalid, Field: "<nil>", Message: "hunter2"},
+	)
+
+	refused := said(t, k8sStatus(status))
+
+	require.Equal(t, "INVALID_REQUEST", refused.Code)
+	require.Equal(t, "The cluster rejected the resource request: spec.replicas: not valid; spec.ports[0].name: required; metadata.labels[app.kubernetes.io/name]: not one of the allowed values; data: not valid; stringData: not valid.", refused.Message)
+	require.Equal(t, "The cluster rejected the resource request.", said(t, k8sStatus(invalidAt())).Message)
+
+	var many []metav1.StatusCause
+	for i := range 200 {
+		many = append(many, metav1.StatusCause{Type: metav1.CauseTypeFieldValueRequired, Field: "spec.containers[" + strings.Repeat("1", 1+i%9) + "].image"})
+	}
+	require.LessOrEqual(t, len(said(t, k8sStatus(invalidAt(many...))).Message), maxServerSentence)
+}
+
+// What a webhook, a policy, a plugin of the API server or a proxy writes can quote what was sent, in forms that no list of words finds.
+func TestNoTextOfAnothersIsRepeated(t *testing.T) {
+	for _, leak := range []string{
+		"env DB_PWD=hunter2 is not allowed",
+		`object "{\"data\":{\"key\":\"aHVudGVyMg==\"}}" is not allowed`,
+		"env {DB_PWD hunter2 nil} is not allowed",
+		"the key 3f2b8c1e-9a4d-4c2b-8f1e-2d7a6b5c4e3f is not allowed",
 	} {
-		for code, fixed := range map[int32]string{
-			403: "The cluster refused this request.",
-			409: "The resource operation conflicts with the current cluster state.",
-			422: "The cluster rejected the resource request.",
+		for _, message := range []string{
+			leak,
+			`admission webhook "w" denied the request: ` + leak,
+			`pods "web" is forbidden: ValidatingAdmissionPolicy 'p' with binding 'b' denied request: ` + leak,
+			`pods "web" is forbidden: ` + leak,
+			`pods "web" is forbidden: exceeded quota: ` + leak,
+			`pods "web" is forbidden: this namespace may not be deleted ` + leak,
+			`Operation cannot be fulfilled on pods "web": ` + leak,
 		} {
-			refusal := sentence
-			// A 403 is a rule's in this form; any other is taken for a right's, whose sentence is fixed anyway.
-			if code == 403 {
-				refusal = `pods "web" is forbidden: ` + sentence
+			for _, code := range []int32{400, 403, 409, 422} {
+				refused := said(t, k8sStatusError(code, message))
+				for _, value := range []string{"hunter2", "aHVudGVyMg", "3f2b8c1e"} {
+					require.NotContains(t, refused.Message, value, "%d %s", code, message)
+				}
 			}
-			require.Equal(t, fixed, said(t, k8sStatusError(code, refusal)).Message, refusal)
 		}
 	}
 }
 
-// A refusal of a save that names no field of it goes on to the classifier: it is not repeated where it quotes what was typed.
-func TestARefusedPatchThatQuotesWhatWasTypedIsNotRepeated(t *testing.T) {
-	configMaps := schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}
-	typed := resourcev2.Value{Kind: "string", String: "correct-horse"}
-	patch := []resourcev2.FieldChange{{Path: resourcev2.FieldPath{"data", "key"}, Value: &typed}}
-	for reason, repeated := range map[string]bool{"at least one owner is needed": true, "correct-horse is too short": false} {
-		refused := said(t, nativeRefusal(k8sStatusError(422, reason), configMaps, patch))
-		require.Equal(t, repeated, refused.Message == reason, "%q: %q", reason, refused.Message)
-		require.NotContains(t, refused.Message, "correct-horse")
+func TestTheNameOfAWebhookIsCleanedAndBounded(t *testing.T) {
+	refused := said(t, k8sStatusError(403, `admission webhook "a`+"\u202e"+strings.Repeat("b", 4000)+`" denied the request: no`))
+	require.LessOrEqual(t, len(refused.Message), 200)
+	require.Contains(t, refused.Message, `a\u202E`)
+}
+
+// What the HOST reads of a refused delete: it counts these codes as the server's answer that nothing was deleted, and any other as an outcome it does not know.
+func TestAHostReadsARefusedDeleteAsRefused(t *testing.T) {
+	refusals := []string{"FORBIDDEN", "PERMISSION_DENIED", "UNAUTHORIZED", "INVALID_INPUT", "CONFLICT", "NOT_FOUND"}
+	api := newWriteAPI("v1.34.0")
+	h := startWrites(t, api)
+	path := writeDeployments + "/web"
+	api.put(t, path, "apps/v1", "Deployment", deploymentMembers())
+	for name, tc := range map[string]struct {
+		refusal  metav1.Status
+		sentence string
+	}{
+		"a rule":    {metav1.Status{Code: http.StatusForbidden, Reason: metav1.StatusReasonForbidden, Message: protected}, "The cluster says: " + protected},
+		"a webhook": {metav1.Status{Code: http.StatusBadRequest, Reason: metav1.StatusReasonBadRequest, Message: webhookRefusal}, `Admission webhook "policy.example.com" denied the request.`},
+		"invalid":   {invalidAt(metav1.StatusCause{Type: metav1.CauseTypeForbidden, Field: "metadata.finalizers"}), "The cluster rejected the resource request: metadata.finalizers: not valid."},
+		"a right":   {metav1.Status{Code: http.StatusForbidden, Reason: metav1.StatusReasonForbidden, Message: noRight}, "You do not have permission to perform this resource operation."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			api.mu.Lock()
+			api.refuse[path] = tc.refusal
+			api.mu.Unlock()
+			request := h.request(deploymentType, "web", "delete")
+			request.Input = resourcev2.Value{Kind: "null"}
+			_, err := h.client.Mutate(h.ctx, request)
+			var typed *resourcev2.ResourceOperationError
+			require.ErrorAs(t, err, &typed)
+			require.Contains(t, refusals, typed.Code)
+			require.Equal(t, tc.sentence, typed.Message)
+		})
 	}
-}
-
-// A proxy or an authorizer may word a refusal of a right in another way: it is not taken for a rule.
-func TestA403OfAnUnknownFormIsARightsRefusal(t *testing.T) {
-	require.Equal(t, "FORBIDDEN", said(t, k8sStatusError(403, "access denied by the proxy")).Code)
-}
-
-// A webhook that refuses a write of a Secret may quote a value with nothing around it that says what it is.
-func TestARefusedWriteOfASecretRepeatsNothing(t *testing.T) {
-	secrets := schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
-	object := boundaryObject("native-name", "selected")
-	object.SetKind("Secret")
-	backend := boundaryClient()
-	backend.PrependReactor("get", "secrets", func(clienttesting.Action) (bool, runtime.Object, error) {
-		return true, object, nil
-	})
-	backend.PrependReactor("delete", "secrets", func(clienttesting.Action) (bool, runtime.Object, error) {
-		refusal := apierrors.NewForbidden(secrets.GroupResource(), "native-name", errors.New("no"))
-		refusal.ErrStatus.Message = `admission webhook "w" denied the request: value hunter2 is in use`
-		refusal.ErrStatus.Reason = metav1.StatusReasonForbidden
-		return true, nil, refusal
-	})
-	request := boundaryMutation(t, "delete")
-	request.Input = resourcev2.Value{Kind: "null"}
-
-	_, err := NativeMutate(context.Background(), nil, backend, secrets, "Secret", true, []string{"delete"}, request, boundaryRepresentation())
-
-	refused := said(t, err)
-	require.Equal(t, "The cluster refused this request.", refused.Message)
 }

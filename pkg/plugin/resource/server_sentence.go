@@ -1,63 +1,113 @@
 package resource
 
 import (
-	"errors"
 	"regexp"
+	"slices"
 	"strings"
-	"unicode"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/safetext"
 )
 
-// A refusal of a write says why, and the reason is often the whole answer ("this namespace may not be deleted", a quota, a policy of an admission webhook). The
-// server's sentence is shown, cleaned and bounded, unless it may repeat a secret.
+// What a refusal says of why. A cluster's message can quote what was sent, and a webhook, an admission policy or a proxy writes what it likes, so no text of another's
+// is repeated. A webhook and a policy are named; a refused object is told by the places and the kinds of its causes; and the API server's own sentence is repeated only
+// in a known form that holds names and amounts.
 
-// maxServerSentence keeps the sentence, with the mark of its cut, inside what a host shows of a provider's text.
-const maxServerSentence = 500
-
-// ruleRefusal reports whether a 403 is a rule of the cluster that holds for the request whoever sends it: an admission webhook's denial, or "<object> is forbidden:
-// <rule>" where the rule is not the API server's refusal of a right (`User "x" cannot delete resource "y"`). A 403 of any other form is taken for a right's.
-func ruleRefusal(message string) bool {
-	return strings.HasPrefix(message, webhookDenial) || strings.Contains(message, " is forbidden: ") && !strings.Contains(message, ` is forbidden: User "`)
-}
-
-// webhookDenial is how the API server begins the refusal of an admission webhook.
-const webhookDenial = `admission webhook "`
-
-var (
-	// secretLike is what a sentence holds that may quote a secret: the word for one, a header, a key block, a URL with a login, or an object written out whole.
-	secretLike = regexp.MustCompile(`(?i)secret|passw|token|bearer |authorization:|credential|private.?key|api.?key|-----begin|://[^/\s]*@|\{"|map\[`)
-	// opaqueRun is a long run without a break: a key or a hash where it has capitals, small letters and digits, which no name of Kubernetes has.
-	opaqueRun = regexp.MustCompile(`[A-Za-z0-9+/_=-]{32,}`)
+const (
+	// maxServerSentence keeps a sentence inside what a host shows of the reason of a refused delete (300 runes).
+	maxServerSentence = 300
+	maxRefuserName    = 128
+	clusterSays       = "The cluster says: "
+	// invalidObject begins the sentence of a refusal that names places of the object.
+	invalidObject = "The cluster rejected the resource request: "
 )
 
-// unrepeatable marks the refusal of a write of an object that a read does not send whole (a Secret): none of the cluster's words are repeated, since a webhook may
-// quote a value with nothing around it that says what it is.
-type unrepeatable struct{ error }
+var (
+	// knownForbidden is the API server's own rules of a 403 whose words are names and amounts: a protected or a closing namespace, a quota, a limit range.
+	knownForbidden = regexp.MustCompile(`^[\w.-]+ "[\w.:-]*" is forbidden: (?:this namespace may not be deleted|unable to create new content in namespace [\w-]+ because it is being terminated|exceeded quota: [\w.-]+, requested: [\w.,=/-]+, used: [\w.,=/-]+, limited: [\w.,=/-]+|failed quota: [\w.-]+: must specify [\w.,;:/ -]+|\[?(?:minimum|maximum) [\w./-]+ usage per [A-Za-z]+ is [\w.,;:/ \[\]-]+)$`)
+	// podSecurity is the level a Pod does not meet. What follows it quotes the Pod, so it is left out.
+	podSecurity = regexp.MustCompile(`^[\w.-]+ "[\w.:-]*" is forbidden: violates PodSecurity "[a-z]+:[\w.]+"`)
+	// knownConflict is the API server's own sentences of a 409.
+	knownConflict = regexp.MustCompile(`^(?:Operation cannot be fulfilled on [\w.-]+ "[\w.:-]*": (?:the object has been modified; please apply your changes to the latest version and try again|[Tt]he system is ensuring all content is removed from this namespace\.\s+Upon completion, this namespace will automatically be purged by the system\.)|(?:object is being deleted: )?[\w.-]+ "[\w.:-]*" already exists)$`)
+	// pathSegment is a member's name as a path can say it.
+	pathSegment = regexp.MustCompile(`^[\w./-]{1,63}$`)
+)
 
-func (u unrepeatable) Unwrap() error { return u.error }
-
-// serverSentence is the server's own sentence for a refusal, or fixed where it has none that may be repeated.
-func serverSentence(err error, message, fixed string) string {
-	if errors.As(err, new(unrepeatable)) || secretLike.MatchString(message) || holdsKey(opaqueRun.FindAllString(message, -1)) {
-		return fixed
+// refuser is the sentence that names the webhook or the policy that denied the request.
+func refuser(message string) (string, bool) {
+	kind, name, ok := diag.AdmissionRefusal(message)
+	if !ok {
+		return "", false
 	}
-	sentence := safetext.Printable(strings.Join(strings.Fields(message), " "))
-	switch {
-	case sentence == "":
-		return fixed
-	case len(sentence) > maxServerSentence:
-		return safetext.Limit(sentence, maxServerSentence) + "…"
-	}
-	return sentence
+	return "Admission " + kind + ` "` + safetext.Limit(safetext.Printable(name), maxRefuserName) + `" denied the request.`, true
 }
 
-// holdsKey reports whether one of the runs has capitals, small letters and digits.
-func holdsKey(runs []string) bool {
-	for _, run := range runs {
-		if strings.ContainsFunc(run, unicode.IsUpper) && strings.ContainsFunc(run, unicode.IsLower) && strings.ContainsFunc(run, unicode.IsDigit) {
-			return true
+// ownSentence is the sentence of a refusal with this message: who denied it, or the API server's own words where known finds them, or fixed.
+func ownSentence(message, fixed string, known ...*regexp.Regexp) string {
+	if said, ok := refuser(message); ok {
+		return said
+	}
+	for _, form := range known {
+		if found := form.FindString(message); found != "" {
+			said := clusterSays + safetext.Printable(strings.Join(strings.Fields(found), " "))
+			if len(said) > maxServerSentence {
+				return safetext.Limit(said, maxServerSentence-len("…")) + "…"
+			}
+			return said
 		}
 	}
-	return false
+	return fixed
+}
+
+// invalidSentence says which places the server refused and what kind of refusal each is, in this plugin's words. No cause's message is read into it: it quotes the value.
+func invalidSentence(details *metav1.StatusDetails) string {
+	var said []string
+	length := len(invalidObject)
+	if details != nil {
+		for _, cause := range details.Causes {
+			path := shownPath(cause.Field)
+			if path == "" {
+				continue
+			}
+			place := path + ": " + refusalReason(cause)
+			if slices.Contains(said, place) {
+				continue
+			}
+			if length+len(place)+len("; ") > maxServerSentence {
+				break
+			}
+			length += len(place) + len("; ")
+			said = append(said, place)
+		}
+	}
+	if len(said) == 0 {
+		return clusterRejected
+	}
+	return invalidObject + strings.Join(said, "; ") + "."
+}
+
+// shownPath is a cause's place as a sentence says it. The keys of a map that holds values (a Secret's or a ConfigMap's data) are not named: a key of it can be as
+// secret as its value. A segment that is no member's name ends the path before it.
+func shownPath(field string) string {
+	var said strings.Builder
+	for _, segment := range causePath(field) {
+		if !pathSegment.MatchString(segment) {
+			break
+		}
+		switch {
+		case strings.Trim(segment, "0123456789") == "" || strings.ContainsAny(segment, "./"):
+			said.WriteString("[" + segment + "]")
+		default:
+			if said.Len() > 0 {
+				said.WriteByte('.')
+			}
+			said.WriteString(segment)
+		}
+		if segment == "data" || segment == "stringData" || segment == "binaryData" || segment == "tokens" {
+			break
+		}
+	}
+	return said.String()
 }

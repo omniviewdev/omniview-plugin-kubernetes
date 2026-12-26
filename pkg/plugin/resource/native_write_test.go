@@ -309,6 +309,13 @@ func (api *writeAPI) hook(t *testing.T) func(http.ResponseWriter, *http.Request)
 				api.objects[path], err = json.Marshal(object)
 				assert.NoError(t, err)
 			}
+		case http.MethodDelete:
+			if refusal, refused := api.refuse[path]; refused {
+				fail(refusal)
+				return true
+			}
+			delete(api.objects, path)
+			answer(http.StatusOK, json.RawMessage(stored))
 		case http.MethodPut, http.MethodPost:
 			dryRun := r.URL.Query().Get("dryRun") == metav1.DryRunAll &&
 				!slices.ContainsFunc(api.ignoresDryRun, func(prefix string) bool { return strings.HasPrefix(path, prefix) })

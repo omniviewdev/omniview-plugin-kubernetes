@@ -480,7 +480,7 @@ func TestDrainTimeoutHasLimits(t *testing.T) {
 		if action.ID == "drain" {
 			require.JSONEq(t, "600", string(action.ParamsSchema.Properties["timeoutSeconds"].Default))
 			require.Greater(t, action.DeadlineSeconds, uint32(21000), "the drain says itself that its time is over")
-			require.Equal(t, "Cordons the node and evicts its pods: workloads can stop and emptyDir data can be lost. Force ignores disruption budgets. An evicted pod without an owner does not come back.", action.Confirmation.Message)
+			require.Equal(t, "Cordons the node and evicts its pods: workloads can stop. With Delete emptyDir data on, the data in the pods' emptyDir volumes is lost. Force ignores disruption budgets. An evicted pod without an owner does not come back.", action.Confirmation.Message)
 			require.Equal(t, []any{sdkaction.EffectDestructive, sdkaction.CancellationStop}, []any{action.Effect, action.Cancellation})
 		}
 	}
