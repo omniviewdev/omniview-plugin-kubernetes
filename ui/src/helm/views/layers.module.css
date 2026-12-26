@@ -1,5 +1,7 @@
 @layer ov.plugin {
   .scroll {
+    /* WebKit follows a card that goes to the top. */
+    overflow-anchor: none;
     overflow: auto;
     block-size: 100%;
     container-type: inline-size;

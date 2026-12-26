@@ -34,14 +34,14 @@ const VIEWS = [{ value: 'source', label: 'YAML' }, { value: 'review', label: 'Re
 
 type Feedback = { readonly icon: IconName; readonly label: string };
 type Mode = Feedback & { readonly cue: string; readonly detail?: string };
-type Notice = Feedback & { readonly detail: string; readonly brief?: string | undefined };
+type Notice = Feedback & { readonly detail: string; readonly brief?: string | undefined; readonly bare?: true | undefined; readonly moved?: true | undefined };
 
 const LIVE: Mode = { icon: 'activity', label: 'Live source', cue: 'Live' };
 /** The source of a page that does not follow its object (`reread`). */
 const LAST_READ: Mode = { icon: 'eye', label: 'Last read source', cue: 'Last read' };
 const DRAFT: Mode = { icon: 'pencil', label: 'Local draft', cue: 'Draft', detail: 'Closing this tab or reloading the plugin discards the draft.' };
 const READ_ONLY: Mode = { icon: 'eye', label: 'Read-only source', cue: 'Read-only' };
-const SAVING: Notice = { icon: 'loader-circle', label: 'Saving', detail: 'Waiting for Omniview to confirm and save.' };
+const SAVING: Notice = { icon: 'loader-circle', label: 'Saving', detail: 'Saving' };
 const NO_CHANGES = 'There are no draft changes.';
 
 type ResetIntent = {
@@ -64,7 +64,7 @@ function resetProblem(intent: ResetIntent, draft: ResourceDraft | undefined, cur
 }
 
 /** What a person must read to go on, under the editor: why it is only read, a save that did not happen, a check that failed. */
-function Reason({ notice: { icon, label, detail, brief }, actions }: { readonly notice: Notice; readonly actions: ReactNode }) {
+function Reason({ notice: { icon, label, detail, brief, bare }, actions }: { readonly notice: Notice; readonly actions: ReactNode }) {
   const [open, setOpen] = useState(false);
   const short = icon === 'lock' ? detail : line(brief ?? detail);
   return (
@@ -72,7 +72,7 @@ function Reason({ notice: { icon, label, detail, brief }, actions }: { readonly 
       <Warning
         tone={icon === 'status-error' ? 'error' : icon === 'status-warning' ? 'warning' : 'info'}
         icon={icon}
-        title={label}
+        title={bare === true ? undefined : label}
         actions={actions}
         details={short === detail ? undefined : { label: 'More', text: detail, open, onOpenChange: setOpen }}
       >
@@ -132,7 +132,7 @@ function GuardedEditor(props: Props) {
 type WorkspaceProps = Props & {
   /** Why the object is only read, in words. */
   readonly locked: string | undefined;
-  /** What the person should know before a change, said above the editor and asked again before a save. */
+  /** What the person should know before a change, said above the editor. */
   readonly warning: string | undefined;
 };
 
@@ -158,7 +158,6 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   // The comparison with the latest is asked for one draft: it ends with that draft, saved or undone, and with a view that is chosen.
   if (againstLatest && draft === undefined) setAgainstLatest(false);
   const [resetting, setResetting] = useState<ResetIntent>();
-  const [confirming, setConfirming] = useState(false);
   const live = useMemo(() => observed !== undefined && manifest === undefined && canDraftSource(observed.record, identity) ? observed : undefined, [observed, manifest, identity]);
   const witness = live === undefined ? undefined : extensionRootOf(live);
   const current = live?.record;
@@ -259,7 +258,7 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
       store.write({ ...existing, check: checkResourceSource(existing.text, existing.baseline, identity) });
     }
   };
-  const send = () => {
+  const save = () => {
     if (live === undefined || saveReason !== undefined) return;
     void saveDraft(pluginID, store, live, witness, identity).then(() => {
       const came = store.readSave();
@@ -271,12 +270,6 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
       setAgainstLatest(false);
       return reread?.();
     });
-  };
-  // The host's own question cannot say the warning, so it is asked here first.
-  const save = () => {
-    if (saveReason !== undefined) return;
-    if (warning === undefined) send();
-    else setConfirming(true);
   };
   const reset = () => {
     if (resetting === undefined) return;
@@ -354,6 +347,14 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   // In the lane of the editor's commands. The state grows toward the start, so that no command moves when it changes.
   const commands = manifest !== undefined ? ownership.picker : (
     <>
+      {/* Commands that come and go stand before the state, which grows toward the start: neither it nor a command after it moves. */}
+      {waiting === undefined ? null : (
+        <IconButton variant="ghost" icon="eye" label="Show stored object" {...tip('Show stored object')} onClick={() => { store.writeSave({ ...waiting, revision: undefined }); }} />
+      )}
+      {saveState?.kind === 'pending' ? <IconButton variant="ghost" icon="close" label="Cancel save" {...tip('Cancel save')} onClick={() => {
+        refocus.current = true;
+        saveState.cancel();
+      }} /> : null}
       <div className={styles.feedback}>
         <span
           className={styles.indicator}
@@ -372,13 +373,6 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
           {notice === undefined ? stateLabel : `${feedbackLabel}. ${notice.detail}`}
         </span>
       </div>
-      {waiting === undefined ? null : (
-        <IconButton variant="ghost" icon="eye" label="Show stored object" {...tip('Show stored object')} onClick={() => { store.writeSave({ ...waiting, revision: undefined }); }} />
-      )}
-      {saveState?.kind === 'pending' ? <IconButton variant="ghost" icon="close" label="Cancel save" {...tip('Cancel save')} onClick={() => {
-        refocus.current = true;
-        saveState.cancel();
-      }} /> : null}
       {ownership.picker}
       {narrow ? (
         <>
@@ -463,8 +457,20 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
         ) : null}
       </EditorWorkspace>
       {printed === undefined ? null : <Reason notice={printed} actions={saveState?.kind !== 'kept' ? undefined : <>
+        {saveState.moved !== true ? null : <>
+          <Button size="compact" onClick={() => {
+            setView('review');
+            setAgainstLatest(true);
+          }}>Compare</Button>
+          <Button size="compact" disabledReason={saveReason} onClick={save}>Keep mine</Button>
+        </>}
         {saveState.conflicts?.map((conflict) => (
-          <Button key={conflict.pointer} size="compact" onClick={() => { keepMine(store, conflict); }}>{`Keep my value: ${conflict.pointer}`}</Button>
+          <Button key={conflict.pointer} size="compact" onClick={() => {
+            keepMine(store, conflict);
+            // What is written over is seen: the comparison with the latest.
+            setView('review');
+            setAgainstLatest(true);
+          }}>{`Keep my value: ${conflict.pointer}`}</Button>
         ))}
         {saveState.offersStored !== true || live === undefined ? null : (
           <Button size="compact" onClick={() => {
@@ -474,21 +480,6 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
           }}>Show stored object</Button>
         )}
       </>} />}
-      {!confirming || warning === undefined ? null : (
-        <ConfirmDialog
-          title="Save changes"
-          icon="arrow-up-from-line"
-          subject={subject}
-          tier="plain"
-          message={warning}
-          confirmLabel="Save"
-          onConfirm={() => {
-            setConfirming(false);
-            send();
-          }}
-          onCancel={() => { setConfirming(false); }}
-        />
-      )}
       {resetting === undefined ? null : (
         <ConfirmDialog
           title="Discard draft"

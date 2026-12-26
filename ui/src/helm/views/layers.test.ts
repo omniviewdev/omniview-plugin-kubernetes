@@ -1,6 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
-import { reachOf, routeOf, type Box } from './layers';
+import { reachOf, routeOf, shiftOf, type Box } from './layers';
+
+it('keeps the place of the cards that a person sees, whatever goes to the top', () => {
+  const at = (...ids: string[]) => new Map(ids.map((id, i) => [id, i * 86]));
+  const before = at('a', 'b', 'c', 'd', 'e', 'f', 'g');
+  // `d` is on the screen and goes up: the others stay where they are. Another one from below goes up: they go down with it.
+  expect(shiftOf(before, at('d', 'a', 'b', 'c', 'e', 'f', 'g'), 300, 300)).toBe(0);
+  expect(shiftOf(before, at('d', 'a', 'b', 'c', 'e', 'f', 'g'), 100, 200)).toBe(86);
+  expect(shiftOf(before, at('g', 'a', 'b', 'c', 'd', 'e', 'f'), 200, 300)).toBe(86);
+  expect(shiftOf(before, at('new', 'a', 'b', 'c', 'd', 'e', 'f', 'g'), 200, 300)).toBe(86);
+  // Nothing that was seen is left, or nothing moved.
+  expect(shiftOf(before, at('x', 'y'), 200, 200)).toBe(0);
+  expect(shiftOf(before, before, 200, 200)).toBe(0);
+});
 
 it('reaches both ways from a card in a circle', () => {
   const lines = [['a', 'b'], ['b', 'c'], ['c', 'a'], ['d', 'c'], ['x', 'y']].map(([from, to]) => ({ id: `${from}>${to}`, from: from!, to: to! }));

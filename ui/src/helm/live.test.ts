@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { liveOf } from './live';
-import { valueOf } from './views/facts';
+import { liveOf, managerIn } from './live';
+import { managerLine, managerWord, strayLine, toolOf, valueOf } from './views/facts';
 
 // The answer of the followed read, as the backend writes it: what the workloads made, what is behind the Services, and which part gave no answer.
 
@@ -77,12 +77,19 @@ describe('the path of a release', () => {
 
   it('says why a connection carries nothing, and what others run behind a Service', () => {
     const live = answer(objects, {
-      services: listed(item(known({ ready: 1, notReady: 1, pods: [] }), { workloads: [web], noPort: ['metrics'], others: [{ kind: 'Deployment', name: 'canary', uid: 'c', claimedBy: 'edge/canary', pods: 1, ready: 0 }] })),
+      services: listed(item(known({ ready: 1, notReady: 1, pods: [] }), { workloads: [web], noPort: [{ port: 'metrics', pods: 1, of: 2, names: ['gone-from-the-answer'] }], others: [{ kind: 'Deployment', name: 'canary', uid: 'c', claimedBy: 'edge/canary', pods: 1, ready: 0 }] })),
       ingresses: listed({ name: 'front', namespace: 'shop', claimedBy: 'shop/gateway', hosts: ['a.example'], services: ['web'], rules: [{ index: 0, service: 'web', port: 80, there: true }, { index: 1, service: 'web', port: 8081, there: true, noPort: true }], addresses: 1 }),
     });
-    expect(pathOf(live)?.map(({ to, field, fault }) => [to, field, fault])).toEqual([[web, 'spec.selector', 'Port metrics missing'], ['apps/Deployment//canary', 'spec.selector', undefined], ['/Service//web', 'spec.rules[1]', 'Port 8081 missing']]);
+    expect(pathOf(live)?.map(({ to, field, fault }) => [to, field, fault])).toEqual([[web, 'spec.selector', 'Port metrics missing · 1 of 2 Pods'], ['apps/Deployment//canary', 'spec.selector', undefined], ['/Service//web', 'spec.rules[1]', 'Port 8081 missing']]);
     expect(live.neighbours.find(({ ref }) => ref.name === 'canary')).toMatchObject({ of: 'edge/canary', live: { value: { state: { role: 'attention', label: '0/1 ready here' } } } });
     expect(live.objects.get('/Service//web')).toMatchObject({ value: { others: 1 } });
+  });
+
+  it('blames of two workloads behind a Service the one whose Pods lack the port', () => {
+    const both = [...objects, workload('Deployment', 'side', known({ total: 1, ready: 1, more: 0, items: [pod('side-1-a')] }))], side = 'apps/Deployment//side';
+    const faults = (names: readonly string[], pods: number) => pathOf(answer(both, { services: listed(item(known({ ready: 2, notReady: 0, pods: [] }), { workloads: [side, web], noPort: [{ port: 'web', pods, of: 2, names }] })) })).map(({ to, fault }) => [to, fault]);
+    expect(faults(['side-1-a'], 1)).toEqual([[side, 'Port web missing · 1 of 2 Pods'], [web, undefined]]);
+    expect(faults(['side-1-a', 'web-1-a'], 2)).toEqual([[side, 'Port web missing'], [web, 'Port web missing']]);
   });
 
   it('comes from an Ingress of another release, which is no object of this one', () => {
@@ -189,5 +196,34 @@ describe('what the answer says of its own edges', () => {
     const stored = { name: 'web', namespace: 'flux-system', installedIn: 'shop' };
     const live = liveOf({ revision: 3, at: '2026-12-23T19:10:00Z', health: known({ word: 'ready', failing: [] }), objects: [workload('Deployment', 'web', known({ total: 1, ready: 1, more: 0, items: [pod('web-1-a')] }))] }, stored, false)!;
     expect(live.made[0]?.ref.namespace).toBeUndefined();
+  });
+});
+
+describe('who manages a release', () => {
+  const by = (...items: unknown[]) => managerIn({ state: 'known', manager: { items, more: 0, of: 10 } });
+  const flux = { tool: 'flux', kind: 'HelmRelease', namespace: 'apps', name: 'checkout', objects: 9 };
+
+  it('is the tool that marked most of them, and both where two did', () => {
+    const argo = { tool: 'argo', kind: 'Application', name: 'shop', objects: 10 };
+    expect(managerLine(by(flux))).toBe('Flux apps/checkout');
+    expect(toolOf(by(flux))?.object.kind).toBe('HelmRelease');
+    expect(managerLine(by(argo, flux))).toBe('Argo CD shop and Flux apps/checkout');
+    // Nobody can say which of the two takes a change back, so nothing is decided on it.
+    expect(toolOf(by(argo, flux))).toBeUndefined();
+  });
+
+  it('is nobody where one stray label names a tool, and the label is told with how many have it', () => {
+    const stray = by({ tool: 'argo', kind: 'Application', name: 'copied', objects: 1 });
+    expect(managerLine(stray)).toBeUndefined();
+    expect(managerWord(stray)).toBe('None found');
+    expect(strayLine(stray)).toBe('Argo CD copied on 1 of 10 objects');
+    expect(managerLine(by({ ...flux, objects: 5 }))).toBeUndefined();
+  });
+
+  it('is nobody only where somebody looked', () => {
+    expect(by()).toEqual({ state: 'known', value: { tools: [], stray: [], of: 10 } });
+    expect(managerIn({ state: 'known' }).state).toBe('unknown');
+    // A tool that this version does not know is not taken for one that it does.
+    expect(by({ ...flux, tool: 'other' })).toEqual(by());
   });
 });

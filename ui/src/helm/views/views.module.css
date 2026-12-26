@@ -195,6 +195,43 @@
     margin-inline-start: calc(-1 * var(--ov-spacing-8));
   }
 
+  /* The arrow, the logo and the name, as in a tree. */
+  .fold {
+    display: inline-flex;
+    box-sizing: border-box;
+    align-items: center;
+    gap: var(--ov-spacing-4);
+    min-inline-size: 0;
+    block-size: 24px;
+    margin: 0;
+    padding: 0 var(--ov-spacing-8);
+    border: 0;
+    border-radius: var(--ov-radius-control);
+    background-color: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: default;
+  }
+
+  .fold > span:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .fold:hover {
+    background-color: var(--ov-hover-toolbar);
+  }
+
+  .fold:active {
+    background-color: var(--ov-pressed);
+  }
+
+  .fold:focus-visible {
+    outline: 2px solid var(--ov-focus-ring);
+    outline-offset: -2px;
+  }
+
   /* The box of a row alone: its words name it, and the row shows them already. */
   .box {
     display: block;

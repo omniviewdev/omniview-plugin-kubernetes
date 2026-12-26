@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import type { Edge, ObjectRef, ReleaseFacts } from './facts';
 import { LayerCard } from './layerCard';
 import { Layers, reachOf, type Lane } from './layers';
+import { ObjectMark } from './objectMark';
 import { glyphOf } from './objects';
 import { Word } from './parts';
 import { laneNames, pathOf, type PathLane, type PathMap, type PathNode, type Pip } from './path';
@@ -19,7 +20,7 @@ const Pips = ({ pods, count, selected, onSelect }: { readonly pods: readonly Pip
   {count && <span className={styles.count}>{count}</span>}
 </div>;
 const Card = ({ node: { ref, pods, count, ...node }, facts: { connection }, selected, onSelect }: { readonly node: PathNode; readonly facts: ReleaseFacts; readonly selected: string | undefined; readonly onSelect: (id: string) => void }) =>
-  <LayerCard mark={<ResourceGlyph {...glyphOf(connection, ref)} decorative />} title={node.title} lines={node.lines} tone={node.tone} state={node.state} of={node.of}>
+  <LayerCard mark={<ObjectMark connection={connection} of={ref} />} title={node.title} lines={node.lines} tone={node.tone} state={node.state} of={node.of}>
     {(pods || count) && <Pips pods={pods ?? []} count={count} selected={selected} onSelect={onSelect} />}
   </LayerCard>;
 

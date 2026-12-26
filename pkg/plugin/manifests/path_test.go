@@ -271,21 +271,25 @@ func TestAPortThatIsNotThereIsTold(t *testing.T) {
 		slice("web-1", true, "web")
 		p.open(t.Context())
 		defer p.session.Close()
-		got := p.says(t, `"noPort":["admin"]`, `{"index":2,"noPort":true,"paths":1,"port":8081,`, `{"index":3,"noPort":true,"paths":1,"port":"http",`)
+		lacks := func(of int, names ...string) string {
+			return fmt.Sprintf(`"noPort":[{"names":["%s"],"of":%d,"pods":%d,"port":"admin"}]`, strings.Join(names, `","`), of, len(names))
+		}
+		got := p.says(t, lacks(1, "web-1"), `{"index":2,"noPort":true,"paths":1,"port":8081,`, `{"index":3,"noPort":true,"paths":1,"port":"http",`)
 		if n := strings.Count(got, `"noPort":true`); n != 2 {
 			t.Errorf("%d rules lead to no port: %s", n, got)
 		}
-		// One ready Pod of several is enough. One that is not ready does not count, and says nothing against it.
+		// One that is not ready does not count, and says nothing against it.
 		slice("web-2", false, "web", "admin")
-		p.says(t, `"noPort":["admin"]`, `"notReady":1`)
+		p.says(t, lacks(1, "web-1"), `"notReady":1`)
+		// Of two workloads one can have the port, and the other not.
 		slice("web-2", true, "web", "admin")
-		p.says(t, `"noPort":[]`, `"notReady":0`)
+		p.says(t, lacks(2, "web-1"), `"notReady":0`)
+		slice("web-1", true, "web", "admin")
+		p.says(t, `"noPort":[]`)
 		// Where none is ready, the ones that are not say it.
 		slice("web-1", false, "web")
 		slice("web-2", false, "web")
-		p.says(t, `"noPort":["admin"]`, `"notReady":2`)
-		slice("web-2", false, "web", "admin")
-		p.says(t, `"noPort":[]`, `"notReady":2`)
+		p.says(t, lacks(2, "web-1", "web-2"), `"notReady":2`)
 		// Without a Pod nobody can say it.
 		p.server.Object("/apis/discovery.k8s.io/v1/namespaces/shop/endpointslices/web-1", nil)
 		p.server.Object("/apis/discovery.k8s.io/v1/namespaces/shop/endpointslices/web-2", nil)
@@ -430,10 +434,10 @@ func TestAHostWithItsNamespaceIsLookedForThere(t *testing.T) {
 func TestAHostOfTwoPartsIsUnreadWhereNobodyKnowsTheNamespaces(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := newPath(t, "")
-		p.put("Deployment", "web", "", deployment("web", container(variable("DB_HOST", "db.prod"), variable("MAIL_HOST", "example.com"))))
+		p.put("Deployment", "web", "", deployment("web", container(variable("DB_HOST", "db.prod"), variable("MAIL_HOST", "example.com"), variable("SITE", "https://docs.org"), variable("API", "https://api.payments"))))
 		p.open(t.Context())
 		defer p.session.Close()
-		p.says(t, `"unreadServices":2`)
+		p.says(t, `"unreadServices":3`)
 	})
 }
 

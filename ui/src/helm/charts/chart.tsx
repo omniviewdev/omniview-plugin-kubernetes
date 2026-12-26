@@ -1,6 +1,7 @@
 import { EmptyState, Field, LoadingBody, PageHeader, RichSelect, Stack, TabPanel, Tabs, Text, TextInput, tip, ViewFrame, WorkspaceToolbar, type LinkTarget } from '@omniviewdev/kit';
 import { useState, type ReactNode } from 'react';
 
+import { CHART_VISUAL, lookOf, useChartVisual } from '../look';
 import { versionFault } from '../views/choice';
 import type { Params } from '../views/facts';
 import { age } from '../views/words';
@@ -9,7 +10,7 @@ import type { Answer, Asking } from './ask';
 import styles from './charts.module.css';
 import { Files } from './files';
 import { Crds, Dependencies, Images } from './lists';
-import { isMasked, sourceLabel, stateWords, type ChartVersions, type Contents, type InstalledRelease } from './model';
+import { isMasked, isRegistry, sourceLabel, stateWords, type ChartVersions, type Contents, type InstalledRelease } from './model';
 import { Fault, KubeFit, Waiting } from './parts';
 import { Readme } from './readme';
 import type { ChartTab } from './shows';
@@ -61,6 +62,8 @@ function VersionBar({ version, listing, reading, act }: Pick<ViewProps, 'version
 export function ChartView({ chart, version, listing, reading, now, tab, params, plugin, charts, cluster, act }: ViewProps) {
   const contents = reading?.state === 'ready' ? reading.value : undefined, versions = listing?.state === 'ready' ? listing.value : undefined, own = versions?.items.find(item => item.version === version);
   const [copied, say] = useState<{ readonly version: string; readonly word: string }>();
+  // A registry lists versions and says nothing of the chart, so there its package alone answers.
+  const visual = useChartVisual(lookOf(chart.name, versions?.state === 'ready' && !isRegistry(chart.source) ? versions : undefined, contents));
   const { source, name } = chart, asking: Asking = { plugin, charts, chart, version, digest: contents?.digest, readAgain: act.readAgain };
   const templates = contents?.files.filter(({ kind }) => kind === 'template' || kind === 'notes').length;
   const strip = <Tabs id="chart" label={`Sections of ${name}`} selected={tab} onSelect={next => { act.at({ tab: next === 'readme' ? undefined : next }); }} tabs={[
@@ -89,7 +92,7 @@ export function ChartView({ chart, version, listing, reading, now, tab, params, 
   if (!source || !name) return <EmptyState icon="archive" title="No chart chosen" action={{ label: 'Open catalog', onSelect: () => { act.openCatalog(); } }} />;
   const library = contents?.library === true;
   return <ViewFrame label={`Chart ${name}`} resetKey={tab} fill={tab === 'versions' ? !params.from && (versions?.items.length ?? 0) > 0 : (tab === 'values' || tab === 'templates') && contents !== undefined} tabs={strip} header={<Stack gap={12}>
-    <PageHeader title={name} tile={{ icon: 'archive', tone: 'blue' }} path={[{ label: 'Chart catalog', onSelect: () => { act.openCatalog(); } }, { label, onSelect: () => { act.openCatalog({ source }); } }, { label: name }]}
+    <PageHeader title={name} tile={{ icon: 'archive', tone: 'blue', type: CHART_VISUAL, visual, marked: true }} path={[{ label: 'Chart catalog', onSelect: () => { act.openCatalog(); } }, { label, onSelect: () => { act.openCatalog({ source }); } }, { label: name }]}
       state={contents?.deprecated || own?.deprecated ? { role: 'attention', label: 'Deprecated' } : undefined}
       facts={[{ text: label, icon: 'database' }, ...(contents?.app ?? own?.app ? [{ text: `App ${contents?.app ?? own?.app}` }] : []), ...(library ? [{ text: 'Library' }] : []), ...(own?.created ? [{ text: `${age(own.created, now)} old`, icon: 'clock' as const }] : [])]}
       commands={{ primary: { id: 'install', label: 'Install…', icon: 'plus', disabledReason: library ? 'Library chart' : !contents ? 'Chart not read' : undefined, onSelect: act.install },

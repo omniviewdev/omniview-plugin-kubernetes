@@ -1143,9 +1143,12 @@ func TestNodeResourcer_Drain_ErrorsNeverComplete(t *testing.T) {
 func TestNodeResourcer_Drain_RejectsUnsafeEmptyDirAndInvalidInput(t *testing.T) {
 	pod := testPodOnNode("app", "default", "worker")
 	pod.Spec.Volumes = []corev1.Volume{{Name: "data", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}}
-	cs := newNodeClientSet(testNode("worker"), pod)
-	err := newTestNodeResourcer().StreamAction(context.Background(), cs, workloadActionRequest("drain", "worker", "", map[string]interface{}{"deleteEmptyDirData": false}), make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 32))
-	require.ErrorContains(t, err, "emptyDir")
+	other := testPodOnNode("cache", "default", "worker")
+	other.Spec.Volumes = pod.Spec.Volumes
+	cs := newNodeClientSet(testNode("worker"), pod, other)
+	// Nothing is said of the data: it is kept unless the person asks for it to go.
+	err := newTestNodeResourcer().StreamAction(context.Background(), cs, workloadActionRequest("drain", "worker", "", map[string]interface{}{}), make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 32))
+	require.ErrorContains(t, err, "default/app, default/cache keep data in an emptyDir")
 	for _, action := range cs.KubeClient.(*fake.Clientset).Actions() {
 		require.NotEqual(t, "eviction", action.GetSubresource())
 	}

@@ -1,4 +1,4 @@
-import { Chip, DataTable, EmptyState, KeyValue, LoadingBody, ResourceGlyph, SectionCard, SegmentedControl, Text, type DataTableColumn } from '@omniviewdev/kit';
+import { Chip, DataTable, EmptyState, KeyValue, LoadingBody, SectionCard, SegmentedControl, Text, type DataTableColumn } from '@omniviewdev/kit';
 import { useMemo, useState } from 'react';
 
 import { laneNames, mapOf, objectIn, totalsOf, wordOf, type Affected as Answer, type AffectedLane, type AffectedNode, type Effect, type EffectKind } from './affecting';
@@ -6,7 +6,8 @@ import { Mark } from './changing';
 import { nameOf, valueOf, whyNot, type ChangeFacts, type Known } from './facts';
 import { LayerCard, saidOf } from './layerCard';
 import { Layers, reachOf, type Lane } from './layers';
-import { glyphOf, titleOf } from './objects';
+import { ObjectMark } from './objectMark';
+import { titleOf } from './objects';
 import { titleIn, type ChangePlan } from './operations';
 import { Marks, Unknown, Word } from './parts';
 import { LISTED_FROM } from './path';
@@ -52,7 +53,7 @@ function Found({ plan, facts: { connection, release }, found }: { readonly plan:
     {map.nodes.size > 0 && (listed ? <EffectList effects={only ? effects.filter(({ kind }) => kind === only) : effects} unread={only ? [] : unread} /> : <div className={styles.affected}>
       <Layers label="What the change affects" lanes={lanes} strands={map.strands} lines={map.lines} selected={card} choice={selected} strong={strong} nameOf={at => spoken(map.nodes.get(at)!)}
         onSelect={next => { setOnly(undefined); select(next === selected ? undefined : next); }}
-        card={at => { const { ref, change, ...node } = map.nodes.get(at)!; return <LayerCard mark={<>{change && <Mark object={change} />}<ResourceGlyph {...glyphOf(connection, ref)} decorative /></>} title={node.title} lines={node.lines} tone={node.tone} state={node.state} of={node.of} />; }} />
+        card={at => { const { ref, change, ...node } = map.nodes.get(at)!; return <LayerCard mark={<>{change && <Mark object={change} />}<ObjectMark connection={connection} of={ref} /></>} title={node.title} lines={node.lines} tone={node.tone} state={node.state} of={node.of} />; }} />
     </div>)}
     {!listed && about.length > 0 && <div className={styles.effects}><KeyValue labelWidth={160} rows={about} /></div>}
   </SectionCard>;

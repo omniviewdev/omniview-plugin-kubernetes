@@ -22,6 +22,8 @@ import { clock } from './views/words';
 
 // What a person reads and can do in each state of a rollback, an upgrade, an install, an uninstall, a run and a recovery. The host is a double: what it was asked is kept, and it answers what a test tells it to.
 
+/** The visuals that a page asked the window to follow. */
+const looked = vi.hoisted((): string[] => []);
 const fake = vi.hoisted(() => ({ rows: {} as Record<string, unknown>, state: {} as Record<string, unknown>, connection: 'connected', cluster: 0, version: 1, unreached: undefined as Error | undefined, /** What the open Pod of a run says of itself. */ pod: undefined as 'there' | 'gone' | undefined, /** The route names a connection that the list does not hold. */ gone: undefined as string | undefined, /** What a page asked of the reach of its plan, and the answer. */ asked: [] as unknown[], affected: undefined as unknown, listeners: new Set<() => void>() }));
 vi.mock('@omniviewdev/runtime/ui/v2', async original => {
   const { useMemo, useSyncExternalStore } = await import('react');
@@ -29,6 +31,7 @@ vi.mock('@omniviewdev/runtime/ui/v2', async original => {
   return {
     ...await original<typeof import('@omniviewdev/runtime/ui/v2')>(),
     callAction: vi.fn(), runAction: vi.fn(),
+    useWatchedVisual: (key?: string) => { if (key && looked.at(-1) !== key) looked.push(key); },
     useResolvedResourceTarget: ({ enabled, type, scope }: { readonly enabled?: boolean; readonly type: string; readonly scope?: unknown }) => {
       const key = JSON.stringify(scope);
       const data = useMemo(() => enabled ? { targetId: 'one', target: { route: { connection: 'work' }, provider: 'kubernetes', authority: `a${fake.cluster}`, type, scope: JSON.parse(key) as unknown, representation: '' } } : undefined, [enabled, type, key]);
@@ -980,6 +983,17 @@ describe('the run', () => {
     expect(status()).not.toContain('Failed');
   });
 
+  it('keeps the logo of a release that is gone, and never asks by the name of its chart', async () => {
+    looked.length = 0;
+    const { metadata } = runs.takenOverGone;
+    await open({ ...runs.waiting, metadata }, pending);
+    const [own] = looked;
+    expect(own).toMatch(/^res:/);
+    await tell(DETAIL, undefined);
+    await tell(RUN, runs.takenOverGone);
+    expect(new Set(looked)).toEqual(new Set([own]));
+  });
+
   it('names the object that somebody else has now', async () => {
     await open(runs.objectTaken);
     for (const line of ['ConfigMap/new belongs to release shop/other now', '3/4']) expect(status()).toContain(line);
@@ -1814,6 +1828,33 @@ describe('an upgrade and an install', () => {
     const row = async (list: string, name: string) => { fireEvent.click([...document.querySelectorAll(`ul[aria-label="${list}"] button`)].find(item => item.textContent.includes(name))!); await settle(); };
     const flip = async (name: string) => { fireEvent.click([...document.querySelectorAll('[role="switch"]')].find(item => item.getAttribute('aria-label') === name || document.querySelector(`label[for="${item.id}"]`)?.textContent.startsWith(name))!); await rest(); };
     beforeEach(() => { repositories(upgrades.repository('northstar'), upgrades.repository('registry', 'oci')); fake.rows[RUN] = []; fake.rows[DETAIL] = []; });
+    it('asks for no logo by a name alone, before the chart has answered or when nothing reads it', async () => {
+      looked.length = 0;
+      let answer: (value: unknown) => void = () => undefined;
+      call.mockImplementation(async ({ request }) => request.action === 'list-charts' ? jsonToValue(installs.charts())
+        : jsonToValue(await new Promise(done => { answer = done; }) as Parameters<typeof jsonToValue>[0]));
+      await show('helm-install');
+      await choose('Repository', 'northstar');
+      looked.length = 0;
+      await row('Charts', 'checkout');
+      expect(looked).toEqual([]);
+      const { data } = upgrades.versions();
+      await act(async () => { answer({ data: { ...data, icon: 'https://icons.test/own.svg', sources: [] } }); await vi.advanceTimersByTimeAsync(20); });
+      expect(looked.at(-1)).toBe('like:kubernetes/helm:releases?{"chart":"checkout","chartIcon":"https://icons.test/own.svg"}');
+
+      cleanup();
+      looked.length = 0;
+      await show('helm-install');
+      await pick('Registry');
+      await field('Reference', 'oci://evil.test/charts/Cert_Manager');
+      expect(looked).toEqual([]);
+    });
+
+    it('says where the chart comes from beside its name', async () => {
+      await values(fresh(installs.plan()));
+      expect(document.querySelector('header')?.textContent).toContain('northstar');
+    });
+
     /** Goes to the values with a chart of the repository. */
     async function values(...plans: readonly (object | Error)[]) {
       serve(...plans);
@@ -1863,7 +1904,7 @@ describe('an upgrade and an install', () => {
       serve(fresh(installs.plan()));
       await show('helm-install');
       await choose('Repository', 'northstar');
-      expect(listed()).toEqual(['CHcheckoutTakes the orders of a shop2.10.0', 'OTotherDeprecated0.3.0']);
+      expect(listed()).toEqual(['checkoutTakes the orders of a shop2.10.0', 'otherDeprecated0.3.0']);
       expect(said()).toContain('Index 2 days old');
       expect(document.body.innerHTML).not.toContain('pictures.example.com');
       fireEvent.change(document.querySelector('input[aria-label="Find a chart"]')!, { target: { value: 'ord' } });

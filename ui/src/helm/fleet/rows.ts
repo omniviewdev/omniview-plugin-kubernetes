@@ -126,6 +126,8 @@ export function grouped(rows: readonly FleetRow[], by: Grouping): readonly Fleet
 export type ChartCell = { readonly version: string; /** The newest version of the same chart that runs, where that is a newer one. */ readonly behind: string | undefined; /** The releases that have it. */ readonly releases: readonly string[] };
 export type ChartLine = {
   readonly chart: string;
+  /** The key of the visual of one of its releases, which has the logo of the chart. */
+  readonly visual?: string | undefined;
   /** More than one version runs. */
   readonly differs: boolean;
   /** By cluster, the oldest version first. */
@@ -142,21 +144,21 @@ function newerOf({ version, homes }: Running, all: readonly Running[]): string |
 }
 /** The charts with more than one version first, then by name. */
 export function chartLines(rows: readonly FleetRow[], homesOf: Homes): readonly ChartLine[] {
-  const charts = new Map<string, { readonly running: Map<string, Running>; readonly clusters: Map<string, Map<string, { readonly of: string; readonly releases: string[] }>> }>();
+  const charts = new Map<string, { readonly visual: string | undefined; readonly running: Map<string, Running>; readonly clusters: Map<string, Map<string, { readonly of: string; readonly releases: string[] }>> }>();
   for (const row of rows) {
     const { chart, version, cluster, namespace, name, status } = row;
     if (!chart || !version || status === 'Uninstalled') continue;
-    const line = charts.get(chart) ?? { running: new Map<string, Running>(), clusters: new Map<string, Map<string, { readonly of: string; readonly releases: string[] }>>() }, homes = homesOf(row), of = [version, ...homes].join(' ');
+    const line = charts.get(chart) ?? { visual: row.visual, running: new Map<string, Running>(), clusters: new Map<string, Map<string, { readonly of: string; readonly releases: string[] }>>() }, homes = homesOf(row), of = [version, ...homes].join(' ');
     charts.set(chart, line);
     if (!line.running.has(of)) line.running.set(of, { version, homes });
     const cells = line.clusters.get(cluster) ?? new Map<string, { readonly of: string; readonly releases: string[] }>(), cell = cells.get(of) ?? { of, releases: [] };
     cell.releases.push(`${namespace}/${name}`);
     line.clusters.set(cluster, cells.set(of, cell));
   }
-  return [...charts].map(([chart, { running, clusters }]): ChartLine => {
+  return [...charts].map(([chart, { visual, running, clusters }]): ChartLine => {
     const all = [...running.values()], newer = new Map([...running].map(([of, item]) => [of, newerOf(item, all)]));
     return {
-      chart, differs: new Set(all.map(({ version }) => version.replace(/^v(?=\d)/, ''))).size > 1,
+      chart, visual, differs: new Set(all.map(({ version }) => version.replace(/^v(?=\d)/, ''))).size > 1,
       cells: new Map([...clusters].map(([cluster, cells]) => [cluster, [...cells.values()].map(({ of, releases }): ChartCell => ({ version: running.get(of)!.version, behind: newer.get(of), releases: releases.sort() })).sort((a, b) => compareVersions(a.version, b.version))])),
     };
   }).sort((a, b) => Number(b.differs) - Number(a.differs) || compareText(a.chart, b.chart));

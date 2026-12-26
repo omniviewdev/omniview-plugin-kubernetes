@@ -15,9 +15,10 @@ export const isNewer = ({ step, newest }: Offer) => newest !== undefined && (ste
 
 export type Pair = { readonly name: string; readonly version: string; /** The version of the app that the installed chart states. */ readonly app?: string | undefined; /** The Kubernetes of its cluster: only a version that it allows is an update. */ readonly kube?: string | undefined };
 export const pairKey = ({ name, version, app = '', kube }: Pair) => `${name} ${version} ${app}${kube ? ` ${kube}` : ''}`;
-const pairIn = ({ chart, version, app, kube }: Pick<FleetRow, 'chart' | 'version' | 'app' | 'kube'>): Pair | undefined => chart && version ? { name: chart, version, app, kube } : undefined;
+const pairIn = ({ chart, version, app, kube }: Installed): Pair | undefined => chart && version ? { name: chart, version, app, kube } : undefined;
+type Installed = Pick<FleetRow, 'chart' | 'version' | 'app' | 'kube'>;
 /** Every chart that runs, once for each version. */
-export function pairsOf(rows: readonly FleetRow[]): readonly Pair[] {
+export function pairsOf(rows: readonly Installed[]): readonly Pair[] {
   const pairs = new Map<string, Pair>();
   for (const row of rows) { const pair = pairIn(row); if (pair) pairs.set(pairKey(pair), pair); }
   return [...pairs].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([, pair]) => pair);
@@ -136,6 +137,18 @@ export function updateOf(row: Asked, sources: readonly Source[], chosen?: string
 /** What is known of a chart in a registry that is no source: whether it has a tag of the installed version. */
 export const taggedOffer = (source: string, has: boolean): Offer => ({ source, label: sourceLabel(source), step: 'Unknown', deprecated: false, has, listed: false });
 export const refOf = (chart: string, { source, mark, newest, digest }: Offer): ChartRef | undefined => newest === undefined ? undefined : { source, mark, name: chart, version: newest, digest };
+
+/** The newer chart of each of these releases, from its own source alone. Nothing where nobody knows which one that is, and nothing without an index on this machine. */
+export function newerIn(sources: readonly Source[]) {
+  const known = new Map<string, ChartRef | undefined>(), unread = sources.some(({ state }) => state === 'failed' || state === 'none');
+  return (row: Asked, chosen: string | undefined): ChartRef | undefined => {
+    // It can have the installed version too, and then nobody but the person knows which one it is from.
+    if (unread && !chosen) return undefined;
+    const key = `${row.chart ?? ''} ${row.version ?? ''} ${row.app ?? ''} ${row.kube ?? ''} ${chosen ?? ''}`;
+    if (!known.has(key)) { const { from } = updateOf(row, sources, chosen); known.set(key, row.chart && from && isNewer(from) ? refOf(row.chart, from) : undefined); }
+    return known.get(key);
+  };
+}
 
 export type UpdateRow = FleetRow & Update;
 /** The source that a person chose for a release, as `choiceId` names it. */

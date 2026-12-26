@@ -499,7 +499,7 @@ it('saves the whole edited object to the record on screen, at the revision it wa
 it.each<[string, runtime.ActionOutcome, RegExp]>([
   ['a refusal', { status: 'denied' }, /not approved/i],
   ['a cancellation', { status: 'cancelled' }, /save cancelled/i],
-  ['a conflict', { status: 'error', code: 'CONFLICT', message: 'The resource changed.' }, /the pod changed since it was read/i],
+  ['a conflict', { status: 'error', code: 'CONFLICT', message: 'The resource changed.' }, /Changed by someone else\. Not saved\./i],
   ['the host refusing the change', { status: 'error', code: 'INVALID_REQUEST', message: 'The edit changes a field the server owns: /metadata/uid.' }, /the server owns: \/metadata\/uid/i],
 ])('keeps the draft after %s and says so', async (_name, outcome, said) => {
   vi.mocked(runtime.runAction).mockResolvedValue(outcome);
@@ -509,6 +509,16 @@ it.each<[string, runtime.ActionOutcome, RegExp]>([
   expect(feedback()).toHaveTextContent(said);
   expect(source().value).toContain('busybox:2');
   expect(source()).not.toHaveAttribute('readonly');
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
+});
+
+it('says the person may not update this when nobody was asked because permission was refused', async () => {
+  vi.mocked(runtime.runAction).mockResolvedValue({ status: 'denied', code: 'FORBIDDEN' } as unknown as runtime.ActionOutcome);
+  await mountEditor(<Page />);
+  editImage();
+  await act(async () => { save(); });
+  expect(feedback()).toHaveTextContent('You may not update this');
+  expect(feedback()).not.toHaveTextContent(/approved|declined/iu);
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
 });
 
@@ -616,7 +626,8 @@ it('says a host without the run lane is too old, and keeps the draft', async () 
 
 /** The outcome as a person reads it: the notice's own text, not the live region and not a tip. */
 const printed = (label: string) => {
-  const line = screen.getByText(label, { selector: 'strong' }).parentElement!;
+  // A refusal is the reason alone, with no title: then the line that says it is found by those words.
+  const line = (screen.queryByText(label, { selector: 'strong' })?.parentElement ?? screen.getByText(label, { selector: '[data-ov-part="message"]' }))!;
   // The whole text of a long one is behind More.
   const more = within(line.closest<HTMLElement>('[data-ov-part="notice"]')!).queryByRole('button', { name: 'More' });
   if (more?.getAttribute('aria-expanded') === 'false') fireEvent.click(more);
@@ -647,7 +658,8 @@ it.each<[string, () => void, string, string]>([
   ['a rejected call', () => hostSupport.runAction.mockRejectedValue(new Error('private transport text')), 'Save not confirmed', NOT_CONFIRMED],
   ['an outcome of an unknown status', () => hostSupport.runAction.mockResolvedValue({ status: 'later' }), 'Save not confirmed', NOT_CONFIRMED],
   ['no outcome at all', () => hostSupport.runAction.mockResolvedValue(null), 'Save not confirmed', NOT_CONFIRMED],
-  ['an invalid request', () => hostSupport.runAction.mockResolvedValue({ status: 'error', code: 'INVALID_REQUEST', message: 'The edit is not valid.' }), 'Save failed', 'The edit is not valid.'],
+  ['an invalid request', () => hostSupport.runAction.mockResolvedValue({ status: 'error', code: 'INVALID_REQUEST', message: 'The edit is not valid.' }), 'The edit is not valid.', 'The edit is not valid.'],
+  ['nobody to ask', () => hostSupport.runAction.mockResolvedValue({ status: 'error', code: 'CONFIRMATION_UNAVAILABLE', message: 'The question could not be shown.' }), 'The question could not be shown.', 'The question could not be shown.'],
   ['an unsupported host', () => hostSupport.runAction.mockResolvedValue({ status: 'error', code: 'UNSUPPORTED', message: 'This confirmation window cannot show what an apply changes.' }),
     'Saving is not available here', 'This confirmation window cannot show what an apply changes.'],
 ])('prints what came of %s, keeps the draft and can save again', async (_name, answer, label, detail) => {
@@ -861,6 +873,7 @@ it('saves a kept value over the one it was shown, and leaves the typed text alon
   expect(printed('Changed underneath')).toHaveTextContent(/Open Changes.*Keep my value/);
   keepMine('/spec/containers');
   expect(sent()).toEqual([]);
+  fireEvent.click(screen.getByRole('button', { name: 'YAML' }));
   expect(source().value).toBe(typed);
   fireEvent.change(source(), { target: { value: `# mine\n${typed}` } });
   await act(async () => { save(); });
@@ -872,6 +885,18 @@ it('saves a kept value over the one it was shown, and leaves the typed text alon
     },
     expectedRevision: '18',
   }));
+});
+
+it('opens the comparison with the latest when a person keeps their value, so that the other one is seen', async () => {
+  const page = await mountEditor(<Page />);
+  editImage('local:2');
+  const typed = source().value;
+  present(record('remote:2', '18'));
+  page.rerender(<Page />);
+  save();
+  keepMine('/spec/containers');
+  expect(screen.getByLabelText('Original YAML')).toHaveTextContent('remote:2');
+  expect(screen.getByRole('textbox', { name: 'Latest Pod YAML comparison · cart-api' })).toHaveValue(typed);
 });
 
 it('asks again when a kept field changes once more', async () => {

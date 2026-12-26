@@ -130,7 +130,7 @@ func NativeMutate(ctx context.Context, derive *facts.Native, client dynamic.Inte
 			if !request.DryRun {
 				err = resourcers.CutWriteError(err)
 			}
-			return resourcev2.Record{}, err
+			return resourcev2.Record{}, refusedDelete(err)
 		}
 		return record, nil
 	}

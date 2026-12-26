@@ -102,6 +102,7 @@ type LiveObject struct {
 	served  cluster.Served
 	expires bool
 	labels  map[string]any // of its Pods
+	marks   marks
 	// counted is the verdict without the one before it and without the Pods.
 	counted health.Verdict
 	gap     gap // why it is not followed
@@ -225,8 +226,17 @@ func (o *LiveObject) fields() map[string]any {
 	return fields
 }
 
-// HealthFields is the health of the whole, with the cause of the first workload that fails.
+// HealthFields is the health of the whole, with the cause of the first workload that fails, and who its objects say
+// manages them.
 func (l State) HealthFields() map[string]any {
+	out := l.healthFields()
+	if manager := l.managerFields(); manager != nil {
+		out["manager"] = manager
+	}
+	return out
+}
+
+func (l *State) healthFields() map[string]any {
 	h := l.Health
 	switch {
 	case l.Needs != "":
@@ -398,6 +408,7 @@ func (o *LiveObject) observe(found *unstructured.Unstructured, owner Ownership) 
 		o.Created = created.UTC().Format(time.RFC3339)
 	}
 	o.Owner, o.ClaimedBy = owner(found)
+	o.marks = marksOf(found)
 	if verdict, ok := health.Of(found); ok {
 		o.Health, o.counted = &verdict, verdict
 		o.labels = fieldsAt(found.Object, "spec", "template", "metadata", "labels")
