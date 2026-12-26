@@ -19,6 +19,11 @@
     min-block-size: 320px;
   }
 
+  /* The controls keep all their lines. The grid scrolls. */
+  .fill[data-grid] > :first-child {
+    flex: none;
+  }
+
   .fill[data-tall] {
     min-block-size: 440px;
     container: tall / inline-size;

@@ -38,6 +38,8 @@ type tableState int
 // board is what one reader knows of live objects through shared watches. Its tables hold the objects of
 // those watches, not copies. Every table ends with the board.
 type board struct {
+	// once says that nothing is followed, so that a right to watch is not asked for.
+	once bool
 	from cluster.Connection
 	ctx  context.Context
 	stop context.CancelFunc
@@ -65,6 +67,7 @@ func (k Key) Compare(other Key) int {
 
 type table struct {
 	query cluster.Query
+	once  bool
 	stop  context.CancelFunc
 	state tableState
 	since time.Time
@@ -94,7 +97,7 @@ func (b *board) open(q cluster.Query) {
 		return
 	}
 	ctx, stop := context.WithCancel(b.ctx)
-	t := &table{query: q, stop: stop, since: time.Now()}
+	t := &table{query: q, once: b.once, stop: stop, since: time.Now()}
 	b.tables[q] = t
 	go b.follow(ctx, q, t)
 }
@@ -146,7 +149,7 @@ func (b *board) follow(ctx context.Context, q cluster.Query, t *table) {
 			state = tableNotServed
 		case apierrors.IsUnauthorized(err):
 			// A login helper can renew an expired login after the first refusal.
-			if refusals++; refusals > 1 {
+			if refusals++; refusals > 1 || b.once {
 				state = tableLogin
 			}
 		}
@@ -226,6 +229,19 @@ func (b *board) settled() bool {
 	return true
 }
 
+// silent answers what gave no answer, by name, and how many tables there are. A refusal is an answer.
+func (b *board) silent() (names []string, tables int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for q, t := range b.tables {
+		if t.state == tableOpening || t.state == tableLost || t.state == tableLogin {
+			names = append(names, q.String())
+		}
+	}
+	slices.Sort(names)
+	return names, len(b.tables)
+}
+
 func nameOf(event cluster.Event) string {
 	if event.Gone != nil {
 		return event.Gone.Name
@@ -284,8 +300,11 @@ func (b *board) covering(kind cluster.Kind, namespace string) *table {
 	return b.tables[cluster.Query{Kind: kind, Namespace: namespace}]
 }
 
-func needsList(q cluster.Query) string {
+func needsList(q cluster.Query, once bool) string {
 	out := "list and watch " + q.String()
+	if once {
+		out = "list " + q.String()
+	}
 	if q.Namespace != "" {
 		out += " in " + q.Namespace
 	}
@@ -316,7 +335,7 @@ func (t *table) gap(kind cluster.Kind) gap {
 	case t.state == tableOpening:
 		return gap{reason: reasonOpening}
 	case t.state == tableDenied:
-		return gap{needs: needsList(t.query)}
+		return gap{needs: needsList(t.query, t.once)}
 	case t.state == tableNotServed:
 		return gap{reason: "The cluster does not serve " + kind.String() + "."}
 	case t.state == tableLogin:

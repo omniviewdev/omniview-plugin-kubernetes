@@ -2,8 +2,10 @@ package helmreleases
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -17,11 +19,12 @@ import (
 const (
 	compareAction  = "helm.release.compare"
 	manifestAction = "helm.release.manifest"
+	healthAction   = "helm.releases.health"
 )
 
 // IsAction says that the module answers an action, and not the code that it replaces.
 func IsAction(id string) bool {
-	return id == compareAction || id == manifestAction || id == affectedAction || isChange(id)
+	return id == compareAction || id == manifestAction || id == affectedAction || id == healthAction || isChange(id)
 }
 
 // readActions answer questions that need more than an address: which revisions, and which object.
@@ -57,7 +60,41 @@ func readActions() []sdkaction.Descriptor {
 			Required:             []string{"revision", "apiVersion", "kind", "name"},
 			AdditionalProperties: &never,
 		}.Ptr(),
-	}, affectedDescriptor()}
+	}, affectedDescriptor(), {
+		ID: healthAction, Group: "inspection", Order: 110, Label: "Check health", Description: "Read the workloads of all releases once. Nothing is followed.",
+		Scope: sdkaction.ScopeType, Effect: sdkaction.EffectRead, Idempotent: true, DeadlineSeconds: 60,
+		Presentation: &sdkaction.Presentation{Agent: &never, Palette: &never},
+		ParamsSchema: sdkaction.Schema{Properties: map[string]sdkaction.SchemaProperty{}, AdditionalProperties: &never}.Ptr(),
+	}}
+}
+
+// checkHealth reads the workloads of the releases in a scope once, for a page of many clusters that follows none.
+func checkHealth(ctx context.Context, c *Client, target *resource.TypeActionTarget) (resource.Value, error) {
+	if target == nil {
+		return resource.Value{}, resource.NewError("INVALID_REQUEST", "This action is about all releases.")
+	}
+	if err := resource.ValidateScope(target.Scope); err != nil {
+		return resource.Value{}, err
+	}
+	scopes, err := scopesOf(target.Scope)
+	if err != nil {
+		return resource.Value{}, err
+	}
+	rows, denied, err := selectedReleases(ctx, c.reader, resource.ReadTarget{Scope: target.Scope, Representation: releaseFormat.ID}, false)
+	if err != nil {
+		return resource.Value{}, err
+	}
+	health, silent, err := c.reader.Check(ctx, rows, slices.ContainsFunc(scopes, func(s releases.Scope) bool { return s.Namespace == "" }))
+	if err != nil {
+		return resource.Value{}, err
+	}
+	items := make([]any, 0, len(rows))
+	for _, row := range rows {
+		if found := health[releases.Key{Namespace: row.Namespace, Name: row.Name}]; found != nil {
+			items = append(items, map[string]any{"namespace": row.Namespace, "name": row.Name, "revision": row.Revision, "health": found})
+		}
+	}
+	return resource.ValueFromNative(map[string]any{"at": time.Now().UTC().Format(time.RFC3339), "releases": items, "missed": denied, "silent": manifests.List(silent)})
 }
 
 // namespaceOf answers the one namespace that a type action names.
@@ -117,6 +154,9 @@ func streamAction(ctx context.Context, c *Client, req resource.ActionRequest, ou
 }
 
 func runAction(ctx context.Context, c *Client, req resource.ActionRequest) (resource.Value, error) {
+	if req.Action == healthAction {
+		return checkHealth(ctx, c, req.TypeTarget)
+	}
 	k, err := targetOf(req)
 	if err != nil {
 		return resource.Value{}, err

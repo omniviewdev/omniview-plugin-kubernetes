@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import { takenBy } from './change';
 import { CHARTS_PAGE } from './charts/model';
 import type { ObjectTarget, ObjectVisual, WorkloadTasks } from './contribution';
-import { useNewer } from './fleet/ownNewer';
+import { useNewer, useOwnHolds } from './fleet/ownNewer';
 import { useHolding } from './held';
 import { MAX_NAMESPACE_READS, namespacesOf as namesIn, useNamespaceScope, useRecordOpen } from './host';
 import { runOfRelease } from './operations';
@@ -101,10 +101,11 @@ export function Release(props: ReleaseProps & { readonly WorkloadTask: WorkloadT
   // Of this release alone: a read of all runs would take the place of the one that its other pages make.
   const { run } = useRun(useMemo(() => runOfRelease(plugin, id, { namespace, name }), [plugin, id, namespace, name]), reach), working = isActive(run);
   // An upgrade starts from what is deployed, whatever a failed attempt after it had.
-  const base = read?.head.status === 'Uninstalled' ? undefined : read && (read.deployed ?? read.head), chart = base?.chart, version = base?.version, app = base?.app;
-  const installed = useMemo(() => chart && version ? [{ namespace, name, chart, version, app }] : nothing, [namespace, name, chart, version, app]);
+  const base = read?.head.status === 'Uninstalled' ? undefined : read && (read.deployed ?? read.head), chart = base?.chart, version = base?.version, app = base?.app, revision = base?.number, status = base?.status, firstDeployed = read?.record.firstDeployed;
+  const installed = useMemo(() => chart && version && revision && status ? [{ namespace, name, chart, version, app, revision, status, firstDeployed }] : nothing, [namespace, name, chart, version, app, revision, status, firstDeployed]);
   const newerOf = useNewer(plugin, id, installed), newer = useMemo(() => installed[0] && newerOf(installed[0]), [newerOf, installed]);
-  const facts = useMemo(() => read && { ...read, newer, ...(read.pending && working ? { pending: { ...read.pending, stuck: false, run: { label: 'Omniview', seen: true } } } : {}) }, [read, working, newer]);
+  const { holdLine } = useOwnHolds(plugin, id, reading.state === 'live' && installed[0]?.status === 'Deployed' ? installed : undefined), held = installed[0] && holdLine(installed[0]);
+  const facts = useMemo(() => read && { ...read, newer, held, ...(read.pending && working ? { pending: { ...read.pending, stuck: false, run: { label: 'Omniview', seen: true } } } : {}) }, [read, working, newer, held]);
   const [opened, setOpened] = useState<Readonly<Record<string, boolean>>>({});
   const [last, setLast] = useState<Pick<Revision, 'number' | 'status'>>();
   if (facts && (last?.number !== facts.head.number || last.status !== facts.head.status)) setLast({ number: facts.head.number, status: facts.head.status });

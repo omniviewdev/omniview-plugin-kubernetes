@@ -242,6 +242,15 @@ func (s *Session) Read(ctx context.Context, record bool) (Live, error) {
 	return Live{s.detail.Row, state}, nil
 }
 
+// Check judges the workloads of these releases once, and names the kinds that gave no answer. It opens no watch.
+func (r *Reader) Check(ctx context.Context, rows []Row, wide bool) (health map[Key]map[string]any, silent []string, err error) {
+	sets := make([]manifests.Set, len(rows))
+	for i, row := range rows {
+		sets[i] = row.Set()
+	}
+	return manifests.Check(ctx, r.from, wide, sets)
+}
+
 // OpenOverview follows the health of the releases of some scopes.
 func (r *Reader) OpenOverview(ctx context.Context, scopes []Scope, poke func()) *manifests.Overview {
 	wide := slices.ContainsFunc(scopes, func(s Scope) bool { return s.Namespace == "" })

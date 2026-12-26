@@ -1,6 +1,8 @@
+import { LoadingBody } from '@omniviewdev/kit';
 import type { CustomPageContextV1, CustomPageV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useMemo } from 'react';
 
+import { isEnvironment, useIdentities } from '../host';
 import { useLayout } from '../pages';
 import { ALL_RELEASES_PAGE, UPDATES_PAGE, VERSIONS_PAGE } from '../releases';
 import { written } from '../useRelease';
@@ -8,6 +10,8 @@ import type { Params } from '../views/facts';
 
 import { useChoices } from './choices';
 import { useFleet } from './clusters';
+import { useHealthCheck } from './health';
+import { useHolds } from './holds';
 import { homesIn, pairsOf, type Pair } from './newer';
 import { AllReleases } from './releases';
 import { fleetRows, type FleetRow } from './rows';
@@ -38,14 +42,17 @@ function AllReleasesPage({ context }: PageProps) {
   return <>{page.fleet.readers}{!waiting && <AllReleases {...page} layout={layout} />}</>;
 }
 function VersionsPage({ context }: PageProps) {
-  const page = usePage(context), { choices: { chosenFor }, comparison: { sources } } = useSourcesOf(page.plugin, page.rows);
-  const homes = useMemo(() => homesIn(sources, chosenFor), [sources, chosenFor]);
-  return <>{page.fleet.readers}<Versions {...page} homes={homes} /></>;
+  const page = usePage(context), { plugin, rows, fleet: { clusters } } = page, { choices: { chosenFor }, comparison: { sources } } = useSourcesOf(plugin, rows);
+  const holds = useHolds(plugin, clusters), health = useHealthCheck(plugin, clusters, page.params.by === 'apps'), known = useIdentities(plugin)?.known;
+  // What is held is not marked as behind, so nothing is until that is known.
+  const homes = useMemo(() => holds.waiting ? () => [] : homesIn(sources, chosenFor), [holds.waiting, sources, chosenFor]);
+  const places = useMemo(() => new Map([...known ?? []].flatMap(([id, { environment }]) => isEnvironment(environment) ? [[id, environment] as const] : [])), [known]);
+  return <>{page.fleet.readers}{health.readers}<Versions {...page} homes={homes} holds={holds} health={health} places={places} /></>;
 }
 function UpdatesPage({ context }: PageProps) {
   const page = usePage(context), { waiting, layout } = useLayout(context, `page:${UPDATES_PAGE}`);
-  const sources = useSourcesOf(page.plugin, page.rows);
-  return <>{page.fleet.readers}{!waiting && <Updates {...page} {...sources} layout={layout} />}</>;
+  const sources = useSourcesOf(page.plugin, page.rows), holds = useHolds(page.plugin, page.fleet.clusters);
+  return <>{page.fleet.readers}{!waiting && holds.waiting && <LoadingBody label="Chart updates" columns={2} />}{!waiting && !holds.waiting && <Updates {...page} {...sources} holds={holds} layout={layout} />}</>;
 }
 
 /** The pages of all clusters by their ids. They are read in no connection, so that no cluster is chosen for the person and none is connected. */

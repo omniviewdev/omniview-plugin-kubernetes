@@ -127,6 +127,19 @@ func (c *Connection) Get(ctx context.Context, ref cluster.Ref) (*unstructured.Un
 	return &unstructured.Unstructured{Object: object}, err
 }
 
+func (c *Connection) List(ctx context.Context, query cluster.Query, visit func(*unstructured.Unstructured) error) error {
+	list, err := c.objects.Resource(c.version(query.Kind)).Namespace(query.Namespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return err
+	}
+	for i := range list.Items {
+		if err := visit(&list.Items[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (c *Connection) Follow(ctx context.Context, query cluster.Query, emit func(cluster.Event) error) error {
 	objects := c.objects.Resource(c.version(query.Kind)).Namespace(query.Namespace)
 	list, err := objects.List(ctx, metav1.ListOptions{})

@@ -84,6 +84,8 @@ const (
 // Release is an allowlist, not a copy of Helm's release or its Secret.
 type Release struct {
 	Name, Namespace, Status, Chart, ChartVersion, AppVersion, Updated string
+	// FirstDeployed is when this installation began. Another one under the same name has another time.
+	FirstDeployed string
 	// Description is Helm's own sentence about this revision, without what others put into it.
 	Description string
 	// Note is what a person gave this revision in Omniview.
@@ -120,7 +122,7 @@ func (r Release) Object() map[string]any {
 	}
 	if r.Payload == PayloadRead {
 		out["chart"], out["chartVersion"], out["appVersion"] = r.Chart, r.ChartVersion, r.AppVersion
-		out["updated"], out["description"] = r.Updated, r.Description
+		out["updated"], out["firstDeployed"], out["description"] = r.Updated, r.FirstDeployed, r.Description
 		if r.By != "" {
 			out["by"] = r.By
 		}
@@ -500,6 +502,7 @@ type summary struct {
 	Version         int
 	Info            struct {
 		Status, Description string
+		FirstDeployed       stamp `json:"first_deployed"`
 		LastDeployed        stamp `json:"last_deployed"`
 	}
 	Chart struct {
@@ -526,7 +529,7 @@ func (r *summary) release(storage, mark string) Release {
 	return Release{
 		Name: r.Name, Namespace: storage, InstalledIn: r.elsewhere(storage), Revision: r.Version, Status: manifests.Clip(r.Info.Status, manifests.MaxText), Payload: PayloadRead,
 		Chart: manifests.Clip(chart.Name, manifests.MaxText), ChartVersion: manifests.Clip(chart.Version, manifests.MaxText), AppVersion: manifests.Clip(chart.AppVersion, manifests.MaxText),
-		Updated: r.Info.LastDeployed.String(), Description: described, Note: note,
+		Updated: r.Info.LastDeployed.String(), FirstDeployed: r.Info.FirstDeployed.String(), Description: described, Note: note,
 	}
 }
 
