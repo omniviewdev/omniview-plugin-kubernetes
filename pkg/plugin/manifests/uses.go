@@ -61,7 +61,11 @@ type template struct {
 	addresses          []placedAddress
 	unlooked           int // variables and addresses that nobody looked at
 	// led are the Services that a text led to while somebody looked. One of them that goes away is missing, and no word like any other.
-	led map[Key]bool
+	led       map[Key]bool
+	variables []variable
+	// renewed are the files that Kubernetes writes again in a Pod that runs.
+	renewed   []variable
+	files     map[string][]mounted // of each volume, by its name
 	// Claims that each Pod has of its own: the name of the one of a StatefulSet begins, and that of an ephemeral volume ends, with the volume.
 	claims, ephemeral []placedClaim
 }
@@ -72,6 +76,71 @@ type placedAddress struct {
 }
 
 type placedClaim struct{ name, field string }
+
+// variable is what a container reads once, when it starts: one item of a ConfigMap or a Secret, or all of them.
+type variable struct {
+	kind, name, item, field string
+}
+
+// mounted is a ConfigMap or a Secret in a volume. paths are the files that its items are, and empty when each is one.
+type mounted struct {
+	kind, name string
+	paths      map[string]string
+}
+
+func (t *template) mounts(volume, kind string, source map[string]any, name string) {
+	if name = textAt(source, name); name == "" {
+		return
+	}
+	file := mounted{kind: kind, name: name}
+	each(source, func(item map[string]any) {
+		if file.paths == nil {
+			file.paths = make(map[string]string)
+		}
+		file.paths[textAt(item, "key")] = textAt(item, "path")
+	}, "items")
+	if t.files == nil {
+		t.files = make(map[string][]mounted)
+	}
+	t.files[volume] = append(t.files[volume], file)
+}
+
+// single notes a file that is mounted alone. Kubernetes never renews it, so a container has it like a variable.
+func (t *template) single(mount map[string]any, field string) {
+	path, some := textAt(mount, "subPath"), fieldsAt(mount)["subPathExpr"] != nil
+	if path == "" && !some {
+		for _, file := range t.files[textAt(mount, "name")] {
+			if file.paths == nil && len(t.renewed) < maxNamed {
+				t.renewed = append(t.renewed, variable{file.kind, file.name, "", field})
+			}
+			for key := range file.paths {
+				if len(t.renewed) < maxNamed {
+					t.renewed = append(t.renewed, variable{file.kind, file.name, key, field})
+				}
+			}
+		}
+		return
+	}
+	for _, file := range t.files[textAt(mount, "name")] {
+		note := func(item string) {
+			if len(t.variables) < maxNamed {
+				t.variables = append(t.variables, variable{file.kind, file.name, item, field})
+			}
+		}
+		switch {
+		case some:
+			note("")
+		case file.paths == nil:
+			first, _, _ := strings.Cut(path, "/")
+			note(first)
+		}
+		for key, at := range file.paths {
+			if !some && (at == path || strings.HasPrefix(at, path+"/")) {
+				note(key)
+			}
+		}
+	}
+}
 
 func (t *template) add(next Use) {
 	if next.Name == "" || next.Kind == "ConfigMap" && next.Name == "kube-root-ca.crt" { // Every namespace has that one.
@@ -97,6 +166,13 @@ func (t *template) add(next Use) {
 // from adds the object that a reference names.
 func (t *template) from(kind string, reference map[string]any, name, field string) {
 	t.add(Use{Kind: kind, Name: textAt(reference, name), Field: field, Optional: reference["optional"] == true})
+}
+
+// starts notes a variable that a reference fills.
+func (t *template) starts(kind string, reference map[string]any, field string) {
+	if name := textAt(reference, "name"); name != "" && len(t.variables) < maxNamed {
+		t.variables = append(t.variables, variable{kind, name, textAt(reference, "key"), field})
+	}
 }
 
 func each(fields map[string]any, visit func(map[string]any), path ...string) {
@@ -134,8 +210,12 @@ func podIn(kind string, body map[string]any) map[string]any {
 
 // needsOf reads the Pod template of a workload.
 func needsOf(o *LiveObject) *template {
-	t := &template{name: o.Name, uid: o.UID, version: textAt(o.body, "metadata", "resourceVersion"), namespace: o.Namespace, known: make(map[usedKey]int), led: make(map[Key]bool)}
-	pod := podIn(o.Kind, o.body)
+	return templateIn(Key{o.Namespace, o.Name}, o.body, podIn(o.Kind, o.body))
+}
+
+func templateIn(k Key, body, pod map[string]any) *template {
+	metadata := fieldsAt(body, "metadata")
+	t := &template{name: k.Name, uid: textAt(metadata, "uid"), version: textAt(metadata, "resourceVersion"), namespace: k.Namespace, known: make(map[usedKey]int), led: make(map[Key]bool)}
 	spec := fieldsAt(pod, "spec")
 	t.labels = textSet(fieldsAt(pod, "metadata", "labels"))
 	if account := cmp.Or(textAt(spec, "serviceAccountName"), textAt(spec, "serviceAccount")); account != "default" {
@@ -146,7 +226,7 @@ func needsOf(o *LiveObject) *template {
 	for _, list := range []string{"initContainers", "containers", "ephemeralContainers"} {
 		each(spec, func(c map[string]any) { t.container(place(list, c), c) }, list)
 	}
-	each(o.body, func(claim map[string]any) {
+	each(body, func(claim map[string]any) {
 		metadata := fieldsAt(claim, "metadata")
 		t.claims = append(t.claims, placedClaim{textAt(metadata, "name"), place("volumeClaimTemplates", metadata)})
 	}, "spec", "volumeClaimTemplates")
@@ -157,6 +237,9 @@ func (t *template) volume(v map[string]any) {
 	at := place("volumes", v)
 	t.from("PersistentVolumeClaim", fieldsAt(v, "persistentVolumeClaim"), "claimName", at)
 	t.from("ConfigMap", fieldsAt(v, "configMap"), "name", at)
+	volume := textAt(v, "name")
+	t.mounts(volume, "ConfigMap", fieldsAt(v, "configMap"), "name")
+	t.mounts(volume, "Secret", fieldsAt(v, "secret"), "secretName")
 	for _, login := range volumeLogins {
 		source := fieldsAt(v, login[0])
 		if reference := fieldsAt(source, login[1]); reference != nil {
@@ -171,13 +254,18 @@ func (t *template) volume(v map[string]any) {
 	each(v, func(s map[string]any) {
 		t.from("ConfigMap", fieldsAt(s, "configMap"), "name", at)
 		t.from("Secret", fieldsAt(s, "secret"), "name", at)
+		t.mounts(volume, "ConfigMap", fieldsAt(s, "configMap"), "name")
+		t.mounts(volume, "Secret", fieldsAt(s, "secret"), "name")
 	}, "projected", "sources")
 }
 
 func (t *template) container(container string, c map[string]any) {
+	each(c, func(m map[string]any) { t.single(m, container+"."+place("volumeMounts", m)) }, "volumeMounts")
 	each(c, func(v map[string]any) {
 		t.from("ConfigMap", fieldsAt(v, "configMapRef"), "name", container+".envFrom")
 		t.from("Secret", fieldsAt(v, "secretRef"), "name", container+".envFrom")
+		t.starts("ConfigMap", fieldsAt(v, "configMapRef"), container+".envFrom")
+		t.starts("Secret", fieldsAt(v, "secretRef"), container+".envFrom")
 	}, "envFrom")
 	plain := make(map[string]string) // Of two variables with one name the last one counts.
 	var order []map[string]any
@@ -186,6 +274,8 @@ func (t *template) container(container string, c map[string]any) {
 			at := container + "." + place("env", v)
 			t.from("ConfigMap", fieldsAt(source, "configMapKeyRef"), "name", at)
 			t.from("Secret", fieldsAt(source, "secretKeyRef"), "name", at)
+			t.starts("ConfigMap", fieldsAt(source, "configMapKeyRef"), at)
+			t.starts("Secret", fieldsAt(source, "secretKeyRef"), at)
 		}
 		name := textAt(v, "name")
 		if _, twice := plain[name]; !twice {

@@ -53,6 +53,8 @@ export const compareOf = (plugin: string, release: HostRecord, from: number, to:
 export const manifestOf = (plugin: string, release: HostRecord, revision: number, { ref, hook }: StoredObject) => read(plugin, release, 'helm.release.manifest', {
   revision, apiVersion: apiVersionOf(ref), kind: ref.kind, name: ref.name, ...(ref.namespace ? { namespace: ref.namespace } : {}), ...(hook ? { hook } : {}),
 });
+/** What the change of a plan touches beside the objects that it writes. */
+export const affectedOf = (plugin: string, release: HostRecord, plan: string) => read(plugin, release, 'helm.release.affected', { plan });
 export const inNamespaces = (binding: ReleaseBinding, namespaces: readonly string[]): ReleaseBinding => ({ ...binding, scope: [oneOf('namespace', namespaces), binding.scope[1]] });
 
 const allows = (constraint: ScopeConstraint, value: string) => constraint.match !== 'oneOf' || constraint.values.includes(value);

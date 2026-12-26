@@ -1,10 +1,12 @@
-import { Badge, Button, EmptyState, Field, Icon, IconButton, ListRows, LoadingBody, Notice, NumberInput, SectionCard, Select, Sheet, Stack, Text, TextInput, ViewFrame, type SelectOption } from '@omniviewdev/kit';
+import { Badge, Button, EmptyState, Field, Icon, IconButton, ListRows, LoadingBody, Notice, NumberInput, SectionCard, SegmentedControl, Select, Sheet, Stack, Text, TextInput, ViewFrame, type SelectOption } from '@omniviewdev/kit';
 import { useMemo, useState, type ReactNode } from 'react';
 
 import { useBegun } from '../press';
+import { Affected } from './affected';
+import type { Affected as Affecting } from './affecting';
 import { Changes } from './changing';
 import type { AskedText } from './compared';
-import type { ChangeFacts } from './facts';
+import type { ChangeFacts, Known } from './facts';
 import { ManifestSheet, type Texts } from './manifest';
 import { titleOf } from './objects';
 import { acceptedIn, blockers, capital, isActive, leftIn, LOSS, lossIn, newIn, NOTE_LIMIT, revStep, some, stopOf, titleIn, undoOf, waitWords, type ChangePlan, type Loss, type Operation, type Options, type PlannedHook, type RollbackPlan, type Standing } from './operations';
@@ -69,7 +71,10 @@ export type ReviewAct = ChangeAct & TickAct & {
 export type ReviewProps<T> = {
   readonly facts: ChangeFacts; readonly options: Options; readonly standing: Standing<T>; readonly act: ReviewAct;
   readonly asked?: AskedText | undefined; readonly texts?: Texts | undefined;
+  /** The other view of the plan. It is asked for when a person opens it. */
+  readonly affected?: AffectedView | undefined;
 };
+export type AffectedView = { readonly open: boolean; readonly show: (open: boolean) => void; readonly answer: { readonly state: 'reading' } | Known<Affecting> };
 type FrameProps = ReviewProps<ChangePlan> & {
   readonly words: Words;
   /** What a person can choose for a failure. */
@@ -92,7 +97,7 @@ type FrameProps = ReviewProps<ChangePlan> & {
 /** Warnings that the page draws elsewhere: in the changes, at the chart, among the hooks and definitions, in the options, or as the loss that a person accepts. */
 const drawn = new Set(['crds', 'definitions', 'definitionsSkipped', 'definitionsDiffer', 'clusterWide', 'wideRights', 'otherNamespaces', 'notJudged', 'notOurs', 'stays', 'hooksSkipped', 'hookObjects', 'hooks', 'noWait', LOSS, 'rollbackDeletesData', 'uninstallDeletesData', 'renders', 'deprecated', 'downgrade', 'otherChart']);
 /** The review of a change that makes a new revision: what stops it, what it does, what happens if it fails, and one way to start it. */
-export function ChangeReview({ facts, options, standing, act, asked, texts = {}, words, failures, bare = false, charts, steps, children, instead, fix, about, more }: FrameProps) {
+export function ChangeReview({ facts, options, standing, act, asked, texts = {}, words, failures, bare = false, charts, steps, children, instead, fix, about, more, affected }: FrameProps) {
   const { plan, run, news, making } = standing;
   const { noun, title } = words;
   const { release } = facts;
@@ -120,9 +125,10 @@ export function ChangeReview({ facts, options, standing, act, asked, texts = {},
             {pending && act.recover ? <Button size="compact" onClick={act.recover}>Review recovery…</Button> : first && fix?.(first.anew ? 'values' : first.id)}</PlanNotices>}
         {!mine && !other && <Ticks standing={standing} act={act} field={field} />}
         {!mine && !other && afterwards}
+        {plan && !bare && affected && <Stack direction="row"><SegmentedControl label="View" value={affected.open ? 'affected' : 'changes'} onValueChange={next => { affected.show(next === 'affected'); }} options={[{ value: 'changes', label: 'Changes', icon: 'file-diff' }, { value: 'affected', label: 'Affected', icon: 'waypoints' }]} /></Stack>}
         <div className={styles.review} aria-busy={making || undefined}>
           <div className={styles.column}>
-            {plan ? <>{!bare && <Changes plan={plan} noun={noun} connection={facts.connection} loss={loss} fresh={fresh} openText={act.openText} />}<Hooks plan={plan} act={act} loss={loss} />{children}</> : !standing.refused && <LoadingBody label="Plan" columns={3} />}
+            {plan ? affected?.open && !bare ? <Affected plan={plan} facts={facts} answer={affected.answer} /> : <>{!bare && <Changes plan={plan} noun={noun} connection={facts.connection} loss={loss} fresh={fresh} openText={act.openText} />}<Hooks plan={plan} act={act} loss={loss} />{children}</> : !standing.refused && <LoadingBody label="Plan" columns={3} />}
           </div>
           <div className={styles.column}>
             {!bare && <OptionsCard key={policy.timeout} options={{ ...policy, note: options.note }} note={act.note} failures={failures} change={act.change}>{more}</OptionsCard>}

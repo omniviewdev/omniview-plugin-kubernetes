@@ -95,15 +95,16 @@ type call struct {
 func (c call) String() string { return strings.TrimSpace(c.verb + " " + c.resource + " " + c.name) }
 
 var served = map[string][]string{ // group version: kind resource
-	"v1":         {"ConfigMap configmaps", "Secret secrets", "Pod pods", "Service services", "PersistentVolumeClaim persistentvolumeclaims", "PersistentVolume persistentvolumes", "Namespace namespaces", "ServiceAccount serviceaccounts", "Node nodes"},
-	"apps/v1":    {"Deployment deployments", "DaemonSet daemonsets", "ReplicaSet replicasets", "StatefulSet statefulsets"},
-	"batch/v1":   {"Job jobs", "CronJob cronjobs"},
-	"db.test/v1": {"Database databases"},
+	"v1":                   {"ConfigMap configmaps", "Secret secrets", "Pod pods", "Service services", "PersistentVolumeClaim persistentvolumeclaims", "PersistentVolume persistentvolumes", "Namespace namespaces", "ServiceAccount serviceaccounts", "Node nodes"},
+	"apps/v1":              {"Deployment deployments", "ReplicaSet replicasets", "StatefulSet statefulsets", "DaemonSet daemonsets"},
+	"networking.k8s.io/v1": {": {", "Ingress ingresses"},
+	"autoscaling/v2":       {"HorizontalPodAutoscaler horizontalpodautoscalers"},
+	"batch/v1":             {"Job jobs", "CronJob cronjobs"},
+	"db.test/v1":           {"Database databases"},
 
 	"admissionregistration.k8s.io/v1": {"ValidatingWebhookConfiguration validatingwebhookconfigurations"},
 
-	"storage.k8s.io/v1":    {"StorageClass storageclasses"},
-	"networking.k8s.io/v1": {"IngressClass ingressclasses", "Ingress ingresses"},
+	"storage.k8s.io/v1": {"StorageClass storageclasses"},
 
 	"apiextensions.k8s.io/v1":      {"CustomResourceDefinition customresourcedefinitions"},
 	"rbac.authorization.k8s.io/v1": {"ClusterRole clusterroles", "ClusterRoleBinding clusterrolebindings", "Role roles", "RoleBinding rolebindings"},
@@ -169,6 +170,12 @@ func (a *api) Follow(ctx context.Context, query cluster.Query, emit func(cluster
 		return cluster.ErrNotServed
 	}
 	return a.sees.Follow(ctx, query, emit)
+}
+
+func (a *api) Holds(query cluster.Query) bool { return a.sees != nil && a.sees.Holds(query) }
+
+func (a *api) Join(ctx context.Context, query cluster.Query, emit func(cluster.Event) error) error {
+	return a.sees.Join(ctx, query, emit)
 }
 
 func (a *api) Get(ctx context.Context, ref cluster.Ref) (*unstructured.Unstructured, error) {

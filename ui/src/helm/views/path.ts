@@ -1,4 +1,5 @@
 import { homeOf, valueOf, type Edge, type Member, type Neighbour, type ObjectId, type ObjectRef, type ReleaseFacts } from './facts';
+import type { Tone } from './layerCard';
 import type { LayerLine, Strand } from './layers';
 import { edgeId } from './looked';
 import { isFailing, isPod, isWorkload, stateOf } from './objects';
@@ -10,7 +11,6 @@ const lanes = ['entry', 'service', 'workload', 'need'] as const;
 export type PathLane = typeof lanes[number];
 export const laneNames: Readonly<Record<PathLane, string>> = { entry: 'Entry', service: 'Services', workload: 'Workloads', need: 'Needs' };
 
-export type Tone = 'error' | 'attention' | 'unknown' | 'stale';
 export type Pip = { readonly id: ObjectId; readonly name: string; readonly state: Face };
 export type PathNode = {
   readonly id: string; readonly lane: PathLane; readonly ref: ObjectRef; readonly title: string; readonly lines: readonly string[];
